@@ -598,6 +598,7 @@ impl Checker<'_> {
         arm: Option<&ast::Arm>,
     ) -> (LetPattern, Option<Checked>) {
         let word = keyword.map_or("match", Unwrap::word);
+        let close_mark = self.table.enter_close();
         let bound = match value {
             LetValue::Unwrap { name, bound } => LetPattern::Some {
                 bind: match mutable {
@@ -631,6 +632,7 @@ impl Checker<'_> {
                 LetPattern::Match { pattern }
             }
         };
+        self.table.close_held(close_mark);
         let guard = arm
             .and_then(|arm| arm.guard.as_ref())
             .map(|guard| self.expect(guard, Expectation::Required(Type::BOOL, Origin::None)));

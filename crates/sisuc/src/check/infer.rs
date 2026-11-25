@@ -192,11 +192,11 @@ enum Undo {
         root: u32,
         stamp: usize,
     },
-    /// One entry was appended to `Table::touched`.
+    /// Appends one entry to `Table::touched`.
     Touch,
-    /// `removed` entries were taken from the end of `Table::touched`.
+    /// Removes entries from the end of `Table::touched`.
     TakeTouched(Vec<u32>),
-    /// `count` carried entries were appended to `Table::touched`.
+    /// Appends carried entries to `Table::touched`.
     PushTouched(usize),
 }
 
@@ -349,17 +349,15 @@ impl Table {
                     let known = self.sets.root(root);
                     if let Some(bound) = known.bound {
                         stack.push(bound);
-                    } else {
-                        if !known.of_local {
-                            let stamp = self.sets.set_root(
-                                root,
-                                Root {
-                                    of_local: true,
-                                    ..known
-                                },
-                            );
-                            self.record(Undo::Local { root, stamp });
-                        }
+                    } else if !known.of_local {
+                        let stamp = self.sets.set_root(
+                            root,
+                            Root {
+                                of_local: true,
+                                ..known
+                            },
+                        );
+                        self.record(Undo::Local { root, stamp });
                         self.touch(root);
                     }
                 }
@@ -483,9 +481,10 @@ impl Table {
 
     /// Whether `ty` resolves directly to a closed `Int` root (`Kind::Integer`).
     pub(super) fn closed_int(&self, ty: Type) -> bool {
-        match self.shallow(ty).kind() {
-            TypeKind::Infer(id) => self.sets.root(id.0).kind == Kind::Integer,
-            _ => false,
+        if let TypeKind::Infer(id) = self.shallow(ty).kind() {
+            self.sets.root(id.0).kind == Kind::Integer
+        } else {
+            false
         }
     }
 
@@ -2119,10 +2118,10 @@ mod tests {
         Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::intern(args)))
     }
 
-    /// A seeded random run of `fresh`, `unify`, `poison`, `snapshot`, `rollback` and `keep`. After
-    /// each step, `resolve`, `default_open` and `key` of about half of the types made so far give
-    /// what a rebuild with an empty memo gives. So no memo entry outlives a change that it read. A
-    /// type that a step does not read keeps its old entry, which a rollback can make good again.
+    /// A seeded random run of `fresh`, `unify`, `poison`, `mark_local`, `enter_close`,
+    /// `close_held`, `snapshot`, `rollback` and `keep`. After each step, `resolve`, `default_open`,
+    /// `key`, `pick_type` and `holds_local` match an empty-memo walk. So no memo entry outlives a
+    /// change that it read. A rollback can make an unread old entry valid again.
     #[test]
     fn rebuilt_types_should_match_a_rebuild_with_an_empty_memo() {
         for seed in 1..=100_u64 {

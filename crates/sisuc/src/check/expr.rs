@@ -723,8 +723,13 @@ impl Checker<'_> {
     /// `expect`, and whether it reported a mismatch. A mismatch is the failure of the rule
     /// that wants `want`, so that rule's expression is `Error`.
     pub(super) fn operand(&mut self, e: &ast::Expr, want: Expectation) -> (Checked, bool) {
+        let close_mark = (want != Expectation::Member).then(|| self.table.enter_close());
         let checked = self.value(e, want);
-        self.settled(e, checked, want)
+        let settled = self.settled(e, checked, want);
+        if let Some(mark) = close_mark {
+            self.table.close_held(mark);
+        }
+        settled
     }
 
     /// `operand` for `e`, already checked against `want`'s expectation.
@@ -753,64 +758,71 @@ impl Checker<'_> {
         checked: Checked,
         expected: Expectation,
     ) -> (Checked, bool) {
-        let checked = match (checked, expected) {
-            (checked, Expectation::Member) => return (checked, false),
-            (checked, Expectation::None | Expectation::Poisoned) => {
-                return (self.close_open(checked, expected), false);
-            }
-            (Ok(value), Expectation::Required(want, _)) if value.ty != want => {
-                match self.conversion(value.ty, want) {
-                    Some(steps) => return (self.apply(value, &steps), false),
-                    None => Ok(value),
-                }
-            }
-            (checked, _) => checked,
-        };
-        let found = type_of(&checked);
-        let (want, origin) = (expected.ty(), expected.origin());
-        let (checked, reported) = 'meet: {
-            if let (Some(want), Some(got)) = (want, found)
-                && want != got
-            {
-                if let TypeKind::Optional(payload) = want.kind()
-                    && payload == got
-                {
-                    let wrapped = match checked {
-                        Ok(e) => self.lift(e, want),
-                        Err(failed) => Err(Poisoned::typed(want, failed.reported())),
-                    };
-                    break 'meet (wrapped, false);
-                }
-                let checked = match self.any_conversion(e.span, checked, want, got, origin) {
-                    Ok(done) => break 'meet done,
-                    Err(checked) => checked,
-                };
-                // A failed value of a known type meets `want` as a value does, through `unify`.
-                if checked.is_err() && want.holds_infer() && self.unify(got, want) {
-                    break 'meet (checked, false);
-                }
-                // The report shows each open part of `got` that `want` knows (`shown_against`).
-                let shown = self.shown_against(got, want);
-                let d = self.mismatch(e.span, Some(e), want, shown, origin);
-                break 'meet (Err(Poisoned::untyped(self.diagnostics.error(d))), true);
-            }
-            // A generic call that cannot meet `want` is reported with the type it found, as a
-            // concrete call is with its type.
-            if let Some(want) = want
-                && let Some(found) = self.misfit_type(&checked).filter(|&found| found != want)
-            {
-                let found = self.shown_against(found, want);
-                let d = self.mismatch(e.span, Some(e), want, found, origin);
-                let reported = self.diagnostics.error(d);
-                self.settle_misfit(&checked);
-                break 'meet (Err(Poisoned::untyped(reported)), true);
-            }
-            (checked, false)
-        };
-        if reported && let Some(found) = found {
-            self.table.poison(found);
+        if expected == Expectation::Member {
+            return (checked, false);
         }
-        (checked, reported)
+        let close_mark = self.table.enter_close();
+        let closed = 'closed: {
+            let checked = match (checked, expected) {
+                (checked, Expectation::None | Expectation::Poisoned) => {
+                    break 'closed (self.close_open(checked, expected), false);
+                }
+                (Ok(value), Expectation::Required(want, _)) if value.ty != want => {
+                    match self.conversion(value.ty, want) {
+                        Some(steps) => break 'closed (self.apply(value, &steps), false),
+                        None => Ok(value),
+                    }
+                }
+                (checked, _) => checked,
+            };
+            let found = type_of(&checked);
+            let (want, origin) = (expected.ty(), expected.origin());
+            let (checked, reported) = 'meet: {
+                if let (Some(want), Some(got)) = (want, found)
+                    && want != got
+                {
+                    if let TypeKind::Optional(payload) = want.kind()
+                        && payload == got
+                    {
+                        let wrapped = match checked {
+                            Ok(e) => self.lift(e, want),
+                            Err(failed) => Err(Poisoned::typed(want, failed.reported())),
+                        };
+                        break 'meet (wrapped, false);
+                    }
+                    let checked = match self.any_conversion(e.span, checked, want, got, origin) {
+                        Ok(done) => break 'meet done,
+                        Err(checked) => checked,
+                    };
+                    // A failed value of a known type meets `want` as a value does, through `unify`.
+                    if checked.is_err() && want.holds_infer() && self.unify(got, want) {
+                        break 'meet (checked, false);
+                    }
+                    // The report shows each open part of `got` that `want` knows (`shown_against`).
+                    let shown = self.shown_against(got, want);
+                    let d = self.mismatch(e.span, Some(e), want, shown, origin);
+                    break 'meet (Err(Poisoned::untyped(self.diagnostics.error(d))), true);
+                }
+                // A generic call that cannot meet `want` is reported with the type it found, as a
+                // concrete call is with its type.
+                if let Some(want) = want
+                    && let Some(found) = self.misfit_type(&checked).filter(|&found| found != want)
+                {
+                    let found = self.shown_against(found, want);
+                    let d = self.mismatch(e.span, Some(e), want, found, origin);
+                    let reported = self.diagnostics.error(d);
+                    self.settle_misfit(&checked);
+                    break 'meet (Err(Poisoned::untyped(reported)), true);
+                }
+                (checked, false)
+            };
+            if reported && let Some(found) = found {
+                self.table.poison(found);
+            }
+            (checked, reported)
+        };
+        self.table.close_held(close_mark);
+        closed
     }
 
     /// `close` with no type to meet: the type of `checked` with each open `Int` as `i64`, or

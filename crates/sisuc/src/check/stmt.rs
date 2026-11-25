@@ -653,7 +653,12 @@ impl Checker<'_> {
                 op_span,
                 target,
                 value,
-            } => self.compound_assign(stmt.span, (*op, *op_span), target, value),
+            } => {
+                let close_mark = self.table.enter_close();
+                let checked = self.compound_assign(stmt.span, (*op, *op_span), target, value);
+                self.table.close_held(close_mark);
+                checked
+            }
             StmtKind::Expr(e) if e.is_jump() => self.jump_expr(e).map(tir::Stmt::Expr),
             StmtKind::Expr(e) => self.expr(e, expected).map(tir::Stmt::Expr),
         }
@@ -1763,7 +1768,7 @@ impl Checker<'_> {
         });
         let expected = match (slot, frame.expected) {
             (None, _) => Expectation::Poisoned,
-            (_, expected) => branch_expectation(expected),
+            (_, expected) => branch_expectation(self.branches_expect(expected)),
         };
         self.body.label_typo = typo.map(|name| (name.span, span.start()));
         if let Some(slot) = slot {
@@ -1830,7 +1835,9 @@ impl Checker<'_> {
         expected: Expectation,
     ) -> (tir::LocalId, CheckedBlock) {
         self.body.scopes.push(FxHashMap::default());
+        let close_mark = self.table.enter_close();
         let bind = self.bind_unwrapped(keyword, name, ty);
+        self.table.close_held(close_mark);
         (bind, self.scoped_block(block, expected))
     }
 
