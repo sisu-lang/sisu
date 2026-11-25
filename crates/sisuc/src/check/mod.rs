@@ -946,6 +946,14 @@ struct Checker<'src> {
     /// The locals of `table`'s function whose `let` kept its value open, until their first read or
     /// write. `with_table` closes each entry left.
     bridge: FxHashMap<tir::LocalId, BridgeLet>,
+    /// The E0050 of each generic call that kept a parameter open, by the call's span: each such
+    /// parameter's variable and what its report reads (see `OpenParam`). The key is `wait_key` of
+    /// the span: the calls inside a span are a range of it, the outer call first, then in source
+    /// order.
+    waits: BTreeMap<WaitKey, Vec<(Type, generic::OpenParam)>>,
+    /// The spans of the calls in `waits` with a labeled argument: each reports its wait at any
+    /// place of the call around it, as on `main`.
+    labeled_waits: FxHashSet<Span>,
     /// While `signature` resolves the parameter and return types: the interface of each `any`
     /// type they write, with the span as written. `record` keeps a use here when the body has
     /// no owner, because a signature is resolved outside a body. No other body is resolved while
@@ -1060,7 +1068,7 @@ impl SelfType {
 type LoneArgs = (Type, Vec<Option<(Span, Type)>>);
 
 /// What checking one body needs: a function's, a method's, or a constant's initialiser.
-/// The key of a call in `Body::waits`: its start, then its end from the last. A call inside
+/// The key of a call in `Checker::waits`: its start, then its end from the last. A call inside
 /// another call sorts after it.
 type WaitKey = (usize, Reverse<usize>);
 
@@ -1144,15 +1152,6 @@ struct Body {
     loops: Vec<LoopContext>,
     /// Open outer `break` values and the `BreakNode` table that links them.
     break_stashes: BreakStashes,
-    /// The E0050 of each generic call that a join took as a member with a parameter left open,
-    /// by the call's span: each such parameter's variable and what its report reads (see
-    /// `OpenParam`). The call around it makes and gives the report when it settles no type for
-    /// the parameter (see `report_waiting_calls`). The key is `wait_key` of the span: the calls
-    /// inside a span are a range of it, the outer call first, then in source order.
-    waits: BTreeMap<WaitKey, Vec<(Type, generic::OpenParam)>>,
-    /// The spans of the calls in `waits` with a labeled argument: each reports its wait at any
-    /// place of the call around it, as on `main`.
-    labeled_waits: FxHashSet<Span>,
     /// The spans of the `??` whose own join settled each side to the type of the whole. A join
     /// around one does not walk into it when that type takes the target as it is (see
     /// `Checker::settled_join`).
@@ -1669,6 +1668,8 @@ impl<'src> Checker<'src> {
             obligations: Vec::new(),
             misfits: Vec::new(),
             bridge: FxHashMap::default(),
+            waits: BTreeMap::new(),
+            labeled_waits: FxHashSet::default(),
             signature_anys: None,
             extend_head: None,
             uses: Vec::new(),
@@ -1703,6 +1704,8 @@ impl<'src> Checker<'src> {
         let outer_obligations = std::mem::take(&mut self.obligations);
         let outer_misfits = std::mem::take(&mut self.misfits);
         let outer_bridge = std::mem::take(&mut self.bridge);
+        let outer_waits = std::mem::take(&mut self.waits);
+        let outer_labeled_waits = std::mem::take(&mut self.labeled_waits);
         let shown_from = (self.dbg_shown.len(), self.read_shown.len());
         let errors = self.diagnostics.errors();
         let mut result = f(self);
@@ -1755,6 +1758,8 @@ impl<'src> Checker<'src> {
             );
         }
         self.bridge = outer_bridge;
+        self.waits = outer_waits;
+        self.labeled_waits = outer_labeled_waits;
         result
     }
 

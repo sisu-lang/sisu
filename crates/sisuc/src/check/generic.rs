@@ -3769,7 +3769,14 @@ impl Checker<'_> {
         let filled = self.normalize(filled).unwrap_or(filled);
         let closed = self.table.default_open(filled);
         if !closed.holds_infer() {
-            let _ = self.unify(filled, closed);
+            let target = if self.keeps_open(filled) {
+                self.table.default_non_local(filled)
+            } else {
+                closed
+            };
+            if target != filled {
+                let _ = self.unify(filled, target);
+            }
             return self.known_argument(call, i, e, param);
         }
         // A method call is no join: the parts that are still open stay open in its context. An
@@ -4561,11 +4568,41 @@ impl Checker<'_> {
         })
     }
 
+    /// Records each open parameter of `call` that the result names in `self.waits`.
+    fn record_waits(
+        &mut self,
+        call: &Inference<'_>,
+        sig: &GenericSig<'_>,
+        decided: &[(usize, Type)],
+        in_result: &[bool],
+    ) {
+        let waits: Vec<(Type, OpenParam)> = (decided.iter())
+            .filter(|&&(t, var)| in_result[t] && self.table.resolve(var).holds_infer())
+            .map(|&(t, var)| (var, OpenParam::of(sig, t)))
+            .collect();
+        if waits.is_empty() {
+            self.waits.remove(&super::wait_key(call.at));
+        } else {
+            self.waits.insert(super::wait_key(call.at), waits);
+            // A function call with a labeled argument failed (E0055). On `main` it is then
+            // checked as alone, so it reports its own parameter at any place.
+            if matches!(call.declarer, Declarer::Function(_))
+                && call.args.iter().any(|arg| arg.label.is_some())
+            {
+                self.labeled_waits.insert(call.at);
+            }
+        }
+    }
+
     /// Closes the decided parameters of `call` at the top. A member of an outer join leaves them
     /// open: that join decides them. Else each open `Int` takes `i64`, and a parameter that is
     /// still open is E0050. A result that did not meet a required type (`met`) is left to the code
     /// that uses it, unless its parameter has one member (`lone`): then the mismatch is reported
     /// at that member, against the part of the required type at it (S26b).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "closes each decided parameter under every expectation in one place"
+    )]
     fn close_call(
         &mut self,
         call: &mut Inference<'_>,
@@ -4577,22 +4614,7 @@ impl Checker<'_> {
             let in_result = result_names(sig);
             // A parameter that the result names and that is still open waits for the outer call.
             // That call reports it when it settles no type for it.
-            let waits: Vec<(Type, OpenParam)> = (decided.iter())
-                .filter(|&&(t, var)| in_result[t] && self.table.resolve(var).holds_infer())
-                .map(|&(t, var)| (var, OpenParam::of(sig, t)))
-                .collect();
-            if waits.is_empty() {
-                self.body.waits.remove(&super::wait_key(call.at));
-            } else {
-                self.body.waits.insert(super::wait_key(call.at), waits);
-                // A function call with a labeled argument failed (E0055). On `main` it is then
-                // checked as alone, so it reports its own parameter at any place.
-                if matches!(call.declarer, Declarer::Function(_))
-                    && call.args.iter().any(|arg| arg.label.is_some())
-                {
-                    self.body.labeled_waits.insert(call.at);
-                }
-            }
+            self.record_waits(call, sig, decided, &in_result);
             // The outer join reaches a parameter only through the result: one that the result
             // does not name gets its type from no context, so it is E0050 now. The value keeps
             // its type, which does not name the parameter.
@@ -4601,11 +4623,22 @@ impl Checker<'_> {
                 if sig.ret.is_none() || in_result[t] || !ty.holds_infer() {
                     continue;
                 }
-                let closed = self.table.default_open(ty);
+                let keeps = self.keeps_open(ty);
+                let closed = if keeps {
+                    self.table.default_non_local(ty)
+                } else {
+                    self.table.default_open(ty)
+                };
                 if closed != ty {
                     let _ = self.unify(ty, closed);
                 }
-                if self.table.resolve(var).holds_infer() {
+                let resolved = self.table.resolve(var);
+                let still_open = if keeps {
+                    self.table.holds_non_local(resolved)
+                } else {
+                    resolved.holds_infer()
+                };
+                if still_open {
                     if self
                         .report_waiting_calls(call, sig, (t, ty, usize::MAX))
                         .is_none()
@@ -4614,7 +4647,11 @@ impl Checker<'_> {
                     }
                     // One E0050 for the call: its other parameters report nothing more.
                     for &(_, var) in decided {
-                        self.table.poison(var);
+                        if self.keeps_open(var) {
+                            self.table.poison_non_local(var);
+                        } else {
+                            self.table.poison(var);
+                        }
                     }
                     break;
                 }
@@ -4626,21 +4663,35 @@ impl Checker<'_> {
         }
         for &(_, var) in decided {
             let ty = self.table.resolve(var);
-            let closed = self.table.default_open(ty);
+            let closed = if self.keeps_open(ty) {
+                self.table.default_non_local(ty)
+            } else {
+                self.table.default_open(ty)
+            };
             if closed != ty {
                 let _ = self.unify(ty, closed);
             }
         }
+        let mut kept_open = false;
         for &(t, var) in decided {
             let ty = self.table.resolve(var);
             call.bindings.found[t] = Some(ty);
             if ty.holds_infer() {
+                let keeps = self.keeps_open(ty);
+                if keeps && !self.table.holds_non_local(ty) {
+                    kept_open = true;
+                    continue;
+                }
                 // An inner call reported the parameter that this one holds (see the `Member` case).
                 if self.table.reported_open(ty) {
                     let reported = self.proof(call.at); // proof: quiet reader
                     return Err(Poisoned::untyped(reported));
                 }
-                self.table.poison(ty);
+                if keeps {
+                    self.table.poison_non_local(ty);
+                } else {
+                    self.table.poison(ty);
+                }
                 // A parameter's or the result type that is not found may be what would decide it.
                 // So may an argument at a place of `t` that failed with no type: a `mut` argument
                 // that is no place.
@@ -4673,6 +4724,10 @@ impl Checker<'_> {
                     .unwrap_or_else(|| self.cannot_infer(sig, t));
                 return Err(Poisoned::untyped(reported));
             }
+        }
+        if kept_open {
+            let in_result = result_names(sig);
+            self.record_waits(call, sig, decided, &in_result);
         }
         Ok(())
     }
@@ -4720,11 +4775,11 @@ impl Checker<'_> {
             .collect();
         let labeled = (call.args.iter().take(before))
             .map(|arg| arg.value.span)
-            .filter(|span| self.body.labeled_waits.contains(span));
+            .filter(|span| self.labeled_waits.contains(span));
         let waiting: Vec<Span> = labeled.chain(waiting).collect();
         let mut first = None;
         for span in waiting {
-            let Some(waits) = self.body.waits.remove(&super::wait_key(span)) else {
+            let Some(waits) = self.waits.remove(&super::wait_key(span)) else {
                 continue;
             };
             if let Some((_, open)) = waits.into_iter().find(|&(var, _)| holds(&self.table, var)) {

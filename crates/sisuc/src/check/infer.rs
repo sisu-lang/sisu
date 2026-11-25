@@ -907,6 +907,15 @@ impl Table {
         }
     }
 
+    /// Each non-local variable in `ty` reports nothing more.
+    pub(super) fn poison_non_local(&mut self, ty: Type) {
+        for root in self.open_roots(ty) {
+            if !self.sets.root(root).of_local {
+                self.poison_root(root);
+            }
+        }
+    }
+
     /// The roots of the open `Any` variables in `ty` that no failed use reached: those that
     /// `unsettled` would report.
     pub(super) fn unsettled_roots(&self, ty: Type) -> Vec<u32> {
@@ -3515,6 +3524,90 @@ mod tests {
                 let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
                 assert!(c.diagnostics.is_empty(), "{label}: {codes:?}");
                 assert_eq!(c.table.resolve(local_n), Type::U8, "{label}");
+            });
+        }
+    }
+
+    #[test]
+    fn generic_closes_should_keep_open_locals_open_and_record_waits() {
+        let header = "fn id<T>(x: T) -> T { x }\n\
+            fn ignore<T>(_x: T) -> i64 { 0 }\n\
+            fn len_of<T>(xs: [T]) -> i64 { xs.len() }\n\
+            fn pair<T>(a: T, _b: T) -> T { a }\n";
+        let rows = [
+            (
+                "ignore required",
+                "let m: i64 = ignore(n)\n    let b: u8 = n",
+                false,
+            ),
+            (
+                "ignore member",
+                "let _xs = [ignore(n), 1]\n    let b: u8 = n",
+                false,
+            ),
+            (
+                "len_of required",
+                "let m: i64 = len_of(v)\n    v.push(1)",
+                false,
+            ),
+            (
+                "len_of member",
+                "let _xs = [len_of(v), 1]\n    v.push(1)",
+                false,
+            ),
+            (
+                "late join",
+                "let _z = pair(n, if c { 3 } else { 4 })\n    let b: u8 = n",
+                false,
+            ),
+            ("id none records wait", "id(v)", true),
+        ];
+        let span = Span::new(0, 1);
+        for (label, body, expects_wait) in rows {
+            let main_src = format!("fn main() {{\n    {body}\n}}\n");
+            let program = parse_ok(&main_src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            super::super::tests::joins::with_params(header, "", |c, _| {
+                c.body.scopes.push(FxHashMap::default());
+                declare_open(c, "c", |_| Type::BOOL, false, span);
+                let mut local_n = Type::UNIT;
+                declare_open(
+                    c,
+                    "n",
+                    |t| {
+                        let mark = t.enter_close();
+                        local_n = t.fresh(Kind::Int, span);
+                        t.mark_local(local_n);
+                        t.close_held(mark);
+                        local_n
+                    },
+                    false,
+                    span,
+                );
+                let mut local_v = Type::UNIT;
+                declare_open(
+                    c,
+                    "v",
+                    |t| {
+                        local_v = t.fresh(Kind::Any, span);
+                        Type::array(local_v)
+                    },
+                    true,
+                    span,
+                );
+                drop(c.block(&main.body, Expectation::None));
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert!(c.diagnostics.is_empty(), "{label}: {codes:?}");
+                if expects_wait {
+                    assert!(!c.waits.is_empty(), "{label}: wait should be recorded");
+                    assert!(c.table.resolve(local_v).holds_infer(), "{label}");
+                } else if body.contains("u8") {
+                    assert_eq!(c.table.resolve(local_n), Type::U8, "{label}");
+                } else {
+                    assert_eq!(c.table.resolve(local_v), Type::I64, "{label}");
+                }
             });
         }
     }
