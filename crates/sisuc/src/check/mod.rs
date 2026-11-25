@@ -1777,6 +1777,11 @@ impl<'src> Checker<'src> {
             *entry = None;
         }
     }
+
+    /// Whether `ty` holds an open variable of a local.
+    pub(super) fn keeps_open(&self, ty: Type) -> bool {
+        self.table.holds_local(ty)
+    }
 }
 
 impl Checker<'_> {

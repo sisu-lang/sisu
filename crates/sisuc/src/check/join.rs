@@ -518,7 +518,7 @@ impl Checker<'_> {
     /// that reports, or that has no open parameter left, leaves `waits`: each call is reported
     /// once, and a later value does not read it again.
     pub(super) fn open_waits(&mut self, ty: Type, within: Span) -> Option<Reported> {
-        let mut roots = self.table.unsettled_roots(ty);
+        let mut roots = self.table.unsettled_non_local_roots(ty);
         if roots.is_empty() {
             return None;
         }

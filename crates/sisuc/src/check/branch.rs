@@ -490,9 +490,12 @@ impl Checker<'_> {
             Expectation::Member | Expectation::Required(..) => return Ok(ty),
             Expectation::None | Expectation::Poisoned => {}
         }
-        let open = tir::Expr::new(tir::ExprKind::Unit, self.table.resolve(ty), at);
+        let open_ty = self.table.resolve(ty);
+        let open = tir::Expr::new(tir::ExprKind::Unit, open_ty, at);
         let closed = self.close_open_in(Ok(open), whole, expected)?.ty;
-        self.unify(ty, closed);
+        if closed != open_ty {
+            self.unify(ty, closed);
+        }
         Ok(closed)
     }
 }

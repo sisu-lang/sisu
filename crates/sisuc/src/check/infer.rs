@@ -69,6 +69,8 @@ enum Open {
     Keep,
     /// `i64` for an `Int` or `Integer`; the root for an `Any`.
     Default,
+    /// `i64` for a non-local `Int` or `Integer`; the root for a local variable or an `Any`.
+    DefaultNonLocal,
     /// One stand-in for each kind (see `Table::key`).
     Key,
     /// `i64` for a closed `Int` (`Kind::Integer`); the root for any other variable.
@@ -246,7 +248,7 @@ pub(super) struct Table {
 /// which a rollback puts back.
 #[derive(Default)]
 struct Memo {
-    maps: [FxHashMap<Type, Entry>; 4],
+    maps: [FxHashMap<Type, Entry>; 5],
     log: Vec<(usize, Type, Option<Entry>)>,
 }
 
@@ -701,6 +703,18 @@ impl Table {
         self.rebuild(ty, Open::Default)
     }
 
+    /// `default_open`, keeping each open variable of a local (`of_local`) open.
+    pub(super) fn default_non_local(&self, ty: Type) -> Type {
+        self.rebuild(ty, Open::DefaultNonLocal)
+    }
+
+    /// Whether `ty` holds an open root that does not belong to a local.
+    pub(super) fn holds_non_local(&self, ty: Type) -> bool {
+        self.open_roots(ty)
+            .into_iter()
+            .any(|root| !self.sets.root(root).of_local)
+    }
+
     /// `resolve`, with each open variable as one stand-in for its kind: two types that differ only
     /// in their open variables of one kind give one key. A join tests one candidate per key. A
     /// key is no type to use: its stand-ins name no variable of the table.
@@ -904,13 +918,32 @@ impl Table {
         roots
     }
 
+    /// `unsettled_roots`, excluding variables that belong to an open local.
+    pub(super) fn unsettled_non_local_roots(&self, ty: Type) -> Vec<u32> {
+        let mut roots = self.open_roots(ty);
+        roots.retain(|&root| {
+            let known = self.sets.root(root);
+            known.kind == Kind::Any && !known.poisoned && !known.of_local
+        });
+        roots
+    }
+
     /// The first source of each open `Any` variable in `ty` that no failed use reached, which
     /// `write_back` would report, in source order. Each one is poisoned, so that it reports once.
     pub(super) fn unsettled(&mut self, ty: Type) -> Vec<Unsettled> {
+        self.collect_unsettled(ty, false)
+    }
+
+    /// `unsettled`, excluding variables that belong to an open local.
+    pub(super) fn unsettled_non_local(&mut self, ty: Type) -> Vec<Unsettled> {
+        self.collect_unsettled(ty, true)
+    }
+
+    fn collect_unsettled(&mut self, ty: Type, skip_local: bool) -> Vec<Unsettled> {
         let mut found = Vec::new();
         for root in self.open_roots(ty) {
             let known = self.sets.root(root);
-            if known.kind == Kind::Any && !known.poisoned {
+            if known.kind == Kind::Any && !known.poisoned && !(skip_local && known.of_local) {
                 found.push(Unsettled {
                     origin: self.first_origin(root),
                 });
@@ -1067,6 +1100,9 @@ impl Table {
                     None => match (open, known.kind) {
                         (Open::Default, Kind::Int | Kind::Integer)
                         | (Open::Pick, Kind::Integer) => (Type::I64, None),
+                        (Open::DefaultNonLocal, Kind::Int | Kind::Integer) if !known.of_local => {
+                            (Type::I64, None)
+                        }
                         (Open::Key, Kind::Int) => {
                             (Type::intern(TypeKind::Infer(InferId(u32::MAX))), None)
                         }
@@ -2158,6 +2194,7 @@ mod tests {
                     for (open, read) in [
                         (Open::Keep, table.resolve(ty)),
                         (Open::Default, table.default_open(ty)),
+                        (Open::DefaultNonLocal, table.default_non_local(ty)),
                         (Open::Key, table.key(ty)),
                         (Open::Pick, table.pick_type(ty)),
                     ] {
@@ -3336,5 +3373,109 @@ mod tests {
                 assert_eq!(c.table.touched, Vec::<u32>::new(), "{label}");
             });
         }
+    }
+
+    #[test]
+    fn close_open_in_should_keep_local_variables_open_and_close_non_local_ones() {
+        let src = "struct Pair<A, B> {\n    a: A\n    b: B\n}\nfn main() {}\n";
+        let span = Span::new(0, 1);
+        with_checker(src, |c| {
+            let pair = tir::StructId(0);
+            let pair_of =
+                |a: Type, b: Type| Type::intern(TypeKind::Struct(pair, TypeArgs::intern(&[a, b])));
+
+            for expected in [Expectation::None, Expectation::Poisoned] {
+                let local_int = c.table.fresh(Kind::Int, span);
+                c.table.mark_local(local_int);
+                let local_any = c.table.fresh(Kind::Any, span);
+                c.table.mark_local(local_any);
+                let free_int = c.table.fresh(Kind::Int, span);
+                let free_any = c.table.fresh(Kind::Any, span);
+
+                // Pure local Int stays open.
+                let val = tir::Expr::new(ExprKind::Int(1), local_int, span);
+                let got = c
+                    .close_open_in(Ok(val), span, expected)
+                    .ok()
+                    .expect("local Int should stay open");
+                assert_eq!(got.ty, local_int);
+                assert!(c.table.resolve(local_int).holds_infer());
+
+                // Pure local Any stays open with no diagnostic.
+                let val = tir::Expr::new(ExprKind::None, Type::optional(local_any), span);
+                let got = c
+                    .close_open_in(Ok(val), span, expected)
+                    .ok()
+                    .expect("local Any should stay open");
+                assert_eq!(got.ty, Type::optional(local_any));
+                assert!(!c.table.reported_open(local_any));
+
+                // Mixed local Int and non-local Int closes only the non-local Int.
+                let mixed_int = pair_of(local_int, free_int);
+                let val = tir::Expr::new(ExprKind::Unit, mixed_int, span);
+                let got = c
+                    .close_open_in(Ok(val), span, expected)
+                    .ok()
+                    .expect("mixed Int should succeed");
+                assert_eq!(got.ty, pair_of(local_int, Type::I64));
+                assert!(c.table.resolve(local_int).holds_infer());
+
+                // Mixed local Any and non-local Any fails for the non-local root only.
+                let before = c.diagnostics.len();
+                let mixed_any = pair_of(local_any, free_any);
+                let val = tir::Expr::new(ExprKind::Unit, mixed_any, span);
+                assert!(c.close_open_in(Ok(val), span, expected).is_err());
+                assert!(!c.table.reported_open(local_any));
+                if expected == Expectation::None {
+                    assert_eq!(c.diagnostics.len(), before + 1);
+                    assert_eq!(
+                        c.diagnostics.iter().last().expect("error").code().as_str(),
+                        "E0050"
+                    );
+                } else {
+                    assert_eq!(c.diagnostics.len(), before);
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn close_join_should_keep_local_variables_open() {
+        let src = "struct Pair<A, B> {\n    a: A\n    b: B\n}\nfn main() {}\n";
+        let span = Span::new(0, 1);
+        with_checker(src, |c| {
+            let pair = tir::StructId(0);
+            let pair_of =
+                |a: Type, b: Type| Type::intern(TypeKind::Struct(pair, TypeArgs::intern(&[a, b])));
+
+            let local_int = c.table.fresh(Kind::Int, span);
+            c.table.mark_local(local_int);
+            let local_any = c.table.fresh(Kind::Any, span);
+            c.table.mark_local(local_any);
+            let free_int = c.table.fresh(Kind::Int, span);
+
+            let got = c
+                .close_join(local_int, (span, span), Expectation::None)
+                .ok()
+                .expect("local Int should stay open");
+            assert_eq!(got, local_int);
+            assert!(c.table.resolve(local_int).holds_infer());
+
+            let got = c
+                .close_join(Type::optional(local_any), (span, span), Expectation::None)
+                .ok()
+                .expect("local Any should stay open");
+            assert_eq!(got, Type::optional(local_any));
+
+            let mixed = pair_of(local_int, free_int);
+            let got = c
+                .close_join(mixed, (span, span), Expectation::None)
+                .ok()
+                .expect("mixed should close non-local Int");
+            assert_eq!(got, pair_of(local_int, Type::I64));
+            assert!(c.table.resolve(local_int).holds_infer());
+            assert_eq!(c.table.resolve(free_int), Type::I64);
+            assert!(c.diagnostics.is_empty());
+        });
     }
 }
