@@ -116,6 +116,7 @@ impl Checker<'_> {
         let expected = use_.expectation();
         #[cfg(test)]
         super::EXPR_CHECKS.set(super::EXPR_CHECKS.get() + 1);
+        let close_mark = (expected != Expectation::Member).then(|| self.table.enter_close());
         // The chain that an index ends runs only through field bases, method receivers and
         // indexed bases; any other expression inside it is an ordinary read.
         let outer = self.body.indexed;
@@ -132,6 +133,9 @@ impl Checker<'_> {
         }
         // Deep expressions nest up to the parser's limit, so grow the stack before the dispatch.
         let checked = ensure_stack(|| self.expr_kind(e, expected, use_));
+        if let Some(mark) = close_mark {
+            self.table.close_held(mark);
+        }
         self.body.indexed = outer;
         self.body.write_chain = chain;
         checked

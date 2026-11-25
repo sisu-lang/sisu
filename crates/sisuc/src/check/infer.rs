@@ -41,6 +41,14 @@ thread_local! {
     pub(super) static SNAPSHOTS: Cell<usize> = const { Cell::new(0) };
     /// The variables that `fresh` has made.
     pub(super) static MADE: Cell<usize> = const { Cell::new(0) };
+    /// The touched entries that `close_held` has read.
+    pub(super) static CLOSE_HELD_ENTRIES: Cell<usize> = const { Cell::new(0) };
+    /// The calls to `mark_local` on a type that holds a variable.
+    pub(super) static MARK_LOCAL_ENTRIES: Cell<usize> = const { Cell::new(0) };
+    /// The distinct types that `mark_local` has walked.
+    pub(super) static MARK_LOCAL_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The types that `holds_local` has inspected past its memo.
+    pub(super) static HOLDS_LOCAL_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a variable stands for.
@@ -48,6 +56,8 @@ thread_local! {
 pub(super) enum Kind {
     /// An integer literal: it settles to `i64`, `u8` or `f64`.
     Int,
+    /// A closed `Int` (rule J): it settles to `i64` or `u8`, not `f64`.
+    Integer,
     /// An unknown type: the payload of `None`, the element of `[]`, a type parameter of a call.
     Any,
 }
@@ -57,10 +67,12 @@ pub(super) enum Kind {
 enum Open {
     /// The variable of its root.
     Keep,
-    /// `i64` for an `Int`; the root for an `Any`.
+    /// `i64` for an `Int` or `Integer`; the root for an `Any`.
     Default,
     /// One stand-in for each kind (see `Table::key`).
     Key,
+    /// `i64` for a closed `Int` (`Kind::Integer`); the root for any other variable.
+    Pick,
 }
 
 /// The value and sign of an integer literal in an `Int` variable, which E0040, E0042 and E0104
@@ -166,6 +178,26 @@ enum Undo {
         was: Option<usize>,
         added: bool,
     },
+    /// `root` received the `of_local` mark.
+    Local {
+        root: u32,
+        stamp: usize,
+    },
+    /// `ty` entered `Table::local_marked`.
+    LocalMemo {
+        ty: Type,
+    },
+    /// `root` narrowed from `Kind::Int` to `Kind::Integer`.
+    Close {
+        root: u32,
+        stamp: usize,
+    },
+    /// One entry was appended to `Table::touched`.
+    Touch,
+    /// `removed` entries were taken from the end of `Table::touched`.
+    TakeTouched(Vec<u32>),
+    /// `count` carried entries were appended to `Table::touched`.
+    PushTouched(usize),
 }
 
 /// A mark in the undo log and in the queue of ready checks.
@@ -174,6 +206,7 @@ pub(super) struct Snapshot {
     log: usize,
     ready: usize,
     memo: usize,
+    local_memo: usize,
 }
 
 #[derive(Default)]
@@ -196,19 +229,52 @@ pub(super) struct Table {
     settled: FxHashSet<Span>,
     /// The arguments held out of their calls until a join settles their types (see `Table::hold`).
     held: Vec<HeldArgument>,
+    /// Interned types that `mark_local` has walked. Every open root under each stays `of_local`.
+    local_marked: FxHashSet<Type>,
+    /// Roots touched in active close segments, truncated by `close_held` or carried by `break`.
+    touched: Vec<u32>,
     /// The types that `rebuild` made, one memo for each `Open`. Thus a walk at each level of a
     /// nested type, such as `[[[x]]]`, rebuilds each level once. Without it, the walk rebuilds a
     /// level again for each level above it. An entry is good while no variable that it read has
     /// changed (see `sets`), so a change rebuilds only the types that read the variable.
     rebuilt: RefCell<Memo>,
+    /// Stamped memo for `holds_local`, keeping each walk linear in the types the source writes.
+    local_holds: RefCell<LocalMemo>,
 }
 
 /// The memo of `Table::rebuilt`, and the entries that it held before each write inside a snapshot,
 /// which a rollback puts back.
 #[derive(Default)]
 struct Memo {
-    maps: [FxHashMap<Type, Entry>; 3],
+    maps: [FxHashMap<Type, Entry>; 4],
     log: Vec<(usize, Type, Option<Entry>)>,
+}
+
+/// The memo of `Table::local_holds`, with its snapshot rollback log.
+#[derive(Default)]
+struct LocalMemo {
+    map: FxHashMap<Type, LocalEntry>,
+    log: Vec<(Type, Option<LocalEntry>)>,
+}
+
+/// A cached `holds_local` answer for one interned type, valid while its read range stays unchanged.
+#[derive(Clone, Copy)]
+struct LocalEntry {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Task B2 reads `holds_local` in `keeps_open`")
+    )]
+    holds: bool,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Task B2 reads `holds_local` in `keeps_open`")
+    )]
+    reads: Reads,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Task B2 reads `holds_local` in `keeps_open`")
+    )]
+    made: usize,
 }
 
 /// A rebuilt type of `Table::rebuilt`: the ids of the variables that its rebuild read, and the
@@ -257,7 +323,243 @@ pub(super) struct HeldArgument {
 #[derive(Clone, Copy)]
 pub(super) struct OpenCall(usize);
 
+/// A mark in the touched-roots list for a close segment.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CloseMark(usize);
+
 impl Table {
+    /// Marks every open root reachable from `ty` as held by a local without a written type.
+    pub(super) fn mark_local(&mut self, ty: Type) {
+        if !ty.holds_infer() {
+            return;
+        }
+        #[cfg(test)]
+        MARK_LOCAL_ENTRIES.set(MARK_LOCAL_ENTRIES.get() + 1);
+        let mut stack = vec![ty];
+        while let Some(ty) = stack.pop() {
+            if !ty.holds_infer() || !self.local_marked.insert(ty) {
+                continue;
+            }
+            self.record(Undo::LocalMemo { ty });
+            #[cfg(test)]
+            MARK_LOCAL_STEPS.set(MARK_LOCAL_STEPS.get() + 1);
+            match ty.kind() {
+                TypeKind::Infer(id) => {
+                    let root = self.find(id.0);
+                    let known = self.sets.root(root);
+                    if let Some(bound) = known.bound {
+                        stack.push(bound);
+                    } else {
+                        if !known.of_local {
+                            let stamp = self.sets.set_root(
+                                root,
+                                Root {
+                                    of_local: true,
+                                    ..known
+                                },
+                            );
+                            self.record(Undo::Local { root, stamp });
+                        }
+                        self.touch(root);
+                    }
+                }
+                TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
+                TypeKind::Class(_, args)
+                | TypeKind::Struct(_, args)
+                | TypeKind::Enum(_, args)
+                | TypeKind::Any(_, args) => stack.extend(args.get()),
+                TypeKind::Assoc(base, _, args, _) => {
+                    stack.push(base);
+                    stack.extend(args.get());
+                }
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..) => {}
+            }
+        }
+    }
+
+    /// Whether `ty` holds an open root that belongs to a local (`of_local`).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Task B2 reads `holds_local` in `keeps_open`")
+    )]
+    pub(super) fn holds_local(&self, ty: Type) -> bool {
+        if !ty.holds_infer() {
+            return false;
+        }
+        let mut memo = self.local_holds.borrow_mut();
+        self.holds_local_in(ty, &mut memo).0
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Task B2 reads `holds_local` in `keeps_open`")
+    )]
+    fn holds_local_in(&self, ty: Type, memo: &mut LocalMemo) -> (bool, Option<Reads>) {
+        if !ty.holds_infer() {
+            return (false, None);
+        }
+        if let Some(&entry) = memo.map.get(&ty)
+            && self.sets.newest(entry.reads.lo, entry.reads.hi) <= entry.made
+        {
+            return (entry.holds, Some(entry.reads));
+        }
+        #[cfg(test)]
+        HOLDS_LOCAL_STEPS.set(HOLDS_LOCAL_STEPS.get() + 1);
+        let (holds, reads) = ensure_stack(|| match ty.kind() {
+            TypeKind::Infer(id) => {
+                let root = self.find(id.0);
+                let known = self.sets.root(root);
+                let (holds, reads) = match known.bound {
+                    Some(bound) => self.holds_local_in(bound, memo),
+                    None => (known.of_local, None),
+                };
+                (holds, Reads::or(Some(Reads::of(root)), reads))
+            }
+            TypeKind::Array(inner) | TypeKind::Optional(inner) => self.holds_local_in(inner, memo),
+            TypeKind::Class(_, args)
+            | TypeKind::Struct(_, args)
+            | TypeKind::Enum(_, args)
+            | TypeKind::Any(_, args) => self.holds_local_args(args, memo),
+            TypeKind::Assoc(base, _, args, _) => {
+                let (holds, base_reads) = self.holds_local_in(base, memo);
+                if holds {
+                    (true, base_reads)
+                } else {
+                    let (arg_holds, arg_reads) = self.holds_local_args(args, memo);
+                    if arg_holds {
+                        (true, arg_reads)
+                    } else {
+                        (false, Reads::or(base_reads, arg_reads))
+                    }
+                }
+            }
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..) => (false, None),
+        });
+        if let Some(reads) = reads {
+            let made = self.sets.changes();
+            let was = memo.map.insert(ty, LocalEntry { holds, reads, made });
+            if self.open.get() > 0 {
+                memo.log.push((ty, was));
+            }
+        }
+        (holds, reads)
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Task B2 reads `holds_local` in `keeps_open`")
+    )]
+    fn holds_local_args(&self, args: TypeArgs, memo: &mut LocalMemo) -> (bool, Option<Reads>) {
+        if !args.holds_infer() {
+            return (false, None);
+        }
+        let mut reads = None;
+        for &arg in args.get() {
+            let (holds, read) = self.holds_local_in(arg, memo);
+            if holds {
+                // One matching argument alone proves the answer while its own reads stay unchanged.
+                return (true, read);
+            }
+            reads = Reads::or(reads, read);
+        }
+        (false, reads)
+    }
+
+    /// Whether `ty` resolves directly to a closed `Int` root (`Kind::Integer`).
+    pub(super) fn closed_int(&self, ty: Type) -> bool {
+        match self.shallow(ty).kind() {
+            TypeKind::Infer(id) => self.sets.root(id.0).kind == Kind::Integer,
+            _ => false,
+        }
+    }
+
+    /// `resolve`, with each closed `Int` read as `i64` and each other open root kept.
+    pub(super) fn pick_type(&self, ty: Type) -> Type {
+        self.rebuild(ty, Open::Pick)
+    }
+
+    /// Marks the current end of the touched-roots list for a close segment.
+    pub(super) fn enter_close(&self) -> CloseMark {
+        CloseMark(self.touched.len())
+    }
+
+    /// Closes each open `Int` root with `of_local` touched since `mark`, and drops the segment.
+    pub(super) fn close_held(&mut self, mark: CloseMark) {
+        let len = self.touched.len();
+        debug_assert!(mark.0 <= len, "a close mark should sit within `touched`");
+        if mark.0 == len {
+            return;
+        }
+        #[cfg(test)]
+        CLOSE_HELD_ENTRIES.set(CLOSE_HELD_ENTRIES.get() + (len - mark.0));
+        for i in mark.0..len {
+            let root = self.find(self.touched[i]);
+            let known = self.sets.root(root);
+            if known.bound.is_none() && known.kind == Kind::Int && known.of_local {
+                let stamp = self.sets.set_root(
+                    root,
+                    Root {
+                        kind: Kind::Integer,
+                        ..known
+                    },
+                );
+                self.record(Undo::Close { root, stamp });
+            }
+        }
+        if self.open.get() > 0 {
+            let removed = self.touched.split_off(mark.0);
+            self.record(Undo::TakeTouched(removed));
+        } else {
+            self.touched.truncate(mark.0);
+        }
+    }
+
+    /// Removes and returns the touched roots added since `mark`, to carry across a `break`.
+    pub(super) fn take_touched(&mut self, mark: CloseMark) -> Vec<u32> {
+        debug_assert!(
+            mark.0 <= self.touched.len(),
+            "a close mark should sit within `touched`"
+        );
+        let removed = self.touched.split_off(mark.0);
+        if self.open.get() > 0 && !removed.is_empty() {
+            self.record(Undo::TakeTouched(removed.clone()));
+        }
+        removed
+    }
+
+    /// Puts carried touched roots back into the active close segment at a loop's join.
+    pub(super) fn push_touched(&mut self, entries: Vec<u32>) {
+        if entries.is_empty() {
+            return;
+        }
+        let count = entries.len();
+        self.touched.extend(entries);
+        if self.open.get() > 0 {
+            self.record(Undo::PushTouched(count));
+        }
+    }
+
+    fn touch(&mut self, root: u32) {
+        self.touched.push(root);
+        self.record(Undo::Touch);
+    }
+
     /// Keeps the open form of the generic call at `at`. A later entry for the same span, from a
     /// check of the call again, takes its place.
     pub(super) fn add_open(&mut self, at: Span, entry: OpenEntry) {
@@ -367,6 +669,7 @@ impl Table {
             literals: Vec::new(),
             waiting: Vec::new(),
         });
+        self.touch(id);
         Type::intern(TypeKind::Infer(InferId(id)))
     }
 
@@ -463,10 +766,15 @@ impl Table {
             log: self.log.len(),
             ready: self.ready.len(),
             memo: self.rebuilt.borrow().log.len(),
+            local_memo: self.local_holds.borrow().log.len(),
         }
     }
 
     /// Removes each union, bind and queued check since `to`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per undo entry, so rollback reads in one place"
+    )]
     pub(super) fn rollback(&mut self, to: Snapshot) {
         while self.log.len() > to.log {
             match self
@@ -533,6 +841,34 @@ impl Table {
                         None => self.open_spans.remove(&at),
                     };
                 }
+                Undo::Local { root, stamp } => {
+                    let known = self.sets.root(root);
+                    let root_was = Root {
+                        of_local: false,
+                        ..known
+                    };
+                    self.sets.restore_root(root, root_was, stamp);
+                }
+                Undo::LocalMemo { ty } => {
+                    self.local_marked.remove(&ty);
+                }
+                Undo::Close { root, stamp } => {
+                    let known = self.sets.root(root);
+                    let root_was = Root {
+                        kind: Kind::Int,
+                        ..known
+                    };
+                    self.sets.restore_root(root, root_was, stamp);
+                }
+                Undo::Touch => {
+                    self.touched.pop();
+                }
+                Undo::TakeTouched(removed) => {
+                    self.touched.extend(removed);
+                }
+                Undo::PushTouched(count) => {
+                    self.touched.truncate(self.touched.len() - count);
+                }
             }
         }
         self.ready.truncate(to.ready);
@@ -541,6 +877,13 @@ impl Table {
             match was {
                 Some(entry) => memo.maps[open].insert(ty, entry),
                 None => memo.maps[open].remove(&ty),
+            };
+        }
+        let local_memo = &mut *self.local_holds.borrow_mut();
+        for (ty, was) in local_memo.log.drain(to.local_memo..).rev() {
+            match was {
+                Some(entry) => local_memo.map.insert(ty, entry),
+                None => local_memo.map.remove(&ty),
             };
         }
         self.close();
@@ -555,6 +898,7 @@ impl Table {
         if self.open.get() == 0 {
             self.log.clear();
             self.rebuilt.borrow_mut().log.clear();
+            self.local_holds.borrow_mut().log.clear();
             std::mem::take(&mut self.ready)
         } else {
             Vec::new()
@@ -746,9 +1090,13 @@ impl Table {
                 let (done, reads) = match known.bound {
                     Some(bound) => self.rebuild_in(bound, open, memo),
                     None => match (open, known.kind) {
-                        (Open::Default, Kind::Int) => (Type::I64, None),
+                        (Open::Default, Kind::Int | Kind::Integer)
+                        | (Open::Pick, Kind::Integer) => (Type::I64, None),
                         (Open::Key, Kind::Int) => {
                             (Type::intern(TypeKind::Infer(InferId(u32::MAX))), None)
+                        }
+                        (Open::Key, Kind::Integer) => {
+                            (Type::intern(TypeKind::Infer(InferId(u32::MAX - 2))), None)
                         }
                         (Open::Key, Kind::Any) => {
                             (Type::intern(TypeKind::Infer(InferId(u32::MAX - 1))), None)
@@ -895,7 +1243,8 @@ impl Table {
         true
     }
 
-    /// Puts the open roots `x` and `y` in one set. A set with an `Int` variable is an `Int`.
+    /// Puts the open roots `x` and `y` in one set. A closed `Int` wins over `Int`, and `Int` wins
+    /// over `Any`.
     fn union(&mut self, x: u32, y: u32) {
         let (big, small) = if self.sets.root(x).size >= self.sets.root(y).size {
             (x, y)
@@ -904,16 +1253,18 @@ impl Table {
         };
         let (was, other) = (self.sets.root(big), self.sets.root(small));
         let child_stamp = self.sets.link(small, big);
+        let kind = match (was.kind, other.kind) {
+            (Kind::Integer, _) | (_, Kind::Integer) => Kind::Integer,
+            (Kind::Int, _) | (_, Kind::Int) => Kind::Int,
+            (Kind::Any, Kind::Any) => Kind::Any,
+        };
         let root_stamp = self.sets.set_root(
             big,
             Root {
                 size: was.size + other.size,
-                kind: if was.kind == Kind::Int || other.kind == Kind::Int {
-                    Kind::Int
-                } else {
-                    Kind::Any
-                },
+                kind,
                 bound: None,
+                of_local: was.of_local || other.of_local,
                 poisoned: was.poisoned || other.poisoned,
                 reported: was.reported || other.reported,
             },
@@ -925,6 +1276,7 @@ impl Table {
             was,
             stamps: (child_stamp, root_stamp),
         });
+        self.touch(big);
     }
 
     /// Gives the open root `root` the type `ty`, which is no open variable. It fails when the kind
@@ -933,12 +1285,16 @@ impl Table {
         let known = self.sets.root(root);
         let fits = match known.kind {
             Kind::Int => matches!(ty.kind(), TypeKind::I64 | TypeKind::U8 | TypeKind::F64),
+            Kind::Integer => matches!(ty.kind(), TypeKind::I64 | TypeKind::U8),
             Kind::Any => !self.occurs(root, ty),
         };
         if !fits {
             return false;
         }
         self.bind_raw(root, ty);
+        if known.of_local {
+            self.mark_local(ty);
+        }
         let mut at = root;
         loop {
             if !known.poisoned {
@@ -1064,7 +1420,7 @@ impl Written {
         for root in table.open_roots_in(ty, &mut self.seen) {
             let known = table.sets.root(root);
             match known.kind {
-                Kind::Int => table.bind_raw(root, Type::I64),
+                Kind::Int | Kind::Integer => table.bind_raw(root, Type::I64),
                 Kind::Any => {
                     table.sets.set_root(
                         root,
@@ -1779,9 +2135,10 @@ mod tests {
                 usize::try_from(state % below as u64).expect("the value should fit a usize")
             };
             let mut table = Table::default();
-            let (mut vars, mut types, mut open) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut vars, mut types, mut open, mut closes) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             for step in 0..120 {
-                match next(8) {
+                match next(11) {
                     0 | 1 => {
                         let kind = if next(3) == 0 { Kind::Int } else { Kind::Any };
                         vars.push(table.fresh(kind, at(step)));
@@ -1794,8 +2151,24 @@ mod tests {
                     }
                     5 if !vars.is_empty() => table.poison(vars[next(vars.len())]),
                     6 => open.push(table.snapshot()),
+                    7 if !vars.is_empty() => {
+                        let ty = random_type(&mut next, &vars, 3);
+                        types.push(ty);
+                        table.mark_local(ty);
+                    }
+                    8 => closes.push(table.enter_close()),
+                    9 => {
+                        if let Some(mark) = closes.pop()
+                            && mark.0 <= table.touched.len()
+                        {
+                            table.close_held(mark);
+                        }
+                    }
                     _ => match open.pop() {
-                        Some(snapshot) if next(2) == 0 => table.rollback(snapshot),
+                        Some(snapshot) if next(2) == 0 => {
+                            table.rollback(snapshot);
+                            closes.retain(|mark| mark.0 <= table.touched.len());
+                        }
                         Some(snapshot) => {
                             drop(table.keep(snapshot));
                         }
@@ -1811,10 +2184,19 @@ mod tests {
                         (Open::Keep, table.resolve(ty)),
                         (Open::Default, table.default_open(ty)),
                         (Open::Key, table.key(ty)),
+                        (Open::Pick, table.pick_type(ty)),
                     ] {
                         let fresh = table.rebuild_in(ty, open, &mut Memo::default()).0;
                         assert_eq!(read, fresh, "seed {seed}, step {step}");
                     }
+                    let holds = table.holds_local(ty);
+                    let fresh_holds = table.holds_local_in(ty, &mut LocalMemo::default()).0;
+                    let direct_holds = table
+                        .open_roots(ty)
+                        .iter()
+                        .any(|&root| table.sets.root(root).of_local);
+                    assert_eq!(holds, fresh_holds, "holds memo seed {seed}, step {step}");
+                    assert_eq!(holds, direct_holds, "holds direct seed {seed}, step {step}");
                 }
             }
         }
@@ -2064,6 +2446,320 @@ mod tests {
             c.keep_snapshot(snapshot);
             let reported: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
             assert_eq!(reported, [Code::IntegerDoesNotFit]);
+        });
+    }
+
+    #[test]
+    fn int_of_a_pending_join_should_stay_open_to_f64() {
+        let mut table = Table::default();
+        let mark = table.enter_close();
+        let var = table.fresh(Kind::Int, at(0));
+        table.close_held(mark);
+        assert!(!table.closed_int(var));
+        assert!(table.unify(var, Type::F64).is_some());
+        assert_eq!(table.resolve(var), Type::F64);
+    }
+
+    #[test]
+    fn closed_int_should_not_unify_with_f64() {
+        let mut table = Table::default();
+        let mark = table.enter_close();
+        let var = table.fresh(Kind::Int, at(0));
+        table.mark_local(var);
+        table.close_held(mark);
+        assert!(table.closed_int(var));
+        assert!(table.unify(var, Type::F64).is_none());
+        assert!(table.closed_int(var));
+        assert!(table.unify(var, Type::I64).is_some());
+        assert_eq!(table.resolve(var), Type::I64);
+    }
+
+    #[test]
+    fn closed_int_should_unify_with_u8() {
+        let mut table = Table::default();
+        let mark = table.enter_close();
+        let var = table.fresh(Kind::Int, at(0));
+        table.literal(var, literal(at(0), 300));
+        table.mark_local(var);
+        table.close_held(mark);
+        assert!(table.closed_int(var));
+        let other = table.fresh(Kind::Int, at(1));
+        assert!(table.unify(var, other).is_some());
+        assert!(table.closed_int(other));
+        assert!(table.unify(other, Type::F64).is_none());
+        let ready = table
+            .unify(var, Type::U8)
+            .expect("closed Int should take u8");
+        assert_eq!(ready.len(), 1);
+        assert_eq!(table.resolve(var), Type::U8);
+        assert_eq!(table.resolve(other), Type::U8);
+    }
+
+    #[test]
+    fn int_of_an_open_join_should_stay_open_to_f64() {
+        let mut table = Table::default();
+        let mark = table.enter_close();
+        let var = table.fresh(Kind::Int, at(0));
+        table.mark_local(var);
+        assert!(table.holds_local(var));
+        assert!(!table.closed_int(var));
+        let snapshot = table.snapshot();
+        assert!(table.unify(var, Type::F64).is_some());
+        assert_eq!(table.resolve(var), Type::F64);
+        table.rollback(snapshot);
+        table.close_held(mark);
+        assert!(table.closed_int(var));
+        assert!(table.unify(var, Type::F64).is_none());
+    }
+
+    #[test]
+    fn pick_type_should_read_only_a_closed_int_as_i64() {
+        let mut table = Table::default();
+        let open_bare = table.fresh(Kind::Int, at(0));
+        let open_any = table.fresh(Kind::Any, at(1));
+        let mark = table.enter_close();
+        let closed = table.fresh(Kind::Int, at(2));
+        table.mark_local(closed);
+        table.close_held(mark);
+        let unclosed_local = table.fresh(Kind::Int, at(3));
+        table.mark_local(unclosed_local);
+        assert_eq!(table.pick_type(closed), Type::I64);
+        assert_eq!(table.pick_type(Type::array(closed)), Type::array(Type::I64));
+        assert_eq!(
+            table.pick_type(Type::optional(closed)),
+            Type::optional(Type::I64)
+        );
+        assert_eq!(table.pick_type(open_bare), open_bare);
+        assert_eq!(table.pick_type(unclosed_local), unclosed_local);
+        assert_eq!(table.pick_type(open_any), open_any);
+        assert_eq!(
+            table.pick_type(Type::array(open_bare)),
+            Type::array(open_bare)
+        );
+    }
+
+    #[test]
+    fn inner_close_should_not_close_its_parents_literal() {
+        let mut table = Table::default();
+        let outer = table.enter_close();
+        let parent = table.fresh(Kind::Int, at(0));
+        table.mark_local(parent);
+        let inner = table.enter_close();
+        let child = table.fresh(Kind::Int, at(1));
+        table.mark_local(child);
+        table.close_held(inner);
+        assert!(table.closed_int(child));
+        assert!(!table.closed_int(parent));
+        let snapshot = table.snapshot();
+        assert!(table.unify(parent, Type::F64).is_some());
+        table.rollback(snapshot);
+        table.close_held(outer);
+        assert!(table.closed_int(parent));
+        assert!(table.unify(parent, Type::F64).is_none());
+    }
+
+    #[test]
+    fn union_after_a_close_should_close_at_the_next() {
+        let mut table = Table::default();
+        let first = table.enter_close();
+        let local = table.fresh(Kind::Any, at(0));
+        table.mark_local(local);
+        table.close_held(first);
+        assert!(table.holds_local(local));
+        assert!(!table.closed_int(local));
+        let next = table.enter_close();
+        let lit = table.fresh(Kind::Int, at(1));
+        assert!(table.unify(local, lit).is_some());
+        assert!(!table.closed_int(local));
+        let snapshot = table.snapshot();
+        assert!(table.unify(local, Type::F64).is_some());
+        table.rollback(snapshot);
+        table.close_held(next);
+        assert!(table.closed_int(local));
+        assert!(table.closed_int(lit));
+        assert!(table.unify(local, Type::F64).is_none());
+        assert!(table.unify(local, Type::U8).is_some());
+    }
+
+    #[test]
+    fn bind_of_a_local_root_should_mark_its_parts() {
+        let mut table = Table::default();
+        let v1 = table.fresh(Kind::Any, at(0));
+        let v2 = table.fresh(Kind::Any, at(1));
+        table.mark_local(v1);
+        table.mark_local(v2);
+        let mark = table.enter_close();
+        let n1 = table.fresh(Kind::Int, at(2));
+        let n2 = table.fresh(Kind::Int, at(3));
+        // Bind with the local root on the left and on the right.
+        assert!(table.unify(v1, Type::optional(n1)).is_some());
+        assert!(table.unify(Type::array(n2), v2).is_some());
+        assert!(table.holds_local(n1));
+        assert!(table.holds_local(n2));
+        assert!(!table.closed_int(n1));
+        assert!(!table.closed_int(n2));
+        table.close_held(mark);
+        assert!(table.closed_int(n1));
+        assert!(table.closed_int(n2));
+        assert!(table.unify(n1, Type::F64).is_none());
+        assert!(table.unify(n2, Type::F64).is_none());
+    }
+
+    #[test]
+    fn rollback_should_take_back_the_local_mark() {
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Int, at(0));
+        let holder = table.fresh(Kind::Any, at(1));
+        table.mark_local(holder);
+        let inner = table.fresh(Kind::Int, at(2));
+        let snapshot = table.snapshot();
+        let mark = table.enter_close();
+        table.mark_local(a);
+        assert!(table.unify(holder, Type::optional(inner)).is_some());
+        assert!(table.holds_local(a));
+        assert!(table.holds_local(inner));
+        table.close_held(mark);
+        assert!(table.closed_int(a));
+        assert!(table.closed_int(inner));
+        table.rollback(snapshot);
+        assert!(!table.holds_local(a));
+        assert!(!table.holds_local(inner));
+        assert!(!table.closed_int(a));
+        assert!(!table.closed_int(inner));
+        // Closing now must not close `a` or `inner` because neither is held by a local.
+        let after = table.enter_close();
+        let other = table.fresh(Kind::Int, at(3));
+        assert!(table.unify(a, other).is_some());
+        table.close_held(after);
+        assert!(!table.closed_int(a));
+        // Marking `a` again must still work because the memo entry was rolled back too.
+        let again = table.enter_close();
+        table.mark_local(a);
+        table.close_held(again);
+        assert!(table.closed_int(a));
+    }
+
+    #[test]
+    fn carried_entries_should_close_at_their_join() {
+        let mut table = Table::default();
+        let local = table.fresh(Kind::Any, at(0));
+        table.mark_local(local);
+        let loop_mark = table.enter_close();
+        let stmt_mark = table.enter_close();
+        let val_mark = table.enter_close();
+        let lit = table.fresh(Kind::Int, at(1));
+        assert!(table.unify(local, lit).is_some());
+        let carried = table.take_touched(val_mark);
+        table.close_held(stmt_mark);
+        assert!(!table.closed_int(local));
+        let snapshot = table.snapshot();
+        assert!(table.unify(local, Type::F64).is_some());
+        table.rollback(snapshot);
+        table.push_touched(carried);
+        table.close_held(loop_mark);
+        assert!(table.closed_int(local));
+        assert!(table.unify(local, Type::F64).is_none());
+    }
+
+    #[test]
+    fn local_array_chain_should_walk_each_type_once_in_mark_local_and_holds_local() {
+        let measure = |n: usize| {
+            let mut table = Table::default();
+            let mut local_ty = table.fresh(Kind::Int, at(0));
+            let mut bare_ty = table.fresh(Kind::Int, at(1));
+            MARK_LOCAL_ENTRIES.set(0);
+            MARK_LOCAL_STEPS.set(0);
+            HOLDS_LOCAL_STEPS.set(0);
+            table.mark_local(local_ty);
+            assert!(table.holds_local(local_ty));
+            assert!(!table.holds_local(bare_ty));
+            for _ in 0..n {
+                local_ty = Type::array(local_ty);
+                bare_ty = Type::array(bare_ty);
+                table.mark_local(local_ty);
+                assert!(table.holds_local(local_ty));
+                assert!(!table.holds_local(bare_ty));
+            }
+            (
+                MARK_LOCAL_ENTRIES.get(),
+                MARK_LOCAL_STEPS.get(),
+                HOLDS_LOCAL_STEPS.get(),
+            )
+        };
+        let (a, b, c) = (measure(40), measure(80), measure(120));
+        crate::mir::tests::assert_near_linear_for("mark_local entries: ", a.0, b.0, c.0);
+        crate::mir::tests::assert_near_linear_for("mark_local steps: ", a.1, b.1, c.1);
+        crate::mir::tests::assert_near_linear_for("holds_local steps: ", a.2, b.2, c.2);
+    }
+
+    #[test]
+    fn open_pair_nest_should_read_close_held_entries_linearly() {
+        let measure = |k: usize| {
+            let mut pair = String::from("x");
+            for _ in 0..=k {
+                pair = format!("Pair(a: {pair}, b: 1)");
+            }
+            let src = format!(
+                "struct Pair<A, B> {{\n    a: A\n    b: B\n}}\nfn main() {{\n    let x = 1\n    let v = {pair}\n    let _first = v.a\n    print(v.b)\n}}\n"
+            );
+            CLOSE_HELD_ENTRIES.set(0);
+            let (_, ds) = crate::check::tests::checked(&src);
+            assert!(ds.is_empty(), "{ds:?}");
+            CLOSE_HELD_ENTRIES.get()
+        };
+        let (a, b, c) = (measure(10), measure(20), measure(30));
+        crate::mir::tests::assert_near_linear_for("close_held entries: ", a, b, c);
+    }
+
+    #[test]
+    fn closed_int_operand_beside_f64_should_fail_join_operands_without_panicking() {
+        let src = "fn main() {\n    let a = 1 + 1.5\n    let b = 1 + 2\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let ast::StmtKind::Let { init, .. } = &main.body.stmts[0].kind else {
+            panic!("the first statement should be `let`");
+        };
+        let ast::ExprKind::Binary {
+            lhs, rhs, op_span, ..
+        } = &init.kind
+        else {
+            panic!("the initializer should be binary");
+        };
+        with_checker(src, |c| {
+            let mark = c.table.enter_close();
+            let closed = c.table.fresh(Kind::Int, lhs.span);
+            c.table.mark_local(closed);
+            c.table.close_held(mark);
+            let mut values = [
+                Ok(tir::Expr::new(ExprKind::Int(1), closed, lhs.span)),
+                Ok(tir::Expr::new(ExprKind::Float(1.5), Type::F64, rhs.span)),
+            ];
+            let joined = c.join_operands(
+                super::super::join::JoinForm::Operator,
+                *op_span,
+                (&[lhs.as_ref(), rhs.as_ref()], &mut values),
+                None,
+                |_, _, _| None,
+            );
+            assert!(joined.is_err(), "closed Int beside f64 should fail join");
+            let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert!(codes.contains(&Code::Mismatch), "{codes:?}");
+            // A closed Int beside u8 still takes the fast path and unifies to u8.
+            let mut u8_values = [
+                Ok(tir::Expr::new(ExprKind::Int(1), closed, lhs.span)),
+                Ok(tir::Expr::new(ExprKind::Int(2), Type::U8, rhs.span)),
+            ];
+            let joined_u8 = c.join_operands(
+                super::super::join::JoinForm::Operator,
+                *op_span,
+                (&[lhs.as_ref(), rhs.as_ref()], &mut u8_values),
+                None,
+                |_, _, _| None,
+            );
+            assert_eq!(joined_u8.ok(), Some(Type::U8));
+            assert_eq!(c.table.resolve(closed), Type::U8);
         });
     }
 }

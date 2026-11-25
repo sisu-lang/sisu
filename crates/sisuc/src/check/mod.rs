@@ -546,6 +546,8 @@ struct LoopFrame {
     failed: Option<Reported>,
     /// Node IDs in `Body::break_stashes.nodes` whose stashed value holds a `break` for this loop.
     stashed: Vec<usize>,
+    /// Touched roots carried from this loop's `break` values to its join (rule J).
+    touched: Vec<u32>,
 }
 
 impl LoopFrame {
@@ -567,6 +569,7 @@ impl LoopFrame {
             bare: None,
             failed: None,
             stashed: Vec::new(),
+            touched: Vec::new(),
         }
     }
 }

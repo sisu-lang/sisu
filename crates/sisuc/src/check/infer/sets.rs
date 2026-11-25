@@ -19,6 +19,8 @@ pub(super) struct Root {
     pub(super) size: u32,
     pub(super) kind: Kind,
     pub(super) bound: Option<Type>,
+    /// A local without a written type holds this set.
+    pub(super) of_local: bool,
     /// A failed use reached the set: it reports nothing more.
     pub(super) poisoned: bool,
     /// `write_back` has dealt with the set.
@@ -48,6 +50,7 @@ impl Sets {
             size: 1,
             kind,
             bound: None,
+            of_local: false,
             poisoned: false,
             reported: false,
         });

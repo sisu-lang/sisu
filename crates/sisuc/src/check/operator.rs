@@ -256,13 +256,16 @@ impl Checker<'_> {
         // Operands of one closed number type and open `Int`s, as `i + 1`, join as they unify. A
         // literal that does not fit reports when its variable settles, as in the join.
         let closed = |ty: &Option<Type>| matches!(*ty, Some(Type::I64 | Type::U8 | Type::F64));
-        let int = |c: &Self, ty: &Option<Type>| {
+        let int = |c: &Self, ty: &Option<Type>, target: Type| {
             ty.is_some_and(|ty| {
-                matches!(ty.kind(), TypeKind::Infer(_)) && c.table.default_open(ty) == Type::I64
+                matches!(ty.kind(), TypeKind::Infer(_))
+                    && c.table.default_open(ty) == Type::I64
+                    && (target != Type::F64 || !c.table.closed_int(ty))
             })
         };
         if let Some(Some(target)) = (types.iter().find(|ty| closed(ty))).or_else(|| types.first())
-            && (types.iter()).all(|ty| (*ty == Some(*target) && closed(ty)) || int(self, ty))
+            && (types.iter())
+                .all(|ty| (*ty == Some(*target) && closed(ty)) || int(self, ty, *target))
         {
             for ty in (types.iter().flatten()).filter(|ty| *ty != target) {
                 let unified = self.unify(*ty, *target);
@@ -776,7 +779,7 @@ impl Checker<'_> {
     /// side that waits for a type to pick its method (`id(s.name())`) takes a closed `beside` as
     /// its type, which picks the method. Any other side is as `beside_closed` says.
     fn beside_side(&mut self, e: &ast::Expr, beside: Option<Type>) -> Expectation {
-        match beside.map(|ty| self.table.resolve(ty)) {
+        match beside.map(|ty| self.table.pick_type(ty)) {
             Some(ty) if !ty.holds_infer() && self.waits_for_pick(e) => {
                 Expectation::Required(ty, Origin::None)
             }

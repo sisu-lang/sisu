@@ -1735,6 +1735,18 @@ fn loop_three_operators_deep_should_join_as_its_break_value() {
 }
 
 #[test]
+fn pending_join_should_keep_its_literal_open() {
+    // GIVEN integer literals whose own join is still open beside an `f64`
+    // WHEN each program is checked
+    // THEN each is valid because no local holds those literals
+    body_rows(&[
+        ("let s: f64 = loop { if c { break 1 }; break 2.5 }", &[]),
+        ("let s: f64 = 1 + (1 + (1 + loop { break 1 }))", &[]),
+        ("let t: f64 = { if c { 1 } else { 2.5 } }", &[]),
+    ]);
+}
+
+#[test]
 fn bare_break_should_require_a_unit_of_each_break_value() {
     // GIVEN loops with a bare `break` beside a `break` with a value that is not a `unit`
     // WHEN each is checked

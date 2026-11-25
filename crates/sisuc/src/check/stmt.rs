@@ -423,6 +423,7 @@ impl Checker<'_> {
                     ty.is_none().then_some(name.span),
                 ));
                 self.body.failed_let = matches!(declared, Some(None)).then_some(init.span);
+                let close_mark = ty.is_none().then(|| self.table.enter_close());
                 let init = match ty.as_ref().zip(declared) {
                     Some((ty, declared)) => {
                         // The label at the written type names an alias as the message does.
@@ -444,6 +445,9 @@ impl Checker<'_> {
                 // `let _ = e` binds nothing: the value is an expression statement, which
                 // codegen releases at once.
                 if name.name.as_str() == "_" {
+                    if let Some(mark) = close_mark {
+                        self.table.close_held(mark);
+                    }
                     return init.map(tir::Stmt::Expr).map_err(unit);
                 }
                 // A declared type that does not resolve (`Error`) binds no type. A declared
@@ -464,6 +468,9 @@ impl Checker<'_> {
                 // The initializer names the root as it was before this `let`.
                 let copy = mutable.and_then(|_| self.copy_of(init_expr, name.name));
                 let local = self.declare(name, ty, kind, *mutable);
+                if let Some(mark) = close_mark {
+                    self.table.close_held(mark);
+                }
                 if let Some(binding) = self
                     .body
                     .scopes
@@ -1565,6 +1572,8 @@ impl Checker<'_> {
                 frame.expected,
             ))
         };
+        // Carried `break` entries join this loop's close segment after its own join runs.
+        self.table.push_touched(std::mem::take(&mut frame.touched));
         #[cfg(test)]
         if !frame.crossed {
             let count = (values.iter().zip(converted_before))
@@ -1769,7 +1778,12 @@ impl Checker<'_> {
             });
             self.body.break_stashes.active.push(id);
         }
+        let carry_mark = slot.map(|_| self.table.enter_close());
         let checked = self.expr(v, expected);
+        if let Some(mark) = carry_mark {
+            let carried = self.table.take_touched(mark);
+            self.frame(target).touched.extend(carried);
+        }
         if slot.is_some() {
             self.body.break_stashes.active.pop();
         }
@@ -1943,6 +1957,9 @@ impl Checker<'_> {
                 at: name.span,
                 optional: self.alias_names_option(name.name),
             });
+        }
+        if let Some(ty) = ty {
+            self.table.mark_local(ty);
         }
         self.insert_local(name, ty, kind, keyword)
     }

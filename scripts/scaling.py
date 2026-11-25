@@ -290,6 +290,12 @@ def open_pair_nest(k: int) -> str:
     )
 
 
+def local_array_chain(k: int) -> str:
+    """Return a program with `let x0 = 1`, then `k + 1` `let x_i = [x_{i-1}]` bindings."""
+    lets = "".join(f"    let x{tag(i)} = [x{tag(i - 1)}]\n" for i in range(1, k + 2))
+    return f"fn main() {{\n    let x{tag(0)} = 1\n{lets}    print(x{tag(k + 1)}.len())\n}}\n"
+
+
 def unannotated_array_with_none(k: int) -> str:
     """Return a program with an array literal of `k + 1` `u8` locals and a `None`, with no type."""
     elements = ", ".join(["x"] * (k + 1) + ["None"])
@@ -830,6 +836,7 @@ SHAPES = {
     "unannotated array with None": (1000, unannotated_array_with_none),
     "open let chain": (250, open_let_chain),
     "open pair nest": (24, open_pair_nest),
+    "local array chain": (24, local_array_chain),
 }
 
 

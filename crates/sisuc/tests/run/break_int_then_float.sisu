@@ -1,0 +1,30 @@
+// GIVEN loops whose earlier `break` holds an integer literal and whose later `break` is an `f64`
+// WHEN each loop runs under both conditions
+// THEN the integer literal joins as an `f64` and prints the expected values
+fn pick(c: bool) -> f64 {
+    let m = loop {
+        if c {
+            break 1
+        }
+        break 2.5
+    }
+    m
+}
+
+fn mean(total: f64, n: i64) -> f64 {
+    loop {
+        if n == 0 {
+            break 0
+        }
+        break total / f64(n)
+    }
+}
+
+fn main() {
+    let t = [1].len() == 1
+    let f = [1].len() == 2
+    print(pick(t)) // 1.0
+    print(pick(f)) // 2.5
+    print(mean(10.0, 0)) // 0.0
+    print(mean(10.0, 4)) // 2.5
+}

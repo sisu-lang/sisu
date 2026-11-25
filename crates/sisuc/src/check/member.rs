@@ -983,6 +983,7 @@ impl Checker<'_> {
         // Whether a result is unknown, so that its candidate may return anything the others do.
         let open = rets.contains(&None);
         if let Some(expected) = expected.ty().filter(|_| !open) {
+            let expected = self.table.pick_type(expected);
             let matching = |want: Type| {
                 let mut hits = candidate_results(rets).filter(|&(_, ret)| ret == Some(want));
                 let first = hits.next().map(|(i, _)| i);
