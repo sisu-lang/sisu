@@ -985,6 +985,22 @@ impl Table {
         !roots.is_empty() && (roots.iter()).all(|&root| self.sets.root(root).poisoned)
     }
 
+    /// Binds each open `Int` or `Integer` root of `ty` that accepts `target` to `target`. Returns
+    /// whether at least one root bound. Intended for rolled-back probe snapshots.
+    pub(super) fn bind_open_ints(&mut self, ty: Type, target: Type) -> bool {
+        let mut changed = false;
+        for root in self.open_roots(ty) {
+            if matches!(self.sets.root(root).kind, Kind::Int | Kind::Integer)
+                && self
+                    .unify(Type::intern(TypeKind::Infer(InferId(root))), target)
+                    .is_some()
+            {
+                changed = true;
+            }
+        }
+        changed
+    }
+
     fn poison_root(&mut self, root: u32) {
         let known = self.sets.root(root);
         if !known.poisoned {
@@ -3637,6 +3653,64 @@ mod tests {
                         );
                     }
                 }
+            });
+        }
+    }
+
+    #[test]
+    fn operator_dispatch_should_settle_open_local_int_when_u8_lacks_same_dispatch() {
+        let rows = [
+            (
+                "generic conformance with i64-only bound",
+                "interface MyTrait {\n    fn tag(self) -> i64\n}\n\
+                 class Wrap<T> {\n    x: T\n}\n\
+                 extend Wrap<i64>: MyTrait {\n    fn tag(self) -> i64 { self.x }\n}\n\
+                 class Box<T> {\n    v: T\n}\n\
+                 extend<T: MyTrait> Box<T>: Eq {\n    fn eq(self, other: Box<T>) -> bool {\n        self.v.tag() == other.v.tag()\n    }\n}\n",
+                "let _c = Box(v: Wrap(x: n)) == Box(v: Wrap(x: 5))\n    let _b: u8 = n",
+            ),
+            (
+                "generated conformance with i64-only element",
+                "class Inner<T> {\n    x: T\n}\n\
+                 extend Inner<i64>: Eq {\n    fn eq(self, other: Inner<i64>) -> bool {\n        self.x == other.x\n    }\n}\n",
+                "let _c = [Inner(x: n)] == [Inner(x: 5)]\n    let _b: u8 = n",
+            ),
+            (
+                "separate exact conformances for i64 and u8",
+                "class Box<T> {\n    v: T\n}\n\
+                 extend Box<i64>: Eq {\n    fn eq(self, other: Box<i64>) -> bool {\n        self.v == other.v\n    }\n}\n\
+                 extend Box<u8>: Eq {\n    fn eq(self, other: Box<u8>) -> bool {\n        self.v == other.v\n    }\n}\n",
+                "let _c = Box(v: n) == Box(v: 5)\n    let _b: u8 = n",
+            ),
+        ];
+        let span = Span::new(0, 1);
+        for (label, decls, body) in rows {
+            let main_src = format!("fn main() {{\n    {body}\n}}\n");
+            let program = parse_ok(&main_src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("{label}: the program should start with `main`");
+            };
+            super::super::tests::joins::with_params(decls, "", |c, _| {
+                c.body.scopes.push(FxHashMap::default());
+                let mut local_n = Type::UNIT;
+                declare_open(
+                    c,
+                    "n",
+                    |t| {
+                        let mark = t.enter_close();
+                        local_n = t.fresh(Kind::Int, span);
+                        t.mark_local(local_n);
+                        t.close_held(mark);
+                        local_n
+                    },
+                    false,
+                    span,
+                );
+
+                drop(c.block(&main.body, Expectation::None));
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert_eq!(codes, vec![Code::Mismatch], "{label}");
+                assert_eq!(c.table.resolve(local_n), Type::I64, "{label}");
             });
         }
     }

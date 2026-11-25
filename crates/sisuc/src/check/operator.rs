@@ -422,33 +422,71 @@ impl Checker<'_> {
     }
 
     /// `operation`, reading open `Int` or `Integer` variables as `i64` for lookup while keeping
-    /// open type arguments on a written conformance.
+    /// open type arguments only when every numeric alternative gives the same dispatch.
     fn operator_dispatch(&mut self, ty: Type, interface: tir::InterfaceId) -> Operation {
         if ty.holds_infer() {
             let closed = self.table.default_open(ty);
             if !closed.holds_infer() {
-                return match self.operation(closed, interface) {
-                    Operation::Run(Dispatch::Method { func, types }) => {
-                        if let Some((_, open_types)) = crate::conformance::find(
-                            &self.conformances,
-                            interface,
-                            ty,
-                            TypeArgs::NONE,
-                        ) {
-                            Operation::Run(Dispatch::Method {
-                                func,
-                                types: open_types,
-                            })
-                        } else {
-                            let _ = self.unify(ty, closed);
-                            Operation::Run(Dispatch::Method { func, types })
-                        }
-                    }
-                    other => other,
+                let op = self.operation(closed, interface);
+                let Operation::Run(dispatch) = op else {
+                    return op;
                 };
+                if self.same_dispatch_for_alternatives(ty, interface, dispatch) {
+                    return match dispatch {
+                        Dispatch::Generated => Operation::Run(Dispatch::Generated),
+                        Dispatch::Method { func, .. } => {
+                            if let Some((_, open_types)) = crate::conformance::find(
+                                &self.conformances,
+                                interface,
+                                ty,
+                                TypeArgs::NONE,
+                            ) {
+                                Operation::Run(Dispatch::Method {
+                                    func,
+                                    types: open_types,
+                                })
+                            } else {
+                                let _ = self.unify(ty, closed);
+                                Operation::Run(dispatch)
+                            }
+                        }
+                    };
+                }
+                let _ = self.unify(ty, closed);
+                return Operation::Run(dispatch);
             }
         }
         self.operation(ty, interface)
+    }
+
+    /// Whether binding each open `Int` or `Integer` root of `ty` to `u8` gives `closed_dispatch`.
+    /// Checks `f64` too when an unclosed `Int` accepts it.
+    fn same_dispatch_for_alternatives(
+        &mut self,
+        ty: Type,
+        interface: tir::InterfaceId,
+        closed_dispatch: Dispatch,
+    ) -> bool {
+        for alt in [Type::U8, Type::F64] {
+            let snap = self.table.snapshot();
+            let changed = self.table.bind_open_ints(ty, alt);
+            let same = !changed || {
+                let alt_ty = self.table.default_open(ty);
+                match (closed_dispatch, self.operation(alt_ty, interface)) {
+                    (Dispatch::Generated, Operation::Run(Dispatch::Generated)) => true,
+                    (
+                        Dispatch::Method { func: a, .. },
+                        Operation::Run(Dispatch::Method { func: b, .. }),
+                    ) => a == b,
+                    _ => false,
+                }
+            };
+            self.table.rollback(snap);
+            if !same {
+                return false;
+            }
+        }
+        true
     }
 
     /// `lhs op rhs`. A logic operator holds each side to `bool`. A number operator joins its two
