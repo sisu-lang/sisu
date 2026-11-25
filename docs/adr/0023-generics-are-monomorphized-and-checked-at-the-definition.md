@@ -160,3 +160,5 @@ The roadmap lists both under "Open decisions". Nothing here rules them out.
   adding `where` later breaks no program.
 
 Note (2026-11-16, ADR 0052): type arguments also come from the other members of a join, as `main` already does; a generic body is still checked once, at its definition.
+
+Note (2026-11-25, ADR 0053): type arguments also come from later uses in the body. A closed `Int` reads as `i64` for the pick of a method that two interfaces declare.

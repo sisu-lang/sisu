@@ -860,8 +860,9 @@ _Avoid_: unify, merge, anchor
 
 **Expected type**:
 The type that the context asks of an expression. It is required: a mismatch is
-an error. A literal without an expected type takes its type from its *join*. A
-poisoned context asks for nothing, and a mistake that follows from it waits.
+an error. A literal without an expected type takes its type from its *join*,
+and from later uses. A poisoned context asks for nothing, and a mistake that
+follows from it waits.
 
 **Origin**:
 The declaration, earlier value or language rule that makes a context require a
