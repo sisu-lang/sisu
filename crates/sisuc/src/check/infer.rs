@@ -2713,7 +2713,53 @@ mod tests {
 
     #[test]
     fn closed_int_operand_beside_f64_should_fail_join_operands_without_panicking() {
-        let src = "fn main() {\n    let a = 1 + 1.5\n    let b = 1 + 2\n}\n";
+        let src = "fn main() {\n    let a = 1 + 1.5\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let ast::StmtKind::Let { init, .. } = &main.body.stmts[0].kind else {
+            panic!("the first statement should be `let`");
+        };
+        let ast::ExprKind::Binary {
+            lhs, rhs, op_span, ..
+        } = &init.kind
+        else {
+            panic!("the initializer should be binary");
+        };
+        for closed_first in [true, false] {
+            with_checker(src, |c| {
+                let mark = c.table.enter_close();
+                let closed = c.table.fresh(Kind::Int, lhs.span);
+                c.table.mark_local(closed);
+                c.table.close_held(mark);
+                let int_val = tir::Expr::new(ExprKind::Int(1), closed, lhs.span);
+                let float_val = tir::Expr::new(ExprKind::Float(1.5), Type::F64, rhs.span);
+                let (exprs, mut values) = if closed_first {
+                    ([lhs.as_ref(), rhs.as_ref()], [Ok(int_val), Ok(float_val)])
+                } else {
+                    ([rhs.as_ref(), lhs.as_ref()], [Ok(float_val), Ok(int_val)])
+                };
+                let joined = c.join_operands(
+                    super::super::join::JoinForm::Operator,
+                    *op_span,
+                    (&exprs, &mut values),
+                    None,
+                    |_, _, _| None,
+                );
+                assert!(
+                    joined.is_err(),
+                    "closed Int beside f64 (closed_first={closed_first}) should fail join"
+                );
+                let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert!(codes.contains(&Code::Mismatch), "{codes:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn closed_int_operand_beside_u8_should_unify_in_join_operands() {
+        let src = "fn main() {\n    let a = 1 + 2\n}\n";
         let program = parse_ok(src);
         let Some(ast::Item::Function(main)) = program.items.first() else {
             panic!("the program should start with `main`");
@@ -2734,7 +2780,7 @@ mod tests {
             c.table.close_held(mark);
             let mut values = [
                 Ok(tir::Expr::new(ExprKind::Int(1), closed, lhs.span)),
-                Ok(tir::Expr::new(ExprKind::Float(1.5), Type::F64, rhs.span)),
+                Ok(tir::Expr::new(ExprKind::Int(2), Type::U8, rhs.span)),
             ];
             let joined = c.join_operands(
                 super::super::join::JoinForm::Operator,
@@ -2743,23 +2789,474 @@ mod tests {
                 None,
                 |_, _, _| None,
             );
-            assert!(joined.is_err(), "closed Int beside f64 should fail join");
-            let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
-            assert!(codes.contains(&Code::Mismatch), "{codes:?}");
-            // A closed Int beside u8 still takes the fast path and unifies to u8.
-            let mut u8_values = [
-                Ok(tir::Expr::new(ExprKind::Int(1), closed, lhs.span)),
-                Ok(tir::Expr::new(ExprKind::Int(2), Type::U8, rhs.span)),
-            ];
-            let joined_u8 = c.join_operands(
-                super::super::join::JoinForm::Operator,
-                *op_span,
-                (&[lhs.as_ref(), rhs.as_ref()], &mut u8_values),
-                None,
-                |_, _, _| None,
-            );
-            assert_eq!(joined_u8.ok(), Some(Type::U8));
+            assert_eq!(joined.ok(), Some(Type::U8));
             assert_eq!(c.table.resolve(closed), Type::U8);
         });
+    }
+
+    fn test_ident(name: &str, span: Span) -> ast::Ident {
+        ast::Ident {
+            name: crate::symbol::Symbol::intern(name),
+            span,
+        }
+    }
+
+    fn declare_open(
+        c: &mut Checker<'_>,
+        name: &str,
+        make: impl FnOnce(&mut Table) -> Type,
+        mutable: bool,
+        span: Span,
+    ) -> Type {
+        let ident = test_ident(name, span);
+        let kind = if mutable {
+            super::super::BindingKind::Var
+        } else {
+            super::super::BindingKind::Let
+        };
+        let mark = c.table.enter_close();
+        let ty = make(&mut c.table);
+        let _ = c.declare(&ident, Some(ty), kind, mutable.then_some(span));
+        c.table.close_held(mark);
+        ty
+    }
+
+    #[test]
+    fn compound_assign_should_close_a_local_int_and_drain_touched() {
+        let src = "fn main() {\n    n += 1\n    v[0] += 1\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let n_span = nth(src, "n", 1);
+        let v_span = nth(src, "v", 0);
+        with_checker(src, |c| {
+            c.body.scopes.push(FxHashMap::default());
+            let any_n = declare_open(c, "n", |t| t.fresh(Kind::Any, n_span), true, n_span);
+            let mut any_v = Type::UNIT;
+            declare_open(
+                c,
+                "v",
+                |t| {
+                    any_v = t.fresh(Kind::Any, v_span);
+                    Type::array(any_v)
+                },
+                true,
+                v_span,
+            );
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+
+            drop(c.block(&main.body, Expectation::None));
+            assert!(
+                c.diagnostics.is_empty(),
+                "{:?}",
+                c.diagnostics
+                    .iter()
+                    .map(Diagnostic::code)
+                    .collect::<Vec<_>>()
+            );
+            assert!(
+                c.table.closed_int(any_n),
+                "name compound assign should close the local Int root"
+            );
+            assert!(
+                c.table.closed_int(any_v),
+                "indexed compound assign should close the local Int root"
+            );
+            assert!(c.table.unify(any_n, Type::F64).is_none());
+            assert!(c.table.unify(any_v, Type::F64).is_none());
+            assert_eq!(
+                c.table.touched,
+                Vec::<u32>::new(),
+                "compound assign should drain touched entries"
+            );
+        });
+    }
+
+    #[test]
+    fn operand_and_close_should_close_a_local_int_and_drain_touched() {
+        let src = "fn main() {\n    let a = if c { 1 } else { 2 }\n    let b = 1\n    v[0] = [if c { 1 } else { 2 }; { let f: f64 = v[0][0]; 3 }]\n    o = Some(if c { 1 } else { 2 })\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let ast::StmtKind::Let { init: if_expr, .. } = &main.body.stmts[0].kind else {
+            panic!("the first statement should be `let`");
+        };
+        let ast::StmtKind::Let { init: lit_expr, .. } = &main.body.stmts[1].kind else {
+            panic!("the second statement should be `let`");
+        };
+        let span = Span::new(0, 1);
+        with_checker(src, |c| {
+            c.body.scopes.push(FxHashMap::default());
+            declare_open(c, "c", |_| Type::BOOL, false, span);
+            let mark = c.table.enter_close();
+            let local_a = c.table.fresh(Kind::Any, span);
+            c.table.mark_local(local_a);
+            c.table.close_held(mark);
+            let (checked, mismatched) =
+                c.operand(if_expr, Expectation::Required(local_a, Origin::None));
+            assert!(checked.is_ok() && !mismatched);
+            assert!(
+                c.table.closed_int(local_a),
+                "operand should close an unmarked Int unified with a local Any"
+            );
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+
+            // Direct `settled` / `close` call outside `operand`.
+            let mark = c.table.enter_close();
+            let local_b = c.table.fresh(Kind::Any, span);
+            c.table.mark_local(local_b);
+            let unmarked_int = c.table.fresh(Kind::Int, lit_expr.span);
+            c.table.close_held(mark);
+            let lit_tir = tir::Expr::new(ExprKind::Int(1), unmarked_int, lit_expr.span);
+            let (settled, mismatched) = c.settled(
+                lit_expr,
+                Ok(lit_tir),
+                Expectation::Required(local_b, Origin::None),
+            );
+            assert!(settled.is_ok() && !mismatched);
+            assert!(
+                c.table.closed_int(local_b),
+                "direct settled should close an unmarked Int unified with a local Any"
+            );
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+
+            // `array_fill` closes the element before checking the length expression.
+            let mut local_c = Type::UNIT;
+            let mut local_d = Type::UNIT;
+            declare_open(
+                c,
+                "v",
+                |t| {
+                    local_c = t.fresh(Kind::Any, span);
+                    Type::array(Type::array(local_c))
+                },
+                true,
+                span,
+            );
+            declare_open(
+                c,
+                "o",
+                |t| {
+                    local_d = t.fresh(Kind::Any, span);
+                    Type::optional(local_d)
+                },
+                true,
+                span,
+            );
+            let fill_block = ast::Block {
+                stmts: vec![main.body.stmts[2].clone()],
+                span: main.body.stmts[2].span,
+            };
+            drop(c.block(&fill_block, Expectation::None));
+            assert!(
+                c.table.closed_int(local_c),
+                "array fill should close its element before checking len"
+            );
+            let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert_eq!(codes, [Code::Mismatch]);
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+
+            // `Some(...)` settles its payload against a local optional root.
+            let some_block = ast::Block {
+                stmts: vec![main.body.stmts[3].clone()],
+                span: main.body.stmts[3].span,
+            };
+            drop(c.block(&some_block, Expectation::None));
+            assert!(
+                c.table.closed_int(local_d),
+                "Some should close an unmarked Int unified with a local optional payload"
+            );
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+        });
+    }
+
+    #[test]
+    fn break_value_should_keep_a_local_int_open_under_a_bare_variable() {
+        let src = "fn main() {\n    a = loop {\n        if c {\n            break v[0] + 1\n        }\n        break 2.5\n    }\n    o = loop {\n        if c {\n            break v2[0] + 1\n        }\n        break 2.5\n    }\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let span = Span::new(0, 1);
+        with_checker(src, |c| {
+            c.body.scopes.push(FxHashMap::default());
+            declare_open(c, "c", |_| Type::BOOL, false, span);
+            let mut any_v = Type::UNIT;
+            let mut any_v2 = Type::UNIT;
+            let mut any_o = Type::UNIT;
+            declare_open(
+                c,
+                "v",
+                |t| {
+                    any_v = t.fresh(Kind::Any, span);
+                    Type::array(any_v)
+                },
+                true,
+                span,
+            );
+            let any_a = declare_open(c, "a", |t| t.fresh(Kind::Any, span), true, span);
+            declare_open(
+                c,
+                "v2",
+                |t| {
+                    any_v2 = t.fresh(Kind::Any, span);
+                    Type::array(any_v2)
+                },
+                true,
+                span,
+            );
+            declare_open(
+                c,
+                "o",
+                |t| {
+                    any_o = t.fresh(Kind::Any, span);
+                    Type::optional(any_o)
+                },
+                true,
+                span,
+            );
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+
+            drop(c.block(&main.body, Expectation::None));
+            assert!(
+                c.diagnostics.is_empty(),
+                "{:?}",
+                c.diagnostics
+                    .iter()
+                    .map(Diagnostic::code)
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(c.table.resolve(any_v), Type::F64);
+            assert_eq!(c.table.resolve(any_a), Type::F64);
+            assert_eq!(c.table.resolve(any_v2), Type::F64);
+            assert_eq!(c.table.resolve(any_o), Type::F64);
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+        });
+    }
+
+    #[test]
+    fn mark_local_should_not_touch_an_already_local_root() {
+        let mut table = Table::default();
+        let mark = table.enter_close();
+        let local = table.fresh(Kind::Any, at(0));
+        let other = table.fresh(Kind::Any, at(1));
+        table.mark_local(local);
+        assert!(table.unify(other, local).is_some());
+        table.close_held(mark);
+        assert_eq!(table.touched, Vec::<u32>::new());
+
+        // `other` is not in `local_marked`, while its union root already has `of_local == true`.
+        table.mark_local(other);
+        assert_eq!(
+            table.touched,
+            Vec::<u32>::new(),
+            "mark_local should not push an already-local root to touched"
+        );
+    }
+
+    #[test]
+    fn for_while_let_and_let_else_bindings_should_close_before_later_code() {
+        let src = "fn main() {\n    for y in xs {\n        let f: f64 = y\n    }\n    while let y = opt_w {\n        let f: f64 = y\n    }\n    let y = opt_e else {\n        return\n    }\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let span = Span::new(0, 1);
+        with_checker(src, |c| {
+            c.body.scopes.push(FxHashMap::default());
+            c.body.ret = Some(Type::UNIT);
+            // Insert unmarked `Int` roots so the scrutinees mimic stage-2 open expressions.
+            let mark = c.table.enter_close();
+            let for_int = c.table.fresh(Kind::Int, span);
+            let while_int = c.table.fresh(Kind::Int, span);
+            let else_int = c.table.fresh(Kind::Int, span);
+            c.table.close_held(mark);
+            c.insert_local(
+                &test_ident("xs", span),
+                Some(Type::array(for_int)),
+                super::super::BindingKind::Let,
+                None,
+            );
+            c.insert_local(
+                &test_ident("opt_w", span),
+                Some(Type::optional(while_int)),
+                super::super::BindingKind::Let,
+                None,
+            );
+            c.insert_local(
+                &test_ident("opt_e", span),
+                Some(Type::optional(else_int)),
+                super::super::BindingKind::Let,
+                None,
+            );
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+
+            drop(c.block(&main.body, Expectation::None));
+            assert!(
+                c.table.closed_int(for_int),
+                "for binding should close before its body runs"
+            );
+            assert!(
+                c.table.closed_int(while_int),
+                "while let binding should close before its body runs"
+            );
+            assert!(
+                c.table.closed_int(else_int),
+                "let else binding should close before later statements run"
+            );
+            let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert_eq!(codes, [Code::Mismatch, Code::Mismatch]);
+            assert_eq!(
+                c.table.touched,
+                Vec::<u32>::new(),
+                "for, while let and let else should drain touched"
+            );
+        });
+    }
+
+    fn declare_any_array(c: &mut Checker<'_>, name: &str, mutable: bool, span: Span) -> Type {
+        let mut elem = Type::UNIT;
+        declare_open(
+            c,
+            name,
+            |t| {
+                elem = t.fresh(Kind::Any, span);
+                Type::array(elem)
+            },
+            mutable,
+            span,
+        );
+        elem
+    }
+
+    #[test]
+    fn loop_break_should_carry_touched_roots_to_the_loop_join() {
+        let src = "fn main() {\n    let a = loop {\n        if c {\n            break v1[0] + 1\n        }\n        break 2.5\n    }\n    let b = loop {\n        if c {\n            break v2[0] + 1\n        }\n    }\n    if c {\n        break v3[0] + 1\n    }\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let ast::StmtKind::Let {
+            init: second_loop, ..
+        } = &main.body.stmts[1].kind
+        else {
+            panic!("the second statement should be `let`");
+        };
+        let span = Span::new(0, 1);
+        with_checker(src, |c| {
+            c.body.scopes.push(FxHashMap::default());
+            declare_open(c, "c", |_| Type::BOOL, false, span);
+            let any_v1 = declare_any_array(c, "v1", false, span);
+            let any_v2 = declare_any_array(c, "v2", false, span);
+            let any_v3 = declare_any_array(c, "v3", false, span);
+
+            // First loop fails if `take_touched` is deleted from `break_value`.
+            let first = ast::Block {
+                stmts: vec![main.body.stmts[0].clone()],
+                span: main.body.stmts[0].span,
+            };
+            drop(c.block(&first, Expectation::None));
+            assert!(
+                c.diagnostics.is_empty(),
+                "{:?}",
+                c.diagnostics
+                    .iter()
+                    .map(Diagnostic::code)
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(c.table.resolve(any_v1), Type::F64);
+
+            // Second loop uses an open `Required` target so `close_join` keeps `Int` open, and
+            // fails if `push_touched` is deleted from `loop_expr`.
+            let mark = c.table.enter_close();
+            let target = c.table.fresh(Kind::Any, span);
+            c.table.close_held(mark);
+            let checked = c.expr(second_loop, Expectation::Required(target, Origin::None));
+            assert!(checked.is_ok());
+            assert!(
+                c.diagnostics.is_empty(),
+                "{:?}",
+                c.diagnostics
+                    .iter()
+                    .map(Diagnostic::code)
+                    .collect::<Vec<_>>()
+            );
+            assert!(
+                c.table.closed_int(any_v2),
+                "loop_expr should close carried break entries at its join"
+            );
+
+            // Inside an open loop frame, `break` carries its touched root instead of closing it.
+            let frame = super::super::LoopFrame::new(
+                super::super::LoopKind::Loop,
+                span,
+                None,
+                Expectation::None,
+            );
+            c.body.loops.push(super::super::LoopContext::Body(frame));
+            let third = ast::Block {
+                stmts: vec![main.body.stmts[2].clone()],
+                span: main.body.stmts[2].span,
+            };
+            drop(c.block(&third, Expectation::None));
+            assert!(
+                !c.table.closed_int(any_v3),
+                "break statement should keep its local Int open until loop_expr finishes"
+            );
+            let Some(super::super::LoopContext::Body(frame)) = c.body.loops.pop() else {
+                panic!("the test loop frame should sit on the stack");
+            };
+            assert_ne!(
+                frame.touched,
+                Vec::<u32>::new(),
+                "break_value should carry touched roots on the loop frame"
+            );
+        });
+    }
+
+    #[test]
+    fn rollback_should_undo_take_touched_and_push_touched() {
+        let mut table = Table::default();
+        let setup = table.enter_close();
+        let a = table.fresh(Kind::Int, at(0));
+        let b = table.fresh(Kind::Int, at(1));
+        table.close_held(setup);
+        assert_eq!(table.touched, Vec::<u32>::new());
+
+        let mark = table.enter_close();
+        table.mark_local(a);
+        assert_eq!(table.touched.len(), 1);
+
+        let snap = table.snapshot();
+        let taken = table.take_touched(mark);
+        assert_eq!(taken.len(), 1);
+        assert_eq!(table.touched, Vec::<u32>::new());
+        table.mark_local(b);
+        table.push_touched(taken);
+        assert_eq!(table.touched.len(), 2);
+
+        table.rollback(snap);
+        assert_eq!(table.touched.len(), 1);
+        assert!(!table.holds_local(b));
+        table.close_held(mark);
+        assert!(table.closed_int(a));
+        assert!(!table.closed_int(b));
+        assert_eq!(table.touched, Vec::<u32>::new());
+
+        // Rollback of `push_touched` alone removes only the pushed entries.
+        let carry_mark = table.enter_close();
+        let c = table.fresh(Kind::Int, at(2));
+        table.mark_local(c);
+        let carried = table.take_touched(carry_mark);
+        assert_eq!(table.touched, Vec::<u32>::new());
+        let push_snap = table.snapshot();
+        table.push_touched(carried);
+        assert_ne!(table.touched, Vec::<u32>::new());
+        table.rollback(push_snap);
+        assert_eq!(table.touched, Vec::<u32>::new());
+        table.close_held(carry_mark);
+        assert!(!table.closed_int(c));
     }
 }
