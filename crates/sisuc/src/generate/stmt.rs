@@ -78,10 +78,14 @@ pub(crate) struct Jumps {
     loops: Vec<Target>,
 }
 
+/// Whether the generator emits stage 2 open-`let` forms.
+pub(super) const STAGE_2_FORMS: bool = false;
+
 #[derive(Clone, Copy)]
 enum Rule {
     Print,
     Let,
+    OpenLet,
     Discard,
     Inexact,
     Assign,
@@ -194,6 +198,9 @@ impl Gen<'_> {
 
     pub(crate) fn stmt(&mut self) {
         let mut rules = vec![Rule::Print, Rule::Let, Rule::Discard, Rule::Inexact];
+        if STAGE_2_FORMS && self.fuel >= 1 {
+            rules.push(Rule::OpenLet);
+        }
         if self.scope.vars.iter().any(assignable) {
             rules.push(Rule::Assign);
         }
@@ -422,6 +429,7 @@ impl Gen<'_> {
                 self.w.text(")");
             }
             Rule::Let => self.let_stmt(),
+            Rule::OpenLet => self.open_let(),
             Rule::Discard => {
                 self.w.text("let _ = ");
                 let ty = self.bare_type();
@@ -541,6 +549,31 @@ impl Gen<'_> {
             ty = Ty::Array(Box::new(Ty::Optional(Box::new(ty))));
         }
         self.let_typed(ty, mutable);
+    }
+
+    /// Declares `let v = <open value>` without a type and settles `v` with a required-type use.
+    fn open_let(&mut self) {
+        if !self.spend(1) {
+            return;
+        }
+        let ty = match self.pick(3) {
+            0 => Ty::Optional(Box::new(self.any_type())),
+            1 => Ty::Array(Box::new(self.any_type())),
+            _ if self.pick(2) == 0 => Ty::U8,
+            _ => Ty::I64,
+        };
+        let name = self.scope.local();
+        self.w.text(&format!("let {name} = "));
+        let init = self
+            .open_value(&ty, MAX_SIZE)
+            .expect("`open_let` should only pick a type with an open value");
+        self.w.line();
+        self.cost.statement();
+        let written = self.spell(&ty);
+        self.w.text(&format!("let _: {written} = {name}"));
+        let mut var = Var::new(name, ty, false, init.size, 0, self.cost.depth());
+        var.len = init.len;
+        self.scope.vars.push(var);
     }
 
     /// `let [mut] v[: T] = e` of the type `ty`.

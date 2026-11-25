@@ -941,6 +941,53 @@ impl Gen<'_> {
         Info::leaf(0)
     }
 
+    /// Writes an open expression whose type is inferred from later uses, for `ty` when one
+    /// exists: `None` or `Option.None` for an optional, `[]` or an open fill for an array, or a
+    /// `u8`-range integer literal for `u8` or `i64`.
+    pub(crate) fn open_value(&mut self, ty: &Ty, max: u64) -> Option<Info> {
+        match ty {
+            Ty::Optional(_) => {
+                let text = if self.pick(2) == 0 {
+                    "None"
+                } else {
+                    "Option.None"
+                };
+                self.w.text(text);
+                Some(Info::leaf(0))
+            }
+            Ty::Array(element) => {
+                let fill_none = matches!(&**element, Ty::Optional(payload) if !payload.shared());
+                let fill_int = matches!(&**element, Ty::U8 | Ty::I64);
+                if (fill_none || fill_int) && self.pick(3) == 0 {
+                    let len = self.upto(max.min(MAX_BOUND));
+                    self.w.text("[");
+                    let val_info = if fill_none {
+                        self.w.text("None");
+                        Info::leaf(0)
+                    } else {
+                        let (text, value) = self.u8_literal();
+                        self.w.text(&text);
+                        Info::literal(0, Some(value))
+                    };
+                    self.w.text(&format!("; {len}]"));
+                    Some(Info {
+                        len,
+                        ..Info::of(&[val_info], array_size(len, 0), true)
+                    })
+                } else {
+                    self.w.text("[]");
+                    Some(Info::leaf(0))
+                }
+            }
+            Ty::U8 | Ty::I64 => {
+                let (text, value) = self.u8_literal();
+                self.w.text(&text);
+                Some(Info::literal(0, Some(value)))
+            }
+            _ => None,
+        }
+    }
+
     /// `(if c { v } else { None })`, an optional of its own type.
     fn maybe(&mut self, payload: &Ty, max: u64) -> Info {
         self.w.text("(if ");

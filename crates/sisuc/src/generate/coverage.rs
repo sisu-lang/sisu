@@ -346,6 +346,13 @@ const GAP_RULES: &[&str] = &[
     "reach: a program gets W0007",
 ];
 
+const OPEN_NONE_LET: &str = "reach: an untyped `let` holds `None` until a required-type use";
+const OPEN_ARRAY_LET: &str = "reach: an untyped `let` holds `[]` until a required-type use";
+const OPEN_INT_LET: &str =
+    "reach: an untyped `let` holds an integer literal until a `u8` required-type use";
+
+const PENDING_GAP_RULES: &[&str] = &[OPEN_NONE_LET, OPEN_ARRAY_LET, OPEN_INT_LET];
+
 /// The points of the checker that the forms of `Gen::gap_forms` reach: functions and branches. A
 /// key is `gap_key` of a point. Each is marked when the checker reached it, as `check::reached`
 /// records: `answered_by_several` only when it answers true.
@@ -797,6 +804,8 @@ struct Walk {
     offsets: FxHashMap<String, Vec<i128>>,
     /// The locals a `let` without `mut` declares.
     immutable: FxHashSet<String>,
+    /// Untyped `let` bindings initialized with an integer literal, by `(function, name)`.
+    open_ints: FxHashSet<(String, String)>,
     /// Where an index sits alone in an `if` branch after the first, as the one meant to panic.
     later: FxHashSet<usize>,
     /// Where the value of a `while let` that runs its body starts.
@@ -957,6 +966,7 @@ impl Walk {
         self.lens.clear();
         self.offsets.clear();
         self.immutable.clear();
+        self.open_ints.clear();
         self.later.clear();
         self.some_values.clear();
         self.chains.clear();
@@ -2060,6 +2070,27 @@ impl Walk {
         }
         if let Some(ty) = ty {
             self.type_expr(ty);
+        } else {
+            match &init.kind {
+                ast::ExprKind::NoneLit => self.mark(OPEN_NONE_LET),
+                ast::ExprKind::Field { base, name, .. }
+                    if enum_name(base) == Some("Option") && name.name.as_str() == "None" =>
+                {
+                    self.mark(OPEN_NONE_LET);
+                }
+                ast::ExprKind::ArrayLit(elements) if elements.is_empty() => {
+                    self.mark(OPEN_ARRAY_LET);
+                }
+                ast::ExprKind::ArrayFill { value, .. }
+                    if matches!(value.kind, ast::ExprKind::NoneLit) =>
+                {
+                    self.mark(OPEN_ARRAY_LET);
+                }
+                ast::ExprKind::Int { .. } => {
+                    self.open_ints.insert((self.func.clone(), name.to_string()));
+                }
+                _ => {}
+            }
         }
         self.ast_expr(init);
     }
@@ -2685,11 +2716,25 @@ impl Walk {
             self.printed_params.clear();
             self.compared_params.clear();
             self.ty(function.ret);
+            let fn_name = function.name.rsplit('.').next().unwrap_or(&function.name);
             for local in &function.locals {
                 self.ty(local.ty);
                 self.stored(local.ty);
+                self.mark_open_int_let(fn_name, local);
             }
             self.tir_block(&function.body);
+        }
+    }
+
+    /// Marks `OPEN_INT_LET` when `local` came from an untyped `Int` `let` and settled to `u8`.
+    fn mark_open_int_let(&mut self, fn_name: &str, local: &tir::Local) {
+        if local.ty == Type::U8
+            && let Some(local_name) = &local.name
+            && self
+                .open_ints
+                .contains(&(fn_name.to_string(), local_name.clone()))
+        {
+            self.mark(OPEN_INT_LET);
         }
     }
 
@@ -7851,6 +7896,13 @@ fn generated_programs_should_reach_each_gap_rule() {
     let mut walk = Walk::default();
     let missing = |walk: &Walk| -> Vec<String> {
         (GAP_RULES.iter().map(|&key| key.to_string()))
+            .chain(
+                super::stmt::STAGE_2_FORMS
+                    .then_some(PENDING_GAP_RULES)
+                    .into_iter()
+                    .flatten()
+                    .map(|&key| key.to_string()),
+            )
             .chain(JOIN_ORDERS.iter().map(|&(key, _)| key.to_string()))
             .chain(GAP_POINTS.iter().map(|&point| gap_key(point)))
             .filter(|key| !walk.seen.contains(key))
