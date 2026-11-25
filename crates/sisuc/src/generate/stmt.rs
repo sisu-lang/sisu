@@ -553,9 +553,7 @@ impl Gen<'_> {
 
     /// Declares `let v = <open value>` without a type and settles `v` with a required-type use.
     fn open_let(&mut self) {
-        if !self.spend(1) {
-            return;
-        }
+        self.spend(1);
         let ty = match self.pick(3) {
             0 => Ty::Optional(Box::new(self.any_type())),
             1 => Ty::Array(Box::new(self.any_type())),

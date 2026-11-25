@@ -109,40 +109,38 @@ fn required_type_should_settle_the_local() {
 #[test]
 #[ignore = "red until the switch task"]
 fn printing_should_settle_nothing() {
-    // GIVEN an open local passed to `dbg`, `print`, or copied via `let y = x` before settling
+    // GIVEN an open local passed to `dbg` or `print` before settling
     // WHEN `sisu check` runs on each program
-    // THEN `dbg` and `print` settle nothing, and `let y = x` shares the open variable
-    type Row = (
-        &'static str,
-        &'static str,
-        &'static [(&'static str, &'static str)],
-    );
-    let rows: [Row; 3] = [
+    // THEN `dbg` and `print` settle nothing
+    let rows = [
         (
             "dbg as a statement settles nothing",
             "fn main() {\n    let mut v = []\n    dbg(v)\n    v.push(1)\n    print(v.len())\n}\n",
-            &[("v", "[i64]")],
-        ),
-        (
-            "shared open local through `let y = x`",
-            "fn main() {\n    let x = None\n    let y = x\n    let b: u8? = y\n    print(b ?? 0)\n}\n",
-            &[("x", "u8?"), ("y", "u8?")],
+            "v",
+            "[i64]",
         ),
         (
             "`print` settles nothing for an `Int`",
             "fn main() {\n    let n = 2\n    print(n)\n    let b: u8 = n\n    print(b)\n}\n",
-            &[("n", "u8")],
+            "n",
+            "u8",
         ),
     ];
-    for (row, src, locals) in rows {
-        for &(name, want) in locals {
-            assert_eq!(
-                local_type(src, "main", name),
-                want,
-                "row `{row}`, local `{name}`"
-            );
-        }
+    for (row, src, name, want) in rows {
+        assert_eq!(local_type(src, "main", name), want, "row `{row}`");
     }
+}
+
+#[test]
+#[ignore = "red until the switch task"]
+fn copied_local_should_share_the_open_variable() {
+    // GIVEN `let x = None`, then `let y = x`, then `let b: u8? = y`, then `print(b ?? 0)`
+    // WHEN `sisu check` runs on it
+    // THEN both `x` and `y` take the type `u8?`
+    let src =
+        "fn main() {\n    let x = None\n    let y = x\n    let b: u8? = y\n    print(b ?? 0)\n}\n";
+    assert_eq!(local_type(src, "main", "x"), "u8?");
+    assert_eq!(local_type(src, "main", "y"), "u8?");
 }
 
 #[test]
@@ -252,7 +250,7 @@ fn conversion_should_not_cross_a_let() {
 fn closed_int_should_stay_rejected() {
     // GIVEN a local holding a closed `Int` used beside `f64`, `string`, or negated under `f64`
     // WHEN `sisu check` runs on each program
-    // THEN each stays rejected with E0032 and S22 offers `f64(n)`
+    // THEN each stays rejected with E0032, and assigning to `f64` after `n / 2` offers `f64(n)`
     let rows = [
         (
             "closed Int plus f64",
@@ -283,8 +281,14 @@ fn closed_int_should_stay_rejected() {
         diagnostic_row(row, src, Code::Mismatch, pos, &secondary);
     }
 
-    let s22 = "fn main() {\n    let n = 7\n    print(n / 2)\n    let f: f64 = n\n    print(f)\n}\n";
-    let d = diagnostic(s22, Code::Mismatch, (4, 18, "n"), &[(4, 12)]);
+    let division_then_float =
+        "fn main() {\n    let n = 7\n    print(n / 2)\n    let f: f64 = n\n    print(f)\n}\n";
+    let d = diagnostic(
+        division_then_float,
+        Code::Mismatch,
+        (4, 18, "n"),
+        &[(4, 12)],
+    );
     let origin_at = d.secondary()[0].0;
     let expected: Diagnostic = DiagnosticKind::Mismatch {
         want: Expected::Types(vec!["f64".to_string()]),
@@ -305,7 +309,7 @@ fn closed_int_should_stay_rejected() {
     .into();
     assert_eq!(d, expected);
     assert_eq!(
-        fixes(s22, &d),
+        fixes(division_then_float, &d),
         [(
             false,
             vec![
