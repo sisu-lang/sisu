@@ -3769,11 +3769,7 @@ impl Checker<'_> {
         let filled = self.normalize(filled).unwrap_or(filled);
         let closed = self.table.default_open(filled);
         if !closed.holds_infer() {
-            let target = if self.keeps_open(filled) {
-                self.table.default_non_local(filled)
-            } else {
-                closed
-            };
+            let target = self.table.default_non_local(filled);
             if target != filled {
                 let _ = self.unify(filled, target);
             }
@@ -4599,10 +4595,6 @@ impl Checker<'_> {
     /// still open is E0050. A result that did not meet a required type (`met`) is left to the code
     /// that uses it, unless its parameter has one member (`lone`): then the mismatch is reported
     /// at that member, against the part of the required type at it (S26b).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "closes each decided parameter under every expectation in one place"
-    )]
     fn close_call(
         &mut self,
         call: &mut Inference<'_>,
@@ -4623,22 +4615,12 @@ impl Checker<'_> {
                 if sig.ret.is_none() || in_result[t] || !ty.holds_infer() {
                     continue;
                 }
-                let keeps = self.keeps_open(ty);
-                let closed = if keeps {
-                    self.table.default_non_local(ty)
-                } else {
-                    self.table.default_open(ty)
-                };
+                let closed = self.table.default_non_local(ty);
                 if closed != ty {
                     let _ = self.unify(ty, closed);
                 }
                 let resolved = self.table.resolve(var);
-                let still_open = if keeps {
-                    self.table.holds_non_local(resolved)
-                } else {
-                    resolved.holds_infer()
-                };
-                if still_open {
+                if self.table.holds_non_local(resolved) {
                     if self
                         .report_waiting_calls(call, sig, (t, ty, usize::MAX))
                         .is_none()
@@ -4647,11 +4629,7 @@ impl Checker<'_> {
                     }
                     // One E0050 for the call: its other parameters report nothing more.
                     for &(_, var) in decided {
-                        if self.keeps_open(var) {
-                            self.table.poison_non_local(var);
-                        } else {
-                            self.table.poison(var);
-                        }
+                        self.table.poison_non_local(var);
                     }
                     break;
                 }
@@ -4663,11 +4641,7 @@ impl Checker<'_> {
         }
         for &(_, var) in decided {
             let ty = self.table.resolve(var);
-            let closed = if self.keeps_open(ty) {
-                self.table.default_non_local(ty)
-            } else {
-                self.table.default_open(ty)
-            };
+            let closed = self.table.default_non_local(ty);
             if closed != ty {
                 let _ = self.unify(ty, closed);
             }
@@ -4677,21 +4651,16 @@ impl Checker<'_> {
             let ty = self.table.resolve(var);
             call.bindings.found[t] = Some(ty);
             if ty.holds_infer() {
-                let keeps = self.keeps_open(ty);
-                if keeps && !self.table.holds_non_local(ty) {
+                if !self.table.holds_non_local(ty) {
                     kept_open = true;
                     continue;
                 }
                 // An inner call reported the parameter that this one holds (see the `Member` case).
-                if self.table.reported_open(ty) {
+                if self.table.reported_open_non_local(ty) {
                     let reported = self.proof(call.at); // proof: quiet reader
                     return Err(Poisoned::untyped(reported));
                 }
-                if keeps {
-                    self.table.poison_non_local(ty);
-                } else {
-                    self.table.poison(ty);
-                }
+                self.table.poison_non_local(ty);
                 // A parameter's or the result type that is not found may be what would decide it.
                 // So may an argument at a place of `t` that failed with no type: a `mut` argument
                 // that is no place.
@@ -4744,7 +4713,7 @@ impl Checker<'_> {
         sig: &GenericSig<'_>,
         (t, ty, before): (usize, Type, usize),
     ) -> Option<Reported> {
-        let roots = self.table.open_roots(ty);
+        let roots = self.table.non_local_open_roots(ty);
         let holds = |table: &super::infer::Table, ty: Type| {
             table.open_roots(ty).iter().any(|r| roots.contains(r))
         };
@@ -4789,7 +4758,7 @@ impl Checker<'_> {
             }
         }
         if first.is_some() {
-            self.table.poison(ty);
+            self.table.poison_non_local(ty);
         }
         first
     }

@@ -47,7 +47,7 @@ thread_local! {
     pub(super) static MARK_LOCAL_ENTRIES: Cell<usize> = const { Cell::new(0) };
     /// The distinct types that `mark_local` has walked.
     pub(super) static MARK_LOCAL_STEPS: Cell<usize> = const { Cell::new(0) };
-    /// The types that `holds_local` has inspected past its memo.
+    /// The types that `holds_local` has visited, memo hits included.
     pub(super) static HOLDS_LOCAL_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -386,13 +386,13 @@ impl Table {
         if !ty.holds_infer() {
             return (false, None);
         }
+        #[cfg(test)]
+        HOLDS_LOCAL_STEPS.set(HOLDS_LOCAL_STEPS.get() + 1);
         if let Some(&entry) = memo.map.get(&ty)
             && self.sets.newest(entry.reads.lo, entry.reads.hi) <= entry.made
         {
             return (entry.holds, Some(entry.reads));
         }
-        #[cfg(test)]
-        HOLDS_LOCAL_STEPS.set(HOLDS_LOCAL_STEPS.get() + 1);
         let (holds, reads) = ensure_stack(|| match ty.kind() {
             TypeKind::Infer(id) => {
                 let root = self.find(id.0);
@@ -939,6 +939,8 @@ impl Table {
 
     /// The first source of each open `Any` variable in `ty` that no failed use reached, which
     /// `write_back` would report, in source order. Each one is poisoned, so that it reports once.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub(super) fn unsettled(&mut self, ty: Type) -> Vec<Unsettled> {
         self.collect_unsettled(ty, false)
     }
@@ -963,10 +965,23 @@ impl Table {
         found
     }
 
+    /// The roots of the open non-local variables in `ty`, each once, in walk order.
+    pub(super) fn non_local_open_roots(&self, ty: Type) -> Vec<u32> {
+        let mut roots = self.open_roots(ty);
+        roots.retain(|&root| !self.sets.root(root).of_local);
+        roots
+    }
+
     /// Whether each open variable in `ty` was reached by a failed use already, so that it reports
     /// nothing more. `false` when `ty` holds none.
     pub(super) fn reported_open(&self, ty: Type) -> bool {
         let roots = self.open_roots(ty);
+        !roots.is_empty() && (roots.iter()).all(|&root| self.sets.root(root).poisoned)
+    }
+
+    /// Whether `ty` holds at least one non-local open variable and each one is poisoned.
+    pub(super) fn reported_open_non_local(&self, ty: Type) -> bool {
+        let roots = self.non_local_open_roots(ty);
         !roots.is_empty() && (roots.iter()).all(|&root| self.sets.root(root).poisoned)
     }
 
@@ -2717,26 +2732,28 @@ mod tests {
     fn open_lets_then_closes_should_walk_linearly_in_keeps_open() {
         use std::fmt::Write;
         let measure = |k: usize| {
-            let mut src = String::from("fn main() {\n    let c = true\n");
+            let mut src = String::from("fn main() {\n    let c = true\n    print(\"{c}\")\n");
             for i in 0..k {
-                let _ = writeln!(src, "    let _x{i} = 1");
+                let _ = writeln!(src, "    let _x{i:05} = 1");
             }
             for _ in 0..k {
                 src.push_str("    print(if c { 1 } else { 2 })\n");
             }
             src.push_str("}\n");
             HOLDS_LOCAL_STEPS.set(0);
+            VISITS.set(0);
+            WALKED.set(0);
             let (_, ds) = crate::check::tests::checked(&src);
             assert!(ds.is_empty(), "{ds:?}");
-            let steps = HOLDS_LOCAL_STEPS.get();
+            let steps = HOLDS_LOCAL_STEPS.get() + VISITS.get() + WALKED.get();
             assert!(
                 steps >= k,
-                "keeps_open should visit at least one root per close"
+                "closes should visit at least one inference entry per close"
             );
             steps
         };
         let (a, b, c) = (measure(40), measure(80), measure(120));
-        crate::mir::tests::assert_near_linear_for("keeps_open roots: ", a, b, c);
+        crate::mir::tests::assert_near_linear_for("open lets then closes steps: ", a, b, c);
     }
 
     #[test]
@@ -3815,7 +3832,7 @@ mod tests {
         );
 
         // `close_open_in` does not report a recorded wait on a local root.
-        run("let _r = if c { id(v) } else { v }", &|c, local_v| {
+        run("if c { id(v) } else { v }", &|c, local_v| {
             let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
             assert!(codes.is_empty(), "open_waits local only: {codes:?}");
             assert!(!c.waits.is_empty(), "open_waits local only: wait stays");

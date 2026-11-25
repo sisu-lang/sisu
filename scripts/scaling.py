@@ -297,10 +297,10 @@ def local_array_chain(k: int) -> str:
 
 
 def open_lets_then_closes(k: int) -> str:
-    """Return a program with `k` open integer `let`s followed by `k` `print(1 + 1)` closes."""
+    """Return a program with `k` open integer `let`s followed by `k` branch-join closes."""
     lets = "".join(f"    let _x{tag(i)} = 1\n" for i in range(k))
-    closes = "".join("    print(1 + 1)\n" for _ in range(k))
-    return f"fn main() {{\n{lets}{closes}}}\n"
+    closes = "".join("    print(if c { 1 } else { 2 })\n" for _ in range(k))
+    return f'fn main() {{\n    let c = true\n    print("{{c}}")\n{lets}{closes}}}\n'
 
 
 def unannotated_array_with_none(k: int) -> str:

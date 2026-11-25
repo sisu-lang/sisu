@@ -854,29 +854,15 @@ impl Checker<'_> {
         if let Some(reported) = self.held_conflict_in(&mut value) {
             return Err(Poisoned::untyped(reported));
         }
-        let keeps = self.keeps_open(value.ty);
         // A call that waits with a parameter left open reports it, in place of the `None` that
         // stands for the parameter.
         let waited = (expected != Expectation::Poisoned)
             .then(|| self.open_waits(value.ty, within))
             .flatten();
-        let unsettled = if keeps {
-            self.table.unsettled_non_local(value.ty)
-        } else {
-            self.table.unsettled(value.ty)
-        };
+        let unsettled = self.table.unsettled_non_local(value.ty);
         if expected == Expectation::Poisoned {
-            value.ty = if keeps {
-                self.table.default_non_local(value.ty)
-            } else {
-                self.table.default_open(value.ty)
-            };
-            let open_non_local = if keeps {
-                self.table.holds_non_local(value.ty)
-            } else {
-                value.ty.holds_infer()
-            };
-            if !unsettled.is_empty() || open_non_local {
+            value.ty = self.table.default_non_local(value.ty);
+            if !unsettled.is_empty() || self.table.holds_non_local(value.ty) {
                 return Err(Poisoned::untyped(self.poisoned_context(value.span)));
             }
             return Ok(value);
@@ -889,11 +875,7 @@ impl Checker<'_> {
         if let Some(reported) = first {
             return Err(Poisoned::untyped(reported));
         }
-        value.ty = if keeps {
-            self.table.default_non_local(value.ty)
-        } else {
-            self.table.default_open(value.ty)
-        };
+        value.ty = self.table.default_non_local(value.ty);
         Ok(value)
     }
 

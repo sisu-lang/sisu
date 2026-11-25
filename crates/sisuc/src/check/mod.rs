@@ -946,13 +946,15 @@ struct Checker<'src> {
     /// The locals of `table`'s function whose `let` kept its value open, until their first read or
     /// write. `with_table` closes each entry left.
     bridge: FxHashMap<tir::LocalId, BridgeLet>,
-    /// The E0050 of each generic call that kept a parameter open, by the call's span: each such
-    /// parameter's variable and what its report reads (see `OpenParam`). The key is `wait_key` of
-    /// the span: the calls inside a span are a range of it, the outer call first, then in source
-    /// order.
+    /// The E0050 of each generic call that kept a parameter open, by the call's span. Each entry
+    /// holds the parameter's variable and its report data (see `OpenParam`). An outer call reports
+    /// it when it settles no type for the parameter (see `report_waiting_calls`). The key is
+    /// `wait_key` of the span, outer call first, then in source order. Lives on `Checker`, the
+    /// table's owner, and swaps in `with_table`.
     waits: BTreeMap<WaitKey, Vec<(Type, generic::OpenParam)>>,
     /// The spans of the calls in `waits` with a labeled argument: each reports its wait at any
-    /// place of the call around it, as on `main`.
+    /// place of the call around it, as on `main`. Lives on `Checker` with `waits`, and swaps in
+    /// `with_table`.
     labeled_waits: FxHashSet<Span>,
     /// While `signature` resolves the parameter and return types: the interface of each `any`
     /// type they write, with the span as written. `record` keeps a use here when the body has
@@ -1781,11 +1783,6 @@ impl<'src> Checker<'src> {
         {
             *entry = None;
         }
-    }
-
-    /// Whether `ty` holds an open variable of a local.
-    pub(super) fn keeps_open(&self, ty: Type) -> bool {
-        self.table.holds_local(ty)
     }
 }
 

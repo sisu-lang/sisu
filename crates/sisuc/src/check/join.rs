@@ -539,7 +539,7 @@ impl Checker<'_> {
                 let open_here = self.table.open_roots(var);
                 if open_here.iter().any(|r| roots.contains(r)) {
                     let reported = self.error(open.kind(true));
-                    self.table.poison(var);
+                    self.table.poison_non_local(var);
                     roots.retain(|r| !open_here.contains(r));
                     first.get_or_insert(reported);
                     return false;

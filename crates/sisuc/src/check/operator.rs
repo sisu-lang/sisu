@@ -428,15 +428,20 @@ impl Checker<'_> {
             let closed = self.table.default_open(ty);
             if !closed.holds_infer() {
                 return match self.operation(closed, interface) {
-                    Operation::Run(Dispatch::Method { func, .. }) => {
-                        match crate::conformance::find(
+                    Operation::Run(Dispatch::Method { func, types }) => {
+                        if let Some((_, open_types)) = crate::conformance::find(
                             &self.conformances,
                             interface,
                             ty,
                             TypeArgs::NONE,
                         ) {
-                            Some((_, types)) => Operation::Run(Dispatch::Method { func, types }),
-                            None => Operation::Missing,
+                            Operation::Run(Dispatch::Method {
+                                func,
+                                types: open_types,
+                            })
+                        } else {
+                            let _ = self.unify(ty, closed);
+                            Operation::Run(Dispatch::Method { func, types })
                         }
                     }
                     other => other,
