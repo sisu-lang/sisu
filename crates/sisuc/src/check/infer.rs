@@ -3478,4 +3478,44 @@ mod tests {
             assert!(c.diagnostics.is_empty());
         });
     }
+
+    #[test]
+    fn operator_closes_should_keep_open_local_int_open() {
+        let rows = [
+            ("arithmetic", "let _a = n + 1"),
+            ("comparison", "let _b = n > 5"),
+            ("equality", "let _c = n == 5"),
+            ("array equality", "let _d = [n] == [5]"),
+            ("optional equality", "let _e = Some(n) == Some(5)"),
+        ];
+        let span = Span::new(0, 1);
+        for (label, stmt) in rows {
+            let src = format!("fn main() {{\n    {stmt}\n    let b: u8 = n\n}}\n");
+            let program = parse_ok(&src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            with_checker(&src, |c| {
+                c.body.scopes.push(FxHashMap::default());
+                let mut local_n = Type::UNIT;
+                declare_open(
+                    c,
+                    "n",
+                    |t| {
+                        let mark = t.enter_close();
+                        local_n = t.fresh(Kind::Int, span);
+                        t.mark_local(local_n);
+                        t.close_held(mark);
+                        local_n
+                    },
+                    false,
+                    span,
+                );
+                drop(c.block(&main.body, Expectation::None));
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert!(c.diagnostics.is_empty(), "{label}: {codes:?}");
+                assert_eq!(c.table.resolve(local_n), Type::U8, "{label}");
+            });
+        }
+    }
 }

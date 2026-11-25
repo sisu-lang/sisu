@@ -392,7 +392,7 @@ impl Checker<'_> {
         ops: &[CompareOp],
     ) -> Checked {
         // `integers` gives a type with `Ord`, which it has here only through a broken block.
-        let Operation::Run(dispatch) = self.operation(ty, self.lang.ord) else {
+        let Operation::Run(dispatch) = self.operator_dispatch(ty, self.lang.ord) else {
             return Err(Poisoned::untyped(self.proof(span))); // proof: declaration
         };
         let (stmts, operands) = self.spill(operands);
@@ -416,9 +416,34 @@ impl Checker<'_> {
     /// type that has it, or has it through a broken block.
     fn compares_through_ord(&mut self, ty: Type) -> bool {
         matches!(
-            self.operation(ty, self.lang.ord),
+            self.operator_dispatch(ty, self.lang.ord),
             Operation::Run(_) | Operation::Poison
         )
+    }
+
+    /// `operation`, reading open `Int` or `Integer` variables as `i64` for lookup while keeping
+    /// open type arguments on a written conformance.
+    fn operator_dispatch(&mut self, ty: Type, interface: tir::InterfaceId) -> Operation {
+        if ty.holds_infer() {
+            let closed = self.table.default_open(ty);
+            if !closed.holds_infer() {
+                return match self.operation(closed, interface) {
+                    Operation::Run(Dispatch::Method { func, .. }) => {
+                        match crate::conformance::find(
+                            &self.conformances,
+                            interface,
+                            ty,
+                            TypeArgs::NONE,
+                        ) {
+                            Some((_, types)) => Operation::Run(Dispatch::Method { func, types }),
+                            None => Operation::Missing,
+                        }
+                    }
+                    other => other,
+                };
+            }
+        }
+        self.operation(ty, interface)
     }
 
     /// `lhs op rhs`. A logic operator holds each side to `bool`. A number operator joins its two
@@ -1227,7 +1252,7 @@ impl Checker<'_> {
         // `x == None` tests an optional, which any `T?` is, and needs no `Eq`. Else a type with
         // no `Eq` has no `==`.
         let eq = self.lang.eq;
-        let operation = self.operation(ty, eq);
+        let operation = self.operator_dispatch(ty, eq);
         if none.is_none() && operation == Operation::Missing {
             let op = if negated { "!=" } else { "==" };
             // It is at the first side of that type or its payload, as at the `any` side of
