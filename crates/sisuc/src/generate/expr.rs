@@ -3690,4 +3690,105 @@ mod tests {
             assert!(program.starts_with(start), "{bytes:?}: {program}");
         }
     }
+
+    #[test]
+    fn open_match_expr_should_produce_type_checking_patterns_with_at_least_two_arms() {
+        use crate::diagnostic::Severity;
+        use crate::generate::OpenLocal;
+        use crate::generate::scope::{Enum, Variant};
+
+        let unit_variant = |name: &str| Variant {
+            name: name.to_string(),
+            fields: Vec::new(),
+            labels: Vec::new(),
+            recursive: false,
+            inferable: false,
+        };
+        let mut saw_non_bool = false;
+        let mut saw_enum = false;
+        for seed_id in 0u64..120 {
+            let mut bytes = [0u8; 64];
+            let mut state = seed_id.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            for slot in &mut bytes {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                *slot = (state >> 56) as u8;
+            }
+            let mut g = Gen::new(&bytes);
+            g.scope.enums.push(Enum {
+                variants: vec![unit_variant("Only")],
+                least: 1,
+                has_class: false,
+                applied: None,
+            });
+            g.scope.enums.push(Enum {
+                variants: vec![unit_variant("First"), unit_variant("Second")],
+                least: 1,
+                has_class: false,
+                applied: None,
+            });
+            g.open_local = Some(OpenLocal {
+                name: "v0".to_string(),
+                ty: Ty::I64,
+                info: super::Info::leaf(0),
+            });
+            g.match_expr(&Ty::I64, MAX_SIZE, true);
+            let expr_text = std::mem::take(&mut g.w.out.program);
+            g.optional_units();
+            let helpers = g.w.out.program;
+            let program = format!(
+                "enum E0 {{\n    Only\n}}\nenum E1 {{\n    First\n    Second\n}}\nfn main() {{\n    let v0: i64 = 1\n    let _ = {expr_text}\n}}\n{helpers}"
+            );
+            let lexed = crate::lexer::lex(&program).expect("generated match should lex");
+            let parsed = crate::parser::parse(lexed, false);
+            assert!(
+                parsed.checkable,
+                "seed {seed_id} failed to parse:\n{program}"
+            );
+            let Some(main) = parsed.program.items.iter().find_map(|item| match item {
+                crate::ast::Item::Function(func) if func.name.name.as_str() == "main" => Some(func),
+                _ => None,
+            }) else {
+                panic!("seed {seed_id} missing main:\n{program}");
+            };
+            let Some(crate::ast::StmtKind::Let { init, .. }) =
+                main.body.stmts.last().map(|s| &s.kind)
+            else {
+                panic!("seed {seed_id} missing match let:\n{program}");
+            };
+            let crate::ast::ExprKind::Match {
+                scrutinee, arms, ..
+            } = &init.kind
+            else {
+                panic!("seed {seed_id} expected match expr:\n{program}");
+            };
+            assert!(
+                arms.len() >= 2,
+                "seed {seed_id} emitted fewer than 2 match arms:\n{program}"
+            );
+            if !matches!(scrutinee.kind, crate::ast::ExprKind::Bool(_)) {
+                saw_non_bool = true;
+            }
+            if expr_text.contains("E0.")
+                || expr_text.contains("E1.")
+                || expr_text.contains("First")
+                || expr_text.contains("Second")
+            {
+                saw_enum = true;
+            }
+            let (_, diagnostics) = crate::front_end::checked(&program);
+            let errors: Vec<_> = diagnostics
+                .iter()
+                .filter(|d| d.severity() == Severity::Error)
+                .map(|d| d.code().as_str())
+                .collect();
+            assert!(
+                errors.is_empty(),
+                "seed {seed_id} produced type errors {errors:?}:\n{program}"
+            );
+        }
+        assert!(saw_non_bool, "sweep should test non-bool scrutinees");
+        assert!(saw_enum, "sweep should test enum scrutinees");
+    }
 }

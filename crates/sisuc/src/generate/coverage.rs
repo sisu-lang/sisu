@@ -11905,3 +11905,52 @@ fn open_let_joins_should_parse_swap_and_reach_pending_gap_rules() {
         "open_let samples across 0..{FUZZ_SEEDS} missed PENDING_GAP_RULES: {missing:#?}"
     );
 }
+
+#[test]
+fn open_let_dependent_if_should_emit_push_before_index() {
+    let mut seen = 0usize;
+    for n in 0..FUZZ_SEEDS {
+        let program = super::generate_open_lets(&seed(n));
+        let lexed = lexer::lex(&program).expect("open_let sample should lex");
+        let parsed = parser::parse(lexed, false);
+        for item in &parsed.program.items {
+            let ast::Item::Function(func) = item else {
+                continue;
+            };
+            let mut open_arrays: Vec<String> = Vec::new();
+            for stmt in &func.body.stmts {
+                let ast::StmtKind::Let { name, ty, init, .. } = &stmt.kind else {
+                    continue;
+                };
+                if ty.is_none()
+                    && matches!(&init.kind, ast::ExprKind::ArrayLit(elems) if elems.is_empty())
+                {
+                    open_arrays.push(name.name.as_str().to_string());
+                }
+                if let ast::ExprKind::If {
+                    then_block,
+                    else_block: Some(else_block),
+                    ..
+                } = &init.kind
+                {
+                    for local in &open_arrays {
+                        assert!(
+                            !(block_indexes_method(then_block, local)
+                                && block_pushes(else_block, local)),
+                            "seed {n} emitted index before push for `{local}`:\n{program}"
+                        );
+                        if block_pushes(then_block, local)
+                            && block_indexes_method(else_block, local)
+                        {
+                            seen += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        seen > 0,
+        "expected at least one dependent `if` across 0..{FUZZ_SEEDS}"
+    );
+}

@@ -15,6 +15,17 @@ use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::{lexer, parser};
 
+#[cfg(test)]
+thread_local! {
+    static VISIT_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+fn tick_visit() {
+    VISIT_STEPS.with(|steps| steps.set(steps.get() + 1));
+}
+
 /// `program` with the members of each join swapped (`swap_with`), each `??` that can swap included.
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
@@ -449,6 +460,8 @@ impl<'a> Finder<'a> {
                 continue;
             }
             for (j, right) in effects.iter().enumerate() {
+                #[cfg(test)]
+                tick_visit();
                 if i != j && left.settles.intersection(&right.dep_reads).next().is_some() {
                     return true;
                 }
@@ -551,6 +564,8 @@ struct Breaks<'a> {
 
 impl<'a> Visit<'a> for Breaks<'a> {
     fn expr(&mut self, e: &'a Expr) {
+        #[cfg(test)]
+        tick_visit();
         match &e.kind {
             // A nested loop owns the `break`s of its body.
             ExprKind::Loop { .. } => {}
@@ -660,6 +675,8 @@ impl<'a> Visit<'a> for Finder<'a> {
     }
 
     fn expr(&mut self, e: &'a Expr) {
+        #[cfg(test)]
+        tick_visit();
         self.join(e);
         walk_expr(self, e);
     }
@@ -742,6 +759,8 @@ struct InnerReads<'s> {
 
 impl<'a> Visit<'a> for InnerReads<'_> {
     fn expr(&mut self, e: &'a Expr) {
+        #[cfg(test)]
+        tick_visit();
         if let ExprKind::Name(name) = &e.kind
             && self.untyped.contains(name)
             && !self.shadowed.contains(name)
@@ -804,6 +823,8 @@ impl<'a> Visit<'a> for Effects<'_> {
     }
 
     fn expr(&mut self, e: &'a Expr) {
+        #[cfg(test)]
+        tick_visit();
         match &e.kind {
             ExprKind::MethodCall {
                 receiver,
@@ -1560,6 +1581,135 @@ mod tests {
                 "fn main() {\n    let mut v = []\n    v.push(\"a\")\n    v.push(\"b\")\n    let a = if true { v[0].len() } else { v[1].len() }\n}\n"
             ),
             "fn main() {\n    let mut v = []\n    v.push(\"a\")\n    v.push(\"b\")\n    let a = if true { v[1].len() } else { v[0].len() }\n}\n"
+        );
+    }
+
+    #[test]
+    fn swap_joins_should_walk_nested_and_wide_joins_linearly() {
+        let steps_of = |program: &str| {
+            super::VISIT_STEPS.set(0);
+            assert!(swap_joins(program).is_some());
+            super::VISIT_STEPS.get()
+        };
+        let nested_if = |depth: usize| {
+            let mut expr = "1".to_string();
+            for _ in 0..depth {
+                expr = format!("if true {{ {expr} }} else {{ 1 }}");
+            }
+            format!("fn main() {{\n    let x = 1\n    let a = {expr}\n}}\n")
+        };
+        let nested_array = |depth: usize| {
+            let mut expr = "1".to_string();
+            for _ in 0..depth {
+                expr = format!("[{expr}, 2]");
+            }
+            format!("fn main() {{\n    let x = 1\n    let a = {expr}\n}}\n")
+        };
+        let nested_add = |depth: usize| {
+            let mut expr = "1".to_string();
+            for _ in 0..depth {
+                expr = format!("(1 + {expr})");
+            }
+            format!("fn main() {{\n    let x = 1\n    let a = {expr}\n}}\n")
+        };
+        let nested_loop = |depth: usize| {
+            let mut expr = "1".to_string();
+            for _ in 0..depth {
+                expr = format!("loop {{ if true {{ break 1 }}\n break {expr} }}");
+            }
+            format!("fn main() {{\n    let x = 1\n    let a = {expr}\n}}\n")
+        };
+        let wide_array = |width: usize| {
+            use std::fmt::Write as _;
+
+            let mut body = String::new();
+            let mut elems = Vec::with_capacity(width);
+            for i in 0..width {
+                let _ = writeln!(body, "    let mut v{i} = []");
+                elems.push(format!("{{ v{i}.push(1); 1 }}"));
+            }
+            format!(
+                "fn main() {{\n{body}    let a = [{}]\n}}\n",
+                elems.join(", ")
+            )
+        };
+        for (label, one, two, three) in [
+            (
+                "nested if: ",
+                steps_of(&nested_if(10)),
+                steps_of(&nested_if(20)),
+                steps_of(&nested_if(30)),
+            ),
+            (
+                "nested array: ",
+                steps_of(&nested_array(10)),
+                steps_of(&nested_array(20)),
+                steps_of(&nested_array(30)),
+            ),
+            (
+                "nested add: ",
+                steps_of(&nested_add(10)),
+                steps_of(&nested_add(20)),
+                steps_of(&nested_add(30)),
+            ),
+            (
+                "nested loop: ",
+                steps_of(&nested_loop(10)),
+                steps_of(&nested_loop(20)),
+                steps_of(&nested_loop(30)),
+            ),
+            (
+                "wide array: ",
+                steps_of(&wide_array(20)),
+                steps_of(&wide_array(40)),
+                steps_of(&wide_array(60)),
+            ),
+        ] {
+            crate::mir::tests::assert_near_linear_for(label, one, two, three);
+        }
+    }
+
+    #[test]
+    fn swap_joins_should_swap_when_open_local_is_shadowed_by_pattern_or_loop() {
+        let rows = [
+            (
+                "if let",
+                "fn main() {\n    let v = None\n    if let Some(v) = Some(Some(1)) {\n        let a = Some(Some(2)) ?? v\n    }\n}\n",
+                "fn main() {\n    let v = None\n    if let Some(v) = Some(Some(1)) {\n        let a = v ?? Some(Some(2))\n    }\n}\n",
+            ),
+            (
+                "while let",
+                "fn main() {\n    let v = None\n    while let Some(v) = Some(Some(1)) {\n        let a = Some(Some(2)) ?? v\n    }\n}\n",
+                "fn main() {\n    let v = None\n    while let Some(v) = Some(Some(1)) {\n        let a = v ?? Some(Some(2))\n    }\n}\n",
+            ),
+            (
+                "for binding",
+                "fn main() {\n    let v = None\n    for v in [Some(1)] {\n        let a = Some(Some(2)) ?? v\n    }\n}\n",
+                "fn main() {\n    let v = None\n    for v in [Some(1)] {\n        let a = v ?? Some(Some(2))\n    }\n}\n",
+            ),
+            (
+                "let else",
+                "fn main() {\n    let v = None\n    let Some(v) = Some(Some(1)) else {\n        return\n    }\n    let a = Some(Some(2)) ?? v\n}\n",
+                "fn main() {\n    let v = None\n    let Some(v) = Some(Some(1)) else {\n        return\n    }\n    let a = v ?? Some(Some(2))\n}\n",
+            ),
+            (
+                "match arm",
+                "fn main() {\n    let v = None\n    let a = match Some(Some(1)) {\n        Some(v) => Some(Some(2)) ?? v\n        None => Some(1)\n    }\n}\n",
+                "fn main() {\n    let v = None\n    let a = match Some(Some(1)) {\n        None => Some(1)\n        Some(v) => v ?? Some(Some(2))\n    }\n}\n",
+            ),
+        ];
+        for (row, input, want) in rows {
+            assert_eq!(swap(input).as_deref(), Some(want), "row `{row}`");
+        }
+    }
+
+    #[test]
+    fn swap_joins_should_leave_single_arg_call_dependent_join_unswapped() {
+        assert_eq!(
+            swap(
+                "fn take(xs: [string]) {}\nfn main() {\n    let mut v = []\n    let a = if true { take(v); 1 } else { v[0].len() }\n}\n"
+            ),
+            None
         );
     }
 }
