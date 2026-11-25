@@ -3555,41 +3555,124 @@ mod tests {
     }
 
     #[test]
+    fn written_eq_conformance_should_dispatch_on_open_local_int() {
+        let rows = [
+            (
+                "exact written conformance",
+                "class Box<T> {\n    v: T\n}\n\
+                 extend Box<i64>: Eq {\n    fn eq(self, other: Box<i64>) -> bool {\n        self.v == other.v\n    }\n}\n",
+                "let _c = Box(v: n) == Box(v: 5)",
+                Type::I64,
+                None,
+            ),
+            (
+                "generic written conformance",
+                "class Box<T> {\n    v: T\n}\n\
+                 extend<T: Eq> Box<T>: Eq {\n    fn eq(self, other: Box<T>) -> bool {\n        self.v == other.v\n    }\n}\n",
+                "let _c = Box(v: n) == Box(v: 5)\n    let b: u8 = n",
+                Type::U8,
+                Some(Type::U8),
+            ),
+        ];
+        let span = Span::new(0, 1);
+        for (label, header, body, want_n, want_method_arg) in rows {
+            let main_src = format!("fn main() {{\n    {body}\n}}\n");
+            let program = parse_ok(&main_src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            super::super::tests::joins::with_params(header, "", |c, _| {
+                c.body.scopes.push(FxHashMap::default());
+                let mut local_n = Type::UNIT;
+                declare_open(
+                    c,
+                    "n",
+                    |t| {
+                        let mark = t.enter_close();
+                        local_n = t.fresh(Kind::Int, span);
+                        t.mark_local(local_n);
+                        t.close_held(mark);
+                        local_n
+                    },
+                    false,
+                    span,
+                );
+                let checked = c.block(&main.body, Expectation::None);
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert!(c.diagnostics.is_empty(), "{label}: {codes:?}");
+                assert_eq!(c.table.resolve(local_n), want_n, "{label}");
+                let tir_block = checked.ok().expect("block should check");
+                let Some(tir::Stmt::Let { init, .. }) = tir_block.stmts.first() else {
+                    panic!("{label}: first statement should be `let _c`");
+                };
+                let ExprKind::Call { types, .. } = init.kind else {
+                    panic!("{label}: written `==` should lower to `ExprKind::Call`");
+                };
+                match want_method_arg {
+                    Some(want_arg) => {
+                        assert_eq!(types.get().len(), 1, "{label}: expected one type argument");
+                        assert_eq!(c.table.resolve(types.get()[0]), want_arg, "{label}");
+                    }
+                    None => {
+                        assert!(
+                            types.get().is_empty(),
+                            "{label}: exact conformance takes no type arguments"
+                        );
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
     fn generic_closes_should_keep_open_locals_open_and_record_waits() {
-        let header = "fn id<T>(x: T) -> T { x }\n\
+        #[derive(Clone, Copy)]
+        enum Expect {
+            Wait,
+            LocalN(Type),
+            LocalV(Type),
+        }
+        let header = "struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
+            fn id<T>(x: T) -> T { x }\n\
             fn ignore<T>(_x: T) -> i64 { 0 }\n\
             fn len_of<T>(xs: [T]) -> i64 { xs.len() }\n\
-            fn pair<T>(a: T, _b: T) -> T { a }\n";
+            fn pair<T>(a: T, _b: T) -> T { a }\n\
+            fn keep_pair<A, B>(_x: A, _y: B, _p: Pair<A, B>) -> i64 { 0 }\n";
         let rows = [
             (
                 "ignore required",
                 "let m: i64 = ignore(n)\n    let b: u8 = n",
-                false,
+                Expect::LocalN(Type::U8),
             ),
             (
                 "ignore member",
                 "let _xs = [ignore(n), 1]\n    let b: u8 = n",
-                false,
+                Expect::LocalN(Type::U8),
             ),
             (
                 "len_of required",
                 "let m: i64 = len_of(v)\n    v.push(1)",
-                false,
+                Expect::LocalV(Type::I64),
             ),
             (
                 "len_of member",
                 "let _xs = [len_of(v), 1]\n    v.push(1)",
-                false,
+                Expect::LocalV(Type::I64),
             ),
             (
                 "late join",
                 "let _z = pair(n, if c { 3 } else { 4 })\n    let b: u8 = n",
-                false,
+                Expect::LocalN(Type::U8),
             ),
-            ("id none records wait", "id(v)", true),
+            (
+                "late argument with local int",
+                "let _z = keep_pair(n, 1, if c { Pair(a: 2, b: 3) } else { Pair(a: 4, b: 5) })\n    let b: u8 = n",
+                Expect::LocalN(Type::U8),
+            ),
+            ("id none records wait", "id(v)", Expect::Wait),
         ];
         let span = Span::new(0, 1);
-        for (label, body, expects_wait) in rows {
+        for (label, body, expect) in rows {
             let main_src = format!("fn main() {{\n    {body}\n}}\n");
             let program = parse_ok(&main_src);
             let Some(ast::Item::Function(main)) = program.items.first() else {
@@ -3626,15 +3709,202 @@ mod tests {
                 drop(c.block(&main.body, Expectation::None));
                 let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
                 assert!(c.diagnostics.is_empty(), "{label}: {codes:?}");
-                if expects_wait {
-                    assert!(!c.waits.is_empty(), "{label}: wait should be recorded");
-                    assert!(c.table.resolve(local_v).holds_infer(), "{label}");
-                } else if body.contains("u8") {
-                    assert_eq!(c.table.resolve(local_n), Type::U8, "{label}");
-                } else {
-                    assert_eq!(c.table.resolve(local_v), Type::I64, "{label}");
+                match expect {
+                    Expect::Wait => {
+                        assert!(!c.waits.is_empty(), "{label}: wait should be recorded");
+                        assert!(c.table.resolve(local_v).holds_infer(), "{label}");
+                    }
+                    Expect::LocalN(want) => {
+                        assert_eq!(c.table.resolve(local_n), want, "{label}");
+                    }
+                    Expect::LocalV(want) => {
+                        assert_eq!(c.table.resolve(local_v), want, "{label}");
+                    }
                 }
             });
         }
+    }
+
+    #[test]
+    fn close_call_should_not_cascade_or_poison_local_on_mixed_roots() {
+        let header = "struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
+            fn make_pair<U, V, W>(a: U, b: V, _c: W) -> Pair<U, V> {\n    Pair(a: a, b: b)\n}\n\
+            fn outer<T>(_x: T) -> i64 {\n    0\n}\n";
+        let rows = [
+            (
+                "nested mixed with poisoned non-local",
+                "let _r = outer(make_pair(v, None, None))",
+            ),
+            (
+                "direct mixed non-member close",
+                "let _r = outer(Pair(a: v, b: None))",
+            ),
+        ];
+        let span = Span::new(0, 1);
+        for (label, body) in rows {
+            let main_src = format!("fn main() {{\n    {body}\n}}\n");
+            let program = parse_ok(&main_src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            super::super::tests::joins::with_params(header, "", |c, _| {
+                c.body.scopes.push(FxHashMap::default());
+                let mut local_v = Type::UNIT;
+                declare_open(
+                    c,
+                    "v",
+                    |t| {
+                        local_v = t.fresh(Kind::Any, span);
+                        Type::array(local_v)
+                    },
+                    true,
+                    span,
+                );
+                drop(c.block(&main.body, Expectation::None));
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert_eq!(codes, [Code::CannotInfer], "{label}: {codes:?}");
+                assert!(
+                    !c.table.reported_open(local_v),
+                    "{label}: local root should stay unpoisoned"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn open_waits_should_leave_local_roots_unpoisoned_and_quiet() {
+        let header = "class Pair<A, B> {\n    a: A\n    b: B\n}\n\
+            fn id<T>(x: T) -> T {\n    x\n}\n";
+        let span = Span::new(0, 1);
+        let run = |body: &str, check: &dyn Fn(&Checker<'_>, Type)| {
+            let main_src = format!("fn main() {{\n    {body}\n}}\n");
+            let program = parse_ok(&main_src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            super::super::tests::joins::with_params(header, "", |c, _| {
+                c.body.scopes.push(FxHashMap::default());
+                declare_open(c, "c", |_| Type::BOOL, false, span);
+                let mut local_v = Type::UNIT;
+                declare_open(
+                    c,
+                    "v",
+                    |t| {
+                        local_v = t.fresh(Kind::Any, span);
+                        Type::array(local_v)
+                    },
+                    true,
+                    span,
+                );
+                drop(c.block(&main.body, Expectation::None));
+                check(c, local_v);
+            });
+        };
+
+        // `open_waits` reports the mixed wait and keeps the local root unpoisoned.
+        run(
+            "let _p = if c { id(Pair(a: v, b: None)) } else { Pair(a: v, b: None) }",
+            &|c, local_v| {
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert_eq!(codes, [Code::CannotInfer], "open_waits mixed: {codes:?}");
+                assert!(
+                    !c.table.reported_open(local_v),
+                    "open_waits mixed: local root should stay unpoisoned"
+                );
+            },
+        );
+
+        // `close_open_in` does not report a recorded wait on a local root.
+        run("let _r = if c { id(v) } else { v }", &|c, local_v| {
+            let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert!(codes.is_empty(), "open_waits local only: {codes:?}");
+            assert!(!c.waits.is_empty(), "open_waits local only: wait stays");
+            assert!(
+                !c.table.reported_open(local_v),
+                "open_waits local only: local root should stay unpoisoned"
+            );
+        });
+    }
+
+    #[test]
+    fn report_waiting_calls_should_leave_local_roots_unpoisoned() {
+        let header = "class Box<T> {\n    v: T\n}\n\
+            class Pair<A, B> {\n    a: A\n    b: B\n}\n\
+            fn mk<A, B>(a: A, b: B) -> Box<Pair<A, B>> {\n    Box(v: Pair(a: a, b: b))\n}\n\
+            fn take_box<X>(_b: Box<X>) -> i64 {\n    0\n}\n";
+        let main_src = "fn main() {\n    let _r = take_box(mk(v, None))\n}\n";
+        let program = parse_ok(main_src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let span = Span::new(0, 1);
+        super::super::tests::joins::with_params(header, "", |c, _| {
+            c.body.scopes.push(FxHashMap::default());
+            let mut local_v = Type::UNIT;
+            declare_open(
+                c,
+                "v",
+                |t| {
+                    local_v = t.fresh(Kind::Any, span);
+                    Type::array(local_v)
+                },
+                true,
+                span,
+            );
+            drop(c.block(&main.body, Expectation::None));
+            let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert_eq!(
+                codes,
+                [Code::CannotInfer],
+                "report_waiting_calls mixed: {codes:?}"
+            );
+            assert!(
+                !c.table.reported_open(local_v),
+                "report_waiting_calls mixed: local root should stay unpoisoned"
+            );
+        });
+    }
+
+    #[test]
+    fn report_waiting_calls_should_ignore_local_only_waits() {
+        let header = "class Pair<A, B> {\n    a: A\n    b: B\n}\n\
+            fn id<T>(x: T) -> T {\n    x\n}\n\
+            fn take_two<X, Y>(_a: X, _b: Y) -> i64 {\n    0\n}\n";
+        let main_src = "fn main() {\n    let _r = take_two(id(x: v), Pair(a: v, b: None))\n}\n";
+        let program = parse_ok(main_src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let span = Span::new(0, 1);
+        super::super::tests::joins::with_params(header, "", |c, _| {
+            c.body.scopes.push(FxHashMap::default());
+            let mut local_v = Type::UNIT;
+            declare_open(
+                c,
+                "v",
+                |t| {
+                    local_v = t.fresh(Kind::Any, span);
+                    Type::array(local_v)
+                },
+                true,
+                span,
+            );
+            drop(c.block(&main.body, Expectation::None));
+            let e0050: Vec<_> = c
+                .diagnostics
+                .iter()
+                .filter(|d| d.code() == Code::CannotInfer)
+                .collect();
+            assert_eq!(e0050.len(), 1, "report_waiting_calls local wait: {e0050:?}");
+            assert_eq!(
+                e0050[0].span(),
+                nth(main_src, "take_two", 0),
+                "report_waiting_calls should blame `take_two`, not local-only `id`"
+            );
+            assert!(
+                !c.table.reported_open(local_v),
+                "report_waiting_calls local wait: local root should stay unpoisoned"
+            );
+        });
     }
 }
