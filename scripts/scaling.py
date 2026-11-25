@@ -296,6 +296,13 @@ def local_array_chain(k: int) -> str:
     return f"fn main() {{\n    let x{tag(0)} = 1\n{lets}    print(x{tag(k + 1)}.len())\n}}\n"
 
 
+def open_lets_then_closes(k: int) -> str:
+    """Return a program with `k` open integer `let`s followed by `k` `print(1 + 1)` closes."""
+    lets = "".join(f"    let _x{tag(i)} = 1\n" for i in range(k))
+    closes = "".join("    print(1 + 1)\n" for _ in range(k))
+    return f"fn main() {{\n{lets}{closes}}}\n"
+
+
 def unannotated_array_with_none(k: int) -> str:
     """Return a program with an array literal of `k + 1` `u8` locals and a `None`, with no type."""
     elements = ", ".join(["x"] * (k + 1) + ["None"])
@@ -837,6 +844,7 @@ SHAPES = {
     "open let chain": (250, open_let_chain),
     "open pair nest": (24, open_pair_nest),
     "local array chain": (24, local_array_chain),
+    "open lets then closes": (250, open_lets_then_closes),
 }
 
 

@@ -701,6 +701,7 @@ class ScalingTest(unittest.TestCase):
             ("open let chain", 250),
             ("open pair nest", 24),
             ("local array chain", 24),
+            ("open lets then closes", 250),
         ]
         self.assertEqual([(name, n) for name, (n, _) in sc.SHAPES.items()], sizes)
 
@@ -784,6 +785,10 @@ class ScalingTest(unittest.TestCase):
             "open let chain": (lambda t: t.count("let "), 1),
             "open pair nest": (lambda t: depth(line(t, "let v"), "(", ")"), 1),
             "local array chain": (lambda t: t.count("let "), 2),
+            "open lets then closes": (
+                lambda t: min(t.count("let _x"), t.count("print(1 + 1)")),
+                0,
+            ),
         }
         self.assertEqual(list(parts), list(sc.SHAPES))
         for name, (_, make) in sc.SHAPES.items():

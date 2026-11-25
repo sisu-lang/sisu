@@ -2714,6 +2714,32 @@ mod tests {
     }
 
     #[test]
+    fn open_lets_then_closes_should_walk_linearly_in_keeps_open() {
+        use std::fmt::Write;
+        let measure = |k: usize| {
+            let mut src = String::from("fn main() {\n    let c = true\n");
+            for i in 0..k {
+                let _ = writeln!(src, "    let _x{i} = 1");
+            }
+            for _ in 0..k {
+                src.push_str("    print(if c { 1 } else { 2 })\n");
+            }
+            src.push_str("}\n");
+            HOLDS_LOCAL_STEPS.set(0);
+            let (_, ds) = crate::check::tests::checked(&src);
+            assert!(ds.is_empty(), "{ds:?}");
+            let steps = HOLDS_LOCAL_STEPS.get();
+            assert!(
+                steps >= k,
+                "keeps_open should visit at least one root per close"
+            );
+            steps
+        };
+        let (a, b, c) = (measure(40), measure(80), measure(120));
+        crate::mir::tests::assert_near_linear_for("keeps_open roots: ", a, b, c);
+    }
+
+    #[test]
     fn open_pair_nest_should_read_close_held_entries_linearly() {
         let measure = |k: usize| {
             let mut pair = String::from("x");
