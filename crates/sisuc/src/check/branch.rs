@@ -208,12 +208,16 @@ impl Checker<'_> {
         (first, Some(other), ty)
     }
 
-    /// What the branches of a join under `expected` take. A required type that is a bare variable,
-    /// as the element of a `[]` beside the join, is no type to meet: the branches are members, and
-    /// the join gives the variable their type (see `join_blocks`).
+    /// What the branches of a join under `expected` take. A required type that is a bare variable
+    /// or holds an open local variable is no type to meet member by member: the branches are
+    /// members, and the join gives the variable their type (see `join_blocks`).
     pub(super) fn branches_expect(&self, expected: Expectation) -> Expectation {
         match expected {
-            Expectation::Required(want, _) if self.bare_variable(want) => Expectation::None,
+            Expectation::Required(want, _)
+                if self.bare_variable(want) || self.table.holds_local(want) =>
+            {
+                Expectation::None
+            }
             _ => expected,
         }
     }

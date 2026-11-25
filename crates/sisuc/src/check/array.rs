@@ -34,7 +34,7 @@ impl Checker<'_> {
             return self.empty_array(span, expected);
         }
         let inner = self.element_expectation(expected);
-        let member = branch_expectation(inner);
+        let member = branch_expectation(self.branches_expect(inner));
         let values: Vec<Checked> = (elements.iter())
             .map(|e| self.element_value(e, member))
             .collect();

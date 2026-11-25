@@ -260,20 +260,8 @@ struct LocalMemo {
 /// A cached `holds_local` answer for one interned type, valid while its read range stays unchanged.
 #[derive(Clone, Copy)]
 struct LocalEntry {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Task B2 reads `holds_local` in `keeps_open`")
-    )]
     holds: bool,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Task B2 reads `holds_local` in `keeps_open`")
-    )]
     reads: Reads,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Task B2 reads `holds_local` in `keeps_open`")
-    )]
     made: usize,
 }
 
@@ -384,10 +372,6 @@ impl Table {
     }
 
     /// Whether `ty` holds an open root that belongs to a local (`of_local`).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Task B2 reads `holds_local` in `keeps_open`")
-    )]
     pub(super) fn holds_local(&self, ty: Type) -> bool {
         if !ty.holds_infer() {
             return false;
@@ -396,10 +380,6 @@ impl Table {
         self.holds_local_in(ty, &mut memo).0
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Task B2 reads `holds_local` in `keeps_open`")
-    )]
     fn holds_local_in(&self, ty: Type, memo: &mut LocalMemo) -> (bool, Option<Reads>) {
         if !ty.holds_infer() {
             return (false, None);
@@ -459,10 +439,6 @@ impl Table {
         (holds, reads)
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Task B2 reads `holds_local` in `keeps_open`")
-    )]
     fn holds_local_args(&self, args: TypeArgs, memo: &mut LocalMemo) -> (bool, Option<Reads>) {
         if !args.holds_infer() {
             return (false, None);
@@ -3257,5 +3233,108 @@ mod tests {
         assert_eq!(table.touched, Vec::<u32>::new());
         table.close_held(carry_mark);
         assert!(!table.closed_int(c));
+    }
+
+    #[test]
+    fn joins_under_compound_open_required_types_should_keep_local_ints_open() {
+        let rows = [
+            (
+                "loop fill first",
+                "arr = loop { if c { break [v[0] + 1; 2] }; break [2.5; 2] }",
+                0u8,
+            ),
+            (
+                "loop float first",
+                "arr = loop { if c { break [2.5; 2] }; break [v[0] + 1; 2] }",
+                0,
+            ),
+            (
+                "if fill first",
+                "arr = if c { [v[0] + 1; 2] } else { [2.5; 2] }",
+                0,
+            ),
+            (
+                "if float first",
+                "arr = if c { [2.5; 2] } else { [v[0] + 1; 2] }",
+                0,
+            ),
+            (
+                "match fill first",
+                "arr = match k { 0 => [v[0] + 1; 2]; _ => [2.5; 2] }",
+                0,
+            ),
+            (
+                "match float first",
+                "arr = match k { 0 => [2.5; 2]; _ => [v[0] + 1; 2] }",
+                0,
+            ),
+            (
+                "nested array fill first",
+                "arr2 = [[v[0] + 1; 2], [2.5; 2]]",
+                1,
+            ),
+            (
+                "nested array float first",
+                "arr2 = [[2.5; 2], [v[0] + 1; 2]]",
+                1,
+            ),
+            (
+                "optional some fill first",
+                "opt = if c { Some([v[0] + 1; 2]) } else { Some([2.5; 2]) }",
+                2,
+            ),
+            (
+                "optional some float first",
+                "opt = if c { Some([2.5; 2]) } else { Some([v[0] + 1; 2]) }",
+                2,
+            ),
+        ];
+        let span = Span::new(0, 1);
+        for (label, stmt, shape) in rows {
+            let src = format!("fn main() {{\n    {stmt}\n}}\n");
+            let program = parse_ok(&src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            with_checker(&src, |c| {
+                c.body.scopes.push(FxHashMap::default());
+                declare_open(c, "c", |_| Type::BOOL, false, span);
+                declare_open(c, "k", |_| Type::I64, false, span);
+                let (mut any_v, mut any_target) = (Type::UNIT, Type::UNIT);
+                declare_open(
+                    c,
+                    "v",
+                    |t| {
+                        any_v = t.fresh(Kind::Any, span);
+                        Type::array(any_v)
+                    },
+                    true,
+                    span,
+                );
+                let (name, wrap): (&str, fn(Type) -> Type) = match shape {
+                    1 => ("arr2", |x| Type::array(Type::array(x))),
+                    2 => ("opt", |x| Type::optional(Type::array(x))),
+                    _ => ("arr", Type::array),
+                };
+                declare_open(
+                    c,
+                    name,
+                    |t| {
+                        any_target = t.fresh(Kind::Any, span);
+                        wrap(any_target)
+                    },
+                    true,
+                    span,
+                );
+                assert_eq!(c.table.touched, Vec::<u32>::new(), "{label}");
+
+                drop(c.block(&main.body, Expectation::None));
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert!(c.diagnostics.is_empty(), "{label}: {codes:?}");
+                assert_eq!(c.table.resolve(any_v), Type::F64, "{label}");
+                assert_eq!(c.table.resolve(any_target), Type::F64, "{label}");
+                assert_eq!(c.table.touched, Vec::<u32>::new(), "{label}");
+            });
+        }
     }
 }
