@@ -1142,6 +1142,144 @@ impl Gen<'_> {
         };
         Info::of(&parts, size, false)
     }
+
+    /// Inferable generic calls `(func, param, first_arg, last_arg)` whose `first_arg` and
+    /// `last_arg` both have parameter type `T` (`GTy::Param(param)`), safe to pass an open local
+    /// of type `ty`.
+    pub(crate) fn open_gcallees(&self, ty: &Ty) -> Vec<(usize, usize, usize, usize)> {
+        if *ty == Ty::Unit || (ty.sized() && ty.floor() > ARG_FLOOR) {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        for (f, func) in self.scope.gfuncs.iter().enumerate() {
+            let budget_ok = self.scope.func.is_some()
+                || self.cost.times().saturating_mul(func.cost) <= self.budget;
+            let size_ok =
+                !ty.sized() || super::MAX_SIZE >= func.extra + func.args.len() as u64 * GARG;
+            if !func.inferable() || !budget_ok || !size_ok || has_nested_optional(&func.args) {
+                continue;
+            }
+            for p in 0..func.params {
+                if matches!(ty, Ty::Optional(_)) && wraps_param_in_optional(&func.args, p) {
+                    continue;
+                }
+                let positions: Vec<usize> = func
+                    .args
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, arg)| (*arg == GTy::Param(p)).then_some(idx))
+                    .collect();
+                if let (Some(&first), Some(&last)) = (positions.first(), positions.last())
+                    && first < last
+                {
+                    found.push((f, p, first, last));
+                }
+            }
+        }
+        found
+    }
+
+    /// Calls an inferable generic function with `open` as one member of a shared type-parameter
+    /// pair and a self-typed sibling at the other end.
+    pub(crate) fn open_gcall(&mut self, open: super::OpenLocal) -> Info {
+        let candidates = self.open_gcallees(&open.ty);
+        let (callee, param, first, last) = candidates[self.pick(candidates.len())];
+        let func = self.scope.gfuncs[callee].clone();
+        let mut targs = Vec::with_capacity(func.params);
+        for p in 0..func.params {
+            if p == param {
+                targs.push(open.ty.clone());
+            } else {
+                let arg = match self.type_arg() {
+                    Ty::Optional(inner) => *inner,
+                    other => other,
+                };
+                targs.push(arg);
+            }
+        }
+        if self.scope.func.is_none() {
+            self.budget -= self.cost.times() * func.cost;
+        }
+        self.cost.generic_call(func.cost);
+        let open_pos = if self.pick(2) == 0 { first } else { last };
+        let open_ty = open.ty.clone();
+        let mut open = Some(open);
+        let lowered: Vec<Ty> = func
+            .args
+            .iter()
+            .map(|arg| self.lower(arg, &targs))
+            .collect();
+        self.w.text(&func.name);
+        self.w.text("(");
+        let mut parts = Vec::new();
+        for (j, arg) in lowered.into_iter().enumerate() {
+            if j > 0 {
+                self.w.text(", ");
+            }
+            if j == open_pos {
+                let open = open
+                    .take()
+                    .expect("open generic call argument should consume open local once");
+                self.w.text(&open.name);
+                parts.push(open.info);
+            } else {
+                let arg_least = Some(arg.least()).filter(|&l| l != u64::MAX);
+                let room = if arg.sized() {
+                    arg_least.unwrap_or(0).max(arg.floor()) + GARG
+                } else {
+                    0
+                };
+                self.synth = true;
+                parts.push(self.expr(&arg, room));
+            }
+        }
+        self.w.text(")");
+        let ret = self.lower(&func.ret, &targs);
+        let size = match ret {
+            Ty::Class { .. } | Ty::Struct { .. } => ret.floor(),
+            _ => (parts.iter().map(|p| p.size).sum::<u64>() + func.extra)
+                .min(open_ty.floor().max(super::MAX_SIZE)),
+        };
+        Info::of(&parts, size, false)
+    }
+}
+
+fn has_nested_optional(args: &[GTy]) -> bool {
+    args.iter().any(gty_nested_optional)
+}
+
+fn gty_nested_optional(gty: &GTy) -> bool {
+    match gty {
+        GTy::Optional(inner) => matches!(&**inner, GTy::Optional(_)) || gty_nested_optional(inner),
+        GTy::Array(inner) => gty_nested_optional(inner),
+        GTy::Applied(_, inner) => inner.iter().any(gty_nested_optional),
+        GTy::Param(_) | GTy::Plain(_) => false,
+    }
+}
+
+fn wraps_param_in_optional(args: &[GTy], param: usize) -> bool {
+    args.iter().any(|arg| match arg {
+        GTy::Optional(inner) => gty_mentions(inner, param),
+        _ => gty_mentions_in_optional(arg, param),
+    })
+}
+
+fn gty_mentions_in_optional(gty: &GTy, param: usize) -> bool {
+    match gty {
+        GTy::Optional(inner) => gty_mentions(inner, param),
+        GTy::Array(inner) => gty_mentions_in_optional(inner, param),
+        GTy::Applied(_, inner) => inner.iter().any(|g| gty_mentions_in_optional(g, param)),
+        GTy::Param(_) | GTy::Plain(_) => false,
+    }
+}
+
+fn gty_mentions(gty: &GTy, param: usize) -> bool {
+    match gty {
+        GTy::Param(p) => *p == param,
+        GTy::Array(inner) | GTy::Optional(inner) => gty_mentions(inner, param),
+        GTy::Applied(_, inner) => inner.iter().any(|g| gty_mentions(g, param)),
+        GTy::Plain(_) => false,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

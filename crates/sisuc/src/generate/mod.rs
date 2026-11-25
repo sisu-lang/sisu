@@ -250,6 +250,27 @@ pub(crate) fn generate(data: &[u8]) -> Generated {
     }
 }
 
+/// Emits a small test program declaring generics and several `open_let` statements.
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub(crate) fn generate_open_lets(data: &[u8]) -> String {
+    let mut g = Gen::new(data);
+    g.generics();
+    g.w.text("fn main() ");
+    g.open_block();
+    for _ in 0..8 {
+        if !g.spend(1) {
+            break;
+        }
+        g.w.line();
+        g.cost.statement();
+        g.statement(Gen::open_let);
+    }
+    g.close_block();
+    g.w.line();
+    g.w.out.program
+}
+
 /// What `Gen::swap_streams` swaps in: the streams that stand in for `u`, `ru`, `au` and `cu`, in
 /// that order; what the calls of the `mut` calls in `main` may still cost; and how many
 /// expressions the `mut` functions and `mut` calls have written.
@@ -267,6 +288,13 @@ impl<'a> Spare<'a> {
             expressions: 0,
         }
     }
+}
+
+/// An open local declared before a join so the join settles it as a member.
+pub(crate) struct OpenLocal {
+    pub(crate) name: String,
+    pub(crate) ty: Ty,
+    pub(crate) info: expr::Info,
 }
 
 /// The generator's state while it writes one program.
@@ -363,6 +391,8 @@ struct Gen<'a> {
     bound_sites: Vec<BoundSite>,
     /// Where `program` holds the literal that `literal` wrote last, for `declared`.
     last_literal: Option<std::ops::Range<usize>>,
+    /// An open local waiting to be placed in the next join expression.
+    open_local: Option<OpenLocal>,
     /// Where `program` holds the text of the known sites and of the forms of `gap_forms`, in
     /// order.
     #[cfg(test)]
@@ -414,6 +444,7 @@ impl<'a> Gen<'a> {
             returns: false,
             bound_sites: Vec::new(),
             last_literal: None,
+            open_local: None,
             #[cfg(test)]
             known_text: Vec::new(),
             #[cfg(test)]

@@ -319,3 +319,561 @@ fn closed_int_should_stay_rejected() {
         )]
     );
 }
+
+#[test]
+#[ignore = "red until the switch task"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "parameterized table covering each join-member form in both orders"
+)]
+fn join_member_should_settle_the_local() {
+    // GIVEN a `let` without a type whose local appears as a join member in either order
+    // WHEN `sisu check` runs on each program, with and without an expected type
+    // THEN each program is valid and the local and join take the settled type
+    let first_def = "fn first<T>(xs: [T]) -> T? {\n    if xs.len() > 0 {\n        Some(xs[0])\n    } else {\n        None\n    }\n}\n";
+    let first_stub = "fn first<T>(_xs: [T]) -> T? {\n    return None\n}\n";
+    let pair_def = "fn pair<T>(a: T, b: T) {}\nfn pair_first<T>(a: T, b: T) -> T {\n    a\n}\n";
+    let take_def = "fn take_with<T>(_xs: [T], b: T) {}\nfn take_with_rev<T>(b: T, _xs: [T]) {}\n";
+
+    let rows: Vec<(&str, String, &str, &str)> = vec![
+        (
+            "generic call argument binds T and coalesce settles it",
+            format!("{first_def}fn main() {{\n    let x = first([])\n    print(x ?? 1)\n}}\n"),
+            "x",
+            "i64?",
+        ),
+        (
+            "generic call argument binds T and typed coalesce settles it",
+            format!("{first_def}fn main() {{\n    let x = first([])\n    let y: u8 = x ?? 1\n    print(y)\n}}\n"),
+            "x",
+            "u8?",
+        ),
+        (
+            "if join settles open local, local first without expected type",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let a: u8 = 3\n    let m = if c {\n        n\n    } else {\n        a\n    }\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "if join settles join result, local first without expected type",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let a: u8 = 3\n    let m = if c {\n        n\n    } else {\n        a\n    }\n    print(m)\n}\n".to_string(),
+            "m",
+            "u8",
+        ),
+        (
+            "if join settles open local, typed first without expected type",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let a: u8 = 3\n    let m = if c {\n        a\n    } else {\n        n\n    }\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "if join settles join result, typed first without expected type",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let a: u8 = 3\n    let m = if c {\n        a\n    } else {\n        n\n    }\n    print(m)\n}\n".to_string(),
+            "m",
+            "u8",
+        ),
+        (
+            "if join settles open local, local first with expected type",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let a: u8 = 3\n    let m: u8 = if c {\n        n\n    } else {\n        a\n    }\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "if join settles open local, typed first with expected type",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let a: u8 = 3\n    let m: u8 = if c {\n        a\n    } else {\n        n\n    }\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "equality settles open local on left",
+            "fn main() {\n    let n = 2\n    let b: u8 = 3\n    print(n == b)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "equality settles open local on right",
+            "fn main() {\n    let n = 2\n    let b: u8 = 3\n    print(b == n)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "equality with expected type settles open local on left",
+            "fn main() {\n    let n = 2\n    let b: u8 = 3\n    let r: bool = n == b\n    print(r)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "equality with expected type settles open local on right",
+            "fn main() {\n    let n = 2\n    let b: u8 = 3\n    let r: bool = b == n\n    print(r)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "operator on two open locals leaves both open until typed let (left)",
+            "fn main() {\n    let a = 1\n    let b = 2\n    let d: u8 = a + b\n    print(d)\n}\n".to_string(),
+            "a",
+            "u8",
+        ),
+        (
+            "operator on two open locals leaves both open until typed let (right)",
+            "fn main() {\n    let a = 1\n    let b = 2\n    let d: u8 = a + b\n    print(d)\n}\n".to_string(),
+            "b",
+            "u8",
+        ),
+        (
+            "operator on two open locals leaves both open, swapped operands (left)",
+            "fn main() {\n    let a = 1\n    let b = 2\n    let d: u8 = b + a\n    print(d)\n}\n".to_string(),
+            "a",
+            "u8",
+        ),
+        (
+            "operator on two open locals leaves both open, swapped operands (right)",
+            "fn main() {\n    let a = 1\n    let b = 2\n    let d: u8 = b + a\n    print(d)\n}\n".to_string(),
+            "b",
+            "u8",
+        ),
+        (
+            "compound assignment settles open local",
+            "fn main() {\n    let mut total = 0\n    let b: u8 = 3\n    total += b\n    print(total)\n}\n".to_string(),
+            "total",
+            "u8",
+        ),
+        (
+            "match join settles open local, local first without expected type",
+            "fn main() {\n    let n = 2\n    let a: u8 = 3\n    let m = match a {\n        3 => n\n        _ => a\n    }\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "match join settles join result, local first without expected type",
+            "fn main() {\n    let n = 2\n    let a: u8 = 3\n    let m = match a {\n        3 => n\n        _ => a\n    }\n    print(m)\n}\n".to_string(),
+            "m",
+            "u8",
+        ),
+        (
+            "match join settles open local, typed first without expected type",
+            "fn main() {\n    let n = 2\n    let a: u8 = 3\n    let m = match a {\n        3 => a\n        _ => n\n    }\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "match join settles join result, typed first without expected type",
+            "fn main() {\n    let n = 2\n    let a: u8 = 3\n    let m = match a {\n        3 => a\n        _ => n\n    }\n    print(m)\n}\n".to_string(),
+            "m",
+            "u8",
+        ),
+        (
+            "match join settles open local, local first with expected type",
+            "fn main() {\n    let n = 2\n    let a: u8 = 3\n    let m: u8 = match a {\n        3 => n\n        _ => a\n    }\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "match join settles open local, typed first with expected type",
+            "fn main() {\n    let n = 2\n    let a: u8 = 3\n    let m: u8 = match a {\n        3 => a\n        _ => n\n    }\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "array join settles open local, local first without expected type",
+            "fn main() {\n    let n = 2\n    let a: u8 = 3\n    let xs = [n, a]\n    print(xs.len())\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "array join settles array type, local first without expected type",
+            "fn main() {\n    let n = 2\n    let a: u8 = 3\n    let xs = [n, a]\n    print(xs.len())\n}\n".to_string(),
+            "xs",
+            "[u8]",
+        ),
+        (
+            "array join settles open local, typed first without expected type",
+            "fn main() {\n    let n = 2\n    let a: u8 = 3\n    let xs = [a, n]\n    print(xs.len())\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "array join settles array type, typed first without expected type",
+            "fn main() {\n    let n = 2\n    let a: u8 = 3\n    let xs = [a, n]\n    print(xs.len())\n}\n".to_string(),
+            "xs",
+            "[u8]",
+        ),
+        (
+            "array join settles open local, local first with expected type",
+            "fn main() {\n    let n = 2\n    let a: u8 = 3\n    let xs: [u8] = [n, a]\n    print(xs.len())\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "array join settles open local, typed first with expected type",
+            "fn main() {\n    let n = 2\n    let a: u8 = 3\n    let xs: [u8] = [a, n]\n    print(xs.len())\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "break join settles open local, local first without expected type",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let a: u8 = 3\n    let m = loop {\n        if c {\n            break n\n        }\n        break a\n    }\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "break join settles loop result, local first without expected type",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let a: u8 = 3\n    let m = loop {\n        if c {\n            break n\n        }\n        break a\n    }\n    print(m)\n}\n".to_string(),
+            "m",
+            "u8",
+        ),
+        (
+            "break join settles open local, typed first without expected type",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let a: u8 = 3\n    let m = loop {\n        if c {\n            break a\n        }\n        break n\n    }\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "break join settles loop result, typed first without expected type",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let a: u8 = 3\n    let m = loop {\n        if c {\n            break a\n        }\n        break n\n    }\n    print(m)\n}\n".to_string(),
+            "m",
+            "u8",
+        ),
+        (
+            "break join settles open local, local first with expected type",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let a: u8 = 3\n    let m: u8 = loop {\n        if c {\n            break n\n        }\n        break a\n    }\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "break join settles open local, typed first with expected type",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let a: u8 = 3\n    let m: u8 = loop {\n        if c {\n            break a\n        }\n        break n\n    }\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "generic call argument join settles open local, local first without expected type",
+            format!("{pair_def}fn main() {{\n    let n = 2\n    let a: u8 = 3\n    pair(n, a)\n}}\n"),
+            "n",
+            "u8",
+        ),
+        (
+            "generic call argument join settles open local, typed first without expected type",
+            format!("{pair_def}fn main() {{\n    let n = 2\n    let a: u8 = 3\n    pair(a, n)\n}}\n"),
+            "n",
+            "u8",
+        ),
+        (
+            "generic call argument join settles open local, local first with expected type",
+            format!("{pair_def}fn main() {{\n    let n = 2\n    let a: u8 = 3\n    let m: u8 = pair_first(n, a)\n    print(m)\n}}\n"),
+            "n",
+            "u8",
+        ),
+        (
+            "generic call argument join settles open local, typed first with expected type",
+            format!("{pair_def}fn main() {{\n    let n = 2\n    let a: u8 = 3\n    let m: u8 = pair_first(a, n)\n    print(m)\n}}\n"),
+            "n",
+            "u8",
+        ),
+        (
+            "generic call array parameter settles open array local under required type",
+            format!("{first_stub}fn main() {{\n    let xs = [1, 2]\n    let y: u8? = first(xs)\n    print(y ?? 0)\n}}\n"),
+            "xs",
+            "[u8]",
+        ),
+        (
+            "generic call array parameter settles open array local against T, array first",
+            format!("{take_def}fn main() {{\n    let xs = [1, 2]\n    let a: u8 = 3\n    take_with(xs, a)\n}}\n"),
+            "xs",
+            "[u8]",
+        ),
+        (
+            "generic call array parameter settles open array local against T, T first",
+            format!("{take_def}fn main() {{\n    let xs = [1, 2]\n    let a: u8 = 3\n    take_with_rev(a, xs)\n}}\n"),
+            "xs",
+            "[u8]",
+        ),
+        (
+            "coalesce inside if branch keeps literal open to f64, coalesce first (a)",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m = if c {\n        a ?? 1\n    } else {\n        2.5\n    }\n    print(m)\n    a = Some(3.5)\n}\n".to_string(),
+            "a",
+            "f64?",
+        ),
+        (
+            "coalesce inside if branch keeps literal open to f64, coalesce first (m)",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m = if c {\n        a ?? 1\n    } else {\n        2.5\n    }\n    print(m)\n    a = Some(3.5)\n}\n".to_string(),
+            "m",
+            "f64",
+        ),
+        (
+            "coalesce inside if branch keeps literal open to f64, float first (a)",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m = if c {\n        2.5\n    } else {\n        a ?? 1\n    }\n    print(m)\n    a = Some(3.5)\n}\n".to_string(),
+            "a",
+            "f64?",
+        ),
+        (
+            "coalesce inside if branch keeps literal open to f64, float first (m)",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m = if c {\n        2.5\n    } else {\n        a ?? 1\n    }\n    print(m)\n    a = Some(3.5)\n}\n".to_string(),
+            "m",
+            "f64",
+        ),
+        (
+            "coalesce inside typed if branch keeps literal open to f64, coalesce first",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m: f64 = if c {\n        a ?? 1\n    } else {\n        2.5\n    }\n    print(m)\n    a = Some(3.5)\n}\n".to_string(),
+            "a",
+            "f64?",
+        ),
+        (
+            "coalesce inside typed if branch keeps literal open to f64, float first",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m: f64 = if c {\n        2.5\n    } else {\n        a ?? 1\n    }\n    print(m)\n    a = Some(3.5)\n}\n".to_string(),
+            "a",
+            "f64?",
+        ),
+        (
+            "break addition with open element stays open to loop f64, element first (v)",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut v = []\n    let m = loop {\n        if c {\n            break v[0] + 1\n        }\n        break 2.5\n    }\n    print(m)\n}\n".to_string(),
+            "v",
+            "[f64]",
+        ),
+        (
+            "break addition with open element stays open to loop f64, element first (m)",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut v = []\n    let m = loop {\n        if c {\n            break v[0] + 1\n        }\n        break 2.5\n    }\n    print(m)\n}\n".to_string(),
+            "m",
+            "f64",
+        ),
+        (
+            "break addition with open element stays open to loop f64, float first (v)",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut v = []\n    let m = loop {\n        if c {\n            break 2.5\n        }\n        break v[0] + 1\n    }\n    print(m)\n}\n".to_string(),
+            "v",
+            "[f64]",
+        ),
+        (
+            "break addition with open element stays open to loop f64, float first (m)",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut v = []\n    let m = loop {\n        if c {\n            break 2.5\n        }\n        break v[0] + 1\n    }\n    print(m)\n}\n".to_string(),
+            "m",
+            "f64",
+        ),
+        (
+            "typed loop with break addition on open element settles to f64, element first",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut v = []\n    let m: f64 = loop {\n        if c {\n            break v[0] + 1\n        }\n        break 2.5\n    }\n    print(m)\n}\n".to_string(),
+            "v",
+            "[f64]",
+        ),
+        (
+            "typed loop with break addition on open element settles to f64, float first",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut v = []\n    let m: f64 = loop {\n        if c {\n            break 2.5\n        }\n        break v[0] + 1\n    }\n    print(m)\n}\n".to_string(),
+            "v",
+            "[f64]",
+        ),
+    ];
+
+    for (row, src, name, want) in rows {
+        assert_eq!(local_type(&src, "main", name), want, "row `{row}`");
+    }
+}
+
+#[test]
+#[ignore = "red until the switch task"]
+fn coalesce_should_not_close_its_left_side() {
+    // GIVEN a coalesce whose left side is an open optional local, `None`, or a nested optional
+    // WHEN `sisu check` runs on each program, with and without an expected type
+    // THEN each program is valid and the left side stays open to settle from the right side
+    clean_row("print None ?? 0", "fn main() {\n    print(None ?? 0)\n}\n");
+
+    let rows = [
+        (
+            "open optional local settled by typed right side",
+            "fn main() {\n    let x = None\n    let d: u8 = 1\n    print(x ?? d)\n}\n",
+            "x",
+            "u8?",
+        ),
+        (
+            "open optional local settled under typed coalesce",
+            "fn main() {\n    let x = None\n    let d: u8 = 1\n    let r: u8 = x ?? d\n    print(r)\n}\n",
+            "x",
+            "u8?",
+        ),
+        (
+            "None ?? 0 bound to untyped local",
+            "fn main() {\n    let r = None ?? 0\n    print(r)\n}\n",
+            "r",
+            "i64",
+        ),
+        (
+            "None ?? 0 under typed let",
+            "fn main() {\n    let r: u8 = None ?? 0\n    print(r)\n}\n",
+            "r",
+            "u8",
+        ),
+        (
+            "chained coalesce without expected type",
+            "fn main() {\n    let x: i64?? = None\n    let r = x ?? None ?? 0\n    print(r ?? 0)\n}\n",
+            "r",
+            "i64?",
+        ),
+        (
+            "chained coalesce with expected type",
+            "fn main() {\n    let x: i64?? = None\n    let r: i64? = x ?? None ?? 0\n    print(r ?? 0)\n}\n",
+            "r",
+            "i64?",
+        ),
+    ];
+
+    for (row, src, name, want) in rows {
+        assert_eq!(local_type(src, "main", name), want, "row `{row}`");
+    }
+}
+
+#[test]
+#[ignore = "red until the switch task"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "parameterized table covering each close site that leaves a local open"
+)]
+fn close_should_keep_a_local_open() {
+    // GIVEN an open local used in a comparison, operator, join, generic call, or plain read before
+    //       its settling use
+    // WHEN `sisu check` runs on each program
+    // THEN no close settles the local prematurely and the later use settles it
+    let helpers = "fn id<T>(x: T) -> T {\n    x\n}\nfn len_of<T>(xs: [T]) -> i64 {\n    xs.len()\n}\nfn ignore<T>(_x: T) -> i64 {\n    0\n}\nfn pair<T>(a: T, b: T) {}\nfn pair_first<T>(a: T, b: T) -> T {\n    a\n}\n";
+
+    let rows: Vec<(&str, String, &str, &str)> = vec![
+        (
+            "comparison under None keeps local open",
+            "fn main() {\n    let n = 10\n    if n > 5 {\n        print(1)\n    }\n    let b: u8 = n\n    print(b)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "operator under print keeps local open",
+            "fn main() {\n    let n = 2\n    print(n + 1)\n    let b: u8 = n\n    print(b)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "join under untyped let keeps local open, local first (n)",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let m = if c {\n        n\n    } else {\n        1\n    }\n    let b: u8 = n\n    print(b)\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "join under untyped let keeps local open, local first (m)",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let m = if c {\n        n\n    } else {\n        1\n    }\n    let b: u8 = n\n    print(b)\n    print(m)\n}\n".to_string(),
+            "m",
+            "u8",
+        ),
+        (
+            "join under untyped let keeps local open, literal first (n)",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let m = if c {\n        1\n    } else {\n        n\n    }\n    let b: u8 = n\n    print(b)\n    print(m)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "join under untyped let keeps local open, literal first (m)",
+            "fn main() {\n    let c = [1].len() == 1\n    let n = 2\n    let m = if c {\n        1\n    } else {\n        n\n    }\n    let b: u8 = n\n    print(b)\n    print(m)\n}\n".to_string(),
+            "m",
+            "u8",
+        ),
+        (
+            "identity call under untyped let keeps local open (n)",
+            format!("{helpers}fn main() {{\n    let n = 2\n    let z = id(n)\n    let b: u8 = n\n    print(b)\n    print(z)\n}}\n"),
+            "n",
+            "u8",
+        ),
+        (
+            "identity call under untyped let keeps local open (z)",
+            format!("{helpers}fn main() {{\n    let n = 2\n    let z = id(n)\n    let b: u8 = n\n    print(b)\n    print(z)\n}}\n"),
+            "z",
+            "u8",
+        ),
+        (
+            "value of untyped let from literal join stays open",
+            "fn main() {\n    let c = [1].len() == 1\n    let m = if c {\n        1\n    } else {\n        2\n    }\n    let b: u8 = m\n    print(b)\n}\n".to_string(),
+            "m",
+            "u8",
+        ),
+        (
+            "len_of under Required keeps array local open",
+            format!("{helpers}fn main() {{\n    let mut v = []\n    let m: i64 = len_of(v)\n    v.push(1)\n    print(m)\n}}\n"),
+            "v",
+            "[i64]",
+        ),
+        (
+            "len_of under None keeps array local open",
+            format!("{helpers}fn main() {{\n    let mut v = []\n    print(len_of(v))\n    v.push(1)\n}}\n"),
+            "v",
+            "[i64]",
+        ),
+        (
+            "len_of under Member keeps array local open",
+            format!("{helpers}fn main() {{\n    let mut v = []\n    let xs = [len_of(v), 1]\n    v.push(1)\n    print(xs.len())\n}}\n"),
+            "v",
+            "[i64]",
+        ),
+        (
+            "ignore under Required keeps Int local open",
+            format!("{helpers}fn main() {{\n    let n = 2\n    let m: i64 = ignore(n)\n    let b: u8 = n\n    print(m)\n    print(b)\n}}\n"),
+            "n",
+            "u8",
+        ),
+        (
+            "ignore under None keeps Int local open",
+            format!("{helpers}fn main() {{\n    let n = 2\n    print(ignore(n))\n    let b: u8 = n\n    print(b)\n}}\n"),
+            "n",
+            "u8",
+        ),
+        (
+            "ignore under Member keeps Int local open",
+            format!("{helpers}fn main() {{\n    let n = 2\n    let xs = [ignore(n), 1]\n    let b: u8 = n\n    print(xs.len())\n    print(b)\n}}\n"),
+            "n",
+            "u8",
+        ),
+        (
+            "len_of on nested open element keeps inner array local open",
+            format!("{helpers}fn main() {{\n    let mut v = []\n    v.push([])\n    let m: i64 = len_of(v[0])\n    v[0].push(1)\n    print(m)\n}}\n"),
+            "v",
+            "[[i64]]",
+        ),
+        (
+            "close_open_in under None keeps Int local open",
+            "fn main() {\n    let n = 2\n    print(n)\n    let b: u8 = n\n    print(b)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "equal close keeps Int local open, local first",
+            "fn main() {\n    let n = 2\n    if n == 2 {\n        print(1)\n    }\n    let b: u8 = n\n    print(b)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "equal close keeps Int local open, literal first",
+            "fn main() {\n    let n = 2\n    if 2 == n {\n        print(1)\n    }\n    let b: u8 = n\n    print(b)\n}\n".to_string(),
+            "n",
+            "u8",
+        ),
+        (
+            "late_argument keeps local open, local first",
+            format!("{helpers}fn main() {{\n    let c = [1].len() == 1\n    let n = 2\n    pair(n, if c {{\n        1\n    }} else {{\n        2\n    }})\n    let b: u8 = n\n    print(b)\n}}\n"),
+            "n",
+            "u8",
+        ),
+        (
+            "late_argument keeps local open, join first",
+            format!("{helpers}fn main() {{\n    let c = [1].len() == 1\n    let n = 2\n    pair(if c {{\n        1\n    }} else {{\n        2\n    }}, n)\n    let b: u8 = n\n    print(b)\n}}\n"),
+            "n",
+            "u8",
+        ),
+        (
+            "late_argument under Required keeps local open until later use, local first",
+            format!("{helpers}fn main() {{\n    let c = [1].len() == 1\n    let n = 2\n    let m = pair_first(n, if c {{\n        1\n    }} else {{\n        2\n    }})\n    let b: u8 = n\n    print(b)\n    print(m)\n}}\n"),
+            "n",
+            "u8",
+        ),
+        (
+            "late_argument under Required keeps local open until later use, join first",
+            format!("{helpers}fn main() {{\n    let c = [1].len() == 1\n    let n = 2\n    let m = pair_first(if c {{\n        1\n    }} else {{\n        2\n    }}, n)\n    let b: u8 = n\n    print(b)\n    print(m)\n}}\n"),
+            "n",
+            "u8",
+        ),
+    ];
+
+    for (row, src, name, want) in rows {
+        assert_eq!(local_type(&src, "main", name), want, "row `{row}`");
+    }
+}

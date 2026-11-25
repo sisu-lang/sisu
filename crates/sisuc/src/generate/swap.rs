@@ -57,6 +57,8 @@ pub(crate) fn swap_with(
     let mut finder = Finder {
         source: program,
         generics: FxHashMap::default(),
+        untyped_lets: FxHashSet::default(),
+        untyped_nones: FxHashSet::default(),
         pairs: Vec::new(),
     };
     finder.program(&parsed.program);
@@ -247,6 +249,10 @@ struct Finder<'a> {
     source: &'a str,
     /// The generic functions that the program declares, by name.
     generics: FxHashMap<Symbol, &'a Function>,
+    /// Untyped `let` locals in enclosing blocks, by name.
+    untyped_lets: FxHashSet<Symbol>,
+    /// Untyped `let` locals initialized with `None` in enclosing blocks, by name.
+    untyped_nones: FxHashSet<Symbol>,
     pairs: Vec<Pair>,
 }
 
@@ -299,6 +305,10 @@ impl<'a> Finder<'a> {
         if arms.iter().any(|a| a.guard.is_some()) {
             return;
         }
+        let members: Vec<MemberRef<'a>> = arms.iter().map(MemberRef::Arm).collect();
+        if self.has_dependent_order(&members) {
+            return;
+        }
         let mut plain = arms.iter().filter(|a| {
             matches!(
                 a.pattern.kind,
@@ -324,6 +334,21 @@ impl<'a> Finder<'a> {
         };
         if values.len() < 2 {
             return;
+        }
+        if !self.untyped_lets.is_empty() {
+            let mut settled = Effects::walk(&self.untyped_lets, MemberRef::Block(body));
+            let mut reads_first = Effects::walk(&self.untyped_lets, MemberRef::Expr(first));
+            let mut reads_last = Effects::walk(&self.untyped_lets, MemberRef::Expr(last));
+            reads_first.dep_reads.extend(reads_last.dep_reads.drain());
+            settled.settles.extend(reads_first.settles.drain());
+            if settled
+                .settles
+                .intersection(&reads_first.dep_reads)
+                .next()
+                .is_some()
+            {
+                return;
+            }
         }
         // A value moves out of the block that binds a name it reads. The walk of a value costs its
         // size. A `break` value can hold a loop whose `break` value holds a loop, down d levels.
@@ -352,10 +377,16 @@ impl<'a> Finder<'a> {
                 else_block: Some(else_block),
                 ..
             } if self.source[else_block.span.range()].starts_with('{') => {
-                self.add(then_block.span, else_block.span);
+                let members = [MemberRef::Block(then_block), MemberRef::Block(else_block)];
+                if !self.has_dependent_order(&members) {
+                    self.add(then_block.span, else_block.span);
+                }
             }
             ExprKind::ArrayLit(items) if items.len() >= 2 => {
-                if let (Some(first), Some(last)) = (items.first(), items.last()) {
+                let members: Vec<MemberRef<'a>> = items.iter().map(MemberRef::Expr).collect();
+                if !self.has_dependent_order(&members)
+                    && let (Some(first), Some(last)) = (items.first(), items.last())
+                {
                     self.add(first.span, last.span);
                 }
             }
@@ -365,7 +396,11 @@ impl<'a> Finder<'a> {
                 if let Some(f) = self.generics.get(&callee.name)
                     && let Some((i, j)) = one_type_parameter(f, args)
                 {
-                    self.add(args[i].value.span, args[j].value.span);
+                    let members: Vec<MemberRef<'a>> =
+                        args.iter().map(|a| MemberRef::Expr(&a.value)).collect();
+                    if !self.has_dependent_order(&members) {
+                        self.add(args[i].value.span, args[j].value.span);
+                    }
                 }
             }
             ExprKind::Binary {
@@ -374,20 +409,52 @@ impl<'a> Finder<'a> {
                 rhs,
                 ..
             } if Self::moves(lhs, rhs, |side| same_level(side, *op)) => {
-                self.add(lhs.span, rhs.span);
+                let members = [MemberRef::Expr(lhs), MemberRef::Expr(rhs)];
+                if !self.has_dependent_order(&members) {
+                    self.add(lhs.span, rhs.span);
+                }
             }
             ExprKind::Coalesce { lhs, rhs }
                 if Self::moves(lhs, rhs, |side| {
                     matches!(side.kind, ExprKind::Coalesce { .. }) || not_optional(side)
                 }) =>
             {
-                self.add(lhs.span, rhs.span);
-                if let Some(last) = self.pairs.last_mut() {
-                    last.coalesce = Some(e.span.range());
+                let rhs_open_none =
+                    matches!(&rhs.kind, ExprKind::Name(n) if self.untyped_nones.contains(n));
+                let members = [MemberRef::Expr(lhs), MemberRef::Expr(rhs)];
+                if !rhs_open_none && !self.has_dependent_order(&members) {
+                    self.add(lhs.span, rhs.span);
+                    if let Some(last) = self.pairs.last_mut() {
+                        last.coalesce = Some(e.span.range());
+                    }
                 }
             }
             _ => {}
         }
+    }
+
+    /// Whether one member settles an outer untyped local while another member reads a part whose
+    /// type depends on that settlement.
+    fn has_dependent_order(&self, members: &[MemberRef<'a>]) -> bool {
+        if self.untyped_lets.is_empty() || members.len() < 2 {
+            return false;
+        }
+        let effects: Vec<Effects<'_>> = members
+            .iter()
+            .copied()
+            .map(|member| Effects::walk(&self.untyped_lets, member))
+            .collect();
+        for (i, left) in effects.iter().enumerate() {
+            if left.settles.is_empty() {
+                continue;
+            }
+            for (j, right) in effects.iter().enumerate() {
+                if i != j && left.settles.intersection(&right.dep_reads).next().is_some() {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Whether the operands `lhs` and `rhs` of an operator can trade places without a change of
@@ -565,8 +632,244 @@ impl<'a> Visit<'a> for Reads<'_> {
 }
 
 impl<'a> Visit<'a> for Finder<'a> {
+    fn block(&mut self, b: &'a Block) {
+        let lets = self.untyped_lets.clone();
+        let nones = self.untyped_nones.clone();
+        for s in &b.stmts {
+            self.stmt(s);
+        }
+        self.untyped_lets = lets;
+        self.untyped_nones = nones;
+    }
+
+    fn stmt(&mut self, s: &'a Stmt) {
+        walk_stmt(self, s);
+        if let StmtKind::Let { name, ty, init, .. } = &s.kind {
+            if ty.is_none() {
+                self.untyped_lets.insert(name.name);
+                if is_open_none(init) {
+                    self.untyped_nones.insert(name.name);
+                } else {
+                    self.untyped_nones.remove(&name.name);
+                }
+            } else {
+                self.untyped_lets.remove(&name.name);
+                self.untyped_nones.remove(&name.name);
+            }
+        }
+    }
+
     fn expr(&mut self, e: &'a Expr) {
         self.join(e);
+        walk_expr(self, e);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MemberRef<'a> {
+    Block(&'a Block),
+    Expr(&'a Expr),
+    Arm(&'a Arm),
+}
+
+fn is_open_none(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::NoneLit => true,
+        ExprKind::Field { base, name, .. } => {
+            matches!(&base.kind, ExprKind::Name(n) if n.as_str() == "Option")
+                && name.name.as_str() == "None"
+        }
+        _ => false,
+    }
+}
+
+/// Finds outer untyped locals settled or read in a type-dependent way inside one join member.
+struct Effects<'s> {
+    untyped: &'s FxHashSet<Symbol>,
+    shadowed: FxHashSet<Symbol>,
+    settles: FxHashSet<Symbol>,
+    dep_reads: FxHashSet<Symbol>,
+}
+
+impl<'s> Effects<'s> {
+    fn walk<'a>(untyped: &'s FxHashSet<Symbol>, member: MemberRef<'a>) -> Self {
+        let mut effects = Self {
+            untyped,
+            shadowed: FxHashSet::default(),
+            settles: FxHashSet::default(),
+            dep_reads: FxHashSet::default(),
+        };
+        match member {
+            MemberRef::Block(b) => effects.block(b),
+            MemberRef::Expr(e) => effects.expr(e),
+            MemberRef::Arm(arm) => walk_arm(&mut effects, arm),
+        }
+        effects
+    }
+
+    fn active_untyped(&self, name: Symbol) -> bool {
+        self.untyped.contains(&name) && !self.shadowed.contains(&name)
+    }
+
+    fn mark_dep_reads_in(&mut self, e: &Expr, skip_bare_name: bool) {
+        let mut inner = InnerReads {
+            untyped: self.untyped,
+            shadowed: &self.shadowed,
+            found: &mut self.dep_reads,
+        };
+        if skip_bare_name && matches!(e.kind, ExprKind::Name(_)) {
+            return;
+        }
+        inner.expr(e);
+    }
+
+    fn root_name(mut e: &Expr) -> Option<Symbol> {
+        loop {
+            match &e.kind {
+                ExprKind::Name(n) => return Some(*n),
+                ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => e = base,
+                _ => return None,
+            }
+        }
+    }
+}
+
+struct InnerReads<'s> {
+    untyped: &'s FxHashSet<Symbol>,
+    shadowed: &'s FxHashSet<Symbol>,
+    found: &'s mut FxHashSet<Symbol>,
+}
+
+impl<'a> Visit<'a> for InnerReads<'_> {
+    fn expr(&mut self, e: &'a Expr) {
+        if let ExprKind::Name(name) = &e.kind
+            && self.untyped.contains(name)
+            && !self.shadowed.contains(name)
+        {
+            self.found.insert(*name);
+        }
+        walk_expr(self, e);
+    }
+}
+
+impl<'a> Visit<'a> for Effects<'_> {
+    fn block(&mut self, b: &'a Block) {
+        let saved = self.shadowed.clone();
+        for s in &b.stmts {
+            self.stmt(s);
+        }
+        self.shadowed = saved;
+    }
+
+    fn stmt(&mut self, s: &'a Stmt) {
+        match &s.kind {
+            StmtKind::Let { name, ty, init, .. } => {
+                if ty.is_some()
+                    && let ExprKind::Name(src) = &init.kind
+                    && self.active_untyped(*src)
+                {
+                    self.settles.insert(*src);
+                }
+                self.expr(init);
+                self.shadowed.insert(name.name);
+            }
+            StmtKind::Assign { target, value } | StmtKind::CompoundAssign { target, value, .. } => {
+                if let Some(root) = Self::root_name(target)
+                    && self.active_untyped(root)
+                {
+                    self.settles.insert(root);
+                }
+                self.expr(target);
+                self.expr(value);
+            }
+            _ => walk_stmt(self, s),
+        }
+    }
+
+    fn pattern(&mut self, pattern: &'a Pattern) {
+        match &pattern.kind {
+            PatternKind::Name(name) => {
+                self.shadowed.insert(name.name);
+            }
+            PatternKind::Variant { fields, .. } | PatternKind::Or(fields) => {
+                for p in fields {
+                    self.pattern(p);
+                }
+            }
+            PatternKind::Wild
+            | PatternKind::None
+            | PatternKind::Literal(_)
+            | PatternKind::Range { .. } => {}
+        }
+    }
+
+    fn expr(&mut self, e: &'a Expr) {
+        match &e.kind {
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+                ..
+            } => {
+                let name = method.name.as_str();
+                if matches!(name, "push" | "pop" | "clear" | "remove" | "insert") {
+                    if let Some(root) = Self::root_name(receiver)
+                        && self.active_untyped(root)
+                    {
+                        self.settles.insert(root);
+                    }
+                    // Still check an inner indexed/field receiver such as `v[0].push(1)`.
+                    if !matches!(receiver.kind, ExprKind::Name(_)) {
+                        self.mark_dep_reads_in(receiver, false);
+                    }
+                } else {
+                    let allow_bare =
+                        matches!(name, "len" | "is_empty" | "is_none" | "is_some" | "reverse");
+                    self.mark_dep_reads_in(receiver, allow_bare);
+                }
+                self.exprs(args.iter().map(|a| &a.value));
+                return;
+            }
+            ExprKind::Field { base, .. } => {
+                self.mark_dep_reads_in(base, false);
+            }
+            ExprKind::Index { base, index } => {
+                self.mark_dep_reads_in(base, true);
+                self.expr(index);
+                return;
+            }
+            ExprKind::Coalesce { lhs, rhs } => {
+                self.mark_dep_reads_in(lhs, true);
+                self.expr(rhs);
+                return;
+            }
+            ExprKind::Call { callee, args, .. } => {
+                let builtin = matches!(callee.name.as_str(), "print" | "dbg");
+                for arg in args {
+                    if let ExprKind::Name(src) = &arg.value.kind
+                        && self.active_untyped(*src)
+                        && (arg.mut_keyword.is_some() || (!builtin && args.len() >= 2))
+                    {
+                        self.settles.insert(*src);
+                    }
+                    self.expr(&arg.value);
+                }
+                return;
+            }
+            ExprKind::Binary { lhs, rhs, .. } => {
+                for side in [lhs, rhs] {
+                    if matches!(
+                        side.kind,
+                        ExprKind::Index { .. }
+                            | ExprKind::Field { .. }
+                            | ExprKind::MethodCall { .. }
+                    ) {
+                        self.mark_dep_reads_in(side, false);
+                    }
+                }
+            }
+            _ => {}
+        }
         walk_expr(self, e);
     }
 }
@@ -1151,6 +1454,112 @@ mod tests {
         assert_eq!(
             swapped("fn main() {\n    let xs = [1 < 2, false];\n}\n"),
             "fn main() {\n    let xs = [false, 1 < 2];\n}\n"
+        );
+    }
+
+    #[test]
+    fn swap_joins_should_swap_open_local_members_across_join_forms() {
+        assert_eq!(
+            swapped(
+                "fn main() {\n    let v = None\n    let a = if true { v } else { Some(1) }\n}\n"
+            ),
+            "fn main() {\n    let v = None\n    let a = if true { Some(1) } else { v }\n}\n"
+        );
+        assert_eq!(
+            swapped("fn main() {\n    let v = []\n    let a = [v, [1]]\n}\n"),
+            "fn main() {\n    let v = []\n    let a = [[1], v]\n}\n"
+        );
+        assert_eq!(
+            swapped(
+                "fn main() {\n    let v = 1\n    let a = match true { true => v; false => u8(2) ?? 2 }\n}\n"
+            ),
+            "fn main() {\n    let v = 1\n    let a = match true { false => u8(2) ?? 2; true => v }\n}\n"
+        );
+        assert_eq!(
+            swapped(
+                "fn main() {\n    let v = None\n    let a = loop { if true { break v }; break Some(1) }\n}\n"
+            ),
+            "fn main() {\n    let v = None\n    let a = loop { if true { break Some(1) }; break v }\n}\n"
+        );
+        assert_eq!(
+            swapped("fn pair<T>(a: T, b: T) {}\nfn main() {\n    let v = 1\n    pair(v, 2)\n}\n"),
+            "fn pair<T>(a: T, b: T) {}\nfn main() {\n    let v = 1\n    pair(2, v)\n}\n"
+        );
+        assert_eq!(
+            swapped("fn main() {\n    let v = 1\n    let a = v + 2\n}\n"),
+            "fn main() {\n    let v = 1\n    let a = 2 + v\n}\n"
+        );
+        assert_eq!(
+            swapped("fn main() {\n    let v = 1\n    let a = v == 2\n}\n"),
+            "fn main() {\n    let v = 1\n    let a = 2 == v\n}\n"
+        );
+    }
+
+    #[test]
+    fn swap_joins_should_leave_order_dependent_open_local_joins_unswapped() {
+        assert_eq!(
+            swap(
+                "fn main() {\n    let mut v = []\n    let a = if true { v.push(\"a\"); 1 } else { v[0].len() }\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn main() {\n    let mut v = []\n    let a = [{ v.push(\"a\"); 1 }, v[0].len()]\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn main() {\n    let mut v = []\n    let a = [2, { v.push(\"a\"); 1 }, v[0].len()]\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn main() {\n    let mut v = []\n    let a = match true { true => { v.push(\"a\"); 1 }; false => v[0].len() }\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn main() {\n    let mut v = []\n    let a = loop { if true { v.push(\"a\"); break 1 }; break v[0].len() }\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn pair<T>(a: T, b: T) -> i64 { 0 }\nfn main() {\n    let mut v = []\n    let a = pair({ v.push(\"a\"); 1 }, v[0].len())\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn main() {\n    let mut v = []\n    let a = { v.push(\"a\"); 1 } + v[0].len()\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn main() {\n    let v = None\n    let x: i64?? = Some(Some(1))\n    let a = x ?? v\n}\n"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn swap_joins_should_swap_symmetric_push_or_read_branches_on_open_array() {
+        assert_eq!(
+            swapped(
+                "fn main() {\n    let mut v = []\n    let a = if true { v.push(\"a\"); 1 } else { v.push(\"b\"); 2 }\n}\n"
+            ),
+            "fn main() {\n    let mut v = []\n    let a = if true { v.push(\"b\"); 2 } else { v.push(\"a\"); 1 }\n}\n"
+        );
+        assert_eq!(
+            swapped(
+                "fn main() {\n    let mut v = []\n    v.push(\"a\")\n    v.push(\"b\")\n    let a = if true { v[0].len() } else { v[1].len() }\n}\n"
+            ),
+            "fn main() {\n    let mut v = []\n    v.push(\"a\")\n    v.push(\"b\")\n    let a = if true { v[1].len() } else { v[0].len() }\n}\n"
         );
     }
 }

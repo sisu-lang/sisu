@@ -350,8 +350,29 @@ const OPEN_NONE_LET: &str = "reach: an untyped `let` holds `None` until a requir
 const OPEN_ARRAY_LET: &str = "reach: an untyped `let` holds `[]` until a required-type use";
 const OPEN_INT_LET: &str =
     "reach: an untyped `let` holds an integer literal until a `u8` required-type use";
+const OPEN_JOIN_IF: &str = "reach: an untyped `let` joins in an `if` branch";
+const OPEN_JOIN_MATCH: &str = "reach: an untyped `let` joins in a `match` arm";
+const OPEN_JOIN_ARRAY: &str = "reach: an untyped `let` joins in an array literal";
+const OPEN_JOIN_BREAK: &str = "reach: an untyped `let` joins across loop `break` values";
+const OPEN_JOIN_COALESCE: &str = "reach: an untyped `let` joins on the left of `??`";
+const OPEN_JOIN_BINARY: &str = "reach: an untyped `let` joins as a binary operand";
+const OPEN_JOIN_CALL: &str = "reach: an untyped `let` joins in a generic call";
+const OPEN_DEPENDENT_IF: &str =
+    "reach: an `if` branch settles an open `let` whose element is read in the other branch";
 
-const PENDING_GAP_RULES: &[&str] = &[OPEN_NONE_LET, OPEN_ARRAY_LET, OPEN_INT_LET];
+const PENDING_GAP_RULES: &[&str] = &[
+    OPEN_NONE_LET,
+    OPEN_ARRAY_LET,
+    OPEN_INT_LET,
+    OPEN_JOIN_IF,
+    OPEN_JOIN_MATCH,
+    OPEN_JOIN_ARRAY,
+    OPEN_JOIN_BREAK,
+    OPEN_JOIN_COALESCE,
+    OPEN_JOIN_BINARY,
+    OPEN_JOIN_CALL,
+    OPEN_DEPENDENT_IF,
+];
 
 /// The points of the checker that the forms of `Gen::gap_forms` reach: functions and branches. A
 /// key is `gap_key` of a point. Each is marked when the checker reached it, as `check::reached`
@@ -804,6 +825,8 @@ struct Walk {
     offsets: FxHashMap<String, Vec<i128>>,
     /// The locals a `let` without `mut` declares.
     immutable: FxHashSet<String>,
+    /// Untyped `let` bindings initialized with an open value, by `(function, name)`.
+    open_lets: FxHashSet<(String, String)>,
     /// Untyped `let` bindings initialized with an integer literal, by `(function, name)`.
     open_ints: FxHashSet<(String, String)>,
     /// Where an index sits alone in an `if` branch after the first, as the one meant to panic.
@@ -966,6 +989,7 @@ impl Walk {
         self.lens.clear();
         self.offsets.clear();
         self.immutable.clear();
+        self.open_lets.clear();
         self.open_ints.clear();
         self.later.clear();
         self.some_values.clear();
@@ -2071,28 +2095,58 @@ impl Walk {
         if let Some(ty) = ty {
             self.type_expr(ty);
         } else {
-            match &init.kind {
-                ast::ExprKind::NoneLit => self.mark(OPEN_NONE_LET),
-                ast::ExprKind::Field { base, name, .. }
-                    if enum_name(base) == Some("Option") && name.name.as_str() == "None" =>
-                {
-                    self.mark(OPEN_NONE_LET);
-                }
-                ast::ExprKind::ArrayLit(elements) if elements.is_empty() => {
-                    self.mark(OPEN_ARRAY_LET);
-                }
+            let key = (self.func.clone(), name.to_string());
+            let open_none = matches!(&init.kind, ast::ExprKind::NoneLit)
+                || matches!(
+                    &init.kind,
+                    ast::ExprKind::Field { base, name, .. }
+                        if enum_name(base) == Some("Option") && name.name.as_str() == "None"
+                );
+            let open_array = matches!(
+                &init.kind,
+                ast::ExprKind::ArrayLit(elements) if elements.is_empty()
+            ) || matches!(
+                &init.kind,
                 ast::ExprKind::ArrayFill { value, .. }
-                    if matches!(value.kind, ast::ExprKind::NoneLit) =>
-                {
-                    self.mark(OPEN_ARRAY_LET);
-                }
-                ast::ExprKind::Int { .. } => {
-                    self.open_ints.insert((self.func.clone(), name.to_string()));
-                }
-                _ => {}
+                    if matches!(value.kind, ast::ExprKind::NoneLit | ast::ExprKind::Int { .. })
+            );
+            if open_none {
+                self.mark(OPEN_NONE_LET);
+                self.open_lets.insert(key);
+            } else if open_array {
+                self.mark(OPEN_ARRAY_LET);
+                self.open_lets.insert(key);
+            } else if matches!(init.kind, ast::ExprKind::Int { .. }) {
+                self.open_lets.insert(key.clone());
+                self.open_ints.insert(key);
             }
         }
         self.ast_expr(init);
+    }
+
+    fn is_open_let_name(&self, expr: &ast::Expr) -> Option<String> {
+        let ast::ExprKind::Name(name) = &expr.kind else {
+            return None;
+        };
+        let key = (self.func.clone(), name.as_str().to_string());
+        self.open_lets
+            .contains(&key)
+            .then(|| name.as_str().to_string())
+    }
+
+    fn block_tail_open_let(&self, block: &ast::Block) -> bool {
+        matches!(
+            block.stmts.last().map(|s| &s.kind),
+            Some(ast::StmtKind::Expr(expr)) if self.is_open_let_name(expr).is_some()
+        )
+    }
+
+    fn blocks_dependent_open(&self, left: &ast::Block, right: &ast::Block) -> bool {
+        self.open_lets.iter().any(|(func, name)| {
+            func == &self.func
+                && ((block_pushes(left, name) && block_indexes_method(right, name))
+                    || (block_pushes(right, name) && block_indexes_method(left, name)))
+        })
     }
 
     fn ast_stmt(&mut self, stmt: &ast::Stmt) {
@@ -2276,6 +2330,14 @@ impl Walk {
                     self.mark(&format!("reach: `{callee}` builds a `Result`"));
                 }
                 self.generic_call(callee, types.is_empty());
+                if types.is_empty()
+                    && self.generic_funcs.contains(callee)
+                    && args
+                        .iter()
+                        .any(|arg| self.is_open_let_name(&arg.value).is_some())
+                {
+                    self.mark(OPEN_JOIN_CALL);
+                }
                 if self.aliases.contains(callee) {
                     self.mark("reach: an object is built through an alias");
                 }
@@ -2373,6 +2435,15 @@ impl Walk {
                 {
                     self.mark("reach: `==` or `!=` compares with `None`");
                 }
+                if matches!(
+                    op,
+                    ast::BinaryOp::Add | ast::BinaryOp::Mul | ast::BinaryOp::Eq | ast::BinaryOp::Ne
+                ) && [lhs, rhs]
+                    .iter()
+                    .any(|side| self.is_open_let_name(side).is_some())
+                {
+                    self.mark(OPEN_JOIN_BINARY);
+                }
                 self.ast_expr(lhs);
                 self.ast_expr(rhs);
             }
@@ -2392,12 +2463,22 @@ impl Walk {
             }
             ast::ExprKind::Coalesce { lhs, rhs } => {
                 self.mark("ast::ExprKind::Coalesce");
+                if self.is_open_let_name(lhs).is_some() {
+                    self.mark(OPEN_JOIN_COALESCE);
+                }
                 self.jump_operand(rhs);
                 self.ast_expr(lhs);
                 self.ast_expr(rhs);
             }
             ast::ExprKind::ArrayLit(elements) => {
                 self.mark("ast::ExprKind::ArrayLit");
+                if elements.len() >= 2
+                    && elements
+                        .iter()
+                        .any(|elem| self.is_open_let_name(elem).is_some())
+                {
+                    self.mark(OPEN_JOIN_ARRAY);
+                }
                 for element in elements {
                     self.ast_expr(element);
                 }
@@ -2476,6 +2557,12 @@ impl Walk {
                 self.mark("ast::ExprKind::If");
                 if let Some(block) = else_block {
                     self.later_branch(block);
+                    if self.block_tail_open_let(then_block) || self.block_tail_open_let(block) {
+                        self.mark(OPEN_JOIN_IF);
+                    }
+                    if self.blocks_dependent_open(then_block, block) {
+                        self.mark(OPEN_DEPENDENT_IF);
+                    }
                 }
                 self.ast_expr(cond);
                 let guard = length_guard(cond);
@@ -2512,6 +2599,12 @@ impl Walk {
                 if self.in_generic {
                     self.mark("reach: a generic function matches a generic enum");
                 }
+                if arms
+                    .iter()
+                    .any(|arm| self.is_open_let_name(&arm.body).is_some())
+                {
+                    self.mark(OPEN_JOIN_MATCH);
+                }
                 self.ast_expr(scrutinee);
                 for arm in arms {
                     self.ast_pattern(&arm.pattern);
@@ -2545,6 +2638,9 @@ impl Walk {
                 self.mark("ast::ExprKind::Break");
                 self.jump_label("break", label.as_ref());
                 if let Some(value) = value {
+                    if self.is_open_let_name(value).is_some() {
+                        self.mark(OPEN_JOIN_BREAK);
+                    }
                     if label.is_some() {
                         self.mark("reach: a labeled `break` gives a value");
                     }
@@ -11723,4 +11819,89 @@ fn fuzz_seeds_should_match_the_pinned_values() {
         }
     }
     assert_eq!(hash, 0x20e3_12f6_e6ae_c322);
+}
+
+fn block_pushes(block: &ast::Block, target: &str) -> bool {
+    block.stmts.iter().any(|stmt| match &stmt.kind {
+        ast::StmtKind::Expr(expr) => expr_pushes(expr, target),
+        _ => false,
+    })
+}
+
+fn expr_pushes(expr: &ast::Expr, target: &str) -> bool {
+    match &expr.kind {
+        ast::ExprKind::MethodCall {
+            receiver, method, ..
+        } => {
+            matches!(&receiver.kind, ast::ExprKind::Name(n) if n.as_str() == target)
+                && method.name.as_str() == "push"
+        }
+        ast::ExprKind::Block(b) => block_pushes(b, target),
+        _ => false,
+    }
+}
+
+fn block_indexes_method(block: &ast::Block, target: &str) -> bool {
+    block.stmts.iter().any(|stmt| match &stmt.kind {
+        ast::StmtKind::Expr(expr) => expr_indexes_method(expr, target),
+        _ => false,
+    })
+}
+
+fn expr_indexes_method(expr: &ast::Expr, target: &str) -> bool {
+    match &expr.kind {
+        ast::ExprKind::MethodCall { receiver, .. } => {
+            matches!(
+                &receiver.kind,
+                ast::ExprKind::Index { base, .. }
+                    if matches!(&base.kind, ast::ExprKind::Name(n) if n.as_str() == target)
+            )
+        }
+        ast::ExprKind::Block(b) => block_indexes_method(b, target),
+        _ => false,
+    }
+}
+
+#[test]
+fn open_let_joins_should_parse_swap_and_reach_pending_gap_rules() {
+    let mut walk = Walk::default();
+    for n in 0..FUZZ_SEEDS {
+        let program = super::generate_open_lets(&seed(n));
+        let lexed = lexer::lex(&program).expect("open_let sample should lex");
+        let parsed = parser::parse(lexed, false);
+        assert!(
+            parsed.checkable
+                && parsed
+                    .diagnostics
+                    .iter()
+                    .all(|d| d.severity() != Severity::Error),
+            "open_let sample for seed {n} failed to parse cleanly:\n{program}"
+        );
+        if let Some(swapped) = super::swap::swap_joins(&program) {
+            let lexed = lexer::lex(&swapped).expect("swapped open_let sample should lex");
+            let parsed_swapped = parser::parse(lexed, false);
+            assert!(
+                parsed_swapped.checkable
+                    && parsed_swapped
+                        .diagnostics
+                        .iter()
+                        .all(|d| d.severity() != Severity::Error),
+                "swapped open_let sample for seed {n} failed to parse:\n{swapped}"
+            );
+        }
+        walk.source.clone_from(&program);
+        walk.open_lets.clear();
+        walk.open_ints.clear();
+        walk.ast(&parsed.program);
+    }
+    let missing: Vec<&str> = PENDING_GAP_RULES
+        .iter()
+        .copied()
+        // `OPEN_INT_LET` marks inside TIR checking, which stays off until `STAGE_2_FORMS` flips.
+        .filter(|key| *key != OPEN_INT_LET && !walk.seen.contains(*key))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "open_let samples across 0..{FUZZ_SEEDS} missed PENDING_GAP_RULES: {missing:#?}"
+    );
 }

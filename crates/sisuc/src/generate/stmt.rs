@@ -82,6 +82,19 @@ pub(crate) struct Jumps {
 pub(super) const STAGE_2_FORMS: bool = false;
 
 #[derive(Clone, Copy)]
+enum OpenUse {
+    Required,
+    If,
+    Match,
+    Array,
+    Break,
+    Coalesce,
+    Binary,
+    GenericCall,
+    DependentIf,
+}
+
+#[derive(Clone, Copy)]
 enum Rule {
     Print,
     Let,
@@ -551,27 +564,172 @@ impl Gen<'_> {
         self.let_typed(ty, mutable);
     }
 
-    /// Declares `let v = <open value>` without a type and settles `v` with a required-type use.
-    fn open_let(&mut self) {
+    /// Declares `let v = <open value>` without a type and settles `v` with either a required-type
+    /// use or a join expression taking `v` as one of its members.
+    pub(crate) fn open_let(&mut self) {
         self.spend(1);
         let ty = match self.pick(3) {
-            0 => Ty::Optional(Box::new(self.any_type())),
-            1 => Ty::Array(Box::new(self.any_type())),
+            0 => {
+                let payload = match self.bare_type() {
+                    Ty::Optional(inner) => *inner,
+                    other => other,
+                };
+                Ty::Optional(Box::new(payload))
+            }
+            1 => Ty::Array(Box::new(self.bare_type())),
             _ if self.pick(2) == 0 => Ty::U8,
             _ => Ty::I64,
         };
+        let use_kind = self.pick_open_use(&ty);
         let name = self.scope.local();
-        self.w.text(&format!("let {name} = "));
-        let init = self
-            .open_value(&ty, MAX_SIZE)
-            .expect("`open_let` should only pick a type with an open value");
+        let mutable = matches!(use_kind, OpenUse::DependentIf);
+        self.w.text(if mutable { "let mut " } else { "let " });
+        self.w.text(&format!("{name} = "));
+        let init = match use_kind {
+            OpenUse::DependentIf => {
+                self.w.text("[]");
+                Info::of(&[], 0, true)
+            }
+            OpenUse::Binary => {
+                if matches!(ty, Ty::U8 | Ty::I64) {
+                    self.open_int_small()
+                } else {
+                    self.open_value(&ty, MAX_SIZE)
+                        .expect("`open_let` should only pick a type with an open value")
+                }
+            }
+            _ => self
+                .open_value(&ty, MAX_SIZE)
+                .expect("`open_let` should only pick a type with an open value"),
+        };
         self.w.line();
         self.cost.statement();
-        let written = self.spell(&ty);
-        self.w.text(&format!("let _: {written} = {name}"));
+        // Prevent `Rewrite::Let` from hoisting the settling join above the open declaration.
+        self.effect = true;
+        if let OpenUse::DependentIf = use_kind {
+            if self.pick(2) == 0 {
+                self.w.text(&format!(
+                    "let _ = (if true {{ {name}.push(\"a\"); 1 }} else {{ {name}[0].len() }})"
+                ));
+            } else {
+                self.w.text(&format!(
+                    "let _ = (if false {{ {name}[0].len() }} else {{ {name}.push(\"a\"); 1 }})"
+                ));
+            }
+            let mut var = Var::new(
+                name,
+                Ty::Array(Box::new(Ty::String)),
+                false,
+                2,
+                0,
+                self.cost.depth(),
+            );
+            var.len = 1;
+            var.elem = 1;
+            self.scope.vars.push(var);
+            return;
+        }
+        self.open_let_use(&ty, &name, init, use_kind);
         let mut var = Var::new(name, ty, false, init.size, 0, self.cost.depth());
         var.len = init.len;
+        if let Ty::Array(_) = var.ty {
+            var.elem = init.size - init.len;
+        }
         self.scope.vars.push(var);
+    }
+
+    fn open_let_use(&mut self, ty: &Ty, name: &str, init: Info, use_kind: OpenUse) {
+        let open = || super::OpenLocal {
+            name: name.to_string(),
+            ty: ty.clone(),
+            info: init,
+        };
+        match use_kind {
+            OpenUse::Required => {
+                let written = self.spell(ty);
+                self.w.text(&format!("let _: {written} = {name}"));
+            }
+            OpenUse::If => {
+                self.open_local = Some(open());
+                self.w.text("let _ = ");
+                self.conditionally(|g| {
+                    g.if_expr(ty, MAX_SIZE, true);
+                });
+                self.open_local = None;
+            }
+            OpenUse::Match => {
+                self.open_local = Some(open());
+                self.w.text("let _ = ");
+                self.conditionally(|g| {
+                    g.match_expr(ty, MAX_SIZE, true);
+                });
+                self.open_local = None;
+            }
+            OpenUse::Array => {
+                self.open_local = Some(open());
+                self.w.text("let _ = ");
+                self.array_literal(ty, MAX_SIZE, true);
+                self.open_local = None;
+            }
+            OpenUse::Break => {
+                self.open_local = Some(open());
+                self.w.text("let _ = ");
+                self.loop_value(ty, MAX_SIZE, true);
+                self.open_local = None;
+            }
+            OpenUse::Coalesce => {
+                let Ty::Optional(payload) = ty else {
+                    unreachable!("`OpenUse::Coalesce` only runs on optional open locals")
+                };
+                self.open_local = Some(open());
+                self.w.text("let _ = ");
+                self.coalesce(payload, MAX_SIZE);
+                self.open_local = None;
+            }
+            OpenUse::Binary => {
+                self.w.text("let _ = ");
+                self.open_local = Some(open());
+                if matches!(ty, Ty::U8 | Ty::I64) && self.pick(2) == 0 {
+                    self.arithmetic(ty, true);
+                } else {
+                    self.equal();
+                }
+                self.open_local = None;
+            }
+            OpenUse::GenericCall => {
+                self.w.text("let _ = ");
+                self.open_gcall(open());
+            }
+            OpenUse::DependentIf => unreachable!("handled above"),
+        }
+    }
+
+    fn pick_open_use(&mut self, ty: &Ty) -> OpenUse {
+        if matches!(ty, Ty::Array(inner) if matches!(**inner, Ty::String)) && self.pick(4) == 0 {
+            return OpenUse::DependentIf;
+        }
+        let mut uses = vec![OpenUse::Required, OpenUse::If];
+        if !self.one_line && self.blocks < MAX_BLOCKS {
+            if self.nesting < 3 {
+                uses.push(OpenUse::Match);
+            }
+            if self.loop_fits(ty, MAX_SIZE) {
+                uses.push(OpenUse::Break);
+            }
+        }
+        if ty.least() <= MAX_SIZE / 4 {
+            uses.push(OpenUse::Array);
+        }
+        if matches!(ty, Ty::Optional(_)) {
+            uses.push(OpenUse::Coalesce);
+        }
+        if !self.scope.contains_class(ty) {
+            uses.push(OpenUse::Binary);
+        }
+        if !self.open_gcallees(ty).is_empty() {
+            uses.push(OpenUse::GenericCall);
+        }
+        uses[self.pick(uses.len())]
     }
 
     /// `let [mut] v[: T] = e` of the type `ty`.
@@ -1226,6 +1384,63 @@ impl Gen<'_> {
     /// bounds, with the guard as the `while`'s condition. With `value`, the `loop` is a value
     /// whose `break`s each give one; gives the most size they gave.
     fn loop_stmt(&mut self, value: Option<Value>) -> u64 {
+        let open = if let Some(value) = value.as_ref()
+            && self
+                .open_local
+                .as_ref()
+                .is_some_and(|open| open.ty == value.ty)
+        {
+            self.open_local.take()
+        } else {
+            None
+        };
+        if let Some(open) = open {
+            let value = value.expect("open loop should have a value");
+            self.spend(2);
+            let bound = self.upto(MAX_BOUND);
+            let counter = self.scope.fresh("v");
+            self.w.text(&format!("let mut {counter} = {bound}"));
+            self.w.line();
+            self.cost.statement();
+            self.w.text("loop ");
+            let open_break = self.pick(2);
+            let var = counter_var(counter.clone(), Ty::I64, 0, self.cost.depth());
+            self.scope.vars.push(var);
+            let mut size = 0;
+            self.conditionally(|g| {
+                g.open_block();
+                g.w.line();
+                g.cost.enter_condition(bound);
+                g.cost.statement();
+                g.w.text(&format!("if {counter} == 0 {{ break "));
+                if open_break == 0 {
+                    g.w.text(&open.name);
+                    size = size.max(open.info.size);
+                } else {
+                    g.synth = true;
+                    size = size.max(g.expr(&value.ty, value.max).size);
+                }
+                g.w.text(" }");
+                g.cost.exit_loop();
+                g.cost.enter_loop(bound);
+                g.w.line();
+                g.cost.statement();
+                g.w.text(&format!("{counter} -= 1"));
+                g.w.line();
+                g.cost.statement();
+                g.w.text("break ");
+                if open_break == 1 {
+                    g.w.text(&open.name);
+                    size = size.max(open.info.size);
+                } else {
+                    g.synth = true;
+                    size = size.max(g.expr(&value.ty, value.max).size);
+                }
+                g.cost.exit_loop();
+                g.close_block();
+            });
+            return size;
+        }
         self.spend(2);
         let bound = self.upto(MAX_BOUND);
         let counter = self.scope.fresh("v");

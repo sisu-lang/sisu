@@ -394,7 +394,7 @@ impl Gen<'_> {
     /// Whether a `loop` value of `ty` at most `max` may be written here. A `break` value must have
     /// one (E0043), and the `loop` counts toward `MAX_LOOPS`. Below a later branch of an untyped
     /// `if`, the `break` value of an optional is self-typed (`loop_value`), so it must fit `max`.
-    fn loop_fits(&self, ty: &Ty, max: u64) -> bool {
+    pub(crate) fn loop_fits(&self, ty: &Ty, max: u64) -> bool {
         let self_typed = self.untyped_branch && matches!(ty, Ty::Optional(_));
         *ty != Ty::Unit
             && self.cost.depth() < MAX_LOOPS
@@ -884,22 +884,44 @@ impl Gen<'_> {
 
     /// `[a, b, ...]`, of one element at least if `synth`, each one of its own type then.
     pub(crate) fn array_literal(&mut self, element: &Ty, max: u64, synth: bool) -> Info {
-        let least = if synth {
+        let mut open = if self
+            .open_local
+            .as_ref()
+            .is_some_and(|open| open.ty == *element)
+        {
+            self.open_local.take()
+        } else {
+            None
+        };
+        let least = if synth || open.is_some() {
             element.least()
         } else {
             element.floor()
         };
         let most = (max / (1 + least)).min(4);
-        let len = u64::from(synth) + self.upto(most - u64::from(synth));
+        let min_len = if open.is_some() { 2 } else { u64::from(synth) };
+        let len = min_len + self.upto(most - min_len);
+        let open_at = open.as_ref().map(|_| self.upto(len - 1));
+        let open_size = open.as_ref().map_or(0, |o| o.info.size);
         self.w.text("[");
-        let each = (max - len).checked_div(len).unwrap_or(0);
+        let each = (max.saturating_sub(len + open_size))
+            .checked_div(len - u64::from(open.is_some()))
+            .unwrap_or(0);
         let mut parts = Vec::new();
         for i in 0..len {
             if i > 0 {
                 self.w.text(", ");
             }
-            self.synth = synth;
-            parts.push(self.expr(element, each));
+            if open_at == Some(i) {
+                let open = open
+                    .take()
+                    .expect("open array element should consume open local once");
+                self.w.text(&open.name);
+                parts.push(open.info);
+            } else {
+                self.synth = synth || open_at.is_some();
+                parts.push(self.expr(element, each));
+            }
         }
         self.w.text("]");
         let elements: u64 = parts.iter().map(|part| part.size).sum();
@@ -988,6 +1010,14 @@ impl Gen<'_> {
         }
     }
 
+    /// Writes a small integer literal in `0..=15` so addition or multiplication with a `u8` stays
+    /// within `u8`.
+    pub(crate) fn open_int_small(&mut self) -> Info {
+        let value = self.int(0, 15);
+        self.w.text(&value.to_string());
+        Info::literal(0, Some(value))
+    }
+
     /// `(if c { v } else { None })`, an optional of its own type.
     fn maybe(&mut self, payload: &Ty, max: u64) -> Info {
         self.w.text("(if ");
@@ -1023,7 +1053,22 @@ impl Gen<'_> {
     /// `(a ?? b)`: of a `T?` `a` and a `T` `b` for a `T`, of two `T?` for a `T?`, or of a
     /// named `T??` `a` and a `T?` `b` for a `T?`: `??` takes one layer off. Now and then, for a
     /// `ty` that is no optional, `b` is a `return`, `break` or `continue`, where one can go.
-    fn coalesce(&mut self, ty: &Ty, max: u64) -> Info {
+    pub(crate) fn coalesce(&mut self, ty: &Ty, max: u64) -> Info {
+        let optional_open = Ty::Optional(Box::new(ty.clone()));
+        if self
+            .open_local
+            .as_ref()
+            .is_some_and(|open| open.ty == optional_open)
+            && let Some(open) = self.open_local.take()
+        {
+            self.w.text("(");
+            self.w.text(&open.name);
+            self.w.text(" ?? ");
+            self.synth = true;
+            let rhs = self.conditionally(|g| g.expr(ty, max));
+            self.w.text(")");
+            return Info::of(&[open.info, rhs], open.info.size.max(rhs.size), true);
+        }
         if self.leaves && !matches!(ty, Ty::Optional(_)) && self.can_jump() && self.pick(4) == 0 {
             self.w.text("(");
             self.synth = true;
@@ -1523,18 +1568,43 @@ impl Gen<'_> {
     }
 
     /// `(a == b)` or `(a != b)`: the left operand has no expected type.
-    fn equal(&mut self) -> Info {
-        let operand = self.eq_type();
+    pub(crate) fn equal(&mut self) -> Info {
+        let mut open = self.open_local.take();
+        let operand = open
+            .as_ref()
+            .map_or_else(|| self.eq_type(), |o| o.ty.clone());
+        let open_side = open.as_ref().map(|_| self.pick(2));
         self.w.text("(");
-        self.synth = true;
-        let lhs = self.expr(&operand, MAX_SIZE);
+        let lhs = if open_side == Some(0) {
+            let open = open
+                .take()
+                .expect("left open operand should consume open local once");
+            self.w.text(&open.name);
+            open.info
+        } else {
+            self.synth = true;
+            self.expr(&operand, MAX_SIZE)
+        };
         self.one_of(&[" == ", " != "]);
         #[cfg(test)]
         let right = self.w.at();
         // After a left operand that a join types, the right one has no expected type.
         let outer = self.untyped_branch;
-        self.untyped_branch |= operand.inferred();
-        let rhs = self.expr(&operand, MAX_SIZE);
+        if open_side.is_none() {
+            self.untyped_branch |= operand.inferred();
+        }
+        let rhs = if open_side == Some(1) {
+            let open = open
+                .take()
+                .expect("right open operand should consume open local once");
+            self.w.text(&open.name);
+            open.info
+        } else {
+            if open_side.is_some() {
+                self.synth = true;
+            }
+            self.expr(&operand, MAX_SIZE)
+        };
         self.untyped_branch = outer;
         #[cfg(test)]
         {
@@ -1544,7 +1614,50 @@ impl Gen<'_> {
         Info::folding(&[lhs, rhs], 0, true)
     }
 
-    fn arithmetic(&mut self, ty: &Ty, synth: bool) -> Info {
+    pub(crate) fn arithmetic(&mut self, ty: &Ty, synth: bool) -> Info {
+        let mut open = if self.open_local.as_ref().is_some_and(|open| open.ty == *ty) {
+            self.open_local.take()
+        } else {
+            None
+        };
+        if let Some(open) = open.take() {
+            let open_side = self.pick(2);
+            let op = [0, 2][self.pick(2)];
+            let n = self.int(1, 9);
+            let literal_info = if *ty == Ty::U8 {
+                Info::leaf(0)
+            } else {
+                Info::literal(0, Some(n))
+            };
+            let write_typed = |g: &mut Self| {
+                if *ty == Ty::U8 {
+                    g.w.text(&format!("(u8({n}) ?? {n})"));
+                } else {
+                    g.w.text(&n.to_string());
+                }
+            };
+            self.w.text("(");
+            let (lhs, rhs) = if open_side == 0 {
+                self.w.text(&open.name);
+                self.w.text(OPS[op]);
+                write_typed(self);
+                (open.info, literal_info)
+            } else {
+                write_typed(self);
+                self.w.text(OPS[op]);
+                self.w.text(&open.name);
+                (literal_info, open.info)
+            };
+            self.w.text(")");
+            let value = lhs
+                .value
+                .zip(rhs.value)
+                .and_then(|(l, r)| arithmetic_value(ty, op, l, r).ok());
+            return Info {
+                value,
+                ..Info::folding(&[lhs, rhs], 0, *ty == Ty::F64 || value.is_some())
+            };
+        }
         self.w.text("(");
         // `a op b` of `a` in `10..=28` and `b` in `1..=9` fits a `u8` and divides by no zero.
         let lhs = if matches!(ty, Ty::I64 | Ty::U8) && self.pick(8) != 0 {
@@ -1970,7 +2083,13 @@ impl Gen<'_> {
 
     /// `(if c { a } else if d { b } else { e })` on one line; a branch after the first may
     /// panic instead, while the first keeps the `if` a value (E0043).
-    fn if_expr(&mut self, ty: &Ty, max: u64, synth: bool) -> Info {
+    pub(crate) fn if_expr(&mut self, ty: &Ty, max: u64, synth: bool) -> Info {
+        let mut open = if self.open_local.as_ref().is_some_and(|open| open.ty == *ty) {
+            self.open_local.take()
+        } else {
+            None
+        };
+        let open_arm = open.as_ref().map(|_| self.pick(2));
         self.w.text("(if ");
         let cond_start = self.w.at();
         let (cond, mut binding) = self.condition();
@@ -1983,10 +2102,17 @@ impl Gen<'_> {
             loop {
                 g.w.text(" { ");
                 let arm = g.w.at();
-                let branch = if parts.len() == 1 {
+                let branch = if open_arm == Some(0) {
+                    binding = None;
+                    let open = open
+                        .take()
+                        .expect("open `if` branch should consume open local once");
+                    g.w.text(&open.name);
+                    open.info
+                } else if parts.len() == 1 {
                     let vars = g.scope.vars.len();
                     g.scope.vars.extend(binding.take());
-                    g.synth = synth;
+                    g.synth = synth || open_arm.is_some();
                     let branch = g.expr(ty, max);
                     g.scope.vars.truncate(vars);
                     branch
@@ -1997,7 +2123,7 @@ impl Gen<'_> {
                 parts.push(branch);
                 arms.push(arm..g.w.at());
                 g.w.text(" } else");
-                if g.pick(3) < 2 || !g.spend(1) {
+                if open_arm.is_some() || g.pick(3) < 2 || !g.spend(1) {
                     break;
                 }
                 g.w.text(" if ");
@@ -2005,7 +2131,18 @@ impl Gen<'_> {
             }
             g.w.text(" { ");
             let arm = g.w.at();
-            let branch = g.later_branch(ty, max, untyped);
+            let branch = if open_arm == Some(1) {
+                let open = open
+                    .take()
+                    .expect("open `else` branch should consume open local once");
+                g.w.text(&open.name);
+                open.info
+            } else if open_arm.is_some() {
+                g.synth = true;
+                g.expr(ty, max)
+            } else {
+                g.later_branch(ty, max, untyped)
+            };
             size = size.max(branch.size);
             parts.push(branch);
             arms.push(arm..g.w.at());
@@ -2020,7 +2157,7 @@ impl Gen<'_> {
         }
         // With no expected type, the first branch types the `if`, so a `[]`, `None` or `7`
         // there would not be the `ty` it should.
-        if !(synth && ty.inferred()) {
+        if open_arm.is_some() || !(synth && ty.inferred()) {
             self.swap(cond_text, &arms);
         }
         Info::of(&parts, size, true)
@@ -2141,6 +2278,11 @@ impl Gen<'_> {
     /// whose patterns do not overlap, so none is unreachable, then `_` or a binding where they
     /// leave a value unmatched.
     pub(crate) fn match_expr(&mut self, ty: &Ty, max: u64, synth: bool) -> Info {
+        let mut open = if self.open_local.as_ref().is_some_and(|open| open.ty == *ty) {
+            self.open_local.take()
+        } else {
+            None
+        };
         let tested = if self.pick(4) == 0 {
             let optional = Ty::Optional(Box::new(self.matched()));
             if self.pick(3) == 0 {
@@ -2152,25 +2294,7 @@ impl Gen<'_> {
             self.matched()
         };
         self.w.text("(match ");
-        let scrutinee = match &tested {
-            // An optional of an optional has no value of its own type: a name of it, or
-            // `Some` of an optional, is one.
-            Ty::Optional(optional) if tested.least() == u64::MAX => {
-                if self.has_name(&tested, MAX_SIZE) && self.pick(2) == 0 {
-                    self.name(&tested, MAX_SIZE)
-                } else {
-                    self.w.text("Some(");
-                    self.synth = true;
-                    let value = self.expr(optional, MAX_SIZE);
-                    self.w.text(")");
-                    value
-                }
-            }
-            _ => {
-                self.synth = true;
-                self.expr(&tested, MAX_SIZE)
-            }
-        };
+        let scrutinee = self.match_scrutinee(&tested);
         self.w.text(" ");
         self.blocks += 1;
         self.w.open();
@@ -2181,7 +2305,16 @@ impl Gen<'_> {
             Ty::Enum { .. } => self.variant_arms(&tested),
             _ => (self.range_arms(&tested), false),
         };
-        if !exhaustive {
+        if open.is_some() && arms.len() < 2 {
+            arms = ["false", "true"]
+                .into_iter()
+                .map(|pattern| Arm {
+                    pattern: pattern.to_string(),
+                    binds: Vec::new(),
+                    guard: false,
+                })
+                .collect();
+        } else if !exhaustive {
             let mut binds = Vec::new();
             let pattern = if self.pick(2) == 0 {
                 "_".to_string()
@@ -2196,9 +2329,10 @@ impl Gen<'_> {
                 guard: false,
             });
         }
+        let open_arm = open.as_ref().map(|_| self.pick(arms.len()));
         let mut parts = vec![scrutinee];
         let mut size = 0;
-        for arm in arms {
+        for (idx, arm) in arms.into_iter().enumerate() {
             self.w.line();
             self.w.text(&arm.pattern);
             self.conditionally(|g| {
@@ -2213,8 +2347,16 @@ impl Gen<'_> {
                     parts.push(g.expr(&Ty::Bool, 0));
                 }
                 g.w.text(" => ");
-                g.synth = synth;
-                let body = g.expr(ty, max);
+                let body = if open_arm == Some(idx) {
+                    let open = open
+                        .take()
+                        .expect("open `match` arm should consume open local once");
+                    g.w.text(&open.name);
+                    open.info
+                } else {
+                    g.synth = synth || open_arm.is_some();
+                    g.expr(ty, max)
+                };
                 size = size.max(body.size);
                 parts.push(body);
                 g.scope.vars.truncate(vars);
@@ -2224,6 +2366,28 @@ impl Gen<'_> {
         self.blocks -= 1;
         self.w.text(")");
         Info::of(&parts, size, true)
+    }
+
+    fn match_scrutinee(&mut self, tested: &Ty) -> Info {
+        match tested {
+            // An optional of an optional has no value of its own type: a name of it, or
+            // `Some` of an optional, is one.
+            Ty::Optional(optional) if tested.least() == u64::MAX => {
+                if self.has_name(tested, MAX_SIZE) && self.pick(2) == 0 {
+                    self.name(tested, MAX_SIZE)
+                } else {
+                    self.w.text("Some(");
+                    self.synth = true;
+                    let value = self.expr(optional, MAX_SIZE);
+                    self.w.text(")");
+                    value
+                }
+            }
+            _ => {
+                self.synth = true;
+                self.expr(tested, MAX_SIZE)
+            }
+        }
     }
 
     /// A type that a `match` tests by value: a `bool`, a number, a `char`, a `string` or an
