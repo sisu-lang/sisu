@@ -1319,6 +1319,19 @@ impl Gen<'_> {
         found
     }
 
+    /// A type argument that holds no class object (decision 4).
+    fn class_free_type_arg(&mut self) -> Ty {
+        let mut pool: Vec<Ty> = Ty::VALUES.to_vec();
+        let declared = self.scope.types.iter().chain(&self.scope.generic_types);
+        pool.extend(
+            declared
+                .filter(|t| t.floor() <= ARG_FLOOR && !self.scope.contains_class(t))
+                .cloned(),
+        );
+        pool.extend(Ty::VALUES.iter().map(|t| Ty::Array(Box::new(t.clone()))));
+        pool[self.pick(pool.len())].clone()
+    }
+
     /// Emits a `let` holding a generic class or struct with an open field value. It then writes
     /// that field to settle the type parameter and reads it once.
     pub(crate) fn open_field_write_stmt(&mut self) {
@@ -1332,12 +1345,12 @@ impl Gen<'_> {
         };
         let targ = match &target_ty {
             GTy::Param(0) => match self.pick(4) {
-                0 => Ty::Optional(Box::new(self.bare_type())),
-                1 => Ty::Array(Box::new(self.bare_type())),
+                0 => Ty::Optional(Box::new(self.eq_type())),
+                1 => Ty::Array(Box::new(self.eq_type())),
                 2 => Ty::U8,
                 _ => Ty::I64,
             },
-            _ => self.type_arg(),
+            _ => self.class_free_type_arg(),
         };
         let lowered_field = self.lower(&target_ty, std::slice::from_ref(&targ));
         let local = self.scope.local();

@@ -646,12 +646,14 @@ impl Gen<'_> {
             return;
         }
         self.open_let_use(&ty, &name, init, use_kind);
-        let mut var = Var::new(name, ty, false, init.size, 0, self.cost.depth());
-        var.len = init.len;
-        if let Ty::Array(_) = var.ty {
-            var.elem = init.size - init.len;
+        if !mutable {
+            let mut var = Var::new(name, ty, false, init.size, 0, self.cost.depth());
+            var.len = init.len;
+            if let Ty::Array(_) = var.ty {
+                var.elem = init.size - init.len;
+            }
+            self.scope.vars.push(var);
         }
-        self.scope.vars.push(var);
     }
 
     fn open_let_init(&mut self, ty: &Ty, use_kind: OpenUse) -> Info {
@@ -947,10 +949,8 @@ impl Gen<'_> {
                 OpenUse::ReceiverLen,
                 OpenUse::ReceiverContains,
             ]);
-            if matches!(
-                &**elem,
-                Ty::Optional(payload) if !payload.shared()
-            ) || matches!(&**elem, Ty::U8 | Ty::I64)
+            if !self.scope.contains_class(elem)
+                && matches!(&**elem, Ty::Optional(_) | Ty::U8 | Ty::I64)
             {
                 uses.push(OpenUse::WriteElement);
             }

@@ -5228,6 +5228,7 @@ fn required_type_should_pick_as_on_main() {
     );
 }
 
+/// These rows mirror the B0 Step 8 pick-neighbour sweep across each required-type form.
 fn closed_int_pick_rows() -> Vec<(&'static str, String, &'static str)> {
     vec![
         (

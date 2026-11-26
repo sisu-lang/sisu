@@ -70,9 +70,10 @@ pub(crate) fn swap_with(
         generics: FxHashMap::default(),
         untyped_lets: FxHashMap::default(),
         untyped_nones: FxHashSet::default(),
-        binding_loop: FxHashMap::default(),
         undo: Vec::new(),
         next_id: 0,
+        time: 0,
+        read_times: FxHashMap::default(),
         loop_stack: Vec::new(),
         pairs: Vec::new(),
     };
@@ -361,23 +362,16 @@ fn has_member_conflict(members: &[Effects]) -> bool {
     false
 }
 
-enum PriorLoop {
-    Unbound,
-    Bound(Option<usize>),
-}
-
 struct ScopeUndo {
     name: Symbol,
     prev_let: Option<usize>,
     prev_none: bool,
     created_id: Option<usize>,
-    prev_loop: PriorLoop,
 }
 
 struct BreakInfo {
     span: Span,
-    dep_reads: FxHashSet<usize>,
-    reads_bound: bool,
+    reads_range: (usize, usize),
 }
 
 #[derive(Default)]
@@ -385,9 +379,8 @@ struct LoopInfo {
     has_bare_break: bool,
     first: Option<BreakInfo>,
     last: Option<BreakInfo>,
-    extra_break_dep_reads: FxHashSet<usize>,
     in_break: usize,
-    current_break_reads_bound: bool,
+    bound_names: FxHashSet<Symbol>,
 }
 
 /// Finds the pairs of one program in a single bottom-up pass.
@@ -399,11 +392,13 @@ struct Finder<'a> {
     untyped_lets: FxHashMap<Symbol, usize>,
     /// Visible untyped `let` locals initialized with `None` in enclosing scopes.
     untyped_nones: FxHashSet<Symbol>,
-    /// Nearest enclosing value loop index for each visible local bound directly inside it.
-    binding_loop: FxHashMap<Symbol, Option<usize>>,
     /// Undo log for scope entry and exit.
     undo: Vec<ScopeUndo>,
     next_id: usize,
+    /// Monotonic read clock incremented at each `ExprKind::Name`.
+    time: usize,
+    /// Strictly increasing read timestamps for each referenced name.
+    read_times: FxHashMap<Symbol, Vec<usize>>,
     /// Enclosing loops: `Some` for a value `loop`, `None` for `while`, `while let` and `for`.
     loop_stack: Vec<Option<LoopInfo>>,
     pairs: Vec<Pair>,
@@ -453,11 +448,12 @@ impl<'a> Finder<'a> {
         });
     }
 
-    fn current_value_loop(&self) -> Option<usize> {
-        let Some(Some(info)) = self.loop_stack.last() else {
-            return None;
-        };
-        (info.in_break == 0).then(|| self.loop_stack.len() - 1)
+    fn record_loop_binding(&mut self, name: Symbol) {
+        if let Some(Some(info)) = self.loop_stack.last_mut()
+            && info.in_break == 0
+        {
+            info.bound_names.insert(name);
+        }
     }
 
     fn bind_untyped(&mut self, name: Symbol, is_none: bool) {
@@ -469,32 +465,24 @@ impl<'a> Finder<'a> {
         } else {
             self.untyped_nones.remove(&name)
         };
-        let prev_loop = self
-            .binding_loop
-            .insert(name, self.current_value_loop())
-            .map_or(PriorLoop::Unbound, PriorLoop::Bound);
+        self.record_loop_binding(name);
         self.undo.push(ScopeUndo {
             name,
             prev_let,
             prev_none,
             created_id: Some(id),
-            prev_loop,
         });
     }
 
     fn shadow_name(&mut self, name: Symbol) {
         let prev_let = self.untyped_lets.remove(&name);
         let prev_none = self.untyped_nones.remove(&name);
-        let prev_loop = self
-            .binding_loop
-            .insert(name, self.current_value_loop())
-            .map_or(PriorLoop::Unbound, PriorLoop::Bound);
+        self.record_loop_binding(name);
         self.undo.push(ScopeUndo {
             name,
             prev_let,
             prev_none,
             created_id: None,
-            prev_loop,
         });
     }
 
@@ -515,14 +503,6 @@ impl<'a> Finder<'a> {
                 self.untyped_nones.insert(entry.name);
             } else {
                 self.untyped_nones.remove(&entry.name);
-            }
-            match entry.prev_loop {
-                PriorLoop::Bound(prev) => {
-                    self.binding_loop.insert(entry.name, prev);
-                }
-                PriorLoop::Unbound => {
-                    self.binding_loop.remove(&entry.name);
-                }
             }
             if let Some(id) = entry.created_id {
                 eff.remove_id(id);
@@ -660,12 +640,8 @@ impl<'a> Finder<'a> {
                 if let Some(&id) = self.untyped_lets.get(name) {
                     eff.reads.insert(id);
                 }
-                if let Some(&Some(d)) = self.binding_loop.get(name)
-                    && let Some(Some(info)) = self.loop_stack.get_mut(d)
-                    && info.in_break > 0
-                {
-                    info.current_break_reads_bound = true;
-                }
+                self.time += 1;
+                self.read_times.entry(*name).or_default().push(self.time);
                 eff
             }
             ExprKind::Interpolate(parts) => self.visit_exprs(parts.iter().map(|p| &p.value)),
@@ -741,27 +717,23 @@ impl<'a> Finder<'a> {
 
     fn visit_break(&mut self, labeled: bool, value: Option<&'a Expr>) -> Effects {
         let track = !labeled && matches!(self.loop_stack.last(), Some(Some(_)));
-        let prev_reads_bound = if track && let Some(Some(info)) = self.loop_stack.last_mut() {
-            info.in_break += 1;
-            std::mem::replace(&mut info.current_break_reads_bound, false)
-        } else {
-            false
-        };
-        let mut val_eff = value.map_or_else(Effects::default, |v| self.visit_expr(v));
         if track && let Some(Some(info)) = self.loop_stack.last_mut() {
-            let reads_bound = info.current_break_reads_bound;
+            info.in_break += 1;
+        }
+        let start = self.time;
+        let val_eff = value.map_or_else(Effects::default, |v| self.visit_expr(v));
+        let end = self.time;
+        if track && let Some(Some(info)) = self.loop_stack.last_mut() {
             info.in_break -= 1;
-            info.current_break_reads_bound = prev_reads_bound || reads_bound;
             if let Some(v) = value {
                 let break_info = BreakInfo {
                     span: v.span,
-                    dep_reads: std::mem::take(&mut val_eff.dep_reads),
-                    reads_bound,
+                    reads_range: (start, end),
                 };
                 if info.first.is_none() {
                     info.first = Some(break_info);
-                } else if let Some(mut old_last) = info.last.replace(break_info) {
-                    merge_set(&mut info.extra_break_dep_reads, &mut old_last.dep_reads);
+                } else {
+                    info.last = Some(break_info);
                 }
             } else {
                 info.has_bare_break = true;
@@ -969,30 +941,43 @@ impl<'a> Finder<'a> {
         eff
     }
 
+    fn reads_any_bound(
+        &self,
+        bound_names: &FxHashSet<Symbol>,
+        (start, end): (usize, usize),
+    ) -> bool {
+        if start == end {
+            return false;
+        }
+        for sym in bound_names {
+            #[cfg(test)]
+            tick_visit();
+            if let Some(times) = self.read_times.get(sym) {
+                let lo = times.partition_point(|&t| t <= start);
+                if times.get(lo).is_some_and(|&t| t <= end) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     fn visit_loop(&mut self, body: &'a Block) -> Effects {
         self.loop_stack.push(Some(LoopInfo::default()));
-        let mut body_eff = self.visit_block(body);
-        let mut info = self
+        let body_eff = self.visit_block(body);
+        let info = self
             .loop_stack
             .pop()
             .flatten()
             .expect("pushed loop frame should stay on `loop_stack`");
         if !info.has_bare_break
             && let (Some(first), Some(last)) = (&info.first, &info.last)
-            && !first.reads_bound
-            && !last.reads_bound
-            && !sets_intersect(&body_eff.settles, &first.dep_reads)
-            && !sets_intersect(&body_eff.settles, &last.dep_reads)
+            && !self.reads_any_bound(&info.bound_names, first.reads_range)
+            && !self.reads_any_bound(&info.bound_names, last.reads_range)
+            && !sets_intersect(&body_eff.settles, &body_eff.dep_reads)
         {
             self.add(first.span, last.span);
         }
-        if let Some(mut first) = info.first {
-            merge_set(&mut body_eff.dep_reads, &mut first.dep_reads);
-        }
-        if let Some(mut last) = info.last {
-            merge_set(&mut body_eff.dep_reads, &mut last.dep_reads);
-        }
-        merge_set(&mut body_eff.dep_reads, &mut info.extra_break_dep_reads);
         body_eff
     }
 

@@ -830,6 +830,8 @@ struct Walk {
     generic_funcs: FxHashSet<String>,
     generic_classes: FxHashSet<String>,
     generic_enums: FxHashSet<String>,
+    /// Parameter-bearing fields of each generic class or struct, as `(field_index, field_name)`.
+    generic_param_fields: FxHashMap<String, Vec<(usize, String)>>,
     /// The type aliases of the program being walked.
     aliases: FxHashSet<String>,
     /// Whether the function being walked is generic.
@@ -853,8 +855,10 @@ struct Walk {
     open_lets: FxHashMap<String, FxHashSet<String>>,
     /// Untyped `let` bindings initialized with an integer literal, by `(function, name)`.
     open_ints: FxHashSet<(String, String)>,
-    /// Untyped `let` bindings initialized with a generic constructor holding an open field value.
-    open_field_lets: FxHashMap<String, FxHashSet<String>>,
+    /// Open array `let` bindings that have not yet been settled, by `(function, name)`.
+    unsettled_open_arrays: FxHashSet<(String, String)>,
+    /// Open parameter-bearing field names of untyped generic constructor `let`s, by `(fn, name)`.
+    open_field_lets: FxHashMap<(String, String), FxHashSet<String>>,
     /// Untyped `let` bindings initialized with a generic enum variant without type arguments.
     open_enum_lets: FxHashMap<String, FxHashSet<String>>,
     /// Where an index sits alone in an `if` branch after the first, as the one meant to panic.
@@ -1019,6 +1023,7 @@ impl Walk {
         self.immutable.clear();
         self.open_lets.clear();
         self.open_ints.clear();
+        self.unsettled_open_arrays.clear();
         self.open_field_lets.clear();
         self.open_enum_lets.clear();
         self.later.clear();
@@ -1203,6 +1208,7 @@ impl Walk {
             | ast::Item::Interface(_)
             | ast::Item::Extend(_) => None,
         });
+        self.generic_param_fields = generic_param_fields(program);
         self.aliases = alias_names(program);
         self.variants = program
             .items
@@ -2124,13 +2130,17 @@ impl Walk {
         }
         if let Some(ty) = ty {
             self.type_expr(ty);
-            if matches!(ty.kind, ast::TypeKind::Any(_))
-                && let ast::ExprKind::Name(src) = &init.kind
-                && self
-                    .open_ints
-                    .contains(&(self.func.clone(), src.as_str().to_string()))
-            {
-                self.mark(OPEN_TO_ANY);
+            if let ast::ExprKind::Name(src) = &init.kind {
+                self.settle_open_array(src.as_str());
+                if ty.optional == 0
+                    && let ast::TypeKind::Any(inner) = &ty.kind
+                    && matches!(&inner.kind, ast::TypeKind::Name(iface) if iface.as_str() == "Display")
+                    && self
+                        .open_ints
+                        .contains(&(self.func.clone(), src.as_str().to_string()))
+                {
+                    self.mark(OPEN_TO_ANY);
+                }
             }
         } else {
             self.mark_untyped_open_let(name, init);
@@ -2158,20 +2168,7 @@ impl Walk {
             ast::ExprKind::ArrayFill { value, .. }
                 if matches!(value.kind, ast::ExprKind::Int { .. })
         );
-        let open_field_call = matches!(
-            &init.kind,
-            ast::ExprKind::Call { args, types, .. }
-                if types.is_empty() && args.iter().any(|arg| {
-                    matches!(arg.value.kind, ast::ExprKind::NoneLit | ast::ExprKind::Int { .. })
-                        || matches!(&arg.value.kind, ast::ExprKind::ArrayLit(es) if es.is_empty())
-                        || matches!(
-                            &arg.value.kind,
-                            ast::ExprKind::Field { base, name, .. }
-                                if enum_name(base) == Some("Option")
-                                    && name.name.as_str() == "None"
-                        )
-                })
-        );
+        let open_fields = self.open_param_fields(init);
         let open_generic_variant = matches!(
             &init.kind,
             ast::ExprKind::MethodCall { receiver, method, .. }
@@ -2194,6 +2191,8 @@ impl Walk {
                 .entry(self.func.clone())
                 .or_default()
                 .insert(name.to_string());
+            self.unsettled_open_arrays
+                .insert((self.func.clone(), name.to_string()));
         } else if open_int_fill {
             self.open_lets
                 .entry(self.func.clone())
@@ -2205,17 +2204,53 @@ impl Walk {
                 .or_default()
                 .insert(name.to_string());
             self.open_ints.insert((self.func.clone(), name.to_string()));
-        } else if open_field_call {
+        } else if !open_fields.is_empty() {
             self.open_field_lets
-                .entry(self.func.clone())
-                .or_default()
-                .insert(name.to_string());
+                .insert((self.func.clone(), name.to_string()), open_fields);
         } else if open_generic_variant {
             self.open_enum_lets
                 .entry(self.func.clone())
                 .or_default()
                 .insert(name.to_string());
         }
+    }
+
+    fn open_param_fields(&self, init: &ast::Expr) -> FxHashSet<String> {
+        let mut fields = FxHashSet::default();
+        let ast::ExprKind::Call {
+            callee,
+            args,
+            types,
+            ..
+        } = &init.kind
+        else {
+            return fields;
+        };
+        if !types.is_empty() {
+            return fields;
+        }
+        let Some(param_fields) = self.generic_param_fields.get(callee.name.as_str()) else {
+            return fields;
+        };
+        for (idx, arg) in args.iter().enumerate() {
+            if !is_open_field_value(&arg.value) {
+                continue;
+            }
+            if let Some(label) = &arg.label {
+                let label_str = label.name.as_str();
+                if param_fields.iter().any(|(_, fname)| fname == label_str) {
+                    fields.insert(label_str.to_string());
+                }
+            } else if let Some((_, fname)) = param_fields.iter().find(|(f_idx, _)| *f_idx == idx) {
+                fields.insert(fname.clone());
+            }
+        }
+        fields
+    }
+
+    fn settle_open_array(&mut self, name: &str) {
+        self.unsettled_open_arrays
+            .remove(&(self.func.clone(), name.to_string()));
     }
 
     fn is_open_let_name(&self, expr: &ast::Expr) -> bool {
@@ -2227,13 +2262,13 @@ impl Walk {
             .is_some_and(|names| names.contains(name.as_str()))
     }
 
-    fn is_open_field_let_name(&self, expr: &ast::Expr) -> bool {
-        let ast::ExprKind::Name(name) = &expr.kind else {
+    fn is_open_field_write(&self, base: &ast::Expr, field: &str) -> bool {
+        let ast::ExprKind::Name(name) = &base.kind else {
             return false;
         };
         self.open_field_lets
-            .get(&self.func)
-            .is_some_and(|names| names.contains(name.as_str()))
+            .get(&(self.func.clone(), name.as_str().to_string()))
+            .is_some_and(|fields| fields.contains(field))
     }
 
     fn is_open_enum_let_name(&self, expr: &ast::Expr) -> bool {
@@ -2259,6 +2294,26 @@ impl Walk {
                     || (block_pushes(right, name) && block_indexes_method(left, name))
             })
         })
+    }
+
+    fn mark_open_assign(&mut self, target: &ast::Expr) {
+        if let ast::ExprKind::Name(local) = &target.kind {
+            if self.is_open_let_name(target) {
+                self.mark(OPEN_WRITE_ASSIGN);
+            }
+            self.settle_open_array(local.as_str());
+        } else if let ast::ExprKind::Index { base, .. } = &target.kind {
+            if self.is_open_let_name(base) {
+                self.mark(OPEN_WRITE_ELEMENT);
+            }
+            if let ast::ExprKind::Name(local) = &base.kind {
+                self.settle_open_array(local.as_str());
+            }
+        } else if let ast::ExprKind::Field { base, name, .. } = &target.kind
+            && self.is_open_field_write(base, name.name.as_str())
+        {
+            self.mark(OPEN_WRITE_FIELD);
+        }
     }
 
     fn ast_stmt(&mut self, stmt: &ast::Stmt) {
@@ -2317,18 +2372,7 @@ impl Walk {
                 if name(target).is_some() {
                     self.assigns.insert(value.span.start());
                 }
-                match &target.kind {
-                    ast::ExprKind::Name(_) if self.is_open_let_name(target) => {
-                        self.mark(OPEN_WRITE_ASSIGN);
-                    }
-                    ast::ExprKind::Index { base, .. } if self.is_open_let_name(base) => {
-                        self.mark(OPEN_WRITE_ELEMENT);
-                    }
-                    ast::ExprKind::Field { base, .. } if self.is_open_field_let_name(base) => {
-                        self.mark(OPEN_WRITE_FIELD);
-                    }
-                    _ => {}
-                }
+                self.mark_open_assign(target);
                 self.target(target);
                 self.ast_expr(value);
             }
@@ -2481,6 +2525,13 @@ impl Walk {
                         self.mark("reach: `main` calls a function at a depth of 1 or more");
                     }
                 }
+                if !matches!(callee, "print" | "dbg") {
+                    for arg in args {
+                        if let ast::ExprKind::Name(local) = &arg.value.kind {
+                            self.settle_open_array(local.as_str());
+                        }
+                    }
+                }
                 self.ast_args(args);
             }
             ast::ExprKind::Todo { args, .. } => {
@@ -2531,8 +2582,21 @@ impl Walk {
                 }
                 if self.is_open_let_name(receiver) {
                     match method.name.as_str() {
-                        "push" => self.mark(OPEN_WRITE_PUSH),
-                        "len" => self.mark(OPEN_RECEIVER_LEN),
+                        "push" => {
+                            self.mark(OPEN_WRITE_PUSH);
+                            if let ast::ExprKind::Name(local) = &receiver.kind {
+                                self.settle_open_array(local.as_str());
+                            }
+                        }
+                        "len" => {
+                            if let ast::ExprKind::Name(local) = &receiver.kind
+                                && self
+                                    .unsettled_open_arrays
+                                    .contains(&(self.func.clone(), local.as_str().to_string()))
+                            {
+                                self.mark(OPEN_RECEIVER_LEN);
+                            }
+                        }
                         "contains" => self.mark(OPEN_RECEIVER_CONTAINS),
                         _ => {}
                     }
@@ -12062,6 +12126,7 @@ fn open_let_joins_should_parse_swap_and_reach_pending_gap_rules() {
         walk.source.clone_from(&program);
         walk.open_lets.clear();
         walk.open_ints.clear();
+        walk.unsettled_open_arrays.clear();
         walk.open_field_lets.clear();
         walk.open_enum_lets.clear();
         walk.ast(&parsed.program);
@@ -12124,5 +12189,131 @@ fn open_let_dependent_if_should_emit_push_before_index() {
     assert!(
         seen > 0,
         "expected at least one dependent `if` across 0..{FUZZ_SEEDS}"
+    );
+}
+
+fn type_names_any_param(ty: &ast::TypeExpr, params: &[ast::TypeParam]) -> bool {
+    match &ty.kind {
+        ast::TypeKind::Name(n) => params.iter().any(|p| p.name.name == *n),
+        ast::TypeKind::Applied(applied) => applied
+            .args
+            .iter()
+            .any(|arg| type_names_any_param(arg, params)),
+        ast::TypeKind::Array(inner) | ast::TypeKind::Any(inner) => {
+            type_names_any_param(inner, params)
+        }
+        ast::TypeKind::Member { base, .. } => type_names_any_param(base, params),
+        ast::TypeKind::SelfType => false,
+    }
+}
+
+fn generic_param_fields(program: &ast::Program) -> FxHashMap<String, Vec<(usize, String)>> {
+    let mut map = FxHashMap::default();
+    for item in &program.items {
+        let (name, type_params, members) = match item {
+            ast::Item::Class(c) if !c.type_params.is_empty() => {
+                (c.name.name.as_str(), &c.type_params, &c.members)
+            }
+            ast::Item::Struct(s) if !s.type_params.is_empty() => {
+                (s.name.name.as_str(), &s.type_params, &s.members)
+            }
+            ast::Item::Function(_)
+            | ast::Item::Class(_)
+            | ast::Item::Struct(_)
+            | ast::Item::Enum(_)
+            | ast::Item::Const(_)
+            | ast::Item::Alias(_)
+            | ast::Item::Interface(_)
+            | ast::Item::Extend(_) => continue,
+        };
+        let mut fields = Vec::new();
+        let mut field_idx = 0usize;
+        for member in members {
+            if let ast::Member::Field(field) = member {
+                if type_names_any_param(&field.ty, type_params) {
+                    fields.push((field_idx, field.name.name.as_str().to_string()));
+                }
+                field_idx += 1;
+            }
+        }
+        map.insert(name.to_string(), fields);
+    }
+    map
+}
+
+fn is_open_field_value(expr: &ast::Expr) -> bool {
+    matches!(
+        expr.kind,
+        ast::ExprKind::NoneLit | ast::ExprKind::Int { .. }
+    ) || matches!(&expr.kind, ast::ExprKind::ArrayLit(es) if es.is_empty())
+        || matches!(
+            &expr.kind,
+            ast::ExprKind::Field { base, name, .. }
+                if enum_name(base) == Some("Option") && name.name.as_str() == "None"
+        )
+}
+
+#[test]
+fn open_let_coverage_keys_should_reject_non_matching_shapes() {
+    let walk_marks = |source: &str, key: &str| {
+        let lexed = lexer::lex(source).expect("sample should lex");
+        let parsed = parser::parse(lexed, false);
+        assert!(parsed.checkable, "sample should parse:\n{source}");
+        let mut walk = Walk {
+            source: source.to_string(),
+            ..Walk::default()
+        };
+        walk.ast(&parsed.program);
+        walk.seen.contains(key)
+    };
+
+    assert!(
+        !walk_marks(
+            "struct P {\n    n: i64\n}\nfn main() {\n    let mut p = P(n: 1)\n    p.n = 2\n}\n",
+            OPEN_WRITE_FIELD,
+        ),
+        "non-generic struct field write should not mark OPEN_WRITE_FIELD"
+    );
+    assert!(
+        !walk_marks(
+            "struct Box<T> {\n    n: i64\n    v: T\n}\nfn main() {\n    let mut b = Box(n: 1, v: \"a\")\n    b.n = 2\n}\n",
+            OPEN_WRITE_FIELD,
+        ),
+        "plain field on generic struct should not mark OPEN_WRITE_FIELD"
+    );
+    assert!(
+        walk_marks(
+            "struct Box<T> {\n    v: T?\n}\nfn main() {\n    let mut b = Box(v: None)\n    b.v = Some(1)\n}\n",
+            OPEN_WRITE_FIELD,
+        ),
+        "generic open field write should mark OPEN_WRITE_FIELD"
+    );
+    assert!(
+        !walk_marks(
+            "fn main() {\n    let n = 1\n    let _: any Eq = n\n}\n",
+            OPEN_TO_ANY,
+        ),
+        "any Eq should not mark OPEN_TO_ANY"
+    );
+    assert!(
+        walk_marks(
+            "fn main() {\n    let n = 1\n    let _: any Display = n\n}\n",
+            OPEN_TO_ANY,
+        ),
+        "any Display should mark OPEN_TO_ANY"
+    );
+    assert!(
+        !walk_marks(
+            "fn main() {\n    let mut v = []\n    v.push(1)\n    let _ = v.len()\n}\n",
+            OPEN_RECEIVER_LEN,
+        ),
+        "len after push should not mark OPEN_RECEIVER_LEN"
+    );
+    assert!(
+        walk_marks(
+            "fn main() {\n    let v = []\n    let _ = v.len()\n    let _: [i64] = v\n}\n",
+            OPEN_RECEIVER_LEN,
+        ),
+        "len before settling should mark OPEN_RECEIVER_LEN"
     );
 }

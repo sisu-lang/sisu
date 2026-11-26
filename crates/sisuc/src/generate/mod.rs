@@ -257,8 +257,10 @@ pub(crate) fn generate_open_lets(data: &[u8]) -> String {
     let mut g = Gen::new(data);
     g.enumeration();
     g.generics();
-    g.declare_open_mut_generic();
-    g.declare_open_or_enum();
+    if !stmt::STAGE_2_FORMS {
+        g.declare_open_mut_generic();
+        g.declare_open_or_enum();
+    }
     g.w.text("fn main() ");
     g.open_block();
     for _ in 0..8 {

@@ -888,7 +888,7 @@ fn write_should_settle_the_local() {
     let rows = [
         (
             "an assignment settles a `let`",
-            "fn main() {\n    let mut x = None\n    x = Some(1)\n    print(x ?? 0)\n}\n",
+            "fn main() {\n    let mut x = None\n    x = Some(1)\n    let _ = x\n}\n",
             "x",
             "i64?",
         ),
@@ -900,7 +900,7 @@ fn write_should_settle_the_local() {
         ),
         (
             "an assignment wraps as a typed place does",
-            "fn main() {\n    let mut x = None\n    x = 1\n    print(x ?? 0)\n}\n",
+            "fn main() {\n    let mut x = None\n    x = 1\n    let _ = x\n}\n",
             "x",
             "i64?",
         ),
@@ -912,7 +912,7 @@ fn write_should_settle_the_local() {
         ),
         (
             "an element write settles the element",
-            "fn main() {\n    let mut v = [None; 3]\n    v[0] = Some(1)\n    print(v[0] ?? 0)\n}\n",
+            "fn main() {\n    let mut v = [None; 3]\n    v[0] = Some(1)\n    print(v.len())\n}\n",
             "v",
             "[i64?]",
         ),
@@ -924,21 +924,21 @@ fn write_should_settle_the_local() {
         ),
         (
             "a field write on a generic class settles the class",
-            "class Box<T> {\n    mut v: T?\n}\nfn main() {\n    let p = Box(v: None)\n    p.v = Some(1)\n    print(p.v ?? 0)\n}\n",
+            "class Box<T> {\n    mut v: T?\n}\nfn main() {\n    let p = Box(v: None)\n    p.v = Some(1)\n    let _ = p.v\n}\n",
             "p",
             "Box<i64>",
         ),
         (
             "a field write on a generic struct settles the struct",
-            "struct Box<T> {\n    v: T?\n}\nfn main() {\n    let mut p = Box(v: None)\n    p.v = Some(1)\n    print(p.v ?? 0)\n}\n",
+            "struct Box<T> {\n    v: T?\n}\nfn main() {\n    let mut p = Box(v: None)\n    p.v = Some(1)\n    let _ = p.v\n}\n",
             "p",
             "Box<i64>",
         ),
         (
             "a compound assignment through a field settles the struct",
-            "struct Node<T> {\n    inner: T\n}\nfn make<T>() -> Node<T> {\n    panic(\"x\")\n}\nfn main() {\n    let mut c = make()\n    c.inner = [1]\n    c.inner[0] += 2\n    print(c.inner[0])\n}\n",
+            "struct Node<T> {\n    inner: T\n}\nfn make<T>() -> Node<T> {\n    panic(\"x\")\n}\nfn main() {\n    let mut c = make()\n    c.inner = [1]\n    let b: u8 = 2\n    c.inner[0] += b\n    print(c.inner[0])\n}\n",
             "c",
-            "Node<[i64]>",
+            "Node<[u8]>",
         ),
     ];
     for (row, src, name, want) in rows {
@@ -1088,11 +1088,22 @@ fn receiver_should_need_only_its_kind() {
 #[test]
 fn method_should_settle_an_int_receiver() {
     with_prelude();
-    // GIVEN `let xs = [1, 2, 3]`, then `print(xs.sum())`
+    // GIVEN `let xs = [1, 2, 3]`, `print(xs.sum())`, `let ys: [u8] = xs`, `print(ys.len())`
     // WHEN `sisu check` runs on it
-    // THEN it is valid and `xs: [i64]`
-    let src = "fn main() {\n    let xs = [1, 2, 3]\n    print(xs.sum())\n}\n";
-    assert_eq!(local_type(src, "main", "xs"), "[i64]");
+    // THEN `xs` settles to `[i64]` and the `let ys: [u8] = xs` line reports one E0032 at `xs`
+    let valid = "fn main() {\n    let xs = [1, 2, 3]\n    print(xs.sum())\n}\n";
+    assert_eq!(local_type(valid, "main", "xs"), "[i64]");
+
+    let src = "fn main() {\n    let xs = [1, 2, 3]\n    print(xs.sum())\n    let ys: [u8] = xs\n    print(ys.len())\n}\n";
+    let (program, ds) = checked(src);
+    assert!(program.is_none(), "expected error, got {ds:?}");
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), Code::Mismatch);
+    assert_eq!(at(src, errors[0].span()), (4, 20));
+    assert_eq!(&src[errors[0].span().range()], "xs");
 }
 
 #[test]

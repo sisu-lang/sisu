@@ -1041,7 +1041,9 @@ impl Gen<'_> {
             Ty::Bool => if self.pick(2) == 0 { "true" } else { "false" }.to_string(),
             Ty::Char => CHARS[self.pick(CHARS.len())].0.to_string(),
             Ty::String => WORDS[self.pick(WORDS.len())].to_string(),
-            _ => unreachable!("`open_match_literal` only supports scalar literal pattern types"),
+            _ => unreachable!(
+                "`open_match_literal` should only receive scalar literal pattern types"
+            ),
         }
     }
 
