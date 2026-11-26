@@ -250,12 +250,15 @@ pub(crate) fn generate(data: &[u8]) -> Generated {
     }
 }
 
-/// Emits a small test program declaring generics and several `open_let` statements.
+/// Emits a small test program declaring enums, generics, and several `open_let` statements.
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub(crate) fn generate_open_lets(data: &[u8]) -> String {
     let mut g = Gen::new(data);
+    g.enumeration();
     g.generics();
+    g.declare_open_mut_generic();
+    g.declare_open_or_enum();
     g.w.text("fn main() ");
     g.open_block();
     for _ in 0..8 {

@@ -877,3 +877,311 @@ fn close_should_keep_a_local_open() {
         assert_eq!(local_type(&src, "main", name), want, "row `{row}`");
     }
 }
+
+#[test]
+#[ignore = "red until the switch task"]
+fn write_should_settle_the_local() {
+    // GIVEN an open `let` settled by an assignment, a `push`, an element write, a field write, or
+    //       a compound assignment through a field
+    // WHEN `sisu check` runs on each program
+    // THEN each program is valid and the local takes the settled type
+    let rows = [
+        (
+            "an assignment settles a `let`",
+            "fn main() {\n    let mut x = None\n    x = Some(1)\n    print(x ?? 0)\n}\n",
+            "x",
+            "i64?",
+        ),
+        (
+            "a `push` settles an element",
+            "fn main() {\n    let mut v = []\n    v.push(2)\n    print(v.len())\n}\n",
+            "v",
+            "[i64]",
+        ),
+        (
+            "an assignment wraps as a typed place does",
+            "fn main() {\n    let mut x = None\n    x = 1\n    print(x ?? 0)\n}\n",
+            "x",
+            "i64?",
+        ),
+        (
+            "a write settles a closed `Int` to an integer type",
+            "fn main() {\n    let mut v = [0]\n    let b: u8 = 3\n    v.push(b)\n    print(v[0])\n}\n",
+            "v",
+            "[u8]",
+        ),
+        (
+            "an element write settles the element",
+            "fn main() {\n    let mut v = [None; 3]\n    v[0] = Some(1)\n    print(v[0] ?? 0)\n}\n",
+            "v",
+            "[i64?]",
+        ),
+        (
+            "an element write settles a closed `Int` to an integer type",
+            "fn main() {\n    let mut v = [0, 0]\n    let b: u8 = 3\n    v[0] = b\n    print(v[0])\n}\n",
+            "v",
+            "[u8]",
+        ),
+        (
+            "a field write on a generic class settles the class",
+            "class Box<T> {\n    mut v: T?\n}\nfn main() {\n    let p = Box(v: None)\n    p.v = Some(1)\n    print(p.v ?? 0)\n}\n",
+            "p",
+            "Box<i64>",
+        ),
+        (
+            "a field write on a generic struct settles the struct",
+            "struct Box<T> {\n    v: T?\n}\nfn main() {\n    let mut p = Box(v: None)\n    p.v = Some(1)\n    print(p.v ?? 0)\n}\n",
+            "p",
+            "Box<i64>",
+        ),
+        (
+            "a compound assignment through a field settles the struct",
+            "struct Node<T> {\n    inner: T\n}\nfn make<T>() -> Node<T> {\n    panic(\"x\")\n}\nfn main() {\n    let mut c = make()\n    c.inner = [1]\n    c.inner[0] += 2\n    print(c.inner[0])\n}\n",
+            "c",
+            "Node<[i64]>",
+        ),
+    ];
+    for (row, src, name, want) in rows {
+        assert_eq!(local_type(src, "main", name), want, "row `{row}`");
+    }
+}
+
+#[test]
+#[ignore = "red until the switch task"]
+fn pattern_should_settle_the_scrutinee() {
+    // GIVEN an open `let` as the scrutinee of a `match`, `if let`, `while let`, `let ... else`,
+    //       or an or-pattern in either order
+    // WHEN `sisu check` runs on each program
+    // THEN each program is valid and the scrutinee takes the settled type
+    let rows = [
+        (
+            "a pattern settles a payload",
+            "fn main() {\n    let x = None\n    match x {\n        Some(\"a\") => print(1)\n        _ => print(2)\n    }\n}\n",
+            "x",
+            "string?",
+        ),
+        (
+            "the same, in `if let`",
+            "fn main() {\n    let x = None\n    if let Some(\"a\") = x {\n        print(1)\n    }\n}\n",
+            "x",
+            "string?",
+        ),
+        (
+            "the same, in `while let`",
+            "fn main() {\n    let mut x = None\n    while let Some(1) = x {\n        x = None\n    }\n}\n",
+            "x",
+            "i64?",
+        ),
+        (
+            "the same, in `let ... else`",
+            "fn main() {\n    let x = None\n    let Some(1) = x else {\n        return\n    }\n}\n",
+            "x",
+            "i64?",
+        ),
+        (
+            "a qualified variant settles a payload",
+            "enum Color {\n    Red\n    Blue\n}\nfn main() {\n    let x = None\n    match x {\n        Some(Color.Red) => print(1)\n        _ => print(2)\n    }\n}\n",
+            "x",
+            "Color?",
+        ),
+        (
+            "an or-pattern settles an open enum, parameter variant first",
+            "enum E<T> {\n    A(T)\n    B(i64)\n}\nfn main() {\n    let x = E.B(1)\n    match x {\n        E.A(v) | E.B(v) => print(v)\n    }\n}\n",
+            "x",
+            "E<i64>",
+        ),
+        (
+            "an or-pattern settles an open enum, concrete variant first",
+            "enum E<T> {\n    A(T)\n    B(i64)\n}\nfn main() {\n    let x = E.B(1)\n    match x {\n        E.B(v) | E.A(v) => print(v)\n    }\n}\n",
+            "x",
+            "E<i64>",
+        ),
+    ];
+    for (row, src, name, want) in rows {
+        assert_eq!(local_type(src, "main", name), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn binding_pattern_should_settle_nothing() {
+    // GIVEN `let x = None`, then `match x { Some(y) => print(1); _ => print(2) }`
+    // WHEN `sisu check` runs on it
+    // THEN it reports one E0050 at `None`
+    let src = "fn main() {\n    let x = None\n    match x {\n        Some(y) => print(1)\n        _ => print(2)\n    }\n}\n";
+    let d = diagnostic(src, Code::CannotInfer, (2, 13, "None"), &[]);
+    let expected: Diagnostic = DiagnosticKind::CannotInfer {
+        literal: Literal::None,
+        binding: Some("x".to_string()),
+        ty: None,
+        at: d.span(),
+        regroup: None,
+    }
+    .into();
+    assert_eq!(d, expected);
+}
+
+#[test]
+#[ignore = "red until the switch task"]
+fn mut_argument_should_settle_its_place() {
+    // GIVEN a generic function taking two `mut` parameters and an open local passed in either slot
+    // WHEN `sisu check` runs on each program
+    // THEN each program is valid and the place takes the settled type
+    let decl = "fn swap<T>(mut a: T, mut b: T) {\n    let t = a\n    a = b\n    b = t\n}\n";
+    let rows = [
+        (
+            "open place first",
+            format!(
+                "{decl}fn main() {{\n    let mut k = 3\n    let mut m: u8 = 2\n    swap(mut k, mut m)\n    print(k)\n}}\n"
+            ),
+        ),
+        (
+            "typed place first",
+            format!(
+                "{decl}fn main() {{\n    let mut k = 3\n    let mut m: u8 = 2\n    swap(mut m, mut k)\n    print(k)\n}}\n"
+            ),
+        ),
+    ];
+    for (row, src) in rows {
+        assert_eq!(local_type(&src, "main", "k"), "u8", "row `{row}`");
+    }
+}
+
+#[test]
+#[ignore = "red until the switch task"]
+fn receiver_should_need_only_its_kind() {
+    with_prelude();
+    // GIVEN an open local whose receiver method, `for` loop, or generic extension needs only its
+    //       kind before a settling use
+    // WHEN `sisu check` runs on each program
+    // THEN each program is valid and the local takes the settled type
+    let rows = [
+        (
+            "`len` needs only the kind",
+            "fn main() {\n    let xs = [1, 2]\n    print(xs.len())\n    let ys: [u8] = xs\n    print(ys.len())\n}\n",
+            "xs",
+            "[u8]",
+        ),
+        (
+            "a method of an extension on `[T]` needs only the kind",
+            "fn main() {\n    let mut v = []\n    if v.contains(3) {\n        print(1)\n    }\n    v.push(4)\n    print(v.len())\n}\n",
+            "v",
+            "[i64]",
+        ),
+        (
+            "a `for` binding shares the element's variable",
+            "fn main() {\n    let xs = [1, 2]\n    for x in xs {\n        let b: u8 = x\n        print(b)\n    }\n}\n",
+            "xs",
+            "[u8]",
+        ),
+        (
+            "a method of an extension generic over the open part needs only the kind",
+            "struct Stack<T> {\n    items: [T]\n}\nextend<T> Stack<T> {\n    fn push(mut self, x: T) {\n        self.items.push(x)\n    }\n}\nfn main() {\n    let mut s = Stack(items: [])\n    s.push(1)\n    print(s.items.len())\n}\n",
+            "s",
+            "Stack<i64>",
+        ),
+    ];
+    for (row, src, name, want) in rows {
+        assert_eq!(local_type(src, "main", name), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn method_should_settle_an_int_receiver() {
+    with_prelude();
+    // GIVEN `let xs = [1, 2, 3]`, then `print(xs.sum())`
+    // WHEN `sisu check` runs on it
+    // THEN it is valid and `xs: [i64]`
+    let src = "fn main() {\n    let xs = [1, 2, 3]\n    print(xs.sum())\n}\n";
+    assert_eq!(local_type(src, "main", "xs"), "[i64]");
+}
+
+#[test]
+#[ignore = "red until the switch task"]
+fn optional_receiver_should_need_unwrapping() {
+    // GIVEN `let x = None`, then a method call or field access on `x`
+    // WHEN `sisu check` runs on each program
+    // THEN each reports only E0062 at `x` with unwrap help, no fix, and no E0050
+    let rows = [
+        (
+            "method call on open None",
+            "fn main() {\n    let x = None\n    print(x.len())\n}\n",
+            (3, 11, "x"),
+        ),
+        (
+            "field access on open None",
+            "fn main() {\n    let x = None\n    print(x.size)\n}\n",
+            (3, 11, "x"),
+        ),
+    ];
+    for (row, src, pos) in rows {
+        let d = diagnostic_row(row, src, Code::MayBeNone, pos, &[]);
+        assert!(d.help().is_some(), "row `{row}` should have unwrap help");
+        assert!(d.fixes().is_empty(), "row `{row}` should have no fix");
+    }
+}
+
+#[test]
+fn conversion_should_settle_an_int_to_i64() {
+    // GIVEN `let n = 1`, `let d: any Display = n`, `print(d)`, `let b: u8 = n`, `print(b)`
+    // WHEN `sisu check` runs on it
+    // THEN it reports one E0032 at `n` of the `let b: u8 = n` line
+    let src = "fn main() {\n    let n = 1\n    let d: any Display = n\n    print(d)\n    let b: u8 = n\n    print(b)\n}\n";
+    let (program, ds) = checked(src);
+    assert!(program.is_none(), "expected error, got {ds:?}");
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), Code::Mismatch);
+    assert_eq!(at(src, errors[0].span()), (5, 17));
+    assert_eq!(&src[errors[0].span().range()], "n");
+}
+
+#[test]
+#[ignore = "red until the switch task"]
+fn comparison_should_need_the_type_of_an_open_any() {
+    // GIVEN an open `Any` local used in `==`, `<`, or a conversion to `any Display`
+    // WHEN `sisu check` runs on each program
+    // THEN each reports one E0050 at the use, not at the `let` value
+    let rows = [
+        (
+            "equality on open empty array",
+            "fn main() {\n    let mut v = []\n    print(v == [])\n    v.push(1)\n}\n",
+            (3, 11, "v"),
+        ),
+        (
+            "ordering comparison on open None",
+            "fn main() {\n    let mut a = None\n    print(a < a)\n}\n",
+            (3, 11, "a"),
+        ),
+        (
+            "conversion to `any Display` on open empty array",
+            "fn main() {\n    let mut d = []\n    let x: any Display = d\n    print(x)\n}\n",
+            (3, 26, "d"),
+        ),
+    ];
+    for (row, src, pos) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), Code::CannotInfer, "row `{row}`");
+        assert_eq!(
+            (at(src, errors[0].span()), &src[errors[0].span().range()]),
+            ((pos.0, pos.1), pos.2),
+            "row `{row}`"
+        );
+    }
+}
+
+#[test]
+#[ignore = "red until the switch task"]
+fn literal_should_take_f64_in_its_own_statement() {
+    // GIVEN `let mut v = []`, `v.push(2.5)`, `v.push(7)`, `print(v[0])`
+    // WHEN `sisu check` runs on it
+    // THEN it is valid and `v: [f64]`
+    let src =
+        "fn main() {\n    let mut v = []\n    v.push(2.5)\n    v.push(7)\n    print(v[0])\n}\n";
+    assert_eq!(local_type(src, "main", "v"), "[f64]");
+}

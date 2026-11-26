@@ -278,6 +278,44 @@ impl Gen<'_> {
             }
             self.generic_function();
         }
+        if super::stmt::STAGE_2_FORMS {
+            self.declare_open_mut_generic();
+            self.declare_open_or_enum();
+        }
+    }
+
+    /// Declares `enum G<id><T> { V0(T), V1(i64) }` so open locals can settle at an or-pattern.
+    pub(crate) fn declare_open_or_enum(&mut self) {
+        let id = self.scope.generics.len();
+        let variants = vec![
+            GVariant {
+                name: self.scope.fresh("V"),
+                fields: vec![GTy::Param(0)],
+                recursive: false,
+            },
+            GVariant {
+                name: self.scope.fresh("V"),
+                fields: vec![GTy::Plain(Ty::I64)],
+                recursive: false,
+            },
+        ];
+        self.declare_enum(id, 1, variants);
+    }
+
+    /// Declares `fn hm<T>(mut a: T, mut b: T)` so open locals can settle as `mut` arguments.
+    pub(crate) fn declare_open_mut_generic(&mut self) {
+        let name = self.scope.fresh("hm");
+        self.w.text(&format!("fn {name}<T>(mut a: T, mut b: T) "));
+        self.w.open();
+        self.w.line();
+        self.w.text("let t = a");
+        self.w.line();
+        self.w.text("a = b");
+        self.w.line();
+        self.w.text("b = t");
+        self.w.close();
+        self.w.line();
+        self.scope.mut_gfunc = Some(name);
     }
 
     /// The generic enums declared so far with `params` parameters.
@@ -1241,6 +1279,204 @@ impl Gen<'_> {
                 .min(open_ty.floor().max(super::MAX_SIZE)),
         };
         Info::of(&parts, size, false)
+    }
+
+    /// Generic 1-parameter classes or structs with one writable `T?`, `[T]`, or `T` field and
+    /// all other fields plain concrete types.
+    pub(crate) fn has_open_field_target(&self) -> bool {
+        !self.open_field_candidates().is_empty()
+    }
+
+    fn open_field_candidates(&self) -> Vec<(usize, bool, usize)> {
+        let mut found = Vec::new();
+        for (g, generic) in self.scope.generics.iter().enumerate() {
+            if generic.params != 1 {
+                continue;
+            }
+            let (is_class, fields) = match &generic.body {
+                Body::Class(fields) => (true, fields),
+                Body::Struct(fields) => (false, fields),
+                Body::Enum(_) => continue,
+            };
+            for (idx, field) in fields.iter().enumerate() {
+                if is_class && !field.mutable {
+                    continue;
+                }
+                let open_field = match &field.ty {
+                    GTy::Param(0) => true,
+                    GTy::Optional(inner) | GTy::Array(inner) => **inner == GTy::Param(0),
+                    _ => false,
+                };
+                let rest_plain = fields
+                    .iter()
+                    .enumerate()
+                    .all(|(j, f)| j == idx || matches!(f.ty, GTy::Plain(_)));
+                if open_field && rest_plain {
+                    found.push((g, is_class, idx));
+                }
+            }
+        }
+        found
+    }
+
+    /// Emits a `let` holding a generic class or struct with an open field value. It then writes
+    /// that field to settle the type parameter and reads it once.
+    pub(crate) fn open_field_write_stmt(&mut self) {
+        let candidates = self.open_field_candidates();
+        let (g_id, is_class, target_idx) = candidates[self.pick(candidates.len())];
+        let (fields, target_ty) = match &self.scope.generics[g_id].body {
+            Body::Class(fields) | Body::Struct(fields) => {
+                (fields.clone(), fields[target_idx].ty.clone())
+            }
+            Body::Enum(_) => unreachable!("open field candidate should be class or struct"),
+        };
+        let targ = match &target_ty {
+            GTy::Param(0) => match self.pick(4) {
+                0 => Ty::Optional(Box::new(self.bare_type())),
+                1 => Ty::Array(Box::new(self.bare_type())),
+                2 => Ty::U8,
+                _ => Ty::I64,
+            },
+            _ => self.type_arg(),
+        };
+        let lowered_field = self.lower(&target_ty, std::slice::from_ref(&targ));
+        let local = self.scope.local();
+        let kw = if is_class { "let " } else { "let mut " };
+        self.w.text(&format!("{kw}{local} = G{g_id}("));
+        for (i, field) in fields.iter().enumerate() {
+            if i > 0 {
+                self.w.text(", ");
+            }
+            self.w.text(&format!("{}: ", field.name));
+            if i == target_idx {
+                self.open_value(&lowered_field, super::MAX_SIZE)
+                    .expect("open field type should have an open value");
+            } else {
+                let GTy::Plain(plain_ty) = &field.ty else {
+                    unreachable!("other fields of open field target should be plain");
+                };
+                self.synth = true;
+                self.expr(plain_ty, super::MAX_SIZE);
+            }
+        }
+        self.w.text(")");
+        self.w.line();
+        self.cost.statement();
+        let field_name = &fields[target_idx].name;
+        self.w.text(&format!("{local}.{field_name} = "));
+        self.synth = true;
+        if let Ty::Optional(payload) = &lowered_field {
+            self.w.text("Some(");
+            self.expr(payload, super::MAX_SIZE);
+            self.w.text(")");
+        } else {
+            self.expr(&lowered_field, super::MAX_SIZE);
+        }
+        self.w.line();
+        self.cost.statement();
+        self.w.text(&format!("let _ = {local}.{field_name}"));
+    }
+
+    /// 1-parameter generic enums having a plain-field variant and a `T`-field variant suitable
+    /// for an or-pattern `G.V_param(v) | G.V_plain(v)`.
+    pub(crate) fn has_open_or_enum(&self) -> bool {
+        !self.open_or_candidates().is_empty()
+    }
+
+    fn open_or_candidates(&self) -> Vec<(usize, usize, usize, usize, usize)> {
+        let mut found = Vec::new();
+        for (g, generic) in self.scope.generics.iter().enumerate() {
+            if generic.params != 1 {
+                continue;
+            }
+            let Body::Enum(variants) = &generic.body else {
+                continue;
+            };
+            for (v_plain, plain_var) in variants.iter().enumerate() {
+                if plain_var.fields.is_empty()
+                    || !plain_var
+                        .fields
+                        .iter()
+                        .all(|f| matches!(f, GTy::Plain(ty) if *ty != Ty::Unit))
+                {
+                    continue;
+                }
+                for (v_param, param_var) in variants.iter().enumerate() {
+                    if v_param == v_plain {
+                        continue;
+                    }
+                    let Some(p_idx) = param_var.fields.iter().position(|f| *f == GTy::Param(0))
+                    else {
+                        continue;
+                    };
+                    for c_idx in 0..plain_var.fields.len() {
+                        found.push((g, v_param, p_idx, v_plain, c_idx));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Emits `let x = G.V_plain(...)` followed by a `match` whose arm uses an or-pattern
+    /// `G.V_param(v) | G.V_plain(v)` (in either order) to settle `x`.
+    pub(crate) fn open_or_match_stmt(&mut self) {
+        let candidates = self.open_or_candidates();
+        let (g_id, v_param, p_idx, v_plain, c_idx) = candidates[self.pick(candidates.len())];
+        let variants = match &self.scope.generics[g_id].body {
+            Body::Enum(variants) => variants.clone(),
+            _ => unreachable!("open or-pattern candidate should be an enum"),
+        };
+        let plain_var = &variants[v_plain];
+        let param_var = &variants[v_param];
+        let local = self.scope.local();
+        self.w
+            .text(&format!("let {local} = G{g_id}.{}(", plain_var.name));
+        for (i, field) in plain_var.fields.iter().enumerate() {
+            if i > 0 {
+                self.w.text(", ");
+            }
+            let GTy::Plain(ty) = field else {
+                unreachable!("plain variant fields should be plain");
+            };
+            self.synth = true;
+            self.expr(ty, super::MAX_SIZE);
+        }
+        self.w.text(")");
+        self.w.line();
+        self.cost.statement();
+        let bind = self.scope.fresh("v");
+        let build_pat = |var: &GVariant, bind_at: usize| -> String {
+            let parts: Vec<&str> = (0..var.fields.len())
+                .map(|i| if i == bind_at { bind.as_str() } else { "_" })
+                .collect();
+            format!("G{g_id}.{}({})", var.name, parts.join(", "))
+        };
+        let p_pat = build_pat(param_var, p_idx);
+        let c_pat = build_pat(plain_var, c_idx);
+        let alt = if self.pick(2) == 0 {
+            format!("{p_pat} | {c_pat}")
+        } else {
+            format!("{c_pat} | {p_pat}")
+        };
+        self.w.text(&format!("let _ = (match {local} "));
+        self.blocks += 1;
+        self.w.open();
+        self.w.line();
+        self.w.text(&format!("{alt} => "));
+        self.w.open();
+        self.w.line();
+        self.w.text(&format!("let _ = {bind}"));
+        self.w.line();
+        self.w.text("1");
+        self.w.close();
+        if variants.len() > 2 {
+            self.w.line();
+            self.w.text("_ => 2");
+        }
+        self.w.close();
+        self.blocks -= 1;
+        self.w.text(")");
     }
 }
 

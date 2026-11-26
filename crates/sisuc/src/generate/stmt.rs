@@ -81,7 +81,7 @@ pub(crate) struct Jumps {
 /// Whether the generator emits stage 2 open-`let` forms.
 pub(super) const STAGE_2_FORMS: bool = false;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum OpenUse {
     Required,
     If,
@@ -92,6 +92,17 @@ enum OpenUse {
     Binary,
     GenericCall,
     DependentIf,
+    WriteAssign,
+    WriteElement,
+    WritePush,
+    WriteField,
+    MatchLiteral,
+    MatchVariant,
+    OrPattern,
+    MutArg,
+    ReceiverLen,
+    ReceiverContains,
+    ToAny,
 }
 
 #[derive(Clone, Copy)]
@@ -565,47 +576,58 @@ impl Gen<'_> {
     }
 
     /// Declares `let v = <open value>` without a type and settles `v` with either a required-type
-    /// use or a join expression taking `v` as one of its members.
+    /// use, a join expression, or a stage 2 position form.
     pub(crate) fn open_let(&mut self) {
         self.spend(1);
-        let ty = match self.pick(3) {
+        let mut ty = match self.pick(4) {
             0 => {
-                let payload = match self.bare_type() {
-                    Ty::Optional(inner) => *inner,
-                    other => other,
+                let payload = if !self.scope.enums.is_empty() && self.pick(2) == 0 {
+                    let id = self.pick(self.scope.enums.len());
+                    self.scope.enum_ty(id)
+                } else {
+                    match self.bare_type() {
+                        Ty::Optional(inner) => *inner,
+                        other => other,
+                    }
                 };
                 Ty::Optional(Box::new(payload))
             }
             1 => Ty::Array(Box::new(self.bare_type())),
-            _ if self.pick(2) == 0 => Ty::U8,
+            2 => Ty::U8,
             _ => Ty::I64,
         };
         let use_kind = self.pick_open_use(&ty);
+        // Prevent `Rewrite::Let` from hoisting the settling use above the open declaration.
+        self.effect = true;
+        match use_kind {
+            OpenUse::WriteField => {
+                self.open_field_write_stmt();
+                return;
+            }
+            OpenUse::OrPattern => {
+                self.open_or_match_stmt();
+                return;
+            }
+            OpenUse::ReceiverContains => {
+                ty = Ty::Array(Box::new(self.eq_type()));
+            }
+            _ => {}
+        }
         let name = self.scope.local();
-        let mutable = matches!(use_kind, OpenUse::DependentIf);
+        let mutable = matches!(
+            use_kind,
+            OpenUse::DependentIf
+                | OpenUse::WriteAssign
+                | OpenUse::WriteElement
+                | OpenUse::WritePush
+                | OpenUse::MutArg
+                | OpenUse::ReceiverContains
+        );
         self.w.text(if mutable { "let mut " } else { "let " });
         self.w.text(&format!("{name} = "));
-        let init = match use_kind {
-            OpenUse::DependentIf => {
-                self.w.text("[]");
-                Info::of(&[], 0, true)
-            }
-            OpenUse::Binary => {
-                if matches!(ty, Ty::U8 | Ty::I64) {
-                    self.open_int_small()
-                } else {
-                    self.open_value(&ty, MAX_SIZE)
-                        .expect("`open_let` should only pick a type with an open value")
-                }
-            }
-            _ => self
-                .open_value(&ty, MAX_SIZE)
-                .expect("`open_let` should only pick a type with an open value"),
-        };
+        let init = self.open_let_init(&ty, use_kind);
         self.w.line();
         self.cost.statement();
-        // Prevent `Rewrite::Let` from hoisting the settling join above the open declaration.
-        self.effect = true;
         if let OpenUse::DependentIf = use_kind {
             self.w.text(&format!(
                 "let _ = (if true {{ {name}.push(\"a\"); 1 }} else {{ {name}[0].len() }})"
@@ -630,6 +652,58 @@ impl Gen<'_> {
             var.elem = init.size - init.len;
         }
         self.scope.vars.push(var);
+    }
+
+    fn open_let_init(&mut self, ty: &Ty, use_kind: OpenUse) -> Info {
+        match use_kind {
+            OpenUse::DependentIf
+            | OpenUse::WritePush
+            | OpenUse::ReceiverLen
+            | OpenUse::ReceiverContains => {
+                self.w.text("[]");
+                Info::of(&[], 0, true)
+            }
+            OpenUse::WriteElement => {
+                let Ty::Array(element) = ty else {
+                    unreachable!("`OpenUse::WriteElement` should only run on arrays")
+                };
+                let len = 1 + self.upto(MAX_BOUND - 1);
+                self.w.text("[");
+                let val_info = if matches!(&**element, Ty::Optional(_)) {
+                    self.w.text("None");
+                    Info::leaf(0)
+                } else {
+                    let (text, value) = self.u8_literal();
+                    self.w.text(&text);
+                    Info::literal(0, Some(value))
+                };
+                self.w.text(&format!("; {len}]"));
+                Info {
+                    len,
+                    ..Info::of(&[val_info], array_size(len, 0), true)
+                }
+            }
+            OpenUse::WriteAssign => {
+                if matches!(ty, Ty::Array(_)) {
+                    self.w.text("[]");
+                    Info::leaf(0)
+                } else {
+                    self.open_value(ty, MAX_SIZE)
+                        .expect("`open_let` should only pick a type with an open value")
+                }
+            }
+            OpenUse::Binary => {
+                if matches!(ty, Ty::U8 | Ty::I64) {
+                    self.open_int_small()
+                } else {
+                    self.open_value(ty, MAX_SIZE)
+                        .expect("`open_let` should only pick a type with an open value")
+                }
+            }
+            _ => self
+                .open_value(ty, MAX_SIZE)
+                .expect("`open_let` should only pick a type with an open value"),
+        }
     }
 
     fn open_let_use(&mut self, ty: &Ty, name: &str, init: Info, use_kind: OpenUse) {
@@ -682,23 +756,177 @@ impl Gen<'_> {
                 self.w.text("let _ = ");
                 self.open_gcall(open());
             }
-            OpenUse::DependentIf => {
-                unreachable!("`OpenUse::DependentIf` should be handled in `open_let`")
+            OpenUse::WriteAssign => self.open_write_assign(ty, name),
+            OpenUse::WriteElement => self.open_write_element(ty, name),
+            OpenUse::WritePush => {
+                let Ty::Array(element) = ty else {
+                    unreachable!("`OpenUse::WritePush` should only run on arrays")
+                };
+                self.w.text(&format!("{name}.push("));
+                self.synth = true;
+                self.expr(element, MAX_SIZE);
+                self.w.text(")");
+            }
+            OpenUse::MatchLiteral => self.open_match_pattern(ty, name, false),
+            OpenUse::MatchVariant => self.open_match_pattern(ty, name, true),
+            OpenUse::MutArg => self.open_mut_arg(ty, name),
+            OpenUse::ReceiverLen => {
+                self.w.text(&format!("let _ = {name}.len()"));
+                self.w.line();
+                self.cost.statement();
+                let written = self.spell(ty);
+                self.w.text(&format!("let _: {written} = {name}"));
+            }
+            OpenUse::ReceiverContains => {
+                let Ty::Array(element) = ty else {
+                    unreachable!("`OpenUse::ReceiverContains` should only run on arrays")
+                };
+                self.w.text(&format!("let _ = {name}.contains("));
+                self.synth = true;
+                self.expr(element, MAX_SIZE);
+                self.w.text(")");
+                self.w.line();
+                self.cost.statement();
+                self.w.text(&format!("{name}.push("));
+                self.synth = true;
+                self.expr(element, MAX_SIZE);
+                self.w.text(")");
+            }
+            OpenUse::ToAny => {
+                self.w.text(&format!("let _: any Display = {name}"));
+            }
+            OpenUse::DependentIf | OpenUse::WriteField | OpenUse::OrPattern => {
+                unreachable!("statement-level open uses should be handled in `open_let`")
             }
         }
+    }
+
+    fn open_write_assign(&mut self, ty: &Ty, name: &str) {
+        self.w.text(&format!("{name} = "));
+        self.synth = true;
+        if let Ty::Optional(payload) = ty {
+            if !matches!(&**payload, Ty::Optional(_)) && self.pick(2) == 0 {
+                self.expr(payload, MAX_SIZE);
+            } else {
+                self.w.text("Some(");
+                self.expr(payload, MAX_SIZE);
+                self.w.text(")");
+            }
+        } else {
+            self.expr(ty, MAX_SIZE);
+        }
+    }
+
+    fn open_write_element(&mut self, ty: &Ty, name: &str) {
+        let Ty::Array(element) = ty else {
+            unreachable!("`OpenUse::WriteElement` should only run on arrays")
+        };
+        self.w.text(&format!("{name}[0] = "));
+        self.synth = true;
+        if let Ty::Optional(payload) = &**element {
+            if !matches!(&**payload, Ty::Optional(_)) && self.pick(2) == 0 {
+                self.expr(payload, MAX_SIZE);
+            } else {
+                self.w.text("Some(");
+                self.expr(payload, MAX_SIZE);
+                self.w.text(")");
+            }
+        } else {
+            self.expr(element, MAX_SIZE);
+        }
+    }
+
+    fn open_match_pattern(&mut self, ty: &Ty, name: &str, variant: bool) {
+        let pattern = if variant {
+            let Ty::Optional(inner) = ty else {
+                unreachable!("`MatchVariant` should only run on optional enums")
+            };
+            let Ty::Enum { id, .. } = &**inner else {
+                unreachable!("`MatchVariant` should only run on enum payloads")
+            };
+            let var_idx = self.pick(self.scope.enums[*id].variants.len());
+            let (var_name, arity) = {
+                let v = &self.scope.enums[*id].variants[var_idx];
+                (v.name.clone(), v.fields.len())
+            };
+            let inner_pat = if arity == 0 {
+                format!("E{id}.{var_name}")
+            } else {
+                let underscores = vec!["_"; arity].join(", ");
+                format!("E{id}.{var_name}({underscores})")
+            };
+            format!("Some({inner_pat})")
+        } else if let Ty::Optional(inner) = ty {
+            let lit = self.open_match_literal(inner);
+            format!("Some({lit})")
+        } else {
+            self.open_match_literal(ty)
+        };
+        self.w.text(&format!("let _ = (match {name} "));
+        self.blocks += 1;
+        self.w.open();
+        self.w.line();
+        self.w.text(&format!("{pattern} => 1"));
+        self.w.line();
+        self.w.text("_ => 2");
+        self.w.close();
+        self.blocks -= 1;
+        self.w.text(")");
+    }
+
+    fn open_mut_arg(&mut self, ty: &Ty, name: &str) {
+        let callee = self
+            .scope
+            .mut_gfunc
+            .clone()
+            .expect("`OpenUse::MutArg` should only run when `mut_gfunc` is declared");
+        let other = self.scope.local();
+        let written = self.spell(ty);
+        self.w.text(&format!("let mut {other}: {written} = "));
+        self.expr(ty, MAX_SIZE);
+        self.w.line();
+        self.cost.statement();
+        let args = if self.pick(2) == 0 {
+            format!("mut {name}, mut {other}")
+        } else {
+            format!("mut {other}, mut {name}")
+        };
+        self.w.text(&format!("{callee}({args})"));
     }
 
     fn pick_open_use(&mut self, ty: &Ty) -> OpenUse {
         if matches!(ty, Ty::Array(inner) if matches!(**inner, Ty::String)) && self.pick(4) == 0 {
             return OpenUse::DependentIf;
         }
-        let mut uses = vec![OpenUse::Required, OpenUse::If];
+        let mut uses = vec![OpenUse::Required, OpenUse::If, OpenUse::WriteAssign];
         if !self.one_line && self.blocks < MAX_BLOCKS {
             if self.nesting < 3 {
                 uses.push(OpenUse::Match);
             }
             if self.loop_fits(ty, MAX_SIZE) {
                 uses.push(OpenUse::Break);
+            }
+            if matches!(ty, Ty::I64)
+                || matches!(
+                    ty,
+                    Ty::Optional(inner)
+                        if matches!(&**inner, Ty::I64 | Ty::Bool | Ty::Char | Ty::String)
+                )
+            {
+                uses.push(OpenUse::MatchLiteral);
+            }
+            if matches!(
+                ty,
+                Ty::Optional(inner) if matches!(&**inner, Ty::Enum { applied: None, .. })
+            ) {
+                uses.extend([
+                    OpenUse::MatchVariant,
+                    OpenUse::MatchVariant,
+                    OpenUse::MatchVariant,
+                ]);
+            }
+            if self.has_open_or_enum() {
+                uses.extend([OpenUse::OrPattern, OpenUse::OrPattern]);
             }
         }
         if ty.least() <= MAX_SIZE / 4 {
@@ -712,6 +940,29 @@ impl Gen<'_> {
         }
         if !self.open_gcallees(ty).is_empty() {
             uses.push(OpenUse::GenericCall);
+        }
+        if let Ty::Array(elem) = ty {
+            uses.extend([
+                OpenUse::WritePush,
+                OpenUse::ReceiverLen,
+                OpenUse::ReceiverContains,
+            ]);
+            if matches!(
+                &**elem,
+                Ty::Optional(payload) if !payload.shared()
+            ) || matches!(&**elem, Ty::U8 | Ty::I64)
+            {
+                uses.push(OpenUse::WriteElement);
+            }
+        }
+        if self.has_open_field_target() {
+            uses.extend([OpenUse::WriteField, OpenUse::WriteField]);
+        }
+        if self.scope.mut_gfunc.is_some() {
+            uses.push(OpenUse::MutArg);
+        }
+        if matches!(ty, Ty::I64) {
+            uses.push(OpenUse::ToAny);
         }
         uses[self.pick(uses.len())]
     }

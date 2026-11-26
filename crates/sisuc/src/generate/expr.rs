@@ -27,7 +27,7 @@ pub(crate) struct Info {
 }
 
 impl Info {
-    fn leaf(size: u64) -> Info {
+    pub(crate) fn leaf(size: u64) -> Info {
         Info {
             size,
             pure: true,
@@ -38,7 +38,7 @@ impl Info {
     }
 
     /// A literal, or a constant's name, of the value `value` if an integer.
-    fn literal(size: u64, value: Option<i64>) -> Info {
+    pub(crate) fn literal(size: u64, value: Option<i64>) -> Info {
         Info {
             folds: true,
             value,
@@ -1032,6 +1032,17 @@ impl Gen<'_> {
         let value = self.int(0, 15);
         self.w.text(&value.to_string());
         Info::literal(0, Some(value))
+    }
+
+    /// A literal pattern for `ty` (`i64`, `bool`, `char`, or `string`).
+    pub(crate) fn open_match_literal(&mut self, ty: &Ty) -> String {
+        match ty {
+            Ty::I64 => self.int(-3, 9).to_string(),
+            Ty::Bool => if self.pick(2) == 0 { "true" } else { "false" }.to_string(),
+            Ty::Char => CHARS[self.pick(CHARS.len())].0.to_string(),
+            Ty::String => WORDS[self.pick(WORDS.len())].to_string(),
+            _ => unreachable!("`open_match_literal` only supports scalar literal pattern types"),
+        }
     }
 
     /// `(if c { v } else { None })`, an optional of its own type.
