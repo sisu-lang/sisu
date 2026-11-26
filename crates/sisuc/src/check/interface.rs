@@ -3307,15 +3307,17 @@ impl Checker<'_> {
         let Some(wait_on) = wait_on else {
             return false;
         };
-        let id = super::infer::ObligationId(self.obligations.len());
-        self.obligations.push(super::generic::BoundObligation {
-            at,
-            bound,
-            on,
-            with: with_resolved,
-            call: None,
-            need_method: None,
-        });
+        let id = super::infer::ObligationId(self.table_state.obligations.len());
+        self.table_state
+            .obligations
+            .push(super::generic::BoundObligation {
+                at,
+                bound,
+                on,
+                with: with_resolved,
+                call: None,
+                need_method: None,
+            });
         let snapshot = self.table.snapshot();
         self.table.obligation(wait_on, id);
         self.keep_snapshot(snapshot);

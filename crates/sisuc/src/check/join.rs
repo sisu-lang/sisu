@@ -523,14 +523,14 @@ impl Checker<'_> {
             return None;
         }
         let (start, end) = (within.start(), within.end());
-        let keys: Vec<WaitKey> = (self.waits.range((start, Reverse(usize::MAX))..))
+        let keys: Vec<WaitKey> = (self.table_state.waits.range((start, Reverse(usize::MAX))..))
             .map(|(&key, _)| key)
             .take_while(|&(at, _)| at < end)
             .filter(|&(_, Reverse(to))| to <= end)
             .collect();
         let mut first = None;
         for key in keys {
-            let Some(mut waits) = self.waits.remove(&key) else {
+            let Some(mut waits) = self.table_state.waits.remove(&key) else {
                 continue;
             };
             waits.retain(|&(var, ref open)| {
@@ -547,7 +547,7 @@ impl Checker<'_> {
                 !open_here.is_empty()
             });
             if !waits.is_empty() {
-                self.waits.insert(key, waits);
+                self.table_state.waits.insert(key, waits);
             }
         }
         first

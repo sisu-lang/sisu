@@ -50,47 +50,60 @@ fn let_without_a_type_should_keep_its_roots_open_across_non_settling_reads() {
 }
 
 #[test]
-fn non_settling_read_should_keep_open_int_for_u8_not_f64() {
-    // GIVEN a local whose `let` gives an integer, read once and then read under another type
+fn non_settling_read_should_keep_open_int_for_u8() {
+    // GIVEN a local whose `let` gives an integer, read once under no required type
+    let src = "fn main() {\n    let n = 7\n    print(n)\n    let _b: u8 = n\n}\n";
+    // WHEN it is checked
+    // THEN `u8` settles it with no error
+    codes_row("a read that wants no type leaves `u8` open", src, &[]);
+}
+
+#[test]
+fn integer_division_should_reject_f64_for_open_int() {
+    // GIVEN an open integer local used in integer division and then read as `f64`
+    let src = "fn main() {\n    let n = 7\n    print(n / 2)\n    let _f: f64 = n\n}\n";
+    // WHEN it is checked
+    // THEN `f64` reports E0032
+    codes_row(
+        "an integer division rejects `f64`",
+        src,
+        &[(Code::Mismatch, (4, 19))],
+    );
+}
+
+#[test]
+fn local_that_no_type_reaches_should_report_at_its_literal() {
+    // GIVEN a `None` or a `[]` that a `let` without a type keeps unread
     let rows = [
         (
-            "a read that wants no type leaves `u8` open",
-            "fn main() {\n    let n = 7\n    print(n)\n    let _b: u8 = n\n}\n",
-            vec![],
+            "an unread `None` local",
+            "fn main() {\n    let _x = None\n}\n",
+            vec![(Code::CannotInfer, (2, 14))],
         ),
         (
-            "an integer division rejects `f64`",
-            "fn main() {\n    let n = 7\n    print(n / 2)\n    let _f: f64 = n\n}\n",
-            vec![(Code::Mismatch, (4, 19))],
+            "an unread `[]` local",
+            "fn main() {\n    let _x = []\n}\n",
+            vec![(Code::CannotInfer, (2, 14))],
         ),
     ];
     for (row, src, expected) in rows {
         // WHEN it is checked
-        // THEN `u8` settles it and `f64` reports E0032
+        // THEN each unread local gets E0050 at its literal
         codes_row(row, src, &expected);
     }
 }
 
 #[test]
-fn local_that_no_type_reaches_should_report_at_its_literal() {
-    // GIVEN a `None` or a `[]` that a `let` without a type keeps
-    let rows = [
-        (
-            "a local that nothing reads",
-            "fn main() {\n    let _x = None\n}\n",
-            vec![(Code::CannotInfer, (2, 14))],
-        ),
-        (
-            "a local pushed twice, with two types",
-            "fn main() {\n    let mut pushed = []\n    pushed.push('a')\n    pushed.push(\"b\")\n    print(pushed.len())\n}\n",
-            vec![(Code::Mismatch, (4, 17))],
-        ),
-    ];
-    for (row, src, expected) in rows {
-        // WHEN it is checked
-        // THEN the unread local gets E0050 and the conflicting second push gets E0032
-        codes_row(row, src, &expected);
-    }
+fn conflicting_push_should_report_mismatch_at_second_push() {
+    // GIVEN an open array local pushed with two different types
+    let src = "fn main() {\n    let mut pushed = []\n    pushed.push('a')\n    pushed.push(\"b\")\n    print(pushed.len())\n}\n";
+    // WHEN it is checked
+    // THEN the conflicting second push gets E0032
+    codes_row(
+        "a local pushed twice, with two types",
+        src,
+        &[(Code::Mismatch, (4, 17))],
+    );
 }
 
 #[test]

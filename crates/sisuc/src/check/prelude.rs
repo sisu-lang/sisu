@@ -71,15 +71,15 @@ impl Checker<'_> {
     /// `dbg(x)`, of the type of `x`, which it checks against `expected`. It does not warn when
     /// `x` is an optional: `dbg` is meant to be run.
     fn dbg(&mut self, span: Span, args: &[ast::Arg], expected: Expectation) -> Checked {
-        let outer_open = self.open_let_span;
+        let outer_open = self.table_state.open_let_span;
         if expected == Expectation::None
             && self.open_let_value(span)
             && let [arg] = args
         {
-            self.open_let_span = Some(arg.value.span);
+            self.table_state.open_let_span = Some(arg.value.span);
         }
         let shown = self.shown(span, args, "dbg", (expected, None));
-        self.open_let_span = outer_open;
+        self.table_state.open_let_span = outer_open;
         let (arg, checked, labeled) = match shown {
             Ok(shown) => shown,
             Err(failed) => return failed,
@@ -196,16 +196,23 @@ impl Checker<'_> {
         {
             return;
         }
-        if let Some(ty) = type_of(checked)
-            && matches!(ty.kind(), TypeKind::Optional(_))
-        {
-            if self.table.default_open(ty).holds_infer() {
-                self.deferred_prints.push((ty, value.span, path(value)));
-            } else {
-                self.warn(DiagnosticKind::PrintsOptional {
-                    value: path(value),
-                    at: value.span,
-                });
+        if let Some(ty) = type_of(checked) {
+            let ty = self.table.resolve(ty);
+            if matches!(ty.kind(), TypeKind::Optional(_)) {
+                if self.table.default_open(ty).holds_infer() {
+                    self.table_state
+                        .deferred_prints
+                        .push((ty, value.span, path(value)));
+                } else {
+                    self.warn(DiagnosticKind::PrintsOptional {
+                        value: path(value),
+                        at: value.span,
+                    });
+                }
+            } else if self.table.is_open_any(ty) {
+                self.table_state
+                    .deferred_prints
+                    .push((ty, value.span, path(value)));
             }
         }
     }

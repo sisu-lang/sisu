@@ -201,15 +201,15 @@ impl Checker<'_> {
                 self.body.dropped = Some(e.span);
             }
             let want = if last { expected } else { Expectation::None };
-            let outer_open = self.open_let_span;
+            let outer_open = self.table_state.open_let_span;
             if last
-                && self.open_let_span == Some(block.span)
+                && self.table_state.open_let_span == Some(block.span)
                 && let StmtKind::Expr(e) = &stmt.kind
             {
-                self.open_let_span = Some(e.span);
+                self.table_state.open_let_span = Some(e.span);
             }
             let (checked, invalid_jump) = self.jumps(|c| c.stmt(stmt, want));
-            self.open_let_span = outer_open;
+            self.table_state.open_let_span = outer_open;
             let stmt_ty = match checked {
                 Ok(lowered) => {
                     if !last
@@ -398,7 +398,7 @@ impl Checker<'_> {
             .iter()
             .any(|u| self.table.resolve(u.ty).holds_infer())
         {
-            self.unused_values.push(unused);
+            self.table_state.unused_values.push(unused);
             return;
         }
         self.emit_unused(&unused, Self::type_name);
@@ -459,7 +459,7 @@ impl Checker<'_> {
                 let init_expr = init;
                 let outer_let_init = self.body.let_init;
                 let outer_failed_let = self.body.failed_let;
-                let outer_open_let = self.open_let_span;
+                let outer_open_let = self.table_state.open_let_span;
                 self.body.let_init = Some((
                     init.span,
                     name.name,
@@ -467,7 +467,7 @@ impl Checker<'_> {
                     ty.is_none().then_some(name.span),
                 ));
                 self.body.failed_let = matches!(declared, Some(None)).then_some(init.span);
-                self.open_let_span =
+                self.table_state.open_let_span =
                     (ty.is_none() && name.name.as_str() != "_").then_some(init.span);
                 let close_mark = ty.is_none().then(|| self.table.enter_close());
                 let init = match ty.as_ref().zip(declared) {
@@ -489,7 +489,7 @@ impl Checker<'_> {
                 let binding_text = self.let_binding(init_expr.span);
                 self.body.let_init = outer_let_init;
                 self.body.failed_let = outer_failed_let;
-                self.open_let_span = outer_open_let;
+                self.table_state.open_let_span = outer_open_let;
                 // `let _ = e` binds nothing: the value is an expression statement, which
                 // codegen releases at once.
                 if name.name.as_str() == "_" {
@@ -511,7 +511,9 @@ impl Checker<'_> {
                 if let (Some(ty), Some(binding)) = (ty, binding_text)
                     && ty.holds_infer()
                 {
-                    self.let_bindings.insert(init_expr.span, binding);
+                    self.table_state
+                        .let_bindings
+                        .insert(init_expr.span, binding);
                 }
                 let kind = if mutable.is_some() {
                     BindingKind::Var
@@ -967,7 +969,7 @@ impl Checker<'_> {
                 let d = if self.table.reported_open(ty) {
                     None
                 } else {
-                    Some(self.open_use_diagnostic(e.span))
+                    Some(self.open_use_diagnostic(e.span, ty))
                 };
                 self.table.poison(ty);
                 (None, d)
@@ -1636,7 +1638,7 @@ impl Checker<'_> {
             let binding = self.let_name(span);
             let outer_open = checked
                 .is_err()
-                .then(|| self.open_let_span.take())
+                .then(|| self.table_state.open_let_span.take())
                 .flatten();
             let joined = self.join_whole(
                 (JoinForm::Loop, heading, binding),
@@ -1645,7 +1647,7 @@ impl Checker<'_> {
                 frame.expected,
             );
             if outer_open.is_some() {
-                self.open_let_span = outer_open;
+                self.table_state.open_let_span = outer_open;
             }
             Some(joined)
         };

@@ -282,6 +282,31 @@ impl Checker<'_> {
                 whole,
             )
         };
+        let open_scrutinee = position.and_then(|ty| {
+            let resolved = self.table.default_open(ty);
+            if self.table.is_open_any(resolved) {
+                let reported = if self.table.reported_open(ty) {
+                    self.proof(scrutinee.span) // proof: quiet reader
+                } else {
+                    self.diagnostics
+                        .error(self.open_use_diagnostic(scrutinee.span, ty))
+                };
+                self.table.poison(ty);
+                Some(reported)
+            } else if !matchable(resolved) {
+                let name = self.type_name(resolved);
+                Some(self.error(DiagnosticKind::CannotMatch {
+                    ty: name,
+                    at: scrutinee.span,
+                }))
+            } else {
+                None
+            }
+        });
+        if open_scrutinee.is_some() {
+            position = None;
+        }
+        let cannot = cannot.or(open_scrutinee);
         // A scrutinee `match` cannot take fails the `match`, as a failed condition fails an `if`.
         // With no arms, only a scrutinee of a known type makes it `never`.
         let ty = match (ty, cannot, unmatched) {
@@ -309,7 +334,7 @@ impl Checker<'_> {
                 .collect();
             if let Some(rows) = rows {
                 let ty = self.table.default_open(ty);
-                if !ty.holds_infer() {
+                if !self.table.is_open_var(ty) {
                     let report = exhaust::check(&self.lowered_enums, &self.conformances, ty, &rows);
                     self.report_coverage(keyword, close, arms, report, &mut reachable);
                 }
@@ -637,7 +662,7 @@ impl Checker<'_> {
                 if let (Some(keyword), Some(ty), Ok((pattern, _))) = (keyword, ty, &pattern)
                     && !matches!(keyword, Unwrap::Let)
                     && let ty = self.table.default_open(ty)
-                    && !ty.holds_infer()
+                    && !self.table.is_open_var(ty)
                     && self.always_matches(ty, pattern)
                 {
                     // A name or `_` takes nothing apart, so a plain `let` does the same. A bare
@@ -828,7 +853,8 @@ impl Checker<'_> {
                         let reported = if self.table.reported_open(ty) {
                             self.proof(name.span) // proof: quiet reader
                         } else {
-                            self.diagnostics.error(self.open_use_diagnostic(name.span))
+                            self.diagnostics
+                                .error(self.open_use_diagnostic(name.span, ty))
                         };
                         self.table.poison(ty);
                         for field in fields {
@@ -1098,7 +1124,8 @@ impl Checker<'_> {
                     let reported = if self.table.reported_open(ty) {
                         self.proof(name.span) // proof: quiet reader
                     } else {
-                        self.diagnostics.error(self.open_use_diagnostic(name.span))
+                        self.diagnostics
+                            .error(self.open_use_diagnostic(name.span, ty))
                     };
                     self.table.poison(ty);
                     return Err(reported);

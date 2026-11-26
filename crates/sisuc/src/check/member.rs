@@ -306,7 +306,7 @@ impl Checker<'_> {
                     self.proof(receiver.span) // proof: quiet reader
                 } else {
                     self.diagnostics
-                        .error(self.open_use_diagnostic(receiver.span))
+                        .error(self.open_use_diagnostic(receiver.span, ty))
                 };
                 self.table.poison(ty);
                 return Err(reported);
@@ -738,12 +738,12 @@ impl Checker<'_> {
         let checked = Err(Poisoned::typed(inner, held));
         // The call reports its own mistakes, and its type waits for the fix. Clear `open_let_span`
         // because this call's value is discarded and will not bind an open local.
-        let outer_open = self.open_let_span.take();
+        let outer_open = self.table_state.open_let_span.take();
         let dot = Dot::Payload {
             failed: value.is_err(),
         };
         drop(self.method_call(span, dot, checked, receiver, site, args));
-        self.open_let_span = outer_open;
+        self.table_state.open_let_span = outer_open;
         let name = site.name;
         if self.body.failed_lookups.contains(&name.span) {
             return Err(Poisoned::untyped(held));

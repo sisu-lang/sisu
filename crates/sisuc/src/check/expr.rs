@@ -940,7 +940,7 @@ impl Checker<'_> {
     pub(super) fn report_uninferred(&mut self, literal: Literal, span: Span) -> Reported {
         let binding = self
             .let_binding(span)
-            .or_else(|| self.let_bindings.get(&span).cloned());
+            .or_else(|| self.table_state.let_bindings.get(&span).cloned());
         self.error(DiagnosticKind::CannotInfer {
             literal,
             binding,
@@ -952,11 +952,12 @@ impl Checker<'_> {
 
     /// The stage 1 E0050 diagnostic at `span` for a use that requires a known type of an open
     /// `Any` variable.
-    pub(super) fn open_use_diagnostic(&self, span: Span) -> Diagnostic {
-        let literal = if self.source.text(span).starts_with('[') {
-            Literal::EmptyArray
-        } else {
-            Literal::None
+    pub(super) fn open_use_diagnostic(&self, span: Span, ty: Type) -> Diagnostic {
+        let literal = match self.table.resolve(ty).kind() {
+            TypeKind::Array(_) => Literal::EmptyArray,
+            TypeKind::Optional(_) => Literal::None,
+            _ if self.source.text(span).starts_with('[') => Literal::EmptyArray,
+            _ => Literal::None,
         };
         DiagnosticKind::CannotInfer {
             literal,
@@ -1099,7 +1100,7 @@ impl Checker<'_> {
     /// Whether `span` is the whole value of a `let` without a type that binds a name. There an
     /// open value keeps its variables open for later uses of the local.
     pub(super) fn open_let_value(&self, span: Span) -> bool {
-        self.open_let_span == Some(span)
+        self.table_state.open_let_span == Some(span)
     }
 
     /// What the `let` whose whole initializer is at `span` writes before its type, if any.

@@ -386,7 +386,7 @@ impl Checker<'_> {
             let reported = if self.table.reported_open(got) {
                 self.proof(at) // proof: quiet reader
             } else {
-                self.diagnostics.error(self.open_use_diagnostic(at))
+                self.diagnostics.error(self.open_use_diagnostic(at, got))
             };
             self.table.poison(got);
             return Ok((Err(Poisoned::untyped(reported)), true));
@@ -503,10 +503,10 @@ impl Checker<'_> {
             return None;
         };
         let open = from;
-        let from = match from.kind() {
-            TypeKind::Infer(_) => self.table.default_open(from),
-            _ if from.holds_infer() => self.table.default_open(from),
-            _ => from,
+        let from = if from.holds_infer() {
+            self.table.default_open(from)
+        } else {
+            from
         };
         if from.holds_infer() || !can_convert(from) || !self.conforms(from, interface, args) {
             return None;

@@ -936,35 +936,8 @@ struct Checker<'src> {
     body: Body,
     /// The inference variables of the top-level function being checked (see `with_table`).
     table: infer::Table,
-    /// The bounds of the decided type parameters of the calls of `table`'s function, by
-    /// `ObligationId`, each waiting for the types that it names (see `Table::obligation`).
-    obligations: Vec<generic::BoundObligation>,
-    /// The E0050 of each generic call of `table`'s function whose result cannot meet its context
-    /// (see `Misfit`). A report that uses the result takes its entry. `with_table` reports each
-    /// entry left, for the table of a function or of a constant, when its code ends.
-    misfits: Vec<Option<Diagnostic>>,
-    /// The span of the expression that an untyped `let` currently allows to keep open variables.
-    /// Lives on `Checker` with `table`, and swaps in `with_table`.
-    open_let_span: Option<Span>,
-    /// The binding text (`x` or `mut x`) for each open untyped `let` initializer span, so an
-    /// unsettled E0050 at end of function still names the binding. Swaps in `with_table`.
-    let_bindings: FxHashMap<Span, String>,
-    /// Unused-value warning batches whose expression held an inference variable, deferred until
-    /// `write_back_all` settles the types. Swaps in `with_table`.
-    unused_values: Vec<Vec<stmt::Unused>>,
-    /// `PrintsOptional` warnings for expressions whose payload still held an unsettled `Any`,
-    /// deferred until `write_back_all` settles or poisons them. Swaps in `with_table`.
-    deferred_prints: Vec<(Type, Span, Option<String>)>,
-    /// The E0050 of each generic call that kept a parameter open, by the call's span. Each entry
-    /// holds the parameter's variable and its report data (see `OpenParam`). An outer call reports
-    /// it when it settles no type for the parameter (see `report_waiting_calls`). The key is
-    /// `wait_key` of the span, outer call first, then in source order. Lives on `Checker`, the
-    /// table's owner, and swaps in `with_table`.
-    waits: BTreeMap<WaitKey, Vec<(Type, generic::OpenParam)>>,
-    /// The spans of the calls in `waits` with a labeled argument: each reports its wait at any
-    /// place of the call around it, as on `main`. Lives on `Checker` with `waits`, and swaps in
-    /// `with_table`.
-    labeled_waits: FxHashSet<Span>,
+    /// Per-table checker state swapped in `with_table` and snapshotted in `sibling_waits`.
+    table_state: TableState,
     /// While `signature` resolves the parameter and return types: the interface of each `any`
     /// type they write, with the span as written. `record` keeps a use here when the body has
     /// no owner, because a signature is resolved outside a body. No other body is resolved while
@@ -1001,6 +974,75 @@ struct Checker<'src> {
     /// By the span of an expression, how the program wrote it when the typed tree does not say
     /// so (`Lowered`): the cycle check reads it for its labels.
     spellings: FxHashMap<Span, Lowered>,
+}
+
+/// Per-table checker state swapped in `with_table` and snapshotted in `sibling_waits`.
+#[derive(Default)]
+struct TableState {
+    /// The bounds of the decided type parameters of the calls of `table`'s function, by
+    /// `ObligationId`, each waiting for the types that it names (see `Table::obligation`).
+    obligations: Vec<generic::BoundObligation>,
+    /// The E0050 of each generic call of `table`'s function whose result cannot meet its context
+    /// (see `Misfit`). A report that uses the result takes its entry. `with_table` reports each
+    /// entry left, for the table of a function or of a constant, when its code ends.
+    misfits: Vec<Option<Diagnostic>>,
+    /// The span of the expression that an untyped `let` currently allows to keep open variables.
+    open_let_span: Option<Span>,
+    /// The binding text (`x` or `mut x`) for each open untyped `let` initializer span, so an
+    /// unsettled E0050 at end of function still names the binding.
+    let_bindings: FxHashMap<Span, String>,
+    /// Unused-value warning batches whose expression held an inference variable, deferred until
+    /// `write_back_all` settles the types.
+    unused_values: Vec<Vec<stmt::Unused>>,
+    /// `PrintsOptional` warnings for expressions whose payload still held an unsettled `Any`,
+    /// deferred until `write_back_all` settles or poisons them.
+    deferred_prints: Vec<(Type, Span, Option<String>)>,
+    /// The E0050 of each generic call that kept a parameter open, by the call's span. Each entry
+    /// holds the parameter's variable and its report data (see `OpenParam`). An outer call reports
+    /// it when it settles no type for the parameter (see `report_waiting_calls`). The key is
+    /// `wait_key` of the span, outer call first, then in source order.
+    waits: BTreeMap<WaitKey, Vec<(Type, generic::OpenParam)>>,
+    /// The spans of the calls in `waits` with a labeled argument: each reports its wait at any
+    /// place of the call around it, as on `main`.
+    labeled_waits: FxHashSet<Span>,
+}
+
+/// Snapshot of `TableState` saved before a speculative check in `sibling_waits`.
+struct TableStateMark {
+    obligations: usize,
+    misfits: usize,
+    unused_values: usize,
+    deferred_prints: usize,
+    waits: BTreeMap<WaitKey, Vec<(Type, generic::OpenParam)>>,
+    labeled_waits: FxHashSet<Span>,
+    let_bindings: FxHashMap<Span, String>,
+    open_let_span: Option<Span>,
+}
+
+impl TableState {
+    fn save(&mut self) -> TableStateMark {
+        TableStateMark {
+            obligations: self.obligations.len(),
+            misfits: self.misfits.len(),
+            unused_values: self.unused_values.len(),
+            deferred_prints: self.deferred_prints.len(),
+            waits: std::mem::take(&mut self.waits),
+            labeled_waits: std::mem::take(&mut self.labeled_waits),
+            let_bindings: std::mem::take(&mut self.let_bindings),
+            open_let_span: self.open_let_span.take(),
+        }
+    }
+
+    fn restore(&mut self, mark: TableStateMark) {
+        self.obligations.truncate(mark.obligations);
+        self.misfits.truncate(mark.misfits);
+        self.unused_values.truncate(mark.unused_values);
+        self.deferred_prints.truncate(mark.deferred_prints);
+        self.waits = mark.waits;
+        self.labeled_waits = mark.labeled_waits;
+        self.let_bindings = mark.let_bindings;
+        self.open_let_span = mark.open_let_span;
+    }
 }
 
 /// What the typed tree forgets about an expression that the checker lowered.
@@ -1396,7 +1438,7 @@ pub(crate) fn check<'src>(
     checker.report_loops();
     let classes = checker.classes.iter().map(lower_class).collect();
     debug_assert!(
-        checker.misfits.is_empty() && checker.waits.is_empty(),
+        checker.table_state.misfits.is_empty() && checker.table_state.waits.is_empty(),
         "a misfit or a wait was kept outside a table, so no report of it would stand"
     );
     let broken = parser_marked(program, &items);
@@ -1668,14 +1710,7 @@ impl<'src> Checker<'src> {
             parse_errors: Vec::new(),
             body: Body::default(),
             table: infer::Table::default(),
-            obligations: Vec::new(),
-            misfits: Vec::new(),
-            open_let_span: None,
-            let_bindings: FxHashMap::default(),
-            unused_values: Vec::new(),
-            deferred_prints: Vec::new(),
-            waits: BTreeMap::new(),
-            labeled_waits: FxHashSet::default(),
+            table_state: TableState::default(),
             signature_anys: None,
             extend_head: None,
             uses: Vec::new(),
@@ -1707,18 +1742,11 @@ impl<'src> Checker<'src> {
     /// variables.
     fn with_table<R: WriteBack>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::take(&mut self.table);
-        let outer_obligations = std::mem::take(&mut self.obligations);
-        let outer_misfits = std::mem::take(&mut self.misfits);
-        let outer_open_let_span = self.open_let_span.take();
-        let outer_let_bindings = std::mem::take(&mut self.let_bindings);
-        let outer_unused_values = std::mem::take(&mut self.unused_values);
-        let outer_deferred_prints = std::mem::take(&mut self.deferred_prints);
-        let outer_waits = std::mem::take(&mut self.waits);
-        let outer_labeled_waits = std::mem::take(&mut self.labeled_waits);
+        let outer_state = std::mem::take(&mut self.table_state);
         let shown_from = (self.dbg_shown.len(), self.read_shown.len());
         let errors = self.diagnostics.errors();
         let mut result = f(self);
-        for d in std::mem::replace(&mut self.misfits, outer_misfits)
+        for d in std::mem::take(&mut self.table_state.misfits)
             .into_iter()
             .flatten()
         {
@@ -1737,21 +1765,22 @@ impl<'src> Checker<'src> {
         );
         self.report_held_conflicts();
         self.report_left_waiting();
-        // Report each waiting call whose local parameter never settled before `write_back_all`,
-        // outer call first then in source order. Poison its variable so write-back does not repeat
-        // the error.
-        for waits in std::mem::take(&mut self.waits).into_values() {
-            for (var, open) in waits {
-                if self.table.holds_local_any(var) {
+        // Report one E0050 per waiting call whose local parameter never settled before
+        // `write_back_all`, outer call first then in source order, and poison its other parameters.
+        for waits in std::mem::take(&mut self.table_state.waits).into_values() {
+            for (var, open) in &waits {
+                if self.table.holds_local_any(*var) {
                     self.error(open.kind(true));
-                    self.table.poison(var);
+                    for &(var, _) in &waits {
+                        self.table.poison(var);
+                    }
+                    break;
                 }
             }
         }
         let mut table = std::mem::replace(&mut self.table, outer);
-        self.obligations = outer_obligations;
-        let unused_batches = std::mem::replace(&mut self.unused_values, outer_unused_values);
-        let deferred_prints = std::mem::replace(&mut self.deferred_prints, outer_deferred_prints);
+        let unused_batches = std::mem::take(&mut self.table_state.unused_values);
+        let deferred_prints = std::mem::take(&mut self.table_state.deferred_prints);
         if !table.is_empty() {
             let written = result.write_back_all(&mut table);
             // The warnings read the shown types after the table is gone.
@@ -1790,10 +1819,7 @@ impl<'src> Checker<'src> {
                 "no inference variable should be left in a function that reported no error"
             );
         }
-        self.open_let_span = outer_open_let_span;
-        self.let_bindings = outer_let_bindings;
-        self.waits = outer_waits;
-        self.labeled_waits = outer_labeled_waits;
+        self.table_state = outer_state;
         result
     }
 
@@ -1801,7 +1827,11 @@ impl<'src> Checker<'src> {
     /// its context with (see `Misfit`), while no report has used it. A block gives its value's.
     fn misfit_type<T>(&self, checked: &Result<T, Poisoned>) -> Option<Type> {
         let misfit = checked.as_ref().err()?.found?;
-        let open = self.misfits.get(misfit.entry).is_some_and(Option::is_some);
+        let open = self
+            .table_state
+            .misfits
+            .get(misfit.entry)
+            .is_some_and(Option::is_some);
         open.then_some(misfit.ty)
     }
 
@@ -1811,7 +1841,7 @@ impl<'src> Checker<'src> {
             found: Some(misfit),
             ..
         }) = checked
-            && let Some(entry) = self.misfits.get_mut(misfit.entry)
+            && let Some(entry) = self.table_state.misfits.get_mut(misfit.entry)
         {
             *entry = None;
         }
@@ -2865,26 +2895,23 @@ impl Checker<'_> {
                 && got != Type::NEVER
                 && got != Type::UNIT
                 && got.holds_infer()
+                && let Some(steps) = c.conversion(got, want)
             {
-                if let Some(steps) = c.conversion(got, want) {
-                    if let Ok(done) = &mut body {
-                        if let Some(value) = done.value.take() {
-                            match c.apply(*value, &steps) {
-                                Ok(mut converted) => {
-                                    converted.ty = c.table.resolve(converted.ty);
-                                    done.ty = converted.ty;
-                                    done.value = Some(Box::new(converted));
-                                }
-                                Err(failed) => body = Err(failed),
+                if let Ok(done) = &mut body {
+                    if let Some(value) = done.value.take() {
+                        match c.apply(*value, &steps) {
+                            Ok(mut converted) => {
+                                converted.ty = c.table.resolve(converted.ty);
+                                done.ty = converted.ty;
+                                done.value = Some(Box::new(converted));
                             }
-                        } else {
-                            done.ty = c.table.resolve(done.ty);
+                            Err(failed) => body = Err(failed),
                         }
-                    } else if let Err(failed) = &mut body {
-                        failed.ty = failed.ty.map(|ty| c.table.resolve(ty));
+                    } else {
+                        done.ty = c.table.resolve(done.ty);
                     }
-                } else {
-                    c.table.poison(got);
+                } else if let Err(failed) = &mut body {
+                    failed.ty = failed.ty.map(|ty| c.table.resolve(ty));
                 }
             }
             if let Some(want) = ret {
@@ -2947,8 +2974,12 @@ impl Checker<'_> {
                     let origin = Origin::Returns {
                         function: Origin::id(id.0),
                     };
-                    let got = self.shown_against(got, want);
-                    self.mismatch(value_span(&f.body), tail(&f.body), want, got, origin)
+                    let shown = self.shown_against(got, want);
+                    let d = self.mismatch(value_span(&f.body), tail(&f.body), want, shown, origin);
+                    if got.holds_infer() {
+                        self.table.poison(got);
+                    }
+                    d
                 };
                 self.diagnostics.error(d);
             }

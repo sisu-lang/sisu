@@ -1359,39 +1359,18 @@ impl Table {
             }
             // A type with no variable is equal to another only when it is the same type.
             if !left.holds_infer() && !right.holds_infer() {
-                let conflict = match (raw_left.kind(), raw_right.kind()) {
-                    (TypeKind::Infer(id), _) => Some(UseConflict {
-                        var: InferId(self.find(id.0)),
-                        at,
-                        ty: right,
-                    }),
-                    (_, TypeKind::Infer(id)) => Some(UseConflict {
-                        var: InferId(self.find(id.0)),
-                        at,
-                        ty: left,
-                    }),
-                    _ => None,
-                };
-                return Err(conflict);
+                return Err(self.use_conflict(raw_left, raw_right, left, right, at));
             }
             match (left.kind(), right.kind()) {
                 (TypeKind::Infer(x), TypeKind::Infer(y)) => self.union(x.0, y.0),
                 (TypeKind::Infer(var), _) => {
                     if !self.bind(var.0, right) {
-                        return Err(Some(UseConflict {
-                            var,
-                            at,
-                            ty: self.resolve(right),
-                        }));
+                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
                     }
                 }
                 (_, TypeKind::Infer(var)) => {
                     if !self.bind(var.0, left) {
-                        return Err(Some(UseConflict {
-                            var,
-                            at,
-                            ty: self.resolve(left),
-                        }));
+                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
                     }
                 }
                 _ if !met.insert((left, right)) => {}
@@ -1401,22 +1380,22 @@ impl Table {
                 }
                 (TypeKind::Class(from, ours), TypeKind::Class(to, theirs)) if from == to => {
                     if !pair_args(&mut work, ours, theirs) {
-                        return Err(None);
+                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
                     }
                 }
                 (TypeKind::Struct(from, ours), TypeKind::Struct(to, theirs)) if from == to => {
                     if !pair_args(&mut work, ours, theirs) {
-                        return Err(None);
+                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
                     }
                 }
                 (TypeKind::Enum(from, ours), TypeKind::Enum(to, theirs)) if from == to => {
                     if !pair_args(&mut work, ours, theirs) {
-                        return Err(None);
+                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
                     }
                 }
                 (TypeKind::Any(from, ours), TypeKind::Any(to, theirs)) if from == to => {
                     if !pair_args(&mut work, ours, theirs) {
-                        return Err(None);
+                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
                     }
                 }
                 (
@@ -1425,13 +1404,60 @@ impl Table {
                 ) if from == to && place == other => {
                     work.push((ours, theirs));
                     if !pair_args(&mut work, our_args, their_args) {
-                        return Err(None);
+                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
                     }
                 }
-                _ => return Err(None),
+                _ => return Err(self.use_conflict(raw_left, raw_right, left, right, at)),
             }
         }
         Ok(())
+    }
+
+    /// The `UseConflict` for a failed unification pair `(raw_left, raw_right)` whose shallow forms
+    /// are `(left, right)`. Prefer an `of_local` root, then a bound root, over an open literal
+    /// variable. Then S9 blames the local instead of the temporary literal.
+    fn use_conflict(
+        &self,
+        raw_left: Type,
+        raw_right: Type,
+        left: Type,
+        right: Type,
+        at: Span,
+    ) -> Option<UseConflict> {
+        match (raw_left.kind(), raw_right.kind()) {
+            (TypeKind::Infer(l), TypeKind::Infer(r)) => {
+                let (l_root, r_root) = (self.find(l.0), self.find(r.0));
+                let (l_known, r_known) = (self.sets.root(l_root), self.sets.root(r_root));
+                let pick_right = (!l_known.of_local && r_known.of_local)
+                    || (l_known.of_local == r_known.of_local
+                        && l_known.bound.is_none()
+                        && r_known.bound.is_some());
+                if pick_right {
+                    Some(UseConflict {
+                        var: InferId(r_root),
+                        at,
+                        ty: self.resolve(left),
+                    })
+                } else {
+                    Some(UseConflict {
+                        var: InferId(l_root),
+                        at,
+                        ty: self.resolve(right),
+                    })
+                }
+            }
+            (TypeKind::Infer(id), _) => Some(UseConflict {
+                var: InferId(self.find(id.0)),
+                at,
+                ty: self.resolve(right),
+            }),
+            (_, TypeKind::Infer(id)) => Some(UseConflict {
+                var: InferId(self.find(id.0)),
+                at,
+                ty: self.resolve(left),
+            }),
+            _ => None,
+        }
     }
 
     /// Puts the open roots `x` and `y` in one set. A closed `Int` wins over `Int`, and `Int` wins
@@ -1787,7 +1813,7 @@ impl Checker<'_> {
     /// Checks the bound of the obligation `id`, whose parameter's type is closed now. A bound whose
     /// arguments still hold an open variable waits for it: a join can close it after the call.
     fn report_obligation(&mut self, id: ObligationId) {
-        let Some(obligation) = self.obligations.get(id.0) else {
+        let Some(obligation) = self.table_state.obligations.get(id.0) else {
             return;
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
@@ -1820,7 +1846,7 @@ impl Checker<'_> {
     /// at its call (see `broken_member`), and an open `Any` reports E0050.
     pub(super) fn report_left_waiting(&mut self) {
         for id in self.table.left_waiting() {
-            let Some(obligation) = self.obligations.get(id.0) else {
+            let Some(obligation) = self.table_state.obligations.get(id.0) else {
                 continue;
             };
             let (at, bound, need_method) =
@@ -1887,7 +1913,7 @@ impl Checker<'_> {
     /// Whether the bound of the obligation `id` is known to fail now, as `report_obligation` would
     /// report it. A bound of a call whose open form settled is stale: it holds.
     fn obligation_breaks(&mut self, id: ObligationId) -> bool {
-        let Some(obligation) = self.obligations.get(id.0) else {
+        let Some(obligation) = self.table_state.obligations.get(id.0) else {
             return false;
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
@@ -3969,7 +3995,10 @@ mod tests {
                 assert!(c.diagnostics.is_empty(), "{label}: {codes:?}");
                 match expect {
                     Expect::Wait => {
-                        assert!(!c.waits.is_empty(), "{label}: wait should be recorded");
+                        assert!(
+                            !c.table_state.waits.is_empty(),
+                            "{label}: wait should be recorded"
+                        );
                         assert!(c.table.resolve(local_v).holds_infer(), "{label}");
                     }
                     Expect::LocalN(want) => {
@@ -4076,7 +4105,10 @@ mod tests {
         run("if c { id(v) } else { v }", &|c, local_v| {
             let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
             assert!(codes.is_empty(), "open_waits local only: {codes:?}");
-            assert!(!c.waits.is_empty(), "open_waits local only: wait stays");
+            assert!(
+                !c.table_state.waits.is_empty(),
+                "open_waits local only: wait stays"
+            );
             assert!(
                 !c.table.reported_open(local_v),
                 "open_waits local only: local root should stay unpoisoned"

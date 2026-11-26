@@ -56,23 +56,26 @@ impl Checker<'_> {
             returns: None,
         };
         let binding = self.let_name(span);
-        // When `expected` is a required open variable (such as `v.push([1, 2])`), let `close`
-        // unify `[elem]` with it rather than closing non-local `Int`s early.
-        let join_expected = match expected {
+        // When `expected` is a required open array or open `Any`, still join the elements with
+        // `inner` (`None`). Skip `close_join` so `close` unifies `[elem]` with `want`.
+        let keep_open = matches!(
+            expected,
             Expectation::Required(want, _)
                 if inner == Expectation::None
-                    && (self.bare_variable(want) || self.table.holds_local(want)) =>
-            {
-                Expectation::Member
-            }
-            _ => inner,
-        };
+                    && (expected_element(Some(want)).is_some()
+                        || self.table.is_open_any(payload(self.table.resolve(want))))
+        );
+        let outer_open = self.table_state.open_let_span;
+        if keep_open {
+            self.table_state.open_let_span = Some(span);
+        }
         let (blocks, element) = self.join_blocks(
             (JoinForm::Array, heading, binding),
             blocks,
             (&spans, false, false),
-            join_expected,
+            inner,
         );
+        self.table_state.open_let_span = outer_open;
         let checked: Vec<Checked> = (blocks.into_iter())
             .map(|block| {
                 block.map(|block| {
@@ -219,14 +222,14 @@ impl Checker<'_> {
             None if matches!(expected, Expectation::Poisoned | Expectation::Member) => expected,
             None => Expectation::None,
         };
-        let outer_open = self.open_let_span;
+        let outer_open = self.table_state.open_let_span;
         if open {
-            self.open_let_span = Some(value.span);
+            self.table_state.open_let_span = Some(value.span);
         }
         // `operand`, split so the class rule runs between the check and the wrap.
         let close_mark = (hint != Expectation::Member).then(|| self.table.enter_close());
         let checked = self.value(value, hint);
-        self.open_let_span = outer_open;
+        self.table_state.open_let_span = outer_open;
         let class = type_of(&checked).map(innermost).filter(|ty| {
             matches!(
                 ty.kind(),
@@ -430,7 +433,10 @@ impl Checker<'_> {
                 let reported = if self.table.reported_open(ty) {
                     None
                 } else {
-                    Some(self.diagnostics.error(self.open_use_diagnostic(base.span)))
+                    Some(
+                        self.diagnostics
+                            .error(self.open_use_diagnostic(base.span, ty)),
+                    )
                 };
                 self.table.poison(ty);
                 return (None, reported);

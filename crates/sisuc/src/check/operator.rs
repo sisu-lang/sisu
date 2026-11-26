@@ -819,9 +819,9 @@ impl Checker<'_> {
                 Err(failed) => (fail_all(checked, failed.reported()), None, true),
             };
         }
-        let outer_open = self.open_let_span.take();
+        let outer_open = self.table_state.open_let_span.take();
         let closed = self.close_join(ty, (head, whole), Expectation::None);
-        self.open_let_span = outer_open;
+        self.table_state.open_let_span = outer_open;
         let ty = match closed {
             Ok(ty) => ty,
             Err(failed) => return (fail_all(checked, failed.reported()), None, true),
@@ -836,7 +836,7 @@ impl Checker<'_> {
                 self.proof(operands[at].span) // proof: quiet reader
             } else {
                 self.diagnostics
-                    .error(self.open_use_diagnostic(operands[at].span))
+                    .error(self.open_use_diagnostic(operands[at].span, ty))
             };
             self.table.poison(ty);
             return (fail_all(checked, reported), None, true);
@@ -1330,12 +1330,12 @@ impl Checker<'_> {
         } else {
             Expectation::None
         };
-        let outer_open = self.open_let_span.take();
+        let outer_open = self.table_state.open_let_span.take();
         let closed = joined
             .map(|ty| self.table.resolve(ty))
             .map_err(Poisoned::untyped)
             .and_then(|ty| self.close_join(ty, (head, span), close));
-        self.open_let_span = outer_open;
+        self.table_state.open_let_span = outer_open;
         let ty = match closed {
             Ok(ty) => ty,
             Err(poisoned) => {
@@ -1343,14 +1343,23 @@ impl Checker<'_> {
                 return Err(poisoned);
             }
         };
-        if none.is_none() && self.table.default_open(ty).holds_infer() {
+        if self.table.default_open(ty).holds_infer() {
             let side = (0..2)
-                .find(|&i| types[i].is_some_and(|t| self.table.default_open(t).holds_infer()))
+                .find(|&i| {
+                    none != Some(i)
+                        && types[i].is_some_and(|t| self.table.default_open(t).holds_infer())
+                })
+                .or_else(|| {
+                    (0..2).find(|&i| {
+                        types[i].is_some_and(|t| self.table.default_open(t).holds_infer())
+                    })
+                })
                 .map_or(lhs, |i| sides[i]);
             let reported = if self.table.reported_open(ty) {
                 self.proof(side.span) // proof: quiet reader
             } else {
-                self.diagnostics.error(self.open_use_diagnostic(side.span))
+                self.diagnostics
+                    .error(self.open_use_diagnostic(side.span, ty))
             };
             self.table.poison(ty);
             return Err(Poisoned::untyped(reported));
@@ -1454,7 +1463,8 @@ impl Checker<'_> {
                 let reported = if self.table.reported_open(raw_ty) {
                     self.proof(side.span) // proof: quiet reader
                 } else {
-                    self.diagnostics.error(self.open_use_diagnostic(side.span))
+                    self.diagnostics
+                        .error(self.open_use_diagnostic(side.span, raw_ty))
                 };
                 self.table.poison(raw_ty);
                 return Err(Poisoned::untyped(reported));
@@ -1732,7 +1742,8 @@ impl Checker<'_> {
                 let reported = if self.table.reported_open(ty) {
                     self.proof(lhs.span) // proof: quiet reader
                 } else {
-                    self.diagnostics.error(self.open_use_diagnostic(lhs.span))
+                    self.diagnostics
+                        .error(self.open_use_diagnostic(lhs.span, ty))
                 };
                 self.table.poison(ty);
                 return Err(Poisoned::untyped(reported));

@@ -853,6 +853,7 @@ impl Checker<'_> {
             self.refuse_method(receiver_expr, (type_of(&receiver), method), args, Some(1));
             return self.array_get_range((span, array), base, args);
         }
+        let mut defaulted: Option<(Type, Type)> = None;
         loop {
             let receiver_ty = type_of(&receiver).map(|ty| self.table.resolve(ty));
             let open = receiver_ty.is_some_and(Type::holds_infer);
@@ -865,7 +866,12 @@ impl Checker<'_> {
                     args,
                 );
                 receiver = match op {
-                    Ok(checked) => return checked,
+                    Ok(checked) => {
+                        if let Some((orig, closed)) = defaulted {
+                            let _ = self.unify(orig, closed);
+                        }
+                        return checked;
+                    }
                     Err(receiver) => receiver,
                 };
             }
@@ -908,7 +914,7 @@ impl Checker<'_> {
                                 self.proof(receiver_expr.span) // proof: quiet reader
                             } else {
                                 self.diagnostics
-                                    .error(self.open_use_diagnostic(receiver_expr.span))
+                                    .error(self.open_use_diagnostic(receiver_expr.span, ty))
                             };
                             self.table.poison(ty);
                             self.labels(args);
@@ -920,12 +926,17 @@ impl Checker<'_> {
                             Ok(expr) => expr.ty = closed,
                             Err(failed) => failed.ty = Some(closed),
                         }
+                    } else if let Some((orig, closed)) = defaulted {
+                        let _ = self.unify(orig, closed);
                     }
                     return self.generated_display(span, receiver, site, args, false);
                 }
                 // A method of the prelude's `extend` of an array type or `i64` answers before the
                 // methods the compiler writes.
                 Some(ty) if let Some(func) = self.prelude_method(ty, method.name) => {
+                    if let Some((orig, closed)) = defaulted {
+                        let _ = self.unify(orig, closed);
+                    }
                     self.read_parked(parked.take(), &receiver, receiver_expr);
                     return self.invoke(
                         span,
@@ -942,7 +953,15 @@ impl Checker<'_> {
                 {
                     self.read_parked(parked.take(), &receiver, receiver_expr);
                     self.refuse_builtin(receiver_expr, ty, method, args);
-                    return self.array_method(span, receiver, ty, method, args);
+                    let result = self.array_method(span, receiver, ty, method, args);
+                    if let Some((orig, closed)) = defaulted {
+                        if result.is_ok() {
+                            let _ = self.unify(orig, closed);
+                        } else {
+                            self.table.poison(orig);
+                        }
+                    }
+                    return result;
                 }
                 Some(Type::STRING) => {
                     self.refuse_builtin(receiver_expr, Type::STRING, method, args);
@@ -950,7 +969,15 @@ impl Checker<'_> {
                 }
                 Some(ty @ (Type::I64 | Type::F64)) => {
                     self.refuse_builtin(receiver_expr, ty, method, args);
-                    return self.number_method(span, receiver, ty, method, args);
+                    let result = self.number_method(span, receiver, ty, method, args);
+                    if let Some((orig, closed)) = defaulted {
+                        if result.is_ok() {
+                            let _ = self.unify(orig, closed);
+                        } else {
+                            self.table.poison(orig);
+                        }
+                    }
+                    return result;
                 }
                 Some(ty) if bound(ty) => {
                     let receiver = (receiver, receiver_expr, parked);
@@ -997,14 +1024,14 @@ impl Checker<'_> {
                             self.proof(receiver_expr.span) // proof: quiet reader
                         } else {
                             self.diagnostics
-                                .error(self.open_use_diagnostic(receiver_expr.span))
+                                .error(self.open_use_diagnostic(receiver_expr.span, ty))
                         };
                         self.table.poison(ty);
                         self.labels(args);
                         self.stray(args);
                         return Err(Poisoned::untyped(reported));
                     }
-                    let _ = self.unify(ty, closed);
+                    defaulted = Some((ty, closed));
                     match &mut receiver {
                         Ok(expr) => expr.ty = closed,
                         Err(failed) => failed.ty = Some(closed),
@@ -1014,6 +1041,13 @@ impl Checker<'_> {
             }
             let ty = type_of(&receiver);
             let found = self.find_method(&receiver, site, (span, args.is_empty()));
+            if let Some((orig, closed)) = defaulted {
+                if found.is_ok() {
+                    let _ = self.unify(orig, closed);
+                } else {
+                    self.table.poison(orig);
+                }
+            }
             if let Ok(Found::Func(func)) = found
                 && self.signatures[func.0].self_mut
             {
@@ -1430,15 +1464,17 @@ impl Checker<'_> {
                     let on = self.table.resolve(with[i]);
                     let bound_args = self.subst_args(b.args, &with);
                     if on.holds_infer() || bound_args.holds_infer() {
-                        let id = super::infer::ObligationId(self.obligations.len());
-                        self.obligations.push(super::generic::BoundObligation {
-                            at: span,
-                            bound: b,
-                            on,
-                            with: with.clone(),
-                            call: None,
-                            need_method: Some(site.name.name),
-                        });
+                        let id = super::infer::ObligationId(self.table_state.obligations.len());
+                        self.table_state
+                            .obligations
+                            .push(super::generic::BoundObligation {
+                                at: span,
+                                bound: b,
+                                on,
+                                with: with.clone(),
+                                call: None,
+                                need_method: Some(site.name.name),
+                            });
                         let wait_on = if on.holds_infer() {
                             on
                         } else {

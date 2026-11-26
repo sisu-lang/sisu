@@ -149,7 +149,8 @@ impl Checker<'_> {
                 let reported = if self.table.reported_open(ty) {
                     self.proof(base.span) // proof: quiet reader
                 } else {
-                    self.diagnostics.error(self.open_use_diagnostic(base.span))
+                    self.diagnostics
+                        .error(self.open_use_diagnostic(base.span, ty))
                 };
                 self.table.poison(ty);
                 return Err(Poisoned::untyped(reported));

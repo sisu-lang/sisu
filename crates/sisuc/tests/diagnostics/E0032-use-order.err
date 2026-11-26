@@ -1,0 +1,19 @@
+error[E0032]: expected `i64`, found `f64`
+  --> E0032-use-order.sisu:62:34
+   |
+62 |     let n = pick(x) + { x = Some(1.5); 1 }
+   |                                  ^^^
+
+error[E0032]: expected `[any Display]`, found `[f64]`
+  --> E0032-use-order.sisu:98:40
+   |
+98 |     let n = { xs.push(1.5); 1 } + take(xs)
+   |                                        ^^
+   |
+  ::: E0032-use-order.sisu:1:12
+   |
+ 1 | fn take(p: [any Display]) -> i64 { p.len() }
+   |            ------------- `take` declares `p` as `[any Display]`
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0032

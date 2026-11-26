@@ -3116,32 +3116,18 @@ impl Checker<'_> {
             // walk checks its scrutinee once more. It must not report, bind, or leak open locals.
             let (snapshot, reports) = (self.table.snapshot(), self.diagnostics.mark());
             let locals = self.body.locals.len();
-            let obligations = self.obligations.len();
-            let misfits = self.misfits.len();
-            let unused = self.unused_values.len();
-            let prints = self.deferred_prints.len();
+            let state_mark = self.table_state.save();
             let dbg_shown = self.dbg_shown.len();
             let read_shown = self.read_shown.len();
             let pending = self.pending.len();
-            let outer_waits = std::mem::take(&mut self.waits);
-            let outer_labeled = std::mem::take(&mut self.labeled_waits);
-            let outer_bindings = std::mem::take(&mut self.let_bindings);
-            let outer_open_let = self.open_let_span.take();
             let wait = (bad.iter()).all(|&i| self.sibling_waits(&args[i].value));
             self.table.rollback(snapshot);
             self.diagnostics.drop_since(reports);
             self.body.locals.truncate(locals);
-            self.obligations.truncate(obligations);
-            self.misfits.truncate(misfits);
-            self.unused_values.truncate(unused);
-            self.deferred_prints.truncate(prints);
+            self.table_state.restore(state_mark);
             self.dbg_shown.truncate(dbg_shown);
             self.read_shown.truncate(read_shown);
             self.pending.truncate(pending);
-            self.waits = outer_waits;
-            self.labeled_waits = outer_labeled;
-            self.let_bindings = outer_bindings;
-            self.open_let_span = outer_open_let;
             if let Some(&before) = bad.first()
                 && wait
             {
@@ -3162,7 +3148,7 @@ impl Checker<'_> {
             .filter(|&(t, _)| !hushed[t])
             .filter(|&(t, _)| !index.bound_named[t].iter().any(|&q| hushed[q]))
             .collect();
-        let first_obligation = self.obligations.len();
+        let first_obligation = self.table_state.obligations.len();
         if let Some(reported) =
             self.bound_obligations(&call, (sig, &index, &by_context), &bounded, (span, failed))
         {
@@ -3221,7 +3207,7 @@ impl Checker<'_> {
             let again: FxHashSet<_> = (bounds.iter())
                 .map(|(_, b, _)| (b.at, b.interface))
                 .collect();
-            for obligation in &mut self.obligations[first_obligation..] {
+            for obligation in &mut self.table_state.obligations[first_obligation..] {
                 if again.contains(&(obligation.bound.at, obligation.bound.interface)) {
                     obligation.call = Some(span);
                 }
@@ -4013,8 +3999,8 @@ impl Checker<'_> {
         // the variable has its type, as `bound_obligations` does for the closed form.
         let resolved: Vec<Type> = with.iter().map(|&ty| self.table.resolve(ty)).collect();
         for (part, bound, at) in waits {
-            let id = ObligationId(self.obligations.len());
-            self.obligations.push(BoundObligation {
+            let id = ObligationId(self.table_state.obligations.len());
+            self.table_state.obligations.push(BoundObligation {
                 at,
                 bound,
                 on: part,
@@ -4484,8 +4470,8 @@ impl Checker<'_> {
                     }
                     continue;
                 }
-                let id = ObligationId(self.obligations.len());
-                self.obligations.push(BoundObligation {
+                let id = ObligationId(self.table_state.obligations.len());
+                self.table_state.obligations.push(BoundObligation {
                     at,
                     bound,
                     on: var,
@@ -4603,7 +4589,7 @@ impl Checker<'_> {
         in_result: &[bool],
     ) {
         if sig.params.contains(&None) || sig.ret.is_none() {
-            self.waits.remove(&super::wait_key(call.at));
+            self.table_state.waits.remove(&super::wait_key(call.at));
             return;
         }
         let waits: Vec<(Type, OpenParam)> = (decided.iter())
@@ -4614,7 +4600,7 @@ impl Checker<'_> {
                 // An argument at a non-bare parameter (such as `Err("e")` at `Result<T, string>`)
                 // that already recorded its own wait reports instead of this outer call.
                 let mut roots = None;
-                let inner_waits = !self.waits.is_empty()
+                let inner_waits = !self.table_state.waits.is_empty()
                     && (call.slots.iter().zip(sig.params))
                         .filter(|(_, param)| {
                             param.is_some_and(|param| {
@@ -4630,7 +4616,8 @@ impl Checker<'_> {
                             e
                         })
                         .any(|e| {
-                            self.waits
+                            self.table_state
+                                .waits
                                 .get(&super::wait_key(e.span))
                                 .is_some_and(|list| {
                                     let outer_roots =
@@ -4648,15 +4635,17 @@ impl Checker<'_> {
             .map(|&(t, var)| (var, OpenParam::of(sig, t)))
             .collect();
         if waits.is_empty() {
-            self.waits.remove(&super::wait_key(call.at));
+            self.table_state.waits.remove(&super::wait_key(call.at));
         } else {
-            self.waits.insert(super::wait_key(call.at), waits);
+            self.table_state
+                .waits
+                .insert(super::wait_key(call.at), waits);
             // A function call with a labeled argument failed (E0055). On `main` it is then
             // checked as alone, so it reports its own parameter at any place.
             if matches!(call.declarer, Declarer::Function(_))
                 && call.args.iter().any(|arg| arg.label.is_some())
             {
-                self.labeled_waits.insert(call.at);
+                self.table_state.labeled_waits.insert(call.at);
             }
         }
     }
@@ -4827,12 +4816,12 @@ impl Checker<'_> {
             .collect();
         let labeled = (call.args.iter().take(before))
             .map(|arg| arg.value.span)
-            .filter(|span| self.labeled_waits.contains(span));
+            .filter(|span| self.table_state.labeled_waits.contains(span));
         let waiting: Vec<Span> = labeled.chain(waiting).collect();
         let mut first = None;
         for span in waiting {
             let key = super::wait_key(span);
-            let Some(mut waits) = self.waits.remove(&key) else {
+            let Some(mut waits) = self.table_state.waits.remove(&key) else {
                 continue;
             };
             if let Some(pos) = waits.iter().position(|&(var, _)| holds(&self.table, var)) {
@@ -4842,7 +4831,7 @@ impl Checker<'_> {
                 first.get_or_insert(reported);
             }
             if !waits.is_empty() {
-                self.waits.insert(key, waits);
+                self.table_state.waits.insert(key, waits);
             }
         }
         if first.is_some() {
@@ -5237,8 +5226,8 @@ impl Checker<'_> {
                         .find(|t| t.holds_infer())
                         .expect("open bound args should hold an infer variable")
                 };
-                let id = ObligationId(self.obligations.len());
-                self.obligations.push(BoundObligation {
+                let id = ObligationId(self.table_state.obligations.len());
+                self.table_state.obligations.push(BoundObligation {
                     at: origin.get(i).unwrap_or(at),
                     bound,
                     on: ty,
@@ -5359,12 +5348,18 @@ impl Checker<'_> {
                 }
                 for (i, var) in opened {
                     let resolved = self.table.resolve(var);
-                    if resolved != var {
+                    if resolved == var {
+                        self.table.poison(var);
+                    } else {
                         call.bindings.found[i] = Some(resolved);
                         call.bindings.fresh.push(i);
                     }
                 }
                 unified = true;
+            } else {
+                for (_, var) in opened {
+                    self.table.poison(var);
+                }
             }
         }
         self.report_fresh(call, at);
@@ -5435,10 +5430,10 @@ impl Checker<'_> {
         } else {
             ret
         };
-        let entry = self.misfits.len();
+        let entry = self.table_state.misfits.len();
         let in_result = sig.ret.is_some_and(|ret| names_outside_assoc(ret, param));
         let d = OpenParam::of(sig, param).kind(in_result).into();
-        self.misfits.push(Some(d));
+        self.table_state.misfits.push(Some(d));
         let reported = self.proof(call.at); // proof: held misfit
         Poisoned {
             found: Some(super::Misfit { ty, entry }),

@@ -1,0 +1,43 @@
+error[E0032]: expected `char`, found `string`
+  --> E0032-later-use.sisu:12:17
+   |
+12 |     pushed.push("b")
+   |                 ^^^
+
+error[E0032]: expected `char`, found `string`
+   --> E0032-later-use.sisu:123:18
+    |
+123 |       settled.push({
+    |  __________________^
+124 | |         settled = ['a']
+125 | |         "s"
+126 | |     })
+    | |_____^
+
+error[E0032]: expected `f64`, found `char`
+   --> E0032-later-use.sisu:132:19
+    |
+132 |       branched.push(if true {
+    |  ___________________^
+133 | |         branched = [1.5]
+134 | |         'a'
+135 | |     } else {
+136 | |         'b'
+137 | |     })
+    | |_____^
+
+error[E0032]: expected `char`, found `string`
+   --> E0032-later-use.sisu:143:18
+    |
+143 |       matched.push(match 1 {
+    |  __________________^
+144 | |         1 => {
+145 | |             matched = ['a']
+146 | |             "s"
+147 | |         }
+148 | |         _ => "t"
+149 | |     })
+    | |_____^
+
+sisu: 4 errors
+sisu: for more on a code, run `sisu explain <code>`: E0032

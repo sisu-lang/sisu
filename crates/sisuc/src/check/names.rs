@@ -480,7 +480,7 @@ impl Checker<'_> {
         site: Site,
         #[expect(
             unused_variables,
-            reason = "a use settles an open `let` in the second part of body inference stage 2"
+            reason = "non-Read Use variants are kept in the signature for callers that name the position"
         )]
         use_: Use,
     ) -> Resolved {
