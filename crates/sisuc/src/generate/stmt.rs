@@ -2361,4 +2361,30 @@ mod tests {
             assert_eq!(named.len(), 2, "{kind}: each open label should be named");
         }
     }
+
+    /// A struct holding a class is not top-level `Ty::Class`, so `!payload.shared()` passes
+    /// while `contains_class` is true.
+    #[test]
+    fn pick_open_use_should_skip_write_element_when_element_holds_a_class() {
+        use super::super::scope::{Struct, Ty};
+        use super::OpenUse;
+
+        let ty = Ty::Array(Box::new(Ty::Optional(Box::new(Ty::structure(0, 1)))));
+        for byte in 0..=255_u8 {
+            let bytes = [byte; 8];
+            let mut g = Gen::new(&bytes);
+            g.scope.structs.push(Struct {
+                fields: Vec::new(),
+                size: 1,
+                applied: None,
+                inferable: false,
+                has_class: true,
+                cycle: None,
+            });
+            assert!(
+                !matches!(g.pick_open_use(&ty), OpenUse::WriteElement),
+                "byte {byte} picked WriteElement for a class-holding struct element"
+            );
+        }
+    }
 }

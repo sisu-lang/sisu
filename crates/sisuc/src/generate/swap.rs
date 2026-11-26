@@ -1842,4 +1842,27 @@ mod tests {
             )
         );
     }
+
+    #[test]
+    fn swap_joins_should_leave_a_break_that_reads_a_name_bound_later_in_the_loop_as_written() {
+        let program = "fn main() {\n    let k = \"s\"\n    let x = loop {\n        if c { break k }\n        let k = 1\n        break \"t\"\n    }\n}\n";
+        assert_eq!(swap(program), None);
+    }
+
+    #[test]
+    fn swap_joins_should_leave_an_inner_join_with_a_break_dep_read_as_written() {
+        let rows = [
+            (
+                "break dep_read in then branch",
+                "fn main() {\n    let mut v = []\n    let x = loop {\n        let a = if c { break v[0].len() } else { v.push(\"a\"); 3 }\n        break a\n    }\n}\n",
+            ),
+            (
+                "break dep_read in else branch",
+                "fn main() {\n    let mut v = []\n    let x = loop {\n        if c {\n            let _ = if d { v.push(\"a\"); 1 } else { break v[0].len() }\n        }\n        break 2\n    }\n}\n",
+            ),
+        ];
+        for (row, program) in rows {
+            assert_eq!(swap(program), None, "row `{row}`");
+        }
+    }
 }

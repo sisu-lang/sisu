@@ -1474,3 +1474,99 @@ fn a_pair_should_give_a_late_field() {
     let ranks = ranks(&g.w.out.program);
     assert_eq!(ranks[1].1, [Rank::Late], "{ranks:?}");
 }
+
+#[test]
+fn open_field_write_stmt_should_assign_no_class_value() {
+    use crate::generate::scope::{Class, Field, Struct};
+    use crate::tir::TypeKind;
+
+    fn holds_class(program: &crate::tir::Program, ty: crate::tir::Type) -> bool {
+        match ty.kind() {
+            TypeKind::Class(..) => true,
+            TypeKind::Struct(id, _) => program.structs[id.0]
+                .fields
+                .iter()
+                .any(|f| holds_class(program, f.ty)),
+            TypeKind::Enum(id, _) => program.enums[id.0]
+                .variants
+                .iter()
+                .flat_map(|v| &v.fields)
+                .any(|f| holds_class(program, f.ty)),
+            TypeKind::Array(inner) | TypeKind::Optional(inner) => holds_class(program, inner),
+            _ => false,
+        }
+    }
+
+    for n in 0..crate::generate::coverage::FUZZ_SEEDS {
+        let data = crate::generate::coverage::seed(n);
+        let mut g = Gen::new(&data);
+        g.scope.classes.push(Class {
+            fields: Vec::new(),
+            size: 1,
+            applied: None,
+            inferable: false,
+        });
+        g.scope.structs.push(Struct {
+            fields: vec![Field {
+                name: "k".to_string(),
+                ty: Ty::class(0, 1),
+                mutable: false,
+                cap: 1,
+            }],
+            size: 2,
+            applied: None,
+            inferable: false,
+            has_class: true,
+            cycle: None,
+        });
+        g.scope.types.push(Ty::class(0, 1));
+        g.scope.types.push(Ty::structure(0, 2));
+        declare(
+            &mut g,
+            vec![
+                Generic {
+                    params: 1,
+                    body: Body::Class(vec![field("f0", param(0), true)]),
+                },
+                Generic {
+                    params: 1,
+                    body: Body::Class(vec![field("f0", optional(param(0)), true)]),
+                },
+                Generic {
+                    params: 1,
+                    body: Body::Struct(vec![field("f0", array(param(0)), false)]),
+                },
+            ],
+        );
+        g.w.out.program.clear();
+        g.open_field_write_stmt();
+        let stmts = std::mem::take(&mut g.w.out.program);
+        g.optional_units();
+        let helpers = std::mem::take(&mut g.w.out.program);
+        let rhs = stmts
+            .split_once(".f0 = ")
+            .and_then(|(_, rest)| rest.rsplit_once("\nlet _ = "))
+            .map(|(rhs, _)| rhs)
+            .expect("open_field_write_stmt should emit a field assignment");
+        let wrapped = format!(
+            "class K0 {{}}\nstruct S0 {{\n    k: K0\n}}\nfn main() {{\n    let _val = {rhs}\n    let _ = _val\n}}\n{helpers}"
+        );
+        let (program, diagnostics) = crate::front_end::checked(&wrapped);
+        let program = program.unwrap_or_else(|| panic!("seed {n}: {diagnostics:?}\n{wrapped}"));
+        let main = program
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .expect("main should exist");
+        let val_ty = main
+            .locals
+            .iter()
+            .find(|l| l.name.as_deref() == Some("_val"))
+            .expect("_val should exist")
+            .ty;
+        assert!(
+            !holds_class(&program, val_ty),
+            "seed {n} assigned a class-holding value to a field:\n{stmts}"
+        );
+    }
+}
