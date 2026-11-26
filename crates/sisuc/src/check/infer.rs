@@ -4277,4 +4277,115 @@ mod tests {
         assert_eq!(rl.at, at(22));
         assert_eq!(rl.ty, lit);
     }
+
+    #[test]
+    fn unify_use_should_preserve_enclosing_conflict_for_nested_compound_bound() {
+        let two = |a: Type, b: Type| {
+            Type::intern(TypeKind::Struct(
+                tir::StructId(0),
+                TypeArgs::intern(&[a, b]),
+            ))
+        };
+        let root_of = |table: &Table, ty: Type| {
+            let TypeKind::Infer(id) = ty.kind() else {
+                panic!("expected an inference variable");
+            };
+            InferId(table.find(id.0))
+        };
+
+        // `local_v` bound to `Two<?int, string>` vs `Two<?int2, bool>` blames `local_v`.
+        let mut table = Table::default();
+        let local_v = table.fresh(Kind::Any, at(0));
+        table.mark_local(local_v);
+        let int1 = table.fresh(Kind::Int, at(1));
+        assert!(
+            table
+                .unify_use(local_v, two(int1, Type::STRING), at(2))
+                .is_ok()
+        );
+        let v_root = root_of(&table, local_v);
+        let int2 = table.fresh(Kind::Int, at(3));
+        let rhs = two(int2, Type::BOOL);
+        let conflict = table
+            .unify_use(local_v, rhs, at(10))
+            .expect_err("`Two<?int, string>` should not unify with `Two<?int2, bool>`")
+            .expect("nested concrete mismatch inside bound local should produce UseConflict");
+        assert_eq!(conflict.var, v_root);
+        assert_eq!(conflict.at, at(10));
+        assert_eq!(conflict.ty, rhs);
+
+        // `local_v` bound to `[?int]` vs `[string]` blames `local_v` with `[string]`.
+        let mut table = Table::default();
+        let local_v = table.fresh(Kind::Any, at(0));
+        table.mark_local(local_v);
+        let elem = table.fresh(Kind::Int, at(1));
+        assert!(table.unify_use(local_v, Type::array(elem), at(2)).is_ok());
+        let v_root = root_of(&table, local_v);
+        let want = Type::array(Type::STRING);
+        let conflict = table
+            .unify_use(local_v, want, at(11))
+            .expect_err("`[?int]` should not unify with `[string]`")
+            .expect("mismatch inside `[?int]` should blame `local_v`");
+        assert_eq!(conflict.var, v_root);
+        assert_eq!(conflict.at, at(11));
+        assert_eq!(conflict.ty, want);
+
+        // `local_v` bound to `[?int]` vs `[[string]]` blames `local_v` with `[[string]]`.
+        let want_nested = Type::array(Type::array(Type::STRING));
+        let conflict = table
+            .unify_use(local_v, want_nested, at(12))
+            .expect_err("`[?int]` should not unify with `[[string]]`")
+            .expect("mismatch inside `[?int]` vs `[[string]]` should blame `local_v`");
+        assert_eq!(conflict.var, v_root);
+        assert_eq!(conflict.at, at(12));
+        assert_eq!(conflict.ty, want_nested);
+
+        // `Two<i64, local_v>` (with `local_v = i64`) vs `Two<i64, string>` blames `local_v`.
+        let mut table = Table::default();
+        let local_v = table.fresh(Kind::Any, at(0));
+        table.mark_local(local_v);
+        assert!(table.unify_use(local_v, Type::I64, at(1)).is_ok());
+        let v_root = root_of(&table, local_v);
+        let conflict = table
+            .unify_use(
+                two(Type::I64, local_v),
+                two(Type::I64, Type::STRING),
+                at(13),
+            )
+            .expect_err("`Two<i64, local_v>` should not unify with `Two<i64, string>`")
+            .expect("inner bound local mismatch should produce UseConflict");
+        assert_eq!(conflict.var, v_root);
+        assert_eq!(conflict.at, at(13));
+        assert_eq!(conflict.ty, Type::STRING);
+
+        // `local_v` bound to `string?` vs `?int?` blames `local_v` with `?int?`.
+        let mut table = Table::default();
+        let local_v = table.fresh(Kind::Any, at(0));
+        table.mark_local(local_v);
+        assert!(
+            table
+                .unify_use(local_v, Type::optional(Type::STRING), at(1))
+                .is_ok()
+        );
+        let v_root = root_of(&table, local_v);
+        let lit = table.fresh(Kind::Int, at(2));
+        let opt_lit = Type::optional(lit);
+        let conflict = table
+            .unify_use(local_v, opt_lit, at(14))
+            .expect_err("`string?` should not unify with `?int?`")
+            .expect("mismatch inside `Optional` bound local should blame `local_v`");
+        assert_eq!(conflict.var, v_root);
+        assert_eq!(conflict.at, at(14));
+        assert_eq!(conflict.ty, opt_lit);
+
+        // Non-local concrete `Two<i64, string>` vs `Two<i64, bool>` produces `Err(None)`.
+        assert_eq!(
+            table.unify_use(
+                two(Type::I64, Type::STRING),
+                two(Type::I64, Type::BOOL),
+                at(15)
+            ),
+            Err(None)
+        );
+    }
 }

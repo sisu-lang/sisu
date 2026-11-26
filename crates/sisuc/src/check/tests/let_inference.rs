@@ -1447,3 +1447,239 @@ fn literal_should_take_f64_in_its_own_statement() {
         "fn main() {\n    let mut v = []\n    v.push(2.5)\n    v.push(7)\n    print(v[0])\n}\n";
     assert_eq!(local_type(src, "main", "v"), "[f64]");
 }
+
+#[test]
+fn bind_param_should_keep_open_local_unsettled_without_panicking() {
+    // GIVEN a generic call whose fallback unifies a fresh parameter variable with an open local
+    // WHEN the local stays unsettled
+    // THEN `sisu check` reports E0050 without panicking
+    let rows = [
+        (
+            "unsettled local compared with empty array",
+            "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn take<T, U>(mut x: T, mut y: Two<T, [U]>, z: [U]) {\n    let _ = x\n    let _ = y\n    let _ = z\n}\nfn main() {\n    let mut a = []\n    let mut b = []\n    let mut c = []\n    let mut t = Two(a: [1], b: b)\n    take(mut a, mut t, c)\n    print(c == [])\n}\n",
+        ),
+        (
+            "unsettled local left after printing settled sibling",
+            "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn take<T, U>(mut x: T, mut y: Two<T, [U]>, z: [U]) {\n    let _ = x\n    let _ = y\n    let _ = z\n}\nfn main() {\n    let mut a = []\n    let mut b = []\n    let mut c = []\n    let mut t = Two(a: [1], b: b)\n    take(mut a, mut t, c)\n    print(a)\n}\n",
+        ),
+    ];
+    for (row, src) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert!(
+            !errors.is_empty() && errors.iter().all(|d| d.code() == Code::CannotInfer),
+            "row `{row}`: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn bind_param_should_settle_open_local_through_generic_call() {
+    // GIVEN a generic call whose fallback links a fresh parameter variable to an open local
+    // WHEN a later `push` settles that local
+    // THEN `sisu check` accepts the program and settles both locals
+    let src = "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn take<T, U>(mut x: T, mut y: Two<T, [U]>) {\n    let _ = x\n    let _ = y\n}\nfn main() {\n    let mut a = []\n    let mut b = []\n    let mut t = Two(a: [1], b: b)\n    take(mut a, mut t)\n    b.push(1)\n    print(a)\n    print(b)\n}\n";
+    assert_eq!(local_type(src, "main", "a"), "[i64]");
+    assert_eq!(local_type(src, "main", "b"), "[i64]");
+}
+
+#[test]
+fn bind_param_should_leave_unreferenced_param_for_later_argument() {
+    // GIVEN a three-parameter generic call where `V` does not appear in the second parameter
+    // WHEN the second argument triggers the table fallback and the third argument binds `V`
+    // THEN `sisu check` accepts the program and settles all locals
+    let src = "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn take<T, U, V>(mut x: T, mut y: Two<T, [U]>, z: V) {\n    let _ = x\n    let _ = y\n    let _ = z\n}\nfn main() {\n    let mut a = []\n    let mut b = []\n    let mut t = Two(a: [1], b: b)\n    take(mut a, mut t, \"ok\")\n    b.push(1)\n    print(a)\n    print(b)\n}\n";
+    assert_eq!(local_type(src, "main", "a"), "[i64]");
+    assert_eq!(local_type(src, "main", "b"), "[i64]");
+}
+
+#[test]
+fn bind_param_should_report_conflict_when_unified_locals_disagree() {
+    // GIVEN an open local passed inside a generic `mut` argument through `bind_param`'s fallback
+    // WHEN later pushes give that local and the struct field different element types
+    // THEN `sisu check` reports one E0032 and no E0050
+    let src = "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn take<T, U>(mut x: T, mut y: Two<T, [U]>) {\n    let _ = x\n    let _ = y\n}\nfn main() {\n    let mut a = []\n    let mut b = []\n    let mut t = Two(a: [1], b: b)\n    take(mut a, mut t)\n    b.push(1)\n    t.b.push(\"x\")\n}\n";
+    let (_, ds) = checked(src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), Code::Mismatch);
+    assert_eq!(at(src, errors[0].span()), (15, 14));
+}
+
+#[test]
+fn unwrap_pattern_on_open_any_should_reject_non_optional_or_enum() {
+    // GIVEN an `if let`, `while let`, or `let ... else` on a bare open `Any` scrutinee
+    // WHEN the pattern settles the scrutinee to a non-optional, non-enum type
+    // THEN `sisu check` reports E0051 at the scrutinee
+    let rows = [
+        (
+            "if let integer literal",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        if let 1 = w[0] {\n            print(99)\n        }\n    }\n    w.push(1)\n}\n",
+            (4, 20),
+        ),
+        (
+            "let else integer literal",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        let 1 = w[0] else {\n            return\n        }\n        print(99)\n    }\n    w.push(2)\n}\n",
+            (4, 17),
+        ),
+        (
+            "while let integer literal",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        while let 1 = w[0] {\n            break\n        }\n    }\n    w.push(1)\n}\n",
+            (4, 23),
+        ),
+        (
+            "if let char literal",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        if let 'a' = w[0] {}\n    }\n    w.push('a')\n}\n",
+            (4, 22),
+        ),
+        (
+            "if let string literal",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        if let \"hi\" = w[0] {}\n    }\n    w.push(\"hi\")\n}\n",
+            (4, 23),
+        ),
+        (
+            "if let bool literal",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        if let true = w[0] {}\n    }\n    w.push(true)\n}\n",
+            (4, 23),
+        ),
+        (
+            "if let range pattern",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        if let 1..5 = w[0] {}\n    }\n    w.push(1)\n}\n",
+            (4, 23),
+        ),
+        (
+            "if let or-literal pattern",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        if let 1 | 2 = w[0] {}\n    }\n    w.push(1)\n}\n",
+            (4, 24),
+        ),
+    ];
+    for (row, src, pos) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), Code::UnwrapNeedsOptional, "row `{row}`");
+        assert_eq!(at(src, errors[0].span()), pos, "row `{row}`");
+    }
+}
+
+#[test]
+fn unwrap_pattern_on_open_any_should_reject_wildcard_or() {
+    // GIVEN an `if let` or `let ... else` with `_ | _` on a bare open `Any` scrutinee
+    // WHEN `sisu check` runs on it
+    // THEN it reports E0050 at the scrutinee
+    let rows = [
+        (
+            "if let wildcard-or",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        if let _ | _ = w[0] {\n            print(1)\n        }\n    }\n    w.push(1)\n}\n",
+            (4, 24),
+        ),
+        (
+            "let else wildcard-or",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        let _ | _ = w[0] else {\n            return\n        }\n        print(1)\n    }\n    w.push(1)\n}\n",
+            (4, 21),
+        ),
+    ];
+    for (row, src, pos) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), Code::CannotInfer, "row `{row}`");
+        assert_eq!(at(src, errors[0].span()), pos, "row `{row}`");
+    }
+}
+
+#[test]
+fn array_fill_under_open_none_should_keep_element_open() {
+    // GIVEN an open `None` local assigned an array fill with an open element
+    // WHEN a later statement settles the element type
+    // THEN `sisu check` accepts the program and settles the local
+    let rows = [
+        (
+            "fill of None under open None",
+            "fn main() {\n    let mut x = None\n    x = [None; 3]\n    x = [Some(1)]\n    print(x ?? [])\n}\n",
+            "[i64?]?",
+        ),
+        (
+            "fill of empty array under open None",
+            "fn main() {\n    let mut x = None\n    x = [[]; 3]\n    x = [[1]]\n    print(x ?? [])\n}\n",
+            "[[i64]]?",
+        ),
+        (
+            "fill of open int under open None",
+            "fn main() {\n    let mut x = None\n    x = [1; 3]\n    let y: [u8]? = x\n    print(y ?? [])\n}\n",
+            "[u8]?",
+        ),
+        (
+            "fill of None under nested open None",
+            "fn main() {\n    let mut x = None\n    x = Some(None)\n    x = Some([None; 2])\n    x = Some([Some(1)])\n    print(x)\n}\n",
+            "[i64?]??",
+        ),
+    ];
+    for (row, src, want) in rows {
+        assert_eq!(local_type(src, "main", "x"), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn array_fill_under_open_none_should_report_later_element_conflict() {
+    // GIVEN an open `None` local assigned `[None; 3]` and then `[Some("a")]`
+    // WHEN a later assignment writes `[Some(1)]`
+    // THEN `sisu check` reports E0032 at `1`
+    let src = "fn main() {\n    let mut x = None\n    x = [None; 3]\n    x = [Some(\"a\")]\n    x = [Some(1)]\n}\n";
+    let (_, ds) = checked(src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), Code::Mismatch);
+    assert_eq!(at(src, errors[0].span()), (5, 15));
+}
+
+#[test]
+fn branch_of_open_array_under_any_should_report_one_e0050() {
+    // GIVEN an `if` or `match` with an open `[]` local branch under `any Display`
+    // WHEN `sisu check` runs on each program
+    // THEN each reports one E0050 and no E0032
+    let rows = [
+        (
+            "if with same open array under any Display",
+            "fn f() -> any Display {\n    let v = []\n    if true {\n        v\n    } else {\n        v\n    }\n}\nfn main() {\n    print(f())\n}\n",
+        ),
+        (
+            "if with same open array under optional any Display",
+            "fn f() -> (any Display)? {\n    let v = []\n    if true {\n        v\n    } else {\n        v\n    }\n}\nfn main() {\n    print(f())\n}\n",
+        ),
+        (
+            "match with same open array under any Display",
+            "fn f() -> any Display {\n    let v = []\n    match true {\n        true => v\n        false => v\n    }\n}\nfn main() {\n    print(f())\n}\n",
+        ),
+        (
+            "typed let of if with open array under any Display",
+            "fn main() {\n    let v = []\n    let d: any Display = if true {\n        v\n    } else {\n        v\n    }\n    print(d)\n}\n",
+        ),
+        (
+            "if with open array and concrete array under any Display",
+            "fn f() -> any Display {\n    let v = []\n    if true {\n        v\n    } else {\n        [1]\n    }\n}\nfn main() {\n    print(f())\n}\n",
+        ),
+        (
+            "if with open array and int under any Display",
+            "fn f() -> any Display {\n    let v = []\n    if true {\n        v\n    } else {\n        1\n    }\n}\nfn main() {\n    print(f())\n}\n",
+        ),
+    ];
+    for (row, src) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), Code::CannotInfer, "row `{row}`");
+    }
+}
