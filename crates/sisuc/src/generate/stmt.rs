@@ -607,15 +607,9 @@ impl Gen<'_> {
         // Prevent `Rewrite::Let` from hoisting the settling join above the open declaration.
         self.effect = true;
         if let OpenUse::DependentIf = use_kind {
-            if self.pick(2) == 0 {
-                self.w.text(&format!(
-                    "let _ = (if true {{ {name}.push(\"a\"); 1 }} else {{ {name}[0].len() }})"
-                ));
-            } else {
-                self.w.text(&format!(
-                    "let _ = (if false {{ {name}[0].len() }} else {{ {name}.push(\"a\"); 1 }})"
-                ));
-            }
+            self.w.text(&format!(
+                "let _ = (if true {{ {name}.push(\"a\"); 1 }} else {{ {name}[0].len() }})"
+            ));
             let mut var = Var::new(
                 name,
                 Ty::Array(Box::new(Ty::String)),
@@ -650,57 +644,47 @@ impl Gen<'_> {
                 self.w.text(&format!("let _: {written} = {name}"));
             }
             OpenUse::If => {
-                self.open_local = Some(open());
                 self.w.text("let _ = ");
                 self.conditionally(|g| {
-                    g.if_expr(ty, MAX_SIZE, true);
+                    g.if_expr_open(ty, MAX_SIZE, true, open());
                 });
-                self.open_local = None;
             }
             OpenUse::Match => {
-                self.open_local = Some(open());
                 self.w.text("let _ = ");
                 self.conditionally(|g| {
-                    g.match_expr(ty, MAX_SIZE, true);
+                    g.match_expr_open(ty, MAX_SIZE, true, open());
                 });
-                self.open_local = None;
             }
             OpenUse::Array => {
-                self.open_local = Some(open());
                 self.w.text("let _ = ");
-                self.array_literal(ty, MAX_SIZE, true);
-                self.open_local = None;
+                self.array_literal_open(ty, MAX_SIZE, true, open());
             }
             OpenUse::Break => {
-                self.open_local = Some(open());
                 self.w.text("let _ = ");
-                self.loop_value(ty, MAX_SIZE, true);
-                self.open_local = None;
+                self.loop_value_open(ty, MAX_SIZE, &open());
             }
             OpenUse::Coalesce => {
                 let Ty::Optional(payload) = ty else {
-                    unreachable!("`OpenUse::Coalesce` only runs on optional open locals")
+                    unreachable!("`OpenUse::Coalesce` should only run on optional open locals")
                 };
-                self.open_local = Some(open());
                 self.w.text("let _ = ");
-                self.coalesce(payload, MAX_SIZE);
-                self.open_local = None;
+                self.coalesce_open(payload, MAX_SIZE, &open());
             }
             OpenUse::Binary => {
                 self.w.text("let _ = ");
-                self.open_local = Some(open());
                 if matches!(ty, Ty::U8 | Ty::I64) && self.pick(2) == 0 {
-                    self.arithmetic(ty, true);
+                    self.arithmetic_open(ty, &open());
                 } else {
-                    self.equal();
+                    self.equal_open(open());
                 }
-                self.open_local = None;
             }
             OpenUse::GenericCall => {
                 self.w.text("let _ = ");
                 self.open_gcall(open());
             }
-            OpenUse::DependentIf => unreachable!("handled above"),
+            OpenUse::DependentIf => {
+                unreachable!("`OpenUse::DependentIf` should be handled in `open_let`")
+            }
         }
     }
 
@@ -1384,63 +1368,6 @@ impl Gen<'_> {
     /// bounds, with the guard as the `while`'s condition. With `value`, the `loop` is a value
     /// whose `break`s each give one; gives the most size they gave.
     fn loop_stmt(&mut self, value: Option<Value>) -> u64 {
-        let open = if let Some(value) = value.as_ref()
-            && self
-                .open_local
-                .as_ref()
-                .is_some_and(|open| open.ty == value.ty)
-        {
-            self.open_local.take()
-        } else {
-            None
-        };
-        if let Some(open) = open {
-            let value = value.expect("open loop should have a value");
-            self.spend(2);
-            let bound = self.upto(MAX_BOUND);
-            let counter = self.scope.fresh("v");
-            self.w.text(&format!("let mut {counter} = {bound}"));
-            self.w.line();
-            self.cost.statement();
-            self.w.text("loop ");
-            let open_break = self.pick(2);
-            let var = counter_var(counter.clone(), Ty::I64, 0, self.cost.depth());
-            self.scope.vars.push(var);
-            let mut size = 0;
-            self.conditionally(|g| {
-                g.open_block();
-                g.w.line();
-                g.cost.enter_condition(bound);
-                g.cost.statement();
-                g.w.text(&format!("if {counter} == 0 {{ break "));
-                if open_break == 0 {
-                    g.w.text(&open.name);
-                    size = size.max(open.info.size);
-                } else {
-                    g.synth = true;
-                    size = size.max(g.expr(&value.ty, value.max).size);
-                }
-                g.w.text(" }");
-                g.cost.exit_loop();
-                g.cost.enter_loop(bound);
-                g.w.line();
-                g.cost.statement();
-                g.w.text(&format!("{counter} -= 1"));
-                g.w.line();
-                g.cost.statement();
-                g.w.text("break ");
-                if open_break == 1 {
-                    g.w.text(&open.name);
-                    size = size.max(open.info.size);
-                } else {
-                    g.synth = true;
-                    size = size.max(g.expr(&value.ty, value.max).size);
-                }
-                g.cost.exit_loop();
-                g.close_block();
-            });
-            return size;
-        }
         self.spend(2);
         let bound = self.upto(MAX_BOUND);
         let counter = self.scope.fresh("v");
@@ -1471,6 +1398,55 @@ impl Gen<'_> {
         })
     }
 
+    /// `loop` value with `open` placed as one of two `break` values.
+    fn loop_stmt_open(&mut self, value: &Value, open: &super::OpenLocal) -> u64 {
+        debug_assert_eq!(open.ty, value.ty, "open loop local should match break type");
+        self.spend(2);
+        let bound = self.upto(MAX_BOUND);
+        let counter = self.scope.fresh("v");
+        self.w.text(&format!("let mut {counter} = {bound}"));
+        self.w.line();
+        self.cost.statement();
+        self.w.text("loop ");
+        let open_break = self.pick(2);
+        let var = counter_var(counter.clone(), Ty::I64, 0, self.cost.depth());
+        self.scope.vars.push(var);
+        let mut size = 0;
+        self.conditionally(|g| {
+            g.open_block();
+            g.w.line();
+            g.cost.enter_condition(bound);
+            g.cost.statement();
+            g.w.text(&format!("if {counter} == 0 {{ break "));
+            if open_break == 0 {
+                g.w.text(&open.name);
+                size = size.max(open.info.size);
+            } else {
+                g.synth = true;
+                size = size.max(g.expr(&value.ty, value.max).size);
+            }
+            g.w.text(" }");
+            g.cost.exit_loop();
+            g.cost.enter_loop(bound);
+            g.w.line();
+            g.cost.statement();
+            g.w.text(&format!("{counter} -= 1"));
+            g.w.line();
+            g.cost.statement();
+            g.w.text("break ");
+            if open_break == 1 {
+                g.w.text(&open.name);
+                size = size.max(open.info.size);
+            } else {
+                g.synth = true;
+                size = size.max(g.expr(&value.ty, value.max).size);
+            }
+            g.cost.exit_loop();
+            g.close_block();
+        });
+        size
+    }
+
     /// `({ let mut c = n loop { ... } })`, a `loop` value of type `ty` (`loop_stmt`), at most
     /// `max`: no jump leaves it but its own `break`s.
     pub(crate) fn loop_value(&mut self, ty: &Ty, max: u64, synth: bool) -> Info {
@@ -1485,6 +1461,30 @@ impl Gen<'_> {
             // `break` of an optional: `break None` needs one, so the value is self-typed.
             synth: synth || (self.untyped_branch && matches!(ty, Ty::Optional(_))),
         }));
+        self.close_block();
+        self.w.text(")");
+        self.jumps = jumps;
+        Info {
+            size,
+            pure: false,
+            len: 0,
+            folds: false,
+            value: None,
+        }
+    }
+
+    /// `loop_value` with `open` placed as one of its `break` values.
+    pub(crate) fn loop_value_open(&mut self, ty: &Ty, max: u64, open: &super::OpenLocal) -> Info {
+        let jumps = std::mem::take(&mut self.jumps);
+        self.w.text("(");
+        self.open_block();
+        self.w.line();
+        let value = Value {
+            ty: ty.clone(),
+            max,
+            synth: true,
+        };
+        let size = self.loop_stmt_open(&value, open);
         self.close_block();
         self.w.text(")");
         self.jumps = jumps;

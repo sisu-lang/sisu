@@ -7,7 +7,7 @@ use std::ops::Range;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ast::{
-    Arg, Arm, BinaryOp, Block, Expr, ExprKind, ForSource, Function, Ident, Item, Member, Pattern,
+    Arg, Arm, BinaryOp, Block, Expr, ExprKind, ForSource, Function, Item, Member, Pattern,
     PatternKind, Program, Range as Rng, Stmt, StmtKind, TypeKind,
 };
 use crate::diagnostic::Severity;
@@ -68,8 +68,12 @@ pub(crate) fn swap_with(
     let mut finder = Finder {
         source: program,
         generics: FxHashMap::default(),
-        untyped_lets: FxHashSet::default(),
+        untyped_lets: FxHashMap::default(),
         untyped_nones: FxHashSet::default(),
+        undo: Vec::new(),
+        next_id: 0,
+        loop_stack: Vec::new(),
+        active_value_loops: 0,
         pairs: Vec::new(),
     };
     finder.program(&parsed.program);
@@ -255,15 +259,139 @@ fn coalesce_errors(
     refused
 }
 
-/// Finds the pairs of one program.
+/// Untyped-local and loop-binding effects collected bottom-up from one subtree.
+#[derive(Default)]
+struct Effects {
+    /// Binding IDs of outer untyped locals settled in this subtree.
+    settles: FxHashSet<usize>,
+    /// Binding IDs of outer untyped locals read in a type-dependent way in this subtree.
+    dep_reads: FxHashSet<usize>,
+    /// Binding IDs of outer untyped locals read anywhere in this subtree.
+    reads: FxHashSet<usize>,
+    /// Free variable names read in this subtree while inside an active value `loop`.
+    free_reads: FxHashSet<Symbol>,
+}
+
+impl Effects {
+    fn merge(&mut self, mut other: Effects) {
+        merge_set(&mut self.settles, &mut other.settles);
+        merge_set(&mut self.dep_reads, &mut other.dep_reads);
+        merge_set(&mut self.reads, &mut other.reads);
+        merge_set(&mut self.free_reads, &mut other.free_reads);
+    }
+
+    fn remove_id(&mut self, id: usize) {
+        self.settles.remove(&id);
+        self.dep_reads.remove(&id);
+        self.reads.remove(&id);
+    }
+}
+
+fn merge_set<T: Eq + std::hash::Hash>(dst: &mut FxHashSet<T>, src: &mut FxHashSet<T>) {
+    if src.is_empty() {
+        return;
+    }
+    if dst.len() < src.len() {
+        std::mem::swap(dst, src);
+    }
+    dst.extend(src.drain());
+}
+
+fn sets_intersect<T: Eq + std::hash::Hash>(a: &FxHashSet<T>, b: &FxHashSet<T>) -> bool {
+    let (small, big) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    for item in small {
+        #[cfg(test)]
+        tick_visit();
+        if big.contains(item) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether one side settles an outer untyped local while the other reads it in a type-dependent
+/// way.
+fn has_pair_conflict(left: &Effects, right: &Effects) -> bool {
+    sets_intersect(&left.settles, &right.dep_reads)
+        || sets_intersect(&right.settles, &left.dep_reads)
+}
+
+/// Whether one member settles an outer untyped local while a different member reads it in a
+/// type-dependent way, in O(m + total symbols) time.
+fn has_member_conflict(members: &[Effects]) -> bool {
+    if members.len() < 2 {
+        return false;
+    }
+    if let [left, right] = members {
+        return has_pair_conflict(left, right);
+    }
+    // `Some(i)` when only member `i` settles the ID; `None` when two or more members settle it.
+    let mut settlers: FxHashMap<usize, Option<usize>> = FxHashMap::default();
+    for (i, member) in members.iter().enumerate() {
+        #[cfg(test)]
+        tick_visit();
+        for &id in &member.settles {
+            #[cfg(test)]
+            tick_visit();
+            settlers
+                .entry(id)
+                .and_modify(|owner| *owner = None)
+                .or_insert(Some(i));
+        }
+    }
+    if settlers.is_empty() {
+        return false;
+    }
+    for (i, member) in members.iter().enumerate() {
+        for &id in &member.dep_reads {
+            #[cfg(test)]
+            tick_visit();
+            if let Some(&owner) = settlers.get(&id)
+                && owner != Some(i)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+struct ScopeUndo {
+    name: Symbol,
+    prev_let: Option<usize>,
+    prev_none: bool,
+    created_id: Option<usize>,
+}
+
+struct BreakInfo {
+    span: Span,
+    dep_reads: FxHashSet<usize>,
+    free_reads: FxHashSet<Symbol>,
+}
+
+#[derive(Default)]
+struct LoopInfo {
+    has_bare_break: bool,
+    first: Option<BreakInfo>,
+    last: Option<BreakInfo>,
+    bound: FxHashSet<Symbol>,
+}
+
+/// Finds the pairs of one program in a single bottom-up pass.
 struct Finder<'a> {
     source: &'a str,
     /// The generic functions that the program declares, by name.
     generics: FxHashMap<Symbol, &'a Function>,
-    /// Untyped `let` locals in enclosing blocks, by name.
-    untyped_lets: FxHashSet<Symbol>,
-    /// Untyped `let` locals initialized with `None` in enclosing blocks, by name.
+    /// Visible untyped `let` locals in enclosing scopes, mapped to unique binding IDs.
+    untyped_lets: FxHashMap<Symbol, usize>,
+    /// Visible untyped `let` locals initialized with `None` in enclosing scopes.
     untyped_nones: FxHashSet<Symbol>,
+    /// Undo log for scope entry and exit.
+    undo: Vec<ScopeUndo>,
+    next_id: usize,
+    /// Enclosing loops: `Some` for a value `loop`, `None` for `while`, `while let` and `for`.
+    loop_stack: Vec<Option<LoopInfo>>,
+    active_value_loops: usize,
     pairs: Vec<Pair>,
 }
 
@@ -278,12 +406,12 @@ impl<'a> Finder<'a> {
         }
         for item in &program.items {
             match item {
-                Item::Function(f) => self.block(&f.body),
+                Item::Function(f) => drop(self.visit_block(&f.body)),
                 Item::Class(c) => self.members(&c.members),
                 Item::Struct(s) => self.members(&s.members),
                 Item::Enum(e) => self.methods(&e.methods),
                 Item::Extend(e) => self.methods(&e.methods),
-                Item::Const(c) => self.expr(&c.value),
+                Item::Const(c) => drop(self.visit_expr(&c.value)),
                 Item::Alias(_) | Item::Interface(_) => {}
             }
         }
@@ -291,14 +419,14 @@ impl<'a> Finder<'a> {
 
     fn methods(&mut self, methods: &'a [Function]) {
         for f in methods {
-            self.block(&f.body);
+            drop(self.visit_block(&f.body));
         }
     }
 
     fn members(&mut self, members: &'a [Member]) {
         for member in members {
             if let Member::Method(f) = member {
-                self.block(&f.body);
+                drop(self.visit_block(&f.body));
             }
         }
     }
@@ -311,163 +439,540 @@ impl<'a> Finder<'a> {
         });
     }
 
-    /// The first and last arm of `arms` that a value of the pattern's own shape reaches.
-    fn arms(&mut self, arms: &'a [Arm]) {
-        if arms.iter().any(|a| a.guard.is_some()) {
-            return;
-        }
-        let members: Vec<MemberRef<'a>> = arms.iter().map(MemberRef::Arm).collect();
-        if self.has_dependent_order(&members) {
-            return;
-        }
-        let mut plain = arms.iter().filter(|a| {
-            matches!(
-                a.pattern.kind,
-                PatternKind::Variant { .. } | PatternKind::None | PatternKind::Literal(_)
-            )
+    fn bind_untyped(&mut self, name: Symbol, is_none: bool) {
+        let id = self.next_id;
+        self.next_id += 1;
+        let prev_let = self.untyped_lets.insert(name, id);
+        let prev_none = if is_none {
+            !self.untyped_nones.insert(name)
+        } else {
+            self.untyped_nones.remove(&name)
+        };
+        self.undo.push(ScopeUndo {
+            name,
+            prev_let,
+            prev_none,
+            created_id: Some(id),
         });
-        if let (Some(first), Some(last)) = (plain.next(), plain.next_back()) {
-            let whole = |arm: &Arm| Span::new(arm.pattern.span.start(), arm.body.span.end());
-            self.add(whole(first), whole(last));
+    }
+
+    fn shadow_name(&mut self, name: Symbol) {
+        let prev_let = self.untyped_lets.remove(&name);
+        let prev_none = self.untyped_nones.remove(&name);
+        self.undo.push(ScopeUndo {
+            name,
+            prev_let,
+            prev_none,
+            created_id: None,
+        });
+    }
+
+    fn record_loop_bound(&mut self, name: Symbol) {
+        if let Some(Some(info)) = self.loop_stack.last_mut() {
+            info.bound.insert(name);
         }
     }
 
-    /// The first and last `break` value of the loop with `body`.
-    fn breaks(&mut self, body: &'a Block) {
-        let mut breaks = Breaks { found: Vec::new() };
-        breaks.block(body);
-        // A bare `break` gives `unit`, which no other value joins with.
-        let Some(values) = breaks.found.into_iter().collect::<Option<Vec<&Expr>>>() else {
-            return;
-        };
-        let (Some(first), Some(last)) = (values.first(), values.last()) else {
-            return;
-        };
-        if values.len() < 2 {
-            return;
-        }
-        if !self.untyped_lets.is_empty() {
-            let mut settled = Effects::walk(&self.untyped_lets, MemberRef::Block(body));
-            let mut reads_first = Effects::walk(&self.untyped_lets, MemberRef::Expr(first));
-            let mut reads_last = Effects::walk(&self.untyped_lets, MemberRef::Expr(last));
-            reads_first.dep_reads.extend(reads_last.dep_reads.drain());
-            settled.settles.extend(reads_first.settles.drain());
-            if settled
-                .settles
-                .intersection(&reads_first.dep_reads)
-                .next()
-                .is_some()
-            {
-                return;
-            }
-        }
-        // A value moves out of the block that binds a name it reads. The walk of a value costs its
-        // size. A `break` value can hold a loop whose `break` value holds a loop, down d levels.
-        // That costs d times the size of the innermost.
-        let mut bound = Bound(FxHashSet::default());
-        bound.block(body);
-        for value in [first, last] {
-            let mut reads = Reads {
-                names: &bound.0,
-                found: false,
+    fn restore_scope(&mut self, mark: usize, eff: &mut Effects) {
+        while self.undo.len() > mark {
+            let Some(entry) = self.undo.pop() else {
+                break;
             };
-            reads.expr(value);
-            if reads.found {
-                return;
+            match entry.prev_let {
+                Some(id) => {
+                    self.untyped_lets.insert(entry.name, id);
+                }
+                None => {
+                    self.untyped_lets.remove(&entry.name);
+                }
+            }
+            if entry.prev_none {
+                self.untyped_nones.insert(entry.name);
+            } else {
+                self.untyped_nones.remove(&entry.name);
+            }
+            if let Some(id) = entry.created_id {
+                eff.remove_id(id);
             }
         }
-        self.add(first.span, last.span);
     }
 
-    /// The pair that `e` makes, when it is a join with a swap form.
-    fn join(&mut self, e: &'a Expr) {
+    fn visit_block(&mut self, b: &'a Block) -> Effects {
+        let mark = self.undo.len();
+        let mut eff = Effects::default();
+        let mut block_bound: FxHashSet<Symbol> = FxHashSet::default();
+        let mut newly_bound: Vec<Symbol> = Vec::new();
+        for s in &b.stmts {
+            newly_bound.clear();
+            let mut stmt_eff = self.visit_stmt(s, &mut newly_bound);
+            if !block_bound.is_empty() && !stmt_eff.free_reads.is_empty() {
+                stmt_eff.free_reads.retain(|sym| !block_bound.contains(sym));
+            }
+            eff.merge(stmt_eff);
+            if self.active_value_loops > 0 {
+                block_bound.extend(newly_bound.iter().copied());
+            }
+        }
+        self.restore_scope(mark, &mut eff);
+        eff
+    }
+
+    fn visit_stmt(&mut self, s: &'a Stmt, newly_bound: &mut Vec<Symbol>) -> Effects {
+        match &s.kind {
+            StmtKind::Let { name, ty, init, .. } => {
+                let mut eff = self.visit_expr(init);
+                if ty.is_some()
+                    && let ExprKind::Name(src) = &init.kind
+                    && let Some(&id) = self.untyped_lets.get(src)
+                {
+                    eff.settles.insert(id);
+                }
+                self.record_loop_bound(name.name);
+                if ty.is_none() {
+                    self.bind_untyped(name.name, is_open_none(init));
+                } else {
+                    self.shadow_name(name.name);
+                }
+                if self.active_value_loops > 0 {
+                    newly_bound.push(name.name);
+                }
+                eff
+            }
+            StmtKind::LetElse {
+                pattern,
+                value,
+                else_block,
+                ..
+            } => {
+                let mut eff = self.visit_expr(value);
+                if let Some(block) = else_block {
+                    eff.merge(self.visit_block(block));
+                }
+                let mut names = Vec::new();
+                collect_pattern_names(pattern, &mut names);
+                for &name in &names {
+                    self.record_loop_bound(name);
+                    self.shadow_name(name);
+                }
+                if self.active_value_loops > 0 {
+                    newly_bound.extend(names);
+                }
+                eff
+            }
+            StmtKind::While { cond, body, .. } => {
+                self.loop_stack.push(None);
+                let mut eff = self.visit_expr(cond);
+                eff.merge(self.visit_block(body));
+                self.loop_stack.pop();
+                eff
+            }
+            StmtKind::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                self.loop_stack.push(None);
+                let mut eff = self.visit_expr(value);
+                let mark = self.undo.len();
+                let mut names = Vec::new();
+                collect_pattern_names(pattern, &mut names);
+                for &name in &names {
+                    self.shadow_name(name);
+                }
+                let mut body_eff = self.visit_block(body);
+                for &name in &names {
+                    body_eff.free_reads.remove(&name);
+                }
+                self.restore_scope(mark, &mut body_eff);
+                eff.merge(body_eff);
+                self.loop_stack.pop();
+                eff
+            }
+            StmtKind::For {
+                name, source, body, ..
+            } => {
+                self.loop_stack.push(None);
+                let mut eff = match source {
+                    ForSource::Array(e) => self.visit_expr(e),
+                    ForSource::Range(r) => self.visit_range(r),
+                };
+                let mark = self.undo.len();
+                self.shadow_name(name.name);
+                let mut body_eff = self.visit_block(body);
+                body_eff.free_reads.remove(&name.name);
+                self.restore_scope(mark, &mut body_eff);
+                eff.merge(body_eff);
+                self.loop_stack.pop();
+                eff
+            }
+            StmtKind::Assign { target, value } | StmtKind::CompoundAssign { target, value, .. } => {
+                let mut eff = self.visit_expr(target);
+                if let Some(root) = root_name(target)
+                    && let Some(&id) = self.untyped_lets.get(&root)
+                {
+                    eff.settles.insert(id);
+                }
+                eff.merge(self.visit_expr(value));
+                eff
+            }
+            StmtKind::Expr(e) => self.visit_expr(e),
+        }
+    }
+
+    fn visit_range(&mut self, r: &'a Rng) -> Effects {
+        let mut eff = Effects::default();
+        if let Some(start) = &r.start {
+            eff.merge(self.visit_expr(start));
+        }
+        if let Some(end) = &r.end {
+            eff.merge(self.visit_expr(end));
+        }
+        eff
+    }
+
+    fn visit_expr(&mut self, e: &'a Expr) -> Effects {
+        #[cfg(test)]
+        tick_visit();
         match &e.kind {
-            // `else if` has an `else` block that holds the inner `if`, and no `{` of its own.
+            ExprKind::Int { .. }
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::Applied { .. }
+            | ExprKind::SelfValue
+            | ExprKind::NoneLit
+            | ExprKind::Continue { .. } => Effects::default(),
+            ExprKind::Name(name) => {
+                let mut eff = Effects::default();
+                if let Some(&id) = self.untyped_lets.get(name) {
+                    eff.reads.insert(id);
+                }
+                if self.active_value_loops > 0 {
+                    eff.free_reads.insert(*name);
+                }
+                eff
+            }
+            ExprKind::Interpolate(parts) => self.visit_exprs(parts.iter().map(|p| &p.value)),
+            ExprKind::Todo { args, .. } => self.visit_exprs(args.iter().map(|a| &a.value)),
+            ExprKind::Call { callee, args, .. } => self.visit_call(callee.name, args),
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+                ..
+            } => self.visit_method_call(receiver, method.name.as_str(), args),
+            ExprKind::Field { base, .. } => {
+                let mut eff = self.visit_expr(base);
+                eff.dep_reads.extend(eff.reads.iter().copied());
+                eff
+            }
+            ExprKind::Unary { operand, .. } => self.visit_expr(operand),
+            ExprKind::Binary { op, lhs, rhs, .. } => self.visit_binary(*op, lhs, rhs),
+            ExprKind::Coalesce { lhs, rhs } => self.visit_coalesce(e.span, lhs, rhs),
+            ExprKind::Is { lhs, rhs } => {
+                let mut eff = self.visit_expr(lhs);
+                eff.merge(self.visit_expr(rhs));
+                eff
+            }
+            ExprKind::Compare { operands, .. } => self.visit_exprs(operands),
+            ExprKind::ArrayLit(items) => self.visit_array_lit(items),
+            ExprKind::ArrayFill { value, len } => {
+                let mut eff = self.visit_expr(value);
+                eff.merge(self.visit_expr(len));
+                eff
+            }
+            ExprKind::Index { base, index } => {
+                let mut eff = self.visit_expr(base);
+                if !matches!(base.kind, ExprKind::Name(_)) {
+                    eff.dep_reads.extend(eff.reads.iter().copied());
+                }
+                eff.merge(self.visit_expr(index));
+                eff
+            }
+            ExprKind::Range(r) => self.visit_range(r),
             ExprKind::If {
+                cond,
                 then_block,
-                else_block: Some(else_block),
-                ..
-            } if self.source[else_block.span.range()].starts_with('{') => {
-                let members = [MemberRef::Block(then_block), MemberRef::Block(else_block)];
-                if !self.has_dependent_order(&members) {
-                    self.add(then_block.span, else_block.span);
-                }
+                else_block,
+            } => self.visit_if(cond, then_block, else_block.as_ref()),
+            ExprKind::IfLet {
+                pattern,
+                value,
+                then_block,
+                else_block,
+            } => self.visit_if_let(pattern, value, then_block, else_block.as_ref()),
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => self.visit_match(scrutinee, arms),
+            ExprKind::Loop { body, .. } => self.visit_loop(body),
+            ExprKind::Block(body) => self.visit_block(body),
+            ExprKind::Return { value, .. } => value
+                .as_deref()
+                .map_or_else(Effects::default, |v| self.visit_expr(v)),
+            ExprKind::Break { label, value, .. } => {
+                self.visit_break(label.is_some(), value.as_deref())
             }
-            ExprKind::ArrayLit(items) if items.len() >= 2 => {
-                let members: Vec<MemberRef<'a>> = items.iter().map(MemberRef::Expr).collect();
-                if !self.has_dependent_order(&members)
-                    && let (Some(first), Some(last)) = (items.first(), items.last())
-                {
-                    self.add(first.span, last.span);
-                }
-            }
-            ExprKind::Match { arms, .. } => self.arms(arms),
-            ExprKind::Loop { body, .. } => self.breaks(body),
-            ExprKind::Call { callee, args, .. } => {
-                if let Some(f) = self.generics.get(&callee.name)
-                    && let Some((i, j)) = one_type_parameter(f, args)
-                {
-                    let members: Vec<MemberRef<'a>> =
-                        args.iter().map(|a| MemberRef::Expr(&a.value)).collect();
-                    if !self.has_dependent_order(&members) {
-                        self.add(args[i].value.span, args[j].value.span);
-                    }
-                }
-            }
-            ExprKind::Binary {
-                op: op @ (BinaryOp::Add | BinaryOp::Mul | BinaryOp::Eq | BinaryOp::Ne),
-                lhs,
-                rhs,
-                ..
-            } if Self::moves(lhs, rhs, |side| same_level(side, *op)) => {
-                let members = [MemberRef::Expr(lhs), MemberRef::Expr(rhs)];
-                if !self.has_dependent_order(&members) {
-                    self.add(lhs.span, rhs.span);
-                }
-            }
-            ExprKind::Coalesce { lhs, rhs }
-                if Self::moves(lhs, rhs, |side| {
-                    matches!(side.kind, ExprKind::Coalesce { .. }) || not_optional(side)
-                }) =>
-            {
-                let rhs_open_none =
-                    matches!(&rhs.kind, ExprKind::Name(n) if self.untyped_nones.contains(n));
-                let members = [MemberRef::Expr(lhs), MemberRef::Expr(rhs)];
-                if !rhs_open_none && !self.has_dependent_order(&members) {
-                    self.add(lhs.span, rhs.span);
-                    if let Some(last) = self.pairs.last_mut() {
-                        last.coalesce = Some(e.span.range());
-                    }
-                }
-            }
-            _ => {}
         }
     }
 
-    /// Whether one member settles an outer untyped local while another member reads a part whose
-    /// type depends on that settlement.
-    fn has_dependent_order(&self, members: &[MemberRef<'a>]) -> bool {
-        if self.untyped_lets.is_empty() || members.len() < 2 {
-            return false;
+    fn visit_exprs(&mut self, exprs: impl IntoIterator<Item = &'a Expr>) -> Effects {
+        let mut eff = Effects::default();
+        for expr in exprs {
+            eff.merge(self.visit_expr(expr));
         }
-        let effects: Vec<Effects<'_>> = members
-            .iter()
-            .copied()
-            .map(|member| Effects::walk(&self.untyped_lets, member))
-            .collect();
-        for (i, left) in effects.iter().enumerate() {
-            if left.settles.is_empty() {
-                continue;
+        eff
+    }
+
+    fn visit_break(&mut self, labeled: bool, value: Option<&'a Expr>) -> Effects {
+        let val_eff = value.map_or_else(Effects::default, |v| self.visit_expr(v));
+        if !labeled && let Some(Some(info)) = self.loop_stack.last_mut() {
+            if let Some(v) = value {
+                let break_info = BreakInfo {
+                    span: v.span,
+                    dep_reads: val_eff.dep_reads.clone(),
+                    free_reads: val_eff.free_reads.clone(),
+                };
+                if info.first.is_none() {
+                    info.first = Some(break_info);
+                } else {
+                    info.last = Some(break_info);
+                }
+            } else {
+                info.has_bare_break = true;
             }
-            for (j, right) in effects.iter().enumerate() {
-                #[cfg(test)]
-                tick_visit();
-                if i != j && left.settles.intersection(&right.dep_reads).next().is_some() {
-                    return true;
+        }
+        val_eff
+    }
+
+    fn visit_call(&mut self, callee: Symbol, args: &'a [Arg]) -> Effects {
+        let builtin = matches!(callee.as_str(), "print" | "dbg");
+        let mut arg_effects = Vec::with_capacity(args.len());
+        for arg in args {
+            let mut eff = self.visit_expr(&arg.value);
+            if let ExprKind::Name(src) = &arg.value.kind
+                && let Some(&id) = self.untyped_lets.get(src)
+                && (arg.mut_keyword.is_some() || !builtin)
+            {
+                eff.settles.insert(id);
+            }
+            arg_effects.push(eff);
+        }
+        if let Some(f) = self.generics.get(&callee)
+            && let Some((i, j)) = one_type_parameter(f, args)
+            && !has_member_conflict(&arg_effects)
+        {
+            self.add(args[i].value.span, args[j].value.span);
+        }
+        let mut combined = Effects::default();
+        for eff in arg_effects {
+            combined.merge(eff);
+        }
+        combined
+    }
+
+    fn visit_method_call(&mut self, receiver: &'a Expr, method: &str, args: &'a [Arg]) -> Effects {
+        let mut eff = self.visit_expr(receiver);
+        if matches!(method, "push" | "pop" | "clear" | "remove" | "insert") {
+            if let Some(root) = root_name(receiver)
+                && let Some(&id) = self.untyped_lets.get(&root)
+            {
+                eff.settles.insert(id);
+            }
+            // Still check an inner indexed/field receiver such as `v[0].push(1)`.
+            if !matches!(receiver.kind, ExprKind::Name(_)) {
+                eff.dep_reads.extend(eff.reads.iter().copied());
+            }
+        } else {
+            let allow_bare = matches!(
+                method,
+                "len" | "is_empty" | "is_none" | "is_some" | "reverse"
+            );
+            if !(allow_bare && matches!(receiver.kind, ExprKind::Name(_))) {
+                eff.dep_reads.extend(eff.reads.iter().copied());
+            }
+        }
+        for arg in args {
+            eff.merge(self.visit_expr(&arg.value));
+        }
+        eff
+    }
+
+    fn visit_binary(&mut self, op: BinaryOp, lhs: &'a Expr, rhs: &'a Expr) -> Effects {
+        let mut left_eff = self.visit_expr(lhs);
+        let mut right_eff = self.visit_expr(rhs);
+        for (side, eff) in [(lhs, &mut left_eff), (rhs, &mut right_eff)] {
+            if matches!(
+                side.kind,
+                ExprKind::Index { .. } | ExprKind::Field { .. } | ExprKind::MethodCall { .. }
+            ) {
+                eff.dep_reads.extend(eff.reads.iter().copied());
+            }
+        }
+        if matches!(
+            op,
+            BinaryOp::Add | BinaryOp::Mul | BinaryOp::Eq | BinaryOp::Ne
+        ) && Self::moves(lhs, rhs, |side| same_level(side, op))
+            && !has_pair_conflict(&left_eff, &right_eff)
+        {
+            self.add(lhs.span, rhs.span);
+        }
+        left_eff.merge(right_eff);
+        left_eff
+    }
+
+    fn visit_coalesce(&mut self, span: Span, lhs: &'a Expr, rhs: &'a Expr) -> Effects {
+        let mut left_eff = self.visit_expr(lhs);
+        if !matches!(lhs.kind, ExprKind::Name(_)) {
+            left_eff.dep_reads.extend(left_eff.reads.iter().copied());
+        }
+        let right_eff = self.visit_expr(rhs);
+        if Self::moves(lhs, rhs, |side| {
+            matches!(side.kind, ExprKind::Coalesce { .. }) || not_optional(side)
+        }) {
+            let rhs_open_none =
+                matches!(&rhs.kind, ExprKind::Name(n) if self.untyped_nones.contains(n));
+            if !rhs_open_none && !has_pair_conflict(&left_eff, &right_eff) {
+                self.add(lhs.span, rhs.span);
+                if let Some(last) = self.pairs.last_mut() {
+                    last.coalesce = Some(span.range());
                 }
             }
         }
-        false
+        left_eff.merge(right_eff);
+        left_eff
+    }
+
+    fn visit_array_lit(&mut self, items: &'a [Expr]) -> Effects {
+        let mut item_effects = Vec::with_capacity(items.len());
+        for item in items {
+            item_effects.push(self.visit_expr(item));
+        }
+        if items.len() >= 2
+            && !has_member_conflict(&item_effects)
+            && let (Some(first), Some(last)) = (items.first(), items.last())
+        {
+            self.add(first.span, last.span);
+        }
+        let mut combined = Effects::default();
+        for eff in item_effects {
+            combined.merge(eff);
+        }
+        combined
+    }
+
+    fn visit_if(
+        &mut self,
+        cond: &'a Expr,
+        then_block: &'a Block,
+        else_block: Option<&'a Block>,
+    ) -> Effects {
+        let mut eff = self.visit_expr(cond);
+        let then_eff = self.visit_block(then_block);
+        if let Some(else_block) = else_block {
+            let else_eff = self.visit_block(else_block);
+            // `else if` has an `else` block that holds the inner `if`, and no `{` of its own.
+            if self.source[else_block.span.range()].starts_with('{')
+                && !has_pair_conflict(&then_eff, &else_eff)
+            {
+                self.add(then_block.span, else_block.span);
+            }
+            eff.merge(then_eff);
+            eff.merge(else_eff);
+        } else {
+            eff.merge(then_eff);
+        }
+        eff
+    }
+
+    fn visit_if_let(
+        &mut self,
+        pattern: &'a Pattern,
+        value: &'a Expr,
+        then_block: &'a Block,
+        else_block: Option<&'a Block>,
+    ) -> Effects {
+        let mut eff = self.visit_expr(value);
+        let mark = self.undo.len();
+        let mut names = Vec::new();
+        collect_pattern_names(pattern, &mut names);
+        for &name in &names {
+            self.record_loop_bound(name);
+            self.shadow_name(name);
+        }
+        let mut then_eff = self.visit_block(then_block);
+        for &name in &names {
+            then_eff.free_reads.remove(&name);
+        }
+        self.restore_scope(mark, &mut then_eff);
+        eff.merge(then_eff);
+        if let Some(else_block) = else_block {
+            eff.merge(self.visit_block(else_block));
+        }
+        eff
+    }
+
+    fn visit_match(&mut self, scrutinee: &'a Expr, arms: &'a [Arm]) -> Effects {
+        let mut eff = self.visit_expr(scrutinee);
+        let mut arm_effects = Vec::with_capacity(arms.len());
+        for arm in arms {
+            let mark = self.undo.len();
+            let mut names = Vec::new();
+            collect_pattern_names(&arm.pattern, &mut names);
+            for &name in &names {
+                self.record_loop_bound(name);
+                self.shadow_name(name);
+            }
+            let mut arm_eff = Effects::default();
+            if let Some(guard) = &arm.guard {
+                arm_eff.merge(self.visit_expr(guard));
+            }
+            arm_eff.merge(self.visit_expr(&arm.body));
+            for &name in &names {
+                arm_eff.free_reads.remove(&name);
+            }
+            self.restore_scope(mark, &mut arm_eff);
+            arm_effects.push(arm_eff);
+        }
+        if arms.iter().all(|a| a.guard.is_none()) && !has_member_conflict(&arm_effects) {
+            let mut plain = arms.iter().filter(|a| {
+                matches!(
+                    a.pattern.kind,
+                    PatternKind::Variant { .. } | PatternKind::None | PatternKind::Literal(_)
+                )
+            });
+            if let (Some(first), Some(last)) = (plain.next(), plain.next_back()) {
+                let whole = |arm: &Arm| Span::new(arm.pattern.span.start(), arm.body.span.end());
+                self.add(whole(first), whole(last));
+            }
+        }
+        for arm_eff in arm_effects {
+            eff.merge(arm_eff);
+        }
+        eff
+    }
+
+    fn visit_loop(&mut self, body: &'a Block) -> Effects {
+        self.loop_stack.push(Some(LoopInfo::default()));
+        self.active_value_loops += 1;
+        let body_eff = self.visit_block(body);
+        self.active_value_loops -= 1;
+        let info = self
+            .loop_stack
+            .pop()
+            .flatten()
+            .expect("pushed loop frame should stay on `loop_stack`");
+        if !info.has_bare_break
+            && let (Some(first), Some(last)) = (info.first, info.last)
+            && !sets_intersect(&body_eff.settles, &first.dep_reads)
+            && !sets_intersect(&body_eff.settles, &last.dep_reads)
+            && !sets_intersect(&info.bound, &first.free_reads)
+            && !sets_intersect(&info.bound, &last.free_reads)
+        {
+            self.add(first.span, last.span);
+        }
+        body_eff
     }
 
     /// Whether the operands `lhs` and `rhs` of an operator can trade places without a change of
@@ -489,6 +994,31 @@ impl<'a> Finder<'a> {
             .into_iter()
             .any(|e| e.is_jump() || not_swapped(e))
             && !block(rhs)
+    }
+}
+
+fn collect_pattern_names(pattern: &Pattern, out: &mut Vec<Symbol>) {
+    match &pattern.kind {
+        PatternKind::Name(name) => out.push(name.name),
+        PatternKind::Variant { fields, .. } | PatternKind::Or(fields) => {
+            for field in fields {
+                collect_pattern_names(field, out);
+            }
+        }
+        PatternKind::Wild
+        | PatternKind::None
+        | PatternKind::Literal(_)
+        | PatternKind::Range { .. } => {}
+    }
+}
+
+fn root_name(mut e: &Expr) -> Option<Symbol> {
+    loop {
+        match &e.kind {
+            ExprKind::Name(n) => return Some(*n),
+            ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => e = base,
+            _ => return None,
+        }
     }
 }
 
@@ -557,138 +1087,6 @@ fn one_type_parameter(f: &Function, args: &[Arg]) -> Option<(usize, usize)> {
     })
 }
 
-/// The `break` values of one loop, in order, `None` for a bare `break`.
-struct Breaks<'a> {
-    found: Vec<Option<&'a Expr>>,
-}
-
-impl<'a> Visit<'a> for Breaks<'a> {
-    fn expr(&mut self, e: &'a Expr) {
-        #[cfg(test)]
-        tick_visit();
-        match &e.kind {
-            // A nested loop owns the `break`s of its body.
-            ExprKind::Loop { .. } => {}
-            ExprKind::Break {
-                label: None, value, ..
-            } => self.found.push(value.as_deref()),
-            _ => walk_expr(self, e),
-        }
-    }
-
-    fn stmt(&mut self, s: &'a Stmt) {
-        if !matches!(
-            s.kind,
-            StmtKind::While { .. } | StmtKind::WhileLet { .. } | StmtKind::For { .. }
-        ) {
-            walk_stmt(self, s);
-        }
-    }
-}
-
-/// The names that a part of the program binds: a `let`, a `for` and each pattern. It leaves out a
-/// nested loop, as `Breaks` does: the `break` values of the outer loop lie outside it, and it has
-/// its own walk. So the walks of nested loops cost the size of the outer loop once in all.
-struct Bound(FxHashSet<Symbol>);
-
-impl<'a> Visit<'a> for Bound {
-    fn expr(&mut self, e: &'a Expr) {
-        if !matches!(e.kind, ExprKind::Loop { .. }) {
-            walk_expr(self, e);
-        }
-    }
-
-    fn stmt(&mut self, s: &'a Stmt) {
-        if !matches!(
-            s.kind,
-            StmtKind::While { .. } | StmtKind::WhileLet { .. } | StmtKind::For { .. }
-        ) {
-            walk_stmt(self, s);
-        }
-    }
-
-    fn binding(&mut self, name: &'a Ident) {
-        self.0.insert(name.name);
-    }
-
-    fn pattern(&mut self, pattern: &'a Pattern) {
-        match &pattern.kind {
-            PatternKind::Name(name) => {
-                self.0.insert(name.name);
-            }
-            PatternKind::Variant { fields, .. } | PatternKind::Or(fields) => {
-                for p in fields {
-                    self.pattern(p);
-                }
-            }
-            PatternKind::Wild
-            | PatternKind::None
-            | PatternKind::Literal(_)
-            | PatternKind::Range { .. } => {}
-        }
-    }
-}
-
-/// Whether an expression reads one of `names`.
-struct Reads<'s> {
-    names: &'s FxHashSet<Symbol>,
-    found: bool,
-}
-
-impl<'a> Visit<'a> for Reads<'_> {
-    fn expr(&mut self, e: &'a Expr) {
-        if let ExprKind::Name(name) = &e.kind
-            && self.names.contains(name)
-        {
-            self.found = true;
-        }
-        walk_expr(self, e);
-    }
-}
-
-impl<'a> Visit<'a> for Finder<'a> {
-    fn block(&mut self, b: &'a Block) {
-        let lets = self.untyped_lets.clone();
-        let nones = self.untyped_nones.clone();
-        for s in &b.stmts {
-            self.stmt(s);
-        }
-        self.untyped_lets = lets;
-        self.untyped_nones = nones;
-    }
-
-    fn stmt(&mut self, s: &'a Stmt) {
-        walk_stmt(self, s);
-        if let StmtKind::Let { name, ty, init, .. } = &s.kind {
-            if ty.is_none() {
-                self.untyped_lets.insert(name.name);
-                if is_open_none(init) {
-                    self.untyped_nones.insert(name.name);
-                } else {
-                    self.untyped_nones.remove(&name.name);
-                }
-            } else {
-                self.untyped_lets.remove(&name.name);
-                self.untyped_nones.remove(&name.name);
-            }
-        }
-    }
-
-    fn expr(&mut self, e: &'a Expr) {
-        #[cfg(test)]
-        tick_visit();
-        self.join(e);
-        walk_expr(self, e);
-    }
-}
-
-#[derive(Clone, Copy)]
-enum MemberRef<'a> {
-    Block(&'a Block),
-    Expr(&'a Expr),
-    Arm(&'a Arm),
-}
-
 fn is_open_none(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::NoneLit => true,
@@ -697,369 +1095,6 @@ fn is_open_none(e: &Expr) -> bool {
                 && name.name.as_str() == "None"
         }
         _ => false,
-    }
-}
-
-/// Finds outer untyped locals settled or read in a type-dependent way inside one join member.
-struct Effects<'s> {
-    untyped: &'s FxHashSet<Symbol>,
-    shadowed: FxHashSet<Symbol>,
-    settles: FxHashSet<Symbol>,
-    dep_reads: FxHashSet<Symbol>,
-}
-
-impl<'s> Effects<'s> {
-    fn walk<'a>(untyped: &'s FxHashSet<Symbol>, member: MemberRef<'a>) -> Self {
-        let mut effects = Self {
-            untyped,
-            shadowed: FxHashSet::default(),
-            settles: FxHashSet::default(),
-            dep_reads: FxHashSet::default(),
-        };
-        match member {
-            MemberRef::Block(b) => effects.block(b),
-            MemberRef::Expr(e) => effects.expr(e),
-            MemberRef::Arm(arm) => walk_arm(&mut effects, arm),
-        }
-        effects
-    }
-
-    fn active_untyped(&self, name: Symbol) -> bool {
-        self.untyped.contains(&name) && !self.shadowed.contains(&name)
-    }
-
-    fn mark_dep_reads_in(&mut self, e: &Expr, skip_bare_name: bool) {
-        let mut inner = InnerReads {
-            untyped: self.untyped,
-            shadowed: &self.shadowed,
-            found: &mut self.dep_reads,
-        };
-        if skip_bare_name && matches!(e.kind, ExprKind::Name(_)) {
-            return;
-        }
-        inner.expr(e);
-    }
-
-    fn root_name(mut e: &Expr) -> Option<Symbol> {
-        loop {
-            match &e.kind {
-                ExprKind::Name(n) => return Some(*n),
-                ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => e = base,
-                _ => return None,
-            }
-        }
-    }
-}
-
-struct InnerReads<'s> {
-    untyped: &'s FxHashSet<Symbol>,
-    shadowed: &'s FxHashSet<Symbol>,
-    found: &'s mut FxHashSet<Symbol>,
-}
-
-impl<'a> Visit<'a> for InnerReads<'_> {
-    fn expr(&mut self, e: &'a Expr) {
-        #[cfg(test)]
-        tick_visit();
-        if let ExprKind::Name(name) = &e.kind
-            && self.untyped.contains(name)
-            && !self.shadowed.contains(name)
-        {
-            self.found.insert(*name);
-        }
-        walk_expr(self, e);
-    }
-}
-
-impl<'a> Visit<'a> for Effects<'_> {
-    fn block(&mut self, b: &'a Block) {
-        let saved = self.shadowed.clone();
-        for s in &b.stmts {
-            self.stmt(s);
-        }
-        self.shadowed = saved;
-    }
-
-    fn stmt(&mut self, s: &'a Stmt) {
-        match &s.kind {
-            StmtKind::Let { name, ty, init, .. } => {
-                if ty.is_some()
-                    && let ExprKind::Name(src) = &init.kind
-                    && self.active_untyped(*src)
-                {
-                    self.settles.insert(*src);
-                }
-                self.expr(init);
-                self.shadowed.insert(name.name);
-            }
-            StmtKind::Assign { target, value } | StmtKind::CompoundAssign { target, value, .. } => {
-                if let Some(root) = Self::root_name(target)
-                    && self.active_untyped(root)
-                {
-                    self.settles.insert(root);
-                }
-                self.expr(target);
-                self.expr(value);
-            }
-            _ => walk_stmt(self, s),
-        }
-    }
-
-    fn pattern(&mut self, pattern: &'a Pattern) {
-        match &pattern.kind {
-            PatternKind::Name(name) => {
-                self.shadowed.insert(name.name);
-            }
-            PatternKind::Variant { fields, .. } | PatternKind::Or(fields) => {
-                for p in fields {
-                    self.pattern(p);
-                }
-            }
-            PatternKind::Wild
-            | PatternKind::None
-            | PatternKind::Literal(_)
-            | PatternKind::Range { .. } => {}
-        }
-    }
-
-    fn expr(&mut self, e: &'a Expr) {
-        #[cfg(test)]
-        tick_visit();
-        match &e.kind {
-            ExprKind::MethodCall {
-                receiver,
-                method,
-                args,
-                ..
-            } => {
-                let name = method.name.as_str();
-                if matches!(name, "push" | "pop" | "clear" | "remove" | "insert") {
-                    if let Some(root) = Self::root_name(receiver)
-                        && self.active_untyped(root)
-                    {
-                        self.settles.insert(root);
-                    }
-                    // Still check an inner indexed/field receiver such as `v[0].push(1)`.
-                    if !matches!(receiver.kind, ExprKind::Name(_)) {
-                        self.mark_dep_reads_in(receiver, false);
-                    }
-                } else {
-                    let allow_bare =
-                        matches!(name, "len" | "is_empty" | "is_none" | "is_some" | "reverse");
-                    self.mark_dep_reads_in(receiver, allow_bare);
-                }
-                self.exprs(args.iter().map(|a| &a.value));
-                return;
-            }
-            ExprKind::Field { base, .. } => {
-                self.mark_dep_reads_in(base, false);
-            }
-            ExprKind::Index { base, index } => {
-                self.mark_dep_reads_in(base, true);
-                self.expr(index);
-                return;
-            }
-            ExprKind::Coalesce { lhs, rhs } => {
-                self.mark_dep_reads_in(lhs, true);
-                self.expr(rhs);
-                return;
-            }
-            ExprKind::Call { callee, args, .. } => {
-                let builtin = matches!(callee.name.as_str(), "print" | "dbg");
-                for arg in args {
-                    if let ExprKind::Name(src) = &arg.value.kind
-                        && self.active_untyped(*src)
-                        && (arg.mut_keyword.is_some() || (!builtin && args.len() >= 2))
-                    {
-                        self.settles.insert(*src);
-                    }
-                    self.expr(&arg.value);
-                }
-                return;
-            }
-            ExprKind::Binary { lhs, rhs, .. } => {
-                for side in [lhs, rhs] {
-                    if matches!(
-                        side.kind,
-                        ExprKind::Index { .. }
-                            | ExprKind::Field { .. }
-                            | ExprKind::MethodCall { .. }
-                    ) {
-                        self.mark_dep_reads_in(side, false);
-                    }
-                }
-            }
-            _ => {}
-        }
-        walk_expr(self, e);
-    }
-}
-
-/// A walk over the syntax tree. A method does what the default does, and a visitor calls
-/// `walk_expr` or `walk_stmt` to go on.
-trait Visit<'a> {
-    fn expr(&mut self, e: &'a Expr) {
-        walk_expr(self, e);
-    }
-
-    fn stmt(&mut self, s: &'a Stmt) {
-        walk_stmt(self, s);
-    }
-
-    /// A name that a `let` or a `for` binds.
-    fn binding(&mut self, _name: &'a Ident) {}
-
-    /// A pattern, whole.
-    fn pattern(&mut self, _pattern: &'a Pattern) {}
-
-    fn exprs(&mut self, es: impl IntoIterator<Item = &'a Expr>) {
-        for e in es {
-            self.expr(e);
-        }
-    }
-
-    fn blocks(&mut self, bs: impl IntoIterator<Item = &'a Block>) {
-        for b in bs {
-            self.block(b);
-        }
-    }
-
-    fn block(&mut self, b: &'a Block) {
-        for s in &b.stmts {
-            self.stmt(s);
-        }
-    }
-}
-
-fn walk_stmt<'a, V: Visit<'a> + ?Sized>(v: &mut V, s: &'a Stmt) {
-    match &s.kind {
-        StmtKind::Let { name, init, .. } => {
-            v.binding(name);
-            v.expr(init);
-        }
-        StmtKind::LetElse {
-            pattern,
-            value,
-            else_block,
-            ..
-        } => {
-            v.pattern(pattern);
-            v.expr(value);
-            v.blocks(else_block);
-        }
-        StmtKind::While { cond, body, .. } => {
-            v.expr(cond);
-            v.block(body);
-        }
-        StmtKind::WhileLet {
-            pattern,
-            value,
-            body,
-            ..
-        } => {
-            v.pattern(pattern);
-            v.expr(value);
-            v.block(body);
-        }
-        StmtKind::For {
-            name, source, body, ..
-        } => {
-            v.binding(name);
-            match source {
-                ForSource::Array(e) => v.expr(e),
-                ForSource::Range(r) => walk_range(v, r),
-            }
-            v.block(body);
-        }
-        StmtKind::Assign { target, value } | StmtKind::CompoundAssign { target, value, .. } => {
-            v.expr(target);
-            v.expr(value);
-        }
-        StmtKind::Expr(e) => v.expr(e),
-    }
-}
-
-fn walk_range<'a, V: Visit<'a> + ?Sized>(v: &mut V, r: &'a Rng) {
-    v.exprs(r.start.iter().chain(&r.end).map(|e| &**e));
-}
-
-fn walk_arm<'a, V: Visit<'a> + ?Sized>(v: &mut V, arm: &'a Arm) {
-    v.pattern(&arm.pattern);
-    v.exprs(&arm.guard);
-    v.expr(&arm.body);
-}
-
-fn walk_expr<'a, V: Visit<'a> + ?Sized>(v: &mut V, e: &'a Expr) {
-    match &e.kind {
-        ExprKind::Int { .. }
-        | ExprKind::Float(_)
-        | ExprKind::Bool(_)
-        | ExprKind::Char(_)
-        | ExprKind::Str(_)
-        | ExprKind::Name(_)
-        | ExprKind::Applied { .. }
-        | ExprKind::SelfValue
-        | ExprKind::NoneLit
-        | ExprKind::Continue { .. } => {}
-        ExprKind::Interpolate(parts) => v.exprs(parts.iter().map(|p| &p.value)),
-        ExprKind::Call { args, .. } | ExprKind::Todo { args, .. } => {
-            v.exprs(args.iter().map(|a| &a.value));
-        }
-        ExprKind::MethodCall { receiver, args, .. } => {
-            v.expr(receiver);
-            v.exprs(args.iter().map(|a| &a.value));
-        }
-        ExprKind::Field { base: operand, .. } | ExprKind::Unary { operand, .. } => v.expr(operand),
-        ExprKind::Binary { lhs, rhs, .. }
-        | ExprKind::Coalesce { lhs, rhs }
-        | ExprKind::Is { lhs, rhs } => {
-            v.expr(lhs);
-            v.expr(rhs);
-        }
-        ExprKind::Compare { operands, .. } | ExprKind::ArrayLit(operands) => {
-            v.exprs(operands);
-        }
-        ExprKind::ArrayFill { value, len } => {
-            v.expr(value);
-            v.expr(len);
-        }
-        ExprKind::Index { base, index } => {
-            v.expr(base);
-            v.expr(index);
-        }
-        ExprKind::Range(r) => walk_range(v, r),
-        ExprKind::If {
-            cond,
-            then_block,
-            else_block,
-        } => {
-            v.expr(cond);
-            v.block(then_block);
-            v.blocks(else_block);
-        }
-        ExprKind::IfLet {
-            pattern,
-            value,
-            then_block,
-            else_block,
-        } => {
-            v.pattern(pattern);
-            v.expr(value);
-            v.block(then_block);
-            v.blocks(else_block);
-        }
-        ExprKind::Match {
-            scrutinee, arms, ..
-        } => {
-            v.expr(scrutinee);
-            for arm in arms {
-                walk_arm(v, arm);
-            }
-        }
-        ExprKind::Loop { body, .. } | ExprKind::Block(body) => v.block(body),
-        ExprKind::Return { value, .. } | ExprKind::Break { value, .. } => {
-            v.exprs(value.iter().map(|e| &**e));
-        }
     }
 }
 

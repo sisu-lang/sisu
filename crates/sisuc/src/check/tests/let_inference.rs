@@ -590,37 +590,37 @@ fn join_member_should_settle_the_local() {
         ),
         (
             "coalesce inside if branch keeps literal open to f64, coalesce first (a)",
-            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m = if c {\n        a ?? 1\n    } else {\n        2.5\n    }\n    print(m)\n    a = Some(3.5)\n}\n".to_string(),
+            "fn main() {\n    let c = [1].len() == 1\n    let a = None\n    let m = if c {\n        a ?? 1\n    } else {\n        2.5\n    }\n    print(m)\n}\n".to_string(),
             "a",
             "f64?",
         ),
         (
             "coalesce inside if branch keeps literal open to f64, coalesce first (m)",
-            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m = if c {\n        a ?? 1\n    } else {\n        2.5\n    }\n    print(m)\n    a = Some(3.5)\n}\n".to_string(),
+            "fn main() {\n    let c = [1].len() == 1\n    let a = None\n    let m = if c {\n        a ?? 1\n    } else {\n        2.5\n    }\n    print(m)\n}\n".to_string(),
             "m",
             "f64",
         ),
         (
             "coalesce inside if branch keeps literal open to f64, float first (a)",
-            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m = if c {\n        2.5\n    } else {\n        a ?? 1\n    }\n    print(m)\n    a = Some(3.5)\n}\n".to_string(),
+            "fn main() {\n    let c = [1].len() == 1\n    let a = None\n    let m = if c {\n        2.5\n    } else {\n        a ?? 1\n    }\n    print(m)\n}\n".to_string(),
             "a",
             "f64?",
         ),
         (
             "coalesce inside if branch keeps literal open to f64, float first (m)",
-            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m = if c {\n        2.5\n    } else {\n        a ?? 1\n    }\n    print(m)\n    a = Some(3.5)\n}\n".to_string(),
+            "fn main() {\n    let c = [1].len() == 1\n    let a = None\n    let m = if c {\n        2.5\n    } else {\n        a ?? 1\n    }\n    print(m)\n}\n".to_string(),
             "m",
             "f64",
         ),
         (
             "coalesce inside typed if branch keeps literal open to f64, coalesce first",
-            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m: f64 = if c {\n        a ?? 1\n    } else {\n        2.5\n    }\n    print(m)\n    a = Some(3.5)\n}\n".to_string(),
+            "fn main() {\n    let c = [1].len() == 1\n    let a = None\n    let m: f64 = if c {\n        a ?? 1\n    } else {\n        2.5\n    }\n    print(m)\n}\n".to_string(),
             "a",
             "f64?",
         ),
         (
             "coalesce inside typed if branch keeps literal open to f64, float first",
-            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m: f64 = if c {\n        2.5\n    } else {\n        a ?? 1\n    }\n    print(m)\n    a = Some(3.5)\n}\n".to_string(),
+            "fn main() {\n    let c = [1].len() == 1\n    let a = None\n    let m: f64 = if c {\n        2.5\n    } else {\n        a ?? 1\n    }\n    print(m)\n}\n".to_string(),
             "a",
             "f64?",
         ),
@@ -730,7 +730,7 @@ fn close_should_keep_a_local_open() {
     //       its settling use
     // WHEN `sisu check` runs on each program
     // THEN no close settles the local prematurely and the later use settles it
-    let helpers = "fn id<T>(x: T) -> T {\n    x\n}\nfn len_of<T>(xs: [T]) -> i64 {\n    xs.len()\n}\nfn ignore<T>(_x: T) -> i64 {\n    0\n}\nfn pair<T>(a: T, b: T) {}\nfn pair_first<T>(a: T, b: T) -> T {\n    a\n}\n";
+    let helpers = "fn id<T>(x: T) -> T {\n    x\n}\nfn len_of<T>(xs: [T]) -> i64 {\n    xs.len()\n}\nfn ignore<T>(_x: T) -> i64 {\n    0\n}\nfn pair<T>(a: T, b: T) {}\nfn pair_count<T>(_a: T, _b: T) -> i64 {\n    0\n}\n";
 
     let rows: Vec<(&str, String, &str, &str)> = vec![
         (
@@ -830,44 +830,44 @@ fn close_should_keep_a_local_open() {
             "[[i64]]",
         ),
         (
-            "close_open_in under None keeps Int local open",
-            "fn main() {\n    let n = 2\n    print(n)\n    let b: u8 = n\n    print(b)\n}\n".to_string(),
+            "dbg keeps Int local open",
+            "fn main() {\n    let n = 2\n    dbg(n)\n    let b: u8 = n\n    print(b)\n}\n".to_string(),
             "n",
             "u8",
         ),
         (
-            "equal close keeps Int local open, local first",
+            "equality operand keeps Int local open, local first",
             "fn main() {\n    let n = 2\n    if n == 2 {\n        print(1)\n    }\n    let b: u8 = n\n    print(b)\n}\n".to_string(),
             "n",
             "u8",
         ),
         (
-            "equal close keeps Int local open, literal first",
+            "equality operand keeps Int local open, literal first",
             "fn main() {\n    let n = 2\n    if 2 == n {\n        print(1)\n    }\n    let b: u8 = n\n    print(b)\n}\n".to_string(),
             "n",
             "u8",
         ),
         (
-            "late_argument keeps local open, local first",
+            "later call argument keeps Int local open, local first",
             format!("{helpers}fn main() {{\n    let c = [1].len() == 1\n    let n = 2\n    pair(n, if c {{\n        1\n    }} else {{\n        2\n    }})\n    let b: u8 = n\n    print(b)\n}}\n"),
             "n",
             "u8",
         ),
         (
-            "late_argument keeps local open, join first",
+            "later call argument keeps Int local open, join first",
             format!("{helpers}fn main() {{\n    let c = [1].len() == 1\n    let n = 2\n    pair(if c {{\n        1\n    }} else {{\n        2\n    }}, n)\n    let b: u8 = n\n    print(b)\n}}\n"),
             "n",
             "u8",
         ),
         (
-            "late_argument under Required keeps local open until later use, local first",
-            format!("{helpers}fn main() {{\n    let c = [1].len() == 1\n    let n = 2\n    let m = pair_first(n, if c {{\n        1\n    }} else {{\n        2\n    }})\n    let b: u8 = n\n    print(b)\n    print(m)\n}}\n"),
+            "later call argument under required return type keeps Int local open, local first",
+            format!("{helpers}fn main() {{\n    let c = [1].len() == 1\n    let n = 2\n    let m: i64 = pair_count(n, if c {{\n        1\n    }} else {{\n        2\n    }})\n    let b: u8 = n\n    print(b)\n    print(m)\n}}\n"),
             "n",
             "u8",
         ),
         (
-            "late_argument under Required keeps local open until later use, join first",
-            format!("{helpers}fn main() {{\n    let c = [1].len() == 1\n    let n = 2\n    let m = pair_first(if c {{\n        1\n    }} else {{\n        2\n    }}, n)\n    let b: u8 = n\n    print(b)\n    print(m)\n}}\n"),
+            "later call argument under required return type keeps Int local open, join first",
+            format!("{helpers}fn main() {{\n    let c = [1].len() == 1\n    let n = 2\n    let m: i64 = pair_count(if c {{\n        1\n    }} else {{\n        2\n    }}, n)\n    let b: u8 = n\n    print(b)\n    print(m)\n}}\n"),
             "n",
             "u8",
         ),

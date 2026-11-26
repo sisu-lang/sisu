@@ -346,8 +346,8 @@ const GAP_RULES: &[&str] = &[
     "reach: a program gets W0007",
 ];
 
-const OPEN_NONE_LET: &str = "reach: an untyped `let` holds `None` until a required-type use";
-const OPEN_ARRAY_LET: &str = "reach: an untyped `let` holds `[]` until a required-type use";
+const OPEN_NONE_LET: &str = "reach: an untyped `let` holds `None`";
+const OPEN_ARRAY_LET: &str = "reach: an untyped `let` holds `[]` or a `None` fill";
 const OPEN_INT_LET: &str =
     "reach: an untyped `let` holds an integer literal until a `u8` required-type use";
 const OPEN_JOIN_IF: &str = "reach: an untyped `let` joins in an `if` branch";
@@ -826,7 +826,7 @@ struct Walk {
     /// The locals a `let` without `mut` declares.
     immutable: FxHashSet<String>,
     /// Untyped `let` bindings initialized with an open value, by `(function, name)`.
-    open_lets: FxHashSet<(String, String)>,
+    open_lets: FxHashMap<String, FxHashSet<String>>,
     /// Untyped `let` bindings initialized with an integer literal, by `(function, name)`.
     open_ints: FxHashSet<(String, String)>,
     /// Where an index sits alone in an `if` branch after the first, as the one meant to panic.
@@ -2095,7 +2095,6 @@ impl Walk {
         if let Some(ty) = ty {
             self.type_expr(ty);
         } else {
-            let key = (self.func.clone(), name.to_string());
             let open_none = matches!(&init.kind, ast::ExprKind::NoneLit)
                 || matches!(
                     &init.kind,
@@ -2108,44 +2107,63 @@ impl Walk {
             ) || matches!(
                 &init.kind,
                 ast::ExprKind::ArrayFill { value, .. }
-                    if matches!(value.kind, ast::ExprKind::NoneLit | ast::ExprKind::Int { .. })
+                    if matches!(value.kind, ast::ExprKind::NoneLit)
+            );
+            let open_int_fill = matches!(
+                &init.kind,
+                ast::ExprKind::ArrayFill { value, .. }
+                    if matches!(value.kind, ast::ExprKind::Int { .. })
             );
             if open_none {
                 self.mark(OPEN_NONE_LET);
-                self.open_lets.insert(key);
+                self.open_lets
+                    .entry(self.func.clone())
+                    .or_default()
+                    .insert(name.to_string());
             } else if open_array {
                 self.mark(OPEN_ARRAY_LET);
-                self.open_lets.insert(key);
+                self.open_lets
+                    .entry(self.func.clone())
+                    .or_default()
+                    .insert(name.to_string());
+            } else if open_int_fill {
+                self.open_lets
+                    .entry(self.func.clone())
+                    .or_default()
+                    .insert(name.to_string());
             } else if matches!(init.kind, ast::ExprKind::Int { .. }) {
-                self.open_lets.insert(key.clone());
-                self.open_ints.insert(key);
+                self.open_lets
+                    .entry(self.func.clone())
+                    .or_default()
+                    .insert(name.to_string());
+                self.open_ints.insert((self.func.clone(), name.to_string()));
             }
         }
         self.ast_expr(init);
     }
 
-    fn is_open_let_name(&self, expr: &ast::Expr) -> Option<String> {
+    fn is_open_let_name(&self, expr: &ast::Expr) -> bool {
         let ast::ExprKind::Name(name) = &expr.kind else {
-            return None;
+            return false;
         };
-        let key = (self.func.clone(), name.as_str().to_string());
         self.open_lets
-            .contains(&key)
-            .then(|| name.as_str().to_string())
+            .get(&self.func)
+            .is_some_and(|names| names.contains(name.as_str()))
     }
 
     fn block_tail_open_let(&self, block: &ast::Block) -> bool {
         matches!(
             block.stmts.last().map(|s| &s.kind),
-            Some(ast::StmtKind::Expr(expr)) if self.is_open_let_name(expr).is_some()
+            Some(ast::StmtKind::Expr(expr)) if self.is_open_let_name(expr)
         )
     }
 
     fn blocks_dependent_open(&self, left: &ast::Block, right: &ast::Block) -> bool {
-        self.open_lets.iter().any(|(func, name)| {
-            func == &self.func
-                && ((block_pushes(left, name) && block_indexes_method(right, name))
-                    || (block_pushes(right, name) && block_indexes_method(left, name)))
+        self.open_lets.get(&self.func).is_some_and(|names| {
+            names.iter().any(|name| {
+                (block_pushes(left, name) && block_indexes_method(right, name))
+                    || (block_pushes(right, name) && block_indexes_method(left, name))
+            })
         })
     }
 
@@ -2332,9 +2350,7 @@ impl Walk {
                 self.generic_call(callee, types.is_empty());
                 if types.is_empty()
                     && self.generic_funcs.contains(callee)
-                    && args
-                        .iter()
-                        .any(|arg| self.is_open_let_name(&arg.value).is_some())
+                    && args.iter().any(|arg| self.is_open_let_name(&arg.value))
                 {
                     self.mark(OPEN_JOIN_CALL);
                 }
@@ -2438,9 +2454,7 @@ impl Walk {
                 if matches!(
                     op,
                     ast::BinaryOp::Add | ast::BinaryOp::Mul | ast::BinaryOp::Eq | ast::BinaryOp::Ne
-                ) && [lhs, rhs]
-                    .iter()
-                    .any(|side| self.is_open_let_name(side).is_some())
+                ) && [lhs, rhs].iter().any(|side| self.is_open_let_name(side))
                 {
                     self.mark(OPEN_JOIN_BINARY);
                 }
@@ -2463,7 +2477,7 @@ impl Walk {
             }
             ast::ExprKind::Coalesce { lhs, rhs } => {
                 self.mark("ast::ExprKind::Coalesce");
-                if self.is_open_let_name(lhs).is_some() {
+                if self.is_open_let_name(lhs) {
                     self.mark(OPEN_JOIN_COALESCE);
                 }
                 self.jump_operand(rhs);
@@ -2472,11 +2486,7 @@ impl Walk {
             }
             ast::ExprKind::ArrayLit(elements) => {
                 self.mark("ast::ExprKind::ArrayLit");
-                if elements.len() >= 2
-                    && elements
-                        .iter()
-                        .any(|elem| self.is_open_let_name(elem).is_some())
-                {
+                if elements.len() >= 2 && elements.iter().any(|elem| self.is_open_let_name(elem)) {
                     self.mark(OPEN_JOIN_ARRAY);
                 }
                 for element in elements {
@@ -2599,10 +2609,7 @@ impl Walk {
                 if self.in_generic {
                     self.mark("reach: a generic function matches a generic enum");
                 }
-                if arms
-                    .iter()
-                    .any(|arm| self.is_open_let_name(&arm.body).is_some())
-                {
+                if arms.iter().any(|arm| self.is_open_let_name(&arm.body)) {
                     self.mark(OPEN_JOIN_MATCH);
                 }
                 self.ast_expr(scrutinee);
@@ -2638,7 +2645,7 @@ impl Walk {
                 self.mark("ast::ExprKind::Break");
                 self.jump_label("break", label.as_ref());
                 if let Some(value) = value {
-                    if self.is_open_let_name(value).is_some() {
+                    if self.is_open_let_name(value) {
                         self.mark(OPEN_JOIN_BREAK);
                     }
                     if label.is_some() {

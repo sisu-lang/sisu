@@ -884,15 +884,31 @@ impl Gen<'_> {
 
     /// `[a, b, ...]`, of one element at least if `synth`, each one of its own type then.
     pub(crate) fn array_literal(&mut self, element: &Ty, max: u64, synth: bool) -> Info {
-        let mut open = if self
-            .open_local
-            .as_ref()
-            .is_some_and(|open| open.ty == *element)
-        {
-            self.open_local.take()
-        } else {
-            None
-        };
+        self.array_literal_with(element, max, synth, None)
+    }
+
+    /// `array_literal` placing `open` as one of its elements.
+    pub(crate) fn array_literal_open(
+        &mut self,
+        element: &Ty,
+        max: u64,
+        synth: bool,
+        open: super::OpenLocal,
+    ) -> Info {
+        debug_assert_eq!(
+            open.ty, *element,
+            "open array local should match element type"
+        );
+        self.array_literal_with(element, max, synth, Some(open))
+    }
+
+    fn array_literal_with(
+        &mut self,
+        element: &Ty,
+        max: u64,
+        synth: bool,
+        mut open: Option<super::OpenLocal>,
+    ) -> Info {
         let least = if synth || open.is_some() {
             element.least()
         } else {
@@ -1054,21 +1070,6 @@ impl Gen<'_> {
     /// named `T??` `a` and a `T?` `b` for a `T?`: `??` takes one layer off. Now and then, for a
     /// `ty` that is no optional, `b` is a `return`, `break` or `continue`, where one can go.
     pub(crate) fn coalesce(&mut self, ty: &Ty, max: u64) -> Info {
-        let optional_open = Ty::Optional(Box::new(ty.clone()));
-        if self
-            .open_local
-            .as_ref()
-            .is_some_and(|open| open.ty == optional_open)
-            && let Some(open) = self.open_local.take()
-        {
-            self.w.text("(");
-            self.w.text(&open.name);
-            self.w.text(" ?? ");
-            self.synth = true;
-            let rhs = self.conditionally(|g| g.expr(ty, max));
-            self.w.text(")");
-            return Info::of(&[open.info, rhs], open.info.size.max(rhs.size), true);
-        }
         if self.leaves && !matches!(ty, Ty::Optional(_)) && self.can_jump() && self.pick(4) == 0 {
             self.w.text("(");
             self.synth = true;
@@ -1098,6 +1099,22 @@ impl Gen<'_> {
         let rhs = self.conditionally(|g| g.expr(ty, max));
         self.w.text(")");
         Info::of(&[lhs, rhs], lhs.size.max(rhs.size), true)
+    }
+
+    /// `(open ?? rhs)`, coalescing an optional open local with a self-typed fallback.
+    pub(crate) fn coalesce_open(&mut self, ty: &Ty, max: u64, open: &super::OpenLocal) -> Info {
+        debug_assert_eq!(
+            open.ty,
+            Ty::Optional(Box::new(ty.clone())),
+            "open coalesce local should be an optional of the fallback type"
+        );
+        self.w.text("(");
+        self.w.text(&open.name);
+        self.w.text(" ?? ");
+        self.synth = true;
+        let rhs = self.conditionally(|g| g.expr(ty, max));
+        self.w.text(")");
+        Info::of(&[open.info, rhs], open.info.size.max(rhs.size), true)
     }
 
     /// `chars`, `bytes` or `words` of a `string`, as the array's element wants.
@@ -1569,7 +1586,15 @@ impl Gen<'_> {
 
     /// `(a == b)` or `(a != b)`: the left operand has no expected type.
     pub(crate) fn equal(&mut self) -> Info {
-        let mut open = self.open_local.take();
+        self.equal_with(None)
+    }
+
+    /// `equal` placing `open` on either side of `==` or `!=`.
+    pub(crate) fn equal_open(&mut self, open: super::OpenLocal) -> Info {
+        self.equal_with(Some(open))
+    }
+
+    fn equal_with(&mut self, mut open: Option<super::OpenLocal>) -> Info {
         let operand = open
             .as_ref()
             .map_or_else(|| self.eq_type(), |o| o.ty.clone());
@@ -1614,50 +1639,50 @@ impl Gen<'_> {
         Info::folding(&[lhs, rhs], 0, true)
     }
 
-    pub(crate) fn arithmetic(&mut self, ty: &Ty, synth: bool) -> Info {
-        let mut open = if self.open_local.as_ref().is_some_and(|open| open.ty == *ty) {
-            self.open_local.take()
+    pub(crate) fn arithmetic_open(&mut self, ty: &Ty, open: &super::OpenLocal) -> Info {
+        debug_assert_eq!(
+            open.ty, *ty,
+            "open arithmetic local should match operand type"
+        );
+        let open_side = self.pick(2);
+        let op = [0, 2][self.pick(2)];
+        let n = self.int(1, 9);
+        let literal_info = if *ty == Ty::U8 {
+            Info::leaf(0)
         } else {
-            None
+            Info::literal(0, Some(n))
         };
-        if let Some(open) = open.take() {
-            let open_side = self.pick(2);
-            let op = [0, 2][self.pick(2)];
-            let n = self.int(1, 9);
-            let literal_info = if *ty == Ty::U8 {
-                Info::leaf(0)
+        let write_typed = |g: &mut Self| {
+            if *ty == Ty::U8 {
+                g.w.text(&format!("(u8({n}) ?? {n})"));
             } else {
-                Info::literal(0, Some(n))
-            };
-            let write_typed = |g: &mut Self| {
-                if *ty == Ty::U8 {
-                    g.w.text(&format!("(u8({n}) ?? {n})"));
-                } else {
-                    g.w.text(&n.to_string());
-                }
-            };
-            self.w.text("(");
-            let (lhs, rhs) = if open_side == 0 {
-                self.w.text(&open.name);
-                self.w.text(OPS[op]);
-                write_typed(self);
-                (open.info, literal_info)
-            } else {
-                write_typed(self);
-                self.w.text(OPS[op]);
-                self.w.text(&open.name);
-                (literal_info, open.info)
-            };
-            self.w.text(")");
-            let value = lhs
-                .value
-                .zip(rhs.value)
-                .and_then(|(l, r)| arithmetic_value(ty, op, l, r).ok());
-            return Info {
-                value,
-                ..Info::folding(&[lhs, rhs], 0, *ty == Ty::F64 || value.is_some())
-            };
+                g.w.text(&n.to_string());
+            }
+        };
+        self.w.text("(");
+        let (lhs, rhs) = if open_side == 0 {
+            self.w.text(&open.name);
+            self.w.text(OPS[op]);
+            write_typed(self);
+            (open.info, literal_info)
+        } else {
+            write_typed(self);
+            self.w.text(OPS[op]);
+            self.w.text(&open.name);
+            (literal_info, open.info)
+        };
+        self.w.text(")");
+        let value = lhs
+            .value
+            .zip(rhs.value)
+            .and_then(|(l, r)| arithmetic_value(ty, op, l, r).ok());
+        Info {
+            value,
+            ..Info::folding(&[lhs, rhs], 0, *ty == Ty::F64 || value.is_some())
         }
+    }
+
+    pub(crate) fn arithmetic(&mut self, ty: &Ty, synth: bool) -> Info {
         self.w.text("(");
         // `a op b` of `a` in `10..=28` and `b` in `1..=9` fits a `u8` and divides by no zero.
         let lhs = if matches!(ty, Ty::I64 | Ty::U8) && self.pick(8) != 0 {
@@ -2084,11 +2109,28 @@ impl Gen<'_> {
     /// `(if c { a } else if d { b } else { e })` on one line; a branch after the first may
     /// panic instead, while the first keeps the `if` a value (E0043).
     pub(crate) fn if_expr(&mut self, ty: &Ty, max: u64, synth: bool) -> Info {
-        let mut open = if self.open_local.as_ref().is_some_and(|open| open.ty == *ty) {
-            self.open_local.take()
-        } else {
-            None
-        };
+        self.if_expr_with(ty, max, synth, None)
+    }
+
+    /// `if_expr` placing `open` in one branch.
+    pub(crate) fn if_expr_open(
+        &mut self,
+        ty: &Ty,
+        max: u64,
+        synth: bool,
+        open: super::OpenLocal,
+    ) -> Info {
+        debug_assert_eq!(open.ty, *ty, "open `if` local should match branch type");
+        self.if_expr_with(ty, max, synth, Some(open))
+    }
+
+    fn if_expr_with(
+        &mut self,
+        ty: &Ty,
+        max: u64,
+        synth: bool,
+        mut open: Option<super::OpenLocal>,
+    ) -> Info {
         let open_arm = open.as_ref().map(|_| self.pick(2));
         self.w.text("(if ");
         let cond_start = self.w.at();
@@ -2272,18 +2314,41 @@ impl Gen<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArmCount {
+    Any,
+    AtLeastTwo,
+}
+
 impl Gen<'_> {
     /// `(match s { p [if g] => e ... })`, an arm a line, of a `bool`, a number, a `char`, a
     /// `string`, an enum value, or an optional of one of these, or of an optional of one: arms
     /// whose patterns do not overlap, so none is unreachable, then `_` or a binding where they
     /// leave a value unmatched.
     pub(crate) fn match_expr(&mut self, ty: &Ty, max: u64, synth: bool) -> Info {
-        let mut open = if self.open_local.as_ref().is_some_and(|open| open.ty == *ty) {
-            self.open_local.take()
-        } else {
-            None
-        };
-        let tested = if self.pick(4) == 0 {
+        self.match_expr_with(ty, max, synth, None)
+    }
+
+    /// `match_expr` placing `open` in one of at least two arms.
+    pub(crate) fn match_expr_open(
+        &mut self,
+        ty: &Ty,
+        max: u64,
+        synth: bool,
+        open: super::OpenLocal,
+    ) -> Info {
+        debug_assert_eq!(open.ty, *ty, "open `match` local should match arm type");
+        self.match_expr_with(ty, max, synth, Some(open))
+    }
+
+    fn match_expr_with(
+        &mut self,
+        ty: &Ty,
+        max: u64,
+        synth: bool,
+        mut open: Option<super::OpenLocal>,
+    ) -> Info {
+        let mut tested = if self.pick(4) == 0 {
             let optional = Ty::Optional(Box::new(self.matched()));
             if self.pick(3) == 0 {
                 Ty::Optional(Box::new(optional))
@@ -2293,28 +2358,29 @@ impl Gen<'_> {
         } else {
             self.matched()
         };
+        if open.is_some()
+            && matches!(tested, Ty::Enum { id, .. } if self.scope.enums[id].variants.len() < 2)
+        {
+            tested = Ty::Bool;
+        }
         self.w.text("(match ");
         let scrutinee = self.match_scrutinee(&tested);
         self.w.text(" ");
         self.blocks += 1;
         self.w.open();
+        let min_arms = if open.is_some() {
+            ArmCount::AtLeastTwo
+        } else {
+            ArmCount::Any
+        };
         let (mut arms, exhaustive) = match tested {
             Ty::Optional(_) => self.optional_arms(&tested),
-            Ty::Bool => self.bool_arms(),
+            Ty::Bool => self.bool_arms(min_arms),
             Ty::String => (self.word_arms(), false),
-            Ty::Enum { .. } => self.variant_arms(&tested),
+            Ty::Enum { .. } => self.variant_arms(&tested, min_arms),
             _ => (self.range_arms(&tested), false),
         };
-        if open.is_some() && arms.len() < 2 {
-            arms = ["false", "true"]
-                .into_iter()
-                .map(|pattern| Arm {
-                    pattern: pattern.to_string(),
-                    binds: Vec::new(),
-                    guard: false,
-                })
-                .collect();
-        } else if !exhaustive {
+        if !exhaustive {
             let mut binds = Vec::new();
             let pattern = if self.pick(2) == 0 {
                 "_".to_string()
@@ -2329,6 +2395,10 @@ impl Gen<'_> {
                 guard: false,
             });
         }
+        debug_assert!(
+            open.is_none() || arms.len() >= 2,
+            "open match should emit at least two arms for `{tested}`"
+        );
         let open_arm = open.as_ref().map(|_| self.pick(arms.len()));
         let mut parts = vec![scrutinee];
         let mut size = 0;
@@ -2414,9 +2484,9 @@ impl Gen<'_> {
         };
         let (inner, mut covered) = match &**payload {
             Ty::Optional(_) => self.optional_arms(payload),
-            Ty::Bool => self.bool_arms(),
+            Ty::Bool => self.bool_arms(ArmCount::Any),
             Ty::String => (self.word_arms(), false),
-            Ty::Enum { .. } => self.variant_arms(payload),
+            Ty::Enum { .. } => self.variant_arms(payload, ArmCount::Any),
             _ => (self.range_arms(payload), false),
         };
         let nested = matches!(**payload, Ty::Optional(_));
@@ -2492,7 +2562,7 @@ impl Gen<'_> {
 
     /// Arms of `true`, `false` or both, each at most once; exhaustive when both come without
     /// a guard.
-    fn bool_arms(&mut self) -> (Vec<Arm>, bool) {
+    fn bool_arms(&mut self, min_arms: ArmCount) -> (Vec<Arm>, bool) {
         let mut left = vec!["false", "true"];
         let mut covered = 0;
         let mut arms = Vec::new();
@@ -2501,7 +2571,7 @@ impl Gen<'_> {
                 break;
             }
             let guard = self.pick(4) == 0;
-            let pattern = if left.len() == 2 && self.pick(3) == 0 {
+            let pattern = if min_arms == ArmCount::Any && left.len() == 2 && self.pick(3) == 0 {
                 let both = left.join(" | ");
                 left.clear();
                 covered += if guard { 0 } else { 2 };
@@ -2595,7 +2665,7 @@ impl Gen<'_> {
     /// Arms of the variants of the enum `ty`, each in one arm at most, alone or two together,
     /// which then bind nothing; exhaustive when each variant is in an arm without a guard whose
     /// pattern matches each of its values.
-    fn variant_arms(&mut self, ty: &Ty) -> (Vec<Arm>, bool) {
+    fn variant_arms(&mut self, ty: &Ty, min_arms: ArmCount) -> (Vec<Arm>, bool) {
         let Ty::Enum { id, .. } = *ty else {
             unreachable!("only an enum has variants")
         };
@@ -2610,7 +2680,9 @@ impl Gen<'_> {
             let guard = self.pick(4) == 0;
             let first = left.remove(self.pick(left.len()));
             let mut binds = Vec::new();
-            let pattern = if !left.is_empty() && self.pick(4) == 0 {
+            let can_merge =
+                !(min_arms == ArmCount::AtLeastTwo && arms.is_empty() && left.len() == 1);
+            let pattern = if !left.is_empty() && can_merge && self.pick(4) == 0 {
                 let second = left.remove(self.pick(left.len()));
                 let (a, a_total) = self.variant_pattern(ty, first, None, 0);
                 let (b, b_total) = self.variant_pattern(ty, second, None, 0);
@@ -3728,12 +3800,12 @@ mod tests {
                 has_class: false,
                 applied: None,
             });
-            g.open_local = Some(OpenLocal {
+            let open = OpenLocal {
                 name: "v0".to_string(),
                 ty: Ty::I64,
                 info: super::Info::leaf(0),
-            });
-            g.match_expr(&Ty::I64, MAX_SIZE, true);
+            };
+            g.match_expr_open(&Ty::I64, MAX_SIZE, true, open);
             let expr_text = std::mem::take(&mut g.w.out.program);
             g.optional_units();
             let helpers = g.w.out.program;

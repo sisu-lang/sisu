@@ -268,6 +268,7 @@ pub(crate) fn generate_open_lets(data: &[u8]) -> String {
     }
     g.close_block();
     g.w.line();
+    g.optional_units();
     g.w.out.program
 }
 
@@ -391,8 +392,6 @@ struct Gen<'a> {
     bound_sites: Vec<BoundSite>,
     /// Where `program` holds the literal that `literal` wrote last, for `declared`.
     last_literal: Option<std::ops::Range<usize>>,
-    /// An open local waiting to be placed in the next join expression.
-    open_local: Option<OpenLocal>,
     /// Where `program` holds the text of the known sites and of the forms of `gap_forms`, in
     /// order.
     #[cfg(test)]
@@ -444,7 +443,6 @@ impl<'a> Gen<'a> {
             returns: false,
             bound_sites: Vec::new(),
             last_literal: None,
-            open_local: None,
             #[cfg(test)]
             known_text: Vec::new(),
             #[cfg(test)]
