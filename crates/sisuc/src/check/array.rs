@@ -216,7 +216,9 @@ impl Checker<'_> {
         // while still running whole joins on its own value.
         let open = element.is_none()
             && ((expected == Expectation::None && self.open_let_value(span))
-                || expected.ty().is_some_and(|ty| self.table.is_open_any(ty)));
+                || expected
+                    .ty()
+                    .is_some_and(|ty| self.table.is_open_any(payload(self.table.resolve(ty)))));
         let hint = match element {
             Some(element) => Expectation::Required(element, expected.origin()),
             None if matches!(expected, Expectation::Poisoned | Expectation::Member) => expected,

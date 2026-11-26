@@ -5321,6 +5321,9 @@ impl Checker<'_> {
                     .iter()
                     .any(|ty| ty.is_some_and(Type::holds_infer)))
         {
+            let mut named = vec![false; call.bindings.found.len()];
+            let mut seen = WalkMemo::default();
+            mark_params(pattern, &mut named, &mut seen);
             let mut opened = Vec::new();
             let with: Vec<Type> = call
                 .bindings
@@ -5330,10 +5333,12 @@ impl Checker<'_> {
                 .map(|(i, ty)| {
                     if let Some(ty) = ty {
                         self.table.resolve(*ty)
-                    } else {
+                    } else if named[i] {
                         let var = self.table.fresh(Kind::Any, at);
                         opened.push((i, var));
                         var
+                    } else {
+                        NO_BINDING
                     }
                 })
                 .collect();
@@ -5347,13 +5352,8 @@ impl Checker<'_> {
                     }
                 }
                 for (i, var) in opened {
-                    let resolved = self.table.resolve(var);
-                    if resolved == var {
-                        self.table.poison(var);
-                    } else {
-                        call.bindings.found[i] = Some(resolved);
-                        call.bindings.fresh.push(i);
-                    }
+                    call.bindings.found[i] = Some(self.table.resolve(var));
+                    call.bindings.fresh.push(i);
                 }
                 unified = true;
             } else {
@@ -5609,6 +5609,7 @@ impl Checker<'_> {
                 let ty = self.value_ahead(scrutinee, Use::Scrutinee);
                 let form = LetValue::Match {
                     ty: ty.filter(|&ty| matchable(ty)),
+                    open_at: None,
                 };
                 combine_branches(arms.iter().map(|arm| {
                     let bind =

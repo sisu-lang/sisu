@@ -254,6 +254,7 @@ fn bump_ms(mut t: Ms) { t.n += 1 }
 fn bump_me(mut t: Me) { t = Me.B }
 fn take<T>(mut x: T?) { x = None }
 fn take2<T>(mut x: T?, n: i64) { x = None }
+fn take_pair<T, U>(mut x: T, mut y: Two<T, [U]>) { x = y.a; y = Two(a: x, b: []) }
 fn keep<T>(mut x: T?) -> T? { x }
 fn opt<T>(v: T?) -> T? { v }
 fn g() {}
@@ -1030,6 +1031,12 @@ let mut _q = $; match _q { _ => {} }
 let mut _c = $; print(_c.len())
 let mut _a = $; let _d: any Display = _a
 let mut _g = $; take(mut _g)
+let mut _o = $; _o = [None; 2]
+let mut _o = $; _o = [1, 2]
+let mut _w = $; if let 1 = _w {}
+let mut _o = $; let _ = _o == None
+let mut _a = $; let _d: any Display = if true { _a } else { _a }
+let mut _g = $; let mut _h = $; let mut _t = Two(a: [1], b: _h); take_pair(mut _g, mut _t)
 # A `break` inside a stashed outer `break` value, through a `never` break and an inner loop break.
 o: loop { let _a = loop { break o (if c { break $ } else { $ }) } }
 la: loop { let _b = lb: loop { let _c = lc: loop { break la (if c { break lb (break lc $) } else { $ }) } } }

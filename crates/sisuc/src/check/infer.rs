@@ -805,11 +805,15 @@ impl Table {
             return if a == b { Ok(Vec::new()) } else { Err(None) };
         }
         let snapshot = self.snapshot();
-        match self.unify_pairs(a, b, at) {
+        match self.unify_pairs(a, b) {
             Ok(()) => Ok(self.keep(snapshot)),
             Err(conflict) => {
                 self.rollback(snapshot);
-                Err(conflict)
+                Err(conflict.map(|hint| UseConflict {
+                    var: InferId(self.find(hint.var.0)),
+                    at,
+                    ty: self.resolve(hint.ty),
+                }))
             }
         }
     }
@@ -1345,85 +1349,98 @@ impl Table {
 
     /// Whether `left` and `right` unify, by the pairs of their parts. A pair is met once, and a
     /// failure leaves what it did to the caller's rollback.
-    fn unify_pairs(
-        &mut self,
-        left: Type,
-        right: Type,
-        at: Span,
-    ) -> Result<(), Option<UseConflict>> {
-        let (mut work, mut met) = (vec![(left, right)], FxHashSet::default());
-        while let Some((raw_left, raw_right)) = work.pop() {
+    fn unify_pairs(&mut self, left: Type, right: Type) -> Result<(), Option<ConflictHint>> {
+        let mut work: Vec<(Type, Type, Option<ConflictHint>)> = vec![(left, right, None)];
+        let mut met = FxHashSet::default();
+        while let Some((raw_left, raw_right, outer)) = work.pop() {
             let (left, right) = (self.shallow(raw_left), self.shallow(raw_right));
             if left == right {
                 continue;
             }
             // A type with no variable is equal to another only when it is the same type.
             if !left.holds_infer() && !right.holds_infer() {
-                return Err(self.use_conflict(raw_left, raw_right, left, right, at));
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                return Err(self.pick_conflict(outer, local));
             }
             match (left.kind(), right.kind()) {
                 (TypeKind::Infer(x), TypeKind::Infer(y)) => self.union(x.0, y.0),
                 (TypeKind::Infer(var), _) => {
                     if !self.bind(var.0, right) {
-                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
+                        let local = self.conflict_pair(raw_left, raw_right, left, right);
+                        return Err(self.pick_conflict(outer, local));
                     }
                 }
                 (_, TypeKind::Infer(var)) => {
                     if !self.bind(var.0, left) {
-                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
+                        let local = self.conflict_pair(raw_left, raw_right, left, right);
+                        return Err(self.pick_conflict(outer, local));
                     }
                 }
                 _ if !met.insert((left, right)) => {}
                 (TypeKind::Array(ours), TypeKind::Array(theirs))
                 | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
-                    work.push((ours, theirs));
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    let next = self.pick_conflict(outer, local);
+                    work.push((ours, theirs, next));
                 }
                 (TypeKind::Class(from, ours), TypeKind::Class(to, theirs)) if from == to => {
-                    if !pair_args(&mut work, ours, theirs) {
-                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    let next = self.pick_conflict(outer, local);
+                    if !pair_args(&mut work, ours, theirs, next) {
+                        return Err(next);
                     }
                 }
                 (TypeKind::Struct(from, ours), TypeKind::Struct(to, theirs)) if from == to => {
-                    if !pair_args(&mut work, ours, theirs) {
-                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    let next = self.pick_conflict(outer, local);
+                    if !pair_args(&mut work, ours, theirs, next) {
+                        return Err(next);
                     }
                 }
                 (TypeKind::Enum(from, ours), TypeKind::Enum(to, theirs)) if from == to => {
-                    if !pair_args(&mut work, ours, theirs) {
-                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    let next = self.pick_conflict(outer, local);
+                    if !pair_args(&mut work, ours, theirs, next) {
+                        return Err(next);
                     }
                 }
                 (TypeKind::Any(from, ours), TypeKind::Any(to, theirs)) if from == to => {
-                    if !pair_args(&mut work, ours, theirs) {
-                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    let next = self.pick_conflict(outer, local);
+                    if !pair_args(&mut work, ours, theirs, next) {
+                        return Err(next);
                     }
                 }
                 (
                     TypeKind::Assoc(ours, from, our_args, place),
                     TypeKind::Assoc(theirs, to, their_args, other),
                 ) if from == to && place == other => {
-                    work.push((ours, theirs));
-                    if !pair_args(&mut work, our_args, their_args) {
-                        return Err(self.use_conflict(raw_left, raw_right, left, right, at));
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    let next = self.pick_conflict(outer, local);
+                    work.push((ours, theirs, next));
+                    if !pair_args(&mut work, our_args, their_args, next) {
+                        return Err(next);
                     }
                 }
-                _ => return Err(self.use_conflict(raw_left, raw_right, left, right, at)),
+                _ => {
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    return Err(self.pick_conflict(outer, local));
+                }
             }
         }
         Ok(())
     }
 
-    /// The `UseConflict` for a failed unification pair `(raw_left, raw_right)` whose shallow forms
-    /// are `(left, right)`. Prefer an `of_local` root, then a bound root, over an open literal
-    /// variable. Then S9 blames the local instead of the temporary literal.
-    fn use_conflict(
+    /// The conflict candidate for a pair `(raw_left, raw_right)` whose shallow forms are
+    /// `(left, right)`. Prefer an `of_local` root, then a bound root, over an open literal
+    /// variable so the conflict blames the local instead of the temporary literal.
+    fn conflict_pair(
         &self,
         raw_left: Type,
         raw_right: Type,
         left: Type,
         right: Type,
-        at: Span,
-    ) -> Option<UseConflict> {
+    ) -> Option<ConflictHint> {
         match (raw_left.kind(), raw_right.kind()) {
             (TypeKind::Infer(l), TypeKind::Infer(r)) => {
                 let (l_root, r_root) = (self.find(l.0), self.find(r.0));
@@ -1433,30 +1450,46 @@ impl Table {
                         && l_known.bound.is_none()
                         && r_known.bound.is_some());
                 if pick_right {
-                    Some(UseConflict {
+                    Some(ConflictHint {
                         var: InferId(r_root),
-                        at,
-                        ty: self.resolve(left),
+                        ty: left,
                     })
                 } else {
-                    Some(UseConflict {
+                    Some(ConflictHint {
                         var: InferId(l_root),
-                        at,
-                        ty: self.resolve(right),
+                        ty: right,
                     })
                 }
             }
-            (TypeKind::Infer(id), _) => Some(UseConflict {
+            (TypeKind::Infer(id), _) => Some(ConflictHint {
                 var: InferId(self.find(id.0)),
-                at,
-                ty: self.resolve(right),
+                ty: right,
             }),
-            (_, TypeKind::Infer(id)) => Some(UseConflict {
+            (_, TypeKind::Infer(id)) => Some(ConflictHint {
                 var: InferId(self.find(id.0)),
-                at,
-                ty: self.resolve(left),
+                ty: left,
             }),
             _ => None,
+        }
+    }
+
+    /// Picks between an enclosing conflict `outer` and an inner pair's `local` candidate.
+    /// Keeps the outermost `of_local` variable when present, and upgrades a non-local `outer`
+    /// to an inner `of_local` variable.
+    fn pick_conflict(
+        &self,
+        outer: Option<ConflictHint>,
+        local: Option<ConflictHint>,
+    ) -> Option<ConflictHint> {
+        match (outer, local) {
+            (Some(outer), Some(local))
+                if !self.sets.root(self.find(outer.var.0)).of_local
+                    && self.sets.root(self.find(local.var.0)).of_local =>
+            {
+                Some(local)
+            }
+            (Some(outer), _) => Some(outer),
+            (None, local) => local,
         }
     }
 
@@ -1602,10 +1635,27 @@ impl Table {
     }
 }
 
+/// A candidate variable and opposing type kept across nested `unify_pairs` unwraps.
+#[derive(Clone, Copy)]
+struct ConflictHint {
+    var: InferId,
+    ty: Type,
+}
+
 /// Queues the pairs of the arguments `ours` and `theirs`; `false` when they differ in length.
-fn pair_args(work: &mut Vec<(Type, Type)>, ours: TypeArgs, theirs: TypeArgs) -> bool {
+fn pair_args(
+    work: &mut Vec<(Type, Type, Option<ConflictHint>)>,
+    ours: TypeArgs,
+    theirs: TypeArgs,
+    outer: Option<ConflictHint>,
+) -> bool {
     let (ours, theirs) = (ours.get(), theirs.get());
-    work.extend(ours.iter().copied().zip(theirs.iter().copied()));
+    work.extend(
+        ours.iter()
+            .copied()
+            .zip(theirs.iter().copied())
+            .map(|(a, b)| (a, b, outer)),
+    );
     ours.len() == theirs.len()
 }
 

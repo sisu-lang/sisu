@@ -610,7 +610,7 @@ impl Checker<'_> {
 
 /// Whether a value of type `got` can convert to an `any` type, if it conforms. An optional does
 /// not: unwrap it first. `unit` and `never` have no value to hold.
-fn can_convert(got: Type) -> bool {
+pub(super) fn can_convert(got: Type) -> bool {
     !matches!(got.kind(), TypeKind::Optional(_)) && got != Type::NEVER && got != Type::UNIT
 }
 

@@ -12,6 +12,7 @@ use super::{
     Site, Span, Symbol, Type, TypeArgs, TypeKind, ensure_stack, fill, member_type, nested_leaves,
     part_at, target, tir, value_positions,
 };
+use crate::check::any::{any_target, can_convert};
 use crate::check::expectation::{Origin, own_name};
 use crate::check::expr::{callee, takes_unit};
 use crate::check::{beyond_one_layer, number_conversion};
@@ -217,6 +218,12 @@ impl Checker<'_> {
         };
         let got = self.settled_type(members, (site.hole, site.fixed), got);
         if got == required {
+            return None;
+        }
+        if any_target(required).is_some()
+            && can_convert(got)
+            && self.table.default_open(got).holds_infer()
+        {
             return None;
         }
         if got == Type::UNIT {
@@ -551,7 +558,20 @@ impl Checker<'_> {
         fix: Option<Conversion>,
         conversion: bool,
     ) -> Reported {
-        let kind = match self.any_misfit(at, types.0, types.1, origin) {
+        let (want, got) = types;
+        if any_target(want).is_some()
+            && can_convert(got)
+            && self.table.default_open(got).holds_infer()
+        {
+            let reported = if self.table.reported_open(got) {
+                self.proof(at) // proof: quiet reader
+            } else {
+                self.diagnostics.error(self.open_use_diagnostic(at, got))
+            };
+            self.table.poison(got);
+            return reported;
+        }
+        let kind = match self.any_misfit(at, want, got, origin) {
             Some(kind) => kind,
             None => self.directed_kind(at, types, origin, fix, conversion),
         };

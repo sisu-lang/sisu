@@ -114,8 +114,12 @@ pub(super) enum LetValue {
         name: ast::Ident,
         bound: Option<Type>,
     },
-    /// Tests the value, of type `ty` (`None` is `Error`), against the pattern.
-    Match { ty: Option<Type> },
+    /// Tests the value, of type `ty` (`None` is `Error`), against the pattern. `open_at` holds
+    /// the scrutinee span when `ty` started as a bare open `Any`.
+    Match {
+        ty: Option<Type>,
+        open_at: Option<Span>,
+    },
 }
 
 /// The checked pattern of an `if let`, a `while let` or a `match` arm, from `bind_pattern`.
@@ -239,7 +243,10 @@ impl Checker<'_> {
         let unmatched = checked.as_ref().err().map(Poisoned::reported).or(cannot);
         let mut patterns: Vec<_> = arms.iter().map(|_| None).collect();
         let mut guards: Vec<_> = arms.iter().map(|_| None).collect();
-        let form = LetValue::Match { ty: position };
+        let form = LetValue::Match {
+            ty: position,
+            open_at: None,
+        };
         let mut check_arm = |c: &mut Self, i: usize, expected: Expectation| {
             let arm = &arms[i];
             let (bound, guard, so_far) = c.bound_branch(arm_key(arm), |c| {
@@ -557,11 +564,16 @@ impl Checker<'_> {
                     false,
                 )
             }
-            (Some((open, _)), None) if self.table.is_open_any(open) => {
-                (checked, LetValue::Match { ty: Some(open) }, false)
-            }
+            (Some((open, _)), None) if self.table.is_open_any(open) => (
+                checked,
+                LetValue::Match {
+                    ty: Some(open),
+                    open_at: Some(value.span),
+                },
+                false,
+            ),
             (Some((_, TypeKind::Optional(_) | TypeKind::Enum(..))) | None, _) => {
-                (checked, LetValue::Match { ty }, false)
+                (checked, LetValue::Match { ty, open_at: None }, false)
             }
             (Some((ty, _)), _) => {
                 let shown = self.table.default_open(ty);
@@ -581,7 +593,10 @@ impl Checker<'_> {
                 });
                 (
                     Err(Poisoned::untyped(reported)),
-                    LetValue::Match { ty: None },
+                    LetValue::Match {
+                        ty: None,
+                        open_at: None,
+                    },
                     true,
                 )
             }
@@ -656,10 +671,49 @@ impl Checker<'_> {
                     None => self.bind_unwrapped(word, name, *bound),
                 },
             },
-            &LetValue::Match { ty } => {
-                let pattern = self.pattern_in_scope(pattern, ty, word, arm, mutable);
+            &LetValue::Match { ty, open_at } => {
+                let snapshot = open_at.map(|_| self.table.snapshot());
+                let mut checked = self.pattern_in_scope(pattern, ty, word, arm, mutable);
+                if let (Some(keyword), Some(ty), Some(at), Ok(_)) = (keyword, ty, open_at, &checked)
+                {
+                    let resolved = self.table.default_open(ty);
+                    if self.table.is_open_any(resolved) {
+                        if let Some(snapshot) = snapshot {
+                            self.table.rollback(snapshot);
+                        }
+                        let reported = if self.table.reported_open(ty) {
+                            self.proof(at) // proof: quiet reader
+                        } else {
+                            self.diagnostics.error(self.open_use_diagnostic(at, ty))
+                        };
+                        self.table.poison(ty);
+                        checked = Err(Some(reported));
+                    } else if !matches!(resolved.kind(), TypeKind::Optional(_) | TypeKind::Enum(..))
+                    {
+                        if let Some(snapshot) = snapshot {
+                            self.table.rollback(snapshot);
+                        }
+                        self.table.poison(ty);
+                        let compare = matches!(
+                            &pattern.kind,
+                            ast::PatternKind::Literal(literal) if literal_fits(literal, resolved.kind())
+                        );
+                        let found = self.type_name(resolved);
+                        let reported = self.error(DiagnosticKind::UnwrapNeedsOptional {
+                            keyword,
+                            found,
+                            at,
+                            compare,
+                        });
+                        checked = Err(Some(reported));
+                    } else if let Some(snapshot) = snapshot {
+                        self.keep_snapshot(snapshot);
+                    }
+                } else if let Some(snapshot) = snapshot {
+                    self.keep_snapshot(snapshot);
+                }
                 // A `let` with no `else` reports its own error, which needs the same test.
-                if let (Some(keyword), Some(ty), Ok((pattern, _))) = (keyword, ty, &pattern)
+                if let (Some(keyword), Some(ty), Ok((pattern, _))) = (keyword, ty, &checked)
                     && !matches!(keyword, Unwrap::Let)
                     && let ty = self.table.default_open(ty)
                     && !self.table.is_open_var(ty)
@@ -681,7 +735,7 @@ impl Checker<'_> {
                         plain,
                     });
                 }
-                LetPattern::Match { pattern }
+                LetPattern::Match { pattern: checked }
             }
         };
         self.table.close_held(close_mark);

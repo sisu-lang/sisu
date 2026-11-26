@@ -1556,6 +1556,11 @@ fn unwrap_pattern_on_open_any_should_reject_non_optional_or_enum() {
             "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        if let 1 | 2 = w[0] {}\n    }\n    w.push(1)\n}\n",
             (4, 24),
         ),
+        (
+            "let else or-literal pattern",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        let 1 | 2 = w[0] else {\n            return\n        }\n    }\n    w.push(1)\n}\n",
+            (4, 21),
+        ),
     ];
     for (row, src, pos) in rows {
         let (_, ds) = checked(src);
@@ -1570,7 +1575,7 @@ fn unwrap_pattern_on_open_any_should_reject_non_optional_or_enum() {
 
 #[test]
 fn unwrap_pattern_on_open_any_should_reject_wildcard_or() {
-    // GIVEN an `if let` or `let ... else` with `_ | _` on a bare open `Any` scrutinee
+    // GIVEN an `if let` or `while let` with `_ | _` on a bare open `Any` scrutinee
     // WHEN `sisu check` runs on it
     // THEN it reports E0050 at the scrutinee
     let rows = [
@@ -1580,9 +1585,9 @@ fn unwrap_pattern_on_open_any_should_reject_wildcard_or() {
             (4, 24),
         ),
         (
-            "let else wildcard-or",
-            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        let _ | _ = w[0] else {\n            return\n        }\n        print(1)\n    }\n    w.push(1)\n}\n",
-            (4, 21),
+            "while let wildcard-or",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        while let _ | _ = w[0] {\n            break\n        }\n    }\n    w.push(1)\n}\n",
+            (4, 27),
         ),
     ];
     for (row, src, pos) in rows {
@@ -1682,4 +1687,61 @@ fn branch_of_open_array_under_any_should_report_one_e0050() {
         assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
         assert_eq!(errors[0].code(), Code::CannotInfer, "row `{row}`");
     }
+}
+
+#[test]
+fn unwrap_pattern_on_open_any_should_keep_valid_optional_and_enum_forms() {
+    // GIVEN an `if let`, `while let`, or `let ... else` on a bare open `Any` scrutinee
+    // WHEN the pattern settles the scrutinee to an optional or enum type
+    // THEN `sisu check` accepts the program and settles the local
+    let rows = [
+        (
+            "if let None on open Any",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        if let None = w[0] {}\n    }\n    w.push(Some(1))\n}\n",
+            "[i64?]",
+        ),
+        (
+            "if let Some(x) on open Any",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        if let Some(x) = w[0] {\n            print(x)\n        }\n    }\n    w.push(Some(1))\n}\n",
+            "[i64?]",
+        ),
+        (
+            "if let Some(1) | None on open Any",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        if let Some(1) | None = w[0] {}\n    }\n    w.push(Some(2))\n}\n",
+            "[i64?]",
+        ),
+        (
+            "let Some(x) else on open Any",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        let Some(x) = w[0] else {\n            return\n        }\n        print(x)\n    }\n    w.push(Some(1))\n}\n",
+            "[i64?]",
+        ),
+        (
+            "while let Some(x) on open Any",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        while let Some(x) = w[0] {\n            print(x)\n            break\n        }\n    }\n    w.push(Some(1))\n}\n",
+            "[i64?]",
+        ),
+        (
+            "if let qualified enum variant on open Any",
+            "enum Color {\n    Red\n    Blue\n}\nfn main() {\n    let mut w = []\n    if w.len() > 0 {\n        if let Color.Red = w[0] {}\n    }\n    w.push(Color.Blue)\n}\n",
+            "[Color]",
+        ),
+    ];
+    for (row, src, want) in rows {
+        assert_eq!(local_type(src, "main", "w"), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn unwrap_pattern_on_open_any_should_keep_always_matches_report() {
+    // GIVEN an `if let` with `Some(_) | None` on a bare open `Any` scrutinee
+    // WHEN `sisu check` runs on it
+    // THEN it reports E0131 at the pattern
+    let src = "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        if let Some(_) | None = w[0] {}\n    }\n    w.push(Some(1))\n}\n";
+    let (_, ds) = checked(src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), Code::AlwaysMatches);
+    assert_eq!(at(src, errors[0].span()), (4, 16));
 }
