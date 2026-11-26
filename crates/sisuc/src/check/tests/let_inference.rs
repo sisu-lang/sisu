@@ -1745,3 +1745,89 @@ fn unwrap_pattern_on_open_any_should_keep_always_matches_report() {
     assert_eq!(errors[0].code(), Code::AlwaysMatches);
     assert_eq!(at(src, errors[0].span()), (4, 16));
 }
+
+#[test]
+fn let_without_else_on_open_any_should_report_refutable_pattern() {
+    // GIVEN a `let` without `else` matching a bare open `Any` scrutinee
+    // WHEN the pattern settles the scrutinee to an optional or enum type
+    // THEN `sisu check` reports E0174 at the pattern without panicking
+    let rows = [
+        (
+            "let Some(x) on open Any",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        let Some(x) = w[0]\n        print(x)\n    }\n    w.push(Some(1))\n}\n",
+            (4, 13),
+        ),
+        (
+            "let Some(_) | None on open Any",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        let Some(_) | None = w[0]\n    }\n    w.push(Some(1))\n}\n",
+            (4, 13),
+        ),
+        (
+            "let enum variant on open Any",
+            "enum E {\n    A(i64)\n    B\n}\nfn main() {\n    let mut w = []\n    if w.len() > 0 {\n        let E.A(x) = w[0]\n        print(x)\n    }\n    w.push(E.A(1))\n}\n",
+            (8, 13),
+        ),
+        (
+            "let exhaustive enum or-pattern on open Any",
+            "enum Color {\n    Red\n    Blue\n}\nfn main() {\n    let mut w = []\n    if w.len() > 0 {\n        let Color.Red | Color.Blue = w[0]\n    }\n    w.push(Color.Red)\n}\n",
+            (8, 13),
+        ),
+    ];
+    for (row, src, want_pos) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), Code::RefutablePattern, "row `{row}`");
+        assert_eq!(at(src, errors[0].span()), want_pos, "row `{row}`");
+    }
+}
+
+#[test]
+fn array_fill_of_open_local_should_report_same_object_when_settled_to_class_or_any() {
+    // GIVEN an array fill whose element is a non-`None` open local
+    // WHEN a later use settles that local to a class, `any`, or type parameter
+    // THEN `sisu check` reports E0067 at the fill element
+    let rows = [
+        (
+            "open None local settled to optional class",
+            "class C {\n    mut n: i64\n}\nfn main() {\n    let mut y = None\n    let mut out = []\n    for i in 0..2 {\n        if i == 1 {\n            out = [y; 3]\n        }\n        y = Some(C(n: 1))\n    }\n    print(out.len())\n}\n",
+            (9, 20),
+        ),
+        (
+            "open element read settled to class",
+            "class C {\n    mut n: i64\n}\nfn main() {\n    let mut v = []\n    let mut out = []\n    for i in 0..2 {\n        if i == 1 {\n            out = [v[0]; 3]\n        }\n        v.push(C(n: 1))\n    }\n    print(out.len())\n}\n",
+            (9, 20),
+        ),
+        (
+            "open element read settled to any interface",
+            "interface S {\n    fn id(self) -> i64\n}\nclass C {\n    n: i64\n}\nextend C: S {\n    fn id(self) -> i64 {\n        self.n\n    }\n}\nfn main() {\n    let mut v = []\n    if v.len() > 0 {\n        let a = [v[0]; 3]\n        print(a.len())\n    }\n    let s: any S = C(n: 1)\n    v.push(s)\n}\n",
+            (15, 18),
+        ),
+        (
+            "open None local filled into typed optional class array",
+            "class C {\n    n: i64\n}\nfn main() {\n    let mut y = None\n    let a: [C?] = [y; 3]\n    print(a.len())\n}\n",
+            (6, 20),
+        ),
+        (
+            "open element read settled to generic type parameter",
+            "fn f<T>(x: T) {\n    let mut v = []\n    if v.len() > 0 {\n        let a = [v[0]; 3]\n        print(a.len())\n    }\n    v.push(x)\n}\nfn main() {\n    f(1)\n}\n",
+            (4, 18),
+        ),
+        (
+            "Some of open None local settled to nested optional class",
+            "class C {\n    n: i64\n}\nfn main() {\n    let mut y = None\n    let mut out = []\n    for i in 0..2 {\n        if i == 1 {\n            out = [Some(y); 3]\n        }\n        y = Some(C(n: 1))\n    }\n    print(out.len())\n}\n",
+            (9, 20),
+        ),
+    ];
+    for (row, src, want_pos) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), Code::SameObject, "row `{row}`");
+        assert_eq!(at(src, errors[0].span()), want_pos, "row `{row}`");
+    }
+}
