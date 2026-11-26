@@ -815,7 +815,10 @@ impl Checker<'_> {
                 LetPattern::Match { pattern: Err(_) } => None,
                 LetPattern::Match {
                     pattern: Ok((checked, _)),
-                } => Some(self.always_matches(ty, checked)),
+                } => {
+                    let ty = self.table.default_open(ty);
+                    Some(!self.table.is_open_var(ty) && self.always_matches(ty, checked))
+                }
                 LetPattern::Some { .. } => Some(false),
             },
         };

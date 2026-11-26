@@ -232,29 +232,31 @@ impl Checker<'_> {
         let close_mark = (hint != Expectation::Member).then(|| self.table.enter_close());
         let checked = self.value(value, hint);
         self.table_state.open_let_span = outer_open;
-        let class = type_of(&checked).map(innermost).filter(|ty| {
-            matches!(
-                ty.kind(),
-                TypeKind::Class(..) | TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..)
-            ) && !self.none_written(value)
-        });
-        let mut same = None;
-        if let Some(class) = class {
-            let any = matches!(class.kind(), TypeKind::Any(..));
-            // An `any` of a class-only interface holds an object, as a class is one.
-            let may_be_class = matches!(class.kind(), TypeKind::Param(..) | TypeKind::Assoc(..))
-                || (any && !self.conforms(class, self.lang.any_object, TypeArgs::NONE));
-            same = Some(self.error(DiagnosticKind::SameObject {
-                class: self.type_name(class),
-                at: value.span,
-                param: may_be_class,
-                any,
-            }));
-        }
+        let mut same = if self.none_written(value) {
+            None
+        } else {
+            type_of(&checked).and_then(|ty| self.check_same_object(ty, value.span))
+        };
+        let open_fill = if same.is_none() && !self.none_written(value) {
+            type_of(&checked)
+                .filter(|&ty| self.table.is_open_any(innermost(self.table.resolve(ty))))
+        } else {
+            None
+        };
         let (checked, mismatched) = match element {
             Some(_) => self.close(value, checked, hint),
             None => (checked, false),
         };
+        if let Some(ty) = open_fill
+            && !mismatched
+        {
+            let resolved = self.table.resolve(ty);
+            if let Some(reported) = self.check_same_object(resolved, value.span) {
+                same = Some(reported);
+            } else if self.table.is_open_any(innermost(resolved)) {
+                self.table_state.deferred_fills.push((ty, value.span));
+            }
+        }
         if let Some(mark) = close_mark {
             self.table.close_held(mark);
         }
@@ -298,6 +300,28 @@ impl Checker<'_> {
                 }
             }
         }
+    }
+
+    /// Reports E0067 when `ty`'s innermost type is a class, type parameter, associated type, or
+    /// `any`. An array fill would repeat one object in every slot.
+    pub(super) fn check_same_object(&mut self, ty: Type, at: Span) -> Option<Reported> {
+        let class = innermost(ty);
+        if !matches!(
+            class.kind(),
+            TypeKind::Class(..) | TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..)
+        ) {
+            return None;
+        }
+        let any = matches!(class.kind(), TypeKind::Any(..));
+        // An `any` of a class-only interface holds an object, as a class is one.
+        let may_be_class = matches!(class.kind(), TypeKind::Param(..) | TypeKind::Assoc(..))
+            || (any && !self.conforms(class, self.lang.any_object, TypeArgs::NONE));
+        Some(self.error(DiagnosticKind::SameObject {
+            class: self.type_name(class),
+            at,
+            param: may_be_class,
+            any,
+        }))
     }
 
     /// `base[index]`: `base` is an array, not an optional one, and `index` an `i64`.

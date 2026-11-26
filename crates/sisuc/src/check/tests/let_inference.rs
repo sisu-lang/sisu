@@ -1831,3 +1831,26 @@ fn array_fill_of_open_local_should_report_same_object_when_settled_to_class_or_a
         assert_eq!(at(src, errors[0].span()), want_pos, "row `{row}`");
     }
 }
+
+#[test]
+fn array_fill_should_keep_valid_none_literal_and_value_struct_for_open_locals() {
+    // GIVEN an array fill with literal `None` or an open local settled to a value struct
+    // WHEN `sisu check` runs on each program
+    // THEN both compile without E0067
+    let rows = [
+        (
+            "None literal fill settled to optional class",
+            "class C {\n    n: i64\n}\nfn main() {\n    let mut x = None\n    x = [None; 3]\n    x = [Some(C(n: 1))]\n    print(x)\n}\n",
+            "[C?]?",
+        ),
+        (
+            "open None local fill settled to optional struct",
+            "struct S {\n    n: i64\n}\nfn main() {\n    let mut y = None\n    let mut out = []\n    for i in 0..2 {\n        if i == 1 {\n            out = [y; 3]\n        }\n        y = Some(S(n: 1))\n    }\n    print(out.len())\n}\n",
+            "S?",
+        ),
+    ];
+    for (row, src, want) in rows {
+        let name = if row.starts_with("None") { "x" } else { "y" };
+        assert_eq!(local_type(src, "main", name), want, "row `{row}`");
+    }
+}

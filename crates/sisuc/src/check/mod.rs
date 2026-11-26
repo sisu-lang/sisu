@@ -997,6 +997,9 @@ struct TableState {
     /// `PrintsOptional` warnings for expressions whose payload still held an unsettled `Any`,
     /// deferred until `write_back_all` settles or poisons them.
     deferred_prints: Vec<(Type, Span, Option<String>)>,
+    /// `SameObject` checks for non-`None` array fills whose element held an open `Any`, deferred
+    /// until `write_back_all` settles or poisons them.
+    deferred_fills: Vec<(Type, Span)>,
     /// The E0050 of each generic call that kept a parameter open, by the call's span. Each entry
     /// holds the parameter's variable and its report data (see `OpenParam`). An outer call reports
     /// it when it settles no type for the parameter (see `report_waiting_calls`). The key is
@@ -1013,6 +1016,7 @@ struct TableStateMark {
     misfits: usize,
     unused_values: usize,
     deferred_prints: usize,
+    deferred_fills: usize,
     waits: BTreeMap<WaitKey, Vec<(Type, generic::OpenParam)>>,
     labeled_waits: FxHashSet<Span>,
     let_bindings: FxHashMap<Span, String>,
@@ -1026,6 +1030,7 @@ impl TableState {
             misfits: self.misfits.len(),
             unused_values: self.unused_values.len(),
             deferred_prints: self.deferred_prints.len(),
+            deferred_fills: self.deferred_fills.len(),
             waits: std::mem::take(&mut self.waits),
             labeled_waits: std::mem::take(&mut self.labeled_waits),
             let_bindings: std::mem::take(&mut self.let_bindings),
@@ -1038,6 +1043,7 @@ impl TableState {
         self.misfits.truncate(mark.misfits);
         self.unused_values.truncate(mark.unused_values);
         self.deferred_prints.truncate(mark.deferred_prints);
+        self.deferred_fills.truncate(mark.deferred_fills);
         self.waits = mark.waits;
         self.labeled_waits = mark.labeled_waits;
         self.let_bindings = mark.let_bindings;
@@ -1781,6 +1787,7 @@ impl<'src> Checker<'src> {
         let mut table = std::mem::replace(&mut self.table, outer);
         let unused_batches = std::mem::take(&mut self.table_state.unused_values);
         let deferred_prints = std::mem::take(&mut self.table_state.deferred_prints);
+        let deferred_fills = std::mem::take(&mut self.table_state.deferred_fills);
         if !table.is_empty() {
             let written = result.write_back_all(&mut table);
             // The warnings read the shown types after the table is gone.
@@ -1812,6 +1819,12 @@ impl<'src> Checker<'src> {
                     && !table.reported_open(ty)
                 {
                     self.warn(DiagnosticKind::PrintsOptional { value, at });
+                }
+            }
+            for (ty, at) in deferred_fills {
+                let resolved = table.default_open(ty);
+                if !table.reported_open(ty) {
+                    let _reported = self.check_same_object(resolved, at);
                 }
             }
             debug_assert!(

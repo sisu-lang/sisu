@@ -4,7 +4,7 @@
 use super::*;
 use Code::{
     BindingNotFound, CannotExtend, DefinedTwice, MethodNeedsSelf, Mismatch, NoMain, NoValue,
-    SelfOutside, SelfOutsideMethod, UnknownType,
+    SameObject, SelfOutside, SelfOutsideMethod, UnknownType,
 };
 
 const IF: &str = r#"if c { "a" } else { [] }"#;
@@ -809,7 +809,8 @@ fn a_held_conflict_that_the_join_opens_should_give_way_to_its_report() {
         (
             "a nested fill with a held conflict, beside `[]`",
             "let _x = [[pick(Eye(v: 1), Lid(v: 2)); 2], [s], []]",
-            vec![],
+            // `pick` opens to `any Seen` (no E0032), and the fill of `any Seen` reports E0067.
+            vec![(SameObject, (15, 16))],
         ),
         (
             "an element with a held conflict, in a branch beside a literal",

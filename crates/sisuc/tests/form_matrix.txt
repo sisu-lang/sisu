@@ -1037,6 +1037,8 @@ let mut _w = $; if let 1 = _w {}
 let mut _o = $; let _ = _o == None
 let mut _a = $; let _d: any Display = if true { _a } else { _a }
 let mut _g = $; let mut _h = $; let mut _t = Two(a: [1], b: _h); take_pair(mut _g, mut _t)
+let mut _w = $; let Some(_x) = _w[0]
+let mut _y = $; let _a = [_y; 3]
 # A `break` inside a stashed outer `break` value, through a `never` break and an inner loop break.
 o: loop { let _a = loop { break o (if c { break $ } else { $ }) } }
 la: loop { let _b = lb: loop { let _c = lc: loop { break la (if c { break lb (break lc $) } else { $ }) } } }
