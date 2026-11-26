@@ -145,7 +145,28 @@ impl Checker<'_> {
         };
         if !matches!(ty.kind(), TypeKind::Array(_)) && ty != Type::STRING {
             self.body.indexed = outer;
-            let d = self.cannot_slice(base, ty);
+            if self.table.is_open_any(ty) {
+                let reported = if self.table.reported_open(ty) {
+                    self.proof(base.span) // proof: quiet reader
+                } else {
+                    self.diagnostics.error(self.open_use_diagnostic(base.span))
+                };
+                self.table.poison(ty);
+                return Err(Poisoned::untyped(reported));
+            }
+            if let TypeKind::Optional(inner) = ty.kind()
+                && self.table.is_open_any(inner)
+            {
+                self.table.poison(ty);
+                return Err(Poisoned::untyped(
+                    self.diagnostics.error(must_unwrap(base, UnwrapHelp::It)),
+                ));
+            }
+            let shown = self.table.default_open(ty);
+            if ty.holds_infer() {
+                self.table.poison(ty);
+            }
+            let d = self.cannot_slice(base, shown);
             return Err(Poisoned::untyped(self.diagnostics.error(d)));
         }
         let sliced = self.slice_of(span, (checked, ty), range, false);

@@ -943,9 +943,18 @@ struct Checker<'src> {
     /// (see `Misfit`). A report that uses the result takes its entry. `with_table` reports each
     /// entry left, for the table of a function or of a constant, when its code ends.
     misfits: Vec<Option<Diagnostic>>,
-    /// The locals of `table`'s function whose `let` kept its value open, until their first read or
-    /// write. `with_table` closes each entry left.
-    bridge: FxHashMap<tir::LocalId, BridgeLet>,
+    /// The span of the expression that an untyped `let` currently allows to keep open variables.
+    /// Lives on `Checker` with `table`, and swaps in `with_table`.
+    open_let_span: Option<Span>,
+    /// The binding text (`x` or `mut x`) for each open untyped `let` initializer span, so an
+    /// unsettled E0050 at end of function still names the binding. Swaps in `with_table`.
+    let_bindings: FxHashMap<Span, String>,
+    /// Unused-value warning batches whose expression held an inference variable, deferred until
+    /// `write_back_all` settles the types. Swaps in `with_table`.
+    unused_values: Vec<Vec<stmt::Unused>>,
+    /// `PrintsOptional` warnings for expressions whose payload still held an unsettled `Any`,
+    /// deferred until `write_back_all` settles or poisons them. Swaps in `with_table`.
+    deferred_prints: Vec<(Type, Span, Option<String>)>,
     /// The E0050 of each generic call that kept a parameter open, by the call's span. Each entry
     /// holds the parameter's variable and its report data (see `OpenParam`). An outer call reports
     /// it when it settles no type for the parameter (see `report_waiting_calls`). The key is
@@ -1019,14 +1028,6 @@ struct ClosureIndex {
 /// any walk may use it.
 type LeafKey = (Type, tir::InterfaceId, TypeArgs);
 type LeafAnswers = FxHashMap<LeafKey, Option<Type>>;
-
-/// A `let` without a type whose value keeps its open `Int` variables until the first read or
-/// write of the local (see `Checker::close_let`).
-#[derive(Clone, Copy)]
-pub(super) struct BridgeLet {
-    /// The type of the value, which holds the open `Int` variables.
-    pub(super) ty: Type,
-}
 
 /// The E0050 of a `None` or `[]` that a `let` initializes. A later use of the local can give the
 /// type that the help of the E0050 writes.
@@ -1395,8 +1396,8 @@ pub(crate) fn check<'src>(
     checker.report_loops();
     let classes = checker.classes.iter().map(lower_class).collect();
     debug_assert!(
-        checker.misfits.is_empty() && checker.bridge.is_empty(),
-        "a misfit or an open `let` was kept outside a table, so no report of it would stand"
+        checker.misfits.is_empty() && checker.waits.is_empty(),
+        "a misfit or a wait was kept outside a table, so no report of it would stand"
     );
     let broken = parser_marked(program, &items);
     debug_assert!(
@@ -1669,7 +1670,10 @@ impl<'src> Checker<'src> {
             table: infer::Table::default(),
             obligations: Vec::new(),
             misfits: Vec::new(),
-            bridge: FxHashMap::default(),
+            open_let_span: None,
+            let_bindings: FxHashMap::default(),
+            unused_values: Vec::new(),
+            deferred_prints: Vec::new(),
             waits: BTreeMap::new(),
             labeled_waits: FxHashSet::default(),
             signature_anys: None,
@@ -1696,25 +1700,24 @@ impl<'src> Checker<'src> {
     }
 
     /// Checks with a fresh inference table, then puts the type of each variable in `result`
-    /// (`infer::WriteBack`). It reports each `Any` variable that no type reached (E0050), and
-    /// restores the table before it. An open `let` that no code used closes first (see
-    /// `BridgeLet`), and a misfit that no report used gives its E0050. A
-    /// top-level function, a method and the value of a constant call it. No other code takes the
-    /// table, and each of them has its own variables.
+    /// (`infer::WriteBack`). It reports each waiting generic call and each `Any` variable that no
+    /// type reached (E0050), drains deferred unused-value warnings, and restores the table before
+    /// it. A misfit that no report used gives its E0050. A top-level function, a method and the
+    /// value of a constant call it. No other code takes the table, and each of them has its own
+    /// variables.
     fn with_table<R: WriteBack>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::take(&mut self.table);
         let outer_obligations = std::mem::take(&mut self.obligations);
         let outer_misfits = std::mem::take(&mut self.misfits);
-        let outer_bridge = std::mem::take(&mut self.bridge);
+        let outer_open_let_span = self.open_let_span.take();
+        let outer_let_bindings = std::mem::take(&mut self.let_bindings);
+        let outer_unused_values = std::mem::take(&mut self.unused_values);
+        let outer_deferred_prints = std::mem::take(&mut self.deferred_prints);
         let outer_waits = std::mem::take(&mut self.waits);
         let outer_labeled_waits = std::mem::take(&mut self.labeled_waits);
         let shown_from = (self.dbg_shown.len(), self.read_shown.len());
         let errors = self.diagnostics.errors();
         let mut result = f(self);
-        // A local that no code read closes as its `let` does on `main`.
-        for open in std::mem::take(&mut self.bridge).into_values() {
-            self.settle_let(open);
-        }
         for d in std::mem::replace(&mut self.misfits, outer_misfits)
             .into_iter()
             .flatten()
@@ -1734,8 +1737,21 @@ impl<'src> Checker<'src> {
         );
         self.report_held_conflicts();
         self.report_left_waiting();
+        // Report each waiting call whose local parameter never settled before `write_back_all`,
+        // outer call first then in source order. Poison its variable so write-back does not repeat
+        // the error.
+        for waits in std::mem::take(&mut self.waits).into_values() {
+            for (var, open) in waits {
+                if self.table.holds_local_any(var) {
+                    self.error(open.kind(true));
+                    self.table.poison(var);
+                }
+            }
+        }
         let mut table = std::mem::replace(&mut self.table, outer);
         self.obligations = outer_obligations;
+        let unused_batches = std::mem::replace(&mut self.unused_values, outer_unused_values);
+        let deferred_prints = std::mem::replace(&mut self.deferred_prints, outer_deferred_prints);
         if !table.is_empty() {
             let written = result.write_back_all(&mut table);
             // The warnings read the shown types after the table is gone.
@@ -1754,12 +1770,28 @@ impl<'src> Checker<'src> {
             for unsettled in written.unsettled {
                 let _reported = self.report_unsettled(unsettled);
             }
+            for unsettled in table.drain_unsettled_locals() {
+                let _reported = self.report_unsettled(unsettled);
+            }
+            for batch in unused_batches {
+                self.report_deferred_unused(&table, batch);
+            }
+            for (ty, at, value) in deferred_prints {
+                let resolved = table.default_open(ty);
+                if matches!(resolved.kind(), TypeKind::Optional(_))
+                    && !resolved.holds_infer()
+                    && !table.reported_open(ty)
+                {
+                    self.warn(DiagnosticKind::PrintsOptional { value, at });
+                }
+            }
             debug_assert!(
                 !written.open || self.diagnostics.errors() > errors,
                 "no inference variable should be left in a function that reported no error"
             );
         }
-        self.bridge = outer_bridge;
+        self.open_let_span = outer_open_let_span;
+        self.let_bindings = outer_let_bindings;
         self.waits = outer_waits;
         self.labeled_waits = outer_labeled_waits;
         result
@@ -2826,12 +2858,41 @@ impl Checker<'_> {
             if let (Some(Type::UNIT), Ok(checked)) = (ret, &body) {
                 c.discard_tail(&f.body, checked);
             }
+            if let Some(want) = ret
+                && want != Type::UNIT
+                && let Some(got) = block_type(&body)
+                && got != want
+                && got != Type::NEVER
+                && got != Type::UNIT
+                && got.holds_infer()
+            {
+                if let Some(steps) = c.conversion(got, want) {
+                    if let Ok(done) = &mut body {
+                        if let Some(value) = done.value.take() {
+                            match c.apply(*value, &steps) {
+                                Ok(mut converted) => {
+                                    converted.ty = c.table.resolve(converted.ty);
+                                    done.ty = converted.ty;
+                                    done.value = Some(Box::new(converted));
+                                }
+                                Err(failed) => body = Err(failed),
+                            }
+                        } else {
+                            done.ty = c.table.resolve(done.ty);
+                        }
+                    } else if let Err(failed) = &mut body {
+                        failed.ty = failed.ty.map(|ty| c.table.resolve(ty));
+                    }
+                } else {
+                    c.table.poison(got);
+                }
+            }
             if let Some(want) = ret {
                 c.any_block(&mut body, want, value_span(&f.body), c.returns());
             }
             if let Some(want) = ret
                 && let TypeKind::Optional(payload) = want.kind()
-                && block_type(&body) == Some(payload)
+                && block_type(&body).map(|ty| c.table.resolve(ty)) == Some(payload)
             {
                 // A `unit` body is a value of a `unit?` function only when it ends in one: a
                 // valueless `if` is E0043, and an empty body or an `if` without an `else` gets
@@ -3093,6 +3154,8 @@ impl Checker<'_> {
         got: Type,
         origin: Origin,
     ) -> Diagnostic {
+        let want = self.table.default_open(want);
+        let got = self.table.default_open(got);
         let conversion = matches!(got.kind(), TypeKind::Optional(p) if p == want)
             && source.is_some_and(|e| self.can_fail(e));
         DiagnosticKind::Mismatch {

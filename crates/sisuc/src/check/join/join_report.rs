@@ -805,14 +805,15 @@ impl Checker<'_> {
         let mut index: FxHashMap<Type, usize> = FxHashMap::default();
         let known = self.known_group(conflict);
         for group in &conflict.groups {
-            let open = self.table.resolve(group.ty).holds_infer();
+            let open = self.table.pick_type(group.ty).holds_infer();
             if open
                 && (conflict.groups.iter())
                     // Only a closed type holds a literal: two open literals hold each other.
                     .any(|other| {
+                        let other_ty = self.table.pick_type(other.ty);
                         other.ty != group.ty
-                            && !self.table.resolve(other.ty).holds_infer()
-                            && self.holds_literals(other.ty, group)
+                            && !other_ty.holds_infer()
+                            && self.holds_literals(other_ty, group)
                     })
             {
                 continue;

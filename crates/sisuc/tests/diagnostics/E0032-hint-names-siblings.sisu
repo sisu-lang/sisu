@@ -4,7 +4,7 @@ fn id<T>(x: T) -> T {
 
 fn if_branch_loop() {
     let c = 1
-    let q = 5
+    let q: i64 = 5
     let v: u8 = 7
     let x = if c == 1 { q } else { loop { break v } }
     print(x)
@@ -17,7 +17,7 @@ fn equal_to_id_loop() {
 }
 
 fn right_of_equal_loop() {
-    let q = 5
+    let q: i64 = 5
     let v: u8 = 7
     let x = q == loop { break v }
     print(x)
@@ -32,7 +32,7 @@ fn coalesce_loop() {
 
 fn else_branch_id() {
     let c = 1
-    let q = 5
+    let q: i64 = 5
     let v: u8 = 7
     let x = if c == 1 { q } else { id(v) }
     print(x)

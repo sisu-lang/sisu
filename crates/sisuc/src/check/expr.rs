@@ -11,8 +11,8 @@ use super::reports::Reported;
 use super::stmt::optional_unit;
 use super::use_kind::Use;
 use super::{
-    BridgeLet, Checked, CheckedBlock, Checker, Expectation, Origin, Poisoned, SelfType, Uninferred,
-    payload, type_of, wrap, wrap_block,
+    Checked, CheckedBlock, Checker, Expectation, Origin, Poisoned, SelfType, Uninferred, payload,
+    type_of, wrap, wrap_block,
 };
 use crate::ast::{self, ExprKind, UnaryOp};
 use crate::conformance::ensure_stack;
@@ -170,9 +170,10 @@ impl Checker<'_> {
     /// `f64` must hold it exactly.
     fn integer(&mut self, at: Span, value: i64, literal: Span, expected: Expectation) -> Checked {
         // A member's literal is an `Int` variable: its fit waits for the type that the join gives.
-        // So is the whole value of a `let` without a type, until the first use of the local.
+        // So is the whole value of a `let` without a type, or a literal under an open variable.
         if matches!(expected, Expectation::Member)
             || (expected == Expectation::None && self.open_let_value(at))
+            || expected.ty().is_some_and(|want| self.bare_variable(want))
         {
             let ty = self.int_variable(LiteralCheck {
                 span: at,
@@ -795,13 +796,24 @@ impl Checker<'_> {
                         Err(checked) => checked,
                     };
                     // A failed value of a known type meets `want` as a value does, through `unify`.
-                    if checked.is_err() && want.holds_infer() && self.unify(got, want) {
+                    if checked.is_err()
+                        && want.holds_infer()
+                        && (self.conversion(got, want).is_some()
+                            || self.unify_use(got, want, e.span).is_ok())
+                    {
                         break 'meet (checked, false);
                     }
                     // The report shows each open part of `got` that `want` knows (`shown_against`).
                     let shown = self.shown_against(got, want);
                     let d = self.mismatch(e.span, Some(e), want, shown, origin);
                     break 'meet (Err(Poisoned::untyped(self.diagnostics.error(d))), true);
+                }
+                if checked.is_err()
+                    && found.is_none()
+                    && let Some(want) = want
+                    && want.holds_infer()
+                {
+                    self.table.poison(want);
                 }
                 // A generic call that cannot meet `want` is reported with the type it found, as a
                 // concrete call is with its type.
@@ -816,8 +828,13 @@ impl Checker<'_> {
                 }
                 (checked, false)
             };
-            if reported && let Some(found) = found {
-                self.table.poison(found);
+            if reported {
+                if let Some(found) = found {
+                    self.table.poison(found);
+                }
+                if let Some(want) = want {
+                    self.table.poison_any(want);
+                }
             }
             (checked, reported)
         };
@@ -882,13 +899,22 @@ impl Checker<'_> {
     /// A `None`, of the optional type `expected`.
     pub(super) fn none(&mut self, span: Span, expected: Expectation) -> Checked {
         let kind = match expected {
-            // A member's `None` is an `Any?`: the join gives its payload.
+            // A member's `None` or an untyped `let`'s `None` is an `Any?`: a join or later use
+            // gives its payload.
             Expectation::Member => {
+                let ty = Type::optional(self.table.fresh(Kind::Any, span));
+                return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
+            }
+            Expectation::None if self.open_let_value(span) => {
                 let ty = Type::optional(self.table.fresh(Kind::Any, span));
                 return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
             }
             Expectation::Poisoned => return Err(Poisoned::untyped(self.poisoned_context(span))),
             Expectation::Required(ty, _) if matches!(ty.kind(), TypeKind::Optional(_)) => {
+                return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
+            }
+            Expectation::Required(ty, _) if self.table.is_open_any(ty) => {
+                let ty = Type::optional(self.table.fresh(Kind::Any, span));
                 return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
             }
             Expectation::Required(ty, _) => DiagnosticKind::Mismatch {
@@ -912,7 +938,9 @@ impl Checker<'_> {
     /// Reports E0050 for the `None` or `[]` at `span`. When it is the whole initializer of a
     /// `let`, the `let` finds the report (see `Checker::uninferred_of`).
     pub(super) fn report_uninferred(&mut self, literal: Literal, span: Span) -> Reported {
-        let binding = self.let_binding(span);
+        let binding = self
+            .let_binding(span)
+            .or_else(|| self.let_bindings.get(&span).cloned());
         self.error(DiagnosticKind::CannotInfer {
             literal,
             binding,
@@ -920,6 +948,24 @@ impl Checker<'_> {
             at: span,
             regroup: None,
         })
+    }
+
+    /// The stage 1 E0050 diagnostic at `span` for a use that requires a known type of an open
+    /// `Any` variable.
+    pub(super) fn open_use_diagnostic(&self, span: Span) -> Diagnostic {
+        let literal = if self.source.text(span).starts_with('[') {
+            Literal::EmptyArray
+        } else {
+            Literal::None
+        };
+        DiagnosticKind::CannotInfer {
+            literal,
+            binding: None,
+            ty: None,
+            at: span,
+            regroup: None,
+        }
+        .into()
     }
 
     /// The help of the E0050 of `local` writes `payload` (`payload?` for a `None`, `[payload]`
@@ -1050,45 +1096,10 @@ impl Checker<'_> {
         })
     }
 
-    /// The open `let` of `local`, if it has one, closed at this first read or write: the type of
-    /// the local after it, which `ty` is when it has none.
-    pub(super) fn close_let(
-        &mut self,
-        name: Symbol,
-        local: tir::LocalId,
-        ty: Option<Type>,
-    ) -> Option<Type> {
-        if self.bridge.is_empty() {
-            return ty;
-        }
-        let Some(open) = self.bridge.remove(&local) else {
-            return ty;
-        };
-        let closed = self.settle_let(open);
-        if let Some(b) = self.lookup(name) {
-            b.ty = Some(closed);
-        }
-        self.body.locals[local.0].ty = closed;
-        Some(closed)
-    }
-
-    /// Closes the value of `open` as `close_open` closes the value of a `let` on `main`: each
-    /// open `Int` is `i64`.
-    pub(super) fn settle_let(&mut self, open: BridgeLet) -> Type {
-        debug_assert!(
-            self.table.unsettled_roots(open.ty).is_empty(),
-            "a PR 1 bridge entry should hold only Int roots"
-        );
-        let ty = self.table.default_open(open.ty);
-        self.unify(open.ty, ty);
-        ty
-    }
-
     /// Whether `span` is the whole value of a `let` without a type that binds a name. There an
-    /// integer literal keeps its variable open, as a join member does, until the first use of the
-    /// local (see `BridgeLet`).
+    /// open value keeps its variables open for later uses of the local.
     pub(super) fn open_let_value(&self, span: Span) -> bool {
-        matches!(self.body.let_init, Some((init, name, _, Some(_))) if init == span && name.as_str() != "_")
+        self.open_let_span == Some(span)
     }
 
     /// What the `let` whose whole initializer is at `span` writes before its type, if any.

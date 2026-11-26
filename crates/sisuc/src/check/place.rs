@@ -1198,7 +1198,6 @@ impl Checker<'_> {
         let (local, ty) = (b.local, b.ty);
         let shown = b.shown.clone();
         let cause = binding_cause(b);
-        let ty = self.close_let(name, local, ty);
         let ty = ty.map(|ty| self.resolve_local(ty));
         let ((held, forbidden), refused) = match cause {
             Some(cause) if change == Change::MutArg => ((None, None), Some(cause)),

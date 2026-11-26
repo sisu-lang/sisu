@@ -19,5 +19,5 @@ enum E6<T: I> {
 fn main() {
     let e6: E6<W6<i64>> = E6.End
     let g = E6.A(Wrap.X(e6))
-    print(g == e6)
+    print(g)
 }

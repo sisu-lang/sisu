@@ -24,7 +24,6 @@ pub(in crate::check) fn local_type(src: &str, function: &str, name: &str) -> Str
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn required_type_should_settle_the_local() {
     // GIVEN a `let` without a type and a later use under a required type
     // WHEN `sisu check` runs on each program
@@ -107,7 +106,6 @@ fn required_type_should_settle_the_local() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn printing_should_settle_nothing() {
     // GIVEN an open local passed to `dbg` or `print` before settling
     // WHEN `sisu check` runs on each program
@@ -132,7 +130,6 @@ fn printing_should_settle_nothing() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn copied_local_should_share_the_open_variable() {
     // GIVEN `let x = None`, then `let y = x`, then `let b: u8? = y`, then `print(b ?? 0)`
     // WHEN `sisu check` runs on it
@@ -144,7 +141,6 @@ fn copied_local_should_share_the_open_variable() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn later_use_should_settle_a_parameter() {
     // GIVEN `let x = none()`, then `print(x ?? 1)`
     // WHEN `sisu check` runs on it
@@ -154,7 +150,6 @@ fn later_use_should_settle_a_parameter() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn warning_should_read_the_settled_type() {
     judge_unused();
     // GIVEN a `let` whose variable settles after a `print` or an unused-value expression
@@ -321,7 +316,6 @@ fn closed_int_should_stay_rejected() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 #[expect(
     clippy::too_many_lines,
     reason = "parameterized table covering each join-member form in both orders"
@@ -668,7 +662,6 @@ fn join_member_should_settle_the_local() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn coalesce_should_not_close_its_left_side() {
     // GIVEN a coalesce whose left side is an open optional local, `None`, or a nested optional
     // WHEN `sisu check` runs on each program, with and without an expected type
@@ -720,7 +713,6 @@ fn coalesce_should_not_close_its_left_side() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 #[expect(
     clippy::too_many_lines,
     reason = "parameterized table covering each close site that leaves a local open"
@@ -879,7 +871,6 @@ fn close_should_keep_a_local_open() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn write_should_settle_the_local() {
     // GIVEN an open `let` settled by an assignment, a `push`, an element write, a field write, or
     //       a compound assignment through a field
@@ -947,7 +938,6 @@ fn write_should_settle_the_local() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn pattern_should_settle_the_scrutinee() {
     // GIVEN an open `let` as the scrutinee of a `match`, `if let`, `while let`, `let ... else`,
     //       or an or-pattern in either order
@@ -1021,7 +1011,6 @@ fn binding_pattern_should_settle_nothing() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn mut_argument_should_settle_its_place() {
     // GIVEN a generic function taking two `mut` parameters and an open local passed in either slot
     // WHEN `sisu check` runs on each program
@@ -1047,7 +1036,6 @@ fn mut_argument_should_settle_its_place() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn receiver_should_need_only_its_kind() {
     with_prelude();
     // GIVEN an open local whose receiver method, `for` loop, or generic extension needs only its
@@ -1107,7 +1095,6 @@ fn method_should_settle_an_int_receiver() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn optional_receiver_should_need_unwrapping() {
     // GIVEN `let x = None`, then a method call or field access on `x`
     // WHEN `sisu check` runs on each program
@@ -1149,7 +1136,6 @@ fn conversion_should_settle_an_int_to_i64() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn comparison_should_need_the_type_of_an_open_any() {
     // GIVEN an open `Any` local used in `==`, `<`, or a conversion to `any Display`
     // WHEN `sisu check` runs on each program
@@ -1187,7 +1173,6 @@ fn comparison_should_need_the_type_of_an_open_any() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn literal_should_take_f64_in_its_own_statement() {
     // GIVEN `let mut v = []`, `v.push(2.5)`, `v.push(7)`, `print(v[0])`
     // WHEN `sisu check` runs on it

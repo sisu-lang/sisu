@@ -1402,6 +1402,7 @@ pub(super) struct BoundObligation {
     pub(super) on: Type,
     pub(super) with: Vec<Type>,
     pub(super) call: Option<Span>,
+    pub(super) need_method: Option<Symbol>,
 }
 
 /// What the open form of a generic call needs (see `Checker::open_at`).
@@ -3112,17 +3113,41 @@ impl Checker<'_> {
                 .filter(|&i| misfits[i] || matches!(call.slots[i], Some(Err(_))))
                 .collect();
             // A member argument is checked with no rank first, so its rank walks it again: that
-            // walk checks its scrutinee once more. It must not report or bind a second time.
+            // walk checks its scrutinee once more. It must not report, bind, or leak open locals.
             let (snapshot, reports) = (self.table.snapshot(), self.diagnostics.mark());
+            let locals = self.body.locals.len();
+            let obligations = self.obligations.len();
+            let misfits = self.misfits.len();
+            let unused = self.unused_values.len();
+            let prints = self.deferred_prints.len();
+            let dbg_shown = self.dbg_shown.len();
+            let read_shown = self.read_shown.len();
+            let pending = self.pending.len();
+            let outer_waits = std::mem::take(&mut self.waits);
+            let outer_labeled = std::mem::take(&mut self.labeled_waits);
+            let outer_bindings = std::mem::take(&mut self.let_bindings);
+            let outer_open_let = self.open_let_span.take();
             let wait = (bad.iter()).all(|&i| self.sibling_waits(&args[i].value));
             self.table.rollback(snapshot);
             self.diagnostics.drop_since(reports);
+            self.body.locals.truncate(locals);
+            self.obligations.truncate(obligations);
+            self.misfits.truncate(misfits);
+            self.unused_values.truncate(unused);
+            self.deferred_prints.truncate(prints);
+            self.dbg_shown.truncate(dbg_shown);
+            self.read_shown.truncate(read_shown);
+            self.pending.truncate(pending);
+            self.waits = outer_waits;
+            self.labeled_waits = outer_labeled;
+            self.let_bindings = outer_bindings;
+            self.open_let_span = outer_open_let;
             if let Some(&before) = bad.first()
                 && wait
             {
                 for &(t, var) in decided.iter().filter(|&&(t, _)| !hushed[t]) {
                     let ty = self.table.resolve(var);
-                    if ty.holds_infer() && !self.table.reported_open(ty) {
+                    if self.table.holds_non_local(ty) && !self.table.reported_open_non_local(ty) {
                         let _ = self.report_waiting_calls(&call, sig, (t, ty, before));
                     }
                 }
@@ -3797,7 +3822,10 @@ impl Checker<'_> {
         // (`id({ b.opt(true) }) == o`). A method call that several methods answer waits for its
         // context to pick one, and a closed place keeps its own check.
         let value = block_value(e);
-        let member = expected == Expectation::Member
+        let open_let = expected == Expectation::None
+            && self.open_let_value(call.at)
+            && !call.slots.iter().any(|s| matches!(s, Some(Err(_))));
+        let member = (expected == Expectation::Member || open_let)
             && !self.body.closed_place
             && !filled.has_assoc()
             && (shaped(value)
@@ -3992,6 +4020,7 @@ impl Checker<'_> {
                 on: part,
                 with: resolved.clone(),
                 call: None,
+                need_method: None,
             });
             let snapshot = self.table.snapshot();
             self.table.obligation(part, id);
@@ -4462,6 +4491,7 @@ impl Checker<'_> {
                     on: var,
                     with: with.clone(),
                     call: None,
+                    need_method: None,
                 });
                 let snapshot = self.table.snapshot();
                 self.table.obligation(var, id);
@@ -4572,8 +4602,49 @@ impl Checker<'_> {
         decided: &[(usize, Type)],
         in_result: &[bool],
     ) {
+        if sig.params.contains(&None) || sig.ret.is_none() {
+            self.waits.remove(&super::wait_key(call.at));
+            return;
+        }
         let waits: Vec<(Type, OpenParam)> = (decided.iter())
-            .filter(|&&(t, var)| in_result[t] && self.table.resolve(var).holds_infer())
+            .filter(|&&(t, var)| {
+                if !in_result[t] || !self.table.resolve(var).holds_infer() {
+                    return false;
+                }
+                // An argument at a non-bare parameter (such as `Err("e")` at `Result<T, string>`)
+                // that already recorded its own wait reports instead of this outer call.
+                let mut roots = None;
+                let inner_waits = !self.waits.is_empty()
+                    && (call.slots.iter().zip(sig.params))
+                        .filter(|(_, param)| {
+                            param.is_some_and(|param| {
+                                names_outside_assoc(param, t)
+                                    && !matches!(param.kind(), TypeKind::Param(..))
+                            })
+                        })
+                        .filter_map(|(slot, _)| slot.as_ref()?.as_ref().ok())
+                        .map(|mut e| {
+                            while let tir::ExprKind::Dbg { operand, .. } = &e.kind {
+                                e = operand;
+                            }
+                            e
+                        })
+                        .any(|e| {
+                            self.waits
+                                .get(&super::wait_key(e.span))
+                                .is_some_and(|list| {
+                                    let outer_roots =
+                                        roots.get_or_insert_with(|| self.table.open_roots(var));
+                                    list.iter().any(|&(inner_var, _)| {
+                                        self.table
+                                            .open_roots(inner_var)
+                                            .iter()
+                                            .any(|r| outer_roots.contains(r))
+                                    })
+                                })
+                        });
+                !inner_waits
+            })
             .map(|&(t, var)| (var, OpenParam::of(sig, t)))
             .collect();
         if waits.is_empty() {
@@ -4602,7 +4673,12 @@ impl Checker<'_> {
         (decided, lone): (&[(usize, Type)], &[Lone]),
         (expected, met): (Expectation, Option<bool>),
     ) -> Result<(), Poisoned> {
-        if expected == Expectation::Member {
+        let open_let = expected == Expectation::None
+            && self.open_let_value(call.at)
+            && !sig.params.contains(&None)
+            && sig.ret.is_some()
+            && !call.slots.iter().any(|s| matches!(s, Some(Err(_))));
+        if expected == Expectation::Member || open_let {
             let in_result = result_names(sig);
             // A parameter that the result names and that is still open waits for the outer call.
             // That call reports it when it settles no type for it.
@@ -4621,15 +4697,22 @@ impl Checker<'_> {
                 }
                 let resolved = self.table.resolve(var);
                 if self.table.holds_non_local(resolved) {
-                    if self
-                        .report_waiting_calls(call, sig, (t, ty, usize::MAX))
-                        .is_none()
-                    {
-                        self.cannot_infer(sig, t);
+                    if self.table.reported_open_non_local(resolved) {
+                        if open_let {
+                            let reported = self.proof(call.at); // proof: quiet reader
+                            return Err(Poisoned::untyped(reported));
+                        }
+                        break;
                     }
+                    let reported = self
+                        .report_waiting_calls(call, sig, (t, ty, usize::MAX))
+                        .unwrap_or_else(|| self.cannot_infer(sig, t));
                     // One E0050 for the call: its other parameters report nothing more.
                     for &(_, var) in decided {
                         self.table.poison_non_local(var);
+                    }
+                    if open_let {
+                        return Err(Poisoned::untyped(reported));
                     }
                     break;
                 }
@@ -4748,13 +4831,18 @@ impl Checker<'_> {
         let waiting: Vec<Span> = labeled.chain(waiting).collect();
         let mut first = None;
         for span in waiting {
-            let Some(waits) = self.waits.remove(&super::wait_key(span)) else {
+            let key = super::wait_key(span);
+            let Some(mut waits) = self.waits.remove(&key) else {
                 continue;
             };
-            if let Some((_, open)) = waits.into_iter().find(|&(var, _)| holds(&self.table, var)) {
+            if let Some(pos) = waits.iter().position(|&(var, _)| holds(&self.table, var)) {
+                let (_, open) = waits.remove(pos);
                 // Each waiting call reports, as on `main`; the first is the call's report.
                 let reported = self.error(open.kind(true));
                 first.get_or_insert(reported);
+            }
+            if !waits.is_empty() {
+                self.waits.insert(key, waits);
             }
         }
         if first.is_some() {
@@ -4778,7 +4866,7 @@ impl Checker<'_> {
         }
         for &(t, var) in decided.iter().filter(|(t, _)| !quiet.contains(t)) {
             let ty = self.table.resolve(var);
-            if !ty.holds_infer() || self.table.reported_open(ty) {
+            if !self.table.holds_non_local(ty) || self.table.reported_open_non_local(ty) {
                 continue;
             }
             let waits = (call.slots.iter_mut().zip(sig.params))
@@ -4788,7 +4876,7 @@ impl Checker<'_> {
             if waits {
                 self.cannot_infer(sig, t);
                 for &(_, var) in decided {
-                    self.table.poison(var);
+                    self.table.poison_non_local(var);
                 }
                 return;
             }
@@ -4910,13 +4998,13 @@ impl Checker<'_> {
         }
         let wants: Vec<Option<Type>> = (call.mut_shapes.iter())
             .map(|&(i, _)| {
-                let ty = self.table.resolve(sig.params[i]?.subst(&with));
+                let ty = self.table.pick_type(sig.params[i]?.subst(&with));
                 (meets && !ty.holds_infer()).then_some(ty)
             })
             .collect();
         let decided: Vec<Option<Type>> = (with.iter().zip(&opened))
             .map(|(&ty, &open)| {
-                let ty = self.table.resolve(ty);
+                let ty = self.table.pick_type(ty);
                 (open && !ty.holds_infer()).then_some(ty)
             })
             .collect();
@@ -4929,7 +5017,13 @@ impl Checker<'_> {
             let (Some(pattern), Some(fit)) = (sig.params[i], fit) else {
                 continue;
             };
-            if shape.writes(fit) {
+            let write = self.table.resolve(shape.write);
+            if shape.writes(fit)
+                || (!shape.has_chain()
+                    && (write == fit
+                        || (write.holds_infer()
+                            && self.unify_use(write, fit, call.args[i].value.span).is_ok())))
+            {
                 call.mut_shapes.push((i, shape));
                 continue;
             }
@@ -5040,7 +5134,14 @@ impl Checker<'_> {
             };
             let Some(want) = want else { continue };
             let chain = shape.has_chain();
-            if !chain && (list.is_none() || shape.writes(want)) {
+            let write = self.table.resolve(shape.write);
+            if !chain
+                && (list.is_none()
+                    || shape.writes(want)
+                    || write == want
+                    || (write.holds_infer()
+                        && self.unify_use(write, want, args[i].value.span).is_ok()))
+            {
                 continue;
             }
             let reported = self.report_mut_type(&args[i].value, &shape, (site, i), (want, pattern));
@@ -5113,13 +5214,43 @@ impl Checker<'_> {
             if !args.iter().all(|&arg| self.known(bindings, arg).is_some()) {
                 continue;
             }
-            let ty =
-                bindings.found[i].expect("a parameter that a binding bound should have a type");
+            let ty = self.table.resolve(
+                bindings.found[i].expect("a parameter that a binding bound should have a type"),
+            );
             let with = early.with.get_or_insert_with(|| {
                 #[cfg(test)]
                 LISTED.set(LISTED.get() + bindings.found.len());
-                bindings.found.iter().map(|&t| listed(t)).collect()
+                bindings
+                    .found
+                    .iter()
+                    .map(|&t| self.table.resolve(listed(t)))
+                    .collect()
             });
+            let bound_args = self.subst_args(bound.args, with);
+            if ty.holds_infer() || bound_args.holds_infer() {
+                let wait_on = if ty.holds_infer() {
+                    ty
+                } else {
+                    *bound_args
+                        .get()
+                        .iter()
+                        .find(|t| t.holds_infer())
+                        .expect("open bound args should hold an infer variable")
+                };
+                let id = ObligationId(self.obligations.len());
+                self.obligations.push(BoundObligation {
+                    at: origin.get(i).unwrap_or(at),
+                    bound,
+                    on: ty,
+                    with: with.clone(),
+                    call: None,
+                    need_method: None,
+                });
+                let snapshot = self.table.snapshot();
+                self.table.obligation(wait_on, id);
+                self.keep_snapshot(snapshot);
+                continue;
+            }
             if let Err(reported) =
                 self.check_bound_of(origin.get(i).unwrap_or(at), ty, bound, with, None, None)
             {
@@ -5140,17 +5271,28 @@ impl Checker<'_> {
     /// `context` leaves unbound is not decided yet, as in `check_early`, and holds here. The work
     /// is one query for each bound of the callee.
     fn meets_bounds(&mut self, all: &[Bounds], owned: usize, context: &Bindings) -> bool {
-        let with: Vec<Type> = context.found.iter().map(|&t| listed(t)).collect();
+        let with: Vec<Type> = context
+            .found
+            .iter()
+            .map(|&t| self.table.default_open(listed(t)))
+            .collect();
         for (k, bounds) in all.iter().enumerate() {
             let Some(ty) = context.found[owned + k].filter(|&t| t != *REJECTED) else {
                 continue;
             };
+            let ty = self.table.default_open(ty);
+            if ty.holds_infer() {
+                continue;
+            }
             for bound in &bounds.list {
                 let args = bound.args.get();
                 if !args.iter().all(|&arg| self.known(context, arg).is_some()) {
                     continue;
                 }
                 let args = self.subst_args(bound.args, &with);
+                if args.holds_infer() {
+                    continue;
+                }
                 if !self.conforms(ty, bound.interface, args) {
                     return false;
                 }
@@ -5172,7 +5314,8 @@ impl Checker<'_> {
     }
 
     /// `Bindings::unify`, reporting at `at` each parameter it binds to a type that no type
-    /// parameter takes.
+    /// parameter takes. When an open variable in `value` or in an existing binding prevents pure
+    /// structural matching, unifies through the inference table.
     pub(super) fn bind_param(
         &mut self,
         call: &mut Inference<'_>,
@@ -5180,7 +5323,50 @@ impl Checker<'_> {
         value: Type,
         at: Span,
     ) -> bool {
-        let unified = call.bindings.unify(pattern, value);
+        let mut unified = call.bindings.unify(pattern, value);
+        if !unified
+            && (value.holds_infer()
+                || call
+                    .bindings
+                    .found
+                    .iter()
+                    .any(|ty| ty.is_some_and(Type::holds_infer)))
+        {
+            let mut opened = Vec::new();
+            let with: Vec<Type> = call
+                .bindings
+                .found
+                .iter()
+                .enumerate()
+                .map(|(i, ty)| {
+                    if let Some(ty) = ty {
+                        self.table.resolve(*ty)
+                    } else {
+                        let var = self.table.fresh(Kind::Any, at);
+                        opened.push((i, var));
+                        var
+                    }
+                })
+                .collect();
+            let filled = pattern.subst(&with);
+            if self.unify_use(filled, value, at).is_ok() {
+                for slot in &mut call.bindings.found {
+                    if let Some(ty) = slot
+                        && ty.holds_infer()
+                    {
+                        *ty = self.table.resolve(*ty);
+                    }
+                }
+                for (i, var) in opened {
+                    let resolved = self.table.resolve(var);
+                    if resolved != var {
+                        call.bindings.found[i] = Some(resolved);
+                        call.bindings.fresh.push(i);
+                    }
+                }
+                unified = true;
+            }
+        }
         self.report_fresh(call, at);
         unified
     }
@@ -5223,7 +5409,7 @@ impl Checker<'_> {
     /// `Two<_, string>`).
     fn known_context(&self, call: &Inference<'_>, want: Type) -> bool {
         let want = self.table.resolve(want);
-        !want.holds_infer()
+        !self.table.pick_type(want).holds_infer()
             || self.body.safe_call == Some(call.at)
                 && !matches!(want.kind(), TypeKind::Optional(_) | TypeKind::Infer(_))
             || self.body.late_argument == Some(call.at)

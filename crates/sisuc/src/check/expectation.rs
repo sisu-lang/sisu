@@ -198,7 +198,7 @@ impl Checker<'_> {
             Origin::Assigned { at, ty } => Some(MismatchOrigin::Assigned {
                 at,
                 name: self.source.text(at).to_string(),
-                ty: self.want_name(at, ty),
+                ty: self.want_name(at, self.table.default_open(ty)),
             }),
             Origin::Condition => Some(MismatchOrigin::Condition),
             Origin::Index => Some(MismatchOrigin::Index),
@@ -206,7 +206,7 @@ impl Checker<'_> {
             Origin::Inferred { at, param, ty } => Some(MismatchOrigin::Inferred {
                 at,
                 param: param.to_string(),
-                ty: self.type_name(ty),
+                ty: self.type_name(self.table.default_open(ty)),
             }),
         }
     }

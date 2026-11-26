@@ -696,17 +696,25 @@ impl Checker<'_> {
         taking: &[usize],
         hole: Option<Symbol>,
     ) -> Vec<Type> {
+        enum Lifted {
+            Ready(Type),
+            At(Place, Type),
+        }
         let optional =
             |c: &Self, ty: Type| matches!(c.table.resolve(ty).kind(), TypeKind::Optional(_));
-        // Each member's top, then its nested members: the candidate, the candidate with `?`
-        // added, and whether the member's own type is optional.
-        let mut found: Vec<(Type, Option<Type>, bool)> = Vec::new();
+        // Each member's top, then its nested members: the candidate, its lifted form (resolved
+        // lazily when another member is optional), and whether the member's own type is optional.
+        let mut found: Vec<(Type, Lifted, bool)> = Vec::new();
         for &i in taking {
             let member = &mut members[i];
             // A split member is one top: its part, which has no nested member.
             if let Place::Split { part, .. } = member.at {
                 let part = self.table.resolve(part);
-                found.push((part, Some(Type::optional(part)), optional(self, part)));
+                found.push((
+                    part,
+                    Lifted::Ready(Type::optional(part)),
+                    optional(self, part),
+                ));
                 continue;
             }
             let mut leaves = Vec::new();
@@ -720,34 +728,41 @@ impl Checker<'_> {
                 }
                 Err(poisoned) => leaves.extend(poisoned.ty.map(|ty| Leaf::new(member.label, ty))),
             }
+            let at = member.at;
+            let part = |at: Place, ty: Type| match at {
+                Place::Whole => Some(ty),
+                Place::Part { place, .. } => {
+                    let (place, ty) = (self.table.resolve(place), self.table.resolve(ty));
+                    hole.and_then(|hole| part_at(place, hole, ty))
+                }
+                Place::Split { part, .. } => Some(part),
+            };
             for (k, leaf) in leaves.into_iter().enumerate() {
-                let part = |ty: Type| match member.at {
-                    Place::Whole => Some(ty),
-                    Place::Part { place, .. } => {
-                        let (place, ty) = (self.table.resolve(place), self.table.resolve(ty));
-                        hole.and_then(|hole| part_at(place, hole, ty))
-                    }
-                    Place::Split { part, .. } => Some(part),
-                };
                 // A nested member that is no optional at an optional place converts at its top, as
                 // a top does: its part is then its own type (`1` in `[1]` at `[T?]` gives `i64`).
-                let lenient = || match member.at {
+                let lenient = || match at {
                     Place::Part { place, .. } if k > 0 => hole.and_then(|hole| {
                         let ty = self.table.resolve(leaf.around);
                         leaf_part(self.table.resolve(place), hole, ty, leaf.depth)
                     }),
                     _ => None,
                 };
-                let Some(around) = part(leaf.around).or_else(lenient) else {
+                let Some(around) = part(at, leaf.around).or_else(lenient) else {
                     continue;
                 };
                 // A top is optional by its part at `hole`. A nested member is optional by its own
                 // type or by a `Some` around it, as the leaf `x` of a branch `Some(x)`. The `?` of
                 // a top goes on its part, as `?` added at `[T]` has no part at `T`.
                 let (own, lifted) = if k == 0 {
-                    (optional(self, around), Some(Type::optional(around)))
+                    (
+                        optional(self, around),
+                        Lifted::Ready(Type::optional(around)),
+                    )
                 } else {
-                    (leaf.wrapped || optional(self, leaf.ty), part(leaf.lifted))
+                    (
+                        leaf.wrapped || optional(self, leaf.ty),
+                        Lifted::At(at, leaf.lifted),
+                    )
                 };
                 found.push((around, lifted, own));
             }
@@ -760,9 +775,17 @@ impl Checker<'_> {
                 candidates.push(ty);
             }
         };
-        for &(around, lifted, own) in &found {
+        for &(around, ref lifted, own) in &found {
             add(self, around);
             if optionals > usize::from(own) {
+                let lifted = match *lifted {
+                    Lifted::Ready(ty) | Lifted::At(Place::Whole, ty) => Some(ty),
+                    Lifted::At(Place::Part { place, .. }, ty) => {
+                        let (place, ty) = (self.table.resolve(place), self.table.resolve(ty));
+                        hole.and_then(|hole| part_at(place, hole, ty))
+                    }
+                    Lifted::At(Place::Split { part, .. }, _) => Some(part),
+                };
                 if let Some(lifted) = lifted {
                     add(self, lifted);
                 }
@@ -1358,7 +1381,7 @@ pub(super) fn waiting_call(table: &Table, e: &mut tir::Expr, ty: Type) -> bool {
         value_positions(e, &mut |inner| found = found || waits(table, inner, roots));
         found
     }
-    waits(table, e, &table.open_roots(ty))
+    waits(table, e, &table.non_local_open_roots(ty))
 }
 
 /// Puts `value` in place of the `None` that a held argument at `at` left in `e` (see

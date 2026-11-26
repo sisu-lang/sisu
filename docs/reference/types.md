@@ -85,7 +85,7 @@ fn main() {
 ```sisu
 fn main() {
     let b: u8 = 200
-    let n = 1000
+    let n: i64 = 1000
     print(n + b)               // error[E0032]
 }
 ```

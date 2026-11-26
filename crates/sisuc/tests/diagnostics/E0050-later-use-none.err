@@ -1,24 +1,8 @@
-error[E0050]: cannot infer the type of `[]`
-  --> E0050-later-use-none.sisu:10:22
-   |
-10 |     let mut failed = []
-   |                      ^^
-   |
-   = help: write the type: `let mut failed: [...] = []`
-
 error[E0033]: cannot find binding `nope`
   --> E0050-later-use-none.sisu:11:17
    |
 11 |     failed.push(nope)
    |                 ^^^^
-
-error[E0050]: cannot infer the type of `None`
-  --> E0050-later-use-none.sisu:16:20
-   |
-16 |     let mut best = None
-   |                    ^^^^
-   |
-   = help: write the type: `let mut best: ...? = None`
 
 error[E0033]: cannot find binding `nope`
   --> E0050-later-use-none.sisu:17:12
@@ -56,37 +40,11 @@ error[E0050]: cannot infer the type of `[]`
    |
    = help: write the type: `let open: [...] = []`
 
-error[E0050]: cannot infer the type of `[]`
-  --> E0050-later-use-none.sisu:39:18
+error[E0043]: expression has no value
+  --> E0050-later-use-none.sisu:45:23
    |
-39 |     let beside = []
-   |                  ^^
-   |
-   = help: write the type: `let beside: [...] = []`
-
-error[E0050]: cannot infer the type of `[]`
-  --> E0050-later-use-none.sisu:44:28
-   |
-44 |     let mut never_pushed = []
-   |                            ^^
-   |
-   = help: write the type: `let mut never_pushed: [...] = []`
-
-error[E0050]: cannot infer the type of `[]`
-  --> E0050-later-use-none.sisu:50:27
-   |
-50 |     let mut unit_pushed = []
-   |                           ^^
-   |
-   = help: write the type: `let mut unit_pushed: [...] = []`
-
-error[E0050]: cannot infer the type of `None`
-  --> E0050-later-use-none.sisu:56:23
-   |
-56 |     let mut stopped = None
-   |                       ^^^^
-   |
-   = help: write the type: `let mut stopped: ...? = None`
+45 |     never_pushed.push(panic("x"))
+   |                       ^^^^^^^^^^ never finishes
 
 error[E0043]: expression has no value
   --> E0050-later-use-none.sisu:57:15
@@ -94,27 +52,11 @@ error[E0043]: expression has no value
 57 |     stopped = panic("x")
    |               ^^^^^^^^^^ never finishes
 
-error[E0050]: cannot infer the type of `None`
-  --> E0050-later-use-none.sisu:63:21
-   |
-63 |     let mut mixed = None
-   |                     ^^^^
-   |
-   = help: write the type: `let mut mixed: ...? = None`
-
 error[E0033]: cannot find binding `nope`
   --> E0050-later-use-none.sisu:64:31
    |
 64 |     mixed = if c { 1 } else { nope }
    |                               ^^^^
-
-error[E0050]: cannot infer the type of `[]`
-  --> E0050-later-use-none.sisu:69:23
-   |
-69 |     let mut indexed = []
-   |                       ^^
-   |
-   = help: write the type: `let mut indexed: [...] = []`
 
 error[E0050]: cannot infer the type of `None`
   --> E0050-later-use-none.sisu:75:19
@@ -132,13 +74,16 @@ error[E0050]: cannot infer the type of `None`
    |
    = help: write the type: `let scrutinee: ...? = None`
 
-error[E0050]: cannot infer the type of `[]`
-  --> E0050-later-use-none.sisu:86:17
+error[E0032]: expected `i64?`, found `[_]`
+  --> E0050-later-use-none.sisu:87:26
    |
-86 |     let wrong = []
-   |                 ^^
+87 |     print(wants_optional(wrong))
+   |                          ^^^^^
    |
-   = help: write the type: `let wrong: [...] = []`
+  ::: E0050-later-use-none.sisu:5:22
+   |
+ 5 | fn wants_optional(p: i64?) -> i64 { 0 }
+   |                      ---- `wants_optional` declares `p` as `i64?`
 
 error[E0050]: cannot infer the type of `None`
   --> E0050-later-use-none.sisu:91:17
@@ -162,21 +107,21 @@ error[E0050]: cannot infer the type of `None`
    |
    = help: write the type: `let left: ...? = None`
 
-error[E0050]: cannot infer the type of `[]`
-   --> E0050-later-use-none.sisu:103:20
+error[E0032]: expected `[_]`, found `char`
+   --> E0050-later-use-none.sisu:104:12
     |
 103 |     let mut hold = []
-    |                    ^^
-    |
-    = help: write the type: `let mut hold: [...] = []`
+    |             ---- `hold` has the type `[_]`
+104 |     hold = 'x'
+    |            ^^^
 
-error[E0050]: cannot infer the type of `None`
-   --> E0050-later-use-none.sisu:108:23
+error[E0062]: `nothing` may be `None`
+   --> E0050-later-use-none.sisu:109:5
     |
-108 |     let mut nothing = None
-    |                       ^^^^
+109 |     nothing.push(1)
+    |     ^^^^^^^
     |
-    = help: write the type: `let mut nothing: ...? = None`
+    = help: unwrap it with `if let`, `let ... else` or `?? return`
 
 error[E0050]: cannot infer the type of `[]`
    --> E0050-later-use-none.sisu:113:17
@@ -208,53 +153,5 @@ error[E0050]: cannot infer the type of `[]`
     |
     = help: write the type: `let inner: [...] = []`
 
-error[E0050]: cannot infer the type of `None`
-   --> E0050-later-use-none.sisu:127:13
-    |
-127 |     let x = Option.None
-    |             ^^^^^^^^^^^
-    |
-    = help: write the type: `let x: string? = None`
-
-error[E0050]: cannot infer the type of `None`
-   --> E0050-later-use-none.sisu:132:17
-    |
-132 |     let mut y = Option.None
-    |                 ^^^^^^^^^^^
-    |
-    = help: write the type: `let mut y: f64? = None`
-
-error[E0050]: cannot infer the type of `None`
-   --> E0050-later-use-none.sisu:137:13
-    |
-137 |     let x = (Option.None)
-    |             ^^^^^^^^^^^^^
-    |
-    = help: write the type: `let x: string? = None`
-
-error[E0050]: cannot infer the type of `None`
-   --> E0050-later-use-none.sisu:142:17
-    |
-142 |     let mut y = (Option.None)
-    |                 ^^^^^^^^^^^^^
-    |
-    = help: write the type: `let mut y: f64? = None`
-
-error[E0050]: cannot infer `T` for `Opt.None`
-   --> E0050-later-use-none.sisu:147:13
-    |
-147 |     let x = Opt.None
-    |             ^^^^^^^^
-    |
-    = help: annotate the result, or write the type: `Opt<...>.None`
-
-error[E0050]: cannot infer `T` for `Opt.None`
-   --> E0050-later-use-none.sisu:152:17
-    |
-152 |     let mut y = Opt.None
-    |                 ^^^^^^^^
-    |
-    = help: annotate the result, or write the type: `Opt<...>.None`
-
-sisu: 33 errors
-sisu: for more on a code, run `sisu explain <code>`: E0032, E0033, E0043, E0050
+sisu: 20 errors
+sisu: for more on a code, run `sisu explain <code>`: E0032, E0033, E0043, E0050, E0062

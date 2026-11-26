@@ -382,6 +382,15 @@ impl Checker<'_> {
         if !can_convert(got) {
             return Err(checked);
         }
+        if self.table.default_open(got).holds_infer() {
+            let reported = if self.table.reported_open(got) {
+                self.proof(at) // proof: quiet reader
+            } else {
+                self.diagnostics.error(self.open_use_diagnostic(at))
+            };
+            self.table.poison(got);
+            return Ok((Err(Poisoned::untyped(reported)), true));
+        }
         if !self.conforms(got, interface, args) {
             let reported = self.error(self.not_conform(at, got, target, origin));
             return Ok((Err(Poisoned::untyped(reported)), true));
@@ -496,6 +505,7 @@ impl Checker<'_> {
         let open = from;
         let from = match from.kind() {
             TypeKind::Infer(_) => self.table.default_open(from),
+            _ if from.holds_infer() => self.table.default_open(from),
             _ => from,
         };
         if from.holds_infer() || !can_convert(from) || !self.conforms(from, interface, args) {

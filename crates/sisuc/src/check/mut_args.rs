@@ -85,7 +85,7 @@ pub(super) struct MutPart {
 /// The types of the place of a `mut` argument, for E0170.
 pub(super) struct PlaceShape {
     /// The type that the place stores.
-    write: Type,
+    pub(super) write: Type,
     /// The type that the place reads as: a `?.` of its root field makes it an optional.
     read: Type,
     chain: Option<Chain>,
@@ -555,21 +555,25 @@ impl Checker<'_> {
             .get(at)
             .map(|n| n.span)
             .filter(|span| !span.in_prelude());
+        let shape_write = self.table.default_open(shape.write);
+        let shape_read = self.table.default_open(shape.read);
+        let want = self.table.default_open(want);
+        let declared_as = self.table.default_open(declared_as);
         // A type that still names a parameter says nothing for a `?.` place, which no parameter
         // type fits: the place's own write type stands for the parameter's.
         let want = if shape.chain.is_some() && (want.has_param() || want.holds_hole()) {
-            shape.write
+            shape_write
         } else {
             want
         };
         let chain = shape.chain.as_ref().map(|chain| {
-            let label = if want == shape.write && want == shape.read {
+            let label = if want == shape_write && want == shape_read {
                 ChainLabel::NoPlace {
                     head: chain.name.clone(),
                 }
-            } else if want == shape.write {
+            } else if want == shape_write {
                 ChainLabel::WriteType
-            } else if want == shape.read {
+            } else if want == shape_read {
                 ChainLabel::WritesNone {
                     field: match &arg.kind {
                         ast::ExprKind::Field { name, .. } => name.name.to_string(),
@@ -594,7 +598,7 @@ impl Checker<'_> {
             });
             ChainForm { shown, label, help }
         });
-        let found = shape.read;
+        let found = shape_read;
         let promotes = chain.is_none()
             && !matches!(found.kind(), TypeKind::Optional(_))
             && matches!(want.kind(), TypeKind::Optional(_))
@@ -693,8 +697,14 @@ impl Checker<'_> {
             .map_err(Poisoned::untyped)?;
         let (want, have) =
             (self.mut_arg_types(want, &place, arg.value.span)).map_err(Poisoned::untyped)?;
-        if place.chain.is_some() || want != have {
-            let shape = place.shape(have);
+        if place.chain.is_some()
+            || (want != have && self.unify_use(have, want, arg.value.span).is_err())
+        {
+            if have.holds_infer() {
+                self.table.poison(have);
+            }
+            let shown_have = self.table.default_open(have);
+            let shape = place.shape(shown_have);
             let reported = self.report_mut_type(&arg.value, &shape, (site, at), (want, want));
             return mark((Err(Poisoned::untyped(reported)), true));
         }
@@ -953,7 +963,37 @@ impl Checker<'_> {
         let (Some(want), Some(got)) = (want, got) else {
             return true;
         };
-        want.holds_hole() || fits(want, got) || self.converts_to_any(got, want)
+        let (want, got) = (self.table.resolve(want), self.table.resolve(got));
+        if want.holds_hole()
+            || fits(want, got)
+            || fits(want, self.table.default_open(got))
+            || self.converts_to_any(got, want)
+        {
+            return true;
+        }
+        if want.holds_infer() {
+            let snapshot = self.table.snapshot();
+            let ok = self.conversion(got, want).is_some();
+            self.table.rollback(snapshot);
+            return ok;
+        }
+        false
+    }
+
+    fn kept_fits(&mut self, kept: &Kept, related: bool, want: Option<Type>) -> bool {
+        if related || kept.chain {
+            return false;
+        }
+        let (Some(have), Some(want)) = (kept.ty, want) else {
+            return false;
+        };
+        if have == want {
+            return true;
+        }
+        let snapshot = self.table.snapshot();
+        let ok = self.table.unify(have, want).is_some();
+        self.table.rollback(snapshot);
+        ok
     }
 
     /// What the report of the missing `mut` of `arg` offers. `check` is the check of the argument,
@@ -961,19 +1001,20 @@ impl Checker<'_> {
     /// context, and `want` the parameter's type. A fix or a help is offered only when following
     /// it gives a valid call.
     fn missing_fix(
-        &self,
+        &mut self,
         arg: &ast::Arg,
         check: Option<MarkCheck>,
         (related, want): (bool, Option<Type>),
     ) -> MissingFix {
-        let fits = |kept: &Kept| !related && !kept.chain && kept.ty.is_some() && kept.ty == want;
         match check {
             // A place of a call that failed before it checked its arguments: nothing is known.
             None if is_place(&arg.value) || self.is_self_place(&arg.value) => MissingFix::NoFix,
-            Some(MarkCheck::Place(kept)) if fits(&kept) => MissingFix::Add,
+            Some(MarkCheck::Place(kept)) if self.kept_fits(&kept, related, want) => MissingFix::Add,
             Some(MarkCheck::Failed | MarkCheck::Place(_)) => MissingFix::NoFix,
             Some(MarkCheck::NotPlace(NotPlace::Immutable(cause), kept)) => {
-                let fits = kept.as_ref().is_some_and(fits);
+                let fits = kept
+                    .as_ref()
+                    .is_some_and(|kept| self.kept_fits(kept, related, want));
                 match cause {
                     Immutable::Let { .. } | Immutable::Field { .. } if !fits => MissingFix::NoFix,
                     Immutable::Let { .. } => {

@@ -253,7 +253,11 @@ impl<'a> Checker<'_> {
         for (i, bounds) in bounds.iter().enumerate() {
             for &b in &bounds.list {
                 let args = self.subst_args(b.args, stands.get());
-                if !self.conforms(stands.get()[i], b.interface, args) {
+                let on = self.table.resolve(stands.get()[i]);
+                if on.holds_infer() || args.holds_infer() {
+                    continue;
+                }
+                if !self.conforms(on, b.interface, args) {
                     return Some((i, b));
                 }
             }
@@ -283,7 +287,7 @@ impl<'a> Checker<'_> {
 
     /// What a call of `method` needs of `ty`, the type that stands for a type parameter of its
     /// block.
-    fn block_need(&self, method: &str, ty: Type) -> BlockNeed {
+    pub(super) fn block_need(&self, method: &str, ty: Type) -> BlockNeed {
         BlockNeed {
             method: method.to_string(),
             stands: self.type_name(ty),

@@ -5384,7 +5384,6 @@ fn pick_should_read_a_closed_int_as_i64() {
 }
 
 #[test]
-#[ignore = "red until the switch task"]
 fn pick_under_an_open_any_should_report_once() {
     // GIVEN `let mut v = []` and `v.push(s.name())` where `s.name()` is ambiguous
     // WHEN `sisu check` runs on it

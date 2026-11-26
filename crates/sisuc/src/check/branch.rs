@@ -341,7 +341,8 @@ impl Checker<'_> {
             let expected = match expected {
                 Expectation::Required(want, _)
                     if whole
-                        && (self.lifted_whole(&members, want)
+                        && (self.bare_variable(want)
+                            || self.lifted_whole(&members, want)
                             || self.agreed_whole(&members, want)
                             || self.unit_whole(&members, want)) =>
                 {
@@ -488,6 +489,7 @@ impl Checker<'_> {
     ) -> Result<Type, Poisoned> {
         match expected {
             Expectation::Member | Expectation::Required(..) => return Ok(ty),
+            Expectation::None if self.open_let_value(whole) => return Ok(self.table.resolve(ty)),
             Expectation::None | Expectation::Poisoned => {}
         }
         let open_ty = self.table.resolve(ty);

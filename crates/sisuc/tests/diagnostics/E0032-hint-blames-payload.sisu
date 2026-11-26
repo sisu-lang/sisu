@@ -8,25 +8,25 @@ fn first<T>(xs: [T]) -> T {
 
 fn equal_to_first() {
     let b: u8 = 1
-    let ys = [1]
+    let ys: [i64] = [1]
     print(b == first(ys))
 }
 
 fn if_with_first() {
     let b: u8 = 1
     let c = true
-    let ys = [1]
+    let ys: [i64] = [1]
     print(if c { b } else { first(ys) })
 }
 
 fn coalesce_with_first() {
     let o: u8? = None
-    let ys = [1]
+    let ys: [i64] = [1]
     print(o ?? first(ys))
 }
 
 fn written_optional_first() {
-    let ys = [1]
+    let ys: [i64] = [1]
     let x: u8? = first(ys)
     print(x)
 }
@@ -44,7 +44,7 @@ fn written_optional_loop() {
 
 fn not_equal_to_first() {
     let v: u8 = 7
-    let ys = [1]
+    let ys: [i64] = [1]
     let x = v != first(ys)
     print(x)
 }
@@ -52,7 +52,7 @@ fn not_equal_to_first() {
 fn match_arm_first() {
     let v: u8 = 7
     let k = 1
-    let ys = [1]
+    let ys: [i64] = [1]
     let x = match k { 0 => v; _ => first(ys) }
     print(x)
 }
@@ -65,14 +65,14 @@ fn not_equal_to_loop() {
 
 fn equal_to_nested_first() {
     let v: u8 = 7
-    let ys = [1]
+    let ys: [i64] = [1]
     let x = v == first(first([ys]))
     print(x)
 }
 
 fn equal_to_wrapped_first() {
     let v: u8 = 7
-    let ys = [1]
+    let ys: [i64] = [1]
     let x = v == id(first(ys))
     print(x)
 }
@@ -91,7 +91,7 @@ fn equal_to_sum_loop() {
 
 fn mut_marker_missing() {
     let v: u8 = 7
-    let ys = [1]
+    let ys: [i64] = [1]
     let x = v == first(mut ys)
     print(x)
 }
@@ -103,14 +103,14 @@ fn optional_argument_under_written_optional() {
 }
 
 fn optional_element_in_array_argument() {
-    let q = 5
+    let q: i64 = 5
     let x: u8? = first([q, None])
     print(x)
 }
 
 fn optional_argument_beside_sibling() {
     let o: u8? = None
-    let q = 5
+    let q: i64 = 5
     let x = q == id(o)
     print(x)
 }

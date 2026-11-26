@@ -1,6 +1,5 @@
-//! A `let` without a type keeps the open `Int` variables of its value until the first use of
-//! its local. That use closes them as the `let` closes them on `main`. `None`, `[]` and their
-//! array fills stay on `main`'s path until the stage 2 switch.
+//! A `let` without a type keeps the open variables of its value until a settling use or the end
+//! of the body settles them.
 
 use super::joins::with_params;
 use super::*;
@@ -16,8 +15,8 @@ fn open_roots(c: &mut Checker<'_>, name: &str) -> usize {
 }
 
 #[test]
-fn let_without_a_type_should_keep_its_roots_open() {
-    let src = "fn t() {\n    let x = 1\n    let a = [0; 3]\n    print(x)\n    print(a)\n}\n";
+fn let_without_a_type_should_keep_its_roots_open_across_non_settling_reads() {
+    let src = "fn t() {\n    let x = 1\n    let a = [0; 3]\n    print(x)\n    print(a)\n    let _b: u8 = x\n    let _c: [u8] = a\n}\n";
     let block = {
         let full = format!("{src}fn probe() {{}}\nfn main() {{}}\n");
         let program = parse_ok(&full);
@@ -35,39 +34,45 @@ fn let_without_a_type_should_keep_its_roots_open() {
         for name in ["x", "a"] {
             assert_ne!(open_roots(c, name), 0, "`{name}` before its first read");
         }
-        // WHEN each local is read
+        // WHEN each local is read under no required type
         c.block_statements(&block, Expectation::None, &mut so_far, 4);
-        // THEN its type holds none
+        // THEN each local still holds its open root
         for name in ["x", "a"] {
-            assert_eq!(open_roots(c, name), 0, "`{name}` after its first read");
+            assert_ne!(open_roots(c, name), 0, "`{name}` after a non-settling read");
+        }
+        // WHEN a typed `let` settles each local to `u8`
+        c.block_statements(&block, Expectation::None, &mut so_far, 6);
+        // THEN its type holds no open root
+        for name in ["x", "a"] {
+            assert_eq!(open_roots(c, name), 0, "`{name}` after a settling read");
         }
     });
 }
 
 #[test]
-fn second_read_should_see_the_closed_type() {
+fn non_settling_read_should_keep_open_int_for_u8_not_f64() {
     // GIVEN a local whose `let` gives an integer, read once and then read under another type
     let rows = [
         (
-            "a read that wants no type",
+            "a read that wants no type leaves `u8` open",
             "fn main() {\n    let n = 7\n    print(n)\n    let _b: u8 = n\n}\n",
-            (4, 18),
+            vec![],
         ),
         (
-            "an integer division",
+            "an integer division rejects `f64`",
             "fn main() {\n    let n = 7\n    print(n / 2)\n    let _f: f64 = n\n}\n",
-            (4, 19),
+            vec![(Code::Mismatch, (4, 19))],
         ),
     ];
-    for (row, src, at) in rows {
+    for (row, src, expected) in rows {
         // WHEN it is checked
-        // THEN the second read sees `i64`, as on `main`: E0032 at that read
-        codes_row(row, src, &[(Code::Mismatch, at)]);
+        // THEN `u8` settles it and `f64` reports E0032
+        codes_row(row, src, &expected);
     }
 }
 
 #[test]
-fn local_that_no_type_reaches_should_report_as_on_main() {
+fn local_that_no_type_reaches_should_report_at_its_literal() {
     // GIVEN a `None` or a `[]` that a `let` without a type keeps
     let rows = [
         (
@@ -78,78 +83,82 @@ fn local_that_no_type_reaches_should_report_as_on_main() {
         (
             "a local pushed twice, with two types",
             "fn main() {\n    let mut pushed = []\n    pushed.push('a')\n    pushed.push(\"b\")\n    print(pushed.len())\n}\n",
-            vec![(Code::CannotInfer, (2, 22))],
+            vec![(Code::Mismatch, (4, 17))],
         ),
     ];
     for (row, src, expected) in rows {
         // WHEN it is checked
-        // THEN it gets the E0050 of `main` at its literal, and nothing else
+        // THEN the unread local gets E0050 and the conflicting second push gets E0032
         codes_row(row, src, &expected);
     }
 }
 
 #[test]
-fn first_write_should_see_the_closed_type() {
+fn first_write_should_settle_open_int_to_u8() {
     // GIVEN a local whose `let` gives an integer, first written with a `u8`, whole and at an
     // element
     let rows = [
         (
             "a write of the local",
             "fn main() {\n    let b: u8 = 3\n    let mut w = 1\n    w = b\n    print(w)\n}\n",
-            (4, 9),
         ),
         (
             "a write with the local at its root",
             "fn main() {\n    let b: u8 = 3\n    let mut a = [0; 3]\n    a[0] = b\n    print(a)\n}\n",
-            (4, 12),
         ),
     ];
-    for (row, src, at) in rows {
+    for (row, src) in rows {
         // WHEN it is checked
-        // THEN the write sees `i64`, as on `main`: E0032 at the written value
-        codes_row(row, src, &[(Code::Mismatch, at)]);
+        // THEN the write settles the open integer to `u8` with no error
+        codes_row(row, src, &[]);
     }
 }
 
 #[test]
-fn error_window_before_the_first_use_should_see_the_error_of_main() {
-    // GIVEN an E0050 that main writes at its `let`, before a check that reads the error count
+fn deferred_e0050_should_not_hide_later_checks() {
+    // GIVEN an unread `None` or `[]` whose E0050 reports at the end of the body
     let rows = [
         (
-            "an unread `None` in a `while` body: no W0011",
+            "an unread `None` in a `while` body: W0011 and E0050",
             "fn main() {\n    let i = 0\n    while i < 10 {\n        let _x = None\n    }\n}\n",
-            (4, 18),
+            vec![
+                (Code::UnchangedLoopCondition, (3, 11)),
+                (Code::CannotInfer, (4, 18)),
+            ],
         ),
         (
-            "an unread `[]` in a `while` body: no W0011",
+            "an unread `[]` in a `while` body: W0011 and E0050",
             "fn main() {\n    let i = 0\n    while i < 10 {\n        let _x = []\n    }\n}\n",
-            (4, 18),
+            vec![
+                (Code::UnchangedLoopCondition, (3, 11)),
+                (Code::CannotInfer, (4, 18)),
+            ],
         ),
         (
-            "a `None` before the `get` of a string: no E0032",
+            "a `None` before the `get` of a string: E0050 and E0032",
             "fn main() {\n    let w = None\n    let s = \"abc\"\n    print(s.get(None))\n}\n",
-            (2, 13),
+            vec![(Code::CannotInfer, (2, 13)), (Code::Mismatch, (4, 17))],
         ),
         (
-            "a `[]` before the `get` of a string: no E0032",
+            "a `[]` before the `get` of a string: E0050 and E0032",
             "fn main() {\n    let w = []\n    let s = \"abc\"\n    print(s.get([]))\n}\n",
-            (2, 13),
+            vec![(Code::CannotInfer, (2, 13)), (Code::Mismatch, (4, 17))],
         ),
         (
-            "a fill of `None` before the `get` of a string: no E0032",
+            "a fill of `None` before the `get` of a string: E0050 and E0032",
             "fn main() {\n    let w = [None; 2]\n    let s = \"abc\"\n    print(s.get(None))\n}\n",
-            (2, 14),
+            vec![(Code::CannotInfer, (2, 14)), (Code::Mismatch, (4, 17))],
         ),
         (
-            "a `None` in the argument of the `get` of a string: no E0032",
+            "a `None` in the argument of the `get` of a string: E0050 and E0032",
             "fn main() {\n    let s = \"abc\"\n    print(s.get({\n        let _z = None\n        None\n    }))\n}\n",
-            (4, 18),
+            vec![(Code::Mismatch, (3, 17)), (Code::CannotInfer, (4, 18))],
         ),
     ];
-    for (row, src, at) in rows {
+    for (row, src, expected) in rows {
         // WHEN it is checked
-        // THEN the check sees the error, as on `main`: the E0050 is the only diagnostic
-        codes_row(row, src, &[(Code::CannotInfer, at)]);
+        // THEN both the deferred E0050 and the check on the surrounding code report
+        codes_row(row, src, &expected);
     }
 }
 
@@ -172,53 +181,57 @@ fn coalesce_default_with_an_open_let_should_give_no_fix() {
 }
 
 #[test]
-fn is_none_on_an_uninferred_local_should_keep_later_use_help() {
-    // GIVEN an uninferred `None` local first read in an `is None` test, then assigned `Some(n)`
+fn is_none_on_an_open_local_should_settle_from_later_write() {
+    // GIVEN an open `None` local first read in an `is None` test, then assigned `Some(n)`
     let src = "fn main() {\n    let mut best = None\n    for n in [3, 1, 2] {\n        if best is None {\n            best = Some(n)\n        }\n    }\n    print(best)\n}\n";
     // WHEN it is checked
+    // THEN `best` settles to `i64?`, so only E0045 and W0015 report
     codes_row(
         "is6",
         src,
-        &[(Code::CannotInfer, (2, 20)), (Code::IsTestsNone, (4, 12))],
+        &[
+            (Code::IsTestsNone, (4, 12)),
+            (Code::PrintsOptional, (8, 11)),
+        ],
     );
-    // THEN the E0050 keeps the `i64?` type that the later write gives
-    let ds = diags(src);
-    let expected: Diagnostic = DiagnosticKind::CannotInfer {
-        literal: Literal::None,
-        binding: Some("mut best".to_string()),
-        ty: Some("i64?".to_string()),
-        at: ds[0].span(),
-        regroup: None,
-    }
-    .into();
-    assert_eq!(ds[0], expected);
 }
 
 #[test]
-fn generic_call_with_uninferred_let_in_branch_should_report_once() {
+fn generic_call_with_open_let_in_branch_should_infer() {
     // GIVEN a generic call whose branch argument holds `let acc = []`
     let src = "fn first<T>(xs: [T], d: T) -> T { d }\nfn main() {\n    let c = true\n    print(first(if c {\n        let acc = []\n        acc\n    } else {\n        []\n    }, \"x\"))\n}\n";
     // WHEN it is checked
-    // THEN it reports one E0050 at the `[]`, not two
-    codes_row("d2", src, &[(Code::CannotInfer, (5, 19))]);
+    // THEN `acc` settles to `[string]` from `"x"` with no error
+    codes_row("d2", src, &[]);
 }
 
 #[test]
-fn unread_uninferred_let_in_some_branch_should_suppress_print_warning() {
+fn unread_open_let_in_some_branch_should_report_both_e0050_and_w0015() {
     // GIVEN `Some` around a branch that holds an unread `let z = []`
     let src = "fn main() {\n    let c = true\n    let v = Some(if c {\n        let z = []\n        1\n    } else {\n        2\n    })\n    print(v)\n}\n";
     // WHEN it is checked
-    // THEN the failed `let` poisons the branch, so `print(v)` gives no W0015
-    codes_row("a3", src, &[(Code::CannotInfer, (4, 17))]);
+    // THEN `v` types as `i64?`, giving W0015 alongside the deferred E0050
+    codes_row(
+        "a3",
+        src,
+        &[
+            (Code::CannotInfer, (4, 17)),
+            (Code::PrintsOptional, (9, 11)),
+        ],
+    );
 }
 
 #[test]
-fn unread_uninferred_let_in_branch_should_poison_generic_call() {
+fn unread_open_let_in_branch_should_keep_branch_mismatch() {
     // GIVEN a generic call whose branch holds an unread `let z = None`
     let src = "fn pick<T>(a: T, b: T) -> T { a }\nfn main() {\n    let r: i64 = pick(if true { let z = None\n        1 } else { \"b\" }, 1)\n}\n";
     // WHEN it is checked
-    // THEN the failed `let` poisons the branch, so the call gives no E0032
-    codes_row("s6", src, &[(Code::CannotInfer, (3, 41))]);
+    // THEN the deferred E0050 does not hide the branch E0032 at `"b"`
+    codes_row(
+        "s6",
+        src,
+        &[(Code::CannotInfer, (3, 41)), (Code::Mismatch, (4, 20))],
+    );
 }
 
 #[test]

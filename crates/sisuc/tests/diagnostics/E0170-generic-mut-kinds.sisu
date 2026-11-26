@@ -68,7 +68,7 @@ fn main() {
     let mut a: any Source<i64> = Box1(n: 1)
     let mut o: any Other<i64> = Box1(n: 2)
     let mut n = 5
-    let mut ys = [1]
+    let mut ys: [i64] = [1]
     print(fs(mut s))
     print(fe(mut e))
     print(fa(mut a))

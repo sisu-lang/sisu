@@ -112,6 +112,17 @@ pub(super) struct Unsettled {
     pub(super) origin: Span,
 }
 
+/// The conflict when a settling use at `at` disagrees with the type of an inference variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct UseConflict {
+    /// The variable root whose type disagreed with the use.
+    pub(super) var: InferId,
+    /// Where the disagreeing use is written.
+    pub(super) at: Span,
+    /// The type that the use wanted or supplied at `var`.
+    pub(super) ty: Type,
+}
+
 struct Slot {
     /// The next variable of the set, in a circle: two sets join by swapping one `next` of each.
     next: u32,
@@ -259,13 +270,19 @@ struct LocalMemo {
     log: Vec<(Type, Option<LocalEntry>)>,
 }
 
-/// A cached `holds_local` answer for one interned type, valid while its read range stays unchanged.
+/// A cached open-variable flags answer for one interned type, valid while its read range stays
+/// unchanged.
 #[derive(Clone, Copy)]
 struct LocalEntry {
-    holds: bool,
+    flags: u8,
     reads: Reads,
     made: usize,
 }
+
+const OPEN_LOCAL: u8 = 1;
+const OPEN_NON_LOCAL: u8 = 2;
+const OPEN_NON_LOCAL_ANY: u8 = 4;
+const OPEN_LOCAL_ANY: u8 = 8;
 
 /// A rebuilt type of `Table::rebuilt`: the ids of the variables that its rebuild read, and the
 /// count of changes when it was made.
@@ -375,51 +392,74 @@ impl Table {
 
     /// Whether `ty` holds an open root that belongs to a local (`of_local`).
     pub(super) fn holds_local(&self, ty: Type) -> bool {
-        if !ty.holds_infer() {
-            return false;
-        }
-        let mut memo = self.local_holds.borrow_mut();
-        self.holds_local_in(ty, &mut memo).0
+        (self.open_flags(ty) & OPEN_LOCAL) != 0
     }
 
-    fn holds_local_in(&self, ty: Type, memo: &mut LocalMemo) -> (bool, Option<Reads>) {
+    /// Whether `ty` holds an open root that does not belong to a local.
+    pub(super) fn holds_non_local(&self, ty: Type) -> bool {
+        (self.open_flags(ty) & OPEN_NON_LOCAL) != 0
+    }
+
+    /// Whether `ty` holds an unpoisoned open `Any` root that belongs to a local.
+    pub(super) fn holds_local_any(&self, ty: Type) -> bool {
+        (self.open_flags(ty) & OPEN_LOCAL_ANY) != 0
+    }
+
+    /// Whether `ty` holds an unpoisoned open `Any` root that does not belong to a local.
+    fn holds_non_local_any(&self, ty: Type) -> bool {
+        (self.open_flags(ty) & OPEN_NON_LOCAL_ANY) != 0
+    }
+
+    fn open_flags(&self, ty: Type) -> u8 {
         if !ty.holds_infer() {
-            return (false, None);
+            return 0;
+        }
+        let mut memo = self.local_holds.borrow_mut();
+        self.open_flags_in(ty, &mut memo).0
+    }
+
+    fn open_flags_in(&self, ty: Type, memo: &mut LocalMemo) -> (u8, Option<Reads>) {
+        if !ty.holds_infer() {
+            return (0, None);
         }
         #[cfg(test)]
         HOLDS_LOCAL_STEPS.set(HOLDS_LOCAL_STEPS.get() + 1);
         if let Some(&entry) = memo.map.get(&ty)
             && self.sets.newest(entry.reads.lo, entry.reads.hi) <= entry.made
         {
-            return (entry.holds, Some(entry.reads));
+            return (entry.flags, Some(entry.reads));
         }
-        let (holds, reads) = ensure_stack(|| match ty.kind() {
+        let (flags, reads) = ensure_stack(|| match ty.kind() {
             TypeKind::Infer(id) => {
                 let root = self.find(id.0);
                 let known = self.sets.root(root);
-                let (holds, reads) = match known.bound {
-                    Some(bound) => self.holds_local_in(bound, memo),
-                    None => (known.of_local, None),
+                let (flags, reads) = if let Some(bound) = known.bound {
+                    self.open_flags_in(bound, memo)
+                } else {
+                    let flags = if known.of_local {
+                        if known.kind == Kind::Any && !known.poisoned {
+                            OPEN_LOCAL | OPEN_LOCAL_ANY
+                        } else {
+                            OPEN_LOCAL
+                        }
+                    } else if known.kind == Kind::Any && !known.poisoned {
+                        OPEN_NON_LOCAL | OPEN_NON_LOCAL_ANY
+                    } else {
+                        OPEN_NON_LOCAL
+                    };
+                    (flags, None)
                 };
-                (holds, Reads::or(Some(Reads::of(root)), reads))
+                (flags, Reads::or(Some(Reads::of(root)), reads))
             }
-            TypeKind::Array(inner) | TypeKind::Optional(inner) => self.holds_local_in(inner, memo),
+            TypeKind::Array(inner) | TypeKind::Optional(inner) => self.open_flags_in(inner, memo),
             TypeKind::Class(_, args)
             | TypeKind::Struct(_, args)
             | TypeKind::Enum(_, args)
-            | TypeKind::Any(_, args) => self.holds_local_args(args, memo),
+            | TypeKind::Any(_, args) => self.open_flags_args(args, memo),
             TypeKind::Assoc(base, _, args, _) => {
-                let (holds, base_reads) = self.holds_local_in(base, memo);
-                if holds {
-                    (true, base_reads)
-                } else {
-                    let (arg_holds, arg_reads) = self.holds_local_args(args, memo);
-                    if arg_holds {
-                        (true, arg_reads)
-                    } else {
-                        (false, Reads::or(base_reads, arg_reads))
-                    }
-                }
+                let (base_flags, base_reads) = self.open_flags_in(base, memo);
+                let (arg_flags, arg_reads) = self.open_flags_args(args, memo);
+                (base_flags | arg_flags, Reads::or(base_reads, arg_reads))
             }
             TypeKind::I64
             | TypeKind::U8
@@ -429,32 +469,30 @@ impl Table {
             | TypeKind::String
             | TypeKind::Unit
             | TypeKind::Never
-            | TypeKind::Param(..) => (false, None),
+            | TypeKind::Param(..) => (0, None),
         });
         if let Some(reads) = reads {
             let made = self.sets.changes();
-            let was = memo.map.insert(ty, LocalEntry { holds, reads, made });
+            let was = memo.map.insert(ty, LocalEntry { flags, reads, made });
             if self.open.get() > 0 {
                 memo.log.push((ty, was));
             }
         }
-        (holds, reads)
+        (flags, reads)
     }
 
-    fn holds_local_args(&self, args: TypeArgs, memo: &mut LocalMemo) -> (bool, Option<Reads>) {
+    fn open_flags_args(&self, args: TypeArgs, memo: &mut LocalMemo) -> (u8, Option<Reads>) {
         if !args.holds_infer() {
-            return (false, None);
+            return (0, None);
         }
+        let mut flags = 0_u8;
         let mut reads = None;
         for &arg in args.get() {
-            let (holds, read) = self.holds_local_in(arg, memo);
-            if holds {
-                // One matching argument alone proves the answer while its own reads stay unchanged.
-                return (true, read);
-            }
+            let (arg_flags, read) = self.open_flags_in(arg, memo);
+            flags |= arg_flags;
             reads = Reads::or(reads, read);
         }
-        (false, reads)
+        (flags, reads)
     }
 
     /// Whether `ty` resolves directly to a closed `Int` root (`Kind::Integer`).
@@ -464,6 +502,35 @@ impl Table {
         } else {
             false
         }
+    }
+
+    /// Whether `ty` resolves directly to an open inference variable of any kind.
+    pub(super) fn is_open_var(&self, ty: Type) -> bool {
+        matches!(self.shallow(ty).kind(), TypeKind::Infer(_))
+    }
+
+    /// Whether `ty` resolves directly to an open `Any` variable.
+    pub(super) fn is_open_any(&self, ty: Type) -> bool {
+        matches!(
+            self.shallow(ty).kind(),
+            TypeKind::Infer(id) if self.sets.root(id.0).kind == Kind::Any
+        )
+    }
+
+    /// How many variables this table has allocated so far.
+    pub(super) fn var_count(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Whether any `Any` variable created at or after `since` is still open and unpoisoned.
+    pub(super) fn has_unsettled_since(&self, since: usize) -> bool {
+        (since..self.slots.len()).any(|id| {
+            let root = self.find(
+                u32::try_from(id).expect("a table should not hold more than u32::MAX variables"),
+            );
+            let known = self.sets.root(root);
+            known.bound.is_none() && known.kind == Kind::Any && !known.poisoned
+        })
     }
 
     /// `resolve`, with each closed `Int` read as `i64` and each other open root kept.
@@ -708,13 +775,6 @@ impl Table {
         self.rebuild(ty, Open::DefaultNonLocal)
     }
 
-    /// Whether `ty` holds an open root that does not belong to a local.
-    pub(super) fn holds_non_local(&self, ty: Type) -> bool {
-        self.open_roots(ty)
-            .into_iter()
-            .any(|root| !self.sets.root(root).of_local)
-    }
-
     /// `resolve`, with each open variable as one stand-in for its kind: two types that differ only
     /// in their open variables of one kind give one key. A join tests one candidate per key. A
     /// key is no type to use: its stand-ins name no variable of the table.
@@ -728,16 +788,29 @@ impl Table {
     /// snapshot they stay queued until `keep` returns them.
     #[must_use = "a check that was waiting for a type must be reported"]
     pub(super) fn unify(&mut self, a: Type, b: Type) -> Option<Vec<Waiting>> {
+        self.unify_use(a, b, Span::new(0, 0)).ok()
+    }
+
+    /// `unify` for a settling use at `at`. On failure, returns the `UseConflict` when an inference
+    /// variable disagreed with a type, or `None` when two concrete types disagreed directly.
+    #[must_use = "a check that was waiting for a type must be reported"]
+    pub(super) fn unify_use(
+        &mut self,
+        a: Type,
+        b: Type,
+        at: Span,
+    ) -> Result<Vec<Waiting>, Option<UseConflict>> {
         // Two types with no variable unify only when they are one type: no snapshot is needed.
         if !a.holds_infer() && !b.holds_infer() {
-            return (a == b).then(Vec::new);
+            return if a == b { Ok(Vec::new()) } else { Err(None) };
         }
         let snapshot = self.snapshot();
-        if self.unify_pairs(a, b) {
-            Some(self.keep(snapshot))
-        } else {
-            self.rollback(snapshot);
-            None
+        match self.unify_pairs(a, b, at) {
+            Ok(()) => Ok(self.keep(snapshot)),
+            Err(conflict) => {
+                self.rollback(snapshot);
+                Err(conflict)
+            }
         }
     }
 
@@ -907,8 +980,20 @@ impl Table {
         }
     }
 
+    /// Each open `Any` variable in `ty` reports nothing more.
+    pub(super) fn poison_any(&mut self, ty: Type) {
+        for root in self.open_roots(ty) {
+            if self.sets.root(root).kind == Kind::Any {
+                self.poison_root(root);
+            }
+        }
+    }
+
     /// Each non-local variable in `ty` reports nothing more.
     pub(super) fn poison_non_local(&mut self, ty: Type) {
+        if !self.holds_non_local(ty) {
+            return;
+        }
         for root in self.open_roots(ty) {
             if !self.sets.root(root).of_local {
                 self.poison_root(root);
@@ -916,19 +1001,11 @@ impl Table {
         }
     }
 
-    /// The roots of the open `Any` variables in `ty` that no failed use reached: those that
-    /// `unsettled` would report.
-    pub(super) fn unsettled_roots(&self, ty: Type) -> Vec<u32> {
-        let mut roots = self.open_roots(ty);
-        roots.retain(|&root| {
-            let known = self.sets.root(root);
-            known.kind == Kind::Any && !known.poisoned
-        });
-        roots
-    }
-
     /// `unsettled_roots`, excluding variables that belong to an open local.
     pub(super) fn unsettled_non_local_roots(&self, ty: Type) -> Vec<u32> {
+        if !self.holds_non_local_any(ty) {
+            return Vec::new();
+        }
         let mut roots = self.open_roots(ty);
         roots.retain(|&root| {
             let known = self.sets.root(root);
@@ -947,7 +1024,38 @@ impl Table {
 
     /// `unsettled`, excluding variables that belong to an open local.
     pub(super) fn unsettled_non_local(&mut self, ty: Type) -> Vec<Unsettled> {
+        if !self.holds_non_local_any(ty) {
+            return Vec::new();
+        }
         self.collect_unsettled(ty, true)
+    }
+
+    /// Returns the first source of each unsettled `Any` variable on an open local that
+    /// `write_back_all` did not visit, in source order. A failed expression can drop its TIR
+    /// subtree before write-back. Each returned variable is poisoned so that it reports once.
+    pub(super) fn drain_unsettled_locals(&mut self) -> Vec<Unsettled> {
+        let mut found = Vec::new();
+        let count = u32::try_from(self.slots.len()).expect("variable count should fit in u32");
+        for id in 0..count {
+            let root = self.find(id);
+            if root != id {
+                continue;
+            }
+            let known = self.sets.root(root);
+            if known.bound.is_none()
+                && known.kind == Kind::Any
+                && known.of_local
+                && !known.poisoned
+                && !known.reported
+            {
+                found.push(Unsettled {
+                    origin: self.first_origin(root),
+                });
+                self.poison_root(root);
+            }
+        }
+        found.sort_by_key(|unsettled| unsettled.origin.start());
+        found
     }
 
     fn collect_unsettled(&mut self, ty: Type, skip_local: bool) -> Vec<Unsettled> {
@@ -967,6 +1075,9 @@ impl Table {
 
     /// The roots of the open non-local variables in `ty`, each once, in walk order.
     pub(super) fn non_local_open_roots(&self, ty: Type) -> Vec<u32> {
+        if !self.holds_non_local(ty) {
+            return Vec::new();
+        }
         let mut roots = self.open_roots(ty);
         roots.retain(|&root| !self.sets.root(root).of_local);
         roots
@@ -981,6 +1092,9 @@ impl Table {
 
     /// Whether `ty` holds at least one non-local open variable and each one is poisoned.
     pub(super) fn reported_open_non_local(&self, ty: Type) -> bool {
+        if !self.holds_non_local(ty) {
+            return false;
+        }
         let roots = self.non_local_open_roots(ty);
         !roots.is_empty() && (roots.iter()).all(|&root| self.sets.root(root).poisoned)
     }
@@ -1231,27 +1345,53 @@ impl Table {
 
     /// Whether `left` and `right` unify, by the pairs of their parts. A pair is met once, and a
     /// failure leaves what it did to the caller's rollback.
-    fn unify_pairs(&mut self, left: Type, right: Type) -> bool {
+    fn unify_pairs(
+        &mut self,
+        left: Type,
+        right: Type,
+        at: Span,
+    ) -> Result<(), Option<UseConflict>> {
         let (mut work, mut met) = (vec![(left, right)], FxHashSet::default());
-        while let Some((left, right)) = work.pop() {
-            let (left, right) = (self.shallow(left), self.shallow(right));
+        while let Some((raw_left, raw_right)) = work.pop() {
+            let (left, right) = (self.shallow(raw_left), self.shallow(raw_right));
             if left == right {
                 continue;
             }
             // A type with no variable is equal to another only when it is the same type.
             if !left.holds_infer() && !right.holds_infer() {
-                return false;
+                let conflict = match (raw_left.kind(), raw_right.kind()) {
+                    (TypeKind::Infer(id), _) => Some(UseConflict {
+                        var: InferId(self.find(id.0)),
+                        at,
+                        ty: right,
+                    }),
+                    (_, TypeKind::Infer(id)) => Some(UseConflict {
+                        var: InferId(self.find(id.0)),
+                        at,
+                        ty: left,
+                    }),
+                    _ => None,
+                };
+                return Err(conflict);
             }
             match (left.kind(), right.kind()) {
                 (TypeKind::Infer(x), TypeKind::Infer(y)) => self.union(x.0, y.0),
                 (TypeKind::Infer(var), _) => {
                     if !self.bind(var.0, right) {
-                        return false;
+                        return Err(Some(UseConflict {
+                            var,
+                            at,
+                            ty: self.resolve(right),
+                        }));
                     }
                 }
                 (_, TypeKind::Infer(var)) => {
                     if !self.bind(var.0, left) {
-                        return false;
+                        return Err(Some(UseConflict {
+                            var,
+                            at,
+                            ty: self.resolve(left),
+                        }));
                     }
                 }
                 _ if !met.insert((left, right)) => {}
@@ -1261,22 +1401,22 @@ impl Table {
                 }
                 (TypeKind::Class(from, ours), TypeKind::Class(to, theirs)) if from == to => {
                     if !pair_args(&mut work, ours, theirs) {
-                        return false;
+                        return Err(None);
                     }
                 }
                 (TypeKind::Struct(from, ours), TypeKind::Struct(to, theirs)) if from == to => {
                     if !pair_args(&mut work, ours, theirs) {
-                        return false;
+                        return Err(None);
                     }
                 }
                 (TypeKind::Enum(from, ours), TypeKind::Enum(to, theirs)) if from == to => {
                     if !pair_args(&mut work, ours, theirs) {
-                        return false;
+                        return Err(None);
                     }
                 }
                 (TypeKind::Any(from, ours), TypeKind::Any(to, theirs)) if from == to => {
                     if !pair_args(&mut work, ours, theirs) {
-                        return false;
+                        return Err(None);
                     }
                 }
                 (
@@ -1285,13 +1425,13 @@ impl Table {
                 ) if from == to && place == other => {
                     work.push((ours, theirs));
                     if !pair_args(&mut work, our_args, their_args) {
-                        return false;
+                        return Err(None);
                     }
                 }
-                _ => return false,
+                _ => return Err(None),
             }
         }
-        true
+        Ok(())
     }
 
     /// Puts the open roots `x` and `y` in one set. A closed `Int` wins over `Int`, and `Int` wins
@@ -1653,7 +1793,12 @@ impl Checker<'_> {
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return;
         }
-        let (at, bound, on) = (obligation.at, obligation.bound, obligation.on);
+        let (at, bound, on, need_method) = (
+            obligation.at,
+            obligation.bound,
+            obligation.on,
+            obligation.need_method,
+        );
         let with: Vec<Type> = (obligation.with.iter())
             .map(|&t| self.table.resolve(t))
             .collect();
@@ -1665,8 +1810,9 @@ impl Checker<'_> {
             return;
         }
         let ty = self.table.resolve(on);
+        let need = need_method.map(|method| self.block_need(method.as_str(), ty));
         // A bound that fails is reported here; the call keeps its type.
-        let _ = self.check_bound_of(at, ty, bound, &with, None, None);
+        let _ = self.check_bound_of(at, ty, bound, &with, need, None);
     }
 
     /// Checks each obligation that still waits when the function ends, with each open `Int` as
@@ -1677,19 +1823,21 @@ impl Checker<'_> {
             let Some(obligation) = self.obligations.get(id.0) else {
                 continue;
             };
-            let (at, bound) = (obligation.at, obligation.bound);
+            let (at, bound, need_method) =
+                (obligation.at, obligation.bound, obligation.need_method);
             let stale = obligation.call.is_some_and(|call| self.table.settled(call));
-            if stale || self.table.resolve(obligation.on).holds_infer() {
+            let ty = self.table.default_open(obligation.on);
+            if stale || ty.holds_infer() || self.table.reported_open(obligation.on) {
                 continue;
             }
-            let ty = self.table.default_open(obligation.on);
             let with: Vec<Type> = (obligation.with.iter())
                 .map(|&t| self.table.default_open(t))
                 .collect();
             if self.subst_args(bound.args, &with).holds_infer() {
                 continue;
             }
-            let _ = self.check_bound_of(at, ty, bound, &with, None, None);
+            let need = need_method.map(|method| self.block_need(method.as_str(), ty));
+            let _ = self.check_bound_of(at, ty, bound, &with, need, None);
         }
     }
 
@@ -1697,13 +1845,22 @@ impl Checker<'_> {
     /// for a type that this gave. With `keep`, the only place that reads the checks that the
     /// table gives back.
     pub(super) fn unify(&mut self, a: Type, b: Type) -> bool {
-        let Some(ready) = self.table.unify(a, b) else {
-            return false;
-        };
+        self.unify_use(a, b, Span::new(0, 0)).is_ok()
+    }
+
+    /// `unify` for a settling use at `at`: reports waiting checks on success, or returns the
+    /// `UseConflict` when a variable disagreed with a type.
+    pub(super) fn unify_use(
+        &mut self,
+        a: Type,
+        b: Type,
+        at: Span,
+    ) -> Result<(), Option<UseConflict>> {
+        let ready = self.table.unify_use(a, b, at)?;
         for waiting in ready {
             self.report_waiting(waiting);
         }
-        true
+        Ok(())
     }
 
     /// `unify`, unless a bound that waited for a type that this gives fails: then it binds nothing.
@@ -2242,13 +2399,23 @@ mod tests {
                         assert_eq!(read, fresh, "seed {seed}, step {step}");
                     }
                     let holds = table.holds_local(ty);
-                    let fresh_holds = table.holds_local_in(ty, &mut LocalMemo::default()).0;
+                    let fresh_flags = table.open_flags_in(ty, &mut LocalMemo::default()).0;
+                    let fresh_holds = (fresh_flags & OPEN_LOCAL) != 0;
                     let direct_holds = table
                         .open_roots(ty)
                         .iter()
                         .any(|&root| table.sets.root(root).of_local);
                     assert_eq!(holds, fresh_holds, "holds memo seed {seed}, step {step}");
                     assert_eq!(holds, direct_holds, "holds direct seed {seed}, step {step}");
+                    let non_local = table.holds_non_local(ty);
+                    let direct_non_local = table
+                        .open_roots(ty)
+                        .iter()
+                        .any(|&root| !table.sets.root(root).of_local);
+                    assert_eq!(
+                        non_local, direct_non_local,
+                        "non_local direct seed {seed}, step {step}"
+                    );
                 }
             }
         }
@@ -3809,7 +3976,7 @@ mod tests {
                         assert_eq!(c.table.resolve(local_n), want, "{label}");
                     }
                     Expect::LocalV(want) => {
-                        assert_eq!(c.table.resolve(local_v), want, "{label}");
+                        assert_eq!(c.table.default_open(local_v), want, "{label}");
                     }
                 }
             });
@@ -3894,7 +4061,7 @@ mod tests {
 
         // `open_waits` reports the mixed wait and keeps the local root unpoisoned.
         run(
-            "let _p = if c { id(Pair(a: v, b: None)) } else { Pair(a: v, b: None) }",
+            "let _ = if c { id(Pair(a: v, b: None)) } else { Pair(a: v, b: None) }",
             &|c, local_v| {
                 let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
                 assert_eq!(codes, [Code::CannotInfer], "open_waits mixed: {codes:?}");
@@ -3997,5 +4164,38 @@ mod tests {
                 "report_waiting_calls local wait: local root should stay unpoisoned"
             );
         });
+    }
+
+    #[test]
+    fn unify_use_should_return_conflict_when_variable_disagrees() {
+        let mut table = Table::default();
+        let var = table.fresh(Kind::Int, at(0));
+        table.mark_local(var);
+        let mark = table.enter_close();
+        let other = table.fresh(Kind::Int, at(1));
+        assert!(table.unify(var, other).is_some());
+        table.close_held(mark);
+        let use_at = at(10);
+        let err = table
+            .unify_use(var, Type::F64, use_at)
+            .expect_err("a closed Int should not unify with f64");
+        let conflict = err.expect("disagreement on a variable should produce UseConflict");
+        assert_eq!(conflict.at, use_at);
+        assert_eq!(conflict.ty, Type::F64);
+        assert!(
+            matches!(table.shallow(var).kind(), TypeKind::Infer(root) if root == conflict.var),
+            "conflict var should be the open root"
+        );
+        // Once bound to `u8`, a later use wanting `i64` also returns `UseConflict`.
+        assert!(table.unify_use(var, Type::U8, at(15)).is_ok());
+        let second_at = at(20);
+        let err = table
+            .unify_use(var, Type::I64, second_at)
+            .expect_err("a bound variable should not unify with a different type");
+        let conflict = err.expect("disagreement on a bound variable should produce UseConflict");
+        assert_eq!(conflict.at, second_at);
+        assert_eq!(conflict.ty, Type::I64);
+        // Two concrete types disagree without a variable.
+        assert_eq!(table.unify_use(Type::I64, Type::STRING, at(30)), Err(None));
     }
 }

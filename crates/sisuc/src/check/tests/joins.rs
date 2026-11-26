@@ -214,7 +214,7 @@ let a: u8 = 3\n\
 let b: u8 = 4\n\
 let o: u8? = None\n\
 let m: u8? = Some(3)\n\
-let n = 1\n\
+let n: i64 = 1\n\
 let xs: [u8] = [1]\n\
 let e: any Seen = Eye(v: 3)\n";
 
@@ -790,18 +790,6 @@ fn literal_check_should_wait_for_the_join() {
             &[(Code::IntegerDoesNotFit, (1, 16))],
         ),
     ]);
-}
-
-#[test]
-fn literal_alone_should_be_i64_at_its_let() {
-    // GIVEN a join of two literals, and a `let` with a `u8` type that reads it
-    // WHEN it is checked
-    // THEN the join is `i64`, and the `let` reports E0032 at `x`
-    type_rows(&[("let x = if c { 1 } else { 2 }", "i64")]);
-    body_rows(&[(
-        "let x = if c { 1 } else { 2 }\nlet y: u8 = x",
-        &[(Code::Mismatch, (2, 13))],
-    )]);
 }
 
 #[test]
@@ -1589,32 +1577,32 @@ fn operator_join_should_give_one_report_in_each_order() {
         ("let x = a + xs.len()", (1, 11), &[(1, 9), (1, 13)]),
         ("let x = xs.len() + a", (1, 18), &[(1, 9), (1, 20)]),
         (
-            "let ys = [1]\nlet x = a + last(ys)",
+            "let ys: [i64] = [1]\nlet x = a + last(ys)",
             (2, 11),
             &[(2, 9), (2, 13)],
         ),
         (
-            "let ys = [1]\nlet x = last(ys) + a",
+            "let ys: [i64] = [1]\nlet x = last(ys) + a",
             (2, 18),
             &[(2, 9), (2, 20)],
         ),
         (
-            "let ys = [1]\nlet x = a < last(ys)",
+            "let ys: [i64] = [1]\nlet x = a < last(ys)",
             (2, 11),
             &[(2, 9), (2, 13)],
         ),
         (
-            "let ys = [1]\nlet x = last(ys) < a",
+            "let ys: [i64] = [1]\nlet x = last(ys) < a",
             (2, 18),
             &[(2, 9), (2, 20)],
         ),
         (
-            "let ys = [1]\nlet x = a == last(ys)",
+            "let ys: [i64] = [1]\nlet x = a == last(ys)",
             (2, 11),
             &[(2, 9), (2, 14)],
         ),
         (
-            "let ys = [1]\nlet x = last(ys) == a",
+            "let ys: [i64] = [1]\nlet x = last(ys) == a",
             (2, 18),
             &[(2, 9), (2, 21)],
         ),
@@ -2803,19 +2791,15 @@ fn open_waits_should_read_each_waiting_call_once() {
         fn mk2<X>() -> Two<X, bool> { panic(\"no\") }\nfn mko<X>() -> X? { None }\n\
         fn id<V>(v: V) -> V { v }\nfn main() {\n    let o: u8? = None\n    print(o == None)\n";
     let reports = |n: usize| -> String {
-        (0..n).fold(String::new(), |text, k| {
-            text + &format!("    let _w{k} = [id(mk2())]\n")
-        })
+        (0..n).fold(String::new(), |text, _| text + "    let _ = [id(mk2())]\n")
     };
     let settled = |n: usize| -> String {
-        let valid = (0..n).fold(String::new(), |text, k| {
-            text + &format!("    let _w{k} = [id(mko()), o]\n")
+        let valid = (0..n).fold(String::new(), |text, _| {
+            text + "    let _ = [id(mko()), o]\n"
         });
-        let open = (0..n).fold(String::new(), |text, k| {
-            text + &format!("    let _z{k} = [None]\n")
-        });
+        let open = (0..n).fold(String::new(), |text, _| text + "    let _ = [None]\n");
         // One call that reports, so that each count reads it.
-        valid + &open + "    let _r = [id(mk2())]\n"
+        valid + &open + "    let _ = [id(mk2())]\n"
     };
     let rows: [(&str, &dyn Fn(usize) -> String); 2] =
         [("reports", &reports), ("settled, then `[None]`", &settled)];

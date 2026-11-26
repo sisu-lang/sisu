@@ -145,6 +145,7 @@ impl Checker<'_> {
         spec: &ast::FormatSpec,
         ty: Type,
     ) -> (tir::Format, bool) {
+        let ty = self.table.default_open(ty);
         let numeric = matches!(ty, Type::I64 | Type::U8 | Type::F64);
         let by_type =
             spec.align.is_none() && matches!(ty.kind(), TypeKind::Param(..) | TypeKind::Assoc(..));
@@ -414,9 +415,14 @@ impl Checker<'_> {
         } else {
             Expectation::None
         };
-        let checked = self.value(&arg.value, expected);
+        let mut checked = self.value(&arg.value, expected);
         // No conversion takes a `unit`, and a scalar one expects no type.
-        let checked = self.refuse_unit(&arg.value, checked);
+        checked = self.refuse_unit(&arg.value, checked);
+        if let Some(ty) = type_of(&checked)
+            && ty.holds_infer()
+        {
+            self.settle_convert_arg(&mut checked, ty, from, to, arg.value.span)?;
+        }
         let fails = matches!(to, Type::U8 | Type::CHAR)
             || (to == Type::I64 && type_of(&checked) == Some(Type::F64));
         // The head, `to(`, and the tail, `)`, are the text a rewrite of the call deletes.
@@ -482,6 +488,48 @@ impl Checker<'_> {
             }
         };
         Err(Poisoned::untyped(self.diagnostics.error(d)))
+    }
+
+    /// Settles an open conversion argument `ty` against the accepted source types `from`.
+    fn settle_convert_arg(
+        &mut self,
+        checked: &mut Checked,
+        ty: Type,
+        from: &[Type],
+        to: Type,
+        at: Span,
+    ) -> Result<(), Poisoned> {
+        let settled = if let [only] = *from {
+            if self.unify_use(ty, only, at).is_ok() {
+                only
+            } else {
+                let closed = self.table.default_open(ty);
+                if closed == to {
+                    let _ = self.unify(ty, closed);
+                } else {
+                    self.table.poison(ty);
+                }
+                closed
+            }
+        } else {
+            let closed = self.table.default_open(ty);
+            if closed.holds_infer() {
+                let reported = if self.table.reported_open(ty) {
+                    self.proof(at) // proof: quiet reader
+                } else {
+                    self.diagnostics.error(self.open_use_diagnostic(at))
+                };
+                self.table.poison(ty);
+                return Err(Poisoned::untyped(reported));
+            }
+            let _ = self.unify(ty, closed);
+            closed
+        };
+        match checked {
+            Ok(expr) => expr.ty = settled,
+            Err(failed) => failed.ty = Some(settled),
+        }
+        Ok(())
     }
 
     /// `string(arg)` where `arg`, of type `got`, is not a `want`. A value that interpolation

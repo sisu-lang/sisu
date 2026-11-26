@@ -158,7 +158,7 @@ impl Checker<'_> {
         } else {
             Type::I64
         };
-        if expected.ty().map(payload) != Some(Type::I64)
+        if expected.ty().map(|ty| self.table.default_open(payload(ty))) != Some(Type::I64)
             && let Some(got) = type_of(&checked)
                 .map(|got| self.table.default_open(got))
                 .filter(|&got| got != Type::CHAR && !NEGATABLE.contains(&payload(got)))
@@ -167,7 +167,11 @@ impl Checker<'_> {
             let reported = self.diagnostics.error(d);
             return Ok((want, (Err(Poisoned::untyped(reported)), true)));
         }
-        let origin = expected.origin_for(Some(want));
+        let origin = if expected.ty().map(|t| self.table.default_open(t)) == Some(want) {
+            expected.origin()
+        } else {
+            expected.origin_for(Some(want))
+        };
         let checked = self.close(operand, checked, Expectation::Required(want, origin));
         Ok((want, checked))
     }
@@ -617,7 +621,8 @@ impl Checker<'_> {
         // one does.
         let mut literals = match expected {
             _ if !arithmetic || operator.compound() => None,
-            Expectation::None => Some((Type::I64, Origin::None)),
+            Expectation::None if !self.open_let_value(whole) => Some((Type::I64, Origin::None)),
+            Expectation::None => None,
             _ => number,
         };
         if literals.is_some() && !operands.iter().all(|e| self.int_literal(e)) {
@@ -736,12 +741,17 @@ impl Checker<'_> {
         }
         // The caller reports the operator.
         if arithmetic && on_char(operator, &own) {
+            self.poison_open(&checked);
             return (checked, Some(Type::CHAR), false);
         }
         if self.kind_rules(operands, (&mut checked, &own), operator, op, false) {
             self.poison_open(&checked);
             return (checked, None, true);
         }
+        let pre_pick: Vec<Option<Type>> = checked
+            .iter()
+            .map(|c| type_of(c).map(|t| self.table.pick_type(t)))
+            .collect();
         let errors = self.diagnostics.errors();
         let joined = self.join_operands(
             operator.join_form(),
@@ -763,8 +773,10 @@ impl Checker<'_> {
                 return (fail_all(checked, reported), None, true);
             }
         };
-        // `mk() + mk()` is a number, as `1 + 1` is.
-        let ty = if matches!(ty.kind(), TypeKind::Infer(_))
+        // `mk() + mk()` is a number, as `1 + 1` is. A comparison keeps an open `Any` open so it
+        // reports E0050 below instead of assuming `i64`.
+        let ty = if arithmetic
+            && matches!(ty.kind(), TypeKind::Infer(_))
             && self.table.default_open(ty) != Type::I64
         {
             let int = self.table.fresh(Kind::Int, head);
@@ -807,10 +819,28 @@ impl Checker<'_> {
                 Err(failed) => (fail_all(checked, failed.reported()), None, true),
             };
         }
-        let ty = match self.close_join(ty, (head, whole), Expectation::None) {
+        let outer_open = self.open_let_span.take();
+        let closed = self.close_join(ty, (head, whole), Expectation::None);
+        self.open_let_span = outer_open;
+        let ty = match closed {
             Ok(ty) => ty,
             Err(failed) => return (fail_all(checked, failed.reported()), None, true),
         };
+        if self.table.default_open(ty).holds_infer() {
+            let at = (0..operands.len())
+                .find(|&i| {
+                    type_of(&checked[i]).is_some_and(|t| self.table.default_open(t).holds_infer())
+                })
+                .unwrap_or(0);
+            let reported = if self.table.reported_open(ty) {
+                self.proof(operands[at].span) // proof: quiet reader
+            } else {
+                self.diagnostics
+                    .error(self.open_use_diagnostic(operands[at].span))
+            };
+            self.table.poison(ty);
+            return (fail_all(checked, reported), None, true);
+        }
         if ty == Type::STRING || ty == Type::NEVER || self.compares_through_ord(ty) {
             return (checked, Some(ty), false);
         }
@@ -820,7 +850,11 @@ impl Checker<'_> {
             return (checked, None, true);
         }
         // The operand of the joined type lacks the operator: `a < Some(a)` gives `T?`.
-        let at = (0..own.len()).find(|&i| own[i] == Some(ty)).unwrap_or(0);
+        let ty_open = self.table.default_open(ty);
+        let at = (0..own.len())
+            .find(|&i| own[i] == Some(ty))
+            .or_else(|| (0..pre_pick.len()).find(|&i| pre_pick[i] == Some(ty_open)))
+            .unwrap_or(0);
         let ord = self.lang.ord;
         let d = self.missing_operator(operands[at].span, ty, &op(at), ord);
         let reported = self.diagnostics.error(d);
@@ -883,6 +917,10 @@ impl Checker<'_> {
     /// - Arithmetic on a type it does not take: the list of the types it takes.
     /// - A `X?` of a type `X` that the operator takes: "expected `X`".
     /// - In a conflict of a comparison, a type parameter beside another type: E0047.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each operator kind rule checks in one pass over the operands"
+    )]
     fn kind_rules(
         &mut self,
         operands: &[&ast::Expr],
@@ -944,16 +982,23 @@ impl Checker<'_> {
             return reported;
         }
         let number = |t: Type| matches!(t, Type::I64 | Type::U8 | Type::F64);
-        if !arithmetic
-            && own.contains(&Some(Type::CHAR))
-            && let Some(i) = (0..own.len()).find(|&i| typed(i).is_some_and(number))
-        {
-            // The first number is the mistake; the others fail with it.
-            let reported = self.reject_leader(operands[i], &mut checked[i], Type::CHAR);
-            for k in (0..own.len()).filter(|&k| k != i && typed(k).is_some_and(number)) {
-                checked[k] = Err(Poisoned::untyped(reported));
+        if !arithmetic && own.contains(&Some(Type::CHAR)) {
+            let numbers: Vec<bool> = (0..own.len())
+                .map(|i| {
+                    typed(i).is_some_and(number)
+                        || type_of(&checked[i]).is_some_and(|t| number(self.table.pick_type(t)))
+                })
+                .collect();
+            if let Some(i) = numbers.iter().position(|&n| n) {
+                // The first number is the mistake; the others fail with it.
+                let reported = self.reject_leader(operands[i], &mut checked[i], Type::CHAR);
+                for (k, &is_num) in numbers.iter().enumerate() {
+                    if k != i && is_num {
+                        checked[k] = Err(Poisoned::untyped(reported));
+                    }
+                }
+                return true;
             }
-            return true;
         }
         for i in 0..own.len() {
             let Some(got) = typed(i) else { continue };
@@ -1285,13 +1330,31 @@ impl Checker<'_> {
         } else {
             Expectation::None
         };
-        let ty = match joined.map(|ty| self.table.resolve(ty)) {
-            Ok(ty) => self.close_join(ty, (head, span), close)?,
-            Err(reported) => {
+        let outer_open = self.open_let_span.take();
+        let closed = joined
+            .map(|ty| self.table.resolve(ty))
+            .map_err(Poisoned::untyped)
+            .and_then(|ty| self.close_join(ty, (head, span), close));
+        self.open_let_span = outer_open;
+        let ty = match closed {
+            Ok(ty) => ty,
+            Err(poisoned) => {
                 self.poison_open(&values);
-                return Err(Poisoned::untyped(reported));
+                return Err(poisoned);
             }
         };
+        if none.is_none() && self.table.default_open(ty).holds_infer() {
+            let side = (0..2)
+                .find(|&i| types[i].is_some_and(|t| self.table.default_open(t).holds_infer()))
+                .map_or(lhs, |i| sides[i]);
+            let reported = if self.table.reported_open(ty) {
+                self.proof(side.span) // proof: quiet reader
+            } else {
+                self.diagnostics.error(self.open_use_diagnostic(side.span))
+            };
+            self.table.poison(ty);
+            return Err(Poisoned::untyped(reported));
+        }
         // `x == None` tests an optional, which any `T?` is, and needs no `Eq`. Else a type with
         // no `Eq` has no `==`.
         let eq = self.lang.eq;
@@ -1378,11 +1441,23 @@ impl Checker<'_> {
         let layers = [self.extra_layers(&l), self.extra_layers(&r)];
         for (side, checked, extra) in [(lhs, &l, layers[0]), (rhs, &r, layers[1])] {
             // Once an operand is `Error`, the later one is not held to `is`.
-            let Some(ty) = type_of(checked) else { break };
+            let Some(raw_ty) = type_of(checked) else {
+                break;
+            };
+            let ty = self.table.default_open(raw_ty);
             // The type under every `?` layer.
             let mut base = ty;
             while let TypeKind::Optional(inner) = base.kind() {
                 base = inner;
+            }
+            if self.table.is_open_any(base) {
+                let reported = if self.table.reported_open(raw_ty) {
+                    self.proof(side.span) // proof: quiet reader
+                } else {
+                    self.diagnostics.error(self.open_use_diagnostic(side.span))
+                };
+                self.table.poison(raw_ty);
+                return Err(Poisoned::untyped(reported));
             }
             // A type parameter, or an associated type of one, is an object when its bounds say
             // so: `mono` then makes it a class.
@@ -1434,6 +1509,9 @@ impl Checker<'_> {
                 TypeKind::Array(_) | TypeKind::String | TypeKind::Struct(..) | TypeKind::Enum(..)
             ) || !(object_param || ty.is_counted(&self.lowered_enums, &self.lowered_structs))
             {
+                if raw_ty.holds_infer() {
+                    self.table.poison(raw_ty);
+                }
                 let kind = DiagnosticKind::IsNeedsObjects {
                     found: self.type_name(ty),
                     at: side.span,
@@ -1504,6 +1582,37 @@ impl Checker<'_> {
                     (l, r.and_then(|e| self.lift(e, lt)))
                 } else if fits(rt, lt) {
                     (l.and_then(|e| self.lift(e, rt)), r)
+                } else if self.unify(lt, rt) {
+                    let unified = self.table.resolve(lt);
+                    let set = |side: Checked| {
+                        side.map(|mut e| {
+                            e.ty = unified;
+                            e
+                        })
+                    };
+                    (set(l), set(r))
+                } else if let TypeKind::Optional(inner) = lt.kind()
+                    && self.unify(inner, rt)
+                {
+                    let unified = self.table.resolve(lt);
+                    (
+                        l.map(|mut e| {
+                            e.ty = unified;
+                            e
+                        }),
+                        r.and_then(|e| self.lift(e, unified)),
+                    )
+                } else if let TypeKind::Optional(inner) = rt.kind()
+                    && self.unify(inner, lt)
+                {
+                    let unified = self.table.resolve(rt);
+                    (
+                        l.and_then(|e| self.lift(e, unified)),
+                        r.map(|mut e| {
+                            e.ty = unified;
+                            e
+                        }),
+                    )
                 } else if self.converts_to_any(rt, lt) {
                     // A class beside an `any` converts to it first.
                     #[cfg(test)]
@@ -1515,8 +1624,8 @@ impl Checker<'_> {
                     (l.and_then(|e| self.make_any(e, rt)), r)
                 } else {
                     let kind = DiagnosticKind::CannotCompare {
-                        left: self.open_name(lt),
-                        right: self.open_name(rt),
+                        left: self.open_name(self.table.default_open(lt)),
+                        right: self.open_name(self.table.default_open(rt)),
                         at: span,
                     };
                     return Err(Poisoned::untyped(self.diagnostics.error(kind)));
@@ -1554,6 +1663,10 @@ impl Checker<'_> {
 
     /// E0050 for the `None` at `none` that starts the right side of a `??` whose left side starts
     /// at `lhs_start`: the fix groups the left side.
+    #[expect(
+        dead_code,
+        reason = "kept until stage 2 cleanup removes CannotInfer.regroup"
+    )]
     fn report_unregrouped(&mut self, none: Span, lhs_start: usize) -> Reported {
         self.error(DiagnosticKind::CannotInfer {
             literal: Literal::None,
@@ -1596,14 +1709,12 @@ impl Checker<'_> {
                 value.ty = self.table.resolve(value.ty);
             }
         }
-        // A value that the join cannot make optional closes as it would alone, and so does an
-        // `Any` variable in it: only its own value gives it a type (`None ?? 0`, as on `main`).
-        // An `Int` variable stays open for the join (`Some(1) ?? o`).
+        // A non-optional left side closes non-local roots as it would alone. An optional left
+        // side stays open so `??` joins its payload with the default (`None ?? 0`).
         if let Some(ty) = type_of(&scrutinee)
             && let open = self.table.resolve(ty)
             && open.holds_infer()
-            && (!matches!(open.kind(), TypeKind::Optional(_))
-                || self.table.default_open(open).holds_infer())
+            && !matches!(open.kind(), TypeKind::Optional(_))
             // A failed left side has reported: its close is silent.
             && let close = if scrutinee.is_err() { Expectation::Poisoned } else { Expectation::None }
             && let Err(failed) = self.close_join(ty, (lhs.span, lhs.span), close)
@@ -1613,7 +1724,19 @@ impl Checker<'_> {
         let lhs_type = type_of(&scrutinee).map(|ty| self.table.resolve(ty));
         let Some(TypeKind::Optional(payload)) = lhs_type.map(Type::kind) else {
             let before = self.diagnostics.len();
+            let vars_before = self.table.var_count();
             let default = self.fallback(rhs, Expectation::Poisoned);
+            if let Some(ty) = lhs_type
+                && self.table.is_open_any(ty)
+            {
+                let reported = if self.table.reported_open(ty) {
+                    self.proof(lhs.span) // proof: quiet reader
+                } else {
+                    self.diagnostics.error(self.open_use_diagnostic(lhs.span))
+                };
+                self.table.poison(ty);
+                return Err(Poisoned::untyped(reported));
+            }
             let reported = match known_type(&scrutinee) {
                 // The fix deletes the default. So the default needs no report of its own, which
                 // the fix would hide. It needs no jump either: a `break` types its loop, and each
@@ -1625,6 +1748,7 @@ impl Checker<'_> {
                 Ok(_) => self.diagnostics.error(DiagnosticKind::CoalesceNotOptional {
                     at: lhs.span,
                     default: (self.diagnostics.len() == before
+                        && !self.table.has_unsettled_since(vars_before)
                         && matches!(&default, Ok(e) if !e.exits())
                         && !self.source.text(lhs.span).ends_with('}'))
                     .then(|| Span::new(lhs.span.end(), rhs.span.end())),
@@ -1640,32 +1764,6 @@ impl Checker<'_> {
             };
             return Err(Poisoned::untyped(reported));
         };
-        // `??` groups to the right, so a `None` that starts a right `??` has no type to take:
-        // `x ?? None ?? 0` is `x ?? (None ?? 0)`. Grouping the left side helps only when the
-        // left side has two layers to take off, and a parenthesis before the `None` is a choice.
-        if let ExprKind::Coalesce {
-            lhs: none,
-            rhs: tail,
-        } = &rhs.kind
-            && matches!(none.kind, ExprKind::NoneLit)
-            && none.span.start() == rhs.span.start()
-            && matches!(payload.kind(), TypeKind::Optional(_))
-        {
-            let reported = self.report_unregrouped(none.span, lhs.span.start());
-            // The next `None` of a run is for the next fix to report.
-            let mut tail: &ast::Expr = tail;
-            while let ExprKind::Coalesce {
-                lhs: next,
-                rhs: after,
-            } = &tail.kind
-                && matches!(next.kind, ExprKind::NoneLit)
-            {
-                tail = after;
-            }
-            // Only its own diagnostics matter.
-            drop(self.fallback(tail, Expectation::Poisoned));
-            return Err(Poisoned::untyped(reported));
-        }
         // The payload is read from a local that the value binds, so the left member is that read:
         // a whole value, which converts at its top (`oe ?? e` with an `Eye?` and an `any Seen`).
         let bind = self.fresh(payload);

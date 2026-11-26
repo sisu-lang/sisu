@@ -16,9 +16,9 @@ use super::reports::Reported;
 use super::unused_names::{Owner, Pending};
 use super::use_kind::Use;
 use super::{
-    Binding, BindingKind, BreakNode, BreakSlot, BridgeLet, Checked, CheckedBlock, Checker,
-    Declared, Expectation, LoopContext, LoopFrame, LoopKind, Origin, Poisoned, SelfType,
-    block_expr, built_in_type, known_type, starts_in, tail, type_of,
+    Binding, BindingKind, BreakNode, BreakSlot, Checked, CheckedBlock, Checker, Declared,
+    Expectation, LoopContext, LoopFrame, LoopKind, Origin, Poisoned, SelfType, block_expr,
+    built_in_type, known_type, starts_in, tail, type_of,
 };
 use crate::ast::{self, StmtKind};
 use crate::conformance::ensure_stack;
@@ -201,7 +201,15 @@ impl Checker<'_> {
                 self.body.dropped = Some(e.span);
             }
             let want = if last { expected } else { Expectation::None };
+            let outer_open = self.open_let_span;
+            if last
+                && self.open_let_span == Some(block.span)
+                && let StmtKind::Expr(e) = &stmt.kind
+            {
+                self.open_let_span = Some(e.span);
+            }
             let (checked, invalid_jump) = self.jumps(|c| c.stmt(stmt, want));
+            self.open_let_span = outer_open;
             let stmt_ty = match checked {
                 Ok(lowered) => {
                     if !last
@@ -323,10 +331,10 @@ impl Checker<'_> {
             // Its value comes from `break`s anywhere in its body, so the warning points at the
             // loop, from its loop label through `loop`.
             (ast::ExprKind::Loop { label, keyword, .. }, _) => {
-                let ty = self.table.default_open(checked.ty);
+                let ty = self.table.resolve(checked.ty);
                 if !is_silent(ty) {
                     unused.push(Unused {
-                        ty: self.type_name(ty),
+                        ty,
                         at: label.as_ref().map_or(*keyword, |l| l.span).to(*keyword),
                         site: source.span,
                         arm,
@@ -346,10 +354,10 @@ impl Checker<'_> {
                 // `dbg` is meant to be run, so its value may go unused.
                 let dbg = matches!(checked.kind, ExprKind::Dbg { .. });
                 // A member of a join has the type that the join settled, not its own variable.
-                let ty = self.table.default_open(checked.ty);
+                let ty = self.table.resolve(checked.ty);
                 if !dbg && !is_silent(ty) {
                     unused.push(Unused {
-                        ty: self.type_name(ty),
+                        ty,
                         at: source.span,
                         site: source.span,
                         arm,
@@ -381,16 +389,49 @@ impl Checker<'_> {
 
     /// Reports each of `unused`, one statement's values, with the fix that drops them all, unless
     /// there are more than `SHARED_FIX_SITES`: each fix lists every value, so N values cost N^2
-    /// edits.
+    /// edits. Defers the batch until `write_back_all` if any entry still holds a variable.
     fn report_unused(&mut self, unused: Vec<Unused>) {
+        if unused.is_empty() {
+            return;
+        }
+        if unused
+            .iter()
+            .any(|u| self.table.resolve(u.ty).holds_infer())
+        {
+            self.unused_values.push(unused);
+            return;
+        }
+        self.emit_unused(&unused, Self::type_name);
+    }
+
+    /// Emits a deferred unused-value batch using the settled types in `table`.
+    pub(super) fn report_deferred_unused(
+        &mut self,
+        table: &super::infer::Table,
+        batch: Vec<Unused>,
+    ) {
+        let resolved: Vec<Unused> = batch
+            .into_iter()
+            .filter_map(|mut u| {
+                let ty = table.default_open(u.ty);
+                (!ty.holds_infer() && !is_silent(ty)).then(|| {
+                    u.ty = ty;
+                    u
+                })
+            })
+            .collect();
+        self.emit_unused(&resolved, Self::type_name);
+    }
+
+    fn emit_unused(&mut self, unused: &[Unused], name: impl Fn(&Self, Type) -> String) {
         let sites: Vec<_> = if unused.len() <= SHARED_FIX_SITES {
             unused.iter().map(|u| (u.site, u.arm)).collect()
         } else {
             Vec::new()
         };
-        for Unused { ty, at, arm, .. } in unused {
+        for &Unused { ty, at, arm, .. } in unused {
             self.warn(DiagnosticKind::UnusedValue {
-                ty,
+                ty: name(self, ty),
                 at,
                 arm,
                 sites: sites.clone(),
@@ -416,6 +457,9 @@ impl Checker<'_> {
                 let declared = ty.as_ref().map(|ty| self.resolve(ty));
                 let shown = ty.as_ref().and_then(|ty| self.shown_text(ty, uses));
                 let init_expr = init;
+                let outer_let_init = self.body.let_init;
+                let outer_failed_let = self.body.failed_let;
+                let outer_open_let = self.open_let_span;
                 self.body.let_init = Some((
                     init.span,
                     name.name,
@@ -423,6 +467,8 @@ impl Checker<'_> {
                     ty.is_none().then_some(name.span),
                 ));
                 self.body.failed_let = matches!(declared, Some(None)).then_some(init.span);
+                self.open_let_span =
+                    (ty.is_none() && name.name.as_str() != "_").then_some(init.span);
                 let close_mark = ty.is_none().then(|| self.table.enter_close());
                 let init = match ty.as_ref().zip(declared) {
                     Some((ty, declared)) => {
@@ -440,8 +486,10 @@ impl Checker<'_> {
                     None => self.value(init, Expectation::None),
                 };
                 let uninferred = self.uninferred_of(init_expr);
-                self.body.let_init = None;
-                self.body.failed_let = None;
+                let binding_text = self.let_binding(init_expr.span);
+                self.body.let_init = outer_let_init;
+                self.body.failed_let = outer_failed_let;
+                self.open_let_span = outer_open_let;
                 // `let _ = e` binds nothing: the value is an expression statement, which
                 // codegen releases at once.
                 if name.name.as_str() == "_" {
@@ -460,6 +508,11 @@ impl Checker<'_> {
                     (Some(Some(declared)), Err(_)) => Some(declared),
                     _ => type_of(&init),
                 };
+                if let (Some(ty), Some(binding)) = (ty, binding_text)
+                    && ty.holds_infer()
+                {
+                    self.let_bindings.insert(init_expr.span, binding);
+                }
                 let kind = if mutable.is_some() {
                     BindingKind::Var
                 } else {
@@ -482,16 +535,6 @@ impl Checker<'_> {
                 }
                 if let (None, Some(uninferred)) = (ty, uninferred) {
                     self.body.uninferred.insert(local, uninferred);
-                }
-                // A value with open `Int` variables keeps them until the first use of the local.
-                if let Some(ty) =
-                    ty.filter(|&ty| ty.holds_infer() && !self.table.open_roots(ty).is_empty())
-                {
-                    debug_assert!(
-                        self.table.unsettled_roots(ty).is_empty(),
-                        "a PR 1 bridge entry should hold only Int roots"
-                    );
-                    self.bridge.insert(local, BridgeLet { ty });
                 }
                 Ok(tir::Stmt::Let {
                     local,
@@ -916,10 +959,27 @@ impl Checker<'_> {
             {
                 (None, Some(must_unwrap(e, UnwrapHelp::It)))
             }
+            Some((ty, TypeKind::Optional(payload))) if self.table.is_open_any(payload) => {
+                self.table.poison(ty);
+                (None, Some(must_unwrap(e, UnwrapHelp::It)))
+            }
+            Some((ty, _)) if self.table.is_open_any(ty) => {
+                let d = if self.table.reported_open(ty) {
+                    None
+                } else {
+                    Some(self.open_use_diagnostic(e.span))
+                };
+                self.table.poison(ty);
+                (None, d)
+            }
             Some((ty, _)) => {
-                let found = self.type_name(ty);
+                let shown = self.table.default_open(ty);
+                if ty.holds_infer() {
+                    self.table.poison(ty);
+                }
+                let found = self.type_name(shown);
                 // `0..{ n } {` does not parse.
-                let from_zero = ty == Type::I64 && !self.source.text(e.span).starts_with('{');
+                let from_zero = shown == Type::I64 && !self.source.text(e.span).starts_with('{');
                 let d = DiagnosticKind::ForNeedsArray {
                     found,
                     at: e.span,
@@ -1515,6 +1575,10 @@ impl Checker<'_> {
     /// are the members of its join (`JoinForm::Loop`). The join settles them when the body is
     /// checked, and puts each back in its `break` (see `put_back_breaks`). A loop with a bare
     /// `break` is a `unit`: its join requires a `unit` of each value, else it is E0043 (Q42).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "loop frame setup, body check, break join and lowering read in one sequence"
+    )]
     pub(super) fn loop_expr(
         &mut self,
         span: Span,
@@ -1570,12 +1634,20 @@ impl Checker<'_> {
             // A body that failed has no tree to put the values back in: then the values join by
             // themselves, as the branches of a failed head do (see `join_blocks`).
             let binding = self.let_name(span);
-            Some(self.join_whole(
+            let outer_open = checked
+                .is_err()
+                .then(|| self.open_let_span.take())
+                .flatten();
+            let joined = self.join_whole(
                 (JoinForm::Loop, heading, binding),
                 &mut values,
                 (&labels, dropped, checked.is_err()),
                 frame.expected,
-            ))
+            );
+            if outer_open.is_some() {
+                self.open_let_span = outer_open;
+            }
+            Some(joined)
         };
         // Carried `break` entries join this loop's close segment after its own join runs.
         self.table.push_touched(std::mem::take(&mut frame.touched));
@@ -2469,8 +2541,8 @@ fn lower_loop(
 
 /// A value that `discard` warns about: its type, the span the warning points at, the span its
 /// fix drops, and whether that is a `match` arm's whole body.
-struct Unused {
-    ty: String,
+pub(super) struct Unused {
+    ty: Type,
     at: Span,
     site: Span,
     arm: bool,

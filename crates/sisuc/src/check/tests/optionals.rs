@@ -187,87 +187,36 @@ fn an_optional_of_an_optional_should_be_peeled_first() {
     assert_eq!(fixes(&src, &d), []);
 }
 
-/// `??` groups to the right, so `x ?? None ?? 0` checks `None ?? 0`, whose `None` has no type.
-/// The error is at that `None`, and its unsafe fix groups the left side instead.
-/// `tests/diagnostics/E0050-coalesce` pins the wording.
+/// `??` keeps its left side open, so `x ?? None ?? 0` joins `None ?? 0` with `x` and checks clean.
 #[test]
-fn a_none_that_starts_the_right_of_coalesce_should_offer_to_group_the_left() {
-    let src = with_body("let r = x ?? None ?? 0");
-    let d = diagnostic(&src, Code::CannotInfer, (2, 18, "None"), &[]);
-    let edit = |col, text: &str| (2, col, "", text.to_string());
-    assert_eq!(
-        fixes(&src, &d),
-        [(false, vec![edit(13, "("), edit(22, ")")])]
-    );
-    clean(&applied(&src, &d));
+fn a_none_that_starts_the_right_of_coalesce_should_join_with_the_left() {
+    clean(&with_body("let r = x ?? None ?? 0"));
     // The right side of the inner `??` is still checked.
     let src = with_body("let r = x ?? None ?? nothing");
-    codes(
-        &src,
-        &[
-            (Code::CannotInfer, (2, 18)),
-            (Code::BindingNotFound, (2, 26)),
-        ],
-    );
+    codes(&src, &[(Code::BindingNotFound, (2, 26))]);
 }
 
-/// Only a left side that is an optional of an optional, and a `None` that no parenthesis
-/// groups, get the fix: the others keep the help to write the type.
+/// `None ?? 0` joins with any optional left side, grouped or not, and a non-optional left side
+/// keeps E0048 without a second E0050 on `None`.
 #[test]
-fn a_none_beside_coalesce_should_keep_the_type_help_when_the_grouping_is_not_the_cause() {
-    for (body, expected) in [
-        // The right side is written as a group already.
-        (
-            "let r = x ?? (None ?? 0)",
-            vec![(Code::CannotInfer, (2, 19))],
-        ),
-        // A left side that is not optional.
-        (
-            "let r = c ?? None ?? 0",
-            vec![
-                (Code::CoalesceNotOptional, (2, 13)),
-                (Code::CannotInfer, (2, 18)),
-            ],
-        ),
-        // One `?` is unwrapped once, so grouping the left side removes no more.
-        ("let r = w ?? None ?? 0", vec![(Code::CannotInfer, (2, 18))]),
-    ] {
-        let src = with_body(body);
-        codes(&src, &expected);
-        let ds = diags(&src);
-        let d = ds
-            .iter()
-            .find(|d| d.code() == Code::CannotInfer)
-            .expect(body);
-        assert!(d.help().is_some(), "{body}");
-        assert_eq!(fixes(&src, d), [], "{body}");
-    }
+fn a_none_beside_coalesce_should_keep_only_the_non_optional_error() {
+    clean(&with_body("let r = x ?? (None ?? 0)"));
+    clean(&with_body("let r = w ?? None ?? 0"));
+    let src = with_body("let r = c ?? None ?? 0");
+    codes(&src, &[(Code::CoalesceNotOptional, (2, 13))]);
 }
 
-/// A run of `None ??` reports its first `None` only: the fix groups the left side, and the next
-/// run finds the next `None`. The rest of the right side is still checked.
+/// A run of `None ??` keeps its left side open, so a depth mismatch reports E0032 and a bad
+/// operand reports its own error without E0050.
 #[test]
-fn a_run_of_none_beside_coalesce_should_report_only_the_first() {
+fn a_run_of_none_beside_coalesce_should_keep_its_own_errors() {
     let src = "fn g(a: i64???) {\n    let r = a ?? None ?? None ?? 0\n}\nfn main() {}";
-    let d = diagnostic(src, Code::CannotInfer, (2, 18, "None"), &[]);
-    assert!(d.help().is_none());
+    codes(src, &[(Code::Mismatch, (2, 15))]);
     let src = "fn g(a: i64???) {\n    let r = a ?? None ?? None ?? nothing\n}\nfn main() {}";
-    codes(
-        src,
-        &[
-            (Code::CannotInfer, (2, 18)),
-            (Code::BindingNotFound, (2, 34)),
-        ],
-    );
+    codes(src, &[(Code::BindingNotFound, (2, 34))]);
     // The run ends at an operand that is not a `None`, and that operand is checked.
     let src = "fn g(a: i64???) {\n    let r = a ?? None ?? nothing ?? 0\n}\nfn main() {}";
-    codes(
-        src,
-        &[
-            (Code::CannotInfer, (2, 18)),
-            (Code::BindingNotFound, (2, 26)),
-        ],
-    );
+    codes(src, &[(Code::BindingNotFound, (2, 26))]);
 }
 
 /// An operand that is not a `None` ends the run, and a value of the right type is no mistake.

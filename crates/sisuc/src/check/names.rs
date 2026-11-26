@@ -489,7 +489,6 @@ impl Checker<'_> {
         {
             b.read |= !site.quiet;
             let (local, ty, hides_name) = (b.local, b.ty, b.hides_name);
-            let ty = self.close_let(name, local, ty);
             return self.local_of(name, local, ty, hides_name);
         }
         self.meaning(name, site)

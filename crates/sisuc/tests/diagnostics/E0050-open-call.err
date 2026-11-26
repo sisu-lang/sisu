@@ -30,13 +30,18 @@ error[E0050]: cannot infer `X` for `mk2`
    |
    = help: annotate the result, or write the type: `mk2<...>(...)`
 
-error[E0050]: cannot infer `T` for `first`
-  --> E0050-open-call.sisu:19:30
+error[E0032]: expected `i64?`, found `u8`
+  --> E0050-open-call.sisu:19:43
    |
 19 | fn coalesce(u: u8) -> i64? { first([]) ?? u }
-   |                              ^^^^^
+   |                       ----                ^
+   |                       |
+   |                       `coalesce` returns `i64?`
    |
-   = help: annotate the result, or write the type: `first<...>(...)`
+help: if the types are right, convert it with `i64(...)`
+   |
+19 | fn coalesce(u: u8) -> i64? { first([]) ?? i64(u) }
+   |                                           ++++ +
 
 error[E0050]: cannot infer `S` for `put`
   --> E0050-open-call.sisu:20:28
@@ -63,4 +68,4 @@ error[E0050]: cannot infer the type of `None`
    = help: write the type: `let x: ...? = None`
 
 sisu: 8 errors
-sisu: for more on a code, run `sisu explain <code>`: E0050
+sisu: for more on a code, run `sisu explain <code>`: E0032, E0050
