@@ -4198,4 +4198,51 @@ mod tests {
         // Two concrete types disagree without a variable.
         assert_eq!(table.unify_use(Type::I64, Type::STRING, at(30)), Err(None));
     }
+
+    #[test]
+    fn unify_use_should_report_conflict_for_compound_bound_and_open_literal() {
+        let mut table = Table::default();
+        // Compound bound type `[Int]` vs `string` keeps `UseConflict` on the bound local.
+        let local_v = table.fresh(Kind::Any, at(0));
+        table.mark_local(local_v);
+        let elem = table.fresh(Kind::Int, at(1));
+        assert!(table.unify_use(local_v, Type::array(elem), at(2)).is_ok());
+        let TypeKind::Infer(v_id) = local_v.kind() else {
+            panic!("`local_v` should be an inference variable");
+        };
+        let v_root = InferId(table.find(v_id.0));
+        let conflict = table
+            .unify_use(local_v, Type::STRING, at(10))
+            .expect_err("`[Int]` should not unify with `string`")
+            .expect("compound bound mismatch should produce UseConflict");
+        assert_eq!(conflict.var, v_root);
+        assert_eq!(conflict.at, at(10));
+        assert_eq!(conflict.ty, Type::STRING);
+
+        // S9 shape: local bound to `string` vs non-local open `Int` attributes conflict to local.
+        let local_x = table.fresh(Kind::Any, at(15));
+        table.mark_local(local_x);
+        assert!(table.unify_use(local_x, Type::STRING, at(16)).is_ok());
+        let TypeKind::Infer(x_id) = local_x.kind() else {
+            panic!("`local_x` should be an inference variable");
+        };
+        let x_root = InferId(table.find(x_id.0));
+        let lit = table.fresh(Kind::Int, at(20));
+
+        let lr = table
+            .unify_use(local_x, lit, at(21))
+            .expect_err("bound local `string` should not unify with open `Int`")
+            .expect("S9 mismatch (local left) should produce UseConflict");
+        assert_eq!(lr.var, x_root);
+        assert_eq!(lr.at, at(21));
+        assert_eq!(lr.ty, lit);
+
+        let rl = table
+            .unify_use(lit, local_x, at(22))
+            .expect_err("open `Int` should not unify with bound local `string`")
+            .expect("S9 mismatch (local right) should produce UseConflict");
+        assert_eq!(rl.var, x_root);
+        assert_eq!(rl.at, at(22));
+        assert_eq!(rl.ty, lit);
+    }
 }

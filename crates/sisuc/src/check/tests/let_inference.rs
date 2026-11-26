@@ -931,9 +931,92 @@ fn write_should_settle_the_local() {
             "c",
             "Node<[u8]>",
         ),
+        (
+            "a `push` of an array literal settles an empty array",
+            "fn main() {\n    let mut v = []\n    v.push([1, 2])\n    print(v)\n}\n",
+            "v",
+            "[[i64]]",
+        ),
+        (
+            "an assignment of an array literal settles an empty array",
+            "fn main() {\n    let mut r = []\n    r = [1]\n    print(r.len())\n}\n",
+            "r",
+            "[i64]",
+        ),
+        (
+            "nested empty array push settles from a later array literal push",
+            "fn main() {\n    let mut nested = []\n    nested.push([])\n    nested.push([1])\n    print(nested.len())\n}\n",
+            "nested",
+            "[[i64]]",
+        ),
+        (
+            "an element write of an array literal settles an empty array",
+            "fn main() {\n    let mut v = []\n    v[0] = [1]\n    print(v.len())\n}\n",
+            "v",
+            "[[i64]]",
+        ),
+        (
+            "an assignment of an array literal wraps into an open None",
+            "fn main() {\n    let mut x = None\n    x = [1, 2]\n    print(x ?? [])\n}\n",
+            "x",
+            "[i64]?",
+        ),
+        (
+            "an assignment of a nested array literal settles an empty array",
+            "fn main() {\n    let mut r = []\n    r = [[1]]\n    print(r.len())\n}\n",
+            "r",
+            "[[i64]]",
+        ),
     ];
     for (row, src, name, want) in rows {
         assert_eq!(local_type(src, "main", name), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn array_literal_write_should_reject_incompatible_elements_and_later_uses() {
+    // GIVEN an open local written with an array literal whose elements or later uses disagree
+    // WHEN `sisu check` runs on each program
+    // THEN each reports E0032
+    let rows = [
+        (
+            "typed read disagrees with assigned array literal",
+            "fn main() {\n    let mut r = []\n    r = [1]\n    let t: [string] = r\n    print(t.len())\n}\n",
+            (4, 23, "r"),
+        ),
+        (
+            "push disagrees with assigned array literal",
+            "fn main() {\n    let mut r = []\n    r = [1]\n    r.push(\"a\")\n    print(r.len())\n}\n",
+            (4, 12, "\"a\""),
+        ),
+        (
+            "heterogeneous array literal pushed to empty array",
+            "fn main() {\n    let mut v = []\n    v.push([1, \"a\"])\n    let y: [[string]] = v\n    print(y.len())\n}\n",
+            (3, 12, "["),
+        ),
+        (
+            "heterogeneous array literal assigned to open None",
+            "fn main() {\n    let mut x = None\n    x = [1, \"a\"]\n    let y: [u8]? = x\n    print(y ?? [])\n}\n",
+            (3, 9, "["),
+        ),
+        (
+            "typed read disagrees with assigned optional array literal",
+            "fn main() {\n    let mut r = [None]\n    r = [Some(1)]\n    let t: [string?] = r\n    print(t.len())\n}\n",
+            (4, 24, "r"),
+        ),
+    ];
+    for (row, src, pos) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), Code::Mismatch, "row `{row}`");
+        assert_eq!(
+            (at(src, errors[0].span()), &src[errors[0].span().range()]),
+            ((pos.0, pos.1), pos.2),
+            "row `{row}`"
+        );
     }
 }
 
@@ -1156,6 +1239,16 @@ fn comparison_should_need_the_type_of_an_open_any() {
             "fn main() {\n    let mut d = []\n    let x: any Display = d\n    print(x)\n}\n",
             (3, 26, "d"),
         ),
+        (
+            "equality with None on open None",
+            "fn main() {\n    let mut best = None\n    if best == None {\n        best = Some(1)\n    }\n    print(best ?? 0)\n}\n",
+            (3, 8, "best"),
+        ),
+        (
+            "inequality with None on open None",
+            "fn main() {\n    let mut best = None\n    if best != None {\n        best = Some(1)\n    }\n    print(best ?? 0)\n}\n",
+            (3, 8, "best"),
+        ),
     ];
     for (row, src, pos) in rows {
         let (_, ds) = checked(src);
@@ -1170,6 +1263,179 @@ fn comparison_should_need_the_type_of_an_open_any() {
             "row `{row}`"
         );
     }
+}
+
+#[test]
+fn open_local_returned_as_any_should_report_e0050() {
+    // GIVEN a function returning `any Display` or `(any Display)?` whose tail is an open `[]`
+    // WHEN `sisu check` runs on each program
+    // THEN each reports one E0050 at the tail without panicking
+    let rows = [
+        (
+            "direct `any Display` return",
+            "fn f() -> any Display {\n    let v = []\n    v\n}\nfn main() {\n    print(f())\n}\n",
+            (3, 5, "v"),
+        ),
+        (
+            "optional `(any Display)?` return",
+            "fn f() -> (any Display)? {\n    let v = []\n    v\n}\nfn main() {\n    print(f() ?? 1)\n}\n",
+            (3, 5, "v"),
+        ),
+    ];
+    for (row, src, pos) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), Code::CannotInfer, "row `{row}`");
+        assert_eq!(
+            (at(src, errors[0].span()), &src[errors[0].span().range()]),
+            ((pos.0, pos.1), pos.2),
+            "row `{row}`"
+        );
+    }
+}
+
+#[test]
+fn match_on_open_type_should_check_exhaustiveness() {
+    // GIVEN an open `None` or generic enum matched without covering every variant
+    // WHEN `sisu check` runs on each program
+    // THEN each reports E0114
+    let rows = [
+        (
+            "open None missing None arm",
+            "fn main() {\n    let x = None\n    let n = match x {\n        Some(y) => y\n    }\n    let z: i64? = x\n    print(n)\n    print(z ?? 0)\n}\n",
+            (3, 13, "match"),
+        ),
+        (
+            "open generic enum missing B arm",
+            "enum E<T> {\n    A(T)\n    B\n}\nfn main() {\n    let x = E.A(None)\n    let n = match x {\n        E.A(y) => y\n    }\n    let z: E<i64?> = x\n    print(n ?? 0)\n    print(z)\n}\n",
+            (7, 13, "match"),
+        ),
+    ];
+    for (row, src, pos) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), Code::NonExhaustive, "row `{row}`");
+        assert_eq!(
+            (at(src, errors[0].span()), &src[errors[0].span().range()]),
+            ((pos.0, pos.1), pos.2),
+            "row `{row}`"
+        );
+    }
+}
+
+#[test]
+fn match_on_open_any_scrutinee_should_reject_unmatchable_types() {
+    // GIVEN a bare open `Any` scrutinee matched by a binding arm before settling to `f64` or struct
+    // WHEN `sisu check` runs on each program
+    // THEN each reports an error at `w[0]`
+    let rows = [
+        (
+            "bare open Any settled later to f64",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        match w[0] {\n            x => print(x)\n        }\n    }\n    w.push(1.5)\n    print(w.len())\n}\n",
+            Code::CannotInfer,
+            (4, 15, "w[0]"),
+        ),
+        (
+            "bare open Any settled later to struct",
+            "struct P {\n    x: i64\n}\nfn main() {\n    let mut w = []\n    if w.len() > 0 {\n        match w[0] {\n            x => print(x)\n        }\n    }\n    w.push(P(x: 1))\n    print(w.len())\n}\n",
+            Code::CannotInfer,
+            (7, 15, "w[0]"),
+        ),
+        (
+            "bare open Any settled inside arm body to f64",
+            "fn main() {\n    let mut w = []\n    if w.len() > 0 {\n        match w[0] {\n            x => {\n                let f: f64 = x\n                print(f)\n            }\n        }\n    }\n    w.push(1.5)\n    print(w.len())\n}\n",
+            Code::CannotMatch,
+            (4, 15, "w[0]"),
+        ),
+    ];
+    for (row, src, code, pos) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), code, "row `{row}`");
+        assert_eq!(
+            (at(src, errors[0].span()), &src[errors[0].span().range()]),
+            ((pos.0, pos.1), pos.2),
+            "row `{row}`"
+        );
+    }
+}
+
+#[test]
+fn let_else_on_open_single_variant_enum_should_report_always_matches() {
+    // GIVEN an open single-variant enum in `let ... else`
+    // WHEN `sisu check` runs on it
+    // THEN it reports E0131 at the pattern
+    let src = "enum Single<T> {\n    One(T)\n}\nfn main() {\n    let x = Single.One(None)\n    let One(y) = x else {\n        return\n    }\n    let z: Single<i64?> = x\n    print(y ?? 0)\n    print(z)\n}\n";
+    let (_, ds) = checked(src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), Code::AlwaysMatches);
+    assert_eq!(at(src, errors[0].span()), (6, 9));
+}
+
+#[test]
+fn match_on_open_option_should_warn_on_unreachable_arm() {
+    // GIVEN an open `None` matched with `_` before `None`
+    // WHEN `sisu check` runs on it
+    // THEN it reports W0006 at the unreachable `None` arm
+    let src = "fn main() {\n    let x = None\n    match x {\n        _ => print(1)\n        None => print(2)\n    }\n    let z: i64? = x\n    print(z ?? 0)\n}\n";
+    let ds = diags(src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::UnreachableArm);
+    assert_eq!(at(src, ds[0].span()), (5, 9));
+}
+
+#[test]
+fn multi_param_open_call_should_report_one_e0050() {
+    // GIVEN an unsettled generic call with two open type parameters
+    // WHEN `sisu check` runs on it
+    // THEN it reports one E0050 at the call
+    let src = "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn mk<A, B>() -> Two<A, B> {\n    panic(\"no\")\n}\nfn main() {\n    let x = mk()\n}\n";
+    let (_, ds) = checked(src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), Code::CannotInfer);
+    assert_eq!(at(src, errors[0].span()), (9, 13));
+}
+
+#[test]
+fn printing_open_any_settled_to_optional_should_warn() {
+    // GIVEN a bare open `Any` element printed before settling to an optional
+    // WHEN `sisu check` runs on it
+    // THEN it emits W0015 at the printed expression
+    let src = "fn main() {\n    let mut v = []\n    if v.len() > 0 {\n        print(v[0])\n    }\n    v.push(Some(1))\n}\n";
+    let ds = diags(src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code(), Code::PrintsOptional);
+    assert_eq!(at(src, ds[0].span()), (4, 15));
+}
+
+#[test]
+fn unknown_method_on_open_int_should_not_cascade_mismatch() {
+    // GIVEN an open integer local with an unknown method call before a `u8` read
+    // WHEN `sisu check` runs on it
+    // THEN it reports only E0063 and no cascading E0032
+    let src = "fn main() {\n    let n = 1\n    print(n.nonexistent())\n    let b: u8 = n\n    print(b)\n}\n";
+    let (_, ds) = checked(src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), Code::NoMember);
+    assert_eq!(at(src, errors[0].span()), (3, 13));
 }
 
 #[test]
