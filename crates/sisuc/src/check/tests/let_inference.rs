@@ -3258,6 +3258,38 @@ fn type_should_not_contain_itself() {
 }
 
 #[test]
+fn generic_call_with_optional_param_should_allow_open_optional_wrap() {
+    // GIVEN a generic function `fn f<T>(a: T, b: T?)` called with an open optional local
+    // WHEN `sisu check` runs on it
+    // THEN valid calls accept automatic optional wrapping and cycles still report E0032
+    with_prelude();
+
+    let settled_later = "fn f<T>(a: T, b: T?) {}\nfn main() {\n    let mut x = None\n    f(x, x)\n    x = 1\n    print(x ?? 0)\n}\n";
+    let (_, ds) = checked(settled_later);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "settled later: {errors:?}");
+    assert_eq!(local_type(settled_later, "main", "x"), "i64?");
+
+    let two_vars = "fn f<T>(a: T, b: T?) {}\nfn main() {\n    let mut x = None\n    let y = x\n    f(x, y)\n    x = 1\n    print(x ?? 0)\n}\n";
+    let (_, ds) = checked(two_vars);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "two vars: {errors:?}");
+    assert_eq!(local_type(two_vars, "main", "x"), "i64?");
+
+    let unsettled = "fn f<T>(a: T, b: T?) {}\nfn main() {\n    let x = None\n    f(x, x)\n}\n";
+    let (_, ds) = checked(unsettled);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "unsettled: {errors:?}");
+    assert_eq!(errors[0].code(), Code::CannotInfer);
+}
+
+#[test]
 fn open_use_on_compound_type_should_blame_unreported_local() {
     // GIVEN a compound value holding two open locals where one already reported E0050
     // WHEN a later open use reads the compound value
