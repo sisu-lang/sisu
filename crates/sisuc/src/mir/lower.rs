@@ -41,7 +41,7 @@ use rustc_hash::FxHashMap;
 
 use super::{
     Block as MirBlock, BlockId, Const, Function, Local, Loop, Operand, Place as MirPlace,
-    Projection, Rvalue, Side, Statement, Terminator,
+    Projection, Rvalue, Side, Statement, Terminator, UniqueStart,
 };
 use crate::conformance::{Written, calls_written, prints_by_helper};
 use crate::source::Span;
@@ -1391,12 +1391,13 @@ impl<'a> Lowering<'a> {
         Some(Some(result))
     }
 
-    /// `if` and `if let`: the two-way branch `term` makes from the then and else blocks, each
-    /// block's value into one destination when the `if` has a value, and a join that exists
-    /// only if an edge reaches it. Without an `else`, the else edge goes straight to the join.
-    /// `bind`, an `if let`'s binding, the optional it unwraps and whether that optional is
-    /// borrowed, takes the payload at the start of the then block and is in scope there. From a
-    /// borrowed optional it borrows the payload, and is borrowed through the then block.
+    /// Lowers `if` and `if let` branches into `dest` and a shared `join` block that exists only
+    /// when an edge reaches it. Each `else` block that holds only an `if` iterates here, so every
+    /// branch shares one `join` block and one `dest`. An `else` block with statements or an
+    /// `else if let` stays on `self.arm` so its own scope and borrowed-optional `End` guard stay
+    /// intact. Without a final `else`, the false edge jumps straight to `join`. When `bind` is
+    /// present, it binds the unwrapped payload at the start of the `then` block; its third flag
+    /// marks a borrowed optional, which borrows the payload through the `then` block.
     fn branches(
         &mut self,
         term: impl FnOnce(BlockId, BlockId) -> Terminator,
@@ -1419,9 +1420,35 @@ impl<'a> Lowering<'a> {
         if let Some((bind, _, true)) = bind {
             self.guarded[bind.0] = false;
         }
-        if let Some(else_block) = else_block {
-            self.current = Some(else_);
-            self.arm(self.scope.len(), else_block, dest, &mut join);
+        let mut next_else = else_block;
+        let mut current_else = else_;
+        while let Some(block) = next_else {
+            self.current = Some(current_else);
+            if block.stmts.is_empty()
+                && let Some(expr) = &block.value
+                && let ExprKind::If {
+                    cond,
+                    then_block,
+                    else_block,
+                } = &expr.kind
+            {
+                let Some(cond) = self.operand(cond) else {
+                    break;
+                };
+                let then = self.new_block();
+                let else_ = match else_block {
+                    Some(_) => self.new_block(),
+                    None => *join.get_or_insert_with(|| self.new_block()),
+                };
+                self.terminate(Terminator::Branch { cond, then, else_ });
+                self.current = Some(then);
+                self.arm(self.scope.len(), then_block, dest, &mut join);
+                next_else = else_block.as_ref();
+                current_else = else_;
+                continue;
+            }
+            self.arm(self.scope.len(), block, dest, &mut join);
+            break;
         }
         self.current = join;
         join.map(|_| dest)
@@ -1628,33 +1655,47 @@ impl<'a> Lowering<'a> {
         place
     }
 
-    /// Per level of a write, after its value: for an element, the bounds check of its index,
-    /// then `make_unique` of the array it indexes; for a boxed struct field, `make_unique` of its
-    /// box. Each is outermost first. Gives the written place.
+    /// Walks a written place's `steps` from `root`. Emits a level-0 `Check` and `MakeUnique` when
+    /// `root` is a whole local indexed first (ADR 0021). Emits one `MakeUnique` for the remaining
+    /// indexes and boxed struct fields up to the last active step. Gives the written place.
     fn walk(&mut self, root: MirPlace, steps: &[Step<'_>]) -> MirPlace {
         let mut place = root;
-        for step in steps {
-            match step {
-                Step::Index(..) => {
-                    let array = copy_place(&place);
-                    place.projections.push(Self::projection(step));
-                    self.push(Statement::Check(copy_place(&place)));
-                    self.push(Statement::MakeUnique(array));
-                }
-                Step::Field(_, boxed) => {
-                    place.projections.push(Self::projection(step));
-                    if *boxed {
-                        self.push(Statement::MakeUnique(copy_place(&place)));
-                        place.projections.push(Projection::Box);
-                    }
-                }
+        let (start, rest) = match steps.split_first() {
+            Some((first @ Step::Index(..), rest)) if place.projections.is_empty() => {
+                let array = copy_place(&place);
+                place.projections.push(Self::projection(first));
+                self.push(Statement::Check(copy_place(&place)));
+                self.push(Statement::MakeUnique {
+                    place: array,
+                    start: UniqueStart::Root,
+                });
+                (UniqueStart::AfterRootIndex, rest)
             }
+            _ => (UniqueStart::Root, steps),
+        };
+        let mut last_active = None;
+        for step in rest {
+            place.projections.push(Self::projection(step));
+            match step {
+                Step::Index(..) => last_active = Some(place.projections.len()),
+                Step::Field(_, true) => {
+                    place.projections.push(Projection::Box);
+                    last_active = Some(place.projections.len());
+                }
+                Step::Field(_, false) => {}
+            }
+        }
+        if let Some(len) = last_active {
+            self.push(Statement::MakeUnique {
+                place: copy_place_prefix(&place, len),
+                start,
+            });
         }
         place
     }
 
     /// `p[i]... = value` or `p.f... = value`: a field root's base, the indexes, the value, then
-    /// per element level the check and `make_unique`, then the store, then the release of the
+    /// the write-path `walk` (`check` and `make_unique`), then the store, then the release of the
     /// base.
     fn element_write(&mut self, place: &Place, value: &Expr) -> Option<()> {
         let (root, indexes, temp) = self.written_root(place, value)?;
@@ -1666,8 +1707,8 @@ impl<'a> Lowering<'a> {
     }
 
     /// `p.push(value)`, in the order of an element write. The order is a field root's base, the
-    /// indexes and the value. Then come the check and `make_unique` of each level, the push, and
-    /// the release of the base. The push decides on the count of the array `p` holds.
+    /// indexes and the value. Then come the write-path `walk` (`check` and `make_unique`), the
+    /// push, and the release of the base. The push decides on the count of the array `p` holds.
     ///
     /// A place that ends in `Some` holds an optional array. The push tests it before the value,
     /// so an absent array runs nothing, and again after the value, which may have cleared it. The
@@ -1948,12 +1989,25 @@ thread_local! {
 }
 
 /// A copy of `place`, which a statement of a write path holds. In a test it counts the projections
-/// that it copies (`PATH_COPIES`). Each copy in `Lowering::walk` goes through here, and a copy that
-/// does not is the only way around that count.
+/// that it copies (`PATH_COPIES`). Each copy in `Lowering::walk` goes through here or
+/// `copy_place_prefix`, and a copy that does not is the only way around that count.
 fn copy_place(place: &MirPlace) -> MirPlace {
     #[cfg(test)]
     PATH_COPIES.set(PATH_COPIES.get() + place.projections.len());
     place.clone()
+}
+
+/// A copy of the first `len` projections of `place`, for a write path's `MakeUnique`. In a test
+/// it counts the projections that it copies (`PATH_COPIES`).
+fn copy_place_prefix(place: &MirPlace, len: usize) -> MirPlace {
+    #[cfg(test)]
+    PATH_COPIES.set(PATH_COPIES.get() + len);
+    MirPlace {
+        local: place.local,
+        projections: place.projections[..len].to_vec(),
+        borrow: place.borrow,
+        guard: place.guard,
+    }
 }
 
 /// `mentions` of `e`'s own node and its children.

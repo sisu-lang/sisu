@@ -1,9 +1,10 @@
+use super::layout::LAYOUT_STEPS;
 use super::*;
 use crate::check::check_alone;
 use crate::mir::tests::{assert_near_linear, assert_near_linear_for};
 use crate::parser::parse_ok;
 use crate::payload_limit;
-use crate::tir::{BinaryOp, LAYOUT_STEPS};
+use crate::tir::BinaryOp;
 use inkwell::GlobalVisibility;
 use inkwell::values::{AnyValue, CallSiteValue, InstructionOpcode, InstructionValue, Operand};
 use std::panic::{self, AssertUnwindSafe};
@@ -2738,11 +2739,14 @@ fn store_to_a_moved_root_faults() {
 }
 
 #[test]
-fn make_unique_of_a_moved_array_faults() {
+fn make_unique_of_a_moved_array_should_fault() {
     let array = Type::intern(TypeKind::Array(Type::I64));
     assert_root_read_faults(array, ("make_array", "take_array"), |r| {
         (
-            vec![Statement::MakeUnique(whole_place(r))],
+            vec![Statement::MakeUnique {
+                place: whole_place(r),
+                start: mir::UniqueStart::Root,
+            }],
             Terminator::Goto(BlockId(1)),
         )
     });
@@ -4700,26 +4704,30 @@ fn return_block_over_the_copy_limit_should_not_be_copied() {
     assert_eq!(returns_of_shared_cleanup(TAIL_COPY_LIMIT + 1), 1);
 }
 
-/// A function of `arms` calls in an `else if` chain, with `TAIL_COPY_LIMIT` strings. Arm `j`
-/// passes the string `j % TAIL_COPY_LIMIT` to `g` and returns the result, so the other strings
-/// stay live after the call. The arms join through a chain of empty `goto` blocks into one return
-/// block that releases each string.
+/// A function of `arms` calls in nested `else` blocks, with `TAIL_COPY_LIMIT` strings. Each
+/// outer `else` block runs `let _u = 0` before its inner `if`, so lowering keeps an empty `goto`
+/// chain; the innermost `else` holds only `""`. Branch `j` passes `s{j % TAIL_COPY_LIMIT}` to `g`
+/// and returns the result, so the other strings stay live after the call. The branches join
+/// through empty `goto` blocks into one return block that releases each string.
 fn elif_arms(arms: usize) -> String {
     let lets = (0..TAIL_COPY_LIMIT)
         .map(|i| format!("    let s{i} = \"x\" + k.to_string()\n"))
         .collect::<Vec<_>>()
         .concat();
-    let chain = (1..=arms)
-        .map(|j| {
-            format!(
-                "if k == {j} {{\n        g({j}, s{})\n    }}",
-                j % TAIL_COPY_LIMIT
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" else ");
+    let mut chain = String::from("    \"\"\n");
+    for j in (1..=arms).rev() {
+        let branch = format!(
+            "if k == {j} {{\n    g({j}, s{})\n}} else {{\n{chain}}}",
+            j % TAIL_COPY_LIMIT
+        );
+        chain = if j > 1 {
+            format!("let _u = 0\n{branch}\n")
+        } else {
+            branch
+        };
+    }
     format!(
-        "fn g(k: i64, s: string) -> string {{\n    s + k.to_string()\n}}\n\nfn f(k: i64) -> string {{\n{lets}    {chain} else {{\n        \"\"\n    }}\n}}\n\nfn main() {{\n    print(f((read_line() ?? \"\").len()).len())\n}}\n"
+        "fn g(k: i64, s: string) -> string {{\n    s + k.to_string()\n}}\n\nfn f(k: i64) -> string {{\n{lets}    {chain}\n}}\n\nfn main() {{\n    print(f((read_line() ?? \"\").len()).len())\n}}\n"
     )
 }
 
@@ -4740,14 +4748,31 @@ fn tail_return_should_not_read_the_statements_of_a_block_over_the_limit() {
     assert_near_linear(steps(100), steps(200), steps(300));
 }
 
-/// `n` arms of an `else if` chain each call and return the result, and each copies a return block
-/// of `TAIL_COPY_LIMIT` statements. The arms join through a chain of `n` empty `goto` blocks. A
-/// walk that follows the chain again for each block makes the steps `n` times `n`. The memo of
-/// `empty_goto_ends` keeps them linear. At 20, 40 and 60 arms the steps are 265, 525 and 785.
-/// Without the memo they are 436, 1266 and 2496. The size stays at 60: an `else if` chain of 100
-/// arms overflows the stack of a test thread in a debug build.
+/// `n` branches in nested `else` blocks each call and return the result. Each branch copies a
+/// return block of `TAIL_COPY_LIMIT` statements and joins through `n` empty `goto` blocks. A walk
+/// that follows the chain again for each block makes the steps `n` times `n`. The memo of
+/// `empty_goto_ends` keeps them linear. Each branch adds two nesting levels, so sizes stay at 60
+/// (127 branches reach the parser nesting limit of 256, E0071).
 #[test]
 fn empty_goto_chain_should_be_walked_in_linear_steps_when_each_arm_calls() {
+    let src20 = elif_arms(20);
+    let (program, diagnostics) = crate::front_end::front_end(&src20);
+    let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
+    let mir = mir::build(&program);
+    let f = mir
+        .functions
+        .iter()
+        .find(|f| f.name == "f")
+        .expect("`f` should exist in mir");
+    let empty_gotos = f
+        .blocks
+        .iter()
+        .filter(|b| b.stmts.is_empty() && matches!(b.term, Terminator::Goto(_)))
+        .count();
+    assert!(
+        empty_gotos >= 19,
+        "expected at least 19 empty goto blocks in `f`, got {empty_gotos}"
+    );
     let steps = |n: usize| tail_steps(&elif_arms(n));
     assert_near_linear(steps(20), steps(40), steps(60));
 }
@@ -5195,11 +5220,9 @@ fn show_of_a_component_should_find_each_member_in_linear_steps() {
     assert_near_linear(scans(100), scans(200), scans(300));
 }
 
-/// The layout of an optional of `n` layers is worked out once for each layer, not once for each
-/// walk over the layers: `niche` and the `Optional` arm of `llvm_type` keep their answer for each
-/// type, and `retain_or_release` asks `is_counted` once. A walk down the layers in each of them
-/// reads the layers quadratically, and the walks that call them again for each layer read them
-/// cubically (#461).
+/// Codegen computes the layout of an `n`-layer optional once per layer. `niche` and the
+/// `Optional` arm of `llvm_type` cache each type. Without those caches, walks over the layers
+/// grow quadratically or cubically (#461).
 #[test]
 fn deep_optionals_should_take_linear_layout_steps() {
     let steps = |program: &dyn Fn(usize) -> String, n: usize| {
@@ -7729,4 +7752,182 @@ fn tail_return_should_not_take_a_read_of_a_projection_as_the_result() {
         !tail(vec![field]),
         "a read of a field should not be the result"
     );
+}
+
+/// GIVEN a boxed struct chain of depth `n` written in `main`
+/// WHEN codegen emits LLVM IR at `-O0` for `n` of 8, 16 and 32
+/// THEN `sisu.main` calls `unique_box` `n` times and its IR lines grow linearly
+#[test]
+fn boxed_write_path_should_emit_linear_ir() {
+    let measure = |n: usize| {
+        let mut structs = String::new();
+        for i in 0..n {
+            use std::fmt::Write as _;
+            writeln!(structs, "struct S{i} {{\n    p: S{}\n}}", i + 1)
+                .expect("writing to a string should not fail");
+        }
+        writeln!(structs, "struct S{n} {{\n    _p: S0?\n    n: i64\n}}")
+            .expect("writing to a string should not fail");
+        let mut value = format!("S{n}(_p: None, n: 1)");
+        for i in (0..n).rev() {
+            value = format!("S{i}(p: {value})");
+        }
+        let path = ".p".repeat(n);
+        let src = format!(
+            "{structs}fn main() {{\n    let mut s = {value}\n    s{path}.n = 2\n    print(s{path}.n)\n}}"
+        );
+        let context = Context::create();
+        let module = compiled(&context, &src);
+        let ir = module.print_to_string().to_string();
+        let main = function_body(&ir, "@sisu.main(");
+        let calls = main
+            .lines()
+            .filter(|l| l.contains("call ") && l.contains("@sisu_rc.unique_box."))
+            .count();
+        assert_eq!(calls, n, "n = {n}");
+        main.lines().count()
+    };
+    let _lines_8 = measure(8);
+    let lines_16 = measure(16);
+    let lines_32 = measure(32);
+    assert!(
+        lines_32 * 10 < lines_16 * 23,
+        "IR lines grew superlinearly: 16 -> {lines_16}, 32 -> {lines_32}"
+    );
+}
+
+#[test]
+fn zero_and_one_case_switches_should_emit_branches_instead_of_llvm_switches() {
+    let context = Context::create();
+    // Covers 0- and 1-case dispatches in pattern matching, equality, release and show helpers.
+    let src = "\
+enum Light {
+    Red
+    Yellow
+    Green
+}
+
+enum One {
+    Only(i64)
+}
+
+enum Two {
+    Empty
+    Hold(string)
+}
+
+enum Tree {
+    Leaf
+    Node(Tree, Tree)
+}
+
+fn wait(l: Light) -> bool {
+    match l {
+        Light.Red => true
+        _ => false
+    }
+}
+
+fn digit(n: i64) -> i64 {
+    match n {
+        0 => 10
+        1 => 20
+        _ => 30
+    }
+}
+
+fn main() {
+    print(wait(Light.Red))
+    print(digit(0))
+    print(Light.Red == Light.Green)
+    print(One.Only(1))
+    print(Two.Empty)
+    print(Two.Empty == Two.Hold(\"a\"))
+    let mut two = Two.Hold(\"a\")
+    two = Two.Empty
+    print(two)
+    print(Tree.Node(Tree.Leaf, Tree.Leaf))
+    print(Tree.Leaf == Tree.Node(Tree.Leaf, Tree.Leaf))
+}";
+    let module = compiled(&context, src);
+    let ir = module.print_to_string().to_string();
+
+    let count = |name: &str, opcode: InstructionOpcode| -> usize {
+        let function = module
+            .get_function(name)
+            .unwrap_or_else(|| panic!("the module should define `{name}` in\n{ir}"));
+        instructions(function)
+            .into_iter()
+            .filter(|inst| inst.get_opcode() == opcode)
+            .count()
+    };
+
+    let mut failures = Vec::new();
+    for (name, min_icmp, min_cond_br, min_uncond_br) in [
+        ("sisu.wait", 1, 1, 0),
+        ("sisu.digit", 2, 2, 0),
+        ("sisu_rc.eq.Light", 0, 0, 1),
+        ("sisu_show.One", 0, 0, 1),
+        ("sisu_show.Two", 1, 1, 0),
+        ("sisu_rc.eq.Two", 1, 1, 0),
+        ("sisu_rc.release.Two", 1, 1, 0),
+        ("sisu_show_component.Tree", 1, 1, 2),
+        ("sisu_rc.eq_component.Tree", 1, 1, 2),
+    ] {
+        let switches = count(name, InstructionOpcode::Switch);
+        let icmps = count(name, InstructionOpcode::ICmp);
+        let cond_brs = count(name, InstructionOpcode::CondBr);
+        let uncond_brs = count(name, InstructionOpcode::UncondBr);
+        if switches != 0 || icmps < min_icmp || cond_brs < min_cond_br || uncond_brs < min_uncond_br
+        {
+            failures.push(format!(
+                "{name}: switches={switches}, icmp={icmps}, cond_br={cond_brs}, uncond_br={uncond_brs}"
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "0- and 1-case switches should emit branches, got:\n{}\n\n{ir}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn multi_case_switch_should_keep_an_llvm_switch_terminator() {
+    let context = Context::create();
+    // An `|` pattern and a three-variant enum `show` helper each need at least two switch cases.
+    let src = "\
+enum Light {
+    Red
+    Yellow
+    Green
+}
+
+fn or_match(n: i64) -> i64 {
+    match n {
+        0 | 1 => 10
+        _ => 20
+    }
+}
+
+fn main() {
+    print(or_match(0))
+    print(Light.Red)
+}";
+    let module = compiled(&context, src);
+    let ir = module.print_to_string().to_string();
+
+    for name in ["sisu.or_match", "sisu_show.Light"] {
+        let function = module
+            .get_function(name)
+            .unwrap_or_else(|| panic!("the module should define `{name}` in\n{ir}"));
+        let switches = instructions(function)
+            .into_iter()
+            .filter(|inst| inst.get_opcode() == InstructionOpcode::Switch)
+            .count();
+        assert!(
+            switches >= 1,
+            "{name} should keep an LLVM switch terminator in\n{ir}"
+        );
+    }
 }

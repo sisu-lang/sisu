@@ -167,9 +167,9 @@ and check that no span splits a character.
 A new diagnostic with a fix needs a program in `diagnostics/` that shows the fix.
 Use the shape that is most likely to go wrong, such as a typed `let` or a `(` before the token.
 
-To add a case, write the `.sisu` file and an empty expected file beside it,
-then fill the expected file with `make bless`. Read what it wrote before
-you commit it:
+To add a case, write the `.sisu` file with leading `// GIVEN`, `// WHEN` and
+`// THEN` lines. Add an empty expected file beside it, fill it with
+`make bless`, and read what it wrote before you commit it:
 
 ```console
 $ touch crates/sisuc/tests/run/new_case.out
@@ -203,6 +203,13 @@ and drops empty pieces, with no quoting, so `// args:` alone gives none, as
 no marker does. A case has one such line at most; a second fails the case. An
 argument that holds a space, or that is not valid UTF-8, goes in a
 `programs.rs` test instead, which can pass any bytes.
+
+A `run/` or `run-fail/` build (including `site/programs/`) fails on unused-name
+warnings (W0012, W0013 and W0014) and on an unmarked W0002. A case that tests an
+unwritten `mut` on purpose marks that with one `// allow-warning: W0002` line at
+the start of a line. That marker allows one W0002. It fails when the build
+reports no W0002 or more than one, when the line repeats, or when it names
+another code. Other warnings may stay.
 
 A `run/` case that writes to standard error on purpose, with `eprint`, has a
 `<name>.err` beside it. Each run of the output test, and each native, ASan and
@@ -1764,9 +1771,10 @@ number in its series, `E` for errors and `W` for warnings.
    A rule need not look for comments or stray characters inside the text its
    fix deletes: `front_end::sound_fixes` makes that fix unsafe for it.
 3. Report the variant from the lexer, parser or checker.
-4. Add the fixture `crates/sisuc/tests/diagnostics/<CODE>.sisu`, and a
-   `<CODE>-<case>.sisu` for each other shape. Create the `.err` and `.json`
-   files empty, then fill them with `SISU_BLESS=1` as above and read them.
+4. Add the fixture `crates/sisuc/tests/diagnostics/<CODE>.sisu` with leading
+   `// GIVEN`, `// WHEN` and `// THEN` lines, and a `<CODE>-<case>.sisu` for
+   each other shape. Create the `.err` and `.json` files empty, then fill them
+   with `SISU_BLESS=1` as above and read them.
 5. Add unit tests that assert the code and its `(line, col)`. A safe fix
    also gets a test that applies it to an input other than the explanation's
    example and checks that the code is gone.

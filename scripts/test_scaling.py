@@ -700,6 +700,7 @@ class ScalingTest(unittest.TestCase):
             ("unannotated array with None", 1000),
             ("open let chain", 250),
             ("open pair nest", 24),
+            ("optional wrap chain", 100),
             ("local array chain", 24),
             ("open lets then closes", 250),
         ]
@@ -784,6 +785,7 @@ class ScalingTest(unittest.TestCase):
             "unannotated array with None": (lambda t: line(t, "let a").count("x, "), 1),
             "open let chain": (lambda t: min(t.count("let x"), t.count("let n")), 1),
             "open pair nest": (lambda t: depth(line(t, "let v"), "(", ")"), 1),
+            "optional wrap chain": (lambda t: t.count("wrap(a"), 1),
             "local array chain": (lambda t: t.count("let "), 2),
             "open lets then closes": (
                 lambda t: min(
