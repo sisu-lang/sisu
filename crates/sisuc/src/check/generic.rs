@@ -4655,6 +4655,10 @@ impl Checker<'_> {
     /// still open is E0050. A result that did not meet a required type (`met`) is left to the code
     /// that uses it, unless its parameter has one member (`lone`): then the mismatch is reported
     /// at that member, against the part of the required type at it (S26b).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "open-let, member, and closed-call closing share decided bindings and wait state"
+    )]
     fn close_call(
         &mut self,
         call: &mut Inference<'_>,
@@ -4761,8 +4765,25 @@ impl Checker<'_> {
                 {
                     return Err(self.misfit(call, sig, t));
                 }
-                let reported = (self.report_waiting_calls(call, sig, (t, ty, usize::MAX)))
-                    .unwrap_or_else(|| self.cannot_infer(sig, t));
+                let failed_open_let = expected == Expectation::None
+                    && self.open_let_value(call.at)
+                    && sig.ret.is_some_and(|ret| names_outside_assoc(ret, t))
+                    && !sig
+                        .params
+                        .iter()
+                        .flatten()
+                        .any(|&param| names_outside_assoc(param, t))
+                    && call.slots.iter().any(|s| matches!(s, Some(Err(_))));
+                let reported = match self.report_waiting_calls(call, sig, (t, ty, usize::MAX)) {
+                    Some(reported) => reported,
+                    None if failed_open_let => {
+                        for &(_, var) in decided {
+                            self.table.poison_non_local(var);
+                        }
+                        self.proof(call.at) // proof: quiet reader
+                    }
+                    None => self.cannot_infer(sig, t),
+                };
                 return Err(Poisoned::untyped(reported));
             }
         }

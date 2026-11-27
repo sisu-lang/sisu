@@ -2176,3 +2176,35 @@ fn join_assigned_to_open_compound_local_should_join_members_in_either_order() {
         assert_eq!(local_type(src, "main", "v"), want, "row `{row}`");
     }
 }
+
+#[test]
+fn failed_sibling_or_argument_should_not_cascade_e0050_on_open_let() {
+    // GIVEN an open `let` whose sibling join branch or generic-call argument already errored
+    // WHEN `sisu check` runs on the program
+    // THEN it reports only the primary error and no cascading E0050
+    let rows = [
+        (
+            "if join with untyped failed then branch and open None local",
+            "fn main() {\n    let v = None\n    let _ = if true {\n        missing\n    } else {\n        v\n    }\n}\n",
+            Code::BindingNotFound,
+        ),
+        (
+            "if join with open None local and untyped failed else branch",
+            "fn main() {\n    let v = None\n    let _ = if true {\n        v\n    } else {\n        missing\n    }\n}\n",
+            Code::BindingNotFound,
+        ),
+        (
+            "untyped let initialized by generic enum call whose block argument failed",
+            "enum G<T> {\n    V0(T)\n    V1(i64)\n}\nstruct S {\n    fn m(self, a: i64, b: i64) -> i64 {\n        a + b\n    }\n}\nfn main() {\n    let v = G.V1({\n        print(S().m(3))\n        1\n    })\n    let _ = match v {\n        G.V0(x) | G.V1(x) => x\n    }\n}\n",
+            Code::ArgumentCount,
+        ),
+    ];
+    for (row, src, want_code) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), want_code, "row `{row}`");
+    }
+}

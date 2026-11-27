@@ -6,10 +6,9 @@ use std::iter;
 use super::*;
 use Code::{
     AlreadyConverted, ArgumentCount, AssignToImmutable, BindingNotFound, BraceOnNewLine,
-    CannotInfer, CoalesceNotOptional, FunctionNotFound, JumpOutsideLoop, LabeledArgument,
-    MayBeNone, Mismatch, MissingField, NeverNone, NoMember, NoValue, NotConform,
-    SafeAccessNotOptional, TooManyArguments, TypeArguments, TypeAsValue, UnknownType,
-    UnwrapNeedsOptional,
+    CoalesceNotOptional, FunctionNotFound, JumpOutsideLoop, LabeledArgument, MayBeNone, Mismatch,
+    MissingField, NeverNone, NoMember, NoValue, NotConform, SafeAccessNotOptional,
+    TooManyArguments, TypeArguments, TypeAsValue, UnknownType, UnwrapNeedsOptional,
 };
 
 /// The declarations C: the classes, enums and functions that each row of `c_rows` uses. `Broken`
@@ -2018,12 +2017,12 @@ fn a_typed_poisoned_part_should_fail_only_a_call() {
         (
             "ok",
             "let a = Ok(h()) and print(a + true)".into(),
-            vec![(CannotInfer, (41, 13)), (ArgumentCount, (41, 16))],
+            vec![(ArgumentCount, (41, 16))],
         ),
         (
             "err",
             "let a = Err(h()) and print(a + true)".into(),
-            vec![(CannotInfer, (41, 13)), (ArgumentCount, (41, 17))],
+            vec![(ArgumentCount, (41, 17))],
         ),
     ]);
     // A typed poisoned receiver of an interface method reads as its type too.

@@ -363,6 +363,7 @@ impl Checker<'_> {
             })
         });
         let ty = self.misfit_join(values, ty);
+        self.poison_open_branches(values);
         let ty = match ty {
             // A failed branch has reported: the close is silent, as in a failed context.
             Ok(ty) if self.table.resolve(ty).holds_infer() => {
@@ -396,6 +397,20 @@ impl Checker<'_> {
                     kept: poisoned.ty.is_none() && values.iter().any(is_kept),
                     ..poisoned
                 })
+            }
+        }
+    }
+
+    /// Poisons open `Any` variables in sibling branches when a branch failed with no type.
+    fn poison_open_branches(&mut self, values: &[Checked]) {
+        if values
+            .iter()
+            .any(|v| matches!(v, Err(poisoned) if poisoned.ty.is_none()))
+        {
+            for value in values {
+                if let Some(ty) = super::type_of(value) {
+                    self.table.poison_any(ty);
+                }
             }
         }
     }
