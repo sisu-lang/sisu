@@ -2860,3 +2860,257 @@ fn int_group_label_should_stay_at_first_int_use_after_i64_bind() {
         assert_uses_disagree(row, src, name, primary, others);
     }
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "parameterized table covering open-use E0050 with and without later settling uses"
+)]
+fn use_should_read_the_uses_before_it() {
+    // GIVEN an open local read by a use that needs the type at once
+    // WHEN `sisu check` runs on each program
+    // THEN an earlier settling use makes the program valid
+    // AND otherwise the use reports one E0050 with an unsafe fix if settled later
+    type UsePos<'a> = (usize, usize, &'a str);
+    type FixAt<'a> = (usize, usize, &'a str);
+    with_prelude();
+
+    let valid_rows = [
+        (
+            "push before element method settles the element",
+            "fn main() {\n    let mut v = []\n    v.push(\"a\")\n    print(v[0].len())\n}\n",
+            "v",
+            "[string]",
+        ),
+        (
+            "first branch pushes before second branch reads element method",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut v = []\n    let n = if c {\n        v.push(\"a\")\n        1\n    } else {\n        v[0].len()\n    }\n    print(n)\n}\n",
+            "v",
+            "[string]",
+        ),
+    ];
+    for (row, src, name, want) in valid_rows {
+        assert_eq!(local_type(src, "main", name), want, "row `{row}`");
+    }
+
+    let with_fix_rows: Vec<(&str, &str, UsePos<'_>, FixAt<'_>)> = vec![
+        (
+            "element method before push reports at element with unsafe fix",
+            "fn main() {\n    let mut v = []\n    print(v[0].len())\n    v.push(\"a\")\n}\n",
+            (3, 11, "v[0]"),
+            (2, 14, ": [string]"),
+        ),
+        (
+            "second element method before push still reports once at first use with fix",
+            "fn main() {\n    let mut v = []\n    print(v[0].len())\n    print(v[0].len())\n    v.push(\"a\")\n}\n",
+            (3, 11, "v[0]"),
+            (2, 14, ": [string]"),
+        ),
+        (
+            "swapped branch order reports at element in first branch with unsafe fix",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut v = []\n    let n = if c {\n        v[0].len()\n    } else {\n        v.push(\"a\")\n        1\n    }\n    print(n)\n}\n",
+            (5, 9, "v[0]"),
+            (3, 14, ": [string]"),
+        ),
+        (
+            "comparison on open optional before assignment reports at use with unsafe fix",
+            "fn main() {\n    let mut a = None\n    if a == None {\n        print(1)\n    }\n    a = Some(1)\n    print(a ?? 0)\n}\n",
+            (3, 8, "a"),
+            (2, 14, ": i64?"),
+        ),
+        (
+            "conversion to any Display before push reports at use with unsafe fix",
+            "fn main() {\n    let mut v = []\n    let d: any Display = v\n    v.push(1)\n    print(d)\n}\n",
+            (3, 26, "v"),
+            (2, 14, ": [i64]"),
+        ),
+    ];
+    for (row, src, pos, fix) in with_fix_rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        let d = errors[0];
+        assert_eq!(d.code(), Code::CannotInfer, "row `{row}`");
+        assert_eq!(
+            (at(src, d.span()), &src[d.span().range()]),
+            ((pos.0, pos.1), pos.2),
+            "row `{row}`"
+        );
+        assert!(d.label().is_some(), "row `{row}` should label the use");
+        assert!(
+            d.help().is_none(),
+            "row `{row}` should replace help with fix"
+        );
+        assert_eq!(
+            fixes(src, d),
+            [(false, vec![(fix.0, fix.1, "", fix.2.to_string())])],
+            "row `{row}`"
+        );
+    }
+
+    let no_fix_rows: Vec<(&str, &str, UsePos<'_>)> = vec![
+        (
+            "element method with no later use reports help and no fix",
+            "fn main() {\n    let v = []\n    print(v[0].len())\n}\n",
+            (3, 11, "v[0]"),
+        ),
+        (
+            "coalesce on open element with no later use reports help and no fix",
+            "fn main() {\n    let v = []\n    print(v[0] ?? 1)\n}\n",
+            (3, 11, "v[0]"),
+        ),
+        (
+            "concrete extension method on empty array reports at receiver with no fix",
+            "fn main() {\n    let xs = []\n    print(xs.sum())\n}\n",
+            (3, 11, "xs"),
+        ),
+        (
+            "bare variant on open optional payload reports at variant with no fix",
+            "enum Color {\n    Red\n    Blue\n}\nfn main() {\n    let x = None\n    match x {\n        Some(Red) => print(1)\n        _ => print(2)\n    }\n}\n",
+            (8, 14, "Red"),
+        ),
+        (
+            "comparison on open optional with no later use reports help and no fix",
+            "fn main() {\n    let mut a = None\n    if a == None {\n        print(1)\n    }\n}\n",
+            (3, 8, "a"),
+        ),
+        (
+            "conversion to any Display with no later use reports help and no fix",
+            "fn main() {\n    let mut v = []\n    let d: any Display = v\n    print(d)\n}\n",
+            (3, 26, "v"),
+        ),
+    ];
+    for (row, src, pos) in no_fix_rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        let d = errors[0];
+        assert_eq!(d.code(), Code::CannotInfer, "row `{row}`");
+        assert_eq!(
+            (at(src, d.span()), &src[d.span().range()]),
+            ((pos.0, pos.1), pos.2),
+            "row `{row}`"
+        );
+        assert!(d.label().is_some(), "row `{row}` should label the use");
+        assert!(d.help().is_some(), "row `{row}` should include help");
+        assert!(d.fixes().is_empty(), "row `{row}` should have no fix");
+    }
+}
+
+#[test]
+fn use_after_an_unknown_type_should_report_nothing() {
+    // GIVEN an open local that already reported E0050 at a use
+    // WHEN later non-settling or settling uses follow
+    // THEN non-settling uses stay quiet, a settling use settles the local and adds the fix, and
+    //      write-back emits no second E0050
+    with_prelude();
+
+    let quiet_src = "fn main() {\n    let mut v = []\n    print(v[0].len())\n    print(v[0].len())\n    print(v[0] ?? 1)\n    let d: any Display = v\n    print(d)\n    print(v == [])\n    print(v[0][0])\n    for x in v[0] {\n        print(x)\n    }\n}\n";
+    let (_, ds) = checked(quiet_src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "later non-settling uses: {errors:?}");
+    assert_eq!(errors[0].code(), Code::CannotInfer);
+    assert_eq!(at(quiet_src, errors[0].span()), (3, 11));
+    assert_eq!(&quiet_src[errors[0].span().range()], "v[0]");
+    assert!(errors[0].label().is_some());
+    assert!(errors[0].help().is_some());
+    assert_eq!(errors[0].fixes(), []);
+
+    let settle_src = "fn main() {\n    let mut v = []\n    print(v[0].len())\n    v.push(\"a\")\n    let n: i64 = v[0].len()\n    print(n)\n}\n";
+    let (_, ds) = checked(settle_src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "later settling use: {errors:?}");
+    assert_eq!(errors[0].code(), Code::CannotInfer);
+    assert_eq!(at(settle_src, errors[0].span()), (3, 11));
+    assert_eq!(&settle_src[errors[0].span().range()], "v[0]");
+    assert!(errors[0].label().is_some());
+    assert_eq!(
+        fixes(settle_src, errors[0]),
+        [(false, vec![(2, 14, "", ": [string]".to_string())])]
+    );
+
+    let conflict_src = "fn main() {\n    let mut v = []\n    print(v[0].len())\n    v.push(\"a\")\n    v.push(1)\n}\n";
+    let (_, ds) = checked(conflict_src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(
+        errors.len(),
+        2,
+        "disagreeing uses after open-use E0050: {errors:?}"
+    );
+    assert_eq!(errors[0].code(), Code::CannotInfer);
+    assert_eq!(at(conflict_src, errors[0].span()), (3, 11));
+    assert!(errors[0].label().is_some());
+    assert!(
+        errors[0].fixes().is_empty(),
+        "conflicted local should not emit a fix"
+    );
+    assert_eq!(errors[1].code(), Code::Mismatch);
+    assert_eq!(at(conflict_src, errors[1].span()), (5, 12));
+}
+
+#[test]
+fn type_should_not_contain_itself() {
+    // GIVEN an open array unified with a type that contains its own element variable
+    // WHEN `sisu check` runs on each program
+    // THEN each reports one E0032 at the argument or value with no cascading E0050
+    with_prelude();
+
+    let push_self = "fn main() {\n    let mut v = []\n    v.push(v)\n    print(v.len())\n}\n";
+    let (_, ds) = checked(push_self);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "push self: {errors:?}");
+    let d = errors[0];
+    assert_eq!(d.code(), Code::Mismatch);
+    assert_eq!(
+        (at(push_self, d.span()), &push_self[d.span().range()]),
+        ((3, 12), "v")
+    );
+    assert_eq!(d.secondary(), []);
+    let old_mismatch: Diagnostic = DiagnosticKind::Mismatch {
+        want: Expected::Types(vec!["_".to_string()]),
+        got: "[_]".to_string(),
+        at: d.span(),
+        origin: None,
+        fix: None,
+        conversion: false,
+        layers: false,
+    }
+    .into();
+    assert_ne!(
+        d, &old_mismatch,
+        "push self should not report plain Mismatch"
+    );
+
+    let assign_wrapped =
+        "fn main() {\n    let mut v = []\n    let mut w = [v]\n    v = w\n    print(v.len())\n}\n";
+    let (_, ds) = checked(assign_wrapped);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "assign wrapped: {errors:?}");
+    let d = errors[0];
+    assert_eq!(d.code(), Code::Mismatch);
+    assert_eq!(
+        (
+            at(assign_wrapped, d.span()),
+            &assign_wrapped[d.span().range()]
+        ),
+        ((4, 9), "w")
+    );
+    assert!(
+        d.secondary().is_empty(),
+        "occurs error should not carry a declared-type secondary label"
+    );
+}
