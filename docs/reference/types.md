@@ -54,9 +54,9 @@ The forms of a type name:
 
 A name that is not a type is an error ([E0030](../diagnostics/E0030.md)).
 
-When a `let` has no type name, the binding gets the type of its value. When the value leaves a part open, such as `None`, `[]`, or an integer literal, later uses settle that part. A use settles it when it requires a type, writes to the binding, matches a pattern, or passes it as `mut`. A method call, a join, or a conversion of an open integer to `any` can settle it too.
+When a `let` has no type name, the binding gets the type of its value. When the value leaves a part open, such as `None`, `[]`, or an integer literal, later uses settle that part. A use settles it when it requires a type, writes to the binding, or passes it as `mut`. A pattern that names a type (not a binding or `_`) settles it too. So can a method call, a join, or a conversion of an open integer to `any`.
 
-An integer literal with no expected type or join stays an integer. A later use never turns it into an `f64`. A comparison whose sides leave a non-integer type open, or a conversion of one to `any`, needs the type at once ([E0050](../diagnostics/E0050.md)). A use that needs the type before any settling use is an error there ([E0050](../diagnostics/E0050.md)). Uses that give different types are reported together ([E0032](../diagnostics/E0032.md)). When no use settles a `None` or a `[]`, the `let` needs a type name ([E0050](../diagnostics/E0050.md)).
+An integer literal with no expected type or join stays an integer. A later use never turns it into an `f64`. An equality comparison (`==` or `!=`) whose sides leave a non-integer type open needs the type at once ([E0050](../diagnostics/E0050.md)). Converting an open non-integer value to `any` needs the type at once too. A use that needs the type before any settling use is an error there ([E0050](../diagnostics/E0050.md)). Uses that give different types are reported together ([E0032](../diagnostics/E0032.md)). When no use settles a `None` or a `[]`, the `let` needs a type name ([E0050](../diagnostics/E0050.md)).
 
 ```sisu
 fn main() {

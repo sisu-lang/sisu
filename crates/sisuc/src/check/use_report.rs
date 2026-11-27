@@ -1,4 +1,4 @@
-//! Reports when uses of one open local disagree (E0032).
+//! Reports open-local use conflicts (E0032), open-use errors (E0050), and occurs checks.
 //!
 //! Each open local root records the earliest local in source order that holds it. It also records
 //! the first use that settled its type or narrowed it to an integer. When a later use disagrees,
@@ -155,6 +155,28 @@ impl Checker<'_> {
             .last()
             .copied()
             .filter(|target| target.expr_span == expr_span)
+    }
+
+    /// If the top write target is an enclosing array write around `expr_span`, returns its peeled
+    /// element target keeping the outer write's `value_span`.
+    pub(super) fn active_enclosing_array_write_target(
+        &self,
+        expr_span: Span,
+    ) -> Option<WriteTarget> {
+        let outer = self.table_state.write_targets.last().copied()?;
+        if outer.wrap_depth != 0
+            || expr_span.start() < outer.expr_span.start()
+            || expr_span.end() > outer.expr_span.end()
+        {
+            return None;
+        }
+        let inner = self.table.peel_array_raw(outer.raw_ty)?;
+        inner.holds_infer().then_some(WriteTarget {
+            raw_ty: inner,
+            expr_span,
+            value_span: outer.value_span,
+            wrap_depth: 0,
+        })
     }
 
     /// Recovers the un-resolved type (still carrying inference variables) of a checked expression
@@ -501,6 +523,7 @@ impl Checker<'_> {
     pub(super) fn flush_use_conflicts(&mut self) {
         let records = std::mem::take(&mut self.table_state.use_conflicts);
         self.table_state.conflict_appends.clear();
+        let mut by_span: Option<FxHashMap<Span, usize>> = None;
         for record in records {
             if record.others.len() <= record.emitted_others {
                 continue;
@@ -512,10 +535,23 @@ impl Checker<'_> {
             {
                 Some(record.diag_idx)
             } else {
-                self.diagnostics.iter().rposition(|d| {
-                    #[cfg(test)]
-                    CONFLICT_FLUSH_STEPS.set(CONFLICT_FLUSH_STEPS.get() + 1);
-                    d.code() == Code::Mismatch && d.span() == record.at
+                let map = by_span.get_or_insert_with(|| {
+                    let mut map = FxHashMap::default();
+                    for (i, d) in self.diagnostics.iter().enumerate() {
+                        #[cfg(test)]
+                        CONFLICT_FLUSH_STEPS.set(CONFLICT_FLUSH_STEPS.get() + 1);
+                        if d.code() == Code::Mismatch {
+                            map.insert(d.span(), i);
+                        }
+                    }
+                    map
+                });
+                #[cfg(test)]
+                CONFLICT_FLUSH_STEPS.set(CONFLICT_FLUSH_STEPS.get() + 1);
+                map.get(&record.at).copied().filter(|&i| {
+                    self.diagnostics
+                        .get(i)
+                        .is_some_and(|d| d.code() == Code::Mismatch && d.span() == record.at)
                 })
             };
             if let Some(idx) = idx {

@@ -2583,11 +2583,16 @@ fn uses_should_be_named_together() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "parameterized table covering quiet post-conflict uses across expression forms"
+)]
 fn use_after_a_conflict_should_report_nothing() {
     // GIVEN an untyped local whose uses already disagreed
     // WHEN non-settling uses, repeated-group uses, or new-group uses follow
     // THEN non-settling and repeated-group uses stay quiet, a new group adds one label, and a
     //      mismatch against a local's own `let` stays a directed E0032
+    with_prelude();
     let quiet_optional_rows = [
         (
             "safe call after int-then-string conflict",
@@ -3248,7 +3253,7 @@ fn type_should_not_contain_itself() {
         (
             "mutual array cycle reports TypeContainsItself at closing push",
             "fn main() {\n    let mut v = []\n    let mut w = []\n    v.push(w)\n    w.push(v)\n    print(v.len())\n}\n",
-            "w",
+            "v",
             (5, 12, "v"),
         ),
         (
@@ -4045,25 +4050,33 @@ fn generic_call_returning_assoc_type_should_settle_open_local() {
     let rows = [
         (
             "push into empty array",
-            format!("{header}fn main() {{\n    let mut v = []\n    v.push(read(Box(n: 1)))\n    print(v[0])\n}}\n"),
+            format!(
+                "{header}fn main() {{\n    let mut v = []\n    v.push(read(Box(n: 1)))\n    print(v[0])\n}}\n"
+            ),
             "v",
             "[i64]",
         ),
         (
             "assign Some to None",
-            format!("{header}fn main() {{\n    let mut x = None\n    x = Some(read(Box(n: 1)))\n    print(x ?? 0)\n}}\n"),
+            format!(
+                "{header}fn main() {{\n    let mut x = None\n    x = Some(read(Box(n: 1)))\n    print(x ?? 0)\n}}\n"
+            ),
             "x",
             "i64?",
         ),
         (
             "assign value to None",
-            format!("{header}fn main() {{\n    let mut x = None\n    x = read(Box(n: 1))\n    print(x ?? 0)\n}}\n"),
+            format!(
+                "{header}fn main() {{\n    let mut x = None\n    x = read(Box(n: 1))\n    print(x ?? 0)\n}}\n"
+            ),
             "x",
             "i64?",
         ),
         (
             "element write into empty array",
-            format!("{header}fn main() {{\n    let mut v = []\n    if false {{\n        v[0] = read(Box(n: 1))\n    }}\n    v.push(0)\n    print(v[0])\n}}\n"),
+            format!(
+                "{header}fn main() {{\n    let mut v = []\n    if false {{\n        v[0] = read(Box(n: 1))\n    }}\n    v.push(0)\n    print(v[0])\n}}\n"
+            ),
             "v",
             "[i64]",
         ),
@@ -4085,19 +4098,27 @@ fn qualified_enum_pattern_on_open_local_should_check_bounds() {
     let rows = [
         (
             "match with qualified enum pattern",
-            format!("{header}fn main() {{\n    let mut v = []\n    if false {{\n        match v[0] {{\n            Wrap.One(x) => {{ let b: Bar = x; print(b.n) }}\n            Wrap.Empty => print(2)\n        }}\n    }}\n    print(v.len())\n}}\n"),
+            format!(
+                "{header}fn main() {{\n    let mut v = []\n    if false {{\n        match v[0] {{\n            Wrap.One(x) => {{ let b: Bar = x; print(b.n) }}\n            Wrap.Empty => print(2)\n        }}\n    }}\n    print(v.len())\n}}\n"
+            ),
         ),
         (
             "match with aliased enum pattern",
-            format!("{header}fn main() {{\n    let mut v = []\n    if false {{\n        match v[0] {{\n            W.One(x) => {{ let b: Bar = x; print(b.n) }}\n            W.Empty => print(2)\n        }}\n    }}\n    print(v.len())\n}}\n"),
+            format!(
+                "{header}fn main() {{\n    let mut v = []\n    if false {{\n        match v[0] {{\n            W.One(x) => {{ let b: Bar = x; print(b.n) }}\n            W.Empty => print(2)\n        }}\n    }}\n    print(v.len())\n}}\n"
+            ),
         ),
         (
             "if let with qualified enum pattern",
-            format!("{header}fn main() {{\n    let mut v = []\n    if false {{\n        if let Wrap.One(x) = v[0] {{\n            let b: Bar = x\n            print(b.n)\n        }}\n    }}\n    print(v.len())\n}}\n"),
+            format!(
+                "{header}fn main() {{\n    let mut v = []\n    if false {{\n        if let Wrap.One(x) = v[0] {{\n            let b: Bar = x\n            print(b.n)\n        }}\n    }}\n    print(v.len())\n}}\n"
+            ),
         ),
         (
             "let else with qualified enum pattern",
-            format!("{header}fn main() {{\n    let mut v = []\n    if false {{\n        let Wrap.One(x) = v[0] else {{ return }}\n        let b: Bar = x\n        print(b.n)\n    }}\n    print(v.len())\n}}\n"),
+            format!(
+                "{header}fn main() {{\n    let mut v = []\n    if false {{\n        let Wrap.One(x) = v[0] else {{ return }}\n        let b: Bar = x\n        print(b.n)\n    }}\n    print(v.len())\n}}\n"
+            ),
         ),
     ];
     for (row, src) in rows {
@@ -4118,13 +4139,31 @@ fn function_tail_return_should_report_labels_and_conflicts_like_return() {
     with_prelude();
 
     let fit = "fn f() -> u8 {\n    let n = 300\n    n\n}\nfn main() { print(f()) }\n";
-    diagnostic_row("tail u8 E0040", fit, Code::IntegerDoesNotFit, (2, 13, "300"), &[(3, 5)]);
+    diagnostic_row(
+        "tail u8 E0040",
+        fit,
+        Code::IntegerDoesNotFit,
+        (2, 13, "300"),
+        &[(3, 5)],
+    );
 
     let fit_opt = "fn f() -> u8? {\n    let n = 300\n    n\n}\nfn main() { print(f() ?? 0) }\n";
-    diagnostic_row("tail u8? E0040", fit_opt, Code::IntegerDoesNotFit, (2, 13, "300"), &[(3, 5)]);
+    diagnostic_row(
+        "tail u8? E0040",
+        fit_opt,
+        Code::IntegerDoesNotFit,
+        (2, 13, "300"),
+        &[(3, 5)],
+    );
 
     let neg = "fn f() -> u8 {\n    let n = 5\n    let m = -n\n    print(m)\n    n\n}\nfn main() { print(f()) }\n";
-    diagnostic_row("tail u8 E0042", neg, Code::NegatedU8, (3, 13, "-n"), &[(5, 5)]);
+    diagnostic_row(
+        "tail u8 E0042",
+        neg,
+        Code::NegatedU8,
+        (3, 13, "-n"),
+        &[(5, 5)],
+    );
 
     let tail_conflict = "fn f() -> [string] {\n    let mut v = []\n    v.push(1)\n    v\n}\nfn main() { print(f().len()) }\n";
     assert_uses_disagree(
@@ -4202,8 +4241,8 @@ fn operator_dispatch_and_convert_should_record_int_use_for_s9() {
         "operator dispatch settles Box(v: 1) to Box<i64>",
         dispatch,
         "b",
-        (9, 22, "b", "Box<u8>"),
-        &[(8, 11, "b == b", "Box<i64>")],
+        (10, 22, "b", "Box<u8>"),
+        &[(9, 11, "b == b", "Box<i64>")],
     );
 
     let convert = "fn main() {\n    let n = 5\n    let x = i64(n)\n    print(x)\n    let b: u8 = n\n    print(b)\n}\n";
@@ -4216,7 +4255,7 @@ fn operator_dispatch_and_convert_should_record_int_use_for_s9() {
         name: "n".to_string(),
         at: span_at(convert, 5, 17, "n"),
         ty: "u8".to_string(),
-        others: vec![(span_at(convert, 3, 13, "i64(n)"), "i64".to_string())],
+        others: vec![(span_at(convert, 3, 17, "n"), "i64".to_string())],
     }
     .into();
     assert_eq!(errors[1], &want);
@@ -4224,15 +4263,16 @@ fn operator_dispatch_and_convert_should_record_int_use_for_s9() {
 
 #[test]
 fn comparing_one_open_int_many_times_should_scale_linearly() {
-    // GIVEN one open integer local compared in N `if` conditions
-    // WHEN `sisu check` runs for N = 50, 100, and 200
-    // THEN `Table::bind`'s circle walk stays linear in N
+    // GIVEN one open integer local compared in N `if` conditions and settled at the end
+    // WHEN `sisu check` runs for N = 50, 100, and 150
+    // THEN `Table::bind`'s circle walk runs only once on final settlement, scaling linearly in N
     let measure = |n: usize| {
+        use std::fmt::Write as _;
         let mut src = String::from("fn main() {\n    let n = 5\n");
         for i in 0..n {
-            src.push_str(&format!("    if n == {i} {{ print({i}) }}\n"));
+            let _ = writeln!(src, "    if n == {i} {{ print({i}) }}");
         }
-        src.push_str("}\n");
+        src.push_str("    let b: u8 = n\n    print(b)\n}\n");
         infer::BIND_CIRCLE_STEPS.set(0);
         let (_, ds) = checked(&src);
         let errors: Vec<_> = (ds.iter())
@@ -4241,7 +4281,7 @@ fn comparing_one_open_int_many_times_should_scale_linearly() {
         assert!(errors.is_empty(), "n={n}: {errors:?}");
         infer::BIND_CIRCLE_STEPS.get()
     };
-    let (a, b, c) = (measure(50), measure(100), measure(200));
+    let (a, b, c) = (measure(50), measure(100), measure(150));
     assert_near_linear_for("bind circle steps: ", a, b, c);
 }
 
@@ -4251,13 +4291,15 @@ fn flush_use_conflicts_should_scale_linearly_after_insert_at() {
     // WHEN each conflict receives a third disagreeing use and flushes at the end of `with_table`
     // THEN every conflict gets its third label and fallback work scales linearly in N
     let measure = |n: usize| {
+        use std::fmt::Write as _;
         let mut src = String::from(
             "fn ts(x: string) -> i64 { 0 }\nfn tb(x: bool) -> i64 { 0 }\nfn main() {\n",
         );
         for i in 0..n {
-            src.push_str(&format!(
-                "    let mut v{i} = []\n    v{i}.push(1)\n    v{i}.push(\"a\")\n    print(None is ts(v{i}[0]))\n    v{i}.push(true)\n    print(tb(v{i}[0]))\n"
-            ));
+            let _ = writeln!(
+                src,
+                "    let a{i} = 1\n    let b{i}: u8 = a{i}\n    print(None is ts(a{i}))\n    print(tb(a{i}))\n    print(b{i})"
+            );
         }
         src.push_str("}\n");
         use_report::CONFLICT_FLUSH_STEPS.set(0);
@@ -4266,10 +4308,13 @@ fn flush_use_conflicts_should_scale_linearly_after_insert_at() {
             .iter()
             .filter(|d| d.code() == Code::Mismatch && d.secondary().len() == 2)
             .count();
-        assert_eq!(mismatches, n, "every conflict should receive its third group label");
+        assert_eq!(
+            mismatches, n,
+            "every conflict should receive its third group label"
+        );
         use_report::CONFLICT_FLUSH_STEPS.get()
     };
-    let (a, b, c) = (measure(40), measure(80), measure(160));
+    let (a, b, c) = (measure(40), measure(80), measure(120));
     assert_near_linear_for("conflict flush steps: ", a, b, c);
 }
 

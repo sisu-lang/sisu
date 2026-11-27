@@ -555,7 +555,9 @@ impl Checker<'_> {
                 at = inner;
             }
         }
-        let write_target = self.active_write_target(e.span);
+        let write_target = self
+            .active_write_target(e.span)
+            .or_else(|| self.active_enclosing_array_write_target(e.span));
         let use_span = write_target.map_or(at, |wt| wt.value_span);
         let raw_got = self.raw_expr_type(e);
         if let Some(reported) =

@@ -1001,6 +1001,10 @@ struct TableState {
     /// `SameObject` checks for non-`None` array fills whose element held an open `Any`, deferred
     /// until `write_back_all` settles or poisons them.
     deferred_fills: Vec<(Type, Span)>,
+    /// Interpolation format specs on open locals deferred until `write_back_all` settles them.
+    deferred_formats: Vec<string::DeferredFormat>,
+    /// Arithmetic operators on open `Any` locals deferred until `write_back_all` settles them.
+    deferred_ops: Vec<operator::DeferredOp>,
     /// The E0050 of each generic call that kept a parameter open, by the call's span. Each entry
     /// holds the parameter's variable and its report data (see `OpenParam`). An outer call reports
     /// it when it settles no type for the parameter (see `report_waiting_calls`). The key is
@@ -1030,6 +1034,8 @@ struct TableStateMark {
     unused_values: usize,
     deferred_prints: usize,
     deferred_fills: usize,
+    deferred_formats: usize,
+    deferred_ops: usize,
     use_conflicts: usize,
     conflict_appends: usize,
     write_targets: usize,
@@ -1049,6 +1055,8 @@ impl TableState {
             unused_values: self.unused_values.len(),
             deferred_prints: self.deferred_prints.len(),
             deferred_fills: self.deferred_fills.len(),
+            deferred_formats: self.deferred_formats.len(),
+            deferred_ops: self.deferred_ops.len(),
             use_conflicts: self.use_conflicts.len(),
             conflict_appends: self.conflict_appends.len(),
             write_targets: self.write_targets.len(),
@@ -1067,6 +1075,8 @@ impl TableState {
         self.unused_values.truncate(mark.unused_values);
         self.deferred_prints.truncate(mark.deferred_prints);
         self.deferred_fills.truncate(mark.deferred_fills);
+        self.deferred_formats.truncate(mark.deferred_formats);
+        self.deferred_ops.truncate(mark.deferred_ops);
         while self.conflict_appends.len() > mark.conflict_appends {
             if let Some(id) = self.conflict_appends.pop()
                 && id < mark.use_conflicts
@@ -1809,9 +1819,19 @@ impl<'src> Checker<'src> {
         let unused_batches = std::mem::take(&mut self.table_state.unused_values);
         let deferred_prints = std::mem::take(&mut self.table_state.deferred_prints);
         let deferred_fills = std::mem::take(&mut self.table_state.deferred_fills);
+        let deferred_formats = std::mem::take(&mut self.table_state.deferred_formats);
+        let deferred_ops = std::mem::take(&mut self.table_state.deferred_ops);
         if !table.is_empty() {
             let written = result.write_back_all(&mut table);
-            // The warnings read the shown types after the table is gone.
+            for unsettled in written.unsettled {
+                let _reported = self.report_unsettled(unsettled);
+            }
+            for unsettled in table.drain_unsettled_locals() {
+                let _reported = self.report_unsettled(unsettled);
+            }
+            // The warnings read the shown types after the table is gone. Run after
+            // `drain_unsettled_locals` so `dbg(v)` / `print(v)` cannot mark an unsettled open
+            // local as reported before `drain_unsettled_locals` sees it.
             let (dbg, read) = (
                 &mut self.dbg_shown[shown_from.0..],
                 &mut self.read_shown[shown_from.1..],
@@ -1824,13 +1844,17 @@ impl<'src> Checker<'src> {
                     each(&mut shown.1);
                 }
             });
-            for unsettled in written.unsettled {
-                let _reported = self.report_unsettled(unsettled);
-            }
-            for unsettled in table.drain_unsettled_locals() {
-                let _reported = self.report_unsettled(unsettled);
-            }
             self.flush_open_uses(&table);
+            if !deferred_formats.is_empty() {
+                self.finish_deferred_formats(&table, deferred_formats, |walk| {
+                    result.each_root_mut(&mut |e| walk(e));
+                });
+            }
+            if !deferred_ops.is_empty() {
+                self.finish_deferred_ops(&table, deferred_ops, |walk| {
+                    result.each_root_mut(&mut |e| walk(e));
+                });
+            }
             for batch in unused_batches {
                 self.report_deferred_unused(&table, batch);
             }
@@ -2931,7 +2955,7 @@ impl Checker<'_> {
                 && got != Type::NEVER
                 && got != Type::UNIT
                 && got.holds_infer()
-                && let Some(steps) = c.conversion(got, want)
+                && let Some(steps) = c.conversion_at(got, want, value_span(&f.body))
             {
                 if let Ok(done) = &mut body {
                     if let Some(value) = done.value.take() {
@@ -2974,53 +2998,61 @@ impl Checker<'_> {
             if let Some(mut_self) = &f.mut_self {
                 c.warn_unused_mut_self((id, f.name.name), mut_self);
             }
-            // The value's mismatch is reported once the body is gone. `with_table` reports each
+            // The value's mismatch runs before `with_table` tears down the table, so tail uses
+            // report S9 conflicts and suppress post-conflict cascades. `with_table` reports each
             // misfit left, so the one that mismatch uses is taken now.
             let misfit = (c.misfit_type(&body))
                 .filter(|&found| ret.is_some_and(|ret| ret != Type::UNIT && ret != found));
             if misfit.is_some() {
                 c.settle_misfit(&body);
             }
+            let raw_got = body
+                .as_ref()
+                .ok()
+                .and_then(|b| b.value.as_deref())
+                .and_then(|v| c.raw_expr_type(v));
+            match (ret, block_type(&body).or(misfit)) {
+                (Some(want), Some(got))
+                    if want != Type::UNIT && got != Type::NEVER && got != want =>
+                {
+                    if got == Type::UNIT {
+                        let end = f.body.span.end();
+                        let value = body.as_ref().ok().and_then(|b| b.value.as_deref());
+                        let tail = tail(&f.body).map(|e| {
+                            (
+                                e.span,
+                                c.no_value_cause(e, value, (Type::UNIT, Some(want)), false),
+                            )
+                        });
+                        c.diagnostics.error(DiagnosticKind::BodyHasNoValue {
+                            function: f.name.name.to_string(),
+                            want: c.type_name(want),
+                            at: Span::new(end - 1, end),
+                            tail,
+                        });
+                    } else if c
+                        .try_report_use_conflict(value_span(&f.body), raw_got, None, got, want)
+                        .is_none()
+                    {
+                        let origin = Origin::Returns {
+                            function: Origin::id(id.0),
+                        };
+                        let shown = c.shown_against(got, want);
+                        let d = c.mismatch(value_span(&f.body), tail(&f.body), want, shown, origin);
+                        if got.holds_infer() {
+                            c.table.poison(got);
+                        }
+                        c.diagnostics.error(d);
+                    }
+                }
+                _ => {}
+            }
             (params, body, misfit)
         });
         let locals = state.locals;
-        // The mismatch of the body's value is reported after its checks, as the body is gone. The
-        // next body replaces it, so the map holds one function's entries.
         self.body.shown = state.shown;
         let type_params = state.type_params.iter().map(Symbol::to_string).collect();
-        match (ret, block_type(&body).or(misfit)) {
-            (Some(want), Some(got)) if want != Type::UNIT && got != Type::NEVER && got != want => {
-                let d = if got == Type::UNIT {
-                    let end = f.body.span.end();
-                    let value = body.as_ref().ok().and_then(|b| b.value.as_deref());
-                    let tail = tail(&f.body).map(|e| {
-                        (
-                            e.span,
-                            self.no_value_cause(e, value, (Type::UNIT, Some(want)), false),
-                        )
-                    });
-                    DiagnosticKind::BodyHasNoValue {
-                        function: f.name.name.to_string(),
-                        want: self.type_name(want),
-                        at: Span::new(end - 1, end),
-                        tail,
-                    }
-                    .into()
-                } else {
-                    let origin = Origin::Returns {
-                        function: Origin::id(id.0),
-                    };
-                    let shown = self.shown_against(got, want);
-                    let d = self.mismatch(value_span(&f.body), tail(&f.body), want, shown, origin);
-                    if got.holds_infer() {
-                        self.table.poison(got);
-                    }
-                    d
-                };
-                self.diagnostics.error(d);
-            }
-            _ => {}
-        }
+        let _ = misfit;
         Some(tir::Function {
             name,
             span: f.name.span,

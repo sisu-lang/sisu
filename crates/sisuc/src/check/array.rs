@@ -35,8 +35,22 @@ impl Checker<'_> {
         }
         let inner = self.element_expectation(expected);
         let member = branch_expectation(self.branches_expect(inner));
+        let outer_target = self.active_write_target(span).and_then(|target| {
+            (target.wrap_depth == 0)
+                .then(|| self.table.peel_array_raw(target.raw_ty))
+                .flatten()
+                .filter(|ty| ty.holds_infer())
+                .map(|raw_ty| (raw_ty, target.value_span))
+        });
         let values: Vec<Checked> = (elements.iter())
-            .map(|e| self.element_value(e, member))
+            .map(|e| {
+                let pushed = outer_target.is_some_and(|(raw_ty, value_span)| {
+                    self.push_write_target(Some(raw_ty), e.span, value_span)
+                });
+                let checked = self.element_value(e, member);
+                self.pop_write_target(pushed);
+                checked
+            })
             .collect();
         // The join takes blocks: each element is the value of a block of its own, which the join
         // settles inside, as it settles the value of a branch.
@@ -164,7 +178,7 @@ impl Checker<'_> {
                 return Err(Poisoned::untyped(self.poisoned_context(span)));
             }
             Expectation::Required(ty, _) => DiagnosticKind::Mismatch {
-                want: Expected::Types(vec![self.type_name(ty)]),
+                want: Expected::Types(vec![self.want_name(span, self.table.default_open(ty))]),
                 got: "[]".to_string(),
                 at: span,
                 origin: self.origin_fact(expected.origin()),

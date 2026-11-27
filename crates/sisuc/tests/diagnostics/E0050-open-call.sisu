@@ -1,5 +1,6 @@
 // A call that waits with a parameter left open reports that parameter, as on `main`: the type
-// of a `None` is no part of it. A `None` literal reports its own type.
+// of a `None` is no part of it. `first([]) ?? u` settles `first([])` and reports E0032 on `u`.
+// A `None` literal reports its own type.
 struct Two<A, B> {
     a: A
     b: B

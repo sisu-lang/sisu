@@ -428,6 +428,8 @@ const GAP_POINTS: &[&str] = &[
     "Makes::some",
     "Table::closed_int",
     "Checker::emit_unused",
+    "finish_deferred_formats",
+    "finish_deferred_ops",
 ];
 
 /// The joins that `Gen::gap_forms` writes in both orders of their members, each with how to find
@@ -7858,6 +7860,16 @@ fn main() {
             "unused expression statement emits W0004",
             "fn main() {\n    1 + 2\n}",
             &["Checker::emit_unused"],
+        ),
+        (
+            "deferred format spec and string plus on open local settle after push",
+            "fn main() {\n    let mut a = []\n    if false { print(\"{a[0]:5}\"); print(a[0] + a[0]) }\n    a.push(\"a\")\n}",
+            &["finish_deferred_formats", "finish_deferred_ops"],
+        ),
+        (
+            "typed array format spec and string plus do not defer",
+            "fn main() {\n    let mut a: [string] = []\n    if false { print(\"{a[0]:5}\"); print(a[0] + a[0]) }\n    a.push(\"a\")\n}",
+            &[],
         ),
     ];
     for (row, source, want) in rows {

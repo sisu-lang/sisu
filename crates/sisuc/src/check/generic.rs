@@ -2875,6 +2875,11 @@ impl Checker<'_> {
                 }
             }
             // A split member that took this join as one that is not split unified each part.
+            // Unify non-optional parameter slots before optional ones so `(a: T?, b: T)` settles
+            // `T` from `b` before lifting `a`, matching `(a: T, b: T?)`.
+            open.sort_by_key(|&(filled, ..)| {
+                matches!(self.table.resolve(filled).kind(), TypeKind::Optional(_))
+            });
             for (filled, ty, at, i, split_here) in open {
                 let pending = std::mem::take(&mut pending[i]);
                 // The first time, a split member links each part, which can bind a later one.
@@ -2895,6 +2900,14 @@ impl Checker<'_> {
                     let mark = self.table.snapshot();
                     if self.unify(inner, ty) {
                         unified = true;
+                        if let Some(slot) = call.slots[i].take() {
+                            let target = self.table.resolve(filled);
+                            let lifted = slot.and_then(|expr| self.lift(expr, target));
+                            if let Err(poisoned) = &lifted {
+                                failed.get_or_insert_with(|| poisoned.reported());
+                            }
+                            call.slots[i] = Some(lifted);
+                        }
                     } else {
                         self.table.rollback(mark);
                     }
@@ -4560,7 +4573,7 @@ impl Checker<'_> {
         let with: Vec<Type> = (call.bindings.found.iter())
             .map(|&ty| self.table.resolve(listed(ty)))
             .collect();
-        let ret = ret.subst(&with);
+        let ret = self.subst(ret, &with)?;
         // Unify before wrap: under a required type, the result meets the whole type first, also
         // for a parameter that no argument decides, as the `T` of `none()`. A unification that
         // breaks a bound gives way to the wrap. As a guide (`whole`), the call is no conversion

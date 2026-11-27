@@ -1,47 +1,47 @@
 error[E0032]: the uses of `pushed` give it different types
-  --> E0032-later-use.sisu:12:17
+  --> E0032-later-use.sisu:16:17
    |
-11 |     pushed.push('a')
+15 |     pushed.push('a')
    |                 --- this use makes it `[char]`
-12 |     pushed.push("b")
+16 |     pushed.push("b")
    |                 ^^^ this use makes it `[string]`
 
 error[E0032]: the uses of `settled` give it different types
-   --> E0032-later-use.sisu:123:18
+   --> E0032-later-use.sisu:127:18
     |
-123 |       settled.push({
+127 |       settled.push({
     |  __________________^
-124 | |         settled = ['a']
+128 | |         settled = ['a']
     | |                   ----- this use makes it `[char]`
-125 | |         "s"
-126 | |     })
+129 | |         "s"
+130 | |     })
     | |_____^ this use makes it `[string]`
 
 error[E0032]: the uses of `branched` give it different types
-   --> E0032-later-use.sisu:132:19
+   --> E0032-later-use.sisu:136:19
     |
-132 |       branched.push(if true {
+136 |       branched.push(if true {
     |  ___________________^
-133 | |         branched = [1.5]
+137 | |         branched = [1.5]
     | |                    ----- this use makes it `[f64]`
-134 | |         'a'
-135 | |     } else {
-136 | |         'b'
-137 | |     })
+138 | |         'a'
+139 | |     } else {
+140 | |         'b'
+141 | |     })
     | |_____^ this use makes it `[char]`
 
 error[E0032]: the uses of `matched` give it different types
-   --> E0032-later-use.sisu:143:18
+   --> E0032-later-use.sisu:147:18
     |
-143 |       matched.push(match 1 {
+147 |       matched.push(match 1 {
     |  __________________^
-144 | |         1 => {
-145 | |             matched = ['a']
+148 | |         1 => {
+149 | |             matched = ['a']
     | |                       ----- this use makes it `[char]`
-146 | |             "s"
-147 | |         }
-148 | |         _ => "t"
-149 | |     })
+150 | |             "s"
+151 | |         }
+152 | |         _ => "t"
+153 | |     })
     | |_____^ this use makes it `[string]`
 
 sisu: 4 errors

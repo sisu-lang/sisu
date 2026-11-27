@@ -108,11 +108,20 @@ impl Checker<'_> {
                     Ok(value) => value.ty = number,
                     Err(failed) => failed.ty = Some(number),
                 }
+            } else if self.table.first_conflict_in(ty).is_some() {
+                return Err(Poisoned::untyped(self.proof(span))); // proof: quiet reader after conflict
             } else {
                 let ty = if self.table.default_open(ty) == Type::I64 {
                     if !negation {
                         self.table.negation(ty, span);
                     }
+                    ty
+                } else if self.table.holds_local(ty) {
+                    self.table_state.deferred_ops.push(DeferredOp::Neg {
+                        op_span: span,
+                        operand_span: operand.span,
+                        ty,
+                    });
                     ty
                 } else {
                     let int = self.table.fresh(Kind::Int, span);
@@ -413,7 +422,7 @@ impl Checker<'_> {
         ops: &[CompareOp],
     ) -> Checked {
         // `integers` gives a type with `Ord`, which it has here only through a broken block.
-        let Operation::Run(dispatch) = self.operator_dispatch(ty, self.lang.ord) else {
+        let Operation::Run(dispatch) = self.operator_dispatch(ty, self.lang.ord, span) else {
             return Err(Poisoned::untyped(self.proof(span))); // proof: declaration
         };
         let (stmts, operands) = self.spill(operands);
@@ -435,16 +444,16 @@ impl Checker<'_> {
 
     /// Whether comparison operators run the interface `Ord` for the first operand's type `ty`: a
     /// type that has it, or has it through a broken block.
-    fn compares_through_ord(&mut self, ty: Type) -> bool {
+    fn compares_through_ord(&mut self, ty: Type, at: Span) -> bool {
         matches!(
-            self.operator_dispatch(ty, self.lang.ord),
+            self.operator_dispatch(ty, self.lang.ord, at),
             Operation::Run(_) | Operation::Poison
         )
     }
 
     /// `operation`, reading open `Int` or `Integer` variables as `i64` for lookup while keeping
     /// open type arguments only when every numeric alternative gives the same dispatch.
-    fn operator_dispatch(&mut self, ty: Type, interface: tir::InterfaceId) -> Operation {
+    fn operator_dispatch(&mut self, ty: Type, interface: tir::InterfaceId, at: Span) -> Operation {
         if ty.holds_infer() {
             let closed = self.table.default_open(ty);
             if !closed.holds_infer() {
@@ -467,42 +476,41 @@ impl Checker<'_> {
                                     types: open_types,
                                 })
                             } else {
-                                let _ = self.unify(ty, closed);
+                                let _ = self.unify_use(ty, closed, at);
                                 Operation::Run(dispatch)
                             }
                         }
                     };
                 }
-                let _ = self.unify(ty, closed);
+                let _ = self.unify_use(ty, closed, at);
                 return Operation::Run(dispatch);
             }
         }
         self.operation(ty, interface)
     }
 
-    /// Whether binding each open `Int` or `Integer` root of `ty` to `u8` gives `closed_dispatch`.
-    /// Checks `f64` too when an unclosed `Int` accepts it.
+    /// Whether reading each open `Int` (and `Integer` for `u8`) root of `ty` as `u8` or `f64`
+    /// gives `closed_dispatch`, without mutating the inference table.
     fn same_dispatch_for_alternatives(
         &mut self,
         ty: Type,
         interface: tir::InterfaceId,
         closed_dispatch: Dispatch,
     ) -> bool {
+        let default_ty = self.table.default_open(ty);
         for alt in [Type::U8, Type::F64] {
-            let snap = self.table.snapshot();
-            let changed = self.table.bind_open_ints(ty, alt);
-            let same = !changed || {
-                let alt_ty = self.table.default_open(ty);
-                match (closed_dispatch, self.operation(alt_ty, interface)) {
-                    (Dispatch::Generated, Operation::Run(Dispatch::Generated)) => true,
-                    (
-                        Dispatch::Method { func: a, .. },
-                        Operation::Run(Dispatch::Method { func: b, .. }),
-                    ) => a == b,
-                    _ => false,
-                }
+            let alt_ty = self.table.default_open_as(ty, alt);
+            if alt_ty == default_ty {
+                continue;
+            }
+            let same = match (closed_dispatch, self.operation(alt_ty, interface)) {
+                (Dispatch::Generated, Operation::Run(Dispatch::Generated)) => true,
+                (
+                    Dispatch::Method { func: a, .. },
+                    Operation::Run(Dispatch::Method { func: b, .. }),
+                ) => a == b,
+                _ => false,
             };
-            self.table.rollback(snap);
             if !same {
                 return false;
             }
@@ -559,6 +567,28 @@ impl Checker<'_> {
         if let Some(reported) = kept {
             return Err(Poisoned::kept_error(reported));
         }
+        let (l, r) = match (l, r) {
+            (Ok(l), Ok(r))
+                if ty.is_some_and(Type::holds_infer)
+                    && tir_op == tir::BinaryOp::Add
+                    && !mismatched =>
+            {
+                let ty = ty.expect("type should be present when `ty.is_some_and` holds");
+                // Spill operands that can exit so a later rewrite from `Binary::Add` to `Concat`
+                // keeps the same drop safety as `Checker::concat`.
+                return Ok(self.spilled(span, ty, vec![l, r], |operands| {
+                    let [lhs, rhs]: [tir::Expr; 2] = operands
+                        .try_into()
+                        .expect("`spilled` should return two operands for binary addition");
+                    tir::ExprKind::Binary {
+                        op: tir_op,
+                        lhs: Box::new(lhs),
+                        rhs: Box::new(rhs),
+                    }
+                }));
+            }
+            pair => pair,
+        };
         let kind = l
             .and_then(|l| {
                 r.map(|r| tir::ExprKind::Binary {
@@ -736,7 +766,9 @@ impl Checker<'_> {
                 let inner =
                     (checked.iter()).any(|c| matches!(c, Err(Poisoned { mismatch: true, .. })));
                 if let Some(ty) = joined.filter(|_| !inner)
-                    && !(ty == Type::STRING || ty == Type::NEVER || self.compares_through_ord(ty))
+                    && !(ty == Type::STRING
+                        || ty == Type::NEVER
+                        || self.compares_through_ord(ty, whole))
                 {
                     let d = self.missing_operator(
                         operands[typed[0]].span,
@@ -752,6 +784,14 @@ impl Checker<'_> {
                 return (checked, Some(ty), false);
             }
             return (fail_all(checked, reported), None, none_failed);
+        }
+        if checked
+            .iter()
+            .filter_map(type_of)
+            .any(|ty| self.table.first_conflict_in(ty).is_some())
+        {
+            self.poison_open(&checked);
+            return (fail_all(checked, self.proof(head)), None, true); // proof: quiet reader after conflict
         }
         if !arithmetic && own.contains(&Some(Type::UNIT)) {
             return self.units_compared(operands, checked);
@@ -790,17 +830,28 @@ impl Checker<'_> {
                 return (fail_all(checked, reported), None, true);
             }
         };
-        // `mk() + mk()` is a number, as `1 + 1` is. A comparison keeps an open `Any` open so it
-        // reports E0050 below instead of assuming `i64`.
+        // `mk() + mk()` is a number, as `1 + 1` is. An open `Any` local stays open so a later
+        // `string` or `f64` use settles it (`finish_deferred_ops` checks it and lowers `+`).
+        // A comparison keeps an open `Any` open so it reports E0050 below instead of `i64`.
         let ty = if arithmetic
             && matches!(ty.kind(), TypeKind::Infer(_))
             && self.table.default_open(ty) != Type::I64
         {
-            let int = self.table.fresh(Kind::Int, head);
-            if self.unify(ty, int) {
-                self.table.resolve(ty)
-            } else {
+            if self.table.holds_local(ty) {
+                self.table_state.deferred_ops.push(DeferredOp::Binary {
+                    op_span: head,
+                    operator,
+                    lhs_span: operands[0].span,
+                    ty,
+                });
                 ty
+            } else {
+                let int = self.table.fresh(Kind::Int, head);
+                if self.unify(ty, int) {
+                    self.table.resolve(ty)
+                } else {
+                    ty
+                }
             }
         } else {
             ty
@@ -852,7 +903,7 @@ impl Checker<'_> {
             let reported = self.report_open_use(operands[at].span, ty);
             return (fail_all(checked, reported), None, true);
         }
-        if ty == Type::STRING || ty == Type::NEVER || self.compares_through_ord(ty) {
+        if ty == Type::STRING || ty == Type::NEVER || self.compares_through_ord(ty, whole) {
             return (checked, Some(ty), false);
         }
         // A member that the join could not close, as `[300]` beside a `[u8]`, is the first
@@ -1372,7 +1423,7 @@ impl Checker<'_> {
         // `x == None` tests an optional, which any `T?` is, and needs no `Eq`. Else a type with
         // no `Eq` has no `==`.
         let eq = self.lang.eq;
-        let operation = self.operator_dispatch(ty, eq);
+        let operation = self.operator_dispatch(ty, eq, span);
         if none.is_none() && operation == Operation::Missing {
             let op = if negated { "!=" } else { "==" };
             // It is at the first side of that type or its payload, as at the `any` side of
@@ -1834,6 +1885,123 @@ impl Checker<'_> {
             (Err(failed), ..) | (_, Err(failed), _) | (.., Err(failed)) => {
                 Err(Poisoned::typed(ty, failed.reported()))
             }
+        }
+    }
+}
+
+/// An arithmetic operator or unary `-` on open `Any` local operands whose type check and `+`
+/// string lowering wait for `with_table` write-back.
+#[derive(Clone, Copy)]
+pub(super) enum DeferredOp {
+    Binary {
+        op_span: Span,
+        operator: Operator,
+        lhs_span: Span,
+        ty: Type,
+    },
+    Neg {
+        op_span: Span,
+        operand_span: Span,
+        ty: Type,
+    },
+}
+
+impl Checker<'_> {
+    /// Validates deferred arithmetic operators after `write_back_all` and rewrites `Binary::Add`
+    /// on settled `string` operands to `Concat`.
+    pub(super) fn finish_deferred_ops(
+        &mut self,
+        table: &super::infer::Table,
+        ops: Vec<DeferredOp>,
+        rewrite: impl FnOnce(&mut dyn FnMut(&mut tir::Expr)),
+    ) {
+        let mut need_concat = false;
+        for op in ops {
+            match op {
+                DeferredOp::Binary {
+                    op_span,
+                    operator,
+                    lhs_span,
+                    ty,
+                } => {
+                    let resolved = table.default_open(ty);
+                    if resolved.holds_infer()
+                        || table.reported_open(ty)
+                        || table.first_conflict_in(ty).is_some()
+                    {
+                        continue;
+                    }
+                    if resolved == Type::CHAR {
+                        self.error(DiagnosticKind::ArithmeticOnChar { at: op_span });
+                    } else if matches!(operator, Operator::Plus { .. }) && resolved == Type::STRING
+                    {
+                        need_concat = true;
+                    } else if !operator.takes().contains(&resolved) {
+                        let base = payload(resolved);
+                        let d = if resolved != base && operator.takes().contains(&base) {
+                            self.mismatch(lhs_span, None, base, resolved, Origin::None)
+                        } else {
+                            self.takes_mismatch(lhs_span, operator.takes(), resolved)
+                        };
+                        self.diagnostics.error(d);
+                    }
+                }
+                DeferredOp::Neg {
+                    op_span,
+                    operand_span,
+                    ty,
+                } => {
+                    let resolved = table.default_open(ty);
+                    if resolved.holds_infer()
+                        || table.reported_open(ty)
+                        || table.first_conflict_in(ty).is_some()
+                    {
+                        continue;
+                    }
+                    if resolved == Type::U8 {
+                        let use_at = table.first_use_of(ty);
+                        self.error(DiagnosticKind::NegatedU8 {
+                            at: op_span,
+                            convert: None,
+                            use_at,
+                        });
+                    } else if !NEGATABLE.contains(&resolved) {
+                        let base = payload(resolved);
+                        let d = if resolved == Type::CHAR {
+                            self.mismatch(operand_span, None, Type::I64, resolved, Origin::None)
+                        } else if resolved != base && NEGATABLE.contains(&base) {
+                            self.mismatch(operand_span, None, base, resolved, Origin::None)
+                        } else {
+                            self.takes_mismatch(operand_span, NEGATABLE, resolved)
+                        };
+                        self.diagnostics.error(d);
+                    }
+                }
+            }
+        }
+        if need_concat {
+            #[cfg(test)]
+            super::reached("finish_deferred_ops");
+            rewrite(&mut rewrite_string_add);
+        }
+    }
+}
+
+/// Rewrites `Binary { op: Add }` nodes whose settled type is `string` into `Concat`.
+fn rewrite_string_add(expr: &mut tir::Expr) {
+    expr.each_child_mut(&mut rewrite_string_add);
+    if expr.ty == Type::STRING
+        && matches!(
+            expr.kind,
+            tir::ExprKind::Binary {
+                op: tir::BinaryOp::Add,
+                ..
+            }
+        )
+    {
+        let old = std::mem::replace(&mut expr.kind, tir::ExprKind::Unit);
+        if let tir::ExprKind::Binary { lhs, rhs, .. } = old {
+            expr.kind = tir::ExprKind::Concat { lhs, rhs };
         }
     }
 }

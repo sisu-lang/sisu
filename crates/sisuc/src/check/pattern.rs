@@ -977,6 +977,7 @@ impl Checker<'_> {
                                 .collect();
                             let enum_ty = Type::intern(TypeKind::Enum(id, TypeArgs::intern(&args)));
                             if self.unify_use(ty, enum_ty, bound.use_span).is_ok() {
+                                self.defer_enum_bounds(id, &args, p.span);
                                 ty = enum_ty;
                             } else if let Some(reported) = self.try_report_use_conflict(
                                 bound.use_span,
@@ -1018,8 +1019,9 @@ impl Checker<'_> {
                                     }
                                     return Err(reported);
                                 }
-                            } else if matches!(resolved.kind(), TypeKind::Enum(..)) {
+                            } else if let TypeKind::Enum(id, enum_args) = resolved.kind() {
                                 if self.unify_use(ty, resolved, bound.use_span).is_ok() {
+                                    self.defer_enum_bounds(id, enum_args.get(), p.span);
                                     ty = resolved;
                                 } else if let Some(reported) = self.try_report_use_conflict(
                                     bound.use_span,
@@ -1126,6 +1128,49 @@ impl Checker<'_> {
                     variant,
                     fields: fields.into_iter().collect::<Result<_, _>>()?,
                 }))
+            }
+        }
+    }
+
+    /// Registers deferred bound obligations (or checks concrete bounds) when a qualified or
+    /// aliased enum pattern synthesizes type arguments for a bounded generic enum.
+    fn defer_enum_bounds(&mut self, id: tir::EnumId, args: &[Type], at: Span) {
+        if !self.enums[id.0].bounded {
+            return;
+        }
+        let bounds = self.enums[id.0].bounds.clone();
+        let with: Vec<Type> = args.iter().map(|&t| self.table.resolve(t)).collect();
+        for (i, param_bounds) in bounds.iter().enumerate() {
+            for &b in &param_bounds.list {
+                let on = self.table.resolve(with[i]);
+                let bound_args = self.subst_args(b.args, &with);
+                if on.holds_infer() || bound_args.holds_infer() {
+                    let ob_id = super::infer::ObligationId(self.table_state.obligations.len());
+                    self.table_state
+                        .obligations
+                        .push(super::generic::BoundObligation {
+                            at,
+                            bound: b,
+                            on,
+                            with: with.clone(),
+                            call: None,
+                            need_method: None,
+                        });
+                    let wait_on = if on.holds_infer() {
+                        on
+                    } else {
+                        *bound_args
+                            .get()
+                            .iter()
+                            .find(|t| t.holds_infer())
+                            .expect("open bound args should hold an infer variable")
+                    };
+                    let snapshot = self.table.snapshot();
+                    self.table.obligation(wait_on, ob_id);
+                    self.keep_snapshot(snapshot);
+                } else {
+                    let _ = self.check_bound(at, on, b, &with);
+                }
             }
         }
     }

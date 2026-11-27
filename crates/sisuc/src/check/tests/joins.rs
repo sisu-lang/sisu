@@ -2780,8 +2780,8 @@ fn an_argument_at_a_place_of_two_parameters_should_keep_its_own_check() {
     }
 }
 
-/// GIVEN `n` lines `let wK = [id(mk2())]`: each is a call that waits with a parameter left open
-/// AND `n` valid lines `let wK = [id(mko()), o]`, then `n` lines `let zK = [None]`
+/// GIVEN `n` lines `let _ = [id(mk2())]`: each is a call that waits with a parameter left open
+/// AND `n` valid lines `let _ = [id(mko()), o]`, then `n` lines `let _ = [None]`
 /// AND one more line that reports, for `n` = 50, 100 and 150
 /// WHEN each is checked
 /// THEN the waiting parameters that `open_waits` reads grow in step with `n`: a value reads only

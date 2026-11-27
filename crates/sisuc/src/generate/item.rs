@@ -2046,6 +2046,8 @@ impl Gen<'_> {
     ///   (W0007), and an unused expression value (W0004, `Checker::emit_unused`). The checker
     ///   accepts a warning in a generated program;
     /// - an open integer literal added to an `f64` (`Table::closed_int`);
+    /// - an open empty array formatted and added before a string push settles it
+    ///   (`finish_deferred_formats`, `finish_deferred_ops`);
     /// - the generic forms of `GENERIC_GAP_ITEMS` that the joins bullet below does not list, each
     ///   for the points of the checker in `GAP_POINTS` (`coverage.rs`):
     ///   - `gap_chain`: a bound that waits for a later parameter, and one that names an earlier;
@@ -2244,6 +2246,7 @@ impl Gen<'_> {
             "print(gap_some_opt ?? 0)",
             "let _ = 1 + 1.5",
             "1 + 2",
+            "let mut gap_open_fmt = []; if false { print(\"{gap_open_fmt[0]:5}\"); print(gap_open_fmt[0] + gap_open_fmt[0]) }; gap_open_fmt.push(\"a\")",
         ] {
             calls.push(line);
         }

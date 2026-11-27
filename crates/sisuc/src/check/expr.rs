@@ -982,7 +982,7 @@ impl Checker<'_> {
                 return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
             }
             Expectation::Required(ty, _) => DiagnosticKind::Mismatch {
-                want: Expected::Types(vec![self.want_name(span, ty)]),
+                want: Expected::Types(vec![self.want_name(span, self.table.default_open(ty))]),
                 got: "None".to_string(),
                 at: span,
                 origin: self.origin_fact(expected.origin()),

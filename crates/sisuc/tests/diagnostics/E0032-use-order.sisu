@@ -1,3 +1,6 @@
+// GIVEN unannotated locals whose earlier and later uses in one expression disagree in type
+// WHEN `sisu check` runs on each evaluation-order shape
+// THEN each disagreeing use reports E0032 with labels on both uses in source order
 fn take(p: [any Display]) -> i64 { p.len() }
 fn pair<A, B>(a: A, b: B) -> A { a }
 fn pick(p: i64?) -> i64 { p ?? 0 }

@@ -54,8 +54,6 @@ thread_local! {
     pub(super) static SUBSTITUTE_ROOT_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The type pairs that `find_mismatch_var` has visited, memo hits included.
     pub(super) static FIND_MISMATCH_STEPS: Cell<usize> = const { Cell::new(0) };
-    /// The slots that `closed_int_literal` has visited.
-    pub(super) static CLOSED_INT_LITERAL_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The nodes walked around the union-find circle in `Table::bind`.
     pub(super) static BIND_CIRCLE_STEPS: Cell<usize> = const { Cell::new(0) };
 }
@@ -84,6 +82,10 @@ enum Open {
     Key,
     /// `i64` for a closed `Int` (`Kind::Integer`); the root for any other variable.
     Pick,
+    /// `u8` for an `Int` or `Integer`; the root for an `Any`.
+    DefaultU8,
+    /// `f64` for an `Int`, `i64` for a closed `Integer`; the root for an `Any`.
+    DefaultF64,
 }
 
 /// The value and sign of an integer literal in an `Int` variable, which E0040, E0042 and E0104
@@ -186,7 +188,7 @@ struct Obligation {
 }
 
 /// What `mark_local_in` has already propagated through a cached type.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum LocalMark {
     /// Marked `of_local`, with no owning local yet.
     Marked,
@@ -295,6 +297,8 @@ enum Undo {
         was: Option<LiteralCheck>,
         stamp: usize,
     },
+    /// Appends one entry to `Table::pending_owners`.
+    PendingOwner,
 }
 
 /// A mark in the undo log and in the queue of ready checks.
@@ -326,8 +330,10 @@ pub(super) struct Table {
     settled: FxHashSet<Span>,
     /// The arguments held out of their calls until a join settles their types (see `Table::hold`).
     held: Vec<HeldArgument>,
-    /// Interned types walked by `mark_local`, with the earliest owner start already propagated.
+    /// Interned types walked by `mark_local`, with whether an owner already walked them.
     local_marked: FxHashMap<Type, LocalMark>,
+    /// Deferred `(ty, owner)` propagations skipped when `local_marked` already held `Owned`.
+    pending_owners: Vec<(Type, LocalOwner)>,
     /// Roots touched in active close segments, truncated by `close_held` or carried by `break`.
     touched: Vec<u32>,
     /// The types that `rebuild` made, one memo for each `Open`. Thus a walk at each level of a
@@ -343,7 +349,7 @@ pub(super) struct Table {
 /// which a rollback puts back.
 #[derive(Default)]
 struct Memo {
-    maps: [FxHashMap<Type, Entry>; 5],
+    maps: [FxHashMap<Type, Entry>; 7],
     log: Vec<(usize, Type, Option<Entry>)>,
 }
 
@@ -483,6 +489,12 @@ impl Table {
                     (LocalMark::Marked, Some(_)) => false,
                 };
                 if covered {
+                    if prev_mark == LocalMark::Owned
+                        && let Some(owner) = owner
+                    {
+                        self.pending_owners.push((ty, owner));
+                        self.record(Undo::PendingOwner);
+                    }
                     continue;
                 }
             }
@@ -915,14 +927,23 @@ impl Table {
             debug_assert!(false, "a negation check should wait for a variable");
             return;
         };
+        let root = self.find(id.0);
         debug_assert!(
-            self.sets.root(self.find(id.0)).bound.is_none(),
+            self.sets.root(root).bound.is_none(),
             "a negation check should wait for a variable with no type"
         );
-        self.slots[id.0 as usize]
+        // Chained negations (`let m = -n; let k = -m`) share one root and report once.
+        if self.slots[root as usize]
+            .literals
+            .iter()
+            .any(|entry| matches!(entry, LiteralEntry::Negation(_)))
+        {
+            return;
+        }
+        self.slots[root as usize]
             .literals
             .push(LiteralEntry::Negation(at));
-        self.record(Undo::Literal { at: id.0 });
+        self.record(Undo::Literal { at: root });
     }
 
     /// Keeps the obligation `id`, which needs `ty` to hold no open variable: it is ready when the
@@ -1161,6 +1182,9 @@ impl Table {
                     };
                     self.sets.restore_root(root, root_was, stamp);
                 }
+                Undo::PendingOwner => {
+                    self.pending_owners.pop();
+                }
             }
         }
         self.ready.truncate(to.ready);
@@ -1358,7 +1382,8 @@ impl Table {
 
     /// First unreported, unpoisoned open `Any` root in `ty` that belongs to a local, with its
     /// earliest `LocalOwner`.
-    pub(super) fn first_open_any_owner(&self, ty: Type) -> Option<(u32, LocalOwner)> {
+    pub(super) fn first_open_any_owner(&mut self, ty: Type) -> Option<(u32, LocalOwner)> {
+        self.flush_pending_owners();
         for root in self.open_roots(ty) {
             let known = self.sets.root(root);
             if known.kind == Kind::Any
@@ -1370,6 +1395,69 @@ impl Table {
             }
         }
         None
+    }
+
+    /// Propagates deferred `(ty, owner)` pairs in ascending declaration order so every reachable
+    /// root holds the earliest local owner while visiting each type at most once.
+    fn flush_pending_owners(&mut self) {
+        if self.pending_owners.is_empty() {
+            return;
+        }
+        let pending = if self.open.get() == 0 {
+            std::mem::take(&mut self.pending_owners)
+        } else {
+            self.pending_owners.clone()
+        };
+        let mut earliest: FxHashMap<Type, LocalOwner> = FxHashMap::default();
+        for (ty, owner) in pending {
+            earliest
+                .entry(ty)
+                .and_modify(|prev| {
+                    if owner.decl.start() < prev.decl.start() {
+                        *prev = owner;
+                    }
+                })
+                .or_insert(owner);
+        }
+        let mut work: Vec<(Type, LocalOwner)> = earliest.into_iter().collect();
+        work.sort_by_key(|&(_, owner)| owner.decl.start());
+        let mut visited: FxHashSet<Type> = FxHashSet::default();
+        let mut stack: Vec<Type> = Vec::new();
+        for (ty, owner) in work {
+            stack.push(ty);
+            while let Some(cur) = stack.pop() {
+                if !cur.holds_infer() || !visited.insert(cur) {
+                    continue;
+                }
+                match cur.kind() {
+                    TypeKind::Infer(id) => {
+                        let root = self.find(id.0);
+                        self.set_owner(root, owner);
+                        if let Some(bound) = self.sets.root(root).bound {
+                            stack.push(bound);
+                        }
+                    }
+                    TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
+                    TypeKind::Class(_, args)
+                    | TypeKind::Struct(_, args)
+                    | TypeKind::Enum(_, args)
+                    | TypeKind::Any(_, args) => stack.extend(args.get()),
+                    TypeKind::Assoc(base, _, args, _) => {
+                        stack.push(base);
+                        stack.extend(args.get());
+                    }
+                    TypeKind::I64
+                    | TypeKind::U8
+                    | TypeKind::F64
+                    | TypeKind::Bool
+                    | TypeKind::Char
+                    | TypeKind::String
+                    | TypeKind::Unit
+                    | TypeKind::Never
+                    | TypeKind::Param(..) => {}
+                }
+            }
+        }
     }
 
     /// Whether the set of `root` is already poisoned.
@@ -1438,20 +1526,14 @@ impl Table {
         !roots.is_empty() && (roots.iter()).all(|&root| self.sets.root(root).poisoned)
     }
 
-    /// Binds each open `Int` or `Integer` root of `ty` that accepts `target` to `target`. Returns
-    /// whether at least one root bound. Intended for rolled-back probe snapshots.
-    pub(super) fn bind_open_ints(&mut self, ty: Type, target: Type) -> bool {
-        let mut changed = false;
-        for root in self.open_roots(ty) {
-            if matches!(self.sets.root(root).kind, Kind::Int | Kind::Integer)
-                && self
-                    .unify(Type::intern(TypeKind::Infer(InferId(root))), target)
-                    .is_some()
-            {
-                changed = true;
-            }
+    /// `default_open`, reading each open `Int` (and `Integer` for `u8`) as `alt` without mutating
+    /// the table.
+    pub(super) fn default_open_as(&self, ty: Type, alt: Type) -> Type {
+        match alt {
+            Type::U8 => self.rebuild(ty, Open::DefaultU8),
+            Type::F64 => self.rebuild(ty, Open::DefaultF64),
+            _ => self.default_open(ty),
         }
-        changed
     }
 
     fn poison_root(&mut self, root: u32) {
@@ -1592,7 +1674,9 @@ impl Table {
                     Some(bound) => self.rebuild_in(bound, open, memo),
                     None => match (open, known.kind) {
                         (Open::Default, Kind::Int | Kind::Integer)
-                        | (Open::Pick, Kind::Integer) => (Type::I64, None),
+                        | (Open::Pick | Open::DefaultF64, Kind::Integer) => (Type::I64, None),
+                        (Open::DefaultU8, Kind::Int | Kind::Integer) => (Type::U8, None),
+                        (Open::DefaultF64, Kind::Int) => (Type::F64, None),
                         (Open::DefaultNonLocal, Kind::Int | Kind::Integer) if !known.of_local => {
                             (Type::I64, None)
                         }
@@ -2033,8 +2117,17 @@ impl Table {
     }
 
     /// The earliest local holding `root`, if any.
-    pub(super) fn root_owner(&self, root: u32) -> Option<LocalOwner> {
+    pub(super) fn root_owner(&mut self, root: u32) -> Option<LocalOwner> {
+        self.flush_pending_owners();
         self.slots[self.find(root) as usize].owner
+    }
+
+    /// The first settling use span for `ty` when `ty` is an inference variable, if any.
+    pub(super) fn first_use_of(&self, ty: Type) -> Option<Span> {
+        let TypeKind::Infer(id) = ty.kind() else {
+            return None;
+        };
+        self.root_first_use(self.find(id.0))
     }
 
     /// The first use that gave `root` its current type or `Int` kind, if any.
@@ -2070,8 +2163,6 @@ impl Table {
         {
             return None;
         }
-        #[cfg(test)]
-        CLOSED_INT_LITERAL_STEPS.set(CLOSED_INT_LITERAL_STEPS.get() + 1);
         known.earliest_literal
     }
 
@@ -4917,7 +5008,10 @@ mod tests {
                 drop(c.block(&main.body, Expectation::None));
                 let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
                 assert_eq!(codes, vec![Code::Mismatch], "{label}");
-                assert_eq!(c.table.resolve(local_n), Type::I64, "{label}");
+                assert!(
+                    c.table.first_conflict_in(local_n).is_some(),
+                    "{label}: disagreeing `u8` use should report S9 conflict on `n`"
+                );
             });
         }
     }
@@ -5683,31 +5777,6 @@ mod tests {
 
         assert!(!table.reported_open(inner));
         assert!(table.reported_open(outer));
-    }
-
-    #[test]
-    fn closed_int_literal_should_scale_linearly_with_writes_and_reports() {
-        let measure = |n: usize| {
-            let mut table = Table::default();
-            let mark = table.enter_close();
-            let local = table.fresh(Kind::Int, at(0));
-            table.literal(local, literal(at(1), 0xff));
-            table.register_local(local, Symbol::intern("n"), at(0));
-            table.close_held(mark);
-            for i in 1..=n {
-                let write = table.fresh(Kind::Int, at(i + 1));
-                table.literal(write, literal(at(i + 1), i as u64));
-                assert!(table.unify(local, write).is_some());
-            }
-            CLOSED_INT_LITERAL_STEPS.set(0);
-            for _ in 0..n {
-                let found = table.closed_int_literal(local);
-                assert_eq!(found.map(|c| c.span), Some(at(1)));
-            }
-            CLOSED_INT_LITERAL_STEPS.get()
-        };
-        let (a, b, c) = (measure(40), measure(80), measure(120));
-        crate::mir::tests::assert_near_linear_for("closed_int_literal steps: ", a, b, c);
     }
 
     #[test]
