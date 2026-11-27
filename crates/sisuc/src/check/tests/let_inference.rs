@@ -1854,3 +1854,118 @@ fn array_fill_should_keep_valid_none_literal_and_value_struct_for_open_locals() 
         assert_eq!(local_type(src, "main", name), want, "row `{row}`");
     }
 }
+
+#[test]
+fn array_fill_should_report_same_object_when_value_index_settles_open_local() {
+    // GIVEN an array fill whose element expression settles an open local inside its index
+    // WHEN that local settles to a class, optional class, `any`, or type parameter
+    // THEN `sisu check` reports E0067 at the fill element
+    let rows = [
+        (
+            "index settles class local",
+            "class C {\n    mut n: i64\n}\nfn main() {\n    let mut v = []\n    let a = [v[{ v.push(C(n: 1)); 0 }]; 3]\n    print(a.len())\n}\n",
+            (6, 14),
+        ),
+        (
+            "index settles class local under explicit [C]",
+            "class C {\n    mut n: i64\n}\nfn main() {\n    let mut v = []\n    let a: [C] = [v[{ v.push(C(n: 1)); 0 }]; 3]\n    print(a.len())\n}\n",
+            (6, 19),
+        ),
+        (
+            "index settles optional class local",
+            "class C {\n    mut n: i64\n}\nfn main() {\n    let mut v = []\n    let a = [v[{ v.push(Some(C(n: 1))); 0 }]; 3]\n    print(a.len())\n}\n",
+            (6, 14),
+        ),
+        (
+            "index settles any interface local",
+            "interface S {\n    fn id(self) -> i64\n}\nclass C {\n    n: i64\n}\nextend C: S {\n    fn id(self) -> i64 {\n        self.n\n    }\n}\nfn main() {\n    let mut v = []\n    let s: any S = C(n: 1)\n    let a = [v[{ v.push(s); 0 }]; 3]\n    print(a.len())\n}\n",
+            (15, 14),
+        ),
+        (
+            "index settles generic type parameter local",
+            "fn f<T>(x: T) {\n    let mut v = []\n    let a = [v[{ v.push(x); 0 }]; 3]\n    print(a.len())\n}\nfn main() {\n    f(1)\n}\n",
+            (3, 14),
+        ),
+        (
+            "slice bound settles class local",
+            "class C {\n    mut n: i64\n}\nfn main() {\n    let mut v = []\n    let a = [v[{ v.push(C(n: 1)); 0 }..1][0]; 3]\n    print(a.len())\n}\n",
+            (6, 14),
+        ),
+    ];
+    for (row, src, want_pos) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), Code::SameObject, "row `{row}`");
+        assert_eq!(at(src, errors[0].span()), want_pos, "row `{row}`");
+    }
+}
+
+#[test]
+fn subexpression_settling_open_local_should_expose_settled_type_to_parent() {
+    // GIVEN an index, slice, fill, or place whose second subexpression settles an open local
+    // WHEN the parent checks a pattern, field, method, loop, index, or write on the result
+    // THEN `sisu check` sees the settled type and accepts the program
+    let rows = [
+        (
+            "if let on index settling optional",
+            "fn main() {\n    let mut v = []\n    if let Some(x) = v[{ v.push(Some(1)); 0 }] {\n        print(x)\n    }\n}\n",
+            "[i64?]",
+        ),
+        (
+            "match on index settling optional",
+            "fn main() {\n    let mut v = []\n    match v[{ v.push(Some(1)); 0 }] {\n        Some(x) => print(x)\n        None => {}\n    }\n}\n",
+            "[i64?]",
+        ),
+        (
+            "match on slice settling optional",
+            "fn main() {\n    let mut v = []\n    match v[{ v.push(Some(1)); 0 }..1][0] {\n        Some(x) => print(x)\n        None => {}\n    }\n}\n",
+            "[i64?]",
+        ),
+        (
+            "match on fill settling optional in length",
+            "fn main() {\n    let mut v = []\n    match [v[0]; { v.push(Some(1)); 1 }][0] {\n        Some(x) => print(x)\n        None => {}\n    }\n}\n",
+            "[i64?]",
+        ),
+        (
+            "field read on index settling struct",
+            "struct S {\n    n: i64\n}\nfn main() {\n    let mut v = []\n    let n = v[{ v.push(S(n: 7)); 0 }].n\n    print(n)\n}\n",
+            "[S]",
+        ),
+        (
+            "field write on index place settling struct",
+            "struct S {\n    n: i64\n}\nfn main() {\n    let mut v = []\n    v[{ v.push(S(n: 1)); 0 }].n = 2\n    print(v[0].n)\n}\n",
+            "[S]",
+        ),
+        (
+            "method call on index settling struct",
+            "struct S {\n    n: i64\n    fn get(self) -> i64 {\n        self.n\n    }\n}\nfn main() {\n    let mut v = []\n    let n = v[{ v.push(S(n: 7)); 0 }].get()\n    print(n)\n}\n",
+            "[S]",
+        ),
+        (
+            "for loop on index settling nested array",
+            "fn main() {\n    let mut v = []\n    for x in v[{ v.push([7]); 0 }] {\n        print(x)\n    }\n}\n",
+            "[[i64]]",
+        ),
+        (
+            "nested index on index settling nested array",
+            "fn main() {\n    let mut v = []\n    let n = v[{ v.push([7]); 0 }][0]\n    print(n)\n}\n",
+            "[[i64]]",
+        ),
+        (
+            "safe field read on index settling optional struct",
+            "struct S {\n    n: i64\n}\nfn main() {\n    let mut v = []\n    let n = v[{ v.push(Some(S(n: 7))); 0 }]?.n\n    print(n ?? 0)\n}\n",
+            "[S?]",
+        ),
+        (
+            "push on index place settling nested array",
+            "fn main() {\n    let mut v = []\n    v[{ v.push([1]); 0 }].push(2)\n    print(v[0].len())\n}\n",
+            "[[i64]]",
+        ),
+    ];
+    for (row, src, want) in rows {
+        assert_eq!(local_type(src, "main", "v"), want, "row `{row}`");
+    }
+}
