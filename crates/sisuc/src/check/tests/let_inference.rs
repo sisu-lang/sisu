@@ -2252,3 +2252,302 @@ fn join_assigned_to_open_optional_array_should_lift_branch_elements() {
         assert_eq!(local_type(src, "main", "v"), want, "row `{row}`");
     }
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "parameterized table covering every use-conflict shape and label span"
+)]
+fn uses_should_be_named_together() {
+    // GIVEN an untyped local whose uses disagree, alone, across shared locals, in a join, or
+    //       after a method call
+    // WHEN `sisu check` runs on each program
+    // THEN each reports one E0032 with primary and secondary labels at the uses that bring types
+    type SpanAt<'a> = (usize, usize, &'a str);
+    let rows: Vec<(&str, &str, SpanAt<'_>, Vec<SpanAt<'_>>, bool)> = vec![
+        (
+            "two conflicting assignments to open None",
+            "fn main() {\n    let mut x = None\n    x = Some(\"a\")\n    x = Some(1)\n    print(x ?? \"b\")\n}\n",
+            (4, 9, "Some(1)"),
+            vec![(3, 9, "Some(\"a\")")],
+            true,
+        ),
+        (
+            "third conflicting assignment adds a label to the same report",
+            "fn main() {\n    let mut x = None\n    x = Some(\"a\")\n    x = Some(1)\n    x = Some(true)\n    print(x ?? \"b\")\n}\n",
+            (4, 9, "Some(1)"),
+            vec![(3, 9, "Some(\"a\")"), (5, 9, "Some(true)")],
+            true,
+        ),
+        (
+            "non-settling safe call after conflict reports nothing more",
+            "fn main() {\n    let mut x = None\n    x = Some(\"a\")\n    x = Some(1)\n    print(x?.len())\n}\n",
+            (4, 9, "Some(1)"),
+            vec![(3, 9, "Some(\"a\")")],
+            true,
+        ),
+        (
+            "two locals sharing a variable name the first in source",
+            "fn main() {\n    let mut v = []\n    let mut w = []\n    let both = [v, w]\n    v.push(1)\n    w.push(\"s\")\n    print(both.len())\n}\n",
+            (6, 12, "\"s\""),
+            vec![(5, 12, "1")],
+            true,
+        ),
+        (
+            "join under no required type names earlier settling use",
+            "fn main() {\n    let n = 2\n    let a: u8 = n\n    let b: i64 = 3\n    print(n + b)\n    print(a)\n}\n",
+            (5, 13, "+"),
+            vec![(3, 17, "n"), (5, 11, "n"), (5, 15, "b")],
+            false,
+        ),
+        (
+            "method call settles integer receiver before conflicting typed let",
+            "fn main() {\n    let n = 2\n    print(n.max(3))\n    let b: u8 = n\n    print(b)\n}\n",
+            (4, 17, "n"),
+            vec![(3, 11, "n.max(3)")],
+            true,
+        ),
+        (
+            "push of integer closes before push of float",
+            "fn main() {\n    let mut v = []\n    v.push(7)\n    print(v[0] / 2)\n    v.push(2.5)\n}\n",
+            (5, 12, "2.5"),
+            vec![(3, 12, "7")],
+            true,
+        ),
+        (
+            "assignment of integer closes before assignment of float",
+            "fn main() {\n    let mut x = None\n    x = 7\n    x = 2.5\n    print(x ?? 0)\n}\n",
+            (4, 9, "2.5"),
+            vec![(3, 9, "7")],
+            true,
+        ),
+        (
+            "coalesce integer closes at print before float optional let",
+            "fn main() {\n    let x = None\n    print((x ?? 7) / 2)\n    let y: f64? = x\n    print(y ?? 0.0)\n}\n",
+            (4, 19, "x"),
+            vec![(3, 17, "7")],
+            true,
+        ),
+        (
+            "array index settles integer local to i64 before u8 let",
+            "fn main() {\n    let xs = [5, 6]\n    let i = 0\n    print(xs[i])\n    let b: u8 = i\n    print(b)\n}\n",
+            (5, 17, "i"),
+            vec![(4, 14, "i")],
+            true,
+        ),
+        (
+            "conversion to any Display settles integer local to i64 before u8 let",
+            "fn main() {\n    let n = 1\n    let d: any Display = n\n    print(d)\n    let b: u8 = n\n    print(b)\n}\n",
+            (5, 17, "n"),
+            vec![(3, 26, "n")],
+            true,
+        ),
+        (
+            "match arms that disagree on open optional report together",
+            "fn main() {\n    let x = None\n    match x {\n        Some(\"a\") => print(1)\n        Some(1) => print(2)\n        _ => print(3)\n    }\n}\n",
+            (5, 9, "Some(1)"),
+            vec![(4, 9, "Some(\"a\")")],
+            true,
+        ),
+        (
+            "integer pattern settles open integer local to i64 before u8 let",
+            "fn main() {\n    let n = 2\n    match n {\n        300 => print(1)\n        _ => print(2)\n    }\n    let b: u8 = n\n    print(b)\n}\n",
+            (7, 17, "n"),
+            vec![(4, 9, "300")],
+            true,
+        ),
+        (
+            "range bound settles open integer local to i64 before u8 let",
+            "fn main() {\n    let n = 3\n    for j in 0..n {\n        print(j)\n    }\n    let b: u8 = n\n    print(b)\n}\n",
+            (6, 17, "n"),
+            vec![(3, 17, "n")],
+            true,
+        ),
+        (
+            "array fill count settles open integer local to i64 before u8 let",
+            "fn main() {\n    let n = 3\n    let zs = [0; n]\n    let b: u8 = n\n    print(zs.len())\n    print(b)\n}\n",
+            (4, 17, "n"),
+            vec![(3, 18, "n")],
+            true,
+        ),
+        (
+            "loop break integer closes in print before push of float",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut v = []\n    print(loop {\n        if c {\n            break v[0]\n        }\n        break 1\n    })\n    v.push(2.5)\n}\n",
+            (10, 12, "2.5"),
+            vec![(8, 15, "1")],
+            true,
+        ),
+        (
+            "wrapped integer held through bind closes before wrapped float",
+            "fn main() {\n    let mut v = []\n    v.push(Some(1))\n    v.push(Some(2.5))\n}\n",
+            (4, 12, "Some(2.5)"),
+            vec![(3, 12, "Some(1)")],
+            true,
+        ),
+        (
+            "nested array integer held through bind closes before float array",
+            "fn main() {\n    let mut rows = []\n    rows.push([1, 2])\n    rows.push([0.5, 1.5])\n}\n",
+            (4, 15, "[0.5, 1.5]"),
+            vec![(3, 15, "[1, 2]")],
+            true,
+        ),
+        (
+            "statement if branches pushing int then float disagree",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut v = []\n    if c {\n        v.push(1)\n    } else {\n        v.push(2.5)\n    }\n}\n",
+            (7, 16, "2.5"),
+            vec![(5, 16, "1")],
+            true,
+        ),
+        (
+            "statement if with trailing counter pushing int then float disagrees",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut v = []\n    let mut count = 0\n    if c {\n        v.push(1)\n        count += 1\n    } else {\n        v.push(2.5)\n    }\n    print(count)\n}\n",
+            (9, 16, "2.5"),
+            vec![(6, 16, "1")],
+            true,
+        ),
+        (
+            "value if bound to discard pushing int then float disagrees",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut v = []\n    let _ = if c {\n        v.push(1)\n    } else {\n        v.push(2.5)\n    }\n}\n",
+            (7, 16, "2.5"),
+            vec![(5, 16, "1")],
+            true,
+        ),
+        (
+            "non-joined sibling generic arguments close integer division before float coalesce",
+            "fn pair<A, B>(_a: A, _b: B) {}\nfn main() {\n    let mut a = None\n    pair((a ?? 1) / 2, a ?? 2.5)\n}\n",
+            (4, 26, "??"),
+            vec![(4, 16, "1"), (4, 24, "a"), (4, 29, "2.5")],
+            false,
+        ),
+        (
+            "if condition closes integer division before float assignment in body",
+            "fn main() {\n    let mut a = None\n    if (a ?? 1) / 2 == 0 {\n        a = Some(2.5)\n    }\n}\n",
+            (4, 13, "Some(2.5)"),
+            vec![(3, 14, "1")],
+            true,
+        ),
+        (
+            "untyped let join holding open local closes before float let",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m = if c {\n        a ?? 1\n    } else {\n        2\n    }\n    let f: f64 = m\n    print(f)\n}\n",
+            (9, 18, "m"),
+            vec![(5, 14, "1")],
+            true,
+        ),
+    ];
+
+    for (row, src, pos, secondary, has_label) in rows {
+        let (program, ds) = checked(src);
+        assert!(program.is_none(), "row `{row}` should fail");
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        let d = errors[0];
+        assert_eq!(d.code(), Code::Mismatch, "row `{row}`");
+        assert_eq!(
+            (at(src, d.span()), &src[d.span().range()]),
+            ((pos.0, pos.1), pos.2),
+            "row `{row}` primary span"
+        );
+        assert_eq!(d.label().is_some(), has_label, "row `{row}` primary label");
+        let got_secondary: Vec<_> = d
+            .secondary()
+            .iter()
+            .map(|(s, _)| (at(src, *s).0, at(src, *s).1, &src[s.range()]))
+            .collect();
+        assert_eq!(got_secondary, secondary, "row `{row}` secondary labels");
+    }
+
+    // Receiver settles to i64 first, so passing a u8 argument reports E0032 at the argument.
+    let method_arg_src = "fn main() {\n    let n = 2\n    let b: u8 = 3\n    print(n.max(b))\n}\n";
+    let d = diagnostic(method_arg_src, Code::Mismatch, (4, 17, "b"), &[]);
+    assert!(
+        d.label().is_none(),
+        "directed mismatch has no primary label"
+    );
+}
+
+#[test]
+fn use_after_a_conflict_should_report_nothing() {
+    // GIVEN an untyped local whose uses already disagreed
+    // WHEN non-settling uses, repeated-group uses, or new-group uses follow
+    // THEN non-settling and repeated-group uses stay quiet, a new group adds one label, and a
+    //      mismatch against a local's own `let` stays a directed E0032
+    let quiet_optional_rows = [
+        (
+            "safe call after int-then-string conflict",
+            "fn main() {\n    let mut x = None\n    x = Some(1)\n    x = Some(\"a\")\n    print(x?.len())\n}\n",
+            (4, 9, "Some(\"a\")"),
+            vec![(3, 9, "Some(1)")],
+        ),
+        (
+            "equality with None after conflict",
+            "fn main() {\n    let mut x = None\n    x = Some(\"a\")\n    x = Some(1)\n    print(x == None)\n}\n",
+            (4, 9, "Some(1)"),
+            vec![(3, 9, "Some(\"a\")")],
+        ),
+        (
+            "conversion to any Display after conflict",
+            "fn main() {\n    let mut x = None\n    x = Some(\"a\")\n    x = Some(1)\n    let y: any Display = x\n    print(y)\n}\n",
+            (4, 9, "Some(1)"),
+            vec![(3, 9, "Some(\"a\")")],
+        ),
+        (
+            "if let binding after conflict",
+            "fn main() {\n    let mut x = None\n    x = Some(\"a\")\n    x = Some(1)\n    if let Some(z) = x {\n        print(z)\n    }\n}\n",
+            (4, 9, "Some(1)"),
+            vec![(3, 9, "Some(\"a\")")],
+        ),
+        (
+            "indexed method, duplicate group, and third group after array conflict",
+            "fn main() {\n    let mut v = []\n    v.push(\"a\")\n    v.push(1)\n    print(v[0].len())\n    v.push(\"b\")\n    v.push(true)\n}\n",
+            (4, 12, "1"),
+            vec![(3, 12, "\"a\""), (7, 12, "true")],
+        ),
+        (
+            "indexed method after int-then-string array conflict",
+            "fn main() {\n    let mut v = []\n    v.push(1)\n    v.push(\"a\")\n    print(v[0].len())\n}\n",
+            (4, 12, "\"a\""),
+            vec![(3, 12, "1")],
+        ),
+    ];
+
+    for (row, src, pos, secondary) in quiet_optional_rows {
+        let (program, ds) = checked(src);
+        assert!(program.is_none(), "row `{row}` should fail");
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        let d = errors[0];
+        assert_eq!(d.code(), Code::Mismatch, "row `{row}`");
+        assert_eq!(
+            (at(src, d.span()), &src[d.span().range()]),
+            ((pos.0, pos.1), pos.2),
+            "row `{row}` primary span"
+        );
+        assert!(d.label().is_some(), "row `{row}` should have primary label");
+        let got_secondary: Vec<_> = d
+            .secondary()
+            .iter()
+            .map(|(s, _)| (at(src, *s).0, at(src, *s).1, &src[s.range()]))
+            .collect();
+        assert_eq!(got_secondary, secondary, "row `{row}` secondary labels");
+    }
+
+    // A local whose type came from its own `let` keeps the directed E0032.
+    let typed_let =
+        "fn main() {\n    let mut x: string? = None\n    x = Some(1)\n    print(x ?? \"\")\n}\n";
+    let d = diagnostic(typed_let, Code::Mismatch, (3, 14, "1"), &[(2, 16)]);
+    assert!(
+        d.label().is_none(),
+        "directed mismatch has no primary label"
+    );
+
+    let literal_let = "fn main() {\n    let mut a = 1\n    a = \"x\"\n    print(a)\n}\n";
+    let d = diagnostic(literal_let, Code::Mismatch, (3, 9, "\"x\""), &[(2, 13)]);
+    assert!(
+        d.label().is_none(),
+        "directed mismatch has no primary label"
+    );
+}
