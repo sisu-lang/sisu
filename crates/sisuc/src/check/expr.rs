@@ -11,8 +11,8 @@ use super::reports::Reported;
 use super::stmt::optional_unit;
 use super::use_kind::Use;
 use super::{
-    Checked, CheckedBlock, Checker, Expectation, Origin, Poisoned, SelfType, Uninferred, payload,
-    type_of, wrap, wrap_block,
+    Checked, CheckedBlock, Checker, Expectation, Origin, Poisoned, SelfType, payload, type_of,
+    wrap, wrap_block,
 };
 use crate::ast::{self, ExprKind, UnaryOp};
 use crate::conformance::ensure_stack;
@@ -487,19 +487,15 @@ impl Checker<'_> {
         }
     }
 
-    /// A read of `name`: a local, a constant, or an unknown name, which is reported. The expected
-    /// type of `use_` for a local with no type may give the type that the help of its E0050
-    /// writes.
+    /// A read of `name`: a local, a constant, or an unknown name, which is reported.
     fn name(&mut self, span: Span, name: Symbol, use_: Use) -> Checked {
         let quiet = self.body.quiet == Some(span);
-        let expected = use_.expectation();
         match self.resolve_name(name, names::Site::value(quiet), use_.converted()) {
             Resolved::Local { local, ty, .. } => {
                 if let Some(ty) = ty {
                     return Ok(tir::Expr::new(tir::ExprKind::Local(local), ty, span));
                 }
                 // `Error`: its diagnostic was recorded where it was bound.
-                self.inferred_by_expected(local, expected, span);
                 Err(Poisoned::untyped(self.untyped_binding(span)))
             }
             Resolved::Constant(id) => self.constant_use(id, span),
@@ -997,8 +993,7 @@ impl Checker<'_> {
         Err(mismatch_poison(self.diagnostics.error(kind)))
     }
 
-    /// Reports E0050 for the `None` or `[]` at `span`. When it is the whole initializer of a
-    /// `let`, the `let` finds the report (see `Checker::uninferred_of`).
+    /// Reports E0050 for the `None` or `[]` at `span`.
     pub(super) fn report_uninferred(&mut self, literal: Literal, span: Span) -> Reported {
         let binding = self
             .let_binding(span)
@@ -1008,7 +1003,6 @@ impl Checker<'_> {
             binding,
             ty: None,
             at: span,
-            regroup: None,
         })
     }
 
@@ -1021,134 +1015,6 @@ impl Checker<'_> {
         } else {
             None
         }
-    }
-
-    /// The help of the E0050 of `local` writes `payload` (`payload?` for a `None`, `[payload]`
-    /// for a `[]`). It needs an E0050 for the local and a concrete `payload`. `at` is where in
-    /// the source the use takes effect. The use that comes first in the source gives the type,
-    /// because the checker does not always check in source order. A use after the one that set
-    /// the help leaves it. A new check of the same use that gives a type sets the help again.
-    pub(super) fn inferred_by_use(&mut self, local: tir::LocalId, payload: Type, at: usize) {
-        if payload.holds_hole() || matches!(payload, Type::NEVER | Type::UNIT) {
-            return;
-        }
-        let Some(uninferred) = self.body.uninferred.get_mut(&local) else {
-            return;
-        };
-        if uninferred.settled.is_some_and(|settled| at > settled) {
-            return;
-        }
-        uninferred.settled = Some(at);
-        let ty = match uninferred.literal {
-            Literal::None => Type::optional(payload),
-            Literal::EmptyArray => Type::array(payload),
-        };
-        let (index, span, literal, binding) = (
-            uninferred.at,
-            uninferred.span,
-            uninferred.literal,
-            uninferred.binding.clone(),
-        );
-        // No known path moves the E0050 or drops it before this use, and no test reaches this
-        // check. It stays as a cheap guard: a place that no longer holds this E0050 is left as it
-        // is.
-        let reported = self
-            .diagnostics
-            .get(index)
-            .is_some_and(|d| d.code() == Code::CannotInfer && d.span() == span);
-        if reported {
-            let help = self.type_name(ty);
-            let d = DiagnosticKind::CannotInfer {
-                literal,
-                binding: Some(binding),
-                ty: Some(help),
-                at: span,
-                regroup: None,
-            };
-            self.diagnostics.rewrite(index, d.into());
-        }
-    }
-
-    /// A read of `local`, a local with no type, where the type `expected` is wanted: a `None`
-    /// takes an optional, and a `[]` an array or an optional array.
-    pub(super) fn inferred_by_expected(
-        &mut self,
-        local: tir::LocalId,
-        expected: Expectation,
-        span: Span,
-    ) {
-        let Some(uninferred) = self.body.uninferred.get(&local) else {
-            return;
-        };
-        let payload = match (uninferred.literal, expected.ty().map(Type::kind)) {
-            (Literal::None, Some(TypeKind::Optional(payload))) => payload,
-            (Literal::EmptyArray, Some(TypeKind::Array(element))) => element,
-            (Literal::EmptyArray, Some(TypeKind::Optional(inner))) => match inner.kind() {
-                TypeKind::Array(element) => element,
-                _ => return,
-            },
-            _ => return,
-        };
-        self.inferred_by_use(local, payload, span.start());
-    }
-
-    /// The write `target = value` that ends at `end`, where `target` is the bare name of a local
-    /// with no type: the value gives it a type.
-    pub(super) fn inferred_by_write(&mut self, target: &ast::Expr, value: &Checked, end: usize) {
-        let (ExprKind::Name(name), Ok(value)) = (&target.kind, value) else {
-            return;
-        };
-        if self.body.uninferred.is_empty() {
-            return;
-        }
-        let Some(local) = self.lookup(*name).map(|b| b.local) else {
-            return;
-        };
-        let Some(uninferred) = self.body.uninferred.get(&local) else {
-            return;
-        };
-        let payload = match (uninferred.literal, value.ty.kind()) {
-            (Literal::None, TypeKind::Optional(payload)) => payload,
-            (Literal::None, _) => value.ty,
-            (Literal::EmptyArray, TypeKind::Array(element)) => element,
-            (Literal::EmptyArray, _) => return,
-        };
-        self.inferred_by_use(local, payload, end);
-    }
-
-    /// The receiver of a `push`: the local with no type that the `[]` of its `let` left, if the
-    /// receiver is its bare name.
-    pub(super) fn pushed_to_uninferred(&mut self, receiver: &ast::Expr) -> Option<tir::LocalId> {
-        let ExprKind::Name(name) = &receiver.kind else {
-            return None;
-        };
-        let local = self.lookup(*name)?.local;
-        let uninferred = self.body.uninferred.get(&local)?;
-        matches!(uninferred.literal, Literal::EmptyArray).then_some(local)
-    }
-
-    /// The E0050 of `init`, the initializer of a `let` just checked. `init` is a `None`, an
-    /// `Option.None` or a `[]` that the checker reported as the last diagnostic. Call it before
-    /// `let_init` is cleared.
-    pub(super) fn uninferred_of(&self, init: &ast::Expr) -> Option<Uninferred> {
-        // Not `bare_none_written`: `Opt.None` of an alias goes to `generic_call`, which reports
-        // another E0050 that no use type replaces.
-        let literal = match &init.kind {
-            _ if bare_none(init) => Literal::None,
-            ExprKind::ArrayLit(elements) if elements.is_empty() => Literal::EmptyArray,
-            _ => return None,
-        };
-        let last = self.diagnostics.last()?;
-        if last.code() != Code::CannotInfer || last.span() != init.span {
-            return None;
-        }
-        Some(Uninferred {
-            at: self.diagnostics.len() - 1,
-            span: init.span,
-            literal,
-            binding: self.let_binding(init.span)?,
-            settled: None,
-        })
     }
 
     /// Whether `span` is the whole value of a `let` without a type that binds a name. There an

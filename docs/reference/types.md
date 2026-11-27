@@ -54,7 +54,17 @@ The forms of a type name:
 
 A name that is not a type is an error ([E0030](../diagnostics/E0030.md)).
 
-When a `let` has no type name, the binding gets the type of its value. A `None` or a `[]` alone does not tell its type, so it needs a type name ([E0050](../diagnostics/E0050.md)).
+When a `let` has no type name, the binding takes its type from the uses in its body. A use settles the type when it requires a type, writes to the binding, matches a pattern, or passes it as `mut`. A method call on a value, a conversion to `any`, or a join with another value can settle it too.
+
+An integer literal closes to an integer where its own join applies its expectation. So a later use never turns an integer literal into an `f64`. A comparison or a conversion to `any` needs an open type other than an integer at once ([E0050](../diagnostics/E0050.md)). A use that needs the type before any settling use reports at that use, and uses that disagree report together ([E0032](../diagnostics/E0032.md)). When no use settles a `None` or a `[]`, the `let` needs a type name ([E0050](../diagnostics/E0050.md)).
+
+```sisu
+fn main() {
+    let mut found = None
+    found = Some(7)
+    print(found ?? 0)          // 7
+}
+```
 
 ```sisu
 fn main() {
@@ -275,7 +285,7 @@ fn main() {
 
 - Where an optional `T?` is expected, a `T` becomes a `T?` that holds it.
 - This holds for a `let` with a type, an assignment, an argument and a `return` value. It also holds for a field, an array element, the other side of an `==` or `!=`, and the other branches of an `if` or a `match`.
-- `None` needs an expected optional type. Where the context expects a type that is not optional, `None` is an error. [E0032](../diagnostics/E0032.md)
+- `None` takes its optional type from its context, a join, or a later use. Where the context expects a non-optional type, `None` is an error. [E0032](../diagnostics/E0032.md)
 
 **What an optional is not**
 

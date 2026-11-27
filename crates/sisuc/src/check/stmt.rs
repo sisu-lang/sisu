@@ -485,7 +485,6 @@ impl Checker<'_> {
                     }
                     None => self.value(init, Expectation::None),
                 };
-                let uninferred = self.uninferred_of(init_expr);
                 let binding_text = self.let_binding(init_expr.span);
                 self.body.let_init = outer_let_init;
                 self.body.failed_let = outer_failed_let;
@@ -546,9 +545,6 @@ impl Checker<'_> {
                 {
                     binding.shown = shown;
                     binding.copy = copy;
-                }
-                if let (None, Some(uninferred)) = (ty, uninferred) {
-                    self.body.uninferred.insert(local, uninferred);
                 }
                 Ok(tir::Stmt::Let {
                     local,

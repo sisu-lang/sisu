@@ -13,7 +13,7 @@ use super::{
     block_expr, known_type, payload, type_of,
 };
 use crate::ast::{self, CompareOp, ExprKind};
-use crate::diagnostic::{Diagnostic, DiagnosticKind, Expected, Literal, PeelIs, PeelLayers};
+use crate::diagnostic::{Diagnostic, DiagnosticKind, Expected, PeelIs, PeelLayers};
 use crate::lang::{self, Dispatch};
 use crate::source::Span;
 use crate::symbol::Symbol;
@@ -1671,22 +1671,6 @@ impl Checker<'_> {
             return Err(Poisoned::new(expected.ty().map(payload), failed.reported()));
         }
         checked
-    }
-
-    /// E0050 for the `None` at `none` that starts the right side of a `??` whose left side starts
-    /// at `lhs_start`: the fix groups the left side.
-    #[expect(
-        dead_code,
-        reason = "kept until stage 2 cleanup removes CannotInfer.regroup"
-    )]
-    fn report_unregrouped(&mut self, none: Span, lhs_start: usize) -> Reported {
-        self.error(DiagnosticKind::CannotInfer {
-            literal: Literal::None,
-            binding: None,
-            ty: None,
-            at: none,
-            regroup: Some(lhs_start),
-        })
     }
 
     /// `lhs ?? rhs`: `rhs` is a `T` or a `T?` beside the `T?` `lhs`, and gives the result its

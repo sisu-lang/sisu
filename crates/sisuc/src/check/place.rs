@@ -332,7 +332,6 @@ impl Checker<'_> {
         let pushed = self.push_write_target(place.raw_ty, value.span, value.span);
         let value = self.expect(value, Expectation::or_poisoned(place.ty, origin));
         self.pop_write_target(pushed);
-        self.inferred_by_write(target, &value, span.end());
         self.assigned(span, place, value)
     }
 
@@ -711,16 +710,6 @@ impl Checker<'_> {
         // A receiver that failed has reported itself.
         if let Err(failed) = &receiver {
             let failed = failed.reported();
-            // A local with no type is not pushed to, but the element gives its type. The element
-            // is checked once, as `stray` checks it.
-            if let [arg] = args
-                && let Some(local) = self.pushed_to_uninferred(receiver_expr)
-            {
-                if let Ok(pushed) = self.expr(&arg.value, Expectation::Poisoned) {
-                    self.inferred_by_use(local, pushed.ty, arg.value.span.end());
-                }
-                return unit(failed);
-            }
             // An array that no value reads, such as the payload of an optional, is checked as the
             // `Ok` path checks it, with no value to push.
             if element.is_none() {

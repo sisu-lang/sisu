@@ -917,10 +917,6 @@ pub(crate) enum DiagnosticKind {
         /// local gives one. Without it, the example writes `...` for the type.
         ty: Option<String>,
         at: Span,
-        /// For the `None` that starts the right side of a `??`, the offset where the left side
-        /// of that `??` starts: `??` groups to the right, and parentheses from there to `at`
-        /// group it to the left.
-        regroup: Option<usize>,
     },
     /// A use at `at` that needs the type of an open `Any` value at once.
     CannotInferAtUse {
@@ -5605,7 +5601,6 @@ impl From<DiagnosticKind> for Diagnostic {
                 binding,
                 ty,
                 at,
-                regroup,
             } => {
                 let (literal, example) = match (literal, binding) {
                     (Literal::None, name) => (
@@ -5625,25 +5620,8 @@ impl From<DiagnosticKind> for Diagnostic {
                         ),
                     ),
                 };
-                let d = Diagnostic::coded(code, at, format!("cannot infer the type of `{literal}`"));
-                match regroup {
-                    Some(start) => d.with_fix(Fix {
-                        message: "`??` groups to the right; to unwrap the left side twice, use parentheses"
-                            .to_string(),
-                        safe: false,
-                        edits: vec![
-                            Edit {
-                                span: Span::new(start, start),
-                                replacement: "(".to_string(),
-                            },
-                            Edit {
-                                span: Span::new(at.end(), at.end()),
-                                replacement: ")".to_string(),
-                            },
-                        ],
-                    }),
-                    None => d.with_help(format!("write the type: `{example}`")),
-                }
+                Diagnostic::coded(code, at, format!("cannot infer the type of `{literal}`"))
+                    .with_help(format!("write the type: `{example}`"))
             }
             DiagnosticKind::CannotInferAtUse {
                 expr,

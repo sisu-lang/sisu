@@ -188,7 +188,6 @@ fn no_settling_use_should_report_at_the_value() {
         binding: Some("x".to_string()),
         ty: None,
         at: d.span(),
-        regroup: None,
     }
     .into();
     assert_eq!(d, expected);
@@ -1102,7 +1101,6 @@ fn binding_pattern_should_settle_nothing() {
         binding: Some("x".to_string()),
         ty: None,
         at: d.span(),
-        regroup: None,
     }
     .into();
     assert_eq!(d, expected);
