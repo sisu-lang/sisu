@@ -2208,3 +2208,35 @@ fn failed_sibling_or_argument_should_not_cascade_e0050_on_open_let() {
         assert_eq!(errors[0].code(), want_code, "row `{row}`");
     }
 }
+
+#[test]
+fn join_assigned_to_open_optional_array_should_lift_branch_elements() {
+    // GIVEN an open local whose type is an array of open optionals (`[None]` or `[None; n]`)
+    // WHEN an `if` or `match` of non-optional array literals is assigned to it
+    // THEN `join_whole` keeps `Required(want)` so branch elements lift to optional
+    let rows = [
+        (
+            "if [1] else [2] into [None]",
+            "fn main() {\n    let mut v = [None]\n    v = if true {\n        [1]\n    } else {\n        [2]\n    }\n    print(v[0] ?? 0)\n}\n",
+            "[i64?]",
+        ),
+        (
+            "match [1] else [2] into [None]",
+            "fn main() {\n    let mut v = [None]\n    v = match true {\n        true => [1]\n        false => [2]\n    }\n    print(v[0] ?? 0)\n}\n",
+            "[i64?]",
+        ),
+        (
+            "if [1, 2] else [] into [None; 2]",
+            "fn main() {\n    let mut v = [None; 2]\n    v = if true {\n        [1, 2]\n    } else {\n        []\n    }\n    print(v.len())\n}\n",
+            "[i64?]",
+        ),
+        (
+            "if [1] else [2] into [None] after push(Some(5))",
+            "fn main() {\n    let mut v = [None]\n    v.push(Some(5))\n    v = if true {\n        [1]\n    } else {\n        [2]\n    }\n    print(v[0] ?? 0)\n}\n",
+            "[i64?]",
+        ),
+    ];
+    for (row, src, want) in rows {
+        assert_eq!(local_type(src, "main", "v"), want, "row `{row}`");
+    }
+}
