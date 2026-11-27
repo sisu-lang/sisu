@@ -298,14 +298,7 @@ impl Checker<'_> {
         let open_scrutinee = position.and_then(|ty| {
             let resolved = self.table.default_open(ty);
             if self.table.is_open_any(resolved) {
-                let reported = if self.table.reported_open(ty) {
-                    self.proof(scrutinee.span) // proof: quiet reader
-                } else {
-                    self.diagnostics
-                        .error(self.open_use_diagnostic(scrutinee.span, ty))
-                };
-                self.table.poison(ty);
-                Some(reported)
+                Some(self.report_open_use(scrutinee.span, ty))
             } else if !matchable(resolved) {
                 let name = self.type_name(resolved);
                 Some(self.error(DiagnosticKind::CannotMatch {
@@ -700,12 +693,7 @@ impl Checker<'_> {
                         if let Some(snapshot) = snapshot {
                             self.table.rollback(snapshot);
                         }
-                        let reported = if self.table.reported_open(ty) {
-                            self.proof(at) // proof: quiet reader
-                        } else {
-                            self.diagnostics.error(self.open_use_diagnostic(at, ty))
-                        };
-                        self.table.poison(ty);
+                        let reported = self.report_open_use(at, ty);
                         checked = Err(Some(reported));
                     } else if !matches!(resolved.kind(), TypeKind::Optional(_) | TypeKind::Enum(..))
                     {
@@ -975,13 +963,7 @@ impl Checker<'_> {
                         }
                     }
                     if qualifier.is_none() {
-                        let reported = if self.table.reported_open(ty) {
-                            self.proof(name.span) // proof: quiet reader
-                        } else {
-                            self.diagnostics
-                                .error(self.open_use_diagnostic(name.span, ty))
-                        };
-                        self.table.poison(ty);
+                        let reported = self.report_open_use(name.span, ty);
                         for field in fields {
                             self.poison(field, keyword, bound);
                         }
@@ -1333,14 +1315,7 @@ impl Checker<'_> {
             }
             if text.starts_with(char::is_uppercase) {
                 if self.table.is_open_any(ty) {
-                    let reported = if self.table.reported_open(ty) {
-                        self.proof(name.span) // proof: quiet reader
-                    } else {
-                        self.diagnostics
-                            .error(self.open_use_diagnostic(name.span, ty))
-                    };
-                    self.table.poison(ty);
-                    return Err(reported);
+                    return Err(self.report_open_use(name.span, ty));
                 }
                 let kind = if let Some(id) = enum_id {
                     let info = &self.enums[id];

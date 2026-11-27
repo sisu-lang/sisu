@@ -9,16 +9,34 @@
 #[cfg(test)]
 use std::cell::Cell;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Checker;
+use super::infer::LocalOwner;
 use super::join::{JoinMember, Place};
 use super::reports::Reported;
 use crate::conformance::ensure_stack;
-use crate::diagnostic::{Code, Diagnostic, DiagnosticKind};
+use crate::diagnostic::{CannotInferUseHelp, Code, Diagnostic, DiagnosticKind, Literal};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeKind};
+
+/// Metadata for an untyped `let` declaration, used for E0050-at-use help text and unsafe fixes.
+#[derive(Clone)]
+pub(super) struct LocalLetInfo {
+    /// Text after `let ` before `:`, such as `v` or `mut v`.
+    pub(super) binding: String,
+    /// Literal form of the initializer (`None` or `[]`), if it was one.
+    pub(super) literal: Option<Literal>,
+}
+
+/// Pending E0050-at-use diagnostic that upgrades to an unsafe fix if a later use settles the local.
+pub(super) struct PendingOpenUse {
+    pub(super) expr: Option<String>,
+    pub(super) owner: LocalOwner,
+    pub(super) at: Span,
+    pub(super) diag_idx: usize,
+}
 
 #[cfg(test)]
 thread_local! {
@@ -269,12 +287,124 @@ impl Checker<'_> {
         {
             return Some(reported);
         }
+        if let Some(root) = self.table.find_occurs_var(want_side, got_side) {
+            if self.table.is_root_poisoned(root) {
+                return Some(self.proof(at)); // proof: quiet reader after occurs error
+            }
+            let name = self.table.root_owner(root).map(|o| o.name.to_string());
+            self.table.poison(want_side);
+            self.table.poison(got_side);
+            return Some(self.error(DiagnosticKind::TypeContainsItself { name, at }));
+        }
         if self.table.first_conflict_in(want_side).is_some()
             || self.table.first_conflict_in(got_side).is_some()
         {
             return Some(self.proof(at)); // proof: quiet reader after conflict
         }
         None
+    }
+
+    /// Reports E0050 at `at` for a use that needs the type of an open `Any` value at once, or
+    /// stays quiet when already reported. Marks open `Any` roots reported without poisoning them,
+    /// so later settling uses can still settle the local and add an unsafe fix.
+    pub(super) fn report_open_use(&mut self, at: Span, ty: Type) -> Reported {
+        if self.table.reported_open(ty) {
+            return self.proof(at); // proof: quiet reader
+        }
+        self.table.mark_reported(ty);
+        let expr = self.source.quote(at);
+        if let Some((_, owner)) = self.table.first_open_any_owner(ty) {
+            let let_info = self.table_state.local_lets.get(&owner.decl).cloned();
+            let help = let_info.as_ref().map(|info| match info.literal {
+                Some(literal) => CannotInferUseHelp::Literal {
+                    binding: info.binding.clone(),
+                    literal,
+                },
+                None => CannotInferUseHelp::Binding {
+                    binding: info.binding.clone(),
+                    placeholder: self.table.open_placeholder(owner.ty),
+                },
+            });
+            let diag_idx = self.diagnostics.len();
+            let reported = self.error(DiagnosticKind::CannotInferAtUse {
+                expr: expr.clone(),
+                local: Some(owner.name.to_string()),
+                help,
+                fix: None,
+                at,
+            });
+            if let_info.is_some() {
+                self.table_state.open_uses.push(PendingOpenUse {
+                    expr,
+                    owner,
+                    at,
+                    diag_idx,
+                });
+            }
+            return reported;
+        }
+        let literal = self.table.open_literal_hint(ty, self.source.text(at));
+        self.error(DiagnosticKind::CannotInferAtUse {
+            expr,
+            local: None,
+            help: Some(CannotInferUseHelp::Value(literal)),
+            fix: None,
+            at,
+        })
+    }
+
+    /// Upgrades pending E0050-at-use diagnostics with an unsafe `: <T>` fix when a later use
+    /// settled the local to a concrete type.
+    pub(super) fn flush_open_uses(&mut self, table: &super::infer::Table) {
+        let records = std::mem::take(&mut self.table_state.open_uses);
+        if records.is_empty() {
+            return;
+        }
+        let mut by_span: Option<FxHashMap<Span, usize>> = None;
+        for record in records {
+            let resolved = table.default_open(record.owner.ty);
+            if resolved.holds_infer() {
+                continue;
+            }
+            let Some(ty_str) = self.whole_type_name(resolved) else {
+                continue;
+            };
+            let idx = if self
+                .diagnostics
+                .get(record.diag_idx)
+                .is_some_and(|d| d.code() == Code::CannotInfer && d.span() == record.at)
+            {
+                Some(record.diag_idx)
+            } else {
+                let map = by_span.get_or_insert_with(|| {
+                    let mut map = FxHashMap::default();
+                    for (i, d) in self.diagnostics.iter().enumerate() {
+                        if d.code() == Code::CannotInfer {
+                            map.insert(d.span(), i);
+                        }
+                    }
+                    map
+                });
+                map.get(&record.at).copied().filter(|&i| {
+                    self.diagnostics
+                        .get(i)
+                        .is_some_and(|d| d.code() == Code::CannotInfer && d.span() == record.at)
+                })
+            };
+            if let Some(idx) = idx {
+                self.diagnostics.rewrite(
+                    idx,
+                    DiagnosticKind::CannotInferAtUse {
+                        expr: record.expr,
+                        local: Some(record.owner.name.to_string()),
+                        help: None,
+                        fix: Some((record.owner.decl, ty_str)),
+                        at: record.at,
+                    }
+                    .into(),
+                );
+            }
+        }
     }
 
     /// Emits a new `UsesDisagree` diagnostic for `root` or appends `(at, new_part_ty)` to its
@@ -613,5 +743,57 @@ mod tests {
             secondary_spans,
             vec![Span::new(1, 2), Span::new(4, 5), Span::new(5, 6)]
         );
+    }
+
+    #[test]
+    fn table_state_restore_should_undo_pending_open_uses_and_local_lets() {
+        let src = "fn main() {}\n";
+        let program = crate::parser::parse_ok(src);
+        let mut checker = Checker::new(&program, src, "");
+        let items: Vec<&crate::ast::Item> = program.items.iter().collect();
+        checker.collect_names(&items, items.len(), &program.broken);
+        checker.interface_signatures(&items);
+        checker.with_table(|c| {
+            let v = c.table.fresh(Kind::Any, Span::new(0, 1));
+            let decl = Span::new(0, 1);
+            c.table
+                .register_local(Type::array(v), Symbol::intern("v"), decl);
+            c.table_state.local_lets.insert(
+                decl,
+                LocalLetInfo {
+                    binding: "mut v".to_string(),
+                    literal: Some(Literal::EmptyArray),
+                },
+            );
+            c.table_state.local_let_log.push(decl);
+
+            let snap = c.table.snapshot();
+            let dmark = c.diagnostics.mark();
+            let smark = c.table_state.save();
+            let spec_decl = Span::new(3, 4);
+            c.table_state.local_lets.insert(
+                spec_decl,
+                LocalLetInfo {
+                    binding: "w".to_string(),
+                    literal: Some(Literal::None),
+                },
+            );
+            c.table_state.local_let_log.push(spec_decl);
+            let _ = c.report_open_use(Span::new(5, 6), v);
+            assert!(c.table.reported_open(v));
+            assert_eq!(c.table_state.open_uses.len(), 1);
+
+            c.table.rollback(snap);
+            c.diagnostics.drop_since(dmark);
+            c.table_state.restore(smark);
+
+            assert!(!c.table.reported_open(v));
+            assert!(c.table_state.open_uses.is_empty());
+            assert!(c.table_state.local_lets.contains_key(&decl));
+            assert!(!c.table_state.local_lets.contains_key(&spec_decl));
+            assert!(c.table.unify_use(v, Type::STRING, Span::new(7, 8)).is_ok());
+            Nothing
+        });
+        assert_eq!(checker.diagnostics.finish(), []);
     }
 }

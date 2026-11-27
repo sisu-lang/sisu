@@ -514,13 +514,7 @@ impl Checker<'_> {
         } else {
             let closed = self.table.default_open(ty);
             if closed.holds_infer() {
-                let reported = if self.table.reported_open(ty) {
-                    self.proof(at) // proof: quiet reader
-                } else {
-                    self.diagnostics.error(self.open_use_diagnostic(at, ty))
-                };
-                self.table.poison(ty);
-                return Err(Poisoned::untyped(reported));
+                return Err(Poisoned::untyped(self.report_open_use(at, ty)));
             }
             let _ = self.unify(ty, closed);
             closed

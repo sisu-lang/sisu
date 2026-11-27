@@ -303,14 +303,7 @@ impl Checker<'_> {
                     .map(|(found, _)| found);
             }
             _ if self.table.is_open_any(ty) => {
-                let reported = if self.table.reported_open(ty) {
-                    self.proof(receiver.span) // proof: quiet reader
-                } else {
-                    self.diagnostics
-                        .error(self.open_use_diagnostic(receiver.span, ty))
-                };
-                self.table.poison(ty);
-                return Err(reported);
+                return Err(self.report_open_use(receiver.span, ty));
             }
             _ => {
                 let shown = self.table.default_open(ty);

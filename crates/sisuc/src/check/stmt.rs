@@ -513,7 +513,19 @@ impl Checker<'_> {
                 {
                     self.table_state
                         .let_bindings
-                        .insert(init_expr.span, binding);
+                        .insert(init_expr.span, binding.clone());
+                    let info = super::use_report::LocalLetInfo {
+                        binding,
+                        literal: Self::let_literal(init_expr),
+                    };
+                    if self
+                        .table_state
+                        .local_lets
+                        .insert(name.span, info)
+                        .is_none()
+                    {
+                        self.table_state.local_let_log.push(name.span);
+                    }
                 }
                 let kind = if mutable.is_some() {
                     BindingKind::Var
@@ -957,25 +969,25 @@ impl Checker<'_> {
         let outer = std::mem::replace(&mut self.body.indexed, true);
         let checked = self.value_as(e, Use::Receiver);
         self.body.indexed = outer;
-        let (element, d) = match type_of(&checked).map(|ty| (ty, ty.kind())) {
+        let (element, reported) = match type_of(&checked).map(|ty| (ty, ty.kind())) {
             Some((_, TypeKind::Array(element))) => (Some(element), None),
             Some((_, TypeKind::Optional(payload)))
                 if matches!(payload.kind(), TypeKind::Array(_)) =>
             {
-                (None, Some(must_unwrap(e, UnwrapHelp::It)))
+                (
+                    None,
+                    Some(self.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
+                )
             }
             Some((ty, TypeKind::Optional(payload))) if self.table.is_open_any(payload) => {
                 self.table.poison(ty);
-                (None, Some(must_unwrap(e, UnwrapHelp::It)))
+                (
+                    None,
+                    Some(self.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
+                )
             }
             Some((ty, _)) if self.table.is_open_any(ty) => {
-                let d = if self.table.reported_open(ty) {
-                    None
-                } else {
-                    Some(self.open_use_diagnostic(e.span, ty))
-                };
-                self.table.poison(ty);
-                (None, d)
+                (None, Some(self.report_open_use(e.span, ty)))
             }
             Some((ty, _)) => {
                 let shown = self.table.default_open(ty);
@@ -990,11 +1002,10 @@ impl Checker<'_> {
                     at: e.span,
                     from_zero,
                 };
-                (None, Some(d.into()))
+                (None, Some(self.error(d)))
             }
             None => (None, None),
         };
-        let reported = d.map(|d| self.diagnostics.error(d));
         let ty = type_of(&checked).unwrap_or(Type::UNIT);
         // A place that cannot change during the loop is read in place, not copied into a local
         // that parameter inference would take for a consume.

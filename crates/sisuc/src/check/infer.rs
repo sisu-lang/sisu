@@ -126,6 +126,8 @@ pub(super) struct UseConflict {
     pub(super) at: Span,
     /// The type that the use wanted or supplied at `var`.
     pub(super) ty: Type,
+    /// Whether binding `var` failed the occurs check (`ty` contains `var`).
+    pub(super) occurs: bool,
 }
 
 /// The earliest local binding in source order that holds an inference variable root.
@@ -184,6 +186,10 @@ enum Undo {
         stamp: usize,
     },
     Poison {
+        root: u32,
+        stamp: usize,
+    },
+    Reported {
         root: u32,
         stamp: usize,
     },
@@ -553,12 +559,12 @@ impl Table {
                     self.open_flags_in(bound, memo)
                 } else {
                     let flags = if known.of_local {
-                        if known.kind == Kind::Any && !known.poisoned {
+                        if known.kind == Kind::Any && !known.poisoned && !known.reported {
                             OPEN_LOCAL | OPEN_LOCAL_ANY
                         } else {
                             OPEN_LOCAL
                         }
-                    } else if known.kind == Kind::Any && !known.poisoned {
+                    } else if known.kind == Kind::Any && !known.poisoned && !known.reported {
                         OPEN_NON_LOCAL | OPEN_NON_LOCAL_ANY
                     } else {
                         OPEN_NON_LOCAL
@@ -645,7 +651,7 @@ impl Table {
                 u32::try_from(id).expect("a table should not hold more than u32::MAX variables"),
             );
             let known = self.sets.root(root);
-            known.bound.is_none() && known.kind == Kind::Any && !known.poisoned
+            known.bound.is_none() && known.kind == Kind::Any && !known.poisoned && !known.reported
         })
     }
 
@@ -932,6 +938,7 @@ impl Table {
                     var: InferId(self.find(hint.var.0)),
                     at,
                     ty: self.resolve(hint.ty),
+                    occurs: hint.occurs,
                 }))
             }
         }
@@ -989,6 +996,14 @@ impl Table {
                     let known = self.sets.root(root);
                     let root_was = Root {
                         poisoned: false,
+                        ..known
+                    };
+                    self.sets.restore_root(root, root_was, stamp);
+                }
+                Undo::Reported { root, stamp } => {
+                    let known = self.sets.root(root);
+                    let root_was = Root {
+                        reported: false,
                         ..known
                     };
                     self.sets.restore_root(root, root_was, stamp);
@@ -1149,7 +1164,7 @@ impl Table {
         let mut roots = self.open_roots(ty);
         roots.retain(|&root| {
             let known = self.sets.root(root);
-            known.kind == Kind::Any && !known.poisoned && !known.of_local
+            known.kind == Kind::Any && !known.poisoned && !known.reported && !known.of_local
         });
         roots
     }
@@ -1202,7 +1217,8 @@ impl Table {
         let mut found = Vec::new();
         for root in self.open_roots(ty) {
             let known = self.sets.root(root);
-            if known.kind == Kind::Any && !known.poisoned && !(skip_local && known.of_local) {
+            let skip = skip_local && known.of_local;
+            if known.kind == Kind::Any && !known.poisoned && !known.reported && !skip {
                 found.push(Unsettled {
                     origin: self.first_origin(root),
                 });
@@ -1223,11 +1239,113 @@ impl Table {
         roots
     }
 
-    /// Whether each open variable in `ty` was reached by a failed use already, so that it reports
-    /// nothing more. `false` when `ty` holds none.
+    /// Whether each open `Any` variable in `ty` (or each open variable when `ty` holds no open
+    /// `Any`) was already reported or poisoned. `false` when `ty` holds no open variable.
     pub(super) fn reported_open(&self, ty: Type) -> bool {
         let roots = self.open_roots(ty);
-        !roots.is_empty() && (roots.iter()).all(|&root| self.sets.root(root).poisoned)
+        if roots.is_empty() {
+            return false;
+        }
+        let mut has_any = false;
+        let mut all_any_done = true;
+        let mut all_poisoned = true;
+        for &root in &roots {
+            let known = self.sets.root(root);
+            if known.kind == Kind::Any {
+                has_any = true;
+                all_any_done &= known.poisoned || known.reported;
+            }
+            all_poisoned &= known.poisoned;
+        }
+        if has_any { all_any_done } else { all_poisoned }
+    }
+
+    /// Marks each open `Any` variable in `ty` as reported without poisoning it against later
+    /// settling uses.
+    pub(super) fn mark_reported(&mut self, ty: Type) {
+        for root in self.open_roots(ty) {
+            let known = self.sets.root(root);
+            if known.kind == Kind::Any && !known.reported {
+                let stamp = self.sets.set_root(
+                    root,
+                    Root {
+                        reported: true,
+                        ..known
+                    },
+                );
+                self.record(Undo::Reported { root, stamp });
+            }
+        }
+    }
+
+    /// First open `Any` root in `ty` that belongs to a local, with its earliest `LocalOwner`.
+    pub(super) fn first_open_any_owner(&self, ty: Type) -> Option<(u32, LocalOwner)> {
+        for root in self.open_roots(ty) {
+            let known = self.sets.root(root);
+            if known.kind == Kind::Any
+                && let Some(owner) = self.slots[root as usize].owner
+            {
+                return Some((root, owner));
+            }
+        }
+        None
+    }
+
+    /// Whether the set of `root` is already poisoned.
+    pub(super) fn is_root_poisoned(&self, root: u32) -> bool {
+        self.sets.root(self.find(root)).poisoned
+    }
+
+    /// Placeholder type spelling for `ty` in an E0050-at-use help message.
+    pub(super) fn open_placeholder(&self, ty: Type) -> &'static str {
+        match self.shallow(ty).kind() {
+            TypeKind::Array(_) => "[...]",
+            TypeKind::Optional(_) => "...?",
+            TypeKind::Infer(_)
+            | TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Class(..)
+            | TypeKind::Struct(..)
+            | TypeKind::Enum(..)
+            | TypeKind::Any(..)
+            | TypeKind::Param(..)
+            | TypeKind::Assoc(..) => "...",
+        }
+    }
+
+    /// Literal hint (`[]` or `None`) inferred from an open type's outer shape.
+    pub(super) fn open_literal_hint(&self, ty: Type, source_text: &str) -> Literal {
+        match self.shallow(ty).kind() {
+            TypeKind::Array(_) => Literal::EmptyArray,
+            TypeKind::Optional(_) => Literal::None,
+            TypeKind::Infer(_)
+            | TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Class(..)
+            | TypeKind::Struct(..)
+            | TypeKind::Enum(..)
+            | TypeKind::Any(..)
+            | TypeKind::Param(..)
+            | TypeKind::Assoc(..) => {
+                if source_text.starts_with('[') {
+                    Literal::EmptyArray
+                } else {
+                    Literal::None
+                }
+            }
+        }
     }
 
     /// Whether `ty` holds at least one non-local open variable and each one is poisoned.
@@ -1485,6 +1603,10 @@ impl Table {
 
     /// Whether `left` and `right` unify, by the pairs of their parts. A pair is met once, and a
     /// failure leaves what it did to the caller's rollback.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "iterative unification dispatch over TypeKind pairs reads in one place"
+    )]
     fn unify_pairs(
         &mut self,
         left: Type,
@@ -1507,25 +1629,49 @@ impl Table {
                 (TypeKind::Infer(x), TypeKind::Infer(y)) => {
                     let (xk, yk) = (self.sets.root(x.0), self.sets.root(y.0));
                     if xk.conflict.is_some() && (yk.kind != Kind::Any || yk.conflict.is_some()) {
-                        return Err(Some(ConflictHint { var: x, ty: right }));
+                        return Err(Some(ConflictHint {
+                            var: x,
+                            ty: right,
+                            occurs: false,
+                        }));
                     }
                     if yk.conflict.is_some() && xk.kind != Kind::Any {
-                        return Err(Some(ConflictHint { var: y, ty: left }));
+                        return Err(Some(ConflictHint {
+                            var: y,
+                            ty: left,
+                            occurs: false,
+                        }));
                     }
                     self.union(x.0, y.0, at);
                 }
-                (TypeKind::Infer(var), _) => {
-                    if !self.bind(var.0, right, at) {
+                (TypeKind::Infer(var), _) => match self.bind(var.0, right, at) {
+                    BindResult::Bound => {}
+                    BindResult::Occurs => {
+                        return Err(Some(ConflictHint {
+                            var,
+                            ty: right,
+                            occurs: true,
+                        }));
+                    }
+                    BindResult::KindMismatch => {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
                         return Err(self.pick_conflict(outer, local));
                     }
-                }
-                (_, TypeKind::Infer(var)) => {
-                    if !self.bind(var.0, left, at) {
+                },
+                (_, TypeKind::Infer(var)) => match self.bind(var.0, left, at) {
+                    BindResult::Bound => {}
+                    BindResult::Occurs => {
+                        return Err(Some(ConflictHint {
+                            var,
+                            ty: left,
+                            occurs: true,
+                        }));
+                    }
+                    BindResult::KindMismatch => {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
                         return Err(self.pick_conflict(outer, local));
                     }
-                }
+                },
                 _ if !met.insert((left, right)) => {}
                 (TypeKind::Array(ours), TypeKind::Array(theirs))
                 | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
@@ -1603,21 +1749,25 @@ impl Table {
                     Some(ConflictHint {
                         var: InferId(r_root),
                         ty: left,
+                        occurs: false,
                     })
                 } else {
                     Some(ConflictHint {
                         var: InferId(l_root),
                         ty: right,
+                        occurs: false,
                     })
                 }
             }
             (TypeKind::Infer(id), _) => Some(ConflictHint {
                 var: InferId(self.find(id.0)),
                 ty: right,
+                occurs: false,
             }),
             (_, TypeKind::Infer(id)) => Some(ConflictHint {
                 var: InferId(self.find(id.0)),
                 ty: left,
+                occurs: false,
             }),
             _ => None,
         }
@@ -1700,18 +1850,20 @@ impl Table {
 
     /// Gives the open root `root` the type `ty`, which is no open variable. It fails when the kind
     /// of the root does not take `ty`, or `ty` holds the root. The checks that wait are ready then.
-    fn bind(&mut self, root: u32, ty: Type, at: Span) -> bool {
+    fn bind(&mut self, root: u32, ty: Type, at: Span) -> BindResult {
         let known = self.sets.root(root);
         if known.conflict.is_some() {
-            return false;
+            return BindResult::KindMismatch;
         }
-        let fits = match known.kind {
-            Kind::Int => matches!(ty.kind(), TypeKind::I64 | TypeKind::U8 | TypeKind::F64),
-            Kind::Integer => matches!(ty.kind(), TypeKind::I64 | TypeKind::U8),
-            Kind::Any => !self.occurs(root, ty),
-        };
-        if !fits {
-            return false;
+        match known.kind {
+            Kind::Int if !matches!(ty.kind(), TypeKind::I64 | TypeKind::U8 | TypeKind::F64) => {
+                return BindResult::KindMismatch;
+            }
+            Kind::Integer if !matches!(ty.kind(), TypeKind::I64 | TypeKind::U8) => {
+                return BindResult::KindMismatch;
+            }
+            Kind::Any if self.occurs(root, ty) => return BindResult::Occurs,
+            Kind::Int | Kind::Integer | Kind::Any => {}
         }
         self.bind_raw(root, ty);
         self.set_bound_use(root, at);
@@ -1732,7 +1884,7 @@ impl Table {
                 break;
             }
         }
-        true
+        BindResult::Bound
     }
 
     /// Looks at each obligation that waits at the variable `at`, whose root just got a type: it is
@@ -2190,6 +2342,105 @@ impl Table {
         }
         None
     }
+
+    /// Finds an open `Any` root whose occurs check fails when pairing `raw_a` with `raw_b`.
+    pub(super) fn find_occurs_var(&self, raw_a: Type, raw_b: Type) -> Option<u32> {
+        let mut seen = FxHashSet::default();
+        self.find_occurs_var_in(raw_a, raw_b, &mut seen)
+    }
+
+    fn find_occurs_var_in(
+        &self,
+        raw_a: Type,
+        raw_b: Type,
+        seen: &mut FxHashSet<(Type, Type)>,
+    ) -> Option<u32> {
+        let (a, b) = (self.shallow(raw_a), self.shallow(raw_b));
+        if a == b || (!a.holds_infer() && !b.holds_infer()) || !seen.insert((a, b)) {
+            return None;
+        }
+        ensure_stack(|| match a.kind() {
+            TypeKind::Infer(id) => {
+                let root = id.0;
+                let known = self.sets.root(root);
+                (known.kind == Kind::Any && known.conflict.is_none() && self.occurs(root, b))
+                    .then_some(root)
+            }
+            _ if matches!(b.kind(), TypeKind::Infer(_)) => {
+                if let TypeKind::Infer(id) = b.kind() {
+                    let root = id.0;
+                    let known = self.sets.root(root);
+                    (known.kind == Kind::Any && known.conflict.is_none() && self.occurs(root, a))
+                        .then_some(root)
+                } else {
+                    None
+                }
+            }
+            TypeKind::Array(a_in) => match b.kind() {
+                TypeKind::Array(b_in) => self.find_occurs_var_in(a_in, b_in, seen),
+                _ => None,
+            },
+            TypeKind::Optional(a_in) => match b.kind() {
+                TypeKind::Optional(b_in) => self.find_occurs_var_in(a_in, b_in, seen),
+                _ => None,
+            },
+            TypeKind::Class(x, xs) => match b.kind() {
+                TypeKind::Class(y, ys) if x == y => self.find_occurs_args(xs, ys, seen),
+                _ => None,
+            },
+            TypeKind::Struct(x, xs) => match b.kind() {
+                TypeKind::Struct(y, ys) if x == y => self.find_occurs_args(xs, ys, seen),
+                _ => None,
+            },
+            TypeKind::Enum(x, xs) => match b.kind() {
+                TypeKind::Enum(y, ys) if x == y => self.find_occurs_args(xs, ys, seen),
+                _ => None,
+            },
+            TypeKind::Any(x, xs) => match b.kind() {
+                TypeKind::Any(y, ys) if x == y => self.find_occurs_args(xs, ys, seen),
+                _ => None,
+            },
+            TypeKind::Assoc(base_a, iface_a, args_a, k_a) => match b.kind() {
+                TypeKind::Assoc(base_b, iface_b, args_b, k_b)
+                    if iface_a == iface_b && k_a == k_b =>
+                {
+                    self.find_occurs_var_in(base_a, base_b, seen)
+                        .or_else(|| self.find_occurs_args(args_a, args_b, seen))
+                }
+                _ => None,
+            },
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..) => None,
+        })
+    }
+
+    fn find_occurs_args(
+        &self,
+        xs: TypeArgs,
+        ys: TypeArgs,
+        seen: &mut FxHashSet<(Type, Type)>,
+    ) -> Option<u32> {
+        for (&a, &b) in xs.get().iter().zip(ys.get().iter()) {
+            if let Some(found) = self.find_occurs_var_in(a, b, seen) {
+                return Some(found);
+            }
+        }
+        None
+    }
+}
+
+/// Result of attempting to bind an open root to a non-variable type.
+enum BindResult {
+    Bound,
+    KindMismatch,
+    Occurs,
 }
 
 /// A candidate variable and opposing type kept across nested `unify_pairs` unwraps.
@@ -2197,6 +2448,7 @@ impl Table {
 struct ConflictHint {
     var: InferId,
     ty: Type,
+    occurs: bool,
 }
 
 /// Queues the pairs of the arguments `ours` and `theirs`; `false` when they differ in length.
@@ -5221,5 +5473,43 @@ mod tests {
         };
         let (a, b, c) = (measure(40), measure(80), measure(120));
         crate::mir::tests::assert_near_linear_for("reverse bind steps: ", a, b, c);
+    }
+
+    #[test]
+    fn unify_use_should_flag_occurs_check() {
+        let mut table = Table::default();
+        let elem = table.fresh(Kind::Any, at(0));
+        let arr = Type::array(elem);
+        table.register_local(arr, Symbol::intern("v"), at(0));
+        let err = table
+            .unify_use(elem, arr, at(10))
+            .expect_err("self-containing array should fail occurs check")
+            .expect("occurs check should produce UseConflict");
+        assert!(err.occurs);
+        assert_eq!(err.at, at(10));
+        assert_eq!(err.ty, arr);
+        assert_eq!(table.find_occurs_var(elem, arr), Some(err.var.0));
+        assert_eq!(
+            table.find_occurs_var(arr, Type::array(arr)),
+            Some(err.var.0)
+        );
+    }
+
+    #[test]
+    fn rollback_should_undo_mark_reported() {
+        let mut table = Table::default();
+        let elem = table.fresh(Kind::Any, at(0));
+        table.register_local(Type::array(elem), Symbol::intern("v"), at(0));
+        assert!(!table.reported_open(elem));
+        assert!(table.holds_local_any(elem));
+
+        let snap = table.snapshot();
+        table.mark_reported(elem);
+        assert!(table.reported_open(elem));
+        assert!(!table.holds_local_any(elem));
+        table.rollback(snap);
+
+        assert!(!table.reported_open(elem));
+        assert!(table.holds_local_any(elem));
     }
 }

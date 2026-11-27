@@ -384,12 +384,7 @@ impl Checker<'_> {
             return Err(checked);
         }
         if self.table.default_open(got).holds_infer() {
-            let reported = if self.table.reported_open(got) {
-                self.proof(at) // proof: quiet reader
-            } else {
-                self.diagnostics.error(self.open_use_diagnostic(at, got))
-            };
-            self.table.poison(got);
+            let reported = self.report_open_use(at, got);
             return Ok((Err(Poisoned::untyped(reported)), true));
         }
         if !self.conforms(got, interface, args) {

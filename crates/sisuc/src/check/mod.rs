@@ -1015,6 +1015,12 @@ struct TableState {
     conflict_appends: Vec<usize>,
     /// Active write targets (`x = value`, `v.push(arg)`, inner `Some(...)`).
     write_targets: Vec<use_report::WriteTarget>,
+    /// Pending E0050-at-use reports waiting for a possible later settling use to add a fix.
+    open_uses: Vec<use_report::PendingOpenUse>,
+    /// Untyped `let` metadata keyed by binding name span for E0050-at-use help and fixes.
+    local_lets: FxHashMap<Span, use_report::LocalLetInfo>,
+    /// Insertion log for `local_lets` so speculative rollbacks remove newly added entries.
+    local_let_log: Vec<Span>,
 }
 
 /// Snapshot of `TableState` saved before a speculative check in `sibling_waits`.
@@ -1027,6 +1033,8 @@ struct TableStateMark {
     use_conflicts: usize,
     conflict_appends: usize,
     write_targets: usize,
+    open_uses: usize,
+    local_let_log: usize,
     waits: BTreeMap<WaitKey, Vec<(Type, generic::OpenParam)>>,
     labeled_waits: FxHashSet<Span>,
     let_bindings: FxHashMap<Span, String>,
@@ -1044,6 +1052,8 @@ impl TableState {
             use_conflicts: self.use_conflicts.len(),
             conflict_appends: self.conflict_appends.len(),
             write_targets: self.write_targets.len(),
+            open_uses: self.open_uses.len(),
+            local_let_log: self.local_let_log.len(),
             waits: std::mem::take(&mut self.waits),
             labeled_waits: std::mem::take(&mut self.labeled_waits),
             let_bindings: std::mem::take(&mut self.let_bindings),
@@ -1067,6 +1077,12 @@ impl TableState {
         }
         self.use_conflicts.truncate(mark.use_conflicts);
         self.write_targets.truncate(mark.write_targets);
+        self.open_uses.truncate(mark.open_uses);
+        while self.local_let_log.len() > mark.local_let_log {
+            if let Some(span) = self.local_let_log.pop() {
+                self.local_lets.remove(&span);
+            }
+        }
         self.waits = mark.waits;
         self.labeled_waits = mark.labeled_waits;
         self.let_bindings = mark.let_bindings;
@@ -1832,6 +1848,7 @@ impl<'src> Checker<'src> {
             for unsettled in table.drain_unsettled_locals() {
                 let _reported = self.report_unsettled(unsettled);
             }
+            self.flush_open_uses(&table);
             for batch in unused_batches {
                 self.report_deferred_unused(&table, batch);
             }

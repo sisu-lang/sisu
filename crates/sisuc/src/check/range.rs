@@ -146,14 +146,7 @@ impl Checker<'_> {
         if !matches!(ty.kind(), TypeKind::Array(_)) && ty != Type::STRING {
             self.body.indexed = outer;
             if self.table.is_open_any(ty) {
-                let reported = if self.table.reported_open(ty) {
-                    self.proof(base.span) // proof: quiet reader
-                } else {
-                    self.diagnostics
-                        .error(self.open_use_diagnostic(base.span, ty))
-                };
-                self.table.poison(ty);
-                return Err(Poisoned::untyped(reported));
+                return Err(Poisoned::untyped(self.report_open_use(base.span, ty)));
             }
             if let TypeKind::Optional(inner) = ty.kind()
                 && self.table.is_open_any(inner)

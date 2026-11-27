@@ -781,6 +781,10 @@ impl Checker<'_> {
     /// mismatch that names where `expected` came from. A value with no type to meet shows each
     /// `Int` as `i64`, and an open `Any` is E0050 at its first source. Each variable of a report
     /// is poisoned.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "meets a checked value against its expectation and reports mismatches in one place"
+    )]
     pub(super) fn close(
         &mut self,
         e: &ast::Expr,
@@ -880,7 +884,9 @@ impl Checker<'_> {
                 (checked, false)
             };
             if reported {
-                if let Some(found) = found {
+                if let Some(found) = found
+                    && !self.table.reported_open(found)
+                {
                     self.table.poison(found);
                 }
                 if let Some(want) = want {
@@ -1001,23 +1007,15 @@ impl Checker<'_> {
         })
     }
 
-    /// The stage 1 E0050 diagnostic at `span` for a use that requires a known type of an open
-    /// `Any` variable.
-    pub(super) fn open_use_diagnostic(&self, span: Span, ty: Type) -> Diagnostic {
-        let literal = match self.table.resolve(ty).kind() {
-            TypeKind::Array(_) => Literal::EmptyArray,
-            TypeKind::Optional(_) => Literal::None,
-            _ if self.source.text(span).starts_with('[') => Literal::EmptyArray,
-            _ => Literal::None,
-        };
-        DiagnosticKind::CannotInfer {
-            literal,
-            binding: None,
-            ty: None,
-            at: span,
-            regroup: None,
+    /// Literal form of an untyped `let` initializer (`None` or `[]`), if it is a plain literal.
+    pub(super) fn let_literal(init: &ast::Expr) -> Option<Literal> {
+        if bare_none(init) {
+            Some(Literal::None)
+        } else if matches!(&init.kind, ExprKind::ArrayLit(elements) if elements.is_empty()) {
+            Some(Literal::EmptyArray)
+        } else {
+            None
         }
-        .into()
     }
 
     /// The help of the E0050 of `local` writes `payload` (`payload?` for a `None`, `[payload]`

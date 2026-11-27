@@ -849,13 +849,7 @@ impl Checker<'_> {
                     type_of(&checked[i]).is_some_and(|t| self.table.default_open(t).holds_infer())
                 })
                 .unwrap_or(0);
-            let reported = if self.table.reported_open(ty) {
-                self.proof(operands[at].span) // proof: quiet reader
-            } else {
-                self.diagnostics
-                    .error(self.open_use_diagnostic(operands[at].span, ty))
-            };
-            self.table.poison(ty);
+            let reported = self.report_open_use(operands[at].span, ty);
             return (fail_all(checked, reported), None, true);
         }
         if ty == Type::STRING || ty == Type::NEVER || self.compares_through_ord(ty) {
@@ -1372,13 +1366,7 @@ impl Checker<'_> {
                     })
                 })
                 .map_or(lhs, |i| sides[i]);
-            let reported = if self.table.reported_open(ty) {
-                self.proof(side.span) // proof: quiet reader
-            } else {
-                self.diagnostics
-                    .error(self.open_use_diagnostic(side.span, ty))
-            };
-            self.table.poison(ty);
+            let reported = self.report_open_use(side.span, ty);
             return Err(Poisoned::untyped(reported));
         }
         // `x == None` tests an optional, which any `T?` is, and needs no `Eq`. Else a type with
@@ -1477,13 +1465,7 @@ impl Checker<'_> {
                 base = inner;
             }
             if self.table.is_open_any(base) {
-                let reported = if self.table.reported_open(raw_ty) {
-                    self.proof(side.span) // proof: quiet reader
-                } else {
-                    self.diagnostics
-                        .error(self.open_use_diagnostic(side.span, raw_ty))
-                };
-                self.table.poison(raw_ty);
+                let reported = self.report_open_use(side.span, raw_ty);
                 return Err(Poisoned::untyped(reported));
             }
             // A type parameter, or an associated type of one, is an object when its bounds say
@@ -1756,13 +1738,7 @@ impl Checker<'_> {
             if let Some(ty) = lhs_type
                 && self.table.is_open_any(ty)
             {
-                let reported = if self.table.reported_open(ty) {
-                    self.proof(lhs.span) // proof: quiet reader
-                } else {
-                    self.diagnostics
-                        .error(self.open_use_diagnostic(lhs.span, ty))
-                };
-                self.table.poison(ty);
+                let reported = self.report_open_use(lhs.span, ty);
                 return Err(Poisoned::untyped(reported));
             }
             let reported = match known_type(&scrutinee) {

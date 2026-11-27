@@ -1,0 +1,42 @@
+error[E0050]: cannot infer the type of `v[0]` here
+ --> E0050-use.sisu:6:11
+  |
+6 |     print(v[0].len())
+  |           ^^^^ no use before this one gives `v` a type
+  |
+  = help: write the type: `let v: [...] = []`
+
+error[E0050]: cannot infer the type of `v[0]` here
+  --> E0050-use.sisu:11:11
+   |
+11 |     print(v[0] ?? 1)
+   |           ^^^^ no use before this one gives `v` a type
+   |
+   = help: write the type: `let v: [...] = []`
+
+error[E0050]: cannot infer the type of `xs` here
+  --> E0050-use.sisu:16:11
+   |
+16 |     print(xs.sum())
+   |           ^^ no use before this one gives `xs` a type
+   |
+   = help: write the type: `let xs: [...] = []`
+
+error[E0050]: cannot infer the type of `a` here
+  --> E0050-use.sisu:21:8
+   |
+21 |     if a == None {
+   |        ^ no use before this one gives `a` a type
+   |
+   = help: write the type: `let a: ...? = None`
+
+error[E0050]: cannot infer the type of `v` here
+  --> E0050-use.sisu:28:26
+   |
+28 |     let d: any Display = v
+   |                          ^ no use before this one gives `v` a type
+   |
+   = help: write the type: `let v: [...] = []`
+
+sisu: 5 errors
+sisu: for more on a code, run `sisu explain <code>`: E0050

@@ -88,7 +88,7 @@ codes! {
     MainSignature = "E0029",
     UnknownType = "E0030",
     BodyHasNoValue = "E0031",
-    Mismatch | PatternMismatch | StringGetNeedsRange | ArrayGetTakesIndex | JoinMismatch | UsesDisagree = "E0032",
+    Mismatch | PatternMismatch | StringGetNeedsRange | ArrayGetTakesIndex | JoinMismatch | UsesDisagree | TypeContainsItself = "E0032",
     BindingNotFound = "E0033",
     DefinedTwice | InheritedRequirement = "E0034",
     ForNeedsArray = "E0035",
@@ -106,7 +106,7 @@ codes! {
     CannotCompare = "E0047",
     CoalesceNotOptional = "E0048",
     SafeAccessNotOptional = "E0049",
-    CannotInfer | CannotInferParam | CannotInferSome | CannotInferResult = "E0050",
+    CannotInfer | CannotInferAtUse | CannotInferParam | CannotInferSome | CannotInferResult = "E0050",
     UnwrapNeedsOptional = "E0051",
     FunctionNotFound | NotAFunction = "E0052",
     ArgumentCount = "E0053",
@@ -797,6 +797,8 @@ pub(crate) enum DiagnosticKind {
         ty: String,
         others: Vec<(Span, String)>,
     },
+    /// Unifying an open inference variable at `at` would make its type contain itself.
+    TypeContainsItself { name: Option<String>, at: Span },
     /// The binding `name`, at `at`, which no scope holds.
     BindingNotFound {
         name: String,
@@ -908,6 +910,18 @@ pub(crate) enum DiagnosticKind {
         /// of that `??` starts: `??` groups to the right, and parentheses from there to `at`
         /// group it to the left.
         regroup: Option<usize>,
+    },
+    /// A use at `at` that needs the type of an open `Any` value at once.
+    CannotInferAtUse {
+        /// The expression at `at` on one line, when it fits on one line.
+        expr: Option<String>,
+        /// Earliest local in source order whose open variable this use reads.
+        local: Option<String>,
+        /// Help shown when no later use gives a concrete type.
+        help: Option<CannotInferUseHelp>,
+        /// Unsafe fix inserting `: <ty>` after the `let` name when a later use settles the type.
+        fix: Option<(Span, String)>,
+        at: Span,
     },
     /// A call at `at` of `callee` that binds nothing to its type parameter `param`; `example`
     /// writes the call with its type arguments.
@@ -3338,6 +3352,20 @@ pub(crate) enum PeelLayers {
     Extra,
 }
 
+/// Help shown on [`DiagnosticKind::CannotInferAtUse`] when no later use settles the type.
+#[derive(Clone)]
+pub(crate) enum CannotInferUseHelp {
+    /// Untyped `let` initialized with `None` or `[]`.
+    Literal { binding: String, literal: Literal },
+    /// Untyped `let` initialized with another open expression.
+    Binding {
+        binding: String,
+        placeholder: &'static str,
+    },
+    /// Non-local open `None` or `[]`.
+    Value(Literal),
+}
+
 /// One candidate's formatted result type in [`AmbiguousHelp::Each`]. `whole` is false when
 /// formatting cut the type with `...`, so no `: <T>` fix is offered for it.
 #[derive(Clone)]
@@ -5273,6 +5301,13 @@ impl From<DiagnosticKind> for Diagnostic {
                 }
                 d
             }
+            DiagnosticKind::TypeContainsItself { name, at } => {
+                let message = match name {
+                    Some(name) => format!("the type of `{name}` would contain itself"),
+                    None => "a type cannot contain itself".to_string(),
+                };
+                Diagnostic::coded(code, at, message)
+            }
             DiagnosticKind::BindingNotFound {
                 name,
                 at,
@@ -5572,6 +5607,53 @@ impl From<DiagnosticKind> for Diagnostic {
                         ],
                     }),
                     None => d.with_help(format!("write the type: `{example}`")),
+                }
+            }
+            DiagnosticKind::CannotInferAtUse {
+                expr,
+                local,
+                help,
+                fix,
+                at,
+            } => {
+                let headline = match expr {
+                    Some(expr) => format!("cannot infer the type of `{expr}` here"),
+                    None => "cannot infer the type of this expression here".to_string(),
+                };
+                let mut d = Diagnostic::coded(code, at, headline);
+                if let Some(ref name) = local {
+                    d = d.with_label(format!("no use before this one gives `{name}` a type"));
+                }
+                if let Some((name_span, ty)) = fix {
+                    let message = match local {
+                        Some(name) => format!("write the type of `{name}`"),
+                        None => "write the type".to_string(),
+                    };
+                    d.with_fix(unsafe_fix(&message, name_span.end_point(), &format!(": {ty}")))
+                } else if let Some(help) = help {
+                    let example = match help {
+                        CannotInferUseHelp::Literal {
+                            binding,
+                            literal: Literal::None,
+                        } => format!("let {binding}: ...? = None"),
+                        CannotInferUseHelp::Literal {
+                            binding,
+                            literal: Literal::EmptyArray,
+                        } => format!("let {binding}: [...] = []"),
+                        CannotInferUseHelp::Binding {
+                            binding,
+                            placeholder,
+                        } => format!("let {binding}: {placeholder} = ..."),
+                        CannotInferUseHelp::Value(Literal::None) => {
+                            "let x: ...? = None".to_string()
+                        }
+                        CannotInferUseHelp::Value(Literal::EmptyArray) => {
+                            "let xs: [...] = []".to_string()
+                        }
+                    };
+                    d.with_help(format!("write the type: `{example}`"))
+                } else {
+                    d
                 }
             }
             DiagnosticKind::CannotInferParam {

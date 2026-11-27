@@ -2,7 +2,9 @@
 //! use settles them, or reports at the value when no use settles them.
 
 use super::*;
-use crate::diagnostic::{Conversion, Expected, Literal, MismatchFix, MismatchOrigin};
+use crate::diagnostic::{
+    CannotInferUseHelp, Conversion, Expected, Literal, MismatchFix, MismatchOrigin,
+};
 
 /// Checks `src` with no error diagnostics and finds `function` in the typed tree. Returns the
 /// type of the first local named `name`, formatted as diagnostics write types.
@@ -3078,20 +3080,12 @@ fn type_should_not_contain_itself() {
         ((3, 12), "v")
     );
     assert_eq!(d.secondary(), []);
-    let old_mismatch: Diagnostic = DiagnosticKind::Mismatch {
-        want: Expected::Types(vec!["_".to_string()]),
-        got: "[_]".to_string(),
+    let want: Diagnostic = DiagnosticKind::TypeContainsItself {
+        name: Some("v".to_string()),
         at: d.span(),
-        origin: None,
-        fix: None,
-        conversion: false,
-        layers: false,
     }
     .into();
-    assert_ne!(
-        d, &old_mismatch,
-        "push self should not report plain Mismatch"
-    );
+    assert_eq!(d, &want, "push self should report TypeContainsItself");
 
     let assign_wrapped =
         "fn main() {\n    let mut v = []\n    let mut w = [v]\n    v = w\n    print(v.len())\n}\n";
@@ -3109,8 +3103,140 @@ fn type_should_not_contain_itself() {
         ),
         ((4, 9), "w")
     );
-    assert!(
-        d.secondary().is_empty(),
-        "occurs error should not carry a declared-type secondary label"
-    );
+    let want: Diagnostic = DiagnosticKind::TypeContainsItself {
+        name: Some("v".to_string()),
+        at: d.span(),
+    }
+    .into();
+    assert_eq!(d, &want, "assign wrapped should report TypeContainsItself");
+
+    // Additional occurs-check shapes: optional self-wrap, mutual arrays, and quiet repeat.
+    let extra_rows = [
+        (
+            "optional self-wrap reports TypeContainsItself",
+            "fn main() {\n    let mut x = None\n    x = Some(x)\n    print(x)\n}\n",
+            "x",
+            (3, 9, "Some(x)"),
+        ),
+        (
+            "mutual array cycle reports TypeContainsItself at closing push",
+            "fn main() {\n    let mut v = []\n    let mut w = []\n    v.push(w)\n    w.push(v)\n    print(v.len())\n}\n",
+            "w",
+            (5, 12, "v"),
+        ),
+        (
+            "second self-push stays quiet after first occurs error",
+            "fn main() {\n    let mut v = []\n    v.push(v)\n    v.push(v)\n    print(v.len())\n}\n",
+            "v",
+            (3, 12, "v"),
+        ),
+    ];
+    for (row, src, name, pos) in extra_rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        let d = errors[0];
+        let want: Diagnostic = DiagnosticKind::TypeContainsItself {
+            name: Some(name.to_string()),
+            at: span_at(src, pos.0, pos.1, pos.2),
+        }
+        .into();
+        assert_eq!(d, &want, "row `{row}`");
+    }
+}
+
+#[test]
+fn open_use_edge_cases_should_match_diagnostic_structure() {
+    // GIVEN open-use edge cases: shared locals, generic call wait, and pattern bindings
+    // WHEN `sisu check` runs on each program
+    // THEN each reports one E0050 with exact structural fields and no broken fix
+    with_prelude();
+
+    let shared_src = "fn main() {\n    let mut v = []\n    let w = v\n    print(w[0].len())\n    v.push(\"a\")\n}\n";
+    let (_, ds) = checked(shared_src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "shared local: {errors:?}");
+    let want: Diagnostic = DiagnosticKind::CannotInferAtUse {
+        expr: Some("w[0]".to_string()),
+        local: Some("v".to_string()),
+        help: None,
+        fix: Some((span_at(shared_src, 2, 13, "v"), "[string]".to_string())),
+        at: span_at(shared_src, 4, 11, "w[0]"),
+    }
+    .into();
+    assert_eq!(errors[0], &want);
+
+    let wait_no_settle = "fn none<T>() -> T? {\n    None\n}\nfn main() {\n    let x = none()\n    if x == None {\n        print(1)\n    }\n}\n";
+    let (_, ds) = checked(wait_no_settle);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "waiting call no settle: {errors:?}");
+    let want: Diagnostic = DiagnosticKind::CannotInferAtUse {
+        expr: Some("x".to_string()),
+        local: Some("x".to_string()),
+        help: Some(CannotInferUseHelp::Binding {
+            binding: "x".to_string(),
+            placeholder: "...?",
+        }),
+        fix: None,
+        at: span_at(wait_no_settle, 6, 8, "x"),
+    }
+    .into();
+    assert_eq!(errors[0], &want);
+
+    let wait_settle = "fn none<T>() -> T? {\n    None\n}\nfn main() {\n    let x = none()\n    if x == None {\n        print(1)\n    }\n    print(x ?? 1)\n}\n";
+    let (_, ds) = checked(wait_settle);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "waiting call with settle: {errors:?}");
+    let want: Diagnostic = DiagnosticKind::CannotInferAtUse {
+        expr: Some("x".to_string()),
+        local: Some("x".to_string()),
+        help: None,
+        fix: Some((span_at(wait_settle, 5, 9, "x"), "i64?".to_string())),
+        at: span_at(wait_settle, 6, 8, "x"),
+    }
+    .into();
+    assert_eq!(errors[0], &want);
+
+    let pattern_bind = "fn main() {\n    let x = None\n    let Some(y) = x else {\n        return\n    }\n    print(y.len())\n    let s: string = y\n    print(s)\n}\n";
+    let (_, ds) = checked(pattern_bind);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "pattern binding: {errors:?}");
+    let want: Diagnostic = DiagnosticKind::CannotInferAtUse {
+        expr: Some("y".to_string()),
+        local: Some("x".to_string()),
+        help: None,
+        fix: Some((span_at(pattern_bind, 2, 9, "x"), "string?".to_string())),
+        at: span_at(pattern_bind, 6, 11, "y"),
+    }
+    .into();
+    assert_eq!(errors[0], &want);
+
+    let fill_local = "fn main() {\n    let v = [None; 3]\n    print(v[0] == None)\n}\n";
+    let (_, ds) = checked(fill_local);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "open array fill comparison: {errors:?}");
+    let want: Diagnostic = DiagnosticKind::CannotInferAtUse {
+        expr: Some("v[0]".to_string()),
+        local: Some("v".to_string()),
+        help: Some(CannotInferUseHelp::Binding {
+            binding: "v".to_string(),
+            placeholder: "[...]",
+        }),
+        fix: None,
+        at: span_at(fill_local, 3, 11, "v[0]"),
+    }
+    .into();
+    assert_eq!(errors[0], &want);
 }

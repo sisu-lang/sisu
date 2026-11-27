@@ -1,0 +1,20 @@
+// GIVEN an open empty array unified with a type that contains its own element variable
+// WHEN `sisu check` runs on each function
+// THEN each reports one E0032 stating the type of `v` would contain itself with no cascading E0050
+fn push_self() {
+    let mut v = []
+    v.push(v)
+    print(v.len())
+}
+
+fn assign_wrapped() {
+    let mut v = []
+    let w = [v]
+    v = w
+    print(v.len())
+}
+
+fn main() {
+    push_self()
+    assign_wrapped()
+}

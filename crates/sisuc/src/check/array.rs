@@ -459,16 +459,8 @@ impl Checker<'_> {
                 return (None, Some(reported));
             }
             _ if self.table.is_open_any(ty) => {
-                let reported = if self.table.reported_open(ty) {
-                    None
-                } else {
-                    Some(
-                        self.diagnostics
-                            .error(self.open_use_diagnostic(base.span, ty)),
-                    )
-                };
-                self.table.poison(ty);
-                return (None, reported);
+                let reported = self.report_open_use(base.span, ty);
+                return (None, Some(reported));
             }
             _ if ty == Type::STRING => DiagnosticKind::StringIndex {
                 at: base.span,

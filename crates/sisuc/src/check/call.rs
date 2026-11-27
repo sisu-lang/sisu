@@ -910,13 +910,7 @@ impl Checker<'_> {
                     if open {
                         let closed = self.table.default_open(ty);
                         if closed.holds_infer() {
-                            let reported = if self.table.reported_open(ty) {
-                                self.proof(receiver_expr.span) // proof: quiet reader
-                            } else {
-                                self.diagnostics
-                                    .error(self.open_use_diagnostic(receiver_expr.span, ty))
-                            };
-                            self.table.poison(ty);
+                            let reported = self.report_open_use(receiver_expr.span, ty);
                             self.labels(args);
                             self.stray(args);
                             return Err(Poisoned::untyped(reported));
@@ -1020,13 +1014,7 @@ impl Checker<'_> {
                     let closed = self.table.default_open(ty);
                     if closed.holds_infer() {
                         self.read_parked(parked.take(), &receiver, receiver_expr);
-                        let reported = if self.table.reported_open(ty) {
-                            self.proof(receiver_expr.span) // proof: quiet reader
-                        } else {
-                            self.diagnostics
-                                .error(self.open_use_diagnostic(receiver_expr.span, ty))
-                        };
-                        self.table.poison(ty);
+                        let reported = self.report_open_use(receiver_expr.span, ty);
                         self.labels(args);
                         self.stray(args);
                         return Err(Poisoned::untyped(reported));

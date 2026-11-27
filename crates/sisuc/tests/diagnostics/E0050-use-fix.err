@@ -1,0 +1,35 @@
+error[E0050]: cannot infer the type of `v[0]` here
+ --> E0050-use-fix.sisu:6:11
+  |
+6 |     print(v[0].len())
+  |           ^^^^ no use before this one gives `v` a type
+  |
+help: write the type of `v`
+  |
+5 |     let mut v: [string] = []
+  |              ++++++++++
+
+error[E0050]: cannot infer the type of `v[0]` here
+  --> E0050-use-fix.sisu:12:11
+   |
+12 |     print(v[0].len())
+   |           ^^^^ no use before this one gives `v` a type
+   |
+help: write the type of `v`
+   |
+11 |     let mut v: [string] = []
+   |              ++++++++++
+
+error[E0050]: cannot infer the type of `v[0]` here
+  --> E0050-use-fix.sisu:21:9
+   |
+21 |         v[0].len()
+   |         ^^^^ no use before this one gives `v` a type
+   |
+help: write the type of `v`
+   |
+19 |     let mut v: [string] = []
+   |              ++++++++++
+
+sisu: 3 errors
+sisu: for more on a code, run `sisu explain <code>`: E0050

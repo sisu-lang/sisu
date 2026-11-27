@@ -590,13 +590,7 @@ impl Checker<'_> {
             && can_convert(got)
             && self.table.default_open(got).holds_infer()
         {
-            let reported = if self.table.reported_open(got) {
-                self.proof(at) // proof: quiet reader
-            } else {
-                self.diagnostics.error(self.open_use_diagnostic(at, got))
-            };
-            self.table.poison(got);
-            return reported;
+            return self.report_open_use(at, got);
         }
         let kind = match self.any_misfit(at, want, got, origin) {
             Some(kind) => kind,

@@ -1,0 +1,15 @@
+// GIVEN `enum Color { Red, Blue }`, `let x = None`, and `match x { Some(Red) => ... }`
+// WHEN `sisu check` runs on it
+// THEN it reports one E0050 at `Red` with a label naming `x` and a placeholder help
+enum Color {
+    Red
+    Blue
+}
+
+fn main() {
+    let x = None
+    match x {
+        Some(Red) => print(1)
+        _ => print(2)
+    }
+}
