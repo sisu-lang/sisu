@@ -274,9 +274,14 @@ impl Checker<'_> {
         let left_some = members.iter().any(|member| is_failed_some(&*member.value));
         let joined = match self.join_members(members, hole, fixed, required.map(|(ty, _)| ty)) {
             Ok(Joined::Typed(ty)) => {
+                let bringer = required
+                    .is_none()
+                    .then(|| self.join_bringer_span(members))
+                    .flatten();
                 for (i, member) in members.iter_mut().enumerate() {
                     let target = target(member.at, hole, ty);
-                    self.settle_member(member, target, fixed == Some(i));
+                    let at = bringer.unwrap_or_else(|| member_value_span(member));
+                    self.settle_member(member, target, fixed == Some(i), at);
                 }
                 self.settle_held(Some(site.heading.whole), &mut |at, value| {
                     for member in members.iter_mut() {
@@ -943,21 +948,50 @@ impl Checker<'_> {
         })
     }
 
+    /// Span of the member that brings a concrete or non-`Any` type to a join with no required
+    /// type. Records which expression settled an open local.
+    fn join_bringer_span(&self, members: &[JoinMember<'_>]) -> Option<Span> {
+        let bringer_ty = |m: &JoinMember<'_>| match m.at {
+            Place::Whole => member_type(m.value),
+            Place::Split { part, .. } => Some(part),
+            Place::Part { .. } => member_type(m.value).filter(|ty| !ty.holds_infer()),
+        };
+        let concrete = members.iter().find_map(|m| {
+            let m_ty = bringer_ty(m)?;
+            if m_ty == Type::NEVER {
+                return None;
+            }
+            if !m_ty.holds_infer() || !self.table.resolve(m_ty).holds_infer() {
+                return Some(member_value_span(m));
+            }
+            None
+        });
+        concrete.or_else(|| {
+            members.iter().find_map(|m| {
+                let m_ty = bringer_ty(m)?;
+                (m_ty != Type::NEVER
+                    && !self.table.holds_local_any(m_ty)
+                    && !self.table.is_open_any(m_ty))
+                .then_some(member_value_span(m))
+            })
+        })
+    }
+
     /// Changes the value of `member` to `target`, which `join` chose. A member with no value to
     /// lift becomes a value poisoned by its E0043, of the type `target`. A split member only
     /// unifies its part.
-    fn settle_member(&mut self, member: &mut JoinMember<'_>, target: Type, fixed: bool) {
+    fn settle_member(&mut self, member: &mut JoinMember<'_>, target: Type, fixed: bool, at: Span) {
         if let Place::Split { part, .. } = member.at {
-            self.unify(part, target);
+            let _ = self.unify_use(part, target, at);
             return;
         }
         let value = &mut *member.value;
         match value {
             Ok(e) if fixed => {
-                self.unify(e.ty, target);
+                let _ = self.unify_use(e.ty, target, at);
             }
             Ok(e) => {
-                if let Err(reported) = self.settle_at(e, target) {
+                if let Err(reported) = self.settle_at_span(e, target, at) {
                     *value = Err(Poisoned::typed(self.table.resolve(target), reported));
                 }
             }
@@ -966,9 +1000,9 @@ impl Checker<'_> {
                     && ty != Type::NEVER
                 {
                     if fixed {
-                        self.unify(ty, target);
+                        let _ = self.unify_use(ty, target, at);
                     } else {
-                        self.conversion(ty, target);
+                        self.conversion_at(ty, target, at);
                     }
                     poisoned.ty = Some(target);
                 }
@@ -980,21 +1014,31 @@ impl Checker<'_> {
     /// where it applies, and gives each value position on the way its type. `Err` holds the proof
     /// of an E0043.
     pub(super) fn settle_at(&mut self, e: &mut tir::Expr, target: Type) -> Result<(), Reported> {
+        let at = e.span;
+        self.settle_at_span(e, target, at)
+    }
+
+    fn settle_at_span(
+        &mut self,
+        e: &mut tir::Expr,
+        target: Type,
+        at: Span,
+    ) -> Result<(), Reported> {
         #[cfg(test)]
         SETTLED.set(SETTLED.get() + 1);
         if e.ty == Type::NEVER || self.settled_as(e, target) || self.settled_join(e, target) {
             return Ok(());
         }
-        self.open_target(e, target);
+        self.open_target_at(e, target, at);
         ensure_stack(|| match self.enter(e, target) {
             Some((part, wrapped)) => {
                 let mut failed = Ok(());
                 value_positions(e, &mut |child| {
-                    let settled = self.settle_at(child, part);
+                    let settled = self.settle_at_span(child, part, at);
                     failed = failed.and(settled);
                 });
                 let own = if wrapped { Type::array(part) } else { target };
-                if !self.unify(e.ty, own) {
+                if self.unify_use(e.ty, own, at).is_err() {
                     e.ty = own;
                 }
                 failed?;
@@ -1008,7 +1052,7 @@ impl Checker<'_> {
                 Some(call) => {
                     if !self.table.open_entry(call).conflicts() {
                         let snapshot = self.table.snapshot();
-                        if let Some(steps) = self.conversion(e.ty, target) {
+                        if let Some(steps) = self.conversion_at(e.ty, target, at) {
                             self.keep_snapshot(snapshot);
                             return self.convert_in_place(e, &steps);
                         }
@@ -1016,7 +1060,7 @@ impl Checker<'_> {
                     }
                     self.settle_open(call, e, target)
                 }
-                None => match self.conversion(e.ty, target) {
+                None => match self.conversion_at(e.ty, target, at) {
                     Some(steps) => self.convert_in_place(e, &steps),
                     // `converts_at` took this value under the same bindings, so no value gets
                     // here.
@@ -1033,6 +1077,10 @@ impl Checker<'_> {
     /// `converts_at` the caller holds a snapshot (the test of a candidate, `fails`,
     /// `settled_type`, `closed_takes`, `drop_held_if_opened`), and `settle_at` keeps the bind.
     fn open_target(&mut self, e: &tir::Expr, target: Type) {
+        self.open_target_at(e, target, Span::new(0, 0));
+    }
+
+    fn open_target_at(&mut self, e: &tir::Expr, target: Type, at: Span) {
         // Only the head of `target` counts, so each layer of a nested array reads one layer.
         let mut open = match e.kind {
             ExprKind::ArrayLit(_) | ExprKind::ArrayFill { .. } | ExprKind::Wrap(_) => {
@@ -1047,7 +1095,7 @@ impl Checker<'_> {
         }
         if matches!(open.kind(), TypeKind::Infer(_)) {
             // A variable that does not take `e` stays open: the conversion fails at the top.
-            self.unify(open, e.ty);
+            let _ = self.unify_use(open, e.ty, at);
         }
     }
 
@@ -1317,7 +1365,15 @@ fn given(e: &mut tir::Expr) -> &mut tir::Expr {
 }
 
 /// The type of a member that takes part: its value's, or its poison's when that is typed.
-fn member_type(value: &Checked) -> Option<Type> {
+/// Span of the expression that `member` holds, or its fallback label span when poisoned.
+fn member_value_span(member: &JoinMember<'_>) -> Span {
+    match &*member.value {
+        Ok(e) => e.span,
+        Err(_) => member.label,
+    }
+}
+
+pub(super) fn member_type(value: &Checked) -> Option<Type> {
     match value {
         Ok(e) => Some(e.ty),
         Err(poisoned) => poisoned.ty,
@@ -2576,7 +2632,7 @@ mod tests {
                 at: Place::Whole,
                 label: at(0),
             };
-            c.settle_member(&mut member, target, true);
+            c.settle_member(&mut member, target, true, at(0));
             // THEN no wrap is added: the value is as it was
             assert_eq!(shown(c, &value), before);
         });

@@ -791,6 +791,9 @@ impl Checker<'_> {
             return (checked, false);
         }
         let expected = self.resolve_expectation(expected);
+        let write_target = self.active_write_target(e.span);
+        let use_span = write_target.map_or(e.span, |target| target.value_span);
+        let raw_want = write_target.map(|target| target.raw_ty);
         let close_mark = self.table.enter_close();
         let closed = 'closed: {
             let checked = match (checked, expected) {
@@ -798,7 +801,7 @@ impl Checker<'_> {
                     break 'closed (self.close_open(checked, expected), false);
                 }
                 (Ok(value), Expectation::Required(want, _)) if value.ty != want => {
-                    match self.conversion(value.ty, want) {
+                    match self.conversion_at(value.ty, want, use_span) {
                         Some(steps) => break 'closed (self.apply(value, &steps), false),
                         None => Ok(value),
                     }
@@ -806,6 +809,7 @@ impl Checker<'_> {
                 (checked, _) => checked,
             };
             let found = type_of(&checked);
+            let raw_got = checked.as_ref().ok().and_then(|v| self.raw_expr_type(v));
             let (want, origin) = (expected.ty(), expected.origin());
             let (checked, reported) = 'meet: {
                 if let (Some(want), Some(got)) = (want, found)
@@ -827,10 +831,15 @@ impl Checker<'_> {
                     // A failed value of a known type meets `want` as a value does, through `unify`.
                     if checked.is_err()
                         && want.holds_infer()
-                        && (self.conversion(got, want).is_some()
-                            || self.unify_use(got, want, e.span).is_ok())
+                        && (self.conversion_at(got, want, use_span).is_some()
+                            || self.unify_use(got, want, use_span).is_ok())
                     {
                         break 'meet (checked, false);
+                    }
+                    if let Some(reported) =
+                        self.try_report_use_conflict(use_span, raw_got, raw_want, got, want)
+                    {
+                        break 'meet (Err(Poisoned::untyped(reported)), true);
                     }
                     // The report shows each open part of `got` that `want` knows (`shown_against`).
                     let shown = self.shown_against(got, want);
@@ -849,6 +858,12 @@ impl Checker<'_> {
                 if let Some(want) = want
                     && let Some(found) = self.misfit_type(&checked).filter(|&found| found != want)
                 {
+                    if let Some(reported) =
+                        self.try_report_use_conflict(use_span, None, raw_want, found, want)
+                    {
+                        self.settle_misfit(&checked);
+                        break 'meet (Err(Poisoned::untyped(reported)), true);
+                    }
                     let found = self.shown_against(found, want);
                     let d = self.mismatch(e.span, Some(e), want, found, origin);
                     let reported = self.diagnostics.error(d);

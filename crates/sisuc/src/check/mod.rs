@@ -37,6 +37,7 @@ mod string;
 mod structs;
 mod unused_names;
 mod use_kind;
+mod use_report;
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
@@ -1008,6 +1009,10 @@ struct TableState {
     /// The spans of the calls in `waits` with a labeled argument: each reports its wait at any
     /// place of the call around it, as on `main`.
     labeled_waits: FxHashSet<Span>,
+    /// Active `UsesDisagree` conflict records, indexed by `Root::conflict`.
+    use_conflicts: Vec<use_report::UseConflictRecord>,
+    /// Active write targets (`x = value`, `v.push(arg)`, inner `Some(...)`).
+    write_targets: Vec<use_report::WriteTarget>,
 }
 
 /// Snapshot of `TableState` saved before a speculative check in `sibling_waits`.
@@ -1017,6 +1022,8 @@ struct TableStateMark {
     unused_values: usize,
     deferred_prints: usize,
     deferred_fills: usize,
+    use_conflicts: usize,
+    write_targets: usize,
     waits: BTreeMap<WaitKey, Vec<(Type, generic::OpenParam)>>,
     labeled_waits: FxHashSet<Span>,
     let_bindings: FxHashMap<Span, String>,
@@ -1031,6 +1038,8 @@ impl TableState {
             unused_values: self.unused_values.len(),
             deferred_prints: self.deferred_prints.len(),
             deferred_fills: self.deferred_fills.len(),
+            use_conflicts: self.use_conflicts.len(),
+            write_targets: self.write_targets.len(),
             waits: std::mem::take(&mut self.waits),
             labeled_waits: std::mem::take(&mut self.labeled_waits),
             let_bindings: std::mem::take(&mut self.let_bindings),
@@ -1044,6 +1053,8 @@ impl TableState {
         self.unused_values.truncate(mark.unused_values);
         self.deferred_prints.truncate(mark.deferred_prints);
         self.deferred_fills.truncate(mark.deferred_fills);
+        self.use_conflicts.truncate(mark.use_conflicts);
+        self.write_targets.truncate(mark.write_targets);
         self.waits = mark.waits;
         self.labeled_waits = mark.labeled_waits;
         self.let_bindings = mark.let_bindings;

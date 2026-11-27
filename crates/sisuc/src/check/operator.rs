@@ -271,8 +271,25 @@ impl Checker<'_> {
             && (types.iter())
                 .all(|ty| (*ty == Some(*target) && closed(ty)) || int(self, ty, *target))
         {
-            for ty in (types.iter().flatten()).filter(|ty| *ty != target) {
-                let unified = self.unify(*ty, *target);
+            let target_span = types
+                .iter()
+                .zip(es)
+                .find(|(ty, _)| **ty == Some(*target) && closed(ty))
+                .or_else(|| types.iter().zip(es).find(|(ty, _)| **ty == Some(*target)))
+                .map_or(head, |(_, e)| e.span);
+            for (ty, e) in types.iter().zip(es) {
+                let Some(ty) = *ty else {
+                    continue;
+                };
+                if ty == *target {
+                    continue;
+                }
+                let at = if e.span == target_span {
+                    head
+                } else {
+                    target_span
+                };
+                let unified = self.unify_use(ty, *target, at).is_ok();
                 debug_assert!(unified, "an `Int` should unify with a number or an `Int`");
             }
             return self.valued(values, self.table.resolve(*target));
@@ -1777,7 +1794,12 @@ impl Checker<'_> {
         };
         // The payload is read from a local that the value binds, so the left member is that read:
         // a whole value, which converts at its top (`oe ?? e` with an `Eye?` and an `any Seen`).
-        let bind = self.fresh(payload);
+        let raw_payload = scrutinee
+            .as_ref()
+            .ok()
+            .and_then(|e| self.raw_expr_type(e))
+            .and_then(|ty| self.table.peel_optional_raw(ty));
+        let bind = self.fresh(raw_payload.unwrap_or(payload));
         let mut read = match &scrutinee {
             Ok(_) => Ok(local(bind, payload, lhs.span)),
             Err(failed) => Err(Poisoned::typed(payload, failed.reported())),

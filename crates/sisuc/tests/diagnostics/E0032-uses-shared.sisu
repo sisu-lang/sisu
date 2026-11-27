@@ -1,0 +1,8 @@
+fn main() {
+    let mut v = []
+    let mut w = []
+    let both = [v, w]
+    v.push(1)
+    w.push("s")
+    print(both.len())
+}

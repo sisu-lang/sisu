@@ -2223,6 +2223,12 @@ impl Checker<'_> {
         // only at its own members.
         let index = CallIndex::new(sig, &decided);
         let joins = |i: usize| index.decided_at(i).next().is_some();
+        let mut in_ret = vec![false; sig.declared.len()];
+        if let Some(ret) = sig.ret {
+            for t in params_named(ret, Reach::Everywhere) {
+                in_ret[t] = true;
+            }
+        }
         let mut never_members = Vec::new();
         for (i, arg) in args.iter().enumerate() {
             if call.slots[i].is_some() {
@@ -2239,18 +2245,28 @@ impl Checker<'_> {
                             )
                             .or_else(|| self.own_typed(&arg.value, param, expected)) =>
                 {
+                    // Close local `Int` roots after an argument whose parameters appear nowhere
+                    // else in the call or its return type (rule J).
+                    let isolated = index
+                        .decided_at(i)
+                        .all(|t| index.members[t].len() == 1 && !in_ret[t]);
+                    let arg_close = isolated.then(|| self.table.enter_close());
                     let e = &arg.value;
                     let checked = read_jump(self.expr(e, member));
                     // A member that never finishes waits for its join (see `never_members` below).
                     // Its part that never finishes is found now, before a later literal's.
-                    if type_of(&checked) == Some(Type::NEVER) {
+                    let checked = if type_of(&checked) == Some(Type::NEVER) {
                         never_members.push((i, self.never_at(e.span)));
                         checked
                     } else {
                         let checked = self.refuse_unwanted(e, checked, member, false);
                         let checked = mark(self.settled(e, checked, member));
                         self.refuse_valueless(read_jump(checked))
+                    };
+                    if let Some(mark) = arg_close {
+                        self.table.close_held(mark);
                     }
+                    checked
                 }
                 // A join of its own meets what the members decide (see `late_argument`).
                 Some(_) if joins(i) => continue,
@@ -4534,13 +4550,17 @@ impl Checker<'_> {
         let open_before: Vec<bool> = (decided.iter())
             .map(|&(_, var)| self.table.resolve(var).holds_infer())
             .collect();
+        let use_span = self
+            .active_write_target(call.at)
+            .map_or(call.at, |wt| wt.value_span);
         let mut meets = |want: Type| {
             let optional = matches!(want.kind(), TypeKind::Optional(_));
             if whole || !optional {
-                return self.unify(ret, want) || optional && self.unify(ret, payload(want));
+                return self.unify_use(ret, want, use_span).is_ok()
+                    || optional && self.unify_use(ret, payload(want), use_span).is_ok();
             }
             let snapshot = self.table.snapshot();
-            if self.unify(ret, want)
+            if self.unify_use(ret, want, use_span).is_ok()
                 && self.ready_bounds_hold(snapshot)
                 && self.closed_bounds_hold(call, sig, decided, &open_before)
             {
@@ -4549,7 +4569,8 @@ impl Checker<'_> {
             }
             self.table.rollback(snapshot);
             // The wrap, else the unification that breaks a bound: the bound reports (E0154).
-            self.unify(ret, payload(want)) || self.unify(ret, want)
+            self.unify_use(ret, payload(want), use_span).is_ok()
+                || self.unify_use(ret, want, use_span).is_ok()
         };
         Some(meets(first) || first != want && meets(want))
     }
@@ -5632,6 +5653,7 @@ impl Checker<'_> {
                 let ty = self.value_ahead(scrutinee, Use::Scrutinee);
                 let form = LetValue::Match {
                     ty: ty.filter(|&ty| matchable(ty)),
+                    raw_ty: None,
                     open_at: None,
                 };
                 combine_branches(arms.iter().map(|arm| {

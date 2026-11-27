@@ -76,19 +76,28 @@ impl Checker<'_> {
             matches!(t.ty.kind(), TypeKind::Optional(p)
                 if t.params.len() == 1 && p == Type::intern(TypeKind::Param(t.params[0], 0)))
         });
-        let (arg, found, list) = match site.expected.ty().map(|ty| (ty, ty.kind())) {
+        let expected_resolved = site.expected.ty().map(|ty| self.table.resolve(ty));
+        let (arg, found, list) = match expected_resolved.map(|ty| (ty, ty.kind())) {
             // An expected `T?` fixes `T`, so a literal in the argument takes that type: the
             // generic call would type an `if` of integer literals by their default first.
             Some((want, TypeKind::Optional(payload)))
                 if site.written.is_empty() && !want.holds_hole() && plain =>
             {
                 let e = &args[0].value;
-                let checked = self.value(e, site.expected.payload());
-                (
-                    mark(self.settled(e, checked, Expectation::Required(payload, Origin::None))),
-                    want,
-                    TypeArgs::NONE,
-                )
+                let pushed = self
+                    .active_write_target(span)
+                    .and_then(|target| {
+                        let inner = self.table.peel_optional_raw(target.raw_ty)?;
+                        Some((inner, target.value_span))
+                    })
+                    .is_some_and(|(inner, value_span)| {
+                        self.push_write_target(Some(inner), e.span, value_span)
+                    });
+                let checked = self.value(e, Expectation::Required(payload, Origin::None));
+                let checked =
+                    mark(self.settled(e, checked, Expectation::Required(payload, Origin::None)));
+                self.pop_write_target(pushed);
+                (checked, want, TypeArgs::NONE)
             }
             // A member gives its argument `Member`: the payload stays open, as the argument does.
             None if matches!(site.expected, Expectation::Member)

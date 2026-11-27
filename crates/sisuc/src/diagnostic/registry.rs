@@ -88,7 +88,7 @@ codes! {
     MainSignature = "E0029",
     UnknownType = "E0030",
     BodyHasNoValue = "E0031",
-    Mismatch | PatternMismatch | StringGetNeedsRange | ArrayGetTakesIndex | JoinMismatch = "E0032",
+    Mismatch | PatternMismatch | StringGetNeedsRange | ArrayGetTakesIndex | JoinMismatch | UsesDisagree = "E0032",
     BindingNotFound = "E0033",
     DefinedTwice | InheritedRequirement = "E0034",
     ForNeedsArray = "E0035",
@@ -776,15 +776,26 @@ pub(crate) enum DiagnosticKind {
     /// The members of the join `form`, at `head`, have no one type that each converts to. Each of
     /// `groups` is a type, as written, with the values that have it. Each of `parts` is an
     /// argument of a generic call, at a span, and the type, as written, that it gives the type
-    /// parameter. `interfaces` are the interfaces of the program that each member fits, and `fix`
-    /// is the rewrite that would join the members.
+    /// parameter. Each of `uses` is an earlier settling use of a local in the join, with the whole
+    /// type that use gave the local. `interfaces` are the interfaces of the program that each
+    /// member fits, and `fix` is the rewrite that would join the members.
     JoinMismatch {
         form: JoinFormName,
         head: Span,
         groups: Vec<(String, Vec<Span>)>,
         parts: Vec<(Span, String)>,
+        uses: Vec<(Span, String)>,
         interfaces: Vec<String>,
         fix: Option<JoinFix>,
+    },
+    /// The uses of the open local `name` give it different types. `at` is the first use that
+    /// disagrees, with the whole type `ty` that it gives the local; `others` holds the earlier
+    /// use and any further disagreeing groups.
+    UsesDisagree {
+        name: String,
+        at: Span,
+        ty: String,
+        others: Vec<(Span, String)>,
     },
     /// The binding `name`, at `at`, which no scope holds.
     BindingNotFound {
@@ -5183,6 +5194,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 head,
                 groups,
                 parts,
+                uses,
                 interfaces,
                 fix,
             } => {
@@ -5201,6 +5213,10 @@ impl From<DiagnosticKind> for Diagnostic {
                         )
                     }));
                 }
+                labels.extend(
+                    uses.into_iter()
+                        .map(|(at, ty)| (at, format!("this use makes it `{ty}`"))),
+                );
                 labels.sort_by_key(|(at, _)| (at.start(), at.end()));
                 for (at, text) in labels {
                     d = d.with_secondary(at, text);
@@ -5238,6 +5254,24 @@ impl From<DiagnosticKind> for Diagnostic {
                     }),
                     None => d,
                 }
+            }
+            DiagnosticKind::UsesDisagree {
+                name,
+                at,
+                ty,
+                mut others,
+            } => {
+                let mut d = Diagnostic::coded(
+                    code,
+                    at,
+                    format!("the uses of `{name}` give it different types"),
+                )
+                .with_label(format!("this use makes it `{ty}`"));
+                others.sort_by_key(|(span, _)| (span.start(), span.end()));
+                for (span, other) in others {
+                    d = d.with_secondary(span, format!("this use makes it `{other}`"));
+                }
+                d
             }
             DiagnosticKind::BindingNotFound {
                 name,

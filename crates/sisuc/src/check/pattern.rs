@@ -73,6 +73,8 @@ fn top_alternative(arm: &ast::Arm, at: Span) -> bool {
 /// starts, if any.
 struct Bound<'a> {
     top: Span,
+    /// Span of the enclosing arm or `|` alternative, used as the settling-use label span.
+    use_span: Span,
     arm: Option<&'a ast::Arm>,
     /// The `mut` of a `let mut` whose one name this pattern binds: it is a variable, not a
     /// name `keyword` unwrapped.
@@ -114,10 +116,12 @@ pub(super) enum LetValue {
         name: ast::Ident,
         bound: Option<Type>,
     },
-    /// Tests the value, of type `ty` (`None` is `Error`), against the pattern. `open_at` holds
-    /// the scrutinee span when `ty` started as a bare open `Any`.
+    /// Tests the value, of type `ty` (`None` is `Error`), against the pattern. `raw_ty` preserves
+    /// inference variables from the scrutinee local. `open_at` holds the scrutinee span when `ty`
+    /// started as a bare open `Any`.
     Match {
         ty: Option<Type>,
+        raw_ty: Option<Type>,
         open_at: Option<Span>,
     },
 }
@@ -229,6 +233,7 @@ impl Checker<'_> {
         let dropped = self.body.dropped == Some(span);
         let whole = expected;
         let checked = self.value_kept(scrutinee, Use::Scrutinee);
+        let raw_scrutinee = checked.as_ref().ok().and_then(|e| self.raw_expr_type(e));
         let mut position = type_of(&checked);
         let cannot = position
             .take_if(|&mut ty| !matchable(ty) && !self.table.is_open_var(ty))
@@ -245,6 +250,7 @@ impl Checker<'_> {
         let mut guards: Vec<_> = arms.iter().map(|_| None).collect();
         let form = LetValue::Match {
             ty: position,
+            raw_ty: raw_scrutinee,
             open_at: None,
         };
         let mut check_arm = |c: &mut Self, i: usize, expected: Expectation| {
@@ -527,6 +533,7 @@ impl Checker<'_> {
         value: &ast::Expr,
     ) -> (Checked, LetValue, bool) {
         let checked = self.value_as(value, Use::Scrutinee);
+        let raw_ty = checked.as_ref().ok().and_then(|e| self.raw_expr_type(e));
         let ty = type_of(&checked);
         let name = match &pattern.kind {
             // A variant of the enum inside matches that value, as in `match`.
@@ -568,13 +575,20 @@ impl Checker<'_> {
                 checked,
                 LetValue::Match {
                     ty: Some(open),
+                    raw_ty,
                     open_at: Some(value.span),
                 },
                 false,
             ),
-            (Some((_, TypeKind::Optional(_) | TypeKind::Enum(..))) | None, _) => {
-                (checked, LetValue::Match { ty, open_at: None }, false)
-            }
+            (Some((_, TypeKind::Optional(_) | TypeKind::Enum(..))) | None, _) => (
+                checked,
+                LetValue::Match {
+                    ty,
+                    raw_ty,
+                    open_at: None,
+                },
+                false,
+            ),
             (Some((ty, _)), _) => {
                 let shown = self.table.default_open(ty);
                 if ty.holds_infer() {
@@ -595,6 +609,7 @@ impl Checker<'_> {
                     Err(Poisoned::untyped(reported)),
                     LetValue::Match {
                         ty: None,
+                        raw_ty: None,
                         open_at: None,
                     },
                     true,
@@ -671,9 +686,13 @@ impl Checker<'_> {
                     None => self.bind_unwrapped(word, name, *bound),
                 },
             },
-            &LetValue::Match { ty, open_at } => {
+            &LetValue::Match {
+                ty,
+                raw_ty,
+                open_at,
+            } => {
                 let snapshot = open_at.map(|_| self.table.snapshot());
-                let mut checked = self.pattern_in_scope(pattern, ty, word, arm, mutable);
+                let mut checked = self.pattern_in_scope(pattern, ty, raw_ty, word, arm, mutable);
                 if let (Some(keyword), Some(ty), Some(at), Ok(_)) = (keyword, ty, open_at, &checked)
                 {
                     let resolved = self.table.default_open(ty);
@@ -763,12 +782,14 @@ impl Checker<'_> {
         &mut self,
         pattern: &ast::Pattern,
         ty: Option<Type>,
+        raw_ty: Option<Type>,
         keyword: &'static str,
         arm: Option<&ast::Arm>,
         mutable: Option<Span>,
     ) -> Result<(tir::Pattern, Vec<tir::LocalId>), Option<Reported>> {
         let mut bound = Bound {
             top: pattern.span,
+            use_span: pattern.span,
             arm,
             mutable,
             names: FxHashMap::default(),
@@ -781,7 +802,7 @@ impl Checker<'_> {
             self.poison(pattern, keyword, &mut bound);
             return Err(None);
         };
-        let pattern = self.pattern(pattern, ty, keyword, &mut bound)?;
+        let pattern = self.pattern(pattern, ty, raw_ty, keyword, &mut bound)?;
         Ok((pattern, bound.locals))
     }
 
@@ -795,13 +816,14 @@ impl Checker<'_> {
         &mut self,
         p: &ast::Pattern,
         ty: Type,
+        raw_ty: Option<Type>,
         keyword: &'static str,
         bound: &mut Bound<'_>,
     ) -> Result<tir::Pattern, Reported> {
         let pattern = |kind| tir::Pattern { kind, span: p.span };
         let mut ty = self.table.resolve(ty);
         if let TypeKind::Optional(payload) = ty.kind() {
-            return self.optional_pattern(p, ty, payload, keyword, bound);
+            return self.optional_pattern(p, ty, payload, raw_ty, keyword, bound);
         }
         let open = self.table.is_open_var(ty);
         let names_only = !matchable(ty) && !open;
@@ -821,15 +843,25 @@ impl Checker<'_> {
                         ast::Literal::Bool(_) => Type::BOOL,
                         ast::Literal::Str(_) => Type::STRING,
                     };
-                    if self.unify_use(ty, target, p.span).is_ok() {
+                    if self.unify_use(ty, target, bound.use_span).is_ok() {
                         ty = target;
                     } else {
+                        if let Some(reported) = self.try_report_use_conflict(
+                            bound.use_span,
+                            None,
+                            raw_ty.or(Some(ty)),
+                            target,
+                            ty,
+                        ) {
+                            return Err(reported);
+                        }
                         let shown = self.table.default_open(ty);
                         self.table.poison(ty);
                         return Err(self.pattern_mismatch(shown, p.span));
                     }
                 }
-                self.literal_pattern(literal, p.span, ty).map(pattern)
+                self.literal_pattern(literal, p.span, ty, raw_ty, bound.use_span)
+                    .map(pattern)
             }
             ast::PatternKind::Range {
                 start,
@@ -845,9 +877,18 @@ impl Checker<'_> {
                         _ => None,
                     };
                     if let Some(target) = target {
-                        if self.unify_use(ty, target, p.span).is_ok() {
+                        if self.unify_use(ty, target, bound.use_span).is_ok() {
                             ty = target;
                         } else {
+                            if let Some(reported) = self.try_report_use_conflict(
+                                bound.use_span,
+                                None,
+                                raw_ty.or(Some(ty)),
+                                target,
+                                ty,
+                            ) {
+                                return Err(reported);
+                            }
                             let shown = self.table.default_open(ty);
                             self.table.poison(ty);
                             return Err(self.pattern_mismatch(shown, p.span));
@@ -856,7 +897,7 @@ impl Checker<'_> {
                         ty = self.table.default_open(ty);
                     }
                 }
-                self.range_pattern(p.span, start, end, *inclusive, ty)
+                self.range_pattern(p.span, start, end, *inclusive, ty, (raw_ty, bound.use_span))
                     .map(pattern)
             }
             ast::PatternKind::Or(alternatives) if names_only => {
@@ -867,7 +908,7 @@ impl Checker<'_> {
                 Err(reported)
             }
             ast::PatternKind::Or(alternatives) => self
-                .alternatives(alternatives, ty, keyword, bound)
+                .alternatives(alternatives, ty, raw_ty, keyword, bound)
                 .map(pattern),
             ast::PatternKind::Wild => Ok(pattern(tir::PatternKind::Wild)),
             ast::PatternKind::Name(name) => {
@@ -876,8 +917,18 @@ impl Checker<'_> {
             ast::PatternKind::None => {
                 if self.table.is_open_any(ty) {
                     let opt = Type::optional(self.table.fresh(super::infer::Kind::Any, p.span));
-                    let _ = self.unify_use(ty, opt, p.span);
-                    return Ok(pattern(tir::PatternKind::None));
+                    if self.unify_use(ty, opt, bound.use_span).is_ok() {
+                        return Ok(pattern(tir::PatternKind::None));
+                    }
+                    if let Some(reported) = self.try_report_use_conflict(
+                        bound.use_span,
+                        None,
+                        raw_ty.or(Some(ty)),
+                        opt,
+                        ty,
+                    ) {
+                        return Err(reported);
+                    }
                 }
                 let shown = self.table.default_open(ty);
                 if ty.holds_infer() {
@@ -900,8 +951,28 @@ impl Checker<'_> {
                     if qualifier.is_none() && name.name == Symbol::SOME {
                         let payload = self.table.fresh(super::infer::Kind::Any, p.span);
                         let opt = Type::optional(payload);
-                        let _ = self.unify_use(ty, opt, p.span);
-                        return self.optional_pattern(p, opt, payload, keyword, bound);
+                        if self.unify_use(ty, opt, bound.use_span).is_ok() {
+                            return self.optional_pattern(
+                                p,
+                                opt,
+                                payload,
+                                raw_ty.or(Some(ty)),
+                                keyword,
+                                bound,
+                            );
+                        }
+                        if let Some(reported) = self.try_report_use_conflict(
+                            bound.use_span,
+                            None,
+                            raw_ty.or(Some(ty)),
+                            opt,
+                            ty,
+                        ) {
+                            for field in fields {
+                                self.poison(field, keyword, bound);
+                            }
+                            return Err(reported);
+                        }
                     }
                     if qualifier.is_none() {
                         let reported = if self.table.reported_open(ty) {
@@ -923,26 +994,54 @@ impl Checker<'_> {
                                 .map(|_| self.table.fresh(super::infer::Kind::Any, p.span))
                                 .collect();
                             let enum_ty = Type::intern(TypeKind::Enum(id, TypeArgs::intern(&args)));
-                            let _ = self.unify_use(ty, enum_ty, p.span);
-                            ty = enum_ty;
+                            if self.unify_use(ty, enum_ty, bound.use_span).is_ok() {
+                                ty = enum_ty;
+                            } else if let Some(reported) = self.try_report_use_conflict(
+                                bound.use_span,
+                                None,
+                                raw_ty.or(Some(ty)),
+                                enum_ty,
+                                ty,
+                            ) {
+                                for field in fields {
+                                    self.poison(field, keyword, bound);
+                                }
+                                return Err(reported);
+                            }
                         } else if let Via::To(through) = self.through(q.name) {
                             let fresh: Vec<Type> = (0..through.params.len())
                                 .map(|_| self.table.fresh(super::infer::Kind::Any, p.span))
                                 .collect();
                             let resolved = through.ty.subst(&fresh);
                             if let TypeKind::Optional(payload) = resolved.kind() {
-                                let _ = self.unify_use(ty, resolved, p.span);
-                                return self.optional_pattern(p, resolved, payload, keyword, bound);
-                            }
-                            if matches!(resolved.kind(), TypeKind::Enum(..)) {
-                                let _ = self.unify_use(ty, resolved, p.span);
+                                if self.unify_use(ty, resolved, bound.use_span).is_ok() {
+                                    return self.optional_pattern(
+                                        p,
+                                        resolved,
+                                        payload,
+                                        raw_ty.or(Some(ty)),
+                                        keyword,
+                                        bound,
+                                    );
+                                }
+                            } else if matches!(resolved.kind(), TypeKind::Enum(..))
+                                && self.unify_use(ty, resolved, bound.use_span).is_ok()
+                            {
                                 ty = resolved;
                             }
                         } else if q.name == Symbol::OPTION {
                             let payload = self.table.fresh(super::infer::Kind::Any, p.span);
                             let opt = Type::optional(payload);
-                            let _ = self.unify_use(ty, opt, p.span);
-                            return self.optional_pattern(p, opt, payload, keyword, bound);
+                            if self.unify_use(ty, opt, bound.use_span).is_ok() {
+                                return self.optional_pattern(
+                                    p,
+                                    opt,
+                                    payload,
+                                    raw_ty.or(Some(ty)),
+                                    keyword,
+                                    bound,
+                                );
+                            }
                         }
                     }
                 } else if open {
@@ -960,7 +1059,16 @@ impl Checker<'_> {
                     };
                     Err(poison.unwrap_or_else(|| self.only_names(ty, p.span)))
                 } else {
-                    self.variant_pattern(p.span, ty, qualifier.as_ref(), name, fields, *parens)
+                    self.variant_pattern(
+                        p.span,
+                        ty,
+                        raw_ty,
+                        bound.use_span,
+                        qualifier.as_ref(),
+                        name,
+                        fields,
+                        *parens,
+                    )
                 };
                 let (variant, types) = match kind {
                     Ok(kind) => kind,
@@ -977,7 +1085,7 @@ impl Checker<'_> {
                     .zip(&types)
                     .map(|(field, &ty)| {
                         if let Some(ty) = ty {
-                            self.pattern(field, ty, keyword, bound)
+                            self.pattern(field, ty, None, keyword, bound)
                         } else {
                             // An `Error` field matches anything; its declaration's error is
                             // reported.
@@ -1007,16 +1115,18 @@ impl Checker<'_> {
         p: &ast::Pattern,
         ty: Type,
         payload: Type,
+        raw_ty: Option<Type>,
         keyword: &'static str,
         bound: &mut Bound<'_>,
     ) -> Result<tir::Pattern, Reported> {
         let pattern = |kind| tir::Pattern { kind, span: p.span };
         let some = |inner: Result<_, _>| Ok(pattern(tir::PatternKind::Some(Box::new(inner?))));
+        let raw_payload = raw_ty.and_then(|t| self.table.peel_optional_raw(t));
         match &p.kind {
             ast::PatternKind::Wild => Ok(pattern(tir::PatternKind::Wild)),
             ast::PatternKind::None => Ok(pattern(tir::PatternKind::None)),
             ast::PatternKind::Name(name) if variant_inside(&self.enums, payload, name.name) => {
-                some(self.pattern(p, payload, keyword, bound))
+                some(self.pattern(p, payload, raw_payload, keyword, bound))
             }
             ast::PatternKind::Name(name) if name.name == Symbol::SOME => {
                 Err(self.error(DiagnosticKind::VariantForm {
@@ -1030,7 +1140,7 @@ impl Checker<'_> {
                 self.name_pattern(name, ty, keyword, bound).map(pattern)
             }
             ast::PatternKind::Or(alternatives) => self
-                .alternatives(alternatives, ty, keyword, bound)
+                .alternatives(alternatives, ty, raw_ty, keyword, bound)
                 .map(pattern),
             ast::PatternKind::Variant {
                 qualifier,
@@ -1044,7 +1154,7 @@ impl Checker<'_> {
             {
                 let kind = match (parens, &fields[..]) {
                     (Some(_), [field]) => {
-                        return some(self.pattern(field, payload, keyword, bound));
+                        return some(self.pattern(field, payload, raw_payload, keyword, bound));
                     }
                     (None, _) => DiagnosticKind::VariantForm {
                         path: written(qualifier.as_ref(), name),
@@ -1113,7 +1223,9 @@ impl Checker<'_> {
             }
             ast::PatternKind::Variant { .. }
             | ast::PatternKind::Literal(_)
-            | ast::PatternKind::Range { .. } => some(self.pattern(p, payload, keyword, bound)),
+            | ast::PatternKind::Range { .. } => {
+                some(self.pattern(p, payload, raw_payload, keyword, bound))
+            }
         }
     }
 
@@ -1240,6 +1352,8 @@ impl Checker<'_> {
         literal: &ast::Literal,
         at: Span,
         ty: Type,
+        raw_ty: Option<Type>,
+        use_span: Span,
     ) -> Result<tir::PatternKind, Reported> {
         match (literal, ty) {
             (
@@ -1265,7 +1379,20 @@ impl Checker<'_> {
             }
             (&ast::Literal::Bool(value), Type::BOOL) => Ok(tir::PatternKind::Bool(value)),
             (ast::Literal::Str(text), Type::STRING) => Ok(tir::PatternKind::Str(text.clone())),
-            _ => Err(self.pattern_mismatch(ty, at)),
+            _ => {
+                let lit_ty = match literal {
+                    ast::Literal::Int { .. } => Type::I64,
+                    ast::Literal::Char(_) => Type::CHAR,
+                    ast::Literal::Bool(_) => Type::BOOL,
+                    ast::Literal::Str(_) => Type::STRING,
+                };
+                if let Some(reported) =
+                    self.try_report_use_conflict(use_span, None, raw_ty, lit_ty, ty)
+                {
+                    return Err(reported);
+                }
+                Err(self.pattern_mismatch(ty, at))
+            }
         }
     }
 
@@ -1305,6 +1432,7 @@ impl Checker<'_> {
         end: &ast::Bound,
         inclusive: bool,
         ty: Type,
+        (raw_ty, use_span): (Option<Type>, Span),
     ) -> Result<tir::PatternKind, Reported> {
         let mut named = None;
         for bound in [start, end] {
@@ -1366,7 +1494,20 @@ impl Checker<'_> {
             (&ast::Literal::Char(lo), &ast::Literal::Char(hi), Type::CHAR) => {
                 (i64::from(u32::from(lo)), i64::from(u32::from(hi)))
             }
-            _ => return Err(self.pattern_mismatch(ty, at)),
+            _ => {
+                let range_ty = match lo {
+                    ast::Literal::Int { .. } => Type::I64,
+                    ast::Literal::Char(_) => Type::CHAR,
+                    ast::Literal::Bool(_) => Type::BOOL,
+                    ast::Literal::Str(_) => Type::STRING,
+                };
+                if let Some(reported) =
+                    self.try_report_use_conflict(use_span, None, raw_ty, range_ty, ty)
+                {
+                    return Err(reported);
+                }
+                return Err(self.pattern_mismatch(ty, at));
+            }
         };
         if lo > hi || (lo == hi && !inclusive) {
             return Err(self.error(DiagnosticKind::BadRange {
@@ -1402,11 +1543,14 @@ impl Checker<'_> {
         &mut self,
         alternatives: &[ast::Pattern],
         ty: Type,
+        raw_ty: Option<Type>,
         keyword: &'static str,
         bound: &mut Bound<'_>,
     ) -> Result<tir::PatternKind, Reported> {
         let mark = bound.order.len();
-        let first = self.pattern(&alternatives[0], ty, keyword, bound);
+        let outer_span = bound.use_span;
+        bound.use_span = alternatives[0].span;
+        let first = self.pattern(&alternatives[0], ty, raw_ty, keyword, bound);
         let named: Vec<_> = bound
             .order
             .drain(mark..)
@@ -1428,7 +1572,8 @@ impl Checker<'_> {
         // The names only a later alternative binds, each reported once, at the first.
         let mut later_only = FxHashSet::default();
         for alternative in &alternatives[1..] {
-            checked.push(self.pattern(alternative, ty, keyword, bound));
+            bound.use_span = alternative.span;
+            checked.push(self.pattern(alternative, ty, raw_ty, keyword, bound));
             let here: FxHashSet<_> = bound.order.drain(mark..).collect();
             for name in &here {
                 bound.names.remove(name);
@@ -1454,6 +1599,7 @@ impl Checker<'_> {
                 lacks.get_or_insert(reported);
             }
         }
+        bound.use_span = outer_span;
         bound.alternatives.pop();
         // From here on the `|` binds what its first alternative does.
         for (name, entry) in named {
@@ -1511,10 +1657,16 @@ impl Checker<'_> {
     /// The variant that `qualifier.name(fields)` (`parens` is `None` without parentheses)
     /// names at a position of type `ty`, an enum or a type `==` compares, and its field types;
     /// the token of its error when it was reported, or of the poison when the name is poisoned.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "checks one variant pattern with its scrutinee raw type and use span"
+    )]
     fn variant_pattern(
         &mut self,
         span: Span,
         ty: Type,
+        raw_ty: Option<Type>,
+        use_span: Span,
         qualifier: Option<&ast::Ident>,
         name: &ast::Ident,
         fields: &[ast::Pattern],
@@ -1561,6 +1713,17 @@ impl Checker<'_> {
         let (id, args) = match ty.kind() {
             TypeKind::Enum(id, args) if fits => (id.0, args),
             _ => {
+                if let Some(q) = qualifier
+                    && let Some(Declared::Known(named)) = self.names.enum_id(q.name)
+                    && self.enums[named.0].type_params.is_empty()
+                {
+                    let enum_ty = Type::intern(TypeKind::Enum(named, TypeArgs::NONE));
+                    if let Some(reported) =
+                        self.try_report_use_conflict(use_span, None, raw_ty, enum_ty, ty)
+                    {
+                        return Err(reported);
+                    }
+                }
                 let want = self.type_name(ty);
                 return Err(self.error(DiagnosticKind::PatternMismatch {
                     want,

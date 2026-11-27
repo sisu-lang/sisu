@@ -2043,7 +2043,7 @@ impl Checker<'_> {
             });
         }
         if let Some(ty) = ty {
-            self.table.mark_local(ty);
+            self.table.register_local(ty, name.name, name.span);
         }
         self.insert_local(name, ty, kind, keyword)
     }

@@ -479,21 +479,31 @@ impl Checker<'_> {
     /// a literal takes under an `any` type. It binds what it unifies, so a caller that only tests
     /// asks under a snapshot.
     pub(super) fn conversion(&mut self, from: Type, to: Type) -> Option<Vec<Conversion>> {
+        self.conversion_at(from, to, Span::new(0, 0))
+    }
+
+    /// `conversion` for a settling use at `at`, recording `at` on any variable it binds.
+    pub(super) fn conversion_at(
+        &mut self,
+        from: Type,
+        to: Type,
+        at: Span,
+    ) -> Option<Vec<Conversion>> {
         if let TypeKind::Optional(payload) = self.table.resolve(to).kind() {
-            if self.unify_within_bounds(from, to) {
+            if self.unify_within_bounds_at(from, to, at) {
                 return Some(Vec::new());
             }
-            if self.unify_within_bounds(from, payload) {
+            if self.unify_within_bounds_at(from, payload, at) {
                 return Some(vec![Conversion::Wrap]);
             }
         }
-        if self.unify(from, to) {
+        if self.unify_use(from, to, at).is_ok() {
             return Some(Vec::new());
         }
         let (from, to) = (self.table.resolve(from), self.table.resolve(to));
         let (target, wrapped) = match to.kind() {
             TypeKind::Optional(payload) => {
-                if self.unify(from, payload) {
+                if self.unify_use(from, payload, at).is_ok() {
                     return Some(vec![Conversion::Wrap]);
                 }
                 (payload, true)
@@ -512,7 +522,7 @@ impl Checker<'_> {
         if from.holds_infer() || !can_convert(from) || !self.conforms(from, interface, args) {
             return None;
         }
-        if open != from && !self.unify(open, from) {
+        if open != from && self.unify_use(open, from, at).is_err() {
             return None;
         }
         Some(if wrapped {

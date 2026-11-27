@@ -20,6 +20,7 @@ use super::{Checked, Checker, Poisoned};
 use crate::conformance::ensure_stack;
 use crate::diagnostic::{DiagnosticKind, Literal};
 use crate::source::Span;
+use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeArgs, TypeKind};
 use crate::types::InferId;
 
@@ -123,10 +124,24 @@ pub(super) struct UseConflict {
     pub(super) ty: Type,
 }
 
+/// The earliest local binding in source order that holds an inference variable root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LocalOwner {
+    pub(super) name: Symbol,
+    pub(super) decl: Span,
+    pub(super) ty: Type,
+}
+
 struct Slot {
     /// The next variable of the set, in a circle: two sets join by swapping one `next` of each.
     next: u32,
     origin: Span,
+    /// Earliest local declaration holding this root, if any.
+    owner: Option<LocalOwner>,
+    /// First use that turned an open `Any` root into an `Int` or `Integer`.
+    int_use: Option<Span>,
+    /// First use that bound this root to a non-variable type.
+    bound_use: Option<Span>,
     /// The literals that were made for this variable, not for its set.
     literals: Vec<LiteralCheck>,
     /// The obligations that wait for this variable: each one waits at the one variable that it
@@ -211,6 +226,27 @@ enum Undo {
     TakeTouched(Vec<u32>),
     /// Appends carried entries to `Table::touched`.
     PushTouched(usize),
+    /// `root` changed its owning local.
+    Owner {
+        root: u32,
+        was: Option<LocalOwner>,
+    },
+    /// `root` changed its first `Int`-narrowing use span.
+    IntUse {
+        root: u32,
+        was: Option<Span>,
+    },
+    /// `root` changed its first concrete-binding use span.
+    BoundUse {
+        root: u32,
+        was: Option<Span>,
+    },
+    /// `root` entered the conflicted state after disagreeing uses.
+    Conflict {
+        root: u32,
+        was: Root,
+        stamp: usize,
+    },
 }
 
 /// A mark in the undo log and in the queue of ready checks.
@@ -335,6 +371,46 @@ pub(super) struct OpenCall(usize);
 pub(super) struct CloseMark(usize);
 
 impl Table {
+    /// Marks every open root reachable from `ty` as held by the local `name` declared at `decl`.
+    pub(super) fn register_local(&mut self, ty: Type, name: Symbol, decl: Span) {
+        if !ty.holds_infer() {
+            return;
+        }
+        self.mark_local(ty);
+        if decl.in_prelude() {
+            return;
+        }
+        let owner = LocalOwner { name, decl, ty };
+        for root in self.open_roots(ty) {
+            self.set_owner(root, owner);
+        }
+    }
+
+    fn set_owner(&mut self, root: u32, owner: LocalOwner) {
+        let was = self.slots[root as usize].owner;
+        if was.is_some_and(|existing| existing.decl.start() <= owner.decl.start()) {
+            return;
+        }
+        self.slots[root as usize].owner = Some(owner);
+        self.record(Undo::Owner { root, was });
+    }
+
+    fn set_int_use(&mut self, root: u32, at: Span) {
+        if at == Span::new(0, 0) || self.slots[root as usize].int_use.is_some() {
+            return;
+        }
+        self.slots[root as usize].int_use = Some(at);
+        self.record(Undo::IntUse { root, was: None });
+    }
+
+    fn set_bound_use(&mut self, root: u32, at: Span) {
+        if at == Span::new(0, 0) || self.slots[root as usize].bound_use.is_some() {
+            return;
+        }
+        self.slots[root as usize].bound_use = Some(at);
+        self.record(Undo::BoundUse { root, was: None });
+    }
+
     /// Marks every open root reachable from `ty` as held by a local without a written type.
     pub(super) fn mark_local(&mut self, ty: Type) {
         if !ty.holds_infer() {
@@ -710,6 +786,9 @@ impl Table {
         self.slots.push(Slot {
             next: id,
             origin,
+            owner: None,
+            int_use: None,
+            bound_use: None,
             literals: Vec::new(),
             waiting: Vec::new(),
         });
@@ -805,7 +884,7 @@ impl Table {
             return if a == b { Ok(Vec::new()) } else { Err(None) };
         }
         let snapshot = self.snapshot();
-        match self.unify_pairs(a, b) {
+        match self.unify_pairs(a, b, at) {
             Ok(()) => Ok(self.keep(snapshot)),
             Err(conflict) => {
                 self.rollback(snapshot);
@@ -934,6 +1013,18 @@ impl Table {
                 }
                 Undo::PushTouched(count) => {
                     self.touched.truncate(self.touched.len() - count);
+                }
+                Undo::Owner { root, was } => {
+                    self.slots[root as usize].owner = was;
+                }
+                Undo::IntUse { root, was } => {
+                    self.slots[root as usize].int_use = was;
+                }
+                Undo::BoundUse { root, was } => {
+                    self.slots[root as usize].bound_use = was;
+                }
+                Undo::Conflict { root, was, stamp } => {
+                    self.sets.restore_root(root, was, stamp);
                 }
             }
         }
@@ -1349,7 +1440,12 @@ impl Table {
 
     /// Whether `left` and `right` unify, by the pairs of their parts. A pair is met once, and a
     /// failure leaves what it did to the caller's rollback.
-    fn unify_pairs(&mut self, left: Type, right: Type) -> Result<(), Option<ConflictHint>> {
+    fn unify_pairs(
+        &mut self,
+        left: Type,
+        right: Type,
+        at: Span,
+    ) -> Result<(), Option<ConflictHint>> {
         let mut work: Vec<(Type, Type, Option<ConflictHint>)> = vec![(left, right, None)];
         let mut met = FxHashSet::default();
         while let Some((raw_left, raw_right, outer)) = work.pop() {
@@ -1363,15 +1459,24 @@ impl Table {
                 return Err(self.pick_conflict(outer, local));
             }
             match (left.kind(), right.kind()) {
-                (TypeKind::Infer(x), TypeKind::Infer(y)) => self.union(x.0, y.0),
+                (TypeKind::Infer(x), TypeKind::Infer(y)) => {
+                    let (xk, yk) = (self.sets.root(x.0), self.sets.root(y.0));
+                    if xk.conflict.is_some() && (yk.kind != Kind::Any || yk.conflict.is_some()) {
+                        return Err(Some(ConflictHint { var: x, ty: right }));
+                    }
+                    if yk.conflict.is_some() && xk.kind != Kind::Any {
+                        return Err(Some(ConflictHint { var: y, ty: left }));
+                    }
+                    self.union(x.0, y.0, at);
+                }
                 (TypeKind::Infer(var), _) => {
-                    if !self.bind(var.0, right) {
+                    if !self.bind(var.0, right, at) {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
                         return Err(self.pick_conflict(outer, local));
                     }
                 }
                 (_, TypeKind::Infer(var)) => {
-                    if !self.bind(var.0, left) {
+                    if !self.bind(var.0, left, at) {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
                         return Err(self.pick_conflict(outer, local));
                     }
@@ -1495,7 +1600,7 @@ impl Table {
 
     /// Puts the open roots `x` and `y` in one set. A closed `Int` wins over `Int`, and `Int` wins
     /// over `Any`.
-    fn union(&mut self, x: u32, y: u32) {
+    fn union(&mut self, x: u32, y: u32, at: Span) {
         let (big, small) = if self.sets.root(x).size >= self.sets.root(y).size {
             (x, y)
         } else {
@@ -1517,6 +1622,7 @@ impl Table {
                 of_local: was.of_local || other.of_local,
                 poisoned: was.poisoned || other.poisoned,
                 reported: was.reported || other.reported,
+                conflict: was.conflict.or(other.conflict),
             },
         );
         self.swap_next(big, small);
@@ -1526,13 +1632,34 @@ impl Table {
             was,
             stamps: (child_stamp, root_stamp),
         });
+        if let Some(owner) = self.slots[small as usize].owner {
+            self.set_owner(big, owner);
+        }
+        if let Some(existing) = self.slots[small as usize].int_use {
+            let current = self.slots[big as usize].int_use;
+            if current.is_none_or(|c| existing.start() < c.start()) {
+                self.slots[big as usize].int_use = Some(existing);
+                self.record(Undo::IntUse {
+                    root: big,
+                    was: current,
+                });
+            }
+        }
+        if (was.kind == Kind::Any && other.kind != Kind::Any)
+            || (other.kind == Kind::Any && was.kind != Kind::Any)
+        {
+            self.set_int_use(big, at);
+        }
         self.touch(big);
     }
 
     /// Gives the open root `root` the type `ty`, which is no open variable. It fails when the kind
     /// of the root does not take `ty`, or `ty` holds the root. The checks that wait are ready then.
-    fn bind(&mut self, root: u32, ty: Type) -> bool {
+    fn bind(&mut self, root: u32, ty: Type, at: Span) -> bool {
         let known = self.sets.root(root);
+        if known.conflict.is_some() {
+            return false;
+        }
         let fits = match known.kind {
             Kind::Int => matches!(ty.kind(), TypeKind::I64 | TypeKind::U8 | TypeKind::F64),
             Kind::Integer => matches!(ty.kind(), TypeKind::I64 | TypeKind::U8),
@@ -1542,19 +1669,28 @@ impl Table {
             return false;
         }
         self.bind_raw(root, ty);
+        self.set_bound_use(root, at);
         if known.of_local {
             self.mark_local(ty);
+            if let Some(owner) = self.slots[root as usize].owner {
+                for child in self.open_roots(ty) {
+                    self.set_owner(child, owner);
+                    if matches!(self.sets.root(child).kind, Kind::Int | Kind::Integer) {
+                        self.set_int_use(child, at);
+                    }
+                }
+            }
         }
-        let mut at = root;
+        let mut at_node = root;
         loop {
             if !known.poisoned {
-                let literals = &self.slots[at as usize].literals;
+                let literals = &self.slots[at_node as usize].literals;
                 self.ready
                     .extend(literals.iter().map(|&check| Waiting::Literal { check, ty }));
             }
-            self.wake(at);
-            at = self.slots[at as usize].next;
-            if at == root {
+            self.wake(at_node);
+            at_node = self.slots[at_node as usize].next;
+            if at_node == root {
                 break;
             }
         }
@@ -1632,6 +1768,279 @@ impl Table {
                 return first;
             }
         }
+    }
+
+    /// The earliest local holding `root`, if any.
+    pub(super) fn root_owner(&self, root: u32) -> Option<LocalOwner> {
+        self.slots[self.find(root) as usize].owner
+    }
+
+    /// The first use that gave `root` its current type or `Int` kind, if any.
+    pub(super) fn root_first_use(&self, root: u32) -> Option<Span> {
+        let root = self.find(root);
+        let known = self.sets.root(root);
+        let slot = &self.slots[root as usize];
+        if known.bound.is_some() {
+            slot.bound_use.or(slot.int_use)
+        } else if matches!(known.kind, Kind::Int | Kind::Integer) {
+            slot.int_use
+        } else {
+            None
+        }
+    }
+
+    /// The conflict record index of `root`, if its uses have already disagreed.
+    pub(super) fn root_conflict(&self, root: u32) -> Option<u32> {
+        self.sets.root(self.find(root)).conflict
+    }
+
+    /// Transitions `root` to the conflicted state, unbinding it so later uses stay quiet or append
+    /// groups to conflict record `id`.
+    pub(super) fn set_conflict(&mut self, root: u32, id: u32) {
+        let root = self.find(root);
+        let was = self.sets.root(root);
+        if let Some(old) = was.bound {
+            self.poison(old);
+        }
+        let stamp = self.sets.set_root(
+            root,
+            Root {
+                kind: Kind::Any,
+                bound: None,
+                poisoned: true,
+                conflict: Some(id),
+                ..was
+            },
+        );
+        self.record(Undo::Conflict { root, was, stamp });
+    }
+
+    /// First conflicted open root reachable from `ty`, with its conflict record index.
+    pub(super) fn first_conflict_in(&self, ty: Type) -> Option<(u32, u32)> {
+        for root in self.open_roots(ty) {
+            if let Some(id) = self.sets.root(root).conflict {
+                return Some((root, id));
+            }
+        }
+        None
+    }
+
+    /// Rebuilds `ty` replacing root `replace` with `with` (defaulted) before following `bound`.
+    pub(super) fn substitute_root(&self, ty: Type, replace: u32, with: Type) -> Type {
+        let replace = self.find(replace);
+        let with = self.default_open(with);
+        self.substitute_root_in(ty, replace, with)
+    }
+
+    fn substitute_root_in(&self, ty: Type, replace: u32, with: Type) -> Type {
+        if !ty.holds_infer() {
+            return ty;
+        }
+        ensure_stack(|| match ty.kind() {
+            TypeKind::Infer(id) => {
+                let root = self.find(id.0);
+                if root == replace {
+                    return with;
+                }
+                let known = self.sets.root(root);
+                if let Some(bound) = known.bound {
+                    self.substitute_root_in(bound, replace, with)
+                } else if matches!(known.kind, Kind::Int | Kind::Integer) {
+                    Type::I64
+                } else {
+                    Type::intern(TypeKind::Infer(InferId(root)))
+                }
+            }
+            TypeKind::Array(inner) => Type::array(self.substitute_root_in(inner, replace, with)),
+            TypeKind::Optional(inner) => {
+                Type::optional(self.substitute_root_in(inner, replace, with))
+            }
+            TypeKind::Class(id, args) => Type::intern(TypeKind::Class(
+                id,
+                self.substitute_args(args, replace, with),
+            )),
+            TypeKind::Struct(id, args) => Type::intern(TypeKind::Struct(
+                id,
+                self.substitute_args(args, replace, with),
+            )),
+            TypeKind::Enum(id, args) => Type::intern(TypeKind::Enum(
+                id,
+                self.substitute_args(args, replace, with),
+            )),
+            TypeKind::Any(id, args) => {
+                Type::intern(TypeKind::Any(id, self.substitute_args(args, replace, with)))
+            }
+            TypeKind::Assoc(base, iface, args, k) => Type::intern(TypeKind::Assoc(
+                self.substitute_root_in(base, replace, with),
+                iface,
+                self.substitute_args(args, replace, with),
+                k,
+            )),
+            _ => ty,
+        })
+    }
+
+    fn substitute_args(&self, args: TypeArgs, replace: u32, with: Type) -> TypeArgs {
+        if !args.holds_infer() {
+            return args;
+        }
+        let list: Vec<Type> = args
+            .get()
+            .iter()
+            .map(|&arg| self.substitute_root_in(arg, replace, with))
+            .collect();
+        TypeArgs::intern(&list)
+    }
+
+    /// Peels one `Optional` layer from `ty`, following bound variables without resolving the
+    /// payload.
+    pub(super) fn peel_optional_raw(&self, mut ty: Type) -> Option<Type> {
+        loop {
+            match ty.kind() {
+                TypeKind::Optional(inner) => return Some(inner),
+                TypeKind::Infer(id) => {
+                    let root = self.find(id.0);
+                    ty = self.sets.root(root).bound?;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Peels one `Array` layer from `ty`, following bound variables without resolving the element.
+    pub(super) fn peel_array_raw(&self, mut ty: Type) -> Option<Type> {
+        loop {
+            match ty.kind() {
+                TypeKind::Array(inner) => return Some(inner),
+                TypeKind::Infer(id) => {
+                    let root = self.find(id.0);
+                    ty = self.sets.root(root).bound?;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Collects `(first_use, whole_local_type)` for each local root in `ty` settled by an earlier
+    /// use, following bound links. Used by join conflict reports.
+    pub(super) fn local_settled_uses(&self, ty: Type) -> Vec<(Span, Type)> {
+        if !ty.holds_infer() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut seen_types = FxHashSet::default();
+        let mut seen_roots = FxHashSet::default();
+        let mut stack = vec![ty];
+        while let Some(cur) = stack.pop() {
+            if !cur.holds_infer() || !seen_types.insert(cur) {
+                continue;
+            }
+            match cur.kind() {
+                TypeKind::Infer(id) => {
+                    let root = self.find(id.0);
+                    if seen_roots.insert(root) {
+                        let known = self.sets.root(root);
+                        if known.of_local
+                            && let Some(owner) = self.slots[root as usize].owner
+                            && let Some(first_use) = self.root_first_use(root)
+                        {
+                            out.push((first_use, self.default_open(owner.ty)));
+                        }
+                        if let Some(bound) = known.bound {
+                            stack.push(bound);
+                        }
+                    }
+                }
+                TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
+                TypeKind::Class(_, args)
+                | TypeKind::Struct(_, args)
+                | TypeKind::Enum(_, args)
+                | TypeKind::Any(_, args) => stack.extend(args.get()),
+                TypeKind::Assoc(base, _, args, _) => {
+                    stack.push(base);
+                    stack.extend(args.get());
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Finds the local inference root in `raw_a` or `raw_b` whose use-settled or conflicted type
+    /// disagrees with the other side, returning `(root, opposing_type)`. Prefers `raw_a`.
+    pub(super) fn find_mismatch_var(&self, raw_a: Type, raw_b: Type) -> Option<(u32, Type)> {
+        if !raw_a.holds_infer() && !raw_b.holds_infer() {
+            return None;
+        }
+        ensure_stack(|| {
+            if let TypeKind::Infer(id) = raw_a.kind()
+                && let Some(found) = self.mismatch_on_var(id.0, raw_b)
+            {
+                return Some(found);
+            }
+            if let TypeKind::Infer(id) = raw_b.kind()
+                && let Some(found) = self.mismatch_on_var(id.0, raw_a)
+            {
+                return Some(found);
+            }
+            match (raw_a.kind(), raw_b.kind()) {
+                (TypeKind::Array(a), TypeKind::Array(b))
+                | (TypeKind::Optional(a), TypeKind::Optional(b)) => self.find_mismatch_var(a, b),
+                (TypeKind::Class(x, xs), TypeKind::Class(y, ys)) if x == y => {
+                    self.find_mismatch_args(xs, ys)
+                }
+                (TypeKind::Struct(x, xs), TypeKind::Struct(y, ys)) if x == y => {
+                    self.find_mismatch_args(xs, ys)
+                }
+                (TypeKind::Enum(x, xs), TypeKind::Enum(y, ys)) if x == y => {
+                    self.find_mismatch_args(xs, ys)
+                }
+                (TypeKind::Any(x, xs), TypeKind::Any(y, ys)) if x == y => {
+                    self.find_mismatch_args(xs, ys)
+                }
+                _ => None,
+            }
+        })
+    }
+
+    fn mismatch_on_var(&self, var: u32, other: Type) -> Option<(u32, Type)> {
+        let root = self.find(var);
+        let known = self.sets.root(root);
+        let other_shown = self.default_open(other);
+        if known.conflict.is_some() {
+            return Some((root, other_shown));
+        }
+        if let Some(bound) = known.bound {
+            if let Some(inner) = self.find_mismatch_var(bound, other) {
+                return Some(inner);
+            }
+            if known.of_local
+                && self.slots[root as usize].owner.is_some()
+                && self.root_first_use(root).is_some()
+                && self.default_open(bound) != other_shown
+            {
+                return Some((root, other_shown));
+            }
+            return None;
+        }
+        if known.of_local
+            && self.slots[root as usize].owner.is_some()
+            && self.root_first_use(root).is_some()
+            && matches!(known.kind, Kind::Int | Kind::Integer)
+            && self.default_open(Type::intern(TypeKind::Infer(InferId(root)))) != other_shown
+        {
+            return Some((root, other_shown));
+        }
+        None
+    }
+
+    fn find_mismatch_args(&self, xs: TypeArgs, ys: TypeArgs) -> Option<(u32, Type)> {
+        for (&a, &b) in xs.get().iter().zip(ys.get().iter()) {
+            if let Some(found) = self.find_mismatch_var(a, b) {
+                return Some(found);
+            }
+        }
+        None
     }
 }
 
@@ -1939,11 +2348,12 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// `unify`, unless a bound that waited for a type that this gives fails: then it binds nothing.
-    /// The value that converts then wraps (unify before wrap, within the bounds).
-    pub(super) fn unify_within_bounds(&mut self, a: Type, b: Type) -> bool {
+    /// `unify` for a settling use at `at`, unless a bound that waited for a type that this gives
+    /// fails: then it binds nothing. The value that converts then wraps (unify before wrap, within
+    /// the bounds).
+    pub(super) fn unify_within_bounds_at(&mut self, a: Type, b: Type, at: Span) -> bool {
         let snapshot = self.table.snapshot();
-        if self.table.unify(a, b).is_none() || !self.ready_bounds_hold(snapshot) {
+        if self.table.unify_use(a, b, at).is_err() || !self.ready_bounds_hold(snapshot) {
             self.table.rollback(snapshot);
             return false;
         }
@@ -3119,7 +3529,7 @@ mod tests {
 
     fn test_ident(name: &str, span: Span) -> ast::Ident {
         ast::Ident {
-            name: crate::symbol::Symbol::intern(name),
+            name: Symbol::intern(name),
             span,
         }
     }
@@ -3274,8 +3684,8 @@ mod tests {
             };
             drop(c.block(&fill_block, Expectation::None));
             assert!(
-                c.table.closed_int(local_c),
-                "array fill should close its element before checking len"
+                c.table.first_conflict_in(local_c).is_some(),
+                "array fill should close its element before checking len, so f64 disagrees"
             );
             let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
             assert_eq!(codes, [Code::Mismatch]);
@@ -4437,5 +4847,47 @@ mod tests {
             ),
             Err(None)
         );
+    }
+
+    #[test]
+    fn rollback_should_undo_owner_use_spans_and_conflict() {
+        let mut table = Table::default();
+        let x = table.fresh(Kind::Any, at(0));
+        let TypeKind::Infer(id) = table.resolve(x).kind() else {
+            panic!("fresh variable should resolve to `Infer`");
+        };
+        let root_x = id.0;
+        let sym_x = Symbol::intern("x");
+        let sym_early = Symbol::intern("a");
+
+        // Register owner inside snapshot and roll back.
+        let s1 = table.snapshot();
+        table.register_local(Type::optional(x), sym_x, at(10));
+        assert_eq!(table.root_owner(root_x).map(|o| o.name), Some(sym_x));
+        table.rollback(s1);
+        assert_eq!(table.root_owner(root_x), None);
+
+        // Register `x` permanently, then override with earlier `a`, set int_use, bind, and
+        // conflict inside a snapshot, then roll back cleanly.
+        table.register_local(Type::optional(x), sym_x, at(10));
+        let s2 = table.snapshot();
+        table.register_local(Type::optional(x), sym_early, at(2));
+        assert_eq!(table.root_owner(root_x).map(|o| o.name), Some(sym_early));
+        let lit = table.fresh(Kind::Int, at(12));
+        assert!(table.unify_use(x, lit, at(12)).is_ok());
+        assert_eq!(table.root_first_use(root_x), Some(at(12)));
+        assert!(table.unify_use(x, Type::I64, at(14)).is_ok());
+        assert_eq!(table.root_first_use(root_x), Some(at(14)));
+        table.set_conflict(root_x, 0);
+        assert_eq!(table.root_conflict(root_x), Some(0));
+        assert!(table.resolve(x).holds_infer());
+        table.rollback(s2);
+
+        assert_eq!(table.root_owner(root_x).map(|o| o.name), Some(sym_x));
+        assert_eq!(table.root_first_use(root_x), None);
+        assert_eq!(table.root_conflict(root_x), None);
+        assert!(table.unify_use(x, Type::STRING, at(20)).is_ok());
+        assert_eq!(table.resolve(x), Type::STRING);
+        assert_eq!(table.root_first_use(root_x), Some(at(20)));
     }
 }

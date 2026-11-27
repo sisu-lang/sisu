@@ -700,6 +700,12 @@ impl Checker<'_> {
         if place.chain.is_some()
             || (want != have && self.unify_use(have, want, arg.value.span).is_err())
         {
+            if place.chain.is_none()
+                && let Some(reported) =
+                    self.try_report_use_conflict(arg.value.span, place.raw_ty, None, have, want)
+            {
+                return mark((Err(Poisoned::untyped(reported)), true));
+            }
             if have.holds_infer() {
                 self.table.poison(have);
             }

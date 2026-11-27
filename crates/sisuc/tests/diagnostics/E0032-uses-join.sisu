@@ -1,0 +1,7 @@
+fn main() {
+    let n = 2
+    let a: u8 = n
+    let b: i64 = 3
+    print(n + b)
+    print(a)
+}

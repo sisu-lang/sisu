@@ -868,7 +868,7 @@ impl Checker<'_> {
                 receiver = match op {
                     Ok(checked) => {
                         if let Some((orig, closed)) = defaulted {
-                            let _ = self.unify(orig, closed);
+                            let _ = self.unify_use(orig, closed, span);
                         }
                         return checked;
                     }
@@ -921,13 +921,13 @@ impl Checker<'_> {
                             self.stray(args);
                             return Err(Poisoned::untyped(reported));
                         }
-                        let _ = self.unify(ty, closed);
+                        let _ = self.unify_use(ty, closed, span);
                         match &mut receiver {
                             Ok(expr) => expr.ty = closed,
                             Err(failed) => failed.ty = Some(closed),
                         }
                     } else if let Some((orig, closed)) = defaulted {
-                        let _ = self.unify(orig, closed);
+                        let _ = self.unify_use(orig, closed, span);
                     }
                     return self.generated_display(span, receiver, site, args, false);
                 }
@@ -935,7 +935,7 @@ impl Checker<'_> {
                 // methods the compiler writes.
                 Some(ty) if let Some(func) = self.prelude_method(ty, method.name) => {
                     if let Some((orig, closed)) = defaulted {
-                        let _ = self.unify(orig, closed);
+                        let _ = self.unify_use(orig, closed, span);
                     }
                     self.read_parked(parked.take(), &receiver, receiver_expr);
                     return self.invoke(
@@ -956,7 +956,7 @@ impl Checker<'_> {
                     let result = self.array_method(span, receiver, ty, method, args);
                     if let Some((orig, closed)) = defaulted {
                         if result.is_ok() {
-                            let _ = self.unify(orig, closed);
+                            let _ = self.unify_use(orig, closed, span);
                         } else {
                             self.table.poison(orig);
                         }
@@ -972,7 +972,7 @@ impl Checker<'_> {
                     let result = self.number_method(span, receiver, ty, method, args);
                     if let Some((orig, closed)) = defaulted {
                         if result.is_ok() {
-                            let _ = self.unify(orig, closed);
+                            let _ = self.unify_use(orig, closed, span);
                         } else {
                             self.table.poison(orig);
                         }
@@ -1043,7 +1043,7 @@ impl Checker<'_> {
             let found = self.find_method(&receiver, site, (span, args.is_empty()));
             if let Some((orig, closed)) = defaulted {
                 if found.is_ok() {
-                    let _ = self.unify(orig, closed);
+                    let _ = self.unify_use(orig, closed, span);
                 } else {
                     self.table.poison(orig);
                 }

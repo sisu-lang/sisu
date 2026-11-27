@@ -1,0 +1,6 @@
+fn main() {
+    let n = 2
+    print(n.max(3))
+    let b: u8 = n
+    print(b)
+}

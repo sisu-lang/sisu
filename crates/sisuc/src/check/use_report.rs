@@ -1,0 +1,274 @@
+//! Reports when uses of one open local disagree (E0032).
+//!
+//! Each open local root records the earliest local in source order that holds it. It also records
+//! the first use that settled its type or narrowed it to an integer. When a later use disagrees,
+//! this module emits one `UsesDisagree` diagnostic and marks the root conflicted. Later
+//! non-settling uses stay quiet, and later settling uses with new types append labels to the same
+//! diagnostic.
+
+use rustc_hash::FxHashSet;
+
+use super::Checker;
+use super::join::{JoinMember, member_type};
+use super::reports::Reported;
+use crate::diagnostic::{Code, Diagnostic, DiagnosticKind};
+use crate::source::Span;
+use crate::symbol::Symbol;
+use crate::tir::{self, ExprKind, Type, TypeKind};
+
+/// State of one `UsesDisagree` diagnostic so further disagreeing uses append labels to it.
+pub(super) struct UseConflictRecord {
+    pub(super) name: Symbol,
+    pub(super) at: Span,
+    pub(super) ty: String,
+    pub(super) others: Vec<(Span, String)>,
+}
+
+impl UseConflictRecord {
+    fn has_type(&self, ty: &str) -> bool {
+        self.ty == ty || self.others.iter().any(|(_, other)| other == ty)
+    }
+
+    fn to_diagnostic(&self) -> Diagnostic {
+        DiagnosticKind::UsesDisagree {
+            name: self.name.to_string(),
+            at: self.at,
+            ty: self.ty.clone(),
+            others: self.others.clone(),
+        }
+        .into()
+    }
+}
+
+/// Active write target (`x = value` or `v.push(arg)`). Carries the raw target type and whole
+/// written expression span so inner `Some(...)` checks keep the local's variable and whole span.
+#[derive(Clone, Copy)]
+pub(super) struct WriteTarget {
+    pub(super) raw_ty: Type,
+    pub(super) expr_span: Span,
+    pub(super) value_span: Span,
+}
+
+impl Checker<'_> {
+    /// Pushes an active write target when `raw_ty` holds an inference variable. Returns whether
+    /// an entry was pushed.
+    pub(super) fn push_write_target(
+        &mut self,
+        raw_ty: Option<Type>,
+        expr_span: Span,
+        value_span: Span,
+    ) -> bool {
+        let Some(raw_ty) = raw_ty.filter(|ty| ty.holds_infer()) else {
+            return false;
+        };
+        self.table_state.write_targets.push(WriteTarget {
+            raw_ty,
+            expr_span,
+            value_span,
+        });
+        true
+    }
+
+    /// Pops a write target if `pushed` is true.
+    pub(super) fn pop_write_target(&mut self, pushed: bool) {
+        if pushed {
+            self.table_state.write_targets.pop();
+        }
+    }
+
+    /// If the expression at `expr_span` matches the top write target, returns its raw target type
+    /// and the whole written expression span.
+    pub(super) fn active_write_target(&self, expr_span: Span) -> Option<WriteTarget> {
+        self.table_state
+            .write_targets
+            .last()
+            .copied()
+            .filter(|target| target.expr_span == expr_span)
+    }
+
+    /// Recovers the un-resolved type (still carrying inference variables) of a checked expression
+    /// when it reads or projects an open local.
+    pub(super) fn raw_expr_type(&self, e: &tir::Expr) -> Option<Type> {
+        let ty = match &e.kind {
+            ExprKind::Local(id) => self.body.locals.get(id.0).map(|local| local.ty),
+            ExprKind::Index { base, .. } => self
+                .raw_expr_type(base)
+                .and_then(|ty| self.table.peel_array_raw(ty)),
+            ExprKind::Wrap(inner) => self.raw_expr_type(inner).map(Type::optional),
+            ExprKind::Unary {
+                op: tir::UnaryOp::Neg,
+                operand,
+            } => self.raw_expr_type(operand),
+            ExprKind::Block(block) => block
+                .value
+                .as_deref()
+                .and_then(|value| self.raw_expr_type(value)),
+            ExprKind::Field { base, index } => {
+                self.raw_expr_type(base).and_then(|ty| match ty.kind() {
+                    TypeKind::Class(id, args) => self.classes[id.0].fields[*index]
+                        .ty
+                        .map(|field_ty| field_ty.subst(args.get())),
+                    _ => None,
+                })
+            }
+            ExprKind::StructField { base, index } => {
+                self.raw_expr_type(base).and_then(|ty| match ty.kind() {
+                    TypeKind::Struct(id, args) => self.structs[id.0].fields[*index]
+                        .ty
+                        .map(|field_ty| field_ty.subst(args.get())),
+                    _ => None,
+                })
+            }
+            _ => None,
+        };
+        ty.filter(|ty| ty.holds_infer())
+            .or_else(|| e.ty.holds_infer().then_some(e.ty))
+    }
+
+    /// Reports a `UsesDisagree` conflict (or appends to an existing one) when `raw_got` and
+    /// `raw_want` disagree on an open local settled by an earlier use. Returns `None` when the
+    /// mismatch should fall back to a directed E0032.
+    pub(super) fn try_report_use_conflict(
+        &mut self,
+        at: Span,
+        raw_got: Option<Type>,
+        raw_want: Option<Type>,
+        got: Type,
+        want: Type,
+    ) -> Option<Reported> {
+        let want_side = raw_want.unwrap_or(want);
+        let got_side = raw_got.unwrap_or(got);
+        if !want_side.holds_infer() && !got_side.holds_infer() {
+            return None;
+        }
+        let found = self
+            .table
+            .find_mismatch_var(want_side, got_side)
+            .or_else(|| {
+                let peeled = self.table.peel_optional_raw(want_side)?;
+                if matches!(self.table.resolve(got).kind(), TypeKind::Optional(_)) {
+                    return None;
+                }
+                self.table.find_mismatch_var(peeled, got_side)
+            });
+        if let Some((root, new_part_ty)) = found
+            && let Some(reported) = self.record_or_append_conflict(root, at, new_part_ty)
+        {
+            return Some(reported);
+        }
+        if self.table.first_conflict_in(want_side).is_some()
+            || self.table.first_conflict_in(got_side).is_some()
+        {
+            return Some(self.proof(at)); // proof: quiet reader after conflict
+        }
+        None
+    }
+
+    /// Emits a new `UsesDisagree` diagnostic for `root` or appends `(at, new_part_ty)` to its
+    /// existing diagnostic.
+    pub(super) fn record_or_append_conflict(
+        &mut self,
+        root: u32,
+        at: Span,
+        new_part_ty: Type,
+    ) -> Option<Reported> {
+        let owner = self.table.root_owner(root)?;
+        let new_part_ty = self.table.default_open(new_part_ty);
+        if new_part_ty.holds_infer() {
+            return self.table.root_conflict(root).map(|_| self.proof(at)); // proof: quiet reader after conflict
+        }
+        let new_whole_ty = self.table.substitute_root(owner.ty, root, new_part_ty);
+        if new_whole_ty.holds_infer() {
+            return self.table.root_conflict(root).map(|_| self.proof(at)); // proof: quiet reader after conflict
+        }
+        let new_name = self.type_name(new_whole_ty);
+        if let Some(id) = self.table.root_conflict(root) {
+            let record = &mut self.table_state.use_conflicts[id as usize];
+            if !record.has_type(&new_name) {
+                record.others.push((at, new_name));
+                let updated = record.to_diagnostic();
+                let target_span = record.at;
+                if let Some(idx) = self
+                    .diagnostics
+                    .iter()
+                    .rposition(|d| d.code() == Code::Mismatch && d.span() == target_span)
+                {
+                    self.diagnostics.rewrite(idx, updated);
+                }
+            }
+            return Some(self.proof(at)); // proof: merged into existing UsesDisagree
+        }
+        let first_at = self.table.root_first_use(root)?;
+        let first_whole_ty = self.table.default_open(owner.ty);
+        if first_whole_ty.holds_infer() || first_whole_ty == new_whole_ty {
+            return None;
+        }
+        let first_name = self.type_name(first_whole_ty);
+        let record = UseConflictRecord {
+            name: owner.name,
+            at,
+            ty: new_name,
+            others: vec![(first_at, first_name)],
+        };
+        let reported = self.diagnostics.error(record.to_diagnostic());
+        let id = u32::try_from(self.table_state.use_conflicts.len())
+            .expect("conflict count should fit in u32");
+        self.table_state.use_conflicts.push(record);
+        self.table.set_conflict(root, id);
+        Some(reported)
+    }
+
+    /// Earlier settling uses of open locals named by `members` that occur before `whole` and do
+    /// not duplicate spans already in `leaves`.
+    pub(super) fn join_earlier_uses(
+        &self,
+        members: &[JoinMember<'_>],
+        leaves: &[Span],
+        whole: Span,
+    ) -> Vec<(Span, String)> {
+        let mut seen: FxHashSet<Span> = leaves.iter().copied().collect();
+        let mut out = Vec::new();
+        for member in members {
+            let Ok(expr) = &*member.value else {
+                continue;
+            };
+            let Some(raw) = self.raw_expr_type(expr) else {
+                continue;
+            };
+            for (at, ty) in self.table.local_settled_uses(raw) {
+                if at.end() <= whole.start() && !ty.holds_infer() && seen.insert(at) {
+                    out.push((at, self.type_name(ty)));
+                }
+            }
+        }
+        out
+    }
+
+    /// Suppresses a join conflict when a member already holds a conflicted local root, appending
+    /// any new concrete sibling type to that local's existing diagnostic.
+    pub(super) fn suppress_conflicted_join(
+        &mut self,
+        members: &[JoinMember<'_>],
+    ) -> Option<Reported> {
+        let (ci, root) = members.iter().enumerate().find_map(|(i, member)| {
+            let ty = match &*member.value {
+                Ok(e) => self.raw_expr_type(e).unwrap_or(e.ty),
+                Err(p) => p.ty?,
+            };
+            let (root, _) = self.table.first_conflict_in(ty)?;
+            Some((i, root))
+        })?;
+        for (j, member) in members.iter().enumerate() {
+            if j == ci {
+                continue;
+            }
+            if let Some(ty) = member_type(member.value) {
+                let shown = self.table.default_open(ty);
+                if !shown.holds_infer() {
+                    let _ = self.record_or_append_conflict(root, member.label, shown);
+                }
+            }
+        }
+        Some(self.proof(members[ci].label)) // proof: quiet reader after conflict
+    }
+}

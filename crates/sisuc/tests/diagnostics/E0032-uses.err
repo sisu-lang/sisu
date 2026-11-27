@@ -1,0 +1,20 @@
+error[E0032]: the uses of `x` give it different types
+ --> E0032-uses.sisu:4:9
+  |
+3 |     x = Some("a")
+  |         --------- this use makes it `string?`
+4 |     x = Some(1)
+  |         ^^^^^^^ this use makes it `i64?`
+
+error[E0032]: the uses of `x` give it different types
+  --> E0032-uses.sisu:11:9
+   |
+10 |     x = Some("a")
+   |         --------- this use makes it `string?`
+11 |     x = Some(1)
+   |         ^^^^^^^ this use makes it `i64?`
+12 |     x = Some(true)
+   |         ---------- this use makes it `bool?`
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0032

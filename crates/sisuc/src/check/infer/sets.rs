@@ -25,6 +25,8 @@ pub(super) struct Root {
     pub(super) poisoned: bool,
     /// `write_back` has dealt with the set.
     pub(super) reported: bool,
+    /// Index into `TableState::use_conflicts` after uses of this root disagreed.
+    pub(super) conflict: Option<u32>,
 }
 
 #[derive(Default)]
@@ -53,6 +55,7 @@ impl Sets {
             of_local: false,
             poisoned: false,
             reported: false,
+            conflict: None,
         });
         self.stamps.push();
         id

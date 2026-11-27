@@ -2259,11 +2259,19 @@ fn join_assigned_to_open_optional_array_should_lift_branch_elements() {
     reason = "parameterized table covering every use-conflict shape and label span"
 )]
 fn uses_should_be_named_together() {
+    type SpanAt<'a> = (usize, usize, &'a str);
+    type ExactUseRow<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        (&'a str, &'a str),
+        &'a [(&'a str, &'a str)],
+    );
+    with_prelude();
     // GIVEN an untyped local whose uses disagree, alone, across shared locals, in a join, or
     //       after a method call
     // WHEN `sisu check` runs on each program
     // THEN each reports one E0032 with primary and secondary labels at the uses that bring types
-    type SpanAt<'a> = (usize, usize, &'a str);
     let rows: Vec<(&str, &str, SpanAt<'_>, Vec<SpanAt<'_>>, bool)> = vec![
         (
             "two conflicting assignments to open None",
@@ -2465,6 +2473,70 @@ fn uses_should_be_named_together() {
         d.label().is_none(),
         "directed mismatch has no primary label"
     );
+
+    // Structural `DiagnosticKind::UsesDisagree` checks: verify local names (including first local
+    // in source for shared variables) and whole local types.
+    let exact_uses: &[ExactUseRow<'_>] = &[
+        (
+            "shared locals name first local with whole array types",
+            "fn main() {\n    let mut v = []\n    let mut w = []\n    let both = [v, w]\n    v.push(1)\n    w.push(\"s\")\n    print(both.len())\n}\n",
+            "v",
+            ("\"s\"", "[string]"),
+            &[("1", "[i64]")],
+        ),
+        (
+            "third conflicting assignment merges into one report",
+            "fn main() {\n    let mut x = None\n    x = Some(\"a\")\n    x = Some(1)\n    x = Some(true)\n    print(x ?? \"b\")\n}\n",
+            "x",
+            ("Some(1)", "i64?"),
+            &[("Some(\"a\")", "string?"), ("Some(true)", "bool?")],
+        ),
+        (
+            "nested array push reports whole nested array types",
+            "fn main() {\n    let mut rows = []\n    rows.push([1, 2])\n    rows.push([0.5, 1.5])\n}\n",
+            "rows",
+            ("[0.5, 1.5]", "[[f64]]"),
+            &[("[1, 2]", "[[i64]]")],
+        ),
+        (
+            "wrapped push reports whole optional array types",
+            "fn main() {\n    let mut v = []\n    v.push(Some(1))\n    v.push(Some(2.5))\n}\n",
+            "v",
+            ("Some(2.5)", "[f64?]"),
+            &[("Some(1)", "[i64?]")],
+        ),
+        (
+            "if-branch local names earliest shared local with optional types",
+            "fn main() {\n    let c = [1].len() == 1\n    let mut a = None\n    let m = if c {\n        a ?? 1\n    } else {\n        2\n    }\n    let f: f64 = m\n    print(f)\n}\n",
+            "a",
+            ("m", "f64?"),
+            &[("1", "i64?")],
+        ),
+    ];
+    for &(row, src, name, (at_text, ty), others) in exact_uses {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`");
+        let span_of = |needle: &str| {
+            let start = src
+                .rfind(needle)
+                .unwrap_or_else(|| panic!("row `{row}` should hold `{needle}`"));
+            Span::new(start, start + needle.len())
+        };
+        let want: Diagnostic = DiagnosticKind::UsesDisagree {
+            name: name.to_string(),
+            at: span_of(at_text),
+            ty: ty.to_string(),
+            others: others
+                .iter()
+                .map(|&(text, other_ty)| (span_of(text), other_ty.to_string()))
+                .collect(),
+        }
+        .into();
+        assert_eq!(errors[0], &want, "row `{row}`");
+    }
 }
 
 #[test]
@@ -2538,7 +2610,7 @@ fn use_after_a_conflict_should_report_nothing() {
     // A local whose type came from its own `let` keeps the directed E0032.
     let typed_let =
         "fn main() {\n    let mut x: string? = None\n    x = Some(1)\n    print(x ?? \"\")\n}\n";
-    let d = diagnostic(typed_let, Code::Mismatch, (3, 14, "1"), &[(2, 16)]);
+    let d = diagnostic(typed_let, Code::Mismatch, (3, 14, "1"), &[]);
     assert!(
         d.label().is_none(),
         "directed mismatch has no primary label"
