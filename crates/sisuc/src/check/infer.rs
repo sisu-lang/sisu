@@ -5189,4 +5189,32 @@ mod tests {
         table.register_local(Type::array(opt), sym_c, at(30));
         assert_eq!(table.root_owner(id.0).map(|o| o.name), Some(sym_a));
     }
+
+    #[test]
+    fn reverse_bind_should_walk_nested_locals_linearly() {
+        let measure = |n: usize| {
+            let mut table = Table::default();
+            let mut receivers = Vec::with_capacity(n);
+            for i in 0..n {
+                let r = table.fresh(Kind::Any, at(i));
+                let sym = Symbol::intern(&format!("r{i}"));
+                table.register_local(Type::optional(r), sym, at(i));
+                receivers.push(r);
+            }
+            let first = table.fresh(Kind::Int, at(n));
+            let mut chain = Type::array(first);
+            table.register_local(chain, Symbol::intern("x0"), at(n));
+            for i in 1..n {
+                chain = Type::array(chain);
+                table.register_local(chain, Symbol::intern(&format!("x{i}")), at(n + i));
+            }
+            MARK_LOCAL_STEPS.set(0);
+            for (i, &r) in receivers.iter().enumerate().rev() {
+                assert!(table.unify_use(r, chain, at(2 * n + i)).is_ok());
+            }
+            MARK_LOCAL_STEPS.get()
+        };
+        let (a, b, c) = (measure(40), measure(80), measure(120));
+        crate::mir::tests::assert_near_linear_for("reverse bind steps: ", a, b, c);
+    }
 }
