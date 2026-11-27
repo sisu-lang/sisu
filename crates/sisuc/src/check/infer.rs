@@ -101,11 +101,31 @@ pub(super) struct LiteralCheck {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ObligationId(pub(super) usize);
 
+/// An entry waiting on an `Int` variable: either a real integer literal or unary `-` on a
+/// non-literal operand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LiteralEntry {
+    Literal(LiteralCheck),
+    Negation(Span),
+}
+
 /// A check that was waiting for a type, and can run now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Waiting {
     /// The literal fits `ty`, the type of its variable, or it does not.
-    Literal { check: LiteralCheck, ty: Type },
+    Literal {
+        check: LiteralCheck,
+        ty: Type,
+        /// Later use that settled an open local to `ty`, if any.
+        use_at: Option<Span>,
+    },
+    /// Unary `-` at `at` on a non-literal open `Int` that settled to `ty`.
+    Negation {
+        at: Span,
+        ty: Type,
+        /// Later use that settled an open local to `ty`, if any.
+        use_at: Option<Span>,
+    },
     /// The obligation can run on `ty`, the type that held an `Any` variable, which has no open
     /// variable now.
     Obligation { id: ObligationId, ty: Type },
@@ -146,8 +166,8 @@ struct Slot {
     int_use: Option<Span>,
     /// First use that bound this root to a non-variable type.
     bound_use: Option<Span>,
-    /// The literals that were made for this variable, not for its set.
-    literals: Vec<LiteralCheck>,
+    /// The literal and negation checks made for this variable, not for its set.
+    literals: Vec<LiteralEntry>,
     /// The obligations that wait for this variable: each one waits at the one variable that it
     /// needs next. An entry that the obligation has left is stale, and `bind` skips it.
     waiting: Vec<usize>,
@@ -851,7 +871,25 @@ impl Table {
             self.sets.root(self.find(id.0)).bound.is_none(),
             "a literal check should wait for a variable with no type"
         );
-        self.slots[id.0 as usize].literals.push(check);
+        self.slots[id.0 as usize]
+            .literals
+            .push(LiteralEntry::Literal(check));
+        self.record(Undo::Literal { at: id.0 });
+    }
+
+    /// Keeps a waiting E0042 check at `at` for unary `-` on the open `Int` variable `var`.
+    pub(super) fn negation(&mut self, var: Type, at: Span) {
+        let TypeKind::Infer(id) = var.kind() else {
+            debug_assert!(false, "a negation check should wait for a variable");
+            return;
+        };
+        debug_assert!(
+            self.sets.root(self.find(id.0)).bound.is_none(),
+            "a negation check should wait for a variable with no type"
+        );
+        self.slots[id.0 as usize]
+            .literals
+            .push(LiteralEntry::Negation(at));
         self.record(Undo::Literal { at: id.0 });
     }
 
@@ -1845,12 +1883,29 @@ impl Table {
         if known.reported && ty.holds_infer() {
             self.mark_reported(ty);
         }
+        let use_at = (known.of_local && at != Span::new(0, 0)).then_some(at);
         let mut at_node = root;
         loop {
             if !known.poisoned {
-                let literals = &self.slots[at_node as usize].literals;
-                self.ready
-                    .extend(literals.iter().map(|&check| Waiting::Literal { check, ty }));
+                for &entry in &self.slots[at_node as usize].literals {
+                    match entry {
+                        LiteralEntry::Literal(check) => {
+                            let use_at = use_at.filter(|&u| {
+                                !spans_overlap(u, check.span)
+                                    && check.negated.is_none_or(|n| !spans_overlap(u, n))
+                            });
+                            self.ready.push(Waiting::Literal { check, ty, use_at });
+                        }
+                        LiteralEntry::Negation(neg_at) => {
+                            let use_at = use_at.filter(|&u| !spans_overlap(u, neg_at));
+                            self.ready.push(Waiting::Negation {
+                                at: neg_at,
+                                ty,
+                                use_at,
+                            });
+                        }
+                    }
+                }
             }
             self.wake(at_node);
             at_node = self.slots[at_node as usize].next;
@@ -1954,6 +2009,39 @@ impl Table {
             slot.int_use
         } else {
             None
+        }
+    }
+
+    /// Earliest integer literal of a closed `Int` local root that no earlier use settled or
+    /// narrowed. Used when an operator or compound assignment mixes that local with `f64`.
+    pub(super) fn closed_int_literal(&self, ty: Type) -> Option<LiteralCheck> {
+        let TypeKind::Infer(id) = self.shallow(ty).kind() else {
+            return None;
+        };
+        let root = id.0;
+        let known = self.sets.root(root);
+        if known.bound.is_some()
+            || known.kind != Kind::Integer
+            || !known.of_local
+            || self.root_first_use(root).is_some()
+        {
+            return None;
+        }
+        let mut at_node = root;
+        let mut earliest: Option<LiteralCheck> = None;
+        loop {
+            for &entry in &self.slots[at_node as usize].literals {
+                if let LiteralEntry::Literal(check) = entry {
+                    let start = check.negated.unwrap_or(check.span).start();
+                    if earliest.is_none_or(|cur| start < cur.negated.unwrap_or(cur.span).start()) {
+                        earliest = Some(check);
+                    }
+                }
+            }
+            at_node = self.slots[at_node as usize].next;
+            if at_node == root {
+                return earliest;
+            }
         }
     }
 
@@ -2407,6 +2495,11 @@ impl Table {
     }
 }
 
+/// Whether two half-open source spans overlap.
+fn spans_overlap(a: Span, b: Span) -> bool {
+    a.start() < b.end() && b.start() < a.end()
+}
+
 /// A candidate variable and opposing type kept across nested `unify_pairs` unwraps.
 #[derive(Clone, Copy)]
 struct ConflictHint {
@@ -2590,8 +2683,18 @@ impl Checker<'_> {
     /// fit (E0040, E0042 or E0104, as `integer` reports it for a literal whose type is known). Or
     /// it is a bound of a call's decided type parameter that `ty` does not meet.
     pub(super) fn report_waiting(&mut self, waiting: Waiting) {
-        let (check, ty) = match waiting {
-            Waiting::Literal { check, ty } => (check, ty),
+        let (check, ty, use_at) = match waiting {
+            Waiting::Literal { check, ty, use_at } => (check, ty, use_at),
+            Waiting::Negation { at, ty, use_at } => {
+                if ty == Type::U8 {
+                    self.error(DiagnosticKind::NegatedU8 {
+                        at,
+                        convert: None,
+                        use_at,
+                    });
+                }
+                return;
+            }
             Waiting::Obligation { id, .. } => {
                 self.report_obligation(id);
                 return;
@@ -2605,11 +2708,16 @@ impl Checker<'_> {
         } = check;
         if ty == Type::U8 {
             if let Some(at) = negated {
-                self.error(DiagnosticKind::NegatedU8 { at, convert: None });
+                self.error(DiagnosticKind::NegatedU8 {
+                    at,
+                    convert: None,
+                    use_at,
+                });
             } else if value > u64::from(u8::MAX) {
                 self.error(DiagnosticKind::IntegerDoesNotFit {
                     text: self.source.text(literal).to_string(),
                     at: span,
+                    use_at,
                 });
             }
         } else if ty == Type::F64 {
@@ -2729,7 +2837,7 @@ impl Checker<'_> {
     pub(super) fn ready_bounds_hold(&mut self, snapshot: Snapshot) -> bool {
         (self.table.ready_since(snapshot).into_iter()).all(|waiting| match waiting {
             Waiting::Obligation { id, .. } => !self.obligation_breaks(id),
-            Waiting::Literal { .. } => true,
+            Waiting::Literal { .. } | Waiting::Negation { .. } => true,
         })
     }
 
@@ -3123,10 +3231,25 @@ mod tests {
             ready,
             [Waiting::Literal {
                 check: literal(at(0), 300),
-                ty: Type::U8
+                ty: Type::U8,
+                use_at: None,
             }]
         );
         assert_eq!(table.unify(var, Type::U8), Some(Vec::new()));
+    }
+
+    #[test]
+    fn waiting_negation_inside_a_rolled_back_snapshot_should_not_leak() {
+        let mut table = Table::default();
+        let var = table.fresh(Kind::Int, at(0));
+        table.register_local(var, Symbol::intern("n"), at(0));
+        let snapshot = table.snapshot();
+        table.negation(var, at(4));
+        table.rollback(snapshot);
+        let ready = table
+            .unify_use(var, Type::U8, at(8))
+            .expect("the variable should take `u8`");
+        assert!(ready.is_empty(), "rolled-back negation should not fire");
     }
 
     #[test]

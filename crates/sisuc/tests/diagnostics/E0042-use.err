@@ -1,0 +1,11 @@
+error[E0042]: `u8` cannot be negative
+ --> E0042-use.sisu:6:13
+  |
+6 |     let m = -n
+  |             ^^
+7 |     print(m)
+8 |     let b: u8 = n
+  |                 - this use makes it a `u8`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0042

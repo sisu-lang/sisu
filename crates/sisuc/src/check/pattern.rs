@@ -1431,12 +1431,14 @@ impl Checker<'_> {
                 return Err(self.error(DiagnosticKind::NegatedU8 {
                     at: minus.to(text),
                     convert: None,
+                    use_at: None,
                 }));
             }
             if value > i64::from(u8::MAX) {
                 return Err(self.error(DiagnosticKind::IntegerDoesNotFit {
                     text: self.source.text(text).to_string(),
                     at: text,
+                    use_at: None,
                 }));
             }
         }

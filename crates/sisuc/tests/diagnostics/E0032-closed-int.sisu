@@ -1,0 +1,11 @@
+// GIVEN `let mut sum = 0` added to each `f64` element of `xs` with `+=`
+// WHEN `sisu check` runs on it
+// THEN it reports one E0032 at `+=` labeling `0` as an integer with an unsafe `0.0` fix
+fn main() {
+    let xs: [f64] = [1.5, 2.5]
+    let mut sum = 0
+    for x in xs {
+        sum += x
+    }
+    print(sum)
+}

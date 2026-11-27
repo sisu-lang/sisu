@@ -860,6 +860,7 @@ fn open_set_shared_with_a_failed_context_should_close_quietly_under_no_type() {
         c.diagnostics.error(DiagnosticKind::NegatedU8 {
             at: first,
             convert: None,
+            use_at: None,
         });
         let (e, value) = none(first);
         let (closed, _) = c.close(&e, Ok(value), Expectation::Poisoned);

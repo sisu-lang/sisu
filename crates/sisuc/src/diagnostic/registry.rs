@@ -777,14 +777,16 @@ pub(crate) enum DiagnosticKind {
     /// `groups` is a type, as written, with the values that have it. Each of `parts` is an
     /// argument of a generic call, at a span, and the type, as written, that it gives the type
     /// parameter. Each of `uses` is an earlier settling use of a local in the join, with the whole
-    /// type that use gave the local. `interfaces` are the interfaces of the program that each
-    /// member fits, and `fix` is the rewrite that would join the members.
+    /// type that use gave the local. `integer_literal` is the closed integer literal of a local
+    /// beside an `f64` operand. `interfaces` are the interfaces of the program that each member
+    /// fits, and `fix` is the rewrite that would join the members.
     JoinMismatch {
         form: JoinFormName,
         head: Span,
         groups: Vec<(String, Vec<Span>)>,
         parts: Vec<(Span, String)>,
         uses: Vec<(Span, String)>,
+        integer_literal: Option<Span>,
         interfaces: Vec<String>,
         fix: Option<JoinFix>,
     },
@@ -837,8 +839,12 @@ pub(crate) enum DiagnosticKind {
     /// The parameter `name`, at `at`, which an earlier parameter at `first` already has.
     AlreadyDeclared { name: String, at: Span, first: Span },
     /// The integer literal `text` as written, at `at`, which does not fit the `u8` its position
-    /// expects.
-    IntegerDoesNotFit { text: String, at: Span },
+    /// expects. `use_at` is the later use that gave an open local the type `u8`, if any.
+    IntegerDoesNotFit {
+        text: String,
+        at: Span,
+        use_at: Option<Span>,
+    },
     /// The integer literal `text` as written, at `at`, which the `f64` its position expects
     /// does not hold exactly; `nearest` is the text of the `f64` it rounds to.
     NotExactlyF64 {
@@ -849,8 +855,13 @@ pub(crate) enum DiagnosticKind {
     /// A `self` at `at`, outside a method.
     SelfOutsideMethod { at: Span },
     /// A unary `-` at `at` on a `u8`. `convert` is the operand, when `i64(` and `)` around it make
-    /// an `i64` that the context accepts.
-    NegatedU8 { at: Span, convert: Option<Span> },
+    /// an `i64` that the context accepts. `use_at` is the later use that gave an open local the
+    /// type `u8`, if any.
+    NegatedU8 {
+        at: Span,
+        convert: Option<Span>,
+        use_at: Option<Span>,
+    },
     /// An expression at `at` that has no value, for the reason `cause`.
     NoValue { at: Span, cause: NoValueCause },
     /// The first bare `break` at `at` of a `loop` whose first `break` with a value whose type is
@@ -2506,6 +2517,8 @@ pub(crate) enum JoinFix {
     Convert(Vec<Conversion>),
     /// Write the type `ty` after the name of a `let` that is at `name`.
     Declare { name: Span, ty: String },
+    /// Write the integer literal at `at` as the float literal `text`.
+    FloatLiteral { at: Span, text: String },
 }
 
 /// A rewrite that would give a mismatched value the type expected.
@@ -5223,6 +5236,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 groups,
                 parts,
                 uses,
+                integer_literal,
                 interfaces,
                 fix,
             } => {
@@ -5245,6 +5259,9 @@ impl From<DiagnosticKind> for Diagnostic {
                     uses.into_iter()
                         .map(|(at, ty)| (at, format!("this use makes it `{ty}`"))),
                 );
+                if let Some(at) = integer_literal {
+                    labels.push((at, "this is an integer".to_string()));
+                }
                 labels.sort_by_key(|(at, _)| (at.start(), at.end()));
                 for (at, text) in labels {
                     d = d.with_secondary(at, text);
@@ -5278,6 +5295,14 @@ impl From<DiagnosticKind> for Diagnostic {
                         edits: vec![Edit {
                             span: Span::new(name.end(), name.end()),
                             replacement: format!(": {ty}"),
+                        }],
+                    }),
+                    Some(JoinFix::FloatLiteral { at, text }) => d.with_fix(Fix {
+                        message: format!("if this should be an `f64`, write `{text}`"),
+                        safe: false,
+                        edits: vec![Edit {
+                            span: at,
+                            replacement: text,
                         }],
                     }),
                     None => d,
@@ -5417,8 +5442,12 @@ impl From<DiagnosticKind> for Diagnostic {
                 format!("`{name}` is already declared in this scope"),
             )
             .with_secondary(first, "first declared here"),
-            DiagnosticKind::IntegerDoesNotFit { text, at } => {
-                Diagnostic::coded(code, at, format!("`{text}` does not fit in `u8`"))
+            DiagnosticKind::IntegerDoesNotFit { text, at, use_at } => {
+                let d = Diagnostic::coded(code, at, format!("`{text}` does not fit in `u8`"));
+                match use_at {
+                    Some(use_at) => d.with_secondary(use_at, "this use makes it a `u8`"),
+                    None => d,
+                }
             }
             DiagnosticKind::NotExactlyF64 { text, nearest, at } => {
                 Diagnostic::coded(code, at, format!("`{text}` is not exactly an `f64`")).with_fix(
@@ -5435,8 +5464,15 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::SelfOutsideMethod { at } => {
                 Diagnostic::coded(code, at, "`self` is only available in a method")
             }
-            DiagnosticKind::NegatedU8 { at, convert } => {
-                let d = Diagnostic::coded(code, at, "`u8` cannot be negative");
+            DiagnosticKind::NegatedU8 {
+                at,
+                convert,
+                use_at,
+            } => {
+                let mut d = Diagnostic::coded(code, at, "`u8` cannot be negative");
+                if let Some(use_at) = use_at {
+                    d = d.with_secondary(use_at, "this use makes it a `u8`");
+                }
                 match convert {
                     Some(operand) => d.with_fix(Fix {
                         message: "convert the value to `i64` first".to_owned(),

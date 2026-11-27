@@ -12,7 +12,7 @@ use std::cell::Cell;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Checker;
-use super::infer::LocalOwner;
+use super::infer::{LiteralCheck, LocalOwner};
 use super::join::{JoinMember, Place};
 use super::reports::Reported;
 use crate::conformance::ensure_stack;
@@ -544,6 +544,53 @@ impl Checker<'_> {
             }
         }
         out
+    }
+
+    /// Closed integer literal of a local in `members` that sits before `whole`, with an optional
+    /// unsafe float-literal rewrite when the token is plain decimal.
+    pub(super) fn join_closed_int_literal(
+        &self,
+        members: &[JoinMember<'_>],
+        leaves: &[Span],
+        whole: Span,
+    ) -> Option<(Span, Option<(Span, String)>)> {
+        for member in members {
+            let Ok(expr) = &*member.value else {
+                continue;
+            };
+            let Some(raw) = self.raw_expr_type(expr) else {
+                continue;
+            };
+            let Some(check) = self.table.closed_int_literal(raw) else {
+                continue;
+            };
+            let label = check.negated.unwrap_or(check.span);
+            if label.end() <= whole.start() && !leaves.contains(&label) {
+                return Some((label, self.decimal_float_fix(check)));
+            }
+        }
+        None
+    }
+
+    /// Replaces a plain decimal integer literal with its `.0` float form, skipping prefixed bases
+    /// such as `0xff`, `0b1010`, and `0o77`.
+    fn decimal_float_fix(&self, check: LiteralCheck) -> Option<(Span, String)> {
+        let lit = self.source.text(check.literal);
+        let digits = lit.strip_prefix('-').unwrap_or(lit);
+        if digits.is_empty()
+            || digits.starts_with('_')
+            || digits.ends_with('_')
+            || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'_')
+        {
+            return None;
+        }
+        if let Some(neg) = check.negated
+            && !lit.starts_with('-')
+            && self.source.text(neg).strip_prefix('-') == Some(lit)
+        {
+            return Some((neg, format!("-{lit}.0")));
+        }
+        Some((check.literal, format!("{lit}.0")))
     }
 
     /// Recovers the concrete type of a join member, looking through nested `Member`-checked array

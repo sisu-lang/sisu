@@ -36,15 +36,18 @@ impl Checker<'_> {
         expected: Expectation,
     ) -> Result<(Type, (Checked, bool)), Poisoned> {
         // A member's `-` of a literal is a literal of an `Int` variable, as `integer` makes.
-        if let (Expectation::Member, &ExprKind::Int { value, literal }) = (expected, &operand.kind)
+        if (matches!(expected, Expectation::Member)
+            || (expected == Expectation::None && self.open_let_value(span))
+            || expected.ty().is_some_and(|want| self.bare_variable(want)))
+            && let ExprKind::Int { value, literal } = &operand.kind
         {
             let ty = self.int_variable(LiteralCheck {
                 span: operand.span,
-                literal,
+                literal: *literal,
                 value: value.unsigned_abs(),
                 negated: Some(span),
             });
-            let literal = tir::Expr::new(tir::ExprKind::Int(value), ty, operand.span);
+            let literal = tir::Expr::new(tir::ExprKind::Int(*value), ty, operand.span);
             return Ok((ty, (Ok(literal), false)));
         }
         // The operand is a member: `-` converts at its top. A `None` expects an `i64`, as in
@@ -99,26 +102,21 @@ impl Checker<'_> {
             );
             if let Some(number) = number
                 && !negation
-                && self.unify(ty, number)
+                && self.unify_use(ty, number, operand.span).is_ok()
             {
                 match &mut checked {
                     Ok(value) => value.ty = number,
                     Err(failed) => failed.ty = Some(number),
                 }
             } else {
-                let check = LiteralCheck {
-                    span,
-                    literal: operand.span,
-                    value: 0,
-                    negated: Some(span),
-                };
                 let ty = if self.table.default_open(ty) == Type::I64 {
                     if !negation {
-                        self.table.literal(ty, check);
+                        self.table.negation(ty, span);
                     }
                     ty
                 } else {
-                    let int = self.int_variable(check);
+                    let int = self.table.fresh(Kind::Int, span);
+                    self.table.negation(int, span);
                     self.unify(ty, int);
                     int
                 };
@@ -145,9 +143,11 @@ impl Checker<'_> {
                 && expected != Expectation::Member
                 && matches!(expected.ty(), None | Some(Type::I64)))
             .then_some(operand.span);
-            let reported = self
-                .diagnostics
-                .error(DiagnosticKind::NegatedU8 { at: span, convert });
+            let reported = self.diagnostics.error(DiagnosticKind::NegatedU8 {
+                at: span,
+                convert,
+                use_at: None,
+            });
             return Err(Poisoned {
                 mismatch: literal,
                 ..Poisoned::untyped(reported)
@@ -226,7 +226,7 @@ impl Checker<'_> {
     ) -> Result<Type, Poisoned> {
         match expected {
             Expectation::Member => Ok(ty),
-            Expectation::Required(want, _) if self.unify(ty, payload(want)) => {
+            Expectation::Required(want, _) if self.unify_use(ty, payload(want), whole).is_ok() => {
                 Ok(self.table.resolve(ty))
             }
             Expectation::Required(..) => self.close_join(ty, (at, whole), Expectation::None),
@@ -1585,13 +1585,16 @@ impl Checker<'_> {
             self.settle_misfit(&r);
             return Err(Poisoned::untyped(reported));
         }
+        let l_span = l.as_ref().ok().map_or(span, |e| e.span);
+        let r_span = r.as_ref().ok().map_or(span, |e| e.span);
         let (l, r) = match (type_of(&l), type_of(&r)) {
             (Some(lt), Some(rt)) if lt != rt => {
+                let use_at = if lt.holds_infer() { r_span } else { l_span };
                 if fits(lt, rt) {
                     (l, r.and_then(|e| self.lift(e, lt)))
                 } else if fits(rt, lt) {
                     (l.and_then(|e| self.lift(e, rt)), r)
-                } else if self.unify(lt, rt) {
+                } else if self.unify_use(lt, rt, use_at).is_ok() {
                     let unified = self.table.resolve(lt);
                     let set = |side: Checked| {
                         side.map(|mut e| {
@@ -1601,7 +1604,7 @@ impl Checker<'_> {
                     };
                     (set(l), set(r))
                 } else if let TypeKind::Optional(inner) = lt.kind()
-                    && self.unify(inner, rt)
+                    && self.unify_use(inner, rt, l_span).is_ok()
                 {
                     let unified = self.table.resolve(lt);
                     (
@@ -1612,7 +1615,7 @@ impl Checker<'_> {
                         r.and_then(|e| self.lift(e, unified)),
                     )
                 } else if let TypeKind::Optional(inner) = rt.kind()
-                    && self.unify(inner, lt)
+                    && self.unify_use(inner, lt, r_span).is_ok()
                 {
                     let unified = self.table.resolve(rt);
                     (

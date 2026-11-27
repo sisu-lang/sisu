@@ -248,19 +248,32 @@ fn closed_int_should_stay_rejected() {
     // GIVEN a local holding a closed `Int` used beside `f64`, `string`, or negated under `f64`
     // WHEN `sisu check` runs on each program
     // THEN each stays rejected with E0032, and assigning to `f64` after `n / 2` offers `f64(n)`
-    let rows = [
+    let float_op_rows = [
         (
             "closed Int plus f64",
             "fn main() {\n    let n = 7\n    print(n + 1.5)\n}\n",
             (3, 13, "+"),
-            vec![(3, 11), (3, 15)],
+            vec![(2, 13), (3, 11), (3, 15)],
+            (2, 13, "7", "7.0"),
         ),
         (
             "closed Int element times f64",
             "fn main() {\n    let xs = [1, 2]\n    print(xs[0] * 1.5)\n}\n",
             (3, 17, "*"),
-            vec![(3, 11), (3, 19)],
+            vec![(2, 15), (3, 11), (3, 19)],
+            (2, 15, "1", "1.0"),
         ),
+    ];
+    for (row, src, pos, secondary, edit) in float_op_rows {
+        let d = diagnostic_row(row, src, Code::Mismatch, pos, &secondary);
+        assert_eq!(
+            fixes(src, &d),
+            [(false, vec![(edit.0, edit.1, edit.2, edit.3.to_string())])],
+            "row `{row}`"
+        );
+    }
+
+    let rows = [
         (
             "closed Int into string",
             "fn main() {\n    let n = 2\n    let s: string = n\n    print(s)\n}\n",
@@ -3488,9 +3501,9 @@ fn literal_should_not_fit_the_type_a_use_gives() {
         ),
         (
             "element read settles out-of-range array literal",
-            "fn main() {\n    let mut v = [300]\n    let b: u8 = v[0]\n    print(b)\n    print(v.len())\n}\n",
+            "fn main() {\n    let v = [300]\n    let b: u8 = v[0]\n    print(b)\n    print(v.len())\n}\n",
             Code::IntegerDoesNotFit,
-            (2, 18, "300"),
+            (2, 14, "300"),
             vec![(3, 17)],
         ),
         (
@@ -3588,6 +3601,13 @@ fn float_beside_a_closed_int_should_name_the_literal() {
             vec![(2, 13), (3, 11), (3, 15)],
             (2, 13, "-5", "-5.0"),
         ),
+        (
+            "negated open local beside float labels the literal",
+            "fn main() {\n    let n = 0\n    let m = -n\n    print(m + 1.5)\n}\n",
+            (4, 13, "+"),
+            vec![(2, 13), (4, 11), (4, 15)],
+            (2, 13, "0", "0.0"),
+        ),
     ];
     for (row, src, pos, secondary, edit) in fix_rows {
         let d = diagnostic_row(row, src, Code::Mismatch, pos, &secondary);
@@ -3645,6 +3665,18 @@ fn float_beside_a_closed_int_should_name_the_literal() {
             "fn count() -> i64 {\n    0\n}\nfn main() {\n    let mut sum = count()\n    let x: f64 = 1.5\n    sum += x\n    print(sum)\n}\n",
             (7, 9, "+="),
             vec![(7, 5), (7, 12)],
+        ),
+        (
+            "local already bound to i64 keeps earlier-use label and no float fix",
+            "fn main() {\n    let n = 0\n    let a: i64 = n\n    print(n + 1.5)\n    print(a)\n}\n",
+            (4, 13, "+"),
+            vec![(3, 18), (4, 11), (4, 15)],
+        ),
+        (
+            "use-narrowed array element keeps earlier-use label without duplicating literal",
+            "fn main() {\n    let mut v = []\n    v.push(7)\n    print(v[0] + 1.5)\n}\n",
+            (4, 16, "+"),
+            vec![(3, 12), (4, 11), (4, 18)],
         ),
     ];
     for (row, src, pos, secondary) in unchanged_rows {

@@ -954,6 +954,25 @@ impl Checker<'_> {
             .chain(parts.iter().map(|&(at, _)| at))
             .collect();
         let uses = self.join_earlier_uses(members, &all_leaves, site.heading.whole);
+        let closed_int_beside_float =
+            matches!(site.form, JoinForm::Operator | JoinForm::Compound { .. })
+                && shown.len() == 2
+                && parts.is_empty()
+                && ((shown[0].ty == Type::I64 && shown[1].ty == Type::F64)
+                    || (shown[0].ty == Type::F64 && shown[1].ty == Type::I64));
+        let mut integer_literal = None;
+        let mut fix = fix;
+        if closed_int_beside_float
+            && let Some((label, float_fix)) =
+                self.join_closed_int_literal(members, &all_leaves, site.heading.whole)
+        {
+            integer_literal = Some(label);
+            if fix.is_none()
+                && let Some((at, text)) = float_fix
+            {
+                fix = Some(JoinFix::FloatLiteral { at, text });
+            }
+        }
         DiagnosticKind::JoinMismatch {
             form: self.form_name(site),
             head: site.heading.head,
@@ -964,6 +983,7 @@ impl Checker<'_> {
                 .map(|(at, ty)| (at, self.open_name(ty)))
                 .collect(),
             uses,
+            integer_literal,
             interfaces: interfaces.into_iter().map(|(_, name)| name).collect(),
             fix,
         }

@@ -1,0 +1,8 @@
+// GIVEN an untyped local `n = 300` settled to `u8` by `let b: u8 = n`
+// WHEN `sisu check` runs on it
+// THEN it reports one E0040 at `300` with a second label at `n` on the second line
+fn main() {
+    let n = 300
+    let b: u8 = n
+    print(b)
+}
