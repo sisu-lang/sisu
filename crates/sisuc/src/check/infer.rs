@@ -166,8 +166,8 @@ struct Obligation {
 enum LocalMark {
     /// Marked `of_local`, with no owning local yet.
     Marked,
-    /// Marked `of_local` with an owning local starting at or before this byte offset.
-    Owned(usize),
+    /// Marked `of_local`, with an owning local already propagated.
+    Owned,
 }
 
 /// What a rollback undoes, most recent last.
@@ -432,8 +432,11 @@ impl Table {
         }
         #[cfg(test)]
         MARK_LOCAL_ENTRIES.set(MARK_LOCAL_ENTRIES.get() + 1);
-        let wanted = owner.map(|o| o.decl.start());
-        let next_mark = wanted.map_or(LocalMark::Marked, LocalMark::Owned);
+        let next_mark = if owner.is_some() {
+            LocalMark::Owned
+        } else {
+            LocalMark::Marked
+        };
         let mut stack = vec![ty];
         while let Some(ty) = stack.pop() {
             if !ty.holds_infer() {
@@ -441,9 +444,8 @@ impl Table {
             }
             let prev = self.local_marked.get(&ty).copied();
             if let Some(prev_mark) = prev {
-                let covered = match (prev_mark, wanted) {
-                    (_, None) => true,
-                    (LocalMark::Owned(p), Some(w)) => p <= w,
+                let covered = match (prev_mark, owner) {
+                    (_, None) | (LocalMark::Owned, _) => true,
                     (LocalMark::Marked, Some(_)) => false,
                 };
                 if covered {
@@ -5013,11 +5015,13 @@ mod tests {
         table.rollback(s1);
         assert_eq!(table.root_owner(root_x), None);
 
-        // Register `x` permanently, then override with earlier `a`, set int_use, bind, and
+        // Register `x` permanently, then union with earlier `a`, set int_use, bind, and
         // conflict inside a snapshot, then roll back cleanly.
         table.register_local(Type::optional(x), sym_x, at(10));
+        let a = table.fresh(Kind::Any, at(1));
+        table.register_local(Type::optional(a), sym_early, at(2));
         let s2 = table.snapshot();
-        table.register_local(Type::optional(x), sym_early, at(2));
+        assert!(table.unify_use(x, a, at(11)).is_ok());
         assert_eq!(table.root_owner(root_x).map(|o| o.name), Some(sym_early));
         let lit = table.fresh(Kind::Int, at(12));
         assert!(table.unify_use(x, lit, at(12)).is_ok());
@@ -5208,11 +5212,12 @@ mod tests {
                 chain = Type::array(chain);
                 table.register_local(chain, Symbol::intern(&format!("x{i}")), at(n + i));
             }
+            MARK_LOCAL_ENTRIES.set(0);
             MARK_LOCAL_STEPS.set(0);
             for (i, &r) in receivers.iter().enumerate().rev() {
                 assert!(table.unify_use(r, chain, at(2 * n + i)).is_ok());
             }
-            MARK_LOCAL_STEPS.get()
+            MARK_LOCAL_ENTRIES.get() + MARK_LOCAL_STEPS.get()
         };
         let (a, b, c) = (measure(40), measure(80), measure(120));
         crate::mir::tests::assert_near_linear_for("reverse bind steps: ", a, b, c);
