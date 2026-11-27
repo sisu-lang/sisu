@@ -342,6 +342,7 @@ impl Checker<'_> {
                 Expectation::Required(want, _)
                     if whole
                         && (self.bare_variable(want)
+                            || self.table.holds_local(want)
                             || self.lifted_whole(&members, want)
                             || self.agreed_whole(&members, want)
                             || self.unit_whole(&members, want)) =>

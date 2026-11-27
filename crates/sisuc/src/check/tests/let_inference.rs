@@ -2134,3 +2134,45 @@ fn expected_type_errors_should_use_resolved_type_when_subexpression_settles_open
         assert_eq!(errors[0].code(), want_code, "row `{row}`");
     }
 }
+
+#[test]
+fn join_assigned_to_open_compound_local_should_join_members_in_either_order() {
+    // GIVEN an `if`, `match`, or `loop` assigned to an open compound local (`let mut v = []`)
+    // WHEN branches need optional lifting or keep open literals in either branch order
+    // THEN `join_whole` joins the members without greedily binding the local on the first branch
+    let rows = [
+        (
+            "if [1] then [None]",
+            "fn main() {\n    let mut v = []\n    v = if true {\n        [1]\n    } else {\n        [None]\n    }\n    print(v.len())\n}\n",
+            "[i64?]",
+        ),
+        (
+            "if [None] then [1]",
+            "fn main() {\n    let mut v = []\n    v = if true {\n        [None]\n    } else {\n        [1]\n    }\n    print(v.len())\n}\n",
+            "[i64?]",
+        ),
+        (
+            "match [1] then [None]",
+            "fn main() {\n    let mut v = []\n    v = match true {\n        true => [1]\n        false => [None]\n    }\n    print(v.len())\n}\n",
+            "[i64?]",
+        ),
+        (
+            "loop [false or None] then fill",
+            "fn main() {\n    let mut v = []\n    v = loop {\n        if true {\n            break [if true { false } else { None }]\n        }\n        break [if true { false } else { None }; 5]\n    }\n    print(v.len())\n}\n",
+            "[bool?]",
+        ),
+        (
+            "if [1] then [2] keeps open int for u8",
+            "fn main() {\n    let mut v = []\n    v = if true {\n        [1]\n    } else {\n        [2]\n    }\n    let w: [u8] = v\n    print(w.len())\n}\n",
+            "[u8]",
+        ),
+        (
+            "if [] then [] stays open for later push",
+            "fn main() {\n    let mut v = []\n    v = if true {\n        []\n    } else {\n        []\n    }\n    v.push(1)\n    print(v.len())\n}\n",
+            "[i64]",
+        ),
+    ];
+    for (row, src, want) in rows {
+        assert_eq!(local_type(src, "main", "v"), want, "row `{row}`");
+    }
+}
