@@ -1,0 +1,37 @@
+// GIVEN unannotated open `Any` locals used in `+`, `+=`, and unary `-` before settlement
+// WHEN later uses settle them to `string` or `f64`
+// THEN arithmetic waits for settlement and compiles to string concatenation or float arithmetic
+fn main() {
+    let mut words = []
+    let mut i = 0
+    while i < 2 {
+        if i == 1 {
+            print(words[0] + words[0]) // abab
+            words[0] += words[0]
+            print(words[0]) // abab
+        }
+        words.push("ab")
+        i += 1
+    }
+
+    let xs = [1.5, 2.5]
+    let mut best = None
+    for x in xs {
+        if let Some(b) = best {
+            best = Some(b + b)
+        }
+        best = Some(x)
+    }
+    print(best ?? 0.0) // 2.5
+
+    let mut floats = []
+    let mut j = 0
+    while j < 2 {
+        if j == 1 {
+            print(-floats[0]) // -1.5
+            print(floats[0] * floats[0]) // 2.25
+        }
+        floats.push(1.5)
+        j += 1
+    }
+}

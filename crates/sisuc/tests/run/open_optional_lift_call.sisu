@@ -1,0 +1,44 @@
+// GIVEN generic functions taking `(T, T?)` and `(T?, T)`
+// WHEN called with an open `None` or open `[]` local in both argument slots
+// THEN the optional parameter wraps the unwrapped argument and the program runs cleanly
+fn take_first<T>(a: T, b: T?) -> T? {
+    if true { Some(a) } else { b }
+}
+
+fn take_second<T>(a: T?, b: T) -> T? {
+    if false { a } else { Some(b) }
+}
+
+fn main() {
+    let mut x1 = None
+    let r1 = take_first(x1, x1)
+    x1 = Some(1)
+    print((r1 ?? Some(0)) ?? 0) // 0
+
+    let mut x2 = None
+    let r2 = take_second(x2, x2)
+    x2 = Some(2)
+    print((r2 ?? Some(0)) ?? 0) // 0
+
+    let mut v1 = []
+    let mut i = 0
+    while i < 2 {
+        if i == 1 {
+            let a = take_first(v1[0], v1[0])
+            print(a ?? 0) // 42
+        }
+        v1.push(42)
+        i += 1
+    }
+
+    let mut v2 = []
+    let mut j = 0
+    while j < 2 {
+        if j == 1 {
+            let b = take_second(v2[0], v2[0])
+            print(b ?? 0) // 99
+        }
+        v2.push(99)
+        j += 1
+    }
+}

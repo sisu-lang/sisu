@@ -2625,6 +2625,36 @@ fn use_after_a_conflict_should_report_nothing() {
             (4, 12, "\"a\""),
             vec![(3, 12, "1")],
         ),
+        (
+            "arithmetic after int-then-string array conflict",
+            "fn main() {\n    let mut v = []\n    v.push(1)\n    v.push(\"s\")\n    let t = v[0] * 2\n    print(t)\n}\n",
+            (4, 12, "\"s\""),
+            vec![(3, 12, "1")],
+        ),
+        (
+            "arithmetic after method-settled integer conflict",
+            "fn main() {\n    let n = 2\n    print(n.max(3))\n    let b: u8 = n\n    print(b)\n    print(n + 1)\n}\n",
+            (4, 17, "n"),
+            vec![(3, 11, "n.max(3)")],
+        ),
+        (
+            "compound assignment after array conflict",
+            "fn main() {\n    let mut v = []\n    v.push(1)\n    v.push(\"s\")\n    let mut t = 0\n    t += v[0]\n    print(t)\n}\n",
+            (4, 12, "\"s\""),
+            vec![(3, 12, "1")],
+        ),
+        (
+            "if let payload arithmetic after optional conflict",
+            "fn main() {\n    let mut x = None\n    x = Some(1)\n    x = Some(\"s\")\n    if let Some(y) = x {\n        print(y + 1)\n    }\n}\n",
+            (4, 9, "Some(\"s\")"),
+            vec![(3, 9, "Some(1)")],
+        ),
+        (
+            "for binding arithmetic after array conflict",
+            "fn main() {\n    let mut v = []\n    v.push(1)\n    v.push(\"s\")\n    for y in v {\n        print(y + 1)\n    }\n}\n",
+            (4, 12, "\"s\""),
+            vec![(3, 12, "1")],
+        ),
     ];
 
     for (row, src, pos, secondary) in quiet_optional_rows {
@@ -3860,6 +3890,12 @@ fn negation_should_wait_for_the_type() {
             (3, 13, "-a"),
             vec![],
         ),
+        (
+            "chained negations on open local report one E0042",
+            "fn main() {\n    let n = 5\n    let m = -n\n    let k = -m\n    let b: u8 = k\n    print(b)\n}\n",
+            (3, 13, "-n"),
+            vec![(5, 17)],
+        ),
     ];
     for (row, src, pos, secondary) in rows {
         diagnostic_row(row, src, Code::NegatedU8, pos, &secondary);
@@ -3875,7 +3911,7 @@ fn failed_sibling_or_poisoned_context_should_not_cascade_e0050_on_open_local() {
     //      An unrelated error still reports E0050, and a later valid use still unifies the local.
     with_prelude();
 
-    let rows: [(&str, &str, &[Code]); 14] = [
+    let rows: [(&str, &str, &[Code]); 15] = [
         (
             "callee parameter with unknown type poisons open array without panic",
             "fn wants_optional(_p: i32?) -> i64 { 0 }\nfn main() {\n    let wrong = []\n    print(wants_optional(wrong))\n}\n",
@@ -3946,6 +3982,11 @@ fn failed_sibling_or_poisoned_context_should_not_cascade_e0050_on_open_local() {
             "fn main() {\n    let v = []\n    let _ = missing(1)\n}\n",
             &[Code::CannotInfer, Code::FunctionNotFound],
         ),
+        (
+            "unrelated error does not silence E0050 on dbg of an open local",
+            "fn main() {\n    print(nope)\n    let v = []\n    print(dbg(v).len())\n}\n",
+            &[Code::BindingNotFound, Code::CannotInfer],
+        ),
     ];
     for (row, src, want) in rows {
         let got: Vec<Code> = diags(src)
@@ -3955,4 +3996,460 @@ fn failed_sibling_or_poisoned_context_should_not_cascade_e0050_on_open_local() {
             .collect();
         assert_eq!(got, want, "row `{row}`:\n{src}");
     }
+}
+
+#[test]
+fn format_specs_on_open_locals_should_resolve_after_settlement() {
+    // GIVEN string interpolations with `.precision` on open locals
+    // WHEN later uses settle the local to `f64`, settle it to `i64`, or leave it unsettled
+    // THEN `f64` checks clean, `i64` reports E0111 with `i64`, and unsettled reports only E0050
+    with_prelude();
+
+    let valid = "fn main() {\n    let mut v = []\n    let mut i = 0\n    while i < 2 {\n        if i == 1 {\n            print(\"{v[0]:.2}\")\n        }\n        v.push(1.5)\n        i += 1\n    }\n}\n";
+    assert_eq!(local_type(valid, "main", "v"), "[f64]");
+
+    let wrong_int = "fn main() {\n    let mut v = []\n    let mut i = 0\n    while i < 2 {\n        if i == 1 {\n            print(\"{v[0]:.2}\")\n        }\n        v.push(42)\n        i += 1\n    }\n}\n";
+    let (_, ds) = checked(wrong_int);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "i64 precision: {errors:?}");
+    let want: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
+        ty: "i64".to_string(),
+        at: span_at(wrong_int, 6, 25, ":.2"),
+        help: Some(crate::diagnostic::PrecisionHelp::Convert(span_at(
+            wrong_int, 6, 21, "v[0]",
+        ))),
+    }
+    .into();
+    assert_eq!(errors[0], &want);
+
+    let unsettled = "fn main() {\n    let x = None\n    print(\"{x:.2}\")\n}\n";
+    let got: Vec<Code> = diags(unsettled)
+        .into_iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| d.code())
+        .collect();
+    assert_eq!(got, [Code::CannotInfer], "unsettled precision: {got:?}");
+}
+
+#[test]
+fn generic_call_returning_assoc_type_should_settle_open_local() {
+    // GIVEN a generic function returning an associated type `T.Item`
+    // WHEN its call settles an unannotated empty array or `None` local
+    // THEN the associated return type normalizes before unification and each program checks clean
+    let header = "interface Wrap {\n    type Item\n    fn get(self) -> Self.Item\n}\n\
+        struct Box {\n    n: i64\n}\n\
+        extend Box: Wrap {\n    type Item = i64\n    fn get(self) -> i64 { self.n }\n}\n\
+        fn read<T: Wrap>(x: T) -> T.Item { x.get() }\n";
+    let rows = [
+        (
+            "push into empty array",
+            format!("{header}fn main() {{\n    let mut v = []\n    v.push(read(Box(n: 1)))\n    print(v[0])\n}}\n"),
+            "v",
+            "[i64]",
+        ),
+        (
+            "assign Some to None",
+            format!("{header}fn main() {{\n    let mut x = None\n    x = Some(read(Box(n: 1)))\n    print(x ?? 0)\n}}\n"),
+            "x",
+            "i64?",
+        ),
+        (
+            "assign value to None",
+            format!("{header}fn main() {{\n    let mut x = None\n    x = read(Box(n: 1))\n    print(x ?? 0)\n}}\n"),
+            "x",
+            "i64?",
+        ),
+        (
+            "element write into empty array",
+            format!("{header}fn main() {{\n    let mut v = []\n    if false {{\n        v[0] = read(Box(n: 1))\n    }}\n    v.push(0)\n    print(v[0])\n}}\n"),
+            "v",
+            "[i64]",
+        ),
+    ];
+    for (row, src, name, want) in rows {
+        assert_eq!(local_type(&src, "main", name), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn qualified_enum_pattern_on_open_local_should_check_bounds() {
+    // GIVEN a generic enum with an interface bound and a type alias for it
+    // WHEN a qualified or aliased enum pattern settles an open local with a non-conforming type
+    // THEN `sisu check` rejects each form with E0154
+    let header = "interface Foo {\n    fn foo(self) -> i64\n}\n\
+        enum Wrap<T: Foo> {\n    One(T)\n    Empty\n}\n\
+        type W<T> = Wrap<T>\n\
+        struct Bar {\n    n: i64\n}\n";
+    let rows = [
+        (
+            "match with qualified enum pattern",
+            format!("{header}fn main() {{\n    let mut v = []\n    if false {{\n        match v[0] {{\n            Wrap.One(x) => {{ let b: Bar = x; print(b.n) }}\n            Wrap.Empty => print(2)\n        }}\n    }}\n    print(v.len())\n}}\n"),
+        ),
+        (
+            "match with aliased enum pattern",
+            format!("{header}fn main() {{\n    let mut v = []\n    if false {{\n        match v[0] {{\n            W.One(x) => {{ let b: Bar = x; print(b.n) }}\n            W.Empty => print(2)\n        }}\n    }}\n    print(v.len())\n}}\n"),
+        ),
+        (
+            "if let with qualified enum pattern",
+            format!("{header}fn main() {{\n    let mut v = []\n    if false {{\n        if let Wrap.One(x) = v[0] {{\n            let b: Bar = x\n            print(b.n)\n        }}\n    }}\n    print(v.len())\n}}\n"),
+        ),
+        (
+            "let else with qualified enum pattern",
+            format!("{header}fn main() {{\n    let mut v = []\n    if false {{\n        let Wrap.One(x) = v[0] else {{ return }}\n        let b: Bar = x\n        print(b.n)\n    }}\n    print(v.len())\n}}\n"),
+        ),
+    ];
+    for (row, src) in rows {
+        let got: Vec<Code> = diags(&src)
+            .into_iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| d.code())
+            .collect();
+        assert_eq!(got, [Code::NotConform], "row `{row}`:\n{src}");
+    }
+}
+
+#[test]
+fn function_tail_return_should_report_labels_and_conflicts_like_return() {
+    // GIVEN functions whose tail expressions settle or conflict with an open local
+    // WHEN `sisu check` runs on each program
+    // THEN E0040 and E0042 label the tail, tail conflicts emit S9, and conflicted locals stay quiet
+    with_prelude();
+
+    let fit = "fn f() -> u8 {\n    let n = 300\n    n\n}\nfn main() { print(f()) }\n";
+    diagnostic_row("tail u8 E0040", fit, Code::IntegerDoesNotFit, (2, 13, "300"), &[(3, 5)]);
+
+    let fit_opt = "fn f() -> u8? {\n    let n = 300\n    n\n}\nfn main() { print(f() ?? 0) }\n";
+    diagnostic_row("tail u8? E0040", fit_opt, Code::IntegerDoesNotFit, (2, 13, "300"), &[(3, 5)]);
+
+    let neg = "fn f() -> u8 {\n    let n = 5\n    let m = -n\n    print(m)\n    n\n}\nfn main() { print(f()) }\n";
+    diagnostic_row("tail u8 E0042", neg, Code::NegatedU8, (3, 13, "-n"), &[(5, 5)]);
+
+    let tail_conflict = "fn f() -> [string] {\n    let mut v = []\n    v.push(1)\n    v\n}\nfn main() { print(f().len()) }\n";
+    assert_uses_disagree(
+        "tail return reports S9 conflict",
+        tail_conflict,
+        "v",
+        (4, 5, "v", "[string]"),
+        &[(3, 12, "1", "[i64]")],
+    );
+
+    let after_conflict = "fn f(c: bool) -> string? {\n    let mut x = None\n    if c {\n        return x\n    }\n    x = Some(1)\n    x\n}\nfn main() { print(f(false) ?? \"\") }\n";
+    assert_uses_disagree(
+        "tail return after conflict stays quiet",
+        after_conflict,
+        "x",
+        (6, 9, "Some(1)", "i64?"),
+        &[(4, 16, "x", "string?")],
+    );
+}
+
+#[test]
+fn nested_open_locals_should_keep_earliest_owner_and_report_s9_in_both_orders() {
+    // GIVEN an earlier open local `a` that holds a later open local `b`
+    // WHEN later uses settle `a` and `b` to disagreeing types in either order
+    // THEN each reports S9 naming `a` with labels on both uses
+    let rows: &[(&str, &str, &str, UseLabel<'_>, &[UseLabel<'_>])] = &[
+        (
+            "Some(b) settled via a then b.push names a",
+            "fn main() {\n    let mut a = None\n    let mut b = []\n    a = Some(b)\n    a = Some([1])\n    b.push(\"s\")\n    print(a == None)\n}\n",
+            "a",
+            (6, 12, "\"s\"", "[string]?"),
+            &[(5, 9, "Some([1])", "[i64]?")],
+        ),
+        (
+            "Some(b) settled via b.push then a = Some([1]) names a",
+            "fn main() {\n    let mut a = None\n    let mut b = []\n    a = Some(b)\n    b.push(\"s\")\n    a = Some([1])\n    print(a == None)\n}\n",
+            "a",
+            (6, 9, "Some([1])", "[i64]?"),
+            &[(5, 12, "\"s\"", "[string]?")],
+        ),
+        (
+            "a.push(b) settled via a then b names a",
+            "fn main() {\n    let mut a = []\n    let mut b = []\n    a.push(b)\n    a.push([1])\n    b.push(\"s\")\n    print(a.len())\n}\n",
+            "a",
+            (6, 12, "\"s\"", "[[string]]"),
+            &[(5, 12, "[1]", "[[i64]]")],
+        ),
+        (
+            "a.push(b) settled via b then a names a",
+            "fn main() {\n    let mut a = []\n    let mut b = []\n    a.push(b)\n    b.push(\"s\")\n    a.push([1])\n    print(a.len())\n}\n",
+            "a",
+            (6, 12, "[1]", "[[i64]]"),
+            &[(5, 12, "\"s\"", "[[string]]")],
+        ),
+        (
+            "coalesce linking a and b names a",
+            "fn main() {\n    let mut a = None\n    let mut b = None\n    let c = a ?? b\n    a = Some(Some(1))\n    b = Some(\"s\")\n    print(c == None)\n}\n",
+            "a",
+            (6, 9, "Some(\"s\")", "string??"),
+            &[(5, 9, "Some(Some(1))", "i64??")],
+        ),
+    ];
+    for &(row, src, name, primary, others) in rows {
+        assert_uses_disagree(row, src, name, primary, others);
+    }
+}
+
+#[test]
+fn operator_dispatch_and_convert_should_record_int_use_for_s9() {
+    // GIVEN an open integer settled by operator dispatch or a conversion call
+    // WHEN a later use gives it `u8`
+    // THEN S9 labels the operator or conversion call
+    let dispatch = "struct Box<T> {\n    v: T\n}\nextend Box<i64>: Eq {\n    fn eq(self, other: Box<i64>) -> bool { self.v == other.v }\n}\nfn main() {\n    let b = Box(v: 1)\n    print(b == b)\n    let c: Box<u8> = b\n    print(c.v)\n}\n";
+    assert_uses_disagree(
+        "operator dispatch settles Box(v: 1) to Box<i64>",
+        dispatch,
+        "b",
+        (9, 22, "b", "Box<u8>"),
+        &[(8, 11, "b == b", "Box<i64>")],
+    );
+
+    let convert = "fn main() {\n    let n = 5\n    let x = i64(n)\n    print(x)\n    let b: u8 = n\n    print(b)\n}\n";
+    let (_, ds) = checked(convert);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 2, "convert settle: {errors:?}");
+    let want: Diagnostic = DiagnosticKind::UsesDisagree {
+        name: "n".to_string(),
+        at: span_at(convert, 5, 17, "n"),
+        ty: "u8".to_string(),
+        others: vec![(span_at(convert, 3, 13, "i64(n)"), "i64".to_string())],
+    }
+    .into();
+    assert_eq!(errors[1], &want);
+}
+
+#[test]
+fn comparing_one_open_int_many_times_should_scale_linearly() {
+    // GIVEN one open integer local compared in N `if` conditions
+    // WHEN `sisu check` runs for N = 50, 100, and 200
+    // THEN `Table::bind`'s circle walk stays linear in N
+    let measure = |n: usize| {
+        let mut src = String::from("fn main() {\n    let n = 5\n");
+        for i in 0..n {
+            src.push_str(&format!("    if n == {i} {{ print({i}) }}\n"));
+        }
+        src.push_str("}\n");
+        infer::BIND_CIRCLE_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "n={n}: {errors:?}");
+        infer::BIND_CIRCLE_STEPS.get()
+    };
+    let (a, b, c) = (measure(50), measure(100), measure(200));
+    assert_near_linear_for("bind circle steps: ", a, b, c);
+}
+
+#[test]
+fn flush_use_conflicts_should_scale_linearly_after_insert_at() {
+    // GIVEN N conflicting locals whose diagnostic indices are shifted by `None is ...` insertions
+    // WHEN each conflict receives a third disagreeing use and flushes at the end of `with_table`
+    // THEN every conflict gets its third label and fallback work scales linearly in N
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "fn ts(x: string) -> i64 { 0 }\nfn tb(x: bool) -> i64 { 0 }\nfn main() {\n",
+        );
+        for i in 0..n {
+            src.push_str(&format!(
+                "    let mut v{i} = []\n    v{i}.push(1)\n    v{i}.push(\"a\")\n    print(None is ts(v{i}[0]))\n    v{i}.push(true)\n    print(tb(v{i}[0]))\n"
+            ));
+        }
+        src.push_str("}\n");
+        use_report::CONFLICT_FLUSH_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        let mismatches = ds
+            .iter()
+            .filter(|d| d.code() == Code::Mismatch && d.secondary().len() == 2)
+            .count();
+        assert_eq!(mismatches, n, "every conflict should receive its third group label");
+        use_report::CONFLICT_FLUSH_STEPS.get()
+    };
+    let (a, b, c) = (measure(40), measure(80), measure(160));
+    assert_near_linear_for("conflict flush steps: ", a, b, c);
+}
+
+#[test]
+fn arithmetic_on_open_any_locals_should_wait_for_later_settlement() {
+    // GIVEN arithmetic (`+`, `-`, `*`, `%`, unary `-`, `+=`) on two open `Any` locals
+    // WHEN a later use settles the local to `string`, `f64`, or a disallowed type
+    // THEN valid `string` and `f64` programs check clean and disallowed types report their error
+    let valid_rows = [
+        (
+            "plus on open array elements settled to string",
+            "fn main() {\n    let mut a = []\n    if a.len() > 1 {\n        print(a[0] + a[1])\n    }\n    a.push(\"x\")\n}\n",
+            "a",
+            "[string]",
+        ),
+        (
+            "accumulator loop on open optional settled to f64",
+            "fn main() {\n    let xs = [1.5, 2.5]\n    let mut best = None\n    for x in xs {\n        if let Some(b) = best {\n            best = Some(b + b)\n        }\n        best = Some(x)\n    }\n    print(best ?? 0.0)\n}\n",
+            "best",
+            "f64?",
+        ),
+        (
+            "unary minus on open array element settled to f64",
+            "fn main() {\n    let mut a = []\n    if a.len() > 0 {\n        print(-a[0])\n    }\n    a.push(1.5)\n}\n",
+            "a",
+            "[f64]",
+        ),
+        (
+            "multiply and remainder on open array elements settled to f64",
+            "fn main() {\n    let mut a = []\n    if a.len() > 1 {\n        print(a[0] * a[1])\n        print(a[0] % a[1])\n    }\n    a.push(1.5)\n}\n",
+            "a",
+            "[f64]",
+        ),
+        (
+            "compound += on open array elements settled to string",
+            "fn main() {\n    let mut a = []\n    if a.len() > 1 {\n        a[0] += a[1]\n    }\n    a.push(\"x\")\n}\n",
+            "a",
+            "[string]",
+        ),
+        (
+            "compound += on open array elements settled to f64",
+            "fn main() {\n    let mut a = []\n    if a.len() > 1 {\n        a[0] += a[1]\n    }\n    a.push(1.5)\n}\n",
+            "a",
+            "[f64]",
+        ),
+    ];
+    for (row, src, name, want) in valid_rows {
+        assert_eq!(local_type(src, "main", name), want, "row `{row}`");
+    }
+
+    let invalid_rows: [(&str, &str, &[Code]); 4] = [
+        (
+            "plus on open array elements settled to bool",
+            "fn main() {\n    let mut a = []\n    if a.len() > 1 {\n        print(a[0] + a[1])\n    }\n    a.push(true)\n}\n",
+            &[Code::Mismatch],
+        ),
+        (
+            "minus on open array elements settled to string",
+            "fn main() {\n    let mut a = []\n    if a.len() > 1 {\n        print(a[0] - a[1])\n    }\n    a.push(\"x\")\n}\n",
+            &[Code::Mismatch],
+        ),
+        (
+            "plus on open array elements settled to char",
+            "fn main() {\n    let mut a = []\n    if a.len() > 1 {\n        print(a[0] + a[1])\n    }\n    a.push('a')\n}\n",
+            &[Code::ArithmeticOnChar],
+        ),
+        (
+            "unary minus on open array element settled to u8",
+            "fn main() {\n    let mut a = []\n    if a.len() > 0 {\n        print(-a[0])\n    }\n    a.push(1)\n    let b: u8 = a[0]\n    print(b)\n}\n",
+            &[Code::NegatedU8],
+        ),
+    ];
+    for (row, src, want) in invalid_rows {
+        let got: Vec<Code> = diags(src)
+            .into_iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| d.code())
+            .collect();
+        assert_eq!(got, want, "row `{row}`:\n{src}");
+    }
+}
+
+#[test]
+fn mismatch_against_open_int_local_should_show_i64_not_underscore() {
+    // GIVEN an open integer local or array of integer literals
+    // WHEN a non-number literal (`None`, `[]`, `[None]`) is written to it
+    // THEN E0032 names `i64` or `[i64]`, never `_`
+    let rows = [
+        (
+            "assign None to open int local",
+            "fn main() {\n    let mut a = 1\n    a = None\n    print(a)\n}\n",
+            DiagnosticKind::Mismatch {
+                want: Expected::Types(vec!["i64".to_string()]),
+                got: "None".to_string(),
+                at: span_at(
+                    "fn main() {\n    let mut a = 1\n    a = None\n    print(a)\n}\n",
+                    3,
+                    9,
+                    "None",
+                ),
+                origin: Some(MismatchOrigin::Assigned {
+                    name: "a".to_string(),
+                    ty: "i64".to_string(),
+                    at: span_at(
+                        "fn main() {\n    let mut a = 1\n    a = None\n    print(a)\n}\n",
+                        2,
+                        13,
+                        "a",
+                    ),
+                }),
+                fix: None,
+                conversion: false,
+                layers: false,
+            },
+        ),
+        (
+            "push None to open int array",
+            "fn main() {\n    let mut v = [1]\n    v.push(None)\n    print(v.len())\n}\n",
+            DiagnosticKind::Mismatch {
+                want: Expected::Types(vec!["i64".to_string()]),
+                got: "None".to_string(),
+                at: span_at(
+                    "fn main() {\n    let mut v = [1]\n    v.push(None)\n    print(v.len())\n}\n",
+                    3,
+                    12,
+                    "None",
+                ),
+                origin: None,
+                fix: None,
+                conversion: false,
+                layers: false,
+            },
+        ),
+        (
+            "assign empty array to open int local",
+            "fn main() {\n    let mut b = 1\n    b = []\n    print(b)\n}\n",
+            DiagnosticKind::Mismatch {
+                want: Expected::Types(vec!["i64".to_string()]),
+                got: "[]".to_string(),
+                at: span_at(
+                    "fn main() {\n    let mut b = 1\n    b = []\n    print(b)\n}\n",
+                    3,
+                    9,
+                    "[]",
+                ),
+                origin: Some(MismatchOrigin::Assigned {
+                    name: "b".to_string(),
+                    ty: "i64".to_string(),
+                    at: span_at(
+                        "fn main() {\n    let mut b = 1\n    b = []\n    print(b)\n}\n",
+                        2,
+                        13,
+                        "b",
+                    ),
+                }),
+                fix: None,
+                conversion: false,
+                layers: false,
+            },
+        ),
+    ];
+    for (row, src, kind) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        let want: Diagnostic = kind.into();
+        assert_eq!(errors[0], &want, "row `{row}`");
+    }
+}
+
+#[test]
+fn comparison_should_settle_open_enum_through_associated_type() {
+    // GIVEN a generic enum payload holding an associated type `T.Item`
+    // WHEN an unannotated local holding that enum is compared with a typed value
+    // THEN the comparison settles the open argument through the associated type
+    let src = "interface I {\n    type Item\n}\nenum Wrap<T> {\n    N\n    X(T)\n}\n\
+        class W6<T>: I {\n    type Item = E6<W6<T>>\n}\n\
+        enum E6<T: I> {\n    End\n    A(Wrap<T.Item>)\n}\n\
+        fn main() {\n    let e6: E6<W6<i64>> = E6.End\n    let g = E6.A(Wrap.X(e6))\n    print(g == e6)\n}\n";
+    assert_eq!(local_type(src, "main", "g"), "E6<W6<i64>>");
 }

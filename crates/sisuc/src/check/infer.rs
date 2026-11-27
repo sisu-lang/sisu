@@ -56,6 +56,8 @@ thread_local! {
     pub(super) static FIND_MISMATCH_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The slots that `closed_int_literal` has visited.
     pub(super) static CLOSED_INT_LITERAL_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The nodes walked around the union-find circle in `Table::bind`.
+    pub(super) static BIND_CIRCLE_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a variable stands for.
@@ -1925,6 +1927,8 @@ impl Table {
         let use_at = (known.of_local && at != Span::new(0, 0)).then_some(at);
         let mut at_node = root;
         loop {
+            #[cfg(test)]
+            BIND_CIRCLE_STEPS.set(BIND_CIRCLE_STEPS.get() + 1);
             if !known.poisoned {
                 for &entry in &self.slots[at_node as usize].literals {
                     match entry {

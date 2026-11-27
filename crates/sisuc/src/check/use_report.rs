@@ -42,6 +42,8 @@ pub(super) struct PendingOpenUse {
 thread_local! {
     /// Work done checking and emitting `UsesDisagree` conflict records.
     pub(super) static CONFLICT_APPEND_WORK: Cell<usize> = const { Cell::new(0) };
+    /// Steps taken locating shifted diagnostics in `flush_use_conflicts`.
+    pub(super) static CONFLICT_FLUSH_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// State of one `UsesDisagree` diagnostic so further disagreeing uses append labels to it.
@@ -510,9 +512,11 @@ impl Checker<'_> {
             {
                 Some(record.diag_idx)
             } else {
-                self.diagnostics
-                    .iter()
-                    .rposition(|d| d.code() == Code::Mismatch && d.span() == record.at)
+                self.diagnostics.iter().rposition(|d| {
+                    #[cfg(test)]
+                    CONFLICT_FLUSH_STEPS.set(CONFLICT_FLUSH_STEPS.get() + 1);
+                    d.code() == Code::Mismatch && d.span() == record.at
+                })
             };
             if let Some(idx) = idx {
                 self.diagnostics.rewrite(idx, record.into_diagnostic());
