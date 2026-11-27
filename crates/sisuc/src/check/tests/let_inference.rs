@@ -3608,6 +3608,48 @@ fn float_beside_a_closed_int_should_name_the_literal() {
             vec![(2, 13), (4, 11), (4, 15)],
             (2, 13, "0", "0.0"),
         ),
+        (
+            "less-than comparison with closed integer on left",
+            "fn main() {\n    let n = 5\n    let x: f64 = 1.5\n    print(n < x)\n}\n",
+            (4, 13, "<"),
+            vec![(2, 13), (4, 11), (4, 15)],
+            (2, 13, "5", "5.0"),
+        ),
+        (
+            "equality comparison with closed integer on right",
+            "fn main() {\n    let n = 5\n    let x: f64 = 1.5\n    print(x == n)\n}\n",
+            (4, 13, "=="),
+            vec![(2, 13), (4, 11), (4, 16)],
+            (2, 13, "5", "5.0"),
+        ),
+        (
+            "inequality comparison with closed integer on left",
+            "fn main() {\n    let n = 5\n    let x: f64 = 1.5\n    print(n != x)\n}\n",
+            (4, 13, "!="),
+            vec![(2, 13), (4, 11), (4, 16)],
+            (2, 13, "5", "5.0"),
+        ),
+        (
+            "less-or-equal comparison with closed integer on left",
+            "fn main() {\n    let n = 5\n    let x: f64 = 1.5\n    print(n <= x)\n}\n",
+            (4, 13, "<="),
+            vec![(2, 13), (4, 11), (4, 16)],
+            (2, 13, "5", "5.0"),
+        ),
+        (
+            "greater-than comparison with closed integer on left",
+            "fn main() {\n    let n = 5\n    let x: f64 = 1.5\n    print(n > x)\n}\n",
+            (4, 13, ">"),
+            vec![(2, 13), (4, 11), (4, 15)],
+            (2, 13, "5", "5.0"),
+        ),
+        (
+            "greater-or-equal comparison with closed integer on left",
+            "fn main() {\n    let n = 5\n    let x: f64 = 1.5\n    print(n >= x)\n}\n",
+            (4, 13, ">="),
+            vec![(2, 13), (4, 11), (4, 16)],
+            (2, 13, "5", "5.0"),
+        ),
     ];
     for (row, src, pos, secondary, edit) in fix_rows {
         let d = diagnostic_row(row, src, Code::Mismatch, pos, &secondary);

@@ -54,6 +54,8 @@ thread_local! {
     pub(super) static SUBSTITUTE_ROOT_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The type pairs that `find_mismatch_var` has visited, memo hits included.
     pub(super) static FIND_MISMATCH_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The slots that `closed_int_literal` has visited.
+    pub(super) static CLOSED_INT_LITERAL_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a variable stands for.
@@ -2030,6 +2032,8 @@ impl Table {
         let mut at_node = root;
         let mut earliest: Option<LiteralCheck> = None;
         loop {
+            #[cfg(test)]
+            CLOSED_INT_LITERAL_STEPS.set(CLOSED_INT_LITERAL_STEPS.get() + 1);
             for &entry in &self.slots[at_node as usize].literals {
                 if let LiteralEntry::Literal(check) = entry {
                     let start = check.negated.unwrap_or(check.span).start();
@@ -5615,5 +5619,30 @@ mod tests {
 
         assert!(!table.reported_open(inner));
         assert!(table.reported_open(outer));
+    }
+
+    #[test]
+    fn closed_int_literal_should_scale_linearly_with_writes_and_reports() {
+        let measure = |n: usize| {
+            let mut table = Table::default();
+            let mark = table.enter_close();
+            let local = table.fresh(Kind::Int, at(0));
+            table.literal(local, literal(at(1), 0xff));
+            table.register_local(local, Symbol::intern("n"), at(0));
+            table.close_held(mark);
+            for i in 1..=n {
+                let write = table.fresh(Kind::Int, at(i + 1));
+                table.literal(write, literal(at(i + 1), i as u64));
+                assert!(table.unify(local, write).is_some());
+            }
+            CLOSED_INT_LITERAL_STEPS.set(0);
+            for _ in 0..n {
+                let found = table.closed_int_literal(local);
+                assert_eq!(found.map(|c| c.span), Some(at(1)));
+            }
+            CLOSED_INT_LITERAL_STEPS.get()
+        };
+        let (a, b, c) = (measure(40), measure(80), measure(120));
+        crate::mir::tests::assert_near_linear_for("closed_int_literal steps: ", a, b, c);
     }
 }
