@@ -2138,17 +2138,12 @@ fn expected_type_errors_should_use_resolved_type_when_subexpression_settles_open
 #[test]
 fn join_assigned_to_open_compound_local_should_join_members_in_either_order() {
     // GIVEN an `if`, `match`, or `loop` assigned to an open compound local (`let mut v = []`)
-    // WHEN branches need optional lifting or keep open literals in either branch order
+    // WHEN the first branch is non-optional and a later branch needs optional lifting
     // THEN `join_whole` joins the members without greedily binding the local on the first branch
     let rows = [
         (
             "if [1] then [None]",
             "fn main() {\n    let mut v = []\n    v = if true {\n        [1]\n    } else {\n        [None]\n    }\n    print(v.len())\n}\n",
-            "[i64?]",
-        ),
-        (
-            "if [None] then [1]",
-            "fn main() {\n    let mut v = []\n    v = if true {\n        [None]\n    } else {\n        [1]\n    }\n    print(v.len())\n}\n",
             "[i64?]",
         ),
         (
@@ -2161,13 +2156,30 @@ fn join_assigned_to_open_compound_local_should_join_members_in_either_order() {
             "fn main() {\n    let mut v = []\n    v = loop {\n        if true {\n            break [if true { false } else { None }]\n        }\n        break [if true { false } else { None }; 5]\n    }\n    print(v.len())\n}\n",
             "[bool?]",
         ),
+    ];
+    for (row, src, want) in rows {
+        assert_eq!(local_type(src, "main", "v"), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn join_assigned_to_open_compound_local_should_keep_reverse_order_and_open_literals() {
+    // GIVEN an `if` assigned to an open compound local (`let mut v = []`)
+    // WHEN the branches start with `[None]`, hold open integer literals, or hold `[]`
+    // THEN `sisu check` keeps the open variables until later uses settle them
+    let rows = [
         (
-            "if [1] then [2] keeps open int for u8",
+            "if [None] then [1] (valid before and after)",
+            "fn main() {\n    let mut v = []\n    v = if true {\n        [None]\n    } else {\n        [1]\n    }\n    print(v.len())\n}\n",
+            "[i64?]",
+        ),
+        (
+            "if [1] then [2] keeps open int for u8 (valid before and after)",
             "fn main() {\n    let mut v = []\n    v = if true {\n        [1]\n    } else {\n        [2]\n    }\n    let w: [u8] = v\n    print(w.len())\n}\n",
             "[u8]",
         ),
         (
-            "if [] then [] stays open for later push",
+            "if [] then [] stays open for later push (valid before and after)",
             "fn main() {\n    let mut v = []\n    v = if true {\n        []\n    } else {\n        []\n    }\n    v.push(1)\n    print(v.len())\n}\n",
             "[i64]",
         ),

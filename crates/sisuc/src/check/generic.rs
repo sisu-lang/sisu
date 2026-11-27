@@ -4652,9 +4652,11 @@ impl Checker<'_> {
 
     /// Closes the decided parameters of `call` at the top. A member of an outer join leaves them
     /// open: that join decides them. Else each open `Int` takes `i64`, and a parameter that is
-    /// still open is E0050. A result that did not meet a required type (`met`) is left to the code
-    /// that uses it, unless its parameter has one member (`lone`): then the mismatch is reported
-    /// at that member, against the part of the required type at it (S26b).
+    /// still open is E0050. When an untyped `let` call already has a failed argument, a
+    /// return-only parameter suppresses its own E0050 to avoid cascading past the primary error.
+    /// A result that did not meet a required type (`met`) is left to the code that uses it, unless
+    /// its parameter has one member (`lone`): then the mismatch is reported at that member,
+    /// against the part of the required type at it (S26b).
     #[expect(
         clippy::too_many_lines,
         reason = "open-let, member, and closed-call closing share decided bindings and wait state"

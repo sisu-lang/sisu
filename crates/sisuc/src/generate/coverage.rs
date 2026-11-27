@@ -2287,31 +2287,27 @@ impl Walk {
         )
     }
 
-    fn blocks_dependent_open(&self, left: &ast::Block, right: &ast::Block) -> bool {
-        self.open_lets.get(&self.func).is_some_and(|names| {
-            names.iter().any(|name| {
-                (block_pushes(left, name) && block_indexes_method(right, name))
-                    || (block_pushes(right, name) && block_indexes_method(left, name))
-            })
-        })
-    }
-
-    fn dependent_pushed_names(
+    /// Returns whether any open `let` is pushed in one branch and indexed in the other. Also
+    /// returns each open `let` name pushed in `then_block` and indexed in `else_block`.
+    fn dependent_open_names(
         &self,
         then_block: &ast::Block,
         else_block: &ast::Block,
-    ) -> Vec<String> {
-        self.open_lets
-            .get(&self.func)
-            .map_or_else(Vec::new, |names| {
-                names
-                    .iter()
-                    .filter(|name| {
-                        block_pushes(then_block, name) && block_indexes_method(else_block, name)
-                    })
-                    .cloned()
-                    .collect()
-            })
+    ) -> (bool, Vec<String>) {
+        let Some(names) = self.open_lets.get(&self.func) else {
+            return (false, Vec::new());
+        };
+        let mut any = false;
+        let mut pushed_then = Vec::new();
+        for name in names {
+            if block_pushes(then_block, name) && block_indexes_method(else_block, name) {
+                any = true;
+                pushed_then.push(name.clone());
+            } else if block_pushes(else_block, name) && block_indexes_method(then_block, name) {
+                any = true;
+            }
+        }
+        (any, pushed_then)
     }
 
     fn mark_open_assign(&mut self, target: &ast::Expr) {
@@ -2769,13 +2765,18 @@ impl Walk {
                 else_block,
             } => {
                 self.mark("ast::ExprKind::If");
+                let mut pushed_then = Vec::new();
                 if let Some(block) = else_block {
                     self.later_branch(block);
                     if self.block_tail_open_let(then_block) || self.block_tail_open_let(block) {
                         self.mark(OPEN_JOIN_IF);
                     }
-                    if self.blocks_dependent_open(then_block, block) {
+                    let (dependent, pushed) = self.dependent_open_names(then_block, block);
+                    if dependent {
                         self.mark(OPEN_DEPENDENT_IF);
+                    }
+                    if matches!(cond.kind, ast::ExprKind::Bool(true)) {
+                        pushed_then = pushed;
                     }
                 }
                 self.ast_expr(cond);
@@ -2786,15 +2787,13 @@ impl Walk {
                     self.guarded.pop();
                 }
                 if let Some(block) = else_block {
-                    let pushed = if matches!(cond.kind, ast::ExprKind::Bool(true)) {
-                        self.dependent_pushed_names(then_block, block)
-                    } else {
-                        Vec::new()
-                    };
-                    self.dependent_open.extend(pushed.iter().cloned());
+                    let added: Vec<String> = pushed_then
+                        .into_iter()
+                        .filter(|name| self.dependent_open.insert(name.clone()))
+                        .collect();
                     self.ast_block(block);
-                    for name in &pushed {
-                        self.dependent_open.remove(name);
+                    for name in added {
+                        self.dependent_open.remove(&name);
                     }
                 }
             }

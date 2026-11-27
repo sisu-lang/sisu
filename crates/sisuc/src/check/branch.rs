@@ -231,6 +231,20 @@ impl Checker<'_> {
         matches!(ty.kind(), TypeKind::Infer(_))
     }
 
+    /// Whether `ty` is an array spine ending at a bare open local variable with no optional layer.
+    fn open_array_local(&self, mut ty: Type) -> bool {
+        let mut array = false;
+        loop {
+            ty = self.table.resolve(ty);
+            if let TypeKind::Array(inner) = ty.kind() {
+                array = true;
+                ty = inner;
+            } else {
+                return array && self.table.is_open_var(ty) && self.table.holds_local(ty);
+            }
+        }
+    }
+
     /// The join of the values of `blocks`, the branches of an `if` or the arms of a `match`, whose
     /// values are at `spans`: `join_form` with the `form`, its `heading` and the name `binding` of
     /// the `let` it is the value of. With `dropped`, no code uses the value (see
@@ -342,7 +356,7 @@ impl Checker<'_> {
                 Expectation::Required(want, _)
                     if whole
                         && (self.bare_variable(want)
-                            || self.table.holds_local(want)
+                            || self.open_array_local(want)
                             || self.lifted_whole(&members, want)
                             || self.agreed_whole(&members, want)
                             || self.unit_whole(&members, want)) =>

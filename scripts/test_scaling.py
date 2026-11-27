@@ -786,7 +786,12 @@ class ScalingTest(unittest.TestCase):
             "open pair nest": (lambda t: depth(line(t, "let v"), "(", ")"), 1),
             "local array chain": (lambda t: t.count("let "), 2),
             "open lets then closes": (
-                lambda t: min(t.count("let _x"), t.count("print(if c { 1 } else { 2 })")),
+                lambda t: min(
+                    t.count("let _x"),
+                    t.count("let mut _n"),
+                    t.count("print(if c { 1 } else { 2 })"),
+                    t.count("= Some(1)"),
+                ),
                 0,
             ),
         }
