@@ -2263,6 +2263,7 @@ impl Checker<'_> {
                 unreachable!("only a `push` has a `Some` step, and a `push` reads no place")
             }
         };
+        let ty = self.table.resolve(ty);
         tir::Expr::new(kind, ty, span)
     }
 }

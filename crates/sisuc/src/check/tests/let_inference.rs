@@ -1960,14 +1960,32 @@ fn subexpression_settling_open_local_should_expose_settled_type_to_parent() {
             "[S?]",
         ),
         (
-            "push on index place settling nested array",
-            "fn main() {\n    let mut v = []\n    v[{ v.push([1]); 0 }].push(2)\n    print(v[0].len())\n}\n",
+            "index write on index place settling nested array",
+            "fn main() {\n    let mut v = []\n    v[{ v.push([1]); 0 }][0] = 2\n    print(v[0][0])\n}\n",
             "[[i64]]",
         ),
     ];
     for (row, src, want) in rows {
         assert_eq!(local_type(src, "main", "v"), want, "row `{row}`");
     }
+}
+
+#[test]
+fn optional_field_index_place_should_resolve_held_ty_after_index_settlement() {
+    // GIVEN an optional generic class whose immutable field holds an open array
+    // WHEN an index settles the array element to an optional array before `.push(2)`
+    // THEN `place` resolves `held_ty` and reports both E0062 and E0001
+    let src = "class Box<T> {\n    xs: [T]\n}\nfn main() {\n    let mut v = []\n    let b = Box(xs: v)\n    let ob = Some(b)\n    ob.xs[{ v.push(Some([1])); 0 }].push(2)\n    print(b.xs.len())\n}\n";
+    let (_, ds) = checked(src);
+    let codes: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .map(Diagnostic::code)
+        .collect();
+    assert_eq!(
+        codes,
+        vec![Code::MayBeNone, Code::AssignToImmutable],
+        "{ds:?}"
+    );
 }
 
 #[test]

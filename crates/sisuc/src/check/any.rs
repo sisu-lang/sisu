@@ -373,6 +373,7 @@ impl Checker<'_> {
         got: Type,
         origin: Origin,
     ) -> Result<(Checked, bool), Checked> {
+        let want = self.table.resolve(want);
         let Some((target, layers)) = any_target(want) else {
             return Err(checked);
         };

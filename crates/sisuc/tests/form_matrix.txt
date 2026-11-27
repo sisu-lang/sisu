@@ -1042,6 +1042,10 @@ let mut _y = $; let _a = [_y; 3]
 let mut _v = $; let _e = _v[{ _v.push(1); 0 }]
 let mut _v = $; let _e = _v[{ _v.push(1); 0 }..1]
 let mut _v = $; let _e = [_v[0]; { _v.push(1); 1 }]
+let mut _v = $; _v[{ _v.push([1]); 0 }][0] = 2
+let mut _v = $; _v[0] = { _v.push(1.0); 2 }
+let mut _v = $; _v[0] = { _v.push([1]); [] }
+let mut _v = $; _v[0] = { _v.push(Some(1)); None }
 # A `break` inside a stashed outer `break` value, through a `never` break and an inner loop break.
 o: loop { let _a = loop { break o (if c { break $ } else { $ }) } }
 la: loop { let _b = lb: loop { let _c = lc: loop { break la (if c { break lb (break lc $) } else { $ }) } } }

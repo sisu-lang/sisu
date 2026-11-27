@@ -110,9 +110,29 @@ impl Checker<'_> {
         self.expr_as(e, Use::Read(expected))
     }
 
+    /// Resolves any already-settled inference variable inside `expected`.
+    fn resolve_expectation(&self, expected: Expectation) -> Expectation {
+        match expected {
+            Expectation::Required(ty, origin) => {
+                Expectation::Required(self.table.resolve(ty), origin)
+            }
+            other => other,
+        }
+    }
+
+    /// Resolves any already-settled inference variable inside `use_`'s expectation.
+    fn resolve_use(&self, use_: Use) -> Use {
+        match use_ {
+            Use::Read(expected) => Use::Read(self.resolve_expectation(expected)),
+            Use::ToAny(expected) => Use::ToAny(self.resolve_expectation(expected)),
+            other => other,
+        }
+    }
+
     /// `expr` for `e` in the position `use_`. Only a bare name reads its position: any other
     /// expression takes the expectation of `use_`.
     pub(super) fn expr_as(&mut self, e: &ast::Expr, use_: Use) -> Checked {
+        let use_ = self.resolve_use(use_);
         let expected = use_.expectation();
         #[cfg(test)]
         super::EXPR_CHECKS.set(super::EXPR_CHECKS.get() + 1);
@@ -770,6 +790,7 @@ impl Checker<'_> {
         if expected == Expectation::Member {
             return (checked, false);
         }
+        let expected = self.resolve_expectation(expected);
         let close_mark = self.table.enter_close();
         let closed = 'closed: {
             let checked = match (checked, expected) {
