@@ -269,16 +269,29 @@ struct Effects {
     dep_reads: FxHashSet<usize>,
     /// Binding IDs of outer untyped locals read anywhere in this subtree.
     reads: FxHashSet<usize>,
+    /// Binding IDs present in both `settles` and `dep_reads`.
+    conflicts: FxHashSet<usize>,
 }
 
 impl Effects {
+    fn add_settle(&mut self, id: usize) {
+        self.settles.insert(id);
+        if self.dep_reads.contains(&id) {
+            self.conflicts.insert(id);
+        }
+    }
+
     fn merge(&mut self, mut other: Effects) {
+        merge_set(&mut self.conflicts, &mut other.conflicts);
+        insert_intersection(&self.settles, &other.dep_reads, &mut self.conflicts);
+        insert_intersection(&other.settles, &self.dep_reads, &mut self.conflicts);
         merge_set(&mut self.settles, &mut other.settles);
         merge_set(&mut self.dep_reads, &mut other.dep_reads);
         merge_set(&mut self.reads, &mut other.reads);
     }
 
     fn promote_reads(&mut self) {
+        insert_intersection(&self.settles, &self.reads, &mut self.conflicts);
         merge_set(&mut self.dep_reads, &mut self.reads);
     }
 
@@ -286,6 +299,18 @@ impl Effects {
         self.settles.remove(&id);
         self.dep_reads.remove(&id);
         self.reads.remove(&id);
+        self.conflicts.remove(&id);
+    }
+}
+
+fn insert_intersection(a: &FxHashSet<usize>, b: &FxHashSet<usize>, out: &mut FxHashSet<usize>) {
+    let (small, big) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    for &item in small {
+        #[cfg(test)]
+        tick_visit();
+        if big.contains(&item) {
+            out.insert(item);
+        }
     }
 }
 
@@ -528,7 +553,7 @@ impl<'a> Finder<'a> {
                     && let ExprKind::Name(src) = &init.kind
                     && let Some(&id) = self.untyped_lets.get(src)
                 {
-                    eff.settles.insert(id);
+                    eff.add_settle(id);
                 }
                 if ty.is_none() {
                     self.bind_untyped(name.name, is_open_none(init));
@@ -602,7 +627,7 @@ impl<'a> Finder<'a> {
                 if let Some(root) = root_name(target)
                     && let Some(&id) = self.untyped_lets.get(&root)
                 {
-                    eff.settles.insert(id);
+                    eff.add_settle(id);
                 }
                 eff.merge(self.visit_expr(value));
                 eff
@@ -751,7 +776,7 @@ impl<'a> Finder<'a> {
                 && let Some(&id) = self.untyped_lets.get(src)
                 && (arg.mut_keyword.is_some() || !builtin)
             {
-                eff.settles.insert(id);
+                eff.add_settle(id);
             }
             arg_effects.push(eff);
         }
@@ -774,7 +799,7 @@ impl<'a> Finder<'a> {
             if let Some(root) = root_name(receiver)
                 && let Some(&id) = self.untyped_lets.get(&root)
             {
-                eff.settles.insert(id);
+                eff.add_settle(id);
             }
             // Still check an inner indexed/field receiver such as `v[0].push(1)`.
             if !matches!(receiver.kind, ExprKind::Name(_)) {
@@ -974,7 +999,7 @@ impl<'a> Finder<'a> {
             && let (Some(first), Some(last)) = (&info.first, &info.last)
             && !self.reads_any_bound(&info.bound_names, first.reads_range)
             && !self.reads_any_bound(&info.bound_names, last.reads_range)
-            && !sets_intersect(&body_eff.settles, &body_eff.dep_reads)
+            && body_eff.conflicts.is_empty()
         {
             self.add(first.span, last.span);
         }
@@ -1745,6 +1770,19 @@ mod tests {
             }
             format!("fn main() {{\n{body}    let a = {expr}\n}}\n")
         };
+        let nested_disjoint_loops = |depth: usize| {
+            let mut body = String::new();
+            for i in 0..depth {
+                let _ = writeln!(body, "    let mut s{i} = []\n    let r{i} = None");
+            }
+            let mut expr = "1".to_string();
+            for i in 0..depth {
+                expr = format!(
+                    "loop {{ s{i}.push(1); let _ = r{i}.f; if true {{ break 1 }}\n break {expr} }}"
+                );
+            }
+            format!("fn main() {{\n{body}    let a = {expr}\n}}\n")
+        };
         for (label, one, two, three) in [
             (
                 "chained methods: ",
@@ -1757,6 +1795,12 @@ mod tests {
                 steps_of(&nested_break_blocks(20)),
                 steps_of(&nested_break_blocks(40)),
                 steps_of(&nested_break_blocks(60)),
+            ),
+            (
+                "nested disjoint loops: ",
+                steps_of(&nested_disjoint_loops(20)),
+                steps_of(&nested_disjoint_loops(40)),
+                steps_of(&nested_disjoint_loops(60)),
             ),
         ] {
             crate::mir::tests::assert_near_linear_for(label, one, two, three);

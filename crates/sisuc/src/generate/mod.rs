@@ -257,10 +257,6 @@ pub(crate) fn generate_open_lets(data: &[u8]) -> String {
     let mut g = Gen::new(data);
     g.enumeration();
     g.generics();
-    if !stmt::STAGE_2_FORMS {
-        g.declare_open_mut_generic();
-        g.declare_open_or_enum();
-    }
     g.w.text("fn main() ");
     g.open_block();
     for _ in 0..8 {
@@ -371,6 +367,8 @@ struct Gen<'a> {
     /// How many calls of a `unit?` function the printed `unit` values hold. The program writes
     /// the functions `uq0`, `uq1` and so on after `main` (`Gen::optional_units`).
     optional_units: usize,
+    /// Top-level helper declarations added lazily for open `let` forms.
+    open_helpers: writer::Piece,
     /// What stands in for the streams, the budget and the count of expressions while a `mut`
     /// function or a `mut` call is written: no choice of any other rule moves for it.
     spare: Spare<'a>,
@@ -438,6 +436,7 @@ impl<'a> Gen<'a> {
             mu: Unstructured::new(&[]),
             nu: Unstructured::new(&[]),
             optional_units: 0,
+            open_helpers: writer::Piece::default(),
             spare: Spare::new([(); 4].map(|()| Unstructured::new(&[]))),
             own: Spare::new([(); 4].map(|()| Unstructured::new(&[]))),
             statements: 0,

@@ -1549,7 +1549,7 @@ fn open_field_write_stmt_should_assign_no_class_value() {
             .map(|(rhs, _)| rhs)
             .expect("open_field_write_stmt should emit a field assignment");
         let wrapped = format!(
-            "class K0 {{}}\nstruct S0 {{\n    k: K0\n}}\nfn main() {{\n    let _val = {rhs}\n    let _ = _val\n}}\n{helpers}"
+            "class K0 {{}}\nstruct S0 {{\n    k: K0\n}}\nclass G0<T> {{\n    mut f0: T\n}}\nclass G1<T> {{\n    mut f0: T?\n}}\nstruct G2<T> {{\n    f0: [T]\n}}\nfn main() {{\n    let _val = {rhs}\n    let _ = _val\n}}\n{helpers}"
         );
         let (program, diagnostics) = crate::front_end::checked(&wrapped);
         let program = program.unwrap_or_else(|| panic!("seed {n}: {diagnostics:?}\n{wrapped}"));

@@ -335,17 +335,6 @@ const CROSSES: &str =
 const OWN_PUSH: &str = "reach: a `.push` reads a place of a type that is no array";
 const PUSHED_VALUE: &str = "reach: the checker runs `pushed_value`";
 
-const GAP_RULES: &[&str] = &[
-    OWN_PUSH,
-    PUSHED_VALUE,
-    WIDENS,
-    CROSSES,
-    "reach: two `mut` arguments have one root local",
-    "reach: a `string` field appends to itself",
-    "reach: a program gets W0006",
-    "reach: a program gets W0007",
-];
-
 const OPEN_NONE_LET: &str = "reach: an untyped `let` holds `None`";
 const OPEN_ARRAY_LET: &str = "reach: an untyped `let` holds `[]` or a `None` fill";
 const OPEN_INT_LET: &str =
@@ -373,7 +362,15 @@ const OPEN_RECEIVER_LEN: &str = "reach: an open array `let` calls `len` before s
 const OPEN_RECEIVER_CONTAINS: &str = "reach: an open array `let` calls `contains`";
 const OPEN_TO_ANY: &str = "reach: an open `Int` `let` converts to `any Display`";
 
-const PENDING_GAP_RULES: &[&str] = &[
+const GAP_RULES: &[&str] = &[
+    OWN_PUSH,
+    PUSHED_VALUE,
+    WIDENS,
+    CROSSES,
+    "reach: two `mut` arguments have one root local",
+    "reach: a `string` field appends to itself",
+    "reach: a program gets W0006",
+    "reach: a program gets W0007",
     OPEN_NONE_LET,
     OPEN_ARRAY_LET,
     OPEN_INT_LET,
@@ -861,6 +858,8 @@ struct Walk {
     open_field_lets: FxHashMap<(String, String), FxHashSet<String>>,
     /// Untyped `let` bindings initialized with a generic enum variant without type arguments.
     open_enum_lets: FxHashMap<String, FxHashSet<String>>,
+    /// Open array locals pushed in the taken branch of an `if true` dependent join.
+    dependent_open: FxHashSet<String>,
     /// Where an index sits alone in an `if` branch after the first, as the one meant to panic.
     later: FxHashSet<usize>,
     /// Where the value of a `while let` that runs its body starts.
@@ -1026,6 +1025,7 @@ impl Walk {
         self.unsettled_open_arrays.clear();
         self.open_field_lets.clear();
         self.open_enum_lets.clear();
+        self.dependent_open.clear();
         self.later.clear();
         self.some_values.clear();
         self.chains.clear();
@@ -2296,6 +2296,24 @@ impl Walk {
         })
     }
 
+    fn dependent_pushed_names(
+        &self,
+        then_block: &ast::Block,
+        else_block: &ast::Block,
+    ) -> Vec<String> {
+        self.open_lets
+            .get(&self.func)
+            .map_or_else(Vec::new, |names| {
+                names
+                    .iter()
+                    .filter(|name| {
+                        block_pushes(then_block, name) && block_indexes_method(else_block, name)
+                    })
+                    .cloned()
+                    .collect()
+            })
+    }
+
     fn mark_open_assign(&mut self, target: &ast::Expr) {
         if let ast::ExprKind::Name(local) = &target.kind {
             if self.is_open_let_name(target) {
@@ -2721,6 +2739,9 @@ impl Walk {
                     {
                         self.mark("reach: an index is meant to panic");
                     }
+                    // An `if true` dependent join puts `v[0]` in its unreachable `else` branch.
+                    (Some(0), Some(0))
+                        if name(base).is_some_and(|local| self.dependent_open.contains(local)) => {}
                     // A place with a length guard: the index is a literal the guard keeps in
                     // bounds, or a remainder by the length itself.
                     (None, at) if self.guards_index(base, at, index) => {
@@ -2765,7 +2786,16 @@ impl Walk {
                     self.guarded.pop();
                 }
                 if let Some(block) = else_block {
+                    let pushed = if matches!(cond.kind, ast::ExprKind::Bool(true)) {
+                        self.dependent_pushed_names(then_block, block)
+                    } else {
+                        Vec::new()
+                    };
+                    self.dependent_open.extend(pushed.iter().cloned());
                     self.ast_block(block);
+                    for name in &pushed {
+                        self.dependent_open.remove(name);
+                    }
                 }
             }
             ast::ExprKind::IfLet {
@@ -8199,13 +8229,6 @@ fn generated_programs_should_reach_each_gap_rule() {
     let mut walk = Walk::default();
     let missing = |walk: &Walk| -> Vec<String> {
         (GAP_RULES.iter().map(|&key| key.to_string()))
-            .chain(
-                super::stmt::STAGE_2_FORMS
-                    .then_some(PENDING_GAP_RULES)
-                    .into_iter()
-                    .flatten()
-                    .map(|&key| key.to_string()),
-            )
             .chain(JOIN_ORDERS.iter().map(|&(key, _)| key.to_string()))
             .chain(GAP_POINTS.iter().map(|&point| gap_key(point)))
             .filter(|key| !walk.seen.contains(key))
@@ -12097,7 +12120,7 @@ fn pattern_has_qualified_variant(pattern: &ast::Pattern) -> bool {
 }
 
 #[test]
-fn open_let_joins_should_parse_swap_and_reach_pending_gap_rules() {
+fn open_let_joins_should_parse_swap_and_reach_open_let_gap_rules() {
     let mut walk = Walk::default();
     for n in 0..FUZZ_SEEDS {
         let program = super::generate_open_lets(&seed(n));
@@ -12131,15 +12154,36 @@ fn open_let_joins_should_parse_swap_and_reach_pending_gap_rules() {
         walk.open_enum_lets.clear();
         walk.ast(&parsed.program);
     }
-    let missing: Vec<&str> = PENDING_GAP_RULES
-        .iter()
-        .copied()
-        // `OPEN_INT_LET` marks inside TIR checking, which stays off until `STAGE_2_FORMS` flips.
-        .filter(|key| *key != OPEN_INT_LET && !walk.seen.contains(*key))
+    let open_ast_rules = [
+        OPEN_NONE_LET,
+        OPEN_ARRAY_LET,
+        OPEN_JOIN_IF,
+        OPEN_JOIN_MATCH,
+        OPEN_JOIN_ARRAY,
+        OPEN_JOIN_BREAK,
+        OPEN_JOIN_COALESCE,
+        OPEN_JOIN_BINARY,
+        OPEN_JOIN_CALL,
+        OPEN_DEPENDENT_IF,
+        OPEN_WRITE_ASSIGN,
+        OPEN_WRITE_ELEMENT,
+        OPEN_WRITE_PUSH,
+        OPEN_WRITE_FIELD,
+        OPEN_MATCH_LITERAL,
+        OPEN_MATCH_VARIANT,
+        OPEN_MATCH_OR,
+        OPEN_MUT_ARG,
+        OPEN_RECEIVER_LEN,
+        OPEN_RECEIVER_CONTAINS,
+        OPEN_TO_ANY,
+    ];
+    let missing: Vec<&str> = open_ast_rules
+        .into_iter()
+        .filter(|key| !walk.seen.contains(*key))
         .collect();
     assert!(
         missing.is_empty(),
-        "open_let samples across 0..{FUZZ_SEEDS} missed PENDING_GAP_RULES: {missing:#?}"
+        "open_let samples across 0..{FUZZ_SEEDS} missed open_let gap rules: {missing:#?}"
     );
 }
 

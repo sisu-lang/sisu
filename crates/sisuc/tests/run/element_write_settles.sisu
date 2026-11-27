@@ -1,0 +1,8 @@
+// GIVEN a mutable array initialized with `[None; 3]` without a type annotation
+// WHEN an element write sets `v[0]` to `Some(1)`
+// THEN `v[0] ?? 0` prints 1
+fn main() {
+    let mut v = [None; 3]
+    v[0] = Some(1)
+    print(v[0] ?? 0) // 1
+}

@@ -782,7 +782,7 @@ class ScalingTest(unittest.TestCase):
             "coalesce depth to an optional": (lambda t: t.count("Some(1) ??"), 0),
             "open call chain": (lambda t: line(t, "let x").count("id("), 1),
             "unannotated array with None": (lambda t: line(t, "let a").count("x, "), 1),
-            "open let chain": (lambda t: t.count("let "), 1),
+            "open let chain": (lambda t: min(t.count("let x"), t.count("let n")), 1),
             "open pair nest": (lambda t: depth(line(t, "let v"), "(", ")"), 1),
             "local array chain": (lambda t: t.count("let "), 2),
             "open lets then closes": (

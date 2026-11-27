@@ -1,0 +1,6 @@
+// GIVEN a `None` literal coalesced directly with an integer literal
+// WHEN the program runs
+// THEN it prints 0 without an annotation
+fn main() {
+    print(None ?? 0) // 0
+}

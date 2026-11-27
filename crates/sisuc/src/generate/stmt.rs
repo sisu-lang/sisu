@@ -78,9 +78,6 @@ pub(crate) struct Jumps {
     loops: Vec<Target>,
 }
 
-/// Whether the generator emits stage 2 open-`let` forms.
-pub(super) const STAGE_2_FORMS: bool = false;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OpenUse {
     Required,
@@ -222,9 +219,6 @@ impl Gen<'_> {
 
     pub(crate) fn stmt(&mut self) {
         let mut rules = vec![Rule::Print, Rule::Let, Rule::Discard, Rule::Inexact];
-        if STAGE_2_FORMS && self.fuel >= 1 {
-            rules.push(Rule::OpenLet);
-        }
         if self.scope.vars.iter().any(assignable) {
             rules.push(Rule::Assign);
         }
@@ -266,6 +260,9 @@ impl Gen<'_> {
         // Only in a `mut` function, whose streams are its own.
         if self.mut_fn && self.pick(4) == 0 && self.mut_call_possible() {
             rules.push(Rule::MutCall);
+        }
+        if self.fuel >= 1 {
+            rules.push(Rule::OpenLet);
         }
         self.w.line();
         self.cost.statement();
@@ -393,6 +390,8 @@ impl Gen<'_> {
     /// gives it as `Some(())`. The functions come after `main` and draw only from `nu`, so no
     /// other choice moves.
     pub(crate) fn optional_units(&mut self) {
+        let helpers = std::mem::take(&mut self.open_helpers);
+        self.w.paste(&helpers);
         let bodies = [
             "u",
             "if true { u } else { u }",
@@ -605,6 +604,9 @@ impl Gen<'_> {
                 return;
             }
             OpenUse::OrPattern => {
+                if !self.has_open_or_enum() {
+                    self.with_open_helpers(Self::declare_open_or_enum);
+                }
                 self.open_or_match_stmt();
                 return;
             }
@@ -632,17 +634,6 @@ impl Gen<'_> {
             self.w.text(&format!(
                 "let _ = (if true {{ {name}.push(\"a\"); 1 }} else {{ {name}[0].len() }})"
             ));
-            let mut var = Var::new(
-                name,
-                Ty::Array(Box::new(Ty::String)),
-                false,
-                2,
-                0,
-                self.cost.depth(),
-            );
-            var.len = 1;
-            var.elem = 1;
-            self.scope.vars.push(var);
             return;
         }
         self.open_let_use(&ty, &name, init, use_kind);
@@ -877,6 +868,9 @@ impl Gen<'_> {
     }
 
     fn open_mut_arg(&mut self, ty: &Ty, name: &str) {
+        if self.scope.mut_gfunc.is_none() {
+            self.with_open_helpers(Self::declare_open_mut_generic);
+        }
         let callee = self
             .scope
             .mut_gfunc
@@ -927,9 +921,7 @@ impl Gen<'_> {
                     OpenUse::MatchVariant,
                 ]);
             }
-            if self.has_open_or_enum() {
-                uses.extend([OpenUse::OrPattern, OpenUse::OrPattern]);
-            }
+            uses.extend([OpenUse::OrPattern, OpenUse::OrPattern]);
         }
         if ty.least() <= MAX_SIZE / 4 {
             uses.push(OpenUse::Array);
@@ -958,9 +950,7 @@ impl Gen<'_> {
         if self.has_open_field_target() {
             uses.extend([OpenUse::WriteField, OpenUse::WriteField]);
         }
-        if self.scope.mut_gfunc.is_some() {
-            uses.push(OpenUse::MutArg);
-        }
+        uses.push(OpenUse::MutArg);
         if matches!(ty, Ty::I64) {
             uses.push(OpenUse::ToAny);
         }

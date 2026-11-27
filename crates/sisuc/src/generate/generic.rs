@@ -278,10 +278,17 @@ impl Gen<'_> {
             }
             self.generic_function();
         }
-        if super::stmt::STAGE_2_FORMS {
-            self.declare_open_mut_generic();
-            self.declare_open_or_enum();
-        }
+    }
+
+    /// Writes top-level helper declarations into `self.open_helpers` at column 0.
+    pub(crate) fn with_open_helpers(&mut self, write: impl FnOnce(&mut Self)) {
+        let indent = self.w.take_indent(0);
+        let func = self.scope.func.take();
+        let saved = self.w.swap(std::mem::take(&mut self.open_helpers));
+        write(self);
+        self.open_helpers = self.w.swap(saved);
+        self.scope.func = func;
+        self.w.take_indent(indent);
     }
 
     /// Declares `enum G<id><T> { V0(T), V1(i64) }` so open locals can settle at an or-pattern.
