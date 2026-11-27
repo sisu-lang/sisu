@@ -176,9 +176,9 @@ fn main() {
 
 **Step 3: nothing else applies**
 
-- An integer literal closes to an integer when its own join applies its expectation.
-- On an untyped `let`, a later use in the body can still make it an `i64` or a `u8`, never an `f64`.
-- With no settling use, it is an `i64`.
+- An integer literal with no expected type and no group is an integer.
+- On a `let` without a type name, a later use can make it an `i64` or a `u8`, never an `f64`.
+- With no such use, it is an `i64`.
 
 These places give an expected type:
 

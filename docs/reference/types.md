@@ -54,9 +54,9 @@ The forms of a type name:
 
 A name that is not a type is an error ([E0030](../diagnostics/E0030.md)).
 
-When a `let` has no type name, the binding takes its type from the uses in its body. A use settles the type when it requires a type, writes to the binding, matches a pattern, or passes it as `mut`. A method call on a value, a conversion to `any`, or a join with another value can settle it too.
+When a `let` has no type name, the binding gets the type of its value. When the value leaves a part open, such as `None`, `[]`, or an integer literal, later uses settle that part. A use settles it when it requires a type, writes to the binding, matches a pattern, or passes it as `mut`. A method call, a join, or a conversion of a settled integer to `any` can settle it too.
 
-An integer literal closes to an integer where its own join applies its expectation. So a later use never turns an integer literal into an `f64`. A comparison or a conversion to `any` needs an open type other than an integer at once ([E0050](../diagnostics/E0050.md)). A use that needs the type before any settling use reports at that use, and uses that disagree report together ([E0032](../diagnostics/E0032.md)). When no use settles a `None` or a `[]`, the `let` needs a type name ([E0050](../diagnostics/E0050.md)).
+An integer literal with no expected type or join stays an integer. A later use never turns it into an `f64`. A comparison whose sides leave a non-integer type open, or a conversion of one to `any`, needs the type at once ([E0050](../diagnostics/E0050.md)). A use that needs the type before any settling use is an error there ([E0050](../diagnostics/E0050.md)). Uses that give different types are reported together ([E0032](../diagnostics/E0032.md)). When no use settles a `None` or a `[]`, the `let` needs a type name ([E0050](../diagnostics/E0050.md)).
 
 ```sisu
 fn main() {

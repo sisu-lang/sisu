@@ -67,8 +67,8 @@ fn main() {
 
 - A class or an optional class is an error, because every element would be the same object. This is also true when a binding of an optional class type holds `None`. [E0067](../diagnostics/E0067.md)
 - A type parameter, such as `T`, is an error too, because `T` can be a class ([Generics](generics.md#values-of-a-type-parameter)). [E0067](../diagnostics/E0067.md)
-- The literal `None` is the one exception to the rule for an optional class. `[None; length]` is valid where the context gives its type, such as `let slots: [Box?] = [None; 3]`.
-- Without that context, `[None; length]` is an error. [E0050](../diagnostics/E0050.md)
+- The literal `None` is the one exception to the rule for an optional class. `[None; length]` takes its type from the context, a join, or a later use, such as `let slots: [Box?] = [None; 3]`.
+- When neither the context, a join, nor a later use gives its type, `[None; length]` is an error. [E0050](../diagnostics/E0050.md)
 - When `value` holds objects, such as an array of objects, every element holds the same objects.
 
 ```sisu panics

@@ -156,9 +156,9 @@ fn main() {
 - From the arguments of the call: `first([1, 2])` gives `i64` for `T`.
 - From the expected type: a `let` with a type, a parameter or a return type.
 - From the call, when you write it: `first<string>([])` or `Stack<i64>(items: [])`. A method call can write them too.
-- From a later use in the same body, when the call initializes an untyped `let`, as in `let x = first([]); x ?? 1`.
+- From a later use in the body on a `let` without a type name, as in `let x = first([]); x ?? 1`.
 - From the other members of a [join](expressions.md#joins). A generic call takes its type from the other elements of an array literal. It takes it from the other branches of an `if` or a `match`. It does the same from the other `break` values of a loop and the other operand of an operator. It does the same from the other arguments of the type parameter. It does the same from the right side of `??`, as in `first([]) ?? 1`. With an `x: u8`, `[x, id(None)]` and `[id(None), x]` are each a `[u8?]`.
-- A `None` or a `[]` alone has no type. When nothing else or no later use fixes a type parameter, the call is an error. Annotate the result, or write the type arguments. [E0050](../diagnostics/E0050.md)
+- A `None` or a `[]` alone has no type. When neither another member nor a later use fixes a type parameter, the call is an error. Annotate the result, or write the type arguments. [E0050](../diagnostics/E0050.md)
 
 **Calls inside calls**
 

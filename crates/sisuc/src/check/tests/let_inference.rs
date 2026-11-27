@@ -186,7 +186,6 @@ fn no_settling_use_should_report_at_the_value() {
     let expected: Diagnostic = DiagnosticKind::CannotInfer {
         literal: Literal::None,
         binding: Some("x".to_string()),
-        ty: None,
         at: d.span(),
     }
     .into();
@@ -1099,7 +1098,6 @@ fn binding_pattern_should_settle_nothing() {
     let expected: Diagnostic = DiagnosticKind::CannotInfer {
         literal: Literal::None,
         binding: Some("x".to_string()),
-        ty: None,
         at: d.span(),
     }
     .into();

@@ -1001,7 +1001,6 @@ impl Checker<'_> {
         self.error(DiagnosticKind::CannotInfer {
             literal,
             binding,
-            ty: None,
             at: span,
         })
     }
