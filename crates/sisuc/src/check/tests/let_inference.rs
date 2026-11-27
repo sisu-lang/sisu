@@ -3058,11 +3058,67 @@ fn use_after_an_unknown_type_should_report_nothing() {
     );
     assert_eq!(errors[1].code(), Code::Mismatch);
     assert_eq!(at(conflict_src, errors[1].span()), (5, 12));
+
+    let partial_quiet_rows = [
+        (
+            "push of empty array after open-use E0050 reports no second E0050",
+            "fn main() {\n    let mut v = []\n    print(v[0].len())\n    v.push([])\n}\n",
+            (3, 11, "v[0]"),
+        ),
+        (
+            "nested open use after push of empty array reports no extra E0050",
+            "fn main() {\n    let mut v = []\n    print(v[0].len())\n    v.push([])\n    print(v[0][0].len())\n}\n",
+            (3, 11, "v[0]"),
+        ),
+        (
+            "assign Some(None) after open-use E0050 reports no second E0050",
+            "fn main() {\n    let mut x = None\n    print(x == None)\n    x = Some(None)\n}\n",
+            (3, 11, "x"),
+        ),
+    ];
+    for (row, src, pos) in partial_quiet_rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), Code::CannotInfer, "row `{row}`");
+        assert_eq!(
+            (at(src, errors[0].span()), &src[errors[0].span().range()]),
+            ((pos.0, pos.1), pos.2),
+            "row `{row}`"
+        );
+        assert!(errors[0].label().is_some(), "row `{row}`");
+        assert!(errors[0].help().is_some(), "row `{row}`");
+        assert!(errors[0].fixes().is_empty(), "row `{row}`");
+    }
+
+    // Partial settling then concrete push upgrades the first E0050 (passes before and after).
+    let partial_then_settle = "fn main() {\n    let mut v = []\n    print(v[0].len())\n    v.push([])\n    v[0].push(\"a\")\n}\n";
+    let (_, ds) = checked(partial_then_settle);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(
+        errors.len(),
+        1,
+        "partial settle then concrete push: {errors:?}"
+    );
+    assert_eq!(errors[0].code(), Code::CannotInfer);
+    assert_eq!(at(partial_then_settle, errors[0].span()), (3, 11));
+    assert_eq!(
+        fixes(partial_then_settle, errors[0]),
+        [(false, vec![(2, 14, "", ": [[string]]".to_string())])]
+    );
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "parameterized table covering occurs-check shapes across writes and generic calls"
+)]
 fn type_should_not_contain_itself() {
-    // GIVEN an open array unified with a type that contains its own element variable
+    // GIVEN an open array or optional unified with a type that contains its own variable
     // WHEN `sisu check` runs on each program
     // THEN each reports one E0032 at the argument or value with no cascading E0050
     with_prelude();
@@ -3110,7 +3166,7 @@ fn type_should_not_contain_itself() {
     .into();
     assert_eq!(d, &want, "assign wrapped should report TypeContainsItself");
 
-    // Additional occurs-check shapes: optional self-wrap, mutual arrays, and quiet repeat.
+    // Additional occurs-check shapes: optional wraps, mutual arrays, generic calls, and repeats.
     let extra_rows = [
         (
             "optional self-wrap reports TypeContainsItself",
@@ -3130,6 +3186,60 @@ fn type_should_not_contain_itself() {
             "v",
             (3, 12, "v"),
         ),
+        (
+            "optional assignment to array of self reports TypeContainsItself",
+            "fn main() {\n    let mut x = None\n    x = [x]\n    print(x)\n}\n",
+            "x",
+            (3, 9, "[x]"),
+        ),
+        (
+            "optional assignment to struct holding self reports TypeContainsItself",
+            "struct Box<T> {\n    val: T\n}\nfn main() {\n    let mut x = None\n    x = Box(val: x)\n    print(x)\n}\n",
+            "x",
+            (6, 9, "Box(val: x)"),
+        ),
+        (
+            "optional assignment to local array of self reports TypeContainsItself",
+            "fn main() {\n    let mut x = None\n    let v = [x]\n    x = v\n    print(x)\n}\n",
+            "x",
+            (4, 9, "v"),
+        ),
+        (
+            "nested optional assignment to Some array of self reports TypeContainsItself",
+            "fn main() {\n    let mut x = Some(None)\n    x = Some([x])\n    print(x)\n}\n",
+            "x",
+            (3, 9, "Some([x])"),
+        ),
+        (
+            "generic call array-then-bare cycle with later push reports TypeContainsItself",
+            "fn f<T>(a: [T], b: T) {}\nfn main() {\n    let mut v = []\n    f(v, v)\n    v.push(1)\n    print(v.len())\n}\n",
+            "v",
+            (4, 7, "v"),
+        ),
+        (
+            "generic call array-then-bare cycle reports TypeContainsItself",
+            "fn f<T>(a: [T], b: T) {}\nfn main() {\n    let v = []\n    f(v, v)\n    print(v.len())\n}\n",
+            "v",
+            (4, 7, "v"),
+        ),
+        (
+            "generic call bare-then-array cycle reports TypeContainsItself",
+            "fn f<T>(a: T, b: [T]) {}\nfn main() {\n    let x = []\n    f(x, x)\n    print(x.len())\n}\n",
+            "x",
+            (4, 10, "x"),
+        ),
+        (
+            "generic call optional-then-bare cycle reports TypeContainsItself",
+            "fn f<T>(a: T?, b: T) {}\nfn main() {\n    let x = None\n    f(x, x)\n    print(x)\n}\n",
+            "x",
+            (4, 7, "x"),
+        ),
+        (
+            "generic call mut array-then-bare cycle reports TypeContainsItself",
+            "fn f<T>(mut a: [T], mut b: T) {}\nfn main() {\n    let mut v = []\n    f(mut v, mut v)\n    print(v.len())\n}\n",
+            "v",
+            (4, 18, "v"),
+        ),
     ];
     for (row, src, name, pos) in extra_rows {
         let (_, ds) = checked(src);
@@ -3145,6 +3255,65 @@ fn type_should_not_contain_itself() {
         .into();
         assert_eq!(d, &want, "row `{row}`");
     }
+}
+
+#[test]
+fn open_use_on_compound_type_should_blame_unreported_local() {
+    // GIVEN a compound value holding two open locals where one already reported E0050
+    // WHEN a later open use reads the compound value
+    // THEN the second E0050 blames the unreported local rather than the already-reported one
+    with_prelude();
+
+    let src = "struct Pair<A, B> {\n    a: A\n    b: B\n}\nfn main() {\n    let v = []\n    let w = []\n    let p = Pair(a: v, b: w)\n    print(w[0].len())\n    let d: any Display = p\n    print(d)\n}\n";
+    let (_, ds) = checked(src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 2, "two open locals in Pair: {errors:?}");
+    let want_first: Diagnostic = DiagnosticKind::CannotInferAtUse {
+        expr: Some("w[0]".to_string()),
+        local: Some("w".to_string()),
+        help: Some(CannotInferUseHelp::Literal {
+            binding: "w".to_string(),
+            literal: Literal::EmptyArray,
+        }),
+        fix: None,
+        at: span_at(src, 9, 11, "w[0]"),
+    }
+    .into();
+    let want_second: Diagnostic = DiagnosticKind::CannotInferAtUse {
+        expr: Some("p".to_string()),
+        local: Some("v".to_string()),
+        help: Some(CannotInferUseHelp::Literal {
+            binding: "v".to_string(),
+            literal: Literal::EmptyArray,
+        }),
+        fix: None,
+        at: span_at(src, 10, 26, "p"),
+    }
+    .into();
+    assert_eq!(errors[0], &want_first);
+    assert_eq!(errors[1], &want_second);
+
+    // Two locals unified into one root stay quiet on the second use (passes before and after).
+    let unified_src = "fn main() {\n    let v = []\n    let w = []\n    let p = [v, w]\n    print(w[0].len())\n    let d: any Display = p\n    print(d)\n}\n";
+    let (_, ds) = checked(unified_src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "unified locals stay quiet: {errors:?}");
+    let want_unified: Diagnostic = DiagnosticKind::CannotInferAtUse {
+        expr: Some("w[0]".to_string()),
+        local: Some("v".to_string()),
+        help: Some(CannotInferUseHelp::Literal {
+            binding: "v".to_string(),
+            literal: Literal::EmptyArray,
+        }),
+        fix: None,
+        at: span_at(unified_src, 5, 11, "w[0]"),
+    }
+    .into();
+    assert_eq!(errors[0], &want_unified);
 }
 
 #[test]

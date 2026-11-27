@@ -5512,4 +5512,23 @@ mod tests {
         assert!(!table.reported_open(elem));
         assert!(table.holds_local_any(elem));
     }
+
+    #[test]
+    fn rollback_should_undo_reported_propagated_through_bind() {
+        let mut table = Table::default();
+        let outer = table.fresh(Kind::Any, at(0));
+        let inner = table.fresh(Kind::Any, at(1));
+        table.register_local(Type::array(outer), Symbol::intern("v"), at(0));
+        table.mark_reported(outer);
+        assert!(table.reported_open(outer));
+        assert!(!table.reported_open(inner));
+
+        let snap = table.snapshot();
+        assert!(table.unify_use(outer, Type::array(inner), at(2)).is_ok());
+        assert!(table.reported_open(inner));
+        table.rollback(snap);
+
+        assert!(!table.reported_open(inner));
+        assert!(table.reported_open(outer));
+    }
 }
