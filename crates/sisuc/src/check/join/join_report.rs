@@ -954,12 +954,13 @@ impl Checker<'_> {
             .chain(parts.iter().map(|&(at, _)| at))
             .collect();
         let uses = self.join_earlier_uses(members, &all_leaves, site.heading.whole);
-        let closed_int_beside_float =
-            matches!(site.form, JoinForm::Operator | JoinForm::Compound { .. })
-                && shown.len() == 2
-                && parts.is_empty()
-                && ((shown[0].ty == Type::I64 && shown[1].ty == Type::F64)
-                    || (shown[0].ty == Type::F64 && shown[1].ty == Type::I64));
+        let closed_int_beside_float = matches!(
+            site.form,
+            JoinForm::Operator | JoinForm::Compare | JoinForm::Compound { .. }
+        ) && shown.len() == 2
+            && parts.is_empty()
+            && ((shown[0].ty == Type::I64 && shown[1].ty == Type::F64)
+                || (shown[0].ty == Type::F64 && shown[1].ty == Type::I64));
         let mut integer_literal = None;
         let mut fix = fix;
         if closed_int_beside_float

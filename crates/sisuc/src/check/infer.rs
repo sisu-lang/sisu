@@ -287,6 +287,12 @@ enum Undo {
         was: Root,
         stamp: usize,
     },
+    /// `root` changed its earliest integer literal.
+    EarliestLiteral {
+        root: u32,
+        was: Option<LiteralCheck>,
+        stamp: usize,
+    },
 }
 
 /// A mark in the undo log and in the queue of ready checks.
@@ -869,14 +875,34 @@ impl Table {
             debug_assert!(false, "a literal check should wait for a variable");
             return;
         };
+        let root = self.find(id.0);
+        let known = self.sets.root(root);
         debug_assert!(
-            self.sets.root(self.find(id.0)).bound.is_none(),
+            known.bound.is_none(),
             "a literal check should wait for a variable with no type"
         );
         self.slots[id.0 as usize]
             .literals
             .push(LiteralEntry::Literal(check));
         self.record(Undo::Literal { at: id.0 });
+        let start = check.negated.unwrap_or(check.span).start();
+        if known
+            .earliest_literal
+            .is_none_or(|cur| start < cur.negated.unwrap_or(cur.span).start())
+        {
+            let stamp = self.sets.set_root(
+                root,
+                Root {
+                    earliest_literal: Some(check),
+                    ..known
+                },
+            );
+            self.record(Undo::EarliestLiteral {
+                root,
+                was: known.earliest_literal,
+                stamp,
+            });
+        }
     }
 
     /// Keeps a waiting E0042 check at `at` for unary `-` on the open `Int` variable `var`.
@@ -1122,6 +1148,14 @@ impl Table {
                 }
                 Undo::Conflict { root, was, stamp } => {
                     self.sets.restore_root(root, was, stamp);
+                }
+                Undo::EarliestLiteral { root, was, stamp } => {
+                    let known = self.sets.root(root);
+                    let root_was = Root {
+                        earliest_literal: was,
+                        ..known
+                    };
+                    self.sets.restore_root(root, root_was, stamp);
                 }
             }
         }
@@ -1829,6 +1863,7 @@ impl Table {
                 poisoned: was.poisoned || other.poisoned,
                 reported: was.reported || other.reported,
                 conflict: was.conflict.or(other.conflict),
+                earliest_literal: earlier_literal(was.earliest_literal, other.earliest_literal),
             },
         );
         self.swap_next(big, small);
@@ -2015,7 +2050,7 @@ impl Table {
     }
 
     /// Earliest integer literal of a closed `Int` local root that no earlier use settled or
-    /// narrowed. Used when an operator or compound assignment mixes that local with `f64`.
+    /// narrowed. Used when an operator, comparison, or compound assignment mixes it with `f64`.
     pub(super) fn closed_int_literal(&self, ty: Type) -> Option<LiteralCheck> {
         let TypeKind::Infer(id) = self.shallow(ty).kind() else {
             return None;
@@ -2029,24 +2064,9 @@ impl Table {
         {
             return None;
         }
-        let mut at_node = root;
-        let mut earliest: Option<LiteralCheck> = None;
-        loop {
-            #[cfg(test)]
-            CLOSED_INT_LITERAL_STEPS.set(CLOSED_INT_LITERAL_STEPS.get() + 1);
-            for &entry in &self.slots[at_node as usize].literals {
-                if let LiteralEntry::Literal(check) = entry {
-                    let start = check.negated.unwrap_or(check.span).start();
-                    if earliest.is_none_or(|cur| start < cur.negated.unwrap_or(cur.span).start()) {
-                        earliest = Some(check);
-                    }
-                }
-            }
-            at_node = self.slots[at_node as usize].next;
-            if at_node == root {
-                return earliest;
-            }
-        }
+        #[cfg(test)]
+        CLOSED_INT_LITERAL_STEPS.set(CLOSED_INT_LITERAL_STEPS.get() + 1);
+        known.earliest_literal
     }
 
     /// The conflict record index of `root`, if its uses have already disagreed.
@@ -2496,6 +2516,23 @@ impl Table {
             }
         }
         None
+    }
+}
+
+/// The earlier of `a` and `b` by source start offset, including any leading `-`.
+fn earlier_literal(a: Option<LiteralCheck>, b: Option<LiteralCheck>) -> Option<LiteralCheck> {
+    match (a, b) {
+        (Some(left), Some(right)) => {
+            let left_start = left.negated.unwrap_or(left.span).start();
+            let right_start = right.negated.unwrap_or(right.span).start();
+            if right_start < left_start {
+                Some(right)
+            } else {
+                Some(left)
+            }
+        }
+        (Some(one), None) | (None, Some(one)) => Some(one),
+        (None, None) => None,
     }
 }
 
@@ -5644,5 +5681,48 @@ mod tests {
         };
         let (a, b, c) = (measure(40), measure(80), measure(120));
         crate::mir::tests::assert_near_linear_for("closed_int_literal steps: ", a, b, c);
+    }
+
+    #[test]
+    fn rollback_should_undo_earliest_literal() {
+        let mut table = Table::default();
+        let mark = table.enter_close();
+        let local = table.fresh(Kind::Int, at(10));
+        table.register_local(local, Symbol::intern("n"), at(10));
+        table.close_held(mark);
+        assert_eq!(table.closed_int_literal(local), None);
+
+        // Adding a literal inside a snapshot restores `None` on rollback.
+        let s1 = table.snapshot();
+        table.literal(local, literal(at(20), 5));
+        assert_eq!(
+            table.closed_int_literal(local).map(|c| c.span),
+            Some(at(20))
+        );
+        table.rollback(s1);
+        assert_eq!(table.closed_int_literal(local), None);
+
+        // Adding an earlier literal on the same root restores the previous one on rollback.
+        table.literal(local, literal(at(20), 5));
+        let s2 = table.snapshot();
+        table.literal(local, literal(at(5), 1));
+        assert_eq!(table.closed_int_literal(local).map(|c| c.span), Some(at(5)));
+        table.rollback(s2);
+        assert_eq!(
+            table.closed_int_literal(local).map(|c| c.span),
+            Some(at(20))
+        );
+
+        // Unioning with a root that holds an earlier literal restores the old earliest on rollback.
+        let other = table.fresh(Kind::Int, at(2));
+        table.literal(other, literal(at(2), 9));
+        let s3 = table.snapshot();
+        assert!(table.unify(local, other).is_some());
+        assert_eq!(table.closed_int_literal(local).map(|c| c.span), Some(at(2)));
+        table.rollback(s3);
+        assert_eq!(
+            table.closed_int_literal(local).map(|c| c.span),
+            Some(at(20))
+        );
     }
 }

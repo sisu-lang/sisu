@@ -9,7 +9,7 @@
 
 use std::cell::Cell;
 
-use super::Kind;
+use super::{Kind, LiteralCheck};
 use crate::tir::Type;
 
 /// What is known of the set of variables that one root stands for.
@@ -27,6 +27,8 @@ pub(super) struct Root {
     pub(super) reported: bool,
     /// Index into `TableState::use_conflicts` after uses of this root disagreed.
     pub(super) conflict: Option<u32>,
+    /// Earliest integer literal attached to this set in source order, if any.
+    pub(super) earliest_literal: Option<LiteralCheck>,
 }
 
 #[derive(Default)]
@@ -56,6 +58,7 @@ impl Sets {
             poisoned: false,
             reported: false,
             conflict: None,
+            earliest_literal: None,
         });
         self.stamps.push();
         id
