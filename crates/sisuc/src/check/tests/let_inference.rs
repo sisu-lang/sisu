@@ -3317,7 +3317,7 @@ fn open_use_on_compound_type_should_blame_unreported_local() {
 }
 
 #[test]
-fn open_use_edge_cases_should_match_diagnostic_structure() {
+fn open_use_should_report_earliest_local_and_upgrade_fix() {
     // GIVEN open-use edge cases: shared locals, generic call wait, and pattern bindings
     // WHEN `sisu check` runs on each program
     // THEN each reports one E0050 with exact structural fields and no broken fix

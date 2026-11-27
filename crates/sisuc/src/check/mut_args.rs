@@ -748,6 +748,11 @@ impl Checker<'_> {
         }
         if !self.bind_param(call, pattern, have, arg.value.span) {
             let want = self.printed(&call.bindings, pattern);
+            if let Some(reported) =
+                self.report_occurs_conflict(arg.value.span, want, place.raw_ty.unwrap_or(have))
+            {
+                return mark((Err(Poisoned::untyped(reported)), true));
+            }
             let reported = self.report_mut_type(&arg.value, &shape, (site, at), (want, pattern));
             return mark((Err(Poisoned::untyped(reported)), true));
         }

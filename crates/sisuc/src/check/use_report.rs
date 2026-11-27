@@ -287,14 +287,8 @@ impl Checker<'_> {
         {
             return Some(reported);
         }
-        if let Some(root) = self.table.find_occurs_var(want_side, got_side) {
-            if self.table.is_root_poisoned(root) {
-                return Some(self.proof(at)); // proof: quiet reader after occurs error
-            }
-            let name = self.table.root_owner(root).map(|o| o.name.to_string());
-            self.table.poison(want_side);
-            self.table.poison(got_side);
-            return Some(self.error(DiagnosticKind::TypeContainsItself { name, at }));
+        if let Some(reported) = self.report_occurs_conflict(at, want_side, got_side) {
+            return Some(reported);
         }
         if self.table.first_conflict_in(want_side).is_some()
             || self.table.first_conflict_in(got_side).is_some()
@@ -304,6 +298,42 @@ impl Checker<'_> {
         None
     }
 
+    /// Reports E0032 `TypeContainsItself` at `at` when pairing `want_side` with `got_side` fails
+    /// the occurs check, including across one automatic optional wrap on `want_side`.
+    pub(super) fn report_occurs_conflict(
+        &mut self,
+        at: Span,
+        want_side: Type,
+        got_side: Type,
+    ) -> Option<Reported> {
+        let root = self
+            .table
+            .find_occurs_var(want_side, got_side)
+            .or_else(|| {
+                let mut w = want_side;
+                let mut g = got_side;
+                while let (Some(w_in), Some(g_in)) = (
+                    self.table.peel_optional_raw(w),
+                    self.table.peel_optional_raw(g),
+                ) {
+                    w = w_in;
+                    g = g_in;
+                }
+                let peeled = self.table.peel_optional_raw(w)?;
+                if matches!(self.table.resolve(g).kind(), TypeKind::Optional(_)) {
+                    return None;
+                }
+                self.table.find_occurs_var(peeled, g)
+            })?;
+        if self.table.is_root_poisoned(root) {
+            return Some(self.proof(at)); // proof: quiet reader after occurs error
+        }
+        let name = self.table.root_owner(root).map(|o| o.name.to_string());
+        self.table.poison(want_side);
+        self.table.poison(got_side);
+        Some(self.error(DiagnosticKind::TypeContainsItself { name, at }))
+    }
+
     /// Reports E0050 at `at` for a use that needs the type of an open `Any` value at once, or
     /// stays quiet when already reported. Marks open `Any` roots reported without poisoning them,
     /// so later settling uses can still settle the local and add an unsafe fix.
@@ -311,9 +341,10 @@ impl Checker<'_> {
         if self.table.reported_open(ty) {
             return self.proof(at); // proof: quiet reader
         }
-        self.table.mark_reported(ty);
         let expr = self.source.quote(at);
-        if let Some((_, owner)) = self.table.first_open_any_owner(ty) {
+        let owner = self.table.first_open_any_owner(ty);
+        self.table.mark_reported(ty);
+        if let Some((_, owner)) = owner {
             let let_info = self.table_state.local_lets.get(&owner.decl).cloned();
             let help = let_info.as_ref().map(|info| match info.literal {
                 Some(literal) => CannotInferUseHelp::Literal {

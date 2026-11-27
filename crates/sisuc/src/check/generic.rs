@@ -2632,16 +2632,22 @@ impl Checker<'_> {
             }
             // Unifies the parts of the split member `i` with the variables of the parameters in
             // `ks`. A place that is not split does this at its next join.
-            let link = |c: &mut Self, i: usize, ks: &[usize]| {
+            let link = |c: &mut Self, i: usize, ks: &[usize]| -> (bool, Option<Reported>) {
                 let mut linked = true;
+                let mut occurs = None;
                 for &k in ks {
                     let part = *parts
                         .get(&(i, k))
                         .expect("a split member should have its part");
                     let now = c.table.resolve(listed(found[k]));
-                    linked &= c.unify(now, part);
+                    if !c.unify(now, part) {
+                        linked = false;
+                        if occurs.is_none() {
+                            occurs = c.report_occurs_conflict(args[i].value.span, now, part);
+                        }
+                    }
                 }
-                linked
+                (linked, occurs)
             };
             // The closed call checks a bound of `T` before its join (Q22): E0154 at a member that
             // breaks it poisons the call, and the join adds no conflict. A bound of each parameter
@@ -2816,7 +2822,13 @@ impl Checker<'_> {
                     Ok(ty) => {
                         if !self.unify(var, ty) {
                             // The join of an earlier parameter bound it through a shared argument.
-                            failed.get_or_insert_with(|| self.proof(first)); // proof: quiet reader
+                            if let Some(reported) = self.report_occurs_conflict(first, var, ty) {
+                                self.table.poison(var);
+                                quiet.push(t);
+                                failed.get_or_insert(reported);
+                            } else {
+                                failed.get_or_insert_with(|| self.proof(first)); // proof: quiet reader
+                            }
                         }
                         // A nested join knows only now whether its value is a valueless `if`.
                         for (m, &i) in members.iter_mut().zip(&of) {
@@ -2829,8 +2841,10 @@ impl Checker<'_> {
                         // A member that went back to its place unified each part there.
                         for (m, &i) in members.iter().zip(&of).filter(|&(_, &i)| split[i]) {
                             let ks = std::mem::take(&mut pending[i]);
-                            if matches!(m.at, Place::Split { .. }) {
-                                link(self, i, &ks);
+                            if matches!(m.at, Place::Split { .. })
+                                && let (_, Some(reported)) = link(self, i, &ks)
+                            {
+                                failed.get_or_insert(reported);
                             }
                         }
                         // shortcut: a parameter whose closed join wraps a member is closed only,
@@ -2865,8 +2879,8 @@ impl Checker<'_> {
                 let pending = std::mem::take(&mut pending[i]);
                 // The first time, a split member links each part, which can bind a later one.
                 let all = split_here && !std::mem::replace(&mut linked_all[i], true);
-                let linked = match (split_here, all) {
-                    (false, _) => true,
+                let (linked, link_occurs) = match (split_here, all) {
+                    (false, _) => (true, None),
                     (true, false) => link(self, i, &pending),
                     (true, true) => {
                         let decided = (index.everywhere[i].iter()).filter(|&&k| index.decided[k]);
@@ -2875,7 +2889,18 @@ impl Checker<'_> {
                 };
                 let unified = self.unify(filled, ty);
                 if !(linked && unified) {
-                    failed.get_or_insert_with(|| self.proof(at)); // proof: quiet reader
+                    let occurs = link_occurs.or_else(|| {
+                        (!unified)
+                            .then(|| self.report_occurs_conflict(at, filled, ty))
+                            .flatten()
+                    });
+                    if let Some(reported) = occurs {
+                        self.table.poison(var);
+                        quiet.push(t);
+                        failed.get_or_insert(reported);
+                    } else {
+                        failed.get_or_insert_with(|| self.proof(at)); // proof: quiet reader
+                    }
                 }
                 if !split_here || all {
                     bound_early |= (index.everywhere[i].iter()).any(|&k| {
