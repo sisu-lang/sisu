@@ -3455,3 +3455,254 @@ fn open_use_should_report_earliest_local_and_upgrade_fix() {
     .into();
     assert_eq!(errors[0], &want);
 }
+
+#[test]
+fn literal_should_not_fit_the_type_a_use_gives() {
+    // GIVEN an open integer local whose literal does not fit the `u8` a later use gives
+    // WHEN `sisu check` runs on each program
+    // THEN each reports one E0040 or E0042 at the literal with a second label at the use.
+    //      Direct and join-local literals keep no second label.
+    with_prelude();
+
+    let rows = [
+        (
+            "typed let settles out-of-range local literal",
+            "fn main() {\n    let n = 300\n    let b: u8 = n\n    print(b)\n}\n",
+            Code::IntegerDoesNotFit,
+            (2, 13, "300"),
+            vec![(3, 17)],
+        ),
+        (
+            "typed let settles negative local literal to u8",
+            "fn main() {\n    let n = -5\n    let b: u8 = n\n    print(b)\n}\n",
+            Code::NegatedU8,
+            (2, 13, "-5"),
+            vec![(3, 17)],
+        ),
+        (
+            "typed let settles large negative local literal once",
+            "fn main() {\n    let n = -300\n    let b: u8 = n\n    print(b)\n}\n",
+            Code::NegatedU8,
+            (2, 13, "-300"),
+            vec![(3, 17)],
+        ),
+        (
+            "element read settles out-of-range array literal",
+            "fn main() {\n    let mut v = [300]\n    let b: u8 = v[0]\n    print(b)\n    print(v.len())\n}\n",
+            Code::IntegerDoesNotFit,
+            (2, 18, "300"),
+            vec![(3, 17)],
+        ),
+        (
+            "addition settles out-of-range local literal",
+            "fn main() {\n    let n = 300\n    let a: u8 = 1\n    print(n + a)\n}\n",
+            Code::IntegerDoesNotFit,
+            (2, 13, "300"),
+            vec![(4, 15)],
+        ),
+        (
+            "equality settles out-of-range local literal",
+            "fn main() {\n    let n = 300\n    let a: u8 = 1\n    print(n == a)\n}\n",
+            Code::IntegerDoesNotFit,
+            (2, 13, "300"),
+            vec![(4, 16)],
+        ),
+        (
+            "typed let over addition settles out-of-range local literal",
+            "fn main() {\n    let n = 300\n    let b: u8 = n + 1\n    print(b)\n}\n",
+            Code::IntegerDoesNotFit,
+            (2, 13, "300"),
+            vec![(3, 17)],
+        ),
+        (
+            "direct typed let keeps no second label",
+            "fn main() {\n    let b: u8 = 300\n    print(b)\n}\n",
+            Code::IntegerDoesNotFit,
+            (2, 17, "300"),
+            vec![],
+        ),
+        (
+            "non-local array join literal keeps no second label",
+            "fn main() {\n    let a: u8 = 1\n    let xs = [a, 300]\n    print(xs.len())\n}\n",
+            Code::IntegerDoesNotFit,
+            (3, 18, "300"),
+            vec![],
+        ),
+    ];
+    for (row, src, code, pos, secondary) in rows {
+        diagnostic_row(row, src, code, pos, &secondary);
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "parameterized table covering closed-int float joins, syntax edges, and negative cases"
+)]
+fn float_beside_a_closed_int_should_name_the_literal() {
+    // GIVEN an operator or compound assignment mixing an `f64` and a closed integer literal local
+    // WHEN `sisu check` runs on each program
+    // THEN it labels the literal and offers an unsafe float fix for plain decimal literals only
+    with_prelude();
+
+    let fix_rows = [
+        (
+            "compound assignment adds float to closed zero",
+            "fn main() {\n    let xs: [f64] = [1.5, 2.5]\n    let mut sum = 0\n    for x in xs {\n        sum += x\n    }\n    print(sum)\n}\n",
+            (5, 13, "+="),
+            vec![(3, 19), (5, 9), (5, 16)],
+            (3, 19, "0", "0.0"),
+        ),
+        (
+            "addition with closed zero on left",
+            "fn main() {\n    let n = 0\n    let x: f64 = 1.5\n    print(n + x)\n}\n",
+            (4, 13, "+"),
+            vec![(2, 13), (4, 11), (4, 15)],
+            (2, 13, "0", "0.0"),
+        ),
+        (
+            "addition with closed zero on right",
+            "fn main() {\n    let n = 0\n    let x: f64 = 1.5\n    print(x + n)\n}\n",
+            (4, 13, "+"),
+            vec![(2, 13), (4, 11), (4, 15)],
+            (2, 13, "0", "0.0"),
+        ),
+        (
+            "compound assignment with non-zero decimal literal",
+            "fn main() {\n    let mut sum = 42\n    let x: f64 = 1.5\n    sum += x\n    print(sum)\n}\n",
+            (4, 9, "+="),
+            vec![(2, 19), (4, 5), (4, 12)],
+            (2, 19, "42", "42.0"),
+        ),
+        (
+            "decimal literal with digit separator",
+            "fn main() {\n    let n = 1_000\n    print(n + 1.5)\n}\n",
+            (3, 13, "+"),
+            vec![(2, 13), (3, 11), (3, 15)],
+            (2, 13, "1_000", "1_000.0"),
+        ),
+        (
+            "negative decimal literal",
+            "fn main() {\n    let n = -5\n    print(n + 1.5)\n}\n",
+            (3, 13, "+"),
+            vec![(2, 13), (3, 11), (3, 15)],
+            (2, 13, "-5", "-5.0"),
+        ),
+    ];
+    for (row, src, pos, secondary, edit) in fix_rows {
+        let d = diagnostic_row(row, src, Code::Mismatch, pos, &secondary);
+        assert_eq!(
+            fixes(src, &d),
+            [(false, vec![(edit.0, edit.1, edit.2, edit.3.to_string())])],
+            "row `{row}`"
+        );
+        let fixed = applied(src, &d);
+        let (_, ds) = checked(&fixed);
+        let errors: Vec<_> = ds
+            .iter()
+            .filter(|diag| diag.code().severity() == Severity::Error)
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "row `{row}` fix should check cleanly:\n{fixed}\n{errors:?}"
+        );
+    }
+
+    let no_fix_literal_rows = [
+        (
+            "hex literal labels literal with no float fix",
+            "fn main() {\n    let n = 0xff\n    print(n + 1.5)\n}\n",
+            (3, 13, "+"),
+            vec![(2, 13), (3, 11), (3, 15)],
+        ),
+        (
+            "binary literal labels literal with no float fix",
+            "fn main() {\n    let n = 0b1010\n    print(n + 1.5)\n}\n",
+            (3, 13, "+"),
+            vec![(2, 13), (3, 11), (3, 15)],
+        ),
+        (
+            "octal literal labels literal with no float fix",
+            "fn main() {\n    let n = 0o77\n    print(n + 1.5)\n}\n",
+            (3, 13, "+"),
+            vec![(2, 13), (3, 11), (3, 15)],
+        ),
+    ];
+    for (row, src, pos, secondary) in no_fix_literal_rows {
+        let d = diagnostic_row(row, src, Code::Mismatch, pos, &secondary);
+        assert!(d.fixes().is_empty(), "row `{row}` should offer no fix");
+    }
+
+    let unchanged_rows = [
+        (
+            "typed i64 local gets no literal label or fix",
+            "fn main() {\n    let mut sum: i64 = 0\n    let x: f64 = 1.5\n    sum += x\n    print(sum)\n}\n",
+            (4, 9, "+="),
+            vec![(4, 5), (4, 12)],
+        ),
+        (
+            "non-literal initializer gets no literal label or fix",
+            "fn count() -> i64 {\n    0\n}\nfn main() {\n    let mut sum = count()\n    let x: f64 = 1.5\n    sum += x\n    print(sum)\n}\n",
+            (7, 9, "+="),
+            vec![(7, 5), (7, 12)],
+        ),
+    ];
+    for (row, src, pos, secondary) in unchanged_rows {
+        let d = diagnostic_row(row, src, Code::Mismatch, pos, &secondary);
+        assert!(d.fixes().is_empty(), "row `{row}` should offer no fix");
+    }
+
+    // A required `f64` keeps the directed E0032 and its `f64(n)` conversion fix.
+    let required_src =
+        "fn main() {\n    let n = 7\n    print(n / 2)\n    let f: f64 = n\n    print(f)\n}\n";
+    let d = diagnostic(required_src, Code::Mismatch, (4, 18, "n"), &[(4, 12)]);
+    assert_eq!(
+        fixes(required_src, &d),
+        [(
+            false,
+            vec![
+                (4, 18, "", "f64(".to_string()),
+                (4, 19, "", ")".to_string())
+            ]
+        )]
+    );
+}
+
+#[test]
+fn negation_should_wait_for_the_type() {
+    // GIVEN unary `-` on an open integer local later settled to `u8`
+    // WHEN `sisu check` runs on each program
+    // THEN each reports one E0042 at `-n` with a second label at the settling use.
+    //      Direct unsigned negation keeps no second label.
+    with_prelude();
+
+    let rows = [
+        (
+            "typed let settles negated open local to u8",
+            "fn main() {\n    let n = 5\n    let m = -n\n    print(m)\n    let b: u8 = n\n    print(b)\n}\n",
+            (3, 13, "-n"),
+            vec![(5, 17)],
+        ),
+        (
+            "typed let on result settles negated open local to u8",
+            "fn main() {\n    let n = 5\n    let m = -n\n    let b: u8 = m\n    print(b)\n}\n",
+            (3, 13, "-n"),
+            vec![(4, 17)],
+        ),
+        (
+            "equality settles negated open local to u8",
+            "fn main() {\n    let n = 5\n    let m = -n\n    print(m)\n    let a: u8 = 1\n    print(n == a)\n}\n",
+            (3, 13, "-n"),
+            vec![(6, 16)],
+        ),
+        (
+            "direct unsigned negation keeps no second label",
+            "fn main() {\n    let a: u8 = 5\n    let m = -a\n    print(m)\n}\n",
+            (3, 13, "-a"),
+            vec![],
+        ),
+    ];
+    for (row, src, pos, secondary) in rows {
+        diagnostic_row(row, src, Code::NegatedU8, pos, &secondary);
+    }
+}
