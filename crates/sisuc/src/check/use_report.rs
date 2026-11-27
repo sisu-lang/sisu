@@ -12,8 +12,9 @@ use std::cell::Cell;
 use rustc_hash::FxHashSet;
 
 use super::Checker;
-use super::join::{JoinMember, member_type};
+use super::join::{JoinMember, Place};
 use super::reports::Reported;
+use crate::conformance::ensure_stack;
 use crate::diagnostic::{Code, Diagnostic, DiagnosticKind};
 use crate::source::Span;
 use crate::symbol::Symbol;
@@ -31,25 +32,12 @@ pub(super) struct UseConflictRecord {
     pub(super) at: Span,
     pub(super) ty: String,
     pub(super) others: Vec<(Span, String)>,
+    pub(super) seen: FxHashSet<String>,
+    pub(super) diag_idx: usize,
+    pub(super) emitted_others: usize,
 }
 
 impl UseConflictRecord {
-    fn has_type(&self, ty: &str) -> bool {
-        #[cfg(test)]
-        CONFLICT_APPEND_WORK.set(CONFLICT_APPEND_WORK.get() + 1);
-        if self.ty == ty {
-            return true;
-        }
-        for (_, other) in &self.others {
-            #[cfg(test)]
-            CONFLICT_APPEND_WORK.set(CONFLICT_APPEND_WORK.get() + 1);
-            if other == ty {
-                return true;
-            }
-        }
-        false
-    }
-
     fn to_diagnostic(&self) -> Diagnostic {
         #[cfg(test)]
         CONFLICT_APPEND_WORK.set(CONFLICT_APPEND_WORK.get() + self.others.len());
@@ -58,6 +46,18 @@ impl UseConflictRecord {
             at: self.at,
             ty: self.ty.clone(),
             others: self.others.clone(),
+        }
+        .into()
+    }
+
+    fn into_diagnostic(self) -> Diagnostic {
+        #[cfg(test)]
+        CONFLICT_APPEND_WORK.set(CONFLICT_APPEND_WORK.get() + self.others.len());
+        DiagnosticKind::UsesDisagree {
+            name: self.name.to_string(),
+            at: self.at,
+            ty: self.ty,
+            others: self.others,
         }
         .into()
     }
@@ -70,6 +70,18 @@ pub(super) struct WriteTarget {
     pub(super) raw_ty: Type,
     pub(super) expr_span: Span,
     pub(super) value_span: Span,
+    /// Number of `Some(...)` wrappers stripped past `raw_ty` when peeling crossed a bound root.
+    pub(super) wrap_depth: usize,
+}
+
+impl WriteTarget {
+    /// Wraps `ty` in `Optional` `wrap_depth` times so inner `Some(...)` mismatches match `raw_ty`.
+    pub(super) fn wrap(self, mut ty: Type) -> Type {
+        for _ in 0..self.wrap_depth {
+            ty = Type::optional(ty);
+        }
+        ty
+    }
 }
 
 impl Checker<'_> {
@@ -88,6 +100,22 @@ impl Checker<'_> {
             raw_ty,
             expr_span,
             value_span,
+            wrap_depth: 0,
+        });
+        true
+    }
+
+    /// Pushes an inner `Some(...)` write target that keeps the enclosing root and increments
+    /// `wrap_depth`.
+    pub(super) fn push_wrapped_write_target(
+        &mut self,
+        target: WriteTarget,
+        expr_span: Span,
+    ) -> bool {
+        self.table_state.write_targets.push(WriteTarget {
+            expr_span,
+            wrap_depth: target.wrap_depth + 1,
+            ..target
         });
         true
     }
@@ -126,26 +154,88 @@ impl Checker<'_> {
                 .value
                 .as_deref()
                 .and_then(|value| self.raw_expr_type(value)),
-            ExprKind::Field { base, index } => {
-                self.raw_expr_type(base).and_then(|ty| match ty.kind() {
-                    TypeKind::Class(id, args) => self.classes[id.0].fields[*index]
+            ExprKind::Field { base, index } => self.raw_expr_type(base).and_then(|ty| {
+                if let TypeKind::Class(id, args) = self.table.shallow(ty).kind() {
+                    self.classes[id.0].fields[*index]
                         .ty
-                        .map(|field_ty| field_ty.subst(args.get())),
-                    _ => None,
-                })
-            }
-            ExprKind::StructField { base, index } => {
-                self.raw_expr_type(base).and_then(|ty| match ty.kind() {
-                    TypeKind::Struct(id, args) => self.structs[id.0].fields[*index]
+                        .map(|field_ty| field_ty.subst(args.get()))
+                } else {
+                    None
+                }
+            }),
+            ExprKind::StructField { base, index } => self.raw_expr_type(base).and_then(|ty| {
+                if let TypeKind::Struct(id, args) = self.table.shallow(ty).kind() {
+                    self.structs[id.0].fields[*index]
                         .ty
-                        .map(|field_ty| field_ty.subst(args.get())),
-                    _ => None,
-                })
-            }
-            _ => None,
+                        .map(|field_ty| field_ty.subst(args.get()))
+                } else {
+                    None
+                }
+            }),
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::None
+            | ExprKind::Unit
+            | ExprKind::Call { .. }
+            | ExprKind::InterfaceCall { .. }
+            | ExprKind::New { .. }
+            | ExprKind::Variant { .. }
+            | ExprKind::Struct { .. }
+            | ExprKind::ToAny(_)
+            | ExprKind::DynCall { .. }
+            | ExprKind::Convert(_)
+            | ExprKind::Print { .. }
+            | ExprKind::Dbg { .. }
+            | ExprKind::Panic(_)
+            | ExprKind::ReadLine
+            | ExprKind::ArrayLit(_)
+            | ExprKind::ArrayFill { .. }
+            | ExprKind::Slice { .. }
+            | ExprKind::Len(_)
+            | ExprKind::Chars(_)
+            | ExprKind::Bytes(_)
+            | ExprKind::Words(_)
+            | ExprKind::FromChars(_)
+            | ExprKind::Math { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::Interpolate { .. }
+            | ExprKind::Concat { .. }
+            | ExprKind::Compare { .. }
+            | ExprKind::Equal { .. }
+            | ExprKind::Is { .. }
+            | ExprKind::If { .. }
+            | ExprKind::IfSome { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Loop { .. }
+            | ExprKind::Break { .. }
+            | ExprKind::Continue { .. }
+            | ExprKind::Return(_)
+            | ExprKind::MutCall { .. } => None,
         };
         ty.filter(|ty| ty.holds_infer())
             .or_else(|| e.ty.holds_infer().then_some(e.ty))
+    }
+
+    /// Reports a `UsesDisagree` conflict for a checked write target, applying any stripped `Some`
+    /// wrap depth before calling `try_report_use_conflict`.
+    pub(super) fn try_report_write_use_conflict(
+        &mut self,
+        at: Span,
+        write_target: Option<WriteTarget>,
+        raw_got: Option<Type>,
+        got: Type,
+        want: Type,
+    ) -> Option<Reported> {
+        let raw_want = write_target.map(|wt| wt.raw_ty);
+        let (got, raw_got, want) = match write_target {
+            Some(wt) => (wt.wrap(got), raw_got.map(|t| wt.wrap(t)), wt.wrap(want)),
+            None => (got, raw_got, want),
+        };
+        self.try_report_use_conflict(at, raw_got, raw_want, got, want)
     }
 
     /// Reports a `UsesDisagree` conflict (or appends to an existing one) when `raw_got` and
@@ -188,7 +278,7 @@ impl Checker<'_> {
     }
 
     /// Emits a new `UsesDisagree` diagnostic for `root` or appends `(at, new_part_ty)` to its
-    /// existing diagnostic.
+    /// existing record, flushed once when `with_table` finishes.
     pub(super) fn record_or_append_conflict(
         &mut self,
         root: u32,
@@ -206,18 +296,14 @@ impl Checker<'_> {
         }
         let new_name = self.type_name(new_whole_ty);
         if let Some(id) = self.table.root_conflict(root) {
-            let record = &mut self.table_state.use_conflicts[id as usize];
-            if !record.has_type(&new_name) {
+            #[cfg(test)]
+            CONFLICT_APPEND_WORK.set(CONFLICT_APPEND_WORK.get() + 1);
+            let idx = id as usize;
+            let record = &mut self.table_state.use_conflicts[idx];
+            if !record.seen.contains(&new_name) {
+                record.seen.insert(new_name.clone());
                 record.others.push((at, new_name));
-                let updated = record.to_diagnostic();
-                let target_span = record.at;
-                if let Some(idx) = self
-                    .diagnostics
-                    .iter()
-                    .rposition(|d| d.code() == Code::Mismatch && d.span() == target_span)
-                {
-                    self.diagnostics.rewrite(idx, updated);
-                }
+                self.table_state.conflict_appends.push(idx);
             }
             return Some(self.proof(at)); // proof: merged into existing UsesDisagree
         }
@@ -227,11 +313,18 @@ impl Checker<'_> {
             return None;
         }
         let first_name = self.type_name(first_whole_ty);
+        let mut seen = FxHashSet::default();
+        seen.insert(new_name.clone());
+        seen.insert(first_name.clone());
+        let diag_idx = self.diagnostics.len();
         let record = UseConflictRecord {
             name: owner.name,
             at,
             ty: new_name,
             others: vec![(first_at, first_name)],
+            seen,
+            diag_idx,
+            emitted_others: 1,
         };
         let reported = self.diagnostics.error(record.to_diagnostic());
         let id = u32::try_from(self.table_state.use_conflicts.len())
@@ -239,6 +332,31 @@ impl Checker<'_> {
         self.table_state.use_conflicts.push(record);
         self.table.set_conflict(root, id);
         Some(reported)
+    }
+
+    /// Rewrites each `UsesDisagree` diagnostic that received later labels, once per conflict.
+    pub(super) fn flush_use_conflicts(&mut self) {
+        let records = std::mem::take(&mut self.table_state.use_conflicts);
+        self.table_state.conflict_appends.clear();
+        for record in records {
+            if record.others.len() <= record.emitted_others {
+                continue;
+            }
+            let idx = if self
+                .diagnostics
+                .get(record.diag_idx)
+                .is_some_and(|d| d.code() == Code::Mismatch && d.span() == record.at)
+            {
+                Some(record.diag_idx)
+            } else {
+                self.diagnostics
+                    .iter()
+                    .rposition(|d| d.code() == Code::Mismatch && d.span() == record.at)
+            };
+            if let Some(idx) = idx {
+                self.diagnostics.rewrite(idx, record.into_diagnostic());
+            }
+        }
     }
 
     /// Earlier settling uses of open locals named by `members` that occur before `whole` and do
@@ -267,29 +385,132 @@ impl Checker<'_> {
         out
     }
 
-    /// Suppresses a join conflict when a member already holds a conflicted local root, appending
-    /// any new concrete sibling type to that local's existing diagnostic.
+    /// Recovers the concrete type of a join member, looking through nested `Member`-checked array
+    /// and `Some` literals whose own `ty` holds an unsettled element variable.
+    fn member_concrete_type(&self, e: &tir::Expr) -> Option<Type> {
+        let ty = self.table.default_open(e.ty);
+        if !ty.holds_infer() {
+            return Some(ty);
+        }
+        ensure_stack(|| match &e.kind {
+            ExprKind::Block(block) => block
+                .value
+                .as_deref()
+                .and_then(|value| self.member_concrete_type(value)),
+            ExprKind::Wrap(inner) => self.member_concrete_type(inner).map(Type::optional),
+            ExprKind::ArrayLit(elements) => {
+                let first = elements.first()?;
+                let elem = self.member_concrete_type(first)?;
+                if elements
+                    .iter()
+                    .skip(1)
+                    .all(|el| self.member_concrete_type(el) == Some(elem))
+                {
+                    Some(Type::array(elem))
+                } else {
+                    None
+                }
+            }
+            ExprKind::ArrayFill { value, .. } => self.member_concrete_type(value).map(Type::array),
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::None
+            | ExprKind::Unit
+            | ExprKind::Local(_)
+            | ExprKind::Call { .. }
+            | ExprKind::InterfaceCall { .. }
+            | ExprKind::New { .. }
+            | ExprKind::Variant { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Struct { .. }
+            | ExprKind::StructField { .. }
+            | ExprKind::ToAny(_)
+            | ExprKind::DynCall { .. }
+            | ExprKind::Convert(_)
+            | ExprKind::Print { .. }
+            | ExprKind::Dbg { .. }
+            | ExprKind::Panic(_)
+            | ExprKind::ReadLine
+            | ExprKind::Index { .. }
+            | ExprKind::Slice { .. }
+            | ExprKind::Len(_)
+            | ExprKind::Chars(_)
+            | ExprKind::Bytes(_)
+            | ExprKind::Words(_)
+            | ExprKind::FromChars(_)
+            | ExprKind::Math { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::Interpolate { .. }
+            | ExprKind::Concat { .. }
+            | ExprKind::Compare { .. }
+            | ExprKind::Equal { .. }
+            | ExprKind::Is { .. }
+            | ExprKind::If { .. }
+            | ExprKind::IfSome { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Loop { .. }
+            | ExprKind::Break { .. }
+            | ExprKind::Continue { .. }
+            | ExprKind::Return(_)
+            | ExprKind::MutCall { .. } => None,
+        })
+    }
+
+    /// Suppresses a join conflict when a member already holds a conflicted local root. Appends
+    /// each new concrete sibling part that matches that root.
     pub(super) fn suppress_conflicted_join(
         &mut self,
         members: &[JoinMember<'_>],
     ) -> Option<Reported> {
-        let (ci, root) = members.iter().enumerate().find_map(|(i, member)| {
+        let (ci, ci_raw_ty, root) = members.iter().enumerate().find_map(|(i, member)| {
             let ty = match &*member.value {
                 Ok(e) => self.raw_expr_type(e).unwrap_or(e.ty),
                 Err(p) => p.ty?,
             };
             let (root, _) = self.table.first_conflict_in(ty)?;
-            Some((i, root))
+            Some((i, ty, root))
         })?;
         for (j, member) in members.iter().enumerate() {
             if j == ci {
                 continue;
             }
-            if let Some(ty) = member_type(member.value) {
-                let shown = self.table.default_open(ty);
-                if !shown.holds_infer() {
-                    let _ = self.record_or_append_conflict(root, member.label, shown);
+            let sib_ty = match member.at {
+                Place::Split { part, .. } => {
+                    let shown = self.table.default_open(part);
+                    (!shown.holds_infer()).then_some(shown)
                 }
+                Place::Whole | Place::Part { .. } => match &*member.value {
+                    Ok(e) => self.member_concrete_type(e),
+                    Err(p) => {
+                        p.ty.map(|t| self.table.default_open(t))
+                            .filter(|t| !t.holds_infer())
+                    }
+                },
+            };
+            let Some(sib_ty) = sib_ty else {
+                continue;
+            };
+            let found = self.table.find_mismatch_var(ci_raw_ty, sib_ty).or_else(|| {
+                if !matches!(sib_ty.kind(), TypeKind::Optional(_))
+                    && let Some(peeled) = self.table.peel_optional_raw(ci_raw_ty)
+                {
+                    return self.table.find_mismatch_var(peeled, sib_ty);
+                }
+                if let TypeKind::Optional(sib_payload) = sib_ty.kind()
+                    && self.table.peel_optional_raw(ci_raw_ty).is_none()
+                {
+                    return self.table.find_mismatch_var(ci_raw_ty, sib_payload);
+                }
+                None
+            });
+            if let Some((found_root, part_ty)) = found
+                && found_root == root
+            {
+                let _ = self.record_or_append_conflict(root, member.label, part_ty);
             }
         }
         Some(self.proof(members[ci].label)) // proof: quiet reader after conflict

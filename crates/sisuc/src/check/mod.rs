@@ -1011,6 +1011,8 @@ struct TableState {
     labeled_waits: FxHashSet<Span>,
     /// Active `UsesDisagree` conflict records, indexed by `Root::conflict`.
     use_conflicts: Vec<use_report::UseConflictRecord>,
+    /// Log of `use_conflicts` indices appended to, so `restore` rolls back speculative appends.
+    conflict_appends: Vec<usize>,
     /// Active write targets (`x = value`, `v.push(arg)`, inner `Some(...)`).
     write_targets: Vec<use_report::WriteTarget>,
 }
@@ -1023,6 +1025,7 @@ struct TableStateMark {
     deferred_prints: usize,
     deferred_fills: usize,
     use_conflicts: usize,
+    conflict_appends: usize,
     write_targets: usize,
     waits: BTreeMap<WaitKey, Vec<(Type, generic::OpenParam)>>,
     labeled_waits: FxHashSet<Span>,
@@ -1039,6 +1042,7 @@ impl TableState {
             deferred_prints: self.deferred_prints.len(),
             deferred_fills: self.deferred_fills.len(),
             use_conflicts: self.use_conflicts.len(),
+            conflict_appends: self.conflict_appends.len(),
             write_targets: self.write_targets.len(),
             waits: std::mem::take(&mut self.waits),
             labeled_waits: std::mem::take(&mut self.labeled_waits),
@@ -1053,6 +1057,14 @@ impl TableState {
         self.unused_values.truncate(mark.unused_values);
         self.deferred_prints.truncate(mark.deferred_prints);
         self.deferred_fills.truncate(mark.deferred_fills);
+        while self.conflict_appends.len() > mark.conflict_appends {
+            if let Some(id) = self.conflict_appends.pop()
+                && id < mark.use_conflicts
+                && let Some((_, name)) = self.use_conflicts[id].others.pop()
+            {
+                self.use_conflicts[id].seen.remove(&name);
+            }
+        }
         self.use_conflicts.truncate(mark.use_conflicts);
         self.write_targets.truncate(mark.write_targets);
         self.waits = mark.waits;
@@ -1843,6 +1855,7 @@ impl<'src> Checker<'src> {
                 "no inference variable should be left in a function that reported no error"
             );
         }
+        self.flush_use_conflicts();
         self.table_state = outer_state;
         result
     }

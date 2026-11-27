@@ -1,3 +1,7 @@
+// GIVEN an untyped local `x` initialized to `None` with disagreeing assignments
+// WHEN `sisu check` runs on it
+// THEN it reports one E0032 per function with labels at each use that brings a type
+// AND a later non-settling `x?.len()` use reports nothing more
 fn two_uses() {
     let mut x = None
     x = Some("a")

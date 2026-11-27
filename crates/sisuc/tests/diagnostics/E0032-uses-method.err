@@ -1,9 +1,9 @@
 error[E0032]: the uses of `n` give it different types
- --> E0032-uses-method.sisu:4:17
+ --> E0032-uses-method.sisu:7:17
   |
-3 |     print(n.max(3))
+6 |     print(n.max(3))
   |           -------- this use makes it `i64`
-4 |     let b: u8 = n
+7 |     let b: u8 = n
   |                 ^ this use makes it `u8`
 
 sisu: 1 error

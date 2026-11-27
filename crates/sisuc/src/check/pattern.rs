@@ -1024,10 +1024,33 @@ impl Checker<'_> {
                                         bound,
                                     );
                                 }
-                            } else if matches!(resolved.kind(), TypeKind::Enum(..))
-                                && self.unify_use(ty, resolved, bound.use_span).is_ok()
-                            {
-                                ty = resolved;
+                                if let Some(reported) = self.try_report_use_conflict(
+                                    bound.use_span,
+                                    None,
+                                    raw_ty.or(Some(ty)),
+                                    resolved,
+                                    ty,
+                                ) {
+                                    for field in fields {
+                                        self.poison(field, keyword, bound);
+                                    }
+                                    return Err(reported);
+                                }
+                            } else if matches!(resolved.kind(), TypeKind::Enum(..)) {
+                                if self.unify_use(ty, resolved, bound.use_span).is_ok() {
+                                    ty = resolved;
+                                } else if let Some(reported) = self.try_report_use_conflict(
+                                    bound.use_span,
+                                    None,
+                                    raw_ty.or(Some(ty)),
+                                    resolved,
+                                    ty,
+                                ) {
+                                    for field in fields {
+                                        self.poison(field, keyword, bound);
+                                    }
+                                    return Err(reported);
+                                }
                             }
                         } else if q.name == Symbol::OPTION {
                             let payload = self.table.fresh(super::infer::Kind::Any, p.span);
@@ -1041,6 +1064,18 @@ impl Checker<'_> {
                                     keyword,
                                     bound,
                                 );
+                            }
+                            if let Some(reported) = self.try_report_use_conflict(
+                                bound.use_span,
+                                None,
+                                raw_ty.or(Some(ty)),
+                                opt,
+                                ty,
+                            ) {
+                                for field in fields {
+                                    self.poison(field, keyword, bound);
+                                }
+                                return Err(reported);
                             }
                         }
                     }
@@ -1070,7 +1105,7 @@ impl Checker<'_> {
                         *parens,
                     )
                 };
-                let (variant, types) = match kind {
+                let (enum_id, variant, types) = match kind {
                     Ok(kind) => kind,
                     Err(reported) => {
                         for field in fields {
@@ -1079,13 +1114,24 @@ impl Checker<'_> {
                         return Err(reported);
                     }
                 };
+                let raw_enum_args = raw_ty
+                    .or(Some(ty))
+                    .and_then(|t| self.table.peel_enum_raw(t))
+                    .filter(|&(id, _)| id.0 == enum_id)
+                    .map(|(_, args)| args);
                 // Every field is checked, so the names after a failed one are still bound.
                 let fields: Vec<_> = fields
                     .iter()
                     .zip(&types)
-                    .map(|(field, &ty)| {
+                    .enumerate()
+                    .map(|(i, (field, &ty))| {
                         if let Some(ty) = ty {
-                            self.pattern(field, ty, None, keyword, bound)
+                            let raw_field = raw_enum_args.and_then(|args| {
+                                self.enums[enum_id].variants[variant].fields[i]
+                                    .map(|decl_ty| decl_ty.subst(args.get()))
+                                    .filter(|t| t.holds_infer())
+                            });
+                            self.pattern(field, ty, raw_field, keyword, bound)
                         } else {
                             // An `Error` field matches anything; its declaration's error is
                             // reported.
@@ -1671,7 +1717,7 @@ impl Checker<'_> {
         name: &ast::Ident,
         fields: &[ast::Pattern],
         parens: Option<Span>,
-    ) -> Result<(usize, Vec<Option<Type>>), Reported> {
+    ) -> Result<(usize, usize, Vec<Option<Type>>), Reported> {
         // A poisoned name gives no error, unless `ty` has a variant of that name.
         if qualifier.is_none()
             && !variant_inside(&self.enums, ty, name.name)
@@ -1714,15 +1760,12 @@ impl Checker<'_> {
             TypeKind::Enum(id, args) if fits => (id.0, args),
             _ => {
                 if let Some(q) = qualifier
-                    && let Some(Declared::Known(named)) = self.names.enum_id(q.name)
-                    && self.enums[named.0].type_params.is_empty()
-                {
-                    let enum_ty = Type::intern(TypeKind::Enum(named, TypeArgs::NONE));
-                    if let Some(reported) =
+                    && let Some(enum_ty) =
+                        self.qualifier_conflict_type(q, name, fields, parens, raw_ty)
+                    && let Some(reported) =
                         self.try_report_use_conflict(use_span, None, raw_ty, enum_ty, ty)
-                    {
-                        return Err(reported);
-                    }
+                {
+                    return Err(reported);
                 }
                 let want = self.type_name(ty);
                 return Err(self.error(DiagnosticKind::PatternMismatch {
@@ -1774,10 +1817,84 @@ impl Checker<'_> {
                 let fields = fields
                     .iter()
                     .map(|ty| ty.and_then(|ty| self.subst(ty, args.get())));
-                return Ok((variant, fields.collect()));
+                return Ok((id, variant, fields.collect()));
             }
         };
         Err(self.error(kind))
+    }
+
+    /// Infers the concrete enum type of a qualified variant pattern for use-conflict reporting
+    /// when it disagrees with `raw_ty`. Handles non-generic enums, type aliases, and generic enums.
+    fn qualifier_conflict_type(
+        &mut self,
+        q: &ast::Ident,
+        name: &ast::Ident,
+        fields: &[ast::Pattern],
+        parens: Option<Span>,
+        raw_ty: Option<Type>,
+    ) -> Option<Type> {
+        let (enum_id, param_count, alias_ty) =
+            if let Some(Declared::Known(named)) = self.names.enum_id(q.name) {
+                (named, self.enums[named.0].type_params.len(), None)
+            } else if let Via::To(through) = self.through(q.name)
+                && let TypeKind::Enum(named, _) = through.ty.kind()
+            {
+                (named, through.params.len(), Some(through.ty))
+            } else {
+                return None;
+            };
+        if param_count == 0 {
+            return Some(
+                alias_ty.unwrap_or_else(|| Type::intern(TypeKind::Enum(enum_id, TypeArgs::NONE))),
+            );
+        }
+        if !raw_ty.is_some_and(Type::holds_infer) {
+            return None;
+        }
+        let &variant = self.enums[enum_id.0].index.get(&name.name)?;
+        let field_count = self.enums[enum_id.0].variants[variant].fields.len();
+        if fields.len() != field_count || parens.is_some() != (field_count != 0) {
+            return None;
+        }
+        // Speculatively match payload subpatterns to settle the generic enum's type arguments.
+        let (snapshot, reports) = (self.table.snapshot(), self.diagnostics.mark());
+        let locals = self.body.locals.len();
+        let state_mark = self.table_state.save();
+        self.body.scopes.push(FxHashMap::default());
+        let fresh: Vec<Type> = (0..param_count)
+            .map(|_| self.table.fresh(super::infer::Kind::Any, q.span))
+            .collect();
+        let enum_ty = match alias_ty {
+            Some(base_ty) => base_ty.subst(&fresh),
+            None => Type::intern(TypeKind::Enum(enum_id, TypeArgs::intern(&fresh))),
+        };
+        let TypeKind::Enum(_, args) = enum_ty.kind() else {
+            unreachable!("`qualifier_conflict_type` should substitute an enum type");
+        };
+        let mut scratch = Bound {
+            top: q.span,
+            use_span: q.span,
+            arm: None,
+            mutable: None,
+            names: FxHashMap::default(),
+            order: Vec::new(),
+            locals: Vec::new(),
+            alternatives: Vec::new(),
+        };
+        for (i, field) in fields.iter().enumerate() {
+            if let Some(decl_ty) = self.enums[enum_id.0].variants[variant].fields[i]
+                && let Some(field_ty) = self.subst(decl_ty, args.get())
+            {
+                drop(self.pattern(field, field_ty, None, "match", &mut scratch));
+            }
+        }
+        let concrete = self.table.default_open(enum_ty);
+        self.body.scopes.pop();
+        self.table.rollback(snapshot);
+        self.diagnostics.drop_since(reports);
+        self.body.locals.truncate(locals);
+        self.table_state.restore(state_mark);
+        Some(concrete)
     }
 
     /// "a `ty` position takes only a name or `_`", at `at`.

@@ -793,7 +793,6 @@ impl Checker<'_> {
         let expected = self.resolve_expectation(expected);
         let write_target = self.active_write_target(e.span);
         let use_span = write_target.map_or(e.span, |target| target.value_span);
-        let raw_want = write_target.map(|target| target.raw_ty);
         let close_mark = self.table.enter_close();
         let closed = 'closed: {
             let checked = match (checked, expected) {
@@ -836,9 +835,13 @@ impl Checker<'_> {
                     {
                         break 'meet (checked, false);
                     }
-                    if let Some(reported) =
-                        self.try_report_use_conflict(use_span, raw_got, raw_want, got, want)
-                    {
+                    if let Some(reported) = self.try_report_write_use_conflict(
+                        use_span,
+                        write_target,
+                        raw_got,
+                        got,
+                        want,
+                    ) {
                         break 'meet (Err(Poisoned::untyped(reported)), true);
                     }
                     // The report shows each open part of `got` that `want` knows (`shown_against`).
@@ -858,9 +861,13 @@ impl Checker<'_> {
                 if let Some(want) = want
                     && let Some(found) = self.misfit_type(&checked).filter(|&found| found != want)
                 {
-                    if let Some(reported) =
-                        self.try_report_use_conflict(use_span, None, raw_want, found, want)
-                    {
+                    if let Some(reported) = self.try_report_write_use_conflict(
+                        use_span,
+                        write_target,
+                        None,
+                        found,
+                        want,
+                    ) {
                         self.settle_misfit(&checked);
                         break 'meet (Err(Poisoned::untyped(reported)), true);
                     }

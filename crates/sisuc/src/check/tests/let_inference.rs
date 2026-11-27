@@ -2728,6 +2728,20 @@ fn conflicted_join_should_extract_matching_part_for_sibling() {
             (4, 12, "1", "[i64]"),
             &[(3, 12, "\"a\"", "[string]"), (5, 34, "[true]", "[bool]")],
         ),
+        (
+            "if join on conflicted optional wraps scalar sibling (passes before and after)",
+            "fn main() {\n    let mut x = None\n    x = Some(\"a\")\n    x = Some(1)\n    let y = if true { x } else { 2.5 }\n    print(y)\n}\n",
+            "x",
+            (4, 9, "Some(1)", "i64?"),
+            &[(3, 9, "Some(\"a\")", "string?"), (5, 34, "2.5", "f64?")],
+        ),
+        (
+            "coalesce on conflicted optional wraps scalar sibling (passes before and after)",
+            "fn main() {\n    let mut x = None\n    x = Some(\"a\")\n    x = Some(1)\n    let k = x ?? 2.5\n    print(k)\n}\n",
+            "x",
+            (4, 9, "Some(1)", "i64?"),
+            &[(3, 9, "Some(\"a\")", "string?"), (5, 18, "2.5", "f64?")],
+        ),
     ];
     for &(row, src, name, primary, others) in rows {
         assert_uses_disagree(row, src, name, primary, others);
@@ -2803,6 +2817,13 @@ fn nested_some_writes_should_report_uses_disagree() {
             (4, 12, "Some(Some(1))", "[i64??]"),
             &[(3, 12, "Some(Some(\"a\"))", "[string??]")],
         ),
+        (
+            "double Some then single Some reports uses disagree (passes before and after)",
+            "fn main() {\n    let mut x = None\n    x = Some(Some(\"a\"))\n    x = Some(1)\n    print(x)\n}\n",
+            "x",
+            (4, 9, "Some(1)", "i64?"),
+            &[(3, 9, "Some(Some(\"a\"))", "string??")],
+        ),
     ];
     for &(row, src, name, primary, others) in rows {
         assert_uses_disagree(row, src, name, primary, others);
@@ -2826,6 +2847,13 @@ fn int_group_label_should_stay_at_first_int_use_after_i64_bind() {
             "x",
             (6, 9, "Some(2.5)", "f64?"),
             &[(3, 9, "Some(1)", "i64?")],
+        ),
+        (
+            "array push int then u8 binding moves label to u8 use (passes before and after)",
+            "fn main() {\n    let mut v = []\n    v.push(1)\n    let b: u8 = v[0]\n    print(b)\n    v.push(2.5)\n}\n",
+            "v",
+            (6, 12, "2.5", "[f64]"),
+            &[(4, 17, "v[0]", "[u8]")],
         ),
     ];
     for &(row, src, name, primary, others) in rows {

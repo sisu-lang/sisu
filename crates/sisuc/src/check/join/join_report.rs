@@ -239,10 +239,12 @@ impl Checker<'_> {
         let write_target = self.active_write_target(site.heading.whole);
         let use_span = write_target.map_or(site.heading.whole, |wt| wt.value_span);
         let (raw_want, got_whole, want_whole) = match (site.form, write_target) {
-            (JoinForm::Array, Some(wt)) => {
-                (Some(wt.raw_ty), Type::array(got), Type::array(required))
-            }
-            (_, Some(wt)) => (Some(wt.raw_ty), got, required),
+            (JoinForm::Array, Some(wt)) => (
+                Some(wt.raw_ty),
+                wt.wrap(Type::array(got)),
+                wt.wrap(Type::array(required)),
+            ),
+            (_, Some(wt)) => (Some(wt.raw_ty), wt.wrap(got), wt.wrap(required)),
             _ => (None, got, required),
         };
         if let Some(reported) =
@@ -555,9 +557,9 @@ impl Checker<'_> {
         }
         let write_target = self.active_write_target(e.span);
         let use_span = write_target.map_or(at, |wt| wt.value_span);
-        let raw_want = write_target.map(|wt| wt.raw_ty);
         let raw_got = self.raw_expr_type(e);
-        if let Some(reported) = self.try_report_use_conflict(use_span, raw_got, raw_want, got, want)
+        if let Some(reported) =
+            self.try_report_write_use_conflict(use_span, write_target, raw_got, got, want)
         {
             return reported;
         }

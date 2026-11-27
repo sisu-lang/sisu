@@ -84,15 +84,16 @@ impl Checker<'_> {
                 if site.written.is_empty() && !want.holds_hole() && plain =>
             {
                 let e = &args[0].value;
-                let pushed = self
-                    .active_write_target(span)
-                    .and_then(|target| {
-                        let inner = self.table.peel_optional_raw(target.raw_ty)?;
-                        Some((inner, target.value_span))
-                    })
-                    .is_some_and(|(inner, value_span)| {
-                        self.push_write_target(Some(inner), e.span, value_span)
-                    });
+                let pushed = self.active_write_target(span).is_some_and(|target| {
+                    if target.wrap_depth == 0
+                        && let Some(inner) = self.table.peel_optional_raw(target.raw_ty)
+                        && inner.holds_infer()
+                    {
+                        self.push_write_target(Some(inner), e.span, target.value_span)
+                    } else {
+                        self.push_wrapped_write_target(target, e.span)
+                    }
+                });
                 let checked = self.value(e, Expectation::Required(payload, Origin::None));
                 let checked =
                     mark(self.settled(e, checked, Expectation::Required(payload, Origin::None)));

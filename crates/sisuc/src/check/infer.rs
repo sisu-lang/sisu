@@ -161,6 +161,15 @@ struct Obligation {
     at: u32,
 }
 
+/// What `mark_local_in` has already propagated through a cached type.
+#[derive(Clone, Copy)]
+enum LocalMark {
+    /// Marked `of_local`, with no owning local yet.
+    Marked,
+    /// Marked `of_local` with an owning local starting at or before this byte offset.
+    Owned(usize),
+}
+
 /// What a rollback undoes, most recent last.
 enum Undo {
     /// `stamps` are the stamps that `child` and `root` had (see `sets`).
@@ -215,9 +224,10 @@ enum Undo {
         root: u32,
         stamp: usize,
     },
-    /// `ty` entered `Table::local_marked`.
+    /// `ty` entered or updated its earliest owner position in `Table::local_marked`.
     LocalMemo {
         ty: Type,
+        was: Option<LocalMark>,
     },
     /// `root` narrowed from `Kind::Int` to `Kind::Integer`.
     Close {
@@ -282,8 +292,8 @@ pub(super) struct Table {
     settled: FxHashSet<Span>,
     /// The arguments held out of their calls until a join settles their types (see `Table::hold`).
     held: Vec<HeldArgument>,
-    /// Interned types that `mark_local` has walked. Every open root under each stays `of_local`.
-    local_marked: FxHashSet<Type>,
+    /// Interned types walked by `mark_local`, with the earliest owner start already propagated.
+    local_marked: FxHashMap<Type, LocalMark>,
     /// Roots touched in active close segments, truncated by `close_held` or carried by `break`.
     touched: Vec<u32>,
     /// The types that `rebuild` made, one memo for each `Open`. Thus a walk at each level of a
@@ -380,14 +390,8 @@ impl Table {
         if !ty.holds_infer() {
             return;
         }
-        self.mark_local(ty);
-        if decl.in_prelude() {
-            return;
-        }
-        let owner = LocalOwner { name, decl, ty };
-        for root in self.open_roots(ty) {
-            self.set_owner(root, owner);
-        }
+        let owner = (!decl.in_prelude()).then_some(LocalOwner { name, decl, ty });
+        self.mark_local_in(ty, owner, None);
     }
 
     fn set_owner(&mut self, root: u32, owner: LocalOwner) {
@@ -416,18 +420,38 @@ impl Table {
     }
 
     /// Marks every open root reachable from `ty` as held by a local without a written type.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub(super) fn mark_local(&mut self, ty: Type) {
+        self.mark_local_in(ty, None, None);
+    }
+
+    fn mark_local_in(&mut self, ty: Type, owner: Option<LocalOwner>, int_use: Option<Span>) {
         if !ty.holds_infer() {
             return;
         }
         #[cfg(test)]
         MARK_LOCAL_ENTRIES.set(MARK_LOCAL_ENTRIES.get() + 1);
+        let wanted = owner.map(|o| o.decl.start());
+        let next_mark = wanted.map_or(LocalMark::Marked, LocalMark::Owned);
         let mut stack = vec![ty];
         while let Some(ty) = stack.pop() {
-            if !ty.holds_infer() || !self.local_marked.insert(ty) {
+            if !ty.holds_infer() {
                 continue;
             }
-            self.record(Undo::LocalMemo { ty });
+            let prev = self.local_marked.get(&ty).copied();
+            if let Some(prev_mark) = prev {
+                let covered = match (prev_mark, wanted) {
+                    (_, None) => true,
+                    (LocalMark::Owned(p), Some(w)) => p <= w,
+                    (LocalMark::Marked, Some(_)) => false,
+                };
+                if covered {
+                    continue;
+                }
+            }
+            self.local_marked.insert(ty, next_mark);
+            self.record(Undo::LocalMemo { ty, was: prev });
             #[cfg(test)]
             MARK_LOCAL_STEPS.set(MARK_LOCAL_STEPS.get() + 1);
             match ty.kind() {
@@ -436,16 +460,26 @@ impl Table {
                     let known = self.sets.root(root);
                     if let Some(bound) = known.bound {
                         stack.push(bound);
-                    } else if !known.of_local {
-                        let stamp = self.sets.set_root(
-                            root,
-                            Root {
-                                of_local: true,
-                                ..known
-                            },
-                        );
-                        self.record(Undo::Local { root, stamp });
-                        self.touch(root);
+                    } else {
+                        if !known.of_local {
+                            let stamp = self.sets.set_root(
+                                root,
+                                Root {
+                                    of_local: true,
+                                    ..known
+                                },
+                            );
+                            self.record(Undo::Local { root, stamp });
+                            self.touch(root);
+                        }
+                        if let Some(owner) = owner {
+                            self.set_owner(root, owner);
+                        }
+                        if let Some(at) = int_use
+                            && matches!(known.kind, Kind::Int | Kind::Integer)
+                        {
+                            self.set_int_use(root, at);
+                        }
                     }
                 }
                 TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
@@ -998,9 +1032,14 @@ impl Table {
                     };
                     self.sets.restore_root(root, root_was, stamp);
                 }
-                Undo::LocalMemo { ty } => {
-                    self.local_marked.remove(&ty);
-                }
+                Undo::LocalMemo { ty, was } => match was {
+                    Some(prev) => {
+                        self.local_marked.insert(ty, prev);
+                    }
+                    None => {
+                        self.local_marked.remove(&ty);
+                    }
+                },
                 Undo::Close { root, stamp } => {
                     let known = self.sets.root(root);
                     let root_was = Root {
@@ -1675,15 +1714,8 @@ impl Table {
         self.bind_raw(root, ty);
         self.set_bound_use(root, at);
         if known.of_local {
-            self.mark_local(ty);
-            if let Some(owner) = self.slots[root as usize].owner {
-                for child in self.open_roots(ty) {
-                    self.set_owner(child, owner);
-                    if matches!(self.sets.root(child).kind, Kind::Int | Kind::Integer) {
-                        self.set_int_use(child, at);
-                    }
-                }
-            }
+            let owner = self.slots[root as usize].owner;
+            self.mark_local_in(ty, owner, owner.map(|_| at));
         }
         let mut at_node = root;
         loop {
@@ -1784,8 +1816,12 @@ impl Table {
         let root = self.find(root);
         let known = self.sets.root(root);
         let slot = &self.slots[root as usize];
-        if known.bound.is_some() {
-            slot.bound_use.or(slot.int_use)
+        if let Some(bound) = known.bound {
+            if bound == Type::I64 {
+                slot.int_use.or(slot.bound_use)
+            } else {
+                slot.bound_use.or(slot.int_use)
+            }
         } else if matches!(known.kind, Kind::Int | Kind::Integer) {
             slot.int_use
         } else {
@@ -1833,16 +1869,26 @@ impl Table {
     pub(super) fn substitute_root(&self, ty: Type, replace: u32, with: Type) -> Type {
         let replace = self.find(replace);
         let with = self.default_open(with);
-        self.substitute_root_in(ty, replace, with)
+        let mut memo = FxHashMap::default();
+        self.substitute_root_in(ty, replace, with, &mut memo)
     }
 
-    fn substitute_root_in(&self, ty: Type, replace: u32, with: Type) -> Type {
+    fn substitute_root_in(
+        &self,
+        ty: Type,
+        replace: u32,
+        with: Type,
+        memo: &mut FxHashMap<Type, Type>,
+    ) -> Type {
         if !ty.holds_infer() {
             return ty;
         }
         #[cfg(test)]
         SUBSTITUTE_ROOT_STEPS.set(SUBSTITUTE_ROOT_STEPS.get() + 1);
-        ensure_stack(|| match ty.kind() {
+        if let Some(&cached) = memo.get(&ty) {
+            return cached;
+        }
+        let out = ensure_stack(|| match ty.kind() {
             TypeKind::Infer(id) => {
                 let root = self.find(id.0);
                 if root == replace {
@@ -1850,50 +1896,69 @@ impl Table {
                 }
                 let known = self.sets.root(root);
                 if let Some(bound) = known.bound {
-                    self.substitute_root_in(bound, replace, with)
+                    self.substitute_root_in(bound, replace, with, memo)
                 } else if matches!(known.kind, Kind::Int | Kind::Integer) {
                     Type::I64
                 } else {
                     Type::intern(TypeKind::Infer(InferId(root)))
                 }
             }
-            TypeKind::Array(inner) => Type::array(self.substitute_root_in(inner, replace, with)),
+            TypeKind::Array(inner) => {
+                Type::array(self.substitute_root_in(inner, replace, with, memo))
+            }
             TypeKind::Optional(inner) => {
-                Type::optional(self.substitute_root_in(inner, replace, with))
+                Type::optional(self.substitute_root_in(inner, replace, with, memo))
             }
             TypeKind::Class(id, args) => Type::intern(TypeKind::Class(
                 id,
-                self.substitute_args(args, replace, with),
+                self.substitute_args(args, replace, with, memo),
             )),
             TypeKind::Struct(id, args) => Type::intern(TypeKind::Struct(
                 id,
-                self.substitute_args(args, replace, with),
+                self.substitute_args(args, replace, with, memo),
             )),
             TypeKind::Enum(id, args) => Type::intern(TypeKind::Enum(
                 id,
-                self.substitute_args(args, replace, with),
+                self.substitute_args(args, replace, with, memo),
             )),
-            TypeKind::Any(id, args) => {
-                Type::intern(TypeKind::Any(id, self.substitute_args(args, replace, with)))
-            }
+            TypeKind::Any(id, args) => Type::intern(TypeKind::Any(
+                id,
+                self.substitute_args(args, replace, with, memo),
+            )),
             TypeKind::Assoc(base, iface, args, k) => Type::intern(TypeKind::Assoc(
-                self.substitute_root_in(base, replace, with),
+                self.substitute_root_in(base, replace, with, memo),
                 iface,
-                self.substitute_args(args, replace, with),
+                self.substitute_args(args, replace, with, memo),
                 k,
             )),
-            _ => ty,
-        })
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..) => ty,
+        });
+        memo.insert(ty, out);
+        out
     }
 
-    fn substitute_args(&self, args: TypeArgs, replace: u32, with: Type) -> TypeArgs {
+    fn substitute_args(
+        &self,
+        args: TypeArgs,
+        replace: u32,
+        with: Type,
+        memo: &mut FxHashMap<Type, Type>,
+    ) -> TypeArgs {
         if !args.holds_infer() {
             return args;
         }
         let list: Vec<Type> = args
             .get()
             .iter()
-            .map(|&arg| self.substitute_root_in(arg, replace, with))
+            .map(|&arg| self.substitute_root_in(arg, replace, with, memo))
             .collect();
         TypeArgs::intern(&list)
     }
@@ -1918,6 +1983,20 @@ impl Table {
         loop {
             match ty.kind() {
                 TypeKind::Array(inner) => return Some(inner),
+                TypeKind::Infer(id) => {
+                    let root = self.find(id.0);
+                    ty = self.sets.root(root).bound?;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Peels one `Enum` layer from `ty`, following bound variables without resolving its arguments.
+    pub(super) fn peel_enum_raw(&self, mut ty: Type) -> Option<(tir::EnumId, TypeArgs)> {
+        loop {
+            match ty.kind() {
+                TypeKind::Enum(id, args) => return Some((id, args)),
                 TypeKind::Infer(id) => {
                     let root = self.find(id.0);
                     ty = self.sets.root(root).bound?;
@@ -1966,7 +2045,15 @@ impl Table {
                     stack.push(base);
                     stack.extend(args.get());
                 }
-                _ => {}
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..) => {}
             }
         }
         out
@@ -1975,43 +2062,89 @@ impl Table {
     /// Finds the local inference root in `raw_a` or `raw_b` whose use-settled or conflicted type
     /// disagrees with the other side, returning `(root, opposing_type)`. Prefers `raw_a`.
     pub(super) fn find_mismatch_var(&self, raw_a: Type, raw_b: Type) -> Option<(u32, Type)> {
+        let mut seen = FxHashSet::default();
+        self.find_mismatch_var_in(raw_a, raw_b, &mut seen)
+    }
+
+    fn find_mismatch_var_in(
+        &self,
+        raw_a: Type,
+        raw_b: Type,
+        seen: &mut FxHashSet<(Type, Type)>,
+    ) -> Option<(u32, Type)> {
         if !raw_a.holds_infer() && !raw_b.holds_infer() {
             return None;
         }
         #[cfg(test)]
         FIND_MISMATCH_STEPS.set(FIND_MISMATCH_STEPS.get() + 1);
+        if !seen.insert((raw_a, raw_b)) {
+            return None;
+        }
         ensure_stack(|| {
             if let TypeKind::Infer(id) = raw_a.kind()
-                && let Some(found) = self.mismatch_on_var(id.0, raw_b)
+                && let Some(found) = self.mismatch_on_var(id.0, raw_b, seen)
             {
                 return Some(found);
             }
             if let TypeKind::Infer(id) = raw_b.kind()
-                && let Some(found) = self.mismatch_on_var(id.0, raw_a)
+                && let Some(found) = self.mismatch_on_var(id.0, raw_a, seen)
             {
                 return Some(found);
             }
-            match (raw_a.kind(), raw_b.kind()) {
-                (TypeKind::Array(a), TypeKind::Array(b))
-                | (TypeKind::Optional(a), TypeKind::Optional(b)) => self.find_mismatch_var(a, b),
-                (TypeKind::Class(x, xs), TypeKind::Class(y, ys)) if x == y => {
-                    self.find_mismatch_args(xs, ys)
-                }
-                (TypeKind::Struct(x, xs), TypeKind::Struct(y, ys)) if x == y => {
-                    self.find_mismatch_args(xs, ys)
-                }
-                (TypeKind::Enum(x, xs), TypeKind::Enum(y, ys)) if x == y => {
-                    self.find_mismatch_args(xs, ys)
-                }
-                (TypeKind::Any(x, xs), TypeKind::Any(y, ys)) if x == y => {
-                    self.find_mismatch_args(xs, ys)
-                }
-                _ => None,
+            match raw_a.kind() {
+                TypeKind::Array(a) => match raw_b.kind() {
+                    TypeKind::Array(b) => self.find_mismatch_var_in(a, b, seen),
+                    _ => None,
+                },
+                TypeKind::Optional(a) => match raw_b.kind() {
+                    TypeKind::Optional(b) => self.find_mismatch_var_in(a, b, seen),
+                    _ => None,
+                },
+                TypeKind::Class(x, xs) => match raw_b.kind() {
+                    TypeKind::Class(y, ys) if x == y => self.find_mismatch_args(xs, ys, seen),
+                    _ => None,
+                },
+                TypeKind::Struct(x, xs) => match raw_b.kind() {
+                    TypeKind::Struct(y, ys) if x == y => self.find_mismatch_args(xs, ys, seen),
+                    _ => None,
+                },
+                TypeKind::Enum(x, xs) => match raw_b.kind() {
+                    TypeKind::Enum(y, ys) if x == y => self.find_mismatch_args(xs, ys, seen),
+                    _ => None,
+                },
+                TypeKind::Any(x, xs) => match raw_b.kind() {
+                    TypeKind::Any(y, ys) if x == y => self.find_mismatch_args(xs, ys, seen),
+                    _ => None,
+                },
+                TypeKind::Assoc(base_a, iface_a, args_a, k_a) => match raw_b.kind() {
+                    TypeKind::Assoc(base_b, iface_b, args_b, k_b)
+                        if iface_a == iface_b && k_a == k_b =>
+                    {
+                        self.find_mismatch_var_in(base_a, base_b, seen)
+                            .or_else(|| self.find_mismatch_args(args_a, args_b, seen))
+                    }
+                    _ => None,
+                },
+                TypeKind::Infer(_)
+                | TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..) => None,
             }
         })
     }
 
-    fn mismatch_on_var(&self, var: u32, other: Type) -> Option<(u32, Type)> {
+    fn mismatch_on_var(
+        &self,
+        var: u32,
+        other: Type,
+        seen: &mut FxHashSet<(Type, Type)>,
+    ) -> Option<(u32, Type)> {
         let root = self.find(var);
         let known = self.sets.root(root);
         let other_shown = self.default_open(other);
@@ -2019,7 +2152,7 @@ impl Table {
             return Some((root, other_shown));
         }
         if let Some(bound) = known.bound {
-            if let Some(inner) = self.find_mismatch_var(bound, other) {
+            if let Some(inner) = self.find_mismatch_var_in(bound, other, seen) {
                 return Some(inner);
             }
             if known.of_local
@@ -2042,9 +2175,14 @@ impl Table {
         None
     }
 
-    fn find_mismatch_args(&self, xs: TypeArgs, ys: TypeArgs) -> Option<(u32, Type)> {
+    fn find_mismatch_args(
+        &self,
+        xs: TypeArgs,
+        ys: TypeArgs,
+        seen: &mut FxHashSet<(Type, Type)>,
+    ) -> Option<(u32, Type)> {
         for (&a, &b) in xs.get().iter().zip(ys.get().iter()) {
-            if let Some(found) = self.find_mismatch_var(a, b) {
+            if let Some(found) = self.find_mismatch_var_in(a, b, seen) {
                 return Some(found);
             }
         }
@@ -4884,7 +5022,7 @@ mod tests {
         let lit = table.fresh(Kind::Int, at(12));
         assert!(table.unify_use(x, lit, at(12)).is_ok());
         assert_eq!(table.root_first_use(root_x), Some(at(12)));
-        assert!(table.unify_use(x, Type::I64, at(14)).is_ok());
+        assert!(table.unify_use(x, Type::U8, at(14)).is_ok());
         assert_eq!(table.root_first_use(root_x), Some(at(14)));
         table.set_conflict(root_x, 0);
         assert_eq!(table.root_conflict(root_x), Some(0));
@@ -5033,5 +5171,22 @@ mod tests {
         assert!(table.unify_use(y, lit_y, at(22)).is_ok());
         assert!(table.unify_use(y, Type::U8, at(24)).is_ok());
         assert_eq!(table.root_first_use(id_y.0), Some(at(24)));
+    }
+
+    #[test]
+    fn register_local_should_keep_earliest_owner_through_aliases_and_containers() {
+        let mut table = Table::default();
+        let x = table.fresh(Kind::Any, at(0));
+        let TypeKind::Infer(id) = x.kind() else {
+            panic!("fresh variable should be an inference variable");
+        };
+        let opt = Type::optional(x);
+        let sym_a = Symbol::intern("a");
+        let sym_b = Symbol::intern("b");
+        let sym_c = Symbol::intern("c");
+        table.register_local(opt, sym_a, at(10));
+        table.register_local(opt, sym_b, at(20));
+        table.register_local(Type::array(opt), sym_c, at(30));
+        assert_eq!(table.root_owner(id.0).map(|o| o.name), Some(sym_a));
     }
 }
