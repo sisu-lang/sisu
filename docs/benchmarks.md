@@ -532,7 +532,8 @@ a full run takes about 12 minutes on the machine above.
 The script prints one table for each shape. It also writes `table.md` and
 `counts.json` to `target/scaling/`. `ARGS='--shapes functions,fields'`
 measures only those shapes. `ARGS='--counts FILE'` reads the `counts.json` of
-an earlier run and measures nothing.
+an earlier run and measures nothing. `ARGS='--keep-callgrind'` saves each
+size's callgrind profile in its shape directory.
 
 - **Growth** is the count of a stage at one size, less its count at size 0.
   Size 0 takes away the fixed cost, such as the prelude.
@@ -599,7 +600,7 @@ structs, so its `codegen` grows for the same `StructType::checkBody` reason as
 struct paths while `check` stays linear. The two stage 2 body inference shapes,
 local array chain and open lets then closes, stay linear in every stage.
 
-Each interned `Type` entry stores its innermost non-optional type. So optional
+Each interned `Type` entry stores its type with leading `?` removed. So optional
 wrap chain (#835) is linear in `check` and `mir`, and `mono` stays linear
 (#825).
 
