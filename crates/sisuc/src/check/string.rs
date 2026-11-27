@@ -45,11 +45,18 @@ pub(super) struct DeferredFormat {
     needs_parens: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static DEFERRED_FORMAT_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn patch_deferred_formats(expr: &mut tir::Expr, updates: &[(Span, usize, Type, bool, bool)]) {
     expr.each_child_mut(&mut |child| patch_deferred_formats(child, updates));
     let span = expr.span;
     if let tir::ExprKind::Interpolate { formats, .. } = &mut expr.kind {
         for &(interp_span, part_index, resolved, explicit_align, pretty) in updates {
+            #[cfg(test)]
+            DEFERRED_FORMAT_STEPS.set(DEFERRED_FORMAT_STEPS.get() + 1);
             if interp_span != span {
                 continue;
             }
@@ -57,6 +64,8 @@ fn patch_deferred_formats(expr: &mut tir::Expr, updates: &[(Span, usize, Type, b
             let by_type = !explicit_align
                 && matches!(resolved.kind(), TypeKind::Param(..) | TypeKind::Assoc(..));
             for fmt in formats.iter_mut() {
+                #[cfg(test)]
+                DEFERRED_FORMAT_STEPS.set(DEFERRED_FORMAT_STEPS.get() + 1);
                 if fmt.part != part_index {
                     continue;
                 }

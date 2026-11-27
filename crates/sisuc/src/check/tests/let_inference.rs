@@ -4498,3 +4498,211 @@ fn comparison_should_settle_open_enum_through_associated_type() {
         fn main() {\n    let e6: E6<W6<i64>> = E6.End\n    let g = E6.A(Wrap.X(e6))\n    print(g == e6)\n}\n";
     assert_eq!(local_type(src, "main", "g"), "E6<W6<i64>>");
 }
+
+#[test]
+fn aliased_optional_and_nested_enum_patterns_should_check_bounds() {
+    // GIVEN optional-enum aliases and an unbounded enum alias wrapping a bounded struct
+    // WHEN a pattern settles an open local with a non-conforming type
+    // THEN `sisu check` rejects each form with E0154
+    let opt_header = "interface Foo {\n    fn foo(self) -> i64\n}\n\
+        enum Wrap<T: Foo> {\n    One(T)\n    Empty\n}\n\
+        type OptWrap<T> = Wrap<T>?\n\
+        type OptOptWrap<T> = Wrap<T>??\n\
+        struct Bar {\n    n: i64\n}\n";
+    let nested_header = "interface Foo {\n    fn foo(self) -> i64\n}\n\
+        struct Box<T: Foo> {\n    v: T\n}\n\
+        enum Plain<U> {\n    One(U)\n    Empty\n}\n\
+        type Ali<T> = Plain<Box<T>>\n\
+        struct Bar {\n    n: i64\n}\n";
+    let rows = [
+        (
+            "match with optional enum alias",
+            format!(
+                "{opt_header}fn main() {{\n    let mut v = []\n    if false {{\n        match v[0] {{\n            OptWrap.None => print(1)\n            OptWrap.Some(One(x)) => {{ let b: Bar = x; print(b.n) }}\n            OptWrap.Some(Empty) => print(2)\n        }}\n    }}\n    print(v.len())\n}}\n"
+            ),
+        ),
+        (
+            "if let with optional enum alias",
+            format!(
+                "{opt_header}fn main() {{\n    let mut v = []\n    if false {{\n        if let OptWrap.Some(One(x)) = v[0] {{\n            let b: Bar = x\n            print(b.n)\n        }}\n    }}\n    print(v.len())\n}}\n"
+            ),
+        ),
+        (
+            "let else with optional enum alias",
+            format!(
+                "{opt_header}fn main() {{\n    let mut v = []\n    if false {{\n        let OptWrap.Some(One(x)) = v[0] else {{ return }}\n        let b: Bar = x\n        print(b.n)\n    }}\n    print(v.len())\n}}\n"
+            ),
+        ),
+        (
+            "if let with double optional enum alias",
+            format!(
+                "{opt_header}fn main() {{\n    let mut v = []\n    if false {{\n        if let OptOptWrap.Some(Some(One(x))) = v[0] {{\n            let b: Bar = x\n            print(b.n)\n        }}\n    }}\n    print(v.len())\n}}\n"
+            ),
+        ),
+        (
+            "match with nested bounded struct inside enum alias",
+            format!(
+                "{nested_header}fn main() {{\n    let mut v = []\n    if false {{\n        match v[0] {{\n            Ali.One(x) => {{ let b: Bar = x.v; print(b.n) }}\n            Ali.Empty => print(2)\n        }}\n    }}\n    print(v.len())\n}}\n"
+            ),
+        ),
+        (
+            "if let with nested bounded struct inside enum alias",
+            format!(
+                "{nested_header}fn main() {{\n    let mut v = []\n    if false {{\n        if let Ali.One(x) = v[0] {{\n            let b: Bar = x.v\n            print(b.n)\n        }}\n    }}\n    print(v.len())\n}}\n"
+            ),
+        ),
+    ];
+    for (row, src) in rows {
+        let got: Vec<Code> = diags(&src)
+            .into_iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| d.code())
+            .collect();
+        assert_eq!(got, [Code::NotConform], "row `{row}`:\n{src}");
+    }
+}
+
+#[test]
+fn deferred_format_patching_should_scale_linearly() {
+    // GIVEN N deferred formatted interpolations or one interpolation with N formatted parts
+    // WHEN `sisu check` runs for N = 50, 100, and 150
+    // THEN `patch_deferred_formats` visits each format in linear time
+    let measure_many = |n: usize| {
+        use std::fmt::Write as _;
+        let mut src = String::from("fn main() {\n    let mut v = []\n    if false {\n");
+        for _ in 0..n {
+            let _ = writeln!(src, "        print(\"{{v[0]:5}}\")");
+        }
+        src.push_str("    }\n    v.push(42)\n    print(v[0])\n}\n");
+        string::DEFERRED_FORMAT_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "many n={n}: {errors:?}");
+        string::DEFERRED_FORMAT_STEPS.get()
+    };
+    let (a, b, c) = (measure_many(50), measure_many(100), measure_many(150));
+    assert_near_linear_for("deferred format many interpolations: ", a, b, c);
+
+    let measure_parts = |n: usize| {
+        let mut src =
+            String::from("fn main() {\n    let mut v = []\n    if false {\n        print(\"");
+        for _ in 0..n {
+            src.push_str("{v[0]:5}");
+        }
+        src.push_str("\")\n    }\n    v.push(42)\n    print(v[0])\n}\n");
+        string::DEFERRED_FORMAT_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "parts n={n}: {errors:?}");
+        string::DEFERRED_FORMAT_STEPS.get()
+    };
+    let (a, b, c) = (measure_parts(50), measure_parts(100), measure_parts(150));
+    assert_near_linear_for("deferred format many parts: ", a, b, c);
+}
+
+#[test]
+fn generic_call_should_lift_nested_optional_and_branch_open_args() {
+    // GIVEN generic functions with nested optional parameters `(T??, T?)` and `(T?, T)`
+    // WHEN called with an open `None` or `[]` local directly or inside an `if` branch
+    // THEN each call infers `T` without occurs errors and settles the local type cleanly
+    let rows = [
+        (
+            "nested optional (T??, T?) on open None",
+            "fn f<T>(a: T??, b: T?) -> T?? {\n    if false { a } else { Some(b) }\n}\nfn main() {\n    let mut x = None\n    let r = f(x, x)\n    x = Some(1)\n    print(((r ?? Some(Some(0))) ?? Some(0)) ?? 0)\n}\n",
+            "x",
+            "i64?",
+        ),
+        (
+            "branch in slot 0 of (T?, T) on open None",
+            "fn f<T>(a: T?, b: T) -> T? {\n    if false { a } else { Some(b) }\n}\nfn main() {\n    let mut x = None\n    let r = f(if true { x } else { x }, x)\n    x = Some(1)\n    print((r ?? Some(0)) ?? 0)\n}\n",
+            "x",
+            "i64?",
+        ),
+        (
+            "branch in slot 0 of (T?, T) on open array element",
+            "fn f<T>(a: T?, b: T) -> T? {\n    if false { a } else { Some(b) }\n}\nfn main() {\n    let mut v = []\n    if false {\n        let r = f(if true { v[0] } else { v[0] }, v[0])\n        print(r ?? 0)\n    }\n    v.push(1)\n    print(v[0])\n}\n",
+            "v",
+            "[i64]",
+        ),
+        (
+            "branch in slot 1 of (T, T?) on open array element",
+            "fn f<T>(a: T, b: T?) -> T? {\n    if false { Some(a) } else { b }\n}\nfn main() {\n    let mut v = []\n    if false {\n        let r = f(v[0], if true { v[0] } else { v[0] })\n        print(r ?? 0)\n    }\n    v.push(1)\n    print(v[0])\n}\n",
+            "v",
+            "[i64]",
+        ),
+        (
+            "branch in slot 0 of (T??, T?) on open None keeps single optional",
+            "fn f<T>(a: T??, b: T?) -> T?? {\n    if true { a } else { Some(b) }\n}\nfn main() {\n    let mut x = None\n    let r = f(if true { x } else { x }, x)\n    x = Some(1)\n    print(((r ?? Some(Some(0))) ?? Some(0)) ?? 0)\n}\n",
+            "x",
+            "i64?",
+        ),
+    ];
+    for (row, src, name, want) in rows {
+        assert_eq!(local_type(src, "main", name), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn precision_spec_on_open_int_local_should_wait_for_settlement() {
+    // GIVEN an open integer local formatted with `.precision`
+    // WHEN a later use settles the local to `u8`, `f64`, or leaves it to default to `i64`
+    // THEN `u8` reports E0111 for `u8` with no fix, `f64` checks clean, and `i64` keeps its fix
+    with_prelude();
+
+    let u8_src =
+        "fn main() {\n    let n = 5\n    print(\"{n:.2}\")\n    let b: u8 = n\n    print(b)\n}\n";
+    let (_, ds) = checked(u8_src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "u8 precision: {errors:?}");
+    let want_u8: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
+        ty: "u8".to_string(),
+        at: span_at(u8_src, 3, 14, ":.2"),
+        help: None,
+    }
+    .into();
+    assert_eq!(errors[0], &want_u8);
+
+    let f64_src =
+        "fn main() {\n    let n = 5\n    print(\"{n:.2}\")\n    let f: f64 = n\n    print(f)\n}\n";
+    assert_eq!(local_type(f64_src, "main", "n"), "f64");
+
+    let opt_f64_src = "fn main() {\n    let x = Some(5)\n    print(\"{x:.2}\")\n    let y: f64? = x\n    print(y ?? 0.0)\n}\n";
+    let (_, ds) = checked(opt_f64_src);
+    assert_eq!(ds.len(), 1, "optional f64 precision without W0015: {ds:?}");
+    let want_opt: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
+        ty: "f64?".to_string(),
+        at: span_at(opt_f64_src, 3, 14, ":.2"),
+        help: Some(crate::diagnostic::PrecisionHelp::Default {
+            part: "x".to_string(),
+            spec: ":.2".to_string(),
+        }),
+    }
+    .into();
+    assert_eq!(&ds[0], &want_opt);
+
+    // Valid baseline: default i64 keeps its `f64(n)` fix, and width/pretty stay clean on `u8`.
+    let i64_src = "fn main() {\n    let n = 5\n    print(\"{n:.2}\")\n}\n";
+    let (_, ds) = checked(i64_src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "i64 precision: {errors:?}");
+    let want_i64: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
+        ty: "i64".to_string(),
+        at: span_at(i64_src, 3, 14, ":.2"),
+        help: Some(crate::diagnostic::PrecisionHelp::Convert(span_at(
+            i64_src, 3, 13, "n",
+        ))),
+    }
+    .into();
+    assert_eq!(errors[0], &want_i64);
+
+    let width_src = "fn main() {\n    let n = 5\n    print(\"{n:5}\")\n    print(\"{n:#}\")\n    let b: u8 = n\n    print(b)\n}\n";
+    assert_eq!(local_type(width_src, "main", "n"), "u8");
+}
