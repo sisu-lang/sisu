@@ -3875,7 +3875,22 @@ fn failed_sibling_or_poisoned_context_should_not_cascade_e0050_on_open_local() {
     //      An unrelated error still reports E0050, and a later valid use still unifies the local.
     with_prelude();
 
-    let rows: [(&str, &str, &[Code]); 11] = [
+    let rows: [(&str, &str, &[Code]); 14] = [
+        (
+            "callee parameter with unknown type poisons open array without panic",
+            "fn wants_optional(_p: i32?) -> i64 { 0 }\nfn main() {\n    let wrong = []\n    print(wants_optional(wrong))\n}\n",
+            &[Code::UnknownType],
+        ),
+        (
+            "callee parameter with unknown type poisons open None without panic",
+            "fn show(_p: string0) -> string { \"\" }\nfn main() {\n    let x = Option.None\n    print(show(x))\n}\n",
+            &[Code::UnknownType],
+        ),
+        (
+            "struct field with unknown type poisons open array without panic",
+            "struct S { _f: NoSuch }\nfn main() {\n    let wrong = []\n    let _ = S(_f: wrong)\n}\n",
+            &[Code::UnknownType],
+        ),
         (
             "coalesce right side fails untyped",
             "fn main() {\n    let v = None\n    let _ = v ?? missing\n}\n",

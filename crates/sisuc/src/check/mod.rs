@@ -1850,8 +1850,8 @@ impl<'src> Checker<'src> {
                 }
             }
             debug_assert!(
-                !written.open || self.diagnostics.errors() > errors,
-                "no inference variable should be left in a function that reported no error"
+                !written.open || self.diagnostics.errors() > 0 || !self.parse_errors.is_empty(),
+                "no inference variable should be left in a program that reported no error"
             );
         }
         self.flush_use_conflicts();
