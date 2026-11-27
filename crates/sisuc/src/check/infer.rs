@@ -50,6 +50,10 @@ thread_local! {
     pub(super) static MARK_LOCAL_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The types that `holds_local` has visited, memo hits included.
     pub(super) static HOLDS_LOCAL_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The types that `substitute_root_in` has visited, memo hits included.
+    pub(super) static SUBSTITUTE_ROOT_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The type pairs that `find_mismatch_var` has visited, memo hits included.
+    pub(super) static FIND_MISMATCH_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a variable stands for.
@@ -1836,6 +1840,8 @@ impl Table {
         if !ty.holds_infer() {
             return ty;
         }
+        #[cfg(test)]
+        SUBSTITUTE_ROOT_STEPS.set(SUBSTITUTE_ROOT_STEPS.get() + 1);
         ensure_stack(|| match ty.kind() {
             TypeKind::Infer(id) => {
                 let root = self.find(id.0);
@@ -1972,6 +1978,8 @@ impl Table {
         if !raw_a.holds_infer() && !raw_b.holds_infer() {
             return None;
         }
+        #[cfg(test)]
+        FIND_MISMATCH_STEPS.set(FIND_MISMATCH_STEPS.get() + 1);
         ensure_stack(|| {
             if let TypeKind::Infer(id) = raw_a.kind()
                 && let Some(found) = self.mismatch_on_var(id.0, raw_b)
@@ -4889,5 +4897,141 @@ mod tests {
         assert!(table.unify_use(x, Type::STRING, at(20)).is_ok());
         assert_eq!(table.resolve(x), Type::STRING);
         assert_eq!(table.root_first_use(root_x), Some(at(20)));
+    }
+
+    #[test]
+    fn register_local_should_walk_local_array_chain_linearly() {
+        let measure = |n: usize| {
+            let mut table = Table::default();
+            let first = table.fresh(Kind::Int, at(0));
+            let TypeKind::Infer(first_id) = first.kind() else {
+                panic!("fresh variable should be an inference variable");
+            };
+            let sym0 = Symbol::intern("x0");
+            MARK_LOCAL_STEPS.set(0);
+            WALKED.set(0);
+            let mut ty = first;
+            table.register_local(ty, sym0, at(1));
+            for i in 1..=n {
+                ty = Type::array(ty);
+                let sym = Symbol::intern(&format!("x{i}"));
+                table.register_local(ty, sym, at(i + 1));
+            }
+            assert_eq!(table.root_owner(first_id.0).map(|o| o.name), Some(sym0));
+            MARK_LOCAL_STEPS.get() + WALKED.get()
+        };
+        let (a, b, c) = (measure(40), measure(80), measure(120));
+        crate::mir::tests::assert_near_linear_for("register_local steps: ", a, b, c);
+    }
+
+    #[test]
+    fn substitute_root_should_visit_shared_dag_linearly() {
+        let pair = |a: Type, b: Type| {
+            Type::intern(TypeKind::Struct(
+                tir::StructId(0),
+                TypeArgs::intern(&[a, b]),
+            ))
+        };
+        let measure = |depth: usize| {
+            let mut table = Table::default();
+            let leaf = table.fresh(Kind::Any, at(0));
+            let TypeKind::Infer(id) = leaf.kind() else {
+                panic!("fresh variable should be an inference variable");
+            };
+            let mut dag = leaf;
+            for _ in 0..depth {
+                dag = pair(dag, dag);
+            }
+            SUBSTITUTE_ROOT_STEPS.set(0);
+            let out = table.substitute_root(dag, id.0, Type::STRING);
+            assert!(!out.holds_infer());
+            SUBSTITUTE_ROOT_STEPS.get()
+        };
+        let (a, b, c) = (measure(8), measure(12), measure(16));
+        crate::mir::tests::assert_near_linear_for("substitute_root DAG steps: ", a, b, c);
+    }
+
+    #[test]
+    fn find_mismatch_var_should_visit_shared_dag_linearly() {
+        let pair = |a: Type, b: Type| {
+            Type::intern(TypeKind::Struct(
+                tir::StructId(0),
+                TypeArgs::intern(&[a, b]),
+            ))
+        };
+        let measure = |depth: usize| {
+            let mut table = Table::default();
+            let leaf = table.fresh(Kind::Any, at(0));
+            table.register_local(leaf, Symbol::intern("p"), at(1));
+            assert!(table.unify_use(leaf, Type::I64, at(2)).is_ok());
+            let mut dag_a = leaf;
+            let mut dag_b = Type::I64;
+            for _ in 0..depth {
+                dag_a = pair(dag_a, dag_a);
+                dag_b = pair(dag_b, dag_b);
+            }
+            FIND_MISMATCH_STEPS.set(0);
+            assert_eq!(table.find_mismatch_var(dag_a, dag_b), None);
+            FIND_MISMATCH_STEPS.get()
+        };
+        let (a, b, c) = (measure(8), measure(12), measure(16));
+        crate::mir::tests::assert_near_linear_for("find_mismatch_var DAG steps: ", a, b, c);
+    }
+
+    #[test]
+    fn find_mismatch_var_should_find_local_root_inside_assoc_type() {
+        let assoc = |base: Type, arg: Type| {
+            Type::intern(TypeKind::Assoc(
+                base,
+                tir::InterfaceId(0),
+                TypeArgs::intern(&[arg]),
+                0,
+            ))
+        };
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(0));
+        let b = table.fresh(Kind::Any, at(1));
+        let TypeKind::Infer(id_a) = a.kind() else {
+            panic!("fresh variable should be an inference variable");
+        };
+        let TypeKind::Infer(id_b) = b.kind() else {
+            panic!("fresh variable should be an inference variable");
+        };
+        table.register_local(a, Symbol::intern("a"), at(2));
+        table.register_local(b, Symbol::intern("b"), at(3));
+        assert!(table.unify_use(a, Type::STRING, at(4)).is_ok());
+        assert!(table.unify_use(b, Type::STRING, at(5)).is_ok());
+
+        assert_eq!(
+            table.find_mismatch_var(assoc(a, Type::I64), assoc(Type::BOOL, Type::I64)),
+            Some((id_a.0, Type::BOOL))
+        );
+        assert_eq!(
+            table.find_mismatch_var(assoc(Type::I64, b), assoc(Type::I64, Type::BOOL)),
+            Some((id_b.0, Type::BOOL))
+        );
+    }
+
+    #[test]
+    fn root_first_use_should_keep_int_use_when_bound_to_default_i64() {
+        let mut table = Table::default();
+        let x = table.fresh(Kind::Any, at(0));
+        let TypeKind::Infer(id_x) = x.kind() else {
+            panic!("fresh variable should be an inference variable");
+        };
+        let lit_x = table.fresh(Kind::Int, at(12));
+        assert!(table.unify_use(x, lit_x, at(12)).is_ok());
+        assert_eq!(table.root_first_use(id_x.0), Some(at(12)));
+        assert!(table.unify_use(x, Type::I64, at(14)).is_ok());
+        assert_eq!(table.root_first_use(id_x.0), Some(at(12)));
+
+        let y = table.fresh(Kind::Any, at(20));
+        let TypeKind::Infer(id_y) = y.kind() else {
+            panic!("fresh variable should be an inference variable");
+        };
+        let lit_y = table.fresh(Kind::Int, at(22));
+        assert!(table.unify_use(y, lit_y, at(22)).is_ok());
+        assert!(table.unify_use(y, Type::U8, at(24)).is_ok());
+        assert_eq!(table.root_first_use(id_y.0), Some(at(24)));
     }
 }

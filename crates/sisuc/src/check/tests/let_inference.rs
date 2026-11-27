@@ -2623,3 +2623,212 @@ fn use_after_a_conflict_should_report_nothing() {
         "directed mismatch has no primary label"
     );
 }
+
+fn span_at(src: &str, line: usize, col: usize, text: &str) -> Span {
+    let mut offset = 0;
+    for (cur_line, chunk) in (1..).zip(src.split_inclusive('\n')) {
+        if cur_line == line {
+            let start = offset + col - 1;
+            let end = start + text.len();
+            assert_eq!(
+                &src[start..end],
+                text,
+                "expected `{text}` at {line}:{col} in:\n{src}"
+            );
+            return Span::new(start, end);
+        }
+        offset += chunk.len();
+    }
+    panic!("line {line} out of range in:\n{src}");
+}
+
+type UseLabel<'a> = (usize, usize, &'a str, &'a str);
+
+fn assert_uses_disagree(
+    row: &str,
+    src: &str,
+    name: &str,
+    primary: UseLabel<'_>,
+    others: &[UseLabel<'_>],
+) {
+    let (_, ds) = checked(src);
+    let errors: Vec<_> = ds
+        .iter()
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+    let want: Diagnostic = DiagnosticKind::UsesDisagree {
+        name: name.to_string(),
+        at: span_at(src, primary.0, primary.1, primary.2),
+        ty: primary.3.to_string(),
+        others: others
+            .iter()
+            .map(|&(line, col, text, ty)| (span_at(src, line, col, text), ty.to_string()))
+            .collect(),
+    }
+    .into();
+    assert_eq!(errors[0], &want, "row `{row}`");
+}
+
+#[test]
+fn conflicted_join_should_extract_matching_part_for_sibling() {
+    let rows: &[(&str, &str, &str, UseLabel<'_>, &[UseLabel<'_>])] = &[
+        (
+            "if join on conflicted optional does not double-wrap Some(true)",
+            "fn main() {\n    let mut x = None\n    x = Some(\"a\")\n    x = Some(1)\n    let y = if true { x } else { Some(true) }\n    print(y)\n}\n",
+            "x",
+            (4, 9, "Some(1)", "i64?"),
+            &[
+                (3, 9, "Some(\"a\")", "string?"),
+                (5, 34, "Some(true)", "bool?"),
+            ],
+        ),
+        (
+            "if join on conflicted optional deduplicates existing i64? group",
+            "fn main() {\n    let mut x = None\n    x = Some(\"a\")\n    x = Some(1)\n    let n = if true { x } else { Some(1) }\n    print(n)\n}\n",
+            "x",
+            (4, 9, "Some(1)", "i64?"),
+            &[(3, 9, "Some(\"a\")", "string?")],
+        ),
+        (
+            "array join on conflicted optional does not double-wrap Some(true)",
+            "fn main() {\n    let mut x = None\n    x = Some(\"a\")\n    x = Some(1)\n    let y = [x, Some(true)]\n    print(y.len())\n}\n",
+            "x",
+            (4, 9, "Some(1)", "i64?"),
+            &[
+                (3, 9, "Some(\"a\")", "string?"),
+                (5, 17, "Some(true)", "bool?"),
+            ],
+        ),
+        (
+            "if join on conflicted array does not double-wrap [bool]",
+            "fn main() {\n    let mut v = []\n    v.push(\"a\")\n    v.push(1)\n    let bs: [bool] = [true]\n    let y = if true { v } else { bs }\n    print(y.len())\n}\n",
+            "v",
+            (4, 12, "1", "[i64]"),
+            &[(3, 12, "\"a\"", "[string]"), (6, 34, "bs", "[bool]")],
+        ),
+        (
+            "if join on conflicted array ignores mismatched scalar sibling",
+            "fn main() {\n    let mut v = []\n    v.push(\"a\")\n    v.push(1)\n    let y = if true { v } else { 2.5 }\n    print(y)\n}\n",
+            "v",
+            (4, 12, "1", "[i64]"),
+            &[(3, 12, "\"a\"", "[string]")],
+        ),
+        (
+            "array join on conflicted array appends array literal sibling",
+            "fn main() {\n    let mut v = []\n    v.push(\"a\")\n    v.push(1)\n    let w = [v, [2.5]]\n    print(w.len())\n}\n",
+            "v",
+            (4, 12, "1", "[i64]"),
+            &[(3, 12, "\"a\"", "[string]"), (5, 17, "[2.5]", "[f64]")],
+        ),
+        (
+            "if join on conflicted array appends array literal sibling",
+            "fn main() {\n    let mut v = []\n    v.push(\"a\")\n    v.push(1)\n    let w = if true { v } else { [true] }\n    print(w.len())\n}\n",
+            "v",
+            (4, 12, "1", "[i64]"),
+            &[(3, 12, "\"a\"", "[string]"), (5, 34, "[true]", "[bool]")],
+        ),
+    ];
+    for &(row, src, name, primary, others) in rows {
+        assert_uses_disagree(row, src, name, primary, others);
+    }
+}
+
+#[test]
+fn enum_variant_patterns_should_report_uses_disagree() {
+    with_prelude();
+    let rows: &[(&str, &str, &str, UseLabel<'_>, &[UseLabel<'_>])] = &[
+        (
+            "Result payload patterns report uses disagree",
+            "fn main() {\n    let x = Err(\"e\")\n    match x {\n        Ok(\"a\") => print(1)\n        Ok(1) => print(2)\n        Err(_) => print(3)\n    }\n}\n",
+            "x",
+            (5, 9, "Ok(1)", "Result<i64, string>"),
+            &[(4, 9, "Ok(\"a\")", "Result<string, string>")],
+        ),
+        (
+            "generic user enum payload patterns report uses disagree",
+            "enum Box<T> {\n    Full(T)\n    Empty\n}\nfn main() {\n    let b = Box.Empty\n    match b {\n        Box.Full(\"a\") => print(1)\n        Box.Full(1) => print(2)\n        Box.Empty => print(3)\n    }\n}\n",
+            "b",
+            (9, 9, "Box.Full(1)", "Box<i64>"),
+            &[(8, 9, "Box.Full(\"a\")", "Box<string>")],
+        ),
+        (
+            "disagreeing generic enum patterns report uses disagree",
+            "enum A<T> {\n    X(T)\n}\nenum B<T> {\n    Y(T)\n}\nfn main() {\n    let v = []\n    match v[0] {\n        A.X(1) => print(1)\n        B.Y(2) => print(2)\n    }\n}\n",
+            "v",
+            (11, 9, "B.Y(2)", "[B<i64>]"),
+            &[(10, 9, "A.X(1)", "[A<i64>]")],
+        ),
+        (
+            "type-aliased enum patterns report uses disagree",
+            "enum Color {\n    Red\n    Blue\n}\nenum Shape {\n    Circle\n    Square\n}\ntype C = Color\ntype S = Shape\nfn main() {\n    let v = []\n    match v[0] {\n        C.Red => print(1)\n        S.Circle => print(2)\n        _ => print(3)\n    }\n}\n",
+            "v",
+            (15, 9, "S.Circle", "[Shape]"),
+            &[(14, 9, "C.Red", "[Color]")],
+        ),
+        (
+            "if let Result payload patterns report uses disagree",
+            "fn main() {\n    let x = Err(\"e\")\n    if let Ok(\"a\") = x {}\n    if let Ok(1) = x {}\n}\n",
+            "x",
+            (4, 12, "Ok(1)", "Result<i64, string>"),
+            &[(3, 12, "Ok(\"a\")", "Result<string, string>")],
+        ),
+    ];
+    for &(row, src, name, primary, others) in rows {
+        assert_uses_disagree(row, src, name, primary, others);
+    }
+}
+
+#[test]
+fn nested_some_writes_should_report_uses_disagree() {
+    let rows: &[(&str, &str, &str, UseLabel<'_>, &[UseLabel<'_>])] = &[
+        (
+            "double Some assignment reports uses disagree",
+            "fn main() {\n    let mut x = None\n    x = Some(Some(\"a\"))\n    x = Some(Some(1))\n    print(x)\n}\n",
+            "x",
+            (4, 9, "Some(Some(1))", "i64??"),
+            &[(3, 9, "Some(Some(\"a\"))", "string??")],
+        ),
+        (
+            "triple Some assignment reports uses disagree",
+            "fn main() {\n    let mut x = None\n    x = Some(Some(Some(\"a\")))\n    x = Some(Some(Some(1)))\n    print(x)\n}\n",
+            "x",
+            (4, 9, "Some(Some(Some(1)))", "i64???"),
+            &[(3, 9, "Some(Some(Some(\"a\")))", "string???")],
+        ),
+        (
+            "double Some push reports uses disagree",
+            "fn main() {\n    let mut v = []\n    v.push(Some(Some(\"a\")))\n    v.push(Some(Some(1)))\n    print(v.len())\n}\n",
+            "v",
+            (4, 12, "Some(Some(1))", "[i64??]"),
+            &[(3, 12, "Some(Some(\"a\"))", "[string??]")],
+        ),
+    ];
+    for &(row, src, name, primary, others) in rows {
+        assert_uses_disagree(row, src, name, primary, others);
+    }
+}
+
+#[test]
+fn int_group_label_should_stay_at_first_int_use_after_i64_bind() {
+    with_prelude();
+    let rows: &[(&str, &str, &str, UseLabel<'_>, &[UseLabel<'_>])] = &[
+        (
+            "array push int then max method keeps label at push",
+            "fn main() {\n    let mut v = []\n    v.push(1)\n    print(v[0].max(2))\n    v.push(2.5)\n}\n",
+            "v",
+            (5, 12, "2.5", "[f64]"),
+            &[(3, 12, "1", "[i64]")],
+        ),
+        (
+            "optional int then any Display keeps label at Some(1)",
+            "fn main() {\n    let mut x = None\n    x = Some(1)\n    let d: any Display = x ?? 0\n    print(d)\n    x = Some(2.5)\n}\n",
+            "x",
+            (6, 9, "Some(2.5)", "f64?"),
+            &[(3, 9, "Some(1)", "i64?")],
+        ),
+    ];
+    for &(row, src, name, primary, others) in rows {
+        assert_uses_disagree(row, src, name, primary, others);
+    }
+}

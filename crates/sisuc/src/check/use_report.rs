@@ -6,6 +6,9 @@
 //! non-settling uses stay quiet, and later settling uses with new types append labels to the same
 //! diagnostic.
 
+#[cfg(test)]
+use std::cell::Cell;
+
 use rustc_hash::FxHashSet;
 
 use super::Checker;
@@ -15,6 +18,12 @@ use crate::diagnostic::{Code, Diagnostic, DiagnosticKind};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeKind};
+
+#[cfg(test)]
+thread_local! {
+    /// Work done checking and emitting `UsesDisagree` conflict records.
+    pub(super) static CONFLICT_APPEND_WORK: Cell<usize> = const { Cell::new(0) };
+}
 
 /// State of one `UsesDisagree` diagnostic so further disagreeing uses append labels to it.
 pub(super) struct UseConflictRecord {
@@ -26,10 +35,24 @@ pub(super) struct UseConflictRecord {
 
 impl UseConflictRecord {
     fn has_type(&self, ty: &str) -> bool {
-        self.ty == ty || self.others.iter().any(|(_, other)| other == ty)
+        #[cfg(test)]
+        CONFLICT_APPEND_WORK.set(CONFLICT_APPEND_WORK.get() + 1);
+        if self.ty == ty {
+            return true;
+        }
+        for (_, other) in &self.others {
+            #[cfg(test)]
+            CONFLICT_APPEND_WORK.set(CONFLICT_APPEND_WORK.get() + 1);
+            if other == ty {
+                return true;
+            }
+        }
+        false
     }
 
     fn to_diagnostic(&self) -> Diagnostic {
+        #[cfg(test)]
+        CONFLICT_APPEND_WORK.set(CONFLICT_APPEND_WORK.get() + self.others.len());
         DiagnosticKind::UsesDisagree {
             name: self.name.to_string(),
             at: self.at,
@@ -270,5 +293,104 @@ impl Checker<'_> {
             }
         }
         Some(self.proof(members[ci].label)) // proof: quiet reader after conflict
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use std::fmt::Write;
+
+    use super::*;
+    use crate::check::infer::{Kind, Written};
+    use crate::check::{WriteBack, tests};
+    use crate::diagnostic::Severity;
+
+    struct Nothing;
+
+    impl WriteBack for Nothing {
+        fn write_back_all(&mut self, _table: &mut crate::check::infer::Table) -> Written {
+            Written::default()
+        }
+
+        fn each_root_mut(&mut self, _f: &mut impl FnMut(&mut tir::Expr)) {}
+    }
+
+    #[test]
+    fn record_or_append_conflict_should_scale_linearly_in_distinct_types() {
+        let measure = |n: usize| {
+            let mut src = String::new();
+            for i in 0..n {
+                let _ = writeln!(src, "struct S{i} {{\n    n: i64\n}}");
+            }
+            src.push_str("fn main() {\n    let mut v = []\n");
+            for i in 0..n {
+                let _ = writeln!(src, "    v.push(S{i}(n: 1))");
+            }
+            src.push_str("}\n");
+            CONFLICT_APPEND_WORK.set(0);
+            let (_, ds) = tests::checked(&src);
+            let errors: Vec<_> = ds
+                .iter()
+                .filter(|d| d.code().severity() == Severity::Error)
+                .collect();
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].code(), Code::Mismatch);
+            assert_eq!(errors[0].secondary().len(), n - 1);
+            CONFLICT_APPEND_WORK.get()
+        };
+        let (a, b, c) = (measure(20), measure(40), measure(60));
+        crate::mir::tests::assert_near_linear_for("conflict append work: ", a, b, c);
+    }
+
+    #[test]
+    fn table_state_restore_should_undo_appends_to_preexisting_use_conflict() {
+        let src = "fn main() {}\n";
+        let program = crate::parser::parse_ok(src);
+        let mut checker = Checker::new(&program, src, "");
+        let items: Vec<&crate::ast::Item> = program.items.iter().collect();
+        checker.collect_names(&items, items.len(), &program.broken);
+        checker.interface_signatures(&items);
+        checker.with_table(|c| {
+            let x = c.table.fresh(Kind::Any, Span::new(0, 1));
+            let root = c.table.open_roots(x)[0];
+            c.table
+                .register_local(Type::optional(x), Symbol::intern("x"), Span::new(0, 1));
+            assert!(c.table.unify_use(x, Type::STRING, Span::new(1, 2)).is_ok());
+            assert!(
+                c.record_or_append_conflict(root, Span::new(2, 3), Type::I64)
+                    .is_some()
+            );
+
+            // Speculative snapshot appends a third type, then rolls back cleanly.
+            let snap = c.table.snapshot();
+            let dmark = c.diagnostics.mark();
+            let smark = c.table_state.save();
+            assert!(
+                c.record_or_append_conflict(root, Span::new(3, 4), Type::BOOL)
+                    .is_some()
+            );
+            c.table.rollback(snap);
+            c.diagnostics.drop_since(dmark);
+            c.table_state.restore(smark);
+
+            // Appending `f64` after rollback succeeds, and `bool` is not leaked into `seen`.
+            assert!(
+                c.record_or_append_conflict(root, Span::new(4, 5), Type::F64)
+                    .is_some()
+            );
+            assert!(
+                c.record_or_append_conflict(root, Span::new(5, 6), Type::BOOL)
+                    .is_some()
+            );
+            Nothing
+        });
+        let ds = checker.diagnostics.finish();
+        assert_eq!(ds.len(), 1);
+        let secondary_spans: Vec<Span> = ds[0].secondary().iter().map(|(s, _)| *s).collect();
+        assert_eq!(
+            secondary_spans,
+            vec![Span::new(1, 2), Span::new(4, 5), Span::new(5, 6)]
+        );
     }
 }
