@@ -596,7 +596,8 @@ at 400 fields, and 48 million at 50.
 
 One row is for body inference: open pair nest (#686) nests generic `Pair`
 structs, so its `codegen` grows for the same `StructType::checkBody` reason as
-struct paths while `check` stays linear.
+struct paths while `check` stays linear. The two stage 2 body inference shapes,
+local array chain and open lets then closes, stay linear in every stage.
 
 Each interned `Type` entry stores its innermost non-optional type. So optional
 wrap chain (#835) is linear in `check` and `mir`, and `mono` stays linear
