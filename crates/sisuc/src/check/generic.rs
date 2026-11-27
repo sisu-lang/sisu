@@ -3088,6 +3088,8 @@ impl Checker<'_> {
                             self.table.poison(var);
                             quiet.push(t);
                             hushed[t] = true;
+                        } else if open.holds_infer() {
+                            self.table.poison_any(open);
                         }
                     }
                 }

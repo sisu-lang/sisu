@@ -424,6 +424,11 @@ impl Checker<'_> {
     }
 
     fn emit_unused(&mut self, unused: &[Unused], name: impl Fn(&Self, Type) -> String) {
+        if unused.is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        super::reached("Checker::emit_unused");
         let sites: Vec<_> = if unused.len() <= SHARED_FIX_SITES {
             unused.iter().map(|u| (u.site, u.arm)).collect()
         } else {
@@ -1622,6 +1627,11 @@ impl Checker<'_> {
         #[cfg(test)]
         let converted_before: Vec<bool> = values.iter().map(converted).collect();
         let ty = if frame.failed.is_some() {
+            for value in &values {
+                if let Some(ty) = type_of(value) {
+                    self.table.poison_any(ty);
+                }
+            }
             None
         } else if values.is_empty() {
             Some(Ok(if frame.bare.is_some() {
@@ -1879,6 +1889,9 @@ impl Checker<'_> {
         self.body.label_typo = None;
         let checked = self.refuse_unwanted(v, checked, expected, false);
         let Some(slot) = slot else {
+            if let Some(ty) = type_of(&checked) {
+                self.table.poison_any(ty);
+            }
             return checked;
         };
         // An untyped failed value fails the loop, and gives it no type and no second report. A

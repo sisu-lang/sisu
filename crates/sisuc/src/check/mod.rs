@@ -1787,7 +1787,7 @@ impl<'src> Checker<'src> {
         });
         let left = self.table.take_held(None);
         debug_assert!(
-            left.is_empty() || self.diagnostics.errors() > errors,
+            left.is_empty() || !result.is_ok() || self.diagnostics.errors() > errors,
             "each held argument with a type should be put back in its call"
         );
         self.report_held_conflicts();

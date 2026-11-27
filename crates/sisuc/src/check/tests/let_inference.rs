@@ -3865,3 +3865,79 @@ fn negation_should_wait_for_the_type() {
         diagnostic_row(row, src, Code::NegatedU8, pos, &secondary);
     }
 }
+
+#[test]
+fn failed_sibling_or_poisoned_context_should_not_cascade_e0050_on_open_local() {
+    // GIVEN an unannotated local `None` or `[]` beside an untyped failed sibling or in a
+    //     poisoned context
+    // WHEN `sisu check` runs
+    // THEN it reports only the primary error and no cascading E0050 on the local.
+    //      An unrelated error still reports E0050, and a later valid use still unifies the local.
+    with_prelude();
+
+    let rows: [(&str, &str, &[Code]); 11] = [
+        (
+            "coalesce right side fails untyped",
+            "fn main() {\n    let v = None\n    let _ = v ?? missing\n}\n",
+            &[Code::BindingNotFound],
+        ),
+        (
+            "coalesce left side fails untyped",
+            "fn main() {\n    let v = []\n    let _ = missing ?? v\n}\n",
+            &[Code::BindingNotFound],
+        ),
+        (
+            "loop break open local then untyped failed dbg break",
+            "struct S { b: bool }\nfn main() {\n    let v = []\n    let _ = {\n        let mut i = 1\n        loop {\n            if i == 0 { break v }\n            i -= 1\n            break dbg(if (S(b: \"x\").b) { [\"a\"] } else { [\"b\"] })\n        }\n    }\n}\n",
+            &[Code::Mismatch],
+        ),
+        (
+            "loop untyped failed dbg break then break open local",
+            "struct S { b: bool }\nfn main() {\n    let v = []\n    let _ = {\n        let mut i = 1\n        loop {\n            if i == 0 { break dbg(if (S(b: \"x\").b) { [\"a\"] } else { [\"b\"] }) }\n            i -= 1\n            break v\n        }\n    }\n}\n",
+            &[Code::Mismatch],
+        ),
+        (
+            "generic call open local then untyped failed sibling",
+            "fn f<T>(_a: T, _b: T) {}\nfn main() {\n    let v = []\n    f(v, missing)\n}\n",
+            &[Code::BindingNotFound],
+        ),
+        (
+            "generic call untyped failed sibling then open local",
+            "fn f<T>(_a: T, _b: T) {}\nfn main() {\n    let v = []\n    f(missing, v)\n}\n",
+            &[Code::BindingNotFound],
+        ),
+        (
+            "generic struct constructor open local then untyped failed field",
+            "struct Pair<A> { a: A; b: A }\nfn main() {\n    let v = []\n    let _ = Pair(a: v, b: missing)\n}\n",
+            &[Code::BindingNotFound],
+        ),
+        (
+            "unknown callee with open local argument",
+            "fn main() {\n    let v = []\n    let _ = missing(v)\n}\n",
+            &[Code::FunctionNotFound],
+        ),
+        (
+            "declared unknown type initialized by open local",
+            "fn main() {\n    let v = []\n    let _x: NoSuch = v\n}\n",
+            &[Code::UnknownType],
+        ),
+        (
+            "poisoned use still lets a later valid use unify and report conflicts",
+            "fn main() {\n    let v = []\n    let _ = missing(v)\n    let _a: [i64] = v\n    let _b: [string] = v\n}\n",
+            &[Code::FunctionNotFound, Code::Mismatch],
+        ),
+        (
+            "unrelated error does not silence an unused open local",
+            "fn main() {\n    let v = []\n    let _ = missing(1)\n}\n",
+            &[Code::CannotInfer, Code::FunctionNotFound],
+        ),
+    ];
+    for (row, src, want) in rows {
+        let got: Vec<Code> = diags(src)
+            .into_iter()
+            .filter(|d| d.severity() == Severity::Error)
+            .map(|d| d.code())
+            .collect();
+        assert_eq!(got, want, "row `{row}`:\n{src}");
+    }
+}

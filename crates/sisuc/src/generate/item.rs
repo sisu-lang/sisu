@@ -2042,8 +2042,10 @@ impl Gen<'_> {
     /// - a `loop` where a `break` in an inner loop gives the outer loop `None`;
     /// - a call with two `mut` arguments that are elements of one array;
     /// - a `string` field that appends to itself with `+=` and with `a.f = a.f + e`;
-    /// - a `match` with an arm that no value reaches (W0006), and a statement with an
-    ///   unnecessary `;` (W0007). The checker accepts a warning in a generated program;
+    /// - a `match` with an arm that no value reaches (W0006), a statement with an unnecessary `;`
+    ///   (W0007), and an unused expression value (W0004, `Checker::emit_unused`). The checker
+    ///   accepts a warning in a generated program;
+    /// - an open integer literal added to an `f64` (`Table::closed_int`);
     /// - the generic forms of `GENERIC_GAP_ITEMS` that the joins bullet below does not list, each
     ///   for the points of the checker in `GAP_POINTS` (`coverage.rs`):
     ///   - `gap_chain`: a bound that waits for a later parameter, and one that names an earlier;
@@ -2240,6 +2242,8 @@ impl Gen<'_> {
             "print(gap_scored(GapScored(), GapOut(k: 7)))",
             "let gap_some_opt: u8? = gap_some(Some(GapSw().val(5, true)))",
             "print(gap_some_opt ?? 0)",
+            "let _ = 1 + 1.5",
+            "1 + 2",
         ] {
             calls.push(line);
         }

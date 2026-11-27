@@ -166,6 +166,11 @@ impl Checker<'_> {
                 }
             }
         }
+        if expected == Expectation::Poisoned
+            && let Some(ty) = type_of(&checked)
+        {
+            self.table.poison_any(ty);
+        }
         checked
     }
 
@@ -936,6 +941,7 @@ impl Checker<'_> {
             .flatten();
         let unsettled = self.table.unsettled_non_local(value.ty);
         if expected == Expectation::Poisoned {
+            self.table.poison_any(value.ty);
             value.ty = self.table.default_non_local(value.ty);
             if !unsettled.is_empty() || self.table.holds_non_local(value.ty) {
                 return Err(Poisoned::untyped(self.poisoned_context(value.span)));

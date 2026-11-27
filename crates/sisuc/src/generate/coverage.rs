@@ -426,6 +426,8 @@ const GAP_POINTS: &[&str] = &[
     "assoc_entry_matches",
     "resolve_deferred_self_entry",
     "Makes::some",
+    "Table::closed_int",
+    "Checker::emit_unused",
 ];
 
 /// The joins that `Gen::gap_forms` writes in both orders of their members, each with how to find
@@ -7849,6 +7851,21 @@ fn main() {
     print(x ?? 0)
 }",
             &[],
+        ),
+        (
+            "open integer literal beside an f64 checks closed_int",
+            "fn main() {\n    let _ = 1 + 1.5\n}",
+            &["Table::closed_int"],
+        ),
+        (
+            "two integer literals do not check closed_int",
+            "fn main() {\n    let _ = 1 + 2\n}",
+            &[],
+        ),
+        (
+            "unused expression statement emits W0004",
+            "fn main() {\n    1 + 2\n}",
+            &["Checker::emit_unused"],
         ),
     ];
     for (row, source, want) in rows {

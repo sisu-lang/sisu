@@ -645,6 +645,8 @@ impl Table {
 
     /// Whether `ty` resolves directly to a closed `Int` root (`Kind::Integer`).
     pub(super) fn closed_int(&self, ty: Type) -> bool {
+        #[cfg(test)]
+        super::reached("Table::closed_int");
         if let TypeKind::Infer(id) = self.shallow(ty).kind() {
             self.sets.root(id.0).kind == Kind::Integer
         } else {
@@ -2639,6 +2641,10 @@ pub(super) trait WriteBack {
     fn write_back_all(&mut self, table: &mut Table) -> Written;
     /// Calls `f` on each expression at the top of the result.
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr));
+    /// Whether the result kept its checked TIR tree (so held arguments can be put back into it).
+    fn is_ok(&self) -> bool {
+        true
+    }
 }
 
 /// Each `Int` node whose type is `f64` becomes a `Float`, as the checker makes it for a literal
@@ -2694,6 +2700,10 @@ impl<T: WriteBack> WriteBack for Option<T> {
             inner.each_root_mut(f);
         }
     }
+
+    fn is_ok(&self) -> bool {
+        self.is_some()
+    }
 }
 
 /// A failed value holds the types it kept, which can hold a variable too.
@@ -2716,6 +2726,10 @@ impl WriteBack for Result<tir::Expr, Poisoned> {
         if let Ok(expr) = self {
             f(expr);
         }
+    }
+
+    fn is_ok(&self) -> bool {
+        Result::is_ok(self)
     }
 }
 
@@ -4649,14 +4663,19 @@ mod tests {
                 assert_eq!(got.ty, local_int);
                 assert!(c.table.resolve(local_int).holds_infer());
 
-                // Pure local Any stays open with no diagnostic.
+                // Pure local Any stays open with no diagnostic; a poisoned context poisons it to
+                // suppress cascading E0050 while leaving it unbound.
                 let val = tir::Expr::new(ExprKind::None, Type::optional(local_any), span);
                 let got = c
                     .close_open_in(Ok(val), span, expected)
                     .ok()
                     .expect("local Any should stay open");
                 assert_eq!(got.ty, Type::optional(local_any));
-                assert!(!c.table.reported_open(local_any));
+                assert!(c.table.resolve(local_any).holds_infer());
+                assert_eq!(
+                    c.table.reported_open(local_any),
+                    expected == Expectation::Poisoned
+                );
 
                 // Mixed local Int and non-local Int closes only the non-local Int.
                 let mixed_int = pair_of(local_int, free_int);
@@ -4673,7 +4692,11 @@ mod tests {
                 let mixed_any = pair_of(local_any, free_any);
                 let val = tir::Expr::new(ExprKind::Unit, mixed_any, span);
                 assert!(c.close_open_in(Ok(val), span, expected).is_err());
-                assert!(!c.table.reported_open(local_any));
+                assert!(c.table.resolve(local_any).holds_infer());
+                assert_eq!(
+                    c.table.reported_open(local_any),
+                    expected == Expectation::Poisoned
+                );
                 if expected == Expectation::None {
                     assert_eq!(c.diagnostics.len(), before + 1);
                     assert_eq!(

@@ -644,3 +644,26 @@ fn a_labeled_generic_call_should_still_report_an_open_parameter() {
         codes_row(call, &format!("{decls}{call}\n}}"), expected);
     }
 }
+
+/// GIVEN a function whose parameter type fails in its signature and whose body holds a generic
+///     call argument inside a branch on that poisoned parameter
+/// WHEN `sisu check` runs
+/// THEN it reports the signature errors and finishes without panicking on leftover held arguments
+#[test]
+fn a_held_argument_in_a_function_with_a_signature_error_should_not_panic() {
+    let header = "interface Source {\n    type Item\n    fn first(self) -> Item\n}\n\
+        struct Named: Source {\n    type Item = string\n    v: string\n    fn first(self) -> string { self.v }\n}\n\
+        fn puts<S: Source>(_s: string, _v: S.Item) -> S? { None }\n\
+        fn mk(name: string) -> Named? { Named(v: name) }\n";
+    let bad_ret = format!(
+        "{header}fn nest_c(c: boon) -> i63 {{\n    let a = [mk(\"a\"), if c {{ puts(\"x\", \"y\") }} else {{ None }}]\n    a.len()\n}}\nfn main() {{}}\n"
+    );
+    codes(
+        &bad_ret,
+        &[(UnknownType, (12, 14)), (UnknownType, (12, 23))],
+    );
+    let ok_ret = format!(
+        "{header}fn nest_d(c: boon) -> i64 {{\n    let a = [mk(\"a\"), if c {{ puts(\"x\", \"y\") }} else {{ None }}]\n    a.len()\n}}\nfn main() {{}}\n"
+    );
+    codes(&ok_ret, &[(UnknownType, (12, 14))]);
+}

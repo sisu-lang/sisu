@@ -1789,6 +1789,10 @@ impl Checker<'_> {
         if let Err(failed) = &other
             && failed.ty.is_none()
         {
+            self.table.poison_any(payload);
+            if let Some(raw) = raw_payload {
+                self.table.poison_any(raw);
+            }
             return Err(Poisoned::untyped(failed.reported()));
         }
         let heading = Heading {

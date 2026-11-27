@@ -272,86 +272,117 @@ impl Checker<'_> {
         });
         // A left-out `Some` that failed makes a join with no required type optional.
         let left_some = members.iter().any(|member| is_failed_some(&*member.value));
-        let joined = match self.join_members(members, hole, fixed, required.map(|(ty, _)| ty)) {
-            Ok(Joined::Typed(ty)) => {
-                let bringer = required
-                    .is_none()
-                    .then(|| self.join_bringer_span(members))
-                    .flatten();
-                for (i, member) in members.iter_mut().enumerate() {
-                    let target = target(member.at, hole, ty);
-                    let at = bringer.unwrap_or_else(|| member_value_span(member));
-                    self.settle_member(member, target, fixed == Some(i), at);
-                }
-                self.settle_held(Some(site.heading.whole), &mut |at, value| {
-                    for member in members.iter_mut() {
-                        if let Ok(e) = &mut *member.value
-                            && put_back(e, at, value, false)
-                        {
-                            return;
+        let (joined, taken) =
+            match self.join_members(members, hole, fixed, required.map(|(ty, _)| ty)) {
+                Ok(Joined::Typed(ty)) => {
+                    let bringer = required
+                        .is_none()
+                        .then(|| self.join_bringer_span(members))
+                        .flatten();
+                    for (i, member) in members.iter_mut().enumerate() {
+                        let target = target(member.at, hole, ty);
+                        let at = bringer.unwrap_or_else(|| member_value_span(member));
+                        self.settle_member(member, target, fixed == Some(i), at);
+                    }
+                    self.settle_held(Some(site.heading.whole), &mut |at, value| {
+                        for member in members.iter_mut() {
+                            if let Ok(e) = &mut *member.value
+                                && put_back(e, at, value, false)
+                            {
+                                return;
+                            }
                         }
-                    }
-                });
-                let ty = self.table.resolve(ty);
-                match left_out {
-                    Some(reported) if left_some && required.is_none() => {
-                        Err(Poisoned::typed(as_optional(ty), reported))
-                    }
-                    Some(reported) => Err(Poisoned::typed(ty, reported)),
-                    None => Ok(ty),
-                }
-            }
-            Ok(Joined::Never) => Ok(Type::NEVER),
-            Ok(Joined::Untyped) => {
-                let reported = left_out.expect("an untyped join should have an untyped member");
-                Err(Poisoned {
-                    failed_some: left_some,
-                    ..Poisoned::untyped(reported)
-                })
-            }
-            Err(conflict) => {
-                // A call that waits with a held conflict reports it, and the join reports nothing
-                // more (S26).
-                let candidates: Vec<Type> = (conflict.groups.iter().map(|group| group.ty))
-                    .chain(required.map(|(ty, _)| ty))
-                    .collect();
-                if let Some(reported) = self.held_conflicts(members, &candidates, hole) {
-                    let poisoned = match required {
-                        Some((ty, _)) => Poisoned::typed(ty, reported),
-                        None => Poisoned::untyped(reported),
+                    });
+                    let ty = self.table.resolve(ty);
+                    let result = match left_out {
+                        Some(reported) if left_some && required.is_none() => {
+                            Err(Poisoned::typed(as_optional(ty), reported))
+                        }
+                        Some(reported) => Err(Poisoned::typed(ty, reported)),
+                        None => Ok(ty),
                     };
-                    return (Err(poisoned), None);
+                    (result, None)
                 }
-                // Members that all give the parameter one type do not conflict at it: another
-                // part of their place failed (`V` in `h(true, [Two.P(true, 1), Two.P(true, "s")])`
-                // with `b: [Two<U, V>]`). The parameter takes that type, and the join of that part
-                // reports. A member that failed may hold the conflict, and a place that names the
-                // parameter twice may conflict in one member: both report below.
-                let failed = members.iter().any(|member| match member.at {
-                    Place::Part { place, .. } => {
-                        hole.is_some_and(|hole| hole_places(self.table.resolve(place), hole) > 1)
-                    }
-                    _ => false,
-                } || member.value.is_err());
-                if let Some(ty) = (hole.filter(|_| required.is_none() && !failed))
-                    .and_then(|_| self.one_part(&conflict))
-                {
-                    return (Ok(ty), None);
+                Ok(Joined::Never) => (Ok(Type::NEVER), None),
+                Ok(Joined::Untyped) => {
+                    let reported = left_out.expect("an untyped join should have an untyped member");
+                    (
+                        Err(Poisoned {
+                            failed_some: left_some,
+                            ..Poisoned::untyped(reported)
+                        }),
+                        None,
+                    )
                 }
-                site.heading.returns = returns(self);
-                if let Some((ty, origin)) = required {
-                    let reported = (self.report_required(site, (ty, origin), members))
-                        .unwrap_or_else(|| self.report_conflict(site, binding, members, &conflict));
-                    Err(Poisoned::typed(ty, reported))
-                } else {
-                    let mark = self.diagnostics.mark();
-                    let reported = self.report_conflict(site, binding, members, &conflict);
-                    let taken = waits.then(|| self.diagnostics.take_since(mark));
-                    return (Err(Poisoned::untyped(reported)), taken);
+                Err(conflict) => self.join_conflict(
+                    &mut site,
+                    returns,
+                    members,
+                    (required, binding, waits),
+                    &conflict,
+                ),
+            };
+        if left_out.is_some() {
+            for member in members.iter() {
+                if let Some(ty) = super::type_of(&*member.value) {
+                    self.table.poison_any(ty);
                 }
             }
-        };
-        (joined, None)
+        }
+        (joined, taken)
+    }
+
+    /// Resolves a failed `join_members` conflict for `join_form_holding`.
+    fn join_conflict(
+        &mut self,
+        site: &mut Site,
+        returns: impl FnOnce(&mut Self) -> Option<Type>,
+        members: &mut [JoinMember<'_>],
+        (required, binding, waits): (Option<(Type, super::Origin)>, Option<Span>, bool),
+        conflict: &Conflict,
+    ) -> (Result<Type, Poisoned>, Option<Held>) {
+        // A call that waits with a held conflict reports it, and the join reports nothing more
+        // (S26).
+        let candidates: Vec<Type> = (conflict.groups.iter().map(|group| group.ty))
+            .chain(required.map(|(ty, _)| ty))
+            .collect();
+        if let Some(reported) = self.held_conflicts(members, &candidates, site.hole) {
+            let poisoned = match required {
+                Some((ty, _)) => Poisoned::typed(ty, reported),
+                None => Poisoned::untyped(reported),
+            };
+            return (Err(poisoned), None);
+        }
+        // Members that all give the parameter one type do not conflict at it: another part of
+        // their place failed (`V` in `h(true, [Two.P(true, 1), Two.P(true, "s")])` with
+        // `b: [Two<U, V>]`). The parameter takes that type, and the join of that part reports. A
+        // member that failed may hold the conflict, and a place that names the parameter twice may
+        // conflict in one member: both report below.
+        let failed = members.iter().any(|member| {
+            member.value.is_err()
+                || match member.at {
+                    Place::Part { place, .. } => site
+                        .hole
+                        .is_some_and(|hole| hole_places(self.table.resolve(place), hole) > 1),
+                    _ => false,
+                }
+        });
+        if let Some(ty) = (site.hole.filter(|_| required.is_none() && !failed))
+            .and_then(|_| self.one_part(conflict))
+        {
+            return (Ok(ty), None);
+        }
+        site.heading.returns = returns(self);
+        if let Some((ty, origin)) = required {
+            let reported = (self.report_required(*site, (ty, origin), members))
+                .unwrap_or_else(|| self.report_conflict(*site, binding, members, conflict));
+            (Err(Poisoned::typed(ty, reported)), None)
+        } else {
+            let mark = self.diagnostics.mark();
+            let reported = self.report_conflict(*site, binding, members, conflict);
+            let taken = waits.then(|| self.diagnostics.take_since(mark));
+            (Err(Poisoned::untyped(reported)), taken)
+        }
     }
 
     /// Each held argument whose type is known now, met with that type and given to `put`, which
