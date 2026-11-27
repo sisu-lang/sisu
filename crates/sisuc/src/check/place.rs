@@ -1395,6 +1395,7 @@ impl Checker<'_> {
                 let reported = (inner.reported.or(element_report))
                     .or_else(|| index.as_ref().err().map(Poisoned::reported));
                 let index = index.ok();
+                let element = element.map(|ty| self.table.resolve(ty));
                 // The read of a temporary goes on to the element.
                 let temporary = (inner.temporary)
                     .zip(element.filter(|_| !mismatched))
@@ -1421,7 +1422,7 @@ impl Checker<'_> {
                     writable: inner.writable,
                     held: inner.held,
                     held_ty: inner.held_ty.filter(|_| !mismatched).and_then(|t| {
-                        match payload(t).kind() {
+                        match payload(self.table.resolve(t)).kind() {
                             TypeKind::Array(element) => Some(element),
                             _ => None,
                         }

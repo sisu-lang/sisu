@@ -132,12 +132,20 @@ impl Checker<'_> {
             self.body.write_chain = None;
         }
         // Deep expressions nest up to the parser's limit, so grow the stack before the dispatch.
-        let checked = ensure_stack(|| self.expr_kind(e, expected, use_));
+        let mut checked = ensure_stack(|| self.expr_kind(e, expected, use_));
         if let Some(mark) = close_mark {
             self.table.close_held(mark);
         }
         self.body.indexed = outer;
         self.body.write_chain = chain;
+        match &mut checked {
+            Ok(expr) => expr.ty = self.table.resolve(expr.ty),
+            Err(poisoned) => {
+                if let Some(ty) = &mut poisoned.ty {
+                    *ty = self.table.resolve(*ty);
+                }
+            }
+        }
         checked
     }
 

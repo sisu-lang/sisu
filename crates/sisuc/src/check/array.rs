@@ -235,7 +235,10 @@ impl Checker<'_> {
         let mut same = if self.none_written(value) {
             None
         } else {
-            type_of(&checked).and_then(|ty| self.check_same_object(ty, value.span))
+            type_of(&checked).and_then(|ty| {
+                let resolved = self.table.resolve(ty);
+                self.check_same_object(resolved, value.span)
+            })
         };
         let open_fill = if same.is_none() && !self.none_written(value) {
             type_of(&checked)
