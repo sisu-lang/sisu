@@ -1969,3 +1969,150 @@ fn subexpression_settling_open_local_should_expose_settled_type_to_parent() {
         assert_eq!(local_type(src, "main", "v"), want, "row `{row}`");
     }
 }
+
+#[test]
+fn place_read_should_resolve_generic_class_field_after_index_settlement() {
+    // GIVEN a generic class field holding an open array whose index settles its type argument
+    // WHEN a compound assignment, nested push, mut-self call, or mut arg reads that place
+    // THEN `Checker::read` resolves the field type and `sisu check` accepts each program
+    let rows = [
+        (
+            "compound assign on nested index of class field",
+            "class Box<T> {\n    mut xs: [T]\n}\nfn main() {\n    let b = Box(xs: [])\n    b.xs[{ b.xs.push([1]); 0 }][0] += 1\n    print(b.xs[0][0])\n}\n",
+            "Box<[i64]>",
+        ),
+        (
+            "push on nested index of class field",
+            "class Box<T> {\n    mut xs: [T]\n}\nfn main() {\n    let b = Box(xs: [])\n    b.xs[{ b.xs.push([[1]]); 0 }][0].push(2)\n    print(b.xs[0][0].len())\n}\n",
+            "Box<[[i64]]>",
+        ),
+        (
+            "mut-self call on indexed class field",
+            "class Box<T> {\n    mut xs: [T]\n}\nstruct S {\n    n: i64\n    fn inc(mut self) {\n        self.n += 1\n    }\n}\nfn main() {\n    let b = Box(xs: [])\n    b.xs[{ b.xs.push(S(n: 1)); 0 }].inc()\n    print(b.xs[0].n)\n}\n",
+            "Box<S>",
+        ),
+        (
+            "compound assign on struct field of indexed class field",
+            "class Box<T> {\n    mut xs: [T]\n}\nstruct S {\n    n: i64\n}\nstruct Outer {\n    s: S\n}\nfn main() {\n    let b = Box(xs: [])\n    b.xs[{ b.xs.push(Outer(s: S(n: 1))); 0 }].s.n += 1\n    print(b.xs[0].s.n)\n}\n",
+            "Box<Outer>",
+        ),
+        (
+            "mut argument on nested index of class field",
+            "class Box<T> {\n    mut xs: [T]\n}\nfn bump(mut x: i64) {\n    x += 1\n}\nfn main() {\n    let b = Box(xs: [])\n    bump(mut b.xs[{ b.xs.push([1]); 0 }][0])\n    print(b.xs[0][0])\n}\n",
+            "Box<[i64]>",
+        ),
+    ];
+    for (row, src, want) in rows {
+        assert_eq!(local_type(src, "main", "b"), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn expected_type_should_resolve_when_subexpression_settles_open_local() {
+    // GIVEN an assignment or push whose target starts as an open local inference variable
+    // WHEN a block or condition settles that local before a literal, `[]`, `None`, or join
+    // THEN `sisu check` resolves the expected type and accepts each program
+    let rows = [
+        (
+            "index assign block settling u8 before int literal",
+            "fn main() {\n    let x: u8 = 1\n    let mut v = []\n    v[0] = { v.push(x); 2 }\n    print(v[0])\n}\n",
+            "v",
+            "[u8]",
+        ),
+        (
+            "index assign block settling f64 before int literal",
+            "fn main() {\n    let mut v = []\n    v[0] = { v.push(1.0); 2 }\n    print(v[0])\n}\n",
+            "v",
+            "[f64]",
+        ),
+        (
+            "push block settling f64 before int literal",
+            "fn main() {\n    let mut v = []\n    v.push({ v.push(1.0); 2 })\n    print(v[0])\n}\n",
+            "v",
+            "[f64]",
+        ),
+        (
+            "assign block settling open None local to u8? before int literal",
+            "fn main() {\n    let mut x = None\n    x = { let _: u8? = x; 2 }\n    print(x ?? 0)\n}\n",
+            "x",
+            "u8?",
+        ),
+        (
+            "index assign block settling [i64] before empty array",
+            "fn main() {\n    let mut v = []\n    v[0] = { v.push([1]); [] }\n    print(v[0].len())\n}\n",
+            "v",
+            "[[i64]]",
+        ),
+        (
+            "index assign block settling i64? before None",
+            "fn main() {\n    let mut v = []\n    v[0] = { v.push(Some(1)); None }\n    print(v[0] ?? 0)\n}\n",
+            "v",
+            "[i64?]",
+        ),
+        (
+            "index assign block settling [f64] before array literal",
+            "fn main() {\n    let mut v = []\n    v[0] = { v.push([1.0]); [2] }\n    print(v[0][0])\n}\n",
+            "v",
+            "[[f64]]",
+        ),
+        (
+            "index assign block settling [f64] before array fill",
+            "fn main() {\n    let mut v = []\n    v[0] = { v.push([1.0]); [2; 3] }\n    print(v[0][0])\n}\n",
+            "v",
+            "[[f64]]",
+        ),
+        (
+            "index assign if condition settling u8 before branches",
+            "fn main() {\n    let x: u8 = 1\n    let mut v = []\n    v[0] = if { v.push(x); true } { 2 } else { 3 }\n    print(v[0])\n}\n",
+            "v",
+            "[u8]",
+        ),
+        (
+            "index assign block settling u8 before match",
+            "fn main() {\n    let x: u8 = 1\n    let mut v = []\n    v[0] = { v.push(x); match true { true => 2; false => 3 } }\n    print(v[0])\n}\n",
+            "v",
+            "[u8]",
+        ),
+        (
+            "index assign block settling u8 before loop break",
+            "fn main() {\n    let x: u8 = 1\n    let mut v = []\n    v[0] = { v.push(x); loop { break 2 } }\n    print(v[0])\n}\n",
+            "v",
+            "[u8]",
+        ),
+    ];
+    for (row, src, local, want) in rows {
+        assert_eq!(local_type(src, "main", local), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn expected_type_errors_should_use_resolved_type_when_subexpression_settles_open_local() {
+    // GIVEN an invalid value evaluated after a block settles an open expected type
+    // WHEN `sisu check` checks the value against the expected type
+    // THEN it reports the concrete-type diagnostic (E0154, E0040, E0104) instead of E0032
+    let rows = [
+        (
+            "non-conforming string after block settles any interface",
+            "interface S {\n    fn id(self) -> i64\n}\nclass C {\n    n: i64\n}\nextend C: S {\n    fn id(self) -> i64 {\n        self.n\n    }\n}\nfn main() {\n    let mut v = []\n    let s: any S = C(n: 1)\n    v[0] = { v.push(s); \"hi\" }\n}\n",
+            Code::NotConform,
+        ),
+        (
+            "out-of-range u8 literal after block settles u8",
+            "fn main() {\n    let x: u8 = 1\n    let mut v = []\n    v[0] = { v.push(x); 256 }\n}\n",
+            Code::IntegerDoesNotFit,
+        ),
+        (
+            "inexact f64 literal after block settles f64",
+            "fn main() {\n    let mut v = []\n    v[0] = { v.push(1.0); 9007199254740993 }\n}\n",
+            Code::NotExactlyF64,
+        ),
+    ];
+    for (row, src, want_code) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(errors[0].code(), want_code, "row `{row}`");
+    }
+}
