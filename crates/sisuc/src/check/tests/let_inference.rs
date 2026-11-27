@@ -3229,10 +3229,16 @@ fn type_should_not_contain_itself() {
             (4, 10, "x"),
         ),
         (
-            "generic call optional-then-bare cycle reports TypeContainsItself",
-            "fn f<T>(a: T?, b: T) {}\nfn main() {\n    let x = None\n    f(x, x)\n    print(x)\n}\n",
+            "generic call mut optional-then-bare cycle reports TypeContainsItself",
+            "fn f<T>(mut a: T?, mut b: T) {}\nfn main() {\n    let mut x = None\n    f(mut x, mut x)\n    print(x)\n}\n",
             "x",
-            (4, 7, "x"),
+            (4, 18, "x"),
+        ),
+        (
+            "generic call array-optional-then-array cycle reports TypeContainsItself",
+            "fn f<T>(a: [T?], b: [T]) {}\nfn main() {\n    let v = [None]\n    f(v, v)\n    print(v.len())\n}\n",
+            "v",
+            (4, 7, "v"),
         ),
         (
             "generic call mut array-then-bare cycle reports TypeContainsItself",
@@ -3271,6 +3277,14 @@ fn generic_call_with_optional_param_should_allow_open_optional_wrap() {
         .collect();
     assert!(errors.is_empty(), "settled later: {errors:?}");
     assert_eq!(local_type(settled_later, "main", "x"), "i64?");
+
+    let opt_first = "fn f<T>(a: T?, b: T) {}\nfn main() {\n    let mut x = None\n    f(x, x)\n    x = 1\n    print(x ?? 0)\n}\n";
+    let (_, ds) = checked(opt_first);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "opt first: {errors:?}");
+    assert_eq!(local_type(opt_first, "main", "x"), "i64?");
 
     let two_vars = "fn f<T>(a: T, b: T?) {}\nfn main() {\n    let mut x = None\n    let y = x\n    f(x, y)\n    x = 1\n    print(x ?? 0)\n}\n";
     let (_, ds) = checked(two_vars);

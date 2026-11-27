@@ -2887,7 +2887,18 @@ impl Checker<'_> {
                         link(self, i, &decided.copied().collect::<Vec<_>>())
                     }
                 };
-                let unified = self.unify(filled, ty);
+                let mut unified = self.unify(filled, ty);
+                if !unified
+                    && !split_here
+                    && let TypeKind::Optional(inner) = self.table.resolve(filled).kind()
+                {
+                    let mark = self.table.snapshot();
+                    if self.unify(inner, ty) {
+                        unified = true;
+                    } else {
+                        self.table.rollback(mark);
+                    }
+                }
                 if !(linked && unified) {
                     let occurs = link_occurs.or_else(|| {
                         (!unified)
