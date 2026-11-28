@@ -1259,3 +1259,262 @@ fn an_assignment_to_a_hidden_name_should_report_what_a_read_reports() {
         failed.join("\n")
     );
 }
+
+const EXITING_INDEX_PARKED_ROWS: [(&str, &str, usize); 29] = [
+    (
+        "N1: xs[return].push() on struct",
+        "struct B {\n    fn push(self) {}\n}\nfn go(b: bool) {\n    let xs = [B()]\n    xs[if b { return } else { 0 }].push()\n}\nfn main() { go(true) }",
+        1,
+    ),
+    (
+        "N2: make().xs[return].push() on struct temp",
+        "struct B {\n    fn push(self) {}\n}\nstruct S {\n    xs: [B]\n}\nfn make() -> S { S(xs: [B()]) }\nfn go(b: bool) {\n    make().xs[if b { return } else { 0 }].push()\n}\nfn main() { go(true) }",
+        1,
+    ),
+    (
+        "N3: s.xs[return].push() on local struct field",
+        "struct B {\n    fn push(self) {}\n}\nstruct S {\n    xs: [B]\n}\nfn go(b: bool) {\n    let s = S(xs: [B()])\n    s.xs[if b { return } else { 0 }].push()\n}\nfn main() { go(true) }",
+        1,
+    ),
+    (
+        "N4a: c.xs[return].push() on class field",
+        "struct B {\n    fn push(self) {}\n}\nclass C {\n    xs: [B]\n}\nfn go(b: bool) {\n    let c = C(xs: [B()])\n    c.xs[if b { return } else { 0 }].push()\n}\nfn main() { go(true) }",
+        1,
+    ),
+    (
+        "N4b: make_c().xs[return].push() on class temp",
+        "struct B {\n    fn push(self) {}\n}\nclass C {\n    xs: [B]\n}\nfn make_c() -> C { C(xs: [B()]) }\nfn go(b: bool) {\n    make_c().xs[if b { return } else { 0 }].push()\n}\nfn main() { go(true) }",
+        1,
+    ),
+    (
+        "N5: xs[break].push()",
+        "struct B {\n    fn push(self) {}\n}\nfn go() {\n    let xs = [B()]\n    loop {\n        xs[if true { break } else { 0 }].push()\n        break\n    }\n}\nfn main() { go() }",
+        1,
+    ),
+    (
+        "N6: xs[continue].push()",
+        "struct B {\n    fn push(self) {}\n}\nfn go() {\n    let xs = [B()]\n    for i in 0..2 {\n        xs[if i == 1 { continue } else { 0 }].push()\n    }\n}\nfn main() { go() }",
+        1,
+    ),
+    (
+        "N7a: xs[return]?.push()",
+        "struct B {\n    fn push(self) {}\n}\nfn go(b: bool) {\n    let xs: [B?] = [B()]\n    xs[if b { return } else { 0 }]?.push()\n}\nfn main() { go(true) }",
+        1,
+    ),
+    (
+        "N7b: make().os[return]?.push()",
+        "struct B {\n    fn push(self) {}\n}\nstruct S {\n    os: [B?]\n}\nfn make() -> S { S(os: [B()]) }\nfn go(b: bool) {\n    make().os[if b { return } else { 0 }]?.push()\n}\nfn main() { go(true) }",
+        1,
+    ),
+    (
+        "N7c: c.os[return]?.push()",
+        "struct B {\n    fn push(self) {}\n}\nclass C {\n    os: [B?]\n}\nfn go(b: bool) {\n    let c = C(os: [B()])\n    c.os[if b { return } else { 0 }]?.push()\n}\nfn main() { go(true) }",
+        1,
+    ),
+    (
+        "N8a: xs[return].bump() plain self colliding with mut self",
+        "struct B {\n    fn bump(self) {}\n}\nstruct M {\n    n: i64\n    fn bump(mut self) { self.n += 1 }\n}\nfn go(b: bool) {\n    let xs = [B()]\n    xs[if b { return } else { 0 }].bump()\n}\nfn main() {\n    go(true)\n    let mut m = M(n: 0)\n    m.bump()\n    print(m.n)\n}",
+        1,
+    ),
+    (
+        "N8b: make().xs[return].bump() plain self colliding with mut self",
+        "struct B {\n    fn bump(self) {}\n}\nstruct M {\n    n: i64\n    fn bump(mut self) { self.n += 1 }\n}\nstruct S {\n    xs: [B]\n}\nfn make() -> S { S(xs: [B()]) }\nfn go(b: bool) {\n    make().xs[if b { return } else { 0 }].bump()\n}\nfn main() {\n    go(true)\n    let mut m = M(n: 0)\n    m.bump()\n    print(m.n)\n}",
+        1,
+    ),
+    (
+        "N9: xss[return].len() built-in colliding with mut self",
+        "struct M {\n    n: i64\n    fn len(mut self) -> i64 {\n        self.n += 1\n        self.n\n    }\n}\nfn go(b: bool) -> i64 {\n    let xss = [[1]]\n    xss[if b { return 0 } else { 0 }].len()\n}\nfn main() {\n    print(go(true))\n    let mut m = M(n: 0)\n    print(m.len())\n}",
+        1,
+    ),
+    (
+        "N10a: xs[return].eq(1) generated op colliding with mut self",
+        "struct M {\n    n: i64\n    fn eq(mut self, other: i64) -> bool {\n        self.n += other\n        self.n == other\n    }\n}\nfn go(b: bool) -> bool {\n    let xs = [1]\n    xs[if b { return false } else { 0 }].eq(1)\n}\nfn main() {\n    print(go(true))\n    let mut m = M(n: 0)\n    print(m.eq(1))\n}",
+        1,
+    ),
+    (
+        "N10b: xs[return].less(2) generated op colliding with mut self",
+        "struct M {\n    n: i64\n    fn less(mut self, other: i64) -> bool {\n        self.n += other\n        self.n < other\n    }\n}\nfn go(b: bool) -> bool {\n    let xs = [1]\n    xs[if b { return false } else { 0 }].less(2)\n}\nfn main() {\n    print(go(true))\n    let mut m = M(n: 0)\n    print(m.less(2))\n}",
+        1,
+    ),
+    (
+        "N11a: xss[exit1][exit2].push() nested index",
+        "struct B {\n    fn push(self) {}\n}\nfn go(b1: bool, b2: bool) {\n    let xss = [[B()]]\n    xss[if b1 { return } else { 0 }][if b2 { return } else { 0 }].push()\n}\nfn main() { go(true, false) }",
+        2,
+    ),
+    (
+        "N11b: make().xss[exit1][exit2].push() nested index on temp",
+        "struct B {\n    fn push(self) {}\n}\nstruct S {\n    xss: [[B]]\n}\nfn make() -> S { S(xss: [[B()]]) }\nfn go(b1: bool, b2: bool) {\n    make().xss[if b1 { return } else { 0 }][if b2 { return } else { 0 }].push()\n}\nfn main() { go(true, false) }",
+        2,
+    ),
+    (
+        "N12: make().xs[exit1].ys[exit2].push() temp field-index chain",
+        "struct B {\n    fn push(self) {}\n}\nstruct Inner {\n    ys: [B]\n}\nstruct Outer {\n    xs: [Inner]\n}\nfn make() -> Outer { Outer(xs: [Inner(ys: [B()])]) }\nfn go(b1: bool, b2: bool) {\n    make().xs[if b1 { return } else { 0 }].ys[if b2 { return } else { 0 }].push()\n}\nfn main() { go(true, false) }",
+        2,
+    ),
+    (
+        "N13a: self.xs[return].push() in plain self",
+        "struct B {\n    fn push(self) {}\n}\nstruct H {\n    xs: [B]\n    fn act(self, b: bool) {\n        self.xs[if b { return } else { 0 }].push()\n    }\n}\nfn main() {\n    let h = H(xs: [B()])\n    h.act(true)\n}",
+        1,
+    ),
+    (
+        "N13b: self.xs[return].bump() in mut self calling plain self",
+        "struct B {\n    fn bump(self) {}\n}\nstruct M {\n    n: i64\n    fn bump(mut self) { self.n += 1 }\n}\nstruct H {\n    xs: [B]\n    tag: i64\n    fn act(mut self, b: bool) {\n        self.xs[if b { return } else { 0 }].bump()\n        self.tag += 1\n    }\n}\nfn main() {\n    let mut h = H(xs: [B()], tag: 0)\n    h.act(true)\n    print(h.tag)\n    let mut m = M(n: 0)\n    m.bump()\n    print(m.n)\n}",
+        1,
+    ),
+    (
+        "N14a: xs[return].push() on [T: Pusher]",
+        "interface Pusher {\n    fn push(self)\n}\nstruct B: Pusher {\n    fn push(self) {}\n}\nfn go<T: Pusher>(xs: [T], b: bool) {\n    xs[if b { return } else { 0 }].push()\n}\nfn main() { go([B()], true) }",
+        1,
+    ),
+    (
+        "N14b: xs[return].push() on [any Pusher]",
+        "interface Pusher {\n    fn push(self)\n}\nstruct B: Pusher {\n    fn push(self) {}\n}\nfn go(xs: [any Pusher], b: bool) {\n    xs[if b { return } else { 0 }].push()\n}\nfn main() {\n    let xs: [any Pusher] = [B()]\n    go(xs, true)\n}",
+        1,
+    ),
+    (
+        "N15a: cs[return].push() on class",
+        "class C {\n    fn push(self) {}\n}\nfn go(b: bool) {\n    let cs = [C()]\n    cs[if b { return } else { 0 }].push()\n}\nfn main() { go(true) }",
+        1,
+    ),
+    (
+        "N15b: es[return].push() on enum",
+        "enum E {\n    A\n    fn push(self) {}\n}\nfn go(b: bool) {\n    let es = [E.A]\n    es[if b { return } else { 0 }].push()\n}\nfn main() { go(true) }",
+        1,
+    ),
+    (
+        "N16a: xs[o ?? return].push()",
+        "struct B {\n    fn push(self) {}\n}\nfn go(o: i64?) {\n    let xs = [B()]\n    xs[o ?? return].push()\n}\nfn main() { go(None) }",
+        1,
+    ),
+    (
+        "N16b: xs[match k { ... }].push()",
+        "struct B {\n    fn push(self) {}\n}\nfn go(k: i64) {\n    let xs = [B()]\n    xs[match k {\n        0 => return\n        _ => 0\n    }].push()\n}\nfn main() { go(0) }",
+        1,
+    ),
+    (
+        "N16c: xs[{ let Some(i) = o else { return }; i }].push()",
+        "struct B {\n    fn push(self) {}\n}\nfn go(o: i64?) {\n    let xs = [B()]\n    xs[{\n        let Some(i) = o else { return }\n        i\n    }].push()\n}\nfn main() { go(None) }",
+        1,
+    ),
+    (
+        "N17: xs[exit1].push(exit2)",
+        "struct B {\n    fn push(self, x: i64) -> i64 { x }\n}\nfn go(b1: bool, b2: bool) -> i64 {\n    let xs = [B()]\n    xs[if b1 { return 0 } else { 0 }].push(if b2 { return 1 } else { 2 })\n}\nfn main() { print(go(true, false)) }",
+        1,
+    ),
+    (
+        "N18: take(Token(), xs[exit].push())",
+        "class Token {\n    v: i64\n}\nstruct B {\n    fn push(self) -> i64 { 1 }\n}\nfn take(t: Token, x: i64) -> i64 { t.v + x }\nfn go(b: bool) -> i64 {\n    let xs = [B()]\n    take(Token(v: 2), xs[if b { return 0 } else { 0 }].push())\n}\nfn main() { print(go(true)) }",
+        1,
+    ),
+];
+
+/// An exiting index on a `.push()` or `mut self`-colliding receiver spills its base into a `let`
+/// before indexing, leaves zero unused warnings, and passes MIR certification.
+#[test]
+fn exiting_index_on_parked_receiver_should_spill_in_tir() {
+    judge_unused();
+    let mut failed = Vec::new();
+    for (row, src, spills) in EXITING_INDEX_PARKED_ROWS {
+        let (program, ds) = checked(src);
+        if !ds.is_empty() {
+            failed.push(format!("row `{row}`: diagnostics {ds:?}"));
+            continue;
+        }
+        let Some(program) = program else {
+            failed.push(format!("row `{row}`: missing tir"));
+            continue;
+        };
+        let printed = program.to_string();
+        let found_spills = printed.matches("(index #").count();
+        if !printed.contains("(let #") || found_spills != spills {
+            failed.push(format!(
+                "row `{row}`: found {found_spills} `(index #` spills, wanted {spills}, in {printed}"
+            ));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} red rows:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+    for (row, src, _) in EXITING_INDEX_PARKED_ROWS {
+        let (program, ds) = crate::front_end::front_end_with("", src);
+        assert!(ds.is_empty(), "row `{row}`: {ds:?}");
+        let program = program.expect("clean row should pass mono");
+        drop(crate::mir::build(&program));
+    }
+}
+
+/// Array `push`, `mut self` calls, compound assignments, `mut` arguments, and non-exiting
+/// indexes keep their existing lowering and MIR certification.
+#[test]
+fn parked_receiver_controls_should_stay_unchanged() {
+    judge_unused();
+    let rows = [
+        (
+            "U1a: xs[exit].push(2) array push, unchanged",
+            "fn go(b: bool) {\n    let mut xss = [[1]]\n    xss[if b { return } else { 0 }].push(2)\n    print(xss)\n}\nfn main() { go(true) }",
+            false,
+        ),
+        (
+            "U1b: os[exit]?.push(2) optional array push, unchanged",
+            "fn go(b: bool) {\n    let mut os: [[i64]?] = [[1]]\n    os[if b { return } else { 0 }]?.push(2)\n    print(os)\n}\nfn main() { go(true) }",
+            false,
+        ),
+        (
+            "U2: xs[exit].bump() mut self method, unchanged",
+            "struct B {\n    n: i64\n    fn bump(mut self) { self.n += 1 }\n}\nfn go(b: bool) {\n    let mut xs = [B(n: 0)]\n    xs[if b { return } else { 0 }].bump()\n    print(xs[0].n)\n}\nfn main() { go(true) }",
+            false,
+        ),
+        (
+            "U3a: xs[exit] += 1 compound assign, unchanged",
+            "fn go(b: bool) {\n    let mut xs = [1]\n    xs[if b { return } else { 0 }] += 1\n    print(xs)\n}\nfn main() { go(true) }",
+            false,
+        ),
+        (
+            "U3b: inc(mut xs[exit]) mut arg, unchanged",
+            "fn inc(mut x: i64) { x += 1 }\nfn go(b: bool) {\n    let mut xs = [1]\n    inc(mut xs[if b { return } else { 0 }])\n    print(xs)\n}\nfn main() { go(true) }",
+            false,
+        ),
+        (
+            "U4a: xs[0].push() non-exiting index does not spill, unchanged",
+            "struct B {\n    fn push(self) {}\n}\nfn go() {\n    let xs = [B()]\n    xs[0].push()\n}\nfn main() { go() }",
+            true,
+        ),
+        (
+            "U4b: make().xs[0].push() non-exiting temp index does not spill, unchanged",
+            "struct B {\n    fn push(self) {}\n}\nstruct S {\n    xs: [B]\n}\nfn make() -> S { S(xs: [B()]) }\nfn go() {\n    make().xs[0].push()\n}\nfn main() { go() }",
+            true,
+        ),
+    ];
+    for (row, src, forbid_any_let) in rows {
+        let (program, ds) = checked(src);
+        assert!(ds.is_empty(), "row `{row}`: {ds:?}");
+        let printed = program.expect("clean row should have tir").to_string();
+        assert!(!printed.contains("(index #"), "row `{row}`: {printed}");
+        if forbid_any_let {
+            assert!(!printed.contains("(let #"), "row `{row}`: {printed}");
+        }
+        let (program, ds) = crate::front_end::front_end_with("", src);
+        assert!(ds.is_empty(), "row `{row}`: {ds:?}");
+        let program = program.expect("clean row should pass mono");
+        drop(crate::mir::build(&program));
+    }
+}
+
+/// Deep chains of exiting indexes on a `.push()` receiver keep `PATH_STEPS` linear in depth.
+#[test]
+fn deep_exiting_index_chain_on_parked_receiver_should_check_linearly() {
+    let steps = |depth: usize| {
+        let chain = ".xs[if b { return } else { 0 }]".repeat(depth);
+        let src = format!(
+            "struct T {{\n    xs: [T]\n    fn push(self) {{}}\n}}\nfn go(b: bool) {{\n    let t = T(xs: [])\n    t{chain}.push()\n}}\nfn main() {{ go(true) }}"
+        );
+        PATH_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(ds.is_empty(), "{ds:?}");
+        PATH_STEPS.get()
+    };
+    assert_near_linear(steps(10), steps(20), steps(30));
+}

@@ -298,10 +298,7 @@ impl Checker<'_> {
         self.body.write_chain = chain;
         match (checked, index, element) {
             (Ok(base), Ok(index), Some(element)) if !optional => {
-                Ok(self.spilled(span, element, vec![base, index], |operands| {
-                    let (base, index) = pair(operands);
-                    tir::ExprKind::Index { base, index }
-                }))
+                Ok(self.index_expr(span, element, base, index))
             }
             // A failed index is untyped: a repair to an index differs from one to a range.
             (base, index, element) => {
@@ -316,6 +313,20 @@ impl Checker<'_> {
                 Err(Poisoned::new(ty, reported))
             }
         }
+    }
+
+    /// `base[index]` of type `element`, spilled when `index` can exit so `base` stays in scope.
+    pub(super) fn index_expr(
+        &mut self,
+        span: Span,
+        element: Type,
+        base: tir::Expr,
+        index: tir::Expr,
+    ) -> tir::Expr {
+        self.spilled(span, element, vec![base, index], |operands| {
+            let (base, index) = pair(operands);
+            tir::ExprKind::Index { base, index }
+        })
     }
 
     /// The element type of `base`, which is indexed and has type `ty` (`None` is `Error`). An
