@@ -4716,3 +4716,234 @@ fn precision_spec_on_open_int_local_should_wait_for_settlement() {
     let float_src = "fn main() {\n    let f = 1 + 0.5\n    print(\"{f:.2}\")\n}\n";
     assert_eq!(local_type(float_src, "main", "f"), "f64");
 }
+
+#[test]
+fn nested_join_open_arg_should_report_occurs_conflict_without_panicking() {
+    // GIVEN a generic call whose open argument is a nested join whose leaves form an occurs cycle
+    // WHEN the checker settles the nested join against the parameter's target type
+    // THEN each shape reports E0032 `TypeContainsItself` cleanly without panicking
+    with_prelude();
+
+    let rows = [
+        (
+            "if join in (T??, T) on open array element",
+            "fn f<T>(a: T??, b: T) -> T?? {\n    if true { a } else { Some(Some(b)) }\n}\nfn main() {\n    let mut v = []\n    if false {\n        let r = f(if true { v[0] } else { v[0] }, v[0])\n        print((r ?? Some(0)) ?? 0)\n    }\n    v.push(1)\n    print(v[0])\n}\n",
+            "v",
+            (7, 29, "v[0]"),
+        ),
+        (
+            "if join in (T??, T) on open None",
+            "fn f<T>(a: T??, b: T) -> T?? {\n    if true { a } else { Some(Some(b)) }\n}\nfn main() {\n    let mut x = None\n    let r = f(if true { x } else { x }, x)\n    x = Some(1)\n    print(((r ?? Some(Some(0))) ?? Some(0)) ?? 0)\n}\n",
+            "x",
+            (6, 25, "x"),
+        ),
+        (
+            "if join in (T, [T]) on open array element",
+            "fn f<T>(b: T, a: [T]) -> i64 {\n    a.len()\n}\nfn main() {\n    let mut v = []\n    if false {\n        let r = f(v[0], if true { v[0] } else { v[0] })\n        print(r)\n    }\n    v.push(1)\n    print(v[0])\n}\n",
+            "v",
+            (7, 35, "v[0]"),
+        ),
+        (
+            "array literal in (T, [[T]]) on open array element",
+            "fn f<T>(b: T, a: [[T]]) -> i64 {\n    a.len()\n}\nfn main() {\n    let mut v = []\n    if false {\n        let r = f(v[0], [v[0]])\n        print(r)\n    }\n    v.push(1)\n    print(v[0])\n}\n",
+            "v",
+            (7, 26, "v[0]"),
+        ),
+        (
+            "if join in (Box<T>?, T) on open array element",
+            "struct Box<T> {\n    v: T\n}\nfn f<T>(a: Box<T>?, b: T) -> i64 {\n    0\n}\nfn main() {\n    let mut v = []\n    if false {\n        let r = f(if true { v[0] } else { v[0] }, v[0])\n        print(r)\n    }\n    v.push(1)\n    print(v[0])\n}\n",
+            "v",
+            (10, 29, "v[0]"),
+        ),
+        (
+            "mixed valid other-local branch and invalid occurs branch in (T, [T])",
+            "fn f<T>(b: T, a: [T]) -> i64 {\n    a.len()\n}\nfn main() {\n    let mut v = []\n    let mut w = []\n    if false {\n        let r = f(v[0], if true { w[0] } else { v[0] })\n        print(r)\n    }\n    v.push(1)\n    w.push([1])\n    print(v[0])\n}\n",
+            "v",
+            (8, 49, "v[0]"),
+        ),
+        (
+            "match join in (T???, T?) on open None",
+            "fn f<T>(a: T???, b: T?) -> i64 {\n    0\n}\nfn main() {\n    let mut x = None\n    let r = f(match true { true => x; false => x }, x)\n    x = Some(1)\n    print(r)\n}\n",
+            "x",
+            (6, 36, "x"),
+        ),
+        (
+            "loop join in (T, [T]) on open array element",
+            "fn f<T>(b: T, a: [T]) -> i64 {\n    a.len()\n}\nfn main() {\n    let mut v = []\n    if false {\n        let r = f(v[0], loop { break v[0] })\n        print(r)\n    }\n    v.push(1)\n    print(v[0])\n}\n",
+            "v",
+            (7, 38, "v[0]"),
+        ),
+    ];
+
+    for (row, src, name, (line, col, needle)) in rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        let want: Diagnostic = DiagnosticKind::TypeContainsItself {
+            name: Some(name.to_string()),
+            at: span_at(src, line, col, needle),
+        }
+        .into();
+        assert_eq!(errors[0], &want, "row `{row}`");
+    }
+}
+
+#[test]
+fn alias_pattern_should_settle_open_optional_and_generic_enum_locals() {
+    // GIVEN an open `None`, open `Some(1)`, or open generic-enum local matched against a type alias
+    // WHEN the pattern uses an optional or generic-enum alias qualifier
+    // THEN valid alias patterns settle the local, bounded aliases enforce E0154, and disagreeing
+    // aliases report S9
+    with_prelude();
+
+    let valid_rows = [
+        (
+            "if let OptI64.Some on open None",
+            "type OptI64 = i64?\nfn main() {\n    let mut x = None\n    if let OptI64.Some(y) = x {\n        print(y)\n    }\n    x = Some(1)\n    print(x ?? 0)\n}\n",
+            "x",
+            "i64?",
+        ),
+        (
+            "match OptI64 on open None",
+            "type OptI64 = i64?\nfn main() {\n    let mut x = None\n    match x {\n        OptI64.None => print(0)\n        OptI64.Some(y) => print(y)\n    }\n    x = Some(1)\n    print(x ?? 0)\n}\n",
+            "x",
+            "i64?",
+        ),
+        (
+            "while let OptI64.Some on open None",
+            "type OptI64 = i64?\nfn main() {\n    let mut x = None\n    while let OptI64.Some(y) = x {\n        print(y)\n        x = None\n    }\n    x = Some(1)\n    print(x ?? 0)\n}\n",
+            "x",
+            "i64?",
+        ),
+        (
+            "let OptI64.Some else on open None",
+            "type OptI64 = i64?\nfn main() {\n    let mut x = None\n    if false {\n        let OptI64.Some(y) = x else { return }\n        print(y)\n    }\n    x = Some(1)\n    print(x ?? 0)\n}\n",
+            "x",
+            "i64?",
+        ),
+        (
+            "if let OptU8.Some on open Some(1)",
+            "type OptU8 = u8?\nfn main() {\n    let mut x = Some(1)\n    if let OptU8.Some(y) = x {\n        print(y)\n    }\n    print(x ?? 0)\n}\n",
+            "x",
+            "u8?",
+        ),
+        (
+            "if let OptWrap.Some(One(y)) on open None with valid Good",
+            "interface Foo {\n    fn foo(self) -> i64\n}\nenum Wrap<T: Foo> {\n    One(T)\n    Empty\n}\ntype OptWrap<T> = Wrap<T>?\nstruct Good: Foo {\n    n: i64\n    fn foo(self) -> i64 { self.n }\n}\nfn main() {\n    let mut x = None\n    if let OptWrap.Some(One(y)) = x {\n        let g: Good = y\n        print(g.n)\n    }\n    x = Some(Wrap.One(Good(n: 5)))\n    print(1)\n}\n",
+            "x",
+            "Wrap<Good>?",
+        ),
+        (
+            "match PlainI64 on open generic enum",
+            "enum Plain<U> {\n    One(U)\n    Empty\n}\ntype PlainI64 = Plain<i64>\nfn main() {\n    let mut x = Plain.Empty\n    match x {\n        PlainI64.One(y) => print(y)\n        PlainI64.Empty => print(0)\n    }\n    x = Plain.One(5)\n    print(1)\n}\n",
+            "x",
+            "Plain<i64>",
+        ),
+        (
+            "if let Some(PlainI64.One) on open Some(Plain.Empty)",
+            "enum Plain<U> {\n    One(U)\n    Empty\n}\ntype PlainI64 = Plain<i64>\nfn main() {\n    let mut x = Some(Plain.Empty)\n    if let Some(PlainI64.One(y)) = x {\n        print(y)\n    }\n    x = Some(Plain.One(5))\n    print(1)\n}\n",
+            "x",
+            "Plain<i64>?",
+        ),
+        (
+            "if let Ali.One on open Plain.Empty with valid Good",
+            "interface Foo {\n    fn foo(self) -> i64\n}\nstruct Box<T: Foo> {\n    v: T\n}\nenum Plain<U> {\n    One(U)\n    Empty\n}\ntype Ali<T> = Plain<Box<T>>\nstruct Good: Foo {\n    n: i64\n    fn foo(self) -> i64 { self.n }\n}\nfn main() {\n    let mut x = Plain.Empty\n    if let Ali.One(b) = x {\n        let g: Good = b.v\n        print(g.n)\n    }\n    x = Plain.One(Box(v: Good(n: 5)))\n    print(1)\n}\n",
+            "x",
+            "Plain<Box<Good>>",
+        ),
+    ];
+
+    for (row, src, name, want) in valid_rows {
+        assert_eq!(local_type(src, "main", name), want, "row `{row}`");
+    }
+
+    let invalid_bound_rows = [
+        (
+            "OptWrap on open None with non-conforming Bad",
+            "interface Foo {\n    fn foo(self) -> i64\n}\nenum Wrap<T: Foo> {\n    One(T)\n    Empty\n}\ntype OptWrap<T> = Wrap<T>?\nstruct Bad {\n    n: i64\n}\nfn main() {\n    let mut x = None\n    if let OptWrap.Some(One(y)) = x {\n        let b: Bad = y\n        print(b.n)\n    }\n    print(1)\n}\n",
+        ),
+        (
+            "Ali on open Plain.Empty with non-conforming Bad",
+            "interface Foo {\n    fn foo(self) -> i64\n}\nstruct Box<T: Foo> {\n    v: T\n}\nenum Plain<U> {\n    One(U)\n    Empty\n}\ntype Ali<T> = Plain<Box<T>>\nstruct Bad {\n    n: i64\n}\nfn main() {\n    let mut x = Plain.Empty\n    if let Ali.One(b) = x {\n        let bad: Bad = b.v\n        print(bad.n)\n    }\n    print(1)\n}\n",
+        ),
+    ];
+
+    for (row, src) in invalid_bound_rows {
+        let (_, ds) = checked(src);
+        let errors: Vec<_> = (ds.iter())
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "row `{row}`: {errors:?}");
+        assert_eq!(
+            errors[0].code(),
+            Code::NotConform,
+            "row `{row}`: {errors:?}"
+        );
+    }
+
+    let conflict_src = "type OptI64 = i64?\ntype OptStr = string?\nfn main() {\n    let mut x = None\n    if let OptI64.Some(y) = x {\n        print(y)\n    }\n    if let OptStr.Some(z) = x {\n        print(z)\n    }\n}\n";
+    let (_, ds) = checked(conflict_src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "conflicting optional aliases: {errors:?}");
+    let want_conflict: Diagnostic = DiagnosticKind::UsesDisagree {
+        name: "x".to_string(),
+        at: span_at(conflict_src, 8, 12, "OptStr.Some(z)"),
+        ty: "string?".to_string(),
+        others: vec![(
+            span_at(conflict_src, 5, 12, "OptI64.Some(y)"),
+            "i64?".to_string(),
+        )],
+    }
+    .into();
+    assert_eq!(errors[0], &want_conflict);
+}
+
+#[test]
+fn precision_spec_on_open_any_local_settled_to_optional_should_omit_w0015() {
+    // GIVEN an open `Any` element formatted with `.precision` before a later use settles it
+    // WHEN the later use settles the element to `f64?` or `i64?`
+    // THEN the checker emits only E0111 with no W0015 warning, while width without precision warns
+    with_prelude();
+
+    let float_opt_src = "fn main() {\n    let mut v = []\n    if false {\n        print(\"{v[0]:.2}\")\n    }\n    v.push(Some(1.5))\n    print(v.len())\n}\n";
+    let (_, ds) = checked(float_opt_src);
+    assert_eq!(
+        ds.len(),
+        1,
+        "open Any to f64? precision without W0015: {ds:?}"
+    );
+    let want_float_opt: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
+        ty: "f64?".to_string(),
+        at: span_at(float_opt_src, 4, 21, ":.2"),
+        help: Some(crate::diagnostic::PrecisionHelp::Default {
+            part: "v[0]".to_string(),
+            spec: ":.2".to_string(),
+        }),
+    }
+    .into();
+    assert_eq!(&ds[0], &want_float_opt);
+
+    let int_opt_src = "fn main() {\n    let mut v = []\n    if false {\n        print(\"{v[0]:.2}\")\n    }\n    v.push(Some(1))\n    print(v.len())\n}\n";
+    let (_, ds) = checked(int_opt_src);
+    assert_eq!(
+        ds.len(),
+        1,
+        "open Any to i64? precision without W0015: {ds:?}"
+    );
+    let want_int_opt: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
+        ty: "i64?".to_string(),
+        at: span_at(int_opt_src, 4, 21, ":.2"),
+        help: None,
+    }
+    .into();
+    assert_eq!(&ds[0], &want_int_opt);
+
+    let width_opt_src = "fn main() {\n    let mut v = []\n    if false {\n        print(\"{v[0]:5}\")\n    }\n    v.push(Some(1.5))\n    print(v.len())\n}\n";
+    let (_, ds) = checked(width_opt_src);
+    assert_eq!(ds.len(), 1, "open Any to f64? width keeps W0015: {ds:?}");
+    assert_eq!(ds[0].code(), Code::PrintsOptional);
+}
