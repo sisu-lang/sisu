@@ -232,9 +232,7 @@ impl Checker<'_> {
                 precision: spec.precision,
                 pretty: spec.pretty,
             };
-            let will_report = spec.precision.is_some()
-                && matches!(self.table.resolve(raw_ty).kind(), TypeKind::Optional(_));
-            return (format, will_report);
+            return (format, spec.precision.is_some());
         }
         let numeric = matches!(ty, Type::I64 | Type::U8 | Type::F64);
         let by_type =

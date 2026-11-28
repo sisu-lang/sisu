@@ -5,7 +5,7 @@ use std::iter;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::alias::Via;
+use super::alias::{Through, Via};
 use super::branch::branch_expectation;
 use super::exhaust::{self, Neighbours, Report, Row};
 use super::generic::{Ahead, type_meets};
@@ -1186,79 +1186,76 @@ impl Checker<'_> {
                 name,
                 fields,
                 parens,
-            } if name.name == Symbol::SOME
-                && qualifier
-                    .as_ref()
-                    .is_none_or(|q| self.names_option_at(q.name, ty)) =>
+            } if qualifier
+                .as_ref()
+                .map_or(name.name == Symbol::SOME, |q| self.names_option(q.name)) =>
             {
-                let kind = match (parens, &fields[..]) {
-                    (Some(_), [field]) => {
-                        return some(self.pattern(field, payload, raw_payload, keyword, bound));
+                let payload = if let Some(q) = qualifier {
+                    match self.match_option_qualifier(q, name, p.span, ty, raw_ty, bound.use_span) {
+                        Ok(settled) => {
+                            let TypeKind::Optional(payload) = settled.kind() else {
+                                unreachable!(
+                                    "an optional qualifier should settle to an optional type"
+                                );
+                            };
+                            payload
+                        }
+                        Err(reported) => {
+                            self.poison(p, keyword, bound);
+                            return Err(reported);
+                        }
                     }
-                    (None, _) => DiagnosticKind::VariantForm {
-                        path: written(qualifier.as_ref(), name),
-                        payload: true,
-                        held: false,
+                } else {
+                    payload
+                };
+                if name.name == Symbol::SOME {
+                    let kind = match (parens, &fields[..]) {
+                        (Some(_), [field]) => {
+                            return some(self.pattern(field, payload, raw_payload, keyword, bound));
+                        }
+                        (None, _) => DiagnosticKind::VariantForm {
+                            path: written(qualifier.as_ref(), name),
+                            payload: true,
+                            held: false,
+                            at: name.span,
+                        },
+                        (Some(_), _) => DiagnosticKind::SubpatternCount {
+                            variant: name.name.to_string(),
+                            fields: 1,
+                            found: fields.len(),
+                            at: p.span,
+                        },
+                    };
+                    let reported = self.error(kind);
+                    self.poison(p, keyword, bound);
+                    Err(reported)
+                } else if let Some(q) = qualifier
+                    && name.name == Symbol::NONE
+                {
+                    let Some(parens) = parens else {
+                        return Ok(pattern(tir::PatternKind::None));
+                    };
+                    let reported = self.error(DiagnosticKind::VariantForm {
+                        path: written(Some(q), name),
+                        payload: false,
+                        held: !fields.is_empty() || self.comment_in(&[parens.range()]),
+                        at: *parens,
+                    });
+                    self.poison(p, keyword, bound);
+                    Err(reported)
+                } else if let Some(q) = qualifier {
+                    let variants = [("None", Definition::Variant), ("Some", Definition::Variant)];
+                    let reported = self.error(DiagnosticKind::UnknownVariant {
+                        enum_name: q.name.to_string(),
+                        name: name.name.to_string(),
                         at: name.span,
-                    },
-                    (Some(_), _) => DiagnosticKind::SubpatternCount {
-                        variant: name.name.to_string(),
-                        fields: 1,
-                        found: fields.len(),
-                        at: p.span,
-                    },
-                };
-                let reported = self.error(kind);
-                self.poison(p, keyword, bound);
-                Err(reported)
-            }
-            ast::PatternKind::Variant {
-                qualifier: Some(q),
-                name,
-                fields,
-                parens,
-            } if name.name == Symbol::NONE && self.names_option_at(q.name, ty) => {
-                let Some(parens) = parens else {
-                    return Ok(pattern(tir::PatternKind::None));
-                };
-                let reported = self.error(DiagnosticKind::VariantForm {
-                    path: written(Some(q), name),
-                    payload: false,
-                    held: !fields.is_empty() || self.comment_in(&[parens.range()]),
-                    at: *parens,
-                });
-                self.poison(p, keyword, bound);
-                Err(reported)
-            }
-            ast::PatternKind::Variant {
-                qualifier: Some(q),
-                name,
-                ..
-            } if self.names_option_at(q.name, ty) => {
-                let variants = [("None", Definition::Variant), ("Some", Definition::Variant)];
-                let reported = self.error(DiagnosticKind::UnknownVariant {
-                    enum_name: q.name.to_string(),
-                    name: name.name.to_string(),
-                    at: name.span,
-                    suggestion: suggestion(name.name.as_str(), variants),
-                });
-                self.poison(p, keyword, bound);
-                Err(reported)
-            }
-            // An alias of an optional type that is not this one.
-            ast::PatternKind::Variant {
-                qualifier: Some(q),
-                name,
-                ..
-            } if self.names_option(q.name) => {
-                let want = self.type_name(ty);
-                let reported = self.error(DiagnosticKind::PatternMismatch {
-                    want,
-                    found: written(Some(q), name),
-                    at: p.span,
-                });
-                self.poison(p, keyword, bound);
-                Err(reported)
+                        suggestion: suggestion(name.name.as_str(), variants),
+                    });
+                    self.poison(p, keyword, bound);
+                    Err(reported)
+                } else {
+                    unreachable!("an unqualified option pattern should be `Some`");
+                }
             }
             ast::PatternKind::Variant { .. }
             | ast::PatternKind::Literal(_)
@@ -1266,6 +1263,81 @@ impl Checker<'_> {
                 some(self.pattern(p, payload, raw_payload, keyword, bound))
             }
         }
+    }
+
+    /// Checks an `Option` or optional-alias qualifier `q` against the optional scrutinee `ty`.
+    /// When `ty` holds an inference variable, it unifies open arguments and runs alias checks.
+    /// Returns the settled optional type, or reports a conflict or pattern mismatch.
+    fn match_option_qualifier(
+        &mut self,
+        q: &ast::Ident,
+        name: &ast::Ident,
+        span: Span,
+        ty: Type,
+        raw_ty: Option<Type>,
+        use_span: Span,
+    ) -> Result<Type, Reported> {
+        if q.name == Symbol::OPTION {
+            return Ok(ty);
+        }
+        let Via::To(through) = self.through(q.name) else {
+            unreachable!("`names_option` should accept only `Option` or an optional alias");
+        };
+        if let Some(settled) = self.unify_alias_qualifier(&through, ty, raw_ty, span, use_span)? {
+            return Ok(settled);
+        }
+        if !ty.holds_infer()
+            && through.params.is_empty()
+            && raw_ty.is_some_and(Type::holds_infer)
+            && let Some(reported) =
+                self.try_report_use_conflict(use_span, None, raw_ty, through.ty, ty)
+        {
+            return Err(reported);
+        }
+        let shown = self.table.default_open(ty);
+        if ty.holds_infer() {
+            self.table.poison(ty);
+        }
+        let want = self.type_name(shown);
+        Err(self.error(DiagnosticKind::PatternMismatch {
+            want,
+            found: written(Some(q), name),
+            at: span,
+        }))
+    }
+
+    /// Matches a resolved alias qualifier `through` against `ty`, settling open inference
+    /// variables when `ty` holds any. Returns `Ok(Some(settled))` on match, `Ok(None)` on
+    /// mismatch without a use conflict, or `Err(reported)` after reporting a use conflict.
+    fn unify_alias_qualifier(
+        &mut self,
+        through: &Through,
+        ty: Type,
+        raw_ty: Option<Type>,
+        span: Span,
+        use_span: Span,
+    ) -> Result<Option<Type>, Reported> {
+        let ty = self.table.resolve(ty);
+        if type_meets(through.params.len(), through.ty, ty) {
+            return Ok(Some(ty));
+        }
+        if !ty.holds_infer() {
+            return Ok(None);
+        }
+        let fresh: Vec<Type> = (0..through.params.len())
+            .map(|_| self.table.fresh(super::infer::Kind::Any, span))
+            .collect();
+        let resolved = through.ty.subst(&fresh);
+        if self.unify_use(ty, resolved, use_span).is_ok() {
+            let _ = self.use_checks(&through.checks, TypeArgs::intern(&fresh), span);
+            return Ok(Some(self.table.resolve(ty)));
+        }
+        if let Some(reported) =
+            self.try_report_use_conflict(use_span, None, raw_ty.or(Some(ty)), resolved, ty)
+        {
+            return Err(reported);
+        }
+        Ok(None)
     }
 
     /// The name pattern `name` at a position of type `ty`: a variant of `ty`'s enum, else a
@@ -1695,6 +1767,10 @@ impl Checker<'_> {
         clippy::too_many_arguments,
         reason = "checks one variant pattern with its scrutinee raw type and use span"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks qualifier, enum match, variant lookup, and payload arity in one pass"
+    )]
     fn variant_pattern(
         &mut self,
         span: Span,
@@ -1717,6 +1793,7 @@ impl Checker<'_> {
         // A qualifier names an enum, whatever arguments `ty` gives it, as an enum path does in
         // an expression; any other type it names is resolved for its own errors, and fits no
         // enum.
+        let mut ty = ty;
         let fits = match qualifier {
             None => true,
             Some(q) if let Some(Declared::Known(named)) = self.names.enum_id(q.name) => {
@@ -1725,7 +1802,14 @@ impl Checker<'_> {
             Some(q) => match self.through(q.name) {
                 // An alias of an enum is the type that it names, whose fixed arguments hold.
                 Via::To(through) if matches!(through.ty.kind(), TypeKind::Enum(..)) => {
-                    type_meets(through.params.len(), through.ty, ty)
+                    if let Some(settled) =
+                        self.unify_alias_qualifier(&through, ty, raw_ty, span, use_span)?
+                    {
+                        ty = settled;
+                        true
+                    } else {
+                        false
+                    }
                 }
                 Via::Error => return Err(self.failed_alias_token(q.span)),
                 _ => {
@@ -1755,7 +1839,11 @@ impl Checker<'_> {
                 {
                     return Err(reported);
                 }
-                let want = self.type_name(ty);
+                let shown = self.table.default_open(ty);
+                if ty.holds_infer() {
+                    self.table.poison(ty);
+                }
+                let want = self.type_name(shown);
                 return Err(self.error(DiagnosticKind::PatternMismatch {
                     want,
                     found: path,

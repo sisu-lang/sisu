@@ -2890,6 +2890,7 @@ impl Checker<'_> {
                     }
                 };
                 let is_nested = !split_here && nested_join(&args[i].value);
+                let mut nested_reported = None;
                 let mut unified = if is_nested {
                     if let Some(Ok(expr)) = call.slots[i].as_mut() {
                         let target = self.table.resolve(filled);
@@ -2902,6 +2903,21 @@ impl Checker<'_> {
                             true
                         } else {
                             self.table.rollback(mark);
+                            let occurs_mark = self.table.snapshot();
+                            let nested_leaf = self.find_nested_occurs(expr, target);
+                            self.table.rollback(occurs_mark);
+                            let origin = call.declarer.origin(i);
+                            nested_reported = nested_leaf
+                                .and_then(|(leaf_at, want, got)| {
+                                    self.report_occurs_conflict(leaf_at, want, got)
+                                })
+                                .or_else(|| self.report_misfit_leaves(expr, target, origin))
+                                .or_else(|| {
+                                    let shown_target = self.table.default_open(target);
+                                    let found = self.shown_against(expr.ty, shown_target);
+                                    let d = self.mismatch(at, None, shown_target, found, origin);
+                                    Some(self.diagnostics.error(d))
+                                });
                             false
                         }
                     } else {
@@ -2931,7 +2947,7 @@ impl Checker<'_> {
                     }
                 }
                 if !(linked && unified) {
-                    let occurs = link_occurs.or_else(|| {
+                    let occurs = link_occurs.or(nested_reported).or_else(|| {
                         (!unified)
                             .then(|| self.report_occurs_conflict(at, filled, ty))
                             .flatten()

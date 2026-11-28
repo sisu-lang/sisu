@@ -1012,6 +1012,45 @@ impl Checker<'_> {
         })
     }
 
+    /// Finds the first leaf of a failing nested-join expression that does not convert to `target`,
+    /// returning `(leaf_span, resolved_target, resolved_leaf_ty)` for occurs-conflict reporting.
+    pub(super) fn find_nested_occurs(
+        &mut self,
+        e: &mut tir::Expr,
+        target: Type,
+    ) -> Option<(Span, Type, Type)> {
+        if e.ty == Type::NEVER {
+            return None;
+        }
+        ensure_stack(|| {
+            if matches!(e.kind, ExprKind::Wrap(_)) {
+                let mark = self.table.snapshot();
+                if self.converts_at(e, target).is_some() {
+                    self.keep_snapshot(mark);
+                    return None;
+                }
+                self.table.rollback(mark);
+            }
+            self.open_target(e, target);
+            if let Some((part, _)) = self.enter(e, target) {
+                let mut found = None;
+                value_positions(e, &mut |child| {
+                    if found.is_none() {
+                        found = self.find_nested_occurs(child, part);
+                    }
+                });
+                return found;
+            }
+            let mark = self.table.snapshot();
+            if self.converts_at(e, target).is_some() {
+                self.keep_snapshot(mark);
+                return None;
+            }
+            self.table.rollback(mark);
+            Some((e.span, self.table.resolve(target), self.table.resolve(e.ty)))
+        })
+    }
+
     /// Span of the member that brings a concrete or non-`Any` type to a join with no required
     /// type. Records which expression settled an open local.
     fn join_bringer_span(&self, members: &[JoinMember<'_>]) -> Option<Span> {
