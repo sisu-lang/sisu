@@ -673,6 +673,14 @@ impl Checker<'_> {
         hole: Option<Symbol>,
     ) -> Option<Type> {
         let member = &members[*taking.first()?];
+        if matches!(member.at, Place::Part { .. })
+            && let Ok(e) = &*member.value
+            && !self.settled_coalesce(e)
+            && self.table.is_open_any(e.ty)
+            && self.enter(e, e.ty).is_some()
+        {
+            return None;
+        }
         match member.at {
             Place::Split { part, .. } => Some(self.table.resolve(part)),
             Place::Whole => member_type(member.value),
@@ -753,17 +761,7 @@ impl Checker<'_> {
                 ));
                 continue;
             }
-            let mut leaves = Vec::new();
-            match &mut *member.value {
-                Ok(e) => {
-                    leaves.push(Leaf::of(e));
-                    // A settled `??` has the type that its leaves join to: they add no candidate.
-                    if !self.settled_coalesce(e) {
-                        nested_leaves(e, &mut leaves);
-                    }
-                }
-                Err(poisoned) => leaves.extend(poisoned.ty.map(|ty| Leaf::new(member.label, ty))),
-            }
+            let (leaves, has_top) = self.candidate_leaves(member);
             let at = member.at;
             let part = |at: Place, ty: Type| match at {
                 Place::Whole => Some(ty),
@@ -774,10 +772,11 @@ impl Checker<'_> {
                 Place::Split { part, .. } => Some(part),
             };
             for (k, leaf) in leaves.into_iter().enumerate() {
+                let is_top = has_top && k == 0;
                 // A nested member that is no optional at an optional place converts at its top, as
                 // a top does: its part is then its own type (`1` in `[1]` at `[T?]` gives `i64`).
                 let lenient = || match at {
-                    Place::Part { place, .. } if k > 0 => hole.and_then(|hole| {
+                    Place::Part { place, .. } if !is_top => hole.and_then(|hole| {
                         let ty = self.table.resolve(leaf.around);
                         leaf_part(self.table.resolve(place), hole, ty, leaf.depth)
                     }),
@@ -789,7 +788,7 @@ impl Checker<'_> {
                 // A top is optional by its part at `hole`. A nested member is optional by its own
                 // type or by a `Some` around it, as the leaf `x` of a branch `Some(x)`. The `?` of
                 // a top goes on its part, as `?` added at `[T]` has no part at `T`.
-                let (own, lifted) = if k == 0 {
+                let (own, lifted) = if is_top {
                     (
                         optional(self, around),
                         Lifted::Ready(Type::optional(around)),
@@ -841,6 +840,40 @@ impl Checker<'_> {
             add(self, merged);
         }
         candidates
+    }
+
+    /// Collects the candidate leaves of `member` and whether index 0 is the member's own top.
+    /// An unsettled nested join at a `Part` place holds a placeholder `Any` variable at its top;
+    /// when a leaf holds an open variable, candidates come from the leaves so it is not shadowed.
+    fn candidate_leaves(&self, member: &mut JoinMember<'_>) -> (Vec<Leaf>, bool) {
+        let mut leaves = Vec::new();
+        let mut has_top = true;
+        match &mut *member.value {
+            Ok(e) => {
+                if matches!(member.at, Place::Part { .. })
+                    && !self.settled_coalesce(e)
+                    && self.table.is_open_any(e.ty)
+                {
+                    nested_leaves(e, &mut leaves);
+                    if leaves.is_empty()
+                        || !leaves
+                            .iter()
+                            .any(|leaf| self.table.resolve(leaf.around).holds_infer())
+                    {
+                        leaves.insert(0, Leaf::of(e));
+                    } else {
+                        has_top = false;
+                    }
+                } else {
+                    leaves.push(Leaf::of(e));
+                    if !self.settled_coalesce(e) {
+                        nested_leaves(e, &mut leaves);
+                    }
+                }
+            }
+            Err(poisoned) => leaves.extend(poisoned.ty.map(|ty| Leaf::new(member.label, ty))),
+        }
+        (leaves, has_top)
     }
 
     /// The type that has each `?` of `a` and of `b`, at the same positions, or `None` when their

@@ -4649,8 +4649,8 @@ fn generic_call_should_lift_nested_optional_and_branch_open_args() {
 #[test]
 fn precision_spec_on_open_int_local_should_wait_for_settlement() {
     // GIVEN an open integer local formatted with `.precision`
-    // WHEN a later use settles the local to `u8`, `f64`, or leaves it to default to `i64`
-    // THEN `u8` reports E0111 for `u8` with no fix, `f64` checks clean, and `i64` keeps its fix
+    // WHEN a later use settles the local to `u8`, `u8?`, or leaves it to default to `i64`
+    // THEN `u8` and `u8?` report E0111 with no broken fix and `i64` keeps its `f64(...)` fix
     with_prelude();
 
     let u8_src =
@@ -4668,20 +4668,27 @@ fn precision_spec_on_open_int_local_should_wait_for_settlement() {
     .into();
     assert_eq!(errors[0], &want_u8);
 
-    let f64_src =
-        "fn main() {\n    let n = 5\n    print(\"{n:.2}\")\n    let f: f64 = n\n    print(f)\n}\n";
-    assert_eq!(local_type(f64_src, "main", "n"), "f64");
+    let arith_u8_src = "fn main() {\n    let n = 5\n    print(\"{n + 1:.2}\")\n    let b: u8 = n\n    print(b)\n}\n";
+    let (_, ds) = checked(arith_u8_src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "arith u8 precision: {errors:?}");
+    let want_arith_u8: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
+        ty: "u8".to_string(),
+        at: span_at(arith_u8_src, 3, 18, ":.2"),
+        help: None,
+    }
+    .into();
+    assert_eq!(errors[0], &want_arith_u8);
 
-    let opt_f64_src = "fn main() {\n    let x = Some(5)\n    print(\"{x:.2}\")\n    let y: f64? = x\n    print(y ?? 0.0)\n}\n";
-    let (_, ds) = checked(opt_f64_src);
-    assert_eq!(ds.len(), 1, "optional f64 precision without W0015: {ds:?}");
+    let opt_u8_src = "fn main() {\n    let x = Some(5)\n    print(\"{x:.2}\")\n    let y: u8? = x\n    print(y ?? 0)\n}\n";
+    let (_, ds) = checked(opt_u8_src);
+    assert_eq!(ds.len(), 1, "optional u8 precision without W0015: {ds:?}");
     let want_opt: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
-        ty: "f64?".to_string(),
-        at: span_at(opt_f64_src, 3, 14, ":.2"),
-        help: Some(crate::diagnostic::PrecisionHelp::Default {
-            part: "x".to_string(),
-            spec: ":.2".to_string(),
-        }),
+        ty: "u8?".to_string(),
+        at: span_at(opt_u8_src, 3, 14, ":.2"),
+        help: None,
     }
     .into();
     assert_eq!(&ds[0], &want_opt);
@@ -4705,4 +4712,7 @@ fn precision_spec_on_open_int_local_should_wait_for_settlement() {
 
     let width_src = "fn main() {\n    let n = 5\n    print(\"{n:5}\")\n    print(\"{n:#}\")\n    let b: u8 = n\n    print(b)\n}\n";
     assert_eq!(local_type(width_src, "main", "n"), "u8");
+
+    let float_src = "fn main() {\n    let f = 1 + 0.5\n    print(\"{f:.2}\")\n}\n";
+    assert_eq!(local_type(float_src, "main", "f"), "f64");
 }

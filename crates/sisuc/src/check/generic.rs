@@ -2875,11 +2875,8 @@ impl Checker<'_> {
                 }
             }
             // A split member that took this join as one that is not split unified each part.
-            // Unify non-optional parameter slots before optional ones so `(a: T?, b: T)` settles
-            // `T` from `b` before lifting `a`, matching `(a: T, b: T?)`.
-            open.sort_by_key(|&(filled, ..)| {
-                matches!(self.table.resolve(filled).kind(), TypeKind::Optional(_))
-            });
+            // Unify shallower optional parameter slots first so `T` precedes `T?` precedes `T??`.
+            open.sort_by_key(|&(filled, ..)| optional_depth(&self.table, filled));
             for (filled, ty, at, i, split_here) in open {
                 let pending = std::mem::take(&mut pending[i]);
                 // The first time, a split member links each part, which can bind a later one.
@@ -2892,9 +2889,30 @@ impl Checker<'_> {
                         link(self, i, &decided.copied().collect::<Vec<_>>())
                     }
                 };
-                let mut unified = self.unify(filled, ty);
+                let is_nested = !split_here && nested_join(&args[i].value);
+                let mut unified = if is_nested {
+                    if let Some(Ok(expr)) = call.slots[i].as_mut() {
+                        let target = self.table.resolve(filled);
+                        let mark = self.table.snapshot();
+                        if self.converts_at(expr, target).is_some() {
+                            self.table.rollback(mark);
+                            if let Err(reported) = self.settle_at(expr, target) {
+                                failed.get_or_insert(reported);
+                            }
+                            true
+                        } else {
+                            self.table.rollback(mark);
+                            false
+                        }
+                    } else {
+                        self.unify(filled, ty)
+                    }
+                } else {
+                    self.unify(filled, ty)
+                };
                 if !unified
                     && !split_here
+                    && !is_nested
                     && let TypeKind::Optional(inner) = self.table.resolve(filled).kind()
                 {
                     let mark = self.table.snapshot();
@@ -6873,6 +6891,16 @@ fn clashing_shape(want: Type, got: Type) -> Option<Expected> {
         matches!(want.kind(), TypeKind::Array(_)) && !matches!(got.kind(), TypeKind::Array(_));
     // An argument with an open part of its own shows its type, as on `main`.
     (array && want.holds_infer() && !got.holds_infer()).then_some(Expected::Array)
+}
+
+/// Counts leading `Optional` layers on `ty` after resolving inference variables.
+fn optional_depth(table: &super::infer::Table, mut ty: Type) -> usize {
+    let mut depth = 0;
+    while let TypeKind::Optional(inner) = table.resolve(ty).kind() {
+        depth += 1;
+        ty = inner;
+    }
+    depth
 }
 
 #[cfg(test)]

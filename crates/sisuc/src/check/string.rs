@@ -6,6 +6,8 @@
 
 use std::fmt::Write;
 
+use rustc_hash::FxHashMap;
+
 use super::array::pair;
 use super::call::Dot;
 use super::expr::{local, no_member, path, postfix, typed, unlabeled};
@@ -45,47 +47,47 @@ pub(super) struct DeferredFormat {
     needs_parens: bool,
 }
 
+type DeferredFormatUpdates = FxHashMap<Span, FxHashMap<usize, (Type, bool, bool)>>;
+
 #[cfg(test)]
 thread_local! {
     pub(super) static DEFERRED_FORMAT_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn patch_deferred_formats(expr: &mut tir::Expr, updates: &[(Span, usize, Type, bool, bool)]) {
+fn patch_deferred_formats(expr: &mut tir::Expr, updates: &DeferredFormatUpdates) {
     expr.each_child_mut(&mut |child| patch_deferred_formats(child, updates));
     let span = expr.span;
     if let tir::ExprKind::Interpolate { formats, .. } = &mut expr.kind {
-        for &(interp_span, part_index, resolved, explicit_align, pretty) in updates {
+        #[cfg(test)]
+        DEFERRED_FORMAT_STEPS.set(DEFERRED_FORMAT_STEPS.get() + 1);
+        let Some(parts) = updates.get(&span) else {
+            return;
+        };
+        for fmt in formats.iter_mut() {
             #[cfg(test)]
             DEFERRED_FORMAT_STEPS.set(DEFERRED_FORMAT_STEPS.get() + 1);
-            if interp_span != span {
+            let Some(&(resolved, explicit_align, pretty)) = parts.get(&fmt.part) else {
                 continue;
-            }
+            };
             let numeric = matches!(resolved, Type::I64 | Type::U8 | Type::F64);
             let by_type = !explicit_align
                 && matches!(resolved.kind(), TypeKind::Param(..) | TypeKind::Assoc(..));
-            for fmt in formats.iter_mut() {
-                #[cfg(test)]
-                DEFERRED_FORMAT_STEPS.set(DEFERRED_FORMAT_STEPS.get() + 1);
-                if fmt.part != part_index {
-                    continue;
-                }
-                if let Some(pad) = &mut fmt.pad
-                    && !explicit_align
-                {
-                    pad.align = if numeric {
-                        tir::Align::Right
-                    } else {
-                        tir::Align::Left
-                    };
-                    pad.by_type = by_type;
-                }
-                fmt.pretty = pretty && makes_group(resolved);
-                if fmt.precision.is_some() && resolved != Type::F64 {
-                    fmt.precision = None;
-                }
+            if let Some(pad) = &mut fmt.pad
+                && !explicit_align
+            {
+                pad.align = if numeric {
+                    tir::Align::Right
+                } else {
+                    tir::Align::Left
+                };
+                pad.by_type = by_type;
             }
-            formats.retain(|fmt| !fmt.is_plain());
+            fmt.pretty = pretty && makes_group(resolved);
+            if fmt.precision.is_some() && resolved != Type::F64 {
+                fmt.precision = None;
+            }
         }
+        formats.retain(|fmt| !fmt.is_plain());
     }
 }
 
@@ -205,7 +207,7 @@ impl Checker<'_> {
         raw_ty: Type,
     ) -> (tir::Format, bool) {
         let ty = self.table.default_open(raw_ty);
-        if ty.holds_infer() {
+        if ty.holds_infer() || (spec.precision.is_some() && raw_ty.holds_infer()) {
             let needs_parens =
                 !(postfix(part) || parenthesized(self.source.slice(part.span.range())));
             self.table_state.deferred_formats.push(DeferredFormat {
@@ -230,7 +232,9 @@ impl Checker<'_> {
                 precision: spec.precision,
                 pretty: spec.pretty,
             };
-            return (format, false);
+            let will_report = spec.precision.is_some()
+                && matches!(self.table.resolve(raw_ty).kind(), TypeKind::Optional(_));
+            return (format, will_report);
         }
         let numeric = matches!(ty, Type::I64 | Type::U8 | Type::F64);
         let by_type =
@@ -304,7 +308,7 @@ impl Checker<'_> {
         deferred: Vec<DeferredFormat>,
         rewrite: impl FnOnce(&mut dyn FnMut(&mut tir::Expr)),
     ) {
-        let mut updates: Vec<(Span, usize, Type, bool, bool)> = Vec::new();
+        let mut updates: DeferredFormatUpdates = FxHashMap::default();
         for item in deferred {
             let resolved = table.default_open(item.ty);
             if resolved.holds_infer()
@@ -327,13 +331,10 @@ impl Checker<'_> {
                     help,
                 });
             }
-            updates.push((
-                item.interp_span,
+            updates.entry(item.interp_span).or_default().insert(
                 item.part_index,
-                resolved,
-                item.explicit_align,
-                item.pretty,
-            ));
+                (resolved, item.explicit_align, item.pretty),
+            );
         }
         if !updates.is_empty() {
             #[cfg(test)]
