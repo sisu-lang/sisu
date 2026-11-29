@@ -305,6 +305,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             .map(|s| StructLayout {
                 ty: context.opaque_struct_type(&format!("sisu.{}", s.name)),
                 boxed: context.opaque_struct_type(&format!("sisu.box.{}", s.name)),
+                element: Box::default(),
             })
             .collect();
         let nodes = program.enums.len() + program.structs.len();
@@ -349,20 +350,38 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         }
     }
 
-    /// Gives struct `id`, whose inline-held types are laid out, its body: its fields' types, in
-    /// declaration order, and a boxed field's storage (`box_storage`).
-    fn lay_out_struct(&self, id: usize) {
-        let fields: Vec<_> = (self.program.structs[id].fields.iter())
-            .map(|field| {
-                if field.boxed {
-                    return self.box_storage(field.ty);
-                }
+    /// Gives struct `id`, whose inline-held types are laid out, its body: its non-empty fields'
+    /// types in declaration order, and a boxed field's storage (`box_storage`). Zero-sized fields
+    /// are omitted and mapped to `None` in `StructLayout::element`.
+    fn lay_out_struct(&mut self, id: usize) {
+        let mut body = Vec::new();
+        let mut element = Vec::with_capacity(self.program.structs[id].fields.len());
+        for field in &self.program.structs[id].fields {
+            let ty = if field.boxed {
+                self.box_storage(field.ty)
+            } else {
                 self.llvm_type(field.ty).expect(
-                    "the checker should give every struct field a value type, never `unit` or `never`",
+                    "the checker should give every struct field a value type, never `never`",
                 )
-            })
-            .collect();
-        self.structs[id].ty.set_body(&fields, false);
+            };
+            if self.is_empty(ty) {
+                debug_assert_eq!(
+                    self.target_data.get_abi_alignment(&ty),
+                    1,
+                    "an omitted zero-sized field should have alignment 1 so removing it keeps the struct layout"
+                );
+                element.push(None);
+            } else {
+                let index = u32::try_from(body.len()).expect(
+                    "a struct should have fewer than 2^32 fields, since field indexes are `u32` in LLVM",
+                );
+                body.push(ty);
+                element.push(Some(index));
+            }
+        }
+        let layout = &mut self.structs[id];
+        layout.ty.set_body(&body, false);
+        layout.element = element.into_boxed_slice();
     }
 
     /// Lays out enum `id`, whose inline-held enums are laid out. An `Option`-shaped enum gets
@@ -1488,7 +1507,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
     /// `@sisu_rc.eq.<T>(a, b) -> i1`: with boxes, `eq_component` of `T`'s component, given
     /// `T`'s index in it. Without, `false` when the tags differ, else whether each pair of the
     /// variant's fields is `==`, stopping at the first that is not. It neither retains nor
-    /// releases. A struct has one variant, so a struct with no field is equal to itself.
+    /// releases. A struct has one variant.
     fn define_inline_eq(&self, id: Inline, function: FunctionValue<'ctx>) {
         let block = |name| self.context.append_basic_block(function, name);
         let nth = |n| {

@@ -1,5 +1,5 @@
-//! Structs at run time. A struct value is `%sisu.<Name> = { fields... }`, its fields inline in
-//! declaration order. It has no count and no identity: a copy copies the fields. A field that
+//! Structs at run time. A struct value is `%sisu.<Name> = { fields... }`, its non-empty fields
+//! in declaration order. It has no count and no identity: a copy copies the fields. A field that
 //! closes a cycle holds a box instead, `%sisu.box.<Name> = { i64 count, %sisu.<Name> }`, as an
 //! enum's payload field does (`codegen/enums.rs`). This module owns building a value and the
 //! address of a field. The struct helpers are an enum's with one variant: `define_inline_helper`.
@@ -12,26 +12,30 @@ use crate::tir::{Inline, StructId};
 
 /// A struct's LLVM types.
 pub(super) struct StructLayout<'ctx> {
-    /// `%sisu.<Name>`, its fields in declaration order; a boxed field is its box storage.
+    /// `%sisu.<Name>`, its non-empty fields in declaration order; a boxed field is its box storage.
     pub(super) ty: StructType<'ctx>,
     /// `%sisu.box.<Name> = { i64 count, %sisu.<Name> }`, a box that holds a value of this
     /// struct.
     pub(super) boxed: StructType<'ctx>,
+    /// LLVM struct element index for each declared field, or `None` for a zero-sized field.
+    pub(super) element: Box<[Option<u32>]>,
 }
 
 impl<'ctx> Codegen<'ctx, '_> {
     /// The address of field `index` of the value of struct `id` at `address`: the box storage
-    /// of a boxed field.
+    /// of a boxed field. Returns `address` for an omitted zero-sized field.
     pub(super) fn struct_field_ptr(
         &self,
         id: StructId,
         address: PointerValue<'ctx>,
         index: usize,
     ) -> PointerValue<'ctx> {
-        let index = u32::try_from(index).expect("a field index should fit in a `u32`");
+        let Some(element) = self.structs[id.0].element[index] else {
+            return address;
+        };
         self.builder
-            .build_struct_gep(self.structs[id.0].ty, address, index, "field")
-            .expect("a struct type should have an element for each field")
+            .build_struct_gep(self.structs[id.0].ty, address, element, "field")
+            .expect("a struct type should have an element for each non-empty field")
     }
 
     /// A value of struct `id` whose fields, in declaration order, hold `values`. The slot is zeroed
