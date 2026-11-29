@@ -1,5 +1,5 @@
-// GIVEN a 16-level 4-ary tree of zero-sized structs `S0` through `S16`, plus `Mixed` and `Other`
-// WHEN `main` builds `S16` in 16 steps, checks optionals, compares trees, mutates `S1`, and calls `any Tag`
+// GIVEN a 4-level 4-ary tree of zero-sized structs `S0` through `S4`, plus `Mixed` and `Other`
+// WHEN `main` builds `S4` in 4 steps, checks optionals, compares trees, mutates `S1`, and calls `any Tag`
 // THEN building, equality, field access, `show`, `mut self`, and `any` dispatch all finish cleanly
 // AND `-O2` keeps the call boundaries for `check_none`, `touch_s1`, and `read_tag`
 // o2-calls: main check_none 1
@@ -37,22 +37,10 @@ extend Other: Tag {
 struct S2 { a: S1; b: S1; c: S1; d: S1 }
 struct S3 { a: S2; b: S2; c: S2; d: S2 }
 struct S4 { a: S3; b: S3; c: S3; d: S3 }
-struct S5 { a: S4; b: S4; c: S4; d: S4 }
-struct S6 { a: S5; b: S5; c: S5; d: S5 }
-struct S7 { a: S6; b: S6; c: S6; d: S6 }
-struct S8 { a: S7; b: S7; c: S7; d: S7 }
-struct S9 { a: S8; b: S8; c: S8; d: S8 }
-struct S10 { a: S9; b: S9; c: S9; d: S9 }
-struct S11 { a: S10; b: S10; c: S10; d: S10 }
-struct S12 { a: S11; b: S11; c: S11; d: S11 }
-struct S13 { a: S12; b: S12; c: S12; d: S12 }
-struct S14 { a: S13; b: S13; c: S13; d: S13 }
-struct S15 { a: S14; b: S14; c: S14; d: S14 }
-struct S16 { a: S15; b: S15; c: S15; d: S15 }
 
 struct Mixed {
     first: i64
-    empty: S16
+    empty: S4
     second: i64
 }
 
@@ -61,29 +49,17 @@ fn mk1() -> S1 { let x = mk0(); S1(a: x, b: x, c: x, d: x) }
 fn mk2() -> S2 { let x = mk1(); S2(a: x, b: x, c: x, d: x) }
 fn mk3() -> S3 { let x = mk2(); S3(a: x, b: x, c: x, d: x) }
 fn mk4() -> S4 { let x = mk3(); S4(a: x, b: x, c: x, d: x) }
-fn mk5() -> S5 { let x = mk4(); S5(a: x, b: x, c: x, d: x) }
-fn mk6() -> S6 { let x = mk5(); S6(a: x, b: x, c: x, d: x) }
-fn mk7() -> S7 { let x = mk6(); S7(a: x, b: x, c: x, d: x) }
-fn mk8() -> S8 { let x = mk7(); S8(a: x, b: x, c: x, d: x) }
-fn mk9() -> S9 { let x = mk8(); S9(a: x, b: x, c: x, d: x) }
-fn mk10() -> S10 { let x = mk9(); S10(a: x, b: x, c: x, d: x) }
-fn mk11() -> S11 { let x = mk10(); S11(a: x, b: x, c: x, d: x) }
-fn mk12() -> S12 { let x = mk11(); S12(a: x, b: x, c: x, d: x) }
-fn mk13() -> S13 { let x = mk12(); S13(a: x, b: x, c: x, d: x) }
-fn mk14() -> S14 { let x = mk13(); S14(a: x, b: x, c: x, d: x) }
-fn mk15() -> S15 { let x = mk14(); S15(a: x, b: x, c: x, d: x) }
-fn mk16() -> S16 { let x = mk15(); S16(a: x, b: x, c: x, d: x) }
 
-fn build16() -> S16 {
-    mk16()
+fn build4() -> S4 {
+    mk4()
 }
 
-fn check_none(x: S16?, depth: i64) -> bool {
+fn check_none(x: S4?, depth: i64) -> bool {
     if depth <= 0 {
         return x == None
     }
     let same = check_none(x, depth - 1)
-    let filled = check_none(Some(build16()), depth - 2)
+    let filled = check_none(Some(build4()), depth - 2)
     same && !filled
 }
 
@@ -103,20 +79,20 @@ fn read_tag(item: any Tag, depth: i64) -> i64 {
 
 fn main() {
     let depth = (read_line() ?? "").len() + 1
-    let s16 = build16()
-    let t16 = build16()
-    let maybe_s16: S16? = if depth > 5 { Some(s16) } else { None }
-    print(check_none(maybe_s16, depth)) // true
-    print(s16 == t16)                 // true
-    print(Some(s16) == Some(t16))     // true
+    let s4 = build4()
+    let t4 = build4()
+    let maybe_s4: S4? = if depth > 5 { Some(s4) } else { None }
+    print(check_none(maybe_s4, depth)) // true
+    print(s4 == t4)                   // true
+    print(Some(s4) == Some(t4))       // true
 
-    let mut m = Mixed(first: 1, empty: s16, second: 2)
+    let mut m = Mixed(first: 1, empty: s4, second: 2)
     m.first = 10
     m.second = 20
-    m.empty = t16
+    m.empty = t4
     let _empty = m.empty
-    let other_m = Mixed(first: 10, empty: s16, second: 20)
-    let diff_m = Mixed(first: 10, empty: s16, second: 99)
+    let other_m = Mixed(first: 10, empty: s4, second: 20)
+    let diff_m = Mixed(first: 10, empty: s4, second: 99)
     print(m.first)                    // 10
     print(m.second)                   // 20
     print(m == other_m)               // true

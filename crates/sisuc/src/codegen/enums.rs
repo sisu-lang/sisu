@@ -351,8 +351,8 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
     }
 
     /// Gives struct `id`, whose inline-held types are laid out, its body: its non-empty fields'
-    /// types in declaration order, and a boxed field's storage (`box_storage`). Zero-sized fields
-    /// are omitted and mapped to `None` in `StructLayout::element`.
+    /// types in declaration order, and a boxed field's storage (`box_storage`). It omits
+    /// zero-sized fields and maps them to `None` in `StructLayout::element`.
     fn lay_out_struct(&mut self, id: usize) {
         let mut body = Vec::new();
         let mut element = Vec::with_capacity(self.program.structs[id].fields.len());

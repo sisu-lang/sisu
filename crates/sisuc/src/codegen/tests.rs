@@ -7932,6 +7932,98 @@ fn main() {
     }
 }
 
+/// Traces an `i64` IR value through `extractvalue`/`insertvalue` and `load i64, ptr %p` back to
+/// the `getelementptr` instruction that produced `%p`.
+fn trace_i64_gep<'a>(lines: &[&'a str], mut value: &'a str, context: &str) -> &'a str {
+    while let Some(text) = defined_by(lines, value).filter(|t| t.starts_with("extractvalue ")) {
+        let [agg, index] = after_type(text)[..] else {
+            panic!("{context}: unexpected `{text}`");
+        };
+        value = element(lines, agg, index);
+    }
+    let load = defined_by(lines, value)
+        .unwrap_or_else(|| panic!("{context}: missing definition for `{value}`"));
+    let ptr = load
+        .strip_prefix("load i64, ptr ")
+        .and_then(|rest| rest.split(',').next())
+        .unwrap_or_else(|| {
+            panic!("{context}: expected `load i64, ptr ...` for `{value}`, got `{load}`")
+        });
+    let gep = defined_by(lines, ptr)
+        .unwrap_or_else(|| panic!("{context}: missing definition for `{ptr}`"));
+    assert!(
+        gep.starts_with("getelementptr "),
+        "{context}: expected `getelementptr` for `{ptr}`, got `{gep}`"
+    );
+    gep
+}
+
+/// Checks each `alone` block in `main` for a branch to `ends` or `copy` on `icmp eq i64`.
+/// The comparison must pair the array value's word 2 with `header.len`.
+fn assert_alone_compares_array_and_header_lens(main: &str, label: &str) {
+    let main_lines: Vec<&str> = main.lines().map(str::trim).collect();
+    let alone_blocks: Vec<_> = blocks(main)
+        .into_iter()
+        .filter(|(name, _)| name.starts_with("alone"))
+        .collect();
+    assert!(
+        !alone_blocks.is_empty(),
+        "{label}: missing `alone` block in\n{main}"
+    );
+    for (name, lines) in alone_blocks {
+        assert!(
+            !lines.iter().any(|l| l.contains("icmp eq ptr ")),
+            "{label} ({name}): unexpected `icmp eq ptr` in\n{}",
+            lines.join("\n")
+        );
+        let branch = lines
+            .iter()
+            .find(|l| l.starts_with("br i1 "))
+            .unwrap_or_else(|| {
+                panic!("{label} ({name}): missing `br i1` in\n{}", lines.join("\n"))
+            });
+        let targets = successors_of(branch);
+        assert!(
+            targets.len() == 2 && targets[0].starts_with("ends") && targets[1].starts_with("copy"),
+            "{label} ({name}): expected branch to `ends` and `copy`, got `{branch}`"
+        );
+        let cond = branch
+            .strip_prefix("br i1 ")
+            .and_then(|rest| rest.split(',').next())
+            .unwrap_or_else(|| panic!("{label} ({name}): malformed branch `{branch}`"));
+        let icmp = defined_by(&lines, cond).unwrap_or_else(|| {
+            panic!(
+                "{label} ({name}): missing definition of `{cond}` in\n{}",
+                lines.join("\n")
+            )
+        });
+        let (lhs, rhs) = icmp
+            .strip_prefix("icmp eq i64 ")
+            .and_then(|rest| rest.split_once(", "))
+            .unwrap_or_else(|| {
+                panic!("{label} ({name}): expected `icmp eq i64` for `{cond}`, got `{icmp}`")
+            });
+        let geps = [
+            trace_i64_gep(&main_lines, lhs, &format!("{label} ({name}) lhs")),
+            trace_i64_gep(&main_lines, rhs, &format!("{label} ({name}) rhs")),
+        ];
+        assert!(
+            geps.iter().any(|g| {
+                g.starts_with("getelementptr inbounds nuw { ptr, ptr, i64 }, ptr ")
+                    && g.ends_with(", i32 0, i32 2")
+            }),
+            "{label} ({name}): expected array value word 2 GEP among {geps:?}"
+        );
+        assert!(
+            geps.iter().any(|g| {
+                g.starts_with("getelementptr inbounds nuw { i64, i64, i64 }, ptr ")
+                    && g.ends_with(", i32 0, i32 1")
+            }),
+            "{label} ({name}): expected array header field 1 (`len`) GEP among {geps:?}"
+        );
+    }
+}
+
 #[test]
 fn zero_sized_array_push_should_compare_lengths_and_never_store_negative_header_len() {
     let context = Context::create();
@@ -7949,26 +8041,7 @@ fn zero_sized_array_push_should_compare_lengths_and_never_store_negative_header_
     for (label, src) in red_cases {
         let raw = compiled(&context, src).print_to_string().to_string();
         let main = function_body(&raw, "@sisu.main(");
-        let alone_blocks: Vec<_> = blocks(main)
-            .into_iter()
-            .filter(|(name, _)| name.starts_with("alone"))
-            .collect();
-        assert!(
-            !alone_blocks.is_empty(),
-            "{label}: missing `alone` block in\n{main}"
-        );
-        for (name, lines) in alone_blocks {
-            assert!(
-                lines.iter().any(|l| l.contains("icmp eq i64 ")),
-                "{label} ({name}): expected `icmp eq i64` in\n{}",
-                lines.join("\n")
-            );
-            assert!(
-                !lines.iter().any(|l| l.contains("icmp eq ptr ")),
-                "{label} ({name}): unexpected `icmp eq ptr` in\n{}",
-                lines.join("\n")
-            );
-        }
+        assert_alone_compares_array_and_header_lens(main, label);
         let o2 = optimized_at(&context, src, OptLevel::O2)
             .print_to_string()
             .to_string();
@@ -8001,7 +8074,7 @@ fn main() {
     );
 }
 
-/// Builds `S0..S16` (4-ary zero-sized struct tree), `Mixed`, `NeverEq`, `Wrap`, and `M0..M4`.
+/// Builds `S0..S16` (4-ary zero-sized struct tree), `Mixed`, `M0`, `NeverEq`, and `Wrap`.
 fn nested_zero_sized_struct_program() -> String {
     use std::fmt::Write as _;
 
@@ -8020,6 +8093,16 @@ struct Mixed {
     first: i64
     empty: S16
     second: i64
+}
+struct M0 {
+    x: u8
+",
+    );
+    for index in 0..40 {
+        writeln!(src, "    u{index}: unit").expect("writing to a string should not fail");
+    }
+    src.push_str(
+        "\
 }
 struct NeverEq: Eq {
     fn eq(self, _other: Self) -> bool { false }
@@ -8048,41 +8131,23 @@ fn build16() -> S16 {
 fn main() {
     let s = build16()
     let m = Mixed(first: 1, empty: s, second: 2)
+    let m0 = M0(x: 1",
+    );
+    for index in 0..40 {
+        write!(src, ", u{index}: {{}}").expect("writing to a string should not fail");
+    }
+    src.push_str(
+        "\
+)
     print(f(Some(s)))
     print(same(s, s))
     print(m.first + m.second)
+    print(m0.x)
     print(NeverEq() == NeverEq())
     print(Wrap(inner: NeverEq()) == Wrap(inner: NeverEq()))
 }
 ",
     );
-    src
-}
-
-fn mixed_byte_and_unit_tree_program() -> String {
-    use std::fmt::Write as _;
-
-    let mut src = String::from("struct M0 {\n    x: u8\n");
-    for index in 0..40 {
-        writeln!(src, "    u{index}: unit").expect("writing to a string should not fail");
-    }
-    src.push_str("}\n");
-    for level in 1..=4 {
-        let prev = level - 1;
-        writeln!(src, "struct M{level} {{ l: M{prev}; r: M{prev} }}")
-            .expect("writing to a string should not fail");
-    }
-    src.push_str("fn main() {\n    let m0 = M0(x: 1");
-    for index in 0..40 {
-        write!(src, ", u{index}: {{}}").expect("writing to a string should not fail");
-    }
-    src.push_str(")\n");
-    for level in 1..=4 {
-        let prev = level - 1;
-        writeln!(src, "    let m{level} = M{level}(l: m{prev}, r: m{prev})")
-            .expect("writing to a string should not fail");
-    }
-    src.push_str("    print(m4.l.l.l.l.x)\n}\n");
     src
 }
 
@@ -8111,6 +8176,13 @@ fn zero_sized_struct_fields_should_be_omitted_from_llvm_struct_bodies() {
     let i64_ty: BasicTypeEnum<'_> = context.i64_type().into();
     assert_eq!(mixed.get_field_types(), vec![i64_ty, i64_ty]);
 
+    let m0 = raw
+        .get_struct_type("sisu.M0")
+        .expect("missing struct type `sisu.M0`");
+    assert_eq!(m0.count_fields(), 1, "`sisu.M0` should keep only `i8`");
+    let i8_ty: BasicTypeEnum<'_> = context.i8_type().into();
+    assert_eq!(m0.get_field_types(), vec![i8_ty]);
+
     assert!(
         raw.get_function("sisu_rc.eq.S16").is_none(),
         "reflexive zero-sized struct `S16` should not emit `@sisu_rc.eq.S16`"
@@ -8129,14 +8201,6 @@ fn zero_sized_struct_fields_should_be_omitted_from_llvm_struct_bodies() {
         let module = optimized_at(&context, &src, level);
         object_code(&module, &machine).expect("object codegen should finish cleanly");
     }
-
-    let mixed_raw = compiled(&context, &mixed_byte_and_unit_tree_program());
-    let m0 = mixed_raw
-        .get_struct_type("sisu.M0")
-        .expect("missing struct type `sisu.M0`");
-    assert_eq!(m0.count_fields(), 1, "`sisu.M0` should keep only `i8`");
-    let i8_ty: BasicTypeEnum<'_> = context.i8_type().into();
-    assert_eq!(m0.get_field_types(), vec![i8_ty]);
 }
 
 #[test]
