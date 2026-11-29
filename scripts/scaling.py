@@ -264,12 +264,19 @@ def open_call_chain(k: int) -> str:
 
 
 def open_let_chain(k: int) -> str:
-    """Return a program whose `main` has a `let` of an integer, then `k` `let`s of the one before.
-
-    The first `let` keeps its integer open until the second one reads it.
-    """
-    lets = "".join(f"    let x{tag(i)} = x{tag(i - 1)}\n" for i in range(1, k + 1))
-    return f"fn main() {{\n    let x{tag(0)} = 1\n{lets}    print(x{tag(k)})\n}}\n"
+    """Return a program with an integer chain and a `None` chain of `k` untyped `let`s."""
+    int_lets = "".join(f"    let x{tag(i)} = x{tag(i - 1)}\n" for i in range(1, k + 1))
+    none_lets = "".join(f"    let n{tag(i)} = n{tag(i - 1)}\n" for i in range(1, k + 1))
+    return (
+        f"fn main() {{\n"
+        f"    let x{tag(0)} = 1\n"
+        f"{int_lets}"
+        f"    print(x{tag(k)})\n"
+        f"    let n{tag(0)} = None\n"
+        f"{none_lets}"
+        f"    print(n{tag(k)} ?? 1)\n"
+        f"}}\n"
+    )
 
 
 def open_pair_nest(k: int) -> str:
@@ -284,6 +291,20 @@ def open_pair_nest(k: int) -> str:
         f"fn main() {{\n    let x = 1\n    let v = {pair}\n    let _first = v.a\n"
         '    print("{v.b}")\n}\n'
     )
+
+
+def local_array_chain(k: int) -> str:
+    """Return a program with `let x0 = 1`, then `k + 1` `let x_i = [x_{i-1}]` bindings."""
+    lets = "".join(f"    let x{tag(i)} = [x{tag(i - 1)}]\n" for i in range(1, k + 2))
+    return f"fn main() {{\n    let x{tag(0)} = 1\n{lets}    print(x{tag(k + 1)}.len())\n}}\n"
+
+
+def open_lets_then_closes(k: int) -> str:
+    """Return a program with `k` open integer and `None` `let`s, then `k` branch-join closes."""
+    lets = "".join(f"    let _x{tag(i)} = 1\n    let mut _n{tag(i)} = None\n" for i in range(k))
+    closes = "".join("    print(if c { 1 } else { 2 })\n" for _ in range(k))
+    settles = "".join(f"    _n{tag(i)} = Some(1)\n" for i in range(k))
+    return f'fn main() {{\n    let c = true\n    print("{{c}}")\n{lets}{closes}{settles}}}\n'
 
 
 def unannotated_array_with_none(k: int) -> str:
@@ -836,6 +857,8 @@ SHAPES = {
     "open let chain": (250, open_let_chain),
     "open pair nest": (24, open_pair_nest),
     "optional wrap chain": (100, optional_wrap_chain),
+    "local array chain": (24, local_array_chain),
+    "open lets then closes": (250, open_lets_then_closes),
 }
 
 

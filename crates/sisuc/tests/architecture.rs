@@ -623,7 +623,6 @@ fn infer_matches() -> BTreeMap<String, usize> {
 #[test]
 fn infer_matches_should_not_grow() {
     const ALLOWED: &[(&str, usize)] = &[
-        ("check/any.rs", 1),
         ("check/array.rs", 1),
         ("check/branch.rs", 1),
         ("check/cycle.rs", 1),

@@ -6,6 +6,8 @@
 
 use std::fmt::Write;
 
+use rustc_hash::FxHashMap;
+
 use super::array::pair;
 use super::call::Dot;
 use super::expr::{local, no_member, path, postfix, typed, unlabeled};
@@ -30,6 +32,64 @@ pub(super) const METHODS: &[(&str, usize)] = &[
     ("words", 0),
     ("get", 1),
 ];
+
+/// A format spec on an open local interpolation part waiting for `write_back_all` to settle.
+#[derive(Clone, Copy)]
+pub(super) struct DeferredFormat {
+    interp_span: Span,
+    part_index: usize,
+    part_span: Span,
+    spec_span: Span,
+    ty: Type,
+    explicit_align: bool,
+    pretty: bool,
+    precision: Option<u8>,
+    needs_parens: bool,
+}
+
+type DeferredFormatUpdates = FxHashMap<Span, FxHashMap<usize, (Type, bool, bool)>>;
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static DEFERRED_FORMAT_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn patch_deferred_formats(expr: &mut tir::Expr, updates: &DeferredFormatUpdates) {
+    expr.each_child_mut(&mut |child| patch_deferred_formats(child, updates));
+    let span = expr.span;
+    if let tir::ExprKind::Interpolate { formats, .. } = &mut expr.kind {
+        #[cfg(test)]
+        DEFERRED_FORMAT_STEPS.set(DEFERRED_FORMAT_STEPS.get() + 1);
+        let Some(parts) = updates.get(&span) else {
+            return;
+        };
+        for fmt in formats.iter_mut() {
+            #[cfg(test)]
+            DEFERRED_FORMAT_STEPS.set(DEFERRED_FORMAT_STEPS.get() + 1);
+            let Some(&(resolved, explicit_align, pretty)) = parts.get(&fmt.part) else {
+                continue;
+            };
+            let numeric = matches!(resolved, Type::I64 | Type::U8 | Type::F64);
+            let by_type = !explicit_align
+                && matches!(resolved.kind(), TypeKind::Param(..) | TypeKind::Assoc(..));
+            if let Some(pad) = &mut fmt.pad
+                && !explicit_align
+            {
+                pad.align = if numeric {
+                    tir::Align::Right
+                } else {
+                    tir::Align::Left
+                };
+                pad.by_type = by_type;
+            }
+            fmt.pretty = pretty && makes_group(resolved);
+            if fmt.precision.is_some() && resolved != Type::F64 {
+                fmt.precision = None;
+            }
+        }
+        formats.retain(|fmt| !fmt.is_plain());
+    }
+}
 
 impl Checker<'_> {
     /// `l + r` over two `string`s, which `mismatched` says were reported against.
@@ -101,7 +161,7 @@ impl Checker<'_> {
             // warning.
             let mut reported = *bad_spec;
             if let (Some(spec), Some(found)) = (spec, type_of(&value)) {
-                let (format, error) = self.format(i, part, spec, found);
+                let (format, error) = self.format(span, i, part, spec, found);
                 if !format.is_plain() {
                     formats.push(format);
                 }
@@ -140,11 +200,40 @@ impl Checker<'_> {
     /// result says whether a precision on another type got its error.
     fn format(
         &mut self,
+        interp_span: Span,
         i: usize,
         part: &ast::Expr,
         spec: &ast::FormatSpec,
-        ty: Type,
+        raw_ty: Type,
     ) -> (tir::Format, bool) {
+        let ty = self.table.default_open(raw_ty);
+        if ty.holds_infer() || (spec.precision.is_some() && raw_ty.holds_infer()) {
+            let needs_parens =
+                !(postfix(part) || parenthesized(self.source.slice(part.span.range())));
+            self.table_state.deferred_formats.push(DeferredFormat {
+                interp_span,
+                part_index: i,
+                part_span: part.span,
+                spec_span: spec.span,
+                ty: raw_ty,
+                explicit_align: spec.align.is_some(),
+                pretty: spec.pretty,
+                precision: spec.precision,
+                needs_parens,
+            });
+            let pad = spec.width.map(|width| tir::Pad {
+                align: spec.align.unwrap_or(tir::Align::Left),
+                width,
+                by_type: false,
+            });
+            let format = tir::Format {
+                part: i,
+                pad,
+                precision: spec.precision,
+                pretty: spec.pretty,
+            };
+            return (format, spec.precision.is_some());
+        }
         let numeric = matches!(ty, Type::I64 | Type::U8 | Type::F64);
         let by_type =
             spec.align.is_none() && matches!(ty.kind(), TypeKind::Param(..) | TypeKind::Assoc(..));
@@ -160,23 +249,12 @@ impl Checker<'_> {
         let mut precision = spec.precision;
         let error = precision.is_some() && ty != Type::F64;
         if error {
-            let help = match ty.kind() {
-                _ if ty == Type::I64 => Some(PrecisionHelp::Convert(part.span)),
-                TypeKind::Optional(inner) if inner == Type::F64 => {
-                    let written = self.source.slice(part.span.range());
-                    Some(PrecisionHelp::Default {
-                        // `??` binds looser than a call, a field or an index; any other part
-                        // needs parentheses before it.
-                        part: if postfix(part) || parenthesized(written) {
-                            written.to_string()
-                        } else {
-                            format!("({written})")
-                        },
-                        spec: self.source.slice(spec.span.range()).to_string(),
-                    })
-                }
-                _ => None,
-            };
+            let help = self.precision_help(
+                ty,
+                part.span,
+                spec.span,
+                !(postfix(part) || parenthesized(self.source.slice(part.span.range()))),
+            );
             self.error(DiagnosticKind::PrecisionNeedsF64 {
                 ty: self.type_name(ty),
                 at: spec.span,
@@ -193,6 +271,74 @@ impl Checker<'_> {
             pretty: spec.pretty && makes_group(ty),
         };
         (format, error)
+    }
+
+    fn precision_help(
+        &self,
+        ty: Type,
+        part_span: Span,
+        spec_span: Span,
+        needs_parens: bool,
+    ) -> Option<PrecisionHelp> {
+        match ty.kind() {
+            _ if ty == Type::I64 => Some(PrecisionHelp::Convert(part_span)),
+            TypeKind::Optional(inner) if inner == Type::F64 => {
+                let written = self.source.slice(part_span.range());
+                Some(PrecisionHelp::Default {
+                    // `??` binds looser than a call, a field or an index; any other part
+                    // needs parentheses before it.
+                    part: if needs_parens {
+                        format!("({written})")
+                    } else {
+                        written.to_string()
+                    },
+                    spec: self.source.slice(spec_span.range()).to_string(),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Resolves deferred interpolation format specs after `write_back_all` settles open locals.
+    pub(super) fn finish_deferred_formats(
+        &mut self,
+        table: &super::infer::Table,
+        deferred: Vec<DeferredFormat>,
+        rewrite: impl FnOnce(&mut dyn FnMut(&mut tir::Expr)),
+    ) {
+        let mut updates: DeferredFormatUpdates = FxHashMap::default();
+        for item in deferred {
+            let resolved = table.default_open(item.ty);
+            if resolved.holds_infer()
+                || table.reported_open(item.ty)
+                || table.first_conflict_in(item.ty).is_some()
+            {
+                continue;
+            }
+            let precision_bad = item.precision.is_some() && resolved != Type::F64;
+            if precision_bad {
+                let help = self.precision_help(
+                    resolved,
+                    item.part_span,
+                    item.spec_span,
+                    item.needs_parens,
+                );
+                self.error(DiagnosticKind::PrecisionNeedsF64 {
+                    ty: self.type_name(resolved),
+                    at: item.spec_span,
+                    help,
+                });
+            }
+            updates.entry(item.interp_span).or_default().insert(
+                item.part_index,
+                (resolved, item.explicit_align, item.pretty),
+            );
+        }
+        if !updates.is_empty() {
+            #[cfg(test)]
+            super::reached("finish_deferred_formats");
+            rewrite(&mut |expr| patch_deferred_formats(expr, &updates));
+        }
     }
 
     /// The operand `e` of the `+` over `operands`, of type `got`, which is not the `string` the
@@ -414,9 +560,14 @@ impl Checker<'_> {
         } else {
             Expectation::None
         };
-        let checked = self.value(&arg.value, expected);
+        let mut checked = self.value(&arg.value, expected);
         // No conversion takes a `unit`, and a scalar one expects no type.
-        let checked = self.refuse_unit(&arg.value, checked);
+        checked = self.refuse_unit(&arg.value, checked);
+        if let Some(ty) = type_of(&checked)
+            && ty.holds_infer()
+        {
+            self.settle_convert_arg(&mut checked, ty, from, to, arg.value.span)?;
+        }
         let fails = matches!(to, Type::U8 | Type::CHAR)
             || (to == Type::I64 && type_of(&checked) == Some(Type::F64));
         // The head, `to(`, and the tail, `)`, are the text a rewrite of the call deletes.
@@ -482,6 +633,42 @@ impl Checker<'_> {
             }
         };
         Err(Poisoned::untyped(self.diagnostics.error(d)))
+    }
+
+    /// Settles an open conversion argument `ty` against the accepted source types `from`.
+    fn settle_convert_arg(
+        &mut self,
+        checked: &mut Checked,
+        ty: Type,
+        from: &[Type],
+        to: Type,
+        at: Span,
+    ) -> Result<(), Poisoned> {
+        let settled = if let [only] = *from {
+            if self.unify_use(ty, only, at).is_ok() {
+                only
+            } else {
+                let closed = self.table.default_open(ty);
+                if closed == to {
+                    let _ = self.unify_use(ty, closed, at);
+                } else {
+                    self.table.poison(ty);
+                }
+                closed
+            }
+        } else {
+            let closed = self.table.default_open(ty);
+            if closed.holds_infer() {
+                return Err(Poisoned::untyped(self.report_open_use(at, ty)));
+            }
+            let _ = self.unify_use(ty, closed, at);
+            closed
+        };
+        match checked {
+            Ok(expr) => expr.ty = settled,
+            Err(failed) => failed.ty = Some(settled),
+        }
+        Ok(())
     }
 
     /// `string(arg)` where `arg`, of type `got`, is not a `want`. A value that interpolation

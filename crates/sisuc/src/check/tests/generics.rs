@@ -2953,11 +2953,6 @@ fn a_generic_call_that_does_not_check_should_report_once() {
         ),
         ("fn g() {\n    let x = first([])\n}", infer((2, 13))),
         ("fn g() {\n    let t = Tree.Leaf\n}", infer((2, 13))),
-        // A later use binds nothing.
-        (
-            "fn g() {\n    let s = Pile(top: None)\n    s.push(1)\n}",
-            infer((2, 13)),
-        ),
         ("fn g() {\n    let x = id(make())\n}", infer((2, 13))),
         (
             "fn g(b: Box<i64>) {\n    let x = b.map_all([])\n}",
@@ -7538,7 +7533,7 @@ const FILL_HEAD: &str = concat!(
     "fn main() {\n",
     "    let v: u8 = 1\n",
     "    let c = 1\n",
-    "    let k = 2\n",
+    "    let k: i64 = 2\n",
 );
 
 const FILL_E_HEAD: &str = concat!(
@@ -7548,7 +7543,7 @@ const FILL_E_HEAD: &str = concat!(
     "fn main() {\n",
     "    let v: u8 = 1\n",
     "    let c = 1\n",
-    "    let k = 2\n",
+    "    let k: i64 = 2\n",
 );
 
 const FILL_MK_HEAD: &str = concat!(
@@ -7557,7 +7552,7 @@ const FILL_MK_HEAD: &str = concat!(
     "fn main() {\n",
     "    let v: u8 = 1\n",
     "    let c = 1\n",
-    "    let k = 2\n",
+    "    let k: i64 = 2\n",
 );
 
 const FILL_LIFT_HEAD: &str = concat!(
@@ -7566,7 +7561,7 @@ const FILL_LIFT_HEAD: &str = concat!(
     "fn main() {\n",
     "    let v: u8 = 1\n",
     "    let c = 1\n",
-    "    let k = 2\n",
+    "    let k: i64 = 2\n",
 );
 
 const PICK_HEAD: &str = concat!(
@@ -7582,7 +7577,7 @@ const BLAME_HEAD: &str = concat!(
     "    let v: u8 = 7\n",
     "    let o: u8? = None\n",
     "    let c = true\n",
-    "    let ys = [1]\n",
+    "    let ys: [i64] = [1]\n",
 );
 
 const BLAME_B_HEAD: &str = concat!(
@@ -7594,14 +7589,14 @@ const BLAME_B_HEAD: &str = concat!(
     "    let c = true\n",
     "    let k = 1\n",
     "    let q: i64 = 5\n",
-    "    let ys = [1]\n",
+    "    let ys: [i64] = [1]\n",
 );
 
 const REPORT_HEAD: &str = concat!(
     "fn id<T>(x: T) -> T { x }\n",
     "fn main() {\n",
     "    let c = 1\n",
-    "    let q = 5\n",
+    "    let q: i64 = 5\n",
     "    let v: u8 = 7\n",
     "    let o: i64? = None\n",
 );
@@ -7666,7 +7661,7 @@ const REPRO_499: &str = concat!(
     "}\n",
     "fn main() {\n",
     "    let b: u8 = 1\n",
-    "    let ys = [1]\n",
+    "    let ys: [i64] = [1]\n",
     "    print(b == first(ys))\n",
     "}\n",
 );
@@ -7676,7 +7671,7 @@ const REPRO_499_IF: &str = concat!(
     "fn main() {\n",
     "    let b: u8 = 1\n",
     "    let c = true\n",
-    "    let ys = [1]\n",
+    "    let ys: [i64] = [1]\n",
     "    print(if c { b } else { first(ys) })\n",
     "}\n",
 );
@@ -7685,7 +7680,7 @@ const REPRO_499_Q: &str = concat!(
     "fn first<T>(xs: [T]) -> T { xs[0] }\n",
     "fn main() {\n",
     "    let o: u8? = None\n",
-    "    let ys = [1]\n",
+    "    let ys: [i64] = [1]\n",
     "    print(o ?? first(ys))\n",
     "}\n",
 );
@@ -7694,7 +7689,7 @@ const REPRO_499_MUT: &str = concat!(
     "fn first<T>(mut xs: [T]) -> T { xs[0] }\n",
     "fn main() {\n",
     "    let b: u8 = 1\n",
-    "    let mut ys = [1]\n",
+    "    let mut ys: [i64] = [1]\n",
     "    print(b == first(mut ys))\n",
     "}\n",
 );
@@ -7711,7 +7706,7 @@ const REPRO_538_A: &str = concat!(
 const REPRO_538_B: &str = concat!(
     "fn main() {\n",
     "    let c = 1\n",
-    "    let q = 5\n",
+    "    let q: i64 = 5\n",
     "    let v: u8 = 7\n",
     "    let x = if c == 1 { q } else { loop { break v } }\n",
     "    print(x)\n",

@@ -214,8 +214,12 @@ join: the type of one member that each other member converts to. The members are
 `if`, the arms of a `match`, the elements of an array and the `break` values of a loop. They are also the
 two sides of `??` or of an operator, and the arguments of one type parameter of a call.
 `check/infer.rs` holds the inference table of a function. Each `None`, `[]`, integer literal and type
-parameter of a call is a variable there until a join or a use settles it. No variable reaches `tir`
-([ADR 0052](adr/0052-a-join-takes-the-type-of-one-of-its-members.md)). `check/call.rs` checks calls, method calls and constructors. `check/member.rs`
+parameter of a call is a variable there until a join or a later use settles it. A `let` without a
+type keeps those variables open for the uses in its body, and no variable reaches `tir`
+([ADR 0052](adr/0052-a-join-takes-the-type-of-one-of-its-members.md),
+[ADR 0053](adr/0053-a-type-comes-from-the-uses-in-its-body.md)). `check/use_report.rs` reports
+disagreeing uses together, open uses that need a type at once, self-containing types, and closed
+integer literals beside `f64`. `check/call.rs` checks calls, method calls and constructors. `check/member.rs`
 checks fields and methods found through `.` and `?.`,
 including the methods of `extend` blocks.
 `check/alias.rs` resolves each type alias before any signature, each after the
@@ -235,7 +239,9 @@ returned, put in an array or a field, wrapped in `T?`, and called with the
 methods of its bounds. An operator on one needs a bound that gives it:
 `Eq` gives `==` and `!=`, and `Ord` gives `<`, `<=`, `>` and `>=`. Without
 the bound, the operator is E0139. A call takes its type arguments written out, or
-infers them from its receiver, its arguments and the expected type. `tir`
+infers them from its receiver, its arguments, and the expected type. Later uses
+on its `let` binding can settle them too
+([ADR 0053](adr/0053-a-type-comes-from-the-uses-in-its-body.md)). `tir`
 keeps the type parameters, and a call records the type arguments it chose.
 `check/interface.rs` declares each interface, with its type parameters,
 requirements and inherited interfaces, and reads each bound. A bound gives

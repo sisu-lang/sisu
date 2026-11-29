@@ -1,0 +1,12 @@
+// GIVEN two untyped locals `v` and `w` that share one variable through `[v, w]`
+// AND `v.push(1)` and `w.push("s")` give it disagreeing types
+// WHEN `sisu check` runs on it
+// THEN it reports one E0032 naming `v` with labels at `1` and `"s"`
+fn main() {
+    let mut v = []
+    let mut w = []
+    let both = [v, w]
+    v.push(1)
+    w.push("s")
+    print(both.len())
+}

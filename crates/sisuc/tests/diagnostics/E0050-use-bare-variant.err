@@ -1,0 +1,10 @@
+error[E0050]: cannot infer the type of `Red` here
+  --> E0050-use-bare-variant.sisu:12:14
+   |
+12 |         Some(Red) => print(1)
+   |              ^^^ no use before this one gives `x` a type
+   |
+   = help: write the type: `let x: ...? = None`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0050

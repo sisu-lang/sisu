@@ -208,12 +208,16 @@ impl Checker<'_> {
         (first, Some(other), ty)
     }
 
-    /// What the branches of a join under `expected` take. A required type that is a bare variable,
-    /// as the element of a `[]` beside the join, is no type to meet: the branches are members, and
-    /// the join gives the variable their type (see `join_blocks`).
+    /// What the branches of a join under `expected` take. A required type that is a bare variable
+    /// or holds an open local variable is no type to meet member by member: the branches are
+    /// members, and the join gives the variable their type (see `join_blocks`).
     pub(super) fn branches_expect(&self, expected: Expectation) -> Expectation {
         match expected {
-            Expectation::Required(want, _) if self.bare_variable(want) => Expectation::None,
+            Expectation::Required(want, _)
+                if self.bare_variable(want) || self.table.holds_local(want) =>
+            {
+                Expectation::None
+            }
             _ => expected,
         }
     }
@@ -225,6 +229,20 @@ impl Checker<'_> {
             ty = self.table.resolve(inner);
         }
         matches!(ty.kind(), TypeKind::Infer(_))
+    }
+
+    /// Whether `ty` is an array spine ending at a bare open local variable with no optional layer.
+    fn open_array_local(&self, mut ty: Type) -> bool {
+        let mut array = false;
+        loop {
+            ty = self.table.resolve(ty);
+            if let TypeKind::Array(inner) = ty.kind() {
+                array = true;
+                ty = inner;
+            } else {
+                return array && self.table.is_open_var(ty) && self.table.holds_local(ty);
+            }
+        }
     }
 
     /// The join of the values of `blocks`, the branches of an `if` or the arms of a `match`, whose
@@ -337,7 +355,9 @@ impl Checker<'_> {
             let expected = match expected {
                 Expectation::Required(want, _)
                     if whole
-                        && (self.lifted_whole(&members, want)
+                        && (self.bare_variable(want)
+                            || self.open_array_local(want)
+                            || self.lifted_whole(&members, want)
                             || self.agreed_whole(&members, want)
                             || self.unit_whole(&members, want)) =>
                 {
@@ -357,6 +377,7 @@ impl Checker<'_> {
             })
         });
         let ty = self.misfit_join(values, ty);
+        self.poison_open_branches(values);
         let ty = match ty {
             // A failed branch has reported: the close is silent, as in a failed context.
             Ok(ty) if self.table.resolve(ty).holds_infer() => {
@@ -390,6 +411,20 @@ impl Checker<'_> {
                     kept: poisoned.ty.is_none() && values.iter().any(is_kept),
                     ..poisoned
                 })
+            }
+        }
+    }
+
+    /// Poisons open `Any` variables in sibling branches when a branch failed with no type.
+    fn poison_open_branches(&mut self, values: &[Checked]) {
+        if values
+            .iter()
+            .any(|v| matches!(v, Err(poisoned) if poisoned.ty.is_none()))
+        {
+            for value in values {
+                if let Some(ty) = super::type_of(value) {
+                    self.table.poison_any(ty);
+                }
             }
         }
     }
@@ -484,9 +519,11 @@ impl Checker<'_> {
     ) -> Result<Type, Poisoned> {
         match expected {
             Expectation::Member | Expectation::Required(..) => return Ok(ty),
+            Expectation::None if self.open_let_value(whole) => return Ok(self.table.resolve(ty)),
             Expectation::None | Expectation::Poisoned => {}
         }
-        let open = tir::Expr::new(tir::ExprKind::Unit, self.table.resolve(ty), at);
+        let open_ty = self.table.resolve(ty);
+        let open = tir::Expr::new(tir::ExprKind::Unit, open_ty, at);
         let closed = self.close_open_in(Ok(open), whole, expected)?.ty;
         self.unify(ty, closed);
         Ok(closed)

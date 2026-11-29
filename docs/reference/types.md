@@ -54,7 +54,17 @@ The forms of a type name:
 
 A name that is not a type is an error ([E0030](../diagnostics/E0030.md)).
 
-When a `let` has no type name, the binding gets the type of its value. A `None` or a `[]` alone does not tell its type, so it needs a type name ([E0050](../diagnostics/E0050.md)).
+When a `let` has no type name, the binding gets the type of its value. When the value leaves a part open, such as `None`, `[]`, or an integer literal, later uses settle that part. A use settles it when it requires a type, writes to the binding, or passes it as `mut`. A pattern that names a type (not a binding or `_`) settles it too. So can a method call, a join, or a conversion of an open integer to `any`.
+
+An integer literal with no expected type or join stays an integer. A later use never turns it into an `f64`. An equality comparison (`==` or `!=`) whose sides leave a non-integer type open needs the type at once ([E0050](../diagnostics/E0050.md)). Converting an open non-integer value to `any` needs the type at once too. A use that needs the type before any settling use is an error there ([E0050](../diagnostics/E0050.md)). Uses that give different types are reported together ([E0032](../diagnostics/E0032.md)). When no use settles a `None` or a `[]`, the `let` needs a type name ([E0050](../diagnostics/E0050.md)).
+
+```sisu
+fn main() {
+    let mut found = None
+    found = Some(7)
+    print(found ?? 0)          // 7
+}
+```
 
 ```sisu
 fn main() {
@@ -85,7 +95,7 @@ fn main() {
 ```sisu
 fn main() {
     let b: u8 = 200
-    let n = 1000
+    let n: i64 = 1000
     print(n + b)               // error[E0032]
 }
 ```
@@ -275,7 +285,7 @@ fn main() {
 
 - Where an optional `T?` is expected, a `T` becomes a `T?` that holds it.
 - This holds for a `let` with a type, an assignment, an argument and a `return` value. It also holds for a field, an array element, the other side of an `==` or `!=`, and the other branches of an `if` or a `match`.
-- `None` needs an expected optional type. Where the context expects a type that is not optional, `None` is an error. [E0032](../diagnostics/E0032.md)
+- `None` takes its optional type from its context, a join, or a later use. Where the context expects a non-optional type, `None` is an error. [E0032](../diagnostics/E0032.md)
 
 **What an optional is not**
 

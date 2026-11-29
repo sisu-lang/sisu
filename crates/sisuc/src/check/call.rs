@@ -196,9 +196,10 @@ impl Checker<'_> {
                     .ok()
                     .filter(|_| !fits_self)
                     .and_then(|receiver| {
-                        let (ty, optional) = match receiver.ty.kind() {
+                        let ty = self.table.default_open(receiver.ty);
+                        let (ty, optional) = match ty.kind() {
                             TypeKind::Optional(payload) => (payload, true),
-                            _ => (receiver.ty, false),
+                            _ => (ty, false),
                         };
                         Some((self.idiom_of(callee.name, ty)?, ty, optional))
                     });
@@ -446,7 +447,7 @@ impl Checker<'_> {
         let receiver = match args.split_first() {
             Some((first, rest)) if unlabeled && !typed && first.mut_keyword.is_none() => {
                 let ty = (self.expr(&first.value, Expectation::Poisoned).ok())
-                    .map(|checked| checked.ty)
+                    .map(|checked| self.table.default_open(checked.ty))
                     .filter(|ty| method_holder(*ty) == Some(holder));
                 if let Some(ty) = ty {
                     let owner = self.owner_args(func, ty);
@@ -569,8 +570,9 @@ impl Checker<'_> {
                 index: Origin::id(i),
             };
             if let Some(checked) = first.take() {
-                takes &=
-                    want.is_some_and(|want| checked.is_ok_and(|checked| fits(want, checked.ty)));
+                takes &= want.is_some_and(|want| {
+                    checked.is_ok_and(|checked| fits(want, self.table.default_open(checked.ty)))
+                });
             } else if arg.mut_keyword.is_some() && muts.get(i) == Some(&true) {
                 // The call takes a `mut` argument as `mut_arg` does: a place that can change, with
                 // no `?.` along it, and exactly the type of the parameter.
@@ -578,14 +580,30 @@ impl Checker<'_> {
                     Ok(place) => {
                         place.path.is_some()
                             && place.chain.is_none()
-                            && want.is_some_and(|want| place.ty == Some(want))
+                            && place.ty.zip(want).is_some_and(|(have, want)| {
+                                have == want || {
+                                    let snapshot = self.table.snapshot();
+                                    let ok = self.table.unify(have, want).is_some();
+                                    self.table.rollback(snapshot);
+                                    ok
+                                }
+                            })
                     }
                     Err(_) => false,
                 };
             } else {
                 let checked = self.expr(&arg.value, Expectation::or_poisoned(want, origin));
-                takes &=
-                    want.is_some_and(|want| checked.is_ok_and(|checked| fits(want, checked.ty)));
+                takes &= want.is_some_and(|want| {
+                    checked.is_ok_and(|checked| {
+                        let got = self.table.default_open(checked.ty);
+                        fits(want, got) || {
+                            let snapshot = self.table.snapshot();
+                            let ok = self.conversion(checked.ty, want).is_some();
+                            self.table.rollback(snapshot);
+                            ok
+                        }
+                    })
+                });
             }
         }
         takes
@@ -797,11 +815,15 @@ impl Checker<'_> {
     }
 
     /// `method_call`, whatever the receiver is.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "receiver lookup tries kind-only methods first, then closes open receivers in one loop"
+    )]
     fn method_on(
         &mut self,
         span: Span,
         dot: Dot,
-        receiver: Checked,
+        mut receiver: Checked,
         receiver_expr: &ast::Expr,
         site: Site<'_>,
         args: &[ast::Arg],
@@ -831,96 +853,210 @@ impl Checker<'_> {
             self.refuse_method(receiver_expr, (type_of(&receiver), method), args, Some(1));
             return self.array_get_range((span, array), base, args);
         }
-        let receiver_ty = type_of(&receiver);
-        let op = self.generated_operator(span, (receiver, receiver_expr), &mut parked, site, args);
-        let receiver = match op {
-            Ok(checked) => return checked,
-            Err(receiver) => receiver,
-        };
-        // A `push` onto an array writes its place, so it is not a method of the prelude's. A type
-        // that is known and is no array has a `push` method of its own. That method reads its
-        // receiver and writes nothing, unless it takes `mut self`.
-        let own_push =
-            type_of(&receiver).is_some_and(|ty| !matches!(ty.kind(), TypeKind::Array(_)));
-        if method.name.as_str() == "push" && !own_push {
-            self.refuse_method(receiver_expr, (receiver_ty, method), args, Some(1));
-            return self.push(span, safe, (receiver, parked), receiver_expr, args);
-        }
-        #[cfg(test)]
-        if method.name.as_str() == "push" && receiver.is_ok() && parked.is_some() {
-            super::OWN_PUSH_READS.set(super::OWN_PUSH_READS.get() + 1);
-        }
-        // Only the method of a struct or an enum, or a requirement, can take `mut self`: any
-        // other call reads the place.
-        let bound = |ty: Type| {
-            matches!(
-                ty.kind(),
-                TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..)
-            )
-        };
-        if !type_of(&receiver).is_some_and(|ty| {
-            matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..)) || bound(ty)
-        }) {
-            self.read_parked(parked.take(), &receiver, receiver_expr);
-        }
-        match type_of(&receiver) {
-            // A built-in type, an array and an optional have a `Display` that the compiler writes,
-            // and no method of their own named `to_string`.
-            Some(ty) if method.name.as_str() == "to_string" && generated_display_only(ty) => {
-                return self.generated_display(span, receiver, site, args, false);
+        let mut defaulted: Option<(Type, Type)> = None;
+        loop {
+            let receiver_ty = type_of(&receiver).map(|ty| self.table.resolve(ty));
+            let open = receiver_ty.is_some_and(Type::holds_infer);
+            if !open {
+                let op = self.generated_operator(
+                    span,
+                    (receiver, receiver_expr),
+                    &mut parked,
+                    site,
+                    args,
+                );
+                receiver = match op {
+                    Ok(checked) => {
+                        if let Some((orig, closed)) = defaulted {
+                            let _ = self.unify_use(orig, closed, span);
+                        }
+                        return checked;
+                    }
+                    Err(receiver) => receiver,
+                };
             }
-            // A method of the prelude's `extend` of an array type or `i64` answers before the
-            // methods the compiler writes.
-            Some(ty) if let Some(func) = self.prelude_method(ty, method.name) => {
-                return self.invoke(span, func, Some(receiver), site, args, MutParts::default());
+            // A `push` onto an array writes its place, so it is not a method of the prelude's. A
+            // type that is known and is no array has a `push` method of its own. That method reads
+            // its receiver and writes nothing, unless it takes `mut self`.
+            let own_push = receiver_ty.is_some_and(|ty| !matches!(ty.kind(), TypeKind::Array(_)));
+            if method.name.as_str() == "push" && !own_push {
+                self.refuse_method(receiver_expr, (receiver_ty, method), args, Some(1));
+                return self.push(span, safe, (receiver, parked), receiver_expr, args);
             }
-            Some(ty) if matches!(ty.kind(), TypeKind::Array(_)) => {
-                self.refuse_builtin(receiver_expr, ty, method, args);
-                return self.array_method(span, receiver, ty, method, args);
+            #[cfg(test)]
+            if method.name.as_str() == "push" && receiver.is_ok() && parked.is_some() {
+                super::OWN_PUSH_READS.set(super::OWN_PUSH_READS.get() + 1);
             }
-            Some(Type::STRING) => {
-                self.refuse_builtin(receiver_expr, Type::STRING, method, args);
-                return self.string_method(span, dot, (receiver, receiver_expr), method, args);
+            // Only the method of a struct or an enum, or a requirement, can take `mut self`: any
+            // other call reads the place.
+            let bound = |ty: Type| {
+                matches!(
+                    ty.kind(),
+                    TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..)
+                )
+            };
+            if !open
+                && !receiver_ty.is_some_and(|ty| {
+                    matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..)) || bound(ty)
+                })
+            {
+                self.read_parked(parked.take(), &receiver, receiver_expr);
             }
-            Some(ty @ (Type::I64 | Type::F64)) => {
-                self.refuse_builtin(receiver_expr, ty, method, args);
-                return self.number_method(span, receiver, ty, method, args);
+            match receiver_ty {
+                // A built-in type, an array and an optional have a `Display` that the compiler
+                // writes, and no method of their own named `to_string`.
+                Some(ty) if method.name.as_str() == "to_string" && generated_display_only(ty) => {
+                    self.read_parked(parked.take(), &receiver, receiver_expr);
+                    if open {
+                        let closed = self.table.default_open(ty);
+                        if closed.holds_infer() {
+                            let reported = self.report_open_use(receiver_expr.span, ty);
+                            self.labels(args);
+                            self.stray(args);
+                            return Err(Poisoned::untyped(reported));
+                        }
+                        let _ = self.unify_use(ty, closed, span);
+                        match &mut receiver {
+                            Ok(expr) => expr.ty = closed,
+                            Err(failed) => failed.ty = Some(closed),
+                        }
+                    } else if let Some((orig, closed)) = defaulted {
+                        let _ = self.unify_use(orig, closed, span);
+                    }
+                    return self.generated_display(span, receiver, site, args, false);
+                }
+                // A method of the prelude's `extend` of an array type or `i64` answers before the
+                // methods the compiler writes.
+                Some(ty) if let Some(func) = self.prelude_method(ty, method.name) => {
+                    if let Some((orig, closed)) = defaulted {
+                        let _ = self.unify_use(orig, closed, span);
+                    }
+                    self.read_parked(parked.take(), &receiver, receiver_expr);
+                    return self.invoke(
+                        span,
+                        func,
+                        Some(receiver),
+                        site,
+                        args,
+                        MutParts::default(),
+                    );
+                }
+                Some(ty)
+                    if matches!(ty.kind(), TypeKind::Array(_))
+                        && (!open || method.name.as_str() == "len") =>
+                {
+                    self.read_parked(parked.take(), &receiver, receiver_expr);
+                    self.refuse_builtin(receiver_expr, ty, method, args);
+                    let result = self.array_method(span, receiver, ty, method, args);
+                    if let Some((orig, closed)) = defaulted {
+                        if result.is_ok() {
+                            let _ = self.unify_use(orig, closed, span);
+                        } else {
+                            self.table.poison(orig);
+                        }
+                    }
+                    return result;
+                }
+                Some(Type::STRING) => {
+                    self.refuse_builtin(receiver_expr, Type::STRING, method, args);
+                    return self.string_method(span, dot, (receiver, receiver_expr), method, args);
+                }
+                Some(ty @ (Type::I64 | Type::F64)) => {
+                    self.refuse_builtin(receiver_expr, ty, method, args);
+                    let result = self.number_method(span, receiver, ty, method, args);
+                    if let Some((orig, closed)) = defaulted {
+                        if result.is_ok() {
+                            let _ = self.unify_use(orig, closed, span);
+                        } else {
+                            self.table.poison(orig);
+                        }
+                    }
+                    return result;
+                }
+                Some(ty) if bound(ty) => {
+                    let receiver = (receiver, receiver_expr, parked);
+                    return self.bound_method(span, dot, receiver, ty, site, args);
+                }
+                _ => {}
             }
-            Some(ty) if bound(ty) => {
+            // The members of an optional are those of its payload, which `.` does not reach.
+            if let Some(ty) = receiver_ty
+                && let TypeKind::Optional(payload) = ty.kind()
+            {
+                self.read_parked(parked.take(), &receiver, receiver_expr);
+                let value = (receiver, receiver_expr);
+                return self.method_of_payload(span, value, payload, site, args, indexed);
+            }
+            if let Some(ty) = receiver_ty
+                && open
+            {
+                // A class, struct or enum with an open type argument keeps it open when its own
+                // method or a single unambiguous generic conformance answers directly.
+                let has_open_method = matches!(
+                    ty.kind(),
+                    TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..)
+                ) && (self.own_method(ty, method.name).is_some() || {
+                    self.conforming_methods(ty, method.name);
+                    let open_count = self.candidates.len();
+                    if open_count == 1 && self.failed_block.is_none() {
+                        let closed = self.table.default_open(ty);
+                        if closed != ty && !closed.holds_infer() {
+                            self.conforming_methods(closed, method.name);
+                            self.candidates.len() == 1 && self.failed_block.is_none()
+                        } else {
+                            true
+                        }
+                    } else {
+                        false
+                    }
+                });
+                if !has_open_method {
+                    let closed = self.table.default_open(ty);
+                    if closed.holds_infer() {
+                        self.read_parked(parked.take(), &receiver, receiver_expr);
+                        let reported = self.report_open_use(receiver_expr.span, ty);
+                        self.labels(args);
+                        self.stray(args);
+                        return Err(Poisoned::untyped(reported));
+                    }
+                    defaulted = Some((ty, closed));
+                    match &mut receiver {
+                        Ok(expr) => expr.ty = closed,
+                        Err(failed) => failed.ty = Some(closed),
+                    }
+                    continue;
+                }
+            }
+            let ty = type_of(&receiver);
+            let found = self.find_method(&receiver, site, (span, args.is_empty()));
+            if let Some((orig, closed)) = defaulted {
+                if found.is_ok() {
+                    let _ = self.unify_use(orig, closed, span);
+                } else {
+                    self.table.poison(orig);
+                }
+            }
+            if let Ok(Found::Func(func)) = found
+                && self.signatures[func.0].self_mut
+            {
                 let receiver = (receiver, receiver_expr, parked);
-                return self.bound_method(span, dot, receiver, ty, site, args);
+                return self.mut_self_call(span, dot, func, receiver, site, args);
             }
-            _ => {}
-        }
-        // The members of an optional are those of its payload, which `.` does not reach.
-        if let Some(ty) = type_of(&receiver)
-            && let TypeKind::Optional(payload) = ty.kind()
-        {
-            let value = (receiver, receiver_expr);
-            return self.method_of_payload(span, value, payload, site, args, indexed);
-        }
-        let ty = type_of(&receiver);
-        let found = self.find_method(&receiver, site, (span, args.is_empty()));
-        if let Ok(Found::Func(func)) = found
-            && self.signatures[func.0].self_mut
-        {
-            let receiver = (receiver, receiver_expr, parked);
-            return self.mut_self_call(span, dot, func, receiver, site, args);
-        }
-        self.read_parked(parked, &receiver, receiver_expr);
-        match found {
-            Ok(Found::Func(func)) => {
-                self.invoke(span, func, Some(receiver), site, args, MutParts::default())
-            }
-            Ok(Found::GeneratedDisplay { listed }) => {
-                self.generated_display(span, receiver, site, args, listed)
-            }
-            Err(reported) => {
-                self.stamp_failed_call(ty, receiver_expr, method.name, args);
-                self.labels(args);
-                self.stray_call(ty, method.name, args);
-                Err(Poisoned::untyped(reported))
-            }
+            self.read_parked(parked, &receiver, receiver_expr);
+            return match found {
+                Ok(Found::Func(func)) => {
+                    self.invoke(span, func, Some(receiver), site, args, MutParts::default())
+                }
+                Ok(Found::GeneratedDisplay { listed }) => {
+                    self.generated_display(span, receiver, site, args, listed)
+                }
+                Err(reported) => {
+                    self.stamp_failed_call(ty, receiver_expr, method.name, args);
+                    self.labels(args);
+                    self.stray_call(ty, method.name, args);
+                    Err(Poisoned::untyped(reported))
+                }
+            };
         }
     }
 
@@ -1304,6 +1440,45 @@ impl Checker<'_> {
             Some(ty) => self.owner_args(func, ty).get(),
             None => &[],
         };
+        // An extension block whose receiver argument is still open defers its bounds as
+        // obligations until the argument settles.
+        if let Some(ext_id) = self.signatures[func.0].extension
+            && owner.iter().any(|ty| ty.holds_infer())
+        {
+            let ext_bounds = self.extensions[ext_id].bounds.clone();
+            let with: Vec<Type> = owner.to_vec();
+            for (i, param_bounds) in ext_bounds.iter().enumerate() {
+                for &b in &param_bounds.list {
+                    let on = self.table.resolve(with[i]);
+                    let bound_args = self.subst_args(b.args, &with);
+                    if on.holds_infer() || bound_args.holds_infer() {
+                        let id = super::infer::ObligationId(self.table_state.obligations.len());
+                        self.table_state
+                            .obligations
+                            .push(super::generic::BoundObligation {
+                                at: span,
+                                bound: b,
+                                on,
+                                with: with.clone(),
+                                call: None,
+                                need_method: Some(site.name.name),
+                            });
+                        let wait_on = if on.holds_infer() {
+                            on
+                        } else {
+                            *bound_args
+                                .get()
+                                .iter()
+                                .find(|t| t.holds_infer())
+                                .expect("open bound args should hold an infer variable")
+                        };
+                        let snapshot = self.table.snapshot();
+                        self.table.obligation(wait_on, id);
+                        self.keep_snapshot(snapshot);
+                    }
+                }
+            }
+        }
         // The method of a conformance block is found by the call, so the list a method that takes
         // none of its own is given is reported here, as `method_args` does for the others.
         if conforming && !site.written.is_empty() && declared.len() <= owner.len() {
@@ -1429,7 +1604,7 @@ impl Checker<'_> {
 
     /// What a count error calls the method `method` of a receiver of type `ty`: `[i64].len`.
     pub(super) fn method_name(&self, ty: Type, method: &str) -> String {
-        format!("{}.{method}", self.type_name(ty))
+        format!("{}.{method}", self.type_name(self.table.default_open(ty)))
     }
 
     /// A call at `span` of the method `name` that wants `want` arguments and has the wrong count:

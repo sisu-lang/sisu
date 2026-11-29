@@ -142,6 +142,11 @@ impl Writer {
         std::mem::replace(&mut self.out, piece)
     }
 
+    /// Replaces the indentation level and returns the previous level.
+    pub(crate) fn take_indent(&mut self, indent: usize) -> usize {
+        std::mem::replace(&mut self.indent, indent)
+    }
+
     /// Writes `piece`, which was written elsewhere, into both copies.
     pub(crate) fn paste(&mut self, piece: &Piece) {
         let base = self.out.program.len();

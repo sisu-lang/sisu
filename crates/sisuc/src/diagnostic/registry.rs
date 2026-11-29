@@ -88,7 +88,7 @@ codes! {
     MainSignature = "E0029",
     UnknownType = "E0030",
     BodyHasNoValue = "E0031",
-    Mismatch | PatternMismatch | StringGetNeedsRange | ArrayGetTakesIndex | JoinMismatch = "E0032",
+    Mismatch | PatternMismatch | StringGetNeedsRange | ArrayGetTakesIndex | JoinMismatch | UsesDisagree | TypeContainsItself = "E0032",
     BindingNotFound = "E0033",
     DefinedTwice | InheritedRequirement = "E0034",
     ForNeedsArray = "E0035",
@@ -106,7 +106,7 @@ codes! {
     CannotCompare = "E0047",
     CoalesceNotOptional = "E0048",
     SafeAccessNotOptional = "E0049",
-    CannotInfer | CannotInferParam | CannotInferSome | CannotInferResult = "E0050",
+    CannotInfer | CannotInferAtUse | CannotInferParam | CannotInferSome | CannotInferResult = "E0050",
     UnwrapNeedsOptional = "E0051",
     FunctionNotFound | NotAFunction = "E0052",
     ArgumentCount = "E0053",
@@ -776,16 +776,31 @@ pub(crate) enum DiagnosticKind {
     /// The members of the join `form`, at `head`, have no one type that each converts to. Each of
     /// `groups` is a type, as written, with the values that have it. Each of `parts` is an
     /// argument of a generic call, at a span, and the type, as written, that it gives the type
-    /// parameter. `interfaces` are the interfaces of the program that each member fits, and `fix`
-    /// is the rewrite that would join the members.
+    /// parameter. Each of `uses` is an earlier settling use of a local in the join, with the whole
+    /// type that use gave the local. `integer_literal` is the closed integer literal of a local
+    /// beside an `f64` operand. `interfaces` are the interfaces of the program that each member
+    /// fits, and `fix` is the rewrite that would join the members.
     JoinMismatch {
         form: JoinFormName,
         head: Span,
         groups: Vec<(String, Vec<Span>)>,
         parts: Vec<(Span, String)>,
+        uses: Vec<(Span, String)>,
+        integer_literal: Option<Span>,
         interfaces: Vec<String>,
         fix: Option<JoinFix>,
     },
+    /// The uses of the open local `name` give it different types. `at` is the first use that
+    /// disagrees, with the whole type `ty` that it gives the local; `others` holds the earlier
+    /// use and any further disagreeing groups.
+    UsesDisagree {
+        name: String,
+        at: Span,
+        ty: String,
+        others: Vec<(Span, String)>,
+    },
+    /// Unifying an open inference variable at `at` would make its type contain itself.
+    TypeContainsItself { name: Option<String>, at: Span },
     /// The binding `name`, at `at`, which no scope holds.
     BindingNotFound {
         name: String,
@@ -824,8 +839,12 @@ pub(crate) enum DiagnosticKind {
     /// The parameter `name`, at `at`, which an earlier parameter at `first` already has.
     AlreadyDeclared { name: String, at: Span, first: Span },
     /// The integer literal `text` as written, at `at`, which does not fit the `u8` its position
-    /// expects.
-    IntegerDoesNotFit { text: String, at: Span },
+    /// expects. `use_at` is the later use that gave an open local the type `u8`, if any.
+    IntegerDoesNotFit {
+        text: String,
+        at: Span,
+        use_at: Option<Span>,
+    },
     /// The integer literal `text` as written, at `at`, which the `f64` its position expects
     /// does not hold exactly; `nearest` is the text of the `f64` it rounds to.
     NotExactlyF64 {
@@ -836,8 +855,13 @@ pub(crate) enum DiagnosticKind {
     /// A `self` at `at`, outside a method.
     SelfOutsideMethod { at: Span },
     /// A unary `-` at `at` on a `u8`. `convert` is the operand, when `i64(` and `)` around it make
-    /// an `i64` that the context accepts.
-    NegatedU8 { at: Span, convert: Option<Span> },
+    /// an `i64` that the context accepts. `use_at` is the later use that gave an open local the
+    /// type `u8`, if any.
+    NegatedU8 {
+        at: Span,
+        convert: Option<Span>,
+        use_at: Option<Span>,
+    },
     /// An expression at `at` that has no value, for the reason `cause`.
     NoValue { at: Span, cause: NoValueCause },
     /// The first bare `break` at `at` of a `loop` whose first `break` with a value whose type is
@@ -889,14 +913,19 @@ pub(crate) enum DiagnosticKind {
         literal: Literal,
         /// What the `let` that the literal initializes writes before its type, for the example.
         binding: Option<String>,
-        /// The whole type for the example (`[char]` or `string?`), when a later use of the
-        /// local gives one. Without it, the example writes `...` for the type.
-        ty: Option<String>,
         at: Span,
-        /// For the `None` that starts the right side of a `??`, the offset where the left side
-        /// of that `??` starts: `??` groups to the right, and parentheses from there to `at`
-        /// group it to the left.
-        regroup: Option<usize>,
+    },
+    /// A use at `at` that needs the type of an open `Any` value at once.
+    CannotInferAtUse {
+        /// The expression at `at` on one line, when it fits on one line.
+        expr: Option<String>,
+        /// Earliest local in source order whose open variable this use reads.
+        local: Option<String>,
+        /// Help shown when no later use gives a concrete type.
+        help: Option<CannotInferUseHelp>,
+        /// Unsafe fix inserting `: <ty>` after the `let` name when a later use settles the type.
+        fix: Option<(Span, String)>,
+        at: Span,
     },
     /// A call at `at` of `callee` that binds nothing to its type parameter `param`; `example`
     /// writes the call with its type arguments.
@@ -2478,6 +2507,8 @@ pub(crate) enum JoinFix {
     Convert(Vec<Conversion>),
     /// Write the type `ty` after the name of a `let` that is at `name`.
     Declare { name: Span, ty: String },
+    /// Write the integer literal at `at` as the float literal `text`.
+    FloatLiteral { at: Span, text: String },
 }
 
 /// A rewrite that would give a mismatched value the type expected.
@@ -3322,6 +3353,20 @@ pub(crate) enum PeelLayers {
     OfEachSide,
     /// A side has more than one extra layer.
     Extra,
+}
+
+/// Help shown on [`DiagnosticKind::CannotInferAtUse`] when no later use settles the type.
+#[derive(Clone)]
+pub(crate) enum CannotInferUseHelp {
+    /// Untyped `let` initialized with `None` or `[]`.
+    Literal { binding: String, literal: Literal },
+    /// Untyped `let` initialized with another open expression.
+    Binding {
+        binding: String,
+        placeholder: &'static str,
+    },
+    /// Non-local open `None` or `[]`.
+    Value(Literal),
 }
 
 /// One candidate's formatted result type in [`AmbiguousHelp::Each`]. `whole` is false when
@@ -5180,6 +5225,8 @@ impl From<DiagnosticKind> for Diagnostic {
                 head,
                 groups,
                 parts,
+                uses,
+                integer_literal,
                 interfaces,
                 fix,
             } => {
@@ -5197,6 +5244,13 @@ impl From<DiagnosticKind> for Diagnostic {
                             format!("this argument gives `{param}` the type `{ty}`"),
                         )
                     }));
+                }
+                labels.extend(
+                    uses.into_iter()
+                        .map(|(at, ty)| (at, format!("this use makes it `{ty}`"))),
+                );
+                if let Some(at) = integer_literal {
+                    labels.push((at, "this is an integer".to_string()));
                 }
                 labels.sort_by_key(|(at, _)| (at.start(), at.end()));
                 for (at, text) in labels {
@@ -5233,8 +5287,41 @@ impl From<DiagnosticKind> for Diagnostic {
                             replacement: format!(": {ty}"),
                         }],
                     }),
+                    Some(JoinFix::FloatLiteral { at, text }) => d.with_fix(Fix {
+                        message: format!("if this should be an `f64`, write `{text}`"),
+                        safe: false,
+                        edits: vec![Edit {
+                            span: at,
+                            replacement: text,
+                        }],
+                    }),
                     None => d,
                 }
+            }
+            DiagnosticKind::UsesDisagree {
+                name,
+                at,
+                ty,
+                mut others,
+            } => {
+                let mut d = Diagnostic::coded(
+                    code,
+                    at,
+                    format!("the uses of `{name}` give it different types"),
+                )
+                .with_label(format!("this use makes it `{ty}`"));
+                others.sort_by_key(|(span, _)| (span.start(), span.end()));
+                for (span, other) in others {
+                    d = d.with_secondary(span, format!("this use makes it `{other}`"));
+                }
+                d
+            }
+            DiagnosticKind::TypeContainsItself { name, at } => {
+                let message = match name {
+                    Some(name) => format!("the type of `{name}` would contain itself"),
+                    None => "a type cannot contain itself".to_string(),
+                };
+                Diagnostic::coded(code, at, message)
             }
             DiagnosticKind::BindingNotFound {
                 name,
@@ -5345,8 +5432,12 @@ impl From<DiagnosticKind> for Diagnostic {
                 format!("`{name}` is already declared in this scope"),
             )
             .with_secondary(first, "first declared here"),
-            DiagnosticKind::IntegerDoesNotFit { text, at } => {
-                Diagnostic::coded(code, at, format!("`{text}` does not fit in `u8`"))
+            DiagnosticKind::IntegerDoesNotFit { text, at, use_at } => {
+                let d = Diagnostic::coded(code, at, format!("`{text}` does not fit in `u8`"));
+                match use_at {
+                    Some(use_at) => d.with_secondary(use_at, "this use makes it a `u8`"),
+                    None => d,
+                }
             }
             DiagnosticKind::NotExactlyF64 { text, nearest, at } => {
                 Diagnostic::coded(code, at, format!("`{text}` is not exactly an `f64`")).with_fix(
@@ -5363,8 +5454,15 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::SelfOutsideMethod { at } => {
                 Diagnostic::coded(code, at, "`self` is only available in a method")
             }
-            DiagnosticKind::NegatedU8 { at, convert } => {
-                let d = Diagnostic::coded(code, at, "`u8` cannot be negative");
+            DiagnosticKind::NegatedU8 {
+                at,
+                convert,
+                use_at,
+            } => {
+                let mut d = Diagnostic::coded(code, at, "`u8` cannot be negative");
+                if let Some(use_at) = use_at {
+                    d = d.with_secondary(use_at, "this use makes it a `u8`");
+                }
                 match convert {
                     Some(operand) => d.with_fix(Fix {
                         message: "convert the value to `i64` first".to_owned(),
@@ -5495,46 +5593,66 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::CannotInfer {
                 literal,
                 binding,
-                ty,
                 at,
-                regroup,
             } => {
                 let (literal, example) = match (literal, binding) {
                     (Literal::None, name) => (
                         "None",
-                        format!(
-                            "let {}: {} = None",
-                            name.as_deref().unwrap_or("x"),
-                            ty.as_deref().unwrap_or("...?")
-                        ),
+                        format!("let {}: ...? = None", name.as_deref().unwrap_or("x")),
                     ),
                     (Literal::EmptyArray, name) => (
                         "[]",
-                        format!(
-                            "let {}: {} = []",
-                            name.as_deref().unwrap_or("xs"),
-                            ty.as_deref().unwrap_or("[...]")
-                        ),
+                        format!("let {}: [...] = []", name.as_deref().unwrap_or("xs")),
                     ),
                 };
-                let d = Diagnostic::coded(code, at, format!("cannot infer the type of `{literal}`"));
-                match regroup {
-                    Some(start) => d.with_fix(Fix {
-                        message: "`??` groups to the right; to unwrap the left side twice, use parentheses"
-                            .to_string(),
-                        safe: false,
-                        edits: vec![
-                            Edit {
-                                span: Span::new(start, start),
-                                replacement: "(".to_string(),
-                            },
-                            Edit {
-                                span: Span::new(at.end(), at.end()),
-                                replacement: ")".to_string(),
-                            },
-                        ],
-                    }),
-                    None => d.with_help(format!("write the type: `{example}`")),
+                Diagnostic::coded(code, at, format!("cannot infer the type of `{literal}`"))
+                    .with_help(format!("write the type: `{example}`"))
+            }
+            DiagnosticKind::CannotInferAtUse {
+                expr,
+                local,
+                help,
+                fix,
+                at,
+            } => {
+                let headline = match expr {
+                    Some(expr) => format!("cannot infer the type of `{expr}` here"),
+                    None => "cannot infer the type of this expression here".to_string(),
+                };
+                let mut d = Diagnostic::coded(code, at, headline);
+                if let Some(ref name) = local {
+                    d = d.with_label(format!("no use before this one gives `{name}` a type"));
+                }
+                if let Some((name_span, ty)) = fix {
+                    let message = match local {
+                        Some(name) => format!("write the type of `{name}`"),
+                        None => "write the type".to_string(),
+                    };
+                    d.with_fix(unsafe_fix(&message, name_span.end_point(), &format!(": {ty}")))
+                } else if let Some(help) = help {
+                    let example = match help {
+                        CannotInferUseHelp::Literal {
+                            binding,
+                            literal: Literal::None,
+                        } => format!("let {binding}: ...? = None"),
+                        CannotInferUseHelp::Literal {
+                            binding,
+                            literal: Literal::EmptyArray,
+                        } => format!("let {binding}: [...] = []"),
+                        CannotInferUseHelp::Binding {
+                            binding,
+                            placeholder,
+                        } => format!("let {binding}: {placeholder} = ..."),
+                        CannotInferUseHelp::Value(Literal::None) => {
+                            "let x: ...? = None".to_string()
+                        }
+                        CannotInferUseHelp::Value(Literal::EmptyArray) => {
+                            "let xs: [...] = []".to_string()
+                        }
+                    };
+                    d.with_help(format!("write the type: `{example}`"))
+                } else {
+                    d
                 }
             }
             DiagnosticKind::CannotInferParam {

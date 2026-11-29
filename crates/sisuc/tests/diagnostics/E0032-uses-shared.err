@@ -1,0 +1,10 @@
+error[E0032]: the uses of `v` give it different types
+  --> E0032-uses-shared.sisu:10:12
+   |
+ 9 |     v.push(1)
+   |            - this use makes it `[i64]`
+10 |     w.push("s")
+   |            ^^^ this use makes it `[string]`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

@@ -33,8 +33,8 @@ fn main() {
 - The elements are the members of a [join](expressions.md#joins). The array has the type of one of them, and each other element converts to it. [E0032](../diagnostics/E0032.md)
 - The other elements decide the type of an integer literal, so `[1, 2.5]` is an `[f64]` ([Literals](literals.md#the-type-of-an-integer-literal)).
 - A `None` element makes the type of the other elements optional. So `[4, None, 6]` is an `[i64?]`.
-- `[]` alone does not tell its type. [E0050](../diagnostics/E0050.md)
-- Where the context expects an array, such as a `let` with a type, a parameter or a field, `[]` gets that type.
+- `[]` takes its element type from the context, a join, or a later use on its `let` binding, such as `xs.push(1)`.
+- When nothing settles the element type, `[]` is an error. [E0050](../diagnostics/E0050.md)
 
 **Layout**
 
@@ -67,8 +67,8 @@ fn main() {
 
 - A class or an optional class is an error, because every element would be the same object. This is also true when a binding of an optional class type holds `None`. [E0067](../diagnostics/E0067.md)
 - A type parameter, such as `T`, is an error too, because `T` can be a class ([Generics](generics.md#values-of-a-type-parameter)). [E0067](../diagnostics/E0067.md)
-- The literal `None` is the one exception to the rule for an optional class. `[None; length]` is valid where the context gives its type, such as `let slots: [Box?] = [None; 3]`.
-- Without that context, `[None; length]` is an error. [E0050](../diagnostics/E0050.md)
+- The literal `None` is the one exception to the rule for an optional class. `[None; length]` takes its type from the context, a join, or a later use, such as `let slots: [Box?] = [None; 3]`.
+- When neither the context, a join, nor a later use gives its type, `[None; length]` is an error. [E0050](../diagnostics/E0050.md)
 - When `value` holds objects, such as an array of objects, every element holds the same objects.
 
 ```sisu panics

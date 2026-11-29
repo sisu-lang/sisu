@@ -250,6 +250,29 @@ pub(crate) fn generate(data: &[u8]) -> Generated {
     }
 }
 
+/// Emits a small test program declaring enums, generics, and several `open_let` statements.
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub(crate) fn generate_open_lets(data: &[u8]) -> String {
+    let mut g = Gen::new(data);
+    g.enumeration();
+    g.generics();
+    g.w.text("fn main() ");
+    g.open_block();
+    for _ in 0..8 {
+        if !g.spend(1) {
+            break;
+        }
+        g.w.line();
+        g.cost.statement();
+        g.statement(Gen::open_let);
+    }
+    g.close_block();
+    g.w.line();
+    g.optional_units();
+    g.w.out.program
+}
+
 /// What `Gen::swap_streams` swaps in: the streams that stand in for `u`, `ru`, `au` and `cu`, in
 /// that order; what the calls of the `mut` calls in `main` may still cost; and how many
 /// expressions the `mut` functions and `mut` calls have written.
@@ -267,6 +290,13 @@ impl<'a> Spare<'a> {
             expressions: 0,
         }
     }
+}
+
+/// An open local declared before a join so the join settles it as a member.
+pub(crate) struct OpenLocal {
+    pub(crate) name: String,
+    pub(crate) ty: Ty,
+    pub(crate) info: expr::Info,
 }
 
 /// The generator's state while it writes one program.
@@ -337,6 +367,8 @@ struct Gen<'a> {
     /// How many calls of a `unit?` function the printed `unit` values hold. The program writes
     /// the functions `uq0`, `uq1` and so on after `main` (`Gen::optional_units`).
     optional_units: usize,
+    /// Top-level helper declarations added lazily for open `let` forms.
+    open_helpers: writer::Piece,
     /// What stands in for the streams, the budget and the count of expressions while a `mut`
     /// function or a `mut` call is written: no choice of any other rule moves for it.
     spare: Spare<'a>,
@@ -404,6 +436,7 @@ impl<'a> Gen<'a> {
             mu: Unstructured::new(&[]),
             nu: Unstructured::new(&[]),
             optional_units: 0,
+            open_helpers: writer::Piece::default(),
             spare: Spare::new([(); 4].map(|()| Unstructured::new(&[]))),
             own: Spare::new([(); 4].map(|()| Unstructured::new(&[]))),
             statements: 0,

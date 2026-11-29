@@ -1,0 +1,35 @@
+// GIVEN unannotated empty arrays whose elements are formatted with width, `#`, and `.precision`
+// WHEN later `push` calls settle the element types to `i64`, `[i64]`, and `f64`
+// THEN each format spec resolves after settlement and matches explicit type annotations
+fn main() {
+    let mut nums = []
+    let mut i = 0
+    while i < 2 {
+        if i == 1 {
+            print("|{nums[0]:5}|") // |   42|
+        }
+        nums.push(42)
+        i += 1
+    }
+
+    let big = [100000, 200000, 300000, 400000, 500000, 600000, 700000, 800000, 900000, 1000000]
+    let mut lists = []
+    let mut j = 0
+    while j < 2 {
+        if j == 1 {
+            print("{lists[0]:#}") // pretty multi-line array
+        }
+        lists.push(big)
+        j += 1
+    }
+
+    let mut floats = []
+    let mut k = 0
+    while k < 2 {
+        if k == 1 {
+            print("{floats[0]:.2}") // 1.50
+        }
+        floats.push(1.5)
+        k += 1
+    }
+}

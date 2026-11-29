@@ -20,6 +20,7 @@ use super::{Checked, Checker, Poisoned};
 use crate::conformance::ensure_stack;
 use crate::diagnostic::{DiagnosticKind, Literal};
 use crate::source::Span;
+use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeArgs, TypeKind};
 use crate::types::InferId;
 
@@ -41,6 +42,20 @@ thread_local! {
     pub(super) static SNAPSHOTS: Cell<usize> = const { Cell::new(0) };
     /// The variables that `fresh` has made.
     pub(super) static MADE: Cell<usize> = const { Cell::new(0) };
+    /// The touched entries that `close_held` has read.
+    pub(super) static CLOSE_HELD_ENTRIES: Cell<usize> = const { Cell::new(0) };
+    /// The calls to `mark_local` on a type that holds a variable.
+    pub(super) static MARK_LOCAL_ENTRIES: Cell<usize> = const { Cell::new(0) };
+    /// The distinct types that `mark_local` has walked.
+    pub(super) static MARK_LOCAL_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The types that `holds_local` has visited, memo hits included.
+    pub(super) static HOLDS_LOCAL_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The types that `substitute_root_in` has visited, memo hits included.
+    pub(super) static SUBSTITUTE_ROOT_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The type pairs that `find_mismatch_var` has visited, memo hits included.
+    pub(super) static FIND_MISMATCH_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The nodes walked around the union-find circle in `Table::bind`.
+    pub(super) static BIND_CIRCLE_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a variable stands for.
@@ -48,6 +63,8 @@ thread_local! {
 pub(super) enum Kind {
     /// An integer literal: it settles to `i64`, `u8` or `f64`.
     Int,
+    /// A closed `Int` (rule J): it settles to `i64` or `u8`, not `f64`.
+    Integer,
     /// An unknown type: the payload of `None`, the element of `[]`, a type parameter of a call.
     Any,
 }
@@ -57,10 +74,18 @@ pub(super) enum Kind {
 enum Open {
     /// The variable of its root.
     Keep,
-    /// `i64` for an `Int`; the root for an `Any`.
+    /// `i64` for an `Int` or `Integer`; the root for an `Any`.
     Default,
+    /// `i64` for a non-local `Int` or `Integer`; the root for a local variable or an `Any`.
+    DefaultNonLocal,
     /// One stand-in for each kind (see `Table::key`).
     Key,
+    /// `i64` for a closed `Int` (`Kind::Integer`); the root for any other variable.
+    Pick,
+    /// `u8` for an `Int` or `Integer`; the root for an `Any`.
+    DefaultU8,
+    /// `f64` for an `Int`, `i64` for a closed `Integer`; the root for an `Any`.
+    DefaultF64,
 }
 
 /// The value and sign of an integer literal in an `Int` variable, which E0040, E0042 and E0104
@@ -82,11 +107,31 @@ pub(super) struct LiteralCheck {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ObligationId(pub(super) usize);
 
+/// An entry waiting on an `Int` variable: either a real integer literal or unary `-` on a
+/// non-literal operand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LiteralEntry {
+    Literal(LiteralCheck),
+    Negation(Span),
+}
+
 /// A check that was waiting for a type, and can run now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Waiting {
     /// The literal fits `ty`, the type of its variable, or it does not.
-    Literal { check: LiteralCheck, ty: Type },
+    Literal {
+        check: LiteralCheck,
+        ty: Type,
+        /// Later use that settled an open local to `ty`, if any.
+        use_at: Option<Span>,
+    },
+    /// Unary `-` at `at` on a non-literal open `Int` that settled to `ty`.
+    Negation {
+        at: Span,
+        ty: Type,
+        /// Later use that settled an open local to `ty`, if any.
+        use_at: Option<Span>,
+    },
     /// The obligation can run on `ty`, the type that held an `Any` variable, which has no open
     /// variable now.
     Obligation { id: ObligationId, ty: Type },
@@ -98,12 +143,37 @@ pub(super) struct Unsettled {
     pub(super) origin: Span,
 }
 
+/// The conflict when a settling use at `at` disagrees with the type of an inference variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct UseConflict {
+    /// The variable root whose type disagreed with the use.
+    pub(super) var: InferId,
+    /// Where the disagreeing use is written.
+    pub(super) at: Span,
+    /// The type that the use wanted or supplied at `var`.
+    pub(super) ty: Type,
+}
+
+/// The earliest local binding in source order that holds an inference variable root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LocalOwner {
+    pub(super) name: Symbol,
+    pub(super) decl: Span,
+    pub(super) ty: Type,
+}
+
 struct Slot {
     /// The next variable of the set, in a circle: two sets join by swapping one `next` of each.
     next: u32,
     origin: Span,
-    /// The literals that were made for this variable, not for its set.
-    literals: Vec<LiteralCheck>,
+    /// Earliest local declaration holding this root, if any.
+    owner: Option<LocalOwner>,
+    /// First use that turned an open `Any` root into an `Int` or `Integer`.
+    int_use: Option<Span>,
+    /// First use that bound this root to a non-variable type.
+    bound_use: Option<Span>,
+    /// The literal and negation checks made for this variable, not for its set.
+    literals: Vec<LiteralEntry>,
     /// The obligations that wait for this variable: each one waits at the one variable that it
     /// needs next. An entry that the obligation has left is stale, and `bind` skips it.
     waiting: Vec<usize>,
@@ -115,6 +185,15 @@ struct Obligation {
     done: bool,
     /// The variable whose `waiting` list holds this obligation now.
     at: u32,
+}
+
+/// What `mark_local_in` has already propagated through a cached type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LocalMark {
+    /// Marked `of_local`, with no owning local yet.
+    Marked,
+    /// Marked `of_local`, with an owning local already propagated.
+    Owned,
 }
 
 /// What a rollback undoes, most recent last.
@@ -131,6 +210,10 @@ enum Undo {
         stamp: usize,
     },
     Poison {
+        root: u32,
+        stamp: usize,
+    },
+    Reported {
         root: u32,
         stamp: usize,
     },
@@ -166,6 +249,56 @@ enum Undo {
         was: Option<usize>,
         added: bool,
     },
+    /// `root` received the `of_local` mark.
+    Local {
+        root: u32,
+        stamp: usize,
+    },
+    /// `ty` entered or updated its earliest owner position in `Table::local_marked`.
+    LocalMemo {
+        ty: Type,
+        was: Option<LocalMark>,
+    },
+    /// `root` narrowed from `Kind::Int` to `Kind::Integer`.
+    Close {
+        root: u32,
+        stamp: usize,
+    },
+    /// Appends one entry to `Table::touched`.
+    Touch,
+    /// Removes entries from the end of `Table::touched`.
+    TakeTouched(Vec<u32>),
+    /// Appends carried entries to `Table::touched`.
+    PushTouched(usize),
+    /// `root` changed its owning local.
+    Owner {
+        root: u32,
+        was: Option<LocalOwner>,
+    },
+    /// `root` changed its first `Int`-narrowing use span.
+    IntUse {
+        root: u32,
+        was: Option<Span>,
+    },
+    /// `root` changed its first concrete-binding use span.
+    BoundUse {
+        root: u32,
+        was: Option<Span>,
+    },
+    /// `root` entered the conflicted state after disagreeing uses.
+    Conflict {
+        root: u32,
+        was: Root,
+        stamp: usize,
+    },
+    /// `root` changed its earliest integer literal.
+    EarliestLiteral {
+        root: u32,
+        was: Option<LiteralCheck>,
+        stamp: usize,
+    },
+    /// Appends one entry to `Table::pending_owners`.
+    PendingOwner,
 }
 
 /// A mark in the undo log and in the queue of ready checks.
@@ -174,6 +307,7 @@ pub(super) struct Snapshot {
     log: usize,
     ready: usize,
     memo: usize,
+    local_memo: usize,
 }
 
 #[derive(Default)]
@@ -196,20 +330,49 @@ pub(super) struct Table {
     settled: FxHashSet<Span>,
     /// The arguments held out of their calls until a join settles their types (see `Table::hold`).
     held: Vec<HeldArgument>,
+    /// Interned types walked by `mark_local`, with whether an owner already walked them.
+    local_marked: FxHashMap<Type, LocalMark>,
+    /// Deferred `(ty, owner)` propagations skipped when `local_marked` already held `Owned`.
+    pending_owners: Vec<(Type, LocalOwner)>,
+    /// Roots touched in active close segments, truncated by `close_held` or carried by `break`.
+    touched: Vec<u32>,
     /// The types that `rebuild` made, one memo for each `Open`. Thus a walk at each level of a
     /// nested type, such as `[[[x]]]`, rebuilds each level once. Without it, the walk rebuilds a
     /// level again for each level above it. An entry is good while no variable that it read has
     /// changed (see `sets`), so a change rebuilds only the types that read the variable.
     rebuilt: RefCell<Memo>,
+    /// Stamped memo for `holds_local`, keeping each walk linear in the types the source writes.
+    local_holds: RefCell<LocalMemo>,
 }
 
 /// The memo of `Table::rebuilt`, and the entries that it held before each write inside a snapshot,
 /// which a rollback puts back.
 #[derive(Default)]
 struct Memo {
-    maps: [FxHashMap<Type, Entry>; 3],
+    maps: [FxHashMap<Type, Entry>; 7],
     log: Vec<(usize, Type, Option<Entry>)>,
 }
+
+/// The memo of `Table::local_holds`, with its snapshot rollback log.
+#[derive(Default)]
+struct LocalMemo {
+    map: FxHashMap<Type, LocalEntry>,
+    log: Vec<(Type, Option<LocalEntry>)>,
+}
+
+/// A cached open-variable flags answer for one interned type, valid while its read range stays
+/// unchanged.
+#[derive(Clone, Copy)]
+struct LocalEntry {
+    flags: u8,
+    reads: Reads,
+    made: usize,
+}
+
+const OPEN_LOCAL: u8 = 1;
+const OPEN_NON_LOCAL: u8 = 2;
+const OPEN_NON_LOCAL_ANY: u8 = 4;
+const OPEN_LOCAL_ANY: u8 = 8;
 
 /// A rebuilt type of `Table::rebuilt`: the ids of the variables that its rebuild read, and the
 /// count of changes when it was made.
@@ -257,7 +420,354 @@ pub(super) struct HeldArgument {
 #[derive(Clone, Copy)]
 pub(super) struct OpenCall(usize);
 
+/// A mark in the touched-roots list for a close segment.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CloseMark(usize);
+
 impl Table {
+    /// Marks every open root reachable from `ty` as held by the local `name` declared at `decl`.
+    pub(super) fn register_local(&mut self, ty: Type, name: Symbol, decl: Span) {
+        if !ty.holds_infer() {
+            return;
+        }
+        let owner = (!decl.in_prelude()).then_some(LocalOwner { name, decl, ty });
+        self.mark_local_in(ty, owner, None);
+    }
+
+    fn set_owner(&mut self, root: u32, owner: LocalOwner) {
+        let was = self.slots[root as usize].owner;
+        if was.is_some_and(|existing| existing.decl.start() <= owner.decl.start()) {
+            return;
+        }
+        self.slots[root as usize].owner = Some(owner);
+        self.record(Undo::Owner { root, was });
+    }
+
+    fn set_int_use(&mut self, root: u32, at: Span) {
+        if at == Span::new(0, 0) || self.slots[root as usize].int_use.is_some() {
+            return;
+        }
+        self.slots[root as usize].int_use = Some(at);
+        self.record(Undo::IntUse { root, was: None });
+    }
+
+    fn set_bound_use(&mut self, root: u32, at: Span) {
+        if at == Span::new(0, 0) || self.slots[root as usize].bound_use.is_some() {
+            return;
+        }
+        self.slots[root as usize].bound_use = Some(at);
+        self.record(Undo::BoundUse { root, was: None });
+    }
+
+    /// Marks every open root reachable from `ty` as held by a local without a written type.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    pub(super) fn mark_local(&mut self, ty: Type) {
+        self.mark_local_in(ty, None, None);
+    }
+
+    fn mark_local_in(&mut self, ty: Type, owner: Option<LocalOwner>, int_use: Option<Span>) {
+        if !ty.holds_infer() {
+            return;
+        }
+        #[cfg(test)]
+        MARK_LOCAL_ENTRIES.set(MARK_LOCAL_ENTRIES.get() + 1);
+        let next_mark = if owner.is_some() {
+            LocalMark::Owned
+        } else {
+            LocalMark::Marked
+        };
+        let mut stack = vec![ty];
+        while let Some(ty) = stack.pop() {
+            if !ty.holds_infer() {
+                continue;
+            }
+            let prev = self.local_marked.get(&ty).copied();
+            if let Some(prev_mark) = prev {
+                let covered = match (prev_mark, owner) {
+                    (_, None) | (LocalMark::Owned, _) => true,
+                    (LocalMark::Marked, Some(_)) => false,
+                };
+                if covered {
+                    if prev_mark == LocalMark::Owned
+                        && let Some(owner) = owner
+                    {
+                        self.pending_owners.push((ty, owner));
+                        self.record(Undo::PendingOwner);
+                    }
+                    continue;
+                }
+            }
+            self.local_marked.insert(ty, next_mark);
+            self.record(Undo::LocalMemo { ty, was: prev });
+            #[cfg(test)]
+            MARK_LOCAL_STEPS.set(MARK_LOCAL_STEPS.get() + 1);
+            match ty.kind() {
+                TypeKind::Infer(id) => {
+                    let root = self.find(id.0);
+                    let known = self.sets.root(root);
+                    if let Some(bound) = known.bound {
+                        stack.push(bound);
+                    } else {
+                        if !known.of_local {
+                            let stamp = self.sets.set_root(
+                                root,
+                                Root {
+                                    of_local: true,
+                                    ..known
+                                },
+                            );
+                            self.record(Undo::Local { root, stamp });
+                            self.touch(root);
+                        }
+                        if let Some(owner) = owner {
+                            self.set_owner(root, owner);
+                        }
+                        if let Some(at) = int_use
+                            && matches!(known.kind, Kind::Int | Kind::Integer)
+                        {
+                            self.set_int_use(root, at);
+                        }
+                    }
+                }
+                TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
+                TypeKind::Class(_, args)
+                | TypeKind::Struct(_, args)
+                | TypeKind::Enum(_, args)
+                | TypeKind::Any(_, args) => stack.extend(args.get()),
+                TypeKind::Assoc(base, _, args, _) => {
+                    stack.push(base);
+                    stack.extend(args.get());
+                }
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..) => {}
+            }
+        }
+    }
+
+    /// Whether `ty` holds an open root that belongs to a local (`of_local`).
+    pub(super) fn holds_local(&self, ty: Type) -> bool {
+        (self.open_flags(ty) & OPEN_LOCAL) != 0
+    }
+
+    /// Whether `ty` holds an open root that does not belong to a local.
+    pub(super) fn holds_non_local(&self, ty: Type) -> bool {
+        (self.open_flags(ty) & OPEN_NON_LOCAL) != 0
+    }
+
+    /// Whether `ty` holds an unpoisoned open `Any` root that belongs to a local.
+    pub(super) fn holds_local_any(&self, ty: Type) -> bool {
+        (self.open_flags(ty) & OPEN_LOCAL_ANY) != 0
+    }
+
+    /// Whether `ty` holds an unpoisoned open `Any` root that does not belong to a local.
+    fn holds_non_local_any(&self, ty: Type) -> bool {
+        (self.open_flags(ty) & OPEN_NON_LOCAL_ANY) != 0
+    }
+
+    fn open_flags(&self, ty: Type) -> u8 {
+        if !ty.holds_infer() {
+            return 0;
+        }
+        let mut memo = self.local_holds.borrow_mut();
+        self.open_flags_in(ty, &mut memo).0
+    }
+
+    fn open_flags_in(&self, ty: Type, memo: &mut LocalMemo) -> (u8, Option<Reads>) {
+        if !ty.holds_infer() {
+            return (0, None);
+        }
+        #[cfg(test)]
+        HOLDS_LOCAL_STEPS.set(HOLDS_LOCAL_STEPS.get() + 1);
+        if let Some(&entry) = memo.map.get(&ty)
+            && self.sets.newest(entry.reads.lo, entry.reads.hi) <= entry.made
+        {
+            return (entry.flags, Some(entry.reads));
+        }
+        let (flags, reads) = ensure_stack(|| match ty.kind() {
+            TypeKind::Infer(id) => {
+                let root = self.find(id.0);
+                let known = self.sets.root(root);
+                let (flags, reads) = if let Some(bound) = known.bound {
+                    self.open_flags_in(bound, memo)
+                } else {
+                    let flags = if known.of_local {
+                        if known.kind == Kind::Any && !known.poisoned && !known.reported {
+                            OPEN_LOCAL | OPEN_LOCAL_ANY
+                        } else {
+                            OPEN_LOCAL
+                        }
+                    } else if known.kind == Kind::Any && !known.poisoned && !known.reported {
+                        OPEN_NON_LOCAL | OPEN_NON_LOCAL_ANY
+                    } else {
+                        OPEN_NON_LOCAL
+                    };
+                    (flags, None)
+                };
+                (flags, Reads::or(Some(Reads::of(root)), reads))
+            }
+            TypeKind::Array(inner) | TypeKind::Optional(inner) => self.open_flags_in(inner, memo),
+            TypeKind::Class(_, args)
+            | TypeKind::Struct(_, args)
+            | TypeKind::Enum(_, args)
+            | TypeKind::Any(_, args) => self.open_flags_args(args, memo),
+            TypeKind::Assoc(base, _, args, _) => {
+                let (base_flags, base_reads) = self.open_flags_in(base, memo);
+                let (arg_flags, arg_reads) = self.open_flags_args(args, memo);
+                (base_flags | arg_flags, Reads::or(base_reads, arg_reads))
+            }
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..) => (0, None),
+        });
+        if let Some(reads) = reads {
+            let made = self.sets.changes();
+            let was = memo.map.insert(ty, LocalEntry { flags, reads, made });
+            if self.open.get() > 0 {
+                memo.log.push((ty, was));
+            }
+        }
+        (flags, reads)
+    }
+
+    fn open_flags_args(&self, args: TypeArgs, memo: &mut LocalMemo) -> (u8, Option<Reads>) {
+        if !args.holds_infer() {
+            return (0, None);
+        }
+        let mut flags = 0_u8;
+        let mut reads = None;
+        for &arg in args.get() {
+            let (arg_flags, read) = self.open_flags_in(arg, memo);
+            flags |= arg_flags;
+            reads = Reads::or(reads, read);
+        }
+        (flags, reads)
+    }
+
+    /// Whether `ty` resolves directly to a closed `Int` root (`Kind::Integer`).
+    pub(super) fn closed_int(&self, ty: Type) -> bool {
+        #[cfg(test)]
+        super::reached("Table::closed_int");
+        if let TypeKind::Infer(id) = self.shallow(ty).kind() {
+            self.sets.root(id.0).kind == Kind::Integer
+        } else {
+            false
+        }
+    }
+
+    /// Whether `ty` resolves directly to an open inference variable of any kind.
+    pub(super) fn is_open_var(&self, ty: Type) -> bool {
+        matches!(self.shallow(ty).kind(), TypeKind::Infer(_))
+    }
+
+    /// Whether `ty` resolves directly to an open `Any` variable.
+    pub(super) fn is_open_any(&self, ty: Type) -> bool {
+        matches!(
+            self.shallow(ty).kind(),
+            TypeKind::Infer(id) if self.sets.root(id.0).kind == Kind::Any
+        )
+    }
+
+    /// How many variables this table has allocated so far.
+    pub(super) fn var_count(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Whether any `Any` variable created at or after `since` is still open and unpoisoned.
+    pub(super) fn has_unsettled_since(&self, since: usize) -> bool {
+        (since..self.slots.len()).any(|id| {
+            let root = self.find(
+                u32::try_from(id).expect("a table should not hold more than u32::MAX variables"),
+            );
+            let known = self.sets.root(root);
+            known.bound.is_none() && known.kind == Kind::Any && !known.poisoned && !known.reported
+        })
+    }
+
+    /// `resolve`, with each closed `Int` read as `i64` and each other open root kept.
+    pub(super) fn pick_type(&self, ty: Type) -> Type {
+        self.rebuild(ty, Open::Pick)
+    }
+
+    /// Marks the current end of the touched-roots list for a close segment.
+    pub(super) fn enter_close(&self) -> CloseMark {
+        CloseMark(self.touched.len())
+    }
+
+    /// Closes each open `Int` root with `of_local` touched since `mark`, and drops the segment.
+    pub(super) fn close_held(&mut self, mark: CloseMark) {
+        let len = self.touched.len();
+        debug_assert!(mark.0 <= len, "a close mark should sit within `touched`");
+        if mark.0 == len {
+            return;
+        }
+        #[cfg(test)]
+        CLOSE_HELD_ENTRIES.set(CLOSE_HELD_ENTRIES.get() + (len - mark.0));
+        for i in mark.0..len {
+            let root = self.find(self.touched[i]);
+            let known = self.sets.root(root);
+            if known.bound.is_none() && known.kind == Kind::Int && known.of_local {
+                let stamp = self.sets.set_root(
+                    root,
+                    Root {
+                        kind: Kind::Integer,
+                        ..known
+                    },
+                );
+                self.record(Undo::Close { root, stamp });
+            }
+        }
+        if self.open.get() > 0 {
+            let removed = self.touched.split_off(mark.0);
+            self.record(Undo::TakeTouched(removed));
+        } else {
+            self.touched.truncate(mark.0);
+        }
+    }
+
+    /// Removes and returns the touched roots added since `mark`, to carry across a `break`.
+    pub(super) fn take_touched(&mut self, mark: CloseMark) -> Vec<u32> {
+        debug_assert!(
+            mark.0 <= self.touched.len(),
+            "a close mark should sit within `touched`"
+        );
+        let removed = self.touched.split_off(mark.0);
+        if self.open.get() > 0 && !removed.is_empty() {
+            self.record(Undo::TakeTouched(removed.clone()));
+        }
+        removed
+    }
+
+    /// Puts carried touched roots back into the active close segment at a loop's join.
+    pub(super) fn push_touched(&mut self, entries: Vec<u32>) {
+        if entries.is_empty() {
+            return;
+        }
+        let count = entries.len();
+        self.touched.extend(entries);
+        if self.open.get() > 0 {
+            self.record(Undo::PushTouched(count));
+        }
+    }
+
+    fn touch(&mut self, root: u32) {
+        self.touched.push(root);
+        self.record(Undo::Touch);
+    }
+
     /// Keeps the open form of the generic call at `at`. A later entry for the same span, from a
     /// check of the call again, takes its place.
     pub(super) fn add_open(&mut self, at: Span, entry: OpenEntry) {
@@ -364,9 +874,13 @@ impl Table {
         self.slots.push(Slot {
             next: id,
             origin,
+            owner: None,
+            int_use: None,
+            bound_use: None,
             literals: Vec::new(),
             waiting: Vec::new(),
         });
+        self.touch(id);
         Type::intern(TypeKind::Infer(InferId(id)))
     }
 
@@ -377,12 +891,59 @@ impl Table {
             debug_assert!(false, "a literal check should wait for a variable");
             return;
         };
+        let root = self.find(id.0);
+        let known = self.sets.root(root);
         debug_assert!(
-            self.sets.root(self.find(id.0)).bound.is_none(),
+            known.bound.is_none(),
             "a literal check should wait for a variable with no type"
         );
-        self.slots[id.0 as usize].literals.push(check);
+        self.slots[id.0 as usize]
+            .literals
+            .push(LiteralEntry::Literal(check));
         self.record(Undo::Literal { at: id.0 });
+        let start = check.negated.unwrap_or(check.span).start();
+        if known
+            .earliest_literal
+            .is_none_or(|cur| start < cur.negated.unwrap_or(cur.span).start())
+        {
+            let stamp = self.sets.set_root(
+                root,
+                Root {
+                    earliest_literal: Some(check),
+                    ..known
+                },
+            );
+            self.record(Undo::EarliestLiteral {
+                root,
+                was: known.earliest_literal,
+                stamp,
+            });
+        }
+    }
+
+    /// Keeps a waiting E0042 check at `at` for unary `-` on the open `Int` variable `var`.
+    pub(super) fn negation(&mut self, var: Type, at: Span) {
+        let TypeKind::Infer(id) = var.kind() else {
+            debug_assert!(false, "a negation check should wait for a variable");
+            return;
+        };
+        let root = self.find(id.0);
+        debug_assert!(
+            self.sets.root(root).bound.is_none(),
+            "a negation check should wait for a variable with no type"
+        );
+        // Chained negations (`let m = -n; let k = -m`) share one root and report once.
+        if self.slots[root as usize]
+            .literals
+            .iter()
+            .any(|entry| matches!(entry, LiteralEntry::Negation(_)))
+        {
+            return;
+        }
+        self.slots[root as usize]
+            .literals
+            .push(LiteralEntry::Negation(at));
+        self.record(Undo::Literal { at: root });
     }
 
     /// Keeps the obligation `id`, which needs `ty` to hold no open variable: it is ready when the
@@ -423,6 +984,11 @@ impl Table {
         self.rebuild(ty, Open::Default)
     }
 
+    /// `default_open`, keeping each open variable of a local (`of_local`) open.
+    pub(super) fn default_non_local(&self, ty: Type) -> Type {
+        self.rebuild(ty, Open::DefaultNonLocal)
+    }
+
     /// `resolve`, with each open variable as one stand-in for its kind: two types that differ only
     /// in their open variables of one kind give one key. A join tests one candidate per key. A
     /// key is no type to use: its stand-ins name no variable of the table.
@@ -436,16 +1002,33 @@ impl Table {
     /// snapshot they stay queued until `keep` returns them.
     #[must_use = "a check that was waiting for a type must be reported"]
     pub(super) fn unify(&mut self, a: Type, b: Type) -> Option<Vec<Waiting>> {
+        self.unify_use(a, b, Span::new(0, 0)).ok()
+    }
+
+    /// `unify` for a settling use at `at`. On failure, returns the `UseConflict` when an inference
+    /// variable disagreed with a type, or `None` when two concrete types disagreed directly.
+    #[must_use = "a check that was waiting for a type must be reported"]
+    pub(super) fn unify_use(
+        &mut self,
+        a: Type,
+        b: Type,
+        at: Span,
+    ) -> Result<Vec<Waiting>, Option<UseConflict>> {
         // Two types with no variable unify only when they are one type: no snapshot is needed.
         if !a.holds_infer() && !b.holds_infer() {
-            return (a == b).then(Vec::new);
+            return if a == b { Ok(Vec::new()) } else { Err(None) };
         }
         let snapshot = self.snapshot();
-        if self.unify_pairs(a, b) {
-            Some(self.keep(snapshot))
-        } else {
-            self.rollback(snapshot);
-            None
+        match self.unify_pairs(a, b, at) {
+            Ok(()) => Ok(self.keep(snapshot)),
+            Err(conflict) => {
+                self.rollback(snapshot);
+                Err(conflict.map(|hint| UseConflict {
+                    var: InferId(self.find(hint.var.0)),
+                    at,
+                    ty: self.resolve(hint.ty),
+                }))
+            }
         }
     }
 
@@ -463,10 +1046,15 @@ impl Table {
             log: self.log.len(),
             ready: self.ready.len(),
             memo: self.rebuilt.borrow().log.len(),
+            local_memo: self.local_holds.borrow().log.len(),
         }
     }
 
     /// Removes each union, bind and queued check since `to`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per undo entry, so rollback reads in one place"
+    )]
     pub(super) fn rollback(&mut self, to: Snapshot) {
         while self.log.len() > to.log {
             match self
@@ -496,6 +1084,14 @@ impl Table {
                     let known = self.sets.root(root);
                     let root_was = Root {
                         poisoned: false,
+                        ..known
+                    };
+                    self.sets.restore_root(root, root_was, stamp);
+                }
+                Undo::Reported { root, stamp } => {
+                    let known = self.sets.root(root);
+                    let root_was = Root {
+                        reported: false,
                         ..known
                     };
                     self.sets.restore_root(root, root_was, stamp);
@@ -533,6 +1129,62 @@ impl Table {
                         None => self.open_spans.remove(&at),
                     };
                 }
+                Undo::Local { root, stamp } => {
+                    let known = self.sets.root(root);
+                    let root_was = Root {
+                        of_local: false,
+                        ..known
+                    };
+                    self.sets.restore_root(root, root_was, stamp);
+                }
+                Undo::LocalMemo { ty, was } => match was {
+                    Some(prev) => {
+                        self.local_marked.insert(ty, prev);
+                    }
+                    None => {
+                        self.local_marked.remove(&ty);
+                    }
+                },
+                Undo::Close { root, stamp } => {
+                    let known = self.sets.root(root);
+                    let root_was = Root {
+                        kind: Kind::Int,
+                        ..known
+                    };
+                    self.sets.restore_root(root, root_was, stamp);
+                }
+                Undo::Touch => {
+                    self.touched.pop();
+                }
+                Undo::TakeTouched(removed) => {
+                    self.touched.extend(removed);
+                }
+                Undo::PushTouched(count) => {
+                    self.touched.truncate(self.touched.len() - count);
+                }
+                Undo::Owner { root, was } => {
+                    self.slots[root as usize].owner = was;
+                }
+                Undo::IntUse { root, was } => {
+                    self.slots[root as usize].int_use = was;
+                }
+                Undo::BoundUse { root, was } => {
+                    self.slots[root as usize].bound_use = was;
+                }
+                Undo::Conflict { root, was, stamp } => {
+                    self.sets.restore_root(root, was, stamp);
+                }
+                Undo::EarliestLiteral { root, was, stamp } => {
+                    let known = self.sets.root(root);
+                    let root_was = Root {
+                        earliest_literal: was,
+                        ..known
+                    };
+                    self.sets.restore_root(root, root_was, stamp);
+                }
+                Undo::PendingOwner => {
+                    self.pending_owners.pop();
+                }
             }
         }
         self.ready.truncate(to.ready);
@@ -541,6 +1193,13 @@ impl Table {
             match was {
                 Some(entry) => memo.maps[open].insert(ty, entry),
                 None => memo.maps[open].remove(&ty),
+            };
+        }
+        let local_memo = &mut *self.local_holds.borrow_mut();
+        for (ty, was) in local_memo.log.drain(to.local_memo..).rev() {
+            match was {
+                Some(entry) => local_memo.map.insert(ty, entry),
+                None => local_memo.map.remove(&ty),
             };
         }
         self.close();
@@ -555,6 +1214,7 @@ impl Table {
         if self.open.get() == 0 {
             self.log.clear();
             self.rebuilt.borrow_mut().log.clear();
+            self.local_holds.borrow_mut().log.clear();
             std::mem::take(&mut self.ready)
         } else {
             Vec::new()
@@ -574,24 +1234,74 @@ impl Table {
         }
     }
 
-    /// The roots of the open `Any` variables in `ty` that no failed use reached: those that
-    /// `unsettled` would report.
-    pub(super) fn unsettled_roots(&self, ty: Type) -> Vec<u32> {
+    /// Each open `Any` variable in `ty` reports nothing more.
+    pub(super) fn poison_any(&mut self, ty: Type) {
+        for root in self.open_roots(ty) {
+            if self.sets.root(root).kind == Kind::Any {
+                self.poison_root(root);
+            }
+        }
+    }
+
+    /// Each non-local variable in `ty` reports nothing more.
+    pub(super) fn poison_non_local(&mut self, ty: Type) {
+        if !self.holds_non_local(ty) {
+            return;
+        }
+        for root in self.open_roots(ty) {
+            if !self.sets.root(root).of_local {
+                self.poison_root(root);
+            }
+        }
+    }
+
+    /// `unsettled_roots`, excluding variables that belong to an open local.
+    pub(super) fn unsettled_non_local_roots(&self, ty: Type) -> Vec<u32> {
+        if !self.holds_non_local_any(ty) {
+            return Vec::new();
+        }
         let mut roots = self.open_roots(ty);
         roots.retain(|&root| {
             let known = self.sets.root(root);
-            known.kind == Kind::Any && !known.poisoned
+            known.kind == Kind::Any && !known.poisoned && !known.reported && !known.of_local
         });
         roots
     }
 
     /// The first source of each open `Any` variable in `ty` that no failed use reached, which
     /// `write_back` would report, in source order. Each one is poisoned, so that it reports once.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub(super) fn unsettled(&mut self, ty: Type) -> Vec<Unsettled> {
+        self.collect_unsettled(ty, false)
+    }
+
+    /// `unsettled`, excluding variables that belong to an open local.
+    pub(super) fn unsettled_non_local(&mut self, ty: Type) -> Vec<Unsettled> {
+        if !self.holds_non_local_any(ty) {
+            return Vec::new();
+        }
+        self.collect_unsettled(ty, true)
+    }
+
+    /// Returns the first source of each unsettled `Any` variable on an open local that
+    /// `write_back_all` did not visit, in source order. A failed expression can drop its TIR
+    /// subtree before write-back. Each returned variable is poisoned so that it reports once.
+    pub(super) fn drain_unsettled_locals(&mut self) -> Vec<Unsettled> {
         let mut found = Vec::new();
-        for root in self.open_roots(ty) {
+        let count = u32::try_from(self.slots.len()).expect("variable count should fit in u32");
+        for id in 0..count {
+            let root = self.find(id);
+            if root != id {
+                continue;
+            }
             let known = self.sets.root(root);
-            if known.kind == Kind::Any && !known.poisoned {
+            if known.bound.is_none()
+                && known.kind == Kind::Any
+                && known.of_local
+                && !known.poisoned
+                && !known.reported
+            {
                 found.push(Unsettled {
                     origin: self.first_origin(root),
                 });
@@ -602,11 +1312,228 @@ impl Table {
         found
     }
 
-    /// Whether each open variable in `ty` was reached by a failed use already, so that it reports
-    /// nothing more. `false` when `ty` holds none.
+    fn collect_unsettled(&mut self, ty: Type, skip_local: bool) -> Vec<Unsettled> {
+        let mut found = Vec::new();
+        for root in self.open_roots(ty) {
+            let known = self.sets.root(root);
+            let skip = skip_local && known.of_local;
+            if known.kind == Kind::Any && !known.poisoned && !known.reported && !skip {
+                found.push(Unsettled {
+                    origin: self.first_origin(root),
+                });
+                self.poison_root(root);
+            }
+        }
+        found.sort_by_key(|unsettled| unsettled.origin.start());
+        found
+    }
+
+    /// The roots of the open non-local variables in `ty`, each once, in walk order.
+    pub(super) fn non_local_open_roots(&self, ty: Type) -> Vec<u32> {
+        if !self.holds_non_local(ty) {
+            return Vec::new();
+        }
+        let mut roots = self.open_roots(ty);
+        roots.retain(|&root| !self.sets.root(root).of_local);
+        roots
+    }
+
+    /// Whether each open `Any` variable in `ty` (or each open variable when `ty` holds no open
+    /// `Any`) was already reported or poisoned. `false` when `ty` holds no open variable.
     pub(super) fn reported_open(&self, ty: Type) -> bool {
         let roots = self.open_roots(ty);
+        if roots.is_empty() {
+            return false;
+        }
+        let mut has_any = false;
+        let mut all_any_done = true;
+        let mut all_poisoned = true;
+        for &root in &roots {
+            let known = self.sets.root(root);
+            if known.kind == Kind::Any {
+                has_any = true;
+                all_any_done &= known.poisoned || known.reported;
+            }
+            all_poisoned &= known.poisoned;
+        }
+        if has_any { all_any_done } else { all_poisoned }
+    }
+
+    /// Marks each open `Any` variable in `ty` as reported without poisoning it against later
+    /// settling uses.
+    pub(super) fn mark_reported(&mut self, ty: Type) {
+        if !ty.holds_infer() {
+            return;
+        }
+        for root in self.open_roots(ty) {
+            let known = self.sets.root(root);
+            if known.kind == Kind::Any && !known.reported {
+                let stamp = self.sets.set_root(
+                    root,
+                    Root {
+                        reported: true,
+                        ..known
+                    },
+                );
+                self.record(Undo::Reported { root, stamp });
+            }
+        }
+    }
+
+    /// First unreported, unpoisoned open `Any` root in `ty` that belongs to a local, with its
+    /// earliest `LocalOwner`.
+    pub(super) fn first_open_any_owner(&mut self, ty: Type) -> Option<(u32, LocalOwner)> {
+        self.flush_pending_owners();
+        for root in self.open_roots(ty) {
+            let known = self.sets.root(root);
+            if known.kind == Kind::Any
+                && !known.reported
+                && !known.poisoned
+                && let Some(owner) = self.slots[root as usize].owner
+            {
+                return Some((root, owner));
+            }
+        }
+        None
+    }
+
+    /// Propagates deferred `(ty, owner)` pairs in ascending declaration order so every reachable
+    /// root holds the earliest local owner while visiting each type at most once.
+    fn flush_pending_owners(&mut self) {
+        if self.pending_owners.is_empty() {
+            return;
+        }
+        let pending = if self.open.get() == 0 {
+            std::mem::take(&mut self.pending_owners)
+        } else {
+            self.pending_owners.clone()
+        };
+        let mut earliest: FxHashMap<Type, LocalOwner> = FxHashMap::default();
+        for (ty, owner) in pending {
+            earliest
+                .entry(ty)
+                .and_modify(|prev| {
+                    if owner.decl.start() < prev.decl.start() {
+                        *prev = owner;
+                    }
+                })
+                .or_insert(owner);
+        }
+        let mut work: Vec<(Type, LocalOwner)> = earliest.into_iter().collect();
+        work.sort_by_key(|&(_, owner)| owner.decl.start());
+        let mut visited: FxHashSet<Type> = FxHashSet::default();
+        let mut stack: Vec<Type> = Vec::new();
+        for (ty, owner) in work {
+            stack.push(ty);
+            while let Some(cur) = stack.pop() {
+                if !cur.holds_infer() || !visited.insert(cur) {
+                    continue;
+                }
+                match cur.kind() {
+                    TypeKind::Infer(id) => {
+                        let root = self.find(id.0);
+                        self.set_owner(root, owner);
+                        if let Some(bound) = self.sets.root(root).bound {
+                            stack.push(bound);
+                        }
+                    }
+                    TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
+                    TypeKind::Class(_, args)
+                    | TypeKind::Struct(_, args)
+                    | TypeKind::Enum(_, args)
+                    | TypeKind::Any(_, args) => stack.extend(args.get()),
+                    TypeKind::Assoc(base, _, args, _) => {
+                        stack.push(base);
+                        stack.extend(args.get());
+                    }
+                    TypeKind::I64
+                    | TypeKind::U8
+                    | TypeKind::F64
+                    | TypeKind::Bool
+                    | TypeKind::Char
+                    | TypeKind::String
+                    | TypeKind::Unit
+                    | TypeKind::Never
+                    | TypeKind::Param(..) => {}
+                }
+            }
+        }
+    }
+
+    /// Whether the set of `root` is already poisoned.
+    pub(super) fn is_root_poisoned(&self, root: u32) -> bool {
+        self.sets.root(self.find(root)).poisoned
+    }
+
+    /// Placeholder type spelling for `ty` in an E0050-at-use help message.
+    pub(super) fn open_placeholder(&self, ty: Type) -> &'static str {
+        match self.shallow(ty).kind() {
+            TypeKind::Array(_) => "[...]",
+            TypeKind::Optional(_) => "...?",
+            TypeKind::Infer(_)
+            | TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Class(..)
+            | TypeKind::Struct(..)
+            | TypeKind::Enum(..)
+            | TypeKind::Any(..)
+            | TypeKind::Param(..)
+            | TypeKind::Assoc(..) => "...",
+        }
+    }
+
+    /// Literal hint (`[]` or `None`) inferred from an open type's outer shape.
+    pub(super) fn open_literal_hint(&self, ty: Type, source_text: &str) -> Literal {
+        match self.shallow(ty).kind() {
+            TypeKind::Array(_) => Literal::EmptyArray,
+            TypeKind::Optional(_) => Literal::None,
+            TypeKind::Infer(_)
+            | TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Class(..)
+            | TypeKind::Struct(..)
+            | TypeKind::Enum(..)
+            | TypeKind::Any(..)
+            | TypeKind::Param(..)
+            | TypeKind::Assoc(..) => {
+                if source_text.starts_with('[') {
+                    Literal::EmptyArray
+                } else {
+                    Literal::None
+                }
+            }
+        }
+    }
+
+    /// Whether `ty` holds at least one non-local open variable and each one is poisoned.
+    pub(super) fn reported_open_non_local(&self, ty: Type) -> bool {
+        if !self.holds_non_local(ty) {
+            return false;
+        }
+        let roots = self.non_local_open_roots(ty);
         !roots.is_empty() && (roots.iter()).all(|&root| self.sets.root(root).poisoned)
+    }
+
+    /// `default_open`, reading each open `Int` (and `Integer` for `u8`) as `alt` without mutating
+    /// the table.
+    pub(super) fn default_open_as(&self, ty: Type, alt: Type) -> Type {
+        match alt {
+            Type::U8 => self.rebuild(ty, Open::DefaultU8),
+            Type::F64 => self.rebuild(ty, Open::DefaultF64),
+            _ => self.default_open(ty),
+        }
     }
 
     fn poison_root(&mut self, root: u32) {
@@ -746,9 +1673,18 @@ impl Table {
                 let (done, reads) = match known.bound {
                     Some(bound) => self.rebuild_in(bound, open, memo),
                     None => match (open, known.kind) {
-                        (Open::Default, Kind::Int) => (Type::I64, None),
+                        (Open::Default, Kind::Int | Kind::Integer)
+                        | (Open::Pick | Open::DefaultF64, Kind::Integer) => (Type::I64, None),
+                        (Open::DefaultU8, Kind::Int | Kind::Integer) => (Type::U8, None),
+                        (Open::DefaultF64, Kind::Int) => (Type::F64, None),
+                        (Open::DefaultNonLocal, Kind::Int | Kind::Integer) if !known.of_local => {
+                            (Type::I64, None)
+                        }
                         (Open::Key, Kind::Int) => {
                             (Type::intern(TypeKind::Infer(InferId(u32::MAX))), None)
+                        }
+                        (Open::Key, Kind::Integer) => {
+                            (Type::intern(TypeKind::Infer(InferId(u32::MAX - 2))), None)
                         }
                         (Open::Key, Kind::Any) => {
                             (Type::intern(TypeKind::Infer(InferId(u32::MAX - 1))), None)
@@ -832,71 +1768,167 @@ impl Table {
 
     /// Whether `left` and `right` unify, by the pairs of their parts. A pair is met once, and a
     /// failure leaves what it did to the caller's rollback.
-    fn unify_pairs(&mut self, left: Type, right: Type) -> bool {
-        let (mut work, mut met) = (vec![(left, right)], FxHashSet::default());
-        while let Some((left, right)) = work.pop() {
-            let (left, right) = (self.shallow(left), self.shallow(right));
+    fn unify_pairs(
+        &mut self,
+        left: Type,
+        right: Type,
+        at: Span,
+    ) -> Result<(), Option<ConflictHint>> {
+        let mut work: Vec<(Type, Type, Option<ConflictHint>)> = vec![(left, right, None)];
+        let mut met = FxHashSet::default();
+        while let Some((raw_left, raw_right, outer)) = work.pop() {
+            let (left, right) = (self.shallow(raw_left), self.shallow(raw_right));
             if left == right {
                 continue;
             }
             // A type with no variable is equal to another only when it is the same type.
             if !left.holds_infer() && !right.holds_infer() {
-                return false;
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                return Err(self.pick_conflict(outer, local));
             }
             match (left.kind(), right.kind()) {
-                (TypeKind::Infer(x), TypeKind::Infer(y)) => self.union(x.0, y.0),
+                (TypeKind::Infer(x), TypeKind::Infer(y)) => {
+                    let (xk, yk) = (self.sets.root(x.0), self.sets.root(y.0));
+                    if xk.conflict.is_some() && (yk.kind != Kind::Any || yk.conflict.is_some()) {
+                        return Err(Some(ConflictHint { var: x, ty: right }));
+                    }
+                    if yk.conflict.is_some() && xk.kind != Kind::Any {
+                        return Err(Some(ConflictHint { var: y, ty: left }));
+                    }
+                    self.union(x.0, y.0, at);
+                }
                 (TypeKind::Infer(var), _) => {
-                    if !self.bind(var.0, right) {
-                        return false;
+                    if !self.bind(var.0, right, at) {
+                        let local = self.conflict_pair(raw_left, raw_right, left, right);
+                        return Err(self.pick_conflict(outer, local));
                     }
                 }
                 (_, TypeKind::Infer(var)) => {
-                    if !self.bind(var.0, left) {
-                        return false;
+                    if !self.bind(var.0, left, at) {
+                        let local = self.conflict_pair(raw_left, raw_right, left, right);
+                        return Err(self.pick_conflict(outer, local));
                     }
                 }
                 _ if !met.insert((left, right)) => {}
                 (TypeKind::Array(ours), TypeKind::Array(theirs))
                 | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
-                    work.push((ours, theirs));
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    let next = self.pick_conflict(outer, local);
+                    work.push((ours, theirs, next));
                 }
                 (TypeKind::Class(from, ours), TypeKind::Class(to, theirs)) if from == to => {
-                    if !pair_args(&mut work, ours, theirs) {
-                        return false;
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    let next = self.pick_conflict(outer, local);
+                    if !pair_args(&mut work, ours, theirs, next) {
+                        return Err(next);
                     }
                 }
                 (TypeKind::Struct(from, ours), TypeKind::Struct(to, theirs)) if from == to => {
-                    if !pair_args(&mut work, ours, theirs) {
-                        return false;
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    let next = self.pick_conflict(outer, local);
+                    if !pair_args(&mut work, ours, theirs, next) {
+                        return Err(next);
                     }
                 }
                 (TypeKind::Enum(from, ours), TypeKind::Enum(to, theirs)) if from == to => {
-                    if !pair_args(&mut work, ours, theirs) {
-                        return false;
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    let next = self.pick_conflict(outer, local);
+                    if !pair_args(&mut work, ours, theirs, next) {
+                        return Err(next);
                     }
                 }
                 (TypeKind::Any(from, ours), TypeKind::Any(to, theirs)) if from == to => {
-                    if !pair_args(&mut work, ours, theirs) {
-                        return false;
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    let next = self.pick_conflict(outer, local);
+                    if !pair_args(&mut work, ours, theirs, next) {
+                        return Err(next);
                     }
                 }
                 (
                     TypeKind::Assoc(ours, from, our_args, place),
                     TypeKind::Assoc(theirs, to, their_args, other),
                 ) if from == to && place == other => {
-                    work.push((ours, theirs));
-                    if !pair_args(&mut work, our_args, their_args) {
-                        return false;
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    let next = self.pick_conflict(outer, local);
+                    work.push((ours, theirs, next));
+                    if !pair_args(&mut work, our_args, their_args, next) {
+                        return Err(next);
                     }
                 }
-                _ => return false,
+                _ => {
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    return Err(self.pick_conflict(outer, local));
+                }
             }
         }
-        true
+        Ok(())
     }
 
-    /// Puts the open roots `x` and `y` in one set. A set with an `Int` variable is an `Int`.
-    fn union(&mut self, x: u32, y: u32) {
+    /// The conflict candidate for a pair `(raw_left, raw_right)` whose shallow forms are
+    /// `(left, right)`. Prefer an `of_local` root, then a bound root, over an open literal
+    /// variable so the conflict blames the local instead of the temporary literal.
+    fn conflict_pair(
+        &self,
+        raw_left: Type,
+        raw_right: Type,
+        left: Type,
+        right: Type,
+    ) -> Option<ConflictHint> {
+        match (raw_left.kind(), raw_right.kind()) {
+            (TypeKind::Infer(l), TypeKind::Infer(r)) => {
+                let (l_root, r_root) = (self.find(l.0), self.find(r.0));
+                let (l_known, r_known) = (self.sets.root(l_root), self.sets.root(r_root));
+                let pick_right = (!l_known.of_local && r_known.of_local)
+                    || (l_known.of_local == r_known.of_local
+                        && l_known.bound.is_none()
+                        && r_known.bound.is_some());
+                if pick_right {
+                    Some(ConflictHint {
+                        var: InferId(r_root),
+                        ty: left,
+                    })
+                } else {
+                    Some(ConflictHint {
+                        var: InferId(l_root),
+                        ty: right,
+                    })
+                }
+            }
+            (TypeKind::Infer(id), _) => Some(ConflictHint {
+                var: InferId(self.find(id.0)),
+                ty: right,
+            }),
+            (_, TypeKind::Infer(id)) => Some(ConflictHint {
+                var: InferId(self.find(id.0)),
+                ty: left,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Picks between an enclosing conflict `outer` and an inner pair's `local` candidate.
+    /// Keeps the outermost `of_local` variable when present, and upgrades a non-local `outer`
+    /// to an inner `of_local` variable.
+    fn pick_conflict(
+        &self,
+        outer: Option<ConflictHint>,
+        local: Option<ConflictHint>,
+    ) -> Option<ConflictHint> {
+        match (outer, local) {
+            (Some(outer), Some(local))
+                if !self.sets.root(self.find(outer.var.0)).of_local
+                    && self.sets.root(self.find(local.var.0)).of_local =>
+            {
+                Some(local)
+            }
+            (Some(outer), _) => Some(outer),
+            (None, local) => local,
+        }
+    }
+
+    /// Puts the open roots `x` and `y` in one set. A closed `Int` wins over `Int`, and `Int` wins
+    /// over `Any`.
+    fn union(&mut self, x: u32, y: u32, at: Span) {
         let (big, small) = if self.sets.root(x).size >= self.sets.root(y).size {
             (x, y)
         } else {
@@ -904,18 +1936,22 @@ impl Table {
         };
         let (was, other) = (self.sets.root(big), self.sets.root(small));
         let child_stamp = self.sets.link(small, big);
+        let kind = match (was.kind, other.kind) {
+            (Kind::Integer, _) | (_, Kind::Integer) => Kind::Integer,
+            (Kind::Int, _) | (_, Kind::Int) => Kind::Int,
+            (Kind::Any, Kind::Any) => Kind::Any,
+        };
         let root_stamp = self.sets.set_root(
             big,
             Root {
                 size: was.size + other.size,
-                kind: if was.kind == Kind::Int || other.kind == Kind::Int {
-                    Kind::Int
-                } else {
-                    Kind::Any
-                },
+                kind,
                 bound: None,
+                of_local: was.of_local || other.of_local,
                 poisoned: was.poisoned || other.poisoned,
                 reported: was.reported || other.reported,
+                conflict: was.conflict.or(other.conflict),
+                earliest_literal: earlier_literal(was.earliest_literal, other.earliest_literal),
             },
         );
         self.swap_next(big, small);
@@ -925,30 +1961,82 @@ impl Table {
             was,
             stamps: (child_stamp, root_stamp),
         });
+        if let Some(owner) = self.slots[small as usize].owner {
+            self.set_owner(big, owner);
+        }
+        if let Some(existing) = self.slots[small as usize].int_use {
+            let current = self.slots[big as usize].int_use;
+            if current.is_none_or(|c| existing.start() < c.start()) {
+                self.slots[big as usize].int_use = Some(existing);
+                self.record(Undo::IntUse {
+                    root: big,
+                    was: current,
+                });
+            }
+        }
+        if (was.kind == Kind::Any && other.kind != Kind::Any)
+            || (other.kind == Kind::Any && was.kind != Kind::Any)
+        {
+            self.set_int_use(big, at);
+        }
+        self.touch(big);
     }
 
     /// Gives the open root `root` the type `ty`, which is no open variable. It fails when the kind
     /// of the root does not take `ty`, or `ty` holds the root. The checks that wait are ready then.
-    fn bind(&mut self, root: u32, ty: Type) -> bool {
+    fn bind(&mut self, root: u32, ty: Type, at: Span) -> bool {
         let known = self.sets.root(root);
-        let fits = match known.kind {
-            Kind::Int => matches!(ty.kind(), TypeKind::I64 | TypeKind::U8 | TypeKind::F64),
-            Kind::Any => !self.occurs(root, ty),
-        };
-        if !fits {
+        if known.conflict.is_some() {
             return false;
         }
-        self.bind_raw(root, ty);
-        let mut at = root;
-        loop {
-            if !known.poisoned {
-                let literals = &self.slots[at as usize].literals;
-                self.ready
-                    .extend(literals.iter().map(|&check| Waiting::Literal { check, ty }));
+        match known.kind {
+            Kind::Int if !matches!(ty.kind(), TypeKind::I64 | TypeKind::U8 | TypeKind::F64) => {
+                return false;
             }
-            self.wake(at);
-            at = self.slots[at as usize].next;
-            if at == root {
+            Kind::Integer if !matches!(ty.kind(), TypeKind::I64 | TypeKind::U8) => {
+                return false;
+            }
+            Kind::Any if self.occurs(root, ty) => return false,
+            Kind::Int | Kind::Integer | Kind::Any => {}
+        }
+        self.bind_raw(root, ty);
+        self.set_bound_use(root, at);
+        if known.of_local {
+            let owner = self.slots[root as usize].owner;
+            self.mark_local_in(ty, owner, owner.map(|_| at));
+        }
+        if known.reported && ty.holds_infer() {
+            self.mark_reported(ty);
+        }
+        let use_at = (known.of_local && at != Span::new(0, 0)).then_some(at);
+        let mut at_node = root;
+        loop {
+            #[cfg(test)]
+            BIND_CIRCLE_STEPS.set(BIND_CIRCLE_STEPS.get() + 1);
+            if !known.poisoned {
+                for &entry in &self.slots[at_node as usize].literals {
+                    match entry {
+                        LiteralEntry::Literal(check) => {
+                            let use_at = use_at.filter(|&u| {
+                                !spans_overlap(u, check.span)
+                                    && check.negated.is_none_or(|n| !spans_overlap(u, n))
+                            });
+                            self.ready.push(Waiting::Literal { check, ty, use_at });
+                        }
+                        LiteralEntry::Negation(neg_at) => {
+                            let use_at = use_at.filter(|&u| !spans_overlap(u, neg_at));
+                            self.ready.push(Waiting::Negation {
+                                at: neg_at,
+                                ty,
+                                use_at,
+                            });
+                        }
+                    }
+                }
+            }
+            self.wake(at_node);
+            at_node = self.slots[at_node as usize].next;
+            if at_node == root {
                 break;
             }
         }
@@ -1027,12 +2115,550 @@ impl Table {
             }
         }
     }
+
+    /// The earliest local holding `root`, if any.
+    pub(super) fn root_owner(&mut self, root: u32) -> Option<LocalOwner> {
+        self.flush_pending_owners();
+        self.slots[self.find(root) as usize].owner
+    }
+
+    /// The first settling use span for `ty` when `ty` is an inference variable, if any.
+    pub(super) fn first_use_of(&self, ty: Type) -> Option<Span> {
+        let TypeKind::Infer(id) = ty.kind() else {
+            return None;
+        };
+        self.root_first_use(self.find(id.0))
+    }
+
+    /// The first use that gave `root` its current type or `Int` kind, if any.
+    pub(super) fn root_first_use(&self, root: u32) -> Option<Span> {
+        let root = self.find(root);
+        let known = self.sets.root(root);
+        let slot = &self.slots[root as usize];
+        if let Some(bound) = known.bound {
+            if bound == Type::I64 {
+                slot.int_use.or(slot.bound_use)
+            } else {
+                slot.bound_use.or(slot.int_use)
+            }
+        } else if matches!(known.kind, Kind::Int | Kind::Integer) {
+            slot.int_use
+        } else {
+            None
+        }
+    }
+
+    /// Earliest integer literal of a closed `Int` local root that no earlier use settled or
+    /// narrowed. Used when an operator, comparison, or compound assignment mixes it with `f64`.
+    pub(super) fn closed_int_literal(&self, ty: Type) -> Option<LiteralCheck> {
+        let TypeKind::Infer(id) = self.shallow(ty).kind() else {
+            return None;
+        };
+        let root = id.0;
+        let known = self.sets.root(root);
+        if known.bound.is_some()
+            || known.kind != Kind::Integer
+            || !known.of_local
+            || self.root_first_use(root).is_some()
+        {
+            return None;
+        }
+        known.earliest_literal
+    }
+
+    /// The conflict record index of `root`, if its uses have already disagreed.
+    pub(super) fn root_conflict(&self, root: u32) -> Option<u32> {
+        self.sets.root(self.find(root)).conflict
+    }
+
+    /// Transitions `root` to the conflicted state, unbinding it so later uses stay quiet or append
+    /// groups to conflict record `id`.
+    pub(super) fn set_conflict(&mut self, root: u32, id: u32) {
+        let root = self.find(root);
+        let was = self.sets.root(root);
+        if let Some(old) = was.bound {
+            self.poison(old);
+        }
+        let stamp = self.sets.set_root(
+            root,
+            Root {
+                kind: Kind::Any,
+                bound: None,
+                poisoned: true,
+                conflict: Some(id),
+                ..was
+            },
+        );
+        self.record(Undo::Conflict { root, was, stamp });
+    }
+
+    /// First conflicted open root reachable from `ty`, with its conflict record index.
+    pub(super) fn first_conflict_in(&self, ty: Type) -> Option<(u32, u32)> {
+        for root in self.open_roots(ty) {
+            if let Some(id) = self.sets.root(root).conflict {
+                return Some((root, id));
+            }
+        }
+        None
+    }
+
+    /// Rebuilds `ty` replacing root `replace` with `with` (defaulted) before following `bound`.
+    pub(super) fn substitute_root(&self, ty: Type, replace: u32, with: Type) -> Type {
+        let replace = self.find(replace);
+        let with = self.default_open(with);
+        let mut memo = FxHashMap::default();
+        self.substitute_root_in(ty, replace, with, &mut memo)
+    }
+
+    fn substitute_root_in(
+        &self,
+        ty: Type,
+        replace: u32,
+        with: Type,
+        memo: &mut FxHashMap<Type, Type>,
+    ) -> Type {
+        if !ty.holds_infer() {
+            return ty;
+        }
+        #[cfg(test)]
+        SUBSTITUTE_ROOT_STEPS.set(SUBSTITUTE_ROOT_STEPS.get() + 1);
+        if let Some(&cached) = memo.get(&ty) {
+            return cached;
+        }
+        let out = ensure_stack(|| match ty.kind() {
+            TypeKind::Infer(id) => {
+                let root = self.find(id.0);
+                if root == replace {
+                    return with;
+                }
+                let known = self.sets.root(root);
+                if let Some(bound) = known.bound {
+                    self.substitute_root_in(bound, replace, with, memo)
+                } else if matches!(known.kind, Kind::Int | Kind::Integer) {
+                    Type::I64
+                } else {
+                    Type::intern(TypeKind::Infer(InferId(root)))
+                }
+            }
+            TypeKind::Array(inner) => {
+                Type::array(self.substitute_root_in(inner, replace, with, memo))
+            }
+            TypeKind::Optional(inner) => {
+                Type::optional(self.substitute_root_in(inner, replace, with, memo))
+            }
+            TypeKind::Class(id, args) => Type::intern(TypeKind::Class(
+                id,
+                self.substitute_args(args, replace, with, memo),
+            )),
+            TypeKind::Struct(id, args) => Type::intern(TypeKind::Struct(
+                id,
+                self.substitute_args(args, replace, with, memo),
+            )),
+            TypeKind::Enum(id, args) => Type::intern(TypeKind::Enum(
+                id,
+                self.substitute_args(args, replace, with, memo),
+            )),
+            TypeKind::Any(id, args) => Type::intern(TypeKind::Any(
+                id,
+                self.substitute_args(args, replace, with, memo),
+            )),
+            TypeKind::Assoc(base, iface, args, k) => Type::intern(TypeKind::Assoc(
+                self.substitute_root_in(base, replace, with, memo),
+                iface,
+                self.substitute_args(args, replace, with, memo),
+                k,
+            )),
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..) => ty,
+        });
+        memo.insert(ty, out);
+        out
+    }
+
+    fn substitute_args(
+        &self,
+        args: TypeArgs,
+        replace: u32,
+        with: Type,
+        memo: &mut FxHashMap<Type, Type>,
+    ) -> TypeArgs {
+        if !args.holds_infer() {
+            return args;
+        }
+        let list: Vec<Type> = args
+            .get()
+            .iter()
+            .map(|&arg| self.substitute_root_in(arg, replace, with, memo))
+            .collect();
+        TypeArgs::intern(&list)
+    }
+
+    /// Peels one `Optional` layer from `ty`, following bound variables without resolving the
+    /// payload.
+    pub(super) fn peel_optional_raw(&self, mut ty: Type) -> Option<Type> {
+        loop {
+            match ty.kind() {
+                TypeKind::Optional(inner) => return Some(inner),
+                TypeKind::Infer(id) => {
+                    let root = self.find(id.0);
+                    ty = self.sets.root(root).bound?;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Peels one `Array` layer from `ty`, following bound variables without resolving the element.
+    pub(super) fn peel_array_raw(&self, mut ty: Type) -> Option<Type> {
+        loop {
+            match ty.kind() {
+                TypeKind::Array(inner) => return Some(inner),
+                TypeKind::Infer(id) => {
+                    let root = self.find(id.0);
+                    ty = self.sets.root(root).bound?;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Peels one `Enum` layer from `ty`, following bound variables without resolving its arguments.
+    pub(super) fn peel_enum_raw(&self, mut ty: Type) -> Option<(tir::EnumId, TypeArgs)> {
+        loop {
+            match ty.kind() {
+                TypeKind::Enum(id, args) => return Some((id, args)),
+                TypeKind::Infer(id) => {
+                    let root = self.find(id.0);
+                    ty = self.sets.root(root).bound?;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Collects `(first_use, whole_local_type)` for each local root in `ty` settled by an earlier
+    /// use, following bound links. Used by join conflict reports.
+    pub(super) fn local_settled_uses(&self, ty: Type) -> Vec<(Span, Type)> {
+        if !ty.holds_infer() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut seen_types = FxHashSet::default();
+        let mut seen_roots = FxHashSet::default();
+        let mut stack = vec![ty];
+        while let Some(cur) = stack.pop() {
+            if !cur.holds_infer() || !seen_types.insert(cur) {
+                continue;
+            }
+            match cur.kind() {
+                TypeKind::Infer(id) => {
+                    let root = self.find(id.0);
+                    if seen_roots.insert(root) {
+                        let known = self.sets.root(root);
+                        if known.of_local
+                            && let Some(owner) = self.slots[root as usize].owner
+                            && let Some(first_use) = self.root_first_use(root)
+                        {
+                            out.push((first_use, self.default_open(owner.ty)));
+                        }
+                        if let Some(bound) = known.bound {
+                            stack.push(bound);
+                        }
+                    }
+                }
+                TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
+                TypeKind::Class(_, args)
+                | TypeKind::Struct(_, args)
+                | TypeKind::Enum(_, args)
+                | TypeKind::Any(_, args) => stack.extend(args.get()),
+                TypeKind::Assoc(base, _, args, _) => {
+                    stack.push(base);
+                    stack.extend(args.get());
+                }
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..) => {}
+            }
+        }
+        out
+    }
+
+    /// Finds the local inference root in `raw_a` or `raw_b` whose use-settled or conflicted type
+    /// disagrees with the other side, returning `(root, opposing_type)`. Prefers `raw_a`.
+    pub(super) fn find_mismatch_var(&self, raw_a: Type, raw_b: Type) -> Option<(u32, Type)> {
+        let mut seen = FxHashSet::default();
+        self.find_mismatch_var_in(raw_a, raw_b, &mut seen)
+    }
+
+    fn find_mismatch_var_in(
+        &self,
+        raw_a: Type,
+        raw_b: Type,
+        seen: &mut FxHashSet<(Type, Type)>,
+    ) -> Option<(u32, Type)> {
+        if !raw_a.holds_infer() && !raw_b.holds_infer() {
+            return None;
+        }
+        #[cfg(test)]
+        FIND_MISMATCH_STEPS.set(FIND_MISMATCH_STEPS.get() + 1);
+        if !seen.insert((raw_a, raw_b)) {
+            return None;
+        }
+        ensure_stack(|| {
+            if let TypeKind::Infer(id) = raw_a.kind()
+                && let Some(found) = self.mismatch_on_var(id.0, raw_b, seen)
+            {
+                return Some(found);
+            }
+            if let TypeKind::Infer(id) = raw_b.kind()
+                && let Some(found) = self.mismatch_on_var(id.0, raw_a, seen)
+            {
+                return Some(found);
+            }
+            match raw_a.kind() {
+                TypeKind::Array(a) => match raw_b.kind() {
+                    TypeKind::Array(b) => self.find_mismatch_var_in(a, b, seen),
+                    _ => None,
+                },
+                TypeKind::Optional(a) => match raw_b.kind() {
+                    TypeKind::Optional(b) => self.find_mismatch_var_in(a, b, seen),
+                    _ => None,
+                },
+                TypeKind::Class(x, xs) => match raw_b.kind() {
+                    TypeKind::Class(y, ys) if x == y => self.find_mismatch_args(xs, ys, seen),
+                    _ => None,
+                },
+                TypeKind::Struct(x, xs) => match raw_b.kind() {
+                    TypeKind::Struct(y, ys) if x == y => self.find_mismatch_args(xs, ys, seen),
+                    _ => None,
+                },
+                TypeKind::Enum(x, xs) => match raw_b.kind() {
+                    TypeKind::Enum(y, ys) if x == y => self.find_mismatch_args(xs, ys, seen),
+                    _ => None,
+                },
+                TypeKind::Any(x, xs) => match raw_b.kind() {
+                    TypeKind::Any(y, ys) if x == y => self.find_mismatch_args(xs, ys, seen),
+                    _ => None,
+                },
+                TypeKind::Assoc(base_a, iface_a, args_a, k_a) => match raw_b.kind() {
+                    TypeKind::Assoc(base_b, iface_b, args_b, k_b)
+                        if iface_a == iface_b && k_a == k_b =>
+                    {
+                        self.find_mismatch_var_in(base_a, base_b, seen)
+                            .or_else(|| self.find_mismatch_args(args_a, args_b, seen))
+                    }
+                    _ => None,
+                },
+                TypeKind::Infer(_)
+                | TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..) => None,
+            }
+        })
+    }
+
+    fn mismatch_on_var(
+        &self,
+        var: u32,
+        other: Type,
+        seen: &mut FxHashSet<(Type, Type)>,
+    ) -> Option<(u32, Type)> {
+        let root = self.find(var);
+        let known = self.sets.root(root);
+        let other_shown = self.default_open(other);
+        if known.conflict.is_some() {
+            return Some((root, other_shown));
+        }
+        if let Some(bound) = known.bound {
+            if let Some(inner) = self.find_mismatch_var_in(bound, other, seen) {
+                return Some(inner);
+            }
+            if known.of_local
+                && self.slots[root as usize].owner.is_some()
+                && self.root_first_use(root).is_some()
+                && self.default_open(bound) != other_shown
+            {
+                return Some((root, other_shown));
+            }
+            return None;
+        }
+        if known.of_local
+            && self.slots[root as usize].owner.is_some()
+            && self.root_first_use(root).is_some()
+            && matches!(known.kind, Kind::Int | Kind::Integer)
+            && self.default_open(Type::intern(TypeKind::Infer(InferId(root)))) != other_shown
+        {
+            return Some((root, other_shown));
+        }
+        None
+    }
+
+    fn find_mismatch_args(
+        &self,
+        xs: TypeArgs,
+        ys: TypeArgs,
+        seen: &mut FxHashSet<(Type, Type)>,
+    ) -> Option<(u32, Type)> {
+        for (&a, &b) in xs.get().iter().zip(ys.get().iter()) {
+            if let Some(found) = self.find_mismatch_var_in(a, b, seen) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// Finds an open `Any` root whose occurs check fails when pairing `raw_a` with `raw_b`.
+    pub(super) fn find_occurs_var(&self, raw_a: Type, raw_b: Type) -> Option<u32> {
+        let mut seen = FxHashSet::default();
+        self.find_occurs_var_in(raw_a, raw_b, &mut seen)
+    }
+
+    fn find_occurs_var_in(
+        &self,
+        raw_a: Type,
+        raw_b: Type,
+        seen: &mut FxHashSet<(Type, Type)>,
+    ) -> Option<u32> {
+        let (a, b) = (self.shallow(raw_a), self.shallow(raw_b));
+        if a == b || (!a.holds_infer() && !b.holds_infer()) || !seen.insert((a, b)) {
+            return None;
+        }
+        if let TypeKind::Infer(id) = a.kind() {
+            let root = id.0;
+            let known = self.sets.root(root);
+            return (known.kind == Kind::Any && known.conflict.is_none() && self.occurs(root, b))
+                .then_some(root);
+        }
+        if let TypeKind::Infer(id) = b.kind() {
+            let root = id.0;
+            let known = self.sets.root(root);
+            return (known.kind == Kind::Any && known.conflict.is_none() && self.occurs(root, a))
+                .then_some(root);
+        }
+        ensure_stack(|| match a.kind() {
+            TypeKind::Array(a_in) => match b.kind() {
+                TypeKind::Array(b_in) => self.find_occurs_var_in(a_in, b_in, seen),
+                _ => None,
+            },
+            TypeKind::Optional(a_in) => match b.kind() {
+                TypeKind::Optional(b_in) => self.find_occurs_var_in(a_in, b_in, seen),
+                _ => None,
+            },
+            TypeKind::Class(x, xs) => match b.kind() {
+                TypeKind::Class(y, ys) if x == y => self.find_occurs_args(xs, ys, seen),
+                _ => None,
+            },
+            TypeKind::Struct(x, xs) => match b.kind() {
+                TypeKind::Struct(y, ys) if x == y => self.find_occurs_args(xs, ys, seen),
+                _ => None,
+            },
+            TypeKind::Enum(x, xs) => match b.kind() {
+                TypeKind::Enum(y, ys) if x == y => self.find_occurs_args(xs, ys, seen),
+                _ => None,
+            },
+            TypeKind::Any(x, xs) => match b.kind() {
+                TypeKind::Any(y, ys) if x == y => self.find_occurs_args(xs, ys, seen),
+                _ => None,
+            },
+            TypeKind::Assoc(base_a, iface_a, args_a, k_a) => match b.kind() {
+                TypeKind::Assoc(base_b, iface_b, args_b, k_b)
+                    if iface_a == iface_b && k_a == k_b =>
+                {
+                    self.find_occurs_var_in(base_a, base_b, seen)
+                        .or_else(|| self.find_occurs_args(args_a, args_b, seen))
+                }
+                _ => None,
+            },
+            TypeKind::Infer(_)
+            | TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..) => None,
+        })
+    }
+
+    fn find_occurs_args(
+        &self,
+        xs: TypeArgs,
+        ys: TypeArgs,
+        seen: &mut FxHashSet<(Type, Type)>,
+    ) -> Option<u32> {
+        for (&a, &b) in xs.get().iter().zip(ys.get().iter()) {
+            if let Some(found) = self.find_occurs_var_in(a, b, seen) {
+                return Some(found);
+            }
+        }
+        None
+    }
+}
+
+/// The earlier of `a` and `b` by source start offset, including any leading `-`.
+fn earlier_literal(a: Option<LiteralCheck>, b: Option<LiteralCheck>) -> Option<LiteralCheck> {
+    match (a, b) {
+        (Some(left), Some(right)) => {
+            let left_start = left.negated.unwrap_or(left.span).start();
+            let right_start = right.negated.unwrap_or(right.span).start();
+            if right_start < left_start {
+                Some(right)
+            } else {
+                Some(left)
+            }
+        }
+        (Some(one), None) | (None, Some(one)) => Some(one),
+        (None, None) => None,
+    }
+}
+
+/// Whether two half-open source spans overlap.
+fn spans_overlap(a: Span, b: Span) -> bool {
+    a.start() < b.end() && b.start() < a.end()
+}
+
+/// A candidate variable and opposing type kept across nested `unify_pairs` unwraps.
+#[derive(Clone, Copy)]
+struct ConflictHint {
+    var: InferId,
+    ty: Type,
 }
 
 /// Queues the pairs of the arguments `ours` and `theirs`; `false` when they differ in length.
-fn pair_args(work: &mut Vec<(Type, Type)>, ours: TypeArgs, theirs: TypeArgs) -> bool {
+fn pair_args(
+    work: &mut Vec<(Type, Type, Option<ConflictHint>)>,
+    ours: TypeArgs,
+    theirs: TypeArgs,
+    outer: Option<ConflictHint>,
+) -> bool {
     let (ours, theirs) = (ours.get(), theirs.get());
-    work.extend(ours.iter().copied().zip(theirs.iter().copied()));
+    work.extend(
+        ours.iter()
+            .copied()
+            .zip(theirs.iter().copied())
+            .map(|(a, b)| (a, b, outer)),
+    );
     ours.len() == theirs.len()
 }
 
@@ -1064,7 +2690,7 @@ impl Written {
         for root in table.open_roots_in(ty, &mut self.seen) {
             let known = table.sets.root(root);
             match known.kind {
-                Kind::Int => table.bind_raw(root, Type::I64),
+                Kind::Int | Kind::Integer => table.bind_raw(root, Type::I64),
                 Kind::Any => {
                     table.sets.set_root(
                         root,
@@ -1110,6 +2736,10 @@ pub(super) trait WriteBack {
     fn write_back_all(&mut self, table: &mut Table) -> Written;
     /// Calls `f` on each expression at the top of the result.
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr));
+    /// Whether the result kept its checked TIR tree (so held arguments can be put back into it).
+    fn is_ok(&self) -> bool {
+        true
+    }
 }
 
 /// Each `Int` node whose type is `f64` becomes a `Float`, as the checker makes it for a literal
@@ -1165,6 +2795,10 @@ impl<T: WriteBack> WriteBack for Option<T> {
             inner.each_root_mut(f);
         }
     }
+
+    fn is_ok(&self) -> bool {
+        self.is_some()
+    }
 }
 
 /// A failed value holds the types it kept, which can hold a variable too.
@@ -1188,6 +2822,10 @@ impl WriteBack for Result<tir::Expr, Poisoned> {
             f(expr);
         }
     }
+
+    fn is_ok(&self) -> bool {
+        Result::is_ok(self)
+    }
 }
 
 impl Checker<'_> {
@@ -1195,8 +2833,18 @@ impl Checker<'_> {
     /// fit (E0040, E0042 or E0104, as `integer` reports it for a literal whose type is known). Or
     /// it is a bound of a call's decided type parameter that `ty` does not meet.
     pub(super) fn report_waiting(&mut self, waiting: Waiting) {
-        let (check, ty) = match waiting {
-            Waiting::Literal { check, ty } => (check, ty),
+        let (check, ty, use_at) = match waiting {
+            Waiting::Literal { check, ty, use_at } => (check, ty, use_at),
+            Waiting::Negation { at, ty, use_at } => {
+                if ty == Type::U8 {
+                    self.error(DiagnosticKind::NegatedU8 {
+                        at,
+                        convert: None,
+                        use_at,
+                    });
+                }
+                return;
+            }
             Waiting::Obligation { id, .. } => {
                 self.report_obligation(id);
                 return;
@@ -1210,11 +2858,16 @@ impl Checker<'_> {
         } = check;
         if ty == Type::U8 {
             if let Some(at) = negated {
-                self.error(DiagnosticKind::NegatedU8 { at, convert: None });
+                self.error(DiagnosticKind::NegatedU8 {
+                    at,
+                    convert: None,
+                    use_at,
+                });
             } else if value > u64::from(u8::MAX) {
                 self.error(DiagnosticKind::IntegerDoesNotFit {
                     text: self.source.text(literal).to_string(),
                     at: span,
+                    use_at,
                 });
             }
         } else if ty == Type::F64 {
@@ -1240,13 +2893,18 @@ impl Checker<'_> {
     /// Checks the bound of the obligation `id`, whose parameter's type is closed now. A bound whose
     /// arguments still hold an open variable waits for it: a join can close it after the call.
     fn report_obligation(&mut self, id: ObligationId) {
-        let Some(obligation) = self.obligations.get(id.0) else {
+        let Some(obligation) = self.table_state.obligations.get(id.0) else {
             return;
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return;
         }
-        let (at, bound, on) = (obligation.at, obligation.bound, obligation.on);
+        let (at, bound, on, need_method) = (
+            obligation.at,
+            obligation.bound,
+            obligation.on,
+            obligation.need_method,
+        );
         let with: Vec<Type> = (obligation.with.iter())
             .map(|&t| self.table.resolve(t))
             .collect();
@@ -1258,8 +2916,9 @@ impl Checker<'_> {
             return;
         }
         let ty = self.table.resolve(on);
+        let need = need_method.map(|method| self.block_need(method.as_str(), ty));
         // A bound that fails is reported here; the call keeps its type.
-        let _ = self.check_bound_of(at, ty, bound, &with, None, None);
+        let _ = self.check_bound_of(at, ty, bound, &with, need, None);
     }
 
     /// Checks each obligation that still waits when the function ends, with each open `Int` as
@@ -1267,22 +2926,24 @@ impl Checker<'_> {
     /// at its call (see `broken_member`), and an open `Any` reports E0050.
     pub(super) fn report_left_waiting(&mut self) {
         for id in self.table.left_waiting() {
-            let Some(obligation) = self.obligations.get(id.0) else {
+            let Some(obligation) = self.table_state.obligations.get(id.0) else {
                 continue;
             };
-            let (at, bound) = (obligation.at, obligation.bound);
+            let (at, bound, need_method) =
+                (obligation.at, obligation.bound, obligation.need_method);
             let stale = obligation.call.is_some_and(|call| self.table.settled(call));
-            if stale || self.table.resolve(obligation.on).holds_infer() {
+            let ty = self.table.default_open(obligation.on);
+            if stale || ty.holds_infer() || self.table.reported_open(obligation.on) {
                 continue;
             }
-            let ty = self.table.default_open(obligation.on);
             let with: Vec<Type> = (obligation.with.iter())
                 .map(|&t| self.table.default_open(t))
                 .collect();
             if self.subst_args(bound.args, &with).holds_infer() {
                 continue;
             }
-            let _ = self.check_bound_of(at, ty, bound, &with, None, None);
+            let need = need_method.map(|method| self.block_need(method.as_str(), ty));
+            let _ = self.check_bound_of(at, ty, bound, &with, need, None);
         }
     }
 
@@ -1290,20 +2951,30 @@ impl Checker<'_> {
     /// for a type that this gave. With `keep`, the only place that reads the checks that the
     /// table gives back.
     pub(super) fn unify(&mut self, a: Type, b: Type) -> bool {
-        let Some(ready) = self.table.unify(a, b) else {
-            return false;
-        };
+        self.unify_use(a, b, Span::new(0, 0)).is_ok()
+    }
+
+    /// `unify` for a settling use at `at`: reports waiting checks on success, or returns the
+    /// `UseConflict` when a variable disagreed with a type.
+    pub(super) fn unify_use(
+        &mut self,
+        a: Type,
+        b: Type,
+        at: Span,
+    ) -> Result<(), Option<UseConflict>> {
+        let ready = self.table.unify_use(a, b, at)?;
         for waiting in ready {
             self.report_waiting(waiting);
         }
-        true
+        Ok(())
     }
 
-    /// `unify`, unless a bound that waited for a type that this gives fails: then it binds nothing.
-    /// The value that converts then wraps (unify before wrap, within the bounds).
-    pub(super) fn unify_within_bounds(&mut self, a: Type, b: Type) -> bool {
+    /// `unify` for a settling use at `at`, unless a bound that waited for a type that this gives
+    /// fails: then it binds nothing. The value that converts then wraps (unify before wrap, within
+    /// the bounds).
+    pub(super) fn unify_within_bounds_at(&mut self, a: Type, b: Type, at: Span) -> bool {
         let snapshot = self.table.snapshot();
-        if self.table.unify(a, b).is_none() || !self.ready_bounds_hold(snapshot) {
+        if self.table.unify_use(a, b, at).is_err() || !self.ready_bounds_hold(snapshot) {
             self.table.rollback(snapshot);
             return false;
         }
@@ -1316,14 +2987,14 @@ impl Checker<'_> {
     pub(super) fn ready_bounds_hold(&mut self, snapshot: Snapshot) -> bool {
         (self.table.ready_since(snapshot).into_iter()).all(|waiting| match waiting {
             Waiting::Obligation { id, .. } => !self.obligation_breaks(id),
-            Waiting::Literal { .. } => true,
+            Waiting::Literal { .. } | Waiting::Negation { .. } => true,
         })
     }
 
     /// Whether the bound of the obligation `id` is known to fail now, as `report_obligation` would
     /// report it. A bound of a call whose open form settled is stale: it holds.
     fn obligation_breaks(&mut self, id: ObligationId) -> bool {
-        let Some(obligation) = self.obligations.get(id.0) else {
+        let Some(obligation) = self.table_state.obligations.get(id.0) else {
             return false;
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
@@ -1710,10 +3381,25 @@ mod tests {
             ready,
             [Waiting::Literal {
                 check: literal(at(0), 300),
-                ty: Type::U8
+                ty: Type::U8,
+                use_at: None,
             }]
         );
         assert_eq!(table.unify(var, Type::U8), Some(Vec::new()));
+    }
+
+    #[test]
+    fn waiting_negation_inside_a_rolled_back_snapshot_should_not_leak() {
+        let mut table = Table::default();
+        let var = table.fresh(Kind::Int, at(0));
+        table.register_local(var, Symbol::intern("n"), at(0));
+        let snapshot = table.snapshot();
+        table.negation(var, at(4));
+        table.rollback(snapshot);
+        let ready = table
+            .unify_use(var, Type::U8, at(8))
+            .expect("the variable should take `u8`");
+        assert!(ready.is_empty(), "rolled-back negation should not fire");
     }
 
     #[test]
@@ -1763,10 +3449,10 @@ mod tests {
         Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::intern(args)))
     }
 
-    /// A seeded random run of `fresh`, `unify`, `poison`, `snapshot`, `rollback` and `keep`. After
-    /// each step, `resolve`, `default_open` and `key` of about half of the types made so far give
-    /// what a rebuild with an empty memo gives. So no memo entry outlives a change that it read. A
-    /// type that a step does not read keeps its old entry, which a rollback can make good again.
+    /// A seeded random run of `fresh`, `unify`, `poison`, `mark_local`, `enter_close`,
+    /// `close_held`, `snapshot`, `rollback` and `keep`. After each step, `resolve`, `default_open`,
+    /// `key`, `pick_type` and `holds_local` match an empty-memo walk. So no memo entry outlives a
+    /// change that it read. A rollback can make an unread old entry valid again.
     #[test]
     fn rebuilt_types_should_match_a_rebuild_with_an_empty_memo() {
         for seed in 1..=100_u64 {
@@ -1779,9 +3465,10 @@ mod tests {
                 usize::try_from(state % below as u64).expect("the value should fit a usize")
             };
             let mut table = Table::default();
-            let (mut vars, mut types, mut open) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut vars, mut types, mut open, mut closes) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             for step in 0..120 {
-                match next(8) {
+                match next(11) {
                     0 | 1 => {
                         let kind = if next(3) == 0 { Kind::Int } else { Kind::Any };
                         vars.push(table.fresh(kind, at(step)));
@@ -1794,8 +3481,24 @@ mod tests {
                     }
                     5 if !vars.is_empty() => table.poison(vars[next(vars.len())]),
                     6 => open.push(table.snapshot()),
+                    7 if !vars.is_empty() => {
+                        let ty = random_type(&mut next, &vars, 3);
+                        types.push(ty);
+                        table.mark_local(ty);
+                    }
+                    8 => closes.push(table.enter_close()),
+                    9 => {
+                        if let Some(mark) = closes.pop()
+                            && mark.0 <= table.touched.len()
+                        {
+                            table.close_held(mark);
+                        }
+                    }
                     _ => match open.pop() {
-                        Some(snapshot) if next(2) == 0 => table.rollback(snapshot),
+                        Some(snapshot) if next(2) == 0 => {
+                            table.rollback(snapshot);
+                            closes.retain(|mark| mark.0 <= table.touched.len());
+                        }
                         Some(snapshot) => {
                             drop(table.keep(snapshot));
                         }
@@ -1810,11 +3513,31 @@ mod tests {
                     for (open, read) in [
                         (Open::Keep, table.resolve(ty)),
                         (Open::Default, table.default_open(ty)),
+                        (Open::DefaultNonLocal, table.default_non_local(ty)),
                         (Open::Key, table.key(ty)),
+                        (Open::Pick, table.pick_type(ty)),
                     ] {
                         let fresh = table.rebuild_in(ty, open, &mut Memo::default()).0;
                         assert_eq!(read, fresh, "seed {seed}, step {step}");
                     }
+                    let holds = table.holds_local(ty);
+                    let fresh_flags = table.open_flags_in(ty, &mut LocalMemo::default()).0;
+                    let fresh_holds = (fresh_flags & OPEN_LOCAL) != 0;
+                    let direct_holds = table
+                        .open_roots(ty)
+                        .iter()
+                        .any(|&root| table.sets.root(root).of_local);
+                    assert_eq!(holds, fresh_holds, "holds memo seed {seed}, step {step}");
+                    assert_eq!(holds, direct_holds, "holds direct seed {seed}, step {step}");
+                    let non_local = table.holds_non_local(ty);
+                    let direct_non_local = table
+                        .open_roots(ty)
+                        .iter()
+                        .any(|&root| !table.sets.root(root).of_local);
+                    assert_eq!(
+                        non_local, direct_non_local,
+                        "non_local direct seed {seed}, step {step}"
+                    );
                 }
             }
         }
@@ -2065,5 +3788,2037 @@ mod tests {
             let reported: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
             assert_eq!(reported, [Code::IntegerDoesNotFit]);
         });
+    }
+
+    #[test]
+    fn int_of_a_pending_join_should_stay_open_to_f64() {
+        let mut table = Table::default();
+        let mark = table.enter_close();
+        let var = table.fresh(Kind::Int, at(0));
+        table.close_held(mark);
+        assert!(!table.closed_int(var));
+        assert!(table.unify(var, Type::F64).is_some());
+        assert_eq!(table.resolve(var), Type::F64);
+    }
+
+    #[test]
+    fn closed_int_should_not_unify_with_f64() {
+        let mut table = Table::default();
+        let mark = table.enter_close();
+        let var = table.fresh(Kind::Int, at(0));
+        table.mark_local(var);
+        table.close_held(mark);
+        assert!(table.closed_int(var));
+        assert!(table.unify(var, Type::F64).is_none());
+        assert!(table.closed_int(var));
+        assert!(table.unify(var, Type::I64).is_some());
+        assert_eq!(table.resolve(var), Type::I64);
+    }
+
+    #[test]
+    fn closed_int_should_unify_with_u8() {
+        let mut table = Table::default();
+        let mark = table.enter_close();
+        let var = table.fresh(Kind::Int, at(0));
+        table.literal(var, literal(at(0), 300));
+        table.mark_local(var);
+        table.close_held(mark);
+        assert!(table.closed_int(var));
+        let other = table.fresh(Kind::Int, at(1));
+        assert!(table.unify(var, other).is_some());
+        assert!(table.closed_int(other));
+        assert!(table.unify(other, Type::F64).is_none());
+        let ready = table
+            .unify(var, Type::U8)
+            .expect("closed Int should take u8");
+        assert_eq!(ready.len(), 1);
+        assert_eq!(table.resolve(var), Type::U8);
+        assert_eq!(table.resolve(other), Type::U8);
+    }
+
+    #[test]
+    fn int_of_an_open_join_should_stay_open_to_f64() {
+        let mut table = Table::default();
+        let mark = table.enter_close();
+        let var = table.fresh(Kind::Int, at(0));
+        table.mark_local(var);
+        assert!(table.holds_local(var));
+        assert!(!table.closed_int(var));
+        let snapshot = table.snapshot();
+        assert!(table.unify(var, Type::F64).is_some());
+        assert_eq!(table.resolve(var), Type::F64);
+        table.rollback(snapshot);
+        table.close_held(mark);
+        assert!(table.closed_int(var));
+        assert!(table.unify(var, Type::F64).is_none());
+    }
+
+    #[test]
+    fn pick_type_should_read_only_a_closed_int_as_i64() {
+        let mut table = Table::default();
+        let open_bare = table.fresh(Kind::Int, at(0));
+        let open_any = table.fresh(Kind::Any, at(1));
+        let mark = table.enter_close();
+        let closed = table.fresh(Kind::Int, at(2));
+        table.mark_local(closed);
+        table.close_held(mark);
+        let unclosed_local = table.fresh(Kind::Int, at(3));
+        table.mark_local(unclosed_local);
+        assert_eq!(table.pick_type(closed), Type::I64);
+        assert_eq!(table.pick_type(Type::array(closed)), Type::array(Type::I64));
+        assert_eq!(
+            table.pick_type(Type::optional(closed)),
+            Type::optional(Type::I64)
+        );
+        assert_eq!(table.pick_type(open_bare), open_bare);
+        assert_eq!(table.pick_type(unclosed_local), unclosed_local);
+        assert_eq!(table.pick_type(open_any), open_any);
+        assert_eq!(
+            table.pick_type(Type::array(open_bare)),
+            Type::array(open_bare)
+        );
+    }
+
+    #[test]
+    fn inner_close_should_not_close_its_parents_literal() {
+        let mut table = Table::default();
+        let outer = table.enter_close();
+        let parent = table.fresh(Kind::Int, at(0));
+        table.mark_local(parent);
+        let inner = table.enter_close();
+        let child = table.fresh(Kind::Int, at(1));
+        table.mark_local(child);
+        table.close_held(inner);
+        assert!(table.closed_int(child));
+        assert!(!table.closed_int(parent));
+        let snapshot = table.snapshot();
+        assert!(table.unify(parent, Type::F64).is_some());
+        table.rollback(snapshot);
+        table.close_held(outer);
+        assert!(table.closed_int(parent));
+        assert!(table.unify(parent, Type::F64).is_none());
+    }
+
+    #[test]
+    fn union_after_a_close_should_close_at_the_next() {
+        let mut table = Table::default();
+        let first = table.enter_close();
+        let local = table.fresh(Kind::Any, at(0));
+        table.mark_local(local);
+        table.close_held(first);
+        assert!(table.holds_local(local));
+        assert!(!table.closed_int(local));
+        let next = table.enter_close();
+        let lit = table.fresh(Kind::Int, at(1));
+        assert!(table.unify(local, lit).is_some());
+        assert!(!table.closed_int(local));
+        let snapshot = table.snapshot();
+        assert!(table.unify(local, Type::F64).is_some());
+        table.rollback(snapshot);
+        table.close_held(next);
+        assert!(table.closed_int(local));
+        assert!(table.closed_int(lit));
+        assert!(table.unify(local, Type::F64).is_none());
+        assert!(table.unify(local, Type::U8).is_some());
+    }
+
+    #[test]
+    fn bind_of_a_local_root_should_mark_its_parts() {
+        let mut table = Table::default();
+        let v1 = table.fresh(Kind::Any, at(0));
+        let v2 = table.fresh(Kind::Any, at(1));
+        table.mark_local(v1);
+        table.mark_local(v2);
+        let mark = table.enter_close();
+        let n1 = table.fresh(Kind::Int, at(2));
+        let n2 = table.fresh(Kind::Int, at(3));
+        // Bind with the local root on the left and on the right.
+        assert!(table.unify(v1, Type::optional(n1)).is_some());
+        assert!(table.unify(Type::array(n2), v2).is_some());
+        assert!(table.holds_local(n1));
+        assert!(table.holds_local(n2));
+        assert!(!table.closed_int(n1));
+        assert!(!table.closed_int(n2));
+        table.close_held(mark);
+        assert!(table.closed_int(n1));
+        assert!(table.closed_int(n2));
+        assert!(table.unify(n1, Type::F64).is_none());
+        assert!(table.unify(n2, Type::F64).is_none());
+    }
+
+    #[test]
+    fn rollback_should_take_back_the_local_mark() {
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Int, at(0));
+        let holder = table.fresh(Kind::Any, at(1));
+        table.mark_local(holder);
+        let inner = table.fresh(Kind::Int, at(2));
+        let snapshot = table.snapshot();
+        let mark = table.enter_close();
+        table.mark_local(a);
+        assert!(table.unify(holder, Type::optional(inner)).is_some());
+        assert!(table.holds_local(a));
+        assert!(table.holds_local(inner));
+        table.close_held(mark);
+        assert!(table.closed_int(a));
+        assert!(table.closed_int(inner));
+        table.rollback(snapshot);
+        assert!(!table.holds_local(a));
+        assert!(!table.holds_local(inner));
+        assert!(!table.closed_int(a));
+        assert!(!table.closed_int(inner));
+        // Closing now must not close `a` or `inner` because neither is held by a local.
+        let after = table.enter_close();
+        let other = table.fresh(Kind::Int, at(3));
+        assert!(table.unify(a, other).is_some());
+        table.close_held(after);
+        assert!(!table.closed_int(a));
+        // Marking `a` again must still work because the memo entry was rolled back too.
+        let again = table.enter_close();
+        table.mark_local(a);
+        table.close_held(again);
+        assert!(table.closed_int(a));
+    }
+
+    #[test]
+    fn carried_entries_should_close_at_their_join() {
+        let mut table = Table::default();
+        let local = table.fresh(Kind::Any, at(0));
+        table.mark_local(local);
+        let loop_mark = table.enter_close();
+        let stmt_mark = table.enter_close();
+        let val_mark = table.enter_close();
+        let lit = table.fresh(Kind::Int, at(1));
+        assert!(table.unify(local, lit).is_some());
+        let carried = table.take_touched(val_mark);
+        table.close_held(stmt_mark);
+        assert!(!table.closed_int(local));
+        let snapshot = table.snapshot();
+        assert!(table.unify(local, Type::F64).is_some());
+        table.rollback(snapshot);
+        table.push_touched(carried);
+        table.close_held(loop_mark);
+        assert!(table.closed_int(local));
+        assert!(table.unify(local, Type::F64).is_none());
+    }
+
+    #[test]
+    fn local_array_chain_should_walk_each_type_once_in_mark_local_and_holds_local() {
+        let measure = |n: usize| {
+            let mut table = Table::default();
+            let mut local_ty = table.fresh(Kind::Int, at(0));
+            let mut bare_ty = table.fresh(Kind::Int, at(1));
+            MARK_LOCAL_ENTRIES.set(0);
+            MARK_LOCAL_STEPS.set(0);
+            HOLDS_LOCAL_STEPS.set(0);
+            table.mark_local(local_ty);
+            assert!(table.holds_local(local_ty));
+            assert!(!table.holds_local(bare_ty));
+            for _ in 0..n {
+                local_ty = Type::array(local_ty);
+                bare_ty = Type::array(bare_ty);
+                table.mark_local(local_ty);
+                assert!(table.holds_local(local_ty));
+                assert!(!table.holds_local(bare_ty));
+            }
+            (
+                MARK_LOCAL_ENTRIES.get(),
+                MARK_LOCAL_STEPS.get(),
+                HOLDS_LOCAL_STEPS.get(),
+            )
+        };
+        let (a, b, c) = (measure(40), measure(80), measure(120));
+        crate::mir::tests::assert_near_linear_for("mark_local entries: ", a.0, b.0, c.0);
+        crate::mir::tests::assert_near_linear_for("mark_local steps: ", a.1, b.1, c.1);
+        crate::mir::tests::assert_near_linear_for("holds_local steps: ", a.2, b.2, c.2);
+    }
+
+    #[test]
+    fn open_lets_then_closes_should_walk_linearly_in_keeps_open() {
+        use std::fmt::Write;
+        let measure = |k: usize| {
+            let mut src = String::from("fn main() {\n    let c = true\n    print(\"{c}\")\n");
+            for i in 0..k {
+                let _ = writeln!(src, "    let _x{i:05} = 1");
+            }
+            for _ in 0..k {
+                src.push_str("    print(if c { 1 } else { 2 })\n");
+            }
+            src.push_str("}\n");
+            HOLDS_LOCAL_STEPS.set(0);
+            VISITS.set(0);
+            WALKED.set(0);
+            let (_, ds) = crate::check::tests::checked(&src);
+            assert!(ds.is_empty(), "{ds:?}");
+            let steps = HOLDS_LOCAL_STEPS.get() + VISITS.get() + WALKED.get();
+            assert!(
+                steps >= k,
+                "closes should visit at least one inference entry per close"
+            );
+            steps
+        };
+        let (a, b, c) = (measure(40), measure(80), measure(120));
+        crate::mir::tests::assert_near_linear_for("open lets then closes steps: ", a, b, c);
+    }
+
+    #[test]
+    fn open_pair_nest_should_read_close_held_entries_linearly() {
+        let measure = |k: usize| {
+            let mut pair = String::from("x");
+            for _ in 0..=k {
+                pair = format!("Pair(a: {pair}, b: 1)");
+            }
+            let src = format!(
+                "struct Pair<A, B> {{\n    a: A\n    b: B\n}}\nfn main() {{\n    let x = 1\n    let v = {pair}\n    let _first = v.a\n    print(v.b)\n}}\n"
+            );
+            CLOSE_HELD_ENTRIES.set(0);
+            let (_, ds) = crate::check::tests::checked(&src);
+            assert!(ds.is_empty(), "{ds:?}");
+            CLOSE_HELD_ENTRIES.get()
+        };
+        let (a, b, c) = (measure(10), measure(20), measure(30));
+        crate::mir::tests::assert_near_linear_for("close_held entries: ", a, b, c);
+    }
+
+    #[test]
+    fn closed_int_operand_beside_f64_should_fail_join_operands_without_panicking() {
+        let src = "fn main() {\n    let a = 1 + 1.5\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let ast::StmtKind::Let { init, .. } = &main.body.stmts[0].kind else {
+            panic!("the first statement should be `let`");
+        };
+        let ast::ExprKind::Binary {
+            lhs, rhs, op_span, ..
+        } = &init.kind
+        else {
+            panic!("the initializer should be binary");
+        };
+        for closed_first in [true, false] {
+            with_checker(src, |c| {
+                let mark = c.table.enter_close();
+                let closed = c.table.fresh(Kind::Int, lhs.span);
+                c.table.mark_local(closed);
+                c.table.close_held(mark);
+                let int_val = tir::Expr::new(ExprKind::Int(1), closed, lhs.span);
+                let float_val = tir::Expr::new(ExprKind::Float(1.5), Type::F64, rhs.span);
+                let (exprs, mut values) = if closed_first {
+                    ([lhs.as_ref(), rhs.as_ref()], [Ok(int_val), Ok(float_val)])
+                } else {
+                    ([rhs.as_ref(), lhs.as_ref()], [Ok(float_val), Ok(int_val)])
+                };
+                let joined = c.join_operands(
+                    super::super::join::JoinForm::Operator,
+                    *op_span,
+                    (&exprs, &mut values),
+                    None,
+                    |_, _, _| None,
+                );
+                assert!(
+                    joined.is_err(),
+                    "closed Int beside f64 (closed_first={closed_first}) should fail join"
+                );
+                let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert!(codes.contains(&Code::Mismatch), "{codes:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn closed_int_operand_beside_u8_should_unify_in_join_operands() {
+        let src = "fn main() {\n    let a = 1 + 2\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let ast::StmtKind::Let { init, .. } = &main.body.stmts[0].kind else {
+            panic!("the first statement should be `let`");
+        };
+        let ast::ExprKind::Binary {
+            lhs, rhs, op_span, ..
+        } = &init.kind
+        else {
+            panic!("the initializer should be binary");
+        };
+        with_checker(src, |c| {
+            let mark = c.table.enter_close();
+            let closed = c.table.fresh(Kind::Int, lhs.span);
+            c.table.mark_local(closed);
+            c.table.close_held(mark);
+            let mut values = [
+                Ok(tir::Expr::new(ExprKind::Int(1), closed, lhs.span)),
+                Ok(tir::Expr::new(ExprKind::Int(2), Type::U8, rhs.span)),
+            ];
+            let joined = c.join_operands(
+                super::super::join::JoinForm::Operator,
+                *op_span,
+                (&[lhs.as_ref(), rhs.as_ref()], &mut values),
+                None,
+                |_, _, _| None,
+            );
+            assert_eq!(joined.ok(), Some(Type::U8));
+            assert_eq!(c.table.resolve(closed), Type::U8);
+        });
+    }
+
+    fn test_ident(name: &str, span: Span) -> ast::Ident {
+        ast::Ident {
+            name: Symbol::intern(name),
+            span,
+        }
+    }
+
+    fn declare_open(
+        c: &mut Checker<'_>,
+        name: &str,
+        make: impl FnOnce(&mut Table) -> Type,
+        mutable: bool,
+        span: Span,
+    ) -> Type {
+        let ident = test_ident(name, span);
+        let kind = if mutable {
+            super::super::BindingKind::Var
+        } else {
+            super::super::BindingKind::Let
+        };
+        let mark = c.table.enter_close();
+        let ty = make(&mut c.table);
+        let _ = c.declare(&ident, Some(ty), kind, mutable.then_some(span));
+        c.table.close_held(mark);
+        ty
+    }
+
+    #[test]
+    fn compound_assign_should_close_a_local_int_and_drain_touched() {
+        let src = "fn main() {\n    n += 1\n    v[0] += 1\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let n_span = nth(src, "n", 1);
+        let v_span = nth(src, "v", 0);
+        with_checker(src, |c| {
+            c.body.scopes.push(FxHashMap::default());
+            let any_n = declare_open(c, "n", |t| t.fresh(Kind::Any, n_span), true, n_span);
+            let mut any_v = Type::UNIT;
+            declare_open(
+                c,
+                "v",
+                |t| {
+                    any_v = t.fresh(Kind::Any, v_span);
+                    Type::array(any_v)
+                },
+                true,
+                v_span,
+            );
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+
+            drop(c.block(&main.body, Expectation::None));
+            assert!(
+                c.diagnostics.is_empty(),
+                "{:?}",
+                c.diagnostics
+                    .iter()
+                    .map(Diagnostic::code)
+                    .collect::<Vec<_>>()
+            );
+            assert!(
+                c.table.closed_int(any_n),
+                "name compound assign should close the local Int root"
+            );
+            assert!(
+                c.table.closed_int(any_v),
+                "indexed compound assign should close the local Int root"
+            );
+            assert!(c.table.unify(any_n, Type::F64).is_none());
+            assert!(c.table.unify(any_v, Type::F64).is_none());
+            assert_eq!(
+                c.table.touched,
+                Vec::<u32>::new(),
+                "compound assign should drain touched entries"
+            );
+        });
+    }
+
+    #[test]
+    fn operand_and_close_should_close_a_local_int_and_drain_touched() {
+        let src = "fn main() {\n    let a = if c { 1 } else { 2 }\n    let b = 1\n    v[0] = [if c { 1 } else { 2 }; { let f: f64 = v[0][0]; 3 }]\n    o = Some(if c { 1 } else { 2 })\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let ast::StmtKind::Let { init: if_expr, .. } = &main.body.stmts[0].kind else {
+            panic!("the first statement should be `let`");
+        };
+        let ast::StmtKind::Let { init: lit_expr, .. } = &main.body.stmts[1].kind else {
+            panic!("the second statement should be `let`");
+        };
+        let span = Span::new(0, 1);
+        with_checker(src, |c| {
+            c.body.scopes.push(FxHashMap::default());
+            declare_open(c, "c", |_| Type::BOOL, false, span);
+            let mark = c.table.enter_close();
+            let local_a = c.table.fresh(Kind::Any, span);
+            c.table.mark_local(local_a);
+            c.table.close_held(mark);
+            let (checked, mismatched) =
+                c.operand(if_expr, Expectation::Required(local_a, Origin::None));
+            assert!(checked.is_ok() && !mismatched);
+            assert!(
+                c.table.closed_int(local_a),
+                "operand should close an unmarked Int unified with a local Any"
+            );
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+
+            // Direct `settled` / `close` call outside `operand`.
+            let mark = c.table.enter_close();
+            let local_b = c.table.fresh(Kind::Any, span);
+            c.table.mark_local(local_b);
+            let unmarked_int = c.table.fresh(Kind::Int, lit_expr.span);
+            c.table.close_held(mark);
+            let lit_tir = tir::Expr::new(ExprKind::Int(1), unmarked_int, lit_expr.span);
+            let (settled, mismatched) = c.settled(
+                lit_expr,
+                Ok(lit_tir),
+                Expectation::Required(local_b, Origin::None),
+            );
+            assert!(settled.is_ok() && !mismatched);
+            assert!(
+                c.table.closed_int(local_b),
+                "direct settled should close an unmarked Int unified with a local Any"
+            );
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+
+            // `array_fill` closes the element before checking the length expression.
+            let mut local_c = Type::UNIT;
+            let mut local_d = Type::UNIT;
+            declare_open(
+                c,
+                "v",
+                |t| {
+                    local_c = t.fresh(Kind::Any, span);
+                    Type::array(Type::array(local_c))
+                },
+                true,
+                span,
+            );
+            declare_open(
+                c,
+                "o",
+                |t| {
+                    local_d = t.fresh(Kind::Any, span);
+                    Type::optional(local_d)
+                },
+                true,
+                span,
+            );
+            let fill_block = ast::Block {
+                stmts: vec![main.body.stmts[2].clone()],
+                span: main.body.stmts[2].span,
+            };
+            drop(c.block(&fill_block, Expectation::None));
+            assert!(
+                c.table.first_conflict_in(local_c).is_some(),
+                "array fill should close its element before checking len, so f64 disagrees"
+            );
+            let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert_eq!(codes, [Code::Mismatch]);
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+
+            // `Some(...)` settles its payload against a local optional root.
+            let some_block = ast::Block {
+                stmts: vec![main.body.stmts[3].clone()],
+                span: main.body.stmts[3].span,
+            };
+            drop(c.block(&some_block, Expectation::None));
+            assert!(
+                c.table.closed_int(local_d),
+                "Some should close an unmarked Int unified with a local optional payload"
+            );
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+        });
+    }
+
+    #[test]
+    fn break_value_should_keep_a_local_int_open_under_a_bare_variable() {
+        let src = "fn main() {\n    a = loop {\n        if c {\n            break v[0] + 1\n        }\n        break 2.5\n    }\n    o = loop {\n        if c {\n            break v2[0] + 1\n        }\n        break 2.5\n    }\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let span = Span::new(0, 1);
+        with_checker(src, |c| {
+            c.body.scopes.push(FxHashMap::default());
+            declare_open(c, "c", |_| Type::BOOL, false, span);
+            let mut any_v = Type::UNIT;
+            let mut any_v2 = Type::UNIT;
+            let mut any_o = Type::UNIT;
+            declare_open(
+                c,
+                "v",
+                |t| {
+                    any_v = t.fresh(Kind::Any, span);
+                    Type::array(any_v)
+                },
+                true,
+                span,
+            );
+            let any_a = declare_open(c, "a", |t| t.fresh(Kind::Any, span), true, span);
+            declare_open(
+                c,
+                "v2",
+                |t| {
+                    any_v2 = t.fresh(Kind::Any, span);
+                    Type::array(any_v2)
+                },
+                true,
+                span,
+            );
+            declare_open(
+                c,
+                "o",
+                |t| {
+                    any_o = t.fresh(Kind::Any, span);
+                    Type::optional(any_o)
+                },
+                true,
+                span,
+            );
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+
+            drop(c.block(&main.body, Expectation::None));
+            assert!(
+                c.diagnostics.is_empty(),
+                "{:?}",
+                c.diagnostics
+                    .iter()
+                    .map(Diagnostic::code)
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(c.table.resolve(any_v), Type::F64);
+            assert_eq!(c.table.resolve(any_a), Type::F64);
+            assert_eq!(c.table.resolve(any_v2), Type::F64);
+            assert_eq!(c.table.resolve(any_o), Type::F64);
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+        });
+    }
+
+    #[test]
+    fn mark_local_should_not_touch_an_already_local_root() {
+        let mut table = Table::default();
+        let mark = table.enter_close();
+        let local = table.fresh(Kind::Any, at(0));
+        let other = table.fresh(Kind::Any, at(1));
+        table.mark_local(local);
+        assert!(table.unify(other, local).is_some());
+        table.close_held(mark);
+        assert_eq!(table.touched, Vec::<u32>::new());
+
+        // `other` is not in `local_marked`, while its union root already has `of_local == true`.
+        table.mark_local(other);
+        assert_eq!(
+            table.touched,
+            Vec::<u32>::new(),
+            "mark_local should not push an already-local root to touched"
+        );
+    }
+
+    #[test]
+    fn for_while_let_and_let_else_bindings_should_close_before_later_code() {
+        let src = "fn main() {\n    for y in xs {\n        let f: f64 = y\n    }\n    while let y = opt_w {\n        let f: f64 = y\n    }\n    let y = opt_e else {\n        return\n    }\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let span = Span::new(0, 1);
+        with_checker(src, |c| {
+            c.body.scopes.push(FxHashMap::default());
+            c.body.ret = Some(Type::UNIT);
+            // Insert unmarked `Int` roots so the scrutinees mimic stage-2 open expressions.
+            let mark = c.table.enter_close();
+            let for_int = c.table.fresh(Kind::Int, span);
+            let while_int = c.table.fresh(Kind::Int, span);
+            let else_int = c.table.fresh(Kind::Int, span);
+            c.table.close_held(mark);
+            c.insert_local(
+                &test_ident("xs", span),
+                Some(Type::array(for_int)),
+                super::super::BindingKind::Let,
+                None,
+            );
+            c.insert_local(
+                &test_ident("opt_w", span),
+                Some(Type::optional(while_int)),
+                super::super::BindingKind::Let,
+                None,
+            );
+            c.insert_local(
+                &test_ident("opt_e", span),
+                Some(Type::optional(else_int)),
+                super::super::BindingKind::Let,
+                None,
+            );
+            assert_eq!(c.table.touched, Vec::<u32>::new());
+
+            drop(c.block(&main.body, Expectation::None));
+            assert!(
+                c.table.closed_int(for_int),
+                "for binding should close before its body runs"
+            );
+            assert!(
+                c.table.closed_int(while_int),
+                "while let binding should close before its body runs"
+            );
+            assert!(
+                c.table.closed_int(else_int),
+                "let else binding should close before later statements run"
+            );
+            let codes: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert_eq!(codes, [Code::Mismatch, Code::Mismatch]);
+            assert_eq!(
+                c.table.touched,
+                Vec::<u32>::new(),
+                "for, while let and let else should drain touched"
+            );
+        });
+    }
+
+    fn declare_any_array(c: &mut Checker<'_>, name: &str, mutable: bool, span: Span) -> Type {
+        let mut elem = Type::UNIT;
+        declare_open(
+            c,
+            name,
+            |t| {
+                elem = t.fresh(Kind::Any, span);
+                Type::array(elem)
+            },
+            mutable,
+            span,
+        );
+        elem
+    }
+
+    #[test]
+    fn loop_break_should_carry_touched_roots_to_the_loop_join() {
+        let src = "fn main() {\n    let a = loop {\n        if c {\n            break v1[0] + 1\n        }\n        break 2.5\n    }\n    let b = loop {\n        if c {\n            break v2[0] + 1\n        }\n    }\n    if c {\n        break v3[0] + 1\n    }\n}\n";
+        let program = parse_ok(src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let ast::StmtKind::Let {
+            init: second_loop, ..
+        } = &main.body.stmts[1].kind
+        else {
+            panic!("the second statement should be `let`");
+        };
+        let span = Span::new(0, 1);
+        with_checker(src, |c| {
+            c.body.scopes.push(FxHashMap::default());
+            declare_open(c, "c", |_| Type::BOOL, false, span);
+            let any_v1 = declare_any_array(c, "v1", false, span);
+            let any_v2 = declare_any_array(c, "v2", false, span);
+            let any_v3 = declare_any_array(c, "v3", false, span);
+
+            // First loop fails if `take_touched` is deleted from `break_value`.
+            let first = ast::Block {
+                stmts: vec![main.body.stmts[0].clone()],
+                span: main.body.stmts[0].span,
+            };
+            drop(c.block(&first, Expectation::None));
+            assert!(
+                c.diagnostics.is_empty(),
+                "{:?}",
+                c.diagnostics
+                    .iter()
+                    .map(Diagnostic::code)
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(c.table.resolve(any_v1), Type::F64);
+
+            // Second loop uses an open `Required` target so `close_join` keeps `Int` open, and
+            // fails if `push_touched` is deleted from `loop_expr`.
+            let mark = c.table.enter_close();
+            let target = c.table.fresh(Kind::Any, span);
+            c.table.close_held(mark);
+            let checked = c.expr(second_loop, Expectation::Required(target, Origin::None));
+            assert!(checked.is_ok());
+            assert!(
+                c.diagnostics.is_empty(),
+                "{:?}",
+                c.diagnostics
+                    .iter()
+                    .map(Diagnostic::code)
+                    .collect::<Vec<_>>()
+            );
+            assert!(
+                c.table.closed_int(any_v2),
+                "loop_expr should close carried break entries at its join"
+            );
+
+            // Inside an open loop frame, `break` carries its touched root instead of closing it.
+            let frame = super::super::LoopFrame::new(
+                super::super::LoopKind::Loop,
+                span,
+                None,
+                Expectation::None,
+            );
+            c.body.loops.push(super::super::LoopContext::Body(frame));
+            let third = ast::Block {
+                stmts: vec![main.body.stmts[2].clone()],
+                span: main.body.stmts[2].span,
+            };
+            drop(c.block(&third, Expectation::None));
+            assert!(
+                !c.table.closed_int(any_v3),
+                "break statement should keep its local Int open until loop_expr finishes"
+            );
+            let Some(super::super::LoopContext::Body(frame)) = c.body.loops.pop() else {
+                panic!("the test loop frame should sit on the stack");
+            };
+            assert_ne!(
+                frame.touched,
+                Vec::<u32>::new(),
+                "break_value should carry touched roots on the loop frame"
+            );
+        });
+    }
+
+    #[test]
+    fn rollback_should_undo_take_touched_and_push_touched() {
+        let mut table = Table::default();
+        let setup = table.enter_close();
+        let a = table.fresh(Kind::Int, at(0));
+        let b = table.fresh(Kind::Int, at(1));
+        table.close_held(setup);
+        assert_eq!(table.touched, Vec::<u32>::new());
+
+        let mark = table.enter_close();
+        table.mark_local(a);
+        assert_eq!(table.touched.len(), 1);
+
+        let snap = table.snapshot();
+        let taken = table.take_touched(mark);
+        assert_eq!(taken.len(), 1);
+        assert_eq!(table.touched, Vec::<u32>::new());
+        table.mark_local(b);
+        table.push_touched(taken);
+        assert_eq!(table.touched.len(), 2);
+
+        table.rollback(snap);
+        assert_eq!(table.touched.len(), 1);
+        assert!(!table.holds_local(b));
+        table.close_held(mark);
+        assert!(table.closed_int(a));
+        assert!(!table.closed_int(b));
+        assert_eq!(table.touched, Vec::<u32>::new());
+
+        // Rollback of `push_touched` alone removes only the pushed entries.
+        let carry_mark = table.enter_close();
+        let c = table.fresh(Kind::Int, at(2));
+        table.mark_local(c);
+        let carried = table.take_touched(carry_mark);
+        assert_eq!(table.touched, Vec::<u32>::new());
+        let push_snap = table.snapshot();
+        table.push_touched(carried);
+        assert_ne!(table.touched, Vec::<u32>::new());
+        table.rollback(push_snap);
+        assert_eq!(table.touched, Vec::<u32>::new());
+        table.close_held(carry_mark);
+        assert!(!table.closed_int(c));
+    }
+
+    #[test]
+    fn joins_under_compound_open_required_types_should_keep_local_ints_open() {
+        let rows = [
+            (
+                "loop fill first",
+                "arr = loop { if c { break [v[0] + 1; 2] }; break [2.5; 2] }",
+                0u8,
+            ),
+            (
+                "loop float first",
+                "arr = loop { if c { break [2.5; 2] }; break [v[0] + 1; 2] }",
+                0,
+            ),
+            (
+                "if fill first",
+                "arr = if c { [v[0] + 1; 2] } else { [2.5; 2] }",
+                0,
+            ),
+            (
+                "if float first",
+                "arr = if c { [2.5; 2] } else { [v[0] + 1; 2] }",
+                0,
+            ),
+            (
+                "match fill first",
+                "arr = match k { 0 => [v[0] + 1; 2]; _ => [2.5; 2] }",
+                0,
+            ),
+            (
+                "match float first",
+                "arr = match k { 0 => [2.5; 2]; _ => [v[0] + 1; 2] }",
+                0,
+            ),
+            (
+                "nested array fill first",
+                "arr2 = [[v[0] + 1; 2], [2.5; 2]]",
+                1,
+            ),
+            (
+                "nested array float first",
+                "arr2 = [[2.5; 2], [v[0] + 1; 2]]",
+                1,
+            ),
+            (
+                "optional some fill first",
+                "opt = if c { Some([v[0] + 1; 2]) } else { Some([2.5; 2]) }",
+                2,
+            ),
+            (
+                "optional some float first",
+                "opt = if c { Some([2.5; 2]) } else { Some([v[0] + 1; 2]) }",
+                2,
+            ),
+        ];
+        let span = Span::new(0, 1);
+        for (label, stmt, shape) in rows {
+            let src = format!("fn main() {{\n    {stmt}\n}}\n");
+            let program = parse_ok(&src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            with_checker(&src, |c| {
+                c.body.scopes.push(FxHashMap::default());
+                declare_open(c, "c", |_| Type::BOOL, false, span);
+                declare_open(c, "k", |_| Type::I64, false, span);
+                let (mut any_v, mut any_target) = (Type::UNIT, Type::UNIT);
+                declare_open(
+                    c,
+                    "v",
+                    |t| {
+                        any_v = t.fresh(Kind::Any, span);
+                        Type::array(any_v)
+                    },
+                    true,
+                    span,
+                );
+                let (name, wrap): (&str, fn(Type) -> Type) = match shape {
+                    1 => ("arr2", |x| Type::array(Type::array(x))),
+                    2 => ("opt", |x| Type::optional(Type::array(x))),
+                    _ => ("arr", Type::array),
+                };
+                declare_open(
+                    c,
+                    name,
+                    |t| {
+                        any_target = t.fresh(Kind::Any, span);
+                        wrap(any_target)
+                    },
+                    true,
+                    span,
+                );
+                assert_eq!(c.table.touched, Vec::<u32>::new(), "{label}");
+
+                drop(c.block(&main.body, Expectation::None));
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert!(c.diagnostics.is_empty(), "{label}: {codes:?}");
+                assert_eq!(c.table.resolve(any_v), Type::F64, "{label}");
+                assert_eq!(c.table.resolve(any_target), Type::F64, "{label}");
+                assert_eq!(c.table.touched, Vec::<u32>::new(), "{label}");
+            });
+        }
+    }
+
+    #[test]
+    fn close_open_in_should_keep_local_variables_open_and_close_non_local_ones() {
+        let src = "struct Pair<A, B> {\n    a: A\n    b: B\n}\nfn main() {}\n";
+        let span = Span::new(0, 1);
+        with_checker(src, |c| {
+            let pair = tir::StructId(0);
+            let pair_of =
+                |a: Type, b: Type| Type::intern(TypeKind::Struct(pair, TypeArgs::intern(&[a, b])));
+
+            for expected in [Expectation::None, Expectation::Poisoned] {
+                let local_int = c.table.fresh(Kind::Int, span);
+                c.table.mark_local(local_int);
+                let local_any = c.table.fresh(Kind::Any, span);
+                c.table.mark_local(local_any);
+                let free_int = c.table.fresh(Kind::Int, span);
+                let free_any = c.table.fresh(Kind::Any, span);
+
+                // Pure local Int stays open.
+                let val = tir::Expr::new(ExprKind::Int(1), local_int, span);
+                let got = c
+                    .close_open_in(Ok(val), span, expected)
+                    .ok()
+                    .expect("local Int should stay open");
+                assert_eq!(got.ty, local_int);
+                assert!(c.table.resolve(local_int).holds_infer());
+
+                // Pure local Any stays open with no diagnostic; a poisoned context poisons it to
+                // suppress cascading E0050 while leaving it unbound.
+                let val = tir::Expr::new(ExprKind::None, Type::optional(local_any), span);
+                let got = c
+                    .close_open_in(Ok(val), span, expected)
+                    .ok()
+                    .expect("local Any should stay open");
+                assert_eq!(got.ty, Type::optional(local_any));
+                assert!(c.table.resolve(local_any).holds_infer());
+                assert_eq!(
+                    c.table.reported_open(local_any),
+                    expected == Expectation::Poisoned
+                );
+
+                // Mixed local Int and non-local Int closes only the non-local Int.
+                let mixed_int = pair_of(local_int, free_int);
+                let val = tir::Expr::new(ExprKind::Unit, mixed_int, span);
+                let got = c
+                    .close_open_in(Ok(val), span, expected)
+                    .ok()
+                    .expect("mixed Int should succeed");
+                assert_eq!(got.ty, pair_of(local_int, Type::I64));
+                assert!(c.table.resolve(local_int).holds_infer());
+
+                // Mixed local Any and non-local Any fails for the non-local root only.
+                let before = c.diagnostics.len();
+                let mixed_any = pair_of(local_any, free_any);
+                let val = tir::Expr::new(ExprKind::Unit, mixed_any, span);
+                assert!(c.close_open_in(Ok(val), span, expected).is_err());
+                assert!(c.table.resolve(local_any).holds_infer());
+                assert_eq!(
+                    c.table.reported_open(local_any),
+                    expected == Expectation::Poisoned
+                );
+                if expected == Expectation::None {
+                    assert_eq!(c.diagnostics.len(), before + 1);
+                    assert_eq!(
+                        c.diagnostics.iter().last().expect("error").code().as_str(),
+                        "E0050"
+                    );
+                } else {
+                    assert_eq!(c.diagnostics.len(), before);
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn close_join_should_keep_local_variables_open() {
+        let src = "struct Pair<A, B> {\n    a: A\n    b: B\n}\nfn main() {}\n";
+        let span = Span::new(0, 1);
+        with_checker(src, |c| {
+            let pair = tir::StructId(0);
+            let pair_of =
+                |a: Type, b: Type| Type::intern(TypeKind::Struct(pair, TypeArgs::intern(&[a, b])));
+
+            let local_int = c.table.fresh(Kind::Int, span);
+            c.table.mark_local(local_int);
+            let local_any = c.table.fresh(Kind::Any, span);
+            c.table.mark_local(local_any);
+            let free_int = c.table.fresh(Kind::Int, span);
+
+            let got = c
+                .close_join(local_int, (span, span), Expectation::None)
+                .ok()
+                .expect("local Int should stay open");
+            assert_eq!(got, local_int);
+            assert!(c.table.resolve(local_int).holds_infer());
+
+            let got = c
+                .close_join(Type::optional(local_any), (span, span), Expectation::None)
+                .ok()
+                .expect("local Any should stay open");
+            assert_eq!(got, Type::optional(local_any));
+
+            let mixed = pair_of(local_int, free_int);
+            let got = c
+                .close_join(mixed, (span, span), Expectation::None)
+                .ok()
+                .expect("mixed should close non-local Int");
+            assert_eq!(got, pair_of(local_int, Type::I64));
+            assert!(c.table.resolve(local_int).holds_infer());
+            assert_eq!(c.table.resolve(free_int), Type::I64);
+            assert!(c.diagnostics.is_empty());
+        });
+    }
+
+    #[test]
+    fn operator_closes_should_keep_open_local_int_open() {
+        let rows = [
+            ("arithmetic", "let _a = n + 1"),
+            ("comparison", "let _b = n > 5"),
+            ("equality", "let _c = n == 5"),
+            ("array equality", "let _d = [n] == [5]"),
+            ("optional equality", "let _e = Some(n) == Some(5)"),
+        ];
+        let span = Span::new(0, 1);
+        for (label, stmt) in rows {
+            let src = format!("fn main() {{\n    {stmt}\n    let b: u8 = n\n}}\n");
+            let program = parse_ok(&src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            with_checker(&src, |c| {
+                c.body.scopes.push(FxHashMap::default());
+                let mut local_n = Type::UNIT;
+                declare_open(
+                    c,
+                    "n",
+                    |t| {
+                        let mark = t.enter_close();
+                        local_n = t.fresh(Kind::Int, span);
+                        t.mark_local(local_n);
+                        t.close_held(mark);
+                        local_n
+                    },
+                    false,
+                    span,
+                );
+                drop(c.block(&main.body, Expectation::None));
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert!(c.diagnostics.is_empty(), "{label}: {codes:?}");
+                assert_eq!(c.table.resolve(local_n), Type::U8, "{label}");
+            });
+        }
+    }
+
+    #[test]
+    fn written_eq_conformance_should_dispatch_on_open_local_int() {
+        let rows = [
+            (
+                "exact written conformance",
+                "class Box<T> {\n    v: T\n}\n\
+                 extend Box<i64>: Eq {\n    fn eq(self, other: Box<i64>) -> bool {\n        self.v == other.v\n    }\n}\n",
+                "let _c = Box(v: n) == Box(v: 5)",
+                Type::I64,
+                None,
+            ),
+            (
+                "generic written conformance",
+                "class Box<T> {\n    v: T\n}\n\
+                 extend<T: Eq> Box<T>: Eq {\n    fn eq(self, other: Box<T>) -> bool {\n        self.v == other.v\n    }\n}\n",
+                "let _c = Box(v: n) == Box(v: 5)\n    let b: u8 = n",
+                Type::U8,
+                Some(Type::U8),
+            ),
+        ];
+        let span = Span::new(0, 1);
+        for (label, header, body, want_n, want_method_arg) in rows {
+            let main_src = format!("fn main() {{\n    {body}\n}}\n");
+            let program = parse_ok(&main_src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            super::super::tests::joins::with_params(header, "", |c, _| {
+                c.body.scopes.push(FxHashMap::default());
+                let mut local_n = Type::UNIT;
+                declare_open(
+                    c,
+                    "n",
+                    |t| {
+                        let mark = t.enter_close();
+                        local_n = t.fresh(Kind::Int, span);
+                        t.mark_local(local_n);
+                        t.close_held(mark);
+                        local_n
+                    },
+                    false,
+                    span,
+                );
+                let checked = c.block(&main.body, Expectation::None);
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert!(c.diagnostics.is_empty(), "{label}: {codes:?}");
+                assert_eq!(c.table.resolve(local_n), want_n, "{label}");
+                let tir_block = checked.ok().expect("block should check");
+                let Some(tir::Stmt::Let { init, .. }) = tir_block.stmts.first() else {
+                    panic!("{label}: first statement should be `let _c`");
+                };
+                let ExprKind::Call { types, .. } = init.kind else {
+                    panic!("{label}: written `==` should lower to `ExprKind::Call`");
+                };
+                match want_method_arg {
+                    Some(want_arg) => {
+                        assert_eq!(types.get().len(), 1, "{label}: expected one type argument");
+                        assert_eq!(c.table.resolve(types.get()[0]), want_arg, "{label}");
+                    }
+                    None => {
+                        assert!(
+                            types.get().is_empty(),
+                            "{label}: exact conformance takes no type arguments"
+                        );
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn operator_dispatch_should_settle_open_local_int_when_u8_lacks_same_dispatch() {
+        let rows = [
+            (
+                "generic conformance with i64-only bound",
+                "interface MyTrait {\n    fn tag(self) -> i64\n}\n\
+                 class Wrap<T> {\n    x: T\n}\n\
+                 extend Wrap<i64>: MyTrait {\n    fn tag(self) -> i64 { self.x }\n}\n\
+                 class Box<T> {\n    v: T\n}\n\
+                 extend<T: MyTrait> Box<T>: Eq {\n    fn eq(self, other: Box<T>) -> bool {\n        self.v.tag() == other.v.tag()\n    }\n}\n",
+                "let _c = Box(v: Wrap(x: n)) == Box(v: Wrap(x: 5))\n    let _b: u8 = n",
+            ),
+            (
+                "generated conformance with i64-only element",
+                "class Inner<T> {\n    x: T\n}\n\
+                 extend Inner<i64>: Eq {\n    fn eq(self, other: Inner<i64>) -> bool {\n        self.x == other.x\n    }\n}\n",
+                "let _c = [Inner(x: n)] == [Inner(x: 5)]\n    let _b: u8 = n",
+            ),
+            (
+                "separate exact conformances for i64 and u8",
+                "class Box<T> {\n    v: T\n}\n\
+                 extend Box<i64>: Eq {\n    fn eq(self, other: Box<i64>) -> bool {\n        self.v == other.v\n    }\n}\n\
+                 extend Box<u8>: Eq {\n    fn eq(self, other: Box<u8>) -> bool {\n        self.v == other.v\n    }\n}\n",
+                "let _c = Box(v: n) == Box(v: 5)\n    let _b: u8 = n",
+            ),
+        ];
+        let span = Span::new(0, 1);
+        for (label, decls, body) in rows {
+            let main_src = format!("fn main() {{\n    {body}\n}}\n");
+            let program = parse_ok(&main_src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("{label}: the program should start with `main`");
+            };
+            super::super::tests::joins::with_params(decls, "", |c, _| {
+                c.body.scopes.push(FxHashMap::default());
+                let mut local_n = Type::UNIT;
+                declare_open(
+                    c,
+                    "n",
+                    |t| {
+                        let mark = t.enter_close();
+                        local_n = t.fresh(Kind::Int, span);
+                        t.mark_local(local_n);
+                        t.close_held(mark);
+                        local_n
+                    },
+                    false,
+                    span,
+                );
+
+                drop(c.block(&main.body, Expectation::None));
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert_eq!(codes, vec![Code::Mismatch], "{label}");
+                assert!(
+                    c.table.first_conflict_in(local_n).is_some(),
+                    "{label}: disagreeing `u8` use should report S9 conflict on `n`"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn generic_closes_should_keep_open_locals_open_and_record_waits() {
+        #[derive(Clone, Copy)]
+        enum Expect {
+            Wait,
+            LocalN(Type),
+            LocalV(Type),
+        }
+        let header = "struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
+            fn id<T>(x: T) -> T { x }\n\
+            fn ignore<T>(_x: T) -> i64 { 0 }\n\
+            fn len_of<T>(xs: [T]) -> i64 { xs.len() }\n\
+            fn pair<T>(a: T, _b: T) -> T { a }\n\
+            fn keep_pair<A, B>(_x: A, _y: B, _p: Pair<A, B>) -> i64 { 0 }\n";
+        let rows = [
+            (
+                "ignore required",
+                "let m: i64 = ignore(n)\n    let b: u8 = n",
+                Expect::LocalN(Type::U8),
+            ),
+            (
+                "ignore member",
+                "let _xs = [ignore(n), 1]\n    let b: u8 = n",
+                Expect::LocalN(Type::U8),
+            ),
+            (
+                "len_of required",
+                "let m: i64 = len_of(v)\n    v.push(1)",
+                Expect::LocalV(Type::I64),
+            ),
+            (
+                "len_of member",
+                "let _xs = [len_of(v), 1]\n    v.push(1)",
+                Expect::LocalV(Type::I64),
+            ),
+            (
+                "late join",
+                "let _z = pair(n, if c { 3 } else { 4 })\n    let b: u8 = n",
+                Expect::LocalN(Type::U8),
+            ),
+            (
+                "late argument with local int",
+                "let _z = keep_pair(n, 1, if c { Pair(a: 2, b: 3) } else { Pair(a: 4, b: 5) })\n    let b: u8 = n",
+                Expect::LocalN(Type::U8),
+            ),
+            ("id none records wait", "id(v)", Expect::Wait),
+        ];
+        let span = Span::new(0, 1);
+        for (label, body, expect) in rows {
+            let main_src = format!("fn main() {{\n    {body}\n}}\n");
+            let program = parse_ok(&main_src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            super::super::tests::joins::with_params(header, "", |c, _| {
+                c.body.scopes.push(FxHashMap::default());
+                declare_open(c, "c", |_| Type::BOOL, false, span);
+                let mut local_n = Type::UNIT;
+                declare_open(
+                    c,
+                    "n",
+                    |t| {
+                        let mark = t.enter_close();
+                        local_n = t.fresh(Kind::Int, span);
+                        t.mark_local(local_n);
+                        t.close_held(mark);
+                        local_n
+                    },
+                    false,
+                    span,
+                );
+                let mut local_v = Type::UNIT;
+                declare_open(
+                    c,
+                    "v",
+                    |t| {
+                        local_v = t.fresh(Kind::Any, span);
+                        Type::array(local_v)
+                    },
+                    true,
+                    span,
+                );
+                drop(c.block(&main.body, Expectation::None));
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert!(c.diagnostics.is_empty(), "{label}: {codes:?}");
+                match expect {
+                    Expect::Wait => {
+                        assert!(
+                            !c.table_state.waits.is_empty(),
+                            "{label}: wait should be recorded"
+                        );
+                        assert!(c.table.resolve(local_v).holds_infer(), "{label}");
+                    }
+                    Expect::LocalN(want) => {
+                        assert_eq!(c.table.resolve(local_n), want, "{label}");
+                    }
+                    Expect::LocalV(want) => {
+                        assert_eq!(c.table.default_open(local_v), want, "{label}");
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn close_call_should_not_cascade_or_poison_local_on_mixed_roots() {
+        let header = "struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
+            fn make_pair<U, V, W>(a: U, b: V, _c: W) -> Pair<U, V> {\n    Pair(a: a, b: b)\n}\n\
+            fn outer<T>(_x: T) -> i64 {\n    0\n}\n";
+        let rows = [
+            (
+                "nested mixed with poisoned non-local",
+                "let _r = outer(make_pair(v, None, None))",
+            ),
+            (
+                "direct mixed non-member close",
+                "let _r = outer(Pair(a: v, b: None))",
+            ),
+        ];
+        let span = Span::new(0, 1);
+        for (label, body) in rows {
+            let main_src = format!("fn main() {{\n    {body}\n}}\n");
+            let program = parse_ok(&main_src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            super::super::tests::joins::with_params(header, "", |c, _| {
+                c.body.scopes.push(FxHashMap::default());
+                let mut local_v = Type::UNIT;
+                declare_open(
+                    c,
+                    "v",
+                    |t| {
+                        local_v = t.fresh(Kind::Any, span);
+                        Type::array(local_v)
+                    },
+                    true,
+                    span,
+                );
+                drop(c.block(&main.body, Expectation::None));
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert_eq!(codes, [Code::CannotInfer], "{label}: {codes:?}");
+                assert!(
+                    !c.table.reported_open(local_v),
+                    "{label}: local root should stay unpoisoned"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn open_waits_should_leave_local_roots_unpoisoned_and_quiet() {
+        let header = "class Pair<A, B> {\n    a: A\n    b: B\n}\n\
+            fn id<T>(x: T) -> T {\n    x\n}\n";
+        let span = Span::new(0, 1);
+        let run = |body: &str, check: &dyn Fn(&Checker<'_>, Type)| {
+            let main_src = format!("fn main() {{\n    {body}\n}}\n");
+            let program = parse_ok(&main_src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            super::super::tests::joins::with_params(header, "", |c, _| {
+                c.body.scopes.push(FxHashMap::default());
+                declare_open(c, "c", |_| Type::BOOL, false, span);
+                let mut local_v = Type::UNIT;
+                declare_open(
+                    c,
+                    "v",
+                    |t| {
+                        local_v = t.fresh(Kind::Any, span);
+                        Type::array(local_v)
+                    },
+                    true,
+                    span,
+                );
+                drop(c.block(&main.body, Expectation::None));
+                check(c, local_v);
+            });
+        };
+
+        // `open_waits` reports the mixed wait and keeps the local root unpoisoned.
+        run(
+            "let _ = if c { id(Pair(a: v, b: None)) } else { Pair(a: v, b: None) }",
+            &|c, local_v| {
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert_eq!(codes, [Code::CannotInfer], "open_waits mixed: {codes:?}");
+                assert!(
+                    !c.table.reported_open(local_v),
+                    "open_waits mixed: local root should stay unpoisoned"
+                );
+            },
+        );
+
+        // `close_open_in` does not report a recorded wait on a local root.
+        run("if c { id(v) } else { v }", &|c, local_v| {
+            let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert!(codes.is_empty(), "open_waits local only: {codes:?}");
+            assert!(
+                !c.table_state.waits.is_empty(),
+                "open_waits local only: wait stays"
+            );
+            assert!(
+                !c.table.reported_open(local_v),
+                "open_waits local only: local root should stay unpoisoned"
+            );
+        });
+    }
+
+    #[test]
+    fn report_waiting_calls_should_leave_local_roots_unpoisoned() {
+        let header = "class Box<T> {\n    v: T\n}\n\
+            class Pair<A, B> {\n    a: A\n    b: B\n}\n\
+            fn mk<A, B>(a: A, b: B) -> Box<Pair<A, B>> {\n    Box(v: Pair(a: a, b: b))\n}\n\
+            fn take_box<X>(_b: Box<X>) -> i64 {\n    0\n}\n";
+        let main_src = "fn main() {\n    let _r = take_box(mk(v, None))\n}\n";
+        let program = parse_ok(main_src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let span = Span::new(0, 1);
+        super::super::tests::joins::with_params(header, "", |c, _| {
+            c.body.scopes.push(FxHashMap::default());
+            let mut local_v = Type::UNIT;
+            declare_open(
+                c,
+                "v",
+                |t| {
+                    local_v = t.fresh(Kind::Any, span);
+                    Type::array(local_v)
+                },
+                true,
+                span,
+            );
+            drop(c.block(&main.body, Expectation::None));
+            let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert_eq!(
+                codes,
+                [Code::CannotInfer],
+                "report_waiting_calls mixed: {codes:?}"
+            );
+            assert!(
+                !c.table.reported_open(local_v),
+                "report_waiting_calls mixed: local root should stay unpoisoned"
+            );
+        });
+    }
+
+    #[test]
+    fn report_waiting_calls_should_ignore_local_only_waits() {
+        let header = "class Pair<A, B> {\n    a: A\n    b: B\n}\n\
+            fn id<T>(x: T) -> T {\n    x\n}\n\
+            fn take_two<X, Y>(_a: X, _b: Y) -> i64 {\n    0\n}\n";
+        let main_src = "fn main() {\n    let _r = take_two(id(x: v), Pair(a: v, b: None))\n}\n";
+        let program = parse_ok(main_src);
+        let Some(ast::Item::Function(main)) = program.items.first() else {
+            panic!("the program should start with `main`");
+        };
+        let span = Span::new(0, 1);
+        super::super::tests::joins::with_params(header, "", |c, _| {
+            c.body.scopes.push(FxHashMap::default());
+            let mut local_v = Type::UNIT;
+            declare_open(
+                c,
+                "v",
+                |t| {
+                    local_v = t.fresh(Kind::Any, span);
+                    Type::array(local_v)
+                },
+                true,
+                span,
+            );
+            drop(c.block(&main.body, Expectation::None));
+            let e0050: Vec<_> = c
+                .diagnostics
+                .iter()
+                .filter(|d| d.code() == Code::CannotInfer)
+                .collect();
+            assert_eq!(e0050.len(), 1, "report_waiting_calls local wait: {e0050:?}");
+            assert_eq!(
+                e0050[0].span(),
+                nth(main_src, "take_two", 0),
+                "report_waiting_calls should blame `take_two`, not local-only `id`"
+            );
+            assert!(
+                !c.table.reported_open(local_v),
+                "report_waiting_calls local wait: local root should stay unpoisoned"
+            );
+        });
+    }
+
+    #[test]
+    fn unify_use_should_return_conflict_when_variable_disagrees() {
+        let mut table = Table::default();
+        let var = table.fresh(Kind::Int, at(0));
+        table.mark_local(var);
+        let mark = table.enter_close();
+        let other = table.fresh(Kind::Int, at(1));
+        assert!(table.unify(var, other).is_some());
+        table.close_held(mark);
+        let use_at = at(10);
+        let err = table
+            .unify_use(var, Type::F64, use_at)
+            .expect_err("a closed Int should not unify with f64");
+        let conflict = err.expect("disagreement on a variable should produce UseConflict");
+        assert_eq!(conflict.at, use_at);
+        assert_eq!(conflict.ty, Type::F64);
+        assert!(
+            matches!(table.shallow(var).kind(), TypeKind::Infer(root) if root == conflict.var),
+            "conflict var should be the open root"
+        );
+        // Once bound to `u8`, a later use wanting `i64` also returns `UseConflict`.
+        assert!(table.unify_use(var, Type::U8, at(15)).is_ok());
+        let second_at = at(20);
+        let err = table
+            .unify_use(var, Type::I64, second_at)
+            .expect_err("a bound variable should not unify with a different type");
+        let conflict = err.expect("disagreement on a bound variable should produce UseConflict");
+        assert_eq!(conflict.at, second_at);
+        assert_eq!(conflict.ty, Type::I64);
+        // Two concrete types disagree without a variable.
+        assert_eq!(table.unify_use(Type::I64, Type::STRING, at(30)), Err(None));
+    }
+
+    #[test]
+    fn unify_use_should_report_conflict_for_compound_bound_and_open_literal() {
+        let mut table = Table::default();
+        // Compound bound type `[Int]` vs `string` keeps `UseConflict` on the bound local.
+        let local_v = table.fresh(Kind::Any, at(0));
+        table.mark_local(local_v);
+        let elem = table.fresh(Kind::Int, at(1));
+        assert!(table.unify_use(local_v, Type::array(elem), at(2)).is_ok());
+        let TypeKind::Infer(v_id) = local_v.kind() else {
+            panic!("`local_v` should be an inference variable");
+        };
+        let v_root = InferId(table.find(v_id.0));
+        let conflict = table
+            .unify_use(local_v, Type::STRING, at(10))
+            .expect_err("`[Int]` should not unify with `string`")
+            .expect("compound bound mismatch should produce UseConflict");
+        assert_eq!(conflict.var, v_root);
+        assert_eq!(conflict.at, at(10));
+        assert_eq!(conflict.ty, Type::STRING);
+
+        // S9 shape: local bound to `string` vs non-local open `Int` attributes conflict to local.
+        let local_x = table.fresh(Kind::Any, at(15));
+        table.mark_local(local_x);
+        assert!(table.unify_use(local_x, Type::STRING, at(16)).is_ok());
+        let TypeKind::Infer(x_id) = local_x.kind() else {
+            panic!("`local_x` should be an inference variable");
+        };
+        let x_root = InferId(table.find(x_id.0));
+        let lit = table.fresh(Kind::Int, at(20));
+
+        let lr = table
+            .unify_use(local_x, lit, at(21))
+            .expect_err("bound local `string` should not unify with open `Int`")
+            .expect("S9 mismatch (local left) should produce UseConflict");
+        assert_eq!(lr.var, x_root);
+        assert_eq!(lr.at, at(21));
+        assert_eq!(lr.ty, lit);
+
+        let rl = table
+            .unify_use(lit, local_x, at(22))
+            .expect_err("open `Int` should not unify with bound local `string`")
+            .expect("S9 mismatch (local right) should produce UseConflict");
+        assert_eq!(rl.var, x_root);
+        assert_eq!(rl.at, at(22));
+        assert_eq!(rl.ty, lit);
+    }
+
+    #[test]
+    fn unify_use_should_preserve_enclosing_conflict_for_nested_compound_bound() {
+        let two = |a: Type, b: Type| {
+            Type::intern(TypeKind::Struct(
+                tir::StructId(0),
+                TypeArgs::intern(&[a, b]),
+            ))
+        };
+        let root_of = |table: &Table, ty: Type| {
+            let TypeKind::Infer(id) = ty.kind() else {
+                panic!("expected an inference variable");
+            };
+            InferId(table.find(id.0))
+        };
+
+        // `local_v` bound to `Two<?int, string>` vs `Two<?int2, bool>` blames `local_v`.
+        let mut table = Table::default();
+        let local_v = table.fresh(Kind::Any, at(0));
+        table.mark_local(local_v);
+        let int1 = table.fresh(Kind::Int, at(1));
+        assert!(
+            table
+                .unify_use(local_v, two(int1, Type::STRING), at(2))
+                .is_ok()
+        );
+        let v_root = root_of(&table, local_v);
+        let int2 = table.fresh(Kind::Int, at(3));
+        let rhs = two(int2, Type::BOOL);
+        let conflict = table
+            .unify_use(local_v, rhs, at(10))
+            .expect_err("`Two<?int, string>` should not unify with `Two<?int2, bool>`")
+            .expect("nested concrete mismatch inside bound local should produce UseConflict");
+        assert_eq!(conflict.var, v_root);
+        assert_eq!(conflict.at, at(10));
+        assert_eq!(conflict.ty, rhs);
+
+        // `local_v` bound to `[?int]` vs `[string]` blames `local_v` with `[string]`.
+        let mut table = Table::default();
+        let local_v = table.fresh(Kind::Any, at(0));
+        table.mark_local(local_v);
+        let elem = table.fresh(Kind::Int, at(1));
+        assert!(table.unify_use(local_v, Type::array(elem), at(2)).is_ok());
+        let v_root = root_of(&table, local_v);
+        let want = Type::array(Type::STRING);
+        let conflict = table
+            .unify_use(local_v, want, at(11))
+            .expect_err("`[?int]` should not unify with `[string]`")
+            .expect("mismatch inside `[?int]` should blame `local_v`");
+        assert_eq!(conflict.var, v_root);
+        assert_eq!(conflict.at, at(11));
+        assert_eq!(conflict.ty, want);
+
+        // `local_v` bound to `[?int]` vs `[[string]]` blames `local_v` with `[[string]]`.
+        let want_nested = Type::array(Type::array(Type::STRING));
+        let conflict = table
+            .unify_use(local_v, want_nested, at(12))
+            .expect_err("`[?int]` should not unify with `[[string]]`")
+            .expect("mismatch inside `[?int]` vs `[[string]]` should blame `local_v`");
+        assert_eq!(conflict.var, v_root);
+        assert_eq!(conflict.at, at(12));
+        assert_eq!(conflict.ty, want_nested);
+
+        // `Two<i64, local_v>` (with `local_v = i64`) vs `Two<i64, string>` blames `local_v`.
+        let mut table = Table::default();
+        let local_v = table.fresh(Kind::Any, at(0));
+        table.mark_local(local_v);
+        assert!(table.unify_use(local_v, Type::I64, at(1)).is_ok());
+        let v_root = root_of(&table, local_v);
+        let conflict = table
+            .unify_use(
+                two(Type::I64, local_v),
+                two(Type::I64, Type::STRING),
+                at(13),
+            )
+            .expect_err("`Two<i64, local_v>` should not unify with `Two<i64, string>`")
+            .expect("inner bound local mismatch should produce UseConflict");
+        assert_eq!(conflict.var, v_root);
+        assert_eq!(conflict.at, at(13));
+        assert_eq!(conflict.ty, Type::STRING);
+
+        // `local_v` bound to `string?` vs `?int?` blames `local_v` with `?int?`.
+        let mut table = Table::default();
+        let local_v = table.fresh(Kind::Any, at(0));
+        table.mark_local(local_v);
+        assert!(
+            table
+                .unify_use(local_v, Type::optional(Type::STRING), at(1))
+                .is_ok()
+        );
+        let v_root = root_of(&table, local_v);
+        let lit = table.fresh(Kind::Int, at(2));
+        let opt_lit = Type::optional(lit);
+        let conflict = table
+            .unify_use(local_v, opt_lit, at(14))
+            .expect_err("`string?` should not unify with `?int?`")
+            .expect("mismatch inside `Optional` bound local should blame `local_v`");
+        assert_eq!(conflict.var, v_root);
+        assert_eq!(conflict.at, at(14));
+        assert_eq!(conflict.ty, opt_lit);
+
+        // Non-local concrete `Two<i64, string>` vs `Two<i64, bool>` produces `Err(None)`.
+        assert_eq!(
+            table.unify_use(
+                two(Type::I64, Type::STRING),
+                two(Type::I64, Type::BOOL),
+                at(15)
+            ),
+            Err(None)
+        );
+    }
+
+    #[test]
+    fn rollback_should_undo_owner_use_spans_and_conflict() {
+        let mut table = Table::default();
+        let x = table.fresh(Kind::Any, at(0));
+        let TypeKind::Infer(id) = table.resolve(x).kind() else {
+            panic!("fresh variable should resolve to `Infer`");
+        };
+        let root_x = id.0;
+        let sym_x = Symbol::intern("x");
+        let sym_early = Symbol::intern("a");
+
+        // Register owner inside snapshot and roll back.
+        let s1 = table.snapshot();
+        table.register_local(Type::optional(x), sym_x, at(10));
+        assert_eq!(table.root_owner(root_x).map(|o| o.name), Some(sym_x));
+        table.rollback(s1);
+        assert_eq!(table.root_owner(root_x), None);
+
+        // Register `x` permanently, then union with earlier `a`, set int_use, bind, and
+        // conflict inside a snapshot, then roll back cleanly.
+        table.register_local(Type::optional(x), sym_x, at(10));
+        let a = table.fresh(Kind::Any, at(1));
+        table.register_local(Type::optional(a), sym_early, at(2));
+        let s2 = table.snapshot();
+        assert!(table.unify_use(x, a, at(11)).is_ok());
+        assert_eq!(table.root_owner(root_x).map(|o| o.name), Some(sym_early));
+        let lit = table.fresh(Kind::Int, at(12));
+        assert!(table.unify_use(x, lit, at(12)).is_ok());
+        assert_eq!(table.root_first_use(root_x), Some(at(12)));
+        assert!(table.unify_use(x, Type::U8, at(14)).is_ok());
+        assert_eq!(table.root_first_use(root_x), Some(at(14)));
+        table.set_conflict(root_x, 0);
+        assert_eq!(table.root_conflict(root_x), Some(0));
+        assert!(table.resolve(x).holds_infer());
+        table.rollback(s2);
+
+        assert_eq!(table.root_owner(root_x).map(|o| o.name), Some(sym_x));
+        assert_eq!(table.root_first_use(root_x), None);
+        assert_eq!(table.root_conflict(root_x), None);
+        assert!(table.unify_use(x, Type::STRING, at(20)).is_ok());
+        assert_eq!(table.resolve(x), Type::STRING);
+        assert_eq!(table.root_first_use(root_x), Some(at(20)));
+    }
+
+    #[test]
+    fn register_local_should_walk_local_array_chain_linearly() {
+        let measure = |n: usize| {
+            let mut table = Table::default();
+            let first = table.fresh(Kind::Int, at(0));
+            let TypeKind::Infer(first_id) = first.kind() else {
+                panic!("fresh variable should be an inference variable");
+            };
+            let sym0 = Symbol::intern("x0");
+            MARK_LOCAL_STEPS.set(0);
+            WALKED.set(0);
+            let mut ty = first;
+            table.register_local(ty, sym0, at(1));
+            for i in 1..=n {
+                ty = Type::array(ty);
+                let sym = Symbol::intern(&format!("x{i}"));
+                table.register_local(ty, sym, at(i + 1));
+            }
+            assert_eq!(table.root_owner(first_id.0).map(|o| o.name), Some(sym0));
+            MARK_LOCAL_STEPS.get() + WALKED.get()
+        };
+        let (a, b, c) = (measure(40), measure(80), measure(120));
+        crate::mir::tests::assert_near_linear_for("register_local steps: ", a, b, c);
+    }
+
+    #[test]
+    fn substitute_root_should_visit_shared_dag_linearly() {
+        let pair = |a: Type, b: Type| {
+            Type::intern(TypeKind::Struct(
+                tir::StructId(0),
+                TypeArgs::intern(&[a, b]),
+            ))
+        };
+        let measure = |depth: usize| {
+            let mut table = Table::default();
+            let leaf = table.fresh(Kind::Any, at(0));
+            let TypeKind::Infer(id) = leaf.kind() else {
+                panic!("fresh variable should be an inference variable");
+            };
+            let mut dag = leaf;
+            for _ in 0..depth {
+                dag = pair(dag, dag);
+            }
+            SUBSTITUTE_ROOT_STEPS.set(0);
+            let out = table.substitute_root(dag, id.0, Type::STRING);
+            assert!(!out.holds_infer());
+            SUBSTITUTE_ROOT_STEPS.get()
+        };
+        let (a, b, c) = (measure(8), measure(12), measure(16));
+        crate::mir::tests::assert_near_linear_for("substitute_root DAG steps: ", a, b, c);
+    }
+
+    #[test]
+    fn find_mismatch_var_should_visit_shared_dag_linearly() {
+        let pair = |a: Type, b: Type| {
+            Type::intern(TypeKind::Struct(
+                tir::StructId(0),
+                TypeArgs::intern(&[a, b]),
+            ))
+        };
+        let measure = |depth: usize| {
+            let mut table = Table::default();
+            let leaf = table.fresh(Kind::Any, at(0));
+            table.register_local(leaf, Symbol::intern("p"), at(1));
+            assert!(table.unify_use(leaf, Type::I64, at(2)).is_ok());
+            let mut dag_a = leaf;
+            let mut dag_b = Type::I64;
+            for _ in 0..depth {
+                dag_a = pair(dag_a, dag_a);
+                dag_b = pair(dag_b, dag_b);
+            }
+            FIND_MISMATCH_STEPS.set(0);
+            assert_eq!(table.find_mismatch_var(dag_a, dag_b), None);
+            FIND_MISMATCH_STEPS.get()
+        };
+        let (a, b, c) = (measure(8), measure(12), measure(16));
+        crate::mir::tests::assert_near_linear_for("find_mismatch_var DAG steps: ", a, b, c);
+    }
+
+    #[test]
+    fn find_mismatch_var_should_find_local_root_inside_assoc_type() {
+        let assoc = |base: Type, arg: Type| {
+            Type::intern(TypeKind::Assoc(
+                base,
+                tir::InterfaceId(0),
+                TypeArgs::intern(&[arg]),
+                0,
+            ))
+        };
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(0));
+        let b = table.fresh(Kind::Any, at(1));
+        let TypeKind::Infer(id_a) = a.kind() else {
+            panic!("fresh variable should be an inference variable");
+        };
+        let TypeKind::Infer(id_b) = b.kind() else {
+            panic!("fresh variable should be an inference variable");
+        };
+        table.register_local(a, Symbol::intern("a"), at(2));
+        table.register_local(b, Symbol::intern("b"), at(3));
+        assert!(table.unify_use(a, Type::STRING, at(4)).is_ok());
+        assert!(table.unify_use(b, Type::STRING, at(5)).is_ok());
+
+        assert_eq!(
+            table.find_mismatch_var(assoc(a, Type::I64), assoc(Type::BOOL, Type::I64)),
+            Some((id_a.0, Type::BOOL))
+        );
+        assert_eq!(
+            table.find_mismatch_var(assoc(Type::I64, b), assoc(Type::I64, Type::BOOL)),
+            Some((id_b.0, Type::BOOL))
+        );
+    }
+
+    #[test]
+    fn root_first_use_should_keep_int_use_when_bound_to_default_i64() {
+        let mut table = Table::default();
+        let x = table.fresh(Kind::Any, at(0));
+        let TypeKind::Infer(id_x) = x.kind() else {
+            panic!("fresh variable should be an inference variable");
+        };
+        let lit_x = table.fresh(Kind::Int, at(12));
+        assert!(table.unify_use(x, lit_x, at(12)).is_ok());
+        assert_eq!(table.root_first_use(id_x.0), Some(at(12)));
+        assert!(table.unify_use(x, Type::I64, at(14)).is_ok());
+        assert_eq!(table.root_first_use(id_x.0), Some(at(12)));
+
+        let y = table.fresh(Kind::Any, at(20));
+        let TypeKind::Infer(id_y) = y.kind() else {
+            panic!("fresh variable should be an inference variable");
+        };
+        let lit_y = table.fresh(Kind::Int, at(22));
+        assert!(table.unify_use(y, lit_y, at(22)).is_ok());
+        assert!(table.unify_use(y, Type::U8, at(24)).is_ok());
+        assert_eq!(table.root_first_use(id_y.0), Some(at(24)));
+    }
+
+    #[test]
+    fn register_local_should_keep_earliest_owner_through_aliases_and_containers() {
+        let mut table = Table::default();
+        let x = table.fresh(Kind::Any, at(0));
+        let TypeKind::Infer(id) = x.kind() else {
+            panic!("fresh variable should be an inference variable");
+        };
+        let opt = Type::optional(x);
+        let sym_a = Symbol::intern("a");
+        let sym_b = Symbol::intern("b");
+        let sym_c = Symbol::intern("c");
+        table.register_local(opt, sym_a, at(10));
+        table.register_local(opt, sym_b, at(20));
+        table.register_local(Type::array(opt), sym_c, at(30));
+        assert_eq!(table.root_owner(id.0).map(|o| o.name), Some(sym_a));
+    }
+
+    #[test]
+    fn reverse_bind_should_walk_nested_locals_linearly() {
+        let measure = |n: usize| {
+            let mut table = Table::default();
+            let mut receivers = Vec::with_capacity(n);
+            for i in 0..n {
+                let r = table.fresh(Kind::Any, at(i));
+                let sym = Symbol::intern(&format!("r{i}"));
+                table.register_local(Type::optional(r), sym, at(i));
+                receivers.push(r);
+            }
+            let first = table.fresh(Kind::Int, at(n));
+            let mut chain = Type::array(first);
+            table.register_local(chain, Symbol::intern("x0"), at(n));
+            for i in 1..n {
+                chain = Type::array(chain);
+                table.register_local(chain, Symbol::intern(&format!("x{i}")), at(n + i));
+            }
+            MARK_LOCAL_ENTRIES.set(0);
+            MARK_LOCAL_STEPS.set(0);
+            for (i, &r) in receivers.iter().enumerate().rev() {
+                assert!(table.unify_use(r, chain, at(2 * n + i)).is_ok());
+            }
+            MARK_LOCAL_ENTRIES.get() + MARK_LOCAL_STEPS.get()
+        };
+        let (a, b, c) = (measure(40), measure(80), measure(120));
+        crate::mir::tests::assert_near_linear_for("reverse bind steps: ", a, b, c);
+    }
+
+    #[test]
+    fn find_occurs_var_should_detect_cyclic_unification() {
+        let mut table = Table::default();
+        let elem = table.fresh(Kind::Any, at(0));
+        let arr = Type::array(elem);
+        table.register_local(arr, Symbol::intern("v"), at(0));
+        let err = table
+            .unify_use(elem, arr, at(10))
+            .expect_err("self-containing array should fail occurs check")
+            .expect("occurs check should produce UseConflict");
+        assert_eq!(err.at, at(10));
+        assert_eq!(err.ty, arr);
+        assert_eq!(table.find_occurs_var(elem, arr), Some(err.var.0));
+        assert_eq!(
+            table.find_occurs_var(arr, Type::array(arr)),
+            Some(err.var.0)
+        );
+    }
+
+    #[test]
+    fn rollback_should_undo_mark_reported() {
+        let mut table = Table::default();
+        let elem = table.fresh(Kind::Any, at(0));
+        table.register_local(Type::array(elem), Symbol::intern("v"), at(0));
+        assert!(!table.reported_open(elem));
+        assert!(table.holds_local_any(elem));
+
+        let snap = table.snapshot();
+        table.mark_reported(elem);
+        assert!(table.reported_open(elem));
+        assert!(!table.holds_local_any(elem));
+        table.rollback(snap);
+
+        assert!(!table.reported_open(elem));
+        assert!(table.holds_local_any(elem));
+    }
+
+    #[test]
+    fn rollback_should_undo_reported_propagated_through_bind() {
+        let mut table = Table::default();
+        let outer = table.fresh(Kind::Any, at(0));
+        let inner = table.fresh(Kind::Any, at(1));
+        table.register_local(Type::array(outer), Symbol::intern("v"), at(0));
+        table.mark_reported(outer);
+        assert!(table.reported_open(outer));
+        assert!(!table.reported_open(inner));
+
+        let snap = table.snapshot();
+        assert!(table.unify_use(outer, Type::array(inner), at(2)).is_ok());
+        assert!(table.reported_open(inner));
+        table.rollback(snap);
+
+        assert!(!table.reported_open(inner));
+        assert!(table.reported_open(outer));
+    }
+
+    #[test]
+    fn rollback_should_undo_earliest_literal() {
+        let mut table = Table::default();
+        let mark = table.enter_close();
+        let local = table.fresh(Kind::Int, at(10));
+        table.register_local(local, Symbol::intern("n"), at(10));
+        table.close_held(mark);
+        assert_eq!(table.closed_int_literal(local), None);
+
+        // Adding a literal inside a snapshot restores `None` on rollback.
+        let s1 = table.snapshot();
+        table.literal(local, literal(at(20), 5));
+        assert_eq!(
+            table.closed_int_literal(local).map(|c| c.span),
+            Some(at(20))
+        );
+        table.rollback(s1);
+        assert_eq!(table.closed_int_literal(local), None);
+
+        // Adding an earlier literal on the same root restores the previous one on rollback.
+        table.literal(local, literal(at(20), 5));
+        let s2 = table.snapshot();
+        table.literal(local, literal(at(5), 1));
+        assert_eq!(table.closed_int_literal(local).map(|c| c.span), Some(at(5)));
+        table.rollback(s2);
+        assert_eq!(
+            table.closed_int_literal(local).map(|c| c.span),
+            Some(at(20))
+        );
+
+        // Unioning with a root that holds an earlier literal restores the old earliest on rollback.
+        let other = table.fresh(Kind::Int, at(2));
+        table.literal(other, literal(at(2), 9));
+        let s3 = table.snapshot();
+        assert!(table.unify(local, other).is_some());
+        assert_eq!(table.closed_int_literal(local).map(|c| c.span), Some(at(2)));
+        table.rollback(s3);
+        assert_eq!(
+            table.closed_int_literal(local).map(|c| c.span),
+            Some(at(20))
+        );
     }
 }

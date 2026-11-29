@@ -9,7 +9,7 @@
 
 use std::cell::Cell;
 
-use super::Kind;
+use super::{Kind, LiteralCheck};
 use crate::tir::Type;
 
 /// What is known of the set of variables that one root stands for.
@@ -19,10 +19,16 @@ pub(super) struct Root {
     pub(super) size: u32,
     pub(super) kind: Kind,
     pub(super) bound: Option<Type>,
+    /// A local without a written type holds this set.
+    pub(super) of_local: bool,
     /// A failed use reached the set: it reports nothing more.
     pub(super) poisoned: bool,
     /// `write_back` has dealt with the set.
     pub(super) reported: bool,
+    /// Index into `TableState::use_conflicts` after uses of this root disagreed.
+    pub(super) conflict: Option<u32>,
+    /// Earliest integer literal attached to this set in source order, if any.
+    pub(super) earliest_literal: Option<LiteralCheck>,
 }
 
 #[derive(Default)]
@@ -48,8 +54,11 @@ impl Sets {
             size: 1,
             kind,
             bound: None,
+            of_local: false,
             poisoned: false,
             reported: false,
+            conflict: None,
+            earliest_literal: None,
         });
         self.stamps.push();
         id

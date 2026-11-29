@@ -272,81 +272,117 @@ impl Checker<'_> {
         });
         // A left-out `Some` that failed makes a join with no required type optional.
         let left_some = members.iter().any(|member| is_failed_some(&*member.value));
-        let joined = match self.join_members(members, hole, fixed, required.map(|(ty, _)| ty)) {
-            Ok(Joined::Typed(ty)) => {
-                for (i, member) in members.iter_mut().enumerate() {
-                    let target = target(member.at, hole, ty);
-                    self.settle_member(member, target, fixed == Some(i));
-                }
-                self.settle_held(Some(site.heading.whole), &mut |at, value| {
-                    for member in members.iter_mut() {
-                        if let Ok(e) = &mut *member.value
-                            && put_back(e, at, value, false)
-                        {
-                            return;
+        let (joined, taken) =
+            match self.join_members(members, hole, fixed, required.map(|(ty, _)| ty)) {
+                Ok(Joined::Typed(ty)) => {
+                    let bringer = required
+                        .is_none()
+                        .then(|| self.join_bringer_span(members))
+                        .flatten();
+                    for (i, member) in members.iter_mut().enumerate() {
+                        let target = target(member.at, hole, ty);
+                        let at = bringer.unwrap_or_else(|| member_value_span(member));
+                        self.settle_member(member, target, fixed == Some(i), at);
+                    }
+                    self.settle_held(Some(site.heading.whole), &mut |at, value| {
+                        for member in members.iter_mut() {
+                            if let Ok(e) = &mut *member.value
+                                && put_back(e, at, value, false)
+                            {
+                                return;
+                            }
                         }
-                    }
-                });
-                let ty = self.table.resolve(ty);
-                match left_out {
-                    Some(reported) if left_some && required.is_none() => {
-                        Err(Poisoned::typed(as_optional(ty), reported))
-                    }
-                    Some(reported) => Err(Poisoned::typed(ty, reported)),
-                    None => Ok(ty),
-                }
-            }
-            Ok(Joined::Never) => Ok(Type::NEVER),
-            Ok(Joined::Untyped) => {
-                let reported = left_out.expect("an untyped join should have an untyped member");
-                Err(Poisoned {
-                    failed_some: left_some,
-                    ..Poisoned::untyped(reported)
-                })
-            }
-            Err(conflict) => {
-                // A call that waits with a held conflict reports it, and the join reports nothing
-                // more (S26).
-                let candidates: Vec<Type> = (conflict.groups.iter().map(|group| group.ty))
-                    .chain(required.map(|(ty, _)| ty))
-                    .collect();
-                if let Some(reported) = self.held_conflicts(members, &candidates, hole) {
-                    let poisoned = match required {
-                        Some((ty, _)) => Poisoned::typed(ty, reported),
-                        None => Poisoned::untyped(reported),
+                    });
+                    let ty = self.table.resolve(ty);
+                    let result = match left_out {
+                        Some(reported) if left_some && required.is_none() => {
+                            Err(Poisoned::typed(as_optional(ty), reported))
+                        }
+                        Some(reported) => Err(Poisoned::typed(ty, reported)),
+                        None => Ok(ty),
                     };
-                    return (Err(poisoned), None);
+                    (result, None)
                 }
-                // Members that all give the parameter one type do not conflict at it: another
-                // part of their place failed (`V` in `h(true, [Two.P(true, 1), Two.P(true, "s")])`
-                // with `b: [Two<U, V>]`). The parameter takes that type, and the join of that part
-                // reports. A member that failed may hold the conflict, and a place that names the
-                // parameter twice may conflict in one member: both report below.
-                let failed = members.iter().any(|member| match member.at {
-                    Place::Part { place, .. } => {
-                        hole.is_some_and(|hole| hole_places(self.table.resolve(place), hole) > 1)
-                    }
-                    _ => false,
-                } || member.value.is_err());
-                if let Some(ty) = (hole.filter(|_| required.is_none() && !failed))
-                    .and_then(|_| self.one_part(&conflict))
-                {
-                    return (Ok(ty), None);
+                Ok(Joined::Never) => (Ok(Type::NEVER), None),
+                Ok(Joined::Untyped) => {
+                    let reported = left_out.expect("an untyped join should have an untyped member");
+                    (
+                        Err(Poisoned {
+                            failed_some: left_some,
+                            ..Poisoned::untyped(reported)
+                        }),
+                        None,
+                    )
                 }
-                site.heading.returns = returns(self);
-                if let Some((ty, origin)) = required {
-                    let reported = (self.report_required(site, (ty, origin), members))
-                        .unwrap_or_else(|| self.report_conflict(site, binding, members, &conflict));
-                    Err(Poisoned::typed(ty, reported))
-                } else {
-                    let mark = self.diagnostics.mark();
-                    let reported = self.report_conflict(site, binding, members, &conflict);
-                    let taken = waits.then(|| self.diagnostics.take_since(mark));
-                    return (Err(Poisoned::untyped(reported)), taken);
+                Err(conflict) => self.join_conflict(
+                    &mut site,
+                    returns,
+                    members,
+                    (required, binding, waits),
+                    &conflict,
+                ),
+            };
+        if left_out.is_some() {
+            for member in members.iter() {
+                if let Some(ty) = super::type_of(&*member.value) {
+                    self.table.poison_any(ty);
                 }
             }
-        };
-        (joined, None)
+        }
+        (joined, taken)
+    }
+
+    /// Resolves a failed `join_members` conflict for `join_form_holding`.
+    fn join_conflict(
+        &mut self,
+        site: &mut Site,
+        returns: impl FnOnce(&mut Self) -> Option<Type>,
+        members: &mut [JoinMember<'_>],
+        (required, binding, waits): (Option<(Type, super::Origin)>, Option<Span>, bool),
+        conflict: &Conflict,
+    ) -> (Result<Type, Poisoned>, Option<Held>) {
+        // A call that waits with a held conflict reports it, and the join reports nothing more
+        // (S26).
+        let candidates: Vec<Type> = (conflict.groups.iter().map(|group| group.ty))
+            .chain(required.map(|(ty, _)| ty))
+            .collect();
+        if let Some(reported) = self.held_conflicts(members, &candidates, site.hole) {
+            let poisoned = match required {
+                Some((ty, _)) => Poisoned::typed(ty, reported),
+                None => Poisoned::untyped(reported),
+            };
+            return (Err(poisoned), None);
+        }
+        // Members that all give the parameter one type do not conflict at it: another part of
+        // their place failed (`V` in `h(true, [Two.P(true, 1), Two.P(true, "s")])` with
+        // `b: [Two<U, V>]`). The parameter takes that type, and the join of that part reports. A
+        // member that failed may hold the conflict, and a place that names the parameter twice may
+        // conflict in one member: both report below.
+        let failed = members.iter().any(|member| {
+            member.value.is_err()
+                || match member.at {
+                    Place::Part { place, .. } => site
+                        .hole
+                        .is_some_and(|hole| hole_places(self.table.resolve(place), hole) > 1),
+                    _ => false,
+                }
+        });
+        if let Some(ty) = (site.hole.filter(|_| required.is_none() && !failed))
+            .and_then(|_| self.one_part(conflict))
+        {
+            return (Ok(ty), None);
+        }
+        site.heading.returns = returns(self);
+        if let Some((ty, origin)) = required {
+            let reported = (self.report_required(*site, (ty, origin), members))
+                .unwrap_or_else(|| self.report_conflict(*site, binding, members, conflict));
+            (Err(Poisoned::typed(ty, reported)), None)
+        } else {
+            let mark = self.diagnostics.mark();
+            let reported = self.report_conflict(*site, binding, members, conflict);
+            let taken = waits.then(|| self.diagnostics.take_since(mark));
+            (Err(Poisoned::untyped(reported)), taken)
+        }
     }
 
     /// Each held argument whose type is known now, met with that type and given to `put`, which
@@ -518,19 +554,19 @@ impl Checker<'_> {
     /// that reports, or that has no open parameter left, leaves `waits`: each call is reported
     /// once, and a later value does not read it again.
     pub(super) fn open_waits(&mut self, ty: Type, within: Span) -> Option<Reported> {
-        let mut roots = self.table.unsettled_roots(ty);
+        let mut roots = self.table.unsettled_non_local_roots(ty);
         if roots.is_empty() {
             return None;
         }
         let (start, end) = (within.start(), within.end());
-        let keys: Vec<WaitKey> = (self.body.waits.range((start, Reverse(usize::MAX))..))
+        let keys: Vec<WaitKey> = (self.table_state.waits.range((start, Reverse(usize::MAX))..))
             .map(|(&key, _)| key)
             .take_while(|&(at, _)| at < end)
             .filter(|&(_, Reverse(to))| to <= end)
             .collect();
         let mut first = None;
         for key in keys {
-            let Some(mut waits) = self.body.waits.remove(&key) else {
+            let Some(mut waits) = self.table_state.waits.remove(&key) else {
                 continue;
             };
             waits.retain(|&(var, ref open)| {
@@ -539,7 +575,7 @@ impl Checker<'_> {
                 let open_here = self.table.open_roots(var);
                 if open_here.iter().any(|r| roots.contains(r)) {
                     let reported = self.error(open.kind(true));
-                    self.table.poison(var);
+                    self.table.poison_non_local(var);
                     roots.retain(|r| !open_here.contains(r));
                     first.get_or_insert(reported);
                     return false;
@@ -547,7 +583,7 @@ impl Checker<'_> {
                 !open_here.is_empty()
             });
             if !waits.is_empty() {
-                self.body.waits.insert(key, waits);
+                self.table_state.waits.insert(key, waits);
             }
         }
         first
@@ -637,6 +673,14 @@ impl Checker<'_> {
         hole: Option<Symbol>,
     ) -> Option<Type> {
         let member = &members[*taking.first()?];
+        if matches!(member.at, Place::Part { .. })
+            && let Ok(e) = &*member.value
+            && !self.settled_coalesce(e)
+            && self.table.is_open_any(e.ty)
+            && self.enter(e, e.ty).is_some()
+        {
+            return None;
+        }
         match member.at {
             Place::Split { part, .. } => Some(self.table.resolve(part)),
             Place::Whole => member_type(member.value),
@@ -696,58 +740,64 @@ impl Checker<'_> {
         taking: &[usize],
         hole: Option<Symbol>,
     ) -> Vec<Type> {
+        enum Lifted {
+            Ready(Type),
+            At(Place, Type),
+        }
         let optional =
             |c: &Self, ty: Type| matches!(c.table.resolve(ty).kind(), TypeKind::Optional(_));
-        // Each member's top, then its nested members: the candidate, the candidate with `?`
-        // added, and whether the member's own type is optional.
-        let mut found: Vec<(Type, Option<Type>, bool)> = Vec::new();
+        // Each member's top, then its nested members: the candidate, its lifted form (resolved
+        // lazily when another member is optional), and whether the member's own type is optional.
+        let mut found: Vec<(Type, Lifted, bool)> = Vec::new();
         for &i in taking {
             let member = &mut members[i];
             // A split member is one top: its part, which has no nested member.
             if let Place::Split { part, .. } = member.at {
                 let part = self.table.resolve(part);
-                found.push((part, Some(Type::optional(part)), optional(self, part)));
+                found.push((
+                    part,
+                    Lifted::Ready(Type::optional(part)),
+                    optional(self, part),
+                ));
                 continue;
             }
-            let mut leaves = Vec::new();
-            match &mut *member.value {
-                Ok(e) => {
-                    leaves.push(Leaf::of(e));
-                    // A settled `??` has the type that its leaves join to: they add no candidate.
-                    if !self.settled_coalesce(e) {
-                        nested_leaves(e, &mut leaves);
-                    }
+            let (leaves, has_top) = self.candidate_leaves(member);
+            let at = member.at;
+            let part = |at: Place, ty: Type| match at {
+                Place::Whole => Some(ty),
+                Place::Part { place, .. } => {
+                    let (place, ty) = (self.table.resolve(place), self.table.resolve(ty));
+                    hole.and_then(|hole| part_at(place, hole, ty))
                 }
-                Err(poisoned) => leaves.extend(poisoned.ty.map(|ty| Leaf::new(member.label, ty))),
-            }
+                Place::Split { part, .. } => Some(part),
+            };
             for (k, leaf) in leaves.into_iter().enumerate() {
-                let part = |ty: Type| match member.at {
-                    Place::Whole => Some(ty),
-                    Place::Part { place, .. } => {
-                        let (place, ty) = (self.table.resolve(place), self.table.resolve(ty));
-                        hole.and_then(|hole| part_at(place, hole, ty))
-                    }
-                    Place::Split { part, .. } => Some(part),
-                };
+                let is_top = has_top && k == 0;
                 // A nested member that is no optional at an optional place converts at its top, as
                 // a top does: its part is then its own type (`1` in `[1]` at `[T?]` gives `i64`).
-                let lenient = || match member.at {
-                    Place::Part { place, .. } if k > 0 => hole.and_then(|hole| {
+                let lenient = || match at {
+                    Place::Part { place, .. } if !is_top => hole.and_then(|hole| {
                         let ty = self.table.resolve(leaf.around);
                         leaf_part(self.table.resolve(place), hole, ty, leaf.depth)
                     }),
                     _ => None,
                 };
-                let Some(around) = part(leaf.around).or_else(lenient) else {
+                let Some(around) = part(at, leaf.around).or_else(lenient) else {
                     continue;
                 };
                 // A top is optional by its part at `hole`. A nested member is optional by its own
                 // type or by a `Some` around it, as the leaf `x` of a branch `Some(x)`. The `?` of
                 // a top goes on its part, as `?` added at `[T]` has no part at `T`.
-                let (own, lifted) = if k == 0 {
-                    (optional(self, around), Some(Type::optional(around)))
+                let (own, lifted) = if is_top {
+                    (
+                        optional(self, around),
+                        Lifted::Ready(Type::optional(around)),
+                    )
                 } else {
-                    (leaf.wrapped || optional(self, leaf.ty), part(leaf.lifted))
+                    (
+                        leaf.wrapped || optional(self, leaf.ty),
+                        Lifted::At(at, leaf.lifted),
+                    )
                 };
                 found.push((around, lifted, own));
             }
@@ -760,9 +810,17 @@ impl Checker<'_> {
                 candidates.push(ty);
             }
         };
-        for &(around, lifted, own) in &found {
+        for &(around, ref lifted, own) in &found {
             add(self, around);
             if optionals > usize::from(own) {
+                let lifted = match *lifted {
+                    Lifted::Ready(ty) | Lifted::At(Place::Whole, ty) => Some(ty),
+                    Lifted::At(Place::Part { place, .. }, ty) => {
+                        let (place, ty) = (self.table.resolve(place), self.table.resolve(ty));
+                        hole.and_then(|hole| part_at(place, hole, ty))
+                    }
+                    Lifted::At(Place::Split { part, .. }, _) => Some(part),
+                };
                 if let Some(lifted) = lifted {
                     add(self, lifted);
                 }
@@ -782,6 +840,40 @@ impl Checker<'_> {
             add(self, merged);
         }
         candidates
+    }
+
+    /// Collects the candidate leaves of `member` and whether index 0 is the member's own top.
+    /// An unsettled nested join at a `Part` place holds a placeholder `Any` variable at its top;
+    /// when a leaf holds an open variable, candidates come from the leaves so it is not shadowed.
+    fn candidate_leaves(&self, member: &mut JoinMember<'_>) -> (Vec<Leaf>, bool) {
+        let mut leaves = Vec::new();
+        let mut has_top = true;
+        match &mut *member.value {
+            Ok(e) => {
+                if matches!(member.at, Place::Part { .. })
+                    && !self.settled_coalesce(e)
+                    && self.table.is_open_any(e.ty)
+                {
+                    nested_leaves(e, &mut leaves);
+                    if leaves.is_empty()
+                        || !leaves
+                            .iter()
+                            .any(|leaf| self.table.resolve(leaf.around).holds_infer())
+                    {
+                        leaves.insert(0, Leaf::of(e));
+                    } else {
+                        has_top = false;
+                    }
+                } else {
+                    leaves.push(Leaf::of(e));
+                    if !self.settled_coalesce(e) {
+                        nested_leaves(e, &mut leaves);
+                    }
+                }
+            }
+            Err(poisoned) => leaves.extend(poisoned.ty.map(|ty| Leaf::new(member.label, ty))),
+        }
+        (leaves, has_top)
     }
 
     /// The type that has each `?` of `a` and of `b`, at the same positions, or `None` when their
@@ -920,21 +1012,89 @@ impl Checker<'_> {
         })
     }
 
+    /// Finds the first leaf of a failing nested-join expression that does not convert to `target`,
+    /// returning `(leaf_span, resolved_target, resolved_leaf_ty)` for occurs-conflict reporting.
+    pub(super) fn find_nested_occurs(
+        &mut self,
+        e: &mut tir::Expr,
+        target: Type,
+    ) -> Option<(Span, Type, Type)> {
+        if e.ty == Type::NEVER {
+            return None;
+        }
+        ensure_stack(|| {
+            if matches!(e.kind, ExprKind::Wrap(_)) {
+                let mark = self.table.snapshot();
+                if self.converts_at(e, target).is_some() {
+                    self.keep_snapshot(mark);
+                    return None;
+                }
+                self.table.rollback(mark);
+            }
+            self.open_target(e, target);
+            if let Some((part, _)) = self.enter(e, target) {
+                let mut found = None;
+                value_positions(e, &mut |child| {
+                    if found.is_none() {
+                        found = self.find_nested_occurs(child, part);
+                    }
+                });
+                return found;
+            }
+            let mark = self.table.snapshot();
+            if self.converts_at(e, target).is_some() {
+                self.keep_snapshot(mark);
+                return None;
+            }
+            self.table.rollback(mark);
+            Some((e.span, self.table.resolve(target), self.table.resolve(e.ty)))
+        })
+    }
+
+    /// Span of the member that brings a concrete or non-`Any` type to a join with no required
+    /// type. Records which expression settled an open local.
+    fn join_bringer_span(&self, members: &[JoinMember<'_>]) -> Option<Span> {
+        let bringer_ty = |m: &JoinMember<'_>| match m.at {
+            Place::Whole => member_type(m.value),
+            Place::Split { part, .. } => Some(part),
+            Place::Part { .. } => member_type(m.value).filter(|ty| !ty.holds_infer()),
+        };
+        let concrete = members.iter().find_map(|m| {
+            let m_ty = bringer_ty(m)?;
+            if m_ty == Type::NEVER {
+                return None;
+            }
+            if !m_ty.holds_infer() || !self.table.resolve(m_ty).holds_infer() {
+                return Some(member_value_span(m));
+            }
+            None
+        });
+        concrete.or_else(|| {
+            members.iter().find_map(|m| {
+                let m_ty = bringer_ty(m)?;
+                (m_ty != Type::NEVER
+                    && !self.table.holds_local_any(m_ty)
+                    && !self.table.is_open_any(m_ty))
+                .then_some(member_value_span(m))
+            })
+        })
+    }
+
     /// Changes the value of `member` to `target`, which `join` chose. A member with no value to
     /// lift becomes a value poisoned by its E0043, of the type `target`. A split member only
     /// unifies its part.
-    fn settle_member(&mut self, member: &mut JoinMember<'_>, target: Type, fixed: bool) {
+    fn settle_member(&mut self, member: &mut JoinMember<'_>, target: Type, fixed: bool, at: Span) {
         if let Place::Split { part, .. } = member.at {
-            self.unify(part, target);
+            let _ = self.unify_use(part, target, at);
             return;
         }
         let value = &mut *member.value;
         match value {
             Ok(e) if fixed => {
-                self.unify(e.ty, target);
+                let _ = self.unify_use(e.ty, target, at);
             }
             Ok(e) => {
-                if let Err(reported) = self.settle_at(e, target) {
+                if let Err(reported) = self.settle_at_span(e, target, at) {
                     *value = Err(Poisoned::typed(self.table.resolve(target), reported));
                 }
             }
@@ -943,9 +1103,9 @@ impl Checker<'_> {
                     && ty != Type::NEVER
                 {
                     if fixed {
-                        self.unify(ty, target);
+                        let _ = self.unify_use(ty, target, at);
                     } else {
-                        self.conversion(ty, target);
+                        self.conversion_at(ty, target, at);
                     }
                     poisoned.ty = Some(target);
                 }
@@ -957,21 +1117,31 @@ impl Checker<'_> {
     /// where it applies, and gives each value position on the way its type. `Err` holds the proof
     /// of an E0043.
     pub(super) fn settle_at(&mut self, e: &mut tir::Expr, target: Type) -> Result<(), Reported> {
+        let at = e.span;
+        self.settle_at_span(e, target, at)
+    }
+
+    fn settle_at_span(
+        &mut self,
+        e: &mut tir::Expr,
+        target: Type,
+        at: Span,
+    ) -> Result<(), Reported> {
         #[cfg(test)]
         SETTLED.set(SETTLED.get() + 1);
         if e.ty == Type::NEVER || self.settled_as(e, target) || self.settled_join(e, target) {
             return Ok(());
         }
-        self.open_target(e, target);
+        self.open_target_at(e, target, at);
         ensure_stack(|| match self.enter(e, target) {
             Some((part, wrapped)) => {
                 let mut failed = Ok(());
                 value_positions(e, &mut |child| {
-                    let settled = self.settle_at(child, part);
+                    let settled = self.settle_at_span(child, part, at);
                     failed = failed.and(settled);
                 });
                 let own = if wrapped { Type::array(part) } else { target };
-                if !self.unify(e.ty, own) {
+                if self.unify_use(e.ty, own, at).is_err() {
                     e.ty = own;
                 }
                 failed?;
@@ -985,7 +1155,7 @@ impl Checker<'_> {
                 Some(call) => {
                     if !self.table.open_entry(call).conflicts() {
                         let snapshot = self.table.snapshot();
-                        if let Some(steps) = self.conversion(e.ty, target) {
+                        if let Some(steps) = self.conversion_at(e.ty, target, at) {
                             self.keep_snapshot(snapshot);
                             return self.convert_in_place(e, &steps);
                         }
@@ -993,7 +1163,7 @@ impl Checker<'_> {
                     }
                     self.settle_open(call, e, target)
                 }
-                None => match self.conversion(e.ty, target) {
+                None => match self.conversion_at(e.ty, target, at) {
                     Some(steps) => self.convert_in_place(e, &steps),
                     // `converts_at` took this value under the same bindings, so no value gets
                     // here.
@@ -1010,6 +1180,10 @@ impl Checker<'_> {
     /// `converts_at` the caller holds a snapshot (the test of a candidate, `fails`,
     /// `settled_type`, `closed_takes`, `drop_held_if_opened`), and `settle_at` keeps the bind.
     fn open_target(&mut self, e: &tir::Expr, target: Type) {
+        self.open_target_at(e, target, Span::new(0, 0));
+    }
+
+    fn open_target_at(&mut self, e: &tir::Expr, target: Type, at: Span) {
         // Only the head of `target` counts, so each layer of a nested array reads one layer.
         let mut open = match e.kind {
             ExprKind::ArrayLit(_) | ExprKind::ArrayFill { .. } | ExprKind::Wrap(_) => {
@@ -1024,7 +1198,7 @@ impl Checker<'_> {
         }
         if matches!(open.kind(), TypeKind::Infer(_)) {
             // A variable that does not take `e` stays open: the conversion fails at the top.
-            self.unify(open, e.ty);
+            let _ = self.unify_use(open, e.ty, at);
         }
     }
 
@@ -1294,7 +1468,15 @@ fn given(e: &mut tir::Expr) -> &mut tir::Expr {
 }
 
 /// The type of a member that takes part: its value's, or its poison's when that is typed.
-fn member_type(value: &Checked) -> Option<Type> {
+/// Span of the expression that `member` holds, or its fallback label span when poisoned.
+fn member_value_span(member: &JoinMember<'_>) -> Span {
+    match &*member.value {
+        Ok(e) => e.span,
+        Err(_) => member.label,
+    }
+}
+
+pub(super) fn member_type(value: &Checked) -> Option<Type> {
     match value {
         Ok(e) => Some(e.ty),
         Err(poisoned) => poisoned.ty,
@@ -1358,7 +1540,7 @@ pub(super) fn waiting_call(table: &Table, e: &mut tir::Expr, ty: Type) -> bool {
         value_positions(e, &mut |inner| found = found || waits(table, inner, roots));
         found
     }
-    waits(table, e, &table.open_roots(ty))
+    waits(table, e, &table.non_local_open_roots(ty))
 }
 
 /// Puts `value` in place of the `None` that a held argument at `at` left in `e` (see
@@ -2553,7 +2735,7 @@ mod tests {
                 at: Place::Whole,
                 label: at(0),
             };
-            c.settle_member(&mut member, target, true);
+            c.settle_member(&mut member, target, true, at(0));
             // THEN no wrap is added: the value is as it was
             assert_eq!(shown(c, &value), before);
         });

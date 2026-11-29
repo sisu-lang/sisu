@@ -175,16 +175,16 @@ fn arithmetic_on_a_char_should_be_reported_once() {
             (Code::ArithmeticOnChar, (3, 13)),
         ],
     );
-    // A `None` or `[]` inside a concrete operand beside the `char` reports itself, which has no
-    // type to take. A mixed `if` joins to `f64`, and the `char` beside it is the operator's
-    // mistake.
+    // An open `None` or `[]` local inside a block beside a `char` reports the `char` operator,
+    // which poisons the open local. A mixed `if` joins to `f64`, and the `char` beside it is the
+    // operator's mistake.
     codes(
         &with_main(
             "fn f(c: char) {\n    print(c + { let k = None; k })\n    print(c + { let k = []; k })\n    print(c + if true { 1.0 } else { 2 })\n}",
         ),
         &[
-            (Code::CannotInfer, (2, 25)),
-            (Code::CannotInfer, (3, 25)),
+            (Code::ArithmeticOnChar, (2, 13)),
+            (Code::ArithmeticOnChar, (3, 13)),
             (Code::ArithmeticOnChar, (4, 13)),
         ],
     );

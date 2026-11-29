@@ -12,6 +12,7 @@ use super::{
     Site, Span, Symbol, Type, TypeArgs, TypeKind, ensure_stack, fill, member_type, nested_leaves,
     part_at, target, tir, value_positions,
 };
+use crate::check::any::{any_target, can_convert};
 use crate::check::expectation::{Origin, own_name};
 use crate::check::expr::{callee, takes_unit};
 use crate::check::{beyond_one_layer, number_conversion};
@@ -98,6 +99,9 @@ impl Checker<'_> {
         members: &mut [JoinMember<'_>],
         conflict: &Conflict,
     ) -> Reported {
+        if let Some(reported) = self.suppress_conflicted_join(members) {
+            return reported;
+        }
         // A part is a `unit` too where an `if` with no `else` meets a `T?` (`k(1, if c { g() })`).
         let types = (conflict.groups.iter().map(|group| group.ty))
             .chain(conflict.parts.iter().map(|&(_, ty)| ty));
@@ -122,7 +126,7 @@ impl Checker<'_> {
             }
             return self.no_values(units, site.heading.head);
         }
-        let kind = self.conflict_kind(site, binding, conflict);
+        let kind = self.conflict_kind_with_uses(site, binding, members, conflict);
         self.error(kind)
     }
 
@@ -219,12 +223,34 @@ impl Checker<'_> {
         if got == required {
             return None;
         }
+        if any_target(required).is_some()
+            && can_convert(got)
+            && self.table.default_open(got).holds_infer()
+        {
+            return None;
+        }
         if got == Type::UNIT {
             // The branches that each give `unit` are one mistake at the whole `if` or `match`. The
             // other forms report each `unit` value.
             let whole =
                 matches!(site.form, JoinForm::If | JoinForm::Match) && !takes_unit(required);
             return whole.then(|| self.no_value(site.heading.whole, NoValueCause::Plain));
+        }
+        let write_target = self.active_write_target(site.heading.whole);
+        let use_span = write_target.map_or(site.heading.whole, |wt| wt.value_span);
+        let (raw_want, got_whole, want_whole) = match (site.form, write_target) {
+            (JoinForm::Array, Some(wt)) => (
+                Some(wt.raw_ty),
+                wt.wrap(Type::array(got)),
+                wt.wrap(Type::array(required)),
+            ),
+            (_, Some(wt)) => (Some(wt.raw_ty), wt.wrap(got), wt.wrap(required)),
+            _ => (None, got, required),
+        };
+        if let Some(reported) =
+            self.try_report_use_conflict(use_span, None, raw_want, got_whole, want_whole)
+        {
+            return Some(reported);
         }
         let kind = self.agreed_kind(site, (required, got), origin);
         Some(self.error(kind))
@@ -529,6 +555,16 @@ impl Checker<'_> {
                 at = inner;
             }
         }
+        let write_target = self
+            .active_write_target(e.span)
+            .or_else(|| self.active_enclosing_array_write_target(e.span));
+        let use_span = write_target.map_or(at, |wt| wt.value_span);
+        let raw_got = self.raw_expr_type(e);
+        if let Some(reported) =
+            self.try_report_write_use_conflict(use_span, write_target, raw_got, got, want)
+        {
+            return reported;
+        }
         let fix =
             (convertible.then(|| number_conversion(want, got)).flatten()).map(|(to, through)| {
                 Conversion {
@@ -551,7 +587,14 @@ impl Checker<'_> {
         fix: Option<Conversion>,
         conversion: bool,
     ) -> Reported {
-        let kind = match self.any_misfit(at, types.0, types.1, origin) {
+        let (want, got) = types;
+        if any_target(want).is_some()
+            && can_convert(got)
+            && self.table.default_open(got).holds_infer()
+        {
+            return self.report_open_use(at, got);
+        }
+        let kind = match self.any_misfit(at, want, got, origin) {
             Some(kind) => kind,
             None => self.directed_kind(at, types, origin, fix, conversion),
         };
@@ -793,10 +836,26 @@ impl Checker<'_> {
     /// The E0032 of a join that has no candidate: its groups in the order of the source, the
     /// parts of its arguments, the declared interfaces that fit each member, and the fix. It is
     /// `pub(super)` so that a test reads its fields, which the diagnostic text hides.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub(super) fn conflict_kind(
         &mut self,
         site: Site,
         binding: Option<Span>,
+        conflict: &Conflict,
+    ) -> DiagnosticKind {
+        self.conflict_kind_with_uses(site, binding, &[], conflict)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "groups, interfaces, fixes and earlier local uses build one report in order"
+    )]
+    fn conflict_kind_with_uses(
+        &mut self,
+        site: Site,
+        binding: Option<Span>,
+        members: &[JoinMember<'_>],
         conflict: &Conflict,
     ) -> DiagnosticKind {
         // A literal or a call that is still open is in no group when the type of another group
@@ -805,14 +864,15 @@ impl Checker<'_> {
         let mut index: FxHashMap<Type, usize> = FxHashMap::default();
         let known = self.known_group(conflict);
         for group in &conflict.groups {
-            let open = self.table.resolve(group.ty).holds_infer();
+            let open = self.table.pick_type(group.ty).holds_infer();
             if open
                 && (conflict.groups.iter())
                     // Only a closed type holds a literal: two open literals hold each other.
                     .any(|other| {
+                        let other_ty = self.table.pick_type(other.ty);
                         other.ty != group.ty
-                            && !self.table.resolve(other.ty).holds_infer()
-                            && self.holds_literals(other.ty, group)
+                            && !other_ty.holds_infer()
+                            && self.holds_literals(other_ty, group)
                     })
             {
                 continue;
@@ -890,6 +950,32 @@ impl Checker<'_> {
                 shown.remove(0);
             }
         }
+        let all_leaves: Vec<Span> = shown
+            .iter()
+            .flat_map(|one| one.leaves.iter().copied())
+            .chain(parts.iter().map(|&(at, _)| at))
+            .collect();
+        let uses = self.join_earlier_uses(members, &all_leaves, site.heading.whole);
+        let closed_int_beside_float = matches!(
+            site.form,
+            JoinForm::Operator | JoinForm::Compare | JoinForm::Compound { .. }
+        ) && shown.len() == 2
+            && parts.is_empty()
+            && ((shown[0].ty == Type::I64 && shown[1].ty == Type::F64)
+                || (shown[0].ty == Type::F64 && shown[1].ty == Type::I64));
+        let mut integer_literal = None;
+        let mut fix = fix;
+        if closed_int_beside_float
+            && let Some((label, float_fix)) =
+                self.join_closed_int_literal(members, &all_leaves, site.heading.whole)
+        {
+            integer_literal = Some(label);
+            if fix.is_none()
+                && let Some((at, text)) = float_fix
+            {
+                fix = Some(JoinFix::FloatLiteral { at, text });
+            }
+        }
         DiagnosticKind::JoinMismatch {
             form: self.form_name(site),
             head: site.heading.head,
@@ -899,6 +985,8 @@ impl Checker<'_> {
             parts: (parts.into_iter())
                 .map(|(at, ty)| (at, self.open_name(ty)))
                 .collect(),
+            uses,
+            integer_literal,
             interfaces: interfaces.into_iter().map(|(_, name)| name).collect(),
             fix,
         }

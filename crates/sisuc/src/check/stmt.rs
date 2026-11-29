@@ -16,9 +16,9 @@ use super::reports::Reported;
 use super::unused_names::{Owner, Pending};
 use super::use_kind::Use;
 use super::{
-    Binding, BindingKind, BreakNode, BreakSlot, BridgeLet, Checked, CheckedBlock, Checker,
-    Declared, Expectation, LoopContext, LoopFrame, LoopKind, Origin, Poisoned, SelfType,
-    block_expr, built_in_type, known_type, starts_in, tail, type_of,
+    Binding, BindingKind, BreakNode, BreakSlot, Checked, CheckedBlock, Checker, Declared,
+    Expectation, LoopContext, LoopFrame, LoopKind, Origin, Poisoned, SelfType, block_expr,
+    built_in_type, known_type, starts_in, tail, type_of,
 };
 use crate::ast::{self, StmtKind};
 use crate::conformance::ensure_stack;
@@ -201,7 +201,15 @@ impl Checker<'_> {
                 self.body.dropped = Some(e.span);
             }
             let want = if last { expected } else { Expectation::None };
+            let outer_open = self.table_state.open_let_span;
+            if last
+                && self.table_state.open_let_span == Some(block.span)
+                && let StmtKind::Expr(e) = &stmt.kind
+            {
+                self.table_state.open_let_span = Some(e.span);
+            }
             let (checked, invalid_jump) = self.jumps(|c| c.stmt(stmt, want));
+            self.table_state.open_let_span = outer_open;
             let stmt_ty = match checked {
                 Ok(lowered) => {
                     if !last
@@ -323,10 +331,10 @@ impl Checker<'_> {
             // Its value comes from `break`s anywhere in its body, so the warning points at the
             // loop, from its loop label through `loop`.
             (ast::ExprKind::Loop { label, keyword, .. }, _) => {
-                let ty = self.table.default_open(checked.ty);
+                let ty = self.table.resolve(checked.ty);
                 if !is_silent(ty) {
                     unused.push(Unused {
-                        ty: self.type_name(ty),
+                        ty,
                         at: label.as_ref().map_or(*keyword, |l| l.span).to(*keyword),
                         site: source.span,
                         arm,
@@ -346,10 +354,10 @@ impl Checker<'_> {
                 // `dbg` is meant to be run, so its value may go unused.
                 let dbg = matches!(checked.kind, ExprKind::Dbg { .. });
                 // A member of a join has the type that the join settled, not its own variable.
-                let ty = self.table.default_open(checked.ty);
+                let ty = self.table.resolve(checked.ty);
                 if !dbg && !is_silent(ty) {
                     unused.push(Unused {
-                        ty: self.type_name(ty),
+                        ty,
                         at: source.span,
                         site: source.span,
                         arm,
@@ -381,16 +389,54 @@ impl Checker<'_> {
 
     /// Reports each of `unused`, one statement's values, with the fix that drops them all, unless
     /// there are more than `SHARED_FIX_SITES`: each fix lists every value, so N values cost N^2
-    /// edits.
+    /// edits. Defers the batch until `write_back_all` if any entry still holds a variable.
     fn report_unused(&mut self, unused: Vec<Unused>) {
+        if unused.is_empty() {
+            return;
+        }
+        if unused
+            .iter()
+            .any(|u| self.table.resolve(u.ty).holds_infer())
+        {
+            self.table_state.unused_values.push(unused);
+            return;
+        }
+        self.emit_unused(&unused, Self::type_name);
+    }
+
+    /// Emits a deferred unused-value batch using the settled types in `table`.
+    pub(super) fn report_deferred_unused(
+        &mut self,
+        table: &super::infer::Table,
+        batch: Vec<Unused>,
+    ) {
+        let resolved: Vec<Unused> = batch
+            .into_iter()
+            .filter_map(|mut u| {
+                let ty = table.default_open(u.ty);
+                (!ty.holds_infer() && !is_silent(ty)).then(|| {
+                    u.ty = ty;
+                    u
+                })
+            })
+            .collect();
+        self.emit_unused(&resolved, Self::type_name);
+    }
+
+    fn emit_unused(&mut self, unused: &[Unused], name: impl Fn(&Self, Type) -> String) {
+        if unused.is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        super::reached("Checker::emit_unused");
         let sites: Vec<_> = if unused.len() <= SHARED_FIX_SITES {
             unused.iter().map(|u| (u.site, u.arm)).collect()
         } else {
             Vec::new()
         };
-        for Unused { ty, at, arm, .. } in unused {
+        for &Unused { ty, at, arm, .. } in unused {
             self.warn(DiagnosticKind::UnusedValue {
-                ty,
+                ty: name(self, ty),
                 at,
                 arm,
                 sites: sites.clone(),
@@ -416,6 +462,9 @@ impl Checker<'_> {
                 let declared = ty.as_ref().map(|ty| self.resolve(ty));
                 let shown = ty.as_ref().and_then(|ty| self.shown_text(ty, uses));
                 let init_expr = init;
+                let outer_let_init = self.body.let_init;
+                let outer_failed_let = self.body.failed_let;
+                let outer_open_let = self.table_state.open_let_span;
                 self.body.let_init = Some((
                     init.span,
                     name.name,
@@ -423,6 +472,9 @@ impl Checker<'_> {
                     ty.is_none().then_some(name.span),
                 ));
                 self.body.failed_let = matches!(declared, Some(None)).then_some(init.span);
+                self.table_state.open_let_span =
+                    (ty.is_none() && name.name.as_str() != "_").then_some(init.span);
+                let close_mark = ty.is_none().then(|| self.table.enter_close());
                 let init = match ty.as_ref().zip(declared) {
                     Some((ty, declared)) => {
                         // The label at the written type names an alias as the message does.
@@ -438,12 +490,16 @@ impl Checker<'_> {
                     }
                     None => self.value(init, Expectation::None),
                 };
-                let uninferred = self.uninferred_of(init_expr);
-                self.body.let_init = None;
-                self.body.failed_let = None;
+                let binding_text = self.let_binding(init_expr.span);
+                self.body.let_init = outer_let_init;
+                self.body.failed_let = outer_failed_let;
+                self.table_state.open_let_span = outer_open_let;
                 // `let _ = e` binds nothing: the value is an expression statement, which
                 // codegen releases at once.
                 if name.name.as_str() == "_" {
+                    if let Some(mark) = close_mark {
+                        self.table.close_held(mark);
+                    }
                     return init.map(tir::Stmt::Expr).map_err(unit);
                 }
                 // A declared type that does not resolve (`Error`) binds no type. A declared
@@ -456,6 +512,25 @@ impl Checker<'_> {
                     (Some(Some(declared)), Err(_)) => Some(declared),
                     _ => type_of(&init),
                 };
+                if let (Some(ty), Some(binding)) = (ty, binding_text)
+                    && ty.holds_infer()
+                {
+                    self.table_state
+                        .let_bindings
+                        .insert(init_expr.span, binding.clone());
+                    let info = super::use_report::LocalLetInfo {
+                        binding,
+                        literal: Self::let_literal(init_expr),
+                    };
+                    if self
+                        .table_state
+                        .local_lets
+                        .insert(name.span, info)
+                        .is_none()
+                    {
+                        self.table_state.local_let_log.push(name.span);
+                    }
+                }
                 let kind = if mutable.is_some() {
                     BindingKind::Var
                 } else {
@@ -464,6 +539,9 @@ impl Checker<'_> {
                 // The initializer names the root as it was before this `let`.
                 let copy = mutable.and_then(|_| self.copy_of(init_expr, name.name));
                 let local = self.declare(name, ty, kind, *mutable);
+                if let Some(mark) = close_mark {
+                    self.table.close_held(mark);
+                }
                 if let Some(binding) = self
                     .body
                     .scopes
@@ -472,19 +550,6 @@ impl Checker<'_> {
                 {
                     binding.shown = shown;
                     binding.copy = copy;
-                }
-                if let (None, Some(uninferred)) = (ty, uninferred) {
-                    self.body.uninferred.insert(local, uninferred);
-                }
-                // A value with open `Int` variables keeps them until the first use of the local.
-                if let Some(ty) =
-                    ty.filter(|&ty| ty.holds_infer() && !self.table.open_roots(ty).is_empty())
-                {
-                    debug_assert!(
-                        self.table.unsettled_roots(ty).is_empty(),
-                        "a PR 1 bridge entry should hold only Int roots"
-                    );
-                    self.bridge.insert(local, BridgeLet { ty });
                 }
                 Ok(tir::Stmt::Let {
                     local,
@@ -646,7 +711,12 @@ impl Checker<'_> {
                 op_span,
                 target,
                 value,
-            } => self.compound_assign(stmt.span, (*op, *op_span), target, value),
+            } => {
+                let close_mark = self.table.enter_close();
+                let checked = self.compound_assign(stmt.span, (*op, *op_span), target, value);
+                self.table.close_held(close_mark);
+                checked
+            }
             StmtKind::Expr(e) if e.is_jump() => self.jump_expr(e).map(tir::Stmt::Expr),
             StmtKind::Expr(e) => self.expr(e, expected).map(tir::Stmt::Expr),
         }
@@ -758,7 +828,10 @@ impl Checker<'_> {
                 LetPattern::Match { pattern: Err(_) } => None,
                 LetPattern::Match {
                     pattern: Ok((checked, _)),
-                } => Some(self.always_matches(ty, checked)),
+                } => {
+                    let ty = self.table.default_open(ty);
+                    Some(!self.table.is_open_var(ty) && self.always_matches(ty, checked))
+                }
                 LetPattern::Some { .. } => Some(false),
             },
         };
@@ -897,27 +970,43 @@ impl Checker<'_> {
         let outer = std::mem::replace(&mut self.body.indexed, true);
         let checked = self.value_as(e, Use::Receiver);
         self.body.indexed = outer;
-        let (element, d) = match type_of(&checked).map(|ty| (ty, ty.kind())) {
+        let (element, reported) = match type_of(&checked).map(|ty| (ty, ty.kind())) {
             Some((_, TypeKind::Array(element))) => (Some(element), None),
             Some((_, TypeKind::Optional(payload)))
                 if matches!(payload.kind(), TypeKind::Array(_)) =>
             {
-                (None, Some(must_unwrap(e, UnwrapHelp::It)))
+                (
+                    None,
+                    Some(self.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
+                )
+            }
+            Some((ty, TypeKind::Optional(payload))) if self.table.is_open_any(payload) => {
+                self.table.poison(ty);
+                (
+                    None,
+                    Some(self.diagnostics.error(must_unwrap(e, UnwrapHelp::It))),
+                )
+            }
+            Some((ty, _)) if self.table.is_open_any(ty) => {
+                (None, Some(self.report_open_use(e.span, ty)))
             }
             Some((ty, _)) => {
-                let found = self.type_name(ty);
+                let shown = self.table.default_open(ty);
+                if ty.holds_infer() {
+                    self.table.poison(ty);
+                }
+                let found = self.type_name(shown);
                 // `0..{ n } {` does not parse.
-                let from_zero = ty == Type::I64 && !self.source.text(e.span).starts_with('{');
+                let from_zero = shown == Type::I64 && !self.source.text(e.span).starts_with('{');
                 let d = DiagnosticKind::ForNeedsArray {
                     found,
                     at: e.span,
                     from_zero,
                 };
-                (None, Some(d.into()))
+                (None, Some(self.error(d)))
             }
             None => (None, None),
         };
-        let reported = d.map(|d| self.diagnostics.error(d));
         let ty = type_of(&checked).unwrap_or(Type::UNIT);
         // A place that cannot change during the loop is read in place, not copied into a local
         // that parameter inference would take for a consume.
@@ -1503,6 +1592,10 @@ impl Checker<'_> {
     /// are the members of its join (`JoinForm::Loop`). The join settles them when the body is
     /// checked, and puts each back in its `break` (see `put_back_breaks`). A loop with a bare
     /// `break` is a `unit`: its join requires a `unit` of each value, else it is E0043 (Q42).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "loop frame setup, body check, break join and lowering read in one sequence"
+    )]
     pub(super) fn loop_expr(
         &mut self,
         span: Span,
@@ -1534,6 +1627,11 @@ impl Checker<'_> {
         #[cfg(test)]
         let converted_before: Vec<bool> = values.iter().map(converted).collect();
         let ty = if frame.failed.is_some() {
+            for value in &values {
+                if let Some(ty) = type_of(value) {
+                    self.table.poison_any(ty);
+                }
+            }
             None
         } else if values.is_empty() {
             Some(Ok(if frame.bare.is_some() {
@@ -1558,13 +1656,23 @@ impl Checker<'_> {
             // A body that failed has no tree to put the values back in: then the values join by
             // themselves, as the branches of a failed head do (see `join_blocks`).
             let binding = self.let_name(span);
-            Some(self.join_whole(
+            let outer_open = checked
+                .is_err()
+                .then(|| self.table_state.open_let_span.take())
+                .flatten();
+            let joined = self.join_whole(
                 (JoinForm::Loop, heading, binding),
                 &mut values,
                 (&labels, dropped, checked.is_err()),
                 frame.expected,
-            ))
+            );
+            if outer_open.is_some() {
+                self.table_state.open_let_span = outer_open;
+            }
+            Some(joined)
         };
+        // Carried `break` entries join this loop's close segment after its own join runs.
+        self.table.push_touched(std::mem::take(&mut frame.touched));
         #[cfg(test)]
         if !frame.crossed {
             let count = (values.iter().zip(converted_before))
@@ -1754,7 +1862,7 @@ impl Checker<'_> {
         });
         let expected = match (slot, frame.expected) {
             (None, _) => Expectation::Poisoned,
-            (_, expected) => branch_expectation(expected),
+            (_, expected) => branch_expectation(self.branches_expect(expected)),
         };
         self.body.label_typo = typo.map(|name| (name.span, span.start()));
         if let Some(slot) = slot {
@@ -1769,13 +1877,21 @@ impl Checker<'_> {
             });
             self.body.break_stashes.active.push(id);
         }
+        let carry_mark = slot.map(|_| self.table.enter_close());
         let checked = self.expr(v, expected);
+        if let Some(mark) = carry_mark {
+            let carried = self.table.take_touched(mark);
+            self.frame(target).touched.extend(carried);
+        }
         if slot.is_some() {
             self.body.break_stashes.active.pop();
         }
         self.body.label_typo = None;
         let checked = self.refuse_unwanted(v, checked, expected, false);
         let Some(slot) = slot else {
+            if let Some(ty) = type_of(&checked) {
+                self.table.poison_any(ty);
+            }
             return checked;
         };
         // An untyped failed value fails the loop, and gives it no type and no second report. A
@@ -1816,7 +1932,9 @@ impl Checker<'_> {
         expected: Expectation,
     ) -> (tir::LocalId, CheckedBlock) {
         self.body.scopes.push(FxHashMap::default());
+        let close_mark = self.table.enter_close();
         let bind = self.bind_unwrapped(keyword, name, ty);
+        self.table.close_held(close_mark);
         (bind, self.scoped_block(block, expected))
     }
 
@@ -1943,6 +2061,9 @@ impl Checker<'_> {
                 at: name.span,
                 optional: self.alias_names_option(name.name),
             });
+        }
+        if let Some(ty) = ty {
+            self.table.register_local(ty, name.name, name.span);
         }
         self.insert_local(name, ty, kind, keyword)
     }
@@ -2445,8 +2566,8 @@ fn lower_loop(
 
 /// A value that `discard` warns about: its type, the span the warning points at, the span its
 /// fix drops, and whether that is a `match` arm's whole body.
-struct Unused {
-    ty: String,
+pub(super) struct Unused {
+    ty: Type,
     at: Span,
     site: Span,
     arm: bool,

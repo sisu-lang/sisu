@@ -3294,6 +3294,37 @@ impl Checker<'_> {
         self.check_now(&check)
     }
 
+    /// Queues a `BoundObligation` when `on` or `bound.args` (substituted with `with`) still holds
+    /// an open inference variable. Returns `true` if deferred.
+    fn defer_open_bound(&mut self, at: Span, on: Type, bound: Bound, with: &[Type]) -> bool {
+        let on = self.table.resolve(on);
+        let with_resolved: Vec<Type> = with.iter().map(|&t| self.table.resolve(t)).collect();
+        let bound_args = self.subst_args(bound.args, &with_resolved);
+        let wait_on = if on.holds_infer() {
+            Some(on)
+        } else {
+            bound_args.get().iter().copied().find(|t| t.holds_infer())
+        };
+        let Some(wait_on) = wait_on else {
+            return false;
+        };
+        let id = super::infer::ObligationId(self.table_state.obligations.len());
+        self.table_state
+            .obligations
+            .push(super::generic::BoundObligation {
+                at,
+                bound,
+                on,
+                with: with_resolved,
+                call: None,
+                need_method: None,
+            });
+        let snapshot = self.table.snapshot();
+        self.table.obligation(wait_on, id);
+        self.keep_snapshot(snapshot);
+        true
+    }
+
     /// Runs `check`. `Ok` when it holds, else the token of a report: a failed check of arguments
     /// is reported and keeps no type to make unknown, so it counts as held.
     fn check_now(&mut self, check: &Check) -> Result<(), Reported> {
@@ -3306,7 +3337,9 @@ impl Checker<'_> {
                 with.extend_from_slice(bound.args.get());
                 for (k, bounds) in bounds.iter().enumerate().skip(1) {
                     for &b in &bounds.list {
-                        let _ = self.check_bound(ats[k - 1], with[k], b, &with);
+                        if !self.defer_open_bound(ats[k - 1], with[k], b, &with) {
+                            let _ = self.check_bound(ats[k - 1], with[k], b, &with);
+                        }
                     }
                 }
                 Ok(())
@@ -3316,7 +3349,13 @@ impl Checker<'_> {
                 bound,
                 at,
                 base,
-            } => self.check_bound_of(*at, *ty, *bound, &[], None, Some(*base)),
+            } => {
+                if self.defer_open_bound(*at, *ty, *bound, &[]) {
+                    Ok(())
+                } else {
+                    self.check_bound_of(*at, *ty, *bound, &[], None, Some(*base))
+                }
+            }
             Check::Any { bound } => match self.why_not_any(bound.interface) {
                 None => Ok(()),
                 Some(reason) => Err(self.cannot_be_any(*bound, reason)),
@@ -3334,6 +3373,9 @@ impl Checker<'_> {
         let mut holds = Ok(());
         for (k, bounds) in bounds.iter().enumerate() {
             for &bound in &bounds.list {
+                if self.defer_open_bound(ats[k], args.get()[k], bound, args.get()) {
+                    continue;
+                }
                 let held = self.check_bound(ats[k], args.get()[k], bound, args.get());
                 holds = holds.and(held);
             }

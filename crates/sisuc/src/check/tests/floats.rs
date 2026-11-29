@@ -160,60 +160,87 @@ fn char_after_a_rejected_integer_adds_no_error() {
 
 /// Where the context wants an `i64`, the `f64` is the operand reported, with no fix: a declared
 /// type is not what changes. The `f64` is reported in either order. A compound assignment joins
-/// its place and its value, and reports the conflict at its operator, with no fix: its place is
-/// not what changes.
+/// its place and its value, and reports the conflict at its operator. A declared `i64` place gets
+/// no fix, while an untyped closed integer literal labels the literal and offers an unsafe float
+/// fix.
 #[test]
 fn an_f64_operand_under_an_integer_should_be_reported() {
     let rows = [
+        (
+            "fn main() {\n    let mut n: i64 = 1\n    n += 1.5\n    print(n)\n}",
+            (3, 7, "+="),
+            &[(3, 5), (3, 10)][..],
+            None,
+        ),
+        (
+            "fn f(x: f64) {\n    let mut n: i64 = 1\n    n *= x\n    print(n)\n}\nfn main() {}",
+            (3, 7, "*="),
+            &[(3, 5), (3, 10)][..],
+            None,
+        ),
         (
             "fn main() {\n    let mut n = 1\n    n += 1.5\n    print(n)\n}",
             // A compound assignment joins its place and its value: the conflict is at its
             // operator (Task 5d-2).
             (3, 7, "+="),
+            &[(2, 17), (3, 5), (3, 10)][..],
+            Some((2, 17, "1", "1.0")),
         ),
         (
             "fn f(x: f64) {\n    let mut n = 1\n    n *= x\n    print(n)\n}\nfn main() {}",
             (3, 7, "*="),
+            &[(2, 17), (3, 5), (3, 10)][..],
+            Some((2, 17, "1", "1.0")),
         ),
         (
             "fn f(n: i64, x: f64) -> i64 {\n    n * x\n}\nfn main() {}",
             (2, 9, "x"),
+            &[(1, 25)][..],
+            None,
         ),
         (
             "fn f(n: i64, x: f64) -> i64 {\n    x * n\n}\nfn main() {}",
             (2, 5, "x"),
+            &[(1, 25)][..],
+            None,
         ),
         (
             "fn f(n: i64, x: f64) -> i64 {\n    return n * x\n}\nfn main() {}",
             (2, 16, "x"),
+            &[(1, 25)][..],
+            None,
         ),
         (
             "fn f(n: i64, x: f64) -> i64 {\n    return x * n\n}\nfn main() {}",
             (2, 12, "x"),
+            &[(1, 25)][..],
+            None,
         ),
         (
             "fn f(n: i64, x: f64) {\n    let y: i64 = n * x\n    print(y)\n}\nfn main() {}",
             (2, 22, "x"),
+            &[(2, 12)][..],
+            None,
         ),
         (
             "fn f(n: i64, x: f64) {\n    let y: i64 = x * n\n    print(y)\n}\nfn main() {}",
             (2, 18, "x"),
+            &[(2, 12)][..],
+            None,
         ),
     ];
-    for (src, at) in rows {
-        // The written `i64` is labelled: a return type or a `let`'s type. A compound assignment
-        // has none.
-        let secondary: &[_] = if src.contains("n += ") || src.contains("n *= ") {
-            &[(3, 5), (3, 10)]
-        } else if src.contains("-> i64") {
-            &[(1, 25)]
-        } else if src.contains("let y: i64") {
-            &[(2, 12)]
-        } else {
-            &[]
-        };
+    for (src, at, secondary, expected_fix) in rows {
         let d = diagnostic(src, Code::Mismatch, at, secondary);
-        assert_eq!(fixes(src, &d), [], "{src}");
+        match expected_fix {
+            Some((line, col, from, to)) => {
+                assert_eq!(
+                    fixes(src, &d),
+                    [(false, vec![(line, col, from, to.to_string())])],
+                    "{src}"
+                );
+            }
+            None => assert_eq!(fixes(src, &d), [], "{src}"),
+        }
     }
 }
 

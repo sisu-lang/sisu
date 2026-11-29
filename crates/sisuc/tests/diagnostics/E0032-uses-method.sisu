@@ -1,0 +1,9 @@
+// GIVEN an untyped local `n = 2` settled to `i64` by `n.max(3)` before `let b: u8 = n`
+// WHEN `sisu check` runs on it
+// THEN it reports one E0032 on `n` with a label at `n.max(3)`
+fn main() {
+    let n = 2
+    print(n.max(3))
+    let b: u8 = n
+    print(b)
+}

@@ -1,0 +1,33 @@
+// GIVEN untyped locals read by a use that needs the type before a later settling use
+// WHEN `sisu check` runs on each function
+// THEN each reports one E0050 at the first use with an unsafe fix writing the settled type at `let`
+fn element_before_push() {
+    let mut v = []
+    print(v[0].len())
+    v.push("a")
+}
+
+fn two_reads_before_push() {
+    let mut v = []
+    print(v[0].len())
+    print(v[0].len())
+    v.push("a")
+}
+
+fn branch_before_push() {
+    let c = [1].len() == 1
+    let mut v = []
+    let n = if c {
+        v[0].len()
+    } else {
+        v.push("a")
+        1
+    }
+    print(n)
+}
+
+fn main() {
+    element_before_push()
+    two_reads_before_push()
+    branch_before_push()
+}

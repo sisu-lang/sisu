@@ -16,7 +16,7 @@ use std::rc::Rc;
 use rustc_hash::FxHashSet;
 
 use super::expr::{bare_none, none_literal};
-use super::generic::{Site, type_meets};
+use super::generic::Site;
 use super::interface::{Bound, Slot};
 use super::reports::Reported;
 use super::{
@@ -769,16 +769,6 @@ impl Checker<'_> {
     pub(super) fn names_option(&mut self, name: Symbol) -> bool {
         name == Symbol::OPTION
             || matches!(self.through(name), Via::To(through) if matches!(through.ty.kind(), TypeKind::Optional(_)))
-    }
-
-    /// Whether `name`, a qualifier in a pattern at a position of the optional type `ty`, is
-    /// `Option`, or an alias of that type, whose fixed arguments hold: the alias's own parameters
-    /// are the only types that `ty` may leave open.
-    pub(super) fn names_option_at(&mut self, name: Symbol, ty: Type) -> bool {
-        name == Symbol::OPTION
-            || matches!(self.through(name), Via::To(through)
-                if matches!(through.ty.kind(), TypeKind::Optional(_))
-                    && type_meets(through.params.len(), through.ty, ty))
     }
 
     /// `A.member`, or `A.member(args)` when `call` gives the arguments and the span of their

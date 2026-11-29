@@ -214,7 +214,7 @@ let a: u8 = 3\n\
 let b: u8 = 4\n\
 let o: u8? = None\n\
 let m: u8? = Some(3)\n\
-let n = 1\n\
+let n: i64 = 1\n\
 let xs: [u8] = [1]\n\
 let e: any Seen = Eye(v: 3)\n";
 
@@ -793,18 +793,6 @@ fn literal_check_should_wait_for_the_join() {
 }
 
 #[test]
-fn literal_alone_should_be_i64_at_its_let() {
-    // GIVEN a join of two literals, and a `let` with a `u8` type that reads it
-    // WHEN it is checked
-    // THEN the join is `i64`, and the `let` reports E0032 at `x`
-    type_rows(&[("let x = if c { 1 } else { 2 }", "i64")]);
-    body_rows(&[(
-        "let x = if c { 1 } else { 2 }\nlet y: u8 = x",
-        &[(Code::Mismatch, (2, 13))],
-    )]);
-}
-
-#[test]
 fn open_value_in_a_failed_context_should_fail_quietly() {
     // GIVEN a `None` of type `Any?`, whose `Any` is open, in a context that failed
     // WHEN `close` closes it
@@ -872,6 +860,7 @@ fn open_set_shared_with_a_failed_context_should_close_quietly_under_no_type() {
         c.diagnostics.error(DiagnosticKind::NegatedU8 {
             at: first,
             convert: None,
+            use_at: None,
         });
         let (e, value) = none(first);
         let (closed, _) = c.close(&e, Ok(value), Expectation::Poisoned);
@@ -1589,32 +1578,32 @@ fn operator_join_should_give_one_report_in_each_order() {
         ("let x = a + xs.len()", (1, 11), &[(1, 9), (1, 13)]),
         ("let x = xs.len() + a", (1, 18), &[(1, 9), (1, 20)]),
         (
-            "let ys = [1]\nlet x = a + last(ys)",
+            "let ys: [i64] = [1]\nlet x = a + last(ys)",
             (2, 11),
             &[(2, 9), (2, 13)],
         ),
         (
-            "let ys = [1]\nlet x = last(ys) + a",
+            "let ys: [i64] = [1]\nlet x = last(ys) + a",
             (2, 18),
             &[(2, 9), (2, 20)],
         ),
         (
-            "let ys = [1]\nlet x = a < last(ys)",
+            "let ys: [i64] = [1]\nlet x = a < last(ys)",
             (2, 11),
             &[(2, 9), (2, 13)],
         ),
         (
-            "let ys = [1]\nlet x = last(ys) < a",
+            "let ys: [i64] = [1]\nlet x = last(ys) < a",
             (2, 18),
             &[(2, 9), (2, 20)],
         ),
         (
-            "let ys = [1]\nlet x = a == last(ys)",
+            "let ys: [i64] = [1]\nlet x = a == last(ys)",
             (2, 11),
             &[(2, 9), (2, 14)],
         ),
         (
-            "let ys = [1]\nlet x = last(ys) == a",
+            "let ys: [i64] = [1]\nlet x = last(ys) == a",
             (2, 18),
             &[(2, 9), (2, 21)],
         ),
@@ -1732,6 +1721,18 @@ fn loop_three_operators_deep_should_join_as_its_break_value() {
     // THEN it is valid: its `break` value is a member of the operators' join
     body_rows(&[("let s: f64 = 1 + (1 + (1 + loop { break 1 }))", &[])]);
     type_rows(&[("let x = a + (2 + (3 + loop { break 3 }))", "u8")]);
+}
+
+#[test]
+fn pending_join_should_keep_its_literal_open() {
+    // GIVEN integer literals whose own join is still open beside an `f64`
+    // WHEN each program is checked
+    // THEN each is valid because no local holds those literals
+    body_rows(&[
+        ("let s: f64 = loop { if c { break 1 }; break 2.5 }", &[]),
+        ("let s: f64 = 1 + (1 + (1 + loop { break 1 }))", &[]),
+        ("let t: f64 = { if c { 1 } else { 2.5 } }", &[]),
+    ]);
 }
 
 #[test]
@@ -2779,8 +2780,8 @@ fn an_argument_at_a_place_of_two_parameters_should_keep_its_own_check() {
     }
 }
 
-/// GIVEN `n` lines `let wK = [id(mk2())]`: each is a call that waits with a parameter left open
-/// AND `n` valid lines `let wK = [id(mko()), o]`, then `n` lines `let zK = [None]`
+/// GIVEN `n` lines `let _ = [id(mk2())]`: each is a call that waits with a parameter left open
+/// AND `n` valid lines `let _ = [id(mko()), o]`, then `n` lines `let _ = [None]`
 /// AND one more line that reports, for `n` = 50, 100 and 150
 /// WHEN each is checked
 /// THEN the waiting parameters that `open_waits` reads grow in step with `n`: a value reads only
@@ -2791,19 +2792,15 @@ fn open_waits_should_read_each_waiting_call_once() {
         fn mk2<X>() -> Two<X, bool> { panic(\"no\") }\nfn mko<X>() -> X? { None }\n\
         fn id<V>(v: V) -> V { v }\nfn main() {\n    let o: u8? = None\n    print(o == None)\n";
     let reports = |n: usize| -> String {
-        (0..n).fold(String::new(), |text, k| {
-            text + &format!("    let _w{k} = [id(mk2())]\n")
-        })
+        (0..n).fold(String::new(), |text, _| text + "    let _ = [id(mk2())]\n")
     };
     let settled = |n: usize| -> String {
-        let valid = (0..n).fold(String::new(), |text, k| {
-            text + &format!("    let _w{k} = [id(mko()), o]\n")
+        let valid = (0..n).fold(String::new(), |text, _| {
+            text + "    let _ = [id(mko()), o]\n"
         });
-        let open = (0..n).fold(String::new(), |text, k| {
-            text + &format!("    let _z{k} = [None]\n")
-        });
+        let open = (0..n).fold(String::new(), |text, _| text + "    let _ = [None]\n");
         // One call that reports, so that each count reads it.
-        valid + &open + "    let _r = [id(mk2())]\n"
+        valid + &open + "    let _ = [id(mk2())]\n"
     };
     let rows: [(&str, &dyn Fn(usize) -> String); 2] =
         [("reports", &reports), ("settled, then `[None]`", &settled)];

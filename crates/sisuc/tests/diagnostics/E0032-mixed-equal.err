@@ -1,10 +1,18 @@
 error[E0032]: the operands of this comparison have different types
  --> E0032-mixed-equal.sisu:4:13
   |
+2 |     let n = 3
+  |             - this is an integer
+3 |     let x = 3.0
 4 |     print(n == x)
   |           - ^^ - `f64`
   |           |
   |           `i64`
+  |
+help: if this should be an `f64`, write `3.0`
+  |
+2 |     let n = 3.0
+  |              ++
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0032

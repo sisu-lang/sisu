@@ -1,0 +1,15 @@
+// GIVEN `let xs: [f64] = [1.5, 2.5]`, `let mut sum = 0`, then `for x in xs { sum += x }`, then
+//     `print(sum)`
+// WHEN `sisu check` runs on it
+// THEN it reports one E0032 "the two sides of `+=` have different types"
+// AND it has a label `i64` at `sum` and a label `f64` at `x`
+// AND it has the label "this is an integer" at `0`
+// AND it has an unsafe fix that writes `0.0`
+fn main() {
+    let xs: [f64] = [1.5, 2.5]
+    let mut sum = 0
+    for x in xs {
+        sum += x
+    }
+    print(sum)
+}

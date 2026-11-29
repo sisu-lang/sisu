@@ -1,0 +1,48 @@
+error[E0032]: the uses of `pushed` give it different types
+  --> E0032-later-use.sisu:16:17
+   |
+15 |     pushed.push('a')
+   |                 --- this use makes it `[char]`
+16 |     pushed.push("b")
+   |                 ^^^ this use makes it `[string]`
+
+error[E0032]: the uses of `settled` give it different types
+   --> E0032-later-use.sisu:127:18
+    |
+127 |       settled.push({
+    |  __________________^
+128 | |         settled = ['a']
+    | |                   ----- this use makes it `[char]`
+129 | |         "s"
+130 | |     })
+    | |_____^ this use makes it `[string]`
+
+error[E0032]: the uses of `branched` give it different types
+   --> E0032-later-use.sisu:136:19
+    |
+136 |       branched.push(if true {
+    |  ___________________^
+137 | |         branched = [1.5]
+    | |                    ----- this use makes it `[f64]`
+138 | |         'a'
+139 | |     } else {
+140 | |         'b'
+141 | |     })
+    | |_____^ this use makes it `[char]`
+
+error[E0032]: the uses of `matched` give it different types
+   --> E0032-later-use.sisu:147:18
+    |
+147 |       matched.push(match 1 {
+    |  __________________^
+148 | |         1 => {
+149 | |             matched = ['a']
+    | |                       ----- this use makes it `[char]`
+150 | |             "s"
+151 | |         }
+152 | |         _ => "t"
+153 | |     })
+    | |_____^ this use makes it `[string]`
+
+sisu: 4 errors
+sisu: for more on a code, run `sisu explain <code>`: E0032

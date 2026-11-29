@@ -29,7 +29,9 @@ fn main() {
 
 **Rules**
 
-- A `let` always has a value. Without a type name, the binding gets the type of its value ([Types](types.md#type-names)).
+- A `let` always has a value. Without a type name, the binding gets the type of its value.
+- When the value leaves a part open, such as `None`, `[]`, or an integer literal, later uses settle it ([Types](types.md#type-names)).
+- An integer literal at a `let` without a type name stays an integer. A later use can make it an `i64` or a `u8`, never an `f64`.
 - With a type name, the value must have that type. [E0032](../diagnostics/E0032.md)
 - When the type name is a `T?`, a `T` value becomes a `T?` ([Types](types.md#optionals)).
 - The value must be an expression that has a value. [Expressions](expressions.md#expressions-as-statements) lists the expressions without one. [E0043](../diagnostics/E0043.md)

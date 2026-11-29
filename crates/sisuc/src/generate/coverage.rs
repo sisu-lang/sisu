@@ -335,6 +335,33 @@ const CROSSES: &str =
 const OWN_PUSH: &str = "reach: a `.push` reads a place of a type that is no array";
 const PUSHED_VALUE: &str = "reach: the checker runs `pushed_value`";
 
+const OPEN_NONE_LET: &str = "reach: an untyped `let` holds `None`";
+const OPEN_ARRAY_LET: &str = "reach: an untyped `let` holds `[]` or a `None` fill";
+const OPEN_INT_LET: &str =
+    "reach: an untyped `let` holds an integer literal until a `u8` required-type use";
+const OPEN_JOIN_IF: &str = "reach: an untyped `let` joins in an `if` branch";
+const OPEN_JOIN_MATCH: &str = "reach: an untyped `let` joins in a `match` arm";
+const OPEN_JOIN_ARRAY: &str = "reach: an untyped `let` joins in an array literal";
+const OPEN_JOIN_BREAK: &str = "reach: an untyped `let` joins across loop `break` values";
+const OPEN_JOIN_COALESCE: &str = "reach: an untyped `let` joins on the left of `??`";
+const OPEN_JOIN_BINARY: &str = "reach: an untyped `let` joins as a binary operand";
+const OPEN_JOIN_CALL: &str = "reach: an untyped `let` joins in a generic call";
+const OPEN_DEPENDENT_IF: &str =
+    "reach: an `if` branch settles an open `let` whose element is read in the other branch";
+const OPEN_WRITE_ASSIGN: &str = "reach: an untyped `let` settles at an assignment";
+const OPEN_WRITE_ELEMENT: &str = "reach: an untyped `let` settles at an element write";
+const OPEN_WRITE_PUSH: &str = "reach: an untyped `let` settles at a `push`";
+const OPEN_WRITE_FIELD: &str = "reach: an untyped `let` settles at a field write";
+const OPEN_MATCH_LITERAL: &str = "reach: an untyped `let` settles at a literal `match` pattern";
+const OPEN_MATCH_VARIANT: &str =
+    "reach: an untyped `let` settles at a qualified variant `match` pattern";
+const OPEN_MATCH_OR: &str = "reach: an untyped `let` settles at an or-pattern";
+const OPEN_MUT_ARG: &str =
+    "reach: an untyped `let` settles as a `mut` argument to a generic function";
+const OPEN_RECEIVER_LEN: &str = "reach: an open array `let` calls `len` before settling";
+const OPEN_RECEIVER_CONTAINS: &str = "reach: an open array `let` calls `contains`";
+const OPEN_TO_ANY: &str = "reach: an open `Int` `let` converts to `any Display`";
+
 const GAP_RULES: &[&str] = &[
     OWN_PUSH,
     PUSHED_VALUE,
@@ -344,6 +371,28 @@ const GAP_RULES: &[&str] = &[
     "reach: a `string` field appends to itself",
     "reach: a program gets W0006",
     "reach: a program gets W0007",
+    OPEN_NONE_LET,
+    OPEN_ARRAY_LET,
+    OPEN_INT_LET,
+    OPEN_JOIN_IF,
+    OPEN_JOIN_MATCH,
+    OPEN_JOIN_ARRAY,
+    OPEN_JOIN_BREAK,
+    OPEN_JOIN_COALESCE,
+    OPEN_JOIN_BINARY,
+    OPEN_JOIN_CALL,
+    OPEN_DEPENDENT_IF,
+    OPEN_WRITE_ASSIGN,
+    OPEN_WRITE_ELEMENT,
+    OPEN_WRITE_PUSH,
+    OPEN_WRITE_FIELD,
+    OPEN_MATCH_LITERAL,
+    OPEN_MATCH_VARIANT,
+    OPEN_MATCH_OR,
+    OPEN_MUT_ARG,
+    OPEN_RECEIVER_LEN,
+    OPEN_RECEIVER_CONTAINS,
+    OPEN_TO_ANY,
 ];
 
 /// The points of the checker that the forms of `Gen::gap_forms` reach: functions and branches. A
@@ -377,6 +426,10 @@ const GAP_POINTS: &[&str] = &[
     "assoc_entry_matches",
     "resolve_deferred_self_entry",
     "Makes::some",
+    "Table::closed_int",
+    "Checker::emit_unused",
+    "finish_deferred_formats",
+    "finish_deferred_ops",
 ];
 
 /// The joins that `Gen::gap_forms` writes in both orders of their members, each with how to find
@@ -770,6 +823,8 @@ struct Walk {
     generic_funcs: FxHashSet<String>,
     generic_classes: FxHashSet<String>,
     generic_enums: FxHashSet<String>,
+    /// Parameter-bearing fields of each generic class or struct, as `(field_index, field_name)`.
+    generic_param_fields: FxHashMap<String, Vec<(usize, String)>>,
     /// The type aliases of the program being walked.
     aliases: FxHashSet<String>,
     /// Whether the function being walked is generic.
@@ -789,6 +844,18 @@ struct Walk {
     offsets: FxHashMap<String, Vec<i128>>,
     /// The locals a `let` without `mut` declares.
     immutable: FxHashSet<String>,
+    /// Untyped `let` bindings initialized with an open value, by `(function, name)`.
+    open_lets: FxHashMap<String, FxHashSet<String>>,
+    /// Untyped `let` bindings initialized with an integer literal, by `(function, name)`.
+    open_ints: FxHashSet<(String, String)>,
+    /// Open array `let` bindings that have not yet been settled, by `(function, name)`.
+    unsettled_open_arrays: FxHashSet<(String, String)>,
+    /// Open parameter-bearing field names of untyped generic constructor `let`s, by `(fn, name)`.
+    open_field_lets: FxHashMap<(String, String), FxHashSet<String>>,
+    /// Untyped `let` bindings initialized with a generic enum variant without type arguments.
+    open_enum_lets: FxHashMap<String, FxHashSet<String>>,
+    /// Open array locals pushed in the taken branch of an `if true` dependent join.
+    dependent_open: FxHashSet<String>,
     /// Where an index sits alone in an `if` branch after the first, as the one meant to panic.
     later: FxHashSet<usize>,
     /// Where the value of a `while let` that runs its body starts.
@@ -949,6 +1016,12 @@ impl Walk {
         self.lens.clear();
         self.offsets.clear();
         self.immutable.clear();
+        self.open_lets.clear();
+        self.open_ints.clear();
+        self.unsettled_open_arrays.clear();
+        self.open_field_lets.clear();
+        self.open_enum_lets.clear();
+        self.dependent_open.clear();
         self.later.clear();
         self.some_values.clear();
         self.chains.clear();
@@ -1131,6 +1204,7 @@ impl Walk {
             | ast::Item::Interface(_)
             | ast::Item::Extend(_) => None,
         });
+        self.generic_param_fields = generic_param_fields(program);
         self.aliases = alias_names(program);
         self.variants = program
             .items
@@ -2052,8 +2126,204 @@ impl Walk {
         }
         if let Some(ty) = ty {
             self.type_expr(ty);
+            if let ast::ExprKind::Name(src) = &init.kind {
+                self.settle_open_array(src.as_str());
+                if ty.optional == 0
+                    && let ast::TypeKind::Any(inner) = &ty.kind
+                    && matches!(&inner.kind, ast::TypeKind::Name(iface) if iface.as_str() == "Display")
+                    && self
+                        .open_ints
+                        .contains(&(self.func.clone(), src.as_str().to_string()))
+                {
+                    self.mark(OPEN_TO_ANY);
+                }
+            }
+        } else {
+            self.mark_untyped_open_let(name, init);
         }
         self.ast_expr(init);
+    }
+
+    fn mark_untyped_open_let(&mut self, name: &str, init: &ast::Expr) {
+        let open_none = matches!(&init.kind, ast::ExprKind::NoneLit)
+            || matches!(
+                &init.kind,
+                ast::ExprKind::Field { base, name, .. }
+                    if enum_name(base) == Some("Option") && name.name.as_str() == "None"
+            );
+        let open_array = matches!(
+            &init.kind,
+            ast::ExprKind::ArrayLit(elements) if elements.is_empty()
+        ) || matches!(
+            &init.kind,
+            ast::ExprKind::ArrayFill { value, .. }
+                if matches!(value.kind, ast::ExprKind::NoneLit)
+        );
+        let open_int_fill = matches!(
+            &init.kind,
+            ast::ExprKind::ArrayFill { value, .. }
+                if matches!(value.kind, ast::ExprKind::Int { .. })
+        );
+        let open_fields = self.open_param_fields(init);
+        let open_generic_variant = matches!(
+            &init.kind,
+            ast::ExprKind::MethodCall { receiver, method, .. }
+                if enum_name(receiver)
+                    .is_some_and(|n| self.generic_enums.contains(n)
+                        && self
+                            .variants
+                            .get(n)
+                            .is_some_and(|vs| vs.iter().any(|v| v == method.name.as_str())))
+        );
+        if open_none {
+            self.mark(OPEN_NONE_LET);
+            self.open_lets
+                .entry(self.func.clone())
+                .or_default()
+                .insert(name.to_string());
+        } else if open_array {
+            self.mark(OPEN_ARRAY_LET);
+            self.open_lets
+                .entry(self.func.clone())
+                .or_default()
+                .insert(name.to_string());
+            self.unsettled_open_arrays
+                .insert((self.func.clone(), name.to_string()));
+        } else if open_int_fill {
+            self.open_lets
+                .entry(self.func.clone())
+                .or_default()
+                .insert(name.to_string());
+        } else if matches!(init.kind, ast::ExprKind::Int { .. }) {
+            self.open_lets
+                .entry(self.func.clone())
+                .or_default()
+                .insert(name.to_string());
+            self.open_ints.insert((self.func.clone(), name.to_string()));
+        } else if !open_fields.is_empty() {
+            self.open_field_lets
+                .insert((self.func.clone(), name.to_string()), open_fields);
+        } else if open_generic_variant {
+            self.open_enum_lets
+                .entry(self.func.clone())
+                .or_default()
+                .insert(name.to_string());
+        }
+    }
+
+    fn open_param_fields(&self, init: &ast::Expr) -> FxHashSet<String> {
+        let mut fields = FxHashSet::default();
+        let ast::ExprKind::Call {
+            callee,
+            args,
+            types,
+            ..
+        } = &init.kind
+        else {
+            return fields;
+        };
+        if !types.is_empty() {
+            return fields;
+        }
+        let Some(param_fields) = self.generic_param_fields.get(callee.name.as_str()) else {
+            return fields;
+        };
+        for (idx, arg) in args.iter().enumerate() {
+            if !is_open_field_value(&arg.value) {
+                continue;
+            }
+            if let Some(label) = &arg.label {
+                let label_str = label.name.as_str();
+                if param_fields.iter().any(|(_, fname)| fname == label_str) {
+                    fields.insert(label_str.to_string());
+                }
+            } else if let Some((_, fname)) = param_fields.iter().find(|(f_idx, _)| *f_idx == idx) {
+                fields.insert(fname.clone());
+            }
+        }
+        fields
+    }
+
+    fn settle_open_array(&mut self, name: &str) {
+        self.unsettled_open_arrays
+            .remove(&(self.func.clone(), name.to_string()));
+    }
+
+    fn is_open_let_name(&self, expr: &ast::Expr) -> bool {
+        let ast::ExprKind::Name(name) = &expr.kind else {
+            return false;
+        };
+        self.open_lets
+            .get(&self.func)
+            .is_some_and(|names| names.contains(name.as_str()))
+    }
+
+    fn is_open_field_write(&self, base: &ast::Expr, field: &str) -> bool {
+        let ast::ExprKind::Name(name) = &base.kind else {
+            return false;
+        };
+        self.open_field_lets
+            .get(&(self.func.clone(), name.as_str().to_string()))
+            .is_some_and(|fields| fields.contains(field))
+    }
+
+    fn is_open_enum_let_name(&self, expr: &ast::Expr) -> bool {
+        let ast::ExprKind::Name(name) = &expr.kind else {
+            return false;
+        };
+        self.open_enum_lets
+            .get(&self.func)
+            .is_some_and(|names| names.contains(name.as_str()))
+    }
+
+    fn block_tail_open_let(&self, block: &ast::Block) -> bool {
+        matches!(
+            block.stmts.last().map(|s| &s.kind),
+            Some(ast::StmtKind::Expr(expr)) if self.is_open_let_name(expr)
+        )
+    }
+
+    /// Returns whether any open `let` is pushed in one branch and indexed in the other. Also
+    /// returns each open `let` name pushed in `then_block` and indexed in `else_block`.
+    fn dependent_open_names(
+        &self,
+        then_block: &ast::Block,
+        else_block: &ast::Block,
+    ) -> (bool, Vec<String>) {
+        let Some(names) = self.open_lets.get(&self.func) else {
+            return (false, Vec::new());
+        };
+        let mut any = false;
+        let mut pushed_then = Vec::new();
+        for name in names {
+            if block_pushes(then_block, name) && block_indexes_method(else_block, name) {
+                any = true;
+                pushed_then.push(name.clone());
+            } else if block_pushes(else_block, name) && block_indexes_method(then_block, name) {
+                any = true;
+            }
+        }
+        (any, pushed_then)
+    }
+
+    fn mark_open_assign(&mut self, target: &ast::Expr) {
+        if let ast::ExprKind::Name(local) = &target.kind {
+            if self.is_open_let_name(target) {
+                self.mark(OPEN_WRITE_ASSIGN);
+            }
+            self.settle_open_array(local.as_str());
+        } else if let ast::ExprKind::Index { base, .. } = &target.kind {
+            if self.is_open_let_name(base) {
+                self.mark(OPEN_WRITE_ELEMENT);
+            }
+            if let ast::ExprKind::Name(local) = &base.kind {
+                self.settle_open_array(local.as_str());
+            }
+        } else if let ast::ExprKind::Field { base, name, .. } = &target.kind
+            && self.is_open_field_write(base, name.name.as_str())
+        {
+            self.mark(OPEN_WRITE_FIELD);
+        }
     }
 
     fn ast_stmt(&mut self, stmt: &ast::Stmt) {
@@ -2112,6 +2382,7 @@ impl Walk {
                 if name(target).is_some() {
                     self.assigns.insert(value.span.start());
                 }
+                self.mark_open_assign(target);
                 self.target(target);
                 self.ast_expr(value);
             }
@@ -2237,6 +2508,17 @@ impl Walk {
                     self.mark(&format!("reach: `{callee}` builds a `Result`"));
                 }
                 self.generic_call(callee, types.is_empty());
+                if types.is_empty() && self.generic_funcs.contains(callee) {
+                    if args.iter().any(|arg| self.is_open_let_name(&arg.value)) {
+                        self.mark(OPEN_JOIN_CALL);
+                    }
+                    if args
+                        .iter()
+                        .any(|arg| arg.mut_keyword.is_some() && self.is_open_let_name(&arg.value))
+                    {
+                        self.mark(OPEN_MUT_ARG);
+                    }
+                }
                 if self.aliases.contains(callee) {
                     self.mark("reach: an object is built through an alias");
                 }
@@ -2251,6 +2533,13 @@ impl Walk {
                     let depth = args.first().and_then(|arg| int(&arg.value));
                     if self.func == "main" && depth.is_some_and(|depth| depth >= 1) {
                         self.mark("reach: `main` calls a function at a depth of 1 or more");
+                    }
+                }
+                if !matches!(callee, "print" | "dbg") {
+                    for arg in args {
+                        if let ast::ExprKind::Name(local) = &arg.value.kind {
+                            self.settle_open_array(local.as_str());
+                        }
                     }
                 }
                 self.ast_args(args);
@@ -2301,6 +2590,27 @@ impl Walk {
                         "reach: a variant is built with positional fields"
                     });
                 }
+                if self.is_open_let_name(receiver) {
+                    match method.name.as_str() {
+                        "push" => {
+                            self.mark(OPEN_WRITE_PUSH);
+                            if let ast::ExprKind::Name(local) = &receiver.kind {
+                                self.settle_open_array(local.as_str());
+                            }
+                        }
+                        "len" => {
+                            if let ast::ExprKind::Name(local) = &receiver.kind
+                                && self
+                                    .unsettled_open_arrays
+                                    .contains(&(self.func.clone(), local.as_str().to_string()))
+                            {
+                                self.mark(OPEN_RECEIVER_LEN);
+                            }
+                        }
+                        "contains" => self.mark(OPEN_RECEIVER_CONTAINS),
+                        _ => {}
+                    }
+                }
                 self.ast_expr(receiver);
                 self.ast_args(args);
             }
@@ -2334,6 +2644,13 @@ impl Walk {
                 {
                     self.mark("reach: `==` or `!=` compares with `None`");
                 }
+                if matches!(
+                    op,
+                    ast::BinaryOp::Add | ast::BinaryOp::Mul | ast::BinaryOp::Eq | ast::BinaryOp::Ne
+                ) && [lhs, rhs].iter().any(|side| self.is_open_let_name(side))
+                {
+                    self.mark(OPEN_JOIN_BINARY);
+                }
                 self.ast_expr(lhs);
                 self.ast_expr(rhs);
             }
@@ -2353,12 +2670,18 @@ impl Walk {
             }
             ast::ExprKind::Coalesce { lhs, rhs } => {
                 self.mark("ast::ExprKind::Coalesce");
+                if self.is_open_let_name(lhs) {
+                    self.mark(OPEN_JOIN_COALESCE);
+                }
                 self.jump_operand(rhs);
                 self.ast_expr(lhs);
                 self.ast_expr(rhs);
             }
             ast::ExprKind::ArrayLit(elements) => {
                 self.mark("ast::ExprKind::ArrayLit");
+                if elements.len() >= 2 && elements.iter().any(|elem| self.is_open_let_name(elem)) {
+                    self.mark(OPEN_JOIN_ARRAY);
+                }
                 for element in elements {
                     self.ast_expr(element);
                 }
@@ -2408,6 +2731,9 @@ impl Walk {
                     {
                         self.mark("reach: an index is meant to panic");
                     }
+                    // An `if true` dependent join puts `v[0]` in its unreachable `else` branch.
+                    (Some(0), Some(0))
+                        if name(base).is_some_and(|local| self.dependent_open.contains(local)) => {}
                     // A place with a length guard: the index is a literal the guard keeps in
                     // bounds, or a remainder by the length itself.
                     (None, at) if self.guards_index(base, at, index) => {
@@ -2435,8 +2761,19 @@ impl Walk {
                 else_block,
             } => {
                 self.mark("ast::ExprKind::If");
+                let mut pushed_then = Vec::new();
                 if let Some(block) = else_block {
                     self.later_branch(block);
+                    if self.block_tail_open_let(then_block) || self.block_tail_open_let(block) {
+                        self.mark(OPEN_JOIN_IF);
+                    }
+                    let (dependent, pushed) = self.dependent_open_names(then_block, block);
+                    if dependent {
+                        self.mark(OPEN_DEPENDENT_IF);
+                    }
+                    if matches!(cond.kind, ast::ExprKind::Bool(true)) {
+                        pushed_then = pushed;
+                    }
                 }
                 self.ast_expr(cond);
                 let guard = length_guard(cond);
@@ -2446,7 +2783,14 @@ impl Walk {
                     self.guarded.pop();
                 }
                 if let Some(block) = else_block {
+                    let added: Vec<String> = pushed_then
+                        .into_iter()
+                        .filter(|name| self.dependent_open.insert(name.clone()))
+                        .collect();
                     self.ast_block(block);
+                    for name in added {
+                        self.dependent_open.remove(&name);
+                    }
                 }
             }
             ast::ExprKind::IfLet {
@@ -2472,6 +2816,26 @@ impl Walk {
                 self.mark("ast::ExprKind::Match");
                 if self.in_generic {
                     self.mark("reach: a generic function matches a generic enum");
+                }
+                if arms.iter().any(|arm| self.is_open_let_name(&arm.body)) {
+                    self.mark(OPEN_JOIN_MATCH);
+                }
+                if self.is_open_let_name(scrutinee) {
+                    for arm in arms {
+                        if pattern_has_literal(&arm.pattern) {
+                            self.mark(OPEN_MATCH_LITERAL);
+                        }
+                        if pattern_has_qualified_variant(&arm.pattern) {
+                            self.mark(OPEN_MATCH_VARIANT);
+                        }
+                    }
+                }
+                if self.is_open_enum_let_name(scrutinee)
+                    && arms
+                        .iter()
+                        .any(|arm| matches!(arm.pattern.kind, ast::PatternKind::Or(_)))
+                {
+                    self.mark(OPEN_MATCH_OR);
                 }
                 self.ast_expr(scrutinee);
                 for arm in arms {
@@ -2506,6 +2870,9 @@ impl Walk {
                 self.mark("ast::ExprKind::Break");
                 self.jump_label("break", label.as_ref());
                 if let Some(value) = value {
+                    if self.is_open_let_name(value) {
+                        self.mark(OPEN_JOIN_BREAK);
+                    }
                     if label.is_some() {
                         self.mark("reach: a labeled `break` gives a value");
                     }
@@ -2677,11 +3044,25 @@ impl Walk {
             self.printed_params.clear();
             self.compared_params.clear();
             self.ty(function.ret);
+            let fn_name = function.name.rsplit('.').next().unwrap_or(&function.name);
             for local in &function.locals {
                 self.ty(local.ty);
                 self.stored(local.ty);
+                self.mark_open_int_let(fn_name, local);
             }
             self.tir_block(&function.body);
+        }
+    }
+
+    /// Marks `OPEN_INT_LET` when `local` came from an untyped `Int` `let` and settled to `u8`.
+    fn mark_open_int_let(&mut self, fn_name: &str, local: &tir::Local) {
+        if local.ty == Type::U8
+            && let Some(local_name) = &local.name
+            && self
+                .open_ints
+                .contains(&(fn_name.to_string(), local_name.clone()))
+        {
+            self.mark(OPEN_INT_LET);
         }
     }
 
@@ -7465,6 +7846,31 @@ fn main() {
 }",
             &[],
         ),
+        (
+            "open integer literal beside an f64 checks closed_int",
+            "fn main() {\n    let _ = 1 + 1.5\n}",
+            &["Table::closed_int"],
+        ),
+        (
+            "two integer literals do not check closed_int",
+            "fn main() {\n    let _ = 1 + 2\n}",
+            &[],
+        ),
+        (
+            "unused expression statement emits W0004",
+            "fn main() {\n    1 + 2\n}",
+            &["Checker::emit_unused"],
+        ),
+        (
+            "deferred format spec and string plus on open local settle after push",
+            "fn main() {\n    let mut a = []\n    if false { print(\"{a[0]:5}\"); print(a[0] + a[0]) }\n    a.push(\"a\")\n}",
+            &["finish_deferred_formats", "finish_deferred_ops"],
+        ),
+        (
+            "typed array format spec and string plus do not defer",
+            "fn main() {\n    let mut a: [string] = []\n    if false { print(\"{a[0]:5}\"); print(a[0] + a[0]) }\n    a.push(\"a\")\n}",
+            &[],
+        ),
     ];
     for (row, source, want) in rows {
         let seen = marked(source);
@@ -11663,4 +12069,315 @@ fn fuzz_seeds_should_match_the_pinned_values() {
         }
     }
     assert_eq!(hash, 0x20e3_12f6_e6ae_c322);
+}
+
+fn block_pushes(block: &ast::Block, target: &str) -> bool {
+    block.stmts.iter().any(|stmt| match &stmt.kind {
+        ast::StmtKind::Expr(expr) => expr_pushes(expr, target),
+        _ => false,
+    })
+}
+
+fn expr_pushes(expr: &ast::Expr, target: &str) -> bool {
+    match &expr.kind {
+        ast::ExprKind::MethodCall {
+            receiver, method, ..
+        } => {
+            matches!(&receiver.kind, ast::ExprKind::Name(n) if n.as_str() == target)
+                && method.name.as_str() == "push"
+        }
+        ast::ExprKind::Block(b) => block_pushes(b, target),
+        _ => false,
+    }
+}
+
+fn block_indexes_method(block: &ast::Block, target: &str) -> bool {
+    block.stmts.iter().any(|stmt| match &stmt.kind {
+        ast::StmtKind::Expr(expr) => expr_indexes_method(expr, target),
+        _ => false,
+    })
+}
+
+fn expr_indexes_method(expr: &ast::Expr, target: &str) -> bool {
+    match &expr.kind {
+        ast::ExprKind::MethodCall { receiver, .. } => {
+            matches!(
+                &receiver.kind,
+                ast::ExprKind::Index { base, .. }
+                    if matches!(&base.kind, ast::ExprKind::Name(n) if n.as_str() == target)
+            )
+        }
+        ast::ExprKind::Block(b) => block_indexes_method(b, target),
+        _ => false,
+    }
+}
+
+fn pattern_has_literal(pattern: &ast::Pattern) -> bool {
+    match &pattern.kind {
+        ast::PatternKind::Literal(_) => true,
+        ast::PatternKind::Variant { fields, .. } | ast::PatternKind::Or(fields) => {
+            fields.iter().any(pattern_has_literal)
+        }
+        ast::PatternKind::Wild
+        | ast::PatternKind::Name(_)
+        | ast::PatternKind::None
+        | ast::PatternKind::Range { .. } => false,
+    }
+}
+
+fn pattern_has_qualified_variant(pattern: &ast::Pattern) -> bool {
+    match &pattern.kind {
+        ast::PatternKind::Variant {
+            qualifier, fields, ..
+        } => qualifier.is_some() || fields.iter().any(pattern_has_qualified_variant),
+        ast::PatternKind::Or(fields) => fields.iter().any(pattern_has_qualified_variant),
+        ast::PatternKind::Wild
+        | ast::PatternKind::Name(_)
+        | ast::PatternKind::None
+        | ast::PatternKind::Literal(_)
+        | ast::PatternKind::Range { .. } => false,
+    }
+}
+
+#[test]
+fn open_let_joins_should_parse_swap_and_reach_open_let_gap_rules() {
+    let mut walk = Walk::default();
+    for n in 0..FUZZ_SEEDS {
+        let program = super::generate_open_lets(&seed(n));
+        let lexed = lexer::lex(&program).expect("open_let sample should lex");
+        let parsed = parser::parse(lexed, false);
+        assert!(
+            parsed.checkable
+                && parsed
+                    .diagnostics
+                    .iter()
+                    .all(|d| d.severity() != Severity::Error),
+            "open_let sample for seed {n} failed to parse cleanly:\n{program}"
+        );
+        if let Some(swapped) = super::swap::swap_joins(&program) {
+            let lexed = lexer::lex(&swapped).expect("swapped open_let sample should lex");
+            let parsed_swapped = parser::parse(lexed, false);
+            assert!(
+                parsed_swapped.checkable
+                    && parsed_swapped
+                        .diagnostics
+                        .iter()
+                        .all(|d| d.severity() != Severity::Error),
+                "swapped open_let sample for seed {n} failed to parse:\n{swapped}"
+            );
+        }
+        walk.source.clone_from(&program);
+        walk.open_lets.clear();
+        walk.open_ints.clear();
+        walk.unsettled_open_arrays.clear();
+        walk.open_field_lets.clear();
+        walk.open_enum_lets.clear();
+        walk.ast(&parsed.program);
+    }
+    let open_ast_rules = [
+        OPEN_NONE_LET,
+        OPEN_ARRAY_LET,
+        OPEN_JOIN_IF,
+        OPEN_JOIN_MATCH,
+        OPEN_JOIN_ARRAY,
+        OPEN_JOIN_BREAK,
+        OPEN_JOIN_COALESCE,
+        OPEN_JOIN_BINARY,
+        OPEN_JOIN_CALL,
+        OPEN_DEPENDENT_IF,
+        OPEN_WRITE_ASSIGN,
+        OPEN_WRITE_ELEMENT,
+        OPEN_WRITE_PUSH,
+        OPEN_WRITE_FIELD,
+        OPEN_MATCH_LITERAL,
+        OPEN_MATCH_VARIANT,
+        OPEN_MATCH_OR,
+        OPEN_MUT_ARG,
+        OPEN_RECEIVER_LEN,
+        OPEN_RECEIVER_CONTAINS,
+        OPEN_TO_ANY,
+    ];
+    let missing: Vec<&str> = open_ast_rules
+        .into_iter()
+        .filter(|key| !walk.seen.contains(*key))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "open_let samples across 0..{FUZZ_SEEDS} missed open_let gap rules: {missing:#?}"
+    );
+}
+
+#[test]
+fn open_let_dependent_if_should_emit_push_before_index() {
+    let mut seen = 0usize;
+    for n in 0..FUZZ_SEEDS {
+        let program = super::generate_open_lets(&seed(n));
+        let lexed = lexer::lex(&program).expect("open_let sample should lex");
+        let parsed = parser::parse(lexed, false);
+        for item in &parsed.program.items {
+            let ast::Item::Function(func) = item else {
+                continue;
+            };
+            let mut open_arrays: Vec<String> = Vec::new();
+            for stmt in &func.body.stmts {
+                let ast::StmtKind::Let { name, ty, init, .. } = &stmt.kind else {
+                    continue;
+                };
+                if ty.is_none()
+                    && matches!(&init.kind, ast::ExprKind::ArrayLit(elems) if elems.is_empty())
+                {
+                    open_arrays.push(name.name.as_str().to_string());
+                }
+                if let ast::ExprKind::If {
+                    then_block,
+                    else_block: Some(else_block),
+                    ..
+                } = &init.kind
+                {
+                    for local in &open_arrays {
+                        assert!(
+                            !(block_indexes_method(then_block, local)
+                                && block_pushes(else_block, local)),
+                            "seed {n} emitted index before push for `{local}`:\n{program}"
+                        );
+                        if block_pushes(then_block, local)
+                            && block_indexes_method(else_block, local)
+                        {
+                            seen += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        seen > 0,
+        "expected at least one dependent `if` across 0..{FUZZ_SEEDS}"
+    );
+}
+
+fn type_names_any_param(ty: &ast::TypeExpr, params: &[ast::TypeParam]) -> bool {
+    match &ty.kind {
+        ast::TypeKind::Name(n) => params.iter().any(|p| p.name.name == *n),
+        ast::TypeKind::Applied(applied) => applied
+            .args
+            .iter()
+            .any(|arg| type_names_any_param(arg, params)),
+        ast::TypeKind::Array(inner) | ast::TypeKind::Any(inner) => {
+            type_names_any_param(inner, params)
+        }
+        ast::TypeKind::Member { base, .. } => type_names_any_param(base, params),
+        ast::TypeKind::SelfType => false,
+    }
+}
+
+fn generic_param_fields(program: &ast::Program) -> FxHashMap<String, Vec<(usize, String)>> {
+    let mut map = FxHashMap::default();
+    for item in &program.items {
+        let (name, type_params, members) = match item {
+            ast::Item::Class(c) if !c.type_params.is_empty() => {
+                (c.name.name.as_str(), &c.type_params, &c.members)
+            }
+            ast::Item::Struct(s) if !s.type_params.is_empty() => {
+                (s.name.name.as_str(), &s.type_params, &s.members)
+            }
+            ast::Item::Function(_)
+            | ast::Item::Class(_)
+            | ast::Item::Struct(_)
+            | ast::Item::Enum(_)
+            | ast::Item::Const(_)
+            | ast::Item::Alias(_)
+            | ast::Item::Interface(_)
+            | ast::Item::Extend(_) => continue,
+        };
+        let mut fields = Vec::new();
+        let mut field_idx = 0usize;
+        for member in members {
+            if let ast::Member::Field(field) = member {
+                if type_names_any_param(&field.ty, type_params) {
+                    fields.push((field_idx, field.name.name.as_str().to_string()));
+                }
+                field_idx += 1;
+            }
+        }
+        map.insert(name.to_string(), fields);
+    }
+    map
+}
+
+fn is_open_field_value(expr: &ast::Expr) -> bool {
+    matches!(
+        expr.kind,
+        ast::ExprKind::NoneLit | ast::ExprKind::Int { .. }
+    ) || matches!(&expr.kind, ast::ExprKind::ArrayLit(es) if es.is_empty())
+        || matches!(
+            &expr.kind,
+            ast::ExprKind::Field { base, name, .. }
+                if enum_name(base) == Some("Option") && name.name.as_str() == "None"
+        )
+}
+
+#[test]
+fn open_let_coverage_keys_should_reject_non_matching_shapes() {
+    let walk_marks = |source: &str, key: &str| {
+        let lexed = lexer::lex(source).expect("sample should lex");
+        let parsed = parser::parse(lexed, false);
+        assert!(parsed.checkable, "sample should parse:\n{source}");
+        let mut walk = Walk {
+            source: source.to_string(),
+            ..Walk::default()
+        };
+        walk.ast(&parsed.program);
+        walk.seen.contains(key)
+    };
+
+    assert!(
+        !walk_marks(
+            "struct P {\n    n: i64\n}\nfn main() {\n    let mut p = P(n: 1)\n    p.n = 2\n}\n",
+            OPEN_WRITE_FIELD,
+        ),
+        "non-generic struct field write should not mark OPEN_WRITE_FIELD"
+    );
+    assert!(
+        !walk_marks(
+            "struct Box<T> {\n    n: i64\n    v: T\n}\nfn main() {\n    let mut b = Box(n: 1, v: \"a\")\n    b.n = 2\n}\n",
+            OPEN_WRITE_FIELD,
+        ),
+        "plain field on generic struct should not mark OPEN_WRITE_FIELD"
+    );
+    assert!(
+        walk_marks(
+            "struct Box<T> {\n    v: T?\n}\nfn main() {\n    let mut b = Box(v: None)\n    b.v = Some(1)\n}\n",
+            OPEN_WRITE_FIELD,
+        ),
+        "generic open field write should mark OPEN_WRITE_FIELD"
+    );
+    assert!(
+        !walk_marks(
+            "fn main() {\n    let n = 1\n    let _: any Eq = n\n}\n",
+            OPEN_TO_ANY,
+        ),
+        "any Eq should not mark OPEN_TO_ANY"
+    );
+    assert!(
+        walk_marks(
+            "fn main() {\n    let n = 1\n    let _: any Display = n\n}\n",
+            OPEN_TO_ANY,
+        ),
+        "any Display should mark OPEN_TO_ANY"
+    );
+    assert!(
+        !walk_marks(
+            "fn main() {\n    let mut v = []\n    v.push(1)\n    let _ = v.len()\n}\n",
+            OPEN_RECEIVER_LEN,
+        ),
+        "len after push should not mark OPEN_RECEIVER_LEN"
+    );
+    assert!(
+        walk_marks(
+            "fn main() {\n    let v = []\n    let _ = v.len()\n    let _: [i64] = v\n}\n",
+            OPEN_RECEIVER_LEN,
+        ),
+        "len before settling should mark OPEN_RECEIVER_LEN"
+    );
 }

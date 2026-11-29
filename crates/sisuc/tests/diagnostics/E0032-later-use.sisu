@@ -1,3 +1,7 @@
+// GIVEN unannotated locals initialized with `[]` or `None` and later uses across writes, calls,
+//       returns, branches, and matches
+// WHEN `sisu check` runs on the file
+// THEN disagreeing uses report E0032 at lines 15, 128, 137, and 149 with labels on the earlier uses
 class Holder {
     mut items: [char]
 }

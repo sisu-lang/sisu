@@ -701,6 +701,8 @@ class ScalingTest(unittest.TestCase):
             ("open let chain", 250),
             ("open pair nest", 24),
             ("optional wrap chain", 100),
+            ("local array chain", 24),
+            ("open lets then closes", 250),
         ]
         self.assertEqual([(name, n) for name, (n, _) in sc.SHAPES.items()], sizes)
 
@@ -781,9 +783,19 @@ class ScalingTest(unittest.TestCase):
             "coalesce depth to an optional": (lambda t: t.count("Some(1) ??"), 0),
             "open call chain": (lambda t: line(t, "let x").count("id("), 1),
             "unannotated array with None": (lambda t: line(t, "let a").count("x, "), 1),
-            "open let chain": (lambda t: t.count("let "), 1),
+            "open let chain": (lambda t: min(t.count("let x"), t.count("let n")), 1),
             "open pair nest": (lambda t: depth(line(t, "let v"), "(", ")"), 1),
             "optional wrap chain": (lambda t: t.count("wrap(a"), 1),
+            "local array chain": (lambda t: t.count("let "), 2),
+            "open lets then closes": (
+                lambda t: min(
+                    t.count("let _x"),
+                    t.count("let mut _n"),
+                    t.count("print(if c { 1 } else { 2 })"),
+                    t.count("= Some(1)"),
+                ),
+                0,
+            ),
         }
         self.assertEqual(list(parts), list(sc.SHAPES))
         for name, (_, make) in sc.SHAPES.items():

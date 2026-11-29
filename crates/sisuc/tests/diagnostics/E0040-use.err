@@ -1,0 +1,10 @@
+error[E0040]: `300` does not fit in `u8`
+ --> E0040-use.sisu:5:13
+  |
+5 |     let n = 300
+  |             ^^^
+6 |     let b: u8 = n
+  |                 - this use makes it a `u8`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0040

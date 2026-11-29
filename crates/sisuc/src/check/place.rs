@@ -222,6 +222,8 @@ pub(super) struct CheckedPlace {
     /// The type a value written to it needs, the type of what the place stores; `None` is
     /// `Error`.
     pub(super) ty: Option<Type>,
+    /// Un-resolved type of the place when it holds inference variables from an open local.
+    pub(super) raw_ty: Option<Type>,
     /// That type as its declaration writes it, when it names an alias.
     shown: Option<Rc<str>>,
     /// `false` for a root that is a field without `mut`. A name root that cannot be written is
@@ -264,6 +266,7 @@ impl CheckedPlace {
         Self {
             path: None,
             ty: None,
+            raw_ty: None,
             shown: None,
             writable: false,
             held: None,
@@ -326,8 +329,9 @@ impl Checker<'_> {
             (Some(at), Some(ty)) => Origin::Assigned { at, ty },
             _ => Origin::None,
         };
+        let pushed = self.push_write_target(place.raw_ty, value.span, value.span);
         let value = self.expect(value, Expectation::or_poisoned(place.ty, origin));
-        self.inferred_by_write(target, &value, span.end());
+        self.pop_write_target(pushed);
         self.assigned(span, place, value)
     }
 
@@ -684,7 +688,7 @@ impl Checker<'_> {
         receiver_expr: &ast::Expr,
         args: &[ast::Arg],
     ) -> Checked {
-        let array = type_of(&receiver);
+        let array = type_of(&receiver).map(|ty| self.table.resolve(ty));
         let element = match array.map(Type::kind) {
             Some(TypeKind::Array(element)) => Some(element),
             _ => None,
@@ -706,16 +710,6 @@ impl Checker<'_> {
         // A receiver that failed has reported itself.
         if let Err(failed) = &receiver {
             let failed = failed.reported();
-            // A local with no type is not pushed to, but the element gives its type. The element
-            // is checked once, as `stray` checks it.
-            if let [arg] = args
-                && let Some(local) = self.pushed_to_uninferred(receiver_expr)
-            {
-                if let Ok(pushed) = self.expr(&arg.value, Expectation::Poisoned) {
-                    self.inferred_by_use(local, pushed.ty, arg.value.span.end());
-                }
-                return unit(failed);
-            }
             // An array that no value reads, such as the payload of an optional, is checked as the
             // `Ok` path checks it, with no value to push.
             if element.is_none() {
@@ -769,7 +763,14 @@ impl Checker<'_> {
         };
         // A label or a mismatch is reported, and an error withholds the `tir`.
         self.labels(args);
+        let raw_element = place
+            .as_ref()
+            .and_then(|p| p.raw_ty)
+            .and_then(|t| self.table.peel_array_raw(t))
+            .or_else(|| element.filter(|t| t.holds_infer()));
+        let pushed = self.push_write_target(raw_element, arg.value.span, arg.value.span);
         let value = self.expect(&arg.value, Expectation::or_poisoned(element, Origin::None));
+        self.pop_write_target(pushed);
         match (value, read, place) {
             (Ok(value), Ok(read), Some(place)) if place.writable => {
                 self.copy_written(receiver_expr, span, true);
@@ -1062,6 +1063,7 @@ impl Checker<'_> {
         Some(CheckedPlace {
             path: None,
             ty,
+            raw_ty: None,
             shown: None,
             writable: false,
             held: None,
@@ -1195,11 +1197,10 @@ impl Checker<'_> {
             b.written = stamp;
             b.reassigned |= b.kind == BindingKind::Var;
         }
-        let (local, ty) = (b.local, b.ty);
+        let (local, raw_ty) = (b.local, b.ty);
         let shown = b.shown.clone();
         let cause = binding_cause(b);
-        let ty = self.close_let(name, local, ty);
-        let ty = ty.map(|ty| self.resolve_local(ty));
+        let ty = raw_ty.map(|ty| self.resolve_local(ty));
         let ((held, forbidden), refused) = match cause {
             Some(cause) if change == Change::MutArg => ((None, None), Some(cause)),
             Some(cause) => (self.forbid(change, name.to_string(), span, cause), None),
@@ -1209,6 +1210,7 @@ impl Checker<'_> {
         CheckedPlace {
             path: Some(Path::local(local)),
             ty,
+            raw_ty: raw_ty.filter(|ty| ty.holds_infer()),
             shown,
             writable: true,
             held,
@@ -1396,6 +1398,7 @@ impl Checker<'_> {
                 let reported = (inner.reported.or(element_report))
                     .or_else(|| index.as_ref().err().map(Poisoned::reported));
                 let index = index.ok();
+                let element = element.map(|ty| self.table.resolve(ty));
                 // The read of a temporary goes on to the element.
                 let (temporary, path) = match (inner.temporary, inner.path, index) {
                     (Some(base), _, Some(index)) => (
@@ -1412,14 +1415,19 @@ impl Checker<'_> {
                     }
                     _ => (None, None),
                 };
+                let raw_element = inner
+                    .raw_ty
+                    .and_then(|ty| self.table.peel_array_raw(ty))
+                    .filter(|ty| ty.holds_infer());
                 CheckedPlace {
                     path,
                     ty: element.filter(|_| !mismatched),
+                    raw_ty: raw_element.filter(|_| !mismatched),
                     shown: None,
                     writable: inner.writable,
                     held: inner.held,
                     held_ty: inner.held_ty.filter(|_| !mismatched).and_then(|t| {
-                        match payload(t).kind() {
+                        match payload(self.table.resolve(t)).kind() {
                             TypeKind::Array(element) => Some(element),
                             _ => None,
                         }
@@ -1438,6 +1446,10 @@ impl Checker<'_> {
     /// The place `target`, the field `name` of `base`, which `span` changes as `change` says.
     /// `safe` makes it `base?.name`. The base is checked once, as a value. The type that holds
     /// the field and the checked tree then decide the place, so a class path is as it was.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks safe and plain class and struct field places in one sequence"
+    )]
     fn field_place(
         &mut self,
         span: Span,
@@ -1539,6 +1551,17 @@ impl Checker<'_> {
             .or(on_optional_report)
             .or(forbidden)
             .or_else(|| untyped.then(|| self.proof(name.span))); // proof: declaration
+        let raw_ty = checked
+            .as_ref()
+            .ok()
+            .and_then(|base| self.raw_expr_type(base))
+            .and_then(|base_ty| match base_ty.kind() {
+                TypeKind::Class(id, args) => self.classes[id.0].fields[index]
+                    .ty
+                    .map(|field_ty| field_ty.subst(args.get())),
+                _ => None,
+            })
+            .filter(|ty| ty.holds_infer());
         CheckedPlace {
             path: checked.ok().filter(|_| !on_optional).map(|base| Path {
                 root: Root::Field(index),
@@ -1547,6 +1570,7 @@ impl Checker<'_> {
             }),
             // A place under a failed `.` is untyped: the fix of the E0062 decides it.
             ty: ty.filter(|_| !on_optional),
+            raw_ty: raw_ty.filter(|_| !on_optional),
             shown,
             writable,
             held,
@@ -1687,6 +1711,15 @@ impl Checker<'_> {
                 ..CheckedPlace::failed(None)
             };
         }
+        let raw_ty = self
+            .raw_expr_type(&read)
+            .and_then(|base_ty| match base_ty.kind() {
+                TypeKind::Struct(id, args) => self.structs[id.0].fields[index]
+                    .ty
+                    .map(|field_ty| field_ty.subst(args.get())),
+                _ => None,
+            })
+            .filter(|ty| ty.holds_infer());
         let mut path = try_unread(read, base).expect("`is_path` should have found a path");
         path.steps.push(PathStep::Field(index));
         let written = change.of_part();
@@ -1722,6 +1755,7 @@ impl Checker<'_> {
         CheckedPlace {
             path: ty.map(|_| path),
             ty,
+            raw_ty,
             shown,
             writable,
             held,
@@ -2258,6 +2292,7 @@ impl Checker<'_> {
                 unreachable!("only a `push` has a `Some` step, and a `push` reads no place")
             }
         };
+        let ty = self.table.resolve(ty);
         tir::Expr::new(kind, ty, span)
     }
 }

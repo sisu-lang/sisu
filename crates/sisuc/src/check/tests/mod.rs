@@ -27,6 +27,7 @@ mod generics;
 pub(crate) mod interfaces;
 pub(super) mod joins;
 mod let_else;
+pub(super) mod let_inference;
 mod let_open;
 mod loop_condition;
 mod mut_args;

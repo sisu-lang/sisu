@@ -1,0 +1,14 @@
+error[E0032]: the type of `v` would contain itself
+ --> E0032-contains-itself.sisu:6:12
+  |
+6 |     v.push(v)
+  |            ^
+
+error[E0032]: the type of `v` would contain itself
+  --> E0032-contains-itself.sisu:13:9
+   |
+13 |     v = w
+   |         ^
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0032

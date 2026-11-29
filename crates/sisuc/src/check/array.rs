@@ -34,9 +34,23 @@ impl Checker<'_> {
             return self.empty_array(span, expected);
         }
         let inner = self.element_expectation(expected);
-        let member = branch_expectation(inner);
+        let member = branch_expectation(self.branches_expect(inner));
+        let outer_target = self.active_write_target(span).and_then(|target| {
+            (target.wrap_depth == 0)
+                .then(|| self.table.peel_array_raw(target.raw_ty))
+                .flatten()
+                .filter(|ty| ty.holds_infer())
+                .map(|raw_ty| (raw_ty, target.value_span))
+        });
         let values: Vec<Checked> = (elements.iter())
-            .map(|e| self.element_value(e, member))
+            .map(|e| {
+                let pushed = outer_target.is_some_and(|(raw_ty, value_span)| {
+                    self.push_write_target(Some(raw_ty), e.span, value_span)
+                });
+                let checked = self.element_value(e, member);
+                self.pop_write_target(pushed);
+                checked
+            })
             .collect();
         // The join takes blocks: each element is the value of a block of its own, which the join
         // settles inside, as it settles the value of a branch.
@@ -56,12 +70,26 @@ impl Checker<'_> {
             returns: None,
         };
         let binding = self.let_name(span);
+        // When `expected` is a required open array or open `Any`, still join the elements with
+        // `inner` (`None`). Skip `close_join` so `close` unifies `[elem]` with `want`.
+        let keep_open = matches!(
+            expected,
+            Expectation::Required(want, _)
+                if inner == Expectation::None
+                    && (expected_element(Some(want)).is_some()
+                        || self.table.is_open_any(payload(self.table.resolve(want))))
+        );
+        let outer_open = self.table_state.open_let_span;
+        if keep_open {
+            self.table_state.open_let_span = Some(span);
+        }
         let (blocks, element) = self.join_blocks(
             (JoinForm::Array, heading, binding),
             blocks,
             (&spans, false, false),
             inner,
         );
+        self.table_state.open_let_span = outer_open;
         let checked: Vec<Checked> = (blocks.into_iter())
             .map(|block| {
                 block.map(|block| {
@@ -125,15 +153,17 @@ impl Checker<'_> {
         if let Some(element) = expected_element(expected.ty()) {
             return self.array(span, element, Vec::new(), false);
         }
-        // An optional of an open variable takes the `[]` as it is: its element is open.
-        let open = expected.ty().is_some_and(|ty| {
-            let mut ty = self.table.resolve(ty);
-            let optional = matches!(ty.kind(), TypeKind::Optional(_));
-            while let TypeKind::Optional(inner) = ty.kind() {
-                ty = inner;
-            }
-            optional && matches!(ty.kind(), TypeKind::Infer(_))
-        });
+        // An optional of an open variable, an open `Any` context, or an untyped `let` takes `[]`
+        // with an open element variable.
+        let open = (expected == Expectation::None && self.open_let_value(span))
+            || expected.ty().is_some_and(|ty| {
+                let mut ty = self.table.resolve(ty);
+                let optional = matches!(ty.kind(), TypeKind::Optional(_));
+                while let TypeKind::Optional(inner) = ty.kind() {
+                    ty = inner;
+                }
+                (optional && matches!(ty.kind(), TypeKind::Infer(_))) || self.table.is_open_any(ty)
+            });
         let d = match expected {
             // A member's `[]` is an `[Any]`: the join gives its element.
             _ if open => {
@@ -148,7 +178,7 @@ impl Checker<'_> {
                 return Err(Poisoned::untyped(self.poisoned_context(span)));
             }
             Expectation::Required(ty, _) => DiagnosticKind::Mismatch {
-                want: Expected::Types(vec![self.type_name(ty)]),
+                want: Expected::Types(vec![self.want_name(span, self.table.default_open(ty))]),
                 got: "[]".to_string(),
                 at: span,
                 origin: self.origin_fact(expected.origin()),
@@ -196,44 +226,57 @@ impl Checker<'_> {
         expected: Expectation,
     ) -> Checked {
         let element = expected_element(expected.ty());
-        // Without an element type, a `None` or `[]` cannot be inferred, unless `expected` is
-        // `Poisoned`. A member's value is a member too: the join gives the payload of its `None`.
-        // The whole value of a `let` without a type keeps an integer literal open, as a member;
-        // `None` and `[]` stay on `main`'s path until the stage 2 switch.
-        let open = matches!(value.kind, ast::ExprKind::Int { .. })
-            && expected == Expectation::None
-            && self.open_let_value(span);
+        // Without an element type, an untyped `let` or an open `Any` context keeps `value` open
+        // while still running whole joins on its own value.
+        let open = element.is_none()
+            && ((expected == Expectation::None && self.open_let_value(span))
+                || expected
+                    .ty()
+                    .is_some_and(|ty| self.table.is_open_any(payload(self.table.resolve(ty)))));
         let hint = match element {
             Some(element) => Expectation::Required(element, expected.origin()),
-            None if open => Expectation::Member,
             None if matches!(expected, Expectation::Poisoned | Expectation::Member) => expected,
             None => Expectation::None,
         };
-        // `operand`, split so the class rule runs between the check and the wrap.
-        let checked = self.value(value, hint);
-        let class = type_of(&checked).map(innermost).filter(|ty| {
-            matches!(
-                ty.kind(),
-                TypeKind::Class(..) | TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..)
-            ) && !self.none_written(value)
-        });
-        let mut same = None;
-        if let Some(class) = class {
-            let any = matches!(class.kind(), TypeKind::Any(..));
-            // An `any` of a class-only interface holds an object, as a class is one.
-            let may_be_class = matches!(class.kind(), TypeKind::Param(..) | TypeKind::Assoc(..))
-                || (any && !self.conforms(class, self.lang.any_object, TypeArgs::NONE));
-            same = Some(self.error(DiagnosticKind::SameObject {
-                class: self.type_name(class),
-                at: value.span,
-                param: may_be_class,
-                any,
-            }));
+        let outer_open = self.table_state.open_let_span;
+        if open {
+            self.table_state.open_let_span = Some(value.span);
         }
+        // `operand`, split so the class rule runs between the check and the wrap.
+        let close_mark = (hint != Expectation::Member).then(|| self.table.enter_close());
+        let checked = self.value(value, hint);
+        self.table_state.open_let_span = outer_open;
+        let mut same = if self.none_written(value) {
+            None
+        } else {
+            type_of(&checked).and_then(|ty| {
+                let resolved = self.table.resolve(ty);
+                self.check_same_object(resolved, value.span)
+            })
+        };
+        let open_fill = if same.is_none() && !self.none_written(value) {
+            type_of(&checked)
+                .filter(|&ty| self.table.is_open_any(innermost(self.table.resolve(ty))))
+        } else {
+            None
+        };
         let (checked, mismatched) = match element {
             Some(_) => self.close(value, checked, hint),
             None => (checked, false),
         };
+        if let Some(ty) = open_fill
+            && !mismatched
+        {
+            let resolved = self.table.resolve(ty);
+            if let Some(reported) = self.check_same_object(resolved, value.span) {
+                same = Some(reported);
+            } else if self.table.is_open_any(innermost(resolved)) {
+                self.table_state.deferred_fills.push((ty, value.span));
+            }
+        }
+        if let Some(mark) = close_mark {
+            self.table.close_held(mark);
+        }
         let (len, len_mismatched) =
             self.operand(len, Expectation::Required(Type::I64, Origin::None));
         let failed = mismatched || same.is_some() || len_mismatched;
@@ -250,14 +293,52 @@ impl Checker<'_> {
                 }
                 Ok(fill)
             }
-            (Err(part), _, ty) | (_, Err(part), ty) => {
-                Err(Poisoned::new(ty.filter(|_| !failed), part.reported()))
+            (checked, len, ty) => {
+                // Close non-local open roots when a failed fill will not bind its element type.
+                if open && failed {
+                    drop(self.close_open(checked, Expectation::None));
+                    let reported = len
+                        .err()
+                        .map(|part| part.reported())
+                        .or(same)
+                        .expect("a failed array fill should have a failed part");
+                    return Err(Poisoned::untyped(reported));
+                }
+                match (checked, len) {
+                    (Err(part), _) | (_, Err(part)) => Err(Poisoned::new(
+                        ty.filter(|_| !failed)
+                            .map(|ty| self.table.default_non_local(ty)),
+                        part.reported(),
+                    )),
+                    // Both parts check, so the class rule failed, and reported.
+                    _ => Err(Poisoned::untyped(same.expect(
+                        "an array fill whose parts check should fail by its class rule",
+                    ))),
+                }
             }
-            // Both parts check, so the class rule failed, and reported.
-            _ => Err(Poisoned::untyped(same.expect(
-                "an array fill whose parts check should fail by its class rule",
-            ))),
         }
+    }
+
+    /// Reports E0067 when `ty`'s innermost type is a class, type parameter, associated type, or
+    /// `any`. An array fill would repeat one object in every slot.
+    pub(super) fn check_same_object(&mut self, ty: Type, at: Span) -> Option<Reported> {
+        let class = innermost(ty);
+        if !matches!(
+            class.kind(),
+            TypeKind::Class(..) | TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..)
+        ) {
+            return None;
+        }
+        let any = matches!(class.kind(), TypeKind::Any(..));
+        // An `any` of a class-only interface holds an object, as a class is one.
+        let may_be_class = matches!(class.kind(), TypeKind::Param(..) | TypeKind::Assoc(..))
+            || (any && !self.conforms(class, self.lang.any_object, TypeArgs::NONE));
+        Some(self.error(DiagnosticKind::SameObject {
+            class: self.type_name(class),
+            at,
+            param: may_be_class,
+            any,
+        }))
     }
 
     /// `base[index]`: `base` is an array, not an optional one, and `index` an `i64`.
@@ -397,18 +478,33 @@ impl Checker<'_> {
                 };
                 return (element, Some(reported));
             }
+            TypeKind::Optional(payload) if self.table.is_open_any(payload) => {
+                self.table.poison(ty);
+                let reported = self.diagnostics.error(must_unwrap(base, UnwrapHelp::It));
+                return (None, Some(reported));
+            }
+            _ if self.table.is_open_any(ty) => {
+                let reported = self.report_open_use(base.span, ty);
+                return (None, Some(reported));
+            }
             _ if ty == Type::STRING => DiagnosticKind::StringIndex {
                 at: base.span,
                 base: self.source.quote(base.span),
                 usage,
             }
             .into(),
-            _ => DiagnosticKind::CannotIndex {
-                ty: self.type_name(ty),
-                at: base.span,
-                range: false,
+            _ => {
+                let shown = self.table.default_open(ty);
+                if ty.holds_infer() {
+                    self.table.poison(ty);
+                }
+                DiagnosticKind::CannotIndex {
+                    ty: self.type_name(shown),
+                    at: base.span,
+                    range: false,
+                }
+                .into()
             }
-            .into(),
         };
         (None, Some(self.diagnostics.error(d)))
     }

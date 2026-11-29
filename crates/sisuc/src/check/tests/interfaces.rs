@@ -5329,12 +5329,108 @@ fn required_type_should_pick_as_on_main() {
     );
 }
 
-#[test]
-fn pick_should_read_a_closed_int_as_i64() {
-    // GIVEN an open `Int` local closed before a pick, or an optional beside its payload
-    // WHEN `sisu check` runs on each closed-integer and optional-payload call
-    // THEN each row is valid and picks the matching `i64` or exact optional answer
-    let rows = [
+/// These rows mirror the B0 Step 8 pick-neighbour sweep across each required-type form.
+fn closed_int_pick_rows() -> Vec<(&'static str, String, &'static str)> {
+    vec![
+        (
+            "a typed let with open Int in scope",
+            ambiguous_pick_program("", "let j = 7\n    let z: i64 = s.name()\n    print(z + j)"),
+            "(call S.Code.name",
+        ),
+        (
+            "a parameter with open Int in scope",
+            ambiguous_pick_program("", "let j = 7\n    take(s.name())\n    print(j)"),
+            "(call S.Code.name",
+        ),
+        (
+            "a result with open Int in scope",
+            ambiguous_pick_program(
+                "fn r(s: S) -> i64 {\n    s.name()\n}\n",
+                "let j = 7\n    print(r(s) + j)",
+            ),
+            "(call S.Code.name",
+        ),
+        (
+            "a field with open Int in scope",
+            ambiguous_pick_program(
+                "",
+                "let j = 7\n    let p = P(n: s.name())\n    print(p.n + j)",
+            ),
+            "(call S.Code.name",
+        ),
+        (
+            "an assignment to a closed Int local",
+            ambiguous_pick_program("", "let mut j = 7\n    j = s.name()\n    print(j)"),
+            "(call S.Code.name",
+        ),
+        (
+            "a wrap with open Int in scope",
+            ambiguous_pick_program(
+                "",
+                "let j = 7\n    let z: i64? = s.name()\n    print((z ?? 0) + j)",
+            ),
+            "(call S.Code.name",
+        ),
+        (
+            "a branch under a required type with open Int condition",
+            ambiguous_pick_program(
+                "",
+                "let j = 7\n    let z: i64 = if j > 1 {\n        s.name()\n    } else {\n        0\n    }\n    print(z)",
+            ),
+            "(call S.Code.name",
+        ),
+        (
+            "an array element under a required type with open Int in scope",
+            ambiguous_pick_program(
+                "",
+                "let j = 7\n    let z: [i64] = [s.name()]\n    print(z.len() + j)",
+            ),
+            "(call S.Code.name",
+        ),
+        (
+            "a type fixed through T",
+            ambiguous_pick_program(
+                "",
+                "let j = 7\n    let z: i64 = id(s.name())\n    print(z + j)",
+            ),
+            "(call S.Code.name",
+        ),
+        (
+            "a type fixed through Some with open Int in scope",
+            ambiguous_pick_program(
+                "",
+                "let j = 7\n    let z: i64? = Some(s.name())\n    print((z ?? 0) + j)",
+            ),
+            "(call S.Code.name",
+        ),
+        (
+            "a type fixed through a generic constructor with open Int in scope",
+            ambiguous_pick_program(
+                "",
+                "let j = 7\n    let r: Result<i64, string> = Ok(s.name())\n    print(r == Ok(1) && j == 7)",
+            ),
+            "(call S.Code.name",
+        ),
+        (
+            "pair with closed j first",
+            ambiguous_pick_program("", "let j = 7\n    pair(j, s.name())"),
+            "(call S.Code.name",
+        ),
+        (
+            "pair with s.name() first beside closed j",
+            ambiguous_pick_program("", "let j = 7\n    pair(s.name(), j)"),
+            "(call S.Code.name",
+        ),
+    ]
+}
+
+fn open_and_payload_pick_rows() -> Vec<(&'static str, String, &'static str)> {
+    vec![
+        (
+            "pushing into an open Int array picks i64 over u8",
+            "interface Small {\n    fn name(self) -> u8\n}\ninterface Code {\n    fn name(self) -> i64\n}\nstruct S {}\nextend S: Small {\n    fn name(self) -> u8 {\n        1\n    }\n}\nextend S: Code {\n    fn name(self) -> i64 {\n        1\n    }\n}\nfn main() {\n    let s = S()\n    let mut v = [0]\n    v.push(s.name())\n    print(v.len())\n}\n".to_string(),
+            "(call S.Code.name",
+        ),
         (
             "an open Int fits only the integer answer",
             ambiguous_pick_program("", "let mut q = 0\n    q = s.name()\n    print(q)"),
@@ -5368,11 +5464,42 @@ fn pick_should_read_a_closed_int_as_i64() {
             ambiguous_pick_program("", "let j = 7\n    print(id(s.name()) == j)"),
             "(call S.Code.name",
         ),
-    ];
+    ]
+}
+
+fn assert_lowered_pick_rows(rows: &[(&str, String, &str)]) {
     for (row, src, part) in rows {
-        let printed = lowered(&src);
+        let printed = lowered(src);
         assert!(printed.contains(part), "row `{row}`: {part} in {printed}");
     }
+}
+
+#[test]
+fn pick_should_read_a_closed_int_as_i64() {
+    with_prelude();
+    // GIVEN an open `Int` local closed before a pick, or an optional beside its payload
+    // WHEN `sisu check` runs on each closed-integer and optional-payload call
+    // THEN each row is valid and picks the matching `i64` or exact optional answer
+    assert_lowered_pick_rows(&closed_int_pick_rows());
+    assert_lowered_pick_rows(&open_and_payload_pick_rows());
+}
+
+#[test]
+fn pick_under_an_open_any_should_report_once() {
+    // GIVEN `let mut v = []` and `v.push(s.name())` where `s.name()` is ambiguous
+    // WHEN `sisu check` runs on it
+    // THEN it reports only one E0156 at `name` and no E0050 at `[]`
+    let src = ambiguous_pick_program(
+        "",
+        "let mut v = []\n    v.push(s.name())\n    print(v.len())",
+    );
+    let (_, ds) = checked(&src);
+    let errors: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), Code::Ambiguous);
+    assert_eq!(&src[errors[0].span().range()], "name");
 }
 
 /// Asserts that `src` gives one `Ambiguous` diagnostic matching `(method, receiver, pairs)` and

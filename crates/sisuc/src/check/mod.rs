@@ -37,6 +37,7 @@ mod string;
 mod structs;
 mod unused_names;
 mod use_kind;
+mod use_report;
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
@@ -51,8 +52,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ast;
 use crate::conformance::{self, StuckChoices};
 use crate::diagnostic::{
-    BuiltIn, Code, Conversion, Definition, Diagnostic, DiagnosticKind, Earlier, Expected, Literal,
-    MainForm, MismatchFix, Severity, Unbuilt, UnknownForm, suggestion,
+    BuiltIn, Code, Conversion, Definition, Diagnostic, DiagnosticKind, Earlier, Expected, MainForm,
+    MismatchFix, Severity, Unbuilt, UnknownForm, suggestion,
 };
 use crate::front_end::PreludeProgram;
 use crate::payload_limit;
@@ -546,6 +547,8 @@ struct LoopFrame {
     failed: Option<Reported>,
     /// Node IDs in `Body::break_stashes.nodes` whose stashed value holds a `break` for this loop.
     stashed: Vec<usize>,
+    /// Touched roots carried from this loop's `break` values to its join (rule J).
+    touched: Vec<u32>,
 }
 
 impl LoopFrame {
@@ -567,6 +570,7 @@ impl LoopFrame {
             bare: None,
             failed: None,
             stashed: Vec::new(),
+            touched: Vec::new(),
         }
     }
 }
@@ -933,16 +937,8 @@ struct Checker<'src> {
     body: Body,
     /// The inference variables of the top-level function being checked (see `with_table`).
     table: infer::Table,
-    /// The bounds of the decided type parameters of the calls of `table`'s function, by
-    /// `ObligationId`, each waiting for the types that it names (see `Table::obligation`).
-    obligations: Vec<generic::BoundObligation>,
-    /// The E0050 of each generic call of `table`'s function whose result cannot meet its context
-    /// (see `Misfit`). A report that uses the result takes its entry. `with_table` reports each
-    /// entry left, for the table of a function or of a constant, when its code ends.
-    misfits: Vec<Option<Diagnostic>>,
-    /// The locals of `table`'s function whose `let` kept its value open, until their first read or
-    /// write. `with_table` closes each entry left.
-    bridge: FxHashMap<tir::LocalId, BridgeLet>,
+    /// Per-table checker state swapped in `with_table` and snapshotted in `sibling_waits`.
+    table_state: TableState,
     /// While `signature` resolves the parameter and return types: the interface of each `any`
     /// type they write, with the span as written. `record` keeps a use here when the body has
     /// no owner, because a signature is resolved outside a body. No other body is resolved while
@@ -981,6 +977,129 @@ struct Checker<'src> {
     spellings: FxHashMap<Span, Lowered>,
 }
 
+/// Per-table checker state swapped in `with_table` and snapshotted in `sibling_waits`.
+#[derive(Default)]
+struct TableState {
+    /// The bounds of the decided type parameters of the calls of `table`'s function, by
+    /// `ObligationId`, each waiting for the types that it names (see `Table::obligation`).
+    obligations: Vec<generic::BoundObligation>,
+    /// The E0050 of each generic call of `table`'s function whose result cannot meet its context
+    /// (see `Misfit`). A report that uses the result takes its entry. `with_table` reports each
+    /// entry left, for the table of a function or of a constant, when its code ends.
+    misfits: Vec<Option<Diagnostic>>,
+    /// The span of the expression that an untyped `let` currently allows to keep open variables.
+    open_let_span: Option<Span>,
+    /// The binding text (`x` or `mut x`) for each open untyped `let` initializer span, so an
+    /// unsettled E0050 at end of function still names the binding.
+    let_bindings: FxHashMap<Span, String>,
+    /// Unused-value warning batches whose expression held an inference variable, deferred until
+    /// `write_back_all` settles the types.
+    unused_values: Vec<Vec<stmt::Unused>>,
+    /// `PrintsOptional` warnings for expressions whose payload still held an unsettled `Any`,
+    /// deferred until `write_back_all` settles or poisons them.
+    deferred_prints: Vec<(Type, Span, Option<String>)>,
+    /// `SameObject` checks for non-`None` array fills whose element held an open `Any`, deferred
+    /// until `write_back_all` settles or poisons them.
+    deferred_fills: Vec<(Type, Span)>,
+    /// Interpolation format specs on open locals deferred until `write_back_all` settles them.
+    deferred_formats: Vec<string::DeferredFormat>,
+    /// Arithmetic operators on open `Any` locals deferred until `write_back_all` settles them.
+    deferred_ops: Vec<operator::DeferredOp>,
+    /// The E0050 of each generic call that kept a parameter open, by the call's span. Each entry
+    /// holds the parameter's variable and its report data (see `OpenParam`). An outer call reports
+    /// it when it settles no type for the parameter (see `report_waiting_calls`). The key is
+    /// `wait_key` of the span, outer call first, then in source order.
+    waits: BTreeMap<WaitKey, Vec<(Type, generic::OpenParam)>>,
+    /// The spans of the calls in `waits` with a labeled argument: each reports its wait at any
+    /// place of the call around it, as on `main`.
+    labeled_waits: FxHashSet<Span>,
+    /// Active `UsesDisagree` conflict records, indexed by `Root::conflict`.
+    use_conflicts: Vec<use_report::UseConflictRecord>,
+    /// Log of `use_conflicts` indices appended to, so `restore` rolls back speculative appends.
+    conflict_appends: Vec<usize>,
+    /// Active write targets (`x = value`, `v.push(arg)`, inner `Some(...)`).
+    write_targets: Vec<use_report::WriteTarget>,
+    /// Pending E0050-at-use reports waiting for a possible later settling use to add a fix.
+    open_uses: Vec<use_report::PendingOpenUse>,
+    /// Untyped `let` metadata keyed by binding name span for E0050-at-use help and fixes.
+    local_lets: FxHashMap<Span, use_report::LocalLetInfo>,
+    /// Insertion log for `local_lets` so speculative rollbacks remove newly added entries.
+    local_let_log: Vec<Span>,
+}
+
+/// Snapshot of `TableState` saved before a speculative check in `sibling_waits`.
+struct TableStateMark {
+    obligations: usize,
+    misfits: usize,
+    unused_values: usize,
+    deferred_prints: usize,
+    deferred_fills: usize,
+    deferred_formats: usize,
+    deferred_ops: usize,
+    use_conflicts: usize,
+    conflict_appends: usize,
+    write_targets: usize,
+    open_uses: usize,
+    local_let_log: usize,
+    waits: BTreeMap<WaitKey, Vec<(Type, generic::OpenParam)>>,
+    labeled_waits: FxHashSet<Span>,
+    let_bindings: FxHashMap<Span, String>,
+    open_let_span: Option<Span>,
+}
+
+impl TableState {
+    fn save(&mut self) -> TableStateMark {
+        TableStateMark {
+            obligations: self.obligations.len(),
+            misfits: self.misfits.len(),
+            unused_values: self.unused_values.len(),
+            deferred_prints: self.deferred_prints.len(),
+            deferred_fills: self.deferred_fills.len(),
+            deferred_formats: self.deferred_formats.len(),
+            deferred_ops: self.deferred_ops.len(),
+            use_conflicts: self.use_conflicts.len(),
+            conflict_appends: self.conflict_appends.len(),
+            write_targets: self.write_targets.len(),
+            open_uses: self.open_uses.len(),
+            local_let_log: self.local_let_log.len(),
+            waits: std::mem::take(&mut self.waits),
+            labeled_waits: std::mem::take(&mut self.labeled_waits),
+            let_bindings: std::mem::take(&mut self.let_bindings),
+            open_let_span: self.open_let_span.take(),
+        }
+    }
+
+    fn restore(&mut self, mark: TableStateMark) {
+        self.obligations.truncate(mark.obligations);
+        self.misfits.truncate(mark.misfits);
+        self.unused_values.truncate(mark.unused_values);
+        self.deferred_prints.truncate(mark.deferred_prints);
+        self.deferred_fills.truncate(mark.deferred_fills);
+        self.deferred_formats.truncate(mark.deferred_formats);
+        self.deferred_ops.truncate(mark.deferred_ops);
+        while self.conflict_appends.len() > mark.conflict_appends {
+            if let Some(id) = self.conflict_appends.pop()
+                && id < mark.use_conflicts
+                && let Some((_, name)) = self.use_conflicts[id].others.pop()
+            {
+                self.use_conflicts[id].seen.remove(&name);
+            }
+        }
+        self.use_conflicts.truncate(mark.use_conflicts);
+        self.write_targets.truncate(mark.write_targets);
+        self.open_uses.truncate(mark.open_uses);
+        while self.local_let_log.len() > mark.local_let_log {
+            if let Some(span) = self.local_let_log.pop() {
+                self.local_lets.remove(&span);
+            }
+        }
+        self.waits = mark.waits;
+        self.labeled_waits = mark.labeled_waits;
+        self.let_bindings = mark.let_bindings;
+        self.open_let_span = mark.open_let_span;
+    }
+}
+
 /// What the typed tree forgets about an expression that the checker lowered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lowered {
@@ -1006,29 +1125,6 @@ struct ClosureIndex {
 /// any walk may use it.
 type LeafKey = (Type, tir::InterfaceId, TypeArgs);
 type LeafAnswers = FxHashMap<LeafKey, Option<Type>>;
-
-/// A `let` without a type whose value keeps its open `Int` variables until the first read or
-/// write of the local (see `Checker::close_let`).
-#[derive(Clone, Copy)]
-pub(super) struct BridgeLet {
-    /// The type of the value, which holds the open `Int` variables.
-    pub(super) ty: Type,
-}
-
-/// The E0050 of a `None` or `[]` that a `let` initializes. A later use of the local can give the
-/// type that the help of the E0050 writes.
-struct Uninferred {
-    /// Where the E0050 is in the diagnostics.
-    at: usize,
-    /// The span of the literal, which the E0050 reports.
-    span: Span,
-    literal: Literal,
-    /// What the `let` writes before its type: `mut`, then the name.
-    binding: String,
-    /// The place in the source of the use that set the help, if one did (see
-    /// `Checker::inferred_by_use`).
-    settled: Option<usize>,
-}
 
 /// What `self` and `Self` mean in the code being checked.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -1057,7 +1153,7 @@ impl SelfType {
 type LoneArgs = (Type, Vec<Option<(Span, Type)>>);
 
 /// What checking one body needs: a function's, a method's, or a constant's initialiser.
-/// The key of a call in `Body::waits`: its start, then its end from the last. A call inside
+/// The key of a call in `Checker::waits`: its start, then its end from the last. A call inside
 /// another call sorts after it.
 type WaitKey = (usize, Reverse<usize>);
 
@@ -1141,15 +1237,6 @@ struct Body {
     loops: Vec<LoopContext>,
     /// Open outer `break` values and the `BreakNode` table that links them.
     break_stashes: BreakStashes,
-    /// The E0050 of each generic call that a join took as a member with a parameter left open,
-    /// by the call's span: each such parameter's variable and what its report reads (see
-    /// `OpenParam`). The call around it makes and gives the report when it settles no type for
-    /// the parameter (see `report_waiting_calls`). The key is `wait_key` of the span: the calls
-    /// inside a span are a range of it, the outer call first, then in source order.
-    waits: BTreeMap<WaitKey, Vec<(Type, generic::OpenParam)>>,
-    /// The spans of the calls in `waits` with a labeled argument: each reports its wait at any
-    /// place of the call around it, as on `main`.
-    labeled_waits: FxHashSet<Span>,
     /// The spans of the `??` whose own join settled each side to the type of the whole. A join
     /// around one does not walk into it when that type takes the target as it is (see
     /// `Checker::settled_join`).
@@ -1203,9 +1290,6 @@ struct Body {
     /// (`mut`, then the name): E0050 and E0156 use this in their help. Last, the span of the
     /// name when the `let` has no type annotation, after which a join fix writes a type.
     let_init: Option<(Span, Symbol, bool, Option<Span>)>,
-    /// The E0050 of each local whose initializer is such a literal, until a later use gives the
-    /// local a type (see `Checker::inferred_by_use`).
-    uninferred: FxHashMap<tir::LocalId, Uninferred>,
     /// The constant whose value is being checked, where interpolation is not known and a
     /// conversion that can fail is an error.
     in_constant: Option<ConstantSite>,
@@ -1391,8 +1475,8 @@ pub(crate) fn check<'src>(
     checker.report_loops();
     let classes = checker.classes.iter().map(lower_class).collect();
     debug_assert!(
-        checker.misfits.is_empty() && checker.bridge.is_empty(),
-        "a misfit or an open `let` was kept outside a table, so no report of it would stand"
+        checker.table_state.misfits.is_empty() && checker.table_state.waits.is_empty(),
+        "a misfit or a wait was kept outside a table, so no report of it would stand"
     );
     let broken = parser_marked(program, &items);
     debug_assert!(
@@ -1663,9 +1747,7 @@ impl<'src> Checker<'src> {
             parse_errors: Vec::new(),
             body: Body::default(),
             table: infer::Table::default(),
-            obligations: Vec::new(),
-            misfits: Vec::new(),
-            bridge: FxHashMap::default(),
+            table_state: TableState::default(),
             signature_anys: None,
             extend_head: None,
             uses: Vec::new(),
@@ -1690,24 +1772,18 @@ impl<'src> Checker<'src> {
     }
 
     /// Checks with a fresh inference table, then puts the type of each variable in `result`
-    /// (`infer::WriteBack`). It reports each `Any` variable that no type reached (E0050), and
-    /// restores the table before it. An open `let` that no code used closes first (see
-    /// `BridgeLet`), and a misfit that no report used gives its E0050. A
-    /// top-level function, a method and the value of a constant call it. No other code takes the
-    /// table, and each of them has its own variables.
+    /// (`infer::WriteBack`). It reports each waiting generic call and each `Any` variable that no
+    /// type reached (E0050), drains deferred unused-value warnings, and restores the table before
+    /// it. A misfit that no report used gives its E0050. A top-level function, a method and the
+    /// value of a constant call it. No other code takes the table, and each of them has its own
+    /// variables.
     fn with_table<R: WriteBack>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::take(&mut self.table);
-        let outer_obligations = std::mem::take(&mut self.obligations);
-        let outer_misfits = std::mem::take(&mut self.misfits);
-        let outer_bridge = std::mem::take(&mut self.bridge);
+        let outer_state = std::mem::take(&mut self.table_state);
         let shown_from = (self.dbg_shown.len(), self.read_shown.len());
         let errors = self.diagnostics.errors();
         let mut result = f(self);
-        // A local that no code read closes as its `let` does on `main`.
-        for open in std::mem::take(&mut self.bridge).into_values() {
-            self.settle_let(open);
-        }
-        for d in std::mem::replace(&mut self.misfits, outer_misfits)
+        for d in std::mem::take(&mut self.table_state.misfits)
             .into_iter()
             .flatten()
         {
@@ -1721,16 +1797,41 @@ impl<'src> Checker<'src> {
         });
         let left = self.table.take_held(None);
         debug_assert!(
-            left.is_empty() || self.diagnostics.errors() > errors,
+            left.is_empty() || !result.is_ok() || self.diagnostics.errors() > errors,
             "each held argument with a type should be put back in its call"
         );
         self.report_held_conflicts();
         self.report_left_waiting();
+        // Report one E0050 per waiting call whose local parameter never settled before
+        // `write_back_all`, outer call first then in source order, and poison its other parameters.
+        for waits in std::mem::take(&mut self.table_state.waits).into_values() {
+            for (var, open) in &waits {
+                if self.table.holds_local_any(*var) {
+                    self.error(open.kind(true));
+                    for &(var, _) in &waits {
+                        self.table.poison(var);
+                    }
+                    break;
+                }
+            }
+        }
         let mut table = std::mem::replace(&mut self.table, outer);
-        self.obligations = outer_obligations;
+        let unused_batches = std::mem::take(&mut self.table_state.unused_values);
+        let deferred_prints = std::mem::take(&mut self.table_state.deferred_prints);
+        let deferred_fills = std::mem::take(&mut self.table_state.deferred_fills);
+        let deferred_formats = std::mem::take(&mut self.table_state.deferred_formats);
+        let deferred_ops = std::mem::take(&mut self.table_state.deferred_ops);
         if !table.is_empty() {
             let written = result.write_back_all(&mut table);
-            // The warnings read the shown types after the table is gone.
+            for unsettled in written.unsettled {
+                let _reported = self.report_unsettled(unsettled);
+            }
+            for unsettled in table.drain_unsettled_locals() {
+                let _reported = self.report_unsettled(unsettled);
+            }
+            // The warnings read the shown types after the table is gone. Run after
+            // `drain_unsettled_locals` so `dbg(v)` / `print(v)` cannot mark an unsettled open
+            // local as reported before `drain_unsettled_locals` sees it.
             let (dbg, read) = (
                 &mut self.dbg_shown[shown_from.0..],
                 &mut self.read_shown[shown_from.1..],
@@ -1743,15 +1844,42 @@ impl<'src> Checker<'src> {
                     each(&mut shown.1);
                 }
             });
-            for unsettled in written.unsettled {
-                let _reported = self.report_unsettled(unsettled);
+            self.flush_open_uses(&table);
+            if !deferred_formats.is_empty() {
+                self.finish_deferred_formats(&table, deferred_formats, |walk| {
+                    result.each_root_mut(&mut |e| walk(e));
+                });
+            }
+            if !deferred_ops.is_empty() {
+                self.finish_deferred_ops(&table, deferred_ops, |walk| {
+                    result.each_root_mut(&mut |e| walk(e));
+                });
+            }
+            for batch in unused_batches {
+                self.report_deferred_unused(&table, batch);
+            }
+            for (ty, at, value) in deferred_prints {
+                let resolved = table.default_open(ty);
+                if matches!(resolved.kind(), TypeKind::Optional(_))
+                    && !resolved.holds_infer()
+                    && !table.reported_open(ty)
+                {
+                    self.warn(DiagnosticKind::PrintsOptional { value, at });
+                }
+            }
+            for (ty, at) in deferred_fills {
+                let resolved = table.default_open(ty);
+                if !table.reported_open(ty) {
+                    let _reported = self.check_same_object(resolved, at);
+                }
             }
             debug_assert!(
-                !written.open || self.diagnostics.errors() > errors,
-                "no inference variable should be left in a function that reported no error"
+                !written.open || self.diagnostics.errors() > 0 || !self.parse_errors.is_empty(),
+                "no inference variable should be left in a program that reported no error"
             );
         }
-        self.bridge = outer_bridge;
+        self.flush_use_conflicts();
+        self.table_state = outer_state;
         result
     }
 
@@ -1759,7 +1887,11 @@ impl<'src> Checker<'src> {
     /// its context with (see `Misfit`), while no report has used it. A block gives its value's.
     fn misfit_type<T>(&self, checked: &Result<T, Poisoned>) -> Option<Type> {
         let misfit = checked.as_ref().err()?.found?;
-        let open = self.misfits.get(misfit.entry).is_some_and(Option::is_some);
+        let open = self
+            .table_state
+            .misfits
+            .get(misfit.entry)
+            .is_some_and(Option::is_some);
         open.then_some(misfit.ty)
     }
 
@@ -1769,7 +1901,7 @@ impl<'src> Checker<'src> {
             found: Some(misfit),
             ..
         }) = checked
-            && let Some(entry) = self.misfits.get_mut(misfit.entry)
+            && let Some(entry) = self.table_state.misfits.get_mut(misfit.entry)
         {
             *entry = None;
         }
@@ -2816,12 +2948,38 @@ impl Checker<'_> {
             if let (Some(Type::UNIT), Ok(checked)) = (ret, &body) {
                 c.discard_tail(&f.body, checked);
             }
+            if let Some(want) = ret
+                && want != Type::UNIT
+                && let Some(got) = block_type(&body)
+                && got != want
+                && got != Type::NEVER
+                && got != Type::UNIT
+                && got.holds_infer()
+                && let Some(steps) = c.conversion_at(got, want, value_span(&f.body))
+            {
+                if let Ok(done) = &mut body {
+                    if let Some(value) = done.value.take() {
+                        match c.apply(*value, &steps) {
+                            Ok(mut converted) => {
+                                converted.ty = c.table.resolve(converted.ty);
+                                done.ty = converted.ty;
+                                done.value = Some(Box::new(converted));
+                            }
+                            Err(failed) => body = Err(failed),
+                        }
+                    } else {
+                        done.ty = c.table.resolve(done.ty);
+                    }
+                } else if let Err(failed) = &mut body {
+                    failed.ty = failed.ty.map(|ty| c.table.resolve(ty));
+                }
+            }
             if let Some(want) = ret {
                 c.any_block(&mut body, want, value_span(&f.body), c.returns());
             }
             if let Some(want) = ret
                 && let TypeKind::Optional(payload) = want.kind()
-                && block_type(&body) == Some(payload)
+                && block_type(&body).map(|ty| c.table.resolve(ty)) == Some(payload)
             {
                 // A `unit` body is a value of a `unit?` function only when it ends in one: a
                 // valueless `if` is E0043, and an empty body or an `if` without an `else` gets
@@ -2840,49 +2998,61 @@ impl Checker<'_> {
             if let Some(mut_self) = &f.mut_self {
                 c.warn_unused_mut_self((id, f.name.name), mut_self);
             }
-            // The value's mismatch is reported once the body is gone. `with_table` reports each
+            // The value's mismatch runs before `with_table` tears down the table, so tail uses
+            // report S9 conflicts and suppress post-conflict cascades. `with_table` reports each
             // misfit left, so the one that mismatch uses is taken now.
             let misfit = (c.misfit_type(&body))
                 .filter(|&found| ret.is_some_and(|ret| ret != Type::UNIT && ret != found));
             if misfit.is_some() {
                 c.settle_misfit(&body);
             }
+            let raw_got = body
+                .as_ref()
+                .ok()
+                .and_then(|b| b.value.as_deref())
+                .and_then(|v| c.raw_expr_type(v));
+            match (ret, block_type(&body).or(misfit)) {
+                (Some(want), Some(got))
+                    if want != Type::UNIT && got != Type::NEVER && got != want =>
+                {
+                    if got == Type::UNIT {
+                        let end = f.body.span.end();
+                        let value = body.as_ref().ok().and_then(|b| b.value.as_deref());
+                        let tail = tail(&f.body).map(|e| {
+                            (
+                                e.span,
+                                c.no_value_cause(e, value, (Type::UNIT, Some(want)), false),
+                            )
+                        });
+                        c.diagnostics.error(DiagnosticKind::BodyHasNoValue {
+                            function: f.name.name.to_string(),
+                            want: c.type_name(want),
+                            at: Span::new(end - 1, end),
+                            tail,
+                        });
+                    } else if c
+                        .try_report_use_conflict(value_span(&f.body), raw_got, None, got, want)
+                        .is_none()
+                    {
+                        let origin = Origin::Returns {
+                            function: Origin::id(id.0),
+                        };
+                        let shown = c.shown_against(got, want);
+                        let d = c.mismatch(value_span(&f.body), tail(&f.body), want, shown, origin);
+                        if got.holds_infer() {
+                            c.table.poison(got);
+                        }
+                        c.diagnostics.error(d);
+                    }
+                }
+                _ => {}
+            }
             (params, body, misfit)
         });
         let locals = state.locals;
-        // The mismatch of the body's value is reported after its checks, as the body is gone. The
-        // next body replaces it, so the map holds one function's entries.
         self.body.shown = state.shown;
         let type_params = state.type_params.iter().map(Symbol::to_string).collect();
-        match (ret, block_type(&body).or(misfit)) {
-            (Some(want), Some(got)) if want != Type::UNIT && got != Type::NEVER && got != want => {
-                let d = if got == Type::UNIT {
-                    let end = f.body.span.end();
-                    let value = body.as_ref().ok().and_then(|b| b.value.as_deref());
-                    let tail = tail(&f.body).map(|e| {
-                        (
-                            e.span,
-                            self.no_value_cause(e, value, (Type::UNIT, Some(want)), false),
-                        )
-                    });
-                    DiagnosticKind::BodyHasNoValue {
-                        function: f.name.name.to_string(),
-                        want: self.type_name(want),
-                        at: Span::new(end - 1, end),
-                        tail,
-                    }
-                    .into()
-                } else {
-                    let origin = Origin::Returns {
-                        function: Origin::id(id.0),
-                    };
-                    let got = self.shown_against(got, want);
-                    self.mismatch(value_span(&f.body), tail(&f.body), want, got, origin)
-                };
-                self.diagnostics.error(d);
-            }
-            _ => {}
-        }
+        let _ = misfit;
         Some(tir::Function {
             name,
             span: f.name.span,
@@ -3083,6 +3253,8 @@ impl Checker<'_> {
         got: Type,
         origin: Origin,
     ) -> Diagnostic {
+        let want = self.table.default_open(want);
+        let got = self.table.default_open(got);
         let conversion = matches!(got.kind(), TypeKind::Optional(p) if p == want)
             && source.is_some_and(|e| self.can_fail(e));
         DiagnosticKind::Mismatch {

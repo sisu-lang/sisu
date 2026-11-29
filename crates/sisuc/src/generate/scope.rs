@@ -638,6 +638,8 @@ pub(crate) struct Scope {
     pub(crate) generics: Vec<Generic>,
     /// The generic functions.
     pub(crate) gfuncs: Vec<GFunc>,
+    /// Generic function taking two `mut T` parameters for open-`let` `mut`-argument calls.
+    pub(crate) mut_gfunc: Option<String>,
     /// The instances made so far: a generic, its type arguments, and the type that results.
     pub(crate) instances: Vec<(Rc<Applied>, Ty)>,
     /// The type aliases declared so far, which a type may be written as.

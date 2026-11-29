@@ -1,0 +1,38 @@
+// GIVEN untyped locals used where the type is needed at once with no later settling use
+// WHEN `sisu check` runs on each function
+// THEN each reports one E0050 at the use with a label naming the local, a placeholder help, and no fix
+fn element_method() {
+    let v = []
+    print(v[0].len())
+}
+
+fn coalesce_element() {
+    let v = []
+    print(v[0] ?? 1)
+}
+
+fn concrete_extension() {
+    let xs = []
+    print(xs.sum())
+}
+
+fn open_comparison() {
+    let a = None
+    if a == None {
+        print(1)
+    }
+}
+
+fn any_conversion() {
+    let v = []
+    let d: any Display = v
+    print(d)
+}
+
+fn main() {
+    element_method()
+    coalesce_element()
+    concrete_extension()
+    open_comparison()
+    any_conversion()
+}

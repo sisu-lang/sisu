@@ -220,6 +220,7 @@ impl Checker<'_> {
     /// The type of field `index` of a value of the class type `base`: `base`'s arguments stand
     /// for its class's parameters. `None` when the field's type is `Error`.
     pub(super) fn field_type(&self, base: Type, index: usize) -> Option<Type> {
+        let base = self.table.resolve(base);
         let (info, args) = match base.kind() {
             TypeKind::Class(class, args) => (&self.classes[class.0], args),
             TypeKind::Struct(id, args) => (&self.structs[id.0], args),
@@ -255,6 +256,7 @@ impl Checker<'_> {
             at: name.span,
             call: matches!(access, Access::Read).then_some(safe),
         };
+        let shown_ty = self.table.default_open(ty);
         let d = match ty.kind() {
             TypeKind::Class(..) | TypeKind::Struct(..) => {
                 let (owner, info) = match ty.kind() {
@@ -268,31 +270,31 @@ impl Checker<'_> {
                 match self.own_method(ty, name.name) {
                     Some(Declared::Known(func)) => {
                         let no_arguments = self.signatures[func.0].params.is_empty();
-                        method(self.type_name(ty), no_arguments).into()
+                        method(self.type_name(shown_ty), no_arguments).into()
                     }
                     // Its own error is reported, and what it held is unknown.
                     Some(Declared::Poisoned(reported)) => return Err(reported),
                     None => {
                         let fields = info.fields.iter().map(|f| f.name.name.as_str());
-                        no_member(Definition::Field, self.type_name(ty), name, fields)
+                        no_member(Definition::Field, self.type_name(shown_ty), name, fields)
                     }
                 }
             }
             TypeKind::Enum(..) => match self.own_method(ty, name.name) {
                 Some(Declared::Known(func)) => {
                     let no_arguments = self.signatures[func.0].params.is_empty();
-                    method(self.type_name(ty), no_arguments).into()
+                    method(self.type_name(shown_ty), no_arguments).into()
                 }
                 // Its own error is reported.
                 Some(Declared::Poisoned(reported)) => return Err(reported),
                 None => DiagnosticKind::EnumField {
-                    enum_name: self.type_name(ty),
+                    enum_name: self.type_name(shown_ty),
                     at: name.span,
                 }
                 .into(),
             },
             TypeKind::Array(_) if name.name.as_str() == "len" => {
-                method(self.type_name(ty), true).into()
+                method(self.type_name(shown_ty), true).into()
             }
             // A field of the payload gives no value here: `field` and the caller of a write ask
             // for its class, index and type.
@@ -300,7 +302,16 @@ impl Checker<'_> {
                 return (self.field_of_payload(payload, receiver, name, access))
                     .map(|(found, _)| found);
             }
-            _ => no_member(Definition::Field, self.type_name(ty), name, []),
+            _ if self.table.is_open_any(ty) => {
+                return Err(self.report_open_use(receiver.span, ty));
+            }
+            _ => {
+                let shown = self.table.default_open(ty);
+                if ty.holds_infer() {
+                    self.table.poison(ty);
+                }
+                no_member(Definition::Field, self.type_name(shown), name, [])
+            }
         };
         Err(self.diagnostics.error(d))
     }
@@ -321,6 +332,13 @@ impl Checker<'_> {
         access: Access,
     ) -> Result<(FoundField, Reported), Reported> {
         let inner = innermost(payload);
+        if self.table.is_open_any(inner) {
+            self.table.poison(inner);
+            let reported =
+                self.diagnostics
+                    .error(may_be_none(receiver, name, false, false, UnwrapHelp::It));
+            return Err(reported);
+        }
         let found = self.find_field(inner, receiver, name, access)?;
         if matches!(inner.kind(), TypeKind::Struct(..)) {
             return Ok((
@@ -698,6 +716,13 @@ impl Checker<'_> {
         indexed: bool,
     ) -> Checked {
         let inner = innermost(payload);
+        if self.table.is_open_any(inner) {
+            self.table.poison(inner);
+            self.labels(args);
+            self.stray(args);
+            let d = may_be_none(receiver, site.name, false, false, UnwrapHelp::It);
+            return Err(Poisoned::untyped(self.diagnostics.error(d)));
+        }
         // The report of `value`, else the E0062 below or the failed lookup of the name. No list
         // holds the last two yet.
         let held = match &value {
@@ -705,11 +730,14 @@ impl Checker<'_> {
             Ok(_) => self.proof(site.name.span), // proof: held misfit
         };
         let checked = Err(Poisoned::typed(inner, held));
-        // The call reports its own mistakes, and its type waits for the fix.
+        // The call reports its own mistakes, and its type waits for the fix. Clear `open_let_span`
+        // because this call's value is discarded and will not bind an open local.
+        let outer_open = self.table_state.open_let_span.take();
         let dot = Dot::Payload {
             failed: value.is_err(),
         };
         drop(self.method_call(span, dot, checked, receiver, site, args));
+        self.table_state.open_let_span = outer_open;
         let name = site.name;
         if self.body.failed_lookups.contains(&name.span) {
             return Err(Poisoned::untyped(held));
@@ -983,8 +1011,10 @@ impl Checker<'_> {
         // Whether a result is unknown, so that its candidate may return anything the others do.
         let open = rets.contains(&None);
         if let Some(expected) = expected.ty().filter(|_| !open) {
+            let expected = self.table.pick_type(expected);
             let matching = |want: Type| {
-                let mut hits = candidate_results(rets).filter(|&(_, ret)| ret == Some(want));
+                let mut hits = candidate_results(rets)
+                    .filter(|&(_, ret)| ret.map(|r| self.table.pick_type(r)) == Some(want));
                 let first = hits.next().map(|(i, _)| i);
                 (first, hits.next().is_some())
             };

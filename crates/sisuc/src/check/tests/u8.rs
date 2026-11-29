@@ -148,7 +148,7 @@ fn literal_argument_is_optional() {
 #[test]
 fn a_conversion_fix_should_be_offered_only_where_an_optional_fits() {
     let program =
-        |line: &str| format!("fn main() {{\n    let n = 1\n    let k = 'a'\n    {line}\n}}");
+        |line: &str| format!("fn main() {{\n    let n: i64 = 1\n    let k = 'a'\n    {line}\n}}");
     for (declared, fixed) in [
         ("let b: u8? = n", Some("let b: u8? = u8(n)")),
         ("let b: u8 = n", None),

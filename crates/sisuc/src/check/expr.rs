@@ -11,8 +11,8 @@ use super::reports::Reported;
 use super::stmt::optional_unit;
 use super::use_kind::Use;
 use super::{
-    BridgeLet, Checked, CheckedBlock, Checker, Expectation, Origin, Poisoned, SelfType, Uninferred,
-    payload, type_of, wrap, wrap_block,
+    Checked, CheckedBlock, Checker, Expectation, Origin, Poisoned, SelfType, payload, type_of,
+    wrap, wrap_block,
 };
 use crate::ast::{self, ExprKind, UnaryOp};
 use crate::conformance::ensure_stack;
@@ -110,12 +110,33 @@ impl Checker<'_> {
         self.expr_as(e, Use::Read(expected))
     }
 
+    /// Resolves any already-settled inference variable inside `expected`.
+    fn resolve_expectation(&self, expected: Expectation) -> Expectation {
+        match expected {
+            Expectation::Required(ty, origin) => {
+                Expectation::Required(self.table.resolve(ty), origin)
+            }
+            other => other,
+        }
+    }
+
+    /// Resolves any already-settled inference variable inside `use_`'s expectation.
+    fn resolve_use(&self, use_: Use) -> Use {
+        match use_ {
+            Use::Read(expected) => Use::Read(self.resolve_expectation(expected)),
+            Use::ToAny(expected) => Use::ToAny(self.resolve_expectation(expected)),
+            other => other,
+        }
+    }
+
     /// `expr` for `e` in the position `use_`. Only a bare name reads its position: any other
     /// expression takes the expectation of `use_`.
     pub(super) fn expr_as(&mut self, e: &ast::Expr, use_: Use) -> Checked {
+        let use_ = self.resolve_use(use_);
         let expected = use_.expectation();
         #[cfg(test)]
         super::EXPR_CHECKS.set(super::EXPR_CHECKS.get() + 1);
+        let close_mark = (expected != Expectation::Member).then(|| self.table.enter_close());
         // The chain that an index ends runs only through field bases, method receivers and
         // indexed bases; any other expression inside it is an ordinary read.
         let outer = self.body.indexed;
@@ -131,9 +152,25 @@ impl Checker<'_> {
             self.body.write_chain = None;
         }
         // Deep expressions nest up to the parser's limit, so grow the stack before the dispatch.
-        let checked = ensure_stack(|| self.expr_kind(e, expected, use_));
+        let mut checked = ensure_stack(|| self.expr_kind(e, expected, use_));
+        if let Some(mark) = close_mark {
+            self.table.close_held(mark);
+        }
         self.body.indexed = outer;
         self.body.write_chain = chain;
+        match &mut checked {
+            Ok(expr) => expr.ty = self.table.resolve(expr.ty),
+            Err(poisoned) => {
+                if let Some(ty) = &mut poisoned.ty {
+                    *ty = self.table.resolve(*ty);
+                }
+            }
+        }
+        if expected == Expectation::Poisoned
+            && let Some(ty) = type_of(&checked)
+        {
+            self.table.poison_any(ty);
+        }
         checked
     }
 
@@ -166,9 +203,10 @@ impl Checker<'_> {
     /// `f64` must hold it exactly.
     fn integer(&mut self, at: Span, value: i64, literal: Span, expected: Expectation) -> Checked {
         // A member's literal is an `Int` variable: its fit waits for the type that the join gives.
-        // So is the whole value of a `let` without a type, until the first use of the local.
+        // So is the whole value of a `let` without a type, or a literal under an open variable.
         if matches!(expected, Expectation::Member)
             || (expected == Expectation::None && self.open_let_value(at))
+            || expected.ty().is_some_and(|want| self.bare_variable(want))
         {
             let ty = self.int_variable(LiteralCheck {
                 span: at,
@@ -203,11 +241,16 @@ impl Checker<'_> {
         if ty == Type::U8 && !(0..=i64::from(u8::MAX)).contains(&value) {
             // Only `-9223372036854775808` parses to a negative literal.
             let reported = self.diagnostics.error(if value < 0 {
-                DiagnosticKind::NegatedU8 { at, convert: None }
+                DiagnosticKind::NegatedU8 {
+                    at,
+                    convert: None,
+                    use_at: None,
+                }
             } else {
                 DiagnosticKind::IntegerDoesNotFit {
                     text: self.source.text(literal).to_string(),
                     at,
+                    use_at: None,
                 }
             });
             return Err(Poisoned {
@@ -449,19 +492,15 @@ impl Checker<'_> {
         }
     }
 
-    /// A read of `name`: a local, a constant, or an unknown name, which is reported. The expected
-    /// type of `use_` for a local with no type may give the type that the help of its E0050
-    /// writes.
+    /// A read of `name`: a local, a constant, or an unknown name, which is reported.
     fn name(&mut self, span: Span, name: Symbol, use_: Use) -> Checked {
         let quiet = self.body.quiet == Some(span);
-        let expected = use_.expectation();
         match self.resolve_name(name, names::Site::value(quiet), use_.converted()) {
             Resolved::Local { local, ty, .. } => {
                 if let Some(ty) = ty {
                     return Ok(tir::Expr::new(tir::ExprKind::Local(local), ty, span));
                 }
                 // `Error`: its diagnostic was recorded where it was bound.
-                self.inferred_by_expected(local, expected, span);
                 Err(Poisoned::untyped(self.untyped_binding(span)))
             }
             Resolved::Constant(id) => self.constant_use(id, span),
@@ -719,8 +758,13 @@ impl Checker<'_> {
     /// `expect`, and whether it reported a mismatch. A mismatch is the failure of the rule
     /// that wants `want`, so that rule's expression is `Error`.
     pub(super) fn operand(&mut self, e: &ast::Expr, want: Expectation) -> (Checked, bool) {
+        let close_mark = (want != Expectation::Member).then(|| self.table.enter_close());
         let checked = self.value(e, want);
-        self.settled(e, checked, want)
+        let settled = self.settled(e, checked, want);
+        if let Some(mark) = close_mark {
+            self.table.close_held(mark);
+        }
+        settled
     }
 
     /// `operand` for `e`, already checked against `want`'s expectation.
@@ -743,70 +787,122 @@ impl Checker<'_> {
     /// mismatch that names where `expected` came from. A value with no type to meet shows each
     /// `Int` as `i64`, and an open `Any` is E0050 at its first source. Each variable of a report
     /// is poisoned.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "meets a checked value against its expectation and reports mismatches in one place"
+    )]
     pub(super) fn close(
         &mut self,
         e: &ast::Expr,
         checked: Checked,
         expected: Expectation,
     ) -> (Checked, bool) {
-        let checked = match (checked, expected) {
-            (checked, Expectation::Member) => return (checked, false),
-            (checked, Expectation::None | Expectation::Poisoned) => {
-                return (self.close_open(checked, expected), false);
-            }
-            (Ok(value), Expectation::Required(want, _)) if value.ty != want => {
-                match self.conversion(value.ty, want) {
-                    Some(steps) => return (self.apply(value, &steps), false),
-                    None => Ok(value),
-                }
-            }
-            (checked, _) => checked,
-        };
-        let found = type_of(&checked);
-        let (want, origin) = (expected.ty(), expected.origin());
-        let (checked, reported) = 'meet: {
-            if let (Some(want), Some(got)) = (want, found)
-                && want != got
-            {
-                if let TypeKind::Optional(payload) = want.kind()
-                    && payload == got
-                {
-                    let wrapped = match checked {
-                        Ok(e) => self.lift(e, want),
-                        Err(failed) => Err(Poisoned::typed(want, failed.reported())),
-                    };
-                    break 'meet (wrapped, false);
-                }
-                let checked = match self.any_conversion(e.span, checked, want, got, origin) {
-                    Ok(done) => break 'meet done,
-                    Err(checked) => checked,
-                };
-                // A failed value of a known type meets `want` as a value does, through `unify`.
-                if checked.is_err() && want.holds_infer() && self.unify(got, want) {
-                    break 'meet (checked, false);
-                }
-                // The report shows each open part of `got` that `want` knows (`shown_against`).
-                let shown = self.shown_against(got, want);
-                let d = self.mismatch(e.span, Some(e), want, shown, origin);
-                break 'meet (Err(Poisoned::untyped(self.diagnostics.error(d))), true);
-            }
-            // A generic call that cannot meet `want` is reported with the type it found, as a
-            // concrete call is with its type.
-            if let Some(want) = want
-                && let Some(found) = self.misfit_type(&checked).filter(|&found| found != want)
-            {
-                let found = self.shown_against(found, want);
-                let d = self.mismatch(e.span, Some(e), want, found, origin);
-                let reported = self.diagnostics.error(d);
-                self.settle_misfit(&checked);
-                break 'meet (Err(Poisoned::untyped(reported)), true);
-            }
-            (checked, false)
-        };
-        if reported && let Some(found) = found {
-            self.table.poison(found);
+        if expected == Expectation::Member {
+            return (checked, false);
         }
-        (checked, reported)
+        let expected = self.resolve_expectation(expected);
+        let write_target = self.active_write_target(e.span);
+        let use_span = write_target.map_or(e.span, |target| target.value_span);
+        let close_mark = self.table.enter_close();
+        let closed = 'closed: {
+            let checked = match (checked, expected) {
+                (checked, Expectation::None | Expectation::Poisoned) => {
+                    break 'closed (self.close_open(checked, expected), false);
+                }
+                (Ok(value), Expectation::Required(want, _)) if value.ty != want => {
+                    match self.conversion_at(value.ty, want, use_span) {
+                        Some(steps) => break 'closed (self.apply(value, &steps), false),
+                        None => Ok(value),
+                    }
+                }
+                (checked, _) => checked,
+            };
+            let found = type_of(&checked);
+            let raw_got = checked.as_ref().ok().and_then(|v| self.raw_expr_type(v));
+            let (want, origin) = (expected.ty(), expected.origin());
+            let (checked, reported) = 'meet: {
+                if let (Some(want), Some(got)) = (want, found)
+                    && want != got
+                {
+                    if let TypeKind::Optional(payload) = want.kind()
+                        && payload == got
+                    {
+                        let wrapped = match checked {
+                            Ok(e) => self.lift(e, want),
+                            Err(failed) => Err(Poisoned::typed(want, failed.reported())),
+                        };
+                        break 'meet (wrapped, false);
+                    }
+                    let checked = match self.any_conversion(e.span, checked, want, got, origin) {
+                        Ok(done) => break 'meet done,
+                        Err(checked) => checked,
+                    };
+                    // A failed value of a known type meets `want` as a value does, through `unify`.
+                    if checked.is_err()
+                        && want.holds_infer()
+                        && (self.conversion_at(got, want, use_span).is_some()
+                            || self.unify_use(got, want, use_span).is_ok())
+                    {
+                        break 'meet (checked, false);
+                    }
+                    if let Some(reported) = self.try_report_write_use_conflict(
+                        use_span,
+                        write_target,
+                        raw_got,
+                        got,
+                        want,
+                    ) {
+                        break 'meet (Err(Poisoned::untyped(reported)), true);
+                    }
+                    // The report shows each open part of `got` that `want` knows (`shown_against`).
+                    let shown = self.shown_against(got, want);
+                    let d = self.mismatch(e.span, Some(e), want, shown, origin);
+                    break 'meet (Err(Poisoned::untyped(self.diagnostics.error(d))), true);
+                }
+                if checked.is_err()
+                    && found.is_none()
+                    && let Some(want) = want
+                    && want.holds_infer()
+                {
+                    self.table.poison(want);
+                }
+                // A generic call that cannot meet `want` is reported with the type it found, as a
+                // concrete call is with its type.
+                if let Some(want) = want
+                    && let Some(found) = self.misfit_type(&checked).filter(|&found| found != want)
+                {
+                    if let Some(reported) = self.try_report_write_use_conflict(
+                        use_span,
+                        write_target,
+                        None,
+                        found,
+                        want,
+                    ) {
+                        self.settle_misfit(&checked);
+                        break 'meet (Err(Poisoned::untyped(reported)), true);
+                    }
+                    let found = self.shown_against(found, want);
+                    let d = self.mismatch(e.span, Some(e), want, found, origin);
+                    let reported = self.diagnostics.error(d);
+                    self.settle_misfit(&checked);
+                    break 'meet (Err(Poisoned::untyped(reported)), true);
+                }
+                (checked, false)
+            };
+            if reported {
+                if let Some(found) = found
+                    && !self.table.reported_open(found)
+                {
+                    self.table.poison(found);
+                }
+                if let Some(want) = want {
+                    self.table.poison_any(want);
+                }
+            }
+            (checked, reported)
+        };
+        self.table.close_held(close_mark);
+        closed
     }
 
     /// `close` with no type to meet: the type of `checked` with each open `Int` as `i64`, or
@@ -843,10 +939,11 @@ impl Checker<'_> {
         let waited = (expected != Expectation::Poisoned)
             .then(|| self.open_waits(value.ty, within))
             .flatten();
-        let unsettled = self.table.unsettled(value.ty);
+        let unsettled = self.table.unsettled_non_local(value.ty);
         if expected == Expectation::Poisoned {
-            value.ty = self.table.default_open(value.ty);
-            if !unsettled.is_empty() || value.ty.holds_infer() {
+            self.table.poison_any(value.ty);
+            value.ty = self.table.default_non_local(value.ty);
+            if !unsettled.is_empty() || self.table.holds_non_local(value.ty) {
                 return Err(Poisoned::untyped(self.poisoned_context(value.span)));
             }
             return Ok(value);
@@ -859,15 +956,20 @@ impl Checker<'_> {
         if let Some(reported) = first {
             return Err(Poisoned::untyped(reported));
         }
-        value.ty = self.table.default_open(value.ty);
+        value.ty = self.table.default_non_local(value.ty);
         Ok(value)
     }
 
     /// A `None`, of the optional type `expected`.
     pub(super) fn none(&mut self, span: Span, expected: Expectation) -> Checked {
         let kind = match expected {
-            // A member's `None` is an `Any?`: the join gives its payload.
+            // A member's `None` or an untyped `let`'s `None` is an `Any?`: a join or later use
+            // gives its payload.
             Expectation::Member => {
+                let ty = Type::optional(self.table.fresh(Kind::Any, span));
+                return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
+            }
+            Expectation::None if self.open_let_value(span) => {
                 let ty = Type::optional(self.table.fresh(Kind::Any, span));
                 return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
             }
@@ -875,8 +977,12 @@ impl Checker<'_> {
             Expectation::Required(ty, _) if matches!(ty.kind(), TypeKind::Optional(_)) => {
                 return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
             }
+            Expectation::Required(ty, _) if self.table.is_open_any(ty) => {
+                let ty = Type::optional(self.table.fresh(Kind::Any, span));
+                return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
+            }
             Expectation::Required(ty, _) => DiagnosticKind::Mismatch {
-                want: Expected::Types(vec![self.want_name(span, ty)]),
+                want: Expected::Types(vec![self.want_name(span, self.table.default_open(ty))]),
                 got: "None".to_string(),
                 at: span,
                 origin: self.origin_fact(expected.origin()),
@@ -893,186 +999,33 @@ impl Checker<'_> {
         Err(mismatch_poison(self.diagnostics.error(kind)))
     }
 
-    /// Reports E0050 for the `None` or `[]` at `span`. When it is the whole initializer of a
-    /// `let`, the `let` finds the report (see `Checker::uninferred_of`).
+    /// Reports E0050 for the `None` or `[]` at `span`.
     pub(super) fn report_uninferred(&mut self, literal: Literal, span: Span) -> Reported {
-        let binding = self.let_binding(span);
+        let binding = self
+            .let_binding(span)
+            .or_else(|| self.table_state.let_bindings.get(&span).cloned());
         self.error(DiagnosticKind::CannotInfer {
             literal,
             binding,
-            ty: None,
             at: span,
-            regroup: None,
         })
     }
 
-    /// The help of the E0050 of `local` writes `payload` (`payload?` for a `None`, `[payload]`
-    /// for a `[]`). It needs an E0050 for the local and a concrete `payload`. `at` is where in
-    /// the source the use takes effect. The use that comes first in the source gives the type,
-    /// because the checker does not always check in source order. A use after the one that set
-    /// the help leaves it. A new check of the same use that gives a type sets the help again.
-    pub(super) fn inferred_by_use(&mut self, local: tir::LocalId, payload: Type, at: usize) {
-        if payload.holds_hole() || matches!(payload, Type::NEVER | Type::UNIT) {
-            return;
+    /// Literal form of an untyped `let` initializer (`None` or `[]`), if it is a plain literal.
+    pub(super) fn let_literal(init: &ast::Expr) -> Option<Literal> {
+        if bare_none(init) {
+            Some(Literal::None)
+        } else if matches!(&init.kind, ExprKind::ArrayLit(elements) if elements.is_empty()) {
+            Some(Literal::EmptyArray)
+        } else {
+            None
         }
-        let Some(uninferred) = self.body.uninferred.get_mut(&local) else {
-            return;
-        };
-        if uninferred.settled.is_some_and(|settled| at > settled) {
-            return;
-        }
-        uninferred.settled = Some(at);
-        let ty = match uninferred.literal {
-            Literal::None => Type::optional(payload),
-            Literal::EmptyArray => Type::array(payload),
-        };
-        let (index, span, literal, binding) = (
-            uninferred.at,
-            uninferred.span,
-            uninferred.literal,
-            uninferred.binding.clone(),
-        );
-        // No known path moves the E0050 or drops it before this use, and no test reaches this
-        // check. It stays as a cheap guard: a place that no longer holds this E0050 is left as it
-        // is.
-        let reported = self
-            .diagnostics
-            .get(index)
-            .is_some_and(|d| d.code() == Code::CannotInfer && d.span() == span);
-        if reported {
-            let help = self.type_name(ty);
-            let d = DiagnosticKind::CannotInfer {
-                literal,
-                binding: Some(binding),
-                ty: Some(help),
-                at: span,
-                regroup: None,
-            };
-            self.diagnostics.rewrite(index, d.into());
-        }
-    }
-
-    /// A read of `local`, a local with no type, where the type `expected` is wanted: a `None`
-    /// takes an optional, and a `[]` an array or an optional array.
-    pub(super) fn inferred_by_expected(
-        &mut self,
-        local: tir::LocalId,
-        expected: Expectation,
-        span: Span,
-    ) {
-        let Some(uninferred) = self.body.uninferred.get(&local) else {
-            return;
-        };
-        let payload = match (uninferred.literal, expected.ty().map(Type::kind)) {
-            (Literal::None, Some(TypeKind::Optional(payload))) => payload,
-            (Literal::EmptyArray, Some(TypeKind::Array(element))) => element,
-            (Literal::EmptyArray, Some(TypeKind::Optional(inner))) => match inner.kind() {
-                TypeKind::Array(element) => element,
-                _ => return,
-            },
-            _ => return,
-        };
-        self.inferred_by_use(local, payload, span.start());
-    }
-
-    /// The write `target = value` that ends at `end`, where `target` is the bare name of a local
-    /// with no type: the value gives it a type.
-    pub(super) fn inferred_by_write(&mut self, target: &ast::Expr, value: &Checked, end: usize) {
-        let (ExprKind::Name(name), Ok(value)) = (&target.kind, value) else {
-            return;
-        };
-        if self.body.uninferred.is_empty() {
-            return;
-        }
-        let Some(local) = self.lookup(*name).map(|b| b.local) else {
-            return;
-        };
-        let Some(uninferred) = self.body.uninferred.get(&local) else {
-            return;
-        };
-        let payload = match (uninferred.literal, value.ty.kind()) {
-            (Literal::None, TypeKind::Optional(payload)) => payload,
-            (Literal::None, _) => value.ty,
-            (Literal::EmptyArray, TypeKind::Array(element)) => element,
-            (Literal::EmptyArray, _) => return,
-        };
-        self.inferred_by_use(local, payload, end);
-    }
-
-    /// The receiver of a `push`: the local with no type that the `[]` of its `let` left, if the
-    /// receiver is its bare name.
-    pub(super) fn pushed_to_uninferred(&mut self, receiver: &ast::Expr) -> Option<tir::LocalId> {
-        let ExprKind::Name(name) = &receiver.kind else {
-            return None;
-        };
-        let local = self.lookup(*name)?.local;
-        let uninferred = self.body.uninferred.get(&local)?;
-        matches!(uninferred.literal, Literal::EmptyArray).then_some(local)
-    }
-
-    /// The E0050 of `init`, the initializer of a `let` just checked. `init` is a `None`, an
-    /// `Option.None` or a `[]` that the checker reported as the last diagnostic. Call it before
-    /// `let_init` is cleared.
-    pub(super) fn uninferred_of(&self, init: &ast::Expr) -> Option<Uninferred> {
-        // Not `bare_none_written`: `Opt.None` of an alias goes to `generic_call`, which reports
-        // another E0050 that no use type replaces.
-        let literal = match &init.kind {
-            _ if bare_none(init) => Literal::None,
-            ExprKind::ArrayLit(elements) if elements.is_empty() => Literal::EmptyArray,
-            _ => return None,
-        };
-        let last = self.diagnostics.last()?;
-        if last.code() != Code::CannotInfer || last.span() != init.span {
-            return None;
-        }
-        Some(Uninferred {
-            at: self.diagnostics.len() - 1,
-            span: init.span,
-            literal,
-            binding: self.let_binding(init.span)?,
-            settled: None,
-        })
-    }
-
-    /// The open `let` of `local`, if it has one, closed at this first read or write: the type of
-    /// the local after it, which `ty` is when it has none.
-    pub(super) fn close_let(
-        &mut self,
-        name: Symbol,
-        local: tir::LocalId,
-        ty: Option<Type>,
-    ) -> Option<Type> {
-        if self.bridge.is_empty() {
-            return ty;
-        }
-        let Some(open) = self.bridge.remove(&local) else {
-            return ty;
-        };
-        let closed = self.settle_let(open);
-        if let Some(b) = self.lookup(name) {
-            b.ty = Some(closed);
-        }
-        self.body.locals[local.0].ty = closed;
-        Some(closed)
-    }
-
-    /// Closes the value of `open` as `close_open` closes the value of a `let` on `main`: each
-    /// open `Int` is `i64`.
-    pub(super) fn settle_let(&mut self, open: BridgeLet) -> Type {
-        debug_assert!(
-            self.table.unsettled_roots(open.ty).is_empty(),
-            "a PR 1 bridge entry should hold only Int roots"
-        );
-        let ty = self.table.default_open(open.ty);
-        self.unify(open.ty, ty);
-        ty
     }
 
     /// Whether `span` is the whole value of a `let` without a type that binds a name. There an
-    /// integer literal keeps its variable open, as a join member does, until the first use of the
-    /// local (see `BridgeLet`).
+    /// open value keeps its variables open for later uses of the local.
     pub(super) fn open_let_value(&self, span: Span) -> bool {
-        matches!(self.body.let_init, Some((init, name, _, Some(_))) if init == span && name.as_str() != "_")
+        self.table_state.open_let_span == Some(span)
     }
 
     /// What the `let` whose whole initializer is at `span` writes before its type, if any.

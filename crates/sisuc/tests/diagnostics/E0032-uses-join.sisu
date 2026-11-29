@@ -1,0 +1,10 @@
+// GIVEN an untyped local `n = 2` settled by `let a: u8 = n` before `n + b` with `b: i64`
+// WHEN `sisu check` runs on it
+// THEN it reports one E0032 on `+` naming the earlier settling use of `n`
+fn main() {
+    let n = 2
+    let a: u8 = n
+    let b: i64 = 3
+    print(n + b)
+    print(a)
+}

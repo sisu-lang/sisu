@@ -1907,7 +1907,7 @@ fn unmarked_place_in_an_optional_or_any_context_should_get_its_fix() {
             take.to_string(),
             "let mut zs = []\n    let mut ys = [1]\n    zs = take(ys)\n    print(zs)",
             (8, 15),
-            vec![Code::CannotInfer],
+            vec![],
         ),
         (
             "coalesced with an empty array",

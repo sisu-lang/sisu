@@ -7,13 +7,24 @@ use std::ops::Range;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ast::{
-    Arg, Arm, BinaryOp, Block, Expr, ExprKind, ForSource, Function, Ident, Item, Member, Pattern,
+    Arg, Arm, BinaryOp, Block, Expr, ExprKind, ForSource, Function, Item, Member, Pattern,
     PatternKind, Program, Range as Rng, Stmt, StmtKind, TypeKind,
 };
 use crate::diagnostic::Severity;
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::{lexer, parser};
+
+#[cfg(test)]
+thread_local! {
+    static VISIT_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+fn tick_visit() {
+    VISIT_STEPS.with(|steps| steps.set(steps.get() + 1));
+}
 
 /// `program` with the members of each join swapped (`swap_with`), each `??` that can swap included.
 #[cfg(test)]
@@ -57,6 +68,13 @@ pub(crate) fn swap_with(
     let mut finder = Finder {
         source: program,
         generics: FxHashMap::default(),
+        untyped_lets: FxHashMap::default(),
+        untyped_nones: FxHashSet::default(),
+        undo: Vec::new(),
+        next_id: 0,
+        time: 0,
+        read_times: FxHashMap::default(),
+        loop_stack: Vec::new(),
         pairs: Vec::new(),
     };
     finder.program(&parsed.program);
@@ -242,11 +260,172 @@ fn coalesce_errors(
     refused
 }
 
-/// Finds the pairs of one program.
+/// Untyped-local effects collected bottom-up from one subtree.
+#[derive(Default)]
+struct Effects {
+    /// Binding IDs of outer untyped locals settled in this subtree.
+    settles: FxHashSet<usize>,
+    /// Binding IDs of outer untyped locals read in a type-dependent way in this subtree.
+    dep_reads: FxHashSet<usize>,
+    /// Binding IDs of outer untyped locals read anywhere in this subtree.
+    reads: FxHashSet<usize>,
+    /// Binding IDs present in both `settles` and `dep_reads`.
+    conflicts: FxHashSet<usize>,
+}
+
+impl Effects {
+    fn add_settle(&mut self, id: usize) {
+        self.settles.insert(id);
+        if self.dep_reads.contains(&id) {
+            self.conflicts.insert(id);
+        }
+    }
+
+    fn merge(&mut self, mut other: Effects) {
+        merge_set(&mut self.conflicts, &mut other.conflicts);
+        insert_intersection(&self.settles, &other.dep_reads, &mut self.conflicts);
+        insert_intersection(&other.settles, &self.dep_reads, &mut self.conflicts);
+        merge_set(&mut self.settles, &mut other.settles);
+        merge_set(&mut self.dep_reads, &mut other.dep_reads);
+        merge_set(&mut self.reads, &mut other.reads);
+    }
+
+    fn promote_reads(&mut self) {
+        insert_intersection(&self.settles, &self.reads, &mut self.conflicts);
+        merge_set(&mut self.dep_reads, &mut self.reads);
+    }
+
+    fn remove_id(&mut self, id: usize) {
+        self.settles.remove(&id);
+        self.dep_reads.remove(&id);
+        self.reads.remove(&id);
+        self.conflicts.remove(&id);
+    }
+}
+
+fn insert_intersection(a: &FxHashSet<usize>, b: &FxHashSet<usize>, out: &mut FxHashSet<usize>) {
+    let (small, big) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    for &item in small {
+        #[cfg(test)]
+        tick_visit();
+        if big.contains(&item) {
+            out.insert(item);
+        }
+    }
+}
+
+fn merge_set<T: Eq + std::hash::Hash>(dst: &mut FxHashSet<T>, src: &mut FxHashSet<T>) {
+    if src.is_empty() {
+        return;
+    }
+    if dst.len() < src.len() {
+        std::mem::swap(dst, src);
+    }
+    #[cfg(test)]
+    for _ in 0..src.len() {
+        tick_visit();
+    }
+    dst.extend(src.drain());
+}
+
+fn sets_intersect<T: Eq + std::hash::Hash>(a: &FxHashSet<T>, b: &FxHashSet<T>) -> bool {
+    let (small, big) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    for item in small {
+        #[cfg(test)]
+        tick_visit();
+        if big.contains(item) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether one side settles an outer untyped local while the other reads it in a type-dependent
+/// way.
+fn has_pair_conflict(left: &Effects, right: &Effects) -> bool {
+    sets_intersect(&left.settles, &right.dep_reads)
+        || sets_intersect(&right.settles, &left.dep_reads)
+}
+
+/// Whether one member settles an outer untyped local while a different member reads it in a
+/// type-dependent way, in O(m + total symbols) time.
+fn has_member_conflict(members: &[Effects]) -> bool {
+    if members.len() < 2 {
+        return false;
+    }
+    if let [left, right] = members {
+        return has_pair_conflict(left, right);
+    }
+    // `Some(i)` when only member `i` settles the ID; `None` when two or more members settle it.
+    let mut settlers: FxHashMap<usize, Option<usize>> = FxHashMap::default();
+    for (i, member) in members.iter().enumerate() {
+        #[cfg(test)]
+        tick_visit();
+        for &id in &member.settles {
+            #[cfg(test)]
+            tick_visit();
+            settlers
+                .entry(id)
+                .and_modify(|owner| *owner = None)
+                .or_insert(Some(i));
+        }
+    }
+    if settlers.is_empty() {
+        return false;
+    }
+    for (i, member) in members.iter().enumerate() {
+        for &id in &member.dep_reads {
+            #[cfg(test)]
+            tick_visit();
+            if let Some(&owner) = settlers.get(&id)
+                && owner != Some(i)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+struct ScopeUndo {
+    name: Symbol,
+    prev_let: Option<usize>,
+    prev_none: bool,
+    created_id: Option<usize>,
+}
+
+struct BreakInfo {
+    span: Span,
+    reads_range: (usize, usize),
+}
+
+#[derive(Default)]
+struct LoopInfo {
+    has_bare_break: bool,
+    first: Option<BreakInfo>,
+    last: Option<BreakInfo>,
+    in_break: usize,
+    bound_names: FxHashSet<Symbol>,
+}
+
+/// Finds the pairs of one program in a single bottom-up pass.
 struct Finder<'a> {
     source: &'a str,
     /// The generic functions that the program declares, by name.
     generics: FxHashMap<Symbol, &'a Function>,
+    /// Visible untyped `let` locals in enclosing scopes, mapped to unique binding IDs.
+    untyped_lets: FxHashMap<Symbol, usize>,
+    /// Visible untyped `let` locals initialized with `None` in enclosing scopes.
+    untyped_nones: FxHashSet<Symbol>,
+    /// Undo log for scope entry and exit.
+    undo: Vec<ScopeUndo>,
+    next_id: usize,
+    /// Monotonic read clock incremented at each `ExprKind::Name`.
+    time: usize,
+    /// Strictly increasing read timestamps for each referenced name.
+    read_times: FxHashMap<Symbol, Vec<usize>>,
+    /// Enclosing loops: `Some` for a value `loop`, `None` for `while`, `while let` and `for`.
+    loop_stack: Vec<Option<LoopInfo>>,
     pairs: Vec<Pair>,
 }
 
@@ -261,12 +440,12 @@ impl<'a> Finder<'a> {
         }
         for item in &program.items {
             match item {
-                Item::Function(f) => self.block(&f.body),
+                Item::Function(f) => drop(self.visit_block(&f.body)),
                 Item::Class(c) => self.members(&c.members),
                 Item::Struct(s) => self.members(&s.members),
                 Item::Enum(e) => self.methods(&e.methods),
                 Item::Extend(e) => self.methods(&e.methods),
-                Item::Const(c) => self.expr(&c.value),
+                Item::Const(c) => drop(self.visit_expr(&c.value)),
                 Item::Alias(_) | Item::Interface(_) => {}
             }
         }
@@ -274,14 +453,14 @@ impl<'a> Finder<'a> {
 
     fn methods(&mut self, methods: &'a [Function]) {
         for f in methods {
-            self.block(&f.body);
+            drop(self.visit_block(&f.body));
         }
     }
 
     fn members(&mut self, members: &'a [Member]) {
         for member in members {
             if let Member::Method(f) = member {
-                self.block(&f.body);
+                drop(self.visit_block(&f.body));
             }
         }
     }
@@ -294,100 +473,537 @@ impl<'a> Finder<'a> {
         });
     }
 
-    /// The first and last arm of `arms` that a value of the pattern's own shape reaches.
-    fn arms(&mut self, arms: &'a [Arm]) {
-        if arms.iter().any(|a| a.guard.is_some()) {
-            return;
+    fn record_loop_binding(&mut self, name: Symbol) {
+        if let Some(Some(info)) = self.loop_stack.last_mut()
+            && info.in_break == 0
+        {
+            info.bound_names.insert(name);
         }
-        let mut plain = arms.iter().filter(|a| {
-            matches!(
-                a.pattern.kind,
-                PatternKind::Variant { .. } | PatternKind::None | PatternKind::Literal(_)
-            )
+    }
+
+    fn bind_untyped(&mut self, name: Symbol, is_none: bool) {
+        let id = self.next_id;
+        self.next_id += 1;
+        let prev_let = self.untyped_lets.insert(name, id);
+        let prev_none = if is_none {
+            !self.untyped_nones.insert(name)
+        } else {
+            self.untyped_nones.remove(&name)
+        };
+        self.record_loop_binding(name);
+        self.undo.push(ScopeUndo {
+            name,
+            prev_let,
+            prev_none,
+            created_id: Some(id),
         });
-        if let (Some(first), Some(last)) = (plain.next(), plain.next_back()) {
-            let whole = |arm: &Arm| Span::new(arm.pattern.span.start(), arm.body.span.end());
-            self.add(whole(first), whole(last));
-        }
     }
 
-    /// The first and last `break` value of the loop with `body`.
-    fn breaks(&mut self, body: &'a Block) {
-        let mut breaks = Breaks { found: Vec::new() };
-        breaks.block(body);
-        // A bare `break` gives `unit`, which no other value joins with.
-        let Some(values) = breaks.found.into_iter().collect::<Option<Vec<&Expr>>>() else {
-            return;
-        };
-        let (Some(first), Some(last)) = (values.first(), values.last()) else {
-            return;
-        };
-        if values.len() < 2 {
-            return;
-        }
-        // A value moves out of the block that binds a name it reads. The walk of a value costs its
-        // size. A `break` value can hold a loop whose `break` value holds a loop, down d levels.
-        // That costs d times the size of the innermost.
-        let mut bound = Bound(FxHashSet::default());
-        bound.block(body);
-        for value in [first, last] {
-            let mut reads = Reads {
-                names: &bound.0,
-                found: false,
+    fn shadow_name(&mut self, name: Symbol) {
+        let prev_let = self.untyped_lets.remove(&name);
+        let prev_none = self.untyped_nones.remove(&name);
+        self.record_loop_binding(name);
+        self.undo.push(ScopeUndo {
+            name,
+            prev_let,
+            prev_none,
+            created_id: None,
+        });
+    }
+
+    fn restore_scope(&mut self, mark: usize, eff: &mut Effects) {
+        while self.undo.len() > mark {
+            let Some(entry) = self.undo.pop() else {
+                break;
             };
-            reads.expr(value);
-            if reads.found {
-                return;
+            match entry.prev_let {
+                Some(id) => {
+                    self.untyped_lets.insert(entry.name, id);
+                }
+                None => {
+                    self.untyped_lets.remove(&entry.name);
+                }
+            }
+            if entry.prev_none {
+                self.untyped_nones.insert(entry.name);
+            } else {
+                self.untyped_nones.remove(&entry.name);
+            }
+            if let Some(id) = entry.created_id {
+                eff.remove_id(id);
             }
         }
-        self.add(first.span, last.span);
     }
 
-    /// The pair that `e` makes, when it is a join with a swap form.
-    fn join(&mut self, e: &'a Expr) {
-        match &e.kind {
-            // `else if` has an `else` block that holds the inner `if`, and no `{` of its own.
-            ExprKind::If {
-                then_block,
-                else_block: Some(else_block),
-                ..
-            } if self.source[else_block.span.range()].starts_with('{') => {
-                self.add(then_block.span, else_block.span);
-            }
-            ExprKind::ArrayLit(items) if items.len() >= 2 => {
-                if let (Some(first), Some(last)) = (items.first(), items.last()) {
-                    self.add(first.span, last.span);
-                }
-            }
-            ExprKind::Match { arms, .. } => self.arms(arms),
-            ExprKind::Loop { body, .. } => self.breaks(body),
-            ExprKind::Call { callee, args, .. } => {
-                if let Some(f) = self.generics.get(&callee.name)
-                    && let Some((i, j)) = one_type_parameter(f, args)
+    fn visit_block(&mut self, b: &'a Block) -> Effects {
+        let mark = self.undo.len();
+        let mut eff = Effects::default();
+        for s in &b.stmts {
+            eff.merge(self.visit_stmt(s));
+        }
+        self.restore_scope(mark, &mut eff);
+        eff
+    }
+
+    fn visit_stmt(&mut self, s: &'a Stmt) -> Effects {
+        match &s.kind {
+            StmtKind::Let { name, ty, init, .. } => {
+                let mut eff = self.visit_expr(init);
+                if ty.is_some()
+                    && let ExprKind::Name(src) = &init.kind
+                    && let Some(&id) = self.untyped_lets.get(src)
                 {
-                    self.add(args[i].value.span, args[j].value.span);
+                    eff.add_settle(id);
                 }
+                if ty.is_none() {
+                    self.bind_untyped(name.name, is_open_none(init));
+                } else {
+                    self.shadow_name(name.name);
+                }
+                eff
             }
-            ExprKind::Binary {
-                op: op @ (BinaryOp::Add | BinaryOp::Mul | BinaryOp::Eq | BinaryOp::Ne),
-                lhs,
-                rhs,
+            StmtKind::LetElse {
+                pattern,
+                value,
+                else_block,
                 ..
-            } if Self::moves(lhs, rhs, |side| same_level(side, *op)) => {
-                self.add(lhs.span, rhs.span);
+            } => {
+                let mut eff = self.visit_expr(value);
+                if let Some(block) = else_block {
+                    eff.merge(self.visit_block(block));
+                }
+                let mut names = Vec::new();
+                collect_pattern_names(pattern, &mut names);
+                for &name in &names {
+                    self.shadow_name(name);
+                }
+                eff
             }
-            ExprKind::Coalesce { lhs, rhs }
-                if Self::moves(lhs, rhs, |side| {
-                    matches!(side.kind, ExprKind::Coalesce { .. }) || not_optional(side)
-                }) =>
+            StmtKind::While { cond, body, .. } => {
+                self.loop_stack.push(None);
+                let mut eff = self.visit_expr(cond);
+                eff.merge(self.visit_block(body));
+                self.loop_stack.pop();
+                eff
+            }
+            StmtKind::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                self.loop_stack.push(None);
+                let mut eff = self.visit_expr(value);
+                let mark = self.undo.len();
+                let mut names = Vec::new();
+                collect_pattern_names(pattern, &mut names);
+                for &name in &names {
+                    self.shadow_name(name);
+                }
+                let mut body_eff = self.visit_block(body);
+                self.restore_scope(mark, &mut body_eff);
+                eff.merge(body_eff);
+                self.loop_stack.pop();
+                eff
+            }
+            StmtKind::For {
+                name, source, body, ..
+            } => {
+                self.loop_stack.push(None);
+                let mut eff = match source {
+                    ForSource::Array(e) => self.visit_expr(e),
+                    ForSource::Range(r) => self.visit_range(r),
+                };
+                let mark = self.undo.len();
+                self.shadow_name(name.name);
+                let mut body_eff = self.visit_block(body);
+                self.restore_scope(mark, &mut body_eff);
+                eff.merge(body_eff);
+                self.loop_stack.pop();
+                eff
+            }
+            StmtKind::Assign { target, value } | StmtKind::CompoundAssign { target, value, .. } => {
+                let mut eff = self.visit_expr(target);
+                if let Some(root) = root_name(target)
+                    && let Some(&id) = self.untyped_lets.get(&root)
+                {
+                    eff.add_settle(id);
+                }
+                eff.merge(self.visit_expr(value));
+                eff
+            }
+            StmtKind::Expr(e) => self.visit_expr(e),
+        }
+    }
+
+    fn visit_range(&mut self, r: &'a Rng) -> Effects {
+        let mut eff = Effects::default();
+        if let Some(start) = &r.start {
+            eff.merge(self.visit_expr(start));
+        }
+        if let Some(end) = &r.end {
+            eff.merge(self.visit_expr(end));
+        }
+        eff
+    }
+
+    fn visit_expr(&mut self, e: &'a Expr) -> Effects {
+        #[cfg(test)]
+        tick_visit();
+        match &e.kind {
+            ExprKind::Int { .. }
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::Applied { .. }
+            | ExprKind::SelfValue
+            | ExprKind::NoneLit
+            | ExprKind::Continue { .. } => Effects::default(),
+            ExprKind::Name(name) => {
+                let mut eff = Effects::default();
+                if let Some(&id) = self.untyped_lets.get(name) {
+                    eff.reads.insert(id);
+                }
+                self.time += 1;
+                self.read_times.entry(*name).or_default().push(self.time);
+                eff
+            }
+            ExprKind::Interpolate(parts) => self.visit_exprs(parts.iter().map(|p| &p.value)),
+            ExprKind::Todo { args, .. } => self.visit_exprs(args.iter().map(|a| &a.value)),
+            ExprKind::Call { callee, args, .. } => self.visit_call(callee.name, args),
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+                ..
+            } => self.visit_method_call(receiver, method.name.as_str(), args),
+            ExprKind::Field { base, .. } => {
+                let mut eff = self.visit_expr(base);
+                eff.promote_reads();
+                eff
+            }
+            ExprKind::Unary { operand, .. } => self.visit_expr(operand),
+            ExprKind::Binary { op, lhs, rhs, .. } => self.visit_binary(*op, lhs, rhs),
+            ExprKind::Coalesce { lhs, rhs } => self.visit_coalesce(e.span, lhs, rhs),
+            ExprKind::Is { lhs, rhs } => {
+                let mut eff = self.visit_expr(lhs);
+                eff.merge(self.visit_expr(rhs));
+                eff
+            }
+            ExprKind::Compare { operands, .. } => self.visit_exprs(operands),
+            ExprKind::ArrayLit(items) => self.visit_array_lit(items),
+            ExprKind::ArrayFill { value, len } => {
+                let mut eff = self.visit_expr(value);
+                eff.merge(self.visit_expr(len));
+                eff
+            }
+            ExprKind::Index { base, index } => {
+                let mut eff = self.visit_expr(base);
+                if !matches!(base.kind, ExprKind::Name(_)) {
+                    eff.promote_reads();
+                }
+                eff.merge(self.visit_expr(index));
+                eff
+            }
+            ExprKind::Range(r) => self.visit_range(r),
+            ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => self.visit_if(cond, then_block, else_block.as_ref()),
+            ExprKind::IfLet {
+                pattern,
+                value,
+                then_block,
+                else_block,
+            } => self.visit_if_let(pattern, value, then_block, else_block.as_ref()),
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => self.visit_match(scrutinee, arms),
+            ExprKind::Loop { body, .. } => self.visit_loop(body),
+            ExprKind::Block(body) => self.visit_block(body),
+            ExprKind::Return { value, .. } => value
+                .as_deref()
+                .map_or_else(Effects::default, |v| self.visit_expr(v)),
+            ExprKind::Break { label, value, .. } => {
+                self.visit_break(label.is_some(), value.as_deref())
+            }
+        }
+    }
+
+    fn visit_exprs(&mut self, exprs: impl IntoIterator<Item = &'a Expr>) -> Effects {
+        let mut eff = Effects::default();
+        for expr in exprs {
+            eff.merge(self.visit_expr(expr));
+        }
+        eff
+    }
+
+    fn visit_break(&mut self, labeled: bool, value: Option<&'a Expr>) -> Effects {
+        let track = !labeled && matches!(self.loop_stack.last(), Some(Some(_)));
+        if track && let Some(Some(info)) = self.loop_stack.last_mut() {
+            info.in_break += 1;
+        }
+        let start = self.time;
+        let val_eff = value.map_or_else(Effects::default, |v| self.visit_expr(v));
+        let end = self.time;
+        if track && let Some(Some(info)) = self.loop_stack.last_mut() {
+            info.in_break -= 1;
+            if let Some(v) = value {
+                let break_info = BreakInfo {
+                    span: v.span,
+                    reads_range: (start, end),
+                };
+                if info.first.is_none() {
+                    info.first = Some(break_info);
+                } else {
+                    info.last = Some(break_info);
+                }
+            } else {
+                info.has_bare_break = true;
+            }
+        }
+        val_eff
+    }
+
+    fn visit_call(&mut self, callee: Symbol, args: &'a [Arg]) -> Effects {
+        let builtin = matches!(callee.as_str(), "print" | "dbg");
+        let mut arg_effects = Vec::with_capacity(args.len());
+        for arg in args {
+            let mut eff = self.visit_expr(&arg.value);
+            if let ExprKind::Name(src) = &arg.value.kind
+                && let Some(&id) = self.untyped_lets.get(src)
+                && (arg.mut_keyword.is_some() || !builtin)
             {
+                eff.add_settle(id);
+            }
+            arg_effects.push(eff);
+        }
+        if let Some(f) = self.generics.get(&callee)
+            && let Some((i, j)) = one_type_parameter(f, args)
+            && !has_member_conflict(&arg_effects)
+        {
+            self.add(args[i].value.span, args[j].value.span);
+        }
+        let mut combined = Effects::default();
+        for eff in arg_effects {
+            combined.merge(eff);
+        }
+        combined
+    }
+
+    fn visit_method_call(&mut self, receiver: &'a Expr, method: &str, args: &'a [Arg]) -> Effects {
+        let mut eff = self.visit_expr(receiver);
+        if matches!(method, "push" | "pop" | "clear" | "remove" | "insert") {
+            if let Some(root) = root_name(receiver)
+                && let Some(&id) = self.untyped_lets.get(&root)
+            {
+                eff.add_settle(id);
+            }
+            // Still check an inner indexed/field receiver such as `v[0].push(1)`.
+            if !matches!(receiver.kind, ExprKind::Name(_)) {
+                eff.promote_reads();
+            }
+        } else {
+            let allow_bare = matches!(
+                method,
+                "len" | "is_empty" | "is_none" | "is_some" | "reverse"
+            );
+            if !(allow_bare && matches!(receiver.kind, ExprKind::Name(_))) {
+                eff.promote_reads();
+            }
+        }
+        for arg in args {
+            eff.merge(self.visit_expr(&arg.value));
+        }
+        eff
+    }
+
+    fn visit_binary(&mut self, op: BinaryOp, lhs: &'a Expr, rhs: &'a Expr) -> Effects {
+        let mut left_eff = self.visit_expr(lhs);
+        let mut right_eff = self.visit_expr(rhs);
+        for (side, eff) in [(lhs, &mut left_eff), (rhs, &mut right_eff)] {
+            if matches!(
+                side.kind,
+                ExprKind::Index { .. } | ExprKind::Field { .. } | ExprKind::MethodCall { .. }
+            ) {
+                eff.promote_reads();
+            }
+        }
+        if matches!(
+            op,
+            BinaryOp::Add | BinaryOp::Mul | BinaryOp::Eq | BinaryOp::Ne
+        ) && Self::moves(lhs, rhs, |side| same_level(side, op))
+            && !has_pair_conflict(&left_eff, &right_eff)
+        {
+            self.add(lhs.span, rhs.span);
+        }
+        left_eff.merge(right_eff);
+        left_eff
+    }
+
+    fn visit_coalesce(&mut self, span: Span, lhs: &'a Expr, rhs: &'a Expr) -> Effects {
+        let mut left_eff = self.visit_expr(lhs);
+        if !matches!(lhs.kind, ExprKind::Name(_)) {
+            left_eff.promote_reads();
+        }
+        let right_eff = self.visit_expr(rhs);
+        if Self::moves(lhs, rhs, |side| {
+            matches!(side.kind, ExprKind::Coalesce { .. }) || not_optional(side)
+        }) {
+            let rhs_open_none =
+                matches!(&rhs.kind, ExprKind::Name(n) if self.untyped_nones.contains(n));
+            if !rhs_open_none && !has_pair_conflict(&left_eff, &right_eff) {
                 self.add(lhs.span, rhs.span);
                 if let Some(last) = self.pairs.last_mut() {
-                    last.coalesce = Some(e.span.range());
+                    last.coalesce = Some(span.range());
                 }
             }
-            _ => {}
         }
+        left_eff.merge(right_eff);
+        left_eff
+    }
+
+    fn visit_array_lit(&mut self, items: &'a [Expr]) -> Effects {
+        let mut item_effects = Vec::with_capacity(items.len());
+        for item in items {
+            item_effects.push(self.visit_expr(item));
+        }
+        if items.len() >= 2
+            && !has_member_conflict(&item_effects)
+            && let (Some(first), Some(last)) = (items.first(), items.last())
+        {
+            self.add(first.span, last.span);
+        }
+        let mut combined = Effects::default();
+        for eff in item_effects {
+            combined.merge(eff);
+        }
+        combined
+    }
+
+    fn visit_if(
+        &mut self,
+        cond: &'a Expr,
+        then_block: &'a Block,
+        else_block: Option<&'a Block>,
+    ) -> Effects {
+        let mut eff = self.visit_expr(cond);
+        let then_eff = self.visit_block(then_block);
+        if let Some(else_block) = else_block {
+            let else_eff = self.visit_block(else_block);
+            // `else if` has an `else` block that holds the inner `if`, and no `{` of its own.
+            if self.source[else_block.span.range()].starts_with('{')
+                && !has_pair_conflict(&then_eff, &else_eff)
+            {
+                self.add(then_block.span, else_block.span);
+            }
+            eff.merge(then_eff);
+            eff.merge(else_eff);
+        } else {
+            eff.merge(then_eff);
+        }
+        eff
+    }
+
+    fn visit_if_let(
+        &mut self,
+        pattern: &'a Pattern,
+        value: &'a Expr,
+        then_block: &'a Block,
+        else_block: Option<&'a Block>,
+    ) -> Effects {
+        let mut eff = self.visit_expr(value);
+        let mark = self.undo.len();
+        let mut names = Vec::new();
+        collect_pattern_names(pattern, &mut names);
+        for &name in &names {
+            self.shadow_name(name);
+        }
+        let mut then_eff = self.visit_block(then_block);
+        self.restore_scope(mark, &mut then_eff);
+        eff.merge(then_eff);
+        if let Some(else_block) = else_block {
+            eff.merge(self.visit_block(else_block));
+        }
+        eff
+    }
+
+    fn visit_match(&mut self, scrutinee: &'a Expr, arms: &'a [Arm]) -> Effects {
+        let mut eff = self.visit_expr(scrutinee);
+        let mut arm_effects = Vec::with_capacity(arms.len());
+        for arm in arms {
+            let mark = self.undo.len();
+            let mut names = Vec::new();
+            collect_pattern_names(&arm.pattern, &mut names);
+            for &name in &names {
+                self.shadow_name(name);
+            }
+            let mut arm_eff = Effects::default();
+            if let Some(guard) = &arm.guard {
+                arm_eff.merge(self.visit_expr(guard));
+            }
+            arm_eff.merge(self.visit_expr(&arm.body));
+            self.restore_scope(mark, &mut arm_eff);
+            arm_effects.push(arm_eff);
+        }
+        if arms.iter().all(|a| a.guard.is_none()) && !has_member_conflict(&arm_effects) {
+            let mut plain = arms.iter().filter(|a| {
+                matches!(
+                    a.pattern.kind,
+                    PatternKind::Variant { .. } | PatternKind::None | PatternKind::Literal(_)
+                )
+            });
+            if let (Some(first), Some(last)) = (plain.next(), plain.next_back()) {
+                let whole = |arm: &Arm| Span::new(arm.pattern.span.start(), arm.body.span.end());
+                self.add(whole(first), whole(last));
+            }
+        }
+        for arm_eff in arm_effects {
+            eff.merge(arm_eff);
+        }
+        eff
+    }
+
+    fn reads_any_bound(
+        &self,
+        bound_names: &FxHashSet<Symbol>,
+        (start, end): (usize, usize),
+    ) -> bool {
+        if start == end {
+            return false;
+        }
+        for sym in bound_names {
+            #[cfg(test)]
+            tick_visit();
+            if let Some(times) = self.read_times.get(sym) {
+                let lo = times.partition_point(|&t| t <= start);
+                if times.get(lo).is_some_and(|&t| t <= end) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn visit_loop(&mut self, body: &'a Block) -> Effects {
+        self.loop_stack.push(Some(LoopInfo::default()));
+        let body_eff = self.visit_block(body);
+        let info = self
+            .loop_stack
+            .pop()
+            .flatten()
+            .expect("pushed loop frame should stay on `loop_stack`");
+        if !info.has_bare_break
+            && let (Some(first), Some(last)) = (&info.first, &info.last)
+            && !self.reads_any_bound(&info.bound_names, first.reads_range)
+            && !self.reads_any_bound(&info.bound_names, last.reads_range)
+            && body_eff.conflicts.is_empty()
+        {
+            self.add(first.span, last.span);
+        }
+        body_eff
     }
 
     /// Whether the operands `lhs` and `rhs` of an operator can trade places without a change of
@@ -409,6 +1025,31 @@ impl<'a> Finder<'a> {
             .into_iter()
             .any(|e| e.is_jump() || not_swapped(e))
             && !block(rhs)
+    }
+}
+
+fn collect_pattern_names(pattern: &Pattern, out: &mut Vec<Symbol>) {
+    match &pattern.kind {
+        PatternKind::Name(name) => out.push(name.name),
+        PatternKind::Variant { fields, .. } | PatternKind::Or(fields) => {
+            for field in fields {
+                collect_pattern_names(field, out);
+            }
+        }
+        PatternKind::Wild
+        | PatternKind::None
+        | PatternKind::Literal(_)
+        | PatternKind::Range { .. } => {}
+    }
+}
+
+fn root_name(mut e: &Expr) -> Option<Symbol> {
+    loop {
+        match &e.kind {
+            ExprKind::Name(n) => return Some(*n),
+            ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => e = base,
+            _ => return None,
+        }
     }
 }
 
@@ -477,265 +1118,14 @@ fn one_type_parameter(f: &Function, args: &[Arg]) -> Option<(usize, usize)> {
     })
 }
 
-/// The `break` values of one loop, in order, `None` for a bare `break`.
-struct Breaks<'a> {
-    found: Vec<Option<&'a Expr>>,
-}
-
-impl<'a> Visit<'a> for Breaks<'a> {
-    fn expr(&mut self, e: &'a Expr) {
-        match &e.kind {
-            // A nested loop owns the `break`s of its body.
-            ExprKind::Loop { .. } => {}
-            ExprKind::Break {
-                label: None, value, ..
-            } => self.found.push(value.as_deref()),
-            _ => walk_expr(self, e),
-        }
-    }
-
-    fn stmt(&mut self, s: &'a Stmt) {
-        if !matches!(
-            s.kind,
-            StmtKind::While { .. } | StmtKind::WhileLet { .. } | StmtKind::For { .. }
-        ) {
-            walk_stmt(self, s);
-        }
-    }
-}
-
-/// The names that a part of the program binds: a `let`, a `for` and each pattern. It leaves out a
-/// nested loop, as `Breaks` does: the `break` values of the outer loop lie outside it, and it has
-/// its own walk. So the walks of nested loops cost the size of the outer loop once in all.
-struct Bound(FxHashSet<Symbol>);
-
-impl<'a> Visit<'a> for Bound {
-    fn expr(&mut self, e: &'a Expr) {
-        if !matches!(e.kind, ExprKind::Loop { .. }) {
-            walk_expr(self, e);
-        }
-    }
-
-    fn stmt(&mut self, s: &'a Stmt) {
-        if !matches!(
-            s.kind,
-            StmtKind::While { .. } | StmtKind::WhileLet { .. } | StmtKind::For { .. }
-        ) {
-            walk_stmt(self, s);
-        }
-    }
-
-    fn binding(&mut self, name: &'a Ident) {
-        self.0.insert(name.name);
-    }
-
-    fn pattern(&mut self, pattern: &'a Pattern) {
-        match &pattern.kind {
-            PatternKind::Name(name) => {
-                self.0.insert(name.name);
-            }
-            PatternKind::Variant { fields, .. } | PatternKind::Or(fields) => {
-                for p in fields {
-                    self.pattern(p);
-                }
-            }
-            PatternKind::Wild
-            | PatternKind::None
-            | PatternKind::Literal(_)
-            | PatternKind::Range { .. } => {}
-        }
-    }
-}
-
-/// Whether an expression reads one of `names`.
-struct Reads<'s> {
-    names: &'s FxHashSet<Symbol>,
-    found: bool,
-}
-
-impl<'a> Visit<'a> for Reads<'_> {
-    fn expr(&mut self, e: &'a Expr) {
-        if let ExprKind::Name(name) = &e.kind
-            && self.names.contains(name)
-        {
-            self.found = true;
-        }
-        walk_expr(self, e);
-    }
-}
-
-impl<'a> Visit<'a> for Finder<'a> {
-    fn expr(&mut self, e: &'a Expr) {
-        self.join(e);
-        walk_expr(self, e);
-    }
-}
-
-/// A walk over the syntax tree. A method does what the default does, and a visitor calls
-/// `walk_expr` or `walk_stmt` to go on.
-trait Visit<'a> {
-    fn expr(&mut self, e: &'a Expr) {
-        walk_expr(self, e);
-    }
-
-    fn stmt(&mut self, s: &'a Stmt) {
-        walk_stmt(self, s);
-    }
-
-    /// A name that a `let` or a `for` binds.
-    fn binding(&mut self, _name: &'a Ident) {}
-
-    /// A pattern, whole.
-    fn pattern(&mut self, _pattern: &'a Pattern) {}
-
-    fn exprs(&mut self, es: impl IntoIterator<Item = &'a Expr>) {
-        for e in es {
-            self.expr(e);
-        }
-    }
-
-    fn blocks(&mut self, bs: impl IntoIterator<Item = &'a Block>) {
-        for b in bs {
-            self.block(b);
-        }
-    }
-
-    fn block(&mut self, b: &'a Block) {
-        for s in &b.stmts {
-            self.stmt(s);
-        }
-    }
-}
-
-fn walk_stmt<'a, V: Visit<'a> + ?Sized>(v: &mut V, s: &'a Stmt) {
-    match &s.kind {
-        StmtKind::Let { name, init, .. } => {
-            v.binding(name);
-            v.expr(init);
-        }
-        StmtKind::LetElse {
-            pattern,
-            value,
-            else_block,
-            ..
-        } => {
-            v.pattern(pattern);
-            v.expr(value);
-            v.blocks(else_block);
-        }
-        StmtKind::While { cond, body, .. } => {
-            v.expr(cond);
-            v.block(body);
-        }
-        StmtKind::WhileLet {
-            pattern,
-            value,
-            body,
-            ..
-        } => {
-            v.pattern(pattern);
-            v.expr(value);
-            v.block(body);
-        }
-        StmtKind::For {
-            name, source, body, ..
-        } => {
-            v.binding(name);
-            match source {
-                ForSource::Array(e) => v.expr(e),
-                ForSource::Range(r) => walk_range(v, r),
-            }
-            v.block(body);
-        }
-        StmtKind::Assign { target, value } | StmtKind::CompoundAssign { target, value, .. } => {
-            v.expr(target);
-            v.expr(value);
-        }
-        StmtKind::Expr(e) => v.expr(e),
-    }
-}
-
-fn walk_range<'a, V: Visit<'a> + ?Sized>(v: &mut V, r: &'a Rng) {
-    v.exprs(r.start.iter().chain(&r.end).map(|e| &**e));
-}
-
-fn walk_arm<'a, V: Visit<'a> + ?Sized>(v: &mut V, arm: &'a Arm) {
-    v.pattern(&arm.pattern);
-    v.exprs(&arm.guard);
-    v.expr(&arm.body);
-}
-
-fn walk_expr<'a, V: Visit<'a> + ?Sized>(v: &mut V, e: &'a Expr) {
+fn is_open_none(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Int { .. }
-        | ExprKind::Float(_)
-        | ExprKind::Bool(_)
-        | ExprKind::Char(_)
-        | ExprKind::Str(_)
-        | ExprKind::Name(_)
-        | ExprKind::Applied { .. }
-        | ExprKind::SelfValue
-        | ExprKind::NoneLit
-        | ExprKind::Continue { .. } => {}
-        ExprKind::Interpolate(parts) => v.exprs(parts.iter().map(|p| &p.value)),
-        ExprKind::Call { args, .. } | ExprKind::Todo { args, .. } => {
-            v.exprs(args.iter().map(|a| &a.value));
+        ExprKind::NoneLit => true,
+        ExprKind::Field { base, name, .. } => {
+            matches!(&base.kind, ExprKind::Name(n) if n.as_str() == "Option")
+                && name.name.as_str() == "None"
         }
-        ExprKind::MethodCall { receiver, args, .. } => {
-            v.expr(receiver);
-            v.exprs(args.iter().map(|a| &a.value));
-        }
-        ExprKind::Field { base: operand, .. } | ExprKind::Unary { operand, .. } => v.expr(operand),
-        ExprKind::Binary { lhs, rhs, .. }
-        | ExprKind::Coalesce { lhs, rhs }
-        | ExprKind::Is { lhs, rhs } => {
-            v.expr(lhs);
-            v.expr(rhs);
-        }
-        ExprKind::Compare { operands, .. } | ExprKind::ArrayLit(operands) => {
-            v.exprs(operands);
-        }
-        ExprKind::ArrayFill { value, len } => {
-            v.expr(value);
-            v.expr(len);
-        }
-        ExprKind::Index { base, index } => {
-            v.expr(base);
-            v.expr(index);
-        }
-        ExprKind::Range(r) => walk_range(v, r),
-        ExprKind::If {
-            cond,
-            then_block,
-            else_block,
-        } => {
-            v.expr(cond);
-            v.block(then_block);
-            v.blocks(else_block);
-        }
-        ExprKind::IfLet {
-            pattern,
-            value,
-            then_block,
-            else_block,
-        } => {
-            v.pattern(pattern);
-            v.expr(value);
-            v.block(then_block);
-            v.blocks(else_block);
-        }
-        ExprKind::Match {
-            scrutinee, arms, ..
-        } => {
-            v.expr(scrutinee);
-            for arm in arms {
-                walk_arm(v, arm);
-            }
-        }
-        ExprKind::Loop { body, .. } | ExprKind::Block(body) => v.block(body),
-        ExprKind::Return { value, .. } | ExprKind::Break { value, .. } => {
-            v.exprs(value.iter().map(|e| &**e));
-        }
+        _ => false,
     }
 }
 
@@ -1152,5 +1542,356 @@ mod tests {
             swapped("fn main() {\n    let xs = [1 < 2, false];\n}\n"),
             "fn main() {\n    let xs = [false, 1 < 2];\n}\n"
         );
+    }
+
+    #[test]
+    fn swap_joins_should_swap_open_local_members_across_join_forms() {
+        assert_eq!(
+            swapped(
+                "fn main() {\n    let v = None\n    let a = if true { v } else { Some(1) }\n}\n"
+            ),
+            "fn main() {\n    let v = None\n    let a = if true { Some(1) } else { v }\n}\n"
+        );
+        assert_eq!(
+            swapped("fn main() {\n    let v = []\n    let a = [v, [1]]\n}\n"),
+            "fn main() {\n    let v = []\n    let a = [[1], v]\n}\n"
+        );
+        assert_eq!(
+            swapped(
+                "fn main() {\n    let v = 1\n    let a = match true { true => v; false => u8(2) ?? 2 }\n}\n"
+            ),
+            "fn main() {\n    let v = 1\n    let a = match true { false => u8(2) ?? 2; true => v }\n}\n"
+        );
+        assert_eq!(
+            swapped(
+                "fn main() {\n    let v = None\n    let a = loop { if true { break v }; break Some(1) }\n}\n"
+            ),
+            "fn main() {\n    let v = None\n    let a = loop { if true { break Some(1) }; break v }\n}\n"
+        );
+        assert_eq!(
+            swapped("fn pair<T>(a: T, b: T) {}\nfn main() {\n    let v = 1\n    pair(v, 2)\n}\n"),
+            "fn pair<T>(a: T, b: T) {}\nfn main() {\n    let v = 1\n    pair(2, v)\n}\n"
+        );
+        assert_eq!(
+            swapped("fn main() {\n    let v = 1\n    let a = v + 2\n}\n"),
+            "fn main() {\n    let v = 1\n    let a = 2 + v\n}\n"
+        );
+        assert_eq!(
+            swapped("fn main() {\n    let v = 1\n    let a = v == 2\n}\n"),
+            "fn main() {\n    let v = 1\n    let a = 2 == v\n}\n"
+        );
+    }
+
+    #[test]
+    fn swap_joins_should_leave_order_dependent_open_local_joins_unswapped() {
+        assert_eq!(
+            swap(
+                "fn main() {\n    let mut v = []\n    let a = if true { v.push(\"a\"); 1 } else { v[0].len() }\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn main() {\n    let mut v = []\n    let a = [{ v.push(\"a\"); 1 }, v[0].len()]\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn main() {\n    let mut v = []\n    let a = [2, { v.push(\"a\"); 1 }, v[0].len()]\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn main() {\n    let mut v = []\n    let a = match true { true => { v.push(\"a\"); 1 }; false => v[0].len() }\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn main() {\n    let mut v = []\n    let a = loop { if true { v.push(\"a\"); break 1 }; break v[0].len() }\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn pair<T>(a: T, b: T) -> i64 { 0 }\nfn main() {\n    let mut v = []\n    let a = pair({ v.push(\"a\"); 1 }, v[0].len())\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn main() {\n    let mut v = []\n    let a = { v.push(\"a\"); 1 } + v[0].len()\n}\n"
+            ),
+            None
+        );
+        assert_eq!(
+            swap(
+                "fn main() {\n    let v = None\n    let x: i64?? = Some(Some(1))\n    let a = x ?? v\n}\n"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn swap_joins_should_swap_symmetric_push_or_read_branches_on_open_array() {
+        assert_eq!(
+            swapped(
+                "fn main() {\n    let mut v = []\n    let a = if true { v.push(\"a\"); 1 } else { v.push(\"b\"); 2 }\n}\n"
+            ),
+            "fn main() {\n    let mut v = []\n    let a = if true { v.push(\"b\"); 2 } else { v.push(\"a\"); 1 }\n}\n"
+        );
+        assert_eq!(
+            swapped(
+                "fn main() {\n    let mut v = []\n    v.push(\"a\")\n    v.push(\"b\")\n    let a = if true { v[0].len() } else { v[1].len() }\n}\n"
+            ),
+            "fn main() {\n    let mut v = []\n    v.push(\"a\")\n    v.push(\"b\")\n    let a = if true { v[1].len() } else { v[0].len() }\n}\n"
+        );
+    }
+
+    #[test]
+    fn swap_joins_should_walk_nested_and_wide_joins_linearly() {
+        let steps_of = |program: &str| {
+            super::VISIT_STEPS.set(0);
+            assert!(swap_joins(program).is_some());
+            super::VISIT_STEPS.get()
+        };
+        let nested_if = |depth: usize| {
+            let mut expr = "1".to_string();
+            for _ in 0..depth {
+                expr = format!("if true {{ {expr} }} else {{ 1 }}");
+            }
+            format!("fn main() {{\n    let x = 1\n    let a = {expr}\n}}\n")
+        };
+        let nested_array = |depth: usize| {
+            let mut expr = "1".to_string();
+            for _ in 0..depth {
+                expr = format!("[{expr}, 2]");
+            }
+            format!("fn main() {{\n    let x = 1\n    let a = {expr}\n}}\n")
+        };
+        let nested_add = |depth: usize| {
+            let mut expr = "1".to_string();
+            for _ in 0..depth {
+                expr = format!("(1 + {expr})");
+            }
+            format!("fn main() {{\n    let x = 1\n    let a = {expr}\n}}\n")
+        };
+        let nested_loop = |depth: usize| {
+            let mut expr = "1".to_string();
+            for _ in 0..depth {
+                expr = format!("loop {{ if true {{ break 1 }}\n break {expr} }}");
+            }
+            format!("fn main() {{\n    let x = 1\n    let a = {expr}\n}}\n")
+        };
+        let wide_array = |width: usize| {
+            use std::fmt::Write as _;
+
+            let mut body = String::new();
+            let mut elems = Vec::with_capacity(width);
+            for i in 0..width {
+                let _ = writeln!(body, "    let mut v{i} = []");
+                elems.push(format!("{{ v{i}.push(1); 1 }}"));
+            }
+            format!(
+                "fn main() {{\n{body}    let a = [{}]\n}}\n",
+                elems.join(", ")
+            )
+        };
+        for (label, one, two, three) in [
+            (
+                "nested if: ",
+                steps_of(&nested_if(10)),
+                steps_of(&nested_if(20)),
+                steps_of(&nested_if(30)),
+            ),
+            (
+                "nested array: ",
+                steps_of(&nested_array(10)),
+                steps_of(&nested_array(20)),
+                steps_of(&nested_array(30)),
+            ),
+            (
+                "nested add: ",
+                steps_of(&nested_add(10)),
+                steps_of(&nested_add(20)),
+                steps_of(&nested_add(30)),
+            ),
+            (
+                "nested loop: ",
+                steps_of(&nested_loop(10)),
+                steps_of(&nested_loop(20)),
+                steps_of(&nested_loop(30)),
+            ),
+            (
+                "wide array: ",
+                steps_of(&wide_array(20)),
+                steps_of(&wide_array(40)),
+                steps_of(&wide_array(60)),
+            ),
+        ] {
+            crate::mir::tests::assert_near_linear_for(label, one, two, three);
+        }
+    }
+
+    #[test]
+    fn swap_joins_should_walk_chained_methods_and_break_blocks_linearly() {
+        use std::fmt::Write as _;
+
+        let steps_of = |program: &str| {
+            super::VISIT_STEPS.set(0);
+            assert!(swap_joins(program).is_some());
+            super::VISIT_STEPS.get()
+        };
+        let chained_methods = |size: usize| {
+            let mut body = String::new();
+            let mut elems = Vec::with_capacity(size);
+            for i in 0..size {
+                let _ = writeln!(body, "    let v{i} = None");
+                elems.push(format!("v{i}"));
+            }
+            let mut expr = format!("[{}]", elems.join(", "));
+            for _ in 0..size {
+                expr.push_str(".next()");
+            }
+            format!("fn main() {{\n{body}    let a = {expr}\n}}\n")
+        };
+        let nested_break_blocks = |depth: usize| {
+            let mut body = String::new();
+            for i in 0..depth {
+                let _ = writeln!(body, "    let v{i} = None");
+            }
+            let mut expr = "1".to_string();
+            for i in 0..depth {
+                expr = format!(
+                    "loop {{ let b{i} = 1; if true {{ break v{i}.f }}; break {{ let k{i} = 2; {expr} }} }}"
+                );
+            }
+            format!("fn main() {{\n{body}    let a = {expr}\n}}\n")
+        };
+        let nested_disjoint_loops = |depth: usize| {
+            let mut body = String::new();
+            for i in 0..depth {
+                let _ = writeln!(body, "    let mut s{i} = []\n    let r{i} = None");
+            }
+            let mut expr = "1".to_string();
+            for i in 0..depth {
+                expr = format!(
+                    "loop {{ s{i}.push(1); let _ = r{i}.f; if true {{ break 1 }}\n break {expr} }}"
+                );
+            }
+            format!("fn main() {{\n{body}    let a = {expr}\n}}\n")
+        };
+        for (label, one, two, three) in [
+            (
+                "chained methods: ",
+                steps_of(&chained_methods(20)),
+                steps_of(&chained_methods(40)),
+                steps_of(&chained_methods(60)),
+            ),
+            (
+                "nested break blocks: ",
+                steps_of(&nested_break_blocks(20)),
+                steps_of(&nested_break_blocks(40)),
+                steps_of(&nested_break_blocks(60)),
+            ),
+            (
+                "nested disjoint loops: ",
+                steps_of(&nested_disjoint_loops(20)),
+                steps_of(&nested_disjoint_loops(40)),
+                steps_of(&nested_disjoint_loops(60)),
+            ),
+        ] {
+            crate::mir::tests::assert_near_linear_for(label, one, two, three);
+        }
+    }
+
+    #[test]
+    fn swap_joins_should_swap_when_open_local_is_shadowed_by_pattern_or_loop() {
+        let rows = [
+            (
+                "if let",
+                "fn main() {\n    let v = None\n    if let Some(v) = Some(Some(1)) {\n        let a = Some(Some(2)) ?? v\n    }\n}\n",
+                "fn main() {\n    let v = None\n    if let Some(v) = Some(Some(1)) {\n        let a = v ?? Some(Some(2))\n    }\n}\n",
+            ),
+            (
+                "while let",
+                "fn main() {\n    let v = None\n    while let Some(v) = Some(Some(1)) {\n        let a = Some(Some(2)) ?? v\n    }\n}\n",
+                "fn main() {\n    let v = None\n    while let Some(v) = Some(Some(1)) {\n        let a = v ?? Some(Some(2))\n    }\n}\n",
+            ),
+            (
+                "for binding",
+                "fn main() {\n    let v = None\n    for v in [Some(1)] {\n        let a = Some(Some(2)) ?? v\n    }\n}\n",
+                "fn main() {\n    let v = None\n    for v in [Some(1)] {\n        let a = v ?? Some(Some(2))\n    }\n}\n",
+            ),
+            (
+                "let else",
+                "fn main() {\n    let v = None\n    let Some(v) = Some(Some(1)) else {\n        return\n    }\n    let a = Some(Some(2)) ?? v\n}\n",
+                "fn main() {\n    let v = None\n    let Some(v) = Some(Some(1)) else {\n        return\n    }\n    let a = v ?? Some(Some(2))\n}\n",
+            ),
+            (
+                "match arm",
+                "fn main() {\n    let v = None\n    let a = match Some(Some(1)) {\n        Some(v) => Some(Some(2)) ?? v\n        None => Some(1)\n    }\n}\n",
+                "fn main() {\n    let v = None\n    let a = match Some(Some(1)) {\n        None => Some(1)\n        Some(v) => v ?? Some(Some(2))\n    }\n}\n",
+            ),
+        ];
+        for (row, input, want) in rows {
+            assert_eq!(swap(input).as_deref(), Some(want), "row `{row}`");
+        }
+    }
+
+    #[test]
+    fn swap_joins_should_leave_single_arg_call_dependent_join_unswapped() {
+        assert_eq!(
+            swap(
+                "fn take(xs: [string]) {}\nfn main() {\n    let mut v = []\n    let a = if true { take(v); 1 } else { v[0].len() }\n}\n"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn swap_joins_should_respect_loop_bindings_and_middle_break_dep_reads() {
+        assert_eq!(
+            swap("let x = loop {\n    let k = 1\n    if c { break k }\n    break 2\n}\n"),
+            None
+        );
+        assert_eq!(
+            swapped("let x = loop {\n    if c { break { let k = 1; k } }\n    break 2\n}\n"),
+            "let x = loop {\n    if c { break 2 }\n    break { let k = 1; k }\n}\n"
+        );
+        assert_eq!(
+            swap(
+                "fn main() {\n    let mut v = []\n    let a = if true { loop { if c { break 1 }; if d { break v[0].len() }; break 2 } } else { v.push(\"a\"); 3 }\n}\n"
+            )
+            .as_deref(),
+            Some(
+                "fn main() {\n    let mut v = []\n    let a = if true { loop { if c { break 2 }; if d { break v[0].len() }; break 1 } } else { v.push(\"a\"); 3 }\n}\n"
+            )
+        );
+    }
+
+    #[test]
+    fn swap_joins_should_leave_a_break_that_reads_a_name_bound_later_in_the_loop_as_written() {
+        let program = "fn main() {\n    let k = \"s\"\n    let x = loop {\n        if c { break k }\n        let k = 1\n        break \"t\"\n    }\n}\n";
+        assert_eq!(swap(program), None);
+    }
+
+    #[test]
+    fn swap_joins_should_leave_an_inner_join_with_a_break_dep_read_as_written() {
+        let rows = [
+            (
+                "break dep_read in then branch",
+                "fn main() {\n    let mut v = []\n    let x = loop {\n        let a = if c { break v[0].len() } else { v.push(\"a\"); 3 }\n        break a\n    }\n}\n",
+            ),
+            (
+                "break dep_read in else branch",
+                "fn main() {\n    let mut v = []\n    let x = loop {\n        if c {\n            let _ = if d { v.push(\"a\"); 1 } else { break v[0].len() }\n        }\n        break 2\n    }\n}\n",
+            ),
+        ];
+        for (row, program) in rows {
+            assert_eq!(swap(program), None, "row `{row}`");
+        }
     }
 }

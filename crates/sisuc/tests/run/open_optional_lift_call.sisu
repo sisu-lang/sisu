@@ -1,0 +1,91 @@
+// GIVEN generic functions taking `(T, T?)`, `(T?, T)`, `(T??, T?)`, and `(T?, T??)`
+// WHEN called with open `None` or open `[]` locals directly or inside an `if` branch
+// THEN the optional parameter wraps the argument and the program prints each value
+fn take_first<T>(a: T, b: T?) -> T? {
+    if true { Some(a) } else { b }
+}
+
+fn take_second<T>(a: T?, b: T) -> T? {
+    if false { a } else { Some(b) }
+}
+
+fn pick_first<T>(a: T?, b: T) -> T? {
+    if true { a } else { Some(b) }
+}
+
+fn pick_second<T>(a: T, b: T?) -> T? {
+    if false { Some(a) } else { b }
+}
+
+fn take_deep_first<T>(a: T??, b: T?) -> T?? {
+    if true { a } else { Some(b) }
+}
+
+fn take_deep_second<T>(a: T?, b: T??) -> T?? {
+    if false { Some(a) } else { b }
+}
+
+fn main() {
+    let mut x1 = None
+    let r1 = take_first(x1, x1)
+    x1 = Some(1)
+    print((r1 ?? Some(0)) ?? 0) // 0
+
+    let mut x2 = None
+    let r2 = take_second(x2, x2)
+    x2 = Some(2)
+    print((r2 ?? Some(0)) ?? 0) // 0
+
+    let mut x3 = None
+    let r3 = take_deep_first(x3, x3)
+    x3 = Some(3)
+    print(((r3 ?? Some(Some(0))) ?? Some(0)) ?? 0) // 0
+
+    let mut x4 = None
+    let r4 = take_deep_second(x4, x4)
+    x4 = Some(4)
+    print(((r4 ?? Some(Some(0))) ?? Some(0)) ?? 0) // 0
+
+    let mut x5 = None
+    let mut k = 0
+    while k < 2 {
+        if k == 1 {
+            let r5 = take_deep_first(x5, x5)
+            print(((r5 ?? Some(Some(0))) ?? Some(0)) ?? 0) // 55
+            let r6 = take_deep_first(if true { x5 } else { x5 }, x5)
+            print(((r6 ?? Some(Some(0))) ?? Some(0)) ?? 0) // 55
+            let r7 = pick_first(if true { x5 } else { x5 }, x5)
+            print((r7 ?? Some(0)) ?? 0) // 55
+            let r8 = pick_second(x5, if true { x5 } else { x5 })
+            print((r8 ?? Some(0)) ?? 0) // 55
+        }
+        x5 = Some(55)
+        k += 1
+    }
+
+    let mut v1 = []
+    let mut i = 0
+    while i < 2 {
+        if i == 1 {
+            let a = take_first(v1[0], v1[0])
+            print(a ?? 0) // 42
+            let c = pick_second(v1[0], if true { v1[0] } else { v1[0] })
+            print(c ?? 0) // 42
+        }
+        v1.push(42)
+        i += 1
+    }
+
+    let mut v2 = []
+    let mut j = 0
+    while j < 2 {
+        if j == 1 {
+            let b = take_second(v2[0], v2[0])
+            print(b ?? 0) // 99
+            let d = pick_first(if true { v2[0] } else { v2[0] }, v2[0])
+            print(d ?? 0) // 99
+        }
+        v2.push(99)
+        j += 1
+    }
+}

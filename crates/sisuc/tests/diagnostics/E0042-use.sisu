@@ -1,0 +1,10 @@
+// GIVEN unary `-n` on an open integer local later settled to `u8` by `let b: u8 = n`
+// WHEN `sisu check` runs on it
+// THEN it reports one E0042 at `-n` with a second label at `n` on the fourth line
+fn main() {
+    let n = 5
+    let m = -n
+    print(m)
+    let b: u8 = n
+    print(b)
+}
