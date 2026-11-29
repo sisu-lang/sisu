@@ -403,7 +403,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
                             self.box_storage(field.ty)
                         } else {
                             self.llvm_type(field.ty).expect(
-                                "the checker should give every payload field a value type, never `unit` or `never`",
+                                "the checker should give every payload field a value type, never `never`",
                             )
                         }
                     })
@@ -733,9 +733,9 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
     ) -> BasicValueEnum<'ctx> {
         let payload = self.field_of(id, variant, field);
         let ty = payload.ty;
-        let llvm_ty = self.llvm_type(ty).expect(
-            "the checker should give every payload field a value type, never `unit` or `never`",
-        );
+        let llvm_ty = self
+            .llvm_type(ty)
+            .expect("the checker should give every payload field a value type, never `never`");
         let (true, TypeKind::Optional(_)) = (payload.boxed, ty.kind()) else {
             let place = self.payload_place(value_addr, id, variant, field);
             if three_words(ty) {

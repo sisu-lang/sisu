@@ -341,6 +341,7 @@ class ReviewRound(unittest.TestCase):
         )
         self.assertIn(f"read_file({main_abs})", allow)
         self.assertIn(f"read_file({wt_abs})", allow)
+        self.assertIn(f"read_file({run_abs})", allow)
         self.assertIn("read_file(/opt/s1)", allow)
         self.assertIn("read_file(/opt/s2)", allow)
         self.assertEqual(allow.count("read_file(/opt/s1)"), 1)
@@ -383,6 +384,37 @@ class ReviewRound(unittest.TestCase):
         )["permissions"]
         self.assertEqual(main_settings["allow"].count(f"read_file({main_abs})"), 1)
         self.assertEqual(main_settings["deny"], [f"write_file({main_abs})"])
+
+    def test_prepare_should_allow_reading_run_dir_and_existing_user_skill_roots(self) -> None:
+        fake_home = self.root / "home"
+        agents_skills = fake_home / ".agents/skills"
+        claude_skills = fake_home / ".claude/skills"
+        absent_plugins = fake_home / ".gemini/config/plugins"
+        agents_skills.mkdir(parents=True)
+        claude_skills.mkdir(parents=True)
+        scripts = self.repo / ".agents/skills/review-sisu/scripts"
+        (scripts / "diff_brief.py").write_text(
+            "import sys\nfrom pathlib import Path\n"
+            f'Path(sys.argv[3]).write_text("`{agents_skills.resolve()}/SKILL.md`")\n'
+        )
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "home-skills")
+        result = subprocess.run(
+            ["python3", SCRIPT, "prepare", self.repo, self.run_dir, "main..main"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**ENV, "HOME": str(fake_home)},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        allow = json.loads((self.run_dir / "agy-settings.json").read_text(encoding="utf-8"))[
+            "permissions"
+        ]["allow"]
+        self.assertIn(f"read_file({self.run_dir.resolve()})", allow)
+        self.assertIn(f"read_file({agents_skills.resolve()})", allow)
+        self.assertIn(f"read_file({claude_skills.resolve()})", allow)
+        self.assertEqual(allow.count(f"read_file({agents_skills.resolve()})"), 1)
+        self.assertNotIn(f"read_file({absent_plugins.resolve()})", allow)
 
     def test_verify_should_strip_the_current_round_suffix_from_a_report_stem(self) -> None:
         self.script("prepare", "main..main")
