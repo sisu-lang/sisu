@@ -4276,15 +4276,6 @@ impl Checker<'_> {
         for wait in waits {
             let resolved: Vec<Type> = wait.with.iter().map(|&ty| self.table.resolve(ty)).collect();
             let on = self.table.resolve(wait.on);
-            let wait_on = if on.holds_infer() {
-                on
-            } else {
-                let args = self.subst_args(wait.bound.args, &resolved);
-                let Some(&open) = args.get().iter().find(|t| t.holds_infer()) else {
-                    continue;
-                };
-                open
-            };
             let id = ObligationId(self.table_state.obligations.len());
             self.table_state.obligations.push(BoundObligation {
                 at: wait.at,
@@ -4296,7 +4287,7 @@ impl Checker<'_> {
                 implied: wait.implied,
             });
             let snapshot = self.table.snapshot();
-            self.table.obligation(wait_on, id);
+            self.table.obligation(on, id);
             self.keep_snapshot(snapshot);
         }
     }

@@ -1019,17 +1019,10 @@ impl Checker<'_> {
                     kx,
                 )))
             }
-            (
-                TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..),
-                _,
-            ) => {
-                if let (Some((h1, xs)), Some((h2, ys))) = (nominal(seed), nominal(skeleton))
-                    && h1 == h2
-                {
-                    Some(intern_nominal(h1, self.fill_clash_args(xs, ys)?))
-                } else {
-                    (seed == skeleton).then_some(seed)
-                }
+            _ if let (Some((h1, xs)), Some((h2, ys))) = (nominal(seed), nominal(skeleton))
+                && h1 == h2 =>
+            {
+                Some(intern_nominal(h1, self.fill_clash_args(xs, ys)?))
             }
             _ => (seed == skeleton).then_some(seed),
         })
@@ -2124,7 +2117,7 @@ fn any_seed_key(mut ty: Type) -> Type {
                     k,
                 ))
             }
-            _ => clash(),
+            _ => unreachable!("only an array, nominal, or associated type should hold `any`"),
         },
     })
 }
@@ -3163,6 +3156,36 @@ mod tests {
                 clash()
             );
             assert!(item_clashed);
+
+            // GIVEN an optional-wrapped `any` seed against `clash()` and a nominal type holding
+            // both concrete and `any` arguments
+            // WHEN `fill_clash` and `any_seed_key` run on them
+            // THEN the optional layer stays, matching nominal heads recurse, and `any_seed_key`
+            // keeps `any`-bearing associated and nominal heads while erasing non-`any` parts
+            let opt_any = Type::optional(any_j);
+            assert_eq!(c.fill_clash(opt_any, clash()), Some(opt_any));
+
+            let pair_id = StructId(0);
+            let pair_seed = Type::intern(TypeKind::Struct(
+                pair_id,
+                TypeArgs::intern(&[Type::I64, any_j]),
+            ));
+            let pair_skel = Type::intern(TypeKind::Struct(
+                pair_id,
+                TypeArgs::intern(&[Type::I64, clash()]),
+            ));
+            assert_eq!(c.fill_clash(pair_seed, pair_skel), Some(pair_seed));
+            assert_eq!(
+                any_seed_key(pair_seed),
+                Type::intern(TypeKind::Struct(
+                    pair_id,
+                    TypeArgs::intern(&[clash(), any_j]),
+                ))
+            );
+            assert_eq!(
+                any_seed_key(assoc_any),
+                Type::intern(TypeKind::Assoc(any_j, i0, TypeArgs::NONE, item))
+            );
         });
     }
 }

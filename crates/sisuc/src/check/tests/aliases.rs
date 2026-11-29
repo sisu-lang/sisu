@@ -1812,6 +1812,32 @@ struct TwoEq<A: Has, B: Eq> {
     b: B?
 }
 type TwoEqItem<T> = TwoEq<T, T.Item>
+struct TwoStrict<A, B> {
+    a: A
+    b: B?
+}
+type TwoStrictItem<T> = TwoStrict<T, T.Item>
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct TwoMark<A: Has, B: Mark> {
+    a: A?
+    b: B?
+}
+type TwoMarkItem<T> = TwoMark<T, T.Item>
+enum MarkChoice<T: Mark> {
+    Keep(T)
+}
+type MC<T> = MarkChoice<T>
+interface MarkAny<T: Mark> {
+    fn val(self) -> T
+}
+struct WrapMarkAny<A, B> {
+    a: A
+    b: B
+}
+type WMA<T> = WrapMarkAny<T, (any MarkAny<T>)?>
 
 interface EqAny<T: Eq> {
     fn val(self) -> T
@@ -1875,6 +1901,11 @@ fn bounded_generic_alias_open_form_and_assoc_in_join_should_succeed() {
             "concrete TwoEqItem join with bounded assoc parameter",
             "let x = [TwoEqItem(a: None, b: None), TwoEqItem(a: Some(Wrap(v: 1)), b: None)]",
             "[TwoEq<Wrap<i64>, i64>]",
+        ),
+        (
+            "concrete TwoItem join shown with dbg",
+            "let x = [TwoItem(a: None, b: None), TwoItem(a: Some(Wrap(v: 1)), b: None)]\n    let _ = dbg(x)",
+            "[Two<Wrap<i64>, i64>]",
         ),
     ] {
         let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
@@ -2078,6 +2109,48 @@ fn bounded_generic_alias_in_join_regression_cases_should_stay_green() {
             "failed argument inside OptB.Some, unchanged",
             "let _ = [OptB.Some(unknown_var), Some(Box<i64?>(v: Some(1)))]",
             vec![Code::BindingNotFound],
+        ),
+    ] {
+        let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
+        let (_, ds) = checked(&src);
+        let got: Vec<Code> = errors(&src, &ds)
+            .into_iter()
+            .map(|(code, _)| code)
+            .collect();
+        assert_eq!(got, expected_codes, "row `{row}`");
+    }
+}
+
+#[test]
+fn bounded_generic_alias_open_form_should_reject_enum_any_and_assoc_widening() {
+    // GIVEN open-form enum, `any`, and associated-type aliases whose widening breaks a bound
+    // WHEN each join or failed `OptP.Some` call is checked
+    // THEN each reports the expected mismatch, bound failure, or lookup error
+    for (row, body, expected_codes) in [
+        (
+            "failed argument inside OptP.Some forgets open entry, unchanged",
+            "let _ = [OptP.Some(unknown_var), Some(Pair<i64?, PVal>(a: None, b: PVal()))]",
+            vec![Code::BindingNotFound],
+        ),
+        (
+            "enum alias open form rejects invalid widening",
+            "let _ = [MC.Keep(M(v: 1)), MC.Keep(None)]",
+            vec![Code::Mismatch],
+        ),
+        (
+            "associated-type alias open form rejects non-conforming widening",
+            "let _ = [TwoStrictItem(a: HasInt(v: 1), b: None), TwoStrict<HasInt?, i64>(a: None, b: None)]",
+            vec![Code::Mismatch],
+        ),
+        (
+            "associated-type alias with failing defaulted Int bound on Item",
+            "let _ = [TwoMarkItem(a: Some(Wrap(v: 1)), b: None)]",
+            vec![Code::NotConform],
+        ),
+        (
+            "any alias open form rejects invalid widening",
+            "let _ = [WMA(a: M(v: 1), b: None), WMA(a: None, b: None)]",
+            vec![Code::Mismatch],
         ),
     ] {
         let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
