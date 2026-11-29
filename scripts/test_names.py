@@ -4,7 +4,8 @@ GIVEN, WHEN and THEN lines above it, and a new `.sisu` fixture without leading `
 test_names_baseline.txt were named before the rule and are skipped.
 
 With `--diff REF`, it also rejects a baseline test whose body differs from REF: the change is
-the time to rename it. It skips `.sisu` fixtures that already exist at REF. With `--baseline`, it
+the time to rename it. It skips `.sisu` fixtures that already exist at REF. It also rejects spec
+scenario IDs in test names, changed test helpers and changed test comments. With `--baseline`, it
 rejects a line of the baseline that names no test.
 
 Usage: python3 test_names.py [--diff REF] FILE...
@@ -13,6 +14,7 @@ Usage: python3 test_names.py [--diff REF] FILE...
 
 import argparse
 import collections
+import dataclasses
 import os
 import re
 import subprocess
@@ -25,10 +27,14 @@ import changed_tests
 ROOT = Path(__file__).absolute().parent / ".."
 BASELINE = ROOT / "scripts" / "test_names_baseline.txt"
 END_TO_END = re.compile(r"(^|/)crates/[^/]+/tests/")
+TEST_FILE = re.compile(r"(^|/)tests(/|\.rs$)")
 SISU_CASE = re.compile(r"(^|/)crates/sisuc/tests/(?:diagnostics|run|run-fail)/[^/]+\.sisu$")
 # At the start of a line, so `fn` inside an attribute such as `#[should_panic(expected = "fn f")]`
 # is not the test's name. rustfmt puts `#[test]` and `fn` on lines of their own.
 FN = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe)\s+)*fn\s+(\w+)")
+SCENARIO_NAME = re.compile(r"(?:^|_)s\d+[a-z]?(?:_|$)")
+SCENARIO_COMMENT = re.compile(r"\bS\d+[a-z]?\b")
+CODE_SPAN = re.compile(r"`[^`]*`")
 
 
 def tests(lines: Sequence[str]) -> list[tuple[int, str, list[str]]]:  # noqa: C901  one scan with a branch for each token that ends a function head
@@ -100,8 +106,8 @@ def sisu_trailing_comment(lines: Sequence[str]) -> list[str]:
     return comment
 
 
-def tracked_sisu_cases(ref: str) -> frozenset[str]:
-    """Return the real paths of `.sisu` fixtures under `crates/sisuc/tests` at `ref`."""
+def tracked_paths(ref: str, *roots: str) -> frozenset[str]:
+    """Return the real paths tracked under `roots` at `ref`."""
     top = changed_tests.git(".", "rev-parse", "--show-toplevel").rstrip("\n")
     out = changed_tests.git(
         ".",
@@ -112,9 +118,65 @@ def tracked_sisu_cases(ref: str) -> frozenset[str]:
         "--name-only",
         ref,
         "--",
-        "crates/sisuc/tests",
+        *roots,
     )
     return frozenset(os.path.realpath(Path(top) / rel) for rel in out.splitlines() if rel)
+
+
+def changed_lines_in_diff(ref: str) -> dict[str, set[int]]:
+    """Return changed line numbers per real file path in `git diff -U0 REF`."""
+    top = changed_tests.git(".", "rev-parse", "--show-toplevel").rstrip("\n")
+    diff = changed_tests.git(".", *changed_tests.DIFF, ref).splitlines()
+    found: dict[str, set[int]] = {}
+    current: set[int] = set()
+    left = [0, 0]
+    for line in diff:
+        if left[0] or left[1]:
+            left[line.startswith("+")] -= line[:1] in ("-", "+")
+            continue
+        if line.startswith("+++ "):
+            new_path = line[4:].split("\t")[0].removeprefix("b/") if line != "+++ /dev/null" else ""
+            current = (
+                found.setdefault(os.path.realpath(Path(top) / new_path), set())
+                if new_path
+                else set()
+            )
+        elif m := changed_tests.HUNK.match(line):
+            _, b, c, d = (int(x) if x is not None else 1 for x in m.groups())
+            left = [b, d]
+            current.update(range(c, c + d))
+    return found
+
+
+def scenario_findings(
+    path: str,
+    lines: Sequence[str],
+    line_numbers: set[int],
+    test_lines: set[int],
+) -> list[str]:
+    """Return findings for spec scenario IDs on `line_numbers` of a test or fixture file."""
+    out: list[str] = []
+    for n in sorted(line_numbers):
+        if n < 1 or n > len(lines):
+            continue
+        text = lines[n - 1]
+        stripped = text.lstrip()
+        if stripped.startswith("//"):
+            body = CODE_SPAN.sub("", stripped.lstrip("/").strip())
+            if m := SCENARIO_COMMENT.search(body):
+                out.append(
+                    f"{path}:{n}: comment names spec scenario ID `{m.group(0)}`: "
+                    "describe the behaviour instead"
+                )
+        elif n not in test_lines and (fn := FN.match(text)):
+            fn_name = fn.group(1)
+            if m := SCENARIO_NAME.search(fn_name):
+                tag = m.group(0).strip("_")
+                out.append(
+                    f"{path}:{n}: helper name `{fn_name}` holds spec scenario ID `{tag}`: "
+                    "describe the behaviour instead"
+                )
+    return out
 
 
 def has_given_when_then(comment: list[str]) -> bool:
@@ -123,12 +185,98 @@ def has_given_when_then(comment: list[str]) -> bool:
     return all(want in words for want in ("GIVEN", "WHEN", "THEN"))
 
 
+@dataclasses.dataclass(frozen=True)
+class DiffState:
+    """Git diff context for checking changed baseline tests, new fixtures, and scenario IDs."""
+
+    changed: frozenset[tuple[str, str]] = frozenset()
+    existing_sisu: frozenset[str] = frozenset()
+    changed_by_path: dict[str, set[int]] | None = None
+    existing_rs: frozenset[str] | None = None
+
+
+def check_sisu_fixture(path: str, existing_sisu: frozenset[str]) -> int:
+    """Check a `.sisu` fixture when it is new or renamed relative to `existing_sisu`."""
+    if os.path.realpath(path) in existing_sisu:
+        return 0
+    with Path(path).open(encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    bad = 0
+    if not (
+        has_given_when_then(sisu_comment(lines))
+        or has_given_when_then(sisu_trailing_comment(lines))
+    ):
+        print(
+            f"{path}:1: new fixture `{Path(path).name}` needs leading "
+            "// GIVEN, // WHEN and // THEN lines"
+        )
+        bad = 1
+    for msg in scenario_findings(path, lines, set(range(1, len(lines) + 1)), set()):
+        print(msg)
+        bad = 1
+    return bad
+
+
+def check_rust_file(
+    path: str,
+    old: collections.Counter[str],
+    diff: DiffState,
+) -> int:
+    """Check all `#[test]` names and changed lines in a Rust source file."""
+    with Path(path).open(encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    found_tests = tests(lines)
+    test_lines = {n for n, _, _ in found_tests}
+    bad = 0
+    for n, name, comment in found_tests:
+        if old[f"{path}::{name}"] > 0:
+            old[f"{path}::{name}"] -= 1
+            if (path, name) in diff.changed:
+                print(
+                    f"{path}:{n}: test `{name}` is in test_names_baseline.txt and its body "
+                    "changed: rename it to <subject>_should_<result> and remove its "
+                    "baseline line"
+                )
+                bad = 1
+            continue
+        if "_should_" not in name:
+            print(
+                f"{path}:{n}: test name `{name}` should say what should hold: "
+                "<subject>_should_<result>"
+            )
+            bad = 1
+        if m := SCENARIO_NAME.search(name):
+            tag = m.group(0).strip("_")
+            print(
+                f"{path}:{n}: test name `{name}` holds spec scenario ID `{tag}`: "
+                "describe the behaviour instead"
+            )
+            bad = 1
+        if END_TO_END.search(path) and not has_given_when_then(comment):
+            print(
+                f"{path}:{n}: end-to-end test `{name}` needs GIVEN, WHEN and THEN lines "
+                "in its doc comment"
+            )
+            bad = 1
+    if TEST_FILE.search(path) and diff.changed_by_path is not None:
+        real = os.path.realpath(path)
+        is_new = diff.existing_rs is not None and real not in diff.existing_rs
+        line_numbers = (
+            set(range(1, len(lines) + 1)) if is_new else diff.changed_by_path.get(real, set())
+        )
+        for msg in scenario_findings(path, lines, line_numbers, test_lines):
+            print(msg)
+            bad = 1
+    return bad
+
+
 def main(
     paths: list[str],
     baseline: Path = BASELINE,
-    changed: frozenset[tuple[str, str]] = frozenset(),
-    existing_sisu: frozenset[str] = frozenset(),
+    diff: DiffState | None = None,
 ) -> int:
+    """Check each path in `paths` against test naming and scenario-ID rules."""
+    state = diff or DiffState()
     # A count, so a new test that reuses an old name in another module of the file is checked.
     with baseline.open(encoding="utf-8") as f:
         old = collections.Counter(
@@ -137,44 +285,9 @@ def main(
     bad = 0
     for path in paths:
         if SISU_CASE.search(path):
-            if os.path.realpath(path) not in existing_sisu:
-                with Path(path).open(encoding="utf-8", errors="replace") as f:
-                    lines = f.read().splitlines()
-                if not (
-                    has_given_when_then(sisu_comment(lines))
-                    or has_given_when_then(sisu_trailing_comment(lines))
-                ):
-                    print(
-                        f"{path}:1: new fixture `{Path(path).name}` needs leading "
-                        "// GIVEN, // WHEN and // THEN lines"
-                    )
-                    bad = 1
-            continue
-        with Path(path).open(encoding="utf-8") as f:
-            lines = f.read().splitlines()
-        for n, name, comment in tests(lines):
-            if old[f"{path}::{name}"] > 0:
-                old[f"{path}::{name}"] -= 1
-                if (path, name) in changed:
-                    print(
-                        f"{path}:{n}: test `{name}` is in test_names_baseline.txt and its body "
-                        "changed: rename it to <subject>_should_<result> and remove its "
-                        "baseline line"
-                    )
-                    bad = 1
-                continue
-            if "_should_" not in name:
-                print(
-                    f"{path}:{n}: test name `{name}` should say what should hold: "
-                    "<subject>_should_<result>"
-                )
-                bad = 1
-            if END_TO_END.search(path) and not has_given_when_then(comment):
-                print(
-                    f"{path}:{n}: end-to-end test `{name}` needs GIVEN, WHEN and THEN lines "
-                    "in its doc comment"
-                )
-                bad = 1
+            bad |= check_sisu_fixture(path, state.existing_sisu)
+        else:
+            bad |= check_rust_file(path, old, state)
     return bad
 
 
@@ -212,19 +325,32 @@ def cli(argv: list[str], baseline: Path = BASELINE) -> int:
         return check_baseline(baseline)
     changed = frozenset()
     existing_sisu: frozenset[str] = frozenset()
+    changed_by_path: dict[str, set[int]] | None = None
+    existing_rs: frozenset[str] | None = None
     if args.diff and args.files:
         try:
             changed = frozenset(changed_tests.changed(args.diff))
+            changed_by_path = changed_lines_in_diff(args.diff)
         except subprocess.CalledProcessError as error:
             print(f"test_names: `git diff {args.diff}` failed: {error.stderr.strip()}")
             return 1
         if any(SISU_CASE.search(path) for path in args.files):
             try:
-                existing_sisu = tracked_sisu_cases(args.diff)
+                existing_sisu = tracked_paths(args.diff, "crates/sisuc/tests")
             except subprocess.CalledProcessError as error:
                 print(f"test_names: `git ls-tree {args.diff}` failed: {error.stderr.strip()}")
                 return 1
-    return main(args.files, baseline, changed, existing_sisu)
+        if any(TEST_FILE.search(path) for path in args.files):
+            try:
+                existing_rs = tracked_paths(args.diff, "crates")
+            except subprocess.CalledProcessError as error:
+                print(f"test_names: `git ls-tree {args.diff}` failed: {error.stderr.strip()}")
+                return 1
+    return main(
+        args.files,
+        baseline,
+        DiffState(changed, existing_sisu, changed_by_path, existing_rs),
+    )
 
 
 if __name__ == "__main__":
