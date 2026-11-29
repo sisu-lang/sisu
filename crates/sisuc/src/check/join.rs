@@ -2757,4 +2757,100 @@ mod tests {
             assert!(c.converts_at_top(&mut made, u8_array));
         });
     }
+
+    #[test]
+    fn merge_should_join_any_arguments_and_clash_skeleton() {
+        let src = "interface I<T> {\n    fn get(self) -> T\n}\ninterface J {\n    fn j(self) -> i64\n}\ninterface K {\n    fn k(self) -> i64\n}\nstruct C: J {\n    fn j(self) -> i64 { 1 }\n}\nstruct D: K {\n    fn k(self) -> i64 { 1 }\n}\nstruct Pair<A, B> {\n    a: A\n    b: B\n}\nstruct Box<T> {\n    v: T\n}\n";
+        let params = "iu8: any I<u8>, j: any J, k: any K, oj: (any J)?, c: C, d: D, pj: Pair<any J, D>, pk: Pair<C, any K>, bj: Box<any J>, bc: Box<C>";
+        with_params(src, params, |c, types| {
+            let (iu8, any_j, any_k, opt_j, conc_c, _conc_d, pj, pk, bj, bc) = (
+                types[0], types[1], types[2], types[3], types[4], types[5], types[6], types[7],
+                types[8], types[9],
+            );
+            let TypeKind::Any(i_id, _) = iu8.kind() else {
+                panic!("`iu8` should be an `any` type");
+            };
+            let open_var = c.table.fresh(Kind::Any, at(1));
+            let open_any_i = Type::intern(TypeKind::Any(i_id, TypeArgs::intern(&[open_var])));
+
+            // GIVEN `any I<?a>` and `any I<u8>`
+            // WHEN `merge` joins them in either order
+            // THEN both produce `any I<u8>`, and distinct interfaces return `None`
+            assert_eq!(c.merge(open_any_i, iu8), Some(iu8));
+            assert_eq!(c.merge(iu8, open_any_i), Some(iu8));
+            assert_eq!(c.merge(any_j, any_k), None);
+            assert_eq!(c.merge(any_j, conc_c), None);
+
+            // GIVEN `[[oj]]` (`[[(any J)?]]`) and `[[c], None]` (`[[C]?]`)
+            let nested_opt_j = array(
+                vec![array(vec![local(opt_j, 1)], opt_j, 2)],
+                Type::array(opt_j),
+                3,
+            );
+            let nested_c_none = array(
+                vec![array(vec![local(conc_c, 4)], conc_c, 5), none(c, 6)],
+                Type::optional(Type::array(conc_c)),
+                7,
+            );
+            let mut values = [Ok(nested_opt_j), Ok(nested_c_none)];
+            let mut members = whole(&mut values);
+            let found = c.candidates(&mut members, &[0, 1], None);
+            let want_opt_j = Type::array(Type::optional(Type::array(opt_j)));
+            assert!(
+                found
+                    .iter()
+                    .any(|&ty| c.table.key(ty) == c.table.key(want_opt_j)),
+                "candidates should include `[[(any J)?]?]` from `fill_clash`, got {found:?}"
+            );
+
+            // GIVEN `[[Pair(any J, D)], None]` and `[[Pair(C, any K)]]`
+            let pair_left = array(
+                vec![array(vec![local(pj, 8)], pj, 9), none(c, 10)],
+                Type::optional(Type::array(pj)),
+                11,
+            );
+            let pair_right = array(
+                vec![array(vec![local(pk, 12)], pk, 13)],
+                Type::array(pk),
+                14,
+            );
+            let mut chimera_values = [Ok(pair_left), Ok(pair_right)];
+            let mut chimera_members = whole(&mut chimera_values);
+            let chimera_found = c.candidates(&mut chimera_members, &[0, 1], None);
+            let TypeKind::Struct(pair_id, _) = pj.kind() else {
+                panic!("`pj` should be `Pair`");
+            };
+            let chimera =
+                Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[any_j, any_k])));
+            let nested_chimera = Type::array(Type::optional(Type::array(chimera)));
+            assert!(
+                !chimera_found
+                    .iter()
+                    .any(|&ty| c.table.key(ty) == c.table.key(nested_chimera)),
+                "concrete heads must reject `clash()` without forming a chimera"
+            );
+
+            // GIVEN `[[Box<any J>], None]` and `[[Box<C>]]`
+            let box_any = array(
+                vec![array(vec![local(bj, 15)], bj, 16), none(c, 17)],
+                Type::optional(Type::array(bj)),
+                18,
+            );
+            let box_conc = array(
+                vec![array(vec![local(bc, 19)], bc, 20)],
+                Type::array(bc),
+                21,
+            );
+            let mut box_values = [Ok(box_any), Ok(box_conc)];
+            let mut box_members = whole(&mut box_values);
+            let box_found = c.candidates(&mut box_members, &[0, 1], None);
+            let want_box = Type::array(Type::optional(Type::array(bj)));
+            assert!(
+                box_found
+                    .iter()
+                    .any(|&ty| c.table.key(ty) == c.table.key(want_box)),
+                "outer nominal holding `any` should keep `[[Box<any J>]?]`"
+            );
+        });
+    }
 }

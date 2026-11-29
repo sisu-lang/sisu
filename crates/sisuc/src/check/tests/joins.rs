@@ -3283,3 +3283,237 @@ fn unannotated_let_join_conflict_should_offer_the_declare_fix() {
         assert_eq!(found[0].1[0].3, want, "row `{row}`");
     }
 }
+
+const MULTI_DEPTH_ANY_DECLS: &str = "\
+interface I<T> {
+    fn get(self) -> T
+}
+struct B<T>: I<T> {
+    v: T
+    fn get(self) -> T { self.v }
+}
+fn mk<T>(v: T) -> any I<T> { B(v: v) }
+
+interface J {
+    fn j(self) -> i64
+}
+interface K {
+    fn k(self) -> i64
+}
+struct C: J {
+    fn j(self) -> i64 { 1 }
+}
+struct C2: K {
+    fn k(self) -> i64 { 2 }
+}
+
+interface Seen {
+    fn seen(self) -> i64
+}
+struct Eye: Seen {
+    fn seen(self) -> i64 { 1 }
+}
+struct Lid: Seen {
+    fn seen(self) -> i64 { 2 }
+}
+
+interface Inner {
+    fn id(self) -> i64
+}
+interface Outer {
+    fn tag(self) -> i64
+}
+struct In: Inner {
+    fn id(self) -> i64 { 1 }
+}
+struct Holder1<T>: Outer {
+    v: T
+    fn tag(self) -> i64 { 1 }
+}
+struct Holder2<T>: Outer {
+    v: T
+    fn tag(self) -> i64 { 2 }
+}
+
+interface Base {
+    fn base(self) -> i64
+}
+interface Sub: Base {
+    fn sub(self) -> i64
+}
+struct SubImpl: Base, Sub, Display {
+    fn base(self) -> i64 { 1 }
+    fn sub(self) -> i64 { 2 }
+}
+
+interface P<A, B> {
+    fn fst(self) -> A
+}
+struct PImpl<A, B>: P<A, B> {
+    a: A
+    b: B
+    fn fst(self) -> A { self.a }
+}
+struct PConst: P<u8, u8?> {
+    fn fst(self) -> u8 { 1 }
+}
+fn mk_p<A, B>(a: A, b: B) -> any P<A, B> { PImpl(a: a, b: b) }
+
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+";
+
+fn multi_depth_any_program(body: &str) -> String {
+    let body = body.replace('\n', "\n    ");
+    format!(
+        "{MULTI_DEPTH_ANY_DECLS}fn main() {{\n    let c = [1].len() == 1\n    let d = [1].len() == 2\n    {body}\n}}\n"
+    )
+}
+
+const MULTI_DEPTH_ANY_ROWS: &[(&str, &str, &str)] = &[
+    (
+        "any I<u8> before mk(1)",
+        "let b: any I<u8> = B<u8>(v: 5)\nlet x = if c { [[b], None] } else { [[mk(1), None]] }",
+        "[[(any I<u8>)?]?]",
+    ),
+    (
+        "mk(1) before any I<u8>",
+        "let b: any I<u8> = B<u8>(v: 5)\nlet x = if c { [[mk(1), None]] } else { [[b], None] }",
+        "[[(any I<u8>)?]?]",
+    ),
+    (
+        "two open mk calls",
+        "let x = if c { [[mk(1)], None] } else { [[mk(2), None]] }",
+        "[[(any I<i64>)?]?]",
+    ),
+    (
+        "any I<u8> before concrete B<u8>",
+        "let b: any I<u8> = B<u8>(v: 5)\nlet x = if c { [[b], None] } else { [[B<u8>(v: 1), None]] }",
+        "[[(any I<u8>)?]?]",
+    ),
+    (
+        "concrete B<u8> before any I<u8>",
+        "let b: any I<u8> = B<u8>(v: 5)\nlet x = if c { [[B<u8>(v: 1), None]] } else { [[b], None] }",
+        "[[(any I<u8>)?]?]",
+    ),
+    (
+        "any J before concrete C",
+        "let j: any J = C()\nlet x = if c { [[j], None] } else { [[C(), None]] }",
+        "[[(any J)?]?]",
+    ),
+    (
+        "concrete C before any J",
+        "let j: any J = C()\nlet x = if c { [[C(), None]] } else { [[j], None] }",
+        "[[(any J)?]?]",
+    ),
+    (
+        "any Seen before Eye and Lid",
+        "let s: any Seen = Eye()\nlet x = if c { [[s], None] } else if d { [[Eye(), None]] } else { [[Lid()]] }",
+        "[[(any Seen)?]?]",
+    ),
+    (
+        "Eye and Lid before any Seen",
+        "let s: any Seen = Eye()\nlet x = if c { [[Eye(), None]] } else if d { [[Lid()]] } else { [[s], None] }",
+        "[[(any Seen)?]?]",
+    ),
+    (
+        "any Outer before Holder1 and Holder2",
+        "let o: any Outer = Holder1<any Inner>(v: In())\nlet h1 = Holder1<any Inner>(v: In())\nlet h2 = Holder2<any Inner>(v: In())\nlet x = if c { [[o], None] } else if d { [[h1, None]] } else { [[h2]] }",
+        "[[(any Outer)?]?]",
+    ),
+    (
+        "Holder1 and Holder2 before any Outer",
+        "let o: any Outer = Holder1<any Inner>(v: In())\nlet h1 = Holder1<any Inner>(v: In())\nlet h2 = Holder2<any Inner>(v: In())\nlet x = if c { [[h1, None]] } else if d { [[h2]] } else { [[o], None] }",
+        "[[(any Outer)?]?]",
+    ),
+    (
+        "any Base before any Sub",
+        "let base: any Base = SubImpl()\nlet sub: any Sub = SubImpl()\nlet x = if c { [[base], None] } else { [[sub, None]] }",
+        "[[(any Base)?]?]",
+    ),
+    (
+        "any Sub before any Base",
+        "let base: any Base = SubImpl()\nlet sub: any Sub = SubImpl()\nlet x = if c { [[sub, None]] } else { [[base], None] }",
+        "[[(any Base)?]?]",
+    ),
+    (
+        "any Display before any Sub",
+        "let disp: any Display = SubImpl()\nlet sub: any Sub = SubImpl()\nlet x = if c { [[disp], None] } else { [[sub, None]] }",
+        "[[(any Display)?]?]",
+    ),
+    (
+        "any Sub before any Display",
+        "let disp: any Display = SubImpl()\nlet sub: any Sub = SubImpl()\nlet x = if c { [[sub, None]] } else { [[disp], None] }",
+        "[[(any Display)?]?]",
+    ),
+    (
+        "split open args concrete first",
+        "let b: u8 = 1\nlet x = if c { [[PConst()], None] } else if d { [[mk_p(1, Some(b)), None]] } else { [[mk_p(b, None)]] }",
+        "[[(any P<u8, u8?>)?]?]",
+    ),
+    (
+        "split open args open first",
+        "let b: u8 = 1\nlet x = if c { [[mk_p(1, Some(b)), None]] } else if d { [[mk_p(b, None)]] } else { [[PConst()], None] }",
+        "[[(any P<u8, u8?>)?]?]",
+    ),
+];
+
+#[test]
+fn multi_depth_optional_any_joins_should_merge_in_every_order() {
+    // GIVEN multi-depth optional joins containing `any` interfaces, open calls, concrete
+    //       conforming structs, inherited interfaces, and split open type arguments
+    // WHEN each join is checked in each member order
+    // THEN every row checks clean and infers the merged optional `any` type
+    let mut red = Vec::new();
+    for &(row, body, wanted) in MULTI_DEPTH_ANY_ROWS {
+        let src = multi_depth_any_program(body);
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        let found = errors(&src, &ds);
+        if !found.is_empty() {
+            red.push(format!("row `{row}`: found {found:?}, wanted no error"));
+            continue;
+        }
+        let ty = join_type(&src);
+        if ty != wanted {
+            red.push(format!("row `{row}`: type `{ty}`, wanted `{wanted}`"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn multi_depth_optional_any_chimeras_and_unrelated_interfaces_should_report_mismatch() {
+    // GIVEN multi-depth joins with chimera pairs, unrelated interfaces, and an optional `any` seed
+    // WHEN each is checked
+    // THEN chimeras and unrelated interfaces report E0032, and the optional `any` seed joins clean
+    for (row, body) in [
+        (
+            "chimera Pair, unchanged",
+            "let j: any J = C()\nlet k: any K = C2()\nlet x = if c { [[Pair(a: j, b: C2())], None] } else { [[Pair(a: C(), b: k)]] }",
+        ),
+        (
+            "unrelated any J and any K, unchanged",
+            "let j: any J = C()\nlet k: any K = C2()\nlet x = if c { [[j], None] } else { [[k]] }",
+        ),
+    ] {
+        let src = multi_depth_any_program(body);
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        let found = errors(&src, &ds);
+        assert!(
+            found.iter().any(|&(code, _)| code == Code::Mismatch),
+            "row `{row}`: expected E0032, got {found:?}"
+        );
+    }
+
+    let seed_src = multi_depth_any_program(
+        "let j: (any J)? = Some(C())\nlet x = if c { [[j], None] } else { [[C()]] }",
+    );
+    assert_eq!(join_type(&seed_src), "[[(any J)?]?]");
+}

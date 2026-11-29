@@ -1,0 +1,11 @@
+error[E0154]: `i64` does not conform to `Has`
+  --> E0154-implied-alias-join.sisu:13:14
+   |
+11 | type TwoItem<T> = Two<T, T.Item>
+   |                          ------ `T.Item` needs `T: Has`
+12 | fn main() {
+13 |     let _ = [TwoItem(a: Some(1), b: None)]
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0154

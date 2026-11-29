@@ -1737,3 +1737,355 @@ fn an_associated_type_alias_in_a_struct_field_should_normalize_after_conformance
         red.join("\n")
     );
 }
+
+const BOUNDED_ALIAS_JOIN_DECLS: &str = "\
+interface Mark {
+    fn mark(self) -> i64
+}
+struct M: Mark {
+    v: i64
+    fn mark(self) -> i64 { self.v }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+interface PairBound<T> {
+    fn check(self, v: T) -> bool
+}
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+struct PVal: PairBound<i64?> {
+    fn check(self, v: i64?) -> bool { true }
+}
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+type B<T> = Box<T>
+type OptB<T> = Box<T>?
+
+struct MBox<T: Mark> {
+    v: T
+}
+type MB<T> = MBox<T>
+type OptM<T> = MBox<T>?
+
+struct TgBox<T: Tag> {
+    v: T?
+}
+type Tg<T> = TgBox<T>
+
+struct EqBox<T: Eq> {
+    v: T?
+}
+type EB<T> = EqBox<T>
+
+struct PlainBox<T> {
+    v: T
+}
+type WrapArr<T> = PlainBox<[T]>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+type Ch<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+struct TwoEq<A: Has, B: Eq> {
+    a: A?
+    b: B?
+}
+type TwoEqItem<T> = TwoEq<T, T.Item>
+
+interface EqAny<T: Eq> {
+    fn val(self) -> T
+}
+type OptEqAny<T> = (any EqAny<T>)?
+
+interface Bi<A, B: Mark> {
+    fn get(self) -> A
+}
+type BiOpen<A> = (any Bi<A, i64>)?
+
+fn pick<T>(a: T, _b: T) -> T { a }
+";
+
+fn alias_join_local_type(src: &str, name: &str) -> String {
+    let (program, ds) = checked(src);
+    let found = errors(src, &ds);
+    assert!(found.is_empty(), "expected clean check, got {found:?}");
+    let program = program.expect("clean program should have TIR");
+    for func in &program.functions {
+        if let Some(local) = func.locals.iter().find(|l| l.name.as_deref() == Some(name)) {
+            return program.type_name(local.ty);
+        }
+    }
+    panic!("local `{name}` should exist in TIR");
+}
+
+#[test]
+fn bounded_generic_alias_open_form_and_assoc_in_join_should_succeed() {
+    // GIVEN bounded generic aliases with fixed, optional, and associated-type parameters
+    // WHEN joined with concrete closed candidates or each other in either order
+    // THEN each join succeeds, infers the expected type, and leaves zero `TypeKind::Assoc`
+    let mut red = Vec::new();
+    for (row, body, wanted) in [
+        (
+            "PFixed before Pair<i64?, PVal>",
+            "let x = [PFixed(a: 1, b: PVal()), Pair<i64?, PVal>(a: None, b: PVal())]",
+            "[Pair<i64?, PVal>]",
+        ),
+        (
+            "Pair<i64?, PVal> before PFixed",
+            "let x = [Pair<i64?, PVal>(a: None, b: PVal()), PFixed(a: 1, b: PVal())]",
+            "[Pair<i64?, PVal>]",
+        ),
+        (
+            "OptP.Some before Some(Pair<i64?, PVal>)",
+            "let x = [OptP.Some(Pair(a: 1, b: PVal())), Some(Pair<i64?, PVal>(a: None, b: PVal()))]",
+            "[Pair<i64?, PVal>?]",
+        ),
+        (
+            "Some(Pair<i64?, PVal>) before OptP.Some",
+            "let x = [Some(Pair<i64?, PVal>(a: None, b: PVal())), OptP.Some(Pair(a: 1, b: PVal()))]",
+            "[Pair<i64?, PVal>?]",
+        ),
+        (
+            "concrete TwoItem join",
+            "let x = [TwoItem(a: None, b: None), TwoItem(a: Some(Wrap(v: 1)), b: None)]",
+            "[Two<Wrap<i64>, i64>]",
+        ),
+        (
+            "concrete TwoEqItem join with bounded assoc parameter",
+            "let x = [TwoEqItem(a: None, b: None), TwoEqItem(a: Some(Wrap(v: 1)), b: None)]",
+            "[TwoEq<Wrap<i64>, i64>]",
+        ),
+    ] {
+        let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
+        let (program, ds) = checked(&src);
+        let found = errors(&src, &ds);
+        if !found.is_empty() {
+            red.push(format!("row `{row}`: found {found:?}, wanted no error"));
+            continue;
+        }
+        let ty = alias_join_local_type(&src, "x");
+        if ty != wanted {
+            red.push(format!("row `{row}`: type `{ty}`, wanted `{wanted}`"));
+        }
+        if row == "concrete TwoItem join" {
+            let mut program = program.expect("clean program should have TIR");
+            let mut assoc_types = Vec::new();
+            for func in &mut program.functions {
+                func.each_type_mut(&mut |ty| {
+                    if ty.has_assoc() {
+                        assoc_types.push(*ty);
+                    }
+                });
+            }
+            for ty in assoc_types {
+                red.push(format!(
+                    "row `{row}`: unnormalized assoc type `{}`",
+                    program.type_name(ty)
+                ));
+            }
+        }
+    }
+
+    for (row, body) in [
+        (
+            "TwoItem before generic U.Item",
+            "let x = [TwoItem(a: None, b: None), v]",
+        ),
+        (
+            "generic U.Item before TwoItem",
+            "let x = [v, TwoItem(a: None, b: None)]",
+        ),
+    ] {
+        let src = format!(
+            "{BOUNDED_ALIAS_JOIN_DECLS}fn f<U: Has>(v: Two<U, U.Item>) -> [Two<U, U.Item>] {{\n    {body}\n    x\n}}\nfn main() {{}}\n"
+        );
+        let (_, ds) = checked(&src);
+        let found = errors(&src, &ds);
+        if !found.is_empty() {
+            red.push(format!("row `{row}`: found {found:?}, wanted no error"));
+            continue;
+        }
+        let ty = alias_join_local_type(&src, "x");
+        if ty != "[Two<U, U.Item>]" {
+            red.push(format!(
+                "row `{row}`: type `{ty}`, wanted `[Two<U, U.Item>]`"
+            ));
+        }
+    }
+
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn bounded_generic_alias_open_form_should_report_mismatch_and_implied_bound() {
+    // GIVEN bounded generic aliases that reject invalid widening or fail an associated-type bound
+    // WHEN checked in joins
+    // THEN invalid widening reports E0032 (matching direct Box) and associated-type failure keeps
+    //      its secondary implied-bound span on `T.Item`
+    let mut red = Vec::new();
+    for (row, body) in [
+        (
+            "MB(M) before MB(None)",
+            "let _ = [MB(v: M(v: 1)), MB(v: None)]",
+        ),
+        (
+            "MB(M) before MBox(None)",
+            "let _ = [MB(v: M(v: 1)), MBox(v: None)]",
+        ),
+        (
+            "MBox(M) before MB(None)",
+            "let _ = [MBox(v: M(v: 1)), MB(v: None)]",
+        ),
+    ] {
+        let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
+        let (_, ds) = checked(&src);
+        let found = errors(&src, &ds);
+        if found.len() != 1 || found[0].0 != Code::Mismatch {
+            red.push(format!("row `{row}`: found {found:?}, wanted single E0032"));
+        }
+    }
+
+    // `let _ = [TwoItem(a: Some(1), b: None)]` reports E0154 with secondary span at `T.Item`.
+    let implied_src = format!(
+        "{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    let _ = [TwoItem(a: Some(1), b: None)]\n}}\n"
+    );
+    let (_, ds) = checked(&implied_src);
+    let found = errors(&implied_src, &ds);
+    if found.len() != 1 || found[0].0 != Code::NotConform {
+        red.push(format!(
+            "row `TwoItem implied bound`: found {found:?}, wanted single E0154"
+        ));
+    } else if ds[0].secondary().len() != 1 {
+        red.push(format!(
+            "row `TwoItem implied bound`: expected 1 secondary span, got {}",
+            ds[0].secondary().len()
+        ));
+    }
+
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn bounded_generic_alias_in_join_regression_cases_should_stay_green() {
+    // GIVEN simple bounded struct, enum, optional, compound, and `any` alias joins and controls
+    // WHEN each is checked
+    // THEN all valid joins succeed and all error controls report their expected diagnostics
+    for (row, body) in [
+        (
+            "struct alias in array, both orders, unchanged",
+            "let _a = [B(v: Some(1)), B(v: None)]\nlet _b = [B(v: None), B(v: Some(1))]",
+        ),
+        (
+            "struct alias in if, both orders, unchanged",
+            "let c = [1].len() == 1\nlet _a = if c { B(v: Some(1)) } else { B(v: None) }\nlet _b = if c { B(v: None) } else { B(v: Some(1)) }",
+        ),
+        (
+            "struct alias in pick, both orders, unchanged",
+            "let _a = pick(B(v: Some(1)), B(v: None))\nlet _b = pick(B(v: None), B(v: Some(1)))",
+        ),
+        (
+            "enum alias payload and unit variant, both orders, unchanged",
+            "let _a = [Ch.Keep(Some(1)), Ch.Empty]\nlet _b = [Ch.Empty, Ch.Keep(Some(1))]",
+        ),
+        (
+            "optional alias None and Some, both orders, unchanged",
+            "let _a = [OptB.Some(Box(v: Some(1))), OptB.None]\nlet _b = [OptB.None, OptB.Some(Box(v: Some(1)))]",
+        ),
+        (
+            "optional alias of bounded any EqAny, unchanged",
+            "let _a: [OptEqAny<i64>] = [OptEqAny.None, None]",
+        ),
+        (
+            "compound alias WrapArr, unchanged",
+            "let _a = [WrapArr(v: [1]), WrapArr(v: [None])]",
+        ),
+        (
+            "open Int literal in bounded alias, unchanged",
+            "let _a = [B(v: Some(1))]\nlet _b = [B(v: None), B(v: Some(1))]",
+        ),
+        (
+            "EqBox open Int and None, unchanged",
+            "let _a = [EB(v: 1), EB(v: None)]",
+        ),
+        (
+            "cross-param Pair with PVal, unchanged",
+            "let _a = [Pair(a: Some(1), b: PVal()), Pair(a: None, b: PVal())]",
+        ),
+    ] {
+        let body = body.replace('\n', "\n    ");
+        let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
+        clean_row(row, &src);
+    }
+
+    for (row, body, expected_codes) in [
+        (
+            "unsettled B(v: None), unchanged",
+            "let _ = [B(v: None)]",
+            vec![Code::CannotInfer],
+        ),
+        (
+            "defaulted Int Tg(v: Some(1)), unchanged",
+            "let _ = [Tg(v: Some(1))]",
+            vec![Code::NotConform],
+        ),
+        (
+            "OptM invalid widening, unchanged",
+            "let _ = [OptM.Some(MBox(v: M(v: 1))), OptM.Some(MBox(v: None))]",
+            vec![Code::Mismatch],
+        ),
+        (
+            "partially-open BiOpen with failing closed i64, unchanged",
+            "let _ = [BiOpen.None]",
+            vec![Code::NotConform, Code::CannotInfer],
+        ),
+        (
+            "failed argument inside B, unchanged",
+            "let _ = [B(v: unknown_var), Box<i64?>(v: Some(1))]",
+            vec![Code::BindingNotFound],
+        ),
+        (
+            "failed argument inside OptB.Some, unchanged",
+            "let _ = [OptB.Some(unknown_var), Some(Box<i64?>(v: Some(1)))]",
+            vec![Code::BindingNotFound],
+        ),
+    ] {
+        let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
+        let (_, ds) = checked(&src);
+        let got: Vec<Code> = errors(&src, &ds)
+            .into_iter()
+            .map(|(code, _)| code)
+            .collect();
+        assert_eq!(got, expected_codes, "row `{row}`");
+    }
+}

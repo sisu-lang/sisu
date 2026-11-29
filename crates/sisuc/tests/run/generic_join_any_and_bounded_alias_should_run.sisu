@@ -1,0 +1,95 @@
+// GIVEN multi-depth optional `any` joins and bounded generic struct, enum, optional, and
+//       associated-type aliases in joins
+// WHEN built and executed
+// THEN every value lowers and prints its expected result across plain and `-O2` runs
+interface I<T> {
+    fn get(self) -> T
+}
+
+struct B<T>: I<T> {
+    v: T
+    fn get(self) -> T {
+        self.v
+    }
+}
+
+fn mk<T>(v: T) -> any I<T> {
+    B(v: v)
+}
+
+interface PairBound<T> {
+    fn ok(self, v: T) -> bool
+}
+
+struct Pair<A, B: PairBound<A>> {
+    a: A
+    b: B
+}
+
+struct PVal: PairBound<i64?> {
+    fn ok(self, v: i64?) -> bool {
+        v != None
+    }
+}
+
+type PFixed<A> = Pair<A, PVal>
+type OptP<A> = Pair<A, PVal>?
+
+struct Box<T: Eq> {
+    v: T
+}
+
+type BoxAlias<T> = Box<T>
+
+enum Choice<T: Eq> {
+    Keep(T)
+    Empty
+}
+
+type ChoiceAlias<T> = Choice<T>
+
+interface Has {
+    type Item
+}
+
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+
+type TwoItem<T> = Two<T, T.Item>
+
+fn main() {
+    let b: any I<u8> = B<u8>(v: 5)
+    let ys = if true { [[b], None] } else { [[mk(1), None]] }
+    print(ys.len()) // 2
+
+    let pairs = [PFixed(a: 1, b: PVal()), Pair<i64?, PVal>(a: None, b: PVal())]
+    print(pairs[0].a ?? 0) // 1
+    print(pairs[1].a ?? 9) // 9
+    print(pairs[0].b.ok(pairs[0].a)) // true
+
+    let opts = [OptP.Some(Pair(a: 4, b: PVal())), Some(Pair<i64?, PVal>(a: None, b: PVal()))]
+    print(opts[0]?.a ?? 0) // 4
+    print(opts[1]?.a ?? 7) // 7
+
+    let boxes = [BoxAlias(v: Some(3)), BoxAlias(v: None)]
+    print(boxes[0].v ?? 0) // 3
+    print(boxes[1].v ?? 8) // 8
+
+    let choices = [ChoiceAlias.Keep(Some(6)), ChoiceAlias.Empty]
+    let c0 = match choices[0] {
+        Choice.Keep(v) => v ?? 0
+        Choice.Empty => -1
+    }
+    print(c0) // 6
+
+    let twos = [TwoItem(a: None, b: None), TwoItem(a: Some(Wrap(v: 12)), b: None)]
+    print(twos[1].a?.v ?? 0) // 12
+    print(twos[0].b ?? 5) // 5
+}

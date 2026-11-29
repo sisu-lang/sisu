@@ -1,0 +1,14 @@
+// GIVEN an alias using `T.Item` on an associated-type interface `Has`
+// WHEN `TwoItem(a: Some(1), b: None)` defaults to `i64` inside an array join
+// THEN `E0154` reports with the secondary label for the implied bound
+interface Has {
+    type Item
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+fn main() {
+    let _ = [TwoItem(a: Some(1), b: None)]
+}
