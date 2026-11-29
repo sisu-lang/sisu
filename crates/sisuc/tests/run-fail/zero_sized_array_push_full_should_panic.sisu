@@ -1,0 +1,10 @@
+// GIVEN a full max-length array of an empty struct
+// WHEN `main` calls `push` on it
+// THEN it panics with "array is too large"
+struct E {}
+
+fn main() {
+    let mut a = [E(); 9223372036854775807]
+    a.push(E())
+    print(a.len())
+}

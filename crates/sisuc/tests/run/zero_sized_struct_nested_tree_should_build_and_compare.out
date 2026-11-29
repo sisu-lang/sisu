@@ -1,0 +1,11 @@
+true
+true
+true
+10
+20
+true
+false
+S1(a: S0(a: (), b: (), c: (), d: ()), b: S0(a: (), b: (), c: (), d: ()), c: S0(a: (), b: (), c: (), d: ()), d: S0(a: (), b: (), c: (), d: ()))
+touched
+2
+2

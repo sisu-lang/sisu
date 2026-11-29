@@ -1,0 +1,95 @@
+// GIVEN zero-sized unit and empty-struct arrays
+// WHEN `main` fills, slices, pushes, compares, and wraps them into nested arrays
+// THEN each operation finishes in constant time and prints the expected length or truth value
+// AND `-O2` keeps the calls to `wrap` and `wrap_optional` in `main`
+// o2-calls: main wrap 1
+// o2-calls: main wrap_optional 2
+struct E {}
+
+fn noop() {}
+
+fn make_struct_slice() -> [E] {
+    let a = [E(); 9223372036854775807]
+    a[0..1]
+}
+
+fn make_unit_slice() -> [unit] {
+    let a = [noop(); 9223372036854775807]
+    a[0..1]
+}
+
+fn make_non_full() -> [E] {
+    let mut base = [E(); 10]
+    base.push(E())
+    base
+}
+
+fn wrap(xs: [E], depth: i64) -> [[E]] {
+    if depth <= 0 {
+        return [xs]
+    }
+    let inner = wrap(xs, depth - 1)
+    [inner[0]]
+}
+
+fn wrap_optional(xs: [E]?, depth: i64) -> [[E]?] {
+    if depth <= 0 {
+        return [xs]
+    }
+    let inner = wrap_optional(xs, depth - 1)
+    [inner[0]]
+}
+
+fn main() {
+    let mut s = make_struct_slice()
+    s.push(E())
+    s.push(E())
+    print(s.len())                    // 3
+
+    let mut u = make_unit_slice()
+    u.push(noop())
+    u.push(noop())
+    print(u.len())                    // 3
+
+    let huge_u = [noop(); 9223372036854775807]
+    let huge_e = [E(); 9223372036854775807]
+    let other_e = [E(); 9223372036854775807]
+    print(huge_u.len())               // 9223372036854775807
+    print(huge_e.len())               // 9223372036854775807
+    print(huge_e == other_e)          // true
+    print(huge_e == [E(); 1])         // false
+
+    let none_e: [E]? = None
+    let empty_e: [E] = []
+    print(none_e == None)             // true
+    print(none_e == Some(empty_e))    // false
+    print(Some(empty_e) == none_e)    // false
+    print(Some(huge_e) == Some(other_e)) // true
+
+    let mut short = make_non_full()[0..2]
+    short.push(E())
+    print(short.len())                // 3
+
+    let mut empty_slice = [E(); 10][0..0]
+    empty_slice.push(E())
+    print(empty_slice.len())          // 1
+
+    let mut tail_slice = [E(); 10][5..10]
+    tail_slice.push(E())
+    print(tail_slice.len())           // 6
+
+    let mut full_slice = [E(); 10][0..10]
+    full_slice.push(E())
+    print(full_slice.len())           // 11
+
+    let shared_base = [E(); 10]
+    let mut shared_slice = shared_base[0..1]
+    shared_slice.push(E())
+    print(shared_slice.len())         // 2
+    print(shared_base.len())          // 10
+
+    let depth = (read_line() ?? "").len() + 1
+    print(wrap(s, depth).len())       // 1
+    print(wrap_optional(Some(s), depth).len()) // 1
+    print(wrap_optional(none_e, depth).len()) // 1
+}

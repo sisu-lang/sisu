@@ -1,0 +1,9 @@
+// GIVEN an empty struct `E`
+// WHEN `main` fills an array of `E` with length `-1`
+// THEN it panics with "array length is negative"
+struct E {}
+
+fn main() {
+    let a = [E(); -1]
+    print(a.len())
+}
