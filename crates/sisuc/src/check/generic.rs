@@ -7193,4 +7193,60 @@ mod tests {
         assert!(table.open_call(&call(kept)).is_some());
         assert!(table.open_call(&call(added)).is_none());
     }
+
+    #[test]
+    fn open_at_should_count_argument_wraps() {
+        // GIVEN an open `Box(v: 1)` call targeting `Box<i64?>`
+        crate::check::tests::joins::with_params(
+            "struct Box<T> {\n    v: T\n}\n",
+            "_a: Box<i64?>",
+            |c, types| {
+                let box_opt_i64 = types[0];
+                let TypeKind::Struct(id, _) = box_opt_i64.kind() else {
+                    panic!("`_a` should be `Box<i64?>`");
+                };
+                let span = Span::new(10, 18);
+                let t = c.table.fresh(Kind::Any, span);
+                let name_t = Symbol::intern("T");
+                let param_t = Type::intern(TypeKind::Param(name_t, 0));
+                let mark_t = Type::intern(TypeKind::Param(name_t, MARK_INDEX));
+                let ret = Type::intern(TypeKind::Struct(id, TypeArgs::intern(&[param_t])));
+                let marked = Type::intern(TypeKind::Struct(id, TypeArgs::intern(&[mark_t])));
+                let expr_ty = Type::intern(TypeKind::Struct(id, TypeArgs::intern(&[t])));
+                let arg_span = Span::new(16, 17);
+                let int_var = c.table.fresh(Kind::Int, arg_span);
+                let mut expr = tir::Expr::new(
+                    tir::ExprKind::Struct {
+                        id,
+                        args: vec![tir::Expr::new(tir::ExprKind::Int(1), int_var, arg_span)],
+                    },
+                    expr_ty,
+                    span,
+                );
+                c.table.add_open(
+                    span,
+                    OpenEntry {
+                        ret,
+                        marked,
+                        types: vec![t],
+                        params: vec![(name_t, 0)],
+                        bounds: Vec::new(),
+                        checks: Rc::from([]),
+                        members: vec![(arg_span, param_t)],
+                        conflict: None,
+                    },
+                );
+                let call = c
+                    .table
+                    .open_call(&expr)
+                    .expect("the open `Box` call should be registered");
+
+                // WHEN `open_at` checks the call at `Box<i64?>`
+                let wraps = c.open_at(call, &mut expr, box_opt_i64);
+
+                // THEN it counts the `i64 -> i64?` wrap
+                assert_eq!(wraps, Some(1));
+            },
+        );
+    }
 }

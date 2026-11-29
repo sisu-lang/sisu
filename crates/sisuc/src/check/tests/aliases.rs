@@ -1843,11 +1843,24 @@ type MC<T> = MarkChoice<T>
 interface MarkAny<T: Mark> {
     fn val(self) -> T
 }
-struct WrapMarkAny<A, B> {
+enum AnyChoice<A, B> {
+    Val(A)
+    Dyn(B)
+}
+type MAChoice<T> = AnyChoice<T, any MarkAny<T>>
+type EAChoice<T> = AnyChoice<T, any EqAny<T>>
+
+enum PE<A, B: PairBound<A>> {
+    V(A, B)
+    Nope
+}
+type PEF<A> = PE<A, PVal>
+
+struct CheckedPair<A: Mark, B> {
     a: A
     b: B
 }
-type WMA<T> = WrapMarkAny<T, (any MarkAny<T>)?>
+type CP<A, B> = CheckedPair<A, B>
 
 interface EqAny<T: Eq> {
     fn val(self) -> T
@@ -1901,6 +1914,41 @@ fn open_form_bounded_alias_joins_should_succeed() {
             "Some(Pair<i64?, PVal>) before OptP.Some",
             "let x = [Some(Pair<i64?, PVal>(a: None, b: PVal())), OptP.Some(Pair(a: 1, b: PVal()))]",
             "[Pair<i64?, PVal>?]",
+        ),
+        (
+            "open enum alias Ch.Keep widens integer literal to i64?",
+            "let x = [Ch.Keep(1), Ch.Keep(None)]",
+            "[Choice<i64?>]",
+        ),
+        (
+            "PEF.V before PE<i64?, PVal>.V",
+            "let x = [PEF.V(1, PVal()), PE<i64?, PVal>.V(None, PVal())]",
+            "[PE<i64?, PVal>]",
+        ),
+        (
+            "PE<i64?, PVal>.V before PEF.V",
+            "let x = [PE<i64?, PVal>.V(None, PVal()), PEF.V(1, PVal())]",
+            "[PE<i64?, PVal>]",
+        ),
+        (
+            "PEF.V, PEF.Nope, and PE<i64?, PVal>.V",
+            "let x = [PEF.V(1, PVal()), PEF.Nope, PE<i64?, PVal>.V(None, PVal())]",
+            "[PE<i64?, PVal>]",
+        ),
+        (
+            "open any alias EAChoice widens integer literal to i64?",
+            "let x = [EAChoice.Val(1), EAChoice.Val(None)]",
+            "[AnyChoice<i64?, any EqAny<i64?>>]",
+        ),
+        (
+            "open TwoItem before Two<Wrap<i64?>, i64?>",
+            "let x = [TwoItem(a: Some(Wrap(v: 1)), b: Some(1)), Two<Wrap<i64?>, i64?>(a: None, b: None)]",
+            "[Two<Wrap<i64?>, i64?>]",
+        ),
+        (
+            "Two<Wrap<i64?>, i64?> before open TwoItem",
+            "let x = [Two<Wrap<i64?>, i64?>(a: None, b: None), TwoItem(a: Some(Wrap(v: 1)), b: Some(1))]",
+            "[Two<Wrap<i64?>, i64?>]",
         ),
     ] {
         let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
@@ -2046,14 +2094,20 @@ fn bounded_generic_alias_open_form_should_report_mismatch_and_implied_bound() {
     );
     let (_, ds) = checked(&implied_src);
     let found = errors(&implied_src, &ds);
+    let alias_line = "type TwoItem<T> = Two<T, ";
+    let item_start = implied_src
+        .find("type TwoItem<T> = Two<T, T.Item>")
+        .expect("`TwoItem` alias should exist")
+        + alias_line.len();
+    let want_span = Span::new(item_start, item_start + "T.Item".len());
     if found.len() != 1 || found[0].0 != Code::NotConform {
         red.push(format!(
             "row `TwoItem implied bound`: found {found:?}, wanted single E0154"
         ));
-    } else if ds[0].secondary().len() != 1 {
+    } else if ds[0].secondary().len() != 1 || ds[0].secondary()[0].0 != want_span {
+        let spans: Vec<Span> = ds[0].secondary().iter().map(|&(span, _)| span).collect();
         red.push(format!(
-            "row `TwoItem implied bound`: expected 1 secondary span, got {}",
-            ds[0].secondary().len()
+            "row `TwoItem implied bound`: expected secondary span {want_span:?}, got {spans:?}"
         ));
     }
 
@@ -2166,9 +2220,9 @@ fn bounded_generic_alias_open_form_should_reject_enum_any_and_assoc_widening() {
     // THEN each reports the expected mismatch, bound failure, or lookup error
     for (row, body, expected_codes) in [
         (
-            "failed argument inside OptP.Some forgets open entry, unchanged",
-            "let _ = [OptP.Some(unknown_var), Some(Pair<i64?, PVal>(a: None, b: PVal()))]",
-            vec![Code::BindingNotFound],
+            "labeled OptP.Some forgets open entry",
+            "let _ = [OptP.Some(x: Pair(a: Some(1), b: PVal())), Some(Pair<i64?, PVal>(a: None, b: PVal()))]",
+            vec![Code::LabeledArgument],
         ),
         (
             "enum alias open form rejects invalid widening",
@@ -2187,8 +2241,13 @@ fn bounded_generic_alias_open_form_should_reject_enum_any_and_assoc_widening() {
         ),
         (
             "any alias open form rejects invalid widening",
-            "let _ = [WMA(a: M(v: 1), b: None), WMA(a: None, b: None)]",
+            "let _ = [MAChoice.Val(M(v: 1)), MAChoice.Val(None)]",
             vec![Code::Mismatch],
+        ),
+        (
+            "quiet alias call suppresses duplicate bound check after failed annotation",
+            "let _x: CheckedPair<i64, i64> = CP(a: 1, b: if true { 1 } else { \"s\" })",
+            vec![Code::NotConform, Code::Mismatch],
         ),
     ] {
         let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
@@ -2306,6 +2365,26 @@ fn assoc_alias_joins_and_deferred_uses_should_normalize() {
             "let x = [Two(a: Some(9), b: Some(HasInt(v: 1))), RevTwoItem(a: None, b: None)]",
             "[Two<i64, HasInt>]",
         ),
+        (
+            "TwoItem before Two with open Wrap(1) in array",
+            "let x = [TwoItem(a: None, b: None), Two(a: Some(Wrap(v: 1)), b: Some(9))]",
+            "[Two<Wrap<i64>, i64>]",
+        ),
+        (
+            "Two with open Wrap(1) before TwoItem in array",
+            "let x = [Two(a: Some(Wrap(v: 1)), b: Some(9)), TwoItem(a: None, b: None)]",
+            "[Two<Wrap<i64>, i64>]",
+        ),
+        (
+            "TwoItem and Two with open Wrap(1) in match",
+            "let c = [1].len() == 1\n    let x = match c {\n        true => TwoItem(a: None, b: None)\n        false => Two(a: Some(Wrap(v: 1)), b: Some(9))\n    }",
+            "Two<Wrap<i64>, i64>",
+        ),
+        (
+            "RevTwoItem and Two with open Wrap(1) in match",
+            "let c = [1].len() == 1\n    let x = match c {\n        true => Two(a: Some(9), b: Some(Wrap(v: 1)))\n        false => RevTwoItem(a: None, b: None)\n    }",
+            "Two<i64, Wrap<i64>>",
+        ),
     ] {
         let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
         clean_row(row, &src);
@@ -2324,6 +2403,10 @@ fn assoc_alias_joins_and_deferred_uses_should_normalize() {
         (
             "coalesce on settled Wrap<i64>.Item",
             "let x = None\n    let ps = [TwoItem(a: x, b: None)]\n    let _s: Wrap<i64>? = x\n    print(ps[0].b ?? 7)",
+        ),
+        (
+            "arithmetic and negation on settled Wrap<i64>.Item",
+            "let x = None\n    let p = TwoItem(a: x, b: Some(7))\n    let _s: Wrap<i64>? = x\n    let n = -(p.b ?? 0)\n    print((p.b ?? 0) + n)",
         ),
     ] {
         let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
@@ -2383,4 +2466,59 @@ struct Shown {
         print_ds.is_empty(),
         "expected `print` to mark `Shown.field` read, got {print_ds:?}"
     );
+}
+
+#[test]
+fn specialized_conformance_assoc_alias_join_should_succeed() {
+    // GIVEN a specialized conformance `extend Wrap<i64>: Has` and an open `TwoItem` call with `1`
+    // WHEN joined with `TwoItem(a: None, b: None)`
+    // THEN `Wrap<?int>.Item` stays open until `1` defaults to `i64` and settles
+    //      `[Two<Wrap<i64>, i64>]`
+    let src = "\
+interface Has {
+    type Item
+}
+struct Wrap<T> {
+    v: T
+}
+extend Wrap<i64>: Has {
+    type Item = i64
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+fn main() {
+    let x = [TwoItem(a: Some(Wrap(v: 1)), b: None), TwoItem(a: None, b: None)]
+}
+";
+    clean_row("specialized Wrap<i64>: Has with TwoItem", src);
+    assert_eq!(alias_join_local_type(src, "x"), "[Two<Wrap<i64>, i64>]");
+
+    let ret_src = "\
+interface Has {
+    type Item
+}
+struct Wrap<T> {
+    v: T
+}
+extend Wrap<i64>: Has {
+    type Item = i64
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+fn make_twos() -> [Two<Wrap<i64>, i64>] {
+    let x = [TwoItem(a: Some(Wrap(v: 1)), b: None), TwoItem(a: None, b: None)]
+    x
+}
+fn main() {
+    let x = make_twos()
+    print((x[0].a?.v ?? 0) + (x[0].b ?? 0))
+}
+";
+    clean_row("specialized Wrap<i64>: Has returned from function", ret_src);
 }

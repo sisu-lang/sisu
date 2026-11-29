@@ -464,7 +464,7 @@ impl Checker<'_> {
         let one = rest.iter().all(|&ty| {
             self.table
                 .unify_use_normalizing(first, ty, Span::new(0, 0), |t| {
-                    super::assoc::normalize_concrete_with(&self.conformances, &self.loops, t)
+                    super::assoc::normalize_unify_with(&self.conformances, &self.loops, t)
                 })
                 .is_ok()
         });
@@ -3246,17 +3246,23 @@ mod tests {
             let any_j = Type::intern(TypeKind::Any(i0, TypeArgs::NONE));
             let open_infer = c.table.fresh(Kind::Any, at(1));
 
+            let any_i_u8 = Type::intern(TypeKind::Any(i0, TypeArgs::intern(&[Type::U8])));
+            let any_i_i64 = Type::intern(TypeKind::Any(i0, TypeArgs::intern(&[Type::I64])));
+            assert_eq!(c.fill_clash(any_i_u8, any_i_i64), None);
+
             // GIVEN an open infer variable and a concrete skeleton with no hole
             // WHEN `fill_clash` fills it
             // THEN the open infer takes the skeleton, while `clash()` rejects it
             let concrete = Type::array(Type::I64);
             assert_eq!(c.fill_clash(open_infer, concrete), Some(concrete));
             assert_eq!(c.fill_clash(open_infer, clash()), None);
+            assert_eq!(c.fill_clash(Type::STRING, Type::I64), None);
 
             // GIVEN two associated types on the same interface item with distinct bases
             let assoc_any = Type::intern(TypeKind::Assoc(any_j, i0, TypeArgs::NONE, item));
             let assoc_i64 = Type::intern(TypeKind::Assoc(Type::I64, i0, TypeArgs::NONE, item));
             let assoc_other = Type::intern(TypeKind::Assoc(any_j, i1, TypeArgs::NONE, item));
+            let assoc_other_item = Type::intern(TypeKind::Assoc(any_j, i0, TypeArgs::NONE, 1));
 
             let mut clashed = false;
             let same_item = c.merge_skeleton(assoc_any, assoc_i64, &mut clashed);
@@ -3266,6 +3272,8 @@ mod tests {
                 Type::intern(TypeKind::Assoc(clash(), i0, TypeArgs::NONE, item))
             );
             assert_eq!(c.fill_clash(assoc_any, same_item), Some(assoc_any));
+            assert_eq!(c.fill_clash(assoc_any, assoc_other), None);
+            assert_eq!(c.fill_clash(assoc_any, assoc_other_item), None);
 
             let mut item_clashed = false;
             assert_eq!(
@@ -3291,6 +3299,7 @@ mod tests {
                 pair_id,
                 TypeArgs::intern(&[Type::I64, clash()]),
             ));
+            assert_eq!(c.fill_clash(open_infer, pair_skel), None);
             assert_eq!(c.fill_clash(pair_seed, pair_skel), Some(pair_seed));
             assert_eq!(
                 any_seed_key(pair_seed),

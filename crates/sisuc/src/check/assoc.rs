@@ -607,17 +607,23 @@ impl Checker<'_> {
     }
 }
 
-/// Normalizes concrete `ty` using disjoint checker fields so callers may borrow `self.table`.
-pub(super) fn normalize_concrete_with(
+/// Normalizes `ty` for unification using disjoint checker fields so callers may borrow
+/// `self.table`. Concrete `Assoc` types normalize strictly; open `Assoc` types normalize only when
+/// their conformance already resolves them to a different type without stalling.
+pub(super) fn normalize_unify_with(
     conformances: &crate::tir::Conformances,
     loops: &std::cell::RefCell<super::StuckChoices>,
     ty: Type,
 ) -> Option<Type> {
-    if !ty.has_assoc() || ty.holds_infer() {
+    if !ty.has_assoc() {
         return None;
     }
     let mut stuck = Vec::new();
-    let normal = normalize_failing(conformances, ty, None, &mut stuck);
+    let normal = if ty.holds_infer() {
+        normalize_open_noting(conformances, ty, &mut stuck).filter(|&done| done != ty)
+    } else {
+        normalize_failing(conformances, ty, None, &mut stuck)
+    };
     record_stuck_in(loops, stuck);
     normal
 }

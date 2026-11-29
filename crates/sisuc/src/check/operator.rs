@@ -84,13 +84,21 @@ impl Checker<'_> {
         }
         // A failed operand keeps its type for the checks below, as a valid one does.
         match &mut checked {
-            Ok(value) => value.ty = self.table.resolve(value.ty),
-            Err(failed) => failed.ty = failed.ty.map(|ty| self.table.resolve(ty)),
+            Ok(value) => value.ty = self.normalize_concrete(self.table.resolve(value.ty)),
+            Err(failed) => {
+                failed.ty = failed
+                    .ty
+                    .map(|ty| self.normalize_concrete(self.table.resolve(ty)));
+            }
         }
         if let Some(ty) = type_of(&checked)
-            && matches!(ty.kind(), TypeKind::Infer(_))
+            && (matches!(ty.kind(), TypeKind::Infer(_))
+                || (ty.has_assoc() && self.table.holds_local(ty)))
         {
-            let number = (expected.ty().map(payload))
+            let open_assoc = ty.has_assoc();
+            let number = (!open_assoc)
+                .then(|| expected.ty().map(payload))
+                .flatten()
                 .filter(|&t| matches!(t, Type::I64 | Type::U8 | Type::F64));
             // The operand of `-(-x)` already waits with the check of its own `-`.
             let negation = matches!(
@@ -111,7 +119,7 @@ impl Checker<'_> {
             } else if self.table.first_conflict_in(ty).is_some() {
                 return Err(Poisoned::untyped(self.proof(span))); // proof: quiet reader after conflict
             } else {
-                let ty = if self.table.default_open(ty) == Type::I64 {
+                let ty = if !open_assoc && self.table.default_open(ty) == Type::I64 {
                     if !negation {
                         self.table.negation(ty, span);
                     }
@@ -725,7 +733,7 @@ impl Checker<'_> {
             }
         }
         let own: Vec<Option<Type>> = (checked.iter())
-            .map(|c| type_of(c).map(|ty| self.table.resolve(ty)))
+            .map(|c| type_of(c).map(|ty| self.normalize_concrete(self.table.resolve(ty))))
             .map(|ty| ty.filter(|ty| !ty.holds_infer()))
             .collect();
         // An untyped operand is left out of the join. The others join, so that a nested join in
@@ -833,9 +841,11 @@ impl Checker<'_> {
         // `mk() + mk()` is a number, as `1 + 1` is. An open `Any` local stays open so a later
         // `string` or `f64` use settles it (`finish_deferred_ops` checks it and lowers `+`).
         // A comparison keeps an open `Any` open so it reports E0050 below instead of `i64`.
+        let open_assoc = ty.has_assoc() && self.table.holds_local(ty);
         let ty = if arithmetic
-            && matches!(ty.kind(), TypeKind::Infer(_))
-            && self.table.default_open(ty) != Type::I64
+            && (open_assoc
+                || (matches!(ty.kind(), TypeKind::Infer(_))
+                    && self.table.default_open(ty) != Type::I64))
         {
             if self.table.holds_local(ty) {
                 self.table_state.deferred_ops.push(DeferredOp::Binary {
@@ -857,9 +867,13 @@ impl Checker<'_> {
             ty
         };
         if arithmetic {
-            let closed = self.table.default_open(ty);
+            let closed = self.normalize_concrete(self.table.default_open(ty));
             // A shape that no number has is the mistake, whatever its open parts are.
-            if !matches!(closed.kind(), TypeKind::Infer(_)) && !operator.takes().contains(&closed) {
+            let open_closed = closed.has_assoc() && self.table.holds_local(closed);
+            if !open_closed
+                && !matches!(closed.kind(), TypeKind::Infer(_))
+                && !operator.takes().contains(&closed)
+            {
                 // `u8? + u8?`: the joined type is the mistake, at each operand of that type
                 // alone. A `1` beside an `i64?` is no mistake.
                 let own: Vec<Option<Type>> = (checked.iter())
@@ -867,7 +881,7 @@ impl Checker<'_> {
                         Ok(tir::Expr {
                             kind: tir::ExprKind::Wrap(inner),
                             ..
-                        }) => self.table.default_open(inner.ty),
+                        }) => self.normalize_concrete(self.table.default_open(inner.ty)),
                         _ => closed,
                     })
                     .map(Some)
@@ -912,7 +926,7 @@ impl Checker<'_> {
             return (checked, None, true);
         }
         // The operand of the joined type lacks the operator: `a < Some(a)` gives `T?`.
-        let ty_open = self.table.default_open(ty);
+        let ty_open = self.normalize_concrete(self.table.default_open(ty));
         let at = (0..own.len())
             .find(|&i| own[i] == Some(ty))
             .or_else(|| (0..pre_pick.len()).find(|&i| pre_pick[i] == Some(ty_open)))

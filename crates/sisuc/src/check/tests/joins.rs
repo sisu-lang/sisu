@@ -3470,6 +3470,16 @@ const MULTI_DEPTH_ANY_ROWS: &[(&str, &str, &str)] = &[
         "let b: any I<any J> = B<any J>(v: C())\nlet x = if c { [[[mk(C())], None]] } else { [[[b]], None] }",
         "[[[any I<any J>]?]?]",
     ),
+    (
+        "nested pair recurses into any I<u8> argument in fill_clash",
+        "let u: u8 = 1\nlet j: any J = C()\nlet iu8_opt: any I<u8?> = mk(None)\nlet x = if c { Some(Some(Pair(a: mk(u), b: j))) } else if d { Some(Some(Pair(a: iu8_opt, b: C()))) } else if c { Some(None) } else { None }",
+        "Pair<any I<u8?>, any J>??",
+    ),
+    (
+        "nested pair merges compatible seeds in one any_seed_key bucket",
+        "let u: u8 = 1\nlet j: any J = C()\nlet x = if c { Some(Some(Pair(a: mk(u), b: j))) } else if d { Some(Some(Pair(a: mk(None), b: j))) } else if c { Some(Some(Pair(a: mk(None), b: C()))) } else { None }",
+        "Pair<any I<u8?>, any J>??",
+    ),
 ];
 
 #[test]

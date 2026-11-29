@@ -101,6 +101,12 @@ pub(super) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
     }
 }
 
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub(crate) fn test_infer_type(id: u32) -> Type {
+    Type::intern(TypeKind::Infer(InferId(id)))
+}
+
 /// What `rebuild` makes of an open variable.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Open {
@@ -1869,9 +1875,7 @@ impl Table {
     fn normalize_assoc_side(&self, ty: Type, normalize: &impl Fn(Type) -> Option<Type>) -> Type {
         if matches!(ty.kind(), TypeKind::Assoc(..)) {
             let resolved = self.resolve(ty);
-            if !resolved.holds_infer()
-                && let Some(normal) = normalize(resolved)
-            {
+            if let Some(normal) = normalize(resolved) {
                 return self.shallow(normal);
             }
         }
@@ -3133,7 +3137,7 @@ impl Checker<'_> {
         at: Span,
     ) -> Result<(), Option<UseConflict>> {
         let ready = self.table.unify_use_normalizing(a, b, at, |ty| {
-            super::assoc::normalize_concrete_with(&self.conformances, &self.loops, ty)
+            super::assoc::normalize_unify_with(&self.conformances, &self.loops, ty)
         })?;
         for waiting in ready {
             self.report_waiting(waiting);
@@ -3149,7 +3153,7 @@ impl Checker<'_> {
         if self
             .table
             .unify_use_normalizing(a, b, at, |ty| {
-                super::assoc::normalize_concrete_with(&self.conformances, &self.loops, ty)
+                super::assoc::normalize_unify_with(&self.conformances, &self.loops, ty)
             })
             .is_err()
             || !self.ready_bounds_hold(snapshot)
@@ -6026,5 +6030,25 @@ mod tests {
             table.closed_int_literal(local).map(|c| c.span),
             Some(at(20))
         );
+    }
+
+    #[test]
+    fn written_walk_types_should_keep_open_flag_after_later_concrete_type() {
+        // GIVEN a reported open `Kind::Any` variable followed by concrete `Type::I64`
+        let mut table = Table::default();
+        let open = table.fresh(Kind::Any, at(0));
+        table.mark_reported(open);
+        let mut types = [open, Type::I64];
+
+        // WHEN `Written::walk_types` walks both types
+        let written = Written::walk_types(&mut table, &mut |each| {
+            for ty in &mut types {
+                each(ty);
+            }
+        });
+
+        // THEN `written.open` stays `true` and no duplicate unsettled error is queued
+        assert!(written.open);
+        assert_eq!(written.unsettled.len(), 0);
     }
 }

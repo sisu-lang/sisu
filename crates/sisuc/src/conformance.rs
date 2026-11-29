@@ -3028,4 +3028,56 @@ mod tests {
             &mut held
         ));
     }
+
+    #[test]
+    fn normalize_should_reject_unmatched_open_infer_base_unless_keep_infer() {
+        // GIVEN a specialized conformance `Wrap<i64>: Has` and an open `Wrap<?infer>.Item`
+        let mut all = Conformances::default();
+        let wrap_i64 = structure(0, &[Type::I64]);
+        all.add(
+            InterfaceId(0),
+            Conformance {
+                type_params: 0,
+                target: wrap_i64,
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(Type::I64)],
+                bounds: Vec::new(),
+            },
+        );
+        let open_infer = crate::check::test_infer_type(0);
+        let wrap_open_item = Type::intern(TypeKind::Assoc(
+            structure(0, &[open_infer]),
+            InterfaceId(0),
+            TypeArgs::NONE,
+            0,
+        ));
+
+        // WHEN `normalize` and `normalize_open_noting` resolve `Wrap<?infer>.Item`
+        // THEN `normalize` returns `None`, while `normalize_open_noting` keeps it
+        assert_eq!(normalize(&all, wrap_open_item), None);
+        let mut stuck = Vec::new();
+        assert_eq!(
+            normalize_open_noting(&all, wrap_open_item, &mut stuck),
+            Some(wrap_open_item)
+        );
+        assert_eq!(stuck, Vec::new());
+    }
+
+    #[test]
+    fn normalize_open_noting_should_return_none_for_non_conforming_concrete_struct() {
+        // GIVEN an empty conformance map and concrete `NoHas.Item`
+        let all = Conformances::default();
+        let no_has_item = Type::intern(TypeKind::Assoc(
+            structure(99, &[]),
+            InterfaceId(0),
+            TypeArgs::NONE,
+            0,
+        ));
+        let mut stuck = Vec::new();
+
+        // WHEN `normalize_open_noting` walks `NoHas.Item`
+        // THEN it returns `None` instead of keeping an unnormalized concrete `Assoc`
+        assert_eq!(normalize_open_noting(&all, no_has_item, &mut stuck), None);
+    }
 }

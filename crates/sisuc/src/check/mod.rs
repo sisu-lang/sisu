@@ -18,6 +18,8 @@ mod expr;
 mod extend;
 mod generic;
 mod infer;
+#[cfg(test)]
+pub(crate) use infer::test_infer_type;
 mod interface;
 mod join;
 mod member;
@@ -2993,7 +2995,7 @@ impl Checker<'_> {
                 && got != want
                 && got != Type::NEVER
                 && got != Type::UNIT
-                && got.holds_infer()
+                && (got.holds_infer() || got.has_assoc())
                 && let Some(steps) = c.conversion_at(got, want, value_span(&f.body))
             {
                 if let Ok(done) = &mut body {
@@ -3018,7 +3020,8 @@ impl Checker<'_> {
             }
             if let Some(want) = ret
                 && let TypeKind::Optional(payload) = want.kind()
-                && block_type(&body).map(|ty| c.table.resolve(ty)) == Some(payload)
+                && block_type(&body).map(|ty| c.normalize_concrete(c.table.resolve(ty)))
+                    == Some(payload)
             {
                 // A `unit` body is a value of a `unit?` function only when it ends in one: a
                 // valueless `if` is E0043, and an empty body or an `if` without an `else` gets
@@ -3050,7 +3053,10 @@ impl Checker<'_> {
                 .ok()
                 .and_then(|b| b.value.as_deref())
                 .and_then(|v| c.raw_expr_type(v));
-            match (ret, block_type(&body).or(misfit)) {
+            let got = block_type(&body)
+                .or(misfit)
+                .map(|ty| c.normalize_concrete(c.table.resolve(ty)));
+            match (ret, got) {
                 (Some(want), Some(got))
                     if want != Type::UNIT && got != Type::NEVER && got != want =>
                 {
