@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 use super::interface::Bound;
 use super::{Checker, Definition, DiagnosticKind, Holder, Symbol, built_in_type};
 use crate::ast;
-use crate::conformance::{Cause, Stuck, normalize_failing};
+use crate::conformance::{Cause, Stuck, normalize_failing, normalize_open_noting};
 use crate::diagnostic::{CannotExtendForm, UnknownForm, WideKind};
 use crate::source::Span;
 use crate::tir::{FuncId, InterfaceId, Type, TypeArgs, TypeKind};
@@ -82,6 +82,22 @@ impl Checker<'_> {
     fn normalized(&self, ty: Type, failed: Option<Type>) -> Option<Type> {
         let mut stuck = Vec::new();
         let normal = normalize_failing(&self.conformances, ty, failed, &mut stuck);
+        self.record_stuck(stuck);
+        normal
+    }
+
+    /// `normalize` keeping `Assoc` on `Infer` bases intact.
+    pub(super) fn normalize_open(&self, ty: Type) -> Option<Type> {
+        if !ty.has_assoc() {
+            return Some(ty);
+        }
+        let mut stuck = Vec::new();
+        let normal = normalize_open_noting(&self.conformances, ty, &mut stuck);
+        self.record_stuck(stuck);
+        normal
+    }
+
+    fn record_stuck(&self, stuck: Vec<Stuck>) {
         if !stuck.is_empty() {
             let mut known = self.loops.borrow_mut();
             for Stuck {
@@ -95,7 +111,6 @@ impl Checker<'_> {
                 known.entry((interface, index, k)).or_insert((assoc, cause));
             }
         }
-        normal
     }
 
     /// `ty` with `args` for its type parameters, as `Type::subst`, and then each associated type
@@ -105,6 +120,17 @@ impl Checker<'_> {
         let (substituted, assoc) = ty.subst_noting_assoc(args);
         if assoc {
             self.normalized(substituted, None)
+        } else {
+            Some(substituted)
+        }
+    }
+
+    /// Like `subst`, but keeps `Assoc` nodes on open `Infer` bases for open-call returns and
+    /// checks.
+    pub(super) fn subst_open(&self, ty: Type, args: &[Type]) -> Option<Type> {
+        let (substituted, assoc) = ty.subst_noting_assoc(args);
+        if assoc {
+            self.normalize_open(substituted)
         } else {
             Some(substituted)
         }

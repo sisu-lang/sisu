@@ -3262,26 +3262,19 @@ impl Checker<'_> {
         let _ = self.check_or_wait(Check::Arguments { bound, this, ats });
     }
 
-    /// Checks that `ty`, written at `at`, conforms to the interface of `bound`, as the bound of a
-    /// type parameter would need. When every conformance is not yet known, the check waits.
-    pub(super) fn check_conforms(
-        &mut self,
-        at: Span,
-        ty: Type,
-        bound: Bound,
-        base: Span,
-    ) -> Result<(), Reported> {
-        self.check_or_wait(Check::Conforms {
-            ty,
-            bound,
-            at,
-            base,
-        })
-    }
-
     /// Queues `check` while the conformances are not yet known, and else runs it. `Ok` when it
     /// holds, or waits; else the token of a report.
     pub(super) fn check_or_wait(&mut self, check: Check) -> Result<(), Reported> {
+        self.check_or_wait_in_call(check, None)
+    }
+
+    /// `check_or_wait`, tagging any deferred `BoundObligation` with `call` so settling an open
+    /// form can mark it stale.
+    pub(super) fn check_or_wait_in_call(
+        &mut self,
+        check: Check,
+        call: Option<Span>,
+    ) -> Result<(), Reported> {
         let scope = self.pending_bounds.is_some().then(|| self.scope());
         if let (Some(scope), Some(pending)) = (scope, &mut self.pending_bounds) {
             pending.push(PendingBound {
@@ -3291,12 +3284,20 @@ impl Checker<'_> {
             });
             return Ok(());
         }
-        self.check_now(&check)
+        self.check_now(&check, call)
     }
 
     /// Queues a `BoundObligation` when `on` or `bound.args` (substituted with `with`) still holds
     /// an open inference variable. Returns `true` if deferred.
-    fn defer_open_bound(&mut self, at: Span, on: Type, bound: Bound, with: &[Type]) -> bool {
+    fn defer_open_bound(
+        &mut self,
+        at: Span,
+        on: Type,
+        bound: Bound,
+        with: &[Type],
+        call: Option<Span>,
+        implied: Option<Span>,
+    ) -> bool {
         let on = self.table.resolve(on);
         let with_resolved: Vec<Type> = with.iter().map(|&t| self.table.resolve(t)).collect();
         let bound_args = self.subst_args(bound.args, &with_resolved);
@@ -3316,8 +3317,9 @@ impl Checker<'_> {
                 bound,
                 on,
                 with: with_resolved,
-                call: None,
+                call,
                 need_method: None,
+                implied,
             });
         let snapshot = self.table.snapshot();
         self.table.obligation(wait_on, id);
@@ -3327,9 +3329,9 @@ impl Checker<'_> {
 
     /// Runs `check`. `Ok` when it holds, else the token of a report: a failed check of arguments
     /// is reported and keeps no type to make unknown, so it counts as held.
-    fn check_now(&mut self, check: &Check) -> Result<(), Reported> {
+    fn check_now(&mut self, check: &Check, call: Option<Span>) -> Result<(), Reported> {
         match check {
-            Check::Applied { ty, ats } => self.check_applied_now(*ty, ats),
+            Check::Applied { ty, ats } => self.check_applied_now(*ty, ats, call),
             Check::Arguments { bound, this, ats } => {
                 // The bounds of the interface lead with `Self`'s own, which this does not check.
                 let bounds = self.interfaces[bound.interface.0].bounds.clone();
@@ -3337,7 +3339,7 @@ impl Checker<'_> {
                 with.extend_from_slice(bound.args.get());
                 for (k, bounds) in bounds.iter().enumerate().skip(1) {
                     for &b in &bounds.list {
-                        if !self.defer_open_bound(ats[k - 1], with[k], b, &with) {
+                        if !self.defer_open_bound(ats[k - 1], with[k], b, &with, call, None) {
                             let _ = self.check_bound(ats[k - 1], with[k], b, &with);
                         }
                     }
@@ -3350,7 +3352,7 @@ impl Checker<'_> {
                 at,
                 base,
             } => {
-                if self.defer_open_bound(*at, *ty, *bound, &[]) {
+                if self.defer_open_bound(*at, *ty, *bound, &[], call, Some(*base)) {
                     Ok(())
                 } else {
                     self.check_bound_of(*at, *ty, *bound, &[], None, Some(*base))
@@ -3363,7 +3365,12 @@ impl Checker<'_> {
         }
     }
 
-    fn check_applied_now(&mut self, ty: Type, ats: &[Span]) -> Result<(), Reported> {
+    fn check_applied_now(
+        &mut self,
+        ty: Type,
+        ats: &[Span],
+        call: Option<Span>,
+    ) -> Result<(), Reported> {
         let (bounds, args) = match ty.kind() {
             TypeKind::Class(id, args) => (self.classes[id.0].bounds.clone(), args),
             TypeKind::Struct(id, args) => (self.structs[id.0].bounds.clone(), args),
@@ -3373,7 +3380,7 @@ impl Checker<'_> {
         let mut holds = Ok(());
         for (k, bounds) in bounds.iter().enumerate() {
             for &bound in &bounds.list {
-                if self.defer_open_bound(ats[k], args.get()[k], bound, args.get()) {
+                if self.defer_open_bound(ats[k], args.get()[k], bound, args.get(), call, None) {
                     continue;
                 }
                 let held = self.check_bound(ats[k], args.get()[k], bound, args.get());
@@ -3469,7 +3476,7 @@ impl Checker<'_> {
                     let Some(check) = taken else {
                         continue;
                     };
-                    if checker.check_now(&check.check).is_err()
+                    if checker.check_now(&check.check, None).is_err()
                         && let Some(place) = check.place
                     {
                         checker.make_unknown(place);

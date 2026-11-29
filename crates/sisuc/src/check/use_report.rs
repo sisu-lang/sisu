@@ -783,6 +783,8 @@ mod tests {
         }
 
         fn each_root_mut(&mut self, _f: &mut impl FnMut(&mut tir::Expr)) {}
+
+        fn each_type_mut(&mut self, _f: &mut impl FnMut(&mut Type)) {}
     }
 
     #[test]

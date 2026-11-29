@@ -1014,6 +1014,27 @@ pub(crate) fn normalize_noting(
     normalize_failing(conformances, ty, None, stuck)
 }
 
+/// `normalize_noting`, keeping `Assoc` nodes whose base is an open `Infer` variable.
+pub(crate) fn normalize_open_noting(
+    conformances: &Conformances,
+    ty: Type,
+    stuck: &mut Vec<Stuck>,
+) -> Option<Type> {
+    if !ty.has_assoc() {
+        return Some(ty);
+    }
+    Normalizer {
+        conformances,
+        memo: FxHashMap::default(),
+        active: FxHashMap::default(),
+        start: None,
+        failed: None,
+        keep_infer: true,
+        stuck,
+    }
+    .walk(ty)
+}
+
 /// `normalize_noting`, with `failed` in place of each associated type that has no type and holds
 /// no hole. An associated type that holds a hole stays unknown: a later binding can change it.
 pub(crate) fn normalize_failing(
@@ -1031,6 +1052,7 @@ pub(crate) fn normalize_failing(
         active: FxHashMap::default(),
         start: None,
         failed,
+        keep_infer: false,
         stuck,
     }
     .walk(ty)
@@ -1047,6 +1069,8 @@ struct Normalizer<'a> {
     start: Option<Type>,
     /// The type in place of an associated type that has no type and holds no hole, if any.
     failed: Option<Type>,
+    /// Whether `Assoc` on an `Infer` base stays unnormalized instead of returning `None`.
+    keep_infer: bool,
     stuck: &'a mut Vec<Stuck>,
 }
 
@@ -1090,14 +1114,16 @@ impl Normalizer<'_> {
     ) -> Option<Type> {
         let base = self.walk(base)?;
         let args = self.all(args)?;
+        let assoc = Type::intern(TypeKind::Assoc(base, interface, args, k));
         match base.kind() {
             TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => {
-                self.choice(Type::intern(TypeKind::Assoc(base, interface, args, k)))
+                self.choice(assoc).or_else(|| {
+                    (self.keep_infer && self.stuck.is_empty() && base.holds_infer())
+                        .then_some(assoc)
+                })
             }
-            TypeKind::Param(..) | TypeKind::Assoc(..) => {
-                Some(Type::intern(TypeKind::Assoc(base, interface, args, k)))
-            }
-            _ => None,
+            TypeKind::Param(..) | TypeKind::Assoc(..) => Some(assoc),
+            _ => (self.keep_infer && base.holds_infer()).then_some(assoc),
         }
     }
 

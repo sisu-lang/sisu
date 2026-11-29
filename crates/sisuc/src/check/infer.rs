@@ -804,6 +804,11 @@ impl Table {
         known
     }
 
+    /// The open call at `at`, if any.
+    pub(super) fn open_at_span(&self, at: Span) -> Option<OpenCall> {
+        self.open_spans.get(&at).copied().map(OpenCall)
+    }
+
     /// Drops the open form of the call at `at`: the call is closed only.
     pub(super) fn forget_open(&mut self, at: Span) {
         let was = self.open_spans.remove(&at);
@@ -2675,6 +2680,8 @@ pub(super) struct Written {
     pub(super) unsettled: Vec<Unsettled>,
     /// A type still holds an inference variable.
     pub(super) open: bool,
+    /// A visited type holds an associated type (`TypeKind::Assoc`).
+    pub(super) has_assoc: bool,
     /// The types that `settle` has walked.
     seen: FxHashSet<Type>,
 }
@@ -2711,11 +2718,11 @@ impl Written {
 
     /// Puts the type of each variable in `ty` in its place: the pass after `settle`.
     fn put(&mut self, table: &Table, ty: &mut Type) {
-        if !ty.holds_infer() {
-            return;
+        if ty.holds_infer() {
+            *ty = table.resolve(*ty);
+            self.open |= ty.holds_infer();
         }
-        *ty = table.resolve(*ty);
-        self.open |= ty.holds_infer();
+        self.has_assoc |= ty.has_assoc();
     }
 
     /// The two passes over what `walk` visits, each type once for each pass.
@@ -2736,6 +2743,8 @@ pub(super) trait WriteBack {
     fn write_back_all(&mut self, table: &mut Table) -> Written;
     /// Calls `f` on each expression at the top of the result.
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr));
+    /// Calls `f` on each type in the result.
+    fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type));
     /// Whether the result kept its checked TIR tree (so held arguments can be put back into it).
     fn is_ok(&self) -> bool {
         true
@@ -2769,6 +2778,10 @@ impl WriteBack for tir::Expr {
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
         f(self);
     }
+
+    fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
+        tir::Expr::each_type_mut(self, f);
+    }
 }
 
 impl WriteBack for tir::Function {
@@ -2782,6 +2795,10 @@ impl WriteBack for tir::Function {
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
         self.body.each_expr_mut(f);
     }
+
+    fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
+        tir::Function::each_type_mut(self, f);
+    }
 }
 
 impl<T: WriteBack> WriteBack for Option<T> {
@@ -2793,6 +2810,12 @@ impl<T: WriteBack> WriteBack for Option<T> {
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
         if let Some(inner) = self {
             inner.each_root_mut(f);
+        }
+    }
+
+    fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
+        if let Some(inner) = self {
+            inner.each_type_mut(f);
         }
     }
 
@@ -2820,6 +2843,20 @@ impl WriteBack for Result<tir::Expr, Poisoned> {
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
         if let Ok(expr) = self {
             f(expr);
+        }
+    }
+
+    fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
+        match self {
+            Ok(expr) => expr.each_type_mut(f),
+            Err(poisoned) => {
+                if let Some(ty) = &mut poisoned.ty {
+                    f(ty);
+                }
+                if let Some(misfit) = &mut poisoned.found {
+                    f(&mut misfit.ty);
+                }
+            }
         }
     }
 
@@ -2899,11 +2936,12 @@ impl Checker<'_> {
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return;
         }
-        let (at, bound, on, need_method) = (
+        let (at, bound, on, need_method, implied) = (
             obligation.at,
             obligation.bound,
             obligation.on,
             obligation.need_method,
+            obligation.implied,
         );
         let with: Vec<Type> = (obligation.with.iter())
             .map(|&t| self.table.resolve(t))
@@ -2916,9 +2954,14 @@ impl Checker<'_> {
             return;
         }
         let ty = self.table.resolve(on);
+        let ty = if ty.has_assoc() {
+            self.normalize(ty).unwrap_or(ty)
+        } else {
+            ty
+        };
         let need = need_method.map(|method| self.block_need(method.as_str(), ty));
         // A bound that fails is reported here; the call keeps its type.
-        let _ = self.check_bound_of(at, ty, bound, &with, need, None);
+        let _ = self.check_bound_of(at, ty, bound, &with, need, implied);
     }
 
     /// Checks each obligation that still waits when the function ends, with each open `Int` as
@@ -2929,13 +2972,22 @@ impl Checker<'_> {
             let Some(obligation) = self.table_state.obligations.get(id.0) else {
                 continue;
             };
-            let (at, bound, need_method) =
-                (obligation.at, obligation.bound, obligation.need_method);
+            let (at, bound, need_method, implied) = (
+                obligation.at,
+                obligation.bound,
+                obligation.need_method,
+                obligation.implied,
+            );
             let stale = obligation.call.is_some_and(|call| self.table.settled(call));
             let ty = self.table.default_open(obligation.on);
             if stale || ty.holds_infer() || self.table.reported_open(obligation.on) {
                 continue;
             }
+            let ty = if ty.has_assoc() {
+                self.normalize(ty).unwrap_or(ty)
+            } else {
+                ty
+            };
             let with: Vec<Type> = (obligation.with.iter())
                 .map(|&t| self.table.default_open(t))
                 .collect();
@@ -2943,7 +2995,7 @@ impl Checker<'_> {
                 continue;
             }
             let need = need_method.map(|method| self.block_need(method.as_str(), ty));
-            let _ = self.check_bound_of(at, ty, bound, &with, need, None);
+            let _ = self.check_bound_of(at, ty, bound, &with, need, implied);
         }
     }
 
@@ -3004,6 +3056,12 @@ impl Checker<'_> {
             .map(|&t| self.table.resolve(t))
             .collect();
         let (on, bound) = (obligation.on, obligation.bound);
+        let on = self.table.resolve(on);
+        let on = if on.has_assoc() {
+            self.normalize(on).unwrap_or(on)
+        } else {
+            on
+        };
         self.bound_breaks(on, bound, &with)
     }
 

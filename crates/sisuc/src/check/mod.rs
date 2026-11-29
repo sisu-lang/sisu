@@ -1829,21 +1829,7 @@ impl<'src> Checker<'src> {
             for unsettled in table.drain_unsettled_locals() {
                 let _reported = self.report_unsettled(unsettled);
             }
-            // The warnings read the shown types after the table is gone. Run after
-            // `drain_unsettled_locals` so `dbg(v)` / `print(v)` cannot mark an unsettled open
-            // local as reported before `drain_unsettled_locals` sees it.
-            let (dbg, read) = (
-                &mut self.dbg_shown[shown_from.0..],
-                &mut self.read_shown[shown_from.1..],
-            );
-            Written::walk_types(&mut table, &mut |each| {
-                for shown in dbg.iter_mut() {
-                    each(&mut shown.1);
-                }
-                for shown in read.iter_mut() {
-                    each(&mut shown.1);
-                }
-            });
+            self.normalize_table_outputs(&mut table, &mut result, written.has_assoc, shown_from);
             self.flush_open_uses(&table);
             if !deferred_formats.is_empty() {
                 self.finish_deferred_formats(&table, deferred_formats, |walk| {
@@ -1881,6 +1867,59 @@ impl<'src> Checker<'src> {
         self.flush_use_conflicts();
         self.table_state = outer_state;
         result
+    }
+
+    fn normalize_table_outputs<R: WriteBack>(
+        &mut self,
+        table: &mut infer::Table,
+        result: &mut R,
+        written_has_assoc: bool,
+        shown_from: (usize, usize),
+    ) {
+        // The warnings read the shown types after the table is gone. Run after
+        // `drain_unsettled_locals` so `dbg(v)` / `print(v)` cannot mark an unsettled open
+        // local as reported before `drain_unsettled_locals` sees it.
+        let shown_written = {
+            let (dbg, read) = (
+                &mut self.dbg_shown[shown_from.0..],
+                &mut self.read_shown[shown_from.1..],
+            );
+            Written::walk_types(table, &mut |each| {
+                for shown in dbg.iter_mut() {
+                    each(&mut shown.1);
+                }
+                for shown in read.iter_mut() {
+                    each(&mut shown.1);
+                }
+            })
+        };
+        if written_has_assoc {
+            result.each_type_mut(&mut |ty| {
+                if ty.has_assoc()
+                    && let Some(normal) = self.normalize(*ty)
+                {
+                    *ty = normal;
+                }
+            });
+        }
+        if shown_written.has_assoc {
+            for i in shown_from.0..self.dbg_shown.len() {
+                let ty = self.dbg_shown[i].1;
+                if ty.has_assoc()
+                    && let Some(normal) = self.normalize(ty)
+                {
+                    self.dbg_shown[i].1 = normal;
+                }
+            }
+            for i in shown_from.1..self.read_shown.len() {
+                let ty = self.read_shown[i].1;
+                if ty.has_assoc()
+                    && let Some(normal) = self.normalize(ty)
+                {
+                    self.read_shown[i].1 = normal;
+                }
+            }
+        }
     }
 
     /// The type that `checked`, a failed generic call, found for its result and could not meet

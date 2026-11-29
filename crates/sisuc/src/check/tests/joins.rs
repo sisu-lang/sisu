@@ -13,6 +13,8 @@ impl<R> WriteBack for Nothing<R> {
     }
 
     fn each_root_mut(&mut self, _f: &mut impl FnMut(&mut tir::Expr)) {}
+
+    fn each_type_mut(&mut self, _f: &mut impl FnMut(&mut Type)) {}
 }
 
 /// Runs `f` on a checker over `src`, whose names and interface signatures are collected, inside

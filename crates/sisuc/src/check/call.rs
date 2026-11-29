@@ -1462,6 +1462,7 @@ impl Checker<'_> {
                                 with: with.clone(),
                                 call: None,
                                 need_method: Some(site.name.name),
+                                implied: None,
                             });
                         let wait_on = if on.holds_infer() {
                             on
@@ -1532,6 +1533,7 @@ impl Checker<'_> {
                 params: &params,
                 ret,
                 bounds: &bounds,
+                checks: &[],
                 mut_site: (!muts.is_empty()).then_some(&mut_site),
                 declarer: Declarer::Function(func),
             };
@@ -1754,6 +1756,10 @@ impl Checker<'_> {
                 return Err(Poisoned::new(fixed, reported));
             }
             let params: Vec<_> = fields.iter().map(|(_, ty)| *ty).collect();
+            let alias_checks: &[super::alias::UseCheck] = match through {
+                Some(t) if !quiet => &t.checks,
+                _ => &[],
+            };
             let sig = GenericSig {
                 name: site.name,
                 variant: None,
@@ -1762,6 +1768,7 @@ impl Checker<'_> {
                 params: &params,
                 ret: Some(ret),
                 bounds,
+                checks: alias_checks,
                 mut_site: None,
                 declarer: Declarer::Fields(owner),
             };
@@ -1773,7 +1780,7 @@ impl Checker<'_> {
             let (args, list, ty) = self.generic_call(span, &sig, written, args, site.expected)?;
             // The bounds that the alias's body puts on its parameters, on what they are bound to.
             let held = match through {
-                Some(t) if !quiet => self.use_checks(&t.checks, list, span),
+                Some(t) if !quiet => self.use_checks_in_call(&t.checks, list, span),
                 _ => Ok(()),
             };
             let ty = self.built_type(ty, held, span)?;
@@ -1784,6 +1791,9 @@ impl Checker<'_> {
                 })),
                 (Ok(_), Err(reported)) => Err(Poisoned::untyped(reported)),
                 (Err(failed), held) => {
+                    if self.table.open_at_span(span).is_some() {
+                        self.table.forget_open(span);
+                    }
                     // No argument settles a parameter in a call with a failed part.
                     let written = written_args(site, list.get(), 0);
                     let held = (held.is_ok(), failed.reported());

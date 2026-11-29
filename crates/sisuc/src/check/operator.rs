@@ -363,9 +363,11 @@ impl Checker<'_> {
         let ty = self.join_type(&mut member, None, None)?;
         // The variable of a nested `if` is the type its branches bind it to.
         let snapshot = self.table.snapshot();
+        let bounds = self.body.candidate_bounds.len();
         self.member_converts(&mut member[0], ty, false);
         let ty = self.table.resolve(ty);
         self.table.rollback(snapshot);
+        self.body.candidate_bounds.truncate(bounds);
         Some(self.table.default_open(ty))
     }
 

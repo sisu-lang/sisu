@@ -337,8 +337,10 @@ impl Checker<'_> {
     fn fails(&mut self, site: Site, i: usize, member: &mut JoinMember<'_>, ty: Type) -> bool {
         let target = target(member.at, site.hole, ty);
         let snapshot = self.table.snapshot();
+        let bounds = self.body.candidate_bounds.len();
         let wraps = self.member_converts(member, target, site.fixed == Some(i));
         self.table.rollback(snapshot);
+        self.body.candidate_bounds.truncate(bounds);
         wraps.is_none()
     }
 
@@ -372,8 +374,10 @@ impl Checker<'_> {
             return false;
         }
         let snapshot = self.table.snapshot();
+        let bounds = self.body.candidate_bounds.len();
         let wraps = self.converts_at(e, target);
         self.table.rollback(snapshot);
+        self.body.candidate_bounds.truncate(bounds);
         wraps.is_none()
     }
 
@@ -482,6 +486,7 @@ impl Checker<'_> {
         ty: Type,
     ) -> Type {
         let snapshot = self.table.snapshot();
+        let bounds = self.body.candidate_bounds.len();
         for (i, member) in members.iter_mut().enumerate() {
             let target = target(member.at, hole, ty);
             // The join found that each member converts.
@@ -489,6 +494,7 @@ impl Checker<'_> {
         }
         let settled = self.table.resolve(ty);
         self.table.rollback(snapshot);
+        self.body.candidate_bounds.truncate(bounds);
         settled
     }
 

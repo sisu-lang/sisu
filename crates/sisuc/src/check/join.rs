@@ -19,7 +19,7 @@ use crate::conformance::ensure_stack;
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeArgs, TypeKind};
-use crate::types::MARK_INDEX;
+use crate::types::{HOLE_INDEX, MARK_INDEX};
 
 #[cfg(test)]
 thread_local! {
@@ -294,6 +294,7 @@ impl Checker<'_> {
                         }
                     });
                     let ty = self.table.resolve(ty);
+                    let ty = self.normalize_open(ty).unwrap_or(ty);
                     let result = match left_out {
                         Some(reported) if left_some && required.is_none() => {
                             Err(Poisoned::typed(as_optional(ty), reported))
@@ -833,13 +834,54 @@ impl Checker<'_> {
         // `[[[1, None], None], None]`, need a `?` at each: the merge of all the leaves has them.
         // Without it, the open top of the first member decides, by the order of its leaves.
         if optionals > 1
-            && let Some(merged) = (found.iter().map(|&(around, ..)| Some(around)))
-                .reduce(|merged, around| self.merge(merged?, around?))
-                .flatten()
+            && let Some(first) = found.first().map(|&(around, ..)| around)
         {
-            add(self, merged);
+            let mut clashed = false;
+            let skeleton = found[1..].iter().fold(first, |acc, &(around, ..)| {
+                self.merge_skeleton(acc, around, &mut clashed)
+            });
+            if clashed {
+                self.add_clashed_candidates(
+                    found.iter().map(|&(around, ..)| around),
+                    skeleton,
+                    &mut |filled| add(self, filled),
+                );
+            } else {
+                add(self, skeleton);
+            }
         }
         candidates
+    }
+
+    /// Groups conflicting `any`-bearing candidate types by shape and fills `clash()` holes in
+    /// `skeleton` with each merged seed.
+    fn add_clashed_candidates(
+        &self,
+        arounds: impl Iterator<Item = Type>,
+        skeleton: Type,
+        add: &mut impl FnMut(Type),
+    ) {
+        let mut grouped: FxHashMap<Type, Type> = FxHashMap::default();
+        for around in arounds {
+            let resolved = self.table.resolve(around);
+            if !resolved.holds_any() {
+                continue;
+            }
+            let key = any_seed_key(resolved);
+            grouped
+                .entry(key)
+                .and_modify(|existing| {
+                    if let Some(merged) = self.merge(*existing, resolved) {
+                        *existing = merged;
+                    }
+                })
+                .or_insert(resolved);
+        }
+        for seed in grouped.into_values() {
+            if let Some(filled) = self.fill_clash(seed, skeleton) {
+                add(filled);
+            }
+        }
     }
 
     /// Collects the candidate leaves of `member` and whether index 0 is the member's own top.
@@ -879,37 +921,126 @@ impl Checker<'_> {
     /// The type that has each `?` of `a` and of `b`, at the same positions, or `None` when their
     /// shapes differ. An open variable takes the shape of the other side. It binds nothing.
     fn merge(&self, a: Type, b: Type) -> Option<Type> {
+        let mut clashed = false;
+        let ty = self.merge_skeleton(a, b, &mut clashed);
+        (!clashed).then_some(ty)
+    }
+
+    /// Like `merge`, but replaces differing concrete or interface heads with `clash()` and sets
+    /// `clashed` instead of returning `None`.
+    fn merge_skeleton(&self, a: Type, b: Type, clashed: &mut bool) -> Type {
         let (a, b) = (self.table.shallow(a), self.table.shallow(b));
         ensure_stack(|| match (a.kind(), b.kind()) {
-            (TypeKind::Infer(_), _) => Some(b),
-            (_, TypeKind::Infer(_)) => Some(a),
+            (TypeKind::Infer(_), _) => b,
+            (_, TypeKind::Infer(_)) => a,
             (TypeKind::Optional(x), TypeKind::Optional(y)) => {
-                Some(Type::optional(self.merge(x, y)?))
+                Type::optional(self.merge_skeleton(x, y, clashed))
             }
-            (TypeKind::Optional(x), _) => Some(Type::optional(self.merge(x, b)?)),
-            (_, TypeKind::Optional(y)) => Some(Type::optional(self.merge(a, y)?)),
-            (TypeKind::Array(x), TypeKind::Array(y)) => Some(Type::array(self.merge(x, y)?)),
+            (TypeKind::Optional(x), _) => Type::optional(self.merge_skeleton(x, b, clashed)),
+            (_, TypeKind::Optional(y)) => Type::optional(self.merge_skeleton(a, y, clashed)),
+            (TypeKind::Array(x), TypeKind::Array(y)) => {
+                Type::array(self.merge_skeleton(x, y, clashed))
+            }
+            (TypeKind::Assoc(bx, iface_a, xs, kx), TypeKind::Assoc(by, iface_b, ys, ky))
+                if iface_a == iface_b && kx == ky =>
+            {
+                Type::intern(TypeKind::Assoc(
+                    self.merge_skeleton(bx, by, clashed),
+                    iface_a,
+                    self.merge_skeleton_args(xs, ys, clashed),
+                    kx,
+                ))
+            }
+            _ if a == b => a,
             // A nominal type of one name merges its type arguments pair by pair, as an array
             // merges its element: `P<?a>` and `P<i64>` are `P<i64>`.
-            (TypeKind::Struct(x, xs), TypeKind::Struct(y, ys)) if x == y => {
-                Some(Type::intern(TypeKind::Struct(x, self.merge_args(xs, ys)?)))
+            (
+                TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..),
+                _,
+            ) => {
+                if let (Some((h1, xs)), Some((h2, ys))) = (nominal(a), nominal(b))
+                    && h1 == h2
+                {
+                    intern_nominal(h1, self.merge_skeleton_args(xs, ys, clashed))
+                } else {
+                    *clashed = true;
+                    clash()
+                }
             }
-            (TypeKind::Enum(x, xs), TypeKind::Enum(y, ys)) if x == y => {
-                Some(Type::intern(TypeKind::Enum(x, self.merge_args(xs, ys)?)))
+            (
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..)
+                | TypeKind::Array(..)
+                | TypeKind::Assoc(..),
+                _,
+            ) => {
+                *clashed = true;
+                clash()
             }
-            (TypeKind::Class(x, xs), TypeKind::Class(y, ys)) if x == y => {
-                Some(Type::intern(TypeKind::Class(x, self.merge_args(xs, ys)?)))
-            }
-            _ => (a == b).then_some(a),
         })
     }
 
-    /// `merge` of each pair of the type arguments `xs` and `ys` of one nominal type.
-    fn merge_args(&self, xs: TypeArgs, ys: TypeArgs) -> Option<TypeArgs> {
-        let merged = (xs.get().iter().zip(ys.get()))
-            .map(|(&x, &y)| self.merge(x, y))
+    /// `merge_skeleton` of each pair of the type arguments `xs` and `ys` of one nominal type.
+    fn merge_skeleton_args(&self, xs: TypeArgs, ys: TypeArgs, clashed: &mut bool) -> TypeArgs {
+        let merged: Vec<_> = (xs.get().iter().zip(ys.get()))
+            .map(|(&x, &y)| self.merge_skeleton(x, y, clashed))
+            .collect();
+        TypeArgs::intern(&merged)
+    }
+
+    /// Fills each `clash()` in `skeleton` with an `any` position from `seed`, preserving nested
+    /// `?` layers and rejecting concrete heads at `clash()`.
+    fn fill_clash(&self, seed: Type, skeleton: Type) -> Option<Type> {
+        let (seed, skeleton) = (self.table.shallow(seed), self.table.shallow(skeleton));
+        ensure_stack(|| match (seed.kind(), skeleton.kind()) {
+            (TypeKind::Optional(x), TypeKind::Optional(y)) => {
+                Some(Type::optional(self.fill_clash(x, y)?))
+            }
+            (TypeKind::Optional(x), _) => Some(Type::optional(self.fill_clash(x, skeleton)?)),
+            (_, TypeKind::Optional(y)) => Some(Type::optional(self.fill_clash(seed, y)?)),
+            (TypeKind::Any(..), _) if skeleton == clash() => Some(seed),
+            _ if skeleton == clash() => None,
+            _ if self.table.is_open_var(seed) && !skeleton.holds_hole() => Some(skeleton),
+            (TypeKind::Array(x), TypeKind::Array(y)) => Some(Type::array(self.fill_clash(x, y)?)),
+            (TypeKind::Assoc(bx, iface_a, xs, kx), TypeKind::Assoc(by, iface_b, ys, ky))
+                if iface_a == iface_b && kx == ky =>
+            {
+                Some(Type::intern(TypeKind::Assoc(
+                    self.fill_clash(bx, by)?,
+                    iface_a,
+                    self.fill_clash_args(xs, ys)?,
+                    kx,
+                )))
+            }
+            (
+                TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..),
+                _,
+            ) => {
+                if let (Some((h1, xs)), Some((h2, ys))) = (nominal(seed), nominal(skeleton))
+                    && h1 == h2
+                {
+                    Some(intern_nominal(h1, self.fill_clash_args(xs, ys)?))
+                } else {
+                    (seed == skeleton).then_some(seed)
+                }
+            }
+            _ => (seed == skeleton).then_some(seed),
+        })
+    }
+
+    /// `fill_clash` of each pair of the type arguments `xs` and `ys`.
+    fn fill_clash_args(&self, xs: TypeArgs, ys: TypeArgs) -> Option<TypeArgs> {
+        let filled = (xs.get().iter().zip(ys.get()))
+            .map(|(&x, &y)| self.fill_clash(x, y))
             .collect::<Option<Vec<_>>>()?;
-        Some(TypeArgs::intern(&merged))
+        Some(TypeArgs::intern(&filled))
     }
 
     /// Whether a leaf of `value`, an argument at `place`, has a part at `hole`: then the argument
@@ -982,13 +1113,27 @@ impl Checker<'_> {
         self.open_target(e, target);
         ensure_stack(|| match self.enter(e, target) {
             Some((part, wrapped)) => {
+                let own = if wrapped { Type::array(part) } else { target };
+                let opened = if matches!(e.kind, ExprKind::Wrap(_))
+                    && self.table.open_at_span(e.span).is_some()
+                    && !self.can_unify(e.ty, own)
+                {
+                    self.open_wrap_if_needed(e, own, WrapWaitMode::Candidate)?;
+                    true
+                } else {
+                    false
+                };
                 let mut wraps = Some(usize::from(wrapped));
                 value_positions(e, &mut |child| {
                     wraps = wraps.and_then(|n| Some(n + self.converts_at(child, part)?));
                 });
-                if wraps.is_some() {
-                    let own = if wrapped { Type::array(part) } else { target };
-                    self.unify(e.ty, own);
+                if wraps.is_some()
+                    && !opened
+                    && !self.unify(e.ty, own)
+                    && matches!(e.kind, ExprKind::Wrap(_))
+                    && self.table.open_at_span(e.span).is_some()
+                {
+                    self.open_wrap_if_needed(e, own, WrapWaitMode::Candidate)?;
                 }
                 wraps
             }
@@ -1025,11 +1170,14 @@ impl Checker<'_> {
         ensure_stack(|| {
             if matches!(e.kind, ExprKind::Wrap(_)) {
                 let mark = self.table.snapshot();
+                let bounds = self.body.candidate_bounds.len();
                 if self.converts_at(e, target).is_some() {
                     self.keep_snapshot(mark);
+                    self.body.candidate_bounds.truncate(bounds);
                     return None;
                 }
                 self.table.rollback(mark);
+                self.body.candidate_bounds.truncate(bounds);
             }
             self.open_target(e, target);
             if let Some((part, _)) = self.enter(e, target) {
@@ -1042,11 +1190,14 @@ impl Checker<'_> {
                 return found;
             }
             let mark = self.table.snapshot();
+            let bounds = self.body.candidate_bounds.len();
             if self.converts_at(e, target).is_some() {
                 self.keep_snapshot(mark);
+                self.body.candidate_bounds.truncate(bounds);
                 return None;
             }
             self.table.rollback(mark);
+            self.body.candidate_bounds.truncate(bounds);
             Some((e.span, self.table.resolve(target), self.table.resolve(e.ty)))
         })
     }
@@ -1135,13 +1286,29 @@ impl Checker<'_> {
         self.open_target_at(e, target, at);
         ensure_stack(|| match self.enter(e, target) {
             Some((part, wrapped)) => {
+                let own = if wrapped { Type::array(part) } else { target };
+                let opened = if matches!(e.kind, ExprKind::Wrap(_))
+                    && self.table.open_at_span(e.span).is_some()
+                    && !self.can_unify(e.ty, own)
+                {
+                    self.open_wrap_if_needed(e, own, WrapWaitMode::Settle)
+                        .unwrap_or(false)
+                } else {
+                    false
+                };
                 let mut failed = Ok(());
                 value_positions(e, &mut |child| {
                     let settled = self.settle_at_span(child, part, at);
                     failed = failed.and(settled);
                 });
-                let own = if wrapped { Type::array(part) } else { target };
-                if self.unify_use(e.ty, own, at).is_err() {
+                if opened {
+                    e.ty = own;
+                } else if self.unify_use(e.ty, own, at).is_err() {
+                    if matches!(e.kind, ExprKind::Wrap(_))
+                        && self.table.open_at_span(e.span).is_some()
+                    {
+                        let _ = self.open_wrap_if_needed(e, own, WrapWaitMode::Settle);
+                    }
                     e.ty = own;
                 }
                 failed?;
@@ -1171,6 +1338,38 @@ impl Checker<'_> {
                 },
             },
         })
+    }
+
+    /// Returns whether `a` and `b` unify without keeping any table bindings.
+    fn can_unify(&mut self, a: Type, b: Type) -> bool {
+        let snapshot = self.table.snapshot();
+        let ok = self.unify(a, b);
+        self.table.rollback(snapshot);
+        ok
+    }
+
+    /// Opens an `ExprKind::Wrap` expression's `OpenEntry` against `own`, marks it settled, and
+    /// routes any remaining open waits to `candidate_bounds` or `obligations`.
+    fn open_wrap_if_needed(
+        &mut self,
+        e: &tir::Expr,
+        own: Type,
+        mode: WrapWaitMode,
+    ) -> Option<bool> {
+        let call = self.table.open_at_span(e.span)?;
+        let (_, waits) = self.open_types(call, own)?;
+        self.table.settle(e.span);
+        match mode {
+            WrapWaitMode::Candidate => {
+                for wait in waits {
+                    self.body
+                        .candidate_bounds
+                        .push((wait.on, wait.bound, wait.with));
+                }
+            }
+            WrapWaitMode::Settle => self.record_open_waits(waits),
+        }
+        Some(true)
     }
 
     /// Gives the open variable of `target` the type of `e`, an array or a `Some`, so that the
@@ -1854,6 +2053,80 @@ fn part_in(
         misses.insert((place, ty));
     }
     found
+}
+
+/// How `open_wrap_if_needed` routes remaining open waits from an opened `Wrap` call.
+#[derive(Clone, Copy)]
+enum WrapWaitMode {
+    Candidate,
+    Settle,
+}
+
+/// The nominal head of a `Struct`, `Enum`, `Class`, or `Any` type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Nominal {
+    Struct(tir::StructId),
+    Enum(tir::EnumId),
+    Class(tir::ClassId),
+    Any(tir::InterfaceId),
+}
+
+/// Extracts the nominal head and type arguments of `ty` when `ty` is nominal.
+fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
+    match ty.kind() {
+        TypeKind::Struct(id, args) => Some((Nominal::Struct(id), args)),
+        TypeKind::Enum(id, args) => Some((Nominal::Enum(id), args)),
+        TypeKind::Class(id, args) => Some((Nominal::Class(id), args)),
+        TypeKind::Any(id, args) => Some((Nominal::Any(id), args)),
+        _ => None,
+    }
+}
+
+/// Interns `head` with `args` back into a `Type`.
+fn intern_nominal(head: Nominal, args: TypeArgs) -> Type {
+    match head {
+        Nominal::Struct(id) => Type::intern(TypeKind::Struct(id, args)),
+        Nominal::Enum(id) => Type::intern(TypeKind::Enum(id, args)),
+        Nominal::Class(id) => Type::intern(TypeKind::Class(id, args)),
+        Nominal::Any(id) => Type::intern(TypeKind::Any(id, args)),
+    }
+}
+
+/// Sentinel type marking a clash position in `merge_skeleton` and `fill_clash`.
+fn clash() -> Type {
+    Type::intern(TypeKind::Param(Symbol::intern(""), HOLE_INDEX))
+}
+
+/// Shape key for grouping `any`-bearing seeds: strips `?` layers, erases `Any` type arguments,
+/// keeps `Array` and nominal/associated heads holding `any`, and replaces other parts with
+/// `clash()`.
+fn any_seed_key(mut ty: Type) -> Type {
+    while let TypeKind::Optional(inner) = ty.kind() {
+        ty = inner;
+    }
+    if !ty.holds_any() {
+        return clash();
+    }
+    ensure_stack(|| match nominal(ty) {
+        Some((Nominal::Any(id), _)) => Type::intern(TypeKind::Any(id, TypeArgs::NONE)),
+        Some((head, args)) => {
+            let args: Vec<_> = args.get().iter().map(|&a| any_seed_key(a)).collect();
+            intern_nominal(head, TypeArgs::intern(&args))
+        }
+        None => match ty.kind() {
+            TypeKind::Array(element) => Type::array(any_seed_key(element)),
+            TypeKind::Assoc(base, interface, args, k) => {
+                let args: Vec<_> = args.get().iter().map(|&a| any_seed_key(a)).collect();
+                Type::intern(TypeKind::Assoc(
+                    any_seed_key(base),
+                    interface,
+                    TypeArgs::intern(&args),
+                    k,
+                ))
+            }
+            _ => clash(),
+        },
+    })
 }
 
 #[cfg(test)]
@@ -2851,6 +3124,45 @@ mod tests {
                     .any(|&ty| c.table.key(ty) == c.table.key(want_box)),
                 "outer nominal holding `any` should keep `[[Box<any J>]?]`"
             );
+        });
+    }
+
+    #[test]
+    fn fill_clash_should_fill_open_infer_and_assoc_from_skeleton() {
+        with_params("", "", |c, _| {
+            let item = 0;
+            let i0 = InterfaceId(0);
+            let i1 = InterfaceId(1);
+            let any_j = Type::intern(TypeKind::Any(i0, TypeArgs::NONE));
+            let open_infer = c.table.fresh(Kind::Any, at(1));
+
+            // GIVEN an open infer variable and a concrete skeleton with no hole
+            // WHEN `fill_clash` fills it
+            // THEN the open infer takes the skeleton, while `clash()` rejects it
+            let concrete = Type::array(Type::I64);
+            assert_eq!(c.fill_clash(open_infer, concrete), Some(concrete));
+            assert_eq!(c.fill_clash(open_infer, clash()), None);
+
+            // GIVEN two associated types on the same interface item with distinct bases
+            let assoc_any = Type::intern(TypeKind::Assoc(any_j, i0, TypeArgs::NONE, item));
+            let assoc_i64 = Type::intern(TypeKind::Assoc(Type::I64, i0, TypeArgs::NONE, item));
+            let assoc_other = Type::intern(TypeKind::Assoc(any_j, i1, TypeArgs::NONE, item));
+
+            let mut clashed = false;
+            let same_item = c.merge_skeleton(assoc_any, assoc_i64, &mut clashed);
+            assert!(clashed);
+            assert_eq!(
+                same_item,
+                Type::intern(TypeKind::Assoc(clash(), i0, TypeArgs::NONE, item))
+            );
+            assert_eq!(c.fill_clash(assoc_any, same_item), Some(assoc_any));
+
+            let mut item_clashed = false;
+            assert_eq!(
+                c.merge_skeleton(assoc_any, assoc_other, &mut item_clashed),
+                clash()
+            );
+            assert!(item_clashed);
         });
     }
 }
