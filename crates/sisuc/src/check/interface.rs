@@ -7,6 +7,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::extend::holder_of;
+use super::infer::{Nominal, nominal};
 use super::names::{self, ItemId, Position, Resolved};
 use super::reports::Reported;
 use super::{
@@ -27,6 +28,22 @@ use crate::tir::{ClassId, EnumId, FuncId, InterfaceId, StructId, Type, TypeArgs,
 /// The most interfaces that one bound, or one list of interfaces a type conforms to, may give
 /// with the interfaces they inherit (see `conformance::BOUND_CLOSURE_LIMIT`).
 pub(super) use crate::conformance::BOUND_CLOSURE_LIMIT;
+
+/// Whether `for_each_applied_bound` includes `TypeKind::Any` beside nominal types.
+#[derive(Clone, Copy)]
+pub(super) enum AppliedScope {
+    NominalOnly,
+    NominalOrAny,
+}
+
+fn applied_bounds<'a>(this: &'a Checker<'_>, owner: Nominal) -> &'a [Bounds] {
+    match owner {
+        Nominal::Class(id) => &this.classes[id.0].bounds,
+        Nominal::Struct(id) => &this.structs[id.0].bounds,
+        Nominal::Enum(id) => &this.enums[id.0].bounds,
+        Nominal::Any(id) => &this.interfaces[id.0].bounds,
+    }
+}
 
 /// What the report of a failed bound says besides the failure (see `Checker::bound_advice`).
 pub(super) struct BoundAdvice {
@@ -3365,28 +3382,66 @@ impl Checker<'_> {
         }
     }
 
+    pub(super) fn for_each_applied_bound(
+        &mut self,
+        ty: Type,
+        scope: AppliedScope,
+        mut visit: impl FnMut(&mut Self, usize, Type, Bound, &[Type]) -> bool,
+    ) -> bool {
+        let allow_any = matches!(scope, AppliedScope::NominalOrAny);
+        let (owner, args, skip, any_head) = match nominal(ty) {
+            Some((Nominal::Class(id), args)) => (Nominal::Class(id), args, 0, false),
+            Some((Nominal::Struct(id), args)) => (Nominal::Struct(id), args, 0, false),
+            Some((Nominal::Enum(id), args)) => (Nominal::Enum(id), args, 0, false),
+            Some((Nominal::Any(id), args)) if allow_any => (Nominal::Any(id), args, 1, true),
+            Some((Nominal::Any(_), _)) | None => {
+                unreachable!("UseCheck::Applied should pass only an applied nominal or any type")
+            }
+        };
+        let n_params = applied_bounds(self, owner).len();
+        if n_params <= skip {
+            return true;
+        }
+        let mut any_with = Vec::new();
+        let bound_with: &[Type] = if any_head {
+            any_with.reserve(1 + args.get().len());
+            any_with.push(ty);
+            any_with.extend_from_slice(args.get());
+            &any_with
+        } else {
+            args.get()
+        };
+        for k in skip..n_params {
+            let n_bounds = applied_bounds(self, owner)[k].list.len();
+            let on = bound_with[k];
+            for j in 0..n_bounds {
+                let bound = applied_bounds(self, owner)[k].list[j];
+                if !visit(self, k, on, bound, bound_with) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     fn check_applied_now(
         &mut self,
         ty: Type,
         ats: &[Span],
         call: Option<Span>,
     ) -> Result<(), Reported> {
-        let (bounds, args) = match ty.kind() {
-            TypeKind::Class(id, args) => (self.classes[id.0].bounds.clone(), args),
-            TypeKind::Struct(id, args) => (self.structs[id.0].bounds.clone(), args),
-            TypeKind::Enum(id, args) => (self.enums[id.0].bounds.clone(), args),
-            _ => unreachable!("only an applied class, enum or struct should wait for its bounds"),
-        };
         let mut holds = Ok(());
-        for (k, bounds) in bounds.iter().enumerate() {
-            for &bound in &bounds.list {
-                if self.defer_open_bound(ats[k], args.get()[k], bound, args.get(), call, None) {
-                    continue;
+        let _ = self.for_each_applied_bound(
+            ty,
+            AppliedScope::NominalOnly,
+            |this, k, on, bound, bound_with| {
+                if !this.defer_open_bound(ats[k], on, bound, bound_with, call, None) {
+                    let held = this.check_bound(ats[k], on, bound, bound_with);
+                    holds = holds.and(held);
                 }
-                let held = self.check_bound(ats[k], args.get()[k], bound, args.get());
-                holds = holds.and(held);
-            }
-        }
+                true
+            },
+        );
         holds
     }
 

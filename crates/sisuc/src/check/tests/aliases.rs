@@ -1876,10 +1876,10 @@ fn alias_join_local_type(src: &str, name: &str) -> String {
 }
 
 #[test]
-fn bounded_generic_alias_open_form_and_assoc_in_join_should_succeed() {
-    // GIVEN bounded generic aliases with fixed, optional, and associated-type parameters
-    // WHEN joined with concrete closed candidates or each other in either order
-    // THEN each join succeeds, infers the expected type, and leaves zero `TypeKind::Assoc`
+fn open_form_bounded_alias_joins_should_succeed() {
+    // GIVEN bounded generic aliases with fixed or optional parameters
+    // WHEN joined with concrete closed candidates in either order
+    // THEN each join succeeds and infers the closed candidate type
     let mut red = Vec::new();
     for (row, body, wanted) in [
         (
@@ -1902,6 +1902,34 @@ fn bounded_generic_alias_open_form_and_assoc_in_join_should_succeed() {
             "let x = [Some(Pair<i64?, PVal>(a: None, b: PVal())), OptP.Some(Pair(a: 1, b: PVal()))]",
             "[Pair<i64?, PVal>?]",
         ),
+    ] {
+        let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
+        let (_, ds) = checked(&src);
+        let found = errors(&src, &ds);
+        if !found.is_empty() {
+            red.push(format!("row `{row}`: found {found:?}, wanted no error"));
+            continue;
+        }
+        let ty = alias_join_local_type(&src, "x");
+        if ty != wanted {
+            red.push(format!("row `{row}`: type `{ty}`, wanted `{wanted}`"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn assoc_alias_joins_should_normalize_and_preserve_bounds() {
+    // GIVEN associated-type aliases joined with concrete or generic `U.Item` peers
+    // WHEN checked in either order
+    // THEN concrete `Assoc` types normalize and generic `U.Item` joins preserve bounds
+    let mut red = Vec::new();
+    for (row, body, wanted) in [
         (
             "concrete TwoItem join",
             "let x = [TwoItem(a: None, b: None), TwoItem(a: Some(Wrap(v: 1)), b: None)]",
@@ -2038,7 +2066,7 @@ fn bounded_generic_alias_open_form_should_report_mismatch_and_implied_bound() {
 }
 
 #[test]
-fn bounded_generic_alias_in_join_regression_cases_should_stay_green() {
+fn simple_bounded_alias_joins_should_keep_existing_behavior() {
     // GIVEN simple bounded struct, enum, optional, compound, and `any` alias joins and controls
     // WHEN each is checked
     // THEN all valid joins succeed and all error controls report their expected diagnostics
@@ -2312,17 +2340,18 @@ fn assoc_alias_joins_and_deferred_uses_should_normalize() {
 }
 
 #[test]
-fn dbg_of_assoc_alias_before_settle_should_mark_shown_fields_read() {
-    // GIVEN `dbg(x)` called on a `TwoItem` array before a settling annotation
+fn dbg_and_print_of_assoc_alias_should_normalize_shown_types() {
+    // GIVEN `dbg(x)` or `print(x)` on `TwoItem` before a settling annotation, where `Shown` lives
+    //       only inside `Wrap<Shown>.Item`
     // WHEN unused-name analysis checks `Shown.field`
-    // THEN `dbg` normalizes `Wrap<Shown>.Item` and emits no unused-member warning
+    // THEN `dbg` attaches its secondary label and `print` marks `Shown.field` read
     judge_unused();
-    let src = "\
+    let decls = "\
 interface Has {
     type Item
 }
 struct Wrap<T>: Has {
-    _v: T
+    _v: i64
     type Item = T
 }
 struct Two<A, B> {
@@ -2333,12 +2362,25 @@ type TwoItem<T> = Two<T, T.Item>
 struct Shown {
     field: i64
 }
-fn main() {
-    let x = [TwoItem(_a: None, _b: None)]
-    let _ = dbg(x)
-    let _s: [Two<Wrap<Shown>, Shown>] = x
-}
 ";
-    let (_, ds) = checked(src);
-    assert!(ds.is_empty(), "expected no errors or warnings, got {ds:?}");
+    let dbg_src = format!(
+        "{decls}fn main() {{\n    let _built_wrap = Wrap<i64>(_v: 1)\n    let _built_shown = Shown(field: 1)\n    let x = [TwoItem(_a: None, _b: None)]\n    let _ = dbg(x)\n    let _s: [Two<Wrap<Shown>, Shown>] = x\n}}\n"
+    );
+    let (_, dbg_ds) = checked(&dbg_src);
+    assert_eq!(dbg_ds.len(), 1, "expected W0013 only, got {dbg_ds:?}");
+    assert_eq!(dbg_ds[0].code(), Code::UnusedMember);
+    assert_eq!(
+        dbg_ds[0].secondary().len(),
+        1,
+        "expected `dbg` secondary label on W0013, got {dbg_ds:?}"
+    );
+
+    let print_src = format!(
+        "{decls}fn main() {{\n    let _built_wrap = Wrap<i64>(_v: 1)\n    let _built_shown = Shown(field: 1)\n    let x = [TwoItem(_a: None, _b: None)]\n    print(x[0])\n    let _s: [Two<Wrap<Shown>, Shown>] = x\n}}\n"
+    );
+    let (_, print_ds) = checked(&print_src);
+    assert!(
+        print_ds.is_empty(),
+        "expected `print` to mark `Shown.field` read, got {print_ds:?}"
+    );
 }

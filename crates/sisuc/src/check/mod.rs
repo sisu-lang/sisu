@@ -1845,7 +1845,7 @@ impl<'src> Checker<'src> {
                 self.report_deferred_unused(&table, batch);
             }
             for (ty, at, value) in deferred_prints {
-                let resolved = table.default_open(ty);
+                let resolved = self.normalize_concrete(table.default_open(ty));
                 if matches!(resolved.kind(), TypeKind::Optional(_))
                     && !resolved.holds_infer()
                     && !table.reported_open(ty)
@@ -1854,7 +1854,7 @@ impl<'src> Checker<'src> {
                 }
             }
             for (ty, at) in deferred_fills {
-                let resolved = table.default_open(ty);
+                let resolved = self.normalize_concrete(table.default_open(ty));
                 if !table.reported_open(ty) {
                     let _reported = self.check_same_object(resolved, at);
                 }

@@ -47,6 +47,11 @@ impl Held {
         self.reports.extend(other.reports);
         self.promises.extend(other.promises);
     }
+
+    /// Whether no diagnostic or error promise was held.
+    pub(super) fn is_empty(&self) -> bool {
+        self.reports.is_empty() && self.promises.is_empty()
+    }
 }
 
 impl Diagnostics {

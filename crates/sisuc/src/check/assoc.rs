@@ -97,20 +97,29 @@ impl Checker<'_> {
         normal
     }
 
-    fn record_stuck(&self, stuck: Vec<Stuck>) {
-        if !stuck.is_empty() {
-            let mut known = self.loops.borrow_mut();
-            for Stuck {
-                assoc,
-                interface,
-                index,
-                k,
-                cause,
-            } in stuck
-            {
-                known.entry((interface, index, k)).or_insert((assoc, cause));
-            }
+    /// Normalizes `ty` when it holds an associated type and no inference variable, else keeps `ty`.
+    pub(super) fn normalize_concrete(&self, ty: Type) -> Type {
+        if ty.has_assoc() && !ty.holds_infer() {
+            self.normalize(ty).unwrap_or(ty)
+        } else {
+            ty
         }
+    }
+
+    /// `normalize_concrete` across each type argument in `args`.
+    pub(super) fn normalize_concrete_args(&self, args: TypeArgs) -> TypeArgs {
+        if args.has_assoc() && !args.holds_infer() {
+            let list: Vec<Type> = (args.get().iter())
+                .map(|&ty| self.normalize_concrete(ty))
+                .collect();
+            TypeArgs::intern(&list)
+        } else {
+            args
+        }
+    }
+
+    fn record_stuck(&self, stuck: Vec<Stuck>) {
+        record_stuck_in(&self.loops, stuck);
     }
 
     /// `ty` with `args` for its type parameters, as `Type::subst`, and then each associated type
@@ -594,6 +603,37 @@ impl Checker<'_> {
                 limit: BOUND_CLOSURE_LIMIT,
                 at,
             });
+        }
+    }
+}
+
+/// Normalizes concrete `ty` using disjoint checker fields so callers may borrow `self.table`.
+pub(super) fn normalize_concrete_with(
+    conformances: &crate::tir::Conformances,
+    loops: &std::cell::RefCell<super::StuckChoices>,
+    ty: Type,
+) -> Option<Type> {
+    if !ty.has_assoc() || ty.holds_infer() {
+        return None;
+    }
+    let mut stuck = Vec::new();
+    let normal = normalize_failing(conformances, ty, None, &mut stuck);
+    record_stuck_in(loops, stuck);
+    normal
+}
+
+fn record_stuck_in(loops: &std::cell::RefCell<super::StuckChoices>, stuck: Vec<Stuck>) {
+    if !stuck.is_empty() {
+        let mut known = loops.borrow_mut();
+        for Stuck {
+            assoc,
+            interface,
+            index,
+            k,
+            cause,
+        } in stuck
+        {
+            known.entry((interface, index, k)).or_insert((assoc, cause));
         }
     }
 }

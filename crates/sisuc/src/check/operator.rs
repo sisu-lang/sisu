@@ -362,12 +362,10 @@ impl Checker<'_> {
         }];
         let ty = self.join_type(&mut member, None, None)?;
         // The variable of a nested `if` is the type its branches bind it to.
-        let snapshot = self.table.snapshot();
-        let bounds = self.body.candidate_bounds.len();
+        let mark = self.candidate_snapshot();
         self.member_converts(&mut member[0], ty, false);
         let ty = self.table.resolve(ty);
-        self.table.rollback(snapshot);
-        self.body.candidate_bounds.truncate(bounds);
+        self.rollback_candidate(mark);
         Some(self.table.default_open(ty))
     }
 
@@ -1926,7 +1924,7 @@ impl Checker<'_> {
                     lhs_span,
                     ty,
                 } => {
-                    let resolved = table.default_open(ty);
+                    let resolved = self.normalize_concrete(table.default_open(ty));
                     if resolved.holds_infer()
                         || table.reported_open(ty)
                         || table.first_conflict_in(ty).is_some()
@@ -1953,7 +1951,7 @@ impl Checker<'_> {
                     operand_span,
                     ty,
                 } => {
-                    let resolved = table.default_open(ty);
+                    let resolved = self.normalize_concrete(table.default_open(ty));
                     if resolved.holds_infer()
                         || table.reported_open(ty)
                         || table.first_conflict_in(ty).is_some()

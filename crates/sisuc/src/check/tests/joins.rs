@@ -3502,9 +3502,9 @@ fn multi_depth_optional_any_joins_should_merge_in_every_order() {
 
 #[test]
 fn multi_depth_optional_any_chimeras_and_unrelated_interfaces_should_report_mismatch() {
-    // GIVEN multi-depth joins with chimera pairs, unrelated interfaces, and an optional `any` seed
+    // GIVEN multi-depth joins with chimera pairs and unrelated interfaces
     // WHEN each is checked
-    // THEN chimeras and unrelated interfaces report E0032, and the optional `any` seed joins clean
+    // THEN chimeras and unrelated interfaces report E0032
     for (row, body) in [
         (
             "chimera Pair, unchanged",
@@ -3523,7 +3523,13 @@ fn multi_depth_optional_any_chimeras_and_unrelated_interfaces_should_report_mism
             "row `{row}`: expected E0032, got {found:?}"
         );
     }
+}
 
+#[test]
+fn optional_any_seed_in_multi_depth_join_should_preserve_inner_optional() {
+    // GIVEN a multi-depth join with an optional `any J` seed beside concrete `C()`
+    // WHEN checked
+    // THEN the join preserves the inner optional and infers `[[(any J)?]?]`
     let seed_src = multi_depth_any_program(
         "let j: (any J)? = Some(C())\nlet x = if c { [[j], None] } else { [[C()]] }",
     );

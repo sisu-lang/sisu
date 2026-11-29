@@ -89,7 +89,7 @@ fn main() {
     let any_j: any I<any J> = B<any J>(v: C())
     let ys_j1 = if true { [[[any_j]], None] } else { [[[mk(C())], None]] }
     let ys_j2 = if true { [[[mk(C())], None]] } else { [[[any_j]], None] }
-    print(ys_j1.len() + ys_j2.len()) // 4
+    print(ys_j1.len() + ys_j2.len()) // 3
 
     let pairs = [PFixed(a: 1, b: PVal()), Pair<i64?, PVal>(a: None, b: PVal())]
     print(pairs[0].a ?? 0) // 1
@@ -129,5 +129,5 @@ fn main() {
     let mut pushed = [TwoItem(a: None, b: None)]
     pushed.push(TwoItem(a: Some(HasInt()), b: Some(3)))
     let rev = [RevTwoItem(a: None, b: None), Two(a: Some(9), b: Some(HasInt()))]
-    print(mix.len() + ann.len() + reass.len() + pushed.len() + rev.len()) // 10
+    print(mix.len() + ann.len() + reass.len() + pushed.len() + rev.len()) // 8
 }

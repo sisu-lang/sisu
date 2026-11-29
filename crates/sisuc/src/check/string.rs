@@ -308,7 +308,7 @@ impl Checker<'_> {
     ) {
         let mut updates: DeferredFormatUpdates = FxHashMap::default();
         for item in deferred {
-            let resolved = table.default_open(item.ty);
+            let resolved = self.normalize_concrete(table.default_open(item.ty));
             if resolved.holds_infer()
                 || table.reported_open(item.ty)
                 || table.first_conflict_in(item.ty).is_some()

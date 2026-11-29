@@ -703,7 +703,6 @@ impl Checker<'_> {
             if let Some(call) = open_call {
                 let entry = self.table.open_entry_mut(call);
                 entry.checks = Rc::clone(checks);
-                entry.checks_at = at;
             }
         } else if open_call.is_some() {
             self.table.forget_open(at);
@@ -732,6 +731,7 @@ impl Checker<'_> {
             let Some(ty) = self.substitute(of, list) else {
                 return Err(self.unbuilt_check(at));
             };
+            let ty = self.normalize_concrete(self.table.resolve(ty));
             let check = match applied {
                 None => UseCheck::Applied(ty),
                 Some((interface, at, base)) => UseCheck::Conforms {

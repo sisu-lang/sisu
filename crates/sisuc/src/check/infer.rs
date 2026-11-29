@@ -69,6 +69,38 @@ pub(super) enum Kind {
     Any,
 }
 
+/// The nominal head of a `Struct`, `Enum`, `Class`, or `Any` type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Nominal {
+    Struct(tir::StructId),
+    Enum(tir::EnumId),
+    Class(tir::ClassId),
+    Any(tir::InterfaceId),
+}
+
+/// Extracts the nominal head and type arguments of `ty` when `ty` is nominal.
+pub(super) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
+    match ty.kind() {
+        TypeKind::Struct(id, args) => Some((Nominal::Struct(id), args)),
+        TypeKind::Enum(id, args) => Some((Nominal::Enum(id), args)),
+        TypeKind::Class(id, args) => Some((Nominal::Class(id), args)),
+        TypeKind::Any(id, args) => Some((Nominal::Any(id), args)),
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Param(..)
+        | TypeKind::Infer(_)
+        | TypeKind::Array(_)
+        | TypeKind::Optional(_)
+        | TypeKind::Assoc(..) => None,
+    }
+}
+
 /// What `rebuild` makes of an open variable.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Open {
@@ -308,6 +340,14 @@ pub(super) struct Snapshot {
     ready: usize,
     memo: usize,
     local_memo: usize,
+}
+
+/// Paired mark for `Table` and `body.candidate_bounds`.
+#[derive(Clone, Copy)]
+#[must_use = "a candidate snapshot should be kept or rolled back"]
+pub(super) struct CandidateMark {
+    pub(super) table: Snapshot,
+    pub(super) bounds: usize,
 }
 
 #[derive(Default)]
@@ -1019,12 +1059,24 @@ impl Table {
         b: Type,
         at: Span,
     ) -> Result<Vec<Waiting>, Option<UseConflict>> {
-        // Two types with no variable unify only when they are one type: no snapshot is needed.
-        if !a.holds_infer() && !b.holds_infer() {
+        self.unify_use_normalizing(a, b, at, |_| None)
+    }
+
+    /// `unify_use` that normalizes concrete `TypeKind::Assoc` types via `normalize`.
+    #[must_use = "a check that was waiting for a type must be reported"]
+    pub(super) fn unify_use_normalizing(
+        &mut self,
+        a: Type,
+        b: Type,
+        at: Span,
+        normalize: impl Fn(Type) -> Option<Type>,
+    ) -> Result<Vec<Waiting>, Option<UseConflict>> {
+        // Two concrete types with no `Assoc` unify only when they are one type: no snapshot needed.
+        if !a.holds_infer() && !b.holds_infer() && !a.has_assoc() && !b.has_assoc() {
             return if a == b { Ok(Vec::new()) } else { Err(None) };
         }
         let snapshot = self.snapshot();
-        match self.unify_pairs(a, b, at) {
+        match self.unify_pairs(a, b, at, &normalize) {
             Ok(()) => Ok(self.keep(snapshot)),
             Err(conflict) => {
                 self.rollback(snapshot);
@@ -1778,92 +1830,150 @@ impl Table {
         left: Type,
         right: Type,
         at: Span,
+        normalize: &impl Fn(Type) -> Option<Type>,
     ) -> Result<(), Option<ConflictHint>> {
-        let mut work: Vec<(Type, Type, Option<ConflictHint>)> = vec![(left, right, None)];
-        let mut met = FxHashSet::default();
-        while let Some((raw_left, raw_right, outer)) = work.pop() {
-            let (left, right) = (self.shallow(raw_left), self.shallow(raw_right));
-            if left == right {
-                continue;
+        let mut state = UnifyState {
+            work: vec![(left, right, None)],
+            deferred_assoc: Vec::new(),
+            met: FxHashSet::default(),
+        };
+        loop {
+            while let Some(pair) = state.work.pop() {
+                self.unify_work_item(pair, at, normalize, &mut state)?;
             }
-            // A type with no variable is equal to another only when it is the same type.
-            if !left.holds_infer() && !right.holds_infer() {
-                let local = self.conflict_pair(raw_left, raw_right, left, right);
+            if state.deferred_assoc.is_empty() {
+                return Ok(());
+            }
+            let pending = std::mem::take(&mut state.deferred_assoc);
+            let mut progressed = false;
+            for (raw_left, raw_right, outer) in pending {
+                let left = self.normalize_assoc_side(self.resolve(raw_left), normalize);
+                let right = self.normalize_assoc_side(self.resolve(raw_right), normalize);
+                if left != raw_left || right != raw_right {
+                    progressed = true;
+                }
+                state.work.push((left, right, outer));
+            }
+            if !progressed {
+                // No deferred `Assoc` resolved or normalized; fail cleanly on the first mismatch.
+                let (raw_left, raw_right, outer) = state
+                    .work
+                    .pop()
+                    .expect("deferred assoc queue should be non-empty when checking progress");
+                let local = self.conflict_pair(raw_left, raw_right, raw_left, raw_right);
                 return Err(self.pick_conflict(outer, local));
             }
-            match (left.kind(), right.kind()) {
-                (TypeKind::Infer(x), TypeKind::Infer(y)) => {
-                    let (xk, yk) = (self.sets.root(x.0), self.sets.root(y.0));
-                    if xk.conflict.is_some() && (yk.kind != Kind::Any || yk.conflict.is_some()) {
-                        return Err(Some(ConflictHint { var: x, ty: right }));
-                    }
-                    if yk.conflict.is_some() && xk.kind != Kind::Any {
-                        return Err(Some(ConflictHint { var: y, ty: left }));
-                    }
-                    self.union(x.0, y.0, at);
+        }
+    }
+
+    fn normalize_assoc_side(&self, ty: Type, normalize: &impl Fn(Type) -> Option<Type>) -> Type {
+        if matches!(ty.kind(), TypeKind::Assoc(..)) {
+            let resolved = self.resolve(ty);
+            if !resolved.holds_infer()
+                && let Some(normal) = normalize(resolved)
+            {
+                return self.shallow(normal);
+            }
+        }
+        ty
+    }
+
+    fn unify_work_item(
+        &mut self,
+        (raw_left, raw_right, outer): UnifyPair,
+        at: Span,
+        normalize: &impl Fn(Type) -> Option<Type>,
+        state: &mut UnifyState,
+    ) -> Result<(), Option<ConflictHint>> {
+        let left = self.normalize_assoc_side(self.shallow(raw_left), normalize);
+        let right = self.normalize_assoc_side(self.shallow(raw_right), normalize);
+        if left == right {
+            return Ok(());
+        }
+        // A type with no variable and no `Assoc` equals another only when it is one type.
+        if !left.holds_infer() && !right.holds_infer() && !left.has_assoc() && !right.has_assoc() {
+            let local = self.conflict_pair(raw_left, raw_right, left, right);
+            return Err(self.pick_conflict(outer, local));
+        }
+        match (left.kind(), right.kind()) {
+            (TypeKind::Infer(x), TypeKind::Infer(y)) => {
+                let (xk, yk) = (self.sets.root(x.0), self.sets.root(y.0));
+                if xk.conflict.is_some() && (yk.kind != Kind::Any || yk.conflict.is_some()) {
+                    return Err(Some(ConflictHint { var: x, ty: right }));
                 }
-                (TypeKind::Infer(var), _) => {
-                    if !self.bind(var.0, right, at) {
-                        let local = self.conflict_pair(raw_left, raw_right, left, right);
-                        return Err(self.pick_conflict(outer, local));
-                    }
+                if yk.conflict.is_some() && xk.kind != Kind::Any {
+                    return Err(Some(ConflictHint { var: y, ty: left }));
                 }
-                (_, TypeKind::Infer(var)) => {
-                    if !self.bind(var.0, left, at) {
-                        let local = self.conflict_pair(raw_left, raw_right, left, right);
-                        return Err(self.pick_conflict(outer, local));
-                    }
-                }
-                _ if !met.insert((left, right)) => {}
-                (TypeKind::Array(ours), TypeKind::Array(theirs))
-                | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    let next = self.pick_conflict(outer, local);
-                    work.push((ours, theirs, next));
-                }
-                (TypeKind::Class(from, ours), TypeKind::Class(to, theirs)) if from == to => {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    let next = self.pick_conflict(outer, local);
-                    if !pair_args(&mut work, ours, theirs, next) {
-                        return Err(next);
-                    }
-                }
-                (TypeKind::Struct(from, ours), TypeKind::Struct(to, theirs)) if from == to => {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    let next = self.pick_conflict(outer, local);
-                    if !pair_args(&mut work, ours, theirs, next) {
-                        return Err(next);
-                    }
-                }
-                (TypeKind::Enum(from, ours), TypeKind::Enum(to, theirs)) if from == to => {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    let next = self.pick_conflict(outer, local);
-                    if !pair_args(&mut work, ours, theirs, next) {
-                        return Err(next);
-                    }
-                }
-                (TypeKind::Any(from, ours), TypeKind::Any(to, theirs)) if from == to => {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    let next = self.pick_conflict(outer, local);
-                    if !pair_args(&mut work, ours, theirs, next) {
-                        return Err(next);
-                    }
-                }
-                (
-                    TypeKind::Assoc(ours, from, our_args, place),
-                    TypeKind::Assoc(theirs, to, their_args, other),
-                ) if from == to && place == other => {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    let next = self.pick_conflict(outer, local);
-                    work.push((ours, theirs, next));
-                    if !pair_args(&mut work, our_args, their_args, next) {
-                        return Err(next);
-                    }
-                }
-                _ => {
+                self.union(x.0, y.0, at);
+            }
+            (TypeKind::Infer(var), _) => {
+                if !self.bind(var.0, right, at) {
                     let local = self.conflict_pair(raw_left, raw_right, left, right);
                     return Err(self.pick_conflict(outer, local));
                 }
+            }
+            (_, TypeKind::Infer(var)) => {
+                if !self.bind(var.0, left, at) {
+                    let local = self.conflict_pair(raw_left, raw_right, left, right);
+                    return Err(self.pick_conflict(outer, local));
+                }
+            }
+            _ if !state.met.insert((left, right)) => {}
+            (TypeKind::Array(ours), TypeKind::Array(theirs))
+            | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                state
+                    .work
+                    .push((ours, theirs, self.pick_conflict(outer, local)));
+            }
+            (TypeKind::Class(from, ours), TypeKind::Class(to, theirs)) if from == to => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                let next = self.pick_conflict(outer, local);
+                if !pair_args(&mut state.work, ours, theirs, next) {
+                    return Err(next);
+                }
+            }
+            (TypeKind::Struct(from, ours), TypeKind::Struct(to, theirs)) if from == to => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                let next = self.pick_conflict(outer, local);
+                if !pair_args(&mut state.work, ours, theirs, next) {
+                    return Err(next);
+                }
+            }
+            (TypeKind::Enum(from, ours), TypeKind::Enum(to, theirs)) if from == to => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                let next = self.pick_conflict(outer, local);
+                if !pair_args(&mut state.work, ours, theirs, next) {
+                    return Err(next);
+                }
+            }
+            (TypeKind::Any(from, ours), TypeKind::Any(to, theirs)) if from == to => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                let next = self.pick_conflict(outer, local);
+                if !pair_args(&mut state.work, ours, theirs, next) {
+                    return Err(next);
+                }
+            }
+            (
+                TypeKind::Assoc(ours, from, our_args, place),
+                TypeKind::Assoc(theirs, to, their_args, other),
+            ) if from == to && place == other => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                let next = self.pick_conflict(outer, local);
+                state.work.push((ours, theirs, next));
+                if !pair_args(&mut state.work, our_args, their_args, next) {
+                    return Err(next);
+                }
+            }
+            _ if (matches!(left.kind(), TypeKind::Assoc(..)) && left.holds_infer())
+                || (matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer()) =>
+            {
+                // Defer an unresolved `Assoc` until sibling arguments bind its base.
+                state.deferred_assoc.push((left, right, outer));
+            }
+            _ => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                return Err(self.pick_conflict(outer, local));
             }
         }
         Ok(())
@@ -2651,6 +2761,14 @@ struct ConflictHint {
 }
 
 /// Queues the pairs of the arguments `ours` and `theirs`; `false` when they differ in length.
+type UnifyPair = (Type, Type, Option<ConflictHint>);
+
+struct UnifyState {
+    work: Vec<UnifyPair>,
+    deferred_assoc: Vec<UnifyPair>,
+    met: FxHashSet<(Type, Type)>,
+}
+
 fn pair_args(
     work: &mut Vec<(Type, Type, Option<ConflictHint>)>,
     ours: TypeArgs,
@@ -3014,7 +3132,9 @@ impl Checker<'_> {
         b: Type,
         at: Span,
     ) -> Result<(), Option<UseConflict>> {
-        let ready = self.table.unify_use(a, b, at)?;
+        let ready = self.table.unify_use_normalizing(a, b, at, |ty| {
+            super::assoc::normalize_concrete_with(&self.conformances, &self.loops, ty)
+        })?;
         for waiting in ready {
             self.report_waiting(waiting);
         }
@@ -3026,12 +3146,40 @@ impl Checker<'_> {
     /// the bounds).
     pub(super) fn unify_within_bounds_at(&mut self, a: Type, b: Type, at: Span) -> bool {
         let snapshot = self.table.snapshot();
-        if self.table.unify_use(a, b, at).is_err() || !self.ready_bounds_hold(snapshot) {
+        if self
+            .table
+            .unify_use_normalizing(a, b, at, |ty| {
+                super::assoc::normalize_concrete_with(&self.conformances, &self.loops, ty)
+            })
+            .is_err()
+            || !self.ready_bounds_hold(snapshot)
+        {
             self.table.rollback(snapshot);
             return false;
         }
         self.keep_snapshot(snapshot);
         true
+    }
+
+    /// Paired snapshot of `self.table` and `self.body.candidate_bounds` for speculative candidate
+    /// checks that can reach `open_wrap_if_needed`.
+    pub(super) fn candidate_snapshot(&self) -> CandidateMark {
+        CandidateMark {
+            table: self.table.snapshot(),
+            bounds: self.body.candidate_bounds.len(),
+        }
+    }
+
+    /// Keeps table bindings from `mark` while dropping speculative `candidate_bounds` pushed since.
+    pub(super) fn keep_candidate(&mut self, mark: CandidateMark) {
+        self.keep_snapshot(mark.table);
+        self.body.candidate_bounds.truncate(mark.bounds);
+    }
+
+    /// Rolls back both `self.table` and `self.body.candidate_bounds` to `mark`.
+    pub(super) fn rollback_candidate(&mut self, mark: CandidateMark) {
+        self.table.rollback(mark.table);
+        self.body.candidate_bounds.truncate(mark.bounds);
     }
 
     /// Whether each bound that became ready since `snapshot`, which is open, holds. It reports
