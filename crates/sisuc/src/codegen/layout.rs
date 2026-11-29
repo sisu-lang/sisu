@@ -396,9 +396,9 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     /// The `{ i1, T }` type of an optional of `payload` with no niche.
     fn optional_pair(&self, payload: Type) -> StructType<'ctx> {
-        let value = self
-            .llvm_type(payload)
-            .expect("the checker should reject an optional of `unit` or `never`, so its payload has a value type");
+        let value = self.llvm_type(payload).expect(
+            "the checker should reject an optional of `never`, so its payload has a value type",
+        );
         let flag = self.context.bool_type().into();
         self.context.struct_type(&[flag, value], false)
     }
@@ -750,7 +750,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .iter()
             .map(|field| {
                 self.llvm_type(field.ty)
-                    .expect("the checker should give every class field a value type, never `unit` or `never`")
+                    .expect("the checker should give every class field a value type, never `never`")
             })
             .collect();
         // Largest alignment first; `sort_by_key` is stable, so ties keep declared order.
@@ -836,9 +836,9 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     pub(super) fn array_layout(&self, element: Type) -> ArrayLayout<'ctx> {
         let header = self.header();
-        let ty = self
-            .llvm_type(element)
-            .expect("the checker should reject an array of `unit` or `never`, so its element has a value type");
+        let ty = self.llvm_type(element).expect(
+            "the checker should reject an array of `never`, so its element has a value type",
+        );
         let align = u64::from(self.target_data.get_abi_alignment(&ty));
         ArrayLayout {
             element: ty,
@@ -1127,7 +1127,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
         let llvm_ty = self
             .llvm_type(ty)
-            .expect("the checker should give every field a value type, never `unit` or `never`");
+            .expect("the checker should give every field a value type, never `never`");
         if self.by_memory(llvm_ty) {
             return self.copied_at(llvm_ty, place, name);
         }
