@@ -97,6 +97,8 @@ NOT_REPORTS = {
 FINDING = re.compile(r"^### (\d+)\.(.*?)(?=^### |\Z)", re.MULTILINE | re.DOTALL)
 # A full SHA-1 or SHA-256 commit directory name under RUN/bin/.
 FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# User skill roots that agy reviewers read when following AGENTS.md or system skill lists.
+USER_SKILL_ROOTS = (".agents/skills", ".claude/skills", ".gemini/config/plugins")
 
 
 def git(repo: Path, *args: str) -> bytes:
@@ -262,12 +264,19 @@ def write_agy_settings(repo: Path, run: Path) -> None:
     repo_abs = repo.resolve()
     extra_roots: list[Path] = [] if repo_abs.is_relative_to(main_checkout) else [repo_abs]
     run_abs = run.resolve()
-    skill_dirs: list[str] = []
+    read_dirs: list[str] = [str(main_checkout), *(str(root) for root in extra_roots)]
+    home = Path.home()
+    for candidate in (run_abs, *(home / rel for rel in USER_SKILL_ROOTS)):
+        if candidate != run_abs and not candidate.is_dir():
+            continue
+        directory = str(candidate.resolve())
+        if directory not in read_dirs:
+            read_dirs.append(directory)
     for path, _ in sorted(by_round(run_abs, "brief"), key=lambda item: item[1]):
         for match in re.findall(r"`(/[^`\n]+/SKILL\.md)`", path.read_text(encoding="utf-8")):
             directory = str(Path(match).parent)
-            if directory not in skill_dirs:
-                skill_dirs.append(directory)
+            if directory not in read_dirs:
+                read_dirs.append(directory)
     bins = sorted(
         exe.resolve()
         for exe in (run_abs / "bin").glob("*/sisu")
@@ -278,9 +287,7 @@ def write_agy_settings(repo: Path, run: Path) -> None:
         "toolPermission": "request-review",
         "permissions": {
             "allow": [
-                f"read_file({main_checkout})",
-                *(f"read_file({root})" for root in extra_roots),
-                *(f"read_file({directory})" for directory in skill_dirs),
+                *(f"read_file({directory})" for directory in read_dirs),
                 f"write_file({run_abs})",
                 "command(git -C)",
                 "command(rg)",
