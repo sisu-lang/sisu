@@ -614,6 +614,7 @@ id($.bump())
 Some($.bump())
 id(if true { $.bump() } else { $.bump() })
 $[0].bump()
+$[if c { return } else { 0 }].bump()
 $?.bump()
 $.p.bump()
 id($.none())
@@ -794,6 +795,7 @@ $[0..1].push(1)
 $[0..1] = [1]
 { let s = $; s.push(1) }
 $[0].push(1)
+$[if c { return } else { 0 }].push(1)
 $?.push(1)
 $[0]?.push(1)
 # A chain on each value as the subject of a `for`, which is indexed in its loop, and the value

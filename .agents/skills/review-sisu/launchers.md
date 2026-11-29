@@ -108,6 +108,10 @@ while the model is at capacity, and exits 1 when no report comes back:
 CODEX_MODEL=<model> sol-review <effort> RUN/brief.md RUN/<stem>.md <repository root>
 ```
 
+`codex` can also fail mid-run on a false-positive safety filter during
+mutation or callgrind checks. When you replace a failed seat, delete any
+empty `RUN/<stem>.md` so `review_round.py stats` ignores it.
+
 ## claude -p
 
 For a Claude model that the Agent tool does not give, such as Fable 5.2: a

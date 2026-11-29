@@ -1,0 +1,355 @@
+// GIVEN receivers whose index exits early on `.push()` and `mut self`-colliding calls
+// WHEN each call runs on both the early-exit path and the non-exiting path
+// THEN each prints its value, exits with code 0, and leaks no object
+
+interface Pusher {
+    fn push(self) -> i64
+}
+
+struct B: Pusher {
+    v: i64
+    fn push(self) -> i64 { self.v }
+    fn bump(self) -> i64 { self.v + 10 }
+}
+
+struct BArg {
+    v: i64
+    fn push(self, x: i64) -> i64 { self.v + x }
+}
+
+// Collides with `B.bump`, `array.len`, `i64.eq`, and `i64.less` to park their receivers.
+struct MutColliders {
+    n: i64
+    fn bump(mut self) { self.n += 1 }
+    fn len(mut self) -> i64 {
+        self.n += 1
+        self.n
+    }
+    fn eq(mut self, other: i64) -> bool {
+        self.n += other
+        true
+    }
+    fn less(mut self, other: i64) -> bool {
+        self.n += other
+        true
+    }
+}
+
+struct Holder {
+    xs: [B]
+    tag: i64
+    fn act_push(self, b: bool) -> i64 {
+        self.xs[if b { return -1 } else { 0 }].push()
+    }
+    fn act_bump(mut self, b: bool) -> i64 {
+        let out = self.xs[if b { return -2 } else { 0 }].bump()
+        self.tag += 1
+        out + self.tag
+    }
+}
+
+struct S {
+    xs: [B]
+    xss: [[B]]
+}
+
+struct OptS {
+    os: [B?]
+}
+
+struct Inner {
+    ys: [B]
+}
+
+struct Outer {
+    xs: [Inner]
+}
+
+class C {
+    xs: [B]
+}
+
+class OptC {
+    os: [B?]
+}
+
+class CItem: Pusher {
+    v: i64
+    fn push(self) -> i64 { self.v }
+}
+
+enum EItem {
+    Val(i64)
+    fn push(self) -> i64 {
+        match self {
+            EItem.Val(v) => v
+        }
+    }
+}
+
+class Token {
+    v: i64
+}
+
+fn make_s(v: i64) -> S {
+    S(xs: [B(v: v)], xss: [[B(v: v + 1)]])
+}
+
+fn make_opt_s(v: i64) -> OptS {
+    OptS(os: [B(v: v)])
+}
+
+fn make_outer(v: i64) -> Outer {
+    Outer(xs: [Inner(ys: [B(v: v)])])
+}
+
+fn make_c(v: i64) -> C {
+    C(xs: [B(v: v)])
+}
+
+fn take_token(t: Token, x: i64) -> i64 {
+    t.v + x
+}
+
+fn n1(b: bool) -> i64 {
+    let xs = [B(v: 1)]
+    xs[if b { return -101 } else { 0 }].push()
+}
+
+fn n2(b: bool) -> i64 {
+    make_s(2).xs[if b { return -102 } else { 0 }].push()
+}
+
+fn n3(b: bool) -> i64 {
+    let s = make_s(3)
+    s.xs[if b { return -103 } else { 0 }].push()
+}
+
+fn n4_local(b: bool) -> i64 {
+    let c = make_c(4)
+    c.xs[if b { return -104 } else { 0 }].push()
+}
+
+fn n4_temp(b: bool) -> i64 {
+    make_c(5).xs[if b { return -105 } else { 0 }].push()
+}
+
+fn n5(exit: bool) -> i64 {
+    let xs = [B(v: 6)]
+    let mut out = -106
+    loop {
+        out = xs[if exit { break } else { 0 }].push()
+        break
+    }
+    out
+}
+
+fn n6() -> i64 {
+    let xs = [B(v: 7)]
+    let mut sum = 0
+    for i in 0..3 {
+        sum += xs[if i == 1 { continue } else { 0 }].push()
+    }
+    sum
+}
+
+fn n7_local(b: bool) -> i64 {
+    let xs: [B?] = [B(v: 8)]
+    xs[if b { return -107 } else { 0 }]?.push() ?? -999
+}
+
+fn n7_temp(b: bool) -> i64 {
+    make_opt_s(9).os[if b { return -108 } else { 0 }]?.push() ?? -999
+}
+
+fn n7_class(b: bool) -> i64 {
+    let c = OptC(os: [B(v: 10)])
+    c.os[if b { return -109 } else { 0 }]?.push() ?? -999
+}
+
+fn n8_local(b: bool) -> i64 {
+    let xs = [B(v: 11)]
+    xs[if b { return -110 } else { 0 }].bump()
+}
+
+fn n8_temp(b: bool) -> i64 {
+    make_s(12).xs[if b { return -111 } else { 0 }].bump()
+}
+
+fn n9(b: bool) -> i64 {
+    let xss = [[10, 20, 30]]
+    xss[if b { return -112 } else { 0 }].len()
+}
+
+fn n10_eq(b: bool) -> bool {
+    let xs = [13]
+    xs[if b { return false } else { 0 }].eq(13)
+}
+
+fn n10_less(b: bool) -> bool {
+    let xs = [14]
+    xs[if b { return false } else { 0 }].less(20)
+}
+
+fn n11_local(b1: bool, b2: bool) -> i64 {
+    let xss = [[B(v: 15)]]
+    xss[if b1 { return -113 } else { 0 }][if b2 { return -114 } else { 0 }].push()
+}
+
+fn n11_temp(b1: bool, b2: bool) -> i64 {
+    make_s(15).xss[if b1 { return -115 } else { 0 }][if b2 { return -116 } else { 0 }].push()
+}
+
+fn n12(b1: bool, b2: bool) -> i64 {
+    make_outer(17).xs[if b1 { return -117 } else { 0 }].ys[if b2 { return -118 } else { 0 }].push()
+}
+
+fn n14_gen<T: Pusher>(xs: [T], b: bool) -> i64 {
+    xs[if b { return -119 } else { 0 }].push()
+}
+
+fn n14_any(xs: [any Pusher], b: bool) -> i64 {
+    xs[if b { return -120 } else { 0 }].push()
+}
+
+fn n15_class(b: bool) -> i64 {
+    let cs = [CItem(v: 19)]
+    cs[if b { return -121 } else { 0 }].push()
+}
+
+fn n15_enum(b: bool) -> i64 {
+    let es = [EItem.Val(20)]
+    es[if b { return -122 } else { 0 }].push()
+}
+
+fn n16_coalesce(o: i64?) -> i64 {
+    let xs = [B(v: 21)]
+    xs[o ?? return -123].push()
+}
+
+fn n16_match(k: i64) -> i64 {
+    let xs = [B(v: 22)]
+    xs[match k {
+        0 => return -124
+        _ => 0
+    }].push()
+}
+
+fn n16_let_else(o: i64?) -> i64 {
+    let xs = [B(v: 23)]
+    xs[{
+        let Some(i) = o else { return -125 }
+        i
+    }].push()
+}
+
+fn n17(b1: bool, b2: bool) -> i64 {
+    let xs = [BArg(v: 24)]
+    xs[if b1 { return -126 } else { 0 }].push(if b2 { return -127 } else { 1 })
+}
+
+fn n18(b: bool) -> i64 {
+    let xs = [B(v: 25)]
+    take_token(Token(v: 10), xs[if b { return -128 } else { 0 }].push())
+}
+
+fn u1_array_push(b: bool) -> i64 {
+    let mut xss = [[26]]
+    xss[if b { return -129 } else { 0 }].push(2)
+    xss[0].len()
+}
+
+fn u1_opt_array_push(b: bool) -> i64 {
+    let mut os: [[i64]?] = [[27]]
+    os[if b { return -130 } else { 0 }]?.push(2)
+    os[0]?.len() ?? -999
+}
+
+struct MutTarget {
+    n: i64
+    fn bump(mut self) { self.n += 1 }
+}
+
+fn u2_mut_self_bump(b: bool) -> i64 {
+    let mut xs = [MutTarget(n: 28)]
+    xs[if b { return -131 } else { 0 }].bump()
+    xs[0].n
+}
+
+fn main() {
+    print(n1(true)) // -101
+    print(n1(false)) // 1
+    print(n2(true)) // -102
+    print(n2(false)) // 2
+    print(n3(true)) // -103
+    print(n3(false)) // 3
+    print(n4_local(true)) // -104
+    print(n4_local(false)) // 4
+    print(n4_temp(true)) // -105
+    print(n4_temp(false)) // 5
+    print(n5(true)) // -106
+    print(n5(false)) // 6
+    print(n6()) // 14
+    print(n7_local(true)) // -107
+    print(n7_local(false)) // 8
+    print(n7_temp(true)) // -108
+    print(n7_temp(false)) // 9
+    print(n7_class(true)) // -109
+    print(n7_class(false)) // 10
+    print(n8_local(true)) // -110
+    print(n8_local(false)) // 21
+    print(n8_temp(true)) // -111
+    print(n8_temp(false)) // 22
+    print(n9(true)) // -112
+    print(n9(false)) // 3
+    print(n10_eq(true)) // false
+    print(n10_eq(false)) // true
+    print(n10_less(true)) // false
+    print(n10_less(false)) // true
+    print(n11_local(true, false)) // -113
+    print(n11_local(false, true)) // -114
+    print(n11_local(false, false)) // 15
+    print(n11_temp(true, false)) // -115
+    print(n11_temp(false, true)) // -116
+    print(n11_temp(false, false)) // 16
+    print(n12(true, false)) // -117
+    print(n12(false, true)) // -118
+    print(n12(false, false)) // 17
+    let mut h = Holder(xs: [B(v: 18)], tag: 0)
+    print(h.act_push(true)) // -1
+    print(h.act_push(false)) // 18
+    print(h.act_bump(true)) // -2
+    print(h.act_bump(false)) // 29
+    print(n14_gen([B(v: 19)], true)) // -119
+    print(n14_gen([B(v: 19)], false)) // 19
+    let anys: [any Pusher] = [B(v: 20), CItem(v: 21)]
+    print(n14_any(anys, true)) // -120
+    print(n14_any(anys, false)) // 20
+    print(n15_class(true)) // -121
+    print(n15_class(false)) // 19
+    print(n15_enum(true)) // -122
+    print(n15_enum(false)) // 20
+    print(n16_coalesce(None)) // -123
+    print(n16_coalesce(0)) // 21
+    print(n16_match(0)) // -124
+    print(n16_match(1)) // 22
+    print(n16_let_else(None)) // -125
+    print(n16_let_else(0)) // 23
+    print(n17(true, false)) // -126
+    print(n17(false, true)) // -127
+    print(n17(false, false)) // 25
+    print(n18(true)) // -128
+    print(n18(false)) // 35
+    print(u1_array_push(true)) // -129
+    print(u1_array_push(false)) // 2
+    print(u1_opt_array_push(true)) // -130
+    print(u1_opt_array_push(false)) // 2
+    print(u2_mut_self_bump(true)) // -131
+    print(u2_mut_self_bump(false)) // 29
+
+    let mut mc = MutColliders(n: 0)
+    mc.bump()
+    print(mc.len()) // 2
+    print(mc.eq(1)) // true
+    print(mc.less(2)) // true
+}

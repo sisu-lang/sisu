@@ -2321,7 +2321,8 @@ impl Checker<'_> {
             limit: BOUND_CLOSURE_LIMIT,
             at,
         });
-        let holder = holder_of(ty).expect("a conformance's target should be a class or an enum");
+        let holder =
+            holder_of(ty).expect("a conformance's target should be a class, a struct or an enum");
         self.broken_extensions
             .insert(self.holder_name(holder), reported);
     }
@@ -3636,6 +3637,13 @@ impl Checker<'_> {
         }
         for c in 0..self.classes.len() {
             let info = &self.classes[c];
+            if info.bounded {
+                let (params, bounds) = (info.type_params.clone(), info.bounds.clone());
+                self.read_bounds(&params, bounds, 0);
+            }
+        }
+        for s in 0..self.structs.len() {
+            let info = &self.structs[s];
             if info.bounded {
                 let (params, bounds) = (info.type_params.clone(), info.bounds.clone());
                 self.read_bounds(&params, bounds, 0);

@@ -1400,24 +1400,21 @@ impl Checker<'_> {
                 let index = index.ok();
                 let element = element.map(|ty| self.table.resolve(ty));
                 // The read of a temporary goes on to the element.
-                let temporary = (inner.temporary)
-                    .zip(element.filter(|_| !mismatched))
-                    .zip(index.as_ref())
-                    .map(|((base, element), index)| {
-                        let kind = ExprKind::Index {
-                            base: Box::new(base),
-                            index: Box::new(index.clone()),
-                        };
-                        tir::Expr::new(kind, element, target.span)
-                    });
-                let path = inner
-                    .path
-                    .filter(|_| element.is_some() && optional.is_none())
-                    .zip(index)
-                    .map(|(mut path, index)| {
+                let (temporary, path) = match (inner.temporary, inner.path, index) {
+                    (Some(base), _, Some(index)) => (
+                        element
+                            .filter(|_| !mismatched)
+                            .map(|element| self.index_expr(target.span, element, base, index)),
+                        None,
+                    ),
+                    (None, Some(mut path), Some(index))
+                        if element.is_some() && optional.is_none() =>
+                    {
                         path.steps.push(PathStep::Index(index));
-                        path
-                    });
+                        (None, Some(path))
+                    }
+                    _ => (None, None),
+                };
                 let raw_element = inner
                     .raw_ty
                     .and_then(|ty| self.table.peel_array_raw(ty))
@@ -2266,7 +2263,7 @@ impl Checker<'_> {
     }
 
     /// The value `place` holds, read at `span`.
-    pub(super) fn read(&self, place: tir::Place, span: Span) -> tir::Expr {
+    pub(super) fn read(&mut self, place: tir::Place, span: Span) -> tir::Expr {
         let (kind, ty) = match place {
             tir::Place::Local(id) => (ExprKind::Local(id), self.local_type(id)),
             tir::Place::Field { base, index } => {
@@ -2281,9 +2278,7 @@ impl Checker<'_> {
                 let TypeKind::Array(element) = base.ty.kind() else {
                     panic!("an indexed place should hold an array, as `element` checked")
                 };
-                let ty = element;
-                let (base, index) = (Box::new(base), Box::new(index));
-                (ExprKind::Index { base, index }, ty)
+                return self.index_expr(span, element, base, index);
             }
             tir::Place::StructField { base, index } => {
                 let base = self.read(*base, span);
