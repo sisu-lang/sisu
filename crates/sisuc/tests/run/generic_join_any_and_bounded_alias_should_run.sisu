@@ -63,11 +63,33 @@ struct Two<A, B> {
 }
 
 type TwoItem<T> = Two<T, T.Item>
+type RevTwoItem<T> = Two<T.Item, T>
+
+interface J {
+    fn j(self) -> i64
+}
+
+struct C: J {
+    fn j(self) -> i64 {
+        1
+    }
+}
+
+struct HasInt: Has {
+    type Item = i64
+}
+
+type OptBox<T> = Box<T>?
 
 fn main() {
     let b: any I<u8> = B<u8>(v: 5)
     let ys = if true { [[b], None] } else { [[mk(1), None]] }
     print(ys.len()) // 2
+
+    let any_j: any I<any J> = B<any J>(v: C())
+    let ys_j1 = if true { [[[any_j]], None] } else { [[[mk(C())], None]] }
+    let ys_j2 = if true { [[[mk(C())], None]] } else { [[[any_j]], None] }
+    print(ys_j1.len() + ys_j2.len()) // 4
 
     let pairs = [PFixed(a: 1, b: PVal()), Pair<i64?, PVal>(a: None, b: PVal())]
     print(pairs[0].a ?? 0) // 1
@@ -77,6 +99,12 @@ fn main() {
     let opts = [OptP.Some(Pair(a: 4, b: PVal())), Some(Pair<i64?, PVal>(a: None, b: PVal()))]
     print(opts[0]?.a ?? 0) // 4
     print(opts[1]?.a ?? 7) // 7
+
+    let nested_opts = [OptBox.Some(Box(v: 1)), Some(Some(Box(v: 2)))]
+    print(nested_opts.len()) // 2
+    let d: any Display = 42
+    let dyn_opts = [OptBox.Some(Box(v: 1)), Some(d)]
+    print(dyn_opts.len()) // 2
 
     let boxes = [BoxAlias(v: Some(3)), BoxAlias(v: None)]
     print(boxes[0].v ?? 0) // 3
@@ -92,4 +120,14 @@ fn main() {
     let twos = [TwoItem(a: None, b: None), TwoItem(a: Some(Wrap(v: 12)), b: None)]
     print(twos[1].a?.v ?? 0) // 12
     print(twos[0].b ?? 5) // 5
+
+    let mix = [TwoItem(a: None, b: None), Two(a: Some(HasInt()), b: Some(9))]
+    let ann_src = [TwoItem(a: None, b: None)]
+    let ann: [Two<HasInt, i64>] = ann_src
+    let mut reass = [TwoItem(a: None, b: None)]
+    reass = [TwoItem(a: Some(HasInt()), b: Some(9))]
+    let mut pushed = [TwoItem(a: None, b: None)]
+    pushed.push(TwoItem(a: Some(HasInt()), b: Some(3)))
+    let rev = [RevTwoItem(a: None, b: None), Two(a: Some(9), b: Some(HasInt()))]
+    print(mix.len() + ann.len() + reass.len() + pushed.len() + rev.len()) // 10
 }

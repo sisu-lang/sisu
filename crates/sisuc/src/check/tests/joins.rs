@@ -3460,6 +3460,16 @@ const MULTI_DEPTH_ANY_ROWS: &[(&str, &str, &str)] = &[
         "let b: u8 = 1\nlet x = if c { [[mk_p(1, Some(b)), None]] } else if d { [[mk_p(b, None)]] } else { [[PConst()], None] }",
         "[[(any P<u8, u8?>)?]?]",
     ),
+    (
+        "any I<any J> before mk(C())",
+        "let b: any I<any J> = B<any J>(v: C())\nlet x = if c { [[[b]], None] } else { [[[mk(C())], None]] }",
+        "[[[any I<any J>]?]?]",
+    ),
+    (
+        "mk(C()) before any I<any J>",
+        "let b: any I<any J> = B<any J>(v: C())\nlet x = if c { [[[mk(C())], None]] } else { [[[b]], None] }",
+        "[[[any I<any J>]?]?]",
+    ),
 ];
 
 #[test]

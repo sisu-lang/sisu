@@ -42,6 +42,8 @@ thread_local! {
     pub(super) static CONVERTS_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times `required_join` has walked the result of a call, on this thread.
     pub(super) static REQUIRED_JOINS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many non-cached node visits `merge_skeleton`, `any_seed_key`, and `fill_clash` make.
+    pub(super) static MERGE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The candidate of a join that took the fewest wraps so far, with that number.
@@ -930,6 +932,8 @@ impl Checker<'_> {
     /// `clashed` instead of returning `None`.
     fn merge_skeleton(&self, a: Type, b: Type, clashed: &mut bool) -> Type {
         let (a, b) = (self.table.shallow(a), self.table.shallow(b));
+        #[cfg(test)]
+        MERGE_STEPS.set(MERGE_STEPS.get() + 1);
         ensure_stack(|| match (a.kind(), b.kind()) {
             (TypeKind::Infer(_), _) => b,
             (_, TypeKind::Infer(_)) => a,
@@ -999,6 +1003,8 @@ impl Checker<'_> {
     /// `?` layers and rejecting concrete heads at `clash()`.
     fn fill_clash(&self, seed: Type, skeleton: Type) -> Option<Type> {
         let (seed, skeleton) = (self.table.shallow(seed), self.table.shallow(skeleton));
+        #[cfg(test)]
+        MERGE_STEPS.set(MERGE_STEPS.get() + 1);
         ensure_stack(|| match (seed.kind(), skeleton.kind()) {
             (TypeKind::Optional(x), TypeKind::Optional(y)) => {
                 Some(Type::optional(self.fill_clash(x, y)?))
@@ -2100,6 +2106,8 @@ fn any_seed_key(mut ty: Type) -> Type {
     if !ty.holds_any() {
         return clash();
     }
+    #[cfg(test)]
+    MERGE_STEPS.set(MERGE_STEPS.get() + 1);
     ensure_stack(|| match nominal(ty) {
         Some((Nominal::Any(id), _)) => Type::intern(TypeKind::Any(id, TypeArgs::NONE)),
         Some((head, args)) => {
@@ -3187,5 +3195,37 @@ mod tests {
                 Type::intern(TypeKind::Assoc(any_j, i0, TypeArgs::NONE, item))
             );
         });
+    }
+
+    fn dag_alias_steps(depth: usize) -> usize {
+        use std::fmt::Write as _;
+        let mut src = String::from(
+            "interface J {\n    fn j(self) -> i64\n}\nstruct C: J {\n    fn j(self) -> i64 { 1 }\n}\nstruct Pair<A, B> {\n    _a: A\n    _b: B\n}\ntype D1<T> = Pair<T, T>\n",
+        );
+        for k in 2..=depth {
+            writeln!(src, "type D{k}<T> = Pair<D{}<T>, D{}<T>>", k - 1, k - 1)
+                .expect("writing to a string should not fail");
+        }
+        writeln!(
+            src,
+            "fn check_dag(x: D{depth}<any J>, y: D{depth}<C>) {{\n    let _z = if true {{ [[x], None] }} else {{ [[y, None]] }}\n}}\nfn main() {{}}"
+        )
+        .expect("writing to a string should not fail");
+        MERGE_STEPS.set(0);
+        let (_, ds) = crate::front_end::checked_with("", &src);
+        assert!(
+            ds.iter().any(|d| d.code() == Code::Mismatch),
+            "depth {depth} should report E0032 for invariant Pair<any J, _> vs Pair<C, _>"
+        );
+        MERGE_STEPS.get()
+    }
+
+    #[test]
+    fn dag_alias_joins_should_cost_linear_merge_steps() {
+        // GIVEN chained `Pair<T, T>` alias DAGs of depth 8, 16, and 24 in a multi-depth optional
+        //       join
+        // WHEN checked with `D_d<any J>` against `D_d<C>`
+        // THEN `MERGE_STEPS` grows linearly with `d`, not exponentially
+        assert_near_linear(dag_alias_steps(8), dag_alias_steps(16), dag_alias_steps(24));
     }
 }
