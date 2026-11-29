@@ -1,0 +1,9 @@
+// GIVEN a `unit` value from `noop()`
+// WHEN `main` fills an array with length `-1`
+// THEN it panics with "array length is negative"
+fn noop() {}
+
+fn main() {
+    let a = [noop(); -1]
+    print(a.len())
+}

@@ -1,0 +1,107 @@
+// GIVEN a 4-level 4-ary tree of zero-sized structs `S0` through `S4`, plus `Mixed` and `Other`
+// WHEN `main` builds `S4` in 4 steps, checks optionals, compares trees, mutates `S1`, and calls `any Tag`
+// THEN building, equality, field access, `show`, `mut self`, and `any` dispatch all finish cleanly
+// AND `-O2` keeps the call boundaries for `check_none`, `touch_s1`, and `read_tag`
+// o2-calls: main check_none 1
+// o2-calls: main touch_s1 1
+// o2-calls: main read_tag 1
+// o2-indirect-calls: read_tag 1
+interface Tag {
+    fn tag(self) -> i64
+}
+
+struct S0 { a: unit; b: unit; c: unit; d: unit }
+struct S1 {
+    a: S0
+    b: S0
+    c: S0
+    d: S0
+
+    fn bump(mut self) -> i64 {
+        self.a = self.b
+        print("touched")
+        1
+    }
+}
+
+extend S1: Tag {
+    fn tag(self) -> i64 { 1 }
+}
+
+struct Other {}
+
+extend Other: Tag {
+    fn tag(self) -> i64 { 2 }
+}
+
+struct S2 { a: S1; b: S1; c: S1; d: S1 }
+struct S3 { a: S2; b: S2; c: S2; d: S2 }
+struct S4 { a: S3; b: S3; c: S3; d: S3 }
+
+struct Mixed {
+    first: i64
+    empty: S4
+    second: i64
+}
+
+fn mk0() -> S0 { S0(a: {}, b: {}, c: {}, d: {}) }
+fn mk1() -> S1 { let x = mk0(); S1(a: x, b: x, c: x, d: x) }
+fn mk2() -> S2 { let x = mk1(); S2(a: x, b: x, c: x, d: x) }
+fn mk3() -> S3 { let x = mk2(); S3(a: x, b: x, c: x, d: x) }
+fn mk4() -> S4 { let x = mk3(); S4(a: x, b: x, c: x, d: x) }
+
+fn build4() -> S4 {
+    mk4()
+}
+
+fn check_none(x: S4?, depth: i64) -> bool {
+    if depth <= 0 {
+        return x == None
+    }
+    let same = check_none(x, depth - 1)
+    let filled = check_none(Some(build4()), depth - 2)
+    same && !filled
+}
+
+fn touch_s1(mut s: S1, depth: i64) -> i64 {
+    if depth > 0 {
+        return touch_s1(mut s, depth - 1) + 1
+    }
+    s.bump()
+}
+
+fn read_tag(item: any Tag, depth: i64) -> i64 {
+    if depth <= 0 {
+        return item.tag()
+    }
+    read_tag(item, depth - 1) + depth
+}
+
+fn main() {
+    let depth = (read_line() ?? "").len() + 1
+    let s4 = build4()
+    let t4 = build4()
+    let maybe_s4: S4? = if depth > 5 { Some(s4) } else { None }
+    print(check_none(maybe_s4, depth)) // true
+    print(s4 == t4)                   // true
+    print(Some(s4) == Some(t4))       // true
+
+    let mut m = Mixed(first: 1, empty: s4, second: 2)
+    m.first = 10
+    m.second = 20
+    m.empty = t4
+    let _empty = m.empty
+    let other_m = Mixed(first: 10, empty: s4, second: 20)
+    let diff_m = Mixed(first: 10, empty: s4, second: 99)
+    print(m.first)                    // 10
+    print(m.second)                   // 20
+    print(m == other_m)               // true
+    print(m == diff_m)                // false
+
+    let mut s1 = mk1()
+    print(s1)                         // S1(a: S0(...), ...)
+    print(touch_s1(mut s1, depth))    // touched, then 2
+
+    let item: any Tag = if depth > 5 { Other() } else { s1 }
+    print(read_tag(item, depth))      // 2: 1 + depth
+}

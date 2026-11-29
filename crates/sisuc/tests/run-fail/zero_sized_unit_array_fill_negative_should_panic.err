@@ -1,0 +1,1 @@
+sisu: panic at zero_sized_unit_array_fill_negative_should_panic.sisu:7:22: array length is negative

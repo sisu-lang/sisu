@@ -740,7 +740,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .position_at_end(self.context.append_basic_block(function, "entry"));
         let old = self.joined_params(function, 0, &[Type::STRING])[0];
         let cap = self.string_cap(self.value_block(old));
-        let keep = self.trim_keeps(self.value_len(old), cap, 1);
+        let keep = self.trim_keeps(self.value_len(old), cap, std::num::NonZeroU64::MIN);
         let (done, copying) = (
             self.context.append_basic_block(function, "keep"),
             self.context.append_basic_block(function, "copy"),
