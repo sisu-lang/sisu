@@ -2852,3 +2852,62 @@ fn open_local_assoc_argument_mismatch_should_report_e0032_without_panicking() {
         );
     }
 }
+
+#[test]
+fn held_assoc_argument_should_accept_u8_f64_and_local_wrap_int_joins() {
+    // GIVEN held `T.Item` arguments of type `u8` or `f64` beside `Wrap(v: 1)`, and joins with a
+    //       local or `??` operand holding `Wrap<?integer>`
+    // WHEN checked in array, `if`, `??`, non-optional `TwoItem2`, and plain generic `two` forms
+    // THEN every valid form checks clean without prematurely defaulting `?int` to `i64`
+    let extra = "\
+struct Two2<A, B> {
+    a: A?
+    b: B
+}
+type TwoItem2<T> = Two2<T, T.Item>
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(a: a, b: b)
+}
+";
+    for (row, body) in [
+        (
+            "u8 held item in array",
+            "let x: u8 = 7\n    let p = [TwoItem(a: None, b: Some(x)), TwoItem(a: Some(Wrap(v: 1)), b: None)]\n    print(p[0].b ?? 0)",
+        ),
+        (
+            "u8 held item in if",
+            "let c = [1].len() == 2\n    let x: u8 = 7\n    let p = if c { TwoItem(a: Some(Wrap(v: 1)), b: None) } else { TwoItem(a: None, b: Some(x)) }\n    print(p.b ?? 0)",
+        ),
+        (
+            "u8 held item in plain generic two",
+            "let x: u8 = 7\n    let p = [two(None, Some(x)), two(Some(Wrap(v: 1)), None)]\n    print(p[0].b ?? 0)",
+        ),
+        (
+            "u8 held item in non-optional TwoItem2",
+            "let c = [1].len() == 2\n    let x: u8 = 7\n    let p = if c { TwoItem2(a: Some(Wrap(v: 1)), b: 3) } else { TwoItem2(a: None, b: x) }\n    print(p.b)",
+        ),
+        (
+            "f64 held item in if",
+            "let c = [1].len() == 2\n    let q = if c { TwoItem(a: Some(Wrap(v: 1)), b: None) } else { TwoItem(a: None, b: Some(2.5)) }\n    print(q.b ?? 0.0)",
+        ),
+        (
+            "local Wrap<?integer> in array beside held TwoItem",
+            "let o = TwoItem(a: Some(Wrap(v: 1)), b: None)\n    let p = [o, TwoItem(a: None, b: Some(5))]\n    print(p[1].b ?? 0)",
+        ),
+        (
+            "local Wrap<?integer> in if beside held TwoItem",
+            "let c = [1].len() == 2\n    let o = TwoItem(a: Some(Wrap(v: 1)), b: Some(2))\n    let p = if c { o } else { TwoItem(a: None, b: Some(5)) }\n    print(p.b ?? 0)",
+        ),
+        (
+            "optional local Wrap<?integer> coalesce beside held TwoItem",
+            "let c = [1].len() == 2\n    let o = if c { Some(TwoItem(a: Some(Wrap(v: 1)), b: None)) } else { None }\n    let p = o ?? TwoItem(a: None, b: Some(5))\n    print(p.b ?? 0)",
+        ),
+        (
+            "local plain generic two beside held two",
+            "let o = two(Some(Wrap(v: 1)), None)\n    let p = [o, two(None, Some(5))]\n    print(p[1].b ?? 0)",
+        ),
+    ] {
+        let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}{extra}fn main() {{\n    {body}\n}}\n");
+        clean_row(row, &src);
+    }
+}

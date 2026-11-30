@@ -51,4 +51,37 @@ fn main() {
         two(Some(Wrap(_v: 1)), Some(6)),
     ]
     print(plain[0].b ?? 0)
+
+    let u: u8 = 7
+    let pu = [
+        TwoItem(_a: None, b: Some(u)),
+        TwoItem(_a: Some(Wrap(_v: 1)), b: None),
+    ]
+    print(pu[0].b ?? 0)
+
+    let pu2 = if c {
+        TwoItem2(_a: Some(Wrap(_v: 1)), b: 3)
+    } else {
+        TwoItem2(_a: None, b: u)
+    }
+    print(pu2.b)
+
+    let pf = if c {
+        TwoItem(_a: Some(Wrap(_v: 1)), b: None)
+    } else {
+        TwoItem(_a: None, b: Some(2.5))
+    }
+    print(pf.b ?? 0.0)
+
+    let loc = TwoItem(_a: Some(Wrap(_v: 1)), b: None)
+    let ploc = [loc, TwoItem(_a: None, b: Some(5))]
+    print(ploc[1].b ?? 0)
+
+    let oloc = if c {
+        Some(TwoItem(_a: Some(Wrap(_v: 1)), b: None))
+    } else {
+        None
+    }
+    let pcoal = oloc ?? TwoItem(_a: None, b: Some(5))
+    print(pcoal.b ?? 0)
 }

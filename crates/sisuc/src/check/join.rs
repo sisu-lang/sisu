@@ -3475,4 +3475,44 @@ mod tests {
             clashed_bucket_steps(60),
         );
     }
+
+    fn clashed_open_bucket_steps(n: usize) -> usize {
+        use std::fmt::Write as _;
+        let mut src = String::from(
+            "interface J {\n    fn j(self) -> i64\n}\nstruct C: J {\n    fn j(self) -> i64 { 1 }\n}\nstruct Pair<A, B> {\n    _a: A\n    _b: B\n}\n",
+        );
+        for k in 1..=n {
+            writeln!(src, "struct S{k} {{}}").expect("writing to a string should not fail");
+        }
+        src.push_str("fn check_many_open(j: any J) {\n    let _z = [\n");
+        for k in 1..=n {
+            writeln!(
+                src,
+                "        Some(Some(Pair(_a: j, _b: Pair(_a: S{k}(), _b: [])))),"
+            )
+            .expect("writing to a string should not fail");
+        }
+        src.push_str(
+            "        Some(Some(Pair(_a: C(), _b: Pair(_a: S1(), _b: [1])))),\n        Some(None),\n        None,\n    ]\n}\nfn main() {}\n",
+        );
+        MERGE_STEPS.set(0);
+        let (_, ds) = crate::front_end::checked_with("", &src);
+        assert!(
+            ds.iter().any(|d| d.code() == Code::Mismatch),
+            "n={n} should report E0032 for distinct open seeds S1..S{n}"
+        );
+        MERGE_STEPS.get()
+    }
+
+    #[test]
+    fn clashed_open_any_seed_buckets_should_cost_linear_merge_steps() {
+        // GIVEN 20, 40, and 60 distinct open `Pair<any J, Pair<Sk, [?a]>>` members
+        // WHEN `add_clashed_candidates` filters and groups their seeds
+        // THEN `MERGE_STEPS` grows linearly with member count, not quadratically
+        assert_near_linear(
+            clashed_open_bucket_steps(20),
+            clashed_open_bucket_steps(40),
+            clashed_open_bucket_steps(60),
+        );
+    }
 }

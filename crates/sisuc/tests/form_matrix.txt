@@ -347,6 +347,10 @@ struct HasInt: Has {
     v: i64
     type Item = i64
 }
+struct HasWrap<T>: Has {
+    v: T
+    type Item = T
+}
 struct AssocPair<A, B> {
     a: A?
     b: B?
@@ -357,6 +361,8 @@ fn generic<U: Named, V, W: Km>(u: U, v: V, c: bool, d: bool, k: i64, n: any Name
     let mut mu = g()
     let mut su = Su(u: g())
     let mut xu = [g()]
+    let hw = AssocPairAlias(a: Some(HasWrap(v: 1)), b: None)
+    let ohw = if c { Some(AssocPairAlias(a: Some(HasWrap(v: 1)), b: None)) } else { None }
     {stmt}
 }
 fn main() {
@@ -368,6 +374,8 @@ fn main() {
     let op: (any Pet)? = Fox()
     let ob: Bx? = Bx()
     let st = St(n: 1)
+    let hw = AssocPairAlias(a: Some(HasWrap(v: 1)), b: None)
+    let ohw = if c { Some(AssocPairAlias(a: Some(HasWrap(v: 1)), b: None)) } else { None }
     generic(Cat(), Rock(), c, d, k, n, p, op, ob, Some(Ms(n: 1)), st)
     let mut mq: (any Pet)? = op
     let mut mu = g()
@@ -1112,3 +1120,6 @@ if c { [[$], None] } else { [[Cat()]] }
 [OptEqBoxAlias.Some(EqHolder(v: $)), Some(EqHolder(v: None))]
 [EqChoiceAlias.Keep($), EqChoiceAlias.Empty]
 [AssocPairAlias(a: Some($), b: None), AssocPairAlias(a: None, b: None)]
+[AssocPairAlias(a: Some(HasWrap(v: 1)), b: None), AssocPairAlias(a: None, b: Some($))]
+[hw, AssocPairAlias(a: None, b: Some($))]
+ohw ?? AssocPairAlias(a: None, b: Some($))
