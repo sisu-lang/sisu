@@ -1646,6 +1646,13 @@ pub(super) struct Inference<'s> {
     arg: Option<usize>,
 }
 
+impl Inference<'_> {
+    /// Whether any checked argument slot failed.
+    fn has_failed_slot(&self) -> bool {
+        self.slots.iter().any(|s| matches!(s, Some(Err(_))))
+    }
+}
+
 mod origins {
     use crate::source::Span;
 
@@ -3102,7 +3109,7 @@ impl Checker<'_> {
                 && let TypeKind::Param(_, t) = param.kind()
                 && let Ok(found) = decided.binary_search_by_key(&(t as usize), |&(k, _)| k)
                 && let (t, var) = decided[found]
-                && (expected != Expectation::Member
+                && (!self.outer_waits(&call, sig, expected)
                     || !sig.ret.is_some_and(|ret| names_outside_assoc(ret, t))
                     || self.picks_by_context(value))
                 && let open = self.table.resolve(var)
@@ -3219,6 +3226,12 @@ impl Checker<'_> {
         } else if bound_broke && !broken && expected != Expectation::Poisoned {
             self.report_left_open(&mut call, sig, &decided, &quiet);
         } else if !broken && expected != Expectation::Poisoned {
+            let outer_waits = self.outer_waits(&call, sig, expected);
+            let in_result = outer_waits.then(|| {
+                let in_result = result_names(sig);
+                self.poison_failed_outer_waits(&call, sig, &in_result);
+                in_result
+            });
             // The call failed and settles no type. On `main`, a call that waits is checked after
             // the other arguments, in order: each before the first failed argument reports the
             // parameter that it leaves open, unless an argument that does not wait failed.
@@ -3245,6 +3258,9 @@ impl Checker<'_> {
                 && wait
             {
                 for &(t, var) in decided.iter().filter(|&&(t, _)| !hushed[t]) {
+                    if in_result.as_ref().is_some_and(|flags| flags[t]) {
+                        continue;
+                    }
                     let ty = self.table.resolve(var);
                     if self.table.holds_non_local(ty) && !self.table.reported_open_non_local(ty) {
                         let _ = self.report_waiting_calls(&call, sig, (t, ty, before));
@@ -3315,6 +3331,7 @@ impl Checker<'_> {
         }
         if !openable.is_empty()
             && let Some(ret) = sig.ret
+            && !call.has_failed_slot()
         {
             let mut types = list.get().to_vec();
             for &(t, name, _) in &openable {
@@ -3931,9 +3948,7 @@ impl Checker<'_> {
         // (`id({ b.opt(true) }) == o`). A method call that several methods answer waits for its
         // context to pick one, and a closed place keeps its own check.
         let value = block_value(e);
-        let open_let = expected == Expectation::None
-            && self.open_let_value(call.at)
-            && !call.slots.iter().any(|s| matches!(s, Some(Err(_))));
+        let open_let = expected == Expectation::None && self.open_let_value(call.at);
         let member = (expected == Expectation::Member || open_let)
             && !self.body.closed_place
             && !filled.has_assoc()
@@ -4911,13 +4926,48 @@ impl Checker<'_> {
         }
     }
 
-    /// Closes the decided parameters of `call` at the top. A member of an outer join leaves them
-    /// open: that join decides them. Else each open `Int` takes `i64`, and a parameter that is
-    /// still open is E0050. When an untyped `let` call already has a failed argument, a
-    /// return-only parameter suppresses its own E0050 to avoid cascading past the primary error.
-    /// A result that did not meet a required type (`met`) is left to the code that uses it, unless
-    /// its parameter has one member (`lone`): then the mismatch is reported at that member,
-    /// against the part of the required type at it (S26b).
+    /// Whether an outer join or an unannotated named `let` waits for this call's result.
+    fn outer_waits(
+        &self,
+        call: &Inference<'_>,
+        sig: &GenericSig<'_>,
+        expected: Expectation,
+    ) -> bool {
+        expected == Expectation::Member
+            || (expected == Expectation::None
+                && self.open_let_value(call.at)
+                && !sig.params.contains(&None)
+                && sig.ret.is_some())
+    }
+
+    /// Poisons open `Any` roots on result-named parameters when a failed call waits for an outer
+    /// `let` or join. Leaves `Kind::Int` obligations intact.
+    fn poison_failed_outer_waits(
+        &mut self,
+        call: &Inference<'_>,
+        sig: &GenericSig<'_>,
+        in_result: &[bool],
+    ) {
+        let own = sig.owner.len()..sig.declared.len();
+        for (&named, &found) in in_result[own.clone()].iter().zip(&call.bindings.found[own]) {
+            if named
+                && let Some(ty) = found
+                && ty != NO_BINDING
+                && ty != *REJECTED
+            {
+                let ty = self.table.resolve(ty);
+                if ty.holds_infer() {
+                    self.table.poison_any(ty);
+                }
+            }
+        }
+    }
+
+    /// Closes the decided parameters of `call` at the top. When an outer join or named `let`
+    /// waits (`outer_waits`), result-named parameters stay open or poison on failure. Non-result
+    /// parameters still check now. Else each open `Int` takes `i64`, and an open parameter is
+    /// E0050. A result that misses a required type (`met`) stays for its caller, unless one member
+    /// (`lone`) owns it (S26b).
     #[expect(
         clippy::too_many_lines,
         reason = "open-let, member, and closed-call closing share decided bindings and wait state"
@@ -4929,16 +4979,21 @@ impl Checker<'_> {
         (decided, lone): (&[(usize, Type)], &[Lone]),
         (expected, met): (Expectation, Option<bool>),
     ) -> Result<(), Poisoned> {
-        let open_let = expected == Expectation::None
+        let open_let_site = expected == Expectation::None
             && self.open_let_value(call.at)
             && !sig.params.contains(&None)
-            && sig.ret.is_some()
-            && !call.slots.iter().any(|s| matches!(s, Some(Err(_))));
-        if expected == Expectation::Member || open_let {
+            && sig.ret.is_some();
+        let has_failed_slot = call.has_failed_slot();
+        let outer_waits = expected == Expectation::Member || open_let_site;
+        if outer_waits {
             let in_result = result_names(sig);
-            // A parameter that the result names and that is still open waits for the outer call.
-            // That call reports it when it settles no type for it.
-            self.record_waits(call, sig, decided, &in_result);
+            if has_failed_slot {
+                self.poison_failed_outer_waits(call, sig, &in_result);
+            } else {
+                // A parameter that the result names and that is still open waits for the outer
+                // call. That call reports it when it settles no type for it.
+                self.record_waits(call, sig, decided, &in_result);
+            }
             // The outer join reaches a parameter only through the result: one that the result
             // does not name gets its type from no context, so it is E0050 now. The value keeps
             // its type, which does not name the parameter.
@@ -4954,7 +5009,7 @@ impl Checker<'_> {
                 let resolved = self.table.resolve(var);
                 if self.table.holds_non_local(resolved) {
                     if self.table.reported_open_non_local(resolved) {
-                        if open_let {
+                        if open_let_site {
                             let reported = self.proof(call.at); // proof: quiet reader
                             return Err(Poisoned::untyped(reported));
                         }
@@ -4967,7 +5022,7 @@ impl Checker<'_> {
                     for &(_, var) in decided {
                         self.table.poison_non_local(var);
                     }
-                    if open_let {
+                    if open_let_site {
                         return Err(Poisoned::untyped(reported));
                     }
                     break;
@@ -5028,25 +5083,9 @@ impl Checker<'_> {
                 {
                     return Err(self.misfit(call, sig, t));
                 }
-                let failed_open_let = expected == Expectation::None
-                    && self.open_let_value(call.at)
-                    && sig.ret.is_some_and(|ret| names_outside_assoc(ret, t))
-                    && !sig
-                        .params
-                        .iter()
-                        .flatten()
-                        .any(|&param| names_outside_assoc(param, t))
-                    && call.slots.iter().any(|s| matches!(s, Some(Err(_))));
-                let reported = match self.report_waiting_calls(call, sig, (t, ty, usize::MAX)) {
-                    Some(reported) => reported,
-                    None if failed_open_let => {
-                        for &(_, var) in decided {
-                            self.table.poison_non_local(var);
-                        }
-                        self.proof(call.at) // proof: quiet reader
-                    }
-                    None => self.cannot_infer(sig, t),
-                };
+                let reported = self
+                    .report_waiting_calls(call, sig, (t, ty, usize::MAX))
+                    .unwrap_or_else(|| self.cannot_infer(sig, t));
                 return Err(Poisoned::untyped(reported));
             }
         }

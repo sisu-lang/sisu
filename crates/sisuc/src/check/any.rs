@@ -548,7 +548,7 @@ impl Checker<'_> {
 
     /// The records of a value of type `got` at `at` that converts to `target`, an `any` type: the
     /// interface is used, and the value can be shown.
-    fn converted_to_any(&mut self, at: Span, got: Type, target: Type) {
+    pub(super) fn converted_to_any(&mut self, at: Span, got: Type, target: Type) {
         // A conversion makes a table, which only `mono` reaches.
         self.instantiates = true;
         if let TypeKind::Any(interface, _) = target.kind() {

@@ -72,12 +72,12 @@ impl Checker<'_> {
     /// `x` is an optional: `dbg` is meant to be run.
     fn dbg(&mut self, span: Span, args: &[ast::Arg], expected: Expectation) -> Checked {
         let outer_open = self.table_state.open_let_span;
-        if expected == Expectation::None
-            && self.open_let_value(span)
-            && let [arg] = args
-        {
-            self.table_state.open_let_span = Some(arg.value.span);
+        let open_let =
+            expected == Expectation::None && self.open_let_value(span) && args.len() == 1;
+        if open_let {
+            self.table_state.open_let_span = Some(args[0].value.span);
         }
+        let outer_waits = open_let || expected == Expectation::Member;
         let shown = self.shown(span, args, "dbg", (expected, None));
         self.table_state.open_let_span = outer_open;
         let (arg, checked, labeled) = match shown {
@@ -87,7 +87,12 @@ impl Checker<'_> {
         // No argument settles `T` in a call with a failed part.
         let ty = match &checked {
             Ok(value) => value.ty,
-            Err(failed) => return Err(Poisoned::untyped(failed.reported())),
+            Err(failed) => {
+                if outer_waits && let Some(ty) = failed.ty {
+                    self.table.poison_any(ty);
+                }
+                return Err(Poisoned::untyped(failed.reported()));
+            }
         };
         self.dbg_shown.push((self.body.owner, ty, span));
         // `dbg<T>(x: T) -> T` has the type of its argument.
@@ -96,6 +101,9 @@ impl Checker<'_> {
             text: self.source.text(arg.value.span).to_string(),
             operand: Box::new(operand),
         });
+        if outer_waits && labeled.is_some() {
+            self.table.poison_any(ty);
+        }
         typed(span, ty, labeled.is_some(), kind)
     }
 

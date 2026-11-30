@@ -5128,19 +5128,19 @@ fn poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_
             "failed block returning string under i64, unchanged",
             "fn main() {\n    let _: i64 = ({\n        let y: char = true\n        \"bad\"\n    })\n}\n"
                 .to_string(),
-            vec![(Code::Mismatch, (3, 23)), (Code::Mismatch, (2, 18))],
+            vec![(Code::Mismatch, (2, 18)), (Code::Mismatch, (3, 23))],
         ),
         (
             "failed block returning non-conforming No under any MyI, unchanged",
             format!(
                 "{iface}fn main() {{\n    let _: any MyI = ({{\n        let y: char = true\n        No()\n    }})\n}}\n"
             ),
-            vec![(Code::Mismatch, (13, 23)), (Code::NotConform, (12, 22))],
+            vec![(Code::NotConform, (12, 22)), (Code::Mismatch, (13, 23))],
         ),
         (
             "if without else returning integer under optional unit, unchanged",
             "fn main() {\n    let _: unit? = if 1 { 2 }\n}\n".to_string(),
-            vec![(Code::Mismatch, (2, 23)), (Code::NoValue, (2, 20))],
+            vec![(Code::NoValue, (2, 20)), (Code::Mismatch, (2, 23))],
         ),
         (
             "if without else with failed block under optional unit, unchanged",
@@ -5407,7 +5407,10 @@ fn failed_generic_call_in_outer_waits_should_not_cascade_e0050() {
             format!(
                 "{decls}fn main() {{\n    let mut n = 1\n    let mut x = mut_pair(None, mut n, mut n, missing)\n}}\n"
             ),
-            vec![(Code::BindingNotFound, (base + 3, 46)), (Code::MutPlaceTwice, (base + 3, 40))],
+            vec![
+                (Code::MutPlaceTwice, (base + 3, 43)),
+                (Code::BindingNotFound, (base + 3, 46)),
+            ],
         ),
         (
             "open let bounded generic alias use_checks alongside failed sibling",
@@ -5456,8 +5459,8 @@ fn failed_generic_call_in_outer_waits_should_not_cascade_e0050() {
                 "{decls}fn main() {{\n    let mut n: i64 = 1\n    let _xs = [mut_i64_opt(None, mut n, missing)]\n}}\n"
             ),
             vec![
-                (Code::MutArgumentType, (base + 3, 37)),
-                (Code::BindingNotFound, (base + 3, 40)),
+                (Code::MutArgumentType, (base + 3, 38)),
+                (Code::BindingNotFound, (base + 3, 41)),
             ],
         ),
         (
@@ -5466,8 +5469,8 @@ fn failed_generic_call_in_outer_waits_should_not_cascade_e0050() {
                 "{decls}fn main() {{\n    let mut n = 1\n    let _xs = [mut_pair(None, mut n, mut n, missing)]\n}}\n"
             ),
             vec![
-                (Code::BindingNotFound, (base + 3, 44)),
-                (Code::MutPlaceTwice, (base + 3, 38)),
+                (Code::MutPlaceTwice, (base + 3, 42)),
+                (Code::BindingNotFound, (base + 3, 45)),
             ],
         ),
         (
