@@ -2911,3 +2911,37 @@ fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
         clean_row(row, &src);
     }
 }
+
+#[test]
+fn subst_args_should_normalize_concrete_sibling_beside_unresolved_assoc() {
+    // GIVEN an interface `Has` with `type Item`, `Wrap<T>: Has { type Item = T }`, and `Bad`
+    //       with no `Has` conformance
+    // WHEN `subst_args` substitutes `[Wrap<i64>, Bad]` into `[A.Item, B.Item]`
+    // THEN `Wrap<i64>.Item` normalizes to `i64` while `Bad.Item` stays unchanged
+    let decls = "\
+interface Has {
+    type Item
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T> Wrap<T>: Has {
+    type Item = T
+}
+struct Bad {}
+";
+    joins::with_params(decls, "_w: Wrap<i64>, _b: Bad", |c, params| {
+        let Some(Declared::Known(has)) = c.names.interface(Symbol::intern("Has")) else {
+            panic!("`Has` should be declared as a known interface");
+        };
+        let a = Type::intern(TypeKind::Param(Symbol::intern("A"), 0));
+        let b = Type::intern(TypeKind::Param(Symbol::intern("B"), 1));
+        let list = TypeArgs::intern(&[
+            Type::intern(TypeKind::Assoc(a, has, TypeArgs::NONE, 0)),
+            Type::intern(TypeKind::Assoc(b, has, TypeArgs::NONE, 0)),
+        ]);
+        let got = c.subst_args(list, params);
+        let bad_item = Type::intern(TypeKind::Assoc(params[1], has, TypeArgs::NONE, 0));
+        assert_eq!(got.get(), &[Type::I64, bad_item]);
+    });
+}
