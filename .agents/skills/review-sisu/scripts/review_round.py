@@ -608,11 +608,8 @@ def run_agy(repo: Path, run: Path, model: str, stem: str, round_number: int) -> 
         raise SystemExit("review_round: agy not found on PATH") from None
     lines = report.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
     start = next((i for i, line in enumerate(lines) if line.startswith("Model:")), None)
-    if start is None:
-        report.unlink(missing_ok=True)
-    else:
-        report.write_text("".join(lines[start:]), encoding="utf-8")
     if result.returncode != 0 or start is None:
+        report.unlink(missing_ok=True)
         detail = " with no report" if start is None else ""
         print(
             f"review_round: agy exited {result.returncode}{detail} (log: {cli_log})",
@@ -622,6 +619,7 @@ def run_agy(repo: Path, run: Path, model: str, stem: str, round_number: int) -> 
         if log_text:
             sys.stderr.write(log_text if log_text.endswith("\n") else log_text + "\n")
         return 1
+    report.write_text("".join(lines[start:]), encoding="utf-8")
     print(report)
     return 0
 

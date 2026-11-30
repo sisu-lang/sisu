@@ -4,14 +4,16 @@ Usage: python3 scripts/watch_pr.py PR [STATE_FILE]
 
 An event is a new review with text, or a new inline or issue comment, from someone other than you;
 an edit of one of these outside its HTML comments; the first failed check of the head; or the end of
-all checks of the head with none failed. CodeRabbit's "review in progress" note is not an event; the
-review that replaces it is. A bot comment that asks for no action is not an event: CodeRabbit's
-"No actionable comments", and a coverage line with each changed line covered or none. After a failed
-check, a rerun that passes is an event. Each list reads 100 items. Each line holds the first 300
-characters of the body and the URL of the full text.
+all checks of the head with none failed. That passing check event ends with "; review pending" or
+"; no review pending". CodeRabbit's "review in progress" note is not an event; the review that
+replaces it is. A bot comment that asks for no action is not an event: CodeRabbit's "No actionable
+comments", and a coverage line with each changed line covered or none. After a failed check, a rerun
+that passes is an event. Each list reads 100 items. Each line holds the first 300 characters of the
+body and the URL of the full text.
 STATE_FILE (by default $TMPDIR/watch-pr-<PR>.json) keeps the events already printed, so the next run
 prints only newer ones. Run it with `run_in_background` and the sandbox off (`gh api` is REST and
-needs the network), then run it again after each event. Exit status: 0 an event, 1 the time limit.
+needs the network). Run it again only while checks or a review are pending (stop after
+`checks passed ...; no review pending`). Exit status: 0 an event, 1 the time limit.
 """
 
 import hashlib

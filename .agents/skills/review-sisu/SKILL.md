@@ -132,7 +132,7 @@ The executor compares the probes of every round with `python3 scripts/diag_diff.
 
 A large fix round of a final diff runs one more mutation test ([final-diff.md](final-diff.md), A large fix round).
 
-When you fixed a blocking finding, review again (except Markdown-only diffs that touch no rule or doc read by tests; see [edge-cases.md](edge-cases.md)). Write `RUN/focus-<round>.md` with the fixes and what you probed. Run `review_round.py prepare` with the round's target (for a diff, the fix range) and `--round <round>`. Send `RUN/brief-<round>.md` to the primary seat; its report goes to `RUN/<stem>-<round>.md`.
+When you fixed a blocking finding, review again. Markdown-only diffs that touch no rule or test-read doc are exempt ([edge-cases.md](edge-cases.md)). Write `RUN/focus-<round>.md` with the fixes and what you probed. Run `review_round.py prepare` with the round's target (for a diff, the fix range) and `--round <round>`. Send `RUN/brief-<round>.md` to the primary seat; its report goes to `RUN/<stem>-<round>.md`.
 
 For fix-round limits, handling blocking findings still open after the last round, and the `opus-high` redo procedure, see [edge-cases.md](edge-cases.md) (Re-review exceptions and fix-round limits).
 

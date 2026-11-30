@@ -935,19 +935,24 @@ class RunAgy(unittest.TestCase):
         self.assertFalse((self.run_dir / "carbon.md").exists())
 
     def test_run_agy_should_fail_and_print_cli_log_on_nonzero_exit(self) -> None:
-        result = self.run_agy(
-            "--model",
-            "gemini-4-carbon-medium",
-            "--stem",
-            "carbon",
-            out="",
-            err="quota exceeded\n",
-            code=2,
-        )
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("agy exited 2", result.stderr)
-        self.assertIn("quota exceeded", result.stderr)
-        self.assertFalse((self.run_dir / "carbon.md").exists())
+        for label, out in (
+            ("empty stdout", ""),
+            ("partial report after Model line", "Model: gemini-4-carbon-medium\npartial\n"),
+        ):
+            with self.subTest(label=label):
+                result = self.run_agy(
+                    "--model",
+                    "gemini-4-carbon-medium",
+                    "--stem",
+                    "carbon",
+                    out=out,
+                    err="quota exceeded\n",
+                    code=2,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("agy exited 2", result.stderr)
+                self.assertIn("quota exceeded", result.stderr)
+                self.assertFalse((self.run_dir / "carbon.md").exists())
 
     def test_run_agy_should_fail_before_launch_when_prepare_files_are_missing(self) -> None:
         (self.run_dir / "agy-settings.json").unlink()

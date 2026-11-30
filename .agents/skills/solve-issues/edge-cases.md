@@ -4,7 +4,7 @@ Read the matching section when a step in [SKILL.md](SKILL.md) points here.
 
 ## Executor on another agy model
 
-In `agy`, `invoke_subagent` `self` inherits the controller's model. When the user names another `agy` model as executor, such as `gemini-4-hydrogen-high`, launch it from the worktree with the sandbox off and `run_in_background`:
+In `agy`, `invoke_subagent` `self` inherits the controller's model. When the user names another `agy` model as executor (such as `gemini-4-hydrogen-high`), run it from the worktree. Keep the sandbox off and use `run_in_background`:
 
 ```
 cd <worktree> && agy -p "<prompt>" --model <model> --dangerously-skip-permissions --log-file <ledger folder>/<group>-task-<N>-agy.log < /dev/null

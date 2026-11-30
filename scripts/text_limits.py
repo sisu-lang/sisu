@@ -29,6 +29,7 @@ SENTENCE = 25
 WIDTH = 100
 
 CODE_SPAN = re.compile(r"`[^`]*`")
+DOUBLE_CODE_SPAN = re.compile(r"``.*?``")
 LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 # Each of these starts a new block, because the line before it often has no full stop.
 STARTS_BLOCK = re.compile(
@@ -233,7 +234,9 @@ def banned_phrases(path: str, numbered: list[tuple[int, str]], changed: set[int]
         f"{path}:{n}: non-STE phrase {match.group()!r}; {replacement}"
         for n, text in numbered
         if n in changed
-        for plain in (QUOTED.sub("", CODE_SPAN.sub("", text)),)
+        for plain in (
+            QUOTED.sub("", LINK.sub(r"\1", CODE_SPAN.sub("", DOUBLE_CODE_SPAN.sub("", text)))),
+        )
         for pattern, replacement in BANNED_PHRASES
         for match in pattern.finditer(plain)
     ]

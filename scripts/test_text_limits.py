@@ -76,13 +76,15 @@ class SentenceTests(unittest.TestCase):
     def test_a_banned_phrase_in_code_quotes_fence_or_unchanged_line_should_pass(self) -> None:
         doc = (
             'Use "use", not "leverage" or "utilise".\n'
-            "The heading `Blast Radius` is banned.\n"
+            "The heading `Blast Radius` and ``Blast Radius`` are banned.\n"
+            "Read [the guide](https://example.invalid/leverage) now.\n"
             "```\n"
             "Blast Radius: leverage utilise\n"
             "```\n"
             "Unchanged leverage line.\n"
         )
-        self.assertEqual(found("a.md", doc, changed={1, 2, 3, 4, 5}), [])
+        self.assertEqual(found("a.md", doc, changed={1, 2, 3, 4, 5, 6}), [])
+        self.assertEqual(len(found("a.md", "See [Blast Radius](https://example.invalid).\n")), 1)
 
     def test_text_that_is_no_prose_should_pass(self) -> None:
         for name, text in [
