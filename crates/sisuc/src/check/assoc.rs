@@ -111,18 +111,6 @@ impl Checker<'_> {
         self.normalize_concrete(self.table.resolve(ty))
     }
 
-    /// `normalize_concrete` across each type argument in `args`.
-    pub(super) fn normalize_concrete_args(&self, args: TypeArgs) -> TypeArgs {
-        if args.has_assoc() && !args.holds_infer() {
-            let list: Vec<Type> = (args.get().iter())
-                .map(|&ty| self.normalize_concrete(ty))
-                .collect();
-            TypeArgs::intern(&list)
-        } else {
-            args
-        }
-    }
-
     fn record_stuck(&self, stuck: Vec<Stuck>) {
         record_stuck_in(&self.loops, stuck);
     }
@@ -177,8 +165,12 @@ impl Checker<'_> {
         if !list.has_assoc() {
             return list;
         }
-        let known: Option<Vec<Type>> = list.get().iter().map(|&ty| self.normalize(ty)).collect();
-        known.map_or(list, |known| TypeArgs::intern(&known))
+        let known: Vec<Type> = list
+            .get()
+            .iter()
+            .map(|&ty| self.normalize(ty).unwrap_or(ty))
+            .collect();
+        TypeArgs::intern(&known)
     }
 
     /// Resolves the choices `choices` of a class, an enum or a block `owner`, where its type

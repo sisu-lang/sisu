@@ -3,7 +3,9 @@
 //! `syn` from `lib.rs` through each `mod` item, and skips the items under `#[cfg(test)]`. It also
 //! checks each field count that `docs/register.md` gives for a struct. It checks that the compiler
 //! turns on no feature in a package that the runtime archives link. It also checks that the codegen
-//! tests optimize a module only at the level that built it.
+//! tests optimize a module only at the level that built it. It also caps `TypeKind::Infer`
+//! matches outside `check/infer` and wildcard arms in `match` expressions over `TypeKind` inside
+//! `check/`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -663,4 +665,304 @@ fn infer_matches_should_not_grow() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Whether `pat` names a `TypeKind` variant (including through a local `TypeKind` alias).
+fn pat_mentions_type_kind(pat: &syn::Pat, aliases: &[String]) -> bool {
+    struct Finder<'a> {
+        aliases: &'a [String],
+        found: bool,
+    }
+    impl<'ast> Visit<'ast> for Finder<'_> {
+        fn visit_path(&mut self, path: &'ast syn::Path) {
+            if path.segments.len() >= 2
+                && let Some(owner) = path.segments.iter().rev().nth(1)
+            {
+                let name = owner.ident.to_string();
+                if name == "TypeKind" || self.aliases.iter().any(|a| a == &name) {
+                    self.found = true;
+                }
+            }
+            visit::visit_path(self, path);
+        }
+    }
+    let mut finder = Finder {
+        aliases,
+        found: false,
+    };
+    finder.visit_pat(pat);
+    finder.found
+}
+
+/// Whether `pat` is a catch-all wildcard (`_`, `other`, `(_, _)`, or an `|` pattern holding one).
+/// Guarded patterns (`syn::Pat::Guard`) are not wildcard arms and return `false`.
+fn is_wildcard_pat(pat: &syn::Pat) -> bool {
+    match pat {
+        syn::Pat::Wild(_) => true,
+        syn::Pat::Ident(ident) => match &ident.subpat {
+            Some((_, sub)) => is_wildcard_pat(sub),
+            None => ident
+                .ident
+                .to_string()
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_lowercase() || c == '_'),
+        },
+        syn::Pat::Tuple(tuple) => {
+            !tuple.elems.is_empty() && tuple.elems.iter().all(is_wildcard_pat)
+        }
+        syn::Pat::Paren(paren) => is_wildcard_pat(&paren.pat),
+        syn::Pat::Reference(reference) => is_wildcard_pat(&reference.pat),
+        syn::Pat::Or(or) => or.cases.iter().any(is_wildcard_pat),
+        _ => false,
+    }
+}
+
+/// Collects local `use ...::TypeKind as Alias;` names and rejects `use ...::TypeKind::*;` globs.
+fn collect_type_kind_aliases(tree: &syn::UseTree, aliases: &mut Vec<String>, saw_glob: &mut bool) {
+    match tree {
+        syn::UseTree::Path(path) => {
+            if path.ident == "TypeKind" && matches!(*path.tree, syn::UseTree::Glob(_)) {
+                *saw_glob = true;
+            }
+            collect_type_kind_aliases(&path.tree, aliases, saw_glob);
+        }
+        syn::UseTree::Group(group) => {
+            for item in &group.items {
+                collect_type_kind_aliases(item, aliases, saw_glob);
+            }
+        }
+        syn::UseTree::Rename(rename) if rename.ident == "TypeKind" => {
+            aliases.push(rename.rename.to_string());
+        }
+        syn::UseTree::Name(_) | syn::UseTree::Rename(_) | syn::UseTree::Glob(_) => {}
+    }
+}
+
+struct TypeKindWildcards {
+    aliases: Vec<String>,
+    saw_glob: bool,
+    count: usize,
+}
+
+impl<'ast> Visit<'ast> for TypeKindWildcards {
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        if !is_test(&item.attrs) {
+            let saved = self.aliases.len();
+            visit::visit_item_mod(self, item);
+            self.aliases.truncate(saved);
+        }
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if !is_test(&item.attrs) {
+            let saved = self.aliases.len();
+            visit::visit_item_fn(self, item);
+            self.aliases.truncate(saved);
+        }
+    }
+
+    fn visit_block(&mut self, block: &'ast syn::Block) {
+        let saved = self.aliases.len();
+        visit::visit_block(self, block);
+        self.aliases.truncate(saved);
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if !is_test(&item.attrs) {
+            collect_type_kind_aliases(&item.tree, &mut self.aliases, &mut self.saw_glob);
+        }
+    }
+
+    fn visit_expr_match(&mut self, expr: &'ast syn::ExprMatch) {
+        let matches_type_kind = expr
+            .arms
+            .iter()
+            .any(|arm| pat_mentions_type_kind(&arm.pat, &self.aliases));
+        if matches_type_kind {
+            self.count += expr
+                .arms
+                .iter()
+                .filter(|arm| is_wildcard_pat(&arm.pat))
+                .count();
+        }
+        visit::visit_expr_match(self, expr);
+    }
+}
+
+/// Counts catch-all wildcard arms in `match` expressions over `TypeKind` in `file`, and reports
+/// whether `file` imports `TypeKind::*`.
+fn count_type_kind_wildcards(file: &syn::File) -> (usize, bool) {
+    let mut visitor = TypeKindWildcards {
+        aliases: Vec::new(),
+        saw_glob: false,
+        count: 0,
+    };
+    visitor.visit_file(file);
+    (visitor.count, visitor.saw_glob)
+}
+
+/// Non-test files of `src/check/` that hold a catch-all wildcard arm in a `match` over `TypeKind`,
+/// with how many such arms each file holds.
+fn type_kind_wildcards() -> (BTreeMap<String, usize>, Vec<String>) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let check = root.join("check");
+    let mut files = Vec::new();
+    rust_files(&root, &check, &mut files);
+    let mut found = BTreeMap::new();
+    let mut globs = Vec::new();
+    for file in files.into_iter().filter(|f| !f.starts_with("check/tests/")) {
+        let parsed = source(&root.join(&file));
+        let (count, saw_glob) = count_type_kind_wildcards(&parsed);
+        if saw_glob {
+            globs.push(file.clone());
+        }
+        if count > 0 {
+            found.insert(file, count);
+        }
+    }
+    (found, globs)
+}
+
+/// GIVEN the count of catch-all wildcard arms in `match` expressions over `TypeKind` in each
+/// non-test file of `src/check/`
+/// WHEN the files are counted again
+/// THEN no file uses a `TypeKind::*` glob, no file has more wildcard arms than its row says, and
+/// a file with fewer lowers its row
+#[test]
+fn type_kind_wildcards_should_not_grow() {
+    const ALLOWED: &[(&str, usize)] = &[
+        ("check/alias.rs", 3),
+        ("check/any.rs", 7),
+        ("check/array.rs", 3),
+        ("check/assoc.rs", 5),
+        ("check/call.rs", 6),
+        ("check/cycle.rs", 9),
+        ("check/enums.rs", 6),
+        ("check/exhaust.rs", 1),
+        ("check/expectation.rs", 1),
+        ("check/expr.rs", 2),
+        ("check/extend.rs", 5),
+        ("check/generic.rs", 24),
+        ("check/infer.rs", 21),
+        ("check/interface.rs", 9),
+        ("check/join.rs", 11),
+        ("check/join/join_report.rs", 1),
+        ("check/member.rs", 7),
+        ("check/mod.rs", 5),
+        ("check/operator.rs", 1),
+        ("check/optional.rs", 2),
+        ("check/pattern.rs", 4),
+        ("check/place.rs", 12),
+        ("check/range.rs", 2),
+        ("check/string.rs", 1),
+        ("check/unused_names.rs", 2),
+    ];
+    let (found, globs) = type_kind_wildcards();
+    let mut wrong = Vec::new();
+    for file in globs {
+        wrong.push(format!(
+            "`{file}` imports `TypeKind::*`: import `TypeKind` instead so wildcard matches stay checked"
+        ));
+    }
+    let mut files: Vec<&str> = found.keys().map(String::as_str).collect();
+    files.extend(ALLOWED.iter().map(|&(file, _)| file));
+    files.sort_unstable();
+    files.dedup();
+    for file in files {
+        let allowed = ALLOWED
+            .iter()
+            .find_map(|&(name, n)| (name == file).then_some(n))
+            .unwrap_or(0);
+        let now = found.get(file).copied().unwrap_or(0);
+        if now > allowed {
+            wrong.push(format!(
+                "`{file}` has {now} wildcard `TypeKind` match arm(s), the row says {allowed}: list each `TypeKind` variant explicitly (CODING_STANDARDS.md)"
+            ));
+        } else if now == 0 {
+            wrong.push(format!(
+                "`{file}` has no wildcard `TypeKind` match arm: remove its row"
+            ));
+        } else if now < allowed {
+            wrong.push(format!(
+                "`{file}` has {now} wildcard `TypeKind` match arm(s), the row says {allowed}: lower the row"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// GIVEN synthetic `match` expressions over `TypeKind` and other enums
+/// WHEN the wildcard guard counts catch-all arms
+/// THEN it counts `_`, `(_, _)`, catch-all bindings, and aliased `TypeKind` matches, rejects
+/// `TypeKind::*`, and ignores guarded arms, one-sided pairs, non-`TypeKind` matches, and tests
+#[test]
+fn type_kind_wildcard_guard_should_count_only_catch_all_arms() {
+    let probe = syn::parse_file(
+        "fn wild(t: Type) -> bool {
+             match t.kind() {
+                 TypeKind::Array(_) => true,
+                 _ => false,
+             }
+         }
+         fn pair_wild(a: Type, b: Type) -> bool {
+             match (a.kind(), b.kind()) {
+                 (TypeKind::Array(_), TypeKind::Array(_)) => true,
+                 (TypeKind::Optional(_), _) => true,
+                 (_, _) => false,
+             }
+         }
+         fn binding_wild(t: Type) -> bool {
+             match t.kind() {
+                 TypeKind::I64 => true,
+                 other => false,
+             }
+         }
+         fn guarded(t: Type, ok: bool) -> bool {
+             match t.kind() {
+                 TypeKind::I64 => true,
+                 _ if ok => true,
+                 TypeKind::Bool => false,
+             }
+         }
+         fn aliased(t: Type) -> bool {
+             use crate::tir::TypeKind as TK;
+             match t.kind() {
+                 TK::I64 => true,
+                 _ => false,
+             }
+         }
+         fn other_enum(x: Option<i64>) -> bool {
+             match x {
+                 Some(_) => true,
+                 _ => false,
+             }
+         }
+         #[cfg(test)]
+         mod tests {
+             fn ignored(t: Type) -> bool {
+                 match t.kind() {
+                     TypeKind::I64 => true,
+                     _ => false,
+                 }
+             }
+         }",
+    )
+    .expect("the wildcard probe should parse");
+    assert_eq!(
+        count_type_kind_wildcards(&probe),
+        (4, false),
+        "only wild, pair_wild, binding_wild, and aliased should count"
+    );
+
+    let glob = syn::parse_file(
+        "use crate::tir::TypeKind::*;
+         fn f(t: Type) -> bool { match t.kind() { I64 => true, _ => false } }",
+    )
+    .expect("the glob probe should parse");
+    assert_eq!(
+        count_type_kind_wildcards(&glob),
+        (0, true),
+        "a `TypeKind::*` glob import should be flagged"
+    );
 }

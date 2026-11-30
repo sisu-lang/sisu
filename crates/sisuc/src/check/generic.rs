@@ -4050,7 +4050,7 @@ impl Checker<'_> {
                 });
                 continue;
             }
-            let args = self.normalize_concrete_args(self.subst_args(bound.args, &with));
+            let args = self.subst_args(bound.args, &with);
             if !self.conforms(part, bound.interface, args) {
                 return None;
             }
@@ -4140,7 +4140,7 @@ impl Checker<'_> {
                 .iter()
                 .map(|&t| self.normalize_concrete(self.table.resolve(t)))
                 .collect();
-            self.normalize_concrete_args(self.subst_args(bound.args, &resolved))
+            self.subst_args(bound.args, &resolved)
         };
         self.conforms(on, bound.interface, args)
     }
@@ -4301,7 +4301,7 @@ impl Checker<'_> {
     /// nothing.
     pub(super) fn bound_breaks(&mut self, on: Type, bound: Bound, with: &[Type]) -> bool {
         let on = self.normalize_concrete(self.table.resolve(on));
-        let args = self.normalize_concrete_args(self.subst_args(bound.args, with));
+        let args = self.subst_args(bound.args, with);
         !on.holds_infer() && !args.holds_infer() && !self.conforms(on, bound.interface, args)
     }
 

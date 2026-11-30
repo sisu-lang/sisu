@@ -2645,7 +2645,7 @@ fn bound_with_assoc_type_argument_and_multi_param_any_should_check() {
     // GIVEN a bounded struct whose bound takes `A.Item` behind an alias and a 2-parameter `any`
     //       interface with a bound
     // WHEN joined in open form against a concrete `Wrap<i64>`
-    // THEN `normalize_concrete_args` normalizes `A.Item` in bound args and `for_each_applied_bound`
+    // THEN `subst_args` normalizes `A.Item` in bound args and `for_each_applied_bound`
     //      handles `args.len() >= 2`
     let bound_assoc_src = "\
 interface Has {
