@@ -2100,6 +2100,31 @@ fn waiting_arguments_should_cost_the_same_walk_each() {
     assert_near_linear(walked(50), walked(100), walked(150));
 }
 
+/// A failed `mut` non-result argument checks only its own parameter's join members, so `n` such
+/// arguments in an open `let` cost linear work in `n`.
+#[test]
+fn failed_mut_non_result_arguments_in_open_let_should_scale_linearly() {
+    let work = |n: usize| {
+        let (open, close) = ("[".repeat(20), "]".repeat(20));
+        let types: Vec<_> = (0..n).map(|i| format!("T{i}")).collect();
+        let params: Vec<_> = (0..n)
+            .map(|i| format!("mut a{i}: {open}T{i}{close}"))
+            .collect();
+        let args = vec!["mut 1"; n].join(", ");
+        let assigns: Vec<_> = (0..n).map(|i| format!("    a{i} = a{i}\n")).collect();
+        let src = format!(
+            "fn f<{}>({}) -> i64 {{\n{}    1\n}}\nfn main() {{\n    let x = f({args})\n    let _ = x\n}}\n",
+            types.join(", "),
+            params.join(", "),
+            assigns.concat(),
+        );
+        let (steps, reports) = checked_work(&src);
+        assert_eq!(reports, n, "expected {n} errors, got {reports}");
+        steps
+    };
+    assert_near_linear(work(20), work(40), work(60));
+}
+
 /// A call that leaves type parameters unbound looks at each declared name once to find the
 /// reported ones, so its work grows with them, not with their square; a call that binds them
 /// all looks at none.
@@ -3347,7 +3372,7 @@ fn a_generic_method_call_that_does_not_check_should_report_once() {
         ),
         // The statements before a waiting block's value are checked, even when nothing binds.
         (
-            "fn g(b: Box<i64>) {\n    let x = id({ let n = nope; b.make() })\n}".into(),
+            "fn g(b: Box<i64>) {\n    let _ = id({ let n = nope; b.make() })\n}".into(),
             vec![
                 (Code::CannotInfer, (2, 13)),
                 (Code::BindingNotFound, (2, 26)),
@@ -3488,14 +3513,14 @@ fn waiting_calls_should_report_their_own_shape() {
         ),
         // Without, a labeled argument is still checked, as in the call alone.
         (
-            "fn g() {\n    let x = id(first(xs: []))\n}",
+            "fn g() {\n    let _ = id(first(xs: []))\n}",
             vec![
                 (Code::CannotInfer, (2, 16)),
                 (Code::LabeledArgument, (2, 22)),
             ],
         ),
         (
-            "fn g(b: Box<i64>) {\n    let x = id(b.map_all(u: []))\n}",
+            "fn g(b: Box<i64>) {\n    let _ = id(b.map_all(u: []))\n}",
             vec![
                 (Code::CannotInfer, (2, 18)),
                 (Code::LabeledArgument, (2, 26)),
@@ -3544,6 +3569,31 @@ fn waiting_calls_should_report_their_own_shape() {
         ),
     ] {
         codes(&with_generics(line), &expected);
+    }
+}
+
+/// A named open `let` whose waiting inner call fails reports only the inner primary error.
+#[test]
+fn named_open_let_waiting_call_errors_should_defer_e0050() {
+    let rows: [(&str, &str, Vec<Wanted>); 3] = [
+        (
+            "failed statement in waiting block inside id",
+            "fn g(b: Box<i64>) {\n    let x = id({ let n = nope; b.make() })\n}",
+            vec![(Code::BindingNotFound, (2, 26))],
+        ),
+        (
+            "labeled argument in waiting function call inside id",
+            "fn g() {\n    let x = id(first(xs: []))\n}",
+            vec![(Code::LabeledArgument, (2, 22))],
+        ),
+        (
+            "labeled argument in waiting method call inside id",
+            "fn g(b: Box<i64>) {\n    let x = id(b.map_all(u: []))\n}",
+            vec![(Code::LabeledArgument, (2, 26))],
+        ),
+    ];
+    for (row, line, expected) in rows {
+        codes_row(row, &with_generics(line), &expected);
     }
 }
 

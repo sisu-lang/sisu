@@ -4947,3 +4947,899 @@ fn precision_spec_on_open_any_local_settled_to_optional_should_omit_w0015() {
     assert_eq!(ds.len(), 1, "open Any to f64? width keeps W0015: {ds:?}");
     assert_eq!(ds[0].code(), Code::PrintsOptional);
 }
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn poisoned_value_with_open_var_should_not_report_false_mismatch_under_required_type() {
+    let iface = "interface MyI {\n    fn m(self) -> i64\n}\n\
+        struct Box<T> {\n    v: T\n}\n\
+        extend Box<i64>: MyI {\n    fn m(self) -> i64 { self.v }\n}\n\
+        struct No {}\n";
+
+    let mut failing_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "struct field i64",
+            "struct S {\n    g1: i64\n}\nfn main() {\n    let x = 1\n    let _ = S(g1: ({\n        let y: char = true\n        x\n    }))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (7, 23))],
+        ),
+        (
+            "struct field u8",
+            "struct S {\n    g1: u8\n}\nfn main() {\n    let x = 1\n    let _ = S(g1: ({\n        let y: char = true\n        x\n    }))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (7, 23))],
+        ),
+        (
+            "struct field optional i64",
+            "struct S {\n    g1: i64?\n}\nfn main() {\n    let x = 1\n    let _ = S(g1: ({\n        let y: char = true\n        x\n    }))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (7, 23))],
+        ),
+        (
+            "struct field optional u8",
+            "struct S {\n    g1: u8?\n}\nfn main() {\n    let x = 1\n    let _ = S(g1: ({\n        let y: char = true\n        x\n    }))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (7, 23))],
+        ),
+        (
+            "struct field array of i64 direct",
+            "struct S {\n    g1: [i64]\n}\nfn main() {\n    let x = [1]\n    let _ = S(g1: ({\n        let y: char = true\n        x\n    }))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (7, 23))],
+        ),
+        (
+            "struct field array of i64 via index",
+            "struct S {\n    g1: [i64]\n}\nfn main() {\n    let x = [[1]]\n    let _ = S(g1: ({\n        let y: char = true\n        x[0]\n    }))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (7, 23))],
+        ),
+        (
+            "typed let i64",
+            "fn main() {\n    let x = 1\n    let _: i64 = ({\n        let y: char = true\n        x\n    })\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 23))],
+        ),
+        (
+            "typed let u8",
+            "fn main() {\n    let x = 1\n    let _: u8 = ({\n        let y: char = true\n        x\n    })\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 23))],
+        ),
+        (
+            "function argument",
+            "fn take(v: i64) {}\nfn main() {\n    let x = 1\n    take(({\n        let y: char = true\n        x\n    }))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (5, 23))],
+        ),
+        (
+            "return statement",
+            "fn f() -> i64 {\n    let x = 1\n    return ({\n        let y: char = true\n        x\n    })\n}\nfn main() {}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 23))],
+        ),
+        (
+            "assignment",
+            "fn main() {\n    let mut q: i64 = 0\n    let x = 1\n    q = ({\n        let y: char = true\n        x\n    })\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (5, 23))],
+        ),
+        (
+            "element write",
+            "fn main() {\n    let mut qs: [i64] = [0]\n    let x = 1\n    qs[0] = ({\n        let y: char = true\n        x\n    })\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (5, 23))],
+        ),
+        (
+            "array index",
+            "fn main() {\n    let xs = [10]\n    let x = 0\n    let _ = xs[({\n        let y: char = true\n        x\n    })]\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (5, 23))],
+        ),
+        (
+            "Some payload",
+            "fn main() {\n    let x = 1\n    let _: i64? = Some(({\n        let y: char = true\n        x\n    }))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 23))],
+        ),
+        (
+            "Result Ok payload",
+            "fn main() {\n    let x = 1\n    let _: Result<i64, bool> = Result<i64, bool>.Ok(({\n        let y: char = true\n        x\n    }))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 23))],
+        ),
+        (
+            "array fill length",
+            "fn main() {\n    let x = 2\n    let _ = [0; ({\n        let y: char = true\n        x\n    })]\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 23))],
+        ),
+        (
+            "range bound",
+            "fn main() {\n    let x = 2\n    for _i in 0..({\n        let y: char = true\n        x\n    }) {}\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 23))],
+        ),
+        (
+            "slice bound",
+            "fn main() {\n    let xs = [1, 2, 3]\n    let x = 2\n    let _ = xs[0..({\n        let y: char = true\n        x\n    })]\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (5, 23))],
+        ),
+        (
+            "open None local under optional i64",
+            "fn main() {\n    let x = None\n    let _: i64? = ({\n        let y: char = true\n        x\n    })\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 23))],
+        ),
+        (
+            "open empty array local under array of i64",
+            "fn main() {\n    let x = []\n    let _: [i64] = ({\n        let y: char = true\n        x\n    })\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 23))],
+        ),
+        (
+            "open Box under any MyI",
+            format!(
+                "{iface}fn main() {{\n    let x = Box(v: 1)\n    let _: any MyI = ({{\n        let y: char = true\n        x\n    }})\n}}\n"
+            ),
+            vec![(Code::Mismatch, (14, 23))],
+        ),
+        (
+            "open Box under optional any MyI",
+            format!(
+                "{iface}fn main() {{\n    let x = Box(v: 1)\n    let _: (any MyI)? = ({{\n        let y: char = true\n        x\n    }})\n}}\n"
+            ),
+            vec![(Code::Mismatch, (14, 23))],
+        ),
+    ];
+    error_rows(&failing_rows);
+    failing_rows.clear();
+
+    let exposed_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "300 into u8 field",
+            "struct S {\n    g1: u8\n}\nfn main() {\n    let x = 300\n    let _ = S(g1: ({\n        let y: char = true\n        x\n    }))\n}\n"
+                .to_string(),
+            vec![(Code::IntegerDoesNotFit, (5, 13)), (Code::Mismatch, (7, 23))],
+        ),
+        (
+            "300 into optional u8 field",
+            "struct S {\n    g1: u8?\n}\nfn main() {\n    let x = 300\n    let _ = S(g1: ({\n        let y: char = true\n        x\n    }))\n}\n"
+                .to_string(),
+            vec![(Code::IntegerDoesNotFit, (5, 13)), (Code::Mismatch, (7, 23))],
+        ),
+        (
+            "negative one into u8 field",
+            "struct S {\n    g1: u8\n}\nfn main() {\n    let x = -1\n    let _ = S(g1: ({\n        let y: char = true\n        x\n    }))\n}\n"
+                .to_string(),
+            vec![(Code::NegatedU8, (5, 13)), (Code::Mismatch, (7, 23))],
+        ),
+        (
+            "open int unified to u8 conflicts with i64",
+            "struct S {\n    g1: u8\n}\nfn main() {\n    let x = 1\n    let _ = S(g1: ({\n        let y: char = true\n        x\n    }))\n    let _: i64 = x\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (7, 23)), (Code::Mismatch, (10, 18))],
+        ),
+    ];
+    error_rows(&exposed_rows);
+
+    let unchanged_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "failed block returning string under i64, unchanged",
+            "fn main() {\n    let _: i64 = ({\n        let y: char = true\n        \"bad\"\n    })\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (2, 18)), (Code::Mismatch, (3, 23))],
+        ),
+        (
+            "failed block returning non-conforming No under any MyI, unchanged",
+            format!(
+                "{iface}fn main() {{\n    let _: any MyI = ({{\n        let y: char = true\n        No()\n    }})\n}}\n"
+            ),
+            vec![(Code::NotConform, (12, 22)), (Code::Mismatch, (13, 23))],
+        ),
+        (
+            "if without else returning integer under optional unit, unchanged",
+            "fn main() {\n    let _: unit? = if 1 { 2 }\n}\n".to_string(),
+            vec![(Code::NoValue, (2, 20)), (Code::Mismatch, (2, 23))],
+        ),
+        (
+            "if without else with failed block under optional unit, unchanged",
+            "fn main() {\n    let _: unit? = if true {\n        let y: char = true\n    }\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (3, 23))],
+        ),
+        (
+            "function body return 300 as u8 with failed statement, unchanged",
+            "fn f() -> u8 {\n    let x = 300\n    let y: char = true\n    x\n}\nfn main() {}\n"
+                .to_string(),
+            vec![(Code::IntegerDoesNotFit, (2, 13)), (Code::Mismatch, (3, 19))],
+        ),
+    ];
+    error_rows(&unchanged_rows);
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn failed_generic_call_in_outer_waits_should_not_cascade_e0050() {
+    let decls = "struct G<T> {\n    a: T?\n    b: f64\n}\n\
+        struct GR<T> {\n    b: f64\n    a: T?\n}\n\
+        struct GA<T> {\n    a: [T]\n    b: f64\n    c: i64\n}\n\
+        class C<T> {\n    a: T?\n}\n\
+        class CF<T> {\n    a: T?\n    b: f64\n}\n\
+        enum E<T> {\n    V(T?, f64)\n}\n\
+        struct H<T, U> {\n    a: T?\n    b: U\n}\n\
+        interface PickBool {\n    fn f(self) -> bool\n}\n\
+        interface PickInt {\n    fn f(self) -> i64\n}\n\
+        struct S {\n    fn make<T>(self, a: T?, b: f64) -> T? { a }\n}\n\
+        extend S: PickBool {\n    fn f(self) -> bool { true }\n}\n\
+        extend S: PickInt {\n    fn f(self) -> i64 { 1 }\n}\n\
+        struct Bm {\n    fn opt<T>(self, c: bool) -> T? { None }\n}\n\
+        fn make<T>(a: T?, b: f64) -> T? { a }\n\
+        fn mk<T>() -> T? { None }\n\
+        fn take_mut<T>(a: T?, mut m: T?, d: f64) -> T? { a }\n\
+        fn mut_i64_opt<T>(a: T?, mut m: i64?, d: f64) -> T? { a }\n\
+        fn mut_pair<T>(a: T?, mut m1: i64, mut m2: i64, d: f64) -> T? { a }\n\
+        interface Has {\n    type Item\n}\n\
+        struct HasInt: Has {\n    type Item = i64\n}\n\
+        fn assoc_fn<T: Has>(a: T?, b: f64) -> T.Item? { None }\n\
+        interface Need {\n    fn need(self) -> i64\n}\n\
+        struct NeedBad {\n    n: i64\n}\n\
+        struct NeedPair<T, U: Need> {\n    a: T?\n    b: U\n    c: f64\n}\n\
+        type NeedAlias<T> = NeedPair<T, NeedBad>\n";
+    let base = decls.lines().count();
+
+    let failing_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "struct call with None and missing",
+            format!(
+                "{decls}fn main() {{\n    let mut x = G(a: None, b: missing)\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 31))],
+        ),
+        (
+            "struct call reversed with missing first",
+            format!(
+                "{decls}fn main() {{\n    let mut x = GR(b: missing, a: None)\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 23))],
+        ),
+        (
+            "struct call with empty array and missing",
+            format!(
+                "{decls}fn main() {{\n    let mut x = GA(a: [], b: missing, c: 1)\n    x.a = [1]\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 30))],
+        ),
+        (
+            "class call with None and missing",
+            format!(
+                "{decls}fn main() {{\n    let mut x = CF(a: None, b: missing)\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 32))],
+        ),
+        (
+            "enum variant with None and missing",
+            format!(
+                "{decls}fn main() {{\n    let mut x = E.V(None, missing)\n    x = E.V(Some(1), 1.0)\n    let _ = x\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 27))],
+        ),
+        (
+            "generic function with None and missing",
+            format!(
+                "{decls}fn main() {{\n    let mut x = make(None, missing)\n    x = Some(1)\n    let _ = x\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 28))],
+        ),
+        (
+            "generic method with None and missing",
+            format!(
+                "{decls}fn main() {{\n    let mut x = S().make(None, missing)\n    x = Some(1)\n    let _ = x\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 32))],
+        ),
+        (
+            "block around failed generic call",
+            format!(
+                "{decls}fn main() {{\n    let mut x = {{ G(a: None, b: missing) }}\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 33))],
+        ),
+        (
+            "parens around failed generic call",
+            format!(
+                "{decls}fn main() {{\n    let mut x = (G(a: None, b: missing))\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 32))],
+        ),
+        (
+            "dbg around failed generic call",
+            format!(
+                "{decls}fn main() {{\n    let mut x = dbg(G(a: None, b: missing))\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 35))],
+        ),
+        (
+            "array fill around failed generic call",
+            format!(
+                "{decls}fn main() {{\n    let mut x = [G(a: None, b: missing); 2]\n    x[0].a = Some(1)\n    let _ = x\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 32))],
+        ),
+        (
+            "argument mismatch on sibling",
+            format!(
+                "{decls}fn main() {{\n    let mut x = G(a: None, b: \"wrong\")\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 2, 31))],
+        ),
+        (
+            "waiting call mk then missing",
+            format!(
+                "{decls}fn main() {{\n    let mut x = G(a: mk(), b: missing)\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 31))],
+        ),
+        (
+            "missing then waiting call mk",
+            format!(
+                "{decls}fn main() {{\n    let mut x = GR(b: missing, a: mk())\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 23))],
+        ),
+        (
+            "missing then late method call",
+            format!(
+                "{decls}fn main() {{\n    let mut x = GR(b: missing, a: Bm().opt(true))\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 2, 23))],
+        ),
+        (
+            "missing then bare-param waiting method call",
+            format!(
+                "{decls}fn main() {{\n    let s = S()\n    let mut x = GR(b: missing, a: Bm().opt(s.f()))\n    x.a = Some(true)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 3, 23))],
+        ),
+        (
+            "bare-param waiting method call then missing",
+            format!(
+                "{decls}fn main() {{\n    let s = S()\n    let mut x = G(a: Bm().opt(s.f()), b: missing)\n    x.a = Some(true)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 3, 42))],
+        ),
+        (
+            "open local in named let generic call",
+            format!(
+                "{decls}fn main() {{\n    let u = None\n    let mut x = G(a: u, b: missing)\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 3, 28))],
+        ),
+        (
+            "open local in Member generic call",
+            format!(
+                "{decls}fn main() {{\n    let u = None\n    let _xs = [G(a: u, b: missing)]\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 3, 27))],
+        ),
+        (
+            "mut-bound open local in failed generic call",
+            format!(
+                "{decls}fn main() {{\n    let mut n = None\n    let mut r = take_mut(None, mut n, missing)\n    r = Some(1)\n    let _ = r\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 3, 39))],
+        ),
+        (
+            "failed block inside parameter arg",
+            format!(
+                "{decls}fn main() {{\n    let mut x = G(a: ({{\n        let y: char = true\n        None\n    }}), b: 1.0)\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 3, 23))],
+        ),
+        (
+            "open local with failed sibling array join",
+            format!(
+                "{decls}fn main() {{\n    let u = None\n    let mut x = H(a: u, b: [1, \"s\"])\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 3, 17))],
+        ),
+        (
+            "waiting call with failed sibling branch join",
+            format!(
+                "{decls}fn main() {{\n    let mut x = H(a: mk(), b: if 1.0 {{ None }} else {{ None }})\n    x.a = Some(1)\n    let _ = x.a\n}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 2, 34))],
+        ),
+        (
+            "dbg with failed block in open let",
+            "fn main() {\n    let u = None\n    let _x = dbg({\n        let bad: char = true\n        u\n    })\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 25))],
+        ),
+        (
+            "dbg with labeled open local in open let",
+            "fn main() {\n    let u = None\n    let _x = dbg(x: u)\n}\n".to_string(),
+            vec![(Code::LabeledArgument, (3, 18))],
+        ),
+        (
+            "dbg with failed block in Member",
+            "fn main() {\n    let u = None\n    let _x = [dbg({\n        let bad: char = true\n        u\n    })]\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 25))],
+        ),
+        (
+            "dbg with labeled open local in Member",
+            "fn main() {\n    let u = None\n    let _x = [dbg(x: u)]\n}\n".to_string(),
+            vec![(Code::LabeledArgument, (3, 19))],
+        ),
+        (
+            "array fill with open local and bad len in open let",
+            "fn main() {\n    let u = None\n    let _x = [u; \"bad\"]\n}\n".to_string(),
+            vec![(Code::Mismatch, (3, 18))],
+        ),
+        (
+            "array fill with open local and bad len in Member",
+            "fn main() {\n    let u = None\n    let _x = [[u; \"bad\"]]\n}\n".to_string(),
+            vec![(Code::Mismatch, (3, 19))],
+        ),
+        (
+            "array fill with failed block and bad len in open let",
+            "fn main() {\n    let u = None\n    let _x = [{\n        let bad: char = true\n        u\n    }; \"bad\"]\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 25)), (Code::Mismatch, (6, 8))],
+        ),
+        (
+            "same-object class array fill with open local",
+            format!(
+                "{decls}fn main() {{\n    let u = None\n    let mut xs = [C(a: u); 2]\n    xs[0].a = Some(1)\n}}\n"
+            ),
+            vec![(Code::SameObject, (base + 3, 19))],
+        ),
+        (
+            "open let mut_final alongside failed sibling",
+            format!(
+                "{decls}fn main() {{\n    let mut n: i64 = 1\n    let mut x = mut_i64_opt(None, mut n, missing)\n}}\n"
+            ),
+            vec![(Code::MutArgumentType, (base + 3, 39)), (Code::BindingNotFound, (base + 3, 42))],
+        ),
+        (
+            "open let mut_overlaps alongside failed sibling",
+            format!(
+                "{decls}fn main() {{\n    let mut n = 1\n    let mut x = mut_pair(None, mut n, mut n, missing)\n}}\n"
+            ),
+            vec![
+                (Code::MutPlaceTwice, (base + 3, 43)),
+                (Code::BindingNotFound, (base + 3, 46)),
+            ],
+        ),
+        (
+            "open let bounded generic alias use_checks alongside failed sibling",
+            format!(
+                "{decls}fn main() {{\n    let mut x = NeedAlias(a: None, b: NeedBad(n: 1), c: missing)\n}}\n"
+            ),
+            vec![(Code::NotConform, (base + 2, 17)), (Code::BindingNotFound, (base + 2, 57))],
+        ),
+    ];
+    error_rows(&failing_rows);
+
+    let unchanged_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "open int 300 in failed open let keeps E0040, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let u = 300\n    let mut x = G(a: u, b: missing)\n    let _y: u8 = u\n}}\n"
+            ),
+            vec![
+                (Code::IntegerDoesNotFit, (base + 2, 13)),
+                (Code::BindingNotFound, (base + 3, 28)),
+            ],
+        ),
+        (
+            "open int -1 in failed open let keeps E0042, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let u = -1\n    let mut x = G(a: u, b: missing)\n    let _y: u8 = u\n}}\n"
+            ),
+            vec![
+                (Code::NegatedU8, (base + 2, 13)),
+                (Code::BindingNotFound, (base + 3, 28)),
+            ],
+        ),
+        (
+            "open local conflict in failed open let keeps E0032, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let u = None\n    let mut x = G(a: u, b: missing)\n    let _: i64? = u\n    let _: string? = u\n}}\n"
+            ),
+            vec![
+                (Code::BindingNotFound, (base + 3, 28)),
+                (Code::Mismatch, (base + 5, 22)),
+            ],
+        ),
+        (
+            "Member mut_final alongside failed sibling, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let mut n: i64 = 1\n    let _xs = [mut_i64_opt(None, mut n, missing)]\n}}\n"
+            ),
+            vec![
+                (Code::MutArgumentType, (base + 3, 38)),
+                (Code::BindingNotFound, (base + 3, 41)),
+            ],
+        ),
+        (
+            "Member mut_overlaps alongside failed sibling, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let mut n = 1\n    let _xs = [mut_pair(None, mut n, mut n, missing)]\n}}\n"
+            ),
+            vec![
+                (Code::MutPlaceTwice, (base + 3, 42)),
+                (Code::BindingNotFound, (base + 3, 45)),
+            ],
+        ),
+        (
+            "Member bounded generic alias use_checks alongside failed sibling, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let _xs = [NeedAlias(a: None, b: NeedBad(n: 1), c: missing)]\n}}\n"
+            ),
+            vec![
+                (Code::NotConform, (base + 2, 16)),
+                (Code::BindingNotFound, (base + 2, 56)),
+            ],
+        ),
+        (
+            "parameter named only under assoc type in failed open let keeps E0050, unchanged",
+            format!("{decls}fn main() {{\n    let mut x = assoc_fn(None, missing)\n}}\n"),
+            vec![
+                (Code::CannotInfer, (base + 2, 17)),
+                (Code::BindingNotFound, (base + 2, 32)),
+            ],
+        ),
+        (
+            "wildcard let with failed generic call keeps E0050, unchanged",
+            format!("{decls}fn main() {{\n    let _ = G(a: None, b: missing)\n}}\n"),
+            vec![
+                (Code::CannotInfer, (base + 2, 13)),
+                (Code::BindingNotFound, (base + 2, 27)),
+            ],
+        ),
+        (
+            "statement with failed generic call keeps E0050, unchanged",
+            format!("{decls}fn main() {{\n    G(a: None, b: missing)\n}}\n"),
+            vec![
+                (Code::CannotInfer, (base + 2, 5)),
+                (Code::BindingNotFound, (base + 2, 19)),
+            ],
+        ),
+    ];
+    error_rows(&unchanged_rows);
+}
+
+#[test]
+fn bare_param_waiting_method_in_open_let_should_infer() {
+    with_prelude();
+    let src = "interface PickBool {\n    fn f(self) -> bool\n}\n\
+        interface PickInt {\n    fn f(self) -> i64\n}\n\
+        struct S {}\n\
+        extend S: PickBool {\n    fn f(self) -> bool { true }\n}\n\
+        extend S: PickInt {\n    fn f(self) -> i64 { 1 }\n}\n\
+        struct Bm {\n    fn opt<T>(self, c: bool) -> T? { None }\n}\n\
+        fn id<T>(x: T) -> T { x }\n\
+        fn main() {\n    let s = S()\n    let mut x = id(Bm().opt(s.f()))\n    x = Some(true)\n    print(x ?? false)\n}\n";
+    let (_, ds) = checked(src);
+    assert_eq!(errors(src, &ds), []);
+}
+
+#[test]
+fn failed_open_let_call_should_still_report_non_result_param_e0050() {
+    with_prelude();
+    let src = "fn f<T, U>(a: T?, b: U?, c: f64) -> T? { a }\n\
+        fn main() {\n    let mut x = f(None, None, missing)\n    x = Some(1)\n}\n";
+    let (_, ds) = checked(src);
+    let errs: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errs.len(), 2, "expected 2 errors, found: {errs:?}");
+    let want_infer: Diagnostic = DiagnosticKind::CannotInferParam {
+        param: "U".to_string(),
+        callee: "f".to_string(),
+        example: "f<..., ...>(...)".to_string(),
+        at: span_at(src, 3, 17, "f"),
+        in_result: false,
+    }
+    .into();
+    assert_eq!(errs[0], &want_infer);
+    assert_eq!(errs[1].code(), Code::BindingNotFound);
+    assert_eq!(errs[1].span(), span_at(src, 3, 31, "missing"));
+}
+
+#[test]
+fn failed_non_result_param_in_outer_waits_should_not_cascade_e0050() {
+    let failing_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "mut non-place local in open let",
+            "fn f<U>(mut b: U) -> i64 { 1 }\nfn main() {\n    let y = 1\n    let x = f(mut y)\n    let _ = x\n}\n"
+                .to_string(),
+            vec![(Code::MutArgumentNotPlace, (4, 19))],
+        ),
+        (
+            "mut missing binding in open let",
+            "fn f<U>(mut b: U) -> i64 { 1 }\nfn main() {\n    let x = f(mut missing)\n    let _ = x\n}\n"
+                .to_string(),
+            vec![(Code::BindingNotFound, (3, 19))],
+        ),
+        (
+            "mut missing field in open let",
+            "struct S {\n    a: i64\n}\nfn f<U>(mut b: U) -> i64 { 1 }\nfn main() {\n    let mut s = S(a: 1)\n    let x = f(mut s.nope)\n    let _ = x\n}\n"
+                .to_string(),
+            vec![(Code::NoMember, (7, 21))],
+        ),
+        (
+            "mut literal after first param in open let",
+            "fn f<T, U>(a: T, mut b: U) -> T { a }\nfn main() {\n    let x = f(1, mut 1)\n    let _ = x\n}\n"
+                .to_string(),
+            vec![(Code::MutArgumentNotPlace, (3, 22))],
+        ),
+        (
+            "mut non-place local in Member context",
+            "fn f<U>(mut b: U) -> i64 { 1 }\nfn main() {\n    let y = 1\n    let _xs = [f(mut y)]\n}\n"
+                .to_string(),
+            vec![(Code::MutArgumentNotPlace, (4, 22))],
+        ),
+        (
+            "broken parameter type in Member context",
+            "fn bad<U>(_x: NoSuch, _y: U?) -> i64 { 1 }\nfn main() {\n    let _xs = [bad(1, None)]\n}\n"
+                .to_string(),
+            vec![(Code::UnknownType, (1, 15))],
+        ),
+    ];
+    error_rows(&failing_rows);
+}
+
+#[test]
+fn failed_mut_arg_should_still_report_open_non_result_sibling_e0050() {
+    with_prelude();
+    let src = "fn f<T, U, V>(a: T?, mut b: U, c: V?) -> T? { a }\n\
+        fn main() {\n    let mut x = f(None, mut 1, None)\n    x = Some(1)\n}\n";
+    let (_, ds) = checked(src);
+    let errs: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errs.len(), 2, "expected 2 errors, found: {errs:?}");
+    let want_infer: Diagnostic = DiagnosticKind::CannotInferParam {
+        param: "V".to_string(),
+        callee: "f".to_string(),
+        example: "f<..., ..., ...>(...)".to_string(),
+        at: span_at(src, 3, 17, "f"),
+        in_result: false,
+    }
+    .into();
+    assert_eq!(errs[0], &want_infer);
+    assert_eq!(errs[1].code(), Code::MutArgumentNotPlace);
+    assert_eq!(errs[1].span(), span_at(src, 3, 29, "1"));
+}
+
+#[test]
+fn failed_generic_method_on_open_owner_should_poison_only_when_unfixed() {
+    let decls = "struct Pair<T, U> {\n    a: T?\n    b: U?\n}\n\
+        interface Need {\n    fn need(self) -> i64\n}\n\
+        struct NoConform {\n    n: i64\n}\n\
+        struct Box<T> {\n    v: T?\n    \
+            fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }\n    \
+            fn zip_bound<U: Need>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }\n    \
+            fn zip_mut<U>(self, mut x: U, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: Some(x)) }\n    \
+            fn keep(self, _y: f64) -> Box<T> { self }\n    \
+            fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }\n\
+        }\n";
+    let base = decls.lines().count();
+
+    let failing_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "unwritten own param in return discards result and poisons owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.zip(None, missing)\n    r.a = Some(1)\n    r.b = Some(true)\n    let _ = r\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 3, 29))],
+        ),
+        (
+            "inferred unwritten own param in return discards result and poisons owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.zip(Some(true), missing)\n    r.a = Some(1)\n    let _ = r\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 3, 35))],
+        ),
+        (
+            "unwritten own param in Member context discards result and poisons owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut rs = [b.zip(None, missing)]\n    rs.push(Pair(a: Some(1), b: Some(true)))\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 3, 31))],
+        ),
+        (
+            "bound-rejected written own param in return discards result and poisons owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.zip_bound<NoConform>(None, missing)\n    let _ = r\n}}\n"
+            ),
+            vec![
+                (Code::NotConform, (base + 3, 29)),
+                (Code::BindingNotFound, (base + 3, 46)),
+            ],
+        ),
+        (
+            "failed mut arg with unfixed own param in return poisons owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.zip_mut(mut 1, 1.0)\n    r.a = Some(1)\n    let _ = r\n}}\n"
+            ),
+            vec![(Code::MutArgumentNotPlace, (base + 3, 31))],
+        ),
+    ];
+    error_rows(&failing_rows);
+
+    let unchanged_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "method without own params keeps typed result and owner, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.keep(missing)\n    r.v = Some(1)\n    let _: string? = b.v\n}}\n"
+            ),
+            vec![
+                (Code::BindingNotFound, (base + 3, 24)),
+                (Code::Mismatch, (base + 5, 22)),
+            ],
+        ),
+        (
+            "written own param keeps typed result and owner, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.zip<bool>(None, missing)\n    r.a = Some(1)\n    let _: string? = b.v\n}}\n"
+            ),
+            vec![
+                (Code::BindingNotFound, (base + 3, 35)),
+                (Code::Mismatch, (base + 5, 22)),
+            ],
+        ),
+        (
+            "unwritten own param absent from return keeps owner and reports E0050 on own param, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.tag(None, missing)\n    r.v = Some(1)\n    let _: string? = b.v\n}}\n"
+            ),
+            vec![
+                (Code::CannotInfer, (base + 3, 19)),
+                (Code::BindingNotFound, (base + 3, 29)),
+                (Code::Mismatch, (base + 5, 22)),
+            ],
+        ),
+    ];
+    error_rows(&unchanged_rows);
+}
+
+#[test]
+fn wildcard_let_should_report_e0050_on_failed_calls() {
+    let decls = "struct Pair<T, U> {\n    a: T?\n    b: U?\n}\n\
+        struct Box<T> {\n    v: T?\n    \
+            fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }\n    \
+            fn zip2<U, V>(self, x: U?, _y: V) -> Pair<T, U> { Pair(a: self.v, b: x) }\n\
+        }\n";
+    let base = decls.lines().count();
+
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "late generic argument inside wildcard let",
+            "fn id<T>(x: T) -> T { x }\nfn first<T>(xs: [T]) -> T? { None }\nfn main() {\n    let _ = id(first(xs: []))\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (4, 16)),
+                (Code::LabeledArgument, (4, 22)),
+            ],
+        ),
+        (
+            "late generic method argument inside wildcard let",
+            "struct Box<T> {\n    v: T\n    fn map_all<U>(self, _xs: [U]) -> [U] { [] }\n}\nfn take<T>(xs: [T]) -> [T] { xs }\nfn main() {\n    let b = Box(v: 1)\n    let _ = take(b.map_all(u: []))\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (8, 20)),
+                (Code::LabeledArgument, (8, 28)),
+            ],
+        ),
+        (
+            "failed method on open owner in wildcard let",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let _ = b.zip(None, \"bad\")\n}}\n"
+            ),
+            vec![
+                (Code::CannotInfer, (base + 2, 13)),
+                (Code::CannotInfer, (base + 3, 15)),
+                (Code::Mismatch, (base + 3, 25)),
+            ],
+        ),
+        (
+            "failed generic arg on method on open owner in wildcard let",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let _ = b.zip2(None, missing)\n}}\n"
+            ),
+            vec![
+                (Code::CannotInfer, (base + 2, 13)),
+                (Code::BindingNotFound, (base + 3, 26)),
+            ],
+        ),
+        (
+            "bare waiting method inside failed block in wildcard let",
+            "struct Box<T> {\n    v: T?\n    fn make<U>(self) -> U? { None }\n}\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let b = Box(v: Some(1))\n    let _ = id({ let _n = nope; b.make() })\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (8, 13)),
+                (Code::BindingNotFound, (8, 27)),
+            ],
+        ),
+        (
+            "labeled dbg on open owner in wildcard let",
+            "struct Box<T> {\n    v: T?\n}\nfn main() {\n    let b = Box(v: None)\n    let _ = dbg(x: b)\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (5, 13)),
+                (Code::LabeledArgument, (6, 17)),
+            ],
+        ),
+        (
+            "bare waiting method with context-picked argument in wildcard let",
+            "interface PickBool {\n    fn f(self) -> bool\n}\n\
+            interface PickInt {\n    fn f(self) -> i64\n}\n\
+            struct S {}\n\
+            extend S: PickBool {\n    fn f(self) -> bool { true }\n}\n\
+            extend S: PickInt {\n    fn f(self) -> i64 { 1 }\n}\n\
+            struct Bm {\n    fn opt<T>(self, c: bool) -> T? { None }\n}\n\
+            struct H<T, U> {\n    a: T?\n    b: U\n}\n\
+            fn main() {\n    let s = S()\n    let _ = H(a: Bm().opt(s.f()), b: missing)\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (23, 23)),
+                (Code::BindingNotFound, (23, 38)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn outer_waiting_method_should_poison_owner_only_when_unfixed() {
+    let decls = "struct Pair<T, U> {\n    a: T?\n    b: U?\n}\n\
+        struct Box<T> {\n    v: T?\n    \
+            fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }\n    \
+            fn zip2<U, V>(self, x: U?, _y: V) -> Pair<T, U> { Pair(a: self.v, b: x) }\n    \
+            fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }\n\
+        }\n";
+    let base = decls.lines().count();
+
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "unwritten own param in Member context poisons open owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let _rs = [b.zip(None, \"bad\")]\n}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 3, 28))],
+        ),
+        (
+            "failed generic arg on unwritten own param in Member context poisons open owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let _rs = [b.zip2(None, missing)]\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 3, 29))],
+        ),
+        (
+            "written own type arg keeps open owner unpoisoned",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let r = b.zip<bool>(None, missing)\n    let _ = r\n}}\n"
+            ),
+            vec![
+                (Code::CannotInfer, (base + 2, 13)),
+                (Code::BindingNotFound, (base + 3, 31)),
+            ],
+        ),
+        (
+            "unwritten own param absent from return keeps open owner unpoisoned",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let r = b.tag(None, missing)\n    let _ = r\n}}\n"
+            ),
+            vec![
+                (Code::CannotInfer, (base + 2, 13)),
+                (Code::CannotInfer, (base + 3, 15)),
+                (Code::BindingNotFound, (base + 3, 25)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}

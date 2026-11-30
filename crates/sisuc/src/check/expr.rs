@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use rustc_hash::FxHashSet;
 
+use super::any::Conversion;
 use super::generic::{Site, mismatch_poison};
 use super::infer::{Kind, LiteralCheck};
 use super::names::{self, Resolved};
@@ -780,11 +781,10 @@ impl Checker<'_> {
     }
 
     /// Meets `checked`, the value of `e`, to `expected`, its context (see `settled`). A member
-    /// keeps its variables open. A required type takes the value through the steps of
-    /// `conversion`. Else the value is wrapped, converted to an `any` type or reported as a
-    /// mismatch that names where `expected` came from. A value with no type to meet shows each
-    /// `Int` as `i64`, and an open `Any` is E0050 at its first source. Each variable of a report
-    /// is poisoned.
+    /// keeps its variables open. A required type takes a value (or a typed failure) through the
+    /// steps of `conversion`. Else it converts to an `any` type or reports a mismatch that names
+    /// where `expected` came from. A value with no type to meet shows each `Int` as `i64`, and an
+    /// open `Any` is E0050 at its first source. Each variable of a report is poisoned.
     #[expect(
         clippy::too_many_lines,
         reason = "meets a checked value against its expectation and reports mismatches in one place"
@@ -813,6 +813,27 @@ impl Checker<'_> {
                         None => Ok(value),
                     }
                 }
+                (Err(failed), Expectation::Required(want, _))
+                    if let Some(got) = failed.ty
+                        && got != want =>
+                {
+                    let got = self.resolved(got);
+                    match self.conversion_at(got, want, use_span) {
+                        Some(steps) => {
+                            let resolved_got = self.resolved(got);
+                            for &step in &steps {
+                                if let Conversion::ToAny(target) = step {
+                                    self.converted_to_any(e.span, resolved_got, target);
+                                }
+                            }
+                            break 'closed (
+                                Err(Poisoned::typed(self.resolved(want), failed.reported())),
+                                false,
+                            );
+                        }
+                        None => Err(failed),
+                    }
+                }
                 (checked, _) => checked,
             };
             let found = type_of(&checked);
@@ -822,26 +843,8 @@ impl Checker<'_> {
                 if let (Some(want), Some(got)) = (want, found)
                     && want != got
                 {
-                    if let TypeKind::Optional(payload) = want.kind()
-                        && payload == got
-                    {
-                        let wrapped = match checked {
-                            Ok(e) => self.lift(e, want),
-                            Err(failed) => Err(Poisoned::typed(want, failed.reported())),
-                        };
-                        break 'meet (wrapped, false);
-                    }
-                    let checked = match self.any_conversion(e.span, checked, want, got, origin) {
-                        Ok(done) => break 'meet done,
-                        Err(checked) => checked,
-                    };
-                    // A failed value of a known type meets `want` as a value does, through `unify`.
-                    if checked.is_err()
-                        && want.holds_infer()
-                        && (self.conversion_at(got, want, use_span).is_some()
-                            || self.unify_use(got, want, use_span).is_ok())
-                    {
-                        break 'meet (checked, false);
+                    if let Ok(done) = self.any_conversion(e.span, checked, want, got, origin) {
+                        break 'meet done;
                     }
                     if let Some(reported) = self.try_report_write_use_conflict(
                         use_span,

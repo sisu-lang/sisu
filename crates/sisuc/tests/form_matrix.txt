@@ -107,6 +107,7 @@ fn oa_none() -> Oa? { None }
 fn mk<T>() -> T { loop {} }
 fn some<T>(v: T) -> T? { Some(v) }
 fn id<T>(v: T) -> T { v }
+fn with_int<T>(a: T, _b: i64) -> T { a }
 // A call whose argument is at an associated type: only the join around the call decides `S`.
 interface Source {
     type Elem
@@ -1123,3 +1124,6 @@ if c { [[$], None] } else { [[Cat()]] }
 [AssocPairAlias(a: Some(HasWrap(v: 1)), b: None), AssocPairAlias(a: None, b: Some($))]
 [hw, AssocPairAlias(a: None, b: Some($))]
 ohw ?? AssocPairAlias(a: None, b: Some($))
+let _v = $; let _a: i64 = ({ let _bad: char = true; _v })
+let _v = $; let _a: i64? = ({ let _bad: char = true; _v })
+let _v = $; let _a = with_int(_v, nope)

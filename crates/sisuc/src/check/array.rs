@@ -284,7 +284,8 @@ impl Checker<'_> {
         let (len, len_mismatched) =
             self.operand(len, Expectation::Required(Type::I64, Origin::None));
         let failed = mismatched || same.is_some() || len_mismatched;
-        let ty = type_of(&checked).map(Type::array);
+        let checked_ty = type_of(&checked);
+        let ty = checked_ty.map(Type::array);
         match (checked, len, ty) {
             (Ok(value), Ok(len), Some(ty)) if !failed => {
                 let fill = self.spilled(span, ty, vec![value, len], |operands| {
@@ -301,12 +302,21 @@ impl Checker<'_> {
                 // Close non-local open roots when a failed fill will not bind its element type.
                 if open && failed {
                     drop(self.close_open(checked, Expectation::None));
+                    if let Some(ty) = checked_ty {
+                        self.table.poison_any(ty);
+                    }
                     let reported = len
                         .err()
                         .map(|part| part.reported())
                         .or(same)
                         .expect("a failed array fill should have a failed part");
                     return Err(Poisoned::untyped(reported));
+                }
+                if expected == Expectation::Member
+                    && failed
+                    && let Some(ty) = checked_ty
+                {
+                    self.table.poison_any(ty);
                 }
                 match (checked, len) {
                     (Err(part), _) | (_, Err(part)) => Err(Poisoned::new(
