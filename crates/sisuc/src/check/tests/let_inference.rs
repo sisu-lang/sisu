@@ -5706,3 +5706,87 @@ fn failed_generic_method_on_open_owner_should_poison_only_when_unfixed() {
     ];
     error_rows(&unchanged_rows);
 }
+
+#[test]
+fn wildcard_let_should_report_e0050_on_failed_calls() {
+    let decls = "struct Pair<T, U> {\n    a: T?\n    b: U?\n}\n\
+        struct Box<T> {\n    v: T?\n    \
+            fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }\n\
+        }\n";
+    let base = decls.lines().count();
+
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "late generic argument inside wildcard let",
+            "fn id<T>(x: T) -> T { x }\nfn first<T>(xs: [T]) -> T? { None }\nfn main() {\n    let _ = id(first(xs: []))\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (4, 16)),
+                (Code::LabeledArgument, (4, 22)),
+            ],
+        ),
+        (
+            "failed method on open owner in wildcard let",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let _ = b.zip(None, \"bad\")\n}}\n"
+            ),
+            vec![
+                (Code::CannotInfer, (base + 2, 13)),
+                (Code::CannotInfer, (base + 3, 15)),
+                (Code::Mismatch, (base + 3, 25)),
+            ],
+        ),
+        (
+            "labeled dbg on open owner in wildcard let",
+            "struct Box<T> {\n    v: T?\n}\nfn main() {\n    let b = Box(v: None)\n    let _ = dbg(x: b)\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (5, 13)),
+                (Code::LabeledArgument, (6, 17)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn outer_waiting_method_should_poison_owner_only_when_unfixed() {
+    let decls = "struct Pair<T, U> {\n    a: T?\n    b: U?\n}\n\
+        struct Box<T> {\n    v: T?\n    \
+            fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }\n    \
+            fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }\n\
+        }\n";
+    let base = decls.lines().count();
+
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "unwritten own param in Member context poisons open owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let _rs = [b.zip(None, \"bad\")]\n}}\n"
+            ),
+            vec![(Code::Mismatch, (base + 3, 28))],
+        ),
+        (
+            "written own type arg keeps open owner unpoisoned",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let r = b.zip<bool>(None, missing)\n    let _ = r\n}}\n"
+            ),
+            vec![
+                (Code::CannotInfer, (base + 2, 13)),
+                (Code::BindingNotFound, (base + 3, 31)),
+            ],
+        ),
+        (
+            "unwritten own param absent from return keeps open owner unpoisoned",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let r = b.tag(None, missing)\n    let _ = r\n}}\n"
+            ),
+            vec![
+                (Code::CannotInfer, (base + 2, 13)),
+                (Code::CannotInfer, (base + 3, 15)),
+                (Code::BindingNotFound, (base + 3, 25)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}
