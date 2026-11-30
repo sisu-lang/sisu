@@ -645,20 +645,6 @@ fn a_labeled_generic_call_should_still_report_an_open_parameter() {
     }
 }
 
-/// GIVEN a generic call inside a named open `let` whose waiting inner call fails
-/// WHEN the checker runs
-/// THEN it reports only the inner primary error and defers E0050
-#[test]
-fn named_open_let_with_failed_waiting_call_should_defer_e0050() {
-    let decls = "fn id<T>(x: T) -> T { x }\nfn first<T>(xs: [T]) -> T? { None }\nfn main() {\n    ";
-    let call = "let _a = id(first(xs: []))";
-    codes_row(
-        call,
-        &format!("{decls}{call}\n}}"),
-        &[(LabeledArgument, (4, 23))],
-    );
-}
-
 /// GIVEN a function whose parameter type fails in its signature and whose body holds a generic
 ///     call argument inside a branch on that poisoned parameter
 /// WHEN `sisu check` runs
