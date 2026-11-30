@@ -135,7 +135,6 @@ crates/sisuc/src/check/tests/enums.rs::enum_named_math
 crates/sisuc/src/check/tests/enums.rs::long_declaration_chain_checks
 crates/sisuc/src/check/tests/enums.rs::mixed_labels_poison_construction
 crates/sisuc/src/check/tests/enums.rs::never_built
-crates/sisuc/src/check/tests/enums.rs::variant_case_fix
 crates/sisuc/src/check/tests/enums.rs::variant_form_fix
 crates/sisuc/src/check/tests/enums.rs::variant_labels_fix
 crates/sisuc/src/check/tests/floats.rs::char_after_a_rejected_integer_adds_no_error

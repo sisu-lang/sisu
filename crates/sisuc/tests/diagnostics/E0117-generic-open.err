@@ -1,0 +1,108 @@
+error[E0117]: `Leaf` is a variant of `Tree`; write `Tree.Leaf`
+  --> E0117-generic-open.sisu:23:13
+   |
+23 |     let _ = Leaf
+   |             ^^^^
+   |
+help: write `Tree.Leaf`
+   |
+23 |     let _ = Tree.Leaf
+   |             +++++
+
+error[E0050]: cannot infer `T` for `Tree.Leaf`
+  --> E0117-generic-open.sisu:23:13
+   |
+23 |     let _ = Leaf
+   |             ^^^^
+   |
+   = help: annotate the result, or write the type: `Tree<...>.Leaf`
+
+error[E0117]: `Leaf` is a variant of `Tree`; write `Tree.Leaf`
+  --> E0117-generic-open.sisu:24:16
+   |
+24 |     print(size(Leaf))
+   |                ^^^^
+   |
+help: write `Tree.Leaf`
+   |
+24 |     print(size(Tree.Leaf))
+   |                +++++
+
+error[E0050]: cannot infer `T` for `Tree.Leaf`
+  --> E0117-generic-open.sisu:24:16
+   |
+24 |     print(size(Leaf))
+   |                ^^^^
+   |
+   = help: annotate the result, or write the type: `Tree<...>.Leaf`
+
+error[E0117]: `Left` is a variant of `Either`; write `Either.Left`
+  --> E0117-generic-open.sisu:25:13
+   |
+25 |     let _ = Left(1)
+   |             ^^^^
+   |
+help: write `Either.Left`
+   |
+25 |     let _ = Either.Left(1)
+   |             +++++++
+
+error[E0050]: cannot infer `R` for `Either.Left`
+  --> E0117-generic-open.sisu:25:13
+   |
+25 |     let _ = Left(1)
+   |             ^^^^
+   |
+   = help: annotate the result, or write the type: `Either<..., ...>.Left(...)`
+
+error[E0117]: `Leaf` is a variant of `Tree`; write `Tree.Leaf`
+  --> E0117-generic-open.sisu:26:14
+   |
+26 |     let _ = [Leaf]
+   |              ^^^^
+   |
+help: write `Tree.Leaf`
+   |
+26 |     let _ = [Tree.Leaf]
+   |              +++++
+
+error[E0050]: cannot infer `T` for `Tree.Leaf`
+  --> E0117-generic-open.sisu:26:14
+   |
+26 |     let _ = [Leaf]
+   |              ^^^^
+   |
+   = help: annotate the result, or write the type: `Tree<...>.Leaf`
+
+error[E0117]: `Leaf` is a variant of `Tree`; write `Tree.Leaf`
+  --> E0117-generic-open.sisu:27:23
+   |
+27 |     let _ = if true { Leaf } else { Leaf }
+   |                       ^^^^
+   |
+help: write `Tree.Leaf`
+   |
+27 |     let _ = if true { Tree.Leaf } else { Leaf }
+   |                       +++++
+
+error[E0050]: cannot infer `T` for `Tree.Leaf`
+  --> E0117-generic-open.sisu:27:23
+   |
+27 |     let _ = if true { Leaf } else { Leaf }
+   |                       ^^^^
+   |
+   = help: annotate the result, or write the type: `Tree<...>.Leaf`
+
+error[E0117]: `Leaf` is a variant of `Tree`; write `Tree.Leaf`
+  --> E0117-generic-open.sisu:27:37
+   |
+27 |     let _ = if true { Leaf } else { Leaf }
+   |                                     ^^^^
+   |
+help: write `Tree.Leaf`
+   |
+27 |     let _ = if true { Leaf } else { Tree.Leaf }
+   |                                     +++++
+
+sisu: 11 errors
+sisu: for more on a code, run `sisu explain <code>`: E0050, E0117

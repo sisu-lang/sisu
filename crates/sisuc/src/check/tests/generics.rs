@@ -2970,7 +2970,7 @@ fn a_generic_call_that_does_not_check_should_report_once() {
         ),
         (
             "fn g() {\n    let x = id(Leaf)\n}",
-            vec![(Code::BareVariant, (2, 16))],
+            vec![(Code::CannotInfer, (2, 13)), (Code::BareVariant, (2, 16))],
         ),
         (
             "fn f<T>(o: Opt2<T>) -> i64 {\n    match o { Opt2.N => 0 }\n}",

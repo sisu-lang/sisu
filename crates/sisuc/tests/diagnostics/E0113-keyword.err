@@ -1,0 +1,38 @@
+error[E0113]: a variant name starts with an upper-case letter
+ --> E0113-keyword.sisu:6:5
+  |
+6 |     none(x: bool)
+  |     ^^^^
+  |
+  = help: `None` is a keyword; use a different name
+
+error[E0113]: a variant name starts with an upper-case letter
+ --> E0113-keyword.sisu:7:5
+  |
+7 |     some
+  |     ^^^^
+  |
+  = help: `Some` is a built-in name; use a different name
+
+error[E0113]: a variant name starts with an upper-case letter
+ --> E0113-keyword.sisu:8:5
+  |
+8 |     option
+  |     ^^^^^^
+  |
+  = help: `Option` is a built-in type; use a different name
+
+error[E0113]: a variant name starts with an upper-case letter: `North`
+ --> E0113-keyword.sisu:9:5
+  |
+9 |     north
+  |     ^^^^^
+  |
+help: capitalize it
+  |
+9 -     north
+9 +     North
+  |
+
+sisu: 4 errors
+sisu: for more on a code, run `sisu explain <code>`: E0113

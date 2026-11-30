@@ -5,10 +5,11 @@ use super::parity::parity_found;
 use super::*;
 use Code::{
     Ambiguous, AssignToExpression, AssignToImmutable, AssignToSelf, BindingNotFound, CannotBeAny,
-    CannotExtend, CannotInfer, ConformanceBody, ConformsTwice, Expected, FunctionNotFound,
-    InterfaceAsType, MayBeNone, Mismatch, MutArgumentNotPlace, MutMarkerMissing, MutPlaceTwice,
-    MutSelf, NeverReassigned, NoMember, SelfOutsideMethod, TypeArguments, UnchangedLoopCondition,
-    UnexpectedReturnValue, UnknownType, UnusedMember, UnusedVariable,
+    CannotExtend, CannotInfer, ConformanceBody, ConformsTwice, Expected, FloatNeedsDigits,
+    FunctionNotFound, InterfaceAsType, MayBeNone, MethodNotField, Mismatch, MutArgumentNotPlace,
+    MutMarkerMissing, MutPlaceTwice, MutSelf, NeverReassigned, NoMember, SelfOutsideMethod,
+    TypeArguments, UnchangedLoopCondition, UnexpectedReturnValue, UnknownType, UnusedMember,
+    UnusedVariable,
 };
 
 /// `Point` with the `mut self` method `move_by`, in eight lines.
@@ -2765,4 +2766,367 @@ fn failed_receiver_call_should_not_depend_on_other_mut_self_methods() {
         }
     }
     assert!(red.is_empty(), "{}", red.join("\n"));
+}
+
+/// GIVEN a receiver of a `mut self` or broken method read without parentheses. WHEN `sisu check`
+/// runs and applies safe fixes. THEN the receiver stays stamped with no false W0002, and each
+/// safe fix passes while excluded shapes keep W0002.
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn method_not_field_on_mut_self_should_stamp_receiver_and_keep_safe_fix_sound() {
+    let p_decl = "struct P {\n    x: i64\n    fn set(mut self) { self.x = 1 }\n}\n";
+    let unchanged_rows = [
+        (
+            "crosses class, unchanged",
+            format!(
+                "{p_decl}class C {{\n    mut p: P\n}}\nfn f(mut c: C) {{\n    c.p.set\n}}\nfn main() {{\n    let mut c = C(p: P(x: 0))\n    f(mut c)\n    print(c.p.x)\n}}\n"
+            ),
+            vec![(NeverReassigned, (8, 10)), (MethodNotField, (9, 9))],
+        ),
+        (
+            "range slice, unchanged",
+            format!(
+                "{p_decl}fn f(mut ps: [P]) {{\n    ps[0..1][0].set\n}}\nfn main() {{\n    let mut ps = [P(x: 0)]\n    f(mut ps)\n    print(ps[0].x)\n}}\n"
+            ),
+            vec![(NeverReassigned, (5, 10)), (MethodNotField, (6, 17))],
+        ),
+        (
+            "plain self, unchanged",
+            "struct P {\n    x: i64\n    fn get(self) -> i64 { self.x }\n}\n\
+             fn f(mut p: P) {\n    let _ = p.get\n}\nfn main() {\n    let mut p = P(x: 0)\n    f(mut p)\n    print(p.x)\n}\n"
+                .to_string(),
+            vec![(NeverReassigned, (5, 10)), (MethodNotField, (6, 15))],
+        ),
+        (
+            "array len, unchanged",
+            "fn main() {\n    let mut xs = [1]\n    let _ = xs.len\n    print(xs.len())\n}\n"
+                .to_string(),
+            vec![(NeverReassigned, (2, 13)), (MethodNotField, (3, 16))],
+        ),
+        (
+            "unmet-bound plain extend, unchanged",
+            "class Rock {}\nstruct Box<T> {\n    v: T\n    n: i64\n}\n\
+             extend<T: Eq> Box<T> {\n    fn set(mut self) { self.n = 1 }\n}\n\
+             fn f(mut b: Box<Rock>) {\n    b.set\n}\nfn main() {\n    let mut b = Box(v: Rock(), n: 0)\n    f(mut b)\n    print(b.n)\n}\n"
+                .to_string(),
+            vec![(NeverReassigned, (9, 10)), (MethodNotField, (10, 7))],
+        ),
+        (
+            "immutable let, unchanged",
+            format!("{p_decl}fn main() {{\n    let p = P(x: 0)\n    p.set\n    print(p.x)\n}}\n"),
+            vec![(MethodNotField, (7, 7))],
+        ),
+        (
+            "broken class method, unchanged",
+            "class C {\n    mut x: f64\n    fn set(self) {\n        self.x = .1\n    }\n}\n\
+             fn f(mut c: C) {\n    c.set\n}\nfn main() {\n    let mut c = C(x: 0.0)\n    f(mut c)\n    print(c.x)\n}\n"
+                .to_string(),
+            vec![(FloatNeedsDigits, (4, 18)), (NeverReassigned, (7, 10))],
+        ),
+    ];
+    for (row, src, wanted) in &unchanged_rows {
+        let ds = crate::front_end::front_end(src).1;
+        let found: Vec<Wanted> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        assert_eq!(found, *wanted, "row `{row}`: {ds:?}");
+        let breaches = crate::on_compiler_stack(|| crate::front_end::safe_fix_breaches(src));
+        assert!(breaches.is_empty(), "row `{row}` safe fixes: {breaches:?}");
+    }
+
+    let failing_rows = [
+        (
+            "mut parameter",
+            format!(
+                "{p_decl}fn call_mut(mut p: P) {{\n    p.set\n}}\nfn main() {{\n    let mut p = P(x: 0)\n    call_mut(mut p)\n    print(p.x)\n}}\n"
+            ),
+            vec![(MethodNotField, (6, 7))],
+        ),
+        (
+            "let mut local",
+            format!(
+                "{p_decl}fn main() {{\n    let mut p = P(x: 0)\n    p.set\n    print(p.x)\n}}\n"
+            ),
+            vec![(MethodNotField, (7, 7))],
+        ),
+        (
+            "enum mut self",
+            "enum E {\n    A\n    B\n    fn flip(mut self) { self = E.B }\n}\n\
+             fn f(mut e: E) {\n    e.flip\n}\nfn main() {\n    let mut e = E.A\n    f(mut e)\n    print(e == E.B)\n}\n"
+                .to_string(),
+            vec![(MethodNotField, (7, 7))],
+        ),
+        (
+            "self.set inside mut self",
+            "struct P {\n    x: i64\n    fn set(mut self) { self.x = 1 }\n    fn call(mut self) {\n        self.set\n    }\n}\n\
+             fn main() {\n    let mut p = P(x: 0)\n    p.call()\n    print(p.x)\n}\n"
+                .to_string(),
+            vec![(MethodNotField, (5, 14))],
+        ),
+        (
+            "struct field chain",
+            format!(
+                "{p_decl}struct O {{\n    p: P\n}}\nfn f(mut o: O) {{\n    o.p.set\n}}\nfn main() {{\n    let mut o = O(p: P(x: 0))\n    f(mut o)\n    print(o.p.x)\n}}\n"
+            ),
+            vec![(MethodNotField, (9, 9))],
+        ),
+        (
+            "array element chain",
+            format!(
+                "{p_decl}fn f(mut ps: [P]) {{\n    ps[0].set\n}}\nfn main() {{\n    let mut ps = [P(x: 0)]\n    f(mut ps)\n    print(ps[0].x)\n}}\n"
+            ),
+            vec![(MethodNotField, (6, 11))],
+        ),
+        (
+            "optional safe chain",
+            format!(
+                "{p_decl}fn f(mut p: P?) {{\n    p?.set\n}}\nfn main() {{\n    let mut p: P? = Some(P(x: 0))\n    f(mut p)\n    print(p != None)\n}}\n"
+            ),
+            vec![(MethodNotField, (6, 8))],
+        ),
+        (
+            "optional dot",
+            format!(
+                "{p_decl}fn f(mut p: P?) {{\n    p.set\n}}\nfn main() {{\n    let mut p: P? = Some(P(x: 0))\n    f(mut p)\n    print(p != None)\n}}\n"
+            ),
+            vec![(MethodNotField, (6, 7))],
+        ),
+        (
+            "nested optional safe chain",
+            format!(
+                "{p_decl}struct L {{\n    ps: [P]\n}}\nfn f(mut o: L?) {{\n    o?.ps[0].set\n}}\nfn main() {{\n    let mut o: L? = Some(L(ps: [P(x: 0)]))\n    f(mut o)\n    print(o != None)\n}}\n"
+            ),
+            vec![(MayBeNone, (9, 5)), (MethodNotField, (9, 14))],
+        ),
+        (
+            "plain extend mut self",
+            "struct P {\n    x: i64\n}\nextend P {\n    fn set(mut self) { self.x = 1 }\n}\n\
+             fn f(mut p: P) {\n    p.set\n}\nfn main() {\n    let mut p = P(x: 0)\n    f(mut p)\n    print(p.x)\n}\n"
+                .to_string(),
+            vec![(MethodNotField, (8, 7))],
+        ),
+        (
+            "mut self with arguments",
+            "struct P {\n    x: i64\n    fn set(mut self, v: i64) { self.x = v }\n}\n\
+             fn f(mut p: P) {\n    p.set\n}\nfn main() {\n    let mut p = P(x: 0)\n    f(mut p)\n    print(p.x)\n}\n"
+                .to_string(),
+            vec![(MethodNotField, (6, 7))],
+        ),
+        (
+            "Stone.peek",
+            "struct Stone {\n    fn peek(mut self) { print(1) }\n}\n\
+             fn f(mut s: Stone) {\n    s.peek\n}\nfn main() {\n    let mut s = Stone()\n    f(mut s)\n    print(s)\n}\n"
+                .to_string(),
+            vec![(NeverReassigned, (2, 17)), (MethodNotField, (5, 7))],
+        ),
+        (
+            "broken struct mut self method",
+            "struct P {\n    x: f64\n    fn set(mut self) {\n        self.x = .1\n    }\n}\n\
+             fn f(mut p: P) {\n    p.set\n}\nfn main() {\n    let mut p = P(x: 0.0)\n    f(mut p)\n    print(p.x)\n}\n"
+                .to_string(),
+            vec![(FloatNeedsDigits, (4, 18))],
+        ),
+        (
+            "broken enum mut self method",
+            "enum E {\n    A\n    B\n    fn flip(mut self) {\n        self = .1\n    }\n}\n\
+             fn f(mut e: E) {\n    e.flip\n}\nfn main() {\n    let mut e = E.A\n    f(mut e)\n    print(e == E.B)\n}\n"
+                .to_string(),
+            vec![(FloatNeedsDigits, (5, 16))],
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, src, wanted) in &failing_rows {
+        let ds = crate::front_end::front_end(src).1;
+        let found: Vec<Wanted> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        if found != *wanted {
+            red.push(format!("row `{row}`: found {found:?}, wanted {wanted:?}"));
+        }
+        let breaches = crate::on_compiler_stack(|| crate::front_end::safe_fix_breaches(src));
+        if !breaches.is_empty() {
+            red.push(format!("row `{row}` safe fixes: {breaches:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+/// GIVEN a misspelled call near a `mut self`, array `push`, or broken struct or enum method.
+/// WHEN `sisu check` runs and applies safe fixes. THEN the receiver stays stamped with no false
+/// W0002, while excluded and non-mutating shapes keep W0002.
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn misspelled_mutating_method_should_suppress_never_reassigned() {
+    let p_decl = "struct P {\n    x: i64\n    fn inc(mut self) { self.x += 1 }\n}\n";
+    let unchanged_rows = [
+        (
+            "crosses class typo, unchanged",
+            format!(
+                "{p_decl}class C {{\n    mut p: P\n}}\nfn main() {{\n    let mut c = C(p: P(x: 0))\n    c.p.incc()\n    print(c.p.x)\n}}\n"
+            ),
+            vec![(NeverReassigned, (9, 13)), (NoMember, (10, 9))],
+        ),
+        (
+            "crosses class array typo, unchanged",
+            "class C {\n    mut xs: [i64]\n}\nfn main() {\n    let mut c = C(xs: [1])\n    c.xs.pussh(2)\n    print(c.xs.len())\n}\n"
+                .to_string(),
+            vec![(NeverReassigned, (5, 13)), (NoMember, (6, 10))],
+        ),
+        (
+            "range slice typo, unchanged",
+            format!(
+                "{p_decl}fn main() {{\n    let mut ps = [P(x: 0)]\n    ps[0..1][0].incc()\n    print(ps[0].x)\n}}\n"
+            ),
+            vec![(NeverReassigned, (6, 13)), (NoMember, (7, 17))],
+        ),
+        (
+            "range slice array typo, unchanged",
+            "fn main() {\n    let mut xs = [1]\n    xs[0..1].pussh(2)\n    print(xs.len())\n}\n"
+                .to_string(),
+            vec![(NeverReassigned, (2, 13)), (NoMember, (3, 14))],
+        ),
+        (
+            "array len typo, unchanged",
+            "fn main() {\n    let mut xs = [1]\n    let _ = xs.lenn()\n    print(xs.len())\n}\n"
+                .to_string(),
+            vec![(NeverReassigned, (2, 13)), (NoMember, (3, 16))],
+        ),
+        (
+            "plain self typo, unchanged",
+            "struct P {\n    x: i64\n    fn show(self) { print(self.x) }\n    fn inc(mut self) { self.x += 1 }\n}\n\
+             fn main() {\n    let mut p = P(x: 0)\n    p.showw()\n    print(p.x)\n}\n"
+                .to_string(),
+            vec![(NeverReassigned, (7, 13)), (NoMember, (8, 7))],
+        ),
+        (
+            "unrelated nonexistent method, unchanged",
+            format!(
+                "{p_decl}fn main() {{\n    let mut p = P(x: 0)\n    p.zzzz()\n    print(p.x)\n}}\n"
+            ),
+            vec![(NeverReassigned, (6, 13)), (NoMember, (7, 7))],
+        ),
+        (
+            "broken class method call, unchanged",
+            "class C {\n    mut x: f64\n    fn set(self) {\n        self.x = .1\n    }\n}\n\
+             fn f(mut c: C) {\n    c.set()\n}\nfn main() {\n    let mut c = C(x: 0.0)\n    f(mut c)\n    print(c.x)\n}\n"
+                .to_string(),
+            vec![(FloatNeedsDigits, (4, 18)), (NeverReassigned, (7, 10))],
+        ),
+    ];
+    for (row, src, wanted) in &unchanged_rows {
+        let ds = crate::front_end::front_end(src).1;
+        let found: Vec<Wanted> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        assert_eq!(found, *wanted, "row `{row}`: {ds:?}");
+        let breaches = crate::on_compiler_stack(|| crate::front_end::safe_fix_breaches(src));
+        assert!(breaches.is_empty(), "row `{row}` safe fixes: {breaches:?}");
+    }
+
+    let failing_rows = [
+        (
+            "struct typo",
+            format!(
+                "{p_decl}fn main() {{\n    let mut p = P(x: 0)\n    p.incc()\n    print(p.x)\n}}\n"
+            ),
+            vec![(NoMember, (7, 7))],
+        ),
+        (
+            "enum typo",
+            "enum E {\n    A\n    B\n    fn flip(mut self) { self = E.B }\n}\n\
+             fn main() {\n    let mut e = E.A\n    e.flipp()\n    print(e == E.B)\n}\n"
+                .to_string(),
+            vec![(NoMember, (8, 7))],
+        ),
+        (
+            "mut self typo",
+            "struct P {\n    x: i64\n    fn inc(mut self) { self.x += 1 }\n    fn call(mut self) {\n        self.incc()\n    }\n}\n\
+             fn main() {\n    let mut p = P(x: 0)\n    p.call()\n    print(p.x)\n}\n"
+                .to_string(),
+            vec![(NoMember, (5, 14))],
+        ),
+        (
+            "struct field chain typo",
+            format!(
+                "{p_decl}struct O {{\n    p: P\n}}\nfn main() {{\n    let mut o = O(p: P(x: 0))\n    o.p.incc()\n    print(o.p.x)\n}}\n"
+            ),
+            vec![(NoMember, (10, 9))],
+        ),
+        (
+            "optional safe typo",
+            format!(
+                "{p_decl}fn f(mut p: P?) {{\n    p?.incc()\n}}\nfn main() {{\n    let mut p: P? = Some(P(x: 0))\n    f(mut p)\n    print(p != None)\n}}\n"
+            ),
+            vec![(NoMember, (6, 8))],
+        ),
+        (
+            "optional dot typo",
+            format!(
+                "{p_decl}fn f(mut p: P?) {{\n    p.incc()\n}}\nfn main() {{\n    let mut p: P? = Some(P(x: 0))\n    f(mut p)\n    print(p != None)\n}}\n"
+            ),
+            vec![(NoMember, (6, 7))],
+        ),
+        (
+            "nested optional typo",
+            "struct P {\n    x: i64\n    fn set(mut self) { self.x = 1 }\n}\n\
+             struct L {\n    ps: [P]\n}\nfn f(mut o: L?) {\n    o?.ps[0].sett()\n}\nfn main() {\n    let mut o: L? = Some(L(ps: [P(x: 0)]))\n    f(mut o)\n    print(o != None)\n}\n"
+                .to_string(),
+            vec![(MayBeNone, (9, 5)), (NoMember, (9, 14))],
+        ),
+        (
+            "broken struct mut self method typo",
+            "struct P {\n    x: f64\n    fn inc(mut self) {\n        self.x = .1\n    }\n}\n\
+             fn main() {\n    let mut p = P(x: 0.0)\n    p.incc()\n    print(p.x)\n}\n"
+                .to_string(),
+            vec![(FloatNeedsDigits, (4, 18)), (NoMember, (9, 7))],
+        ),
+        (
+            "broken enum mut self method typo",
+            "enum E {\n    A\n    B\n    fn flip(mut self) {\n        self = .1\n    }\n}\n\
+             fn main() {\n    let mut e = E.A\n    e.flipp()\n    print(e == E.B)\n}\n"
+                .to_string(),
+            vec![(FloatNeedsDigits, (5, 16)), (NoMember, (10, 7))],
+        ),
+        (
+            "array push typo",
+            "fn main() {\n    let mut xs = [1]\n    xs.pussh(2)\n    print(xs.len())\n}\n"
+                .to_string(),
+            vec![(NoMember, (3, 8))],
+        ),
+        (
+            "optional array safe push typo",
+            "fn f(mut xs: [i64]?) {\n    xs?.pussh(2)\n}\nfn main() {\n    let mut xs: [i64]? = Some([1])\n    f(mut xs)\n    print(xs != None)\n}\n"
+                .to_string(),
+            vec![(NoMember, (2, 9))],
+        ),
+        (
+            "optional array dot push typo",
+            "fn f(mut xs: [i64]?) {\n    xs.pussh(2)\n}\nfn main() {\n    let mut xs: [i64]? = Some([1])\n    f(mut xs)\n    print(xs != None)\n}\n"
+                .to_string(),
+            vec![(NoMember, (2, 8))],
+        ),
+        (
+            "struct-field array push typo",
+            "struct O {\n    xs: [i64]\n}\nfn main() {\n    let mut o = O(xs: [1])\n    o.xs.pussh(2)\n    print(o.xs.len())\n}\n"
+                .to_string(),
+            vec![(NoMember, (6, 10))],
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, src, wanted) in &failing_rows {
+        let ds = crate::front_end::front_end(src).1;
+        let found: Vec<Wanted> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        if found != *wanted {
+            red.push(format!("row `{row}`: found {found:?}, wanted {wanted:?}"));
+        }
+        let breaches = crate::on_compiler_stack(|| crate::front_end::safe_fix_breaches(src));
+        if !breaches.is_empty() {
+            red.push(format!("row `{row}` safe fixes: {breaches:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
 }

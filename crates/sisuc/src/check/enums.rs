@@ -16,7 +16,7 @@ use super::{
     Poisoned, SelfType, own_args,
 };
 use crate::ast;
-use crate::diagnostic::{BuiltIn, Unbuilt, VariantLabels, suggestion};
+use crate::diagnostic::{BuiltIn, Unbuilt, VariantFix, VariantLabels, suggestion};
 use crate::graph::components;
 use crate::source::{Span, removal_end};
 use crate::symbol::Symbol;
@@ -65,6 +65,28 @@ pub(super) fn reserved_name(name: Symbol) -> Option<BuiltIn> {
         Symbol::OPTION | Symbol::RESULT => Some(BuiltIn::Type),
         Symbol::SOME | Symbol::OK | Symbol::ERR => Some(BuiltIn::Constructor),
         _ => None,
+    }
+}
+
+/// What capitalizing the variant `name` produces, for E0113's fix and help.
+fn variant_fix(name: &str) -> VariantFix {
+    let mut chars = name.chars();
+    let Some(first) = chars.next().filter(|c| c.is_lowercase()) else {
+        return VariantFix::None;
+    };
+    let capitalized = format!("{}{}", first.to_uppercase(), chars.as_str());
+    if crate::lexer::keyword(&capitalized).is_some() {
+        return VariantFix::Taken {
+            name: capitalized,
+            kind: BuiltIn::Keyword,
+        };
+    }
+    match reserved_name(Symbol::intern(&capitalized)) {
+        Some(kind) => VariantFix::Taken {
+            name: capitalized,
+            kind,
+        },
+        None => VariantFix::Name(capitalized),
     }
 }
 
@@ -161,7 +183,8 @@ fn rank(ty: Type, (e, count): (usize, usize), declared: &[usize], enums: usize) 
 /// the user wrote it, which may be an alias. A bare variant, as `Ok`, has none: `site` writes the
 /// variant, so the enum's own name, `enum_name`, stands.
 fn qualifier(site: Site<'_>, member: &ast::Ident, enum_name: Symbol) -> Symbol {
-    // `Checker::cannot_infer` (generic.rs) tests for a bare variant in the same way; change both.
+    // `OpenParam::kind` (generic.rs) tests prelude bare `Ok` and `Err` with the same span check;
+    // bare user variants pass the enum's name in `site.name`.
     if site.name.span == member.span {
         enum_name
     } else {
@@ -220,7 +243,7 @@ impl Checker<'_> {
                 self.reserved(name);
             } else {
                 self.error(DiagnosticKind::VariantCase {
-                    name: name.name.to_string(),
+                    fix: variant_fix(name.name.as_str()),
                     at: name.span,
                 });
             }
@@ -648,18 +671,52 @@ impl Checker<'_> {
         Some((id, *self.enums[id.0].index.get(&name)?))
     }
 
-    /// The enums with a variant `name`, by name, in declaration order. A duplicate or broken
-    /// enum has no variants anyone can name.
-    pub(super) fn variant_of(&self, name: Symbol) -> Vec<String> {
+    /// The enums with a variant `name` and each variant's index, in declaration order. A duplicate
+    /// or broken enum has no variants anyone can name.
+    pub(super) fn variant_of(&self, name: Symbol) -> Vec<(EnumId, usize)> {
         self.enums
             .iter()
             .enumerate()
-            .filter(|(i, e)| {
-                matches!(self.names.enum_id(e.name.name), Some(Declared::Known(id)) if id.0 == *i)
-                    && e.variants.iter().any(|v| v.name.name == name)
+            .filter_map(|(i, e)| {
+                matches!(self.names.enum_id(e.name.name), Some(Declared::Known(id)) if id.0 == i)
+                    .then(|| e.index.get(&name).copied().map(|v| (EnumId(i), v)))
+                    .flatten()
             })
-            .map(|(_, e)| e.name.name.to_string())
             .collect()
+    }
+
+    /// Recovers a bare variant `member` at `span` (with `call` arguments when called) after
+    /// E0117 (`reported`) was recorded. Outside a constant initializer, delegates to `enum_path`
+    /// when `variant` is unique, `site.written` is empty, and the payload form matches. That
+    /// keeps the enum type for downstream expressions.
+    pub(super) fn recover_bare_variant(
+        &mut self,
+        span: Span,
+        variant: Option<(EnumId, usize)>,
+        member: &ast::Ident,
+        call: Option<(&[ast::Arg], Span)>,
+        site: Site<'_>,
+        reported: Reported,
+    ) -> Checked {
+        if self.body.in_constant.is_none()
+            && let Some((id, variant)) = variant
+            && site.written.is_empty()
+            && call.is_some() != self.enums[id.0].variants[variant].fields.is_empty()
+        {
+            let enum_ident = ast::Ident {
+                name: self.enums[id.0].name.name,
+                span: member.span,
+            };
+            let site = Site {
+                name: &enum_ident,
+                ..site
+            };
+            return self.enum_path(span, id, member, call, (site, false), None);
+        }
+        if let Some((args, _)) = call {
+            self.stray(args);
+        }
+        Err(Poisoned::untyped(reported))
     }
 
     /// Lowers every enum and every struct, with each payload or field's `Rank` from its declared

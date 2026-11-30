@@ -1272,9 +1272,11 @@ impl OpenParam {
             };
             return DiagnosticKind::CannotInferSome { callee, at };
         }
-        // `Ok(...)` and `Err(...)` write the variant as the callee and the enum not at all.
-        // `qualifier` (enums.rs) tests for a bare variant in the same way; change both.
-        if let Some(variant) = variant.filter(|v| v.span == name.span) {
+        // Prelude `Ok` and `Err` write no enum (`v.span == name.span`); bare user variants pass
+        // the enum's name as `name`. `qualifier` (enums.rs) tests `span` in the same way.
+        if let Some(variant) =
+            variant.filter(|v| v.span == name.span && matches!(v.name, Symbol::OK | Symbol::ERR))
+        {
             return DiagnosticKind::CannotInferResult {
                 param: self.param.to_string(),
                 variant: variant.name.to_string(),

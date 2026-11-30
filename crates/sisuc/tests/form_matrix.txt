@@ -93,6 +93,14 @@ enum Bv<T> {
     E
 }
 type Bva<T> = Bv<T?>
+enum BvOnly {
+    Solo
+    Pair(i64)
+}
+enum GvOnly<T> {
+    GSolo
+    GPair(T)
+}
 fn unbv<T>(b: Bv<T>) -> T { unbv(b) }
 fn nothing<T>() -> T? { None }
 fn nn<T>() -> T?? { None }
@@ -480,6 +488,11 @@ Bva.B(v: None)
 unbv(Bva.E)
 unbv(Bva.B(v: None))
 unbv(Bva.B(v: p))
+# Bare variants of unique enums (plain and generic, unit and payload).
+Solo
+Pair(1)
+GSolo
+GPair(1)
 # A `Some` whose argument is poisoned (E0062), bare, with a written list and through `Option`.
 Some(ob.wrap(1))
 Some<i64>(ob.wrap(1))
@@ -658,6 +671,7 @@ id($.none())
 # nothing reads, on a `_` name, and in the argument of a generic call, which does not rank it.
 let mut pk = $; pk.peek()
 let mut _pk = $; _pk.peek()
+let mut _pk = $; _pk.peek
 id($.peek())
 # A generated `eq` and `less`, and an array's `get` with a range, whose names `mut self` methods of
 # `Ms` share. A `mut self` call on an element after a `?.`, and an array's own `len` on an element
@@ -666,6 +680,7 @@ $.eq($)
 $.less($)
 $.get(0..1)
 $?.ps[0].bump()
+let mut _lp = $; _lp?.ps[0].bump
 $.pss[0].len()
 # A `break` value that the checker skips: a value in a `while` (E0141) and a labeled `break` out of
 # an inner `loop`. Only the loops that a jump in the value can give a value get no type.
