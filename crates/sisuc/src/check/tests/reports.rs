@@ -119,3 +119,23 @@ fn an_absorbed_promise_should_return_with_restore() {
     list.restore(held);
     assert!(!list.promises_kept(false), "the promise is back");
 }
+
+#[test]
+fn held_is_empty_should_reflect_reports_and_promises() {
+    // GIVEN an empty take, a report-only take, and a promise-only take
+    let mut list = Diagnostics::default();
+    let empty = list.take_since(list.mark());
+    assert!(empty.is_empty());
+
+    let report_mark = list.mark();
+    list.error(error_at(1));
+    let with_report = list.take_since(report_mark);
+    assert!(!with_report.is_empty());
+
+    let promise_mark = list.mark();
+    list.proof(Span::new(2, 3));
+    let with_promise = list.take_since(promise_mark);
+    // WHEN checked with `Held::is_empty`
+    // THEN both a report and a promise make `is_empty` false
+    assert!(!with_promise.is_empty());
+}

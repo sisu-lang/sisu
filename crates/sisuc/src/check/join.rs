@@ -3346,4 +3346,35 @@ mod tests {
         // THEN `MERGE_STEPS` grows linearly with `d`, not exponentially
         assert_near_linear(dag_alias_steps(8), dag_alias_steps(16), dag_alias_steps(24));
     }
+
+    #[test]
+    fn merge_skeleton_should_keep_clashed_flag_across_cached_clean_pairs() {
+        // GIVEN a 3-argument struct whose first and third args are equal (`i64`) and whose middle
+        //       arg clashes (`i64` vs `string`)
+        with_params("", "", |c, _| {
+            let triple_id = StructId(0);
+            let left = Type::intern(TypeKind::Struct(
+                triple_id,
+                TypeArgs::intern(&[Type::I64, Type::I64, Type::I64]),
+            ));
+            let right = Type::intern(TypeKind::Struct(
+                triple_id,
+                TypeArgs::intern(&[Type::I64, Type::STRING, Type::I64]),
+            ));
+
+            // WHEN `merge_skeleton` merges both types (third arg hits cached clean `(i64, i64)`)
+            let mut clashed = false;
+            let skel = c.merge_skeleton(left, right, &mut clashed);
+
+            // THEN `clashed` stays `true` and the middle slot is `clash()`
+            assert!(clashed);
+            assert_eq!(
+                skel,
+                Type::intern(TypeKind::Struct(
+                    triple_id,
+                    TypeArgs::intern(&[Type::I64, clash(), Type::I64]),
+                ))
+            );
+        });
+    }
 }

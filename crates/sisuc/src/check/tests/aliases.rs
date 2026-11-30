@@ -2522,3 +2522,199 @@ fn main() {
 ";
     clean_row("specialized Wrap<i64>: Has returned from function", ret_src);
 }
+
+#[test]
+fn assoc_type_parameter_fill_and_operators_should_reject_invalid_uses() {
+    // GIVEN a generic function taking a type parameter's associated type `x: T.Item`
+    // WHEN used in an array fill, unary negation, or binary addition
+    // THEN each invalid use reports its expected error instead of staying deferred
+    let fill_src = "\
+interface Has {
+    type Item
+}
+fn bad_fill<T: Has>(x: T.Item) -> [T.Item] {
+    [x; 3]
+}
+fn main() {}
+";
+    let (_, fill_ds) = checked(fill_src);
+    assert_eq!(
+        fill_ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+        [Code::SameObject],
+        "array fill of T.Item should report E0067, got {fill_ds:?}"
+    );
+
+    let neg_src = "\
+interface Has {
+    type Item
+}
+fn bad_neg<T: Has>(x: T.Item) {
+    let _ = -x
+}
+fn main() {}
+";
+    let (_, neg_ds) = checked(neg_src);
+    assert!(
+        !neg_ds.is_empty(),
+        "negation of T.Item should report an error"
+    );
+
+    let add_src = "\
+interface Has {
+    type Item
+}
+fn bad_add<T: Has>(x: T.Item) {
+    let _ = x + x
+}
+fn main() {}
+";
+    let (_, add_ds) = checked(add_src);
+    assert_eq!(
+        add_ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+        [Code::ParamLacks],
+        "addition of T.Item should report E0152, got {add_ds:?}"
+    );
+}
+
+#[test]
+fn open_compound_and_assoc_operators_should_report_once_and_keep_comparison_open() {
+    // GIVEN an open compound local `Box<?a>` used in `+` and an open `TwoItem` element used in `<`
+    // WHEN checked with later settlement
+    // THEN `Box<?a> + Box<?a>` reports one E0032 and `item < item` reports one E0050 without
+    //      queuing a deferred arithmetic op
+    let add_box_src = "\
+struct Box<T> {
+    v: T?
+}
+fn main() {
+    let a = Box(v: None)
+    let _ = a + a
+    let _ = [a, Box(v: Some(1))]
+}
+";
+    let (_, add_ds) = checked(add_box_src);
+    assert_eq!(
+        add_ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+        [Code::Mismatch],
+        "Box<?a> + Box<?a> should report one E0032, got {add_ds:?}"
+    );
+
+    let cmp_assoc_src = "\
+interface Has {
+    type Item
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T> Wrap<T>: Has {
+    type Item = T
+}
+struct Two<A, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+fn main() {
+    let x = None
+    let ps = [TwoItem(a: x, b: None)]
+    if let Some(item) = ps[0].b {
+        let _cmp = item < item
+    }
+    let _s: Wrap<string>? = x
+}
+";
+    let (_, cmp_ds) = checked(cmp_assoc_src);
+    assert_eq!(
+        cmp_ds.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+        [Code::CannotInfer],
+        "open assoc ordering comparison should report only E0050, got {cmp_ds:?}"
+    );
+}
+
+#[test]
+fn bound_with_assoc_type_argument_and_multi_param_any_should_check() {
+    // GIVEN a bounded struct whose bound takes `A.Item` behind an alias and a 2-parameter `any`
+    //       interface with a bound
+    // WHEN joined in open form against a concrete `Wrap<i64>`
+    // THEN `normalize_concrete_args` normalizes `A.Item` in bound args and `for_each_applied_bound`
+    //      handles `args.len() >= 2`
+    let bound_assoc_src = "\
+interface Has {
+    type Item
+}
+interface Takes<U> {
+    fn take(self, u: U) -> i64
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T> Wrap<T>: Has {
+    type Item = T
+}
+extend<T> Wrap<T>: Takes<T> {
+    fn take(self, u: T) -> i64 { 1 }
+}
+struct Pair<A: Has & Takes<A.Item>, B> {
+    a: A?
+    b: B?
+}
+type BoundAssoc<T> = Pair<T, T.Item>
+fn main() {
+    let w: Wrap<i64> = Wrap(v: 1)
+    let x = [BoundAssoc(a: Some(w), b: None), BoundAssoc(a: None, b: None)]
+}
+";
+    clean_row(
+        "bounded alias with associated type in bound arg",
+        bound_assoc_src,
+    );
+
+    let multi_any_src = "\
+interface Mark {
+    fn mark(self) -> i64
+}
+interface TwoI<A: Mark, B> {
+    fn read(self) -> i64
+}
+struct Tag: Mark {
+    fn mark(self) -> i64 { 1 }
+}
+struct Impl: TwoI<Tag, i64> {
+    fn read(self) -> i64 { 1 }
+}
+struct Box<T> {
+    v: T?
+}
+type AnyTwo<A, B> = Box<any TwoI<A, B>>
+fn main() {
+    let b: any TwoI<Tag, i64> = Impl()
+    let _x = [AnyTwo(v: Some(b)), AnyTwo(v: None)]
+}
+";
+    clean_row("2-parameter any interface alias join", multi_any_src);
+}
+
+#[test]
+fn bounded_local_optional_should_wrap_beside_nested_optional() {
+    // GIVEN an open local holding the `T?` result of a bounded generic call `ns()`
+    // WHEN joined with `Eye??` in an `if`
+    // THEN `unify_within_bounds_at` rejects binding `T = Eye?` and wraps the local to `Eye??`
+    let src = "\
+interface Seen {
+    fn v(self) -> i64
+}
+struct Eye: Seen {
+    n: i64
+    fn v(self) -> i64 { self.n }
+}
+fn ns<T: Seen>() -> T? { None }
+fn main() {
+    let c = [1].len() == 2
+    let e2: Eye?? = Some(Some(Eye(n: 1)))
+    let x = ns()
+    let bj = if c { e2 } else { x }
+    let _ = bj == None
+}
+";
+    clean_row("bounded local optional wraps beside Eye??", src);
+}

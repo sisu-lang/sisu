@@ -6051,4 +6051,124 @@ mod tests {
         assert!(written.open);
         assert_eq!(written.unsettled.len(), 0);
     }
+
+    #[test]
+    fn unify_use_normalizing_should_normalize_left_nested_assoc_and_match_assoc_heads() {
+        // GIVEN concrete nested `Assoc` on the left, open `Assoc` pairs, and a bound infer conflict
+        let mut table = Table::default();
+        let box_id = tir::StructId(0);
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let assoc_i64 = Type::intern(TypeKind::Assoc(Type::I64, i0, TypeArgs::NONE, 0));
+        let left_nested = Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[assoc_i64])));
+        let right_plain = Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[Type::I64])));
+
+        // WHEN `unify_use_normalizing` normalizes `assoc_i64` to `Type::I64`
+        // THEN left-side nested concrete `Assoc` unifies with the plain struct
+        assert!(
+            table
+                .unify_use_normalizing(left_nested, right_plain, at(0), |ty| {
+                    (ty == assoc_i64).then_some(Type::I64)
+                })
+                .is_ok()
+        );
+
+        // WHEN two open `Assoc` types share interface and index, their bases unify; mismatched
+        // interface or index fails
+        let a = table.fresh(Kind::Any, at(1));
+        let b = table.fresh(Kind::Any, at(2));
+        let assoc_a = Type::intern(TypeKind::Assoc(a, i0, TypeArgs::NONE, 0));
+        let assoc_b = Type::intern(TypeKind::Assoc(b, i0, TypeArgs::NONE, 0));
+        let assoc_other_iface = Type::intern(TypeKind::Assoc(b, i1, TypeArgs::NONE, 0));
+        let assoc_other_item = Type::intern(TypeKind::Assoc(b, i0, TypeArgs::NONE, 1));
+        assert!(
+            table
+                .unify_use_normalizing(assoc_a, assoc_other_iface, at(3), |_| None)
+                .is_err()
+        );
+        assert!(
+            table
+                .unify_use_normalizing(assoc_a, assoc_other_item, at(4), |_| None)
+                .is_err()
+        );
+        assert!(
+            table
+                .unify_use_normalizing(assoc_a, assoc_b, at(5), |_| None)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(a), table.resolve(b));
+
+        // WHEN a bound infer variable meets a non-`Assoc` compound open type
+        // THEN `unify_use_normalizing` fails directly with `UseConflict` instead of deferring
+        let bound_var = table.fresh(Kind::Any, at(6));
+        assert!(table.unify(bound_var, Type::I64).is_some());
+        let open_elem = table.fresh(Kind::Any, at(7));
+        let open_box = Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[open_elem])));
+        let conflict = table
+            .unify_use_normalizing(bound_var, open_box, at(8), |_| None)
+            .expect_err("bound i64 variable should conflict with Box<?a>");
+        assert!(
+            conflict.is_some(),
+            "direct mismatch should keep conflict hint from raw left variable"
+        );
+    }
+
+    #[test]
+    fn unify_work_item_should_report_infer_conflict_hints() {
+        // GIVEN open variables where one root holds a conflict and another has kind `Any` or `Int`
+        let mut table = Table::default();
+        let x = table.fresh(Kind::Any, at(0));
+        let y_any = table.fresh(Kind::Any, at(1));
+        let y_int = table.fresh(Kind::Int, at(2));
+        let x_conflict = table.fresh(Kind::Any, at(3));
+        let y_conflict = table.fresh(Kind::Any, at(4));
+        let root_of = |ty: Type| match ty.kind() {
+            TypeKind::Infer(v) => v.0,
+            _ => unreachable!("expected infer variable"),
+        };
+        table.set_conflict(root_of(x), 1);
+        table.set_conflict(root_of(x_conflict), 2);
+        table.set_conflict(root_of(y_conflict), 3);
+
+        // WHEN unified in `unify_use`
+        // THEN a conflicted `Any` unions with a clean `Any`, but conflicts with `Int` or another
+        //      conflicted root in either order
+        let snap = table.snapshot();
+        assert!(table.unify_use(x, y_any, at(20)).is_ok());
+        table.rollback(snap);
+
+        assert!(table.unify_use(x, y_int, at(21)).is_err());
+        assert!(table.unify_use(y_int, x, at(22)).is_err());
+        assert!(table.unify_use(x_conflict, y_conflict, at(23)).is_err());
+    }
+
+    #[test]
+    fn keep_candidate_should_keep_bindings_and_drop_candidate_bounds() {
+        // GIVEN a candidate snapshot with a waiting literal check and a speculative candidate bound
+        let src = "fn main() {\n    let a = 300\n}\n";
+        let span = nth(src, "300", 0);
+        with_checker(src, |c| {
+            let var = c.table.fresh(Kind::Int, span);
+            c.table.literal(var, literal(span, 300));
+            let mark = c.candidate_snapshot();
+            c.body.candidate_bounds.push((
+                var,
+                crate::check::interface::Bound {
+                    interface: tir::InterfaceId(0),
+                    args: TypeArgs::NONE,
+                    at: span,
+                },
+                Vec::new(),
+            ));
+            assert!(c.unify(var, Type::U8));
+
+            // WHEN `keep_candidate` keeps the snapshot
+            c.keep_candidate(mark);
+
+            // THEN speculative `candidate_bounds` are truncated and ready table checks fire
+            assert_eq!(c.body.candidate_bounds.len(), mark.bounds);
+            let reported: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert_eq!(reported, [Code::IntegerDoesNotFit]);
+        });
+    }
 }
