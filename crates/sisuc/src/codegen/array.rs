@@ -29,6 +29,14 @@ pub(super) fn element_of(ty: Type) -> Type {
 }
 
 impl<'ctx> Codegen<'ctx, '_> {
+    /// The ABI size in bytes of one element of type `element`.
+    fn element_size(&self, element: Type) -> u64 {
+        let ty = self
+            .llvm_type(element)
+            .expect("the checker should give an array element a value type, never `never`");
+        self.target_data.get_abi_size(&ty)
+    }
+
     /// A block with count 1, and length and capacity `len`; `array_value` makes the value that
     /// covers it. A literal passes a constant length,
     /// and `unique` a run-time length that already passed the checks; `[v; n]` gets them at
@@ -347,9 +355,21 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// `Rvalue::Trim`: `value`, of the array or string type `ty` or one inside `?` at any depth,
-    /// as it is stored inside another value. A `None` needs no check, and a layer of `?` is
-    /// looked through, so the check runs on the array or string inside (see `trim_words`).
+    /// as it is stored inside another value. A zero-sized element array holds no element bytes, so
+    /// it returns as it is. A `None` needs no check, and a layer of `?` is looked through, so the
+    /// check runs on the array or string inside (see `trim_words`).
     pub(super) fn trim(&self, ty: Type, value: BasicValueEnum<'ctx>) -> BasicValueEnum<'ctx> {
+        if let TypeKind::Array(element) = ty.without_optionals().kind()
+            && self.element_size(element) == 0
+        {
+            return value;
+        }
+        self.trim_optional(ty, value)
+    }
+
+    /// Looks through one `?` layer of `ty` when present, or trims the inner array or string via
+    /// `trim_words`.
+    fn trim_optional(&self, ty: Type, value: BasicValueEnum<'ctx>) -> BasicValueEnum<'ctx> {
         let TypeKind::Optional(payload) = ty.kind() else {
             return self.trim_words(ty, value);
         };
@@ -363,7 +383,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.branch_on(present, some, join);
         self.builder.position_at_end(some);
         let inner = self.optional_value(ty, value, "inner");
-        let inner = self.trim(payload, inner);
+        let inner = self.trim_optional(payload, inner);
         let wrapped = self.optional(ty, self.context.bool_type().const_all_ones(), inner);
         let placed = self.current_block();
         self.branch_to(join);
@@ -431,17 +451,13 @@ impl<'ctx> Codegen<'ctx, '_> {
         &self,
         len: IntValue<'ctx>,
         cap: IntValue<'ctx>,
-        size: u64,
+        size: std::num::NonZeroU64,
     ) -> IntValue<'ctx> {
         // A block below this many bytes is kept: it holds too little to be worth a copy.
         const SMALL_BLOCK: u64 = 256;
         let i64_type = self.context.i64_type();
-        // `cap * size < 256` is `cap < ceil(256 / size)`, with no multiplication to overflow. A
-        // block of elements of no bytes holds no bytes, so it is always kept.
-        if size == 0 {
-            return self.context.bool_type().const_all_ones();
-        }
-        let few = i64_type.const_int(SMALL_BLOCK.div_ceil(size), false);
+        // `cap * size < 256` is `cap < ceil(256 / size)`, with no multiplication to overflow.
+        let few = i64_type.const_int(SMALL_BLOCK.div_ceil(size.get()), false);
         let small = self.int_compare(IntPredicate::ULT, cap, few);
         let quarter = self
             .builder
@@ -462,7 +478,9 @@ impl<'ctx> Codegen<'ctx, '_> {
         let old = self.joined_params(function, 0, &[ty])[0];
         let (data, len) = (self.value_data(old), self.value_len(old));
         let cap = self.array_cap(self.value_block(old));
-        let keep = self.trim_keeps(len, cap, self.array_layout(element).size);
+        let size = std::num::NonZeroU64::new(self.element_size(element))
+            .expect("`trim` should skip zero-sized arrays before `define_array_trim` runs");
+        let keep = self.trim_keeps(len, cap, size);
         let (done, copying) = (
             self.context.append_basic_block(function, "keep"),
             self.context.append_basic_block(function, "copy"),
@@ -485,7 +503,8 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// block has a header `len` of set elements and a capacity. There are three ways:
     /// 1. The count is 1, the value ends at the block's last set element (`data + len` is where
     ///    the header's `len` ends), and the header's `len` is below the capacity: the element
-    ///    goes in place.
+    ///    goes in place. Zero-sized elements compare `len` with `held` because every element sits
+    ///    at `first`.
     /// 2. The count is 1, the value covers its block, and the block is full: the block is
     ///    reallocated to `max(len + 1, min(2 * cap, largest))` elements.
     /// 3. Otherwise the value is copied into a new block, and the old block is released. The new
@@ -550,12 +569,15 @@ impl<'ctx> Codegen<'ctx, '_> {
 
         // Path 1 needs the value to end at the block's last set element.
         self.builder.position_at_end(alone);
-        let value_end = self.element_ptr(element, data, len);
-        let block_end = self.element_ptr(element, first, held);
-        let at_end = self
-            .builder
-            .build_int_compare(IntPredicate::EQ, value_end, block_end, "at.end")
-            .expect(POSITIONED);
+        let at_end = if layout.size == 0 {
+            self.int_compare(IntPredicate::EQ, len, held)
+        } else {
+            let value_end = self.element_ptr(element, data, len);
+            let block_end = self.element_ptr(element, first, held);
+            self.builder
+                .build_int_compare(IntPredicate::EQ, value_end, block_end, "at.end")
+                .expect(POSITIONED)
+        };
         self.builder
             .build_conditional_branch(at_end, ends, copy)
             .expect(POSITIONED);
@@ -747,6 +769,9 @@ impl<'ctx> Codegen<'ctx, '_> {
         let element = element_of(ty);
         let array = self.alloc_array(element, count, Some(span));
         let data = self.array_data(element, array);
+        if self.element_size(element) == 0 {
+            return self.make_value(array, data, count);
+        }
         let stored = if element == Type::BOOL {
             self.builder
                 .build_int_z_extend(filler.into_int_value(), self.context.i8_type(), "fill.byte")
@@ -867,20 +892,25 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// `@sisu_rc.eq.[T](a, b)`: see `eq_entry` for the same block and `null`; otherwise the
-    /// lengths, then each pair of elements by `T`'s `==`, up to the first difference.
+    /// lengths, then each pair of elements by `T`'s `==`, up to the first difference. Zero-sized
+    /// reflexive elements stop at equal lengths.
     fn define_array_eq(&self, element: Type, function: FunctionValue<'ctx>) {
         let function = if self.grows_stack(element) {
             self.on_stack_with_room(function)
         } else {
             function
         };
-        let (a, b, equal, unequal) = self.eq_entry(
-            function,
-            Type::intern(TypeKind::Array(element)),
-            self.reflexive(element),
-        );
+        let reflexive = self.reflexive(element);
+        let (a, b, equal, unequal) =
+            self.eq_entry(function, Type::intern(TypeKind::Array(element)), reflexive);
         let len = self.value_len(a);
         let same_len = self.int_compare(IntPredicate::EQ, len, self.value_len(b));
+        if self.element_size(element) == 0 && reflexive {
+            self.builder
+                .build_conditional_branch(same_len, equal, unequal)
+                .expect(POSITIONED);
+            return;
+        }
         let elements = self.context.append_basic_block(function, "elements");
         self.builder
             .build_conditional_branch(same_len, elements, unequal)

@@ -11,7 +11,7 @@ Started <date> on origin/main <sha>. Build: <path of the origin/main sisu>.
 
 | Issue | State | Group | Note |
 | --- | --- | --- | --- |
-| #<N> | open / closed: fixed on main / closed: wontfix / held / in branch <branch> / in group | <group> | <one line> |
+| #<N> | open / closed: fixed on main / closed: wontfix / held / held: needs spec / in branch <branch> / in group / pulled into <group> | <group> | <one line> |
 
 ## Groups
 
@@ -22,7 +22,7 @@ Started <date> on origin/main <sha>. Build: <path of the origin/main sisu>.
 ## Decisions
 
 - <date> Stop 1: <what the user chose>.
-- <date> Stop 2, group <X>: <cause and fix the user approved; the option chosen>.
+- <date> Stop 2, group <X>: <local or structural fix approved; pulled-in issues, guards, and `docs/register.md` rows>.
 
 ## Tasks
 

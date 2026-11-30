@@ -460,7 +460,7 @@ cycle that is held inline, such as `Two<Expr>.Both`'s `Expr` in
 `enum Expr { Pair(Two<Expr>) }`, is walked in place with the same lists.
 
 A struct value has no heap block, no tag and no count. It is `%sisu.<Struct>`,
-with its fields inline in the order of the declaration. A copy copies the
+with its non-empty fields inline in the order of the declaration. A copy copies the
 fields. A field that closes a cycle holds a box, `%sisu.box.<Struct>`, as a
 payload field of an enum does. The struct and the enums on the cycle share the
 pending lists and `sisu_rc.drain`. A struct over 256 bytes stays in memory. In

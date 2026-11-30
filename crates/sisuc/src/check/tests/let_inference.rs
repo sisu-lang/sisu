@@ -4185,10 +4185,10 @@ fn function_tail_return_should_report_labels_and_conflicts_like_return() {
 }
 
 #[test]
-fn nested_open_locals_should_keep_earliest_owner_and_report_s9_in_both_orders() {
+fn nested_open_locals_should_keep_earliest_owner_and_report_uses_disagree_in_both_orders() {
     // GIVEN an earlier open local `a` that holds a later open local `b`
     // WHEN later uses settle `a` and `b` to disagreeing types in either order
-    // THEN each reports S9 naming `a` with labels on both uses
+    // THEN each reports `UsesDisagree` naming `a` with labels on both uses
     let rows: &[(&str, &str, &str, UseLabel<'_>, &[UseLabel<'_>])] = &[
         (
             "Some(b) settled via a then b.push names a",
@@ -4232,10 +4232,10 @@ fn nested_open_locals_should_keep_earliest_owner_and_report_s9_in_both_orders() 
 }
 
 #[test]
-fn operator_dispatch_and_convert_should_record_int_use_for_s9() {
+fn operator_dispatch_and_convert_should_record_int_use_for_uses_disagree() {
     // GIVEN an open integer settled by operator dispatch or a conversion call
     // WHEN a later use gives it `u8`
-    // THEN S9 labels the operator or conversion call
+    // THEN `UsesDisagree` labels the operator or conversion call
     let dispatch = "struct Box<T> {\n    v: T\n}\nextend Box<i64>: Eq {\n    fn eq(self, other: Box<i64>) -> bool { self.v == other.v }\n}\nfn main() {\n    let b = Box(v: 1)\n    print(b == b)\n    let c: Box<u8> = b\n    print(c.v)\n}\n";
     assert_uses_disagree(
         "operator dispatch settles Box(v: 1) to Box<i64>",

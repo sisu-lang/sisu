@@ -1,0 +1,34 @@
+// GIVEN zero-sized structs with written `Eq`, directly and wrapped in another struct
+// WHEN `main` compares arrays and single values of those structs
+// THEN each equality runs the written `eq` method and prints the expected output
+struct NeverEq: Eq {
+    fn eq(self, _other: Self) -> bool {
+        false
+    }
+}
+
+struct Loud: Eq {
+    fn eq(self, _other: Self) -> bool {
+        print("eq")
+        true
+    }
+}
+
+struct Wrap {
+    inner: NeverEq
+}
+
+struct WrapLoud {
+    inner: Loud
+}
+
+fn main() {
+    let a = [NeverEq(); 3]
+    print(a == [NeverEq(); 3])        // false
+    print(a == a)                     // false
+    print([Wrap(inner: NeverEq()); 2] == [Wrap(inner: NeverEq()); 2]) // false
+    print([Loud(); 2] == [Loud(); 2]) // eq, eq, then true
+    print([WrapLoud(inner: Loud()); 2] == [WrapLoud(inner: Loud()); 2]) // eq, eq, then true
+    print(Wrap(inner: NeverEq()) == Wrap(inner: NeverEq())) // false
+    print(Loud() == Loud())           // eq, then true
+}

@@ -546,9 +546,9 @@ impl<'ctx> Codegen<'ctx, '_> {
                 .map(Into::into)
                 .collect();
         }
-        let part = self
-            .llvm_type(ty)
-            .expect("the checker should reject a `unit` or `never` parameter, so each parameter has a value type");
+        let part = self.llvm_type(ty).expect(
+            "the checker should reject a `never` parameter, so each parameter has a value type",
+        );
         if self.by_memory(part) {
             return vec![self.context.ptr_type(AddressSpace::default()).into()];
         }

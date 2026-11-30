@@ -944,14 +944,21 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect(POSITIONED)
     }
 
-    /// Whether the values of type `ty` at `a` and `b` are equal, as `equal` says. An enum or a
-    /// struct goes to its helper by address, with no copy; any other type is loaded.
+    /// Whether the values of type `ty` at `a` and `b` are equal, as `equal` says. A reflexive
+    /// zero-sized struct is always equal; another enum or struct goes to its helper by address,
+    /// with no copy; any other type is loaded.
     pub(super) fn equal_at(
         &self,
         ty: Type,
         a: PointerValue<'ctx>,
         b: PointerValue<'ctx>,
     ) -> IntValue<'ctx> {
+        if let TypeKind::Struct(id, _) = ty.kind()
+            && self.is_empty(self.structs[id.0].ty.into())
+            && self.reflexive(ty)
+        {
+            return self.context.bool_type().const_all_ones();
+        }
         if let TypeKind::Enum(..) | TypeKind::Struct(..) = ty.kind() {
             return self.call_eq(ty, a.into(), b.into());
         }

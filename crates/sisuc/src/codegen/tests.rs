@@ -7931,3 +7931,411 @@ fn main() {
         );
     }
 }
+
+/// Traces an `i64` IR value through `extractvalue`/`insertvalue` and `load i64, ptr %p` back to
+/// the `getelementptr` instruction that produced `%p`.
+fn trace_i64_gep<'a>(lines: &[&'a str], mut value: &'a str, context: &str) -> &'a str {
+    while let Some(text) = defined_by(lines, value).filter(|t| t.starts_with("extractvalue ")) {
+        let [agg, index] = after_type(text)[..] else {
+            panic!("{context}: unexpected `{text}`");
+        };
+        value = element(lines, agg, index);
+    }
+    let load = defined_by(lines, value)
+        .unwrap_or_else(|| panic!("{context}: missing definition for `{value}`"));
+    let ptr = load
+        .strip_prefix("load i64, ptr ")
+        .and_then(|rest| rest.split(',').next())
+        .unwrap_or_else(|| {
+            panic!("{context}: expected `load i64, ptr ...` for `{value}`, got `{load}`")
+        });
+    let gep = defined_by(lines, ptr)
+        .unwrap_or_else(|| panic!("{context}: missing definition for `{ptr}`"));
+    assert!(
+        gep.starts_with("getelementptr "),
+        "{context}: expected `getelementptr` for `{ptr}`, got `{gep}`"
+    );
+    gep
+}
+
+/// Checks each `alone` block in `main` for a branch to `ends` or `copy` on `icmp eq i64`.
+/// The comparison must pair the array value's word 2 with `header.len`.
+fn assert_alone_compares_array_and_header_lens(main: &str, label: &str) {
+    let main_lines: Vec<&str> = main.lines().map(str::trim).collect();
+    let alone_blocks: Vec<_> = blocks(main)
+        .into_iter()
+        .filter(|(name, _)| name.starts_with("alone"))
+        .collect();
+    assert!(
+        !alone_blocks.is_empty(),
+        "{label}: missing `alone` block in\n{main}"
+    );
+    for (name, lines) in alone_blocks {
+        assert!(
+            !lines.iter().any(|l| l.contains("icmp eq ptr ")),
+            "{label} ({name}): unexpected `icmp eq ptr` in\n{}",
+            lines.join("\n")
+        );
+        let branch = lines
+            .iter()
+            .find(|l| l.starts_with("br i1 "))
+            .unwrap_or_else(|| {
+                panic!("{label} ({name}): missing `br i1` in\n{}", lines.join("\n"))
+            });
+        let targets = successors_of(branch);
+        assert!(
+            targets.len() == 2 && targets[0].starts_with("ends") && targets[1].starts_with("copy"),
+            "{label} ({name}): expected branch to `ends` and `copy`, got `{branch}`"
+        );
+        let cond = branch
+            .strip_prefix("br i1 ")
+            .and_then(|rest| rest.split(',').next())
+            .unwrap_or_else(|| panic!("{label} ({name}): malformed branch `{branch}`"));
+        let icmp = defined_by(&lines, cond).unwrap_or_else(|| {
+            panic!(
+                "{label} ({name}): missing definition of `{cond}` in\n{}",
+                lines.join("\n")
+            )
+        });
+        let (lhs, rhs) = icmp
+            .strip_prefix("icmp eq i64 ")
+            .and_then(|rest| rest.split_once(", "))
+            .unwrap_or_else(|| {
+                panic!("{label} ({name}): expected `icmp eq i64` for `{cond}`, got `{icmp}`")
+            });
+        let geps = [
+            trace_i64_gep(&main_lines, lhs, &format!("{label} ({name}) lhs")),
+            trace_i64_gep(&main_lines, rhs, &format!("{label} ({name}) rhs")),
+        ];
+        assert!(
+            geps.iter().any(|g| {
+                g.starts_with("getelementptr inbounds nuw { ptr, ptr, i64 }, ptr ")
+                    && g.ends_with(", i32 0, i32 2")
+            }),
+            "{label} ({name}): expected array value word 2 GEP among {geps:?}"
+        );
+        assert!(
+            geps.iter().any(|g| {
+                g.starts_with("getelementptr inbounds nuw { i64, i64, i64 }, ptr ")
+                    && g.ends_with(", i32 0, i32 1")
+            }),
+            "{label} ({name}): expected array header field 1 (`len`) GEP among {geps:?}"
+        );
+    }
+}
+
+#[test]
+fn zero_sized_array_push_should_compare_lengths_and_never_store_negative_header_len() {
+    let context = Context::create();
+    // Max-length slices must copy instead of overflowing `header.len` in `resize`.
+    let red_cases = [
+        (
+            "empty struct slice",
+            "struct E {}\nfn make() -> [E] {\n    let a = [E(); 9223372036854775807]\n    a[0..1]\n}\nfn main() {\n    let mut s = make()\n    s.push(E())\n    s.push(E())\n    print(s.len())\n}\n",
+        ),
+        (
+            "unit slice",
+            "fn noop() {}\nfn make() -> [unit] {\n    let a = [noop(); 9223372036854775807]\n    a[0..1]\n}\nfn main() {\n    let mut s = make()\n    s.push(noop())\n    s.push(noop())\n    print(s.len())\n}\n",
+        ),
+    ];
+    for (label, src) in red_cases {
+        let raw = compiled(&context, src).print_to_string().to_string();
+        let main = function_body(&raw, "@sisu.main(");
+        assert_alone_compares_array_and_header_lens(main, label);
+        let o2 = optimized_at(&context, src, OptLevel::O2)
+            .print_to_string()
+            .to_string();
+        assert!(
+            !o2.contains("store i64 -"),
+            "{label}: unexpected negative header store in -O2 IR\n{o2}"
+        );
+    }
+
+    // Regression guard: non-zero-sized element slices keep pointer comparison, unchanged.
+    let sized_src = "\
+fn make() -> [i64] {
+    let a = [1; 10]
+    a[0..1]
+}
+fn main() {
+    let mut s = make()
+    s.push(2)
+    print(s.len())
+}
+";
+    let sized_raw = compiled(&context, sized_src).print_to_string().to_string();
+    let sized_main = function_body(&sized_raw, "@sisu.main(");
+    let sized_blocks = blocks(sized_main);
+    let sized_alone = block_lines(&sized_blocks, "alone");
+    assert!(
+        sized_alone.iter().any(|l| l.contains("icmp eq ptr ")),
+        "[i64] slice push (unchanged): expected `icmp eq ptr` in\n{}",
+        sized_alone.join("\n")
+    );
+}
+
+/// Builds `S0..S16` (4-ary zero-sized struct tree), `Mixed`, `M0`, `NeverEq`, and `Wrap`.
+fn nested_zero_sized_struct_program() -> String {
+    use std::fmt::Write as _;
+
+    let mut src = String::from("struct S0 { a: unit; b: unit; c: unit; d: unit }\n");
+    for level in 1..=16 {
+        let prev = level - 1;
+        writeln!(
+            src,
+            "struct S{level} {{ a: S{prev}; b: S{prev}; c: S{prev}; d: S{prev} }}"
+        )
+        .expect("writing to a string should not fail");
+    }
+    src.push_str(
+        "\
+struct Mixed {
+    first: i64
+    empty: S16
+    second: i64
+}
+struct M0 {
+    x: u8
+",
+    );
+    for index in 0..40 {
+        writeln!(src, "    u{index}: unit").expect("writing to a string should not fail");
+    }
+    src.push_str(
+        "\
+}
+struct NeverEq: Eq {
+    fn eq(self, _other: Self) -> bool { false }
+}
+struct Wrap {
+    inner: NeverEq
+}
+fn f(x: S16?) -> bool { x == None }
+fn same(a: S16, b: S16) -> bool { a == b }
+fn build16() -> S16 {
+    let s0 = S0(a: {}, b: {}, c: {}, d: {})
+",
+    );
+    for level in 1..=16 {
+        let prev = level - 1;
+        writeln!(
+            src,
+            "    let s{level} = S{level}(a: s{prev}, b: s{prev}, c: s{prev}, d: s{prev})"
+        )
+        .expect("writing to a string should not fail");
+    }
+    src.push_str(
+        "\
+    s16
+}
+fn main() {
+    let s = build16()
+    let m = Mixed(first: 1, empty: s, second: 2)
+    let m0 = M0(x: 1",
+    );
+    for index in 0..40 {
+        write!(src, ", u{index}: {{}}").expect("writing to a string should not fail");
+    }
+    src.push_str(
+        "\
+)
+    print(f(Some(s)))
+    print(same(s, s))
+    print(m.first + m.second)
+    print(m0.x)
+    print(NeverEq() == NeverEq())
+    print(Wrap(inner: NeverEq()) == Wrap(inner: NeverEq()))
+}
+",
+    );
+    src
+}
+
+#[test]
+fn zero_sized_struct_fields_should_be_omitted_from_llvm_struct_bodies() {
+    let context = Context::create();
+    let src = nested_zero_sized_struct_program();
+
+    let raw = compiled(&context, &src);
+    for level in 0..=16 {
+        let name = format!("sisu.S{level}");
+        let ty = raw
+            .get_struct_type(&name)
+            .unwrap_or_else(|| panic!("missing struct type `{name}`"));
+        assert_eq!(
+            ty.count_fields(),
+            0,
+            "`{name}` should have 0 LLVM fields, got {}",
+            ty.count_fields()
+        );
+    }
+    let mixed = raw
+        .get_struct_type("sisu.Mixed")
+        .expect("missing struct type `sisu.Mixed`");
+    assert_eq!(mixed.count_fields(), 2, "`sisu.Mixed` should drop `empty`");
+    let i64_ty: BasicTypeEnum<'_> = context.i64_type().into();
+    assert_eq!(mixed.get_field_types(), vec![i64_ty, i64_ty]);
+
+    let m0 = raw
+        .get_struct_type("sisu.M0")
+        .expect("missing struct type `sisu.M0`");
+    assert_eq!(m0.count_fields(), 1, "`sisu.M0` should keep only `i8`");
+    let i8_ty: BasicTypeEnum<'_> = context.i8_type().into();
+    assert_eq!(m0.get_field_types(), vec![i8_ty]);
+
+    assert!(
+        raw.get_function("sisu_rc.eq.S16").is_none(),
+        "reflexive zero-sized struct `S16` should not emit `@sisu_rc.eq.S16`"
+    );
+    assert!(
+        raw.get_function("sisu_rc.eq.NeverEq").is_some(),
+        "`NeverEq` with written `Eq` should declare `@sisu_rc.eq.NeverEq`"
+    );
+    assert!(
+        raw.get_function("sisu_rc.eq.Wrap").is_some(),
+        "`Wrap` holding written `Eq` should declare `@sisu_rc.eq.Wrap`"
+    );
+
+    for level in [OptLevel::O0, OptLevel::O2] {
+        let machine = target_machine(level).expect("the host is a target");
+        let module = optimized_at(&context, &src, level);
+        object_code(&module, &machine).expect("object codegen should finish cleanly");
+    }
+}
+
+#[test]
+fn zero_sized_array_fill_and_equality_should_emit_no_element_loop() {
+    let context = Context::create();
+    let unit_fill = "fn noop() {}\nfn main() {\n    let a = [noop(); 9223372036854775807]\n    print(a.len())\n}\n";
+    let struct_fill =
+        "struct E {}\nfn main() {\n    let a = [E(); 9223372036854775807]\n    print(a.len())\n}\n";
+    for (label, src) in [("unit fill", unit_fill), ("struct fill", struct_fill)] {
+        let ir = compiled(&context, src).print_to_string().to_string();
+        let main = function_body(&ir, "@sisu.main(");
+        assert!(
+            !main.contains("array.head:"),
+            "{label}: unexpected `array.head:` loop in\n{main}"
+        );
+    }
+
+    let unit_eq = "fn noop() {}\nfn main(args: [string]) {\n    let n = args.len()\n    let m = n + 1\n    print([noop(); n] == [noop(); m])\n}\n";
+    let struct_eq = "struct E {}\nfn main(args: [string]) {\n    let n = args.len()\n    let m = n + 1\n    print([E(); n] == [E(); m])\n}\n";
+    for (label, src, helper) in [
+        (
+            "unit array eq",
+            unit_eq,
+            "define internal i1 @\"sisu_rc.eq.[unit]\"(",
+        ),
+        (
+            "struct array eq",
+            struct_eq,
+            "define internal i1 @\"sisu_rc.eq.[E]\"(",
+        ),
+    ] {
+        let ir = compiled(&context, src).print_to_string().to_string();
+        let body = function_body(&ir, helper);
+        assert!(
+            !body.contains("array.head:"),
+            "{label}: unexpected `array.head:` loop in\n{body}"
+        );
+    }
+
+    // Regression guards: sized elements and unreflexive zero-sized structs keep loops, unchanged.
+    let sized_fill = "fn main() {\n    let a = [1; 10]\n    print(a.len())\n}\n";
+    let sized_ir = compiled(&context, sized_fill).print_to_string().to_string();
+    let sized_main = function_body(&sized_ir, "@sisu.main(");
+    assert!(
+        sized_main.contains("array.head:"),
+        "[1; 10] (unchanged): expected `array.head:` loop in\n{sized_main}"
+    );
+
+    let written_eq = "\
+struct NeverEq: Eq {
+    fn eq(self, _other: Self) -> bool { false }
+}
+struct Wrap {
+    inner: NeverEq
+}
+fn main() {
+    print([NeverEq(); 2] == [NeverEq(); 2])
+    print([Wrap(inner: NeverEq()); 2] == [Wrap(inner: NeverEq()); 2])
+}
+";
+    let written_ir = compiled(&context, written_eq).print_to_string().to_string();
+    for helper in [
+        "define internal i1 @\"sisu_rc.eq.[NeverEq]\"(",
+        "define internal i1 @\"sisu_rc.eq.[Wrap]\"(",
+    ] {
+        let body = function_body(&written_ir, helper);
+        assert!(
+            body.contains("array.head:"),
+            "{helper} (unchanged): expected `array.head:` loop in\n{body}"
+        );
+    }
+}
+
+#[test]
+fn zero_sized_array_trim_should_skip_helper_and_optional_branches() {
+    let context = Context::create();
+    let zero_src = "\
+struct E {}
+struct BoxE {
+    xs: [E]
+    oxs: [E]?
+    doxs: [E]??
+}
+struct BoxUnit {
+    xs: [unit]
+    oxs: [unit]?
+}
+fn store_zero(a: [E], oa: [E]?, doa: [E]??, u: [unit], ou: [unit]?) {
+    let arr_e: [[E]] = [a]
+    let arr_oe: [[E]?] = [oa]
+    let arr_doe: [[E]??] = [doa]
+    let arr_u: [[unit]] = [u]
+    let arr_ou: [[unit]?] = [ou]
+    let be = BoxE(xs: a, oxs: oa, doxs: doa)
+    let bu = BoxUnit(xs: u, oxs: ou)
+    print(arr_e.len() + arr_oe.len() + arr_doe.len() + arr_u.len() + arr_ou.len())
+    print(be.xs.len() + (be.oxs?.len() ?? 0) + ((be.doxs ?? None)?.len() ?? 0))
+    print(bu.xs.len() + (bu.oxs?.len() ?? 0))
+}
+fn main() {
+    store_zero([E()], Some([E()]), Some(Some([E()])), [{}], Some([{}]))
+}
+";
+    let zero_ir = compiled(&context, zero_src).print_to_string().to_string();
+    assert!(
+        !zero_ir.contains("sisu_rc.trim."),
+        "zero-sized array trim should not declare `sisu_rc.trim.` in\n{zero_ir}"
+    );
+    for label in ["trim.some:", "trim.whole:", "trim.call:"] {
+        assert!(
+            !zero_ir.contains(label),
+            "zero-sized array trim should not emit `{label}` in\n{zero_ir}"
+        );
+    }
+
+    // Regression guard: non-zero-sized element arrays keep trim helper and branches, unchanged.
+    let sized_src = "\
+fn store_sized(xs: [i64], oxs: [i64]?) {
+    let arr: [[i64]] = [xs]
+    let oarr: [[i64]?] = [oxs]
+    print(arr.len() + oarr.len())
+}
+fn main() {
+    store_sized([1, 2], Some([3]))
+}
+";
+    let sized_ir = compiled(&context, sized_src).print_to_string().to_string();
+    assert!(
+        sized_ir.contains("@\"sisu_rc.trim.[i64]\"("),
+        "[i64] trim (unchanged): expected `@\"sisu_rc.trim.[i64]\"` in\n{sized_ir}"
+    );
+    for label in ["trim.some:", "trim.whole:", "trim.call:"] {
+        assert!(
+            sized_ir.contains(label),
+            "[i64] trim (unchanged): expected `{label}` in\n{sized_ir}"
+        );
+    }
+}

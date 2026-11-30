@@ -178,6 +178,78 @@ class TestNamesDiffAndBaseline(unittest.TestCase):
             self.addCleanup(os.chdir, cwd)
             self.assertEqual(run(["--diff", "HEAD", non_ascii], baseline), (0, ""))
 
+    def test_scenario_ids_in_test_names_helpers_and_comments_should_fail(self) -> None:
+        existing = "crates/sisuc/src/check/tests/existing.rs"
+        new_fixture = "crates/sisuc/tests/diagnostics/new_case.sisu"
+        initial = (
+            "// Old comment naming S14 stays untouched.\n"
+            "#[test]\n"
+            "fn old_good_should_pass() {\n"
+            "    // Backticked `S0<T>` is a type name.\n"
+            "}\n"
+        )
+        with git_fixture.repo({existing: initial}) as tmp:
+            baseline = Path(tmp, "baseline.txt")
+            write(tmp, "baseline.txt", "")
+            cwd = Path.cwd()
+            os.chdir(tmp)
+            self.addCleanup(os.chdir, cwd)
+            # Unchanged file with legacy S14 comment passes.
+            self.assertEqual(run(["--diff", "HEAD", existing], baseline), (0, ""))
+            updated = (
+                initial
+                + "fn s27_helper() {}\n"
+                + "#[test]\n"
+                + "fn rule_should_report_s9() {\n"
+                + "    // Proves S22b and keeps `S0<T>` allowed.\n"
+                + "}\n"
+            )
+            write(tmp, existing, updated)
+            Path(tmp, new_fixture).parent.mkdir(parents=True, exist_ok=True)
+            write(
+                tmp,
+                new_fixture,
+                "// GIVEN S22 input\n// WHEN checked\n// THEN E0032\nfn main() {}\n",
+            )
+            code, out = run(["--diff", "HEAD", existing, new_fixture], baseline)
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            out.splitlines(),
+            [
+                (
+                    f"{existing}:8: test name `rule_should_report_s9` holds spec scenario ID `s9`: "
+                    "describe the behaviour instead"
+                ),
+                (
+                    f"{existing}:6: helper name `s27_helper` holds spec scenario ID `s27`: "
+                    "describe the behaviour instead"
+                ),
+                (
+                    f"{existing}:9: comment names spec scenario ID `S22b`: "
+                    "describe the behaviour instead"
+                ),
+                (
+                    f"{new_fixture}:1: comment names spec scenario ID `S22`: "
+                    "describe the behaviour instead"
+                ),
+            ],
+        )
+
+    def test_backticked_type_name_like_scenario_id_in_changed_comment_should_pass(self) -> None:
+        test_file = "crates/sisuc/src/check/tests/types.rs"
+        with git_fixture.repo({test_file: ""}) as tmp:
+            baseline = Path(tmp, "baseline.txt")
+            write(tmp, "baseline.txt", "")
+            write(
+                tmp,
+                test_file,
+                "// Builds `S0<i64>` and `S1` structs.\n#[test]\nfn struct_should_build() {}\n",
+            )
+            cwd = Path.cwd()
+            os.chdir(tmp)
+            self.addCleanup(os.chdir, cwd)
+            self.assertEqual(run(["--diff", "HEAD", test_file], baseline), (0, ""))
+
 
 if __name__ == "__main__":
     unittest.main()

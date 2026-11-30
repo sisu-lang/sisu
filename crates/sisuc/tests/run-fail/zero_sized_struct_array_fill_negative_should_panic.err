@@ -1,0 +1,1 @@
+sisu: panic at zero_sized_struct_array_fill_negative_should_panic.sisu:7:19: array length is negative
