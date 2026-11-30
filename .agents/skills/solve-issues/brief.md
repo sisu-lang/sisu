@@ -7,27 +7,29 @@ Copy this file to `.scratch/<batch>/<group>-task-<N>-brief.md`. Fill every
 ```markdown
 # Group <group>, task <N>: <what the task fixes> (<#issues>)
 
-You are the executor. The controller found the root causes; this brief states them. Implement exactly this, with tests. Do not widen the scope. When the code shows that the brief is wrong, stop. Report BLOCKED with the evidence.
+You are the executor. The controller found the root causes; this brief states them. Implement exactly this, with tests. Do not widen or shrink the approved scope. When the code shows that the brief is wrong, stop. Report BLOCKED with the evidence.
 
 Worktree: `<absolute worktree path>` (branch `<branch>`). Task base: `<BASE>`. Never `cd` at the top level. Use absolute paths or `(cd DIR && cmd)`.
 
 Read first: `AGENTS.md` and `CODING_STANDARDS.md` (Writing, Code, Tests, Diagnostics, Performance). Load the `beautiful-rust:rust-best-practices` skill. Write all prose in ASD-STE100 Simplified Technical English. Test names: `<subject>_should_<result>`.
 
-## <#issue>: <title>
+## <#issues>: <shared invariant or issue title>
 
-Repro: <Sisu program, command, actual output>.
+Repro: <Sisu program, command, actual output for each issue>.
 
-Cause: <function, file and line at the base, and why it gives this output>.
+Cause: <broken invariant, owner module, and every sibling function, file and line at the base>.
 
-Fix: <what to change, and where>.
+Fix: <what to change, where the single rule lives, and any `docs/register.md` row to update or remove>.
+
+Guard: <the shared helper, stricter Rust type, exhaustive `match`, `debug_assert!`, `form_matrix.txt` entry, scaling shape, or generator rule>.
 
 Cost: <each walk the fix adds, its worst input, and the step counter that guards it>. The counter ticks in the one accessor that reads the data, so a scan anywhere ticks. Never tick a counter inside a function that the fix rewrites. Without a shared accessor, add one that the old scan and the fix both call, and tick there. The counter test's proof is an un-ticked mutation (`CODING_STANDARDS.md`, Tests): put back the old scan, add no tick, and show that the test fails. A fix that adds or changes a walk names a counter test for each shape of `SHAPES` (`scripts/scaling.py`) that reaches it. Use shapes such as "else-if chain with a result type" or "alias chain".
 
 Diagnostic text: <the message, label, secondary labels and help; each fix with its message, edit, and safe or unsafe; as the controller wrote them for a probe with user names>.
 
-Neighbours: <the table of neighbouring cases, with today's output and the wanted output; use descriptive names, not row IDs such as N1 or U1>.
+Neighbours: <the table of neighbouring cases and sibling sites, with today's output and the wanted output; use descriptive names, not row IDs such as N1 or U1>.
 
-<Repeat this section for each issue of the task.>
+<Repeat this section for each distinct root cause of the task.>
 
 ## Tests
 
@@ -39,8 +41,8 @@ Unit tests assert diagnostic codes, spans and fix edits, never wording (`test-wo
 
 ## Your job
 
-1. Write the tests of the "Tests" list first. Run only these tests at the task base (`cargo nextest run -E 'test(<name>)'`; for a `memory::` test, add `--profile memory`, see `docs/development.md`, Build and test). List each test that is red, and why. Write the tests as their own commit (step 4 says how). Its title starts with "Add failing tests", and its body gives the red list. `make test` fails at this commit. A task whose tests are in `scripts/test_*.py` has no separate test commit, because the `python-tests` pre-commit hook rejects a red test. Its tests go into the fix commit, and that message gives the red list. A task with no test commit ("Tests" above) skips this step.
-2. Implement the fixes. Make each red test green with the smallest change at the cause. When the fix does not make a test green, that is a finding: report it. Do not change the test or its wanted output. Check every complexity bound in comments on changed code against each uncounted branch. Run the failing size of every numeric limit or failure mode in those comments. Before you save the patch, check your new tests and helpers. Assert SSA data flow in IR tests, not opcodes alone (`CODING_STANDARDS.md`, Tests). Use bounded inputs and assert inner values in end-to-end fixtures when IR tests guard complexity. Avoid building unused LLVM types in size-only helpers.
+1. Write the tests of the "Tests" list first. Run only these tests at the task base (`cargo nextest run -E 'test(<name>)'`; for a `memory::` test, add `--profile memory`, see `docs/development.md`, Build and test). List each test that is red, and why. Write the tests as their own commit (step 4 says how). Its title starts with "Add failing tests", and its body gives the red list. `make test` fails at this commit. Put unit tests that call a new helper or changed Rust signature into the fix commit instead. That keeps the test commit buildable at the base. A task whose tests are in `scripts/test_*.py` has no separate test commit, because the `python-tests` pre-commit hook rejects a red test. Its tests go into the fix commit, and that message gives the red list. A task with no test commit ("Tests" above) skips this step.
+2. Implement the stated fixes and guards at the cause, with no unasked extras. Keep every stated structural guard even when the red tests already pass without it. Update `docs/register.md` when the brief pays a debt row or changes a tracked field count. When the fix does not make a test green, that is a finding: report it. Do not change the test or its wanted output. Check every complexity bound in comments on changed code against each uncounted branch. Run the failing size of every numeric limit or failure mode in those comments. Before you save the patch, check your new tests and helpers. Assert SSA data flow in IR tests, not opcodes alone (`CODING_STANDARDS.md`, Tests). Use bounded inputs and assert inner values in end-to-end fixtures when IR tests guard complexity. Avoid building unused LLVM types in size-only helpers.
 3. Run `(cd <worktree> && nice -n 19 make test)`. It must pass. Clippy and fmt must be clean. After a change to the front end or the form matrix files (`docs/development.md`, Build and test), also run `(cd <worktree> && nice -n 19 make form-matrix)`: `make test` leaves it out. When it prints `heavy-run: waiting for this run to end: make mutation-test ...`, stop it and run `(cd <worktree> && SISU_HEAVY_LOCK=skip nice -n 19 make test)`. Say so in the report.
 4. Write the fix as a commit, after the test commit when there is one. Before you save the patch of commit 1, run `(cd <worktree> && make lint && git ls-files -z --others --exclude-standard | xargs -0 -r prek run --files)`. `text-limits` and `test-names` see a new file only when the controller commits it. Your sandbox cannot write the git index, so the controller commits. For commit `<n>`, write the message in STE to `<ledger folder>/<group>-task-<N>-commit-<n>.txt`. Add no `Claude-Session` or session-URL line. When the changes of the commit are complete, write a patch of all the changes since `HEAD`, new files included:
 
