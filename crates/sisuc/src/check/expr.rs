@@ -518,7 +518,7 @@ impl Checker<'_> {
                 Err(Poisoned::untyped(reported))
             }
             _ => match self.bare_variant(name, span) {
-                Some((d, id)) => {
+                Some((d, variant)) => {
                     let reported = self.diagnostics.error(d);
                     let member = ast::Ident { name, span };
                     let site = Site {
@@ -528,7 +528,7 @@ impl Checker<'_> {
                         parens: None,
                         expected: use_.expectation(),
                     };
-                    self.recover_bare_variant(span, id, &member, None, site, reported)
+                    self.recover_bare_variant(span, variant, &member, None, site, reported)
                 }
                 None => Err(Poisoned::untyped(self.not_found(name, span))),
             },

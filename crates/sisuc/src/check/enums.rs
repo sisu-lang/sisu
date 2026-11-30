@@ -76,15 +76,17 @@ fn variant_fix(name: &str) -> VariantFix {
     };
     let capitalized = format!("{}{}", first.to_uppercase(), chars.as_str());
     if crate::lexer::keyword(&capitalized).is_some() {
-        return VariantFix::Keyword(capitalized);
+        return VariantFix::Taken {
+            name: capitalized,
+            kind: BuiltIn::Keyword,
+        };
     }
     match reserved_name(Symbol::intern(&capitalized)) {
-        Some(BuiltIn::Constructor) => VariantFix::Constructor(capitalized),
-        Some(BuiltIn::Type) => VariantFix::Type(capitalized),
+        Some(kind) => VariantFix::Taken {
+            name: capitalized,
+            kind,
+        },
         None => VariantFix::Name(capitalized),
-        Some(BuiltIn::Interface | BuiltIn::Keyword) => {
-            unreachable!("`reserved_name` should return only `Type` or `Constructor`")
-        }
     }
 }
 
@@ -181,7 +183,8 @@ fn rank(ty: Type, (e, count): (usize, usize), declared: &[usize], enums: usize) 
 /// the user wrote it, which may be an alias. A bare variant, as `Ok`, has none: `site` writes the
 /// variant, so the enum's own name, `enum_name`, stands.
 fn qualifier(site: Site<'_>, member: &ast::Ident, enum_name: Symbol) -> Symbol {
-    // `Checker::cannot_infer` (generic.rs) tests for a bare variant in the same way; change both.
+    // `OpenParam::kind` (generic.rs) tests prelude bare `Ok` and `Err` with the same span check;
+    // bare user variants pass the enum's name in `site.name`.
     if site.name.span == member.span {
         enum_name
     } else {
@@ -668,39 +671,46 @@ impl Checker<'_> {
         Some((id, *self.enums[id.0].index.get(&name)?))
     }
 
-    /// The enums with a variant `name`, in declaration order. A duplicate or broken enum has no
-    /// variants anyone can name.
-    pub(super) fn variant_of(&self, name: Symbol) -> Vec<EnumId> {
+    /// The enums with a variant `name` and each variant's index, in declaration order. A duplicate
+    /// or broken enum has no variants anyone can name.
+    pub(super) fn variant_of(&self, name: Symbol) -> Vec<(EnumId, usize)> {
         self.enums
             .iter()
             .enumerate()
-            .filter(|(i, e)| {
-                matches!(self.names.enum_id(e.name.name), Some(Declared::Known(id)) if id.0 == *i)
-                    && e.index.contains_key(&name)
+            .filter_map(|(i, e)| {
+                matches!(self.names.enum_id(e.name.name), Some(Declared::Known(id)) if id.0 == i)
+                    .then(|| e.index.get(&name).copied().map(|v| (EnumId(i), v)))
+                    .flatten()
             })
-            .map(|(i, _)| EnumId(i))
             .collect()
     }
 
     /// Recovers a bare variant `member` at `span` (with `call` arguments when called) after
     /// E0117 (`reported`) was recorded. Outside a constant initializer, delegates to `enum_path`
-    /// when `id` is unique, `site.written` is empty, and the payload form matches. That keeps the
-    /// enum type for downstream expressions.
+    /// when `variant` is unique, `site.written` is empty, and the payload form matches. That
+    /// keeps the enum type for downstream expressions.
     pub(super) fn recover_bare_variant(
         &mut self,
         span: Span,
-        id: Option<EnumId>,
+        variant: Option<(EnumId, usize)>,
         member: &ast::Ident,
         call: Option<(&[ast::Arg], Span)>,
         site: Site<'_>,
         reported: Reported,
     ) -> Checked {
         if self.body.in_constant.is_none()
-            && let Some(id) = id
+            && let Some((id, variant)) = variant
             && site.written.is_empty()
-            && let Some(&variant) = self.enums[id.0].index.get(&member.name)
             && call.is_some() != self.enums[id.0].variants[variant].fields.is_empty()
         {
+            let enum_ident = ast::Ident {
+                name: self.enums[id.0].name.name,
+                span: member.span,
+            };
+            let site = Site {
+                name: &enum_ident,
+                ..site
+            };
             return self.enum_path(span, id, member, call, (site, false), None);
         }
         if let Some((args, _)) = call {

@@ -3142,9 +3142,13 @@ impl Checker<'_> {
     }
 
     /// The variant `name`, at `span`, written without its enum: `None` when a binding or an item
-    /// takes the name, or no enum has such a variant. Returns the unique `EnumId` when one enum
-    /// declares the variant.
-    fn bare_variant(&self, name: Symbol, span: Span) -> Option<(Diagnostic, Option<tir::EnumId>)> {
+    /// takes the name, or no enum has such a variant. Returns the unique `(EnumId, variant)` when
+    /// one enum declares the variant.
+    fn bare_variant(
+        &self,
+        name: Symbol,
+        span: Span,
+    ) -> Option<(Diagnostic, Option<(tir::EnumId, usize)>)> {
         let item = self
             .body
             .scopes
@@ -3167,7 +3171,7 @@ impl Checker<'_> {
         let only = (ids.len() == 1).then(|| ids[0]);
         let enums: Vec<String> = ids
             .iter()
-            .map(|id| self.enums[id.0].name.name.to_string())
+            .map(|&(id, _)| self.enums[id.0].name.name.to_string())
             .collect();
         let at_start = self.starts_break_value(span);
         let labelled = enums

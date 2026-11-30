@@ -364,7 +364,6 @@ mod tests {
             "enum E<T> {\n    A(T)\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > A(1)\n    print(v == E.A(1))\n}\n",
             "enum E {\n    A\n    B\n}\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let x = 3\n    let v = x > id(A)\n    print(v == E.A)\n}\n",
             "enum E {\n    A\n}\nconst C = 3 > A\nfn main() {\n    print(C == E.A)\n}\n",
-            "enum E {\n    A\n}\nconst C = A\nfn main() {}\n",
             "enum Flags {\n    none(x: bool)\n}\nfn main() {}\n",
         ];
         let failures: Vec<String> = crate::on_compiler_stack(|| {

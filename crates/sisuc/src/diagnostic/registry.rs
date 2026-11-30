@@ -3029,12 +3029,8 @@ pub(crate) enum VariantFix {
     None,
     /// A valid upper-case variant name, offered as an unsafe fix.
     Name(String),
-    /// A keyword (such as `None`), so no fix is offered.
-    Keyword(String),
-    /// A built-in constructor (`Some`, `Ok`, `Err`), so no fix is offered.
-    Constructor(String),
-    /// A built-in type (`Option`, `Result`), so no fix is offered.
-    Type(String),
+    /// A keyword or built-in name, so no fix is offered.
+    Taken { name: String, kind: BuiltIn },
 }
 
 /// The guard the help of `BoundTwice` or `ConstantInPattern` suggests.
@@ -3431,6 +3427,18 @@ pub(crate) enum BuiltIn {
     Keyword,
     /// A constructor milestone 8's prelude takes: `Some`, `Ok` or `Err`.
     Constructor,
+}
+
+impl BuiltIn {
+    /// How `BuiltInName` and `VariantCase` name this kind of reserved word.
+    fn phrase(self) -> &'static str {
+        match self {
+            Self::Type => "is a built-in type",
+            Self::Interface => "is a built-in interface",
+            Self::Constructor => "is a built-in name",
+            Self::Keyword => "is a keyword",
+        }
+    }
 }
 
 /// Why no value of a class or enum can be built.
@@ -4961,18 +4969,14 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::ComparisonDirection { at } => {
                 Diagnostic::coded(code, at, "a comparison chain must go in one direction")
             }
-            DiagnosticKind::BuiltInName { name, at, kind } => Diagnostic::coded(
-                code,
-                at,
-                match kind {
-                    BuiltIn::Type => format!("`{name}` is a built-in type"),
-                    BuiltIn::Interface => format!("`{name}` is a built-in interface"),
-                    BuiltIn::Constructor => format!("`{name}` is a built-in name"),
-                    BuiltIn::Keyword => {
-                        format!("`{name}` is a keyword; a variant cannot take its name")
-                    }
-                },
-            ),
+            DiagnosticKind::BuiltInName { name, at, kind } => {
+                let tail = if matches!(kind, BuiltIn::Keyword) {
+                    "; a variant cannot take its name"
+                } else {
+                    ""
+                };
+                Diagnostic::coded(code, at, format!("`{name}` {}{tail}", kind.phrase()))
+            }
             DiagnosticKind::NeverConstructed { name, at, cause } => match cause {
                 Unbuilt::Field { field, target, ty } => Diagnostic::coded(
                     code,
@@ -6682,16 +6686,8 @@ impl From<DiagnosticKind> for Diagnostic {
                         Diagnostic::coded(code, at, format!("{message}: `{capitalized}`"))
                             .with_fix(unsafe_fix("capitalize it", at, &capitalized))
                     }
-                    VariantFix::Keyword(capitalized) => Diagnostic::coded(code, at, message)
-                        .with_help(format!("`{capitalized}` is a keyword; use a different name")),
-                    VariantFix::Constructor(capitalized) => Diagnostic::coded(code, at, message)
-                        .with_help(format!(
-                            "`{capitalized}` is a built-in name; use a different name"
-                        )),
-                    VariantFix::Type(capitalized) => Diagnostic::coded(code, at, message)
-                        .with_help(format!(
-                            "`{capitalized}` is a built-in type; use a different name"
-                        )),
+                    VariantFix::Taken { name, kind } => Diagnostic::coded(code, at, message)
+                        .with_help(format!("`{name}` {}; use a different name", kind.phrase())),
                 }
             }
             DiagnosticKind::MixedLabels { variant, at } => Diagnostic::coded(

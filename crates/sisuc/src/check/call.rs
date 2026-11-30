@@ -116,11 +116,11 @@ impl Checker<'_> {
                 )
             }
             _ => match self.bare_variant(callee.name, callee.span) {
-                Some((d, id)) => {
+                Some((d, variant)) => {
                     let reported = self.diagnostics.error(d);
                     self.recover_bare_variant(
                         span,
-                        id,
+                        variant,
                         callee,
                         Some((args, callee.span)),
                         site,
