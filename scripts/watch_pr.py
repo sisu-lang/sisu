@@ -4,14 +4,16 @@ Usage: python3 scripts/watch_pr.py PR [STATE_FILE]
 
 An event is a new review with text, or a new inline or issue comment, from someone other than you;
 an edit of one of these outside its HTML comments; the first failed check of the head; or the end of
-all checks of the head with none failed. CodeRabbit's "review in progress" note is not an event; the
-review that replaces it is. A bot comment that asks for no action is not an event: CodeRabbit's
-"No actionable comments", and a coverage line with each changed line covered or none. After a failed
-check, a rerun that passes is an event. Each list reads 100 items. Each line holds the first 300
-characters of the body and the URL of the full text.
+all checks of the head with none failed. That passing check event ends with "; review pending" or
+"; no review pending". CodeRabbit's "review in progress" note is not an event; the review that
+replaces it is. A bot comment that asks for no action is not an event: CodeRabbit's "No actionable
+comments", and a coverage line with each changed line covered or none. After a failed check, a rerun
+that passes is an event. Each list reads 100 items. Each line holds the first 300 characters of the
+body and the URL of the full text.
 STATE_FILE (by default $TMPDIR/watch-pr-<PR>.json) keeps the events already printed, so the next run
 prints only newer ones. Run it with `run_in_background` and the sandbox off (`gh api` is REST and
-needs the network), then run it again after each event. Exit status: 0 an event, 1 the time limit.
+needs the network). Run it again only while checks or a review are pending (stop after
+`checks passed ...; no review pending`). Exit status: 0 an event, 1 the time limit.
 """
 
 import hashlib
@@ -140,17 +142,19 @@ def events(pr: str, me: str, seen: set[str] | None = None) -> list[tuple[str, st
                     ),
                 )
             )
+    comments = gh(f"{REPO}/issues/{pr}/comments?per_page=100", "")
     found.extend(
         (
             f"comment {c['id']} {digest(c['body'])}",
             f"comment {c['id']} {c['user']['login']}: {text(c['body'])} {c['html_url']}",
         )
-        for c in gh(f"{REPO}/issues/{pr}/comments?per_page=100", "")
+        for c in comments
         if c["user"]["login"] != me
         and IN_PROGRESS not in (c["body"] or "")
         and not (c["user"]["login"].endswith("[bot]") and QUIET.match(text(c["body"])))
     )
-    sha = gh(f"{REPO}/pulls/{pr}")["head"]["sha"]
+    pull = gh(f"{REPO}/pulls/{pr}")
+    sha = pull["head"]["sha"]
     runs = gh(f"{REPO}/commits/{sha}/check-runs?per_page=100", "check_runs")
     failed = [r for r in runs if r["status"] == "completed" and r["conclusion"] not in PASSED]
     if failed:
@@ -182,7 +186,13 @@ def events(pr: str, me: str, seen: set[str] | None = None) -> list[tuple[str, st
             if s["app"]["slug"] == "github-actions"
         )
     ):
-        found.append((f"ci-done {sha}", f"checks passed at {sha[:8]}: {len(runs)} checks"))
+        review_pending = any(IN_PROGRESS in (c["body"] or "") for c in comments) or bool(
+            pull.get("requested_reviewers") or pull.get("requested_teams")
+        )
+        review = "review pending" if review_pending else "no review pending"
+        found.append(
+            (f"ci-done {sha}", f"checks passed at {sha[:8]}: {len(runs)} checks; {review}")
+        )
     return found
 
 

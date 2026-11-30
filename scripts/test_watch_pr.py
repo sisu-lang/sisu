@@ -232,8 +232,67 @@ class WatchPr(unittest.TestCase):
                 }
             ]
         }
-        self.assertEqual(self.watch().stdout, "checks passed at abcdef01: 1 checks\n")
+        self.assertEqual(
+            self.watch().stdout, "checks passed at abcdef01: 1 checks; no review pending\n"
+        )
         self.assertEqual(self.watch().returncode, 1)
+
+    def test_ci_done_should_report_when_a_review_is_pending(self) -> None:
+        runs = f"{P}/commits/abcdef0123/check-runs"
+        self.table[runs] = {
+            "check_runs": [
+                {
+                    "status": "completed",
+                    "conclusion": "success",
+                    "name": "test",
+                    "html_url": "https://example.invalid/check/1",
+                }
+            ]
+        }
+        cases: list[tuple[str, dict[str, Any]]] = [
+            (
+                "in-progress comment",
+                {
+                    f"{P}/issues/7/comments": [
+                        {
+                            "id": 1,
+                            "user": {"login": "coderabbitai[bot]"},
+                            "body": "<!-- This is an auto-generated comment: review in progress -->",
+                            "html_url": "https://example.invalid/c/1",
+                        }
+                    ]
+                },
+            ),
+            (
+                "requested reviewer",
+                {
+                    f"{P}/pulls/7": {
+                        "head": {"sha": "abcdef0123"},
+                        "requested_reviewers": [{"login": "reviewer"}],
+                    }
+                },
+            ),
+            (
+                "requested team",
+                {
+                    f"{P}/pulls/7": {
+                        "head": {"sha": "abcdef0123"},
+                        "requested_teams": [{"slug": "maintainers"}],
+                    }
+                },
+            ),
+        ]
+        for label, updates in cases:
+            with self.subTest(label=label):
+                self.state.unlink(missing_ok=True)
+                self.table[f"{P}/issues/7/comments"] = []
+                self.table[f"{P}/pulls/7"] = {"head": {"sha": "abcdef0123"}}
+                self.table.update(updates)
+                out = self.watch()
+                self.assertEqual(out.returncode, 0, out.stderr)
+                self.assertEqual(
+                    out.stdout, "checks passed at abcdef01: 1 checks; review pending\n"
+                )
 
     def test_watch_should_print_stripped_error_lines_of_a_failed_actions_job(self) -> None:
         runs = f"{P}/commits/abcdef0123/check-runs"

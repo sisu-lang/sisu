@@ -169,6 +169,16 @@ class CoverageSh(unittest.TestCase):
         for call in measured:
             self.assertIn(" --branch", call)
 
+    def test_nextest_should_silence_passing_per_test_lines(self) -> None:
+        self.run_script()
+        nextest = [
+            c
+            for c in self.cargo_log.read_text(encoding="utf-8").splitlines()
+            if c.split()[1] == "nextest"
+        ]
+        self.assertEqual(len(nextest), 1)
+        self.assertIn(" --status-level fail ", nextest[0])
+
     def assert_lines_only_with_warning(self, run: subprocess.CompletedProcess[str]) -> None:
         pin = Path(self.repo, "scripts", "coverage-toolchain").read_text(encoding="utf-8").strip()
         self.assertEqual(

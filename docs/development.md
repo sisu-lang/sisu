@@ -435,18 +435,19 @@ and stops. `LOG=<file>` writes the whole output to that file, opened only once
 the run holds the lock. Use it instead of a shell redirect, which would empty a
 running log before the second run could refuse.
 
-`make test`, `make form-matrix`, `make memory-safety`, `make coverage`, `make mutation-test` and `make miri` also hold
-one lock for all the worktrees of the clone. The lock is a file in the clone's
-`.git` (`scripts/heavy-run.sh`). Two such runs at the same time link hundreds
+`make test`, `make form-matrix`, `make memory-safety`, `make coverage` and `make miri` also hold
+one lock for all the worktrees of the clone. The lock is `.git/sisu-heavy-run.lock`
+(`scripts/heavy-run.sh`). Two such runs at the same time link hundreds
 of programs at once, and then the disk stops for every other process. So a
 second run prints `heavy-run: waiting for this run to end: <command> in
-<worktree>` and waits for the first. A second `make mutation-test` in the same
+<worktree>` and waits for the first. `make mutation-test` holds its own clone lock (`.git/sisu-mutants.lock`, via
+`SISU_HEAVY_LOCK_NAME`). Two mutation runs still wait for each other, while
+faster targets run freely. A second `make mutation-test` in the same
 worktree still fails at once. `scripts/heavy-run.sh --status` prints `free`, or
 `held:` and the run that holds the lock; the file alone does not tell, because
 its text stays after the run ends. When the lock cannot be taken (no `flock`,
 no Git directory, a read-only `.git`), the run warns and goes on with no lock.
-`SISU_HEAVY_LOCK=skip` runs it with no lock on purpose, for example while a
-mutation test of hours holds the lock and the machine has cores to spare. Each
+`SISU_HEAVY_LOCK=skip` runs a target with no lock on purpose. Each
 mutant of a mutation run tests 8 tests at a time. `NEXTEST_TEST_THREADS` sets
 another number.
 
@@ -1802,7 +1803,7 @@ must accept any syntax those programs use.
 | `fuzz` | The fuzz targets, `front_end` and `program`, in their own Cargo workspace, run by `scripts/fuzz.sh`. |
 | `ruff.toml`, `pyrefly.toml` | The rules for each tracked Python file: Ruff for lint and format, Pyrefly for types. The Python hooks of `prek.toml` run them (see `CODING_STANDARDS.md`, Python). |
 | `Makefile` | The entry point for the commands; `make help` lists its targets. |
-| `scripts` | `install-llvm.sh`, `mutants.sh`, `coverage.sh`, `codspeed-prep.sh`, `fuzz.sh`, `fuzz_program_plan.py`, which plans each run of the program fuzz workflow, `fuzz_seeds.py`, which writes the program fuzzer's 128 seeds, `fuzz_gaps.py`, which finds the generator gaps, `text_limits.py`, which checks the sentence and comment limits on changed text or on a whole file such as a pull request body, `watch_pr.py`, which waits for the next review with text, comment from someone other than you, or check result of a pull request, `pr_threads.py`, which lists the review threads of a pull request, open ones first, `diag_diff.py`, which compares the diagnostics of two `sisu` builds for a review and, with `--apply`, checks each safe fix that only one of them gives, `golden_diff.py`, which checks that a re-bless only reworded expected files, `count_instructions.py`, which counts the instructions of one `sisu` command on a base commit and on the working tree, `scaling.py`, which finds the shapes of program for which a compiler stage is superlinear, `open_pr.py`, which opens a pull request from a title and a body file, `merge_pr.py`, which squash-merges a pull request once its checks pass (`--cleanup` removes the worktree of one merged in the UI), and the scripts prek hooks run, such as `check-expect-messages.sh` and `slow_tests.py`. |
+| `scripts` | `install-llvm.sh`, `mutants.sh`, `coverage.sh`, `codspeed-prep.sh`, `fuzz.sh`, `fuzz_program_plan.py`, which plans each run of the program fuzz workflow, `fuzz_seeds.py`, which writes the program fuzzer's 128 seeds, `fuzz_gaps.py`, which finds the generator gaps, `text_limits.py`, which checks the sentence, comment and banned-phrase limits on changed text or on a whole file such as a pull request body, `watch_pr.py`, which waits for the next review with text, comment from someone other than you, or check result of a pull request (and reports whether a review is pending when checks pass), `pr_threads.py`, which lists the review threads of a pull request, open ones first, `diag_diff.py`, which compares the diagnostics of two `sisu` builds for a review and, with `--apply`, checks each safe fix that only one of them gives, `golden_diff.py`, which checks that a re-bless only reworded expected files, `count_instructions.py`, which counts the instructions of one `sisu` command on a base commit and on the working tree, `scaling.py`, which finds the shapes of program for which a compiler stage is superlinear, `open_pr.py`, which opens a pull request from a title and a body file, `merge_pr.py`, which squash-merges a pull request once its checks pass (`--cleanup` removes the worktree of one merged in the UI), and the scripts prek hooks run, such as `check-expect-messages.sh` and `slow_tests.py`. |
 | `scripts/nightly_build.py` | The steps of the nightly build workflow that use the GitHub API: `pick`, `publish`, `prune` and `report`. |
 | `scripts/nightly_check.py` | The checks of the nightly build: the binary's commit, its Linux and macOS libraries, and the tarball's names. |
 | `scripts/nightly_smoke.sh` | Runs each site program that has an `.out` file with both allocators, on a clean machine of the nightly build. |

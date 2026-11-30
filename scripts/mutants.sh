@@ -117,11 +117,11 @@ if ! flock -n "$worktree_lock"; then
   exit 1
 fi
 rm -f target/mutation-test.status
-# Then the lock of the whole clone (scripts/heavy-run.sh). A second run in this worktree fails
-# at once above, and does not wait here.
+# Then a clone-wide mutation lock (scripts/heavy-run.sh), separate from sisu-heavy-run.lock so
+# long mutation runs do not block fast targets. A second run in this worktree still fails above.
 # shellcheck source=scripts/heavy-run.sh
 source scripts/heavy-run.sh
-heavy_lock make mutation-test
+SISU_HEAVY_LOCK_NAME=sisu-mutants.lock heavy_lock make mutation-test
 [[ -z ${LOG:-} ]] || exec >"$LOG" 2>&1
 
 # The files whose code only the library's unit tests reach. No integration test, no binary and
