@@ -93,6 +93,14 @@ enum Bv<T> {
     E
 }
 type Bva<T> = Bv<T?>
+enum BvOnly {
+    Solo
+    Pair(i64)
+}
+enum GvOnly<T> {
+    GSolo
+    GPair(T)
+}
 fn unbv<T>(b: Bv<T>) -> T { unbv(b) }
 fn nothing<T>() -> T? { None }
 fn nn<T>() -> T?? { None }
@@ -480,6 +488,11 @@ Bva.B(v: None)
 unbv(Bva.E)
 unbv(Bva.B(v: None))
 unbv(Bva.B(v: p))
+# Bare variants of unique enums (plain and generic, unit and payload).
+Solo
+Pair(1)
+GSolo
+GPair(1)
 # A `Some` whose argument is poisoned (E0062), bare, with a written list and through `Option`.
 Some(ob.wrap(1))
 Some<i64>(ob.wrap(1))
