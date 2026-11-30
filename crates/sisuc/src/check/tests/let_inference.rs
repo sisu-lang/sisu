@@ -5711,7 +5711,8 @@ fn failed_generic_method_on_open_owner_should_poison_only_when_unfixed() {
 fn wildcard_let_should_report_e0050_on_failed_calls() {
     let decls = "struct Pair<T, U> {\n    a: T?\n    b: U?\n}\n\
         struct Box<T> {\n    v: T?\n    \
-            fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }\n\
+            fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }\n    \
+            fn zip2<U, V>(self, x: U?, _y: V) -> Pair<T, U> { Pair(a: self.v, b: x) }\n\
         }\n";
     let base = decls.lines().count();
 
@@ -5726,6 +5727,15 @@ fn wildcard_let_should_report_e0050_on_failed_calls() {
             ],
         ),
         (
+            "late generic method argument inside wildcard let",
+            "struct Box<T> {\n    v: T\n    fn map_all<U>(self, _xs: [U]) -> [U] { [] }\n}\nfn take<T>(xs: [T]) -> [T] { xs }\nfn main() {\n    let b = Box(v: 1)\n    let _ = take(b.map_all(u: []))\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (8, 20)),
+                (Code::LabeledArgument, (8, 28)),
+            ],
+        ),
+        (
             "failed method on open owner in wildcard let",
             format!(
                 "{decls}fn main() {{\n    let b = Box(v: None)\n    let _ = b.zip(None, \"bad\")\n}}\n"
@@ -5734,6 +5744,25 @@ fn wildcard_let_should_report_e0050_on_failed_calls() {
                 (Code::CannotInfer, (base + 2, 13)),
                 (Code::CannotInfer, (base + 3, 15)),
                 (Code::Mismatch, (base + 3, 25)),
+            ],
+        ),
+        (
+            "failed generic arg on method on open owner in wildcard let",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let _ = b.zip2(None, missing)\n}}\n"
+            ),
+            vec![
+                (Code::CannotInfer, (base + 2, 13)),
+                (Code::BindingNotFound, (base + 3, 26)),
+            ],
+        ),
+        (
+            "bare waiting method inside failed block in wildcard let",
+            "struct Box<T> {\n    v: T?\n    fn make<U>(self) -> U? { None }\n}\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let b = Box(v: Some(1))\n    let _ = id({ let _n = nope; b.make() })\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (8, 13)),
+                (Code::BindingNotFound, (8, 27)),
             ],
         ),
         (
@@ -5754,6 +5783,7 @@ fn outer_waiting_method_should_poison_owner_only_when_unfixed() {
     let decls = "struct Pair<T, U> {\n    a: T?\n    b: U?\n}\n\
         struct Box<T> {\n    v: T?\n    \
             fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }\n    \
+            fn zip2<U, V>(self, x: U?, _y: V) -> Pair<T, U> { Pair(a: self.v, b: x) }\n    \
             fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }\n\
         }\n";
     let base = decls.lines().count();
@@ -5765,6 +5795,13 @@ fn outer_waiting_method_should_poison_owner_only_when_unfixed() {
                 "{decls}fn main() {{\n    let b = Box(v: None)\n    let _rs = [b.zip(None, \"bad\")]\n}}\n"
             ),
             vec![(Code::Mismatch, (base + 3, 28))],
+        ),
+        (
+            "failed generic arg on unwritten own param in Member context poisons open owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let _rs = [b.zip2(None, missing)]\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 3, 29))],
         ),
         (
             "written own type arg keeps open owner unpoisoned",
