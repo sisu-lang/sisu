@@ -5774,6 +5774,22 @@ fn wildcard_let_should_report_e0050_on_failed_calls() {
                 (Code::LabeledArgument, (6, 17)),
             ],
         ),
+        (
+            "bare waiting method with context-picked argument in wildcard let",
+            "interface PickBool {\n    fn f(self) -> bool\n}\n\
+            interface PickInt {\n    fn f(self) -> i64\n}\n\
+            struct S {}\n\
+            extend S: PickBool {\n    fn f(self) -> bool { true }\n}\n\
+            extend S: PickInt {\n    fn f(self) -> i64 { 1 }\n}\n\
+            struct Bm {\n    fn opt<T>(self, c: bool) -> T? { None }\n}\n\
+            struct H<T, U> {\n    a: T?\n    b: U\n}\n\
+            fn main() {\n    let s = S()\n    let _ = H(a: Bm().opt(s.f()), b: missing)\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (23, 23)),
+                (Code::BindingNotFound, (23, 38)),
+            ],
+        ),
     ];
     error_rows(&rows);
 }
