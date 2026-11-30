@@ -1741,11 +1741,10 @@ fn first_failed(slots: &[Option<Checked>]) -> Option<Reported> {
 
 /// Whether an argument at a non-associated place of parameter `t` failed with no type, as a
 /// `mut` argument that is no place.
-fn failed_at_param(call: &Inference<'_>, sig: &GenericSig<'_>, t: usize) -> bool {
-    call.slots.iter().zip(sig.params).any(|(slot, param)| {
-        matches!(slot, Some(Err(p)) if p.ty.is_none())
-            && param.is_some_and(|param| names_outside_assoc(param, t))
-    })
+fn failed_at_param(call: &Inference<'_>, index: &CallIndex, t: usize) -> bool {
+    index.members[t]
+        .iter()
+        .any(|&i| matches!(&call.slots[i], Some(Err(p)) if p.ty.is_none()))
 }
 
 /// `found`, a parameter's binding, as a bound sees it: `NO_BINDING` while it is unbound or
@@ -3224,7 +3223,13 @@ impl Checker<'_> {
         let mut failed = failed.or(call.failed).or(call.rejected);
         // A broken parameter fails the call, but another one that nothing decides is still E0050.
         if failed.is_none() {
-            match self.close_call(&mut call, sig, (&decided, &lone), (expected, met), named) {
+            match self.close_call(
+                &mut call,
+                sig,
+                (&index, &decided, &lone),
+                (expected, met),
+                named,
+            ) {
                 Ok(()) => {}
                 // A mismatch, or a misfit that the code using the value reports.
                 Err(poisoned) if poisoned.mismatch || poisoned.found.is_some() => {
@@ -5002,10 +5007,11 @@ impl Checker<'_> {
         &mut self,
         call: &mut Inference<'_>,
         sig: &GenericSig<'_>,
-        (decided, lone): (&[(usize, Type)], &[Lone]),
+        (index, decided, lone): (&CallIndex, &[(usize, Type)], &[Lone]),
         (expected, met): (Expectation, Option<bool>),
         named: usize,
     ) -> Result<(), Poisoned> {
+        let broken_param = sig.params.contains(&None);
         let open_let_site = self.open_let_call(call, sig, expected);
         let has_failed_slot = call.has_failed_slot();
         let outer_waits = expected == Expectation::Member || open_let_site;
@@ -5039,7 +5045,7 @@ impl Checker<'_> {
                         }
                         break;
                     }
-                    if sig.params.contains(&None) || failed_at_param(call, sig, t) {
+                    if broken_param || failed_at_param(call, index, t) {
                         self.table.poison_non_local(resolved);
                         continue;
                     }
@@ -5086,8 +5092,7 @@ impl Checker<'_> {
                 // A parameter's or the result type that is not found may be what would decide it.
                 // So may an argument at a place of `t` that failed with no type: a `mut` argument
                 // that is no place.
-                if sig.params.contains(&None) || sig.ret.is_none() || failed_at_param(call, sig, t)
-                {
+                if broken_param || sig.ret.is_none() || failed_at_param(call, index, t) {
                     let reported = self.proof(call.at); // proof: declaration
                     return Err(Poisoned::untyped(reported));
                 }
