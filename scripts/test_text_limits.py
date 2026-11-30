@@ -59,6 +59,33 @@ class SentenceTests(unittest.TestCase):
     def test_a_link_target_should_not_count(self) -> None:
         self.assertEqual(found("a.md", f"Read [the guide]({'a b ' * 30}) now.\n"), [])
 
+    def test_a_banned_non_ste_phrase_should_fail(self) -> None:
+        for text, expected in [
+            ("**Blast Radius:** Low.\n", "Blast Radius"),
+            ("## Blast radius\n", "Blast radius"),
+            ("We leverage the cache.\n", "leverage"),
+            ("The pass is leveraging it.\n", "leveraging"),
+            ("Do not utilise this.\n", "utilise"),
+            ("It utilizes a map.\n", "utilizes"),
+        ]:
+            with self.subTest(text=text):
+                got = found("a.md", text)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(f"non-STE phrase {expected!r}", got[0])
+
+    def test_a_banned_phrase_in_code_quotes_fence_or_unchanged_line_should_pass(self) -> None:
+        doc = (
+            'Use "use", not "leverage" or "utilise".\n'
+            "The heading `Blast Radius` and ``Blast Radius`` are banned.\n"
+            "Read [the guide](https://example.invalid/leverage) now.\n"
+            "```\n"
+            "Blast Radius: leverage utilise\n"
+            "```\n"
+            "Unchanged leverage line.\n"
+        )
+        self.assertEqual(found("a.md", doc, changed={1, 2, 3, 4, 5, 6}), [])
+        self.assertEqual(len(found("a.md", "See [Blast Radius](https://example.invalid).\n")), 1)
+
     def test_text_that_is_no_prose_should_pass(self) -> None:
         for name, text in [
             ("fence", f"```\n{LONG}\n```\n"),

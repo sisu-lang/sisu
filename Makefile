@@ -42,7 +42,7 @@ form-matrix: ## Run the form matrix: each form of tests/form_matrix.txt in each 
 
 memory-safety: ## Run the memory checkers (ASan, Valgrind, --rc-checks) of every run case; the last line names the result and the commit
 	head=$$(git rev-parse HEAD); [ -z "$$(git status --porcelain)" ] || dirty=' with uncommitted changes'; \
-	scripts/heavy-run.sh cargo nextest run --workspace --locked --profile memory; status=$$?; \
+	scripts/heavy-run.sh cargo nextest run --workspace --locked --profile memory --status-level fail; status=$$?; \
 	{ [ -z "$$(git status --porcelain)" ] && [ "$$(git rev-parse HEAD)" = "$$head" ]; } || dirty=' with uncommitted changes'; \
 	if [ $$status -eq 0 ]; then result=PASS; else result=FAIL; fi; \
 	echo "memory-safety: $$result (HEAD $$head$$dirty)"; exit $$status

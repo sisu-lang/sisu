@@ -45,21 +45,22 @@ skill directory in the brief. It also allows every `sisu` build in `RUN/bin`,
 the safe read commands, and `mcp(GitHits/*)`. It denies writes to the main
 checkout.
 
-Run it from `RUN` with `set -euo pipefail` so a failed step stops the launch:
+Launch it through `review_round.py run-agy`:
 
 ```
-set -euo pipefail
-cd RUN && PAGER=cat agy -p "Read RUN/brief.md and follow it. Your scratch directory is RUN/outside-scratch. Run only the commands that RUN/agy-settings.json allows, each in its own call, as git -C <repository root> ... for git. Use no pipe, no redirection and no \$(...). A command that the settings do not allow ends your run with no report. Name each check that you could not run under Unverified. Use rg and rg --files, not grep or find. To export a commit, run git -C <repository root> archive -o RUN/outside-scratch/<sha>.tar <sha>, then python3 -m tarfile -e RUN/outside-scratch/<sha>.tar <dir>. Do not run cargo or make, also not through python3. Your final reply is the whole report." --settings RUN/agy-settings.json --sandbox --model <model> --log-file RUN/<stem>-agy.log < /dev/null > RUN/<stem>.md 2> RUN/<stem>-cli.log
+python3 <skill base>/scripts/review_round.py run-agy <repository root> RUN --model <model> --stem <stem> --round <round>
 ```
 
-`PAGER=cat` stops `git` from waiting for a pager in the sandbox. `agy -p`
-buffers stdout until exit, so `RUN/<stem>.md` stays empty while it runs.
-`--log-file RUN/<stem>-agy.log` logs the conversation ID and live tool checks
-during the run. Keep it separate from `2> RUN/<stem>-cli.log` so stderr and the
-log file do not overwrite each other. Check the log or the latest transcript
-under `~/.gemini/antigravity-cli/brain/` before you stop a quiet run. `agy -p`
-can print status lines before `Model:`. Strip them before
-`review_round.py verify` with `sed -i '/^Model:/,$!d' RUN/<stem>.md`.
+`run-agy` creates `RUN/outside-scratch`, sets `PAGER=cat`, and runs `agy -p` in
+`RUN` with `--settings RUN/agy-settings.json --sandbox --model <model>`.
+`agy -p` buffers stdout until exit, so the report stays empty while it runs.
+`--log-file` (`RUN/<stem>-agy.log`, or `<stem>-<round>-agy.log` in a later
+round) logs the conversation ID and live tool checks during the run. Check that
+log or the latest transcript under `~/.gemini/antigravity-cli/brain/` before
+you stop a quiet run. After `agy` exits, `run-agy` strips any status lines
+before `Model:` and writes `RUN/<stem>.md` (`RUN/<stem>-<round>.md` in a later
+round). When `agy` exits non-zero or leaves no `Model:` line, `run-agy` removes
+any empty or partial report, prints `RUN/<stem>-cli.log` to stderr, and exits 1.
 
 A rule matches the first words of a command, not a glob, so a rule for a
 directory does not match a binary in it. An `mcp` rule names

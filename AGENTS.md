@@ -10,9 +10,9 @@ The workspace also holds `selfhost/`: `lexer.sisu`, Sisu's lexer written in Sisu
 
 ## Commands
 
-Run commands through `make`; `make help` lists every target (`docs/development.md`, Build and test). `make test` runs nextest, not `cargo test`, and skips `make form-matrix` and `make memory-safety`. Run `make form-matrix` after front-end changes, `make memory-safety` after codegen, drop, runtime or harness changes, and `make miri` after `crates/runtime` changes. Run `make coverage` on changes since `BASE` (`docs/development.md`, Coverage and performance; `CODING_STANDARDS.md`, Tests). Run `make mutation-test` only when asked; quote only `make mutation-status` for progress. Heavy targets share one clone lock (`scripts/heavy-run.sh --status`).
+Run commands through `make`; `make help` lists every target (`docs/development.md`, Build and test). `make test` runs nextest, not `cargo test`, and skips `make form-matrix` and `make memory-safety`. Run `make form-matrix` after front-end changes, `make memory-safety` after codegen, drop, runtime or harness changes, and `make miri` after `crates/runtime` changes. Run `make coverage` on changes since `BASE` (`docs/development.md`, Coverage and performance; `CODING_STANDARDS.md`, Tests). Run `make mutation-test` only when asked; quote only `make mutation-status` for progress. Fast heavy targets share one clone lock (`scripts/heavy-run.sh --status`); `make mutation-test` uses its own.
 
-Wait for pull request reviews and checks only with `python3 scripts/watch_pr.py <N>`, with the sandbox off and `run_in_background`; run it again after each event (a `Monitor` watch wakes a full turn for each check). Use `python3 scripts/pr_threads.py <N>` (sandbox off) to list review threads and comment ids.
+Wait for pull request reviews and checks only with `python3 scripts/watch_pr.py <N>`, with the sandbox off and `run_in_background`. Run it again only while checks or a review are pending (stop after `checks passed ...; no review pending`). Use `python3 scripts/pr_threads.py <N>` (sandbox off) to list review threads and comment ids.
 
 For compile speed and scaling sweeps, use `make compile-speed` and `make scaling` (`docs/benchmarks.md`). Run `make setup` once per clone to install LLVM 23 into `.llvm/23` (`.cargo/config.toml` points `LLVM_SYS_231_PREFIX` at it; do not build against system LLVM) and enable Git hooks (`docs/development.md`, Set up a clone).
 
@@ -23,13 +23,13 @@ For compile speed and scaling sweeps, use `make compile-speed` and `make scaling
 - Python: `ruff.toml` and `pyrefly.toml` hold the rules (`CODING_STANDARDS.md`, Python).
 - Write and review code against `CODING_STANDARDS.md`; its Performance section covers allocation and measurement.
 - Before you write, refactor or review Rust, load the `rust-best-practices` skill from [BeautifulRust](https://github.com/morganlinton/BeautifulRust). An agent without plugin support reads `skills/rust-best-practices/SKILL.md` in that repository. When that skill and this file, `CODING_STANDARDS.md` or the lint table disagree, Sisu's rules apply.
-- When `.codegraph/` exists, call `codegraph_explore` (or `codegraph explore "<query>"`) before grepping to trace callers and readers.
+- When `.codegraph/` exists, call `codegraph_explore` (or `codegraph explore "<query>"`) before grepping to trace callers and readers. Pass 1 to 2 specific symbols with a small `maxFiles` (such as 3) on large modules.
 
 ## Writing
 
 Write all prose in ASD-STE100 Simplified Technical English: diagnostics, comments, docs, commit messages, pull requests and GitHub issues. `CODING_STANDARDS.md` (Writing) has the rules.
 
-When you show Sisu code to the user, fence it as `rust`, which highlighters know, and put compiler output in a plain fence. When the user must decide, ask in your reply, not only in a question dialog. Say the problem, and show example programs with today's output and the wanted output. Then give the root cause, each proposal with its output and its cost, and your recommendation. Then wait for the answer.
+When you show Sisu code to the user, fence it as `rust`, which highlighters know, and put compiler output in a plain fence. When the user must decide, ask in your reply, not only in a question dialog. Say the problem, and show example programs with today's output and the wanted output. Then give the root cause, each proposal with its output and its cost, and your recommendation. Then wait for the answer. Before Stop 2 on a Sisu issue, write a plain-English comprehension guide (`docs/agents/issue-comprehension-guide.md`).
 
 ## Specs, plans and tests
 

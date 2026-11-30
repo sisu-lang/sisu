@@ -46,16 +46,7 @@ Then let `review_round.py` do the fixed steps, for every kind. `<skill base>` is
 python3 <skill base>/scripts/review_round.py prepare <repository root> RUN <target> --kind <spec|plan|diff> --doc <spec or plan>
 ```
 
-It takes `build_sisu.sh` and `diff_brief.py` from `origin/main`, because a branch's own copy can be older than the template. It also copies `CODING_STANDARDS.md` from `origin/main` to `RUN`, and the brief names that copy, so that a diff cannot change the standards that judge it. It builds `sisu` at both ends of a diff, so that no reviewer builds them; earlier builds stay in `RUN/bin`. It writes `RUN/brief.md`, adds `RUN/focus.md`, and records the checkout in `RUN/tree-1.txt`. Run it just before the launch.
-
-- `<target>` is the path of a spec or a plan, or `<base>..<head>` for a diff. Write a branch as `origin/main..<branch>`. The brief writes a diff's range as full SHAs, and copies a spec or a plan to `RUN/target-<round>.md`, which the reviewer reads.
-- Repeat `--doc` for each document the reviewer reads with the target; leave it out when there is none.
-- Pass a pull request body as `--pr-body`, not `--doc`. The script checks each of its lines against the text limits, then gives it to the reviewer as a `--doc`.
-- The script stops when a diff makes an "in N fields" count in `docs/register.md` larger, and neither the Focus nor the body names the row. Name the row and the reason, then run it again.
-- The brief lists each build in `RUN/bin`, and each line that the diff removes from the tests.
-- For a diff, pass the `LOG=` file of each `make mutation-test` run as `--mutation-log`. Repeat the option for more than one log; Focus gets one line for each, and the script checks each one. Pass the output of `make coverage BASE=<base> > RUN/coverage.txt` as `--coverage`. Leave out each one that did not run. The script stops when the log measured uncommitted changes or a commit outside the range. It also stops when the coverage output measured uncommitted changes or a commit other than the head. A stage or a group runs mutation tests once, on its final head after the task reviews, so a task review has no log; the final review gets it. A large fix round of the final review runs one more ([final-diff.md](final-diff.md)). A log from an earlier commit of the range is still accepted, and the brief lists the commits after it.
-- `MEMORY_PATHS` in `diff_brief.py` lists codegen, MIR, the runtimes, the memory harness and the programs that the memory tests run. For a diff that changes them, run `make memory-safety > RUN/memory-safety.txt 2>&1`, which keeps the names of the failing cases. Pass that file as `--memory-safety-log`. CI runs the memory tests only after the merge. Without the log, Focus says that they did not run; the script does not stop. A log of an earlier commit of the range is accepted. In a later round, so is a log of the base or of a commit before it. Focus then lists the commits after it, and says that the tests did not run on them when they change those paths. Any other log stops the script, and so does a log of uncommitted changes.
-- The script drops a skill line it cannot find. Tell the user in the report. From round 2 on it also drops `rust-best-practices`, because a departure from it is a nit.
+It takes `build_sisu.sh`, `diff_brief.py` and `CODING_STANDARDS.md` from `origin/main` into `RUN`. It builds `sisu` at both ends of a diff into `RUN/bin`, writes `RUN/brief.md` with `RUN/focus.md`, and records the checkout in `RUN/tree-1.txt`. Run it just before the launch. For optional flags (`--doc`, `--pr-body`, `--mutation-log`, `--coverage`, `--memory-safety-log`) and `docs/register.md` guards, see [edge-cases.md](edge-cases.md) (Brief flags and guards).
 
 ### 3. Launch the reviewers
 
@@ -122,23 +113,7 @@ no ruling, and its counts go into the report to the user.
 - **Reject:** with a reason that cites the target, the code, or `CODING_STANDARDS.md`.
 - **Defer:** with where it goes: a later task, a roadmap entry, or a GitHub issue per `docs/agents/issue-tracker.md`.
 
-A nit that a report lists under `Other nits:` needs no ruling. When one of
-them is blocking, rule on it as your own blocking finding, and name it in
-the report to the user. Give it the next number after the last numbered
-finding of its report, such as `sol 4`. Use that number for its ruling
-and its `retro.md` line. `stats` counts it under severity `none`,
-because its report has no block for it. A nit that names a surviving mutant is never in
-that list, because the brief makes it a block.
-
-For each blocking finding that you accept, add one line to `RUN/retro.md`:
-`<report> <n>: <class>: <the check that could have caught it before the review>`.
-`<report>` is the file stem of the report, such as `sol` or `opus-2`. The
-class is one of `incomplete fix`, `missed neighbour`, `missing test`,
-`wrong text`, `regression` or `design`. When none fits, write a new class
-of a few words. The check is a hook, a test, a lint, a line of the brief,
-or `none`.
-
-A diagnostic improvement (`CODING_STANDARDS.md`, Reviewing) is deferred without a fix round, also one under `Other nits:`. Add one line with its repro to the plan workspace's `diagnostic-issues.md`, or to `RUN/diagnostic-issues.md` outside a plan. After the pull request merges, run each repro again on `main` and file one issue per diagnostic code.
+For `Other nits:` promotion, `RUN/retro.md` lines, `diagnostic-issues.md` deferrals, and dead-code deletion proof (rule 6), see [edge-cases.md](edge-cases.md) (Ruling special cases).
 
 Rules for ruling:
 
@@ -148,55 +123,18 @@ Rules for ruling:
 3. A ruling must not break a rule in `CODING_STANDARDS.md`.
 4. When two reviewers disagree, rule on the evidence and record the disagreement.
 5. Ask the user instead of ruling when the fix would change the spec's intent, syntax, a diagnostic code, a public interface or the scope, or when you would reject a blocking finding.
-6. A ruling that would delete code as dead needs more than its evidence. The evidence can be a surviving mutant, a probe with no change in output, or a reviewer's claim. It shows only that no test holds the code. Name the rule of the language that the code implements. The next fix round adds a run case or a fixture that holds that rule. It deletes the code only when the new test passes without it. When you cannot name the rule, rule `Accept: add a test and keep the code`.
+6. A ruling that deletes code as dead needs a named rule and a test; see [edge-cases.md](edge-cases.md) (Ruling special cases).
 
 ### 5. Fix and review again
 
 Fix the accepted findings in the target. Fix the class, not only the repro. For each finding, list the neighbouring cases: the same rule in each position the language allows it. `crates/sisuc/tests/form_matrix.txt` lists the known values and positions, and each new one goes there. After a change to the front end or the form matrix files (`docs/development.md`, Build and test), run `make form-matrix`. Try each case, and fix the cause so that all of them are right. Write the brief for a fix round from [fix-brief.md](fix-brief.md). A `solve-issues` batch uses the "Fix round" part of its own `brief.md` instead. It asks for that list and its results. It also asks for the command and the output behind each claim about `sisu`. The executor writes each probe program to `RUN/probes/<round>/`.
-The executor compares the probes of every round with `python3 scripts/diag_diff.py --apply BASE_SISU HEAD_SISU RUN/probes`, where `BASE_SISU` is the build before the round. The script compares the codes, the positions, the text and the fixes of each diagnostic; `--codes` compares only codes, positions and crashes, for a round that rewords many diagnostics on purpose. `--apply` applies each safe fix that only one build gives. It prints `lost fix` or `new broken fix` when the result leaves its report, removes another one or adds a syntax error. It runs `sisu check`, and prints each program that crashes the head as `crash`. So it finds a panic in the front end with no second run. A panic in codegen or at run time needs a `sisu run` of the probe. A fix to code keeps `make test`
-passing. A fix that changes behavior adds its tests in a commit before the
-fix, red at the round base. The reviewer runs those tests at that commit:
-each must fail, and for the stated cause. A change whose tests are in
-`scripts/test_*.py` has no separate test commit, because the `python-tests`
-pre-commit hook rejects a red test.
+The executor compares the probes of every round with `python3 scripts/diag_diff.py --apply BASE_SISU HEAD_SISU RUN/probes`, where `BASE_SISU` is the build before the round (`--codes` when rewording many diagnostics on purpose). A panic in codegen or at run time needs a `sisu run` of the probe. A fix to code keeps `make test` passing. A fix that changes behavior adds its tests in a commit before the fix, red at the round base. A change whose tests are in `scripts/test_*.py` has no separate test commit, because the `python-tests` pre-commit hook rejects a red test.
 
 A large fix round of a final diff runs one more mutation test ([final-diff.md](final-diff.md), A large fix round).
 
-When you fixed a blocking finding, review again. There is one exception:
-in a diff, a fix range that changes only Markdown files gets no second
-review. The exception does not apply to `CODING_STANDARDS.md`, `AGENTS.md`,
-`docs/register.md`, or a file under `docs/adr/`, `docs/reference/`,
-`docs/diagnostics/` or `.agents/skills/`. `sisu` or its tests read the
-reference and the diagnostics, and agents follow the others as rules. For
-the exception, read the fix diff yourself, and name it in the report. A
-spec or a plan always gets its second review. For a second review, write
-`RUN/focus-<round>.md`
-with the fixes and what you probed. Run `review_round.py prepare` with
-the round's target (for a diff, the fix range) and `--round <round>`. It writes
-`RUN/brief-<round>.md` and takes `RUN/rulings-<round - 1>.md` and each earlier report from `RUN`.
-Its "Re-review" section asks for a verdict on each accepted finding, the
-neighbours of each fix, and regressions against the base of the whole
-work. Send it to the primary seat; its report goes to `RUN/<stem>-<round>.md`.
+When you fixed a blocking finding, review again. Markdown-only diffs that touch no rule or test-read doc are exempt ([edge-cases.md](edge-cases.md)). Write `RUN/focus-<round>.md` with the fixes and what you probed. Run `review_round.py prepare` with the round's target (for a diff, the fix range) and `--round <round>`. Send `RUN/brief-<round>.md` to the primary seat; its report goes to `RUN/<stem>-<round>.md`.
 
-The number of fix rounds, and what happens to a blocking finding that is
-still open after the review of the last one:
-
-| | Diff | Spec or plan |
-| --- | --- | --- |
-| Fix rounds | One. | At most two. |
-| An open blocking finding | File it as a GitHub issue with its repro (`docs/agents/issue-tracker.md`). Go on without a question to the user. The exception is a crash, wrong behavior at run time, or an invalid program that `sisu` accepts or a valid one that it rejects: do the redo when it applies, or ask the user. | Ask the user about each one: a third round, or a deferral. Say whether the open findings have one cause in the approach. When they do, name the other approach. |
-| An open blocking finding with a small fix: fewer than 10 lines and no change to `sisu` output, such as a pattern in a hook | Make the fix with no question and no reviewer. Read its diff yourself and run its tests. | No such fix. |
-| Do the redo when | the fix round adds a finding of the exception class, or fails to fix one. | two fix rounds in a row each add a blocking regression. |
-| Nits | Defer them. | Defer them. |
-
-A redo stops the patching. Give it to a fresh `opus-high` executor.
-It first commits failing tests for
-each open finding and its neighbours, then fixes the code until they pass.
-The primary seat reviews the redo as one more round. When that review finds a blocking
-defect, or the failed rounds already ran on `opus-high`, ask the user.
-
-In a `solve-issues` batch, the rules of `solve-issues` (Scope) replace
-the fix-round rules of this step.
+For fix-round limits, handling blocking findings still open after the last round, and the `opus-high` redo procedure, see [edge-cases.md](edge-cases.md) (Re-review exceptions and fix-round limits).
 
 ### 6. Report
 

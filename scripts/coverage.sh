@@ -48,6 +48,7 @@ cargo llvm-cov clean --workspace
 # This test exhausts file descriptors, so the profiler's "Too many open files"
 # line breaks its exact stderr check.
 cargo llvm-cov nextest --workspace --locked --no-report "${branch[@]}" \
+	--status-level fail \
 	-E 'not (package(sisu-runtime) & test(=tests::print_panics_when_standard_output_cannot_be_duplicated))'
 
 out=target/llvm-cov

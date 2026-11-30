@@ -29,6 +29,7 @@ SENTENCE = 25
 WIDTH = 100
 
 CODE_SPAN = re.compile(r"`[^`]*`")
+DOUBLE_CODE_SPAN = re.compile(r"``.*?``")
 LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 # Each of these starts a new block, because the line before it often has no full stop.
 STARTS_BLOCK = re.compile(
@@ -42,6 +43,13 @@ ENDS_CLAUSE = re.compile(r"[;:][)\]\"'*_]*$")
 # A heading, an HTML comment or a table row, in Markdown or in a comment.
 NOT_PROSE = ("#", "<!--", "|")
 HUNK = re.compile(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@")
+# Double-quoted mentions (such as a style rule naming a banned word) stay out of the check.
+QUOTED = re.compile(r'"[^"]*"')
+BANNED_PHRASES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bblast\s+radius\b", re.IGNORECASE), 'use "impact"'),
+    (re.compile(r"\bleverag(?:e[ds]?|ing)\b", re.IGNORECASE), 'use "use"'),
+    (re.compile(r"\butili[sz](?:e[ds]?|ing)\b", re.IGNORECASE), 'use "use"'),
+)
 
 
 def outside_fences(numbered: list[tuple[int, str]]) -> list[tuple[int, str]]:
@@ -220,6 +228,20 @@ def has_escaped_backtick_in_code_span(line: str) -> bool:
     return unclosed and escaped_or_odd
 
 
+def banned_phrases(path: str, numbered: list[tuple[int, str]], changed: set[int]) -> list[str]:
+    """Return one finding per banned non-STE phrase on a changed prose line."""
+    return [
+        f"{path}:{n}: non-STE phrase {match.group()!r}; {replacement}"
+        for n, text in numbered
+        if n in changed
+        for plain in (
+            QUOTED.sub("", LINK.sub(r"\1", CODE_SPAN.sub("", DOUBLE_CODE_SPAN.sub("", text)))),
+        )
+        for pattern, replacement in BANNED_PHRASES
+        for match in pattern.finditer(plain)
+    ]
+
+
 def findings(path: str, lines: list[str], changed: set[int]) -> list[str]:
     """One line for each limit that a changed line breaks."""
     numbered = prose(path, lines)
@@ -227,6 +249,7 @@ def findings(path: str, lines: list[str], changed: set[int]) -> list[str]:
         f"{path}:{n}: a sentence has {words} words; the limit is {SENTENCE}: split it"
         for n, words in long_sentences(numbered, changed)
     ]
+    out.extend(banned_phrases(path, numbered, changed))
     if path.endswith(".md"):
         for n, text in numbered:
             if n in changed and has_escaped_backtick_in_code_span(text):

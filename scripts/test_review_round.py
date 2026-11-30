@@ -7,6 +7,7 @@ scripts. The fakes write their arguments to files in the run directory.
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -806,6 +807,159 @@ class SaveReport(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("0 transcripts", result.stdout)
         self.assertFalse((self.root / "opus.md").exists())
+
+
+class RunAgy(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.repo = self.root / "repo"
+        self.run_dir = self.root / "run"
+        self.bin = self.root / "bin"
+        self.repo.mkdir()
+        self.run_dir.mkdir()
+        self.bin.mkdir()
+        (self.run_dir / "brief.md").write_text("brief", encoding="utf-8")
+        (self.run_dir / "agy-settings.json").write_text("{}", encoding="utf-8")
+        self.seen = self.root / "seen.json"
+        agy = self.bin / "agy"
+        agy.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "Path(os.environ['FAKE_SEEN']).write_text(json.dumps({\n"
+            "    'argv': sys.argv[1:],\n"
+            "    'cwd': os.getcwd(),\n"
+            "    'pager': os.environ.get('PAGER'),\n"
+            "}), encoding='utf-8')\n"
+            "sys.stdout.write(os.environ.get('FAKE_OUT', ''))\n"
+            "sys.stderr.write(os.environ.get('FAKE_ERR', ''))\n"
+            "sys.exit(int(os.environ.get('FAKE_CODE', '0')))\n",
+            encoding="utf-8",
+        )
+        agy.chmod(agy.stat().st_mode | stat.S_IXUSR)
+
+    def run_agy(
+        self,
+        *args: str,
+        out: str = "",
+        err: str = "",
+        code: int = 0,
+    ) -> subprocess.CompletedProcess[str]:
+        env = dict(
+            ENV,
+            PATH=f"{self.bin}:{ENV['PATH']}",
+            FAKE_SEEN=str(self.seen),
+            FAKE_OUT=out,
+            FAKE_ERR=err,
+            FAKE_CODE=str(code),
+        )
+        return subprocess.run(
+            ["python3", SCRIPT, "run-agy", self.repo, self.run_dir, *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+
+    def test_run_agy_should_strip_status_lines_and_write_the_report(self) -> None:
+        result = self.run_agy(
+            "--model",
+            "gemini-4-carbon-medium",
+            "--stem",
+            "carbon",
+            out="Loading workspace...\nStatus: ready\nModel: gemini-4-carbon-medium\nVerdict: approve\n",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = self.run_dir / "carbon.md"
+        self.assertEqual(result.stdout.strip(), str(report.resolve()))
+        self.assertEqual(
+            report.read_text(encoding="utf-8"),
+            "Model: gemini-4-carbon-medium\nVerdict: approve\n",
+        )
+        seen = json.loads(self.seen.read_text(encoding="utf-8"))
+        self.assertEqual(seen["cwd"], str(self.run_dir.resolve()))
+        self.assertEqual(seen["pager"], "cat")
+        argv = seen["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "gemini-4-carbon-medium")
+        self.assertEqual(
+            argv[argv.index("--settings") + 1], str((self.run_dir / "agy-settings.json").resolve())
+        )
+        self.assertEqual(
+            argv[argv.index("--log-file") + 1], str((self.run_dir / "carbon-agy.log").resolve())
+        )
+        self.assertIn("--sandbox", argv)
+        prompt = argv[argv.index("-p") + 1]
+        self.assertIn(f"Read {(self.run_dir / 'brief.md').resolve()} and follow it.", prompt)
+        self.assertIn(f"git -C {self.repo.resolve()}", prompt)
+        self.assertTrue((self.run_dir / "outside-scratch").is_dir())
+
+    def test_run_agy_should_use_the_round_brief_and_numbered_paths(self) -> None:
+        (self.run_dir / "brief-2.md").write_text("brief 2", encoding="utf-8")
+        result = self.run_agy(
+            "--model",
+            "gemini-4-hydrogen-high",
+            "--stem",
+            "hydrogen-2",
+            "--round",
+            "2",
+            out="Model: gemini-4-hydrogen-high\nVerdict: approve\n",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            (self.run_dir / "hydrogen-2.md").read_text(encoding="utf-8"),
+            "Model: gemini-4-hydrogen-high\nVerdict: approve\n",
+        )
+        seen = json.loads(self.seen.read_text(encoding="utf-8"))
+        argv = seen["argv"]
+        self.assertEqual(
+            argv[argv.index("--log-file") + 1],
+            str((self.run_dir / "hydrogen-2-agy.log").resolve()),
+        )
+        self.assertIn(str((self.run_dir / "brief-2.md").resolve()), argv[argv.index("-p") + 1])
+
+    def test_run_agy_should_fail_and_print_cli_log_when_report_has_no_model_line(self) -> None:
+        result = self.run_agy(
+            "--model",
+            "gemini-4-carbon-medium",
+            "--stem",
+            "carbon",
+            out="Status line only\n",
+            err="Permission denied: command(cargo)\n",
+            code=0,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("with no report", result.stderr)
+        self.assertIn("Permission denied: command(cargo)", result.stderr)
+        self.assertFalse((self.run_dir / "carbon.md").exists())
+
+    def test_run_agy_should_fail_and_print_cli_log_on_nonzero_exit(self) -> None:
+        for label, out in (
+            ("empty stdout", ""),
+            ("partial report after Model line", "Model: gemini-4-carbon-medium\npartial\n"),
+        ):
+            with self.subTest(label=label):
+                result = self.run_agy(
+                    "--model",
+                    "gemini-4-carbon-medium",
+                    "--stem",
+                    "carbon",
+                    out=out,
+                    err="quota exceeded\n",
+                    code=2,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("agy exited 2", result.stderr)
+                self.assertIn("quota exceeded", result.stderr)
+                self.assertFalse((self.run_dir / "carbon.md").exists())
+
+    def test_run_agy_should_fail_before_launch_when_prepare_files_are_missing(self) -> None:
+        (self.run_dir / "agy-settings.json").unlink()
+        result = self.run_agy("--model", "m", "--stem", "carbon")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("run prepare first", result.stderr)
+        self.assertFalse(self.seen.exists())
 
 
 if __name__ == "__main__":
