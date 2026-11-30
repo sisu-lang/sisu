@@ -1,0 +1,28 @@
+// GIVEN bare generic variants `Leaf` and `Left(1)` in a binding, a call, an array and an `if`
+// WHEN `sisu check` runs on it
+// THEN it reports E0117 and E0050 at 23:13, 24:16, 25:13, 26:14 and 27:23, and E0117 at 27:37
+// AND each E0050 names `Tree.Leaf` or `Either.Left` in its message and help
+enum Tree<T> {
+    Leaf
+    Node(Tree<T>, T, Tree<T>)
+}
+
+enum Either<L, R> {
+    Left(L)
+    Right(R)
+}
+
+fn size<T>(t: Tree<T>) -> i64 {
+    match t {
+        Tree.Leaf => 0
+        Tree.Node(l, _, r) => size(l) + 1 + size(r)
+    }
+}
+
+fn main() {
+    let _ = Leaf
+    print(size(Leaf))
+    let _ = Left(1)
+    let _ = [Leaf]
+    let _ = if true { Leaf } else { Leaf }
+}
