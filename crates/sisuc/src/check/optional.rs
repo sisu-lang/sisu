@@ -76,7 +76,7 @@ impl Checker<'_> {
             matches!(t.ty.kind(), TypeKind::Optional(p)
                 if t.params.len() == 1 && p == Type::intern(TypeKind::Param(t.params[0], 0)))
         });
-        let expected_resolved = site.expected.ty().map(|ty| self.table.resolve(ty));
+        let expected_resolved = site.expected.ty().map(|ty| self.resolved(ty));
         let (arg, found, list) = match expected_resolved.map(|ty| (ty, ty.kind())) {
             // An expected `T?` fixes `T`, so a literal in the argument takes that type: the
             // generic call would type an `if` of integer literals by their default first.

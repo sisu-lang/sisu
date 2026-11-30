@@ -809,7 +809,7 @@ impl Checker<'_> {
         bound: &mut Bound<'_>,
     ) -> Result<tir::Pattern, Reported> {
         let pattern = |kind| tir::Pattern { kind, span: p.span };
-        let mut ty = self.table.resolve(ty);
+        let mut ty = self.resolved(ty);
         if let TypeKind::Optional(payload) = ty.kind() {
             return self.optional_pattern(p, ty, payload, raw_ty, keyword, bound);
         }
@@ -1317,7 +1317,7 @@ impl Checker<'_> {
         span: Span,
         use_span: Span,
     ) -> Result<Option<Type>, Reported> {
-        let ty = self.table.resolve(ty);
+        let ty = self.resolved(ty);
         if type_meets(through.params.len(), through.ty, ty) {
             return Ok(Some(ty));
         }
@@ -1330,7 +1330,7 @@ impl Checker<'_> {
         let resolved = through.ty.subst(&fresh);
         if self.unify_use(ty, resolved, use_span).is_ok() {
             let _ = self.use_checks(&through.checks, TypeArgs::intern(&fresh), span);
-            return Ok(Some(self.table.resolve(ty)));
+            return Ok(Some(self.resolved(ty)));
         }
         if let Some(reported) =
             self.try_report_use_conflict(use_span, None, raw_ty.or(Some(ty)), resolved, ty)

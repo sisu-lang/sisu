@@ -84,11 +84,9 @@ impl Checker<'_> {
         }
         // A failed operand keeps its type for the checks below, as a valid one does.
         match &mut checked {
-            Ok(value) => value.ty = self.normalize_concrete(self.table.resolve(value.ty)),
+            Ok(value) => value.ty = self.resolved(value.ty),
             Err(failed) => {
-                failed.ty = failed
-                    .ty
-                    .map(|ty| self.normalize_concrete(self.table.resolve(ty)));
+                failed.ty = failed.ty.map(|ty| self.resolved(ty));
             }
         }
         if let Some(ty) = type_of(&checked)
@@ -733,7 +731,7 @@ impl Checker<'_> {
             }
         }
         let own: Vec<Option<Type>> = (checked.iter())
-            .map(|c| type_of(c).map(|ty| self.normalize_concrete(self.table.resolve(ty))))
+            .map(|c| type_of(c).map(|ty| self.resolved(ty)))
             .map(|ty| ty.filter(|ty| !ty.holds_infer()))
             .collect();
         // An untyped operand is left out of the join. The others join, so that a nested join in

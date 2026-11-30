@@ -855,7 +855,7 @@ impl Checker<'_> {
         }
         let mut defaulted: Option<(Type, Type)> = None;
         loop {
-            let receiver_ty = type_of(&receiver).map(|ty| self.table.resolve(ty));
+            let receiver_ty = type_of(&receiver).map(|ty| self.resolved(ty));
             let open = receiver_ty.is_some_and(Type::holds_infer);
             if !open {
                 let op = self.generated_operator(

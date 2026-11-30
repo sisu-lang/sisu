@@ -6486,7 +6486,17 @@ impl Checker<'_> {
     /// scrutinee (see `value_ahead`), else now.
     pub(super) fn value_kept(&mut self, e: &ast::Expr, use_: Use) -> Checked {
         match self.kept(e.span, false) {
-            Some((_, Ahead::Receiver(checked))) => checked,
+            Some((_, Ahead::Receiver(mut checked))) => {
+                match &mut checked {
+                    Ok(expr) => expr.ty = self.resolved(expr.ty),
+                    Err(poisoned) => {
+                        if let Some(ty) = &mut poisoned.ty {
+                            *ty = self.resolved(*ty);
+                        }
+                    }
+                }
+                checked
+            }
             _ => self.value_as(e, use_),
         }
     }

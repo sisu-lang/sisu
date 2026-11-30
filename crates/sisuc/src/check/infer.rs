@@ -101,6 +101,63 @@ pub(super) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
     }
 }
 
+/// Interns a nominal type from its head and type arguments.
+pub(super) fn intern_nominal(head: Nominal, args: TypeArgs) -> Type {
+    match head {
+        Nominal::Struct(id) => Type::intern(TypeKind::Struct(id, args)),
+        Nominal::Enum(id) => Type::intern(TypeKind::Enum(id, args)),
+        Nominal::Class(id) => Type::intern(TypeKind::Class(id, args)),
+        Nominal::Any(id) => Type::intern(TypeKind::Any(id, args)),
+    }
+}
+
+/// Strips every `Optional` layer in `ty`, recursively across compound and nominal types.
+pub(super) fn strip_optionals(ty: Type, memo: &mut FxHashMap<Type, Type>) -> Type {
+    if let Some(&cached) = memo.get(&ty) {
+        return cached;
+    }
+    let out = ensure_stack(|| match ty.kind() {
+        TypeKind::Optional(inner) => strip_optionals(inner, memo),
+        TypeKind::Array(element) => Type::array(strip_optionals(element, memo)),
+        TypeKind::Assoc(base, interface, args, k) => {
+            let args: Vec<_> = args
+                .get()
+                .iter()
+                .map(|&a| strip_optionals(a, memo))
+                .collect();
+            Type::intern(TypeKind::Assoc(
+                strip_optionals(base, memo),
+                interface,
+                TypeArgs::intern(&args),
+                k,
+            ))
+        }
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            let Some((head, args)) = nominal(ty) else {
+                unreachable!("nominal should match Struct, Enum, Class, and Any");
+            };
+            let args: Vec<_> = args
+                .get()
+                .iter()
+                .map(|&a| strip_optionals(a, memo))
+                .collect();
+            intern_nominal(head, TypeArgs::intern(&args))
+        }
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Param(..)
+        | TypeKind::Infer(_) => ty,
+    });
+    memo.insert(ty, out);
+    out
+}
+
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub(crate) fn test_infer_type(id: u32) -> Type {
@@ -833,10 +890,19 @@ impl Table {
         self.record(Undo::Held { at });
     }
 
-    /// The held arguments whose types are known now, taken out of the list. With `within`, only
-    /// the ones held inside that span. A join checks its members just before it, so those are the
-    /// last ones in the list. The walk stops at the first one outside the span.
-    pub(super) fn take_held(&mut self, within: Option<Span>) -> Vec<HeldArgument> {
+    /// Whether no held argument remains unplaced in the table.
+    pub(super) fn held_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+
+    /// The held arguments whose resolved type `ready` accepts, taken out of the list with each
+    /// entry's `want` updated to the returned type. With `within`, only entries inside that span.
+    /// A join checks its members just before it, so those are the last entries in the list.
+    pub(super) fn take_held_ready(
+        &mut self,
+        within: Option<Span>,
+        mut ready: impl FnMut(&Self, Type) -> Option<Type>,
+    ) -> Vec<HeldArgument> {
         let inside = |held: &HeldArgument| {
             within.is_none_or(|span| span.start() <= held.at.start() && held.at.end() <= span.end())
         };
@@ -844,9 +910,19 @@ impl Table {
         if from == self.held.len() {
             return Vec::new();
         }
-        let (known, open) = (self.held.split_off(from).into_iter())
-            .partition(|held| !self.resolve(held.want).holds_infer());
-        self.held.extend::<Vec<HeldArgument>>(open);
+        let mut known = Vec::new();
+        let mut open = Vec::new();
+        let candidates = self.held.split_off(from);
+        for mut held in candidates {
+            let resolved = self.resolve(held.want);
+            if let Some(want) = ready(self, resolved) {
+                held.want = want;
+                known.push(held);
+            } else {
+                open.push(held);
+            }
+        }
+        self.held.extend(open);
         known
     }
 

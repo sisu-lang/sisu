@@ -1792,16 +1792,11 @@ impl<'src> Checker<'src> {
             self.diagnostics.error(d);
         }
         // A held argument that no join put back goes back in place now.
-        self.settle_held(None, &mut |at, value| {
+        self.settle_held(join::HeldPass::Final, &mut |at, value| {
             result.each_root_mut(&mut |e| {
                 join::put_back(e, at, value, true);
             });
         });
-        let left = self.table.take_held(None);
-        debug_assert!(
-            left.is_empty() || !result.is_ok() || self.diagnostics.errors() > errors,
-            "each held argument with a type should be put back in its call"
-        );
         self.report_held_conflicts();
         self.report_left_waiting();
         // Report one E0050 per waiting call whose local parameter never settled before
@@ -1866,6 +1861,10 @@ impl<'src> Checker<'src> {
                 "no inference variable should be left in a program that reported no error"
             );
         }
+        debug_assert!(
+            table.held_empty() || !result.is_ok() || self.diagnostics.errors() > errors,
+            "each held argument with a type should be put back in its call"
+        );
         self.flush_use_conflicts();
         self.table_state = outer_state;
         result
@@ -3020,8 +3019,7 @@ impl Checker<'_> {
             }
             if let Some(want) = ret
                 && let TypeKind::Optional(payload) = want.kind()
-                && block_type(&body).map(|ty| c.normalize_concrete(c.table.resolve(ty)))
-                    == Some(payload)
+                && block_type(&body).map(|ty| c.resolved(ty)) == Some(payload)
             {
                 // A `unit` body is a value of a `unit?` function only when it ends in one: a
                 // valueless `if` is E0043, and an empty body or an `if` without an `else` gets
@@ -3053,9 +3051,7 @@ impl Checker<'_> {
                 .ok()
                 .and_then(|b| b.value.as_deref())
                 .and_then(|v| c.raw_expr_type(v));
-            let got = block_type(&body)
-                .or(misfit)
-                .map(|ty| c.normalize_concrete(c.table.resolve(ty)));
+            let got = block_type(&body).or(misfit).map(|ty| c.resolved(ty));
             match (ret, got) {
                 (Some(want), Some(got))
                     if want != Type::UNIT && got != Type::NEVER && got != want =>
@@ -3092,6 +3088,14 @@ impl Checker<'_> {
                 }
                 _ => {}
             }
+            // Settle remaining held arguments while `c.body.locals` is still live for diagnostics.
+            c.settle_held(join::HeldPass::Final, &mut |at, value| {
+                if let Ok(done) = &mut body {
+                    done.each_expr_mut(&mut |e| {
+                        join::put_back(e, at, value, true);
+                    });
+                }
+            });
             (params, body, misfit)
         });
         let locals = state.locals;

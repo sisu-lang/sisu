@@ -1866,6 +1866,10 @@ interface EqAny<T: Eq> {
     fn val(self) -> T
 }
 type OptEqAny<T> = (any EqAny<T>)?
+interface EqAny2<T: Eq, U> {
+    fn val(self) -> T
+}
+type EA2<T> = AnyChoice<T, any EqAny2<T, i64>>
 
 interface Bi<A, B: Mark> {
     fn get(self) -> A
@@ -1929,6 +1933,11 @@ fn open_form_bounded_alias_joins_should_succeed() {
             "PE<i64?, PVal>.V before PEF.V",
             "let x = [PE<i64?, PVal>.V(None, PVal()), PEF.V(1, PVal())]",
             "[PE<i64?, PVal>]",
+        ),
+        (
+            "open enum alias EA2 widens integer literal over 2-param any",
+            "let x = [EA2.Val(1), EA2.Val(None)]",
+            "[AnyChoice<i64?, any EqAny2<i64?, i64>>]",
         ),
         (
             "PEF.V, PEF.Nope, and PE<i64?, PVal>.V",
@@ -2764,11 +2773,14 @@ enum Kind {
 fn mk_two<T: Has>() -> Two<T, T.Item> {
     Two(a: None, b: None)
 }
+fn item_opt<T: Has>(_x: T?) -> T.Item? {
+    None
+}
 ";
     for (row, body) in [
         (
             "push settles TwoItem then safe method len",
-            "let mut x = [TwoItem(a: None, b: None)]\n    x.push(TwoItem(a: Some(Wrap(v: \"q\")), b: Some(\"abc\")))\n    print(x[1].b?.len())",
+            "let mut x = [TwoItem(a: None, b: None)]\n    x.push(TwoItem(a: Some(Wrap(v: \"q\")), b: Some(\"abc\")))\n    print(x[1].b?.len() ?? 0)",
         ),
         (
             "coalesced Wrap<string>.Item method len",
@@ -2796,11 +2808,15 @@ fn mk_two<T: Has>() -> Two<T, T.Item> {
         ),
         (
             "plain generic mk_two settled then safe method len",
-            "let p = mk_two()\n    let _q: Two<Wrap<string>, string> = p\n    print(p.b?.len())",
+            "let p = mk_two()\n    let _q: Two<Wrap<string>, string> = p\n    print(p.b?.len() ?? 0)",
         ),
         (
-            "plain generic item_of settled then safe method len",
-            "let x = None\n    let i = item_of(x)\n    let _s: Wrap<string>? = x\n    print(i?.len())",
+            "plain generic item_of settled then method len",
+            "let x = None\n    let i = item_of(x)\n    let _s: Wrap<string>? = x\n    print(i.len())",
+        ),
+        (
+            "plain generic item_opt settled then safe method len",
+            "let x = None\n    let i = item_opt(x)\n    let _s: Wrap<string>? = x\n    print(i?.len() ?? 0)",
         ),
     ] {
         let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}{extra_decls}fn main() {{\n    {body}\n}}\n");

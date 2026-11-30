@@ -12,7 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 mod join_report;
 
 use super::any::Conversion;
-use super::infer::{Nominal, Table, nominal};
+use super::infer::{Table, intern_nominal, nominal, strip_optionals};
 use super::reports::{Held, Reported};
 use super::{Checked, Checker, Expectation, Poisoned, WaitKey, as_optional, is_failed_some};
 use crate::conformance::ensure_stack;
@@ -286,7 +286,7 @@ impl Checker<'_> {
                         let at = bringer.unwrap_or_else(|| member_value_span(member));
                         self.settle_member(member, target, fixed == Some(i), at);
                     }
-                    self.settle_held(Some(site.heading.whole), &mut |at, value| {
+                    self.settle_held(HeldPass::Join(site.heading.whole), &mut |at, value| {
                         for member in members.iter_mut() {
                             if let Ok(e) = &mut *member.value
                                 && put_back(e, at, value, false)
@@ -387,54 +387,104 @@ impl Checker<'_> {
             (Err(Poisoned::untyped(reported)), taken)
         }
     }
+}
 
-    /// Each held argument whose type is known now, met with that type and given to `put`, which
-    /// puts it back in its call. With `within`, only the ones held inside that span, the members
-    /// of a join (see `Table::take_held`). One that `put` leaves is held again, for a join around
-    /// it or the end of the function (see `Checker::with_table`).
+/// Whether `settle_held` runs after a join or at the end of a function or constant body.
+#[derive(Clone, Copy)]
+pub(super) enum HeldPass {
+    /// Inside one join, keeping `Kind::Int` variables open until a later use or `Final`.
+    Join(Span),
+    /// At the end of a body, defaulting remaining `Kind::Int` variables so no placeholder stays.
+    Final,
+}
+
+impl Checker<'_> {
+    /// Each held argument whose type is ready now, met with that type and given to `put`, which
+    /// puts it back in its call. `HeldPass::Join(within)` takes only entries inside `within`;
+    /// `HeldPass::Final` takes all remaining ready or defaultable entries. One that `put` leaves
+    /// is held again after the pass so an outer join or the end of the body receives it.
     pub(super) fn settle_held(
         &mut self,
-        within: Option<Span>,
+        pass: HeldPass,
         put: &mut dyn FnMut(Span, &mut Option<tir::Expr>),
     ) {
-        for super::infer::HeldArgument {
-            at,
-            want,
-            mut value,
-        } in self.table.take_held(within)
-        {
-            let want = self.table.resolve(want);
-            let want = if want.has_assoc() {
-                let Some(normalized) = self.normalize(want) else {
+        let within = match pass {
+            HeldPass::Join(span) => Some(span),
+            HeldPass::Final => None,
+        };
+        let mut unplaced = Vec::new();
+        loop {
+            let conformances = &self.conformances;
+            let loops = &self.loops;
+            let batch = self.table.take_held_ready(within, |table, resolved| {
+                let candidate = match pass {
+                    HeldPass::Join(_) => resolved,
+                    HeldPass::Final => {
+                        let normal = if resolved.has_assoc() {
+                            super::assoc::normalize_unify_with(conformances, loops, resolved)
+                                .unwrap_or(resolved)
+                        } else {
+                            resolved
+                        };
+                        if normal.holds_infer() {
+                            table.default_open(normal)
+                        } else {
+                            normal
+                        }
+                    }
+                };
+                if candidate.holds_infer() {
+                    return None;
+                }
+                if candidate.has_assoc() {
+                    super::assoc::normalize_unify_with(conformances, loops, candidate)
+                } else {
+                    Some(candidate)
+                }
+            });
+            if batch.is_empty() {
+                break;
+            }
+            for super::infer::HeldArgument {
+                at,
+                want,
+                mut value,
+            } in batch
+            {
+                let heading = Heading {
+                    head: at,
+                    whole: at,
+                    returns: None,
+                };
+                let mut member = [JoinMember {
+                    value: &mut value,
+                    at: Place::Whole,
+                    label: at,
+                }];
+                let required = Expectation::Required(want, super::Origin::None);
+                // A value that does not take `want` reports here, and its call keeps the `None`.
+                // One member under a required type has no conflict, so the form names nothing:
+                // each form gives the same report, and `Loop` is one with no fields.
+                if self
+                    .join_form(JoinForm::Loop, heading, &mut member, required, None)
+                    .is_err()
+                {
+                    continue;
+                }
+                let Ok(value) = value else {
                     continue;
                 };
-                normalized
-            } else {
-                want
-            };
-            let heading = Heading {
-                head: at,
-                whole: at,
-                returns: None,
-            };
-            let mut member = [JoinMember {
-                value: &mut value,
-                at: Place::Whole,
-                label: at,
-            }];
-            let required = Expectation::Required(want, super::Origin::None);
-            // A value that does not take `want` is reported here, and its call keeps the `None`.
-            // One member under a required type has no conflict, so the form names nothing: each
-            // form gives the same report, and `Loop` is one with no fields.
-            let _ = self.join_form(JoinForm::Loop, heading, &mut member, required, None);
-            let Ok(value) = value else {
-                continue;
-            };
-            let mut value = Some(value);
-            put(at, &mut value);
-            if let Some(value) = value {
-                self.table.hold(at, want, Ok(value));
+                let mut value = Some(value);
+                put(at, &mut value);
+                if let Some(value) = value
+                    && matches!(pass, HeldPass::Join(_))
+                {
+                    unplaced.push((at, want, value));
+                }
             }
+        }
+        for (at, want, value) in unplaced {
+            self.table.hold(at, want, Ok(value));
         }
     }
 
@@ -876,8 +926,14 @@ impl Checker<'_> {
         skeleton: Type,
         add: &mut impl FnMut(Type),
     ) {
-        let mut grouped: FxHashMap<Type, Vec<Type>> = FxHashMap::default();
+        #[derive(Default)]
+        struct SeedBucket {
+            closed: FxHashMap<Type, Type>,
+            open: Vec<Type>,
+        }
+        let mut grouped: FxHashMap<Type, SeedBucket> = FxHashMap::default();
         let mut key_memo = FxHashMap::default();
+        let mut strip_memo = FxHashMap::default();
         let mut fill_memo = FxHashMap::default();
         for around in arounds {
             let resolved = self.table.resolve(around);
@@ -886,8 +942,20 @@ impl Checker<'_> {
             }
             let key = any_seed_key_memo(resolved, &mut key_memo);
             let bucket = grouped.entry(key).or_default();
+            if !resolved.holds_infer() {
+                // Two closed seeds merge only when identical up to `?` layers.
+                let closed_key = strip_optionals(resolved, &mut strip_memo);
+                if let Some(existing) = bucket.closed.get_mut(&closed_key) {
+                    if let Some(merged) = self.merge(*existing, resolved) {
+                        *existing = merged;
+                    }
+                } else {
+                    bucket.closed.insert(closed_key, resolved);
+                }
+                continue;
+            }
             let mut merged_into = false;
-            for existing in bucket.iter_mut() {
+            for existing in &mut bucket.open {
                 if let Some(merged) = self.merge(*existing, resolved) {
                     *existing = merged;
                     merged_into = true;
@@ -895,12 +963,14 @@ impl Checker<'_> {
                 }
             }
             if !merged_into {
-                bucket.push(resolved);
+                bucket.open.push(resolved);
             }
         }
-        for seed in grouped.into_values().flatten() {
-            if let Some(filled) = self.fill_clash_memo(seed, skeleton, &mut fill_memo) {
-                add(filled);
+        for bucket in grouped.into_values() {
+            for seed in bucket.closed.into_values().chain(bucket.open) {
+                if let Some(filled) = self.fill_clash_memo(seed, skeleton, &mut fill_memo) {
+                    add(filled);
+                }
             }
         }
     }
@@ -2156,15 +2226,6 @@ enum WrapWaitMode {
 }
 
 /// Interns `head` with `args` back into a `Type`.
-fn intern_nominal(head: Nominal, args: TypeArgs) -> Type {
-    match head {
-        Nominal::Struct(id) => Type::intern(TypeKind::Struct(id, args)),
-        Nominal::Enum(id) => Type::intern(TypeKind::Enum(id, args)),
-        Nominal::Class(id) => Type::intern(TypeKind::Class(id, args)),
-        Nominal::Any(id) => Type::intern(TypeKind::Any(id, args)),
-    }
-}
-
 /// Sentinel type marking a clash position in `merge_skeleton` and `fill_clash`.
 fn clash() -> Type {
     Type::intern(TypeKind::Param(Symbol::intern(""), HOLE_INDEX))

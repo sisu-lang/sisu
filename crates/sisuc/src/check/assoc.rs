@@ -106,6 +106,11 @@ impl Checker<'_> {
         }
     }
 
+    /// Resolves inference variables in `ty` and normalizes any concrete associated type.
+    pub(super) fn resolved(&self, ty: Type) -> Type {
+        self.normalize_concrete(self.table.resolve(ty))
+    }
+
     /// `normalize_concrete` across each type argument in `args`.
     pub(super) fn normalize_concrete_args(&self, args: TypeArgs) -> TypeArgs {
         if args.has_assoc() && !args.holds_infer() {
