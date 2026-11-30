@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 
 use super::array::{innermost, must_unwrap};
 use super::call::{Dot, takes_range};
-use super::expr::{if_some, local, no_member, path};
+use super::expr::{if_some, local, no_member, no_member_suggested, path};
 use super::extend::{holder_of, method_holder};
 use super::generic::{Site, named_params};
 use super::place::{Change, first_safe, is_struct};
@@ -257,6 +257,17 @@ impl Checker<'_> {
             call: matches!(access, Access::Read).then_some(safe),
         };
         let shown_ty = self.table.default_open(ty);
+        let own_method = |this: &mut Self, found: Declared<tir::FuncId>| {
+            this.stamp_mutating_method(ty, receiver, name.name);
+            match found {
+                Declared::Known(func) => {
+                    let no_arguments = this.signatures[func.0].params.is_empty();
+                    Ok(method(this.type_name(shown_ty), no_arguments).into())
+                }
+                // Its own error is reported, and what it held is unknown.
+                Declared::Poisoned(reported) => Err(reported),
+            }
+        };
         let d = match ty.kind() {
             TypeKind::Class(..) | TypeKind::Struct(..) => {
                 let (owner, info) = match ty.kind() {
@@ -267,32 +278,24 @@ impl Checker<'_> {
                 if let Some(index) = info.field(name.name) {
                     return Ok((owner, index, self.field_type(ty, index)));
                 }
-                match self.own_method(ty, name.name) {
-                    Some(Declared::Known(func)) => {
-                        let no_arguments = self.signatures[func.0].params.is_empty();
-                        method(self.type_name(shown_ty), no_arguments).into()
-                    }
-                    // Its own error is reported, and what it held is unknown.
-                    Some(Declared::Poisoned(reported)) => return Err(reported),
-                    None => {
-                        let fields = info.fields.iter().map(|f| f.name.name.as_str());
-                        no_member(Definition::Field, self.type_name(shown_ty), name, fields)
-                    }
+                if let Some(found) = self.own_method(ty, name.name) {
+                    own_method(self, found)?
+                } else {
+                    let fields = info.fields.iter().map(|f| f.name.name.as_str());
+                    no_member(Definition::Field, self.type_name(shown_ty), name, fields)
                 }
             }
-            TypeKind::Enum(..) => match self.own_method(ty, name.name) {
-                Some(Declared::Known(func)) => {
-                    let no_arguments = self.signatures[func.0].params.is_empty();
-                    method(self.type_name(shown_ty), no_arguments).into()
+            TypeKind::Enum(..) => {
+                if let Some(found) = self.own_method(ty, name.name) {
+                    own_method(self, found)?
+                } else {
+                    DiagnosticKind::EnumField {
+                        enum_name: self.type_name(shown_ty),
+                        at: name.span,
+                    }
+                    .into()
                 }
-                // Its own error is reported.
-                Some(Declared::Poisoned(reported)) => return Err(reported),
-                None => DiagnosticKind::EnumField {
-                    enum_name: self.type_name(shown_ty),
-                    at: name.span,
-                }
-                .into(),
-            },
+            }
             TypeKind::Array(_) if name.name.as_str() == "len" => {
                 method(self.type_name(shown_ty), true).into()
             }
@@ -473,6 +476,26 @@ impl Checker<'_> {
             && (self.candidates.iter()).all(|&(func, ..)| self.signatures[func.0].self_mut)
     }
 
+    /// Whether `method` on `ty` takes `mut self`, mutates an array (`push`), or is a broken method
+    /// of a struct or an enum that may take `mut self`.
+    pub(super) fn method_may_mutate(&mut self, ty: Type, method: Symbol) -> bool {
+        if matches!(ty.kind(), TypeKind::Array(_)) {
+            return method.as_str() == "push";
+        }
+        if !matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..)) {
+            return false;
+        }
+        self.finds_mut_self(ty, method)
+            || matches!(self.own_method(ty, method), Some(Declared::Poisoned(_)))
+    }
+
+    /// Stamps the root of `receiver` when `method` on `ty` may mutate it.
+    pub(super) fn stamp_mutating_method(&mut self, ty: Type, receiver: &ast::Expr, method: Symbol) {
+        if self.method_may_mutate(ty, method) {
+            self.reassign_chain_root(receiver);
+        }
+    }
+
     /// Whether `ty` is a class or a struct type whose field `name` has an array type or an
     /// optional array type. Then a `push` onto it writes.
     fn field_is_array(&self, ty: Type, name: Symbol) -> bool {
@@ -564,8 +587,8 @@ impl Checker<'_> {
         value: &Checked,
         site: Site<'_>,
         (span, nullary): (Span, bool),
-    ) -> Result<Found, Reported> {
-        let ty = known_type(value)?;
+    ) -> Result<Found, (Reported, Option<Symbol>)> {
+        let ty = known_type(value).map_err(|reported| (reported, None))?;
         let name = site.name;
         let mut masked = None;
         match self.own_method(ty, name.name) {
@@ -575,7 +598,7 @@ impl Checker<'_> {
             // A conformance that applies answers the call instead.
             Some(Declared::Known(func)) => masked = Some(func),
             // Its own error is reported; the caller checks the arguments.
-            Some(Declared::Poisoned(reported)) => return Err(reported),
+            Some(Declared::Poisoned(reported)) => return Err((reported, None)),
             None => {}
         }
         self.conforming_methods(ty, name.name);
@@ -603,11 +626,17 @@ impl Checker<'_> {
                 if let Some(func) = masked {
                     let at = (self.signatures[func.0].extension)
                         .expect("a method whose block bounds fail should have a block");
-                    return Err(self.report_block_bound(at, ty, span, name.name.as_str()));
+                    return Err((
+                        self.report_block_bound(at, ty, span, name.name.as_str()),
+                        None,
+                    ));
                 }
                 // A block covered the receiver, and its bounds fail: the type argument is wrong.
                 if let Some((at, _)) = self.failed_block {
-                    return Err(self.report_block_bound(at, ty, span, name.name.as_str()));
+                    return Err((
+                        self.report_block_bound(at, ty, span, name.name.as_str()),
+                        None,
+                    ));
                 }
             }
             [(func, ..)] => return Ok(Found::Func(func)),
@@ -616,24 +645,36 @@ impl Checker<'_> {
                 let candidates = std::mem::take(&mut self.candidates);
                 let picked = self.pick_conforming(ty, site, span, &candidates);
                 self.candidates = candidates;
-                return picked.map(Found::Func);
+                return picked.map(Found::Func).map_err(|reported| (reported, None));
             }
         }
         // A broken block may have given the type the method.
         if let Some(reported) = self.broken_block(ty) {
-            return Err(reported);
+            return Err((reported, None));
         }
         // The duplicate conformance of the block is reported.
         if self.in_duplicate_block(ty, name.name) {
             let failed = value.as_ref().err().map(Poisoned::reported);
-            return Err(failed.unwrap_or_else(|| self.proof(name.span))); // proof: declaration
+            return Err((failed.unwrap_or_else(|| self.proof(name.span)), None)); // proof: declaration
         }
         // A rejected block may have given any type the method.
         if let Some(&reported) = self.rejected_methods.get(&name.name) {
-            return Err(reported);
+            return Err((reported, None));
         }
+        Err(self.missing_method(ty, site, nullary))
+    }
+
+    /// Reports that `ty` has no method `site.name`, returning its proof and the suggested method
+    /// name on a struct or an enum when one qualifies.
+    fn missing_method(
+        &mut self,
+        ty: Type,
+        site: Site<'_>,
+        nullary: bool,
+    ) -> (Reported, Option<Symbol>) {
+        let name = site.name;
         // A class and a struct name a field that a call writes as a method alike.
-        let in_fields = |info: &ClassInfo| {
+        let in_fields = |info: &ClassInfo, allow_suggest: bool| {
             if info.field(name.name).is_some() {
                 // The fix is safe only while no field holds a function: function types are
                 // pending (`docs/reference/closures.md`).
@@ -641,40 +682,51 @@ impl Checker<'_> {
                     .parens
                     .filter(|_| nullary)
                     .map(|parens| Span::new(name.span.end(), parens.end()));
-                DiagnosticKind::FieldNotMethod {
-                    name: name.name.to_string(),
-                    owner: self.type_name(ty),
-                    at: name.span,
-                    parens,
-                }
-                .into()
+                (
+                    DiagnosticKind::FieldNotMethod {
+                        name: name.name.to_string(),
+                        owner: self.type_name(ty),
+                        at: name.span,
+                        parens,
+                    }
+                    .into(),
+                    None,
+                )
             } else {
                 let methods = info.methods.keys().map(|method| method.as_str());
-                no_member(Definition::Method, self.type_name(ty), name, methods)
+                let (d, suggested) =
+                    no_member_suggested(Definition::Method, self.type_name(ty), name, methods);
+                (d, allow_suggest.then_some(suggested).flatten())
             }
         };
-        let d = match ty.kind() {
-            TypeKind::Class(class, _) => in_fields(&self.classes[class.0]),
-            TypeKind::Struct(id, _) => in_fields(&self.structs[id.0]),
+        let (d, suggested) = match ty.kind() {
+            TypeKind::Class(class, _) => in_fields(&self.classes[class.0], false),
+            TypeKind::Struct(id, _) => in_fields(&self.structs[id.0], true),
             TypeKind::Enum(id, _) => {
                 let info = &self.enums[id.0];
                 if info.index.contains_key(&name.name) {
-                    DiagnosticKind::MemberKind {
-                        name: name.name.to_string(),
-                        type_name: self.type_name(ty),
-                        method: false,
-                        at: name.span,
-                        receiver: None,
-                    }
-                    .into()
+                    (
+                        DiagnosticKind::MemberKind {
+                            name: name.name.to_string(),
+                            type_name: self.type_name(ty),
+                            method: false,
+                            at: name.span,
+                            receiver: None,
+                        }
+                        .into(),
+                        None,
+                    )
                 } else {
                     let methods = info.methods.keys().map(|method| method.as_str());
-                    no_member(Definition::Method, self.type_name(ty), name, methods)
+                    no_member_suggested(Definition::Method, self.type_name(ty), name, methods)
                 }
             }
-            _ => no_member(Definition::Method, self.type_name(ty), name, []),
+            _ => (
+                no_member(Definition::Method, self.type_name(ty), name, []),
+                None,
+            ),
         };
-        Err(self.report_lookup_failure(d, name))
+        (self.report_lookup_failure(d, name), suggested)
     }
 
     /// Reports `d`, the failure to find the method `name`, and records it for E0062 on an

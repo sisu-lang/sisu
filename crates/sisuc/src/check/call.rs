@@ -953,7 +953,8 @@ impl Checker<'_> {
                 {
                     self.read_parked(parked.take(), &receiver, receiver_expr);
                     self.refuse_builtin(receiver_expr, ty, method, args);
-                    let result = self.array_method(span, receiver, ty, method, args);
+                    let result =
+                        self.array_method(span, (receiver, receiver_expr), ty, method, args);
                     if let Some((orig, closed)) = defaulted {
                         if result.is_ok() {
                             let _ = self.unify_use(orig, closed, span);
@@ -1056,8 +1057,8 @@ impl Checker<'_> {
                 Ok(Found::GeneratedDisplay { listed }) => {
                     self.generated_display(span, receiver, site, args, listed)
                 }
-                Err(reported) => {
-                    self.stamp_failed_call(ty, receiver_expr, method.name, args);
+                Err((reported, suggested)) => {
+                    self.stamp_failed_call(ty, receiver_expr, method.name, suggested, args);
                     self.labels(args);
                     self.stray_call(ty, method.name, args);
                     Err(Poisoned::untyped(reported))
@@ -1208,24 +1209,25 @@ impl Checker<'_> {
         self.stamp_mut_params(args, &muts);
     }
 
-    /// Stamps the call `receiver.method(args)` that found no method, where `ty` is the type of
-    /// `receiver`. With no type, `stamp_type_call` stamps it. A broken method of a struct or an
-    /// enum may take `mut self`, so the call stamps the root of its receiver as written.
+    /// Stamps the call `receiver.method(args)` that found no method. `ty` is the receiver's type,
+    /// and `suggested` is the nearest method name. With no type, `stamp_type_call` stamps it.
+    /// A broken method or a suggested `mut self` method may mutate the receiver, so the call
+    /// stamps its root.
     fn stamp_failed_call(
         &mut self,
         ty: Option<Type>,
         receiver: &ast::Expr,
         method: Symbol,
+        suggested: Option<Symbol>,
         args: &[ast::Arg],
     ) {
         let Some(ty) = ty else {
             self.stamp_type_call(receiver, method, args);
             return;
         };
-        if matches!(ty.kind(), TypeKind::Struct(..) | TypeKind::Enum(..))
-            && matches!(self.own_method(ty, method), Some(Declared::Poisoned(_)))
-        {
-            self.reassign_chain_root(receiver);
+        self.stamp_mutating_method(ty, receiver, method);
+        if let Some(suggested) = suggested {
+            self.stamp_mutating_method(ty, receiver, suggested);
         }
     }
 

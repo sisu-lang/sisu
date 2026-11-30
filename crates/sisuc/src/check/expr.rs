@@ -1454,6 +1454,31 @@ pub(super) fn postfix(expr: &ast::Expr) -> bool {
     )
 }
 
+/// "`P` has no field `z`": `owner` is the type's name, `members` are its members of `kind`, and
+/// the symbol is the nearest suggested name when one qualifies.
+pub(super) fn no_member_suggested<'a>(
+    kind: Definition,
+    owner: String,
+    name: &ast::Ident,
+    members: impl IntoIterator<Item = &'a str>,
+) -> (Diagnostic, Option<Symbol>) {
+    let found = suggestion(
+        name.name.as_str(),
+        members.into_iter().map(|member| (member, kind)),
+    );
+    let suggested = found.as_ref().map(|s| Symbol::intern(&s.name));
+    let d = DiagnosticKind::NoMember {
+        owner,
+        kind,
+        name: name.name.to_string(),
+        at: name.span,
+        suggestion: found,
+        add: None,
+    }
+    .into();
+    (d, suggested)
+}
+
 /// "`P` has no field `z`": `owner` is the type's name, and `members` are its members of `kind`.
 pub(super) fn no_member<'a>(
     kind: Definition,
@@ -1461,18 +1486,7 @@ pub(super) fn no_member<'a>(
     name: &ast::Ident,
     members: impl IntoIterator<Item = &'a str>,
 ) -> Diagnostic {
-    DiagnosticKind::NoMember {
-        owner,
-        kind,
-        name: name.name.to_string(),
-        at: name.span,
-        suggestion: suggestion(
-            name.name.as_str(),
-            members.into_iter().map(|member| (member, kind)),
-        ),
-        add: None,
-    }
-    .into()
+    no_member_suggested(kind, owner, name, members).0
 }
 /// The node `kind` makes, of type `ty`. `kind` is the proof of a report when an operand failed;
 /// the node keeps `ty`, which its rule fixes whatever its operands are, unless the rule itself
