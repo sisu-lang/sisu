@@ -5548,3 +5548,161 @@ fn failed_open_let_call_should_still_report_non_result_param_e0050() {
     assert_eq!(errs[1].code(), Code::BindingNotFound);
     assert_eq!(errs[1].span(), span_at(src, 3, 31, "missing"));
 }
+
+#[test]
+fn failed_non_result_param_in_outer_waits_should_not_cascade_e0050() {
+    let failing_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "mut non-place local in open let",
+            "fn f<U>(mut b: U) -> i64 { 1 }\nfn main() {\n    let y = 1\n    let x = f(mut y)\n    let _ = x\n}\n"
+                .to_string(),
+            vec![(Code::MutArgumentNotPlace, (4, 19))],
+        ),
+        (
+            "mut missing binding in open let",
+            "fn f<U>(mut b: U) -> i64 { 1 }\nfn main() {\n    let x = f(mut missing)\n    let _ = x\n}\n"
+                .to_string(),
+            vec![(Code::BindingNotFound, (3, 19))],
+        ),
+        (
+            "mut missing field in open let",
+            "struct S {\n    a: i64\n}\nfn f<U>(mut b: U) -> i64 { 1 }\nfn main() {\n    let mut s = S(a: 1)\n    let x = f(mut s.nope)\n    let _ = x\n}\n"
+                .to_string(),
+            vec![(Code::NoMember, (7, 21))],
+        ),
+        (
+            "mut literal after first param in open let",
+            "fn f<T, U>(a: T, mut b: U) -> T { a }\nfn main() {\n    let x = f(1, mut 1)\n    let _ = x\n}\n"
+                .to_string(),
+            vec![(Code::MutArgumentNotPlace, (3, 22))],
+        ),
+        (
+            "mut non-place local in Member context",
+            "fn f<U>(mut b: U) -> i64 { 1 }\nfn main() {\n    let y = 1\n    let _xs = [f(mut y)]\n}\n"
+                .to_string(),
+            vec![(Code::MutArgumentNotPlace, (4, 22))],
+        ),
+        (
+            "broken parameter type in Member context",
+            "fn bad<U>(_x: NoSuch, _y: U?) -> i64 { 1 }\nfn main() {\n    let _xs = [bad(1, None)]\n}\n"
+                .to_string(),
+            vec![(Code::UnknownType, (1, 15))],
+        ),
+    ];
+    error_rows(&failing_rows);
+}
+
+#[test]
+fn failed_mut_arg_should_still_report_open_non_result_sibling_e0050() {
+    with_prelude();
+    let src = "fn f<T, U, V>(a: T?, mut b: U, c: V?) -> T? { a }\n\
+        fn main() {\n    let mut x = f(None, mut 1, None)\n    x = Some(1)\n}\n";
+    let (_, ds) = checked(src);
+    let errs: Vec<_> = (ds.iter())
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errs.len(), 2, "expected 2 errors, found: {errs:?}");
+    let want_infer: Diagnostic = DiagnosticKind::CannotInferParam {
+        param: "V".to_string(),
+        callee: "f".to_string(),
+        example: "f<..., ..., ...>(...)".to_string(),
+        at: span_at(src, 3, 17, "f"),
+        in_result: false,
+    }
+    .into();
+    assert_eq!(errs[0], &want_infer);
+    assert_eq!(errs[1].code(), Code::MutArgumentNotPlace);
+    assert_eq!(errs[1].span(), span_at(src, 3, 29, "1"));
+}
+
+#[test]
+fn failed_generic_method_on_open_owner_should_poison_only_when_unfixed() {
+    let decls = "struct Pair<T, U> {\n    a: T?\n    b: U?\n}\n\
+        interface Need {\n    fn need(self) -> i64\n}\n\
+        struct NoConform {\n    n: i64\n}\n\
+        struct Box<T> {\n    v: T?\n    \
+            fn zip<U>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }\n    \
+            fn zip_bound<U: Need>(self, x: U?, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: x) }\n    \
+            fn zip_mut<U>(self, mut x: U, _y: f64) -> Pair<T, U> { Pair(a: self.v, b: Some(x)) }\n    \
+            fn keep(self, _y: f64) -> Box<T> { self }\n    \
+            fn tag<U>(self, _x: U?, _y: f64) -> Box<T> { self }\n\
+        }\n";
+    let base = decls.lines().count();
+
+    let failing_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "unwritten own param in return discards result and poisons owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.zip(None, missing)\n    r.a = Some(1)\n    r.b = Some(true)\n    let _ = r\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 3, 29))],
+        ),
+        (
+            "inferred unwritten own param in return discards result and poisons owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.zip(Some(true), missing)\n    r.a = Some(1)\n    let _ = r\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 3, 35))],
+        ),
+        (
+            "unwritten own param in Member context discards result and poisons owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut rs = [b.zip(None, missing)]\n    rs.push(Pair(a: Some(1), b: Some(true)))\n}}\n"
+            ),
+            vec![(Code::BindingNotFound, (base + 3, 31))],
+        ),
+        (
+            "bound-rejected written own param in return discards result and poisons owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.zip_bound<NoConform>(None, missing)\n    let _ = r\n}}\n"
+            ),
+            vec![
+                (Code::NotConform, (base + 3, 29)),
+                (Code::BindingNotFound, (base + 3, 46)),
+            ],
+        ),
+        (
+            "failed mut arg with unfixed own param in return poisons owner",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.zip_mut(mut 1, 1.0)\n    r.a = Some(1)\n    let _ = r\n}}\n"
+            ),
+            vec![(Code::MutArgumentNotPlace, (base + 3, 31))],
+        ),
+    ];
+    error_rows(&failing_rows);
+
+    let unchanged_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "method without own params keeps typed result and owner, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.keep(missing)\n    r.v = Some(1)\n    let _: string? = b.v\n}}\n"
+            ),
+            vec![
+                (Code::BindingNotFound, (base + 3, 24)),
+                (Code::Mismatch, (base + 5, 22)),
+            ],
+        ),
+        (
+            "written own param keeps typed result and owner, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.zip<bool>(None, missing)\n    r.a = Some(1)\n    let _: string? = b.v\n}}\n"
+            ),
+            vec![
+                (Code::BindingNotFound, (base + 3, 35)),
+                (Code::Mismatch, (base + 5, 22)),
+            ],
+        ),
+        (
+            "unwritten own param absent from return keeps owner and reports E0050 on own param, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let b = Box(v: None)\n    let mut r = b.tag(None, missing)\n    r.v = Some(1)\n    let _: string? = b.v\n}}\n"
+            ),
+            vec![
+                (Code::CannotInfer, (base + 3, 19)),
+                (Code::BindingNotFound, (base + 3, 29)),
+                (Code::Mismatch, (base + 5, 22)),
+            ],
+        ),
+    ];
+    error_rows(&unchanged_rows);
+}
