@@ -38,8 +38,7 @@ check/place.rs	<sisuc::check::Checker>::safe_struct_place
 ## Only a place with an operand that exits (`return`, `break` or `continue`) is spilled into a block. The generator writes a literal index in a place.
 check/place.rs	sisuc::check::place::spilled_base
 check/place.rs	sisuc::check::place::spilled_index
-## Only a bounded generic type alias that opens or normalizes in a join reaches these helpers. The generator does not emit bounded generic type aliases. `generic_join_any_and_bounded_alias_should_run.sisu` reaches them.
-check/assoc.rs	sisuc::check::assoc::normalize_unify_with
+## Only a bounded generic type alias that opens in a join reaches these helpers. The generator does not emit bounded generic type aliases. `generic_join_any_and_bounded_alias_should_run.sisu` reaches them.
 check/generic.rs	<sisuc::check::Checker>::check_open_wait
 check/join.rs	<sisuc::check::Checker>::open_wrap_if_needed
 ## Only a multi-depth optional join with nested `any` type arguments reaches this helper. The generator does not emit nested `any` type arguments in multi-depth optional joins. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
