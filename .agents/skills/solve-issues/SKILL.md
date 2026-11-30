@@ -27,15 +27,16 @@ to choose the outside seat. When this table and the table in
 
 ## Scope
 
-A batch fixes what each issue reports, and the cases in the same function.
-Keep each regression that the batch's own change adds, in any function.
-Drop every other finding, except one that gives wrong output, a crash, or a
-false error on a valid program. Also keep a finding, even a nit, that names
+Before Stop 2, design each fix for the root cause, its sibling sites, and a guard against the bug class.
+After Stop 2, keep only the approved scope and each regression that the batch's own change adds, in any function.
+Drop every other review finding outside that scope.
+Keep four exceptions: wrong output, a crash, an accepted invalid program, or a false error on a valid program.
+Also keep a finding, even a nit, that names
 a surviving mutant in the batch's changed code and gives the test that kills
 it. Put that test into the next fix round, before the mutation test (step
 7.2) when it has not run yet. The test itself needs no re-check and no new
 mutation test.
-Ask the user before you file a new issue.
+Ask the user at a stop before you file a new issue or pull in an open one.
 Each review has one round, and one re-check for each blocking finding; no
 third round. When a blocking finding is still open after its re-check, ask
 the user to defer it or to fix it. These rules replace the fix-round rules of `review-sisu`.
@@ -52,8 +53,8 @@ The batch runs for hours, and the context gets compacted. Keep its state in `.sc
 2. Build `sisu` at `origin/main` once for the batch:
    `git -C <repo> show origin/main:.agents/skills/review-sisu/scripts/build_sisu.sh | bash -s -- <repo> ${TMPDIR:-/tmp}/sisu-issues-<batch> origin/main`.
    Use the `sisu` path that it prints. It exports the commit. Do not use `git worktree add` for this build (`CODING_STANDARDS.md`, Reviewing).
-3. When the user names the issues, take those issues and go to step 1.6.
-4. Otherwise, list the open issues: `gh api 'repos/sisu-lang/sisu/issues?state=open&per_page=100' --paginate`, with the sandbox off. Skip each item that has a `pull_request` field.
+3. List the open issues (`gh api 'repos/sisu-lang/sisu/issues?state=open&per_page=100' --paginate`, sandbox off) and skip each item with `pull_request`. When the user names the issues, run step 1.5 on them and keep the open list to spot shared causes.
+4. When the user names no issues, take the open list and filter it with step 1.5.
 5. Leave out each issue that a branch or a pull request fixes, and each issue on hold. Look in these places:
    - the branches: `git branch -a`;
    - the open pull requests: `gh api 'repos/sisu-lang/sisu/pulls?state=open'`;
@@ -67,19 +68,21 @@ The batch runs for hours, and the context gets compacted. Keep its state in `.sc
 
    To close an issue as intended, replace its triage label with `wontfix`. Keep its other labels: `PUT` replaces the whole list. Then close it with `not_planned`.
 7. Each other issue that disagrees with documented behaviour needs a language decision (step 2.4).
+8. Locate the pass or helper of each live bug (`codegraph_explore` or `rg`), without neighbour probes yet.
 
 ### 2. Group them
 
-1. Put issues in one group when their fixes change the same functions. One group is one branch and one pull request.
+1. Put issues in one group when their fixes share a root cause, helper, or invariant, or touch the same functions. One group is one branch and one pull request. List any other open issue that shares that seam as a pull-in candidate for Stop 1.
 2. Order the groups. Two groups that change the same code run one after the other. A group that changes code an open branch changes waits for that branch to merge.
 3. For each group, propose a review flow, with the reason:
    - **Full:** the roles above, and one mutation test for the group, which you run after the last task review (step 7.2). Each large fix round of the final review runs one more (`review-sisu`, `final-diff.md`).
    - **Light:** `opus-medium` for each task and for the final review. `make test` and `make coverage` only; no mutation test.
-4. For each language decision, write the options and their costs. Post them on the issue, as in step 3.8.
+4. For each language decision, write the options and their costs. Post them on the issue, as in step 3.9.
 
 **Stop 1.** Show these in the reply text, in one message:
 
 - the groups, their order, and the review flow of each group;
+- each pull-in candidate from the open list;
 - the issues left out, and the issues closed;
 - each language decision, with its risk and a short Sisu example.
 
@@ -103,19 +106,24 @@ again (step 1.2) and write the new path in the ledger. For each issue of the
 group:
 
 1. Reproduce it with the `origin/main` build.
-2. Find the cause in the code: the function, the line, and why it gives this output.
-3. List the neighbouring cases in the same function (Scope): the same rule in each position the language allows it. Take the values and the positions from `crates/sisuc/tests/form_matrix.txt`, and add there each new one that you find. Probe each case. Keep the probes in the ledger folder.
-4. A new bug can have the same cause. Then it joins the group, and the pull request names it.
-5. A new bug can have a different cause. Then ask the user whether to file a new issue (`docs/agents/issue-tracker.md`). Keep it out of the group.
-6. Fix the cause in the shared code, so that all the cases are right. Rank the options as ADR 0006 does: correctness, simplicity, readability, performance.
-7. Check each claim that will go into a brief:
+2. Find the broken invariant in the code: the owner module, the function, the line, and why it fails.
+3. Grep every sibling site across the compiler that states or calls the same rule, not only one function. Probe each sibling site and each position in `crates/sisuc/tests/form_matrix.txt`. Add each new form or position to `form_matrix.txt`, and keep the probes in the ledger folder.
+4. Step back before you choose the fix:
+   - Read `docs/register.md`. Never fight an unbuilt ruling or rewrite code owned by a scheduled milestone; ask at Stop 2 instead.
+   - Check whether an unowned `Debt` row (`No plan owns it yet`) or another open issue shares this cause. Check each candidate open issue against step 1.5 first.
+   - Choose a structural guard that stops the bug class. Good guards are one owner helper, a stricter type, an exhaustive `match`, a `debug_assert!`, or a `form_matrix.txt` form. Performance and feature fixes also use a step counter, a scaling shape, or a generator rule.
+5. A bug from probing or the open list with the same cause can join the group at Stop 2. Keep a bug with a different cause out of the group. Ask at Stop 2 whether to file an issue for it (`docs/agents/issue-tracker.md`).
+6. Rank designs by ADR 0006: correctness, simplicity, readability, performance. Good ambition deletes duplicated rules and gives one invariant one owner. Bad ambition adds uncalled layers, flags, or cleanups in unrelated code: drop it.
+7. Keep one pull request reviewable, and within the 300-mutant cap when practical. A structural fix can need an ADR, span passes, or outgrow one pull request. Then give three choices at Stop 2: hold for a spec, split a prep pull request first, or land a sound narrow fix and record the debt. For a subtle one-PR structural fix, run or offer a `review-sisu` spec review on `<group>-rootcause.md` before step 4.
+8. Check each claim that will go into a brief:
    - **Diagnostic text.** Write the full output for a probe with user names: a type parameter `U`, a class `Node`. The text names only what the user wrote. A diagnostic has a message, a label, secondary labels, a help and fixes. It has no note. For each fix, write its message, its edit, and safe or unsafe. Apply each fix by hand. The result must pass `sisu check`.
    - **Cost.** Each new walk is linear in the program (`CODING_STANDARDS.md`, Performance). State its worst input. Name the step counter that guards it.
    - **Names.** Each function, file and line in the brief exists at `origin/main`.
    - **Readers.** When a fix changes what a field or helper stores or returns, grep every reader. Add each reader's probe to the brief's `Neighbours` table with today's output and the wanted output.
-8. A fix can have more than one good design. Then write the options with their costs. Post them on the issue under `## Options`. After the user chooses, edit the comment to name the choice. Post nothing on an issue that has no options.
+   - **Register.** Update `docs/register.md` in the fix commit when the fix pays a debt row or changes a tracked field count (`crates/sisuc/tests/architecture.rs`).
+9. Prepare both the local fix and the structural fix for Stop 2 when real cost or risk trade-offs exist. State the sibling sites, open issues, and `docs/register.md` rows that the structural fix closes. Also state its size and risk. Recommend the structural fix when it stays simple and reviewable in one pull request. Post `## Options` on GitHub only for an open language or public design choice, never for a broken plaster fix.
 
-**Stop 2.** Write the plain-English comprehension guide (`docs/agents/issue-comprehension-guide.md`) before Stop 2. Show, for each issue: the cause, the fix, its cost, and the options when there are some. Ask with `AskUserQuestion`, as at Stop 1.
+**Stop 2.** Write the plain-English comprehension guide (`docs/agents/issue-comprehension-guide.md`) before Stop 2. Show, for each issue or shared cause: the broken invariant, the sibling sites, the guard, and the cost. Also show any pull-in, any `docs/register.md` change, and the options when real trade-offs exist. When Stop 2 widens a `light` group across files, switch it to `full` and choose the outside seat. Ask with `AskUserQuestion`, as at Stop 1.
 
 ### 4. Write the briefs
 
@@ -144,7 +152,7 @@ Do this once for each group. On resume, use the worktree in the ledger.
    - **DONE_WITH_CONCERNS:** check each concern, then commit the work.
 
    Before you commit, stop each executor background job, apply each saved patch in order as the user's git identity, and verify a clean `git status`. For patch-apply commands and `scripts/test_*.py` red-at-base checks, see [edge-cases.md](edge-cases.md) (Committing executor patches; Script tests).
-5. Run `(cd <worktree> && nice -n 19 make coverage BASE=<BASE> > <ledger folder>/<group>-task-<N>-coverage.txt 2>&1)` on the clean `HEAD`. Read `Uncovered regions touching changed code` and `Missed branches on changed lines` (`CODING_STANDARDS.md`, Tests). Have the executor test each line (then commit and re-run coverage), or note why in `RUN/focus.md`. Then run `review-sisu` on `<BASE>..HEAD` with `--coverage`. It writes the review brief, launches the reviewers, and says how to rule and when to ask the user.
+5. Run `(cd <worktree> && nice -n 19 make coverage BASE=<BASE> > <ledger folder>/<group>-task-<N>-coverage.txt 2>&1)` on the clean `HEAD`. Read `Uncovered regions touching changed code` and `Missed branches on changed lines` (`CODING_STANDARDS.md`, Tests). Have the executor test each line (then commit and re-run coverage), or note why in `RUN/focus.md`. State the Stop 2 scope ruling, covered sibling sites, and paid or deferred `docs/register.md` rows in `RUN/focus.md`. Then run `review-sisu` on `<BASE>..HEAD` with `--coverage`. It writes the review brief, launches the reviewers, and says how to rule and when to ask the user.
 6. Write each fix-round brief from the "Fix round" part of [brief.md](brief.md). Have its test list reviewed (step 4.4). Then give it to a `sonnet-high` executor. After committing, run `make coverage BASE=<round base> > <ledger folder>/<group>-task-<N>-fix<round>-coverage.txt 2>&1` on the clean `HEAD`. Handle any uncovered lines as in step 6.5, and pass the file to `review-sisu` with `--coverage`.
 
 ### 7. Finish the group
@@ -152,8 +160,8 @@ Do this once for each group. On resume, use the worktree in the ledger.
 1. Bring the group up to date before its checks, so that the mutation test, the fuzz run and the final review measure what will merge. Run `git fetch origin`. When `git merge-base --is-ancestor origin/main HEAD` fails in the worktree, merge `origin/main` and resolve each conflict against the group's code. Then run `make test`. A fixture from `main` can embed a doc that the group changed: bless it again, and check that only its embedded text changes.
 2. On the full flow, run one mutation test on the group's head with Bash `run_in_background: true`: `(cd <worktree> && make test && env CARGO_MUTANTS_JOBS=2 nice -n 19 make mutation-test LOG=<ledger folder>/<group>-mutation.log)`. Leave out `BASE` so it defaults to the merge-base with `origin/main`. Check that its last line names the head. When it stops with over 300 mutants or when pass 1 misses over 25, follow [edge-cases.md](edge-cases.md) (Mutation triage). Put each surviving mutant into one fix round, with a test that kills it or an equivalence proof. An executor never runs a mutation test.
 3. Run the `update-docs` skill.
-4. Write the pull request title and body with `mattpocock-skills:pr`, with one `Closes #<N>` line for each issue, and save them to `<ledger folder>/<group>-pr-body.md`. The squash merge makes them the commit on `main`. Check the body against [edge-cases.md](edge-cases.md) (Pull request body checks).
-5. Run `review-sisu` on the whole branch with the final reviewers of the group's flow. Set `--mutation-log` to that log and `--pr-body` to the body file. The Focus asks the reviewers to check the title and body against `CODING_STANDARDS.md` (Writing). Correct the body after each fix round. After each fix round of the final review, run `make coverage BASE=<round base> > <ledger folder>/<group>-final-fix<round>-coverage.txt 2>&1` on the clean `HEAD`. Handle any uncovered lines as in step 6.5, and pass the file with `--coverage`.
+4. Write the pull request title and body with `mattpocock-skills:pr`. Add one `Closes #<N>` line for each issue, including any open issue pulled in at Stop 1 or Stop 2. Save them to `<ledger folder>/<group>-pr-body.md`. The squash merge makes them the commit on `main`. Check the body against [edge-cases.md](edge-cases.md) (Pull request body checks).
+5. Run `review-sisu` on the whole branch with the final reviewers of the group's flow. Set `--mutation-log` to that log and `--pr-body` to the body file. State the Stop 2 scope ruling, covered sibling sites, and paid or deferred `docs/register.md` rows in `RUN/focus.md`. The Focus asks the reviewers to check the title and body against `CODING_STANDARDS.md` (Writing). Correct the body after each fix round. After each fix round of the final review, run `make coverage BASE=<round base> > <ledger folder>/<group>-final-fix<round>-coverage.txt 2>&1` on the clean `HEAD`. Handle any uncovered lines as in step 6.5, and pass the file with `--coverage`.
 6. Run the `kaizen` skill (`.agents/skills/kaizen/SKILL.md`), and write its answers to `<ledger folder>/<group>-kaizen.md`. Keep the proposals for the user; push the branch next unless a pick targets this branch.
 7. Push the branch yourself, with the sandbox off and no question to the user: `git -C <worktree> push https://github.com/sisu-lang/sisu.git HEAD:refs/heads/<branch>`. Push the fixes of a later round the same way. A branch that changes `.github/workflows/` is the exception: the `gh` token cannot push it over HTTPS, so ask the user to push it. Then run `python3 scripts/text_limits.py --whole <body file>`, because the body can change after the review. Create the pull request with `python3 scripts/open_pr.py --title '<title>' --body-file <body file>` in the worktree, with the sandbox off. Put the title in single quotes, because titles often hold backticks, and write an apostrophe as `'\''`. The script sends the body as JSON, so no shell reads it. To wait for its reviews and checks, run `python3 scripts/watch_pr.py <N>` with the sandbox off and `run_in_background`. Run it again only while checks or a review are pending (stop after `checks passed ...; no review pending`).
 8. Never merge on your own. When the user says to merge, run `python3 scripts/merge_pr.py <N>` in the main checkout, with the sandbox off and `run_in_background`. It waits for the checks, stops when one fails or the head does not contain `main`, and merges. Then it waits for each `Closes` issue to close, and removes the group's worktree and branch when they are clean and at the merged head. Write each line it prints in the ledger. When the user merged in the GitHub UI, run `python3 scripts/merge_pr.py --cleanup <N>` the same way.
@@ -174,3 +182,7 @@ Do this once for each group. On resume, use the worktree in the ledger.
 | A feature request is closed because the reference documents today's behaviour | Give its options at Stop 1 |
 | The executor finds the cause | The brief states the cause; the executor only implements |
 | The batch state is only in the conversation | Write it in the ledger after each event |
+| A fix patches one call site while sibling sites copy the broken rule | Put the rule in one owner helper and cover all sites, or get Stop 2 approval to defer |
+| A fix fights an unbuilt `docs/register.md` ruling or rewrites milestone-owned code | Check `docs/register.md` in step 3; ask at Stop 2 |
+| A spec-sized redesign is forced into one issue pull request | Give the three escalation choices at Stop 2: hold for a spec, split a prep PR, or narrow + record debt |
+| `RUN/focus.md` omits Stop 2's scope or `docs/register.md` ruling | State approved sibling scope and paid or deferred debt rows in `RUN/focus.md` |
