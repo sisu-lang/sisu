@@ -365,6 +365,9 @@ mod tests {
             "enum E {\n    A\n    B\n}\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let x = 3\n    let v = x > id(A)\n    print(v == E.A)\n}\n",
             "enum E {\n    A\n}\nconst C = 3 > A\nfn main() {\n    print(C == E.A)\n}\n",
             "enum Flags {\n    none(x: bool)\n}\nfn main() {}\n",
+            "struct P {\n    x: i64\n    fn set(mut self) { self.x = 1 }\n}\nfn call_mut(mut p: P) {\n    p.set\n}\nfn main() {\n    let mut p = P(x: 0)\n    call_mut(mut p)\n    print(p.x)\n}\n",
+            "enum E {\n    A\n    B\n    fn flip(mut self) { self = E.B }\n}\nfn f(mut e: E) {\n    e.flip\n}\nfn main() {\n    let mut e = E.A\n    f(mut e)\n    print(e == E.B)\n}\n",
+            "struct P {\n    x: i64\n    fn set(mut self) { self.x = 1 }\n    fn call(mut self) { self.set }\n}\nfn main() {\n    let mut p = P(x: 0)\n    p.call()\n    print(p.x)\n}\n",
         ];
         let failures: Vec<String> = crate::on_compiler_stack(|| {
             rows.iter()
