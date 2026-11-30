@@ -683,6 +683,40 @@ impl Checker<'_> {
         list: TypeArgs,
         at: Span,
     ) -> Result<(), Reported> {
+        self.use_checks_with(checks, list, at, None)
+    }
+
+    /// `use_checks` for an expression call at `at`: tags deferred obligations with `at` and
+    /// records `checks` on any `OpenEntry` at `at` so open-form joins can re-check them.
+    pub(super) fn use_checks_in_call(
+        &mut self,
+        checks: &Rc<[UseCheck]>,
+        list: TypeArgs,
+        at: Span,
+    ) -> Result<(), Reported> {
+        if checks.is_empty() {
+            return Ok(());
+        }
+        let open_call = self.table.open_at_span(at);
+        let held = self.use_checks_with(checks, list, at, open_call.map(|_| at));
+        if held.is_ok() {
+            if let Some(call) = open_call {
+                let entry = self.table.open_entry_mut(call);
+                entry.checks = Rc::clone(checks);
+            }
+        } else if open_call.is_some() {
+            self.table.forget_open(at);
+        }
+        held
+    }
+
+    pub(super) fn use_checks_with(
+        &mut self,
+        checks: &[UseCheck],
+        list: TypeArgs,
+        at: Span,
+        call: Option<Span>,
+    ) -> Result<(), Reported> {
         let mut held = Ok(());
         for &check in checks {
             let (of, applied) = match check {
@@ -697,6 +731,7 @@ impl Checker<'_> {
             let Some(ty) = self.substitute(of, list) else {
                 return Err(self.unbuilt_check(at));
             };
+            let ty = self.normalize_concrete(self.table.resolve(ty));
             let check = match applied {
                 None => UseCheck::Applied(ty),
                 Some((interface, at, base)) => UseCheck::Conforms {
@@ -706,7 +741,7 @@ impl Checker<'_> {
                     base,
                 },
             };
-            let made = self.make_check(check, at);
+            let made = self.make_check_with(check, at, call);
             held = held.and(made);
         }
         held
@@ -716,6 +751,15 @@ impl Checker<'_> {
     /// parameter is kept for the uses of the alias instead. `Ok` when it holds, or waits; else the
     /// token of a report.
     pub(super) fn make_check(&mut self, check: UseCheck, at: Span) -> Result<(), Reported> {
+        self.make_check_with(check, at, None)
+    }
+
+    fn make_check_with(
+        &mut self,
+        check: UseCheck,
+        at: Span,
+        call: Option<Span>,
+    ) -> Result<(), Reported> {
         let (ty, count) = match check {
             UseCheck::Applied(ty) => (ty, ty_args(ty)),
             UseCheck::Conforms { ty, .. } => (ty, 0),
@@ -744,10 +788,23 @@ impl Checker<'_> {
                         args,
                         at,
                     };
-                    self.check_arguments(bound, ty, vec![at; count]);
+                    let _ = self.check_or_wait_in_call(
+                        super::interface::Check::Arguments {
+                            bound,
+                            this: ty,
+                            ats: vec![at; count],
+                        },
+                        call,
+                    );
                     Ok(())
                 }
-                _ => self.check_applied(ty, vec![at; count]),
+                _ => self.check_or_wait_in_call(
+                    super::interface::Check::Applied {
+                        ty,
+                        ats: vec![at; count],
+                    },
+                    call,
+                ),
             },
             UseCheck::Conforms {
                 ty,
@@ -760,7 +817,15 @@ impl Checker<'_> {
                     args: TypeArgs::NONE,
                     at: bound_at,
                 };
-                self.check_conforms(at, ty, bound, base)
+                self.check_or_wait_in_call(
+                    super::interface::Check::Conforms {
+                        ty,
+                        bound,
+                        at,
+                        base,
+                    },
+                    call,
+                )
             }
         }
     }

@@ -69,6 +69,220 @@ pub(super) enum Kind {
     Any,
 }
 
+/// The nominal head of a `Struct`, `Enum`, `Class`, or `Any` type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Nominal {
+    Struct(tir::StructId),
+    Enum(tir::EnumId),
+    Class(tir::ClassId),
+    Any(tir::InterfaceId),
+}
+
+/// Extracts the nominal head and type arguments of `ty` when `ty` is nominal.
+pub(super) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
+    match ty.kind() {
+        TypeKind::Struct(id, args) => Some((Nominal::Struct(id), args)),
+        TypeKind::Enum(id, args) => Some((Nominal::Enum(id), args)),
+        TypeKind::Class(id, args) => Some((Nominal::Class(id), args)),
+        TypeKind::Any(id, args) => Some((Nominal::Any(id), args)),
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Param(..)
+        | TypeKind::Infer(_)
+        | TypeKind::Array(_)
+        | TypeKind::Optional(_)
+        | TypeKind::Assoc(..) => None,
+    }
+}
+
+/// Interns a nominal type from its head and type arguments.
+pub(super) fn intern_nominal(head: Nominal, args: TypeArgs) -> Type {
+    match head {
+        Nominal::Struct(id) => Type::intern(TypeKind::Struct(id, args)),
+        Nominal::Enum(id) => Type::intern(TypeKind::Enum(id, args)),
+        Nominal::Class(id) => Type::intern(TypeKind::Class(id, args)),
+        Nominal::Any(id) => Type::intern(TypeKind::Any(id, args)),
+    }
+}
+
+/// Strips every `Optional` layer in `ty`, recursively across compound and nominal types.
+/// When `infer_as` is `Some(hole)`, replaces every `TypeKind::Infer(_)` with `hole`.
+pub(super) fn strip_optionals(
+    ty: Type,
+    infer_as: Option<Type>,
+    memo: &mut FxHashMap<Type, Type>,
+) -> Type {
+    if let Some(&cached) = memo.get(&ty) {
+        return cached;
+    }
+    let out = ensure_stack(|| match ty.kind() {
+        TypeKind::Optional(inner) => strip_optionals(inner, infer_as, memo),
+        TypeKind::Array(element) => Type::array(strip_optionals(element, infer_as, memo)),
+        TypeKind::Assoc(base, interface, args, k) => {
+            let args: Vec<_> = args
+                .get()
+                .iter()
+                .map(|&a| strip_optionals(a, infer_as, memo))
+                .collect();
+            Type::intern(TypeKind::Assoc(
+                strip_optionals(base, infer_as, memo),
+                interface,
+                TypeArgs::intern(&args),
+                k,
+            ))
+        }
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            let Some((head, args)) = nominal(ty) else {
+                unreachable!("nominal should match Struct, Enum, Class, and Any");
+            };
+            let args: Vec<_> = args
+                .get()
+                .iter()
+                .map(|&a| strip_optionals(a, infer_as, memo))
+                .collect();
+            intern_nominal(head, TypeArgs::intern(&args))
+        }
+        TypeKind::Infer(_) => infer_as.unwrap_or(ty),
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Param(..) => ty,
+    });
+    memo.insert(ty, out);
+    out
+}
+
+/// Replaces every concrete non-`Infer` leaf in `ty` with `Type::UNIT` and every `Infer` with
+/// `hole`, after stripping `Optional`, producing a mask of where open variables sit.
+pub(super) fn open_infer_mask(ty: Type, hole: Type, memo: &mut FxHashMap<Type, Type>) -> Type {
+    if let Some(&cached) = memo.get(&ty) {
+        return cached;
+    }
+    let out = ensure_stack(|| match ty.kind() {
+        TypeKind::Optional(inner) => open_infer_mask(inner, hole, memo),
+        TypeKind::Array(element) => Type::array(open_infer_mask(element, hole, memo)),
+        TypeKind::Assoc(base, interface, args, k) => {
+            let args: Vec<_> = args
+                .get()
+                .iter()
+                .map(|&a| open_infer_mask(a, hole, memo))
+                .collect();
+            Type::intern(TypeKind::Assoc(
+                open_infer_mask(base, hole, memo),
+                interface,
+                TypeArgs::intern(&args),
+                k,
+            ))
+        }
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            let Some((head, args)) = nominal(ty) else {
+                unreachable!("nominal should match Struct, Enum, Class, and Any");
+            };
+            let args: Vec<_> = args
+                .get()
+                .iter()
+                .map(|&a| open_infer_mask(a, hole, memo))
+                .collect();
+            intern_nominal(head, TypeArgs::intern(&args))
+        }
+        TypeKind::Infer(_) => hole,
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Param(..) => Type::UNIT,
+    });
+    memo.insert(ty, out);
+    out
+}
+
+/// Whether `seed` has no concrete non-`any` head at a `hole` (`clash()`) slot of `skeleton`.
+/// A concrete non-`any` head at `hole` can never fill `skeleton`, even after merging. Filtering it
+/// out before bucketing keeps open-seed grouping linear.
+pub(super) fn can_fill_clash(
+    table: &Table,
+    seed: Type,
+    skeleton: Type,
+    hole: Type,
+    memo: &mut FxHashMap<(Type, Type), bool>,
+) -> bool {
+    let (mut seed, mut skeleton) = (table.shallow(seed), table.shallow(skeleton));
+    while let TypeKind::Optional(inner) = seed.kind() {
+        seed = table.shallow(inner);
+    }
+    while let TypeKind::Optional(inner) = skeleton.kind() {
+        skeleton = table.shallow(inner);
+    }
+    if let Some(&cached) = memo.get(&(seed, skeleton)) {
+        return cached;
+    }
+    let ok = ensure_stack(|| match seed.kind() {
+        TypeKind::Infer(_) => true,
+        TypeKind::Any(..) if skeleton == hole => true,
+        _ if skeleton == hole => false,
+        TypeKind::Array(x) => match skeleton.kind() {
+            TypeKind::Array(y) => can_fill_clash(table, x, y, hole, memo),
+            _ => false,
+        },
+        TypeKind::Assoc(bx, iface_a, xs, kx) => match skeleton.kind() {
+            TypeKind::Assoc(by, iface_b, ys, ky) if iface_a == iface_b && kx == ky => {
+                can_fill_clash(table, bx, by, hole, memo)
+                    && xs
+                        .get()
+                        .iter()
+                        .zip(ys.get())
+                        .all(|(&x, &y)| can_fill_clash(table, x, y, hole, memo))
+            }
+            _ => false,
+        },
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            if let (Some((h1, xs)), Some((h2, ys))) = (nominal(seed), nominal(skeleton))
+                && h1 == h2
+            {
+                xs.get()
+                    .iter()
+                    .zip(ys.get())
+                    .all(|(&x, &y)| can_fill_clash(table, x, y, hole, memo))
+            } else {
+                false
+            }
+        }
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Param(..)
+        | TypeKind::Optional(_) => seed == skeleton,
+    });
+    memo.insert((seed, skeleton), ok);
+    ok
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub(crate) fn test_infer_type(id: u32) -> Type {
+    Type::intern(TypeKind::Infer(InferId(id)))
+}
+
 /// What `rebuild` makes of an open variable.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Open {
@@ -308,6 +522,14 @@ pub(super) struct Snapshot {
     ready: usize,
     memo: usize,
     local_memo: usize,
+}
+
+/// Paired mark for `Table` and `body.candidate_bounds`.
+#[derive(Clone, Copy)]
+#[must_use = "a candidate snapshot should be kept or rolled back"]
+pub(super) struct CandidateMark {
+    pub(super) table: Snapshot,
+    pub(super) bounds: usize,
 }
 
 #[derive(Default)]
@@ -787,10 +1009,19 @@ impl Table {
         self.record(Undo::Held { at });
     }
 
-    /// The held arguments whose types are known now, taken out of the list. With `within`, only
-    /// the ones held inside that span. A join checks its members just before it, so those are the
-    /// last ones in the list. The walk stops at the first one outside the span.
-    pub(super) fn take_held(&mut self, within: Option<Span>) -> Vec<HeldArgument> {
+    /// Whether no held argument remains unplaced in the table.
+    pub(super) fn held_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+
+    /// The held arguments whose resolved type `ready` accepts, taken out of the list with each
+    /// entry's `want` updated to the returned type. With `within`, only entries inside that span.
+    /// A join checks its members just before it, so those are the last entries in the list.
+    pub(super) fn take_held_ready(
+        &mut self,
+        within: Option<Span>,
+        mut ready: impl FnMut(&Self, Type) -> Option<Type>,
+    ) -> Vec<HeldArgument> {
         let inside = |held: &HeldArgument| {
             within.is_none_or(|span| span.start() <= held.at.start() && held.at.end() <= span.end())
         };
@@ -798,10 +1029,25 @@ impl Table {
         if from == self.held.len() {
             return Vec::new();
         }
-        let (known, open) = (self.held.split_off(from).into_iter())
-            .partition(|held| !self.resolve(held.want).holds_infer());
-        self.held.extend::<Vec<HeldArgument>>(open);
+        let mut known = Vec::new();
+        let mut open = Vec::new();
+        let candidates = self.held.split_off(from);
+        for mut held in candidates {
+            let resolved = self.resolve(held.want);
+            if let Some(want) = ready(self, resolved) {
+                held.want = want;
+                known.push(held);
+            } else {
+                open.push(held);
+            }
+        }
+        self.held.extend(open);
         known
+    }
+
+    /// The open call at `at`, if any.
+    pub(super) fn open_at_span(&self, at: Span) -> Option<OpenCall> {
+        self.open_spans.get(&at).copied().map(OpenCall)
     }
 
     /// Drops the open form of the call at `at`: the call is closed only.
@@ -1014,12 +1260,24 @@ impl Table {
         b: Type,
         at: Span,
     ) -> Result<Vec<Waiting>, Option<UseConflict>> {
-        // Two types with no variable unify only when they are one type: no snapshot is needed.
-        if !a.holds_infer() && !b.holds_infer() {
+        self.unify_use_normalizing(a, b, at, |_| None)
+    }
+
+    /// `unify_use` that normalizes concrete `TypeKind::Assoc` types via `normalize`.
+    #[must_use = "a check that was waiting for a type must be reported"]
+    pub(super) fn unify_use_normalizing(
+        &mut self,
+        a: Type,
+        b: Type,
+        at: Span,
+        normalize: impl Fn(Type) -> Option<Type>,
+    ) -> Result<Vec<Waiting>, Option<UseConflict>> {
+        // Two concrete types with no `Assoc` unify only when they are one type: no snapshot needed.
+        if !a.holds_infer() && !b.holds_infer() && !a.has_assoc() && !b.has_assoc() {
             return if a == b { Ok(Vec::new()) } else { Err(None) };
         }
         let snapshot = self.snapshot();
-        match self.unify_pairs(a, b, at) {
+        match self.unify_pairs(a, b, at, &normalize) {
             Ok(()) => Ok(self.keep(snapshot)),
             Err(conflict) => {
                 self.rollback(snapshot);
@@ -1773,92 +2031,156 @@ impl Table {
         left: Type,
         right: Type,
         at: Span,
+        normalize: &impl Fn(Type) -> Option<Type>,
     ) -> Result<(), Option<ConflictHint>> {
-        let mut work: Vec<(Type, Type, Option<ConflictHint>)> = vec![(left, right, None)];
-        let mut met = FxHashSet::default();
-        while let Some((raw_left, raw_right, outer)) = work.pop() {
-            let (left, right) = (self.shallow(raw_left), self.shallow(raw_right));
-            if left == right {
-                continue;
+        let mut state = UnifyState {
+            work: vec![(left, right, None)],
+            deferred_assoc: Vec::new(),
+            met: FxHashSet::default(),
+        };
+        loop {
+            while let Some(pair) = state.work.pop() {
+                self.unify_work_item(pair, at, normalize, &mut state)?;
             }
-            // A type with no variable is equal to another only when it is the same type.
-            if !left.holds_infer() && !right.holds_infer() {
-                let local = self.conflict_pair(raw_left, raw_right, left, right);
+            if state.deferred_assoc.is_empty() {
+                return Ok(());
+            }
+            let pending = std::mem::take(&mut state.deferred_assoc);
+            let mut progressed = false;
+            for (raw_left, raw_right, outer) in pending {
+                let left = self.normalize_assoc_side(self.resolve(raw_left), normalize);
+                let right = self.normalize_assoc_side(self.resolve(raw_right), normalize);
+                if left != raw_left || right != raw_right {
+                    progressed = true;
+                }
+                state.work.push((left, right, outer));
+            }
+            if !progressed {
+                // No deferred `Assoc` resolved or normalized; fail cleanly on the first mismatch.
+                let (raw_left, raw_right, outer) = state
+                    .work
+                    .pop()
+                    .expect("deferred assoc queue should be non-empty when checking progress");
+                let local = self.conflict_pair(raw_left, raw_right, raw_left, raw_right);
                 return Err(self.pick_conflict(outer, local));
             }
-            match (left.kind(), right.kind()) {
-                (TypeKind::Infer(x), TypeKind::Infer(y)) => {
-                    let (xk, yk) = (self.sets.root(x.0), self.sets.root(y.0));
-                    if xk.conflict.is_some() && (yk.kind != Kind::Any || yk.conflict.is_some()) {
-                        return Err(Some(ConflictHint { var: x, ty: right }));
-                    }
-                    if yk.conflict.is_some() && xk.kind != Kind::Any {
-                        return Err(Some(ConflictHint { var: y, ty: left }));
-                    }
-                    self.union(x.0, y.0, at);
+        }
+    }
+
+    fn normalize_assoc_side(&self, ty: Type, normalize: &impl Fn(Type) -> Option<Type>) -> Type {
+        if matches!(ty.kind(), TypeKind::Assoc(..)) {
+            let resolved = self.resolve(ty);
+            if let Some(normal) = normalize(resolved) {
+                return self.shallow(normal);
+            }
+        }
+        ty
+    }
+
+    fn unify_work_item(
+        &mut self,
+        (raw_left, raw_right, outer): UnifyPair,
+        at: Span,
+        normalize: &impl Fn(Type) -> Option<Type>,
+        state: &mut UnifyState,
+    ) -> Result<(), Option<ConflictHint>> {
+        let left = self.normalize_assoc_side(self.shallow(raw_left), normalize);
+        let right = self.normalize_assoc_side(self.shallow(raw_right), normalize);
+        if left == right {
+            return Ok(());
+        }
+        // A type with no variable and no `Assoc` equals another only when it is one type.
+        if !left.holds_infer() && !right.holds_infer() && !left.has_assoc() && !right.has_assoc() {
+            let local = self.conflict_pair(raw_left, raw_right, left, right);
+            return Err(self.pick_conflict(outer, local));
+        }
+        match (left.kind(), right.kind()) {
+            (TypeKind::Infer(x), TypeKind::Infer(y)) => {
+                let (xk, yk) = (self.sets.root(x.0), self.sets.root(y.0));
+                if xk.conflict.is_some() && (yk.kind != Kind::Any || yk.conflict.is_some()) {
+                    return Err(Some(ConflictHint { var: x, ty: right }));
                 }
-                (TypeKind::Infer(var), _) => {
-                    if !self.bind(var.0, right, at) {
+                if yk.conflict.is_some() && xk.kind != Kind::Any {
+                    return Err(Some(ConflictHint { var: y, ty: left }));
+                }
+                self.union(x.0, y.0, at);
+            }
+            (TypeKind::Infer(var), _) => {
+                if !self.bind(var.0, right, at) {
+                    if matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer() {
+                        state.deferred_assoc.push((left, right, outer));
+                    } else {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
                         return Err(self.pick_conflict(outer, local));
                     }
                 }
-                (_, TypeKind::Infer(var)) => {
-                    if !self.bind(var.0, left, at) {
+            }
+            (_, TypeKind::Infer(var)) => {
+                if !self.bind(var.0, left, at) {
+                    if matches!(left.kind(), TypeKind::Assoc(..)) && left.holds_infer() {
+                        state.deferred_assoc.push((left, right, outer));
+                    } else {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
                         return Err(self.pick_conflict(outer, local));
                     }
                 }
-                _ if !met.insert((left, right)) => {}
-                (TypeKind::Array(ours), TypeKind::Array(theirs))
-                | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    let next = self.pick_conflict(outer, local);
-                    work.push((ours, theirs, next));
+            }
+            _ if !state.met.insert((left, right)) => {}
+            (TypeKind::Array(ours), TypeKind::Array(theirs))
+            | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                state
+                    .work
+                    .push((ours, theirs, self.pick_conflict(outer, local)));
+            }
+            (TypeKind::Class(from, ours), TypeKind::Class(to, theirs)) if from == to => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                let next = self.pick_conflict(outer, local);
+                if !pair_args(&mut state.work, ours, theirs, next) {
+                    return Err(next);
                 }
-                (TypeKind::Class(from, ours), TypeKind::Class(to, theirs)) if from == to => {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    let next = self.pick_conflict(outer, local);
-                    if !pair_args(&mut work, ours, theirs, next) {
-                        return Err(next);
-                    }
+            }
+            (TypeKind::Struct(from, ours), TypeKind::Struct(to, theirs)) if from == to => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                let next = self.pick_conflict(outer, local);
+                if !pair_args(&mut state.work, ours, theirs, next) {
+                    return Err(next);
                 }
-                (TypeKind::Struct(from, ours), TypeKind::Struct(to, theirs)) if from == to => {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    let next = self.pick_conflict(outer, local);
-                    if !pair_args(&mut work, ours, theirs, next) {
-                        return Err(next);
-                    }
+            }
+            (TypeKind::Enum(from, ours), TypeKind::Enum(to, theirs)) if from == to => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                let next = self.pick_conflict(outer, local);
+                if !pair_args(&mut state.work, ours, theirs, next) {
+                    return Err(next);
                 }
-                (TypeKind::Enum(from, ours), TypeKind::Enum(to, theirs)) if from == to => {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    let next = self.pick_conflict(outer, local);
-                    if !pair_args(&mut work, ours, theirs, next) {
-                        return Err(next);
-                    }
+            }
+            (TypeKind::Any(from, ours), TypeKind::Any(to, theirs)) if from == to => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                let next = self.pick_conflict(outer, local);
+                if !pair_args(&mut state.work, ours, theirs, next) {
+                    return Err(next);
                 }
-                (TypeKind::Any(from, ours), TypeKind::Any(to, theirs)) if from == to => {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    let next = self.pick_conflict(outer, local);
-                    if !pair_args(&mut work, ours, theirs, next) {
-                        return Err(next);
-                    }
+            }
+            (
+                TypeKind::Assoc(ours, from, our_args, place),
+                TypeKind::Assoc(theirs, to, their_args, other),
+            ) if from == to && place == other => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                let next = self.pick_conflict(outer, local);
+                state.work.push((ours, theirs, next));
+                if !pair_args(&mut state.work, our_args, their_args, next) {
+                    return Err(next);
                 }
-                (
-                    TypeKind::Assoc(ours, from, our_args, place),
-                    TypeKind::Assoc(theirs, to, their_args, other),
-                ) if from == to && place == other => {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    let next = self.pick_conflict(outer, local);
-                    work.push((ours, theirs, next));
-                    if !pair_args(&mut work, our_args, their_args, next) {
-                        return Err(next);
-                    }
-                }
-                _ => {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    return Err(self.pick_conflict(outer, local));
-                }
+            }
+            _ if (matches!(left.kind(), TypeKind::Assoc(..)) && left.holds_infer())
+                || (matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer()) =>
+            {
+                // Defer an unresolved `Assoc` until sibling arguments bind its base.
+                state.deferred_assoc.push((left, right, outer));
+            }
+            _ => {
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                return Err(self.pick_conflict(outer, local));
             }
         }
         Ok(())
@@ -2646,6 +2968,14 @@ struct ConflictHint {
 }
 
 /// Queues the pairs of the arguments `ours` and `theirs`; `false` when they differ in length.
+type UnifyPair = (Type, Type, Option<ConflictHint>);
+
+struct UnifyState {
+    work: Vec<UnifyPair>,
+    deferred_assoc: Vec<UnifyPair>,
+    met: FxHashSet<(Type, Type)>,
+}
+
 fn pair_args(
     work: &mut Vec<(Type, Type, Option<ConflictHint>)>,
     ours: TypeArgs,
@@ -2675,6 +3005,8 @@ pub(super) struct Written {
     pub(super) unsettled: Vec<Unsettled>,
     /// A type still holds an inference variable.
     pub(super) open: bool,
+    /// A visited type holds an associated type (`TypeKind::Assoc`).
+    pub(super) has_assoc: bool,
     /// The types that `settle` has walked.
     seen: FxHashSet<Type>,
 }
@@ -2711,11 +3043,11 @@ impl Written {
 
     /// Puts the type of each variable in `ty` in its place: the pass after `settle`.
     fn put(&mut self, table: &Table, ty: &mut Type) {
-        if !ty.holds_infer() {
-            return;
+        if ty.holds_infer() {
+            *ty = table.resolve(*ty);
+            self.open |= ty.holds_infer();
         }
-        *ty = table.resolve(*ty);
-        self.open |= ty.holds_infer();
+        self.has_assoc |= ty.has_assoc();
     }
 
     /// The two passes over what `walk` visits, each type once for each pass.
@@ -2736,6 +3068,8 @@ pub(super) trait WriteBack {
     fn write_back_all(&mut self, table: &mut Table) -> Written;
     /// Calls `f` on each expression at the top of the result.
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr));
+    /// Calls `f` on each type in the result.
+    fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type));
     /// Whether the result kept its checked TIR tree (so held arguments can be put back into it).
     fn is_ok(&self) -> bool {
         true
@@ -2769,6 +3103,10 @@ impl WriteBack for tir::Expr {
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
         f(self);
     }
+
+    fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
+        tir::Expr::each_type_mut(self, f);
+    }
 }
 
 impl WriteBack for tir::Function {
@@ -2782,6 +3120,10 @@ impl WriteBack for tir::Function {
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
         self.body.each_expr_mut(f);
     }
+
+    fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
+        tir::Function::each_type_mut(self, f);
+    }
 }
 
 impl<T: WriteBack> WriteBack for Option<T> {
@@ -2793,6 +3135,12 @@ impl<T: WriteBack> WriteBack for Option<T> {
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
         if let Some(inner) = self {
             inner.each_root_mut(f);
+        }
+    }
+
+    fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
+        if let Some(inner) = self {
+            inner.each_type_mut(f);
         }
     }
 
@@ -2820,6 +3168,20 @@ impl WriteBack for Result<tir::Expr, Poisoned> {
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
         if let Ok(expr) = self {
             f(expr);
+        }
+    }
+
+    fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
+        match self {
+            Ok(expr) => expr.each_type_mut(f),
+            Err(poisoned) => {
+                if let Some(ty) = &mut poisoned.ty {
+                    f(ty);
+                }
+                if let Some(misfit) = &mut poisoned.found {
+                    f(&mut misfit.ty);
+                }
+            }
         }
     }
 
@@ -2899,11 +3261,12 @@ impl Checker<'_> {
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return;
         }
-        let (at, bound, on, need_method) = (
+        let (at, bound, on, need_method, implied) = (
             obligation.at,
             obligation.bound,
             obligation.on,
             obligation.need_method,
+            obligation.implied,
         );
         let with: Vec<Type> = (obligation.with.iter())
             .map(|&t| self.table.resolve(t))
@@ -2916,9 +3279,14 @@ impl Checker<'_> {
             return;
         }
         let ty = self.table.resolve(on);
+        let ty = if ty.has_assoc() {
+            self.normalize(ty).unwrap_or(ty)
+        } else {
+            ty
+        };
         let need = need_method.map(|method| self.block_need(method.as_str(), ty));
         // A bound that fails is reported here; the call keeps its type.
-        let _ = self.check_bound_of(at, ty, bound, &with, need, None);
+        let _ = self.check_bound_of(at, ty, bound, &with, need, implied);
     }
 
     /// Checks each obligation that still waits when the function ends, with each open `Int` as
@@ -2929,13 +3297,22 @@ impl Checker<'_> {
             let Some(obligation) = self.table_state.obligations.get(id.0) else {
                 continue;
             };
-            let (at, bound, need_method) =
-                (obligation.at, obligation.bound, obligation.need_method);
+            let (at, bound, need_method, implied) = (
+                obligation.at,
+                obligation.bound,
+                obligation.need_method,
+                obligation.implied,
+            );
             let stale = obligation.call.is_some_and(|call| self.table.settled(call));
             let ty = self.table.default_open(obligation.on);
             if stale || ty.holds_infer() || self.table.reported_open(obligation.on) {
                 continue;
             }
+            let ty = if ty.has_assoc() {
+                self.normalize(ty).unwrap_or(ty)
+            } else {
+                ty
+            };
             let with: Vec<Type> = (obligation.with.iter())
                 .map(|&t| self.table.default_open(t))
                 .collect();
@@ -2943,7 +3320,7 @@ impl Checker<'_> {
                 continue;
             }
             let need = need_method.map(|method| self.block_need(method.as_str(), ty));
-            let _ = self.check_bound_of(at, ty, bound, &with, need, None);
+            let _ = self.check_bound_of(at, ty, bound, &with, need, implied);
         }
     }
 
@@ -2962,7 +3339,9 @@ impl Checker<'_> {
         b: Type,
         at: Span,
     ) -> Result<(), Option<UseConflict>> {
-        let ready = self.table.unify_use(a, b, at)?;
+        let ready = self.table.unify_use_normalizing(a, b, at, |ty| {
+            super::assoc::normalize_unify_with(&self.conformances, &self.loops, ty)
+        })?;
         for waiting in ready {
             self.report_waiting(waiting);
         }
@@ -2974,12 +3353,40 @@ impl Checker<'_> {
     /// the bounds).
     pub(super) fn unify_within_bounds_at(&mut self, a: Type, b: Type, at: Span) -> bool {
         let snapshot = self.table.snapshot();
-        if self.table.unify_use(a, b, at).is_err() || !self.ready_bounds_hold(snapshot) {
+        if self
+            .table
+            .unify_use_normalizing(a, b, at, |ty| {
+                super::assoc::normalize_unify_with(&self.conformances, &self.loops, ty)
+            })
+            .is_err()
+            || !self.ready_bounds_hold(snapshot)
+        {
             self.table.rollback(snapshot);
             return false;
         }
         self.keep_snapshot(snapshot);
         true
+    }
+
+    /// Paired snapshot of `self.table` and `self.body.candidate_bounds` for speculative candidate
+    /// checks that can reach `open_wrap_if_needed`.
+    pub(super) fn candidate_snapshot(&self) -> CandidateMark {
+        CandidateMark {
+            table: self.table.snapshot(),
+            bounds: self.body.candidate_bounds.len(),
+        }
+    }
+
+    /// Keeps table bindings from `mark` while dropping speculative `candidate_bounds` pushed since.
+    pub(super) fn keep_candidate(&mut self, mark: CandidateMark) {
+        self.keep_snapshot(mark.table);
+        self.body.candidate_bounds.truncate(mark.bounds);
+    }
+
+    /// Rolls back both `self.table` and `self.body.candidate_bounds` to `mark`.
+    pub(super) fn rollback_candidate(&mut self, mark: CandidateMark) {
+        self.table.rollback(mark.table);
+        self.body.candidate_bounds.truncate(mark.bounds);
     }
 
     /// Whether each bound that became ready since `snapshot`, which is open, holds. It reports
@@ -3004,6 +3411,12 @@ impl Checker<'_> {
             .map(|&t| self.table.resolve(t))
             .collect();
         let (on, bound) = (obligation.on, obligation.bound);
+        let on = self.table.resolve(on);
+        let on = if on.has_assoc() {
+            self.normalize(on).unwrap_or(on)
+        } else {
+            on
+        };
         self.bound_breaks(on, bound, &with)
     }
 
@@ -5820,5 +6233,145 @@ mod tests {
             table.closed_int_literal(local).map(|c| c.span),
             Some(at(20))
         );
+    }
+
+    #[test]
+    fn written_walk_types_should_keep_open_flag_after_later_concrete_type() {
+        // GIVEN a reported open `Kind::Any` variable followed by concrete `Type::I64`
+        let mut table = Table::default();
+        let open = table.fresh(Kind::Any, at(0));
+        table.mark_reported(open);
+        let mut types = [open, Type::I64];
+
+        // WHEN `Written::walk_types` walks both types
+        let written = Written::walk_types(&mut table, &mut |each| {
+            for ty in &mut types {
+                each(ty);
+            }
+        });
+
+        // THEN `written.open` stays `true` and no duplicate unsettled error is queued
+        assert!(written.open);
+        assert_eq!(written.unsettled.len(), 0);
+    }
+
+    #[test]
+    fn unify_use_normalizing_should_normalize_left_nested_assoc_and_match_assoc_heads() {
+        // GIVEN concrete nested `Assoc` on the left, open `Assoc` pairs, and a bound infer conflict
+        let mut table = Table::default();
+        let box_id = tir::StructId(0);
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let assoc_i64 = Type::intern(TypeKind::Assoc(Type::I64, i0, TypeArgs::NONE, 0));
+        let left_nested = Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[assoc_i64])));
+        let right_plain = Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[Type::I64])));
+
+        // WHEN `unify_use_normalizing` normalizes `assoc_i64` to `Type::I64`
+        // THEN left-side nested concrete `Assoc` unifies with the plain struct
+        assert!(
+            table
+                .unify_use_normalizing(left_nested, right_plain, at(0), |ty| {
+                    (ty == assoc_i64).then_some(Type::I64)
+                })
+                .is_ok()
+        );
+
+        // WHEN two open `Assoc` types share interface and index, their bases unify; mismatched
+        // interface or index fails
+        let a = table.fresh(Kind::Any, at(1));
+        let b = table.fresh(Kind::Any, at(2));
+        let assoc_a = Type::intern(TypeKind::Assoc(a, i0, TypeArgs::NONE, 0));
+        let assoc_b = Type::intern(TypeKind::Assoc(b, i0, TypeArgs::NONE, 0));
+        let assoc_other_iface = Type::intern(TypeKind::Assoc(b, i1, TypeArgs::NONE, 0));
+        let assoc_other_item = Type::intern(TypeKind::Assoc(b, i0, TypeArgs::NONE, 1));
+        assert!(
+            table
+                .unify_use_normalizing(assoc_a, assoc_other_iface, at(3), |_| None)
+                .is_err()
+        );
+        assert!(
+            table
+                .unify_use_normalizing(assoc_a, assoc_other_item, at(4), |_| None)
+                .is_err()
+        );
+        assert!(
+            table
+                .unify_use_normalizing(assoc_a, assoc_b, at(5), |_| None)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(a), table.resolve(b));
+
+        // WHEN a bound infer variable meets a non-`Assoc` compound open type
+        // THEN `unify_use_normalizing` fails directly with `UseConflict` instead of deferring
+        let bound_var = table.fresh(Kind::Any, at(6));
+        assert!(table.unify(bound_var, Type::I64).is_some());
+        let open_elem = table.fresh(Kind::Any, at(7));
+        let open_box = Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[open_elem])));
+        let conflict = table
+            .unify_use_normalizing(bound_var, open_box, at(8), |_| None)
+            .expect_err("bound i64 variable should conflict with Box<?a>");
+        assert!(
+            conflict.is_some(),
+            "direct mismatch should keep conflict hint from raw left variable"
+        );
+    }
+
+    #[test]
+    fn unify_work_item_should_report_infer_conflict_hints() {
+        // GIVEN open variables where one root holds a conflict and another has kind `Any` or `Int`
+        let mut table = Table::default();
+        let x = table.fresh(Kind::Any, at(0));
+        let y_any = table.fresh(Kind::Any, at(1));
+        let y_int = table.fresh(Kind::Int, at(2));
+        let x_conflict = table.fresh(Kind::Any, at(3));
+        let y_conflict = table.fresh(Kind::Any, at(4));
+        let root_of = |ty: Type| match ty.kind() {
+            TypeKind::Infer(v) => v.0,
+            _ => unreachable!("expected infer variable"),
+        };
+        table.set_conflict(root_of(x), 1);
+        table.set_conflict(root_of(x_conflict), 2);
+        table.set_conflict(root_of(y_conflict), 3);
+
+        // WHEN unified in `unify_use`
+        // THEN a conflicted `Any` unions with a clean `Any`, but conflicts with `Int` or another
+        //      conflicted root in either order
+        let snap = table.snapshot();
+        assert!(table.unify_use(x, y_any, at(20)).is_ok());
+        table.rollback(snap);
+
+        assert!(table.unify_use(x, y_int, at(21)).is_err());
+        assert!(table.unify_use(y_int, x, at(22)).is_err());
+        assert!(table.unify_use(x_conflict, y_conflict, at(23)).is_err());
+    }
+
+    #[test]
+    fn keep_candidate_should_keep_bindings_and_drop_candidate_bounds() {
+        // GIVEN a candidate snapshot with a waiting literal check and a speculative candidate bound
+        let src = "fn main() {\n    let a = 300\n}\n";
+        let span = nth(src, "300", 0);
+        with_checker(src, |c| {
+            let var = c.table.fresh(Kind::Int, span);
+            c.table.literal(var, literal(span, 300));
+            let mark = c.candidate_snapshot();
+            c.body.candidate_bounds.push((
+                var,
+                crate::check::interface::Bound {
+                    interface: tir::InterfaceId(0),
+                    args: TypeArgs::NONE,
+                    at: span,
+                },
+                Vec::new(),
+            ));
+            assert!(c.unify(var, Type::U8));
+
+            // WHEN `keep_candidate` keeps the snapshot
+            c.keep_candidate(mark);
+
+            // THEN speculative `candidate_bounds` are truncated and ready table checks fire
+            assert_eq!(c.body.candidate_bounds.len(), mark.bounds);
+            let reported: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert_eq!(reported, [Code::IntegerDoesNotFit]);
+        });
     }
 }

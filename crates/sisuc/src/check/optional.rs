@@ -76,7 +76,7 @@ impl Checker<'_> {
             matches!(t.ty.kind(), TypeKind::Optional(p)
                 if t.params.len() == 1 && p == Type::intern(TypeKind::Param(t.params[0], 0)))
         });
-        let expected_resolved = site.expected.ty().map(|ty| self.table.resolve(ty));
+        let expected_resolved = site.expected.ty().map(|ty| self.resolved(ty));
         let (arg, found, list) = match expected_resolved.map(|ty| (ty, ty.kind())) {
             // An expected `T?` fixes `T`, so a literal in the argument takes that type: the
             // generic call would type an `if` of integer literals by their default first.
@@ -120,13 +120,14 @@ impl Checker<'_> {
                     params: &[Some(payload)],
                     ret: Some(ret),
                     bounds: &[],
+                    checks: open.map_or(&[], |t| &t.checks),
                     mut_site: None,
                     declarer: Declarer::None,
                 };
                 let written = (site.written, site.angles);
                 let (args, list, found) =
                     self.generic_call(span, &sig, written, args, site.expected)?;
-                let held = open.map_or(Ok(()), |t| self.use_checks(&t.checks, list, span));
+                let held = open.map_or(Ok(()), |t| self.use_checks_in_call(&t.checks, list, span));
                 let found = self.built_type(found, held, span)?;
                 held.map_err(Poisoned::untyped)?;
                 let arg = (args.into_iter().next())
@@ -142,6 +143,9 @@ impl Checker<'_> {
                 span,
             )),
             (arg, labeled) => {
+                if self.table.open_at_span(span).is_some() {
+                    self.table.forget_open(span);
+                }
                 let reported = (arg.err().map(|failed| failed.reported()))
                     .or(labeled)
                     .expect("a `Some` that fails should have a failed part");
@@ -196,13 +200,14 @@ impl Checker<'_> {
                     params: &[],
                     ret: Some(t.ty),
                     bounds: &[],
+                    checks: &t.checks,
                     mut_site: None,
                     declarer: Declarer::None,
                 };
                 let written = (site.written, site.angles);
                 let (_, list, found) =
                     self.generic_call(span, &sig, written, &[], site.expected)?;
-                let held = self.use_checks(&t.checks, list, span);
+                let held = self.use_checks_in_call(&t.checks, list, span);
                 let found = self.built_type(found, held, span)?;
                 held.map_err(Poisoned::untyped)?;
                 self.none(span, Expectation::Required(found, Origin::None))

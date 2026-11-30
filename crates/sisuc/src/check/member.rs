@@ -220,7 +220,7 @@ impl Checker<'_> {
     /// The type of field `index` of a value of the class type `base`: `base`'s arguments stand
     /// for its class's parameters. `None` when the field's type is `Error`.
     pub(super) fn field_type(&self, base: Type, index: usize) -> Option<Type> {
-        let base = self.table.resolve(base);
+        let base = self.resolved(base);
         let (info, args) = match base.kind() {
             TypeKind::Class(class, args) => (&self.classes[class.0], args),
             TypeKind::Struct(id, args) => (&self.structs[id.0], args),

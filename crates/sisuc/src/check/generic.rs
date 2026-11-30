@@ -10,11 +10,11 @@ use std::{fmt, iter};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::alias::{Through, Via};
+use super::alias::{Through, UseCheck, Via};
 use super::array::innermost;
 use super::expr::{nested_join, option_written, read_jump};
 use super::infer::{Kind, ObligationId, OpenCall};
-use super::interface::{Bound, Bounds, Required};
+use super::interface::{AppliedScope, Bound, Bounds, Required};
 use super::join::{Heading, JoinForm, JoinMember, Place, part_at, target};
 use super::member::FieldOwner;
 use super::mut_args::{MutParts, MutSite, PlaceShape, marked};
@@ -1218,6 +1218,9 @@ pub(super) struct GenericSig<'a> {
     /// none. The call checks each as soon as its parameter is bound, and at no other time (see
     /// `Early`).
     pub(super) bounds: &'a [Bounds],
+    /// Alias body checks (`UseCheck`) that must hold when a failed call already proved an error on
+    /// an associated type before `use_checks_in_call` runs.
+    pub(super) checks: &'a [UseCheck],
     /// The callee's `mut` parameters, when it has any: an argument at one is a place, checked
     /// before the others.
     pub(super) mut_site: Option<&'a MutSite<'a>>,
@@ -1403,6 +1406,7 @@ pub(super) struct BoundObligation {
     pub(super) with: Vec<Type>,
     pub(super) call: Option<Span>,
     pub(super) need_method: Option<Symbol>,
+    pub(super) implied: Option<Span>,
 }
 
 /// What the open form of a generic call needs (see `Checker::open_at`).
@@ -1421,6 +1425,8 @@ pub(super) struct OpenEntry {
     /// place that it reports at: each bound of an open parameter, and each bound of another
     /// parameter whose interface arguments name an open one.
     bounds: Vec<(usize, Bound, Span)>,
+    /// Alias `UseCheck`s attached to this call so open forms re-check them.
+    pub(super) checks: Rc<[UseCheck]>,
     /// Each member at a place of an open parameter: the span of its argument and the type of its
     /// parameter, as the callee declares it.
     members: Vec<(Span, Type)>,
@@ -1438,9 +1444,15 @@ impl OpenEntry {
     }
 }
 
-/// A bound of an open form whose subject holds an open variable: the subject, the bound, and the
-/// place that it reports at.
-type Waits = (Type, Bound, Span);
+/// A bound of an open form whose subject holds an open variable: the subject, the bound, the
+/// type arguments for the bound, the place it reports at, and any implied associated-type base.
+pub(super) struct OpenWait {
+    pub(super) on: Type,
+    pub(super) bound: Bound,
+    pub(super) with: Vec<Type>,
+    pub(super) at: Span,
+    pub(super) implied: Option<Span>,
+}
 
 /// Where a bound of the parameter `t` of `call` reports: at the argument that bound the parameter,
 /// as `check_early` does, else at `span`, the call. `members` are the arguments whose parameter
@@ -2467,7 +2479,7 @@ impl Checker<'_> {
                     // parameter that is open, as later joins take it.
                     let wide = !std::mem::replace(&mut split_tried[i], true)
                         && index.decided_at(i).nth(1).is_some();
-                    let snapshot = self.table.snapshot();
+                    let mark = self.candidate_snapshot();
                     let steps = match value {
                         Ok(e) if wide && self.table.open_call(e).is_none() => self
                             .converts_at_top(e, place)
@@ -2479,13 +2491,13 @@ impl Checker<'_> {
                         None => self.converts(value, place, false).is_some(),
                     };
                     if steps == Some(Some(0)) {
-                        self.keep_snapshot(snapshot);
+                        self.keep_candidate(mark);
                         split[i] = true;
                         for &k in index.everywhere[i].iter().filter(|&&k| index.decided[k]) {
                             parts.insert((i, k), scratch[k]);
                         }
                     } else {
-                        self.table.rollback(snapshot);
+                        self.rollback_candidate(mark);
                     }
                     if !fits {
                         misfits[i] = true;
@@ -2894,18 +2906,18 @@ impl Checker<'_> {
                 let mut unified = if is_nested {
                     if let Some(Ok(expr)) = call.slots[i].as_mut() {
                         let target = self.table.resolve(filled);
-                        let mark = self.table.snapshot();
+                        let mark = self.candidate_snapshot();
                         if self.converts_at(expr, target).is_some() {
-                            self.table.rollback(mark);
+                            self.rollback_candidate(mark);
                             if let Err(reported) = self.settle_at(expr, target) {
                                 failed.get_or_insert(reported);
                             }
                             true
                         } else {
-                            self.table.rollback(mark);
-                            let occurs_mark = self.table.snapshot();
+                            self.rollback_candidate(mark);
+                            let occurs_mark = self.candidate_snapshot();
                             let nested_leaf = self.find_nested_occurs(expr, target);
-                            self.table.rollback(occurs_mark);
+                            self.rollback_candidate(occurs_mark);
                             let origin = call.declarer.origin(i);
                             nested_reported = nested_leaf
                                 .and_then(|(leaf_at, want, got)| {
@@ -3150,9 +3162,9 @@ impl Checker<'_> {
                 None if let want = param.subst(&listed_all(&call))
                     && self.table.resolve(want).holds_infer() =>
                 {
-                    if expected == Expectation::Member {
-                        // Only the join decides the parameter. The argument is checked by itself
-                        // now, and meets its type when the join gives it (see `settle_held`).
+                    if expected == Expectation::Member || self.table.holds_local_any(want) {
+                        // The join or an open local decides the parameter. Hold the argument now
+                        // so `settle_held` checks it once the type settles.
                         let at = arg.value.span;
                         let value = self.value(&arg.value, Expectation::Member);
                         let exits = value.as_ref().is_ok_and(tir::Expr::exits);
@@ -3255,6 +3267,28 @@ impl Checker<'_> {
         {
             failed = Some(reported);
         }
+        if failed.is_some() && !sig.checks.is_empty() {
+            let active: Vec<_> = (sig.checks.iter().copied())
+                .filter(|check| {
+                    let of = match *check {
+                        UseCheck::Applied(ty) | UseCheck::Conforms { ty, .. } => ty,
+                    };
+                    !params_named(of, Reach::Everywhere)
+                        .into_iter()
+                        .any(|k| hushed.get(k).copied().unwrap_or(false))
+                })
+                .collect();
+            if !active.is_empty() {
+                let closed = TypeArgs::intern(
+                    &(call.bindings.found.iter())
+                        .map(|&ty| self.table.default_open(listed(ty)))
+                        .collect::<Vec<_>>(),
+                );
+                if let Err(reported) = self.use_checks_with(&active, closed, span, None) {
+                    failed = Some(reported);
+                }
+            }
+        }
         let list = TypeArgs::intern(
             &(call.bindings.found.iter())
                 .map(|&ty| self.table.resolve(listed(ty)))
@@ -3319,6 +3353,7 @@ impl Checker<'_> {
                 params: openable.iter().map(|&(t, name, _)| (name, t)).collect(),
                 types,
                 bounds,
+                checks: Rc::from([]),
                 members,
                 conflict,
             };
@@ -3330,7 +3365,13 @@ impl Checker<'_> {
             .into_iter()
             .map(|slot| slot.expect("every argument should be checked once the joins are done"))
             .collect();
-        let ret = sig.ret.and_then(|ret| self.subst(ret, list.get()));
+        let ret = sig.ret.and_then(|ret| {
+            if ret.has_assoc() && !list.get().iter().any(|&ty| self.table.reported_open(ty)) {
+                self.subst_open(ret, list.get())
+            } else {
+                self.subst(ret, list.get())
+            }
+        });
         Ok((checked, list, ret))
     }
 
@@ -3384,7 +3425,7 @@ impl Checker<'_> {
         if let Some(ty) = closed {
             let mut with_ty = with.to_vec();
             with_ty[t] = ty;
-            let snapshot = self.table.snapshot();
+            let mark = self.candidate_snapshot();
             // Each member converts to `ty`, which binds what the join left open in it: with
             // `None` first, `pair(None, s)` joins as `T?` and `s` makes it `string?`.
             let converts = self.unify(var, ty)
@@ -3400,7 +3441,7 @@ impl Checker<'_> {
                         self.conversion(ret, want).is_some()
                     }
                 };
-            self.table.rollback(snapshot);
+            self.rollback_candidate(mark);
             if converts {
                 return Expectation::Member;
             }
@@ -3429,7 +3470,7 @@ impl Checker<'_> {
         if !fits {
             return Expectation::Member;
         }
-        let snapshot = self.table.snapshot();
+        let mark = self.candidate_snapshot();
         let holds_bounds = bounds.is_none_or(|bounds| {
             (bounds.list.iter()).all(|bound| {
                 let args = self.subst_args(bound.args, &with_part);
@@ -3441,7 +3482,7 @@ impl Checker<'_> {
         let opens = holds_bounds
             && self.join_type(members, Some(name), Some(part)).is_some()
             && self.unify(ret.subst(&with_part), want);
-        self.table.rollback(snapshot);
+        self.rollback_candidate(mark);
         // A part that breaks a bound of `t` is no type of `t`. When the closed members agree, the
         // closed form reports the call as a whole, as on `main`. When they do not, each member
         // gets the directed report (S26b).
@@ -3507,12 +3548,12 @@ impl Checker<'_> {
         let Some(ty) = self.join_type(members, Some(name), None) else {
             return false;
         };
-        let snapshot = self.table.snapshot();
+        let mark = self.candidate_snapshot();
         let takes = (members.iter_mut()).all(|m| {
             let target = target(m.at, Some(name), ty);
             self.member_converts(m, target, false).is_some()
         }) && self.unify(ty, part);
-        self.table.rollback(snapshot);
+        self.rollback_candidate(mark);
         takes
     }
 
@@ -3974,7 +4015,12 @@ impl Checker<'_> {
     /// `candidate` then (two places that give two parts), or a bound of an open parameter fails.
     /// It binds what the result meets: the caller holds a snapshot. With the types, it gives each
     /// bound whose subject still holds an open variable, which settling must keep as an obligation.
-    fn open_types(&mut self, call: OpenCall, candidate: Type) -> Option<(Vec<Type>, Vec<Waits>)> {
+    pub(super) fn open_types(
+        &mut self,
+        call: OpenCall,
+        at: Span,
+        candidate: Type,
+    ) -> Option<(Vec<Type>, Vec<OpenWait>)> {
         let entry = self.table.open_entry(call);
         let (ret, mut with) = (entry.ret, entry.types.clone());
         let candidate = self.table.resolve(candidate);
@@ -3982,22 +4028,121 @@ impl Checker<'_> {
             with[t] = part_at(entry.marked, name, candidate)?;
         }
         let bounds = entry.bounds.clone();
-        if !self.unify(ret.subst(&with), candidate) {
+        let checks = entry.checks.clone();
+        let built_ret = if ret.has_assoc() {
+            self.subst_open(ret, &with)?
+        } else {
+            self.subst(ret, &with)?
+        };
+        if !self.unify(built_ret, candidate) {
             return None;
         }
         let mut waits = Vec::new();
         for (t, bound, at) in bounds {
-            let part = self.table.resolve(with[t]);
+            let part = self.normalize_concrete(self.table.resolve(with[t]));
             if part.holds_infer() {
-                waits.push((part, bound, at));
+                waits.push(OpenWait {
+                    on: part,
+                    bound,
+                    with: with.clone(),
+                    at,
+                    implied: None,
+                });
                 continue;
             }
-            let args = self.subst_args(bound.args, &with);
+            let args = self.normalize_concrete_args(self.subst_args(bound.args, &with));
             if !self.conforms(part, bound.interface, args) {
                 return None;
             }
         }
+        if !self.check_use_checks_for_open(&checks, &with, at, &mut waits) {
+            return None;
+        }
         Some((with, waits))
+    }
+
+    fn check_use_checks_for_open(
+        &mut self,
+        checks: &[UseCheck],
+        with: &[Type],
+        checks_at: Span,
+        waits: &mut Vec<OpenWait>,
+    ) -> bool {
+        for check in checks {
+            let (of, kind) = match *check {
+                UseCheck::Applied(ty) => (ty, None),
+                UseCheck::Conforms {
+                    ty,
+                    interface,
+                    at,
+                    base,
+                } => (ty, Some((interface, at, base))),
+            };
+            let Some(ty) = (if of.has_assoc() {
+                self.subst_open(of, with)
+            } else {
+                self.subst(of, with)
+            }) else {
+                return false;
+            };
+            if let Some((interface, bound_at, base)) = kind {
+                let bound = Bound {
+                    interface,
+                    args: TypeArgs::NONE,
+                    at: bound_at,
+                };
+                if !self.check_open_wait(ty, bound, &[], checks_at, Some(base), waits) {
+                    return false;
+                }
+                continue;
+            }
+            if !self.for_each_applied_bound(
+                ty,
+                AppliedScope::NominalOrAny,
+                |this, _, on, bound, bound_with| {
+                    this.check_open_wait(on, bound, bound_with, checks_at, None, waits)
+                },
+            ) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn check_open_wait(
+        &mut self,
+        on: Type,
+        bound: Bound,
+        bound_with: &[Type],
+        at: Span,
+        implied: Option<Span>,
+        waits: &mut Vec<OpenWait>,
+    ) -> bool {
+        let on = self.normalize_concrete(self.table.resolve(on));
+        if on.holds_infer() {
+            let with: Vec<Type> = bound_with
+                .iter()
+                .map(|&t| self.normalize_concrete(self.table.resolve(t)))
+                .collect();
+            waits.push(OpenWait {
+                on,
+                bound,
+                with,
+                at,
+                implied,
+            });
+            return true;
+        }
+        let args = if bound.args == TypeArgs::NONE {
+            TypeArgs::NONE
+        } else {
+            let resolved: Vec<Type> = bound_with
+                .iter()
+                .map(|&t| self.normalize_concrete(self.table.resolve(t)))
+                .collect();
+            self.normalize_concrete_args(self.subst_args(bound.args, &resolved))
+        };
+        self.conforms(on, bound.interface, args)
     }
 
     /// The wraps that the open form of `call`, the call node `e`, takes at `candidate`, or `None`.
@@ -4010,17 +4155,24 @@ impl Checker<'_> {
         e: &mut tir::Expr,
         candidate: Type,
     ) -> Option<usize> {
-        let (with, waits) = self.open_types(call, candidate)?;
+        let (with, waits) = self.open_types(call, e.span, candidate)?;
         // A later member can close a bound that waits: the join tests it with the candidate.
-        for (part, bound, _) in waits {
-            self.body.candidate_bounds.push((part, bound, with.clone()));
+        for wait in waits {
+            self.body
+                .candidate_bounds
+                .push((wait.on, wait.bound, wait.with));
         }
         let members = self.table.open_entry(call).members.clone();
         let mut wraps = 0;
         let mut args = ArgumentsAt::of(e);
         for (at, param) in members {
             let arg = args.as_mut()?.get(at)?;
-            wraps += self.converts_at(arg, param.subst(&with))?;
+            let param = if param.has_assoc() {
+                self.subst_open(param, &with)?
+            } else {
+                param.subst(&with)
+            };
+            wraps += self.converts_at(arg, param)?;
         }
         Some(wraps)
     }
@@ -4037,9 +4189,10 @@ impl Checker<'_> {
             return;
         }
         let opens = candidates.iter().any(|&candidate| {
-            let snapshot = self.table.snapshot();
-            let opens = self.open_at(call, e, candidate).is_some();
-            self.table.rollback(snapshot);
+            let mark = self.candidate_snapshot();
+            let opens = self.open_at(call, e, candidate).is_some()
+                && self.candidate_bounds_hold(mark.bounds);
+            self.rollback_candidate(mark);
             opens
         });
         if opens {
@@ -4063,6 +4216,27 @@ impl Checker<'_> {
         }
     }
 
+    /// Registers deferred `BoundObligation`s for each `OpenWait` returned by `open_types`.
+    pub(super) fn record_open_waits(&mut self, waits: Vec<OpenWait>) {
+        for wait in waits {
+            let resolved: Vec<Type> = wait.with.iter().map(|&ty| self.table.resolve(ty)).collect();
+            let on = self.table.resolve(wait.on);
+            let id = ObligationId(self.table_state.obligations.len());
+            self.table_state.obligations.push(BoundObligation {
+                at: wait.at,
+                bound: wait.bound,
+                on,
+                with: resolved,
+                call: None,
+                need_method: None,
+                implied: wait.implied,
+            });
+            let snapshot = self.table.snapshot();
+            self.table.obligation(on, id);
+            self.keep_snapshot(snapshot);
+        }
+    }
+
     /// Settles the open form of `call`, the call node `e`, at `candidate`, which `open_at` took:
     /// each member gets its `Wrap` and `ToAny`, and the node its type and its type arguments.
     pub(super) fn settle_open(
@@ -4073,38 +4247,36 @@ impl Checker<'_> {
     ) -> Result<(), Reported> {
         #[cfg(test)]
         super::reached("settle_open");
-        let Some((with, waits)) = self.open_types(call, candidate) else {
+        let Some((with, waits)) = self.open_types(call, e.span, candidate) else {
             return Err(self.proof(e.span)); // proof: quiet reader
         };
         self.table.settle(e.span);
         // The open form can give a bound a type with an open variable. That bound is checked once
         // the variable has its type, as `bound_obligations` does for the closed form.
-        let resolved: Vec<Type> = with.iter().map(|&ty| self.table.resolve(ty)).collect();
-        for (part, bound, at) in waits {
-            let id = ObligationId(self.table_state.obligations.len());
-            self.table_state.obligations.push(BoundObligation {
-                at,
-                bound,
-                on: part,
-                with: resolved.clone(),
-                call: None,
-                need_method: None,
-            });
-            let snapshot = self.table.snapshot();
-            self.table.obligation(part, id);
-            self.keep_snapshot(snapshot);
-        }
+        self.record_open_waits(waits);
         let entry = self.table.open_entry(call);
         let (ret, members) = (entry.ret, entry.members.clone());
         let mut outcome = Ok(());
         let mut args = ArgumentsAt::of(e);
         for (at, param) in members {
             if let Some(arg) = args.as_mut().and_then(|args| args.get(at)) {
-                let done = self.settle_at(arg, param.subst(&with));
+                let param = if param.has_assoc() {
+                    self.subst_open(param, &with)
+                        .unwrap_or_else(|| param.subst(&with))
+                } else {
+                    param.subst(&with)
+                };
+                let done = self.settle_at(arg, param);
                 outcome = outcome.and(done);
             }
         }
-        e.ty = self.table.resolve(ret.subst(&with));
+        let ty = if ret.has_assoc() {
+            self.subst_open(ret, &with)
+                .unwrap_or_else(|| ret.subst(&with))
+        } else {
+            ret.subst(&with)
+        };
+        e.ty = self.table.resolve(ty);
         if let tir::ExprKind::Call { types, .. } = &mut e.kind {
             let resolved: Vec<Type> = with.iter().map(|&ty| self.table.resolve(ty)).collect();
             *types = TypeArgs::intern(&resolved);
@@ -4128,7 +4300,8 @@ impl Checker<'_> {
     /// and the bound's arguments hold no open variable, and `on` does not conform. It reports
     /// nothing.
     pub(super) fn bound_breaks(&mut self, on: Type, bound: Bound, with: &[Type]) -> bool {
-        let (on, args) = (self.table.resolve(on), self.subst_args(bound.args, with));
+        let on = self.normalize_concrete(self.table.resolve(on));
+        let args = self.normalize_concrete_args(self.subst_args(bound.args, with));
         !on.holds_infer() && !args.holds_infer() && !self.conforms(on, bound.interface, args)
     }
 
@@ -4560,6 +4733,7 @@ impl Checker<'_> {
                     with: with.clone(),
                     call: None,
                     need_method: None,
+                    implied: None,
                 });
                 let snapshot = self.table.snapshot();
                 self.table.obligation(var, id);
@@ -5344,6 +5518,7 @@ impl Checker<'_> {
                     with: with.clone(),
                     call: None,
                     need_method: None,
+                    implied: None,
                 });
                 let snapshot = self.table.snapshot();
                 self.table.obligation(wait_on, id);
@@ -6311,7 +6486,17 @@ impl Checker<'_> {
     /// scrutinee (see `value_ahead`), else now.
     pub(super) fn value_kept(&mut self, e: &ast::Expr, use_: Use) -> Checked {
         match self.kept(e.span, false) {
-            Some((_, Ahead::Receiver(checked))) => checked,
+            Some((_, Ahead::Receiver(mut checked))) => {
+                match &mut checked {
+                    Ok(expr) => expr.ty = self.resolved(expr.ty),
+                    Err(poisoned) => {
+                        if let Some(ty) = &mut poisoned.ty {
+                            *ty = self.resolved(*ty);
+                        }
+                    }
+                }
+                checked
+            }
             _ => self.value_as(e, use_),
         }
     }
@@ -6995,6 +7180,7 @@ mod tests {
             types: Vec::new(),
             params: Vec::new(),
             bounds: Vec::new(),
+            checks: Rc::from([]),
             members: Vec::new(),
             conflict: None,
         };
@@ -7016,5 +7202,61 @@ mod tests {
         // THEN the call at `kept` is open again, and the call at `added` is not
         assert!(table.open_call(&call(kept)).is_some());
         assert!(table.open_call(&call(added)).is_none());
+    }
+
+    #[test]
+    fn open_at_should_count_argument_wraps() {
+        // GIVEN an open `Box(v: 1)` call targeting `Box<i64?>`
+        crate::check::tests::joins::with_params(
+            "struct Box<T> {\n    v: T\n}\n",
+            "_a: Box<i64?>",
+            |c, types| {
+                let box_opt_i64 = types[0];
+                let TypeKind::Struct(id, _) = box_opt_i64.kind() else {
+                    panic!("`_a` should be `Box<i64?>`");
+                };
+                let span = Span::new(10, 18);
+                let t = c.table.fresh(Kind::Any, span);
+                let name_t = Symbol::intern("T");
+                let param_t = Type::intern(TypeKind::Param(name_t, 0));
+                let mark_t = Type::intern(TypeKind::Param(name_t, MARK_INDEX));
+                let ret = Type::intern(TypeKind::Struct(id, TypeArgs::intern(&[param_t])));
+                let marked = Type::intern(TypeKind::Struct(id, TypeArgs::intern(&[mark_t])));
+                let expr_ty = Type::intern(TypeKind::Struct(id, TypeArgs::intern(&[t])));
+                let arg_span = Span::new(16, 17);
+                let int_var = c.table.fresh(Kind::Int, arg_span);
+                let mut expr = tir::Expr::new(
+                    tir::ExprKind::Struct {
+                        id,
+                        args: vec![tir::Expr::new(tir::ExprKind::Int(1), int_var, arg_span)],
+                    },
+                    expr_ty,
+                    span,
+                );
+                c.table.add_open(
+                    span,
+                    OpenEntry {
+                        ret,
+                        marked,
+                        types: vec![t],
+                        params: vec![(name_t, 0)],
+                        bounds: Vec::new(),
+                        checks: Rc::from([]),
+                        members: vec![(arg_span, param_t)],
+                        conflict: None,
+                    },
+                );
+                let call = c
+                    .table
+                    .open_call(&expr)
+                    .expect("the open `Box` call should be registered");
+
+                // WHEN `open_at` checks the call at `Box<i64?>`
+                let wraps = c.open_at(call, &mut expr, box_opt_i64);
+
+                // THEN it counts the `i64 -> i64?` wrap
+                assert_eq!(wraps, Some(1));
+            },
+        );
     }
 }

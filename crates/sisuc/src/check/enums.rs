@@ -513,6 +513,7 @@ impl Checker<'_> {
             params: &fields,
             ret: Some(ret),
             bounds: &bounds,
+            checks: through.map_or(&[], |t| &t.checks),
             mut_site: None,
             declarer: Declarer::Variant(id, variant),
         };
@@ -523,7 +524,7 @@ impl Checker<'_> {
         );
         let (args, list, ty) = self.generic_call(span, &sig, written, args, site.expected)?;
         // The bounds that the alias's body puts on its parameters, on what they are bound to.
-        let held = through.map_or(Ok(()), |t| self.use_checks(&t.checks, list, span));
+        let held = through.map_or(Ok(()), |t| self.use_checks_in_call(&t.checks, list, span));
         let ty = self.built_type(ty, held, span)?;
         // A mismatched argument is one that failed.
         let refused = labeled.or_else(|| held.err());
@@ -532,6 +533,9 @@ impl Checker<'_> {
                 tir::ExprKind::Variant { id, variant, args }
             })),
             args => {
+                if self.table.open_at_span(span).is_some() {
+                    self.table.forget_open(span);
+                }
                 let reported = (args.err().map(|failed| failed.reported()))
                     .or(refused)
                     .expect("a variant that fails should have a failed part");

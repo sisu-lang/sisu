@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 use super::interface::Bound;
 use super::{Checker, Definition, DiagnosticKind, Holder, Symbol, built_in_type};
 use crate::ast;
-use crate::conformance::{Cause, Stuck, normalize_failing};
+use crate::conformance::{Cause, Stuck, normalize_failing, normalize_open_noting};
 use crate::diagnostic::{CannotExtendForm, UnknownForm, WideKind};
 use crate::source::Span;
 use crate::tir::{FuncId, InterfaceId, Type, TypeArgs, TypeKind};
@@ -82,20 +82,49 @@ impl Checker<'_> {
     fn normalized(&self, ty: Type, failed: Option<Type>) -> Option<Type> {
         let mut stuck = Vec::new();
         let normal = normalize_failing(&self.conformances, ty, failed, &mut stuck);
-        if !stuck.is_empty() {
-            let mut known = self.loops.borrow_mut();
-            for Stuck {
-                assoc,
-                interface,
-                index,
-                k,
-                cause,
-            } in stuck
-            {
-                known.entry((interface, index, k)).or_insert((assoc, cause));
-            }
-        }
+        self.record_stuck(stuck);
         normal
+    }
+
+    /// `normalize` keeping `Assoc` on `Infer` bases intact.
+    pub(super) fn normalize_open(&self, ty: Type) -> Option<Type> {
+        if !ty.has_assoc() {
+            return Some(ty);
+        }
+        let mut stuck = Vec::new();
+        let normal = normalize_open_noting(&self.conformances, ty, &mut stuck);
+        self.record_stuck(stuck);
+        normal
+    }
+
+    /// Normalizes `ty` when it holds an associated type and no inference variable, else keeps `ty`.
+    pub(super) fn normalize_concrete(&self, ty: Type) -> Type {
+        if ty.has_assoc() && !ty.holds_infer() {
+            self.normalize(ty).unwrap_or(ty)
+        } else {
+            ty
+        }
+    }
+
+    /// Resolves inference variables in `ty` and normalizes any concrete associated type.
+    pub(super) fn resolved(&self, ty: Type) -> Type {
+        self.normalize_concrete(self.table.resolve(ty))
+    }
+
+    /// `normalize_concrete` across each type argument in `args`.
+    pub(super) fn normalize_concrete_args(&self, args: TypeArgs) -> TypeArgs {
+        if args.has_assoc() && !args.holds_infer() {
+            let list: Vec<Type> = (args.get().iter())
+                .map(|&ty| self.normalize_concrete(ty))
+                .collect();
+            TypeArgs::intern(&list)
+        } else {
+            args
+        }
+    }
+
+    fn record_stuck(&self, stuck: Vec<Stuck>) {
+        record_stuck_in(&self.loops, stuck);
     }
 
     /// `ty` with `args` for its type parameters, as `Type::subst`, and then each associated type
@@ -105,6 +134,17 @@ impl Checker<'_> {
         let (substituted, assoc) = ty.subst_noting_assoc(args);
         if assoc {
             self.normalized(substituted, None)
+        } else {
+            Some(substituted)
+        }
+    }
+
+    /// Like `subst`, but keeps `Assoc` nodes on open `Infer` bases for open-call returns and
+    /// checks.
+    pub(super) fn subst_open(&self, ty: Type, args: &[Type]) -> Option<Type> {
+        let (substituted, assoc) = ty.subst_noting_assoc(args);
+        if assoc {
+            self.normalize_open(substituted)
         } else {
             Some(substituted)
         }
@@ -568,6 +608,43 @@ impl Checker<'_> {
                 limit: BOUND_CLOSURE_LIMIT,
                 at,
             });
+        }
+    }
+}
+
+/// Normalizes `ty` for unification using disjoint checker fields so callers may borrow
+/// `self.table`. Concrete `Assoc` types normalize strictly; open `Assoc` types normalize only when
+/// their conformance already resolves them to a different type without stalling.
+pub(super) fn normalize_unify_with(
+    conformances: &crate::tir::Conformances,
+    loops: &std::cell::RefCell<super::StuckChoices>,
+    ty: Type,
+) -> Option<Type> {
+    if !ty.has_assoc() {
+        return None;
+    }
+    let mut stuck = Vec::new();
+    let normal = if ty.holds_infer() {
+        normalize_open_noting(conformances, ty, &mut stuck).filter(|&done| done != ty)
+    } else {
+        normalize_failing(conformances, ty, None, &mut stuck)
+    };
+    record_stuck_in(loops, stuck);
+    normal
+}
+
+fn record_stuck_in(loops: &std::cell::RefCell<super::StuckChoices>, stuck: Vec<Stuck>) {
+    if !stuck.is_empty() {
+        let mut known = loops.borrow_mut();
+        for Stuck {
+            assoc,
+            interface,
+            index,
+            k,
+            cause,
+        } in stuck
+        {
+            known.entry((interface, index, k)).or_insert((assoc, cause));
         }
     }
 }

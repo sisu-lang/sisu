@@ -209,7 +209,9 @@ impl Checker<'_> {
                         at: value.span,
                     });
                 }
-            } else if self.table.is_open_any(ty) {
+            } else if self.table.is_open_any(ty)
+                || (matches!(ty.kind(), TypeKind::Assoc(..)) && ty.holds_infer())
+            {
                 self.table_state
                     .deferred_prints
                     .push((ty, value.span, path(value)));

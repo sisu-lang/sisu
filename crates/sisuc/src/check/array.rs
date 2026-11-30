@@ -254,9 +254,13 @@ impl Checker<'_> {
                 self.check_same_object(resolved, value.span)
             })
         };
+        let is_open_fill = |this: &Self, ty: Type| {
+            let inner = innermost(this.table.resolve(ty));
+            this.table.is_open_any(inner)
+                || (matches!(inner.kind(), TypeKind::Assoc(..)) && inner.holds_infer())
+        };
         let open_fill = if same.is_none() && !self.none_written(value) {
-            type_of(&checked)
-                .filter(|&ty| self.table.is_open_any(innermost(self.table.resolve(ty))))
+            type_of(&checked).filter(|&ty| is_open_fill(self, ty))
         } else {
             None
         };
@@ -270,7 +274,7 @@ impl Checker<'_> {
             let resolved = self.table.resolve(ty);
             if let Some(reported) = self.check_same_object(resolved, value.span) {
                 same = Some(reported);
-            } else if self.table.is_open_any(innermost(resolved)) {
+            } else if is_open_fill(self, resolved) {
                 self.table_state.deferred_fills.push((ty, value.span));
             }
         }
@@ -323,6 +327,9 @@ impl Checker<'_> {
     /// `any`. An array fill would repeat one object in every slot.
     pub(super) fn check_same_object(&mut self, ty: Type, at: Span) -> Option<Reported> {
         let class = innermost(ty);
+        if matches!(class.kind(), TypeKind::Assoc(..)) && class.holds_infer() {
+            return None;
+        }
         if !matches!(
             class.kind(),
             TypeKind::Class(..) | TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..)

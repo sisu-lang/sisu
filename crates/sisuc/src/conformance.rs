@@ -1014,6 +1014,27 @@ pub(crate) fn normalize_noting(
     normalize_failing(conformances, ty, None, stuck)
 }
 
+/// `normalize_noting`, keeping `Assoc` nodes whose base is an open `Infer` variable.
+pub(crate) fn normalize_open_noting(
+    conformances: &Conformances,
+    ty: Type,
+    stuck: &mut Vec<Stuck>,
+) -> Option<Type> {
+    if !ty.has_assoc() {
+        return Some(ty);
+    }
+    Normalizer {
+        conformances,
+        memo: FxHashMap::default(),
+        active: FxHashMap::default(),
+        start: None,
+        failed: None,
+        keep_infer: true,
+        stuck,
+    }
+    .walk(ty)
+}
+
 /// `normalize_noting`, with `failed` in place of each associated type that has no type and holds
 /// no hole. An associated type that holds a hole stays unknown: a later binding can change it.
 pub(crate) fn normalize_failing(
@@ -1031,6 +1052,7 @@ pub(crate) fn normalize_failing(
         active: FxHashMap::default(),
         start: None,
         failed,
+        keep_infer: false,
         stuck,
     }
     .walk(ty)
@@ -1047,6 +1069,8 @@ struct Normalizer<'a> {
     start: Option<Type>,
     /// The type in place of an associated type that has no type and holds no hole, if any.
     failed: Option<Type>,
+    /// Whether `Assoc` on an `Infer` base stays unnormalized instead of returning `None`.
+    keep_infer: bool,
     stuck: &'a mut Vec<Stuck>,
 }
 
@@ -1090,14 +1114,16 @@ impl Normalizer<'_> {
     ) -> Option<Type> {
         let base = self.walk(base)?;
         let args = self.all(args)?;
+        let assoc = Type::intern(TypeKind::Assoc(base, interface, args, k));
         match base.kind() {
             TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => {
-                self.choice(Type::intern(TypeKind::Assoc(base, interface, args, k)))
+                self.choice(assoc).or_else(|| {
+                    (self.keep_infer && self.stuck.is_empty() && base.holds_infer())
+                        .then_some(assoc)
+                })
             }
-            TypeKind::Param(..) | TypeKind::Assoc(..) => {
-                Some(Type::intern(TypeKind::Assoc(base, interface, args, k)))
-            }
-            _ => None,
+            TypeKind::Param(..) | TypeKind::Assoc(..) => Some(assoc),
+            _ => (self.keep_infer && base.holds_infer()).then_some(assoc),
         }
     }
 
@@ -3001,5 +3027,57 @@ mod tests {
             named(&program, "Plain"),
             &mut held
         ));
+    }
+
+    #[test]
+    fn normalize_should_reject_unmatched_open_infer_base_unless_keep_infer() {
+        // GIVEN a specialized conformance `Wrap<i64>: Has` and an open `Wrap<?infer>.Item`
+        let mut all = Conformances::default();
+        let wrap_i64 = structure(0, &[Type::I64]);
+        all.add(
+            InterfaceId(0),
+            Conformance {
+                type_params: 0,
+                target: wrap_i64,
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(Type::I64)],
+                bounds: Vec::new(),
+            },
+        );
+        let open_infer = crate::check::test_infer_type(0);
+        let wrap_open_item = Type::intern(TypeKind::Assoc(
+            structure(0, &[open_infer]),
+            InterfaceId(0),
+            TypeArgs::NONE,
+            0,
+        ));
+
+        // WHEN `normalize` and `normalize_open_noting` resolve `Wrap<?infer>.Item`
+        // THEN `normalize` returns `None`, while `normalize_open_noting` keeps it
+        assert_eq!(normalize(&all, wrap_open_item), None);
+        let mut stuck = Vec::new();
+        assert_eq!(
+            normalize_open_noting(&all, wrap_open_item, &mut stuck),
+            Some(wrap_open_item)
+        );
+        assert_eq!(stuck, Vec::new());
+    }
+
+    #[test]
+    fn normalize_open_noting_should_return_none_for_non_conforming_concrete_struct() {
+        // GIVEN an empty conformance map and concrete `NoHas.Item`
+        let all = Conformances::default();
+        let no_has_item = Type::intern(TypeKind::Assoc(
+            structure(99, &[]),
+            InterfaceId(0),
+            TypeArgs::NONE,
+            0,
+        ));
+        let mut stuck = Vec::new();
+
+        // WHEN `normalize_open_noting` walks `NoHas.Item`
+        // THEN it returns `None` instead of keeping an unnormalized concrete `Assoc`
+        assert_eq!(normalize_open_noting(&all, no_has_item, &mut stuck), None);
     }
 }

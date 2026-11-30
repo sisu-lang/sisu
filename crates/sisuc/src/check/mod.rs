@@ -18,6 +18,8 @@ mod expr;
 mod extend;
 mod generic;
 mod infer;
+#[cfg(test)]
+pub(crate) use infer::test_infer_type;
 mod interface;
 mod join;
 mod member;
@@ -1790,16 +1792,15 @@ impl<'src> Checker<'src> {
             self.diagnostics.error(d);
         }
         // A held argument that no join put back goes back in place now.
-        self.settle_held(None, &mut |at, value| {
-            result.each_root_mut(&mut |e| {
-                join::put_back(e, at, value, true);
-            });
+        self.settle_held(join::HeldPass::Final, &mut |at, value| {
+            if result.is_ok() {
+                result.each_root_mut(&mut |e| {
+                    join::put_back(e, at, value, true);
+                });
+            } else {
+                *value = None;
+            }
         });
-        let left = self.table.take_held(None);
-        debug_assert!(
-            left.is_empty() || !result.is_ok() || self.diagnostics.errors() > errors,
-            "each held argument with a type should be put back in its call"
-        );
         self.report_held_conflicts();
         self.report_left_waiting();
         // Report one E0050 per waiting call whose local parameter never settled before
@@ -1829,21 +1830,7 @@ impl<'src> Checker<'src> {
             for unsettled in table.drain_unsettled_locals() {
                 let _reported = self.report_unsettled(unsettled);
             }
-            // The warnings read the shown types after the table is gone. Run after
-            // `drain_unsettled_locals` so `dbg(v)` / `print(v)` cannot mark an unsettled open
-            // local as reported before `drain_unsettled_locals` sees it.
-            let (dbg, read) = (
-                &mut self.dbg_shown[shown_from.0..],
-                &mut self.read_shown[shown_from.1..],
-            );
-            Written::walk_types(&mut table, &mut |each| {
-                for shown in dbg.iter_mut() {
-                    each(&mut shown.1);
-                }
-                for shown in read.iter_mut() {
-                    each(&mut shown.1);
-                }
-            });
+            self.normalize_table_outputs(&mut table, &mut result, written.has_assoc, shown_from);
             self.flush_open_uses(&table);
             if !deferred_formats.is_empty() {
                 self.finish_deferred_formats(&table, deferred_formats, |walk| {
@@ -1859,7 +1846,7 @@ impl<'src> Checker<'src> {
                 self.report_deferred_unused(&table, batch);
             }
             for (ty, at, value) in deferred_prints {
-                let resolved = table.default_open(ty);
+                let resolved = self.normalize_concrete(table.default_open(ty));
                 if matches!(resolved.kind(), TypeKind::Optional(_))
                     && !resolved.holds_infer()
                     && !table.reported_open(ty)
@@ -1868,7 +1855,7 @@ impl<'src> Checker<'src> {
                 }
             }
             for (ty, at) in deferred_fills {
-                let resolved = table.default_open(ty);
+                let resolved = self.normalize_concrete(table.default_open(ty));
                 if !table.reported_open(ty) {
                     let _reported = self.check_same_object(resolved, at);
                 }
@@ -1878,9 +1865,66 @@ impl<'src> Checker<'src> {
                 "no inference variable should be left in a program that reported no error"
             );
         }
+        debug_assert!(
+            table.held_empty() || !result.is_ok() || self.diagnostics.errors() > errors,
+            "each held argument with a type should be put back in its call"
+        );
         self.flush_use_conflicts();
         self.table_state = outer_state;
         result
+    }
+
+    fn normalize_table_outputs<R: WriteBack>(
+        &mut self,
+        table: &mut infer::Table,
+        result: &mut R,
+        written_has_assoc: bool,
+        shown_from: (usize, usize),
+    ) {
+        // The warnings read the shown types after the table is gone. Run after
+        // `drain_unsettled_locals` so `dbg(v)` / `print(v)` cannot mark an unsettled open
+        // local as reported before `drain_unsettled_locals` sees it.
+        let shown_written = {
+            let (dbg, read) = (
+                &mut self.dbg_shown[shown_from.0..],
+                &mut self.read_shown[shown_from.1..],
+            );
+            Written::walk_types(table, &mut |each| {
+                for shown in dbg.iter_mut() {
+                    each(&mut shown.1);
+                }
+                for shown in read.iter_mut() {
+                    each(&mut shown.1);
+                }
+            })
+        };
+        if written_has_assoc {
+            result.each_type_mut(&mut |ty| {
+                if ty.has_assoc()
+                    && let Some(normal) = self.normalize(*ty)
+                {
+                    *ty = normal;
+                }
+            });
+        }
+        if shown_written.has_assoc {
+            for i in shown_from.0..self.dbg_shown.len() {
+                let ty = self.dbg_shown[i].1;
+                if ty.has_assoc()
+                    && let Some(normal) = self.normalize(ty)
+                {
+                    self.dbg_shown[i].1 = normal;
+                }
+            }
+            for i in shown_from.1..self.read_shown.len() {
+                let ty = self.read_shown[i].1;
+                if ty.has_assoc()
+                    && let Some(normal) = self.normalize(ty)
+                {
+                    self.read_shown[i].1 = normal;
+                }
+            }
+        }
     }
 
     /// The type that `checked`, a failed generic call, found for its result and could not meet
@@ -2954,7 +2998,7 @@ impl Checker<'_> {
                 && got != want
                 && got != Type::NEVER
                 && got != Type::UNIT
-                && got.holds_infer()
+                && (got.holds_infer() || got.has_assoc())
                 && let Some(steps) = c.conversion_at(got, want, value_span(&f.body))
             {
                 if let Ok(done) = &mut body {
@@ -2979,7 +3023,7 @@ impl Checker<'_> {
             }
             if let Some(want) = ret
                 && let TypeKind::Optional(payload) = want.kind()
-                && block_type(&body).map(|ty| c.table.resolve(ty)) == Some(payload)
+                && block_type(&body).map(|ty| c.resolved(ty)) == Some(payload)
             {
                 // A `unit` body is a value of a `unit?` function only when it ends in one: a
                 // valueless `if` is E0043, and an empty body or an `if` without an `else` gets
@@ -3011,7 +3055,8 @@ impl Checker<'_> {
                 .ok()
                 .and_then(|b| b.value.as_deref())
                 .and_then(|v| c.raw_expr_type(v));
-            match (ret, block_type(&body).or(misfit)) {
+            let got = block_type(&body).or(misfit).map(|ty| c.resolved(ty));
+            match (ret, got) {
                 (Some(want), Some(got))
                     if want != Type::UNIT && got != Type::NEVER && got != want =>
                 {
@@ -3047,6 +3092,16 @@ impl Checker<'_> {
                 }
                 _ => {}
             }
+            // Settle remaining held arguments while `c.body.locals` is still live for diagnostics.
+            c.settle_held(join::HeldPass::Final, &mut |at, value| {
+                if let Ok(done) = &mut body {
+                    done.each_expr_mut(&mut |e| {
+                        join::put_back(e, at, value, true);
+                    });
+                } else {
+                    *value = None;
+                }
+            });
             (params, body, misfit)
         });
         let locals = state.locals;

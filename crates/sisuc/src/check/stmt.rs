@@ -413,7 +413,7 @@ impl Checker<'_> {
         let resolved: Vec<Unused> = batch
             .into_iter()
             .filter_map(|mut u| {
-                let ty = table.default_open(u.ty);
+                let ty = self.normalize_concrete(table.default_open(u.ty));
                 (!ty.holds_infer() && !is_silent(ty)).then(|| {
                     u.ty = ty;
                     u

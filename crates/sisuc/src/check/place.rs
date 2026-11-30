@@ -688,7 +688,7 @@ impl Checker<'_> {
         receiver_expr: &ast::Expr,
         args: &[ast::Arg],
     ) -> Checked {
-        let array = type_of(&receiver).map(|ty| self.table.resolve(ty));
+        let array = type_of(&receiver).map(|ty| self.resolved(ty));
         let element = match array.map(Type::kind) {
             Some(TypeKind::Array(element)) => Some(element),
             _ => None,
@@ -1398,7 +1398,7 @@ impl Checker<'_> {
                 let reported = (inner.reported.or(element_report))
                     .or_else(|| index.as_ref().err().map(Poisoned::reported));
                 let index = index.ok();
-                let element = element.map(|ty| self.table.resolve(ty));
+                let element = element.map(|ty| self.resolved(ty));
                 // The read of a temporary goes on to the element.
                 let (temporary, path) = match (inner.temporary, inner.path, index) {
                     (Some(base), _, Some(index)) => (
@@ -1427,7 +1427,7 @@ impl Checker<'_> {
                     writable: inner.writable,
                     held: inner.held,
                     held_ty: inner.held_ty.filter(|_| !mismatched).and_then(|t| {
-                        match payload(self.table.resolve(t)).kind() {
+                        match payload(self.resolved(t)).kind() {
                             TypeKind::Array(element) => Some(element),
                             _ => None,
                         }
@@ -2292,7 +2292,7 @@ impl Checker<'_> {
                 unreachable!("only a `push` has a `Some` step, and a `push` reads no place")
             }
         };
-        let ty = self.table.resolve(ty);
+        let ty = self.resolved(ty);
         tir::Expr::new(kind, ty, span)
     }
 }

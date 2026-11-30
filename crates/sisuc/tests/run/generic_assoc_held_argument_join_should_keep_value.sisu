@@ -1,0 +1,87 @@
+// GIVEN join members that hold an associated-type argument `b` while `T` settles to `Wrap<?int>`
+// WHEN `if`, array, non-optional field, and plain generic calls settle and run
+// THEN every held argument is placed back into TIR and produces its real runtime value
+interface Has {
+    type Item
+}
+struct Wrap<T>: Has {
+    _v: T
+    type Item = T
+}
+struct Two<A, B> {
+    _a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+struct Two2<A, B> {
+    _a: A?
+    b: B
+}
+type TwoItem2<T> = Two2<T, T.Item>
+
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(_a: a, b: b)
+}
+
+fn main() {
+    let c = [1].len() == 2
+    let p = if c {
+        TwoItem(_a: Some(Wrap(_v: 1)), b: Some(6))
+    } else {
+        TwoItem(_a: None, b: Some(5))
+    }
+    print(p.b ?? 0)
+
+    let arr = [
+        TwoItem(_a: None, b: Some(5)),
+        TwoItem(_a: Some(Wrap(_v: 1)), b: Some(6)),
+    ]
+    print(arr[0].b ?? 0)
+    print(arr[1].b ?? 0)
+
+    let p2 = if c {
+        TwoItem2(_a: Some(Wrap(_v: 1)), b: 6)
+    } else {
+        TwoItem2(_a: None, b: 5)
+    }
+    print(p2.b)
+
+    let plain = [
+        two(None, Some(5)),
+        two(Some(Wrap(_v: 1)), Some(6)),
+    ]
+    print(plain[0].b ?? 0)
+
+    let u: u8 = 7
+    let pu = [
+        TwoItem(_a: None, b: Some(u)),
+        TwoItem(_a: Some(Wrap(_v: 1)), b: None),
+    ]
+    print(pu[0].b ?? 0)
+
+    let pu2 = if c {
+        TwoItem2(_a: Some(Wrap(_v: 1)), b: 3)
+    } else {
+        TwoItem2(_a: None, b: u)
+    }
+    print(pu2.b)
+
+    let pf = if c {
+        TwoItem(_a: Some(Wrap(_v: 1)), b: None)
+    } else {
+        TwoItem(_a: None, b: Some(2.5))
+    }
+    print(pf.b ?? 0.0)
+
+    let loc = TwoItem(_a: Some(Wrap(_v: 1)), b: None)
+    let ploc = [loc, TwoItem(_a: None, b: Some(5))]
+    print(ploc[1].b ?? 0)
+
+    let oloc = if c {
+        Some(TwoItem(_a: Some(Wrap(_v: 1)), b: None))
+    } else {
+        None
+    }
+    let pcoal = oloc ?? TwoItem(_a: None, b: Some(5))
+    print(pcoal.b ?? 0)
+}

@@ -113,9 +113,7 @@ impl Checker<'_> {
     /// Resolves any already-settled inference variable inside `expected`.
     fn resolve_expectation(&self, expected: Expectation) -> Expectation {
         match expected {
-            Expectation::Required(ty, origin) => {
-                Expectation::Required(self.table.resolve(ty), origin)
-            }
+            Expectation::Required(ty, origin) => Expectation::Required(self.resolved(ty), origin),
             other => other,
         }
     }
@@ -159,10 +157,10 @@ impl Checker<'_> {
         self.body.indexed = outer;
         self.body.write_chain = chain;
         match &mut checked {
-            Ok(expr) => expr.ty = self.table.resolve(expr.ty),
+            Ok(expr) => expr.ty = self.resolved(expr.ty),
             Err(poisoned) => {
                 if let Some(ty) = &mut poisoned.ty {
-                    *ty = self.table.resolve(*ty);
+                    *ty = self.resolved(*ty);
                 }
             }
         }

@@ -131,6 +131,7 @@ impl Checker<'_> {
             params: &params,
             ret,
             bounds: &bounds,
+            checks: &[],
             mut_site: (!muts.is_empty()).then_some(&mut_site),
             declarer: Declarer::None,
         };
