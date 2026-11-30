@@ -15,7 +15,11 @@ from typing import override
 SCRIPT = Path(__file__).absolute().parent / "heavy-run.sh"
 # A pre-commit hook runs these tests with GIT_DIR and its kin set to the outer repository.
 # SISU_HEAVY_LOCK=skip in the shell would let the tests that wait for the lock run at once.
-ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "SISU_HEAVY_LOCK"}
+ENV = {
+    k: v
+    for k, v in os.environ.items()
+    if not k.startswith("GIT_") and k not in {"SISU_HEAVY_LOCK", "SISU_HEAVY_LOCK_NAME"}
+}
 
 
 def wait_for(condition: Callable[[], bool], what: str) -> None:
@@ -162,6 +166,27 @@ class HeavyRun(unittest.TestCase):
         self.assertEqual(run.wait(timeout=20), 0)
         self.assertIn("heavy-run: no lock in the clone's .git; running with no lock", self.stderr())
         self.assertTrue(self.path("ran").exists())
+
+    def test_a_named_lock_should_not_block_the_default_lock(self) -> None:
+        custom = self.repo / ".git" / "sisu-mutants.lock"
+        with custom.open("w", encoding="utf-8") as held:
+            held.write("make mutation-test in /elsewhere (pid 1)\n")
+            held.flush()
+            fcntl.flock(held, fcntl.LOCK_EX)
+            run = self.start("touch", "ran")
+            self.assertEqual(run.wait(timeout=20), 0)
+            self.assertTrue(self.path("ran").exists())
+            self.assertEqual(self.stderr(), "")
+            self.assertEqual(self.status(), "free\n")
+            named_status = subprocess.run(
+                ["bash", SCRIPT, "--status"],
+                cwd=self.repo,
+                env={**ENV, "SISU_HEAVY_LOCK_NAME": "sisu-mutants.lock"},
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            self.assertEqual(named_status, "held: make mutation-test in /elsewhere (pid 1)\n")
 
 
 if __name__ == "__main__":

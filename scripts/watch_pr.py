@@ -140,17 +140,19 @@ def events(pr: str, me: str, seen: set[str] | None = None) -> list[tuple[str, st
                     ),
                 )
             )
+    comments = gh(f"{REPO}/issues/{pr}/comments?per_page=100", "")
     found.extend(
         (
             f"comment {c['id']} {digest(c['body'])}",
             f"comment {c['id']} {c['user']['login']}: {text(c['body'])} {c['html_url']}",
         )
-        for c in gh(f"{REPO}/issues/{pr}/comments?per_page=100", "")
+        for c in comments
         if c["user"]["login"] != me
         and IN_PROGRESS not in (c["body"] or "")
         and not (c["user"]["login"].endswith("[bot]") and QUIET.match(text(c["body"])))
     )
-    sha = gh(f"{REPO}/pulls/{pr}")["head"]["sha"]
+    pull = gh(f"{REPO}/pulls/{pr}")
+    sha = pull["head"]["sha"]
     runs = gh(f"{REPO}/commits/{sha}/check-runs?per_page=100", "check_runs")
     failed = [r for r in runs if r["status"] == "completed" and r["conclusion"] not in PASSED]
     if failed:
@@ -182,7 +184,13 @@ def events(pr: str, me: str, seen: set[str] | None = None) -> list[tuple[str, st
             if s["app"]["slug"] == "github-actions"
         )
     ):
-        found.append((f"ci-done {sha}", f"checks passed at {sha[:8]}: {len(runs)} checks"))
+        review_pending = any(IN_PROGRESS in (c["body"] or "") for c in comments) or bool(
+            pull.get("requested_reviewers") or pull.get("requested_teams")
+        )
+        review = "review pending" if review_pending else "no review pending"
+        found.append(
+            (f"ci-done {sha}", f"checks passed at {sha[:8]}: {len(runs)} checks; {review}")
+        )
     return found
 
 

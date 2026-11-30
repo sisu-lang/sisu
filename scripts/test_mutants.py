@@ -215,10 +215,10 @@ class Mutants(unittest.TestCase):
         with self.log.open("w", encoding="utf-8") as f:
             f.write("first run\n")
         (self.repo / "target").mkdir()
-        # A run in another worktree holds the lock of the clone too; this run must not wait for it.
+        # Another worktree holds the clone mutation lock too; this run must not wait for it.
         with (
             (self.repo / "target" / "mutation-test.lock").open("w") as lock,
-            (self.repo / ".git" / "sisu-heavy-run.lock").open("w") as clone,
+            (self.repo / ".git" / "sisu-mutants.lock").open("w") as clone,
         ):
             fcntl.flock(lock, fcntl.LOCK_EX)
             fcntl.flock(clone, fcntl.LOCK_EX)
@@ -230,6 +230,17 @@ class Mutants(unittest.TestCase):
         )
         with self.log.open(encoding="utf-8") as f:
             self.assertEqual(f.read(), "first run\n")
+
+    def test_mutation_test_should_not_wait_for_the_fast_target_clone_lock(self) -> None:
+        self.rust_commit()
+        with (self.repo / ".git" / "sisu-heavy-run.lock").open("w", encoding="utf-8") as held:
+            held.write("make test in /elsewhere (pid 1)\n")
+            held.flush()
+            fcntl.flock(held, fcntl.LOCK_EX)
+            run = self.mutate(caught=1, limit=20)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertTrue(self.last_line().startswith("mutation-test: PASS"))
+        self.assertTrue((self.repo / ".git" / "sisu-mutants.lock").exists())
 
     def test_make_mutation_test_should_take_the_clone_lock_once_and_run(self) -> None:
         # A recipe that wraps mutants.sh in heavy-run.sh again waits for its own lock forever.

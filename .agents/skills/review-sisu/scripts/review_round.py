@@ -24,6 +24,9 @@ Check the rulings: python3 review_round.py rulings RUN --report STEM [--report S
 
 Record only: python3 review_round.py record REPO RUN [--round N]
 
+Launch an agy reviewer: python3 review_round.py run-agy REPO RUN --model MODEL --stem STEM
+    [--round N]
+
 Count kept runs: python3 review_round.py stats RUN...
 
 REPO is the root of the checkout that holds the target. A worktree is fine.
@@ -73,6 +76,7 @@ is the file stem of the report, such as sol or opus-2. A class counts without ca
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -543,6 +547,85 @@ def save_report(report: Path, agent: str, transcripts: Path) -> int:
     return 0
 
 
+def agy_prompt(repo: Path, brief: Path, scratch: Path, settings: Path) -> str:
+    """Return the sandbox prompt for an outside agy reviewer."""
+    return (
+        f"Read {brief} and follow it. Your scratch directory is {scratch}. "
+        f"Run only the commands that {settings} allows, each in its own call, "
+        f"as git -C {repo} ... for git. Use no pipe, no redirection and no $(...). "
+        "A command that the settings do not allow ends your run with no report. "
+        "Name each check that you could not run under Unverified. "
+        "Use rg and rg --files, not grep or find. "
+        f"To export a commit, run git -C {repo} archive -o {scratch}/<sha>.tar <sha>, "
+        f"then python3 -m tarfile -e {scratch}/<sha>.tar <dir>. "
+        "Do not run cargo or make, also not through python3. "
+        "Your final reply is the whole report."
+    )
+
+
+def run_agy(repo: Path, run: Path, model: str, stem: str, round_number: int) -> int:
+    """Launch an outside agy reviewer in its sandbox and write its stripped report."""
+    repo_abs = repo.resolve()
+    run_abs = run.resolve()
+    brief = run_abs / numbered("brief", round_number)
+    settings = run_abs / "agy-settings.json"
+    for required in (brief, settings):
+        if not required.exists():
+            raise SystemExit(f"review_round: {required} not found; run prepare first")
+    clean_stem = stem_of(stem, run_abs, round_number)
+    report = run_abs / numbered(clean_stem, round_number)
+    log_stem = clean_stem if round_number == 1 else f"{clean_stem}-{round_number}"
+    agy_log = run_abs / f"{log_stem}-agy.log"
+    cli_log = run_abs / f"{log_stem}-cli.log"
+    scratch = run_abs / "outside-scratch"
+    scratch.mkdir(parents=True, exist_ok=True)
+    command = [
+        "agy",
+        "-p",
+        agy_prompt(repo_abs, brief, scratch, settings),
+        "--settings",
+        str(settings),
+        "--sandbox",
+        "--model",
+        model,
+        "--log-file",
+        str(agy_log),
+    ]
+    env = {**os.environ, "PAGER": "cat"}
+    try:
+        with report.open("wb") as out_file, cli_log.open("wb") as err_file:
+            result = subprocess.run(
+                command,
+                cwd=run_abs,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=out_file,
+                stderr=err_file,
+                check=False,
+            )
+    except FileNotFoundError:
+        report.unlink(missing_ok=True)
+        raise SystemExit("review_round: agy not found on PATH") from None
+    lines = report.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) if line.startswith("Model:")), None)
+    if start is None:
+        report.unlink(missing_ok=True)
+    else:
+        report.write_text("".join(lines[start:]), encoding="utf-8")
+    if result.returncode != 0 or start is None:
+        detail = " with no report" if start is None else ""
+        print(
+            f"review_round: agy exited {result.returncode}{detail} (log: {cli_log})",
+            file=sys.stderr,
+        )
+        log_text = cli_log.read_text(encoding="utf-8", errors="replace")
+        if log_text:
+            sys.stderr.write(log_text if log_text.endswith("\n") else log_text + "\n")
+        return 1
+    print(report)
+    return 0
+
+
 def stems(args: argparse.Namespace) -> list[str]:
     """Return the STEM of each --report value of the command line."""
     return [stem_of(r, args.run, args.round) for r in args.report]
@@ -559,8 +642,8 @@ def save_path(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Path
     return args.run / numbered(stem_of(args.stem, args.run, args.round), args.round)
 
 
-def main() -> int:
-    """Run the action that the command line names."""
+def build_parser() -> argparse.ArgumentParser:
+    """Build the command-line parser for review_round subcommands."""
     parser = argparse.ArgumentParser(description="Do the fixed steps of one review round.")
     commands = parser.add_subparsers(dest="command", required=True)
     prepare_parser = commands.add_parser("prepare")
@@ -568,17 +651,20 @@ def main() -> int:
     save_parser = commands.add_parser("save-report")
     rulings_parser = commands.add_parser("rulings")
     record_parser = commands.add_parser("record")
+    run_agy_parser = commands.add_parser("run-agy")
     stats_parser = commands.add_parser("stats")
     stats_parser.add_argument("runs", type=Path, nargs="+", metavar="RUN")
     rulings_parser.add_argument("run", type=Path)
     rulings_parser.add_argument("--report", action="append", required=True, metavar="STEM")
-    for command in (prepare_parser, verify_parser, record_parser):
+    for command in (prepare_parser, verify_parser, record_parser, run_agy_parser):
         command.add_argument("repo", type=Path)
         command.add_argument("run", type=Path)
     prepare_parser.add_argument("target")
     prepare_parser.add_argument("--old-main", action="store_true")
     prepare_parser.add_argument("--pr-body", type=Path, metavar="FILE")
     verify_parser.add_argument("--report", action="append", required=True, metavar="STEM")
+    run_agy_parser.add_argument("--model", required=True)
+    run_agy_parser.add_argument("--stem", required=True, metavar="STEM")
     save_parser.add_argument("run", type=Path, nargs="?")
     save_parser.add_argument("stem", nargs="?")
     save_parser.add_argument("--out", type=Path, metavar="FILE")
@@ -586,26 +672,44 @@ def main() -> int:
     save_parser.add_argument(
         "--transcripts", type=Path, default=Path.home() / ".claude" / "projects"
     )
-    for command in (prepare_parser, verify_parser, save_parser, rulings_parser, record_parser):
+    for command in (
+        prepare_parser,
+        verify_parser,
+        save_parser,
+        rulings_parser,
+        record_parser,
+        run_agy_parser,
+    ):
         command.add_argument("--round", type=int, default=1)
+    return parser
+
+
+def run_record(args: argparse.Namespace) -> int:
+    """Record the checkout state for a round without preparing a brief."""
+    record(args.repo, args.run / f"tree-{args.round}.txt")
+    return 0
+
+
+def main() -> int:
+    """Run the action that the command line names."""
+    parser = build_parser()
     args, extra = parser.parse_known_args()
     if args.command != "prepare" and extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
-    if args.command == "stats":
-        return stats(args.runs)
-    if args.command == "verify":
-        return verify(args.repo, args.run, args.round, stems(args))
-    if args.command == "rulings":
-        return rulings(args.run, args.round, stems(args))
-    if args.command == "record":
-        record(args.repo, args.run / f"tree-{args.round}.txt")
-        return 0
-    if args.command == "save-report":
-        return save_report(save_path(parser, args), args.agent, args.transcripts)
-    # parse_known_args would take the value of an option before TARGET as the target.
-    if args.target != sys.argv[4]:
-        parser.error("write TARGET just after RUN, before each option")
-    return run_prepare(args, extra)
+    if args.command == "prepare":
+        # parse_known_args would take the value of an option before TARGET as the target.
+        if args.target != sys.argv[4]:
+            parser.error("write TARGET just after RUN, before each option")
+        return run_prepare(args, extra)
+    handlers = {
+        "stats": lambda: stats(args.runs),
+        "verify": lambda: verify(args.repo, args.run, args.round, stems(args)),
+        "rulings": lambda: rulings(args.run, args.round, stems(args)),
+        "record": lambda: run_record(args),
+        "run-agy": lambda: run_agy(args.repo, args.run, args.model, args.stem, args.round),
+        "save-report": lambda: save_report(save_path(parser, args), args.agent, args.transcripts),
+    }
+    return handlers[args.command]()
 
 
 def run_prepare(args: argparse.Namespace, extra: list[str]) -> int:

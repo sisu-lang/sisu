@@ -115,13 +115,26 @@ export_coverage() {
         -ignore-filename-regex='(\.cargo|\.rustup|/rustc/|/fuzz/|/tests/|tests\.rs)' "${@:2}"
 }
 
+# Runs cargo fuzz coverage with its per-seed output in a temporary log, printing it only on failure.
+run_fuzz_coverage() {
+    local status=0
+    coverage_log=$(mktemp)
+    cargo fuzz coverage --sanitizer none "$@" >"$coverage_log" 2>&1 || status=$?
+    if ((status != 0)); then
+        cat "$coverage_log" >&2
+    fi
+    rm -f "$coverage_log"
+    coverage_log=
+    return "$status"
+}
+
 # Line coverage of the corpus and seeds, summed per stage, then how many of those inputs reach
 # codegen. Run `cargo fuzz coverage` over the corpus first; its profile feeds llvm-cov.
 coverage() {
     mkdir -p "$corpus"
     # cargo-fuzz keeps earlier raw profiles and merges them (cargo-fuzz 0.13.2 src/project.rs, coverage_for).
     rm -rf "fuzz/coverage/$target"
-    cargo fuzz coverage --sanitizer none "$target" "$corpus" "$seeds"
+    run_fuzz_coverage "$target" "$corpus" "$seeds"
     local lines
     lines=$(export_coverage "$target" -summary-only |
         jq -r '
@@ -198,9 +211,9 @@ gaps() {
     copy_programs "$gaps_dir/programs" crates/sisuc/tests/run crates/sisuc/tests/run-fail
     # cargo-fuzz merges old raw profiles, so a stale profile could hide a gap.
     rm -rf fuzz/coverage/program fuzz/coverage/front_end
-    cargo fuzz coverage --sanitizer none program "$seeds"
+    run_fuzz_coverage program "$seeds"
     export_coverage program >"$gaps_dir/seeds.json"
-    cargo fuzz coverage --sanitizer none front_end "$gaps_dir/programs"
+    run_fuzz_coverage front_end "$gaps_dir/programs"
     export_coverage front_end >"$gaps_dir/valid.json"
     local status=0 output
     output=$(python3 scripts/fuzz_gaps.py "$gaps_dir/seeds.json" "$gaps_dir/valid.json" fuzz/known_gaps.txt) || status=$?
@@ -273,10 +286,11 @@ seeds=$(mktemp -d)
 marker=$(mktemp)
 replay_out=$(mktemp)
 gaps_dir=
+coverage_log=
 # The pairs that the single-mistake check of the program target gave (fuzz_program.rs). Only the
 # fuzz command gets this file: the build and the replays do not.
 cascades=
-trap 'rm -rf "$seeds" "$marker" "$replay_out" "$gaps_dir" "$cascades"' EXIT
+trap 'rm -rf "$seeds" "$marker" "$replay_out" "$gaps_dir" "$coverage_log" "$cascades"' EXIT
 if [[ $target == program ]]; then
     cascades=$(mktemp)
     python3 scripts/fuzz_seeds.py "$seeds"

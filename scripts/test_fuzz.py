@@ -329,6 +329,8 @@ if [[ $1 == fuzz && $2 == coverage ]]; then
   old=0
   [[ -e fuzz/coverage/$target/raw/batch-9.profraw ]] && old=1
   echo "coverage $target old=$old $*" >>"$FAKE_LOG"
+  echo "Executed seed-1 in 1 ms"
+  echo "Executed seed-2 in 2 ms" >&2
   n=0
   for arg in "$@"; do
     if [[ -d $arg ]]; then
@@ -559,6 +561,15 @@ class GapsCheck(unittest.TestCase):
                 self.assertNotEqual(run.code, 0, run.stderr)
                 self.assertNotIn("## Generator gaps", run.summary)
                 self.assertTrue(any(line.startswith(record_start) for line in run.log), run.log)
+                if step.startswith("coverage "):
+                    self.assertIn("Executed seed-1 in 1 ms", run.stderr)
+
+    def test_gaps_should_hide_per_seed_output_on_success(self) -> None:
+        run = self.gaps()
+        self.assertEqual(run.code, 0, run.stderr)
+        self.assertNotIn("Executed seed-", run.stdout)
+        self.assertNotIn("Executed seed-", run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^## Generator gaps$")
 
     def test_a_new_gap_should_reach_the_summary(self) -> None:
         before = "# Fuzzing: program\n\n## Failures\n\nNone.\n"
