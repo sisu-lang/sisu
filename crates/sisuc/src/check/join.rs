@@ -12,7 +12,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 mod join_report;
 
 use super::any::Conversion;
-use super::infer::{Table, intern_nominal, nominal, strip_optionals};
+use super::infer::{
+    Table, can_fill_clash, intern_nominal, nominal, open_infer_mask, strip_optionals,
+};
 use super::reports::{Held, Reported};
 use super::{Checked, Checker, Expectation, Poisoned, WaitKey, as_optional, is_failed_some};
 use crate::conformance::ensure_stack;
@@ -399,6 +401,37 @@ pub(super) enum HeldPass {
 }
 
 impl Checker<'_> {
+    /// Resolves a held argument's open `Kind::Int` type against `value`, returning `None` when
+    /// `Join` should keep it waiting for a later use or `Final`.
+    fn settle_held_want(
+        &mut self,
+        pass: HeldPass,
+        at: Span,
+        want: Type,
+        value: &Checked,
+    ) -> Option<Type> {
+        if !want.holds_infer() {
+            return Some(want);
+        }
+        if let Ok(e) = value {
+            let snap = self.table.snapshot();
+            if self.conversion_at(e.ty, want, at).is_some() {
+                self.keep_snapshot(snap);
+            } else {
+                self.table.rollback(snap);
+            }
+        }
+        let resolved = self.table.resolve(want);
+        if resolved.holds_infer() {
+            if matches!(pass, HeldPass::Join(_)) {
+                return None;
+            }
+            Some(self.table.default_open(resolved))
+        } else {
+            Some(resolved)
+        }
+    }
+
     /// Each held argument whose type is ready now, met with that type and given to `put`, which
     /// puts it back in its call. `HeldPass::Join(within)` takes only entries inside `within`;
     /// `HeldPass::Final` takes all remaining ready or defaultable entries. One that `put` leaves
@@ -412,34 +445,36 @@ impl Checker<'_> {
             HeldPass::Join(span) => Some(span),
             HeldPass::Final => None,
         };
-        let mut unplaced = Vec::new();
+        let mut unplaced: Vec<(Span, Type, Checked)> = Vec::new();
         loop {
             let conformances = &self.conformances;
             let loops = &self.loops;
             let batch = self.table.take_held_ready(within, |table, resolved| {
-                let candidate = match pass {
-                    HeldPass::Join(_) => resolved,
-                    HeldPass::Final => {
-                        let normal = if resolved.has_assoc() {
-                            super::assoc::normalize_unify_with(conformances, loops, resolved)
-                                .unwrap_or(resolved)
-                        } else {
-                            resolved
-                        };
-                        if normal.holds_infer() {
-                            table.default_open(normal)
-                        } else {
-                            normal
-                        }
-                    }
+                let normal = if resolved.has_assoc() {
+                    super::assoc::normalize_unify_with(conformances, loops, resolved)
+                        .unwrap_or(resolved)
+                } else {
+                    resolved
                 };
-                if candidate.holds_infer() {
+                if !normal.holds_infer() {
+                    return if normal.has_assoc() {
+                        super::assoc::normalize_unify_with(conformances, loops, normal)
+                    } else {
+                        Some(normal)
+                    };
+                }
+                let defaulted = table.default_open(normal);
+                if defaulted.holds_infer() {
                     return None;
                 }
-                if candidate.has_assoc() {
-                    super::assoc::normalize_unify_with(conformances, loops, candidate)
+                if !normal.has_assoc() {
+                    // Keep defaultable `Kind::Int` open so a `u8`/`f64` held value binds it
+                    // before `close_held` or `Final` falls back to `i64`.
+                    Some(normal)
+                } else if matches!(pass, HeldPass::Final) {
+                    super::assoc::normalize_unify_with(conformances, loops, defaulted)
                 } else {
-                    Some(candidate)
+                    None
                 }
             });
             if batch.is_empty() {
@@ -451,6 +486,10 @@ impl Checker<'_> {
                 mut value,
             } in batch
             {
+                let Some(want) = self.settle_held_want(pass, at, want, &value) else {
+                    unplaced.push((at, self.table.resolve(want), value));
+                    continue;
+                };
                 let heading = Heading {
                     head: at,
                     whole: at,
@@ -476,15 +515,20 @@ impl Checker<'_> {
                 };
                 let mut value = Some(value);
                 put(at, &mut value);
-                if let Some(value) = value
-                    && matches!(pass, HeldPass::Join(_))
-                {
-                    unplaced.push((at, want, value));
+                if let Some(value) = value {
+                    if matches!(pass, HeldPass::Join(_)) {
+                        unplaced.push((at, want, Ok(value)));
+                    } else {
+                        debug_assert!(
+                            self.diagnostics.errors() > 0 || !self.parse_errors.is_empty(),
+                            "every settled held argument in a clean body should be placed back in its call"
+                        );
+                    }
                 }
             }
         }
         for (at, want, value) in unplaced {
-            self.table.hold(at, want, Ok(value));
+            self.table.hold(at, want, value);
         }
     }
 
@@ -929,22 +973,28 @@ impl Checker<'_> {
         #[derive(Default)]
         struct SeedBucket {
             closed: FxHashMap<Type, Type>,
-            open: Vec<Type>,
+            open: FxHashMap<Type, FxHashMap<Type, Type>>,
         }
+        let hole = clash();
         let mut grouped: FxHashMap<Type, SeedBucket> = FxHashMap::default();
         let mut key_memo = FxHashMap::default();
-        let mut strip_memo = FxHashMap::default();
+        let mut strip_closed_memo = FxHashMap::default();
+        let mut strip_open_memo = FxHashMap::default();
+        let mut mask_memo = FxHashMap::default();
+        let mut can_fill_memo = FxHashMap::default();
         let mut fill_memo = FxHashMap::default();
         for around in arounds {
             let resolved = self.table.resolve(around);
-            if !resolved.holds_any() {
+            if !resolved.holds_any()
+                || !can_fill_clash(&self.table, resolved, skeleton, hole, &mut can_fill_memo)
+            {
                 continue;
             }
             let key = any_seed_key_memo(resolved, &mut key_memo);
             let bucket = grouped.entry(key).or_default();
             if !resolved.holds_infer() {
                 // Two closed seeds merge only when identical up to `?` layers.
-                let closed_key = strip_optionals(resolved, &mut strip_memo);
+                let closed_key = strip_optionals(resolved, None, &mut strip_closed_memo);
                 if let Some(existing) = bucket.closed.get_mut(&closed_key) {
                     if let Some(merged) = self.merge(*existing, resolved) {
                         *existing = merged;
@@ -954,20 +1004,43 @@ impl Checker<'_> {
                 }
                 continue;
             }
-            let mut merged_into = false;
-            for existing in &mut bucket.open {
+            // Open seeds with the same infer mask merge only when their concrete heads agree.
+            let mask = open_infer_mask(resolved, hole, &mut mask_memo);
+            let open_key = strip_optionals(resolved, Some(hole), &mut strip_open_memo);
+            let by_key = bucket.open.entry(mask).or_default();
+            if let Some(existing) = by_key.get_mut(&open_key) {
                 if let Some(merged) = self.merge(*existing, resolved) {
                     *existing = merged;
-                    merged_into = true;
-                    break;
                 }
-            }
-            if !merged_into {
-                bucket.open.push(resolved);
+            } else {
+                by_key.insert(open_key, resolved);
             }
         }
         for bucket in grouped.into_values() {
-            for seed in bucket.closed.into_values().chain(bucket.open) {
+            let merged_open: Vec<Type> = if bucket.open.len() <= 1 {
+                bucket
+                    .open
+                    .into_values()
+                    .flat_map(FxHashMap::into_values)
+                    .collect()
+            } else {
+                let mut merged: Vec<Type> = Vec::new();
+                for seed in bucket.open.into_values().flat_map(FxHashMap::into_values) {
+                    let mut merged_into = false;
+                    for existing in &mut merged {
+                        if let Some(m) = self.merge(*existing, seed) {
+                            *existing = m;
+                            merged_into = true;
+                            break;
+                        }
+                    }
+                    if !merged_into {
+                        merged.push(seed);
+                    }
+                }
+                merged
+            };
+            for seed in bucket.closed.into_values().chain(merged_open) {
                 if let Some(filled) = self.fill_clash_memo(seed, skeleton, &mut fill_memo) {
                     add(filled);
                 }

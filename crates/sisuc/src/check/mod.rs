@@ -1793,9 +1793,13 @@ impl<'src> Checker<'src> {
         }
         // A held argument that no join put back goes back in place now.
         self.settle_held(join::HeldPass::Final, &mut |at, value| {
-            result.each_root_mut(&mut |e| {
-                join::put_back(e, at, value, true);
-            });
+            if result.is_ok() {
+                result.each_root_mut(&mut |e| {
+                    join::put_back(e, at, value, true);
+                });
+            } else {
+                *value = None;
+            }
         });
         self.report_held_conflicts();
         self.report_left_waiting();
@@ -3094,6 +3098,8 @@ impl Checker<'_> {
                     done.each_expr_mut(&mut |e| {
                         join::put_back(e, at, value, true);
                     });
+                } else {
+                    *value = None;
                 }
             });
             (params, body, misfit)

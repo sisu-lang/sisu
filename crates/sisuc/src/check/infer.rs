@@ -112,21 +112,26 @@ pub(super) fn intern_nominal(head: Nominal, args: TypeArgs) -> Type {
 }
 
 /// Strips every `Optional` layer in `ty`, recursively across compound and nominal types.
-pub(super) fn strip_optionals(ty: Type, memo: &mut FxHashMap<Type, Type>) -> Type {
+/// When `infer_as` is `Some(hole)`, replaces every `TypeKind::Infer(_)` with `hole`.
+pub(super) fn strip_optionals(
+    ty: Type,
+    infer_as: Option<Type>,
+    memo: &mut FxHashMap<Type, Type>,
+) -> Type {
     if let Some(&cached) = memo.get(&ty) {
         return cached;
     }
     let out = ensure_stack(|| match ty.kind() {
-        TypeKind::Optional(inner) => strip_optionals(inner, memo),
-        TypeKind::Array(element) => Type::array(strip_optionals(element, memo)),
+        TypeKind::Optional(inner) => strip_optionals(inner, infer_as, memo),
+        TypeKind::Array(element) => Type::array(strip_optionals(element, infer_as, memo)),
         TypeKind::Assoc(base, interface, args, k) => {
             let args: Vec<_> = args
                 .get()
                 .iter()
-                .map(|&a| strip_optionals(a, memo))
+                .map(|&a| strip_optionals(a, infer_as, memo))
                 .collect();
             Type::intern(TypeKind::Assoc(
-                strip_optionals(base, memo),
+                strip_optionals(base, infer_as, memo),
                 interface,
                 TypeArgs::intern(&args),
                 k,
@@ -139,9 +144,123 @@ pub(super) fn strip_optionals(ty: Type, memo: &mut FxHashMap<Type, Type>) -> Typ
             let args: Vec<_> = args
                 .get()
                 .iter()
-                .map(|&a| strip_optionals(a, memo))
+                .map(|&a| strip_optionals(a, infer_as, memo))
                 .collect();
             intern_nominal(head, TypeArgs::intern(&args))
+        }
+        TypeKind::Infer(_) => infer_as.unwrap_or(ty),
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Param(..) => ty,
+    });
+    memo.insert(ty, out);
+    out
+}
+
+/// Replaces every concrete non-`Infer` leaf in `ty` with `Type::UNIT` and every `Infer` with
+/// `hole`, after stripping `Optional`, producing a mask of where open variables sit.
+pub(super) fn open_infer_mask(ty: Type, hole: Type, memo: &mut FxHashMap<Type, Type>) -> Type {
+    if let Some(&cached) = memo.get(&ty) {
+        return cached;
+    }
+    let out = ensure_stack(|| match ty.kind() {
+        TypeKind::Optional(inner) => open_infer_mask(inner, hole, memo),
+        TypeKind::Array(element) => Type::array(open_infer_mask(element, hole, memo)),
+        TypeKind::Assoc(base, interface, args, k) => {
+            let args: Vec<_> = args
+                .get()
+                .iter()
+                .map(|&a| open_infer_mask(a, hole, memo))
+                .collect();
+            Type::intern(TypeKind::Assoc(
+                open_infer_mask(base, hole, memo),
+                interface,
+                TypeArgs::intern(&args),
+                k,
+            ))
+        }
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            let Some((head, args)) = nominal(ty) else {
+                unreachable!("nominal should match Struct, Enum, Class, and Any");
+            };
+            let args: Vec<_> = args
+                .get()
+                .iter()
+                .map(|&a| open_infer_mask(a, hole, memo))
+                .collect();
+            intern_nominal(head, TypeArgs::intern(&args))
+        }
+        TypeKind::Infer(_) => hole,
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Param(..) => Type::UNIT,
+    });
+    memo.insert(ty, out);
+    out
+}
+
+/// Whether `seed` has no concrete non-`any` head at a `hole` (`clash()`) slot of `skeleton`.
+/// A concrete non-`any` head at `hole` can never fill `skeleton`, even after merging. Filtering it
+/// out before bucketing keeps open-seed grouping linear.
+pub(super) fn can_fill_clash(
+    table: &Table,
+    seed: Type,
+    skeleton: Type,
+    hole: Type,
+    memo: &mut FxHashMap<(Type, Type), bool>,
+) -> bool {
+    let (mut seed, mut skeleton) = (table.shallow(seed), table.shallow(skeleton));
+    while let TypeKind::Optional(inner) = seed.kind() {
+        seed = table.shallow(inner);
+    }
+    while let TypeKind::Optional(inner) = skeleton.kind() {
+        skeleton = table.shallow(inner);
+    }
+    if let Some(&cached) = memo.get(&(seed, skeleton)) {
+        return cached;
+    }
+    let ok = ensure_stack(|| match seed.kind() {
+        TypeKind::Infer(_) => true,
+        TypeKind::Any(..) if skeleton == hole => true,
+        _ if skeleton == hole => false,
+        TypeKind::Array(x) => match skeleton.kind() {
+            TypeKind::Array(y) => can_fill_clash(table, x, y, hole, memo),
+            _ => false,
+        },
+        TypeKind::Assoc(bx, iface_a, xs, kx) => match skeleton.kind() {
+            TypeKind::Assoc(by, iface_b, ys, ky) if iface_a == iface_b && kx == ky => {
+                can_fill_clash(table, bx, by, hole, memo)
+                    && xs
+                        .get()
+                        .iter()
+                        .zip(ys.get())
+                        .all(|(&x, &y)| can_fill_clash(table, x, y, hole, memo))
+            }
+            _ => false,
+        },
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            if let (Some((h1, xs)), Some((h2, ys))) = (nominal(seed), nominal(skeleton))
+                && h1 == h2
+            {
+                xs.get()
+                    .iter()
+                    .zip(ys.get())
+                    .all(|(&x, &y)| can_fill_clash(table, x, y, hole, memo))
+            } else {
+                false
+            }
         }
         TypeKind::I64
         | TypeKind::U8
@@ -152,10 +271,10 @@ pub(super) fn strip_optionals(ty: Type, memo: &mut FxHashMap<Type, Type>) -> Typ
         | TypeKind::Unit
         | TypeKind::Never
         | TypeKind::Param(..)
-        | TypeKind::Infer(_) => ty,
+        | TypeKind::Optional(_) => seed == skeleton,
     });
-    memo.insert(ty, out);
-    out
+    memo.insert((seed, skeleton), ok);
+    ok
 }
 
 #[cfg(test)]
@@ -1988,14 +2107,22 @@ impl Table {
             }
             (TypeKind::Infer(var), _) => {
                 if !self.bind(var.0, right, at) {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    return Err(self.pick_conflict(outer, local));
+                    if matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer() {
+                        state.deferred_assoc.push((left, right, outer));
+                    } else {
+                        let local = self.conflict_pair(raw_left, raw_right, left, right);
+                        return Err(self.pick_conflict(outer, local));
+                    }
                 }
             }
             (_, TypeKind::Infer(var)) => {
                 if !self.bind(var.0, left, at) {
-                    let local = self.conflict_pair(raw_left, raw_right, left, right);
-                    return Err(self.pick_conflict(outer, local));
+                    if matches!(left.kind(), TypeKind::Assoc(..)) && left.holds_infer() {
+                        state.deferred_assoc.push((left, right, outer));
+                    } else {
+                        let local = self.conflict_pair(raw_left, raw_right, left, right);
+                        return Err(self.pick_conflict(outer, local));
+                    }
                 }
             }
             _ if !state.met.insert((left, right)) => {}
