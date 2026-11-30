@@ -3377,4 +3377,41 @@ mod tests {
             );
         });
     }
+
+    fn clashed_bucket_steps(n: usize) -> usize {
+        use std::fmt::Write as _;
+        let mut src = String::from(
+            "interface J {\n    fn j(self) -> i64\n}\nstruct C: J {\n    fn j(self) -> i64 { 1 }\n}\nstruct Pair<A, B> {\n    _a: A\n    _b: B\n}\n",
+        );
+        for k in 1..=n {
+            writeln!(src, "struct S{k} {{}}").expect("writing to a string should not fail");
+        }
+        src.push_str("fn check_many(j: any J) {\n    let _z = [\n");
+        for k in 1..=n {
+            writeln!(src, "        Some(Some(Pair(_a: j, _b: S{k}()))),")
+                .expect("writing to a string should not fail");
+        }
+        src.push_str(
+            "        Some(Some(Pair(_a: C(), _b: S1()))),\n        Some(None),\n        None,\n    ]\n}\nfn main() {}\n",
+        );
+        MERGE_STEPS.set(0);
+        let (_, ds) = crate::front_end::checked_with("", &src);
+        assert!(
+            ds.iter().any(|d| d.code() == Code::Mismatch),
+            "n={n} should report E0032 for distinct S1..S{n}"
+        );
+        MERGE_STEPS.get()
+    }
+
+    #[test]
+    fn clashed_any_seed_buckets_should_cost_linear_merge_steps() {
+        // GIVEN 20, 40, and 60 distinct `Pair<any J, Sk>` members in a multi-depth optional join
+        // WHEN `add_clashed_candidates` groups their seeds
+        // THEN `MERGE_STEPS` grows linearly with member count, not quadratically
+        assert_near_linear(
+            clashed_bucket_steps(20),
+            clashed_bucket_steps(40),
+            clashed_bucket_steps(60),
+        );
+    }
 }

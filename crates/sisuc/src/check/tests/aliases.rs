@@ -2718,3 +2718,121 @@ fn main() {
 ";
     clean_row("bounded local optional wraps beside Eye??", src);
 }
+
+#[test]
+fn held_assoc_argument_join_should_reject_mismatched_item_type() {
+    // GIVEN join members where one `TwoItem` holds a mismatched `b: Some("hello")` while the other
+    //       decides `T = Wrap<?int>`
+    // WHEN checked in both array orders and in an `if`
+    // THEN each form reports E0032 instead of accepting the program with a dropped placeholder
+    for (row, body) in [
+        (
+            "held mismatched string first in array",
+            "let _p = [TwoItem(a: None, b: Some(\"hello\")), TwoItem(a: Some(Wrap(v: 1)), b: None)]",
+        ),
+        (
+            "held mismatched string second in array",
+            "let _p = [TwoItem(a: Some(Wrap(v: 1)), b: None), TwoItem(a: None, b: Some(\"hello\"))]",
+        ),
+        (
+            "held mismatched string in if",
+            "let c = [1].len() == 2\n    let _p = if c { TwoItem(a: Some(Wrap(v: 1)), b: None) } else { TwoItem(a: None, b: Some(\"hello\")) }",
+        ),
+    ] {
+        let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().any(|d| d.code() == Code::Mismatch),
+            "row `{row}` should report E0032, got {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn settled_assoc_local_should_normalize_in_member_index_for_and_match_lookups() {
+    // GIVEN a local whose `Wrap<...>.Item` type settled from a later push or annotation
+    // WHEN used in method, field, index, `for`, `match`, numeric method, and plain generic lookups
+    // THEN every lookup sees the normalized concrete type with zero errors
+    let extra_decls = "\
+struct Pt {
+    px: i64
+}
+enum Kind {
+    One
+    Two
+}
+fn mk_two<T: Has>() -> Two<T, T.Item> {
+    Two(a: None, b: None)
+}
+";
+    for (row, body) in [
+        (
+            "push settles TwoItem then safe method len",
+            "let mut x = [TwoItem(a: None, b: None)]\n    x.push(TwoItem(a: Some(Wrap(v: \"q\")), b: Some(\"abc\")))\n    print(x[1].b?.len())",
+        ),
+        (
+            "coalesced Wrap<string>.Item method len",
+            "let x = None\n    let p = TwoItem(a: x, b: Some(\"abc\"))\n    let _s: Wrap<string>? = x\n    print((p.b ?? \"\").len())",
+        ),
+        (
+            "settled Wrap<Pt>.Item field read",
+            "let x = None\n    let p = TwoItem(a: x, b: Some(Pt(px: 7)))\n    let _s: Wrap<Pt>? = x\n    if let Some(b) = p.b {\n        print(b.px)\n    }",
+        ),
+        (
+            "settled Wrap<[i64]>.Item index read",
+            "let x = None\n    let p = TwoItem(a: x, b: Some([10, 20]))\n    let _s: Wrap<[i64]>? = x\n    if let Some(b) = p.b {\n        print(b[1])\n    }",
+        ),
+        (
+            "settled Wrap<[i64]>.Item for loop",
+            "let x = None\n    let p = TwoItem(a: x, b: Some([10, 20]))\n    let _s: Wrap<[i64]>? = x\n    if let Some(b) = p.b {\n        for e in b {\n            print(e)\n        }\n    }",
+        ),
+        (
+            "settled Wrap<Kind>.Item match expression",
+            "let x = None\n    let p = TwoItem(a: x, b: Some(Kind.One))\n    let _s: Wrap<Kind>? = x\n    if let Some(b) = p.b {\n        let _n = match b {\n            Kind.One => 1\n            Kind.Two => 2\n        }\n    }",
+        ),
+        (
+            "settled Wrap<f64>.Item numeric method floor",
+            "let x = None\n    let p = TwoItem(a: x, b: Some(1.5))\n    let _s: Wrap<f64>? = x\n    if let Some(b) = p.b {\n        print(b.floor())\n    }",
+        ),
+        (
+            "plain generic mk_two settled then safe method len",
+            "let p = mk_two()\n    let _q: Two<Wrap<string>, string> = p\n    print(p.b?.len())",
+        ),
+        (
+            "plain generic item_of settled then safe method len",
+            "let x = None\n    let i = item_of(x)\n    let _s: Wrap<string>? = x\n    print(i?.len())",
+        ),
+    ] {
+        let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}{extra_decls}fn main() {{\n    {body}\n}}\n");
+        clean_row(row, &src);
+    }
+}
+
+#[test]
+fn open_local_assoc_argument_mismatch_should_report_e0032_without_panicking() {
+    // GIVEN an open local `x` holding a `TwoItem` argument `y` that later settles to a conflicting
+    //       type
+    // WHEN the function finishes checking and settles held arguments
+    // THEN `settle_held` reports E0032 cleanly without panicking on `self.body.locals`
+    for (row, body) in [
+        (
+            "Some(y) mismatches settled i64?",
+            "let x = None\n    let y = None\n    let _p = TwoItem(a: x, b: Some(y))\n    let _s: Wrap<i64>? = x\n    let _t: string = y",
+        ),
+        (
+            "bare y mismatches settled i64?",
+            "let x = None\n    let y = None\n    let _p = TwoItem(a: x, b: y)\n    let _s: Wrap<i64>? = x\n    let _t: string? = y",
+        ),
+        (
+            "empty array y mismatches settled i64?",
+            "let x = None\n    let y = []\n    let _p = TwoItem(a: x, b: Some(y))\n    let _s: Wrap<i64>? = x\n    let _t: [string] = y",
+        ),
+    ] {
+        let src = format!("{BOUNDED_ALIAS_JOIN_DECLS}fn main() {{\n    {body}\n}}\n");
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().any(|d| d.code() == Code::Mismatch),
+            "row `{row}` should report E0032, got {ds:?}"
+        );
+    }
+}
