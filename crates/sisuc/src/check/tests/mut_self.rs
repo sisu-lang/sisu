@@ -2816,6 +2816,13 @@ fn method_not_field_on_mut_self_should_stamp_receiver_and_keep_safe_fix_sound() 
             format!("{p_decl}fn main() {{\n    let p = P(x: 0)\n    p.set\n    print(p.x)\n}}\n"),
             vec![(MethodNotField, (7, 7))],
         ),
+        (
+            "broken class method, unchanged",
+            "class C {\n    mut x: f64\n    fn set(self) {\n        self.x = .1\n    }\n}\n\
+             fn f(mut c: C) {\n    c.set\n}\nfn main() {\n    let mut c = C(x: 0.0)\n    f(mut c)\n    print(c.x)\n}\n"
+                .to_string(),
+            vec![(FloatNeedsDigits, (4, 18)), (NeverReassigned, (7, 10))],
+        ),
     ];
     for (row, src, wanted) in &unchanged_rows {
         let ds = crate::front_end::front_end(src).1;
@@ -2998,6 +3005,13 @@ fn misspelled_mutating_method_should_suppress_never_reassigned() {
                 "{p_decl}fn main() {{\n    let mut p = P(x: 0)\n    p.zzzz()\n    print(p.x)\n}}\n"
             ),
             vec![(NeverReassigned, (6, 13)), (NoMember, (7, 7))],
+        ),
+        (
+            "broken class method call, unchanged",
+            "class C {\n    mut x: f64\n    fn set(self) {\n        self.x = .1\n    }\n}\n\
+             fn f(mut c: C) {\n    c.set()\n}\nfn main() {\n    let mut c = C(x: 0.0)\n    f(mut c)\n    print(c.x)\n}\n"
+                .to_string(),
+            vec![(FloatNeedsDigits, (4, 18)), (NeverReassigned, (7, 10))],
         ),
     ];
     for (row, src, wanted) in &unchanged_rows {

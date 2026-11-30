@@ -476,8 +476,8 @@ impl Checker<'_> {
             && (self.candidates.iter()).all(|&(func, ..)| self.signatures[func.0].self_mut)
     }
 
-    /// Whether `method` on `ty` takes `mut self`, mutates an array (`push`), or is a broken method
-    /// of a struct or an enum that may take `mut self`.
+    /// Whether `method` on `ty` takes `mut self` or mutates an array (`push`). Also true for a
+    /// broken struct or enum method that may take `mut self`.
     pub(super) fn method_may_mutate(&mut self, ty: Type, method: Symbol) -> bool {
         if matches!(ty.kind(), TypeKind::Array(_)) {
             return method.as_str() == "push";
@@ -664,8 +664,8 @@ impl Checker<'_> {
         Err(self.missing_method(ty, site, nullary))
     }
 
-    /// Reports that `ty` has no method `site.name`, returning its proof and the suggested method
-    /// name on a struct or an enum when one qualifies.
+    /// Reports that `ty` has no method `site.name`, and returns its proof and any suggested method
+    /// name.
     fn missing_method(
         &mut self,
         ty: Type,
@@ -674,7 +674,7 @@ impl Checker<'_> {
     ) -> (Reported, Option<Symbol>) {
         let name = site.name;
         // A class and a struct name a field that a call writes as a method alike.
-        let in_fields = |info: &ClassInfo, allow_suggest: bool| {
+        let in_fields = |info: &ClassInfo| {
             if info.field(name.name).is_some() {
                 // The fix is safe only while no field holds a function: function types are
                 // pending (`docs/reference/closures.md`).
@@ -694,14 +694,12 @@ impl Checker<'_> {
                 )
             } else {
                 let methods = info.methods.keys().map(|method| method.as_str());
-                let (d, suggested) =
-                    no_member_suggested(Definition::Method, self.type_name(ty), name, methods);
-                (d, allow_suggest.then_some(suggested).flatten())
+                no_member_suggested(Definition::Method, self.type_name(ty), name, methods)
             }
         };
         let (d, suggested) = match ty.kind() {
-            TypeKind::Class(class, _) => in_fields(&self.classes[class.0], false),
-            TypeKind::Struct(id, _) => in_fields(&self.structs[id.0], true),
+            TypeKind::Class(class, _) => in_fields(&self.classes[class.0]),
+            TypeKind::Struct(id, _) => in_fields(&self.structs[id.0]),
             TypeKind::Enum(id, _) => {
                 let info = &self.enums[id.0];
                 if info.index.contains_key(&name.name) {
