@@ -3347,7 +3347,7 @@ fn a_generic_method_call_that_does_not_check_should_report_once() {
         ),
         // The statements before a waiting block's value are checked, even when nothing binds.
         (
-            "fn g(b: Box<i64>) {\n    let x = id({ let n = nope; b.make() })\n}".into(),
+            "fn g(b: Box<i64>) {\n    let _ = id({ let n = nope; b.make() })\n}".into(),
             vec![
                 (Code::CannotInfer, (2, 13)),
                 (Code::BindingNotFound, (2, 26)),
@@ -3488,14 +3488,14 @@ fn waiting_calls_should_report_their_own_shape() {
         ),
         // Without, a labeled argument is still checked, as in the call alone.
         (
-            "fn g() {\n    let x = id(first(xs: []))\n}",
+            "fn g() {\n    let _ = id(first(xs: []))\n}",
             vec![
                 (Code::CannotInfer, (2, 16)),
                 (Code::LabeledArgument, (2, 22)),
             ],
         ),
         (
-            "fn g(b: Box<i64>) {\n    let x = id(b.map_all(u: []))\n}",
+            "fn g(b: Box<i64>) {\n    let _ = id(b.map_all(u: []))\n}",
             vec![
                 (Code::CannotInfer, (2, 18)),
                 (Code::LabeledArgument, (2, 26)),
@@ -3544,6 +3544,31 @@ fn waiting_calls_should_report_their_own_shape() {
         ),
     ] {
         codes(&with_generics(line), &expected);
+    }
+}
+
+/// A named open `let` whose waiting inner call fails reports only the inner primary error.
+#[test]
+fn named_open_let_waiting_call_errors_should_defer_e0050() {
+    let rows: [(&str, &str, Vec<Wanted>); 3] = [
+        (
+            "failed statement in waiting block inside id",
+            "fn g(b: Box<i64>) {\n    let x = id({ let n = nope; b.make() })\n}",
+            vec![(Code::BindingNotFound, (2, 26))],
+        ),
+        (
+            "labeled argument in waiting function call inside id",
+            "fn g() {\n    let x = id(first(xs: []))\n}",
+            vec![(Code::LabeledArgument, (2, 22))],
+        ),
+        (
+            "labeled argument in waiting method call inside id",
+            "fn g(b: Box<i64>) {\n    let x = id(b.map_all(u: []))\n}",
+            vec![(Code::LabeledArgument, (2, 26))],
+        ),
+    ];
+    for (row, line, expected) in rows {
+        codes_row(row, &with_generics(line), &expected);
     }
 }
 
