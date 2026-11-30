@@ -25,6 +25,16 @@
 #       print(hinted.len())
 #   }
 duplicate E0032
+# Found by the program fuzzer (issue #776). A duplicated type inside `id(Some(...))` in a branch
+# leaves the `if` with the other branch's concrete type, so a later `??` reports E0048.
+#   fn id<T>(x: T) -> T { x }
+#   struct S { v: i64 }
+#   struct S { v: i64 }
+#   fn main() {
+#       let a = if true { "s" } else { id(Some(S(v: 1))) }
+#       print(a ?? "u")
+#   }
+duplicate E0048
 # Found by the program fuzzer on the body-inference branch. The failed `u8(c45)` leaves the array
 # element with no type, so `T` of `id` stays open. The issue is to be filed after the merge.
 #   fn id<T>(x: T) -> T { x }
