@@ -935,12 +935,12 @@ fn bare_variant_recovery_should_keep_its_enum_type_and_preserve_other_diagnostic
         (
             "if else branch",
             "enum E {\n    A\n    B\n}\nfn main() {\n    let c = true\n    let _ = if c { 1 } else { A }\n}",
-            &[Code::BareVariant, Code::Mismatch],
+            &[Code::Mismatch, Code::BareVariant],
         ),
         (
             "array literal element",
             "enum E {\n    A\n    B\n}\nfn main() {\n    let _ = [1, A]\n}",
-            &[Code::BareVariant, Code::Mismatch],
+            &[Code::Mismatch, Code::BareVariant],
         ),
         (
             "binary addition operand",

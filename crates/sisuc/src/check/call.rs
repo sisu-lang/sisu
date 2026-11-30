@@ -116,10 +116,16 @@ impl Checker<'_> {
                 )
             }
             _ => match self.bare_variant(callee.name, callee.span) {
-                Some(d) => {
+                Some((d, id)) => {
                     let reported = self.diagnostics.error(d);
-                    self.stray(args);
-                    Err(Poisoned::untyped(reported))
+                    self.recover_bare_variant(
+                        span,
+                        id,
+                        callee,
+                        Some((args, callee.span)),
+                        site,
+                        reported,
+                    )
                 }
                 None => self.unknown_call(site, args, answer),
             },

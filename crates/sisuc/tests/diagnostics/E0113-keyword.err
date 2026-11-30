@@ -4,7 +4,7 @@ error[E0113]: a variant name starts with an upper-case letter
 6 |     none(x: bool)
   |     ^^^^
   |
-help: `None` is a keyword; use a different name
+  = help: `None` is a keyword; use a different name
 
 error[E0113]: a variant name starts with an upper-case letter
  --> E0113-keyword.sisu:7:5
@@ -12,7 +12,7 @@ error[E0113]: a variant name starts with an upper-case letter
 7 |     some
   |     ^^^^
   |
-help: `Some` is a built-in name; use a different name
+  = help: `Some` is a built-in name; use a different name
 
 error[E0113]: a variant name starts with an upper-case letter
  --> E0113-keyword.sisu:8:5
@@ -20,7 +20,7 @@ error[E0113]: a variant name starts with an upper-case letter
 8 |     option
   |     ^^^^^^
   |
-help: `Option` is a built-in type; use a different name
+  = help: `Option` is a built-in type; use a different name
 
 error[E0113]: a variant name starts with an upper-case letter: `North`
  --> E0113-keyword.sisu:9:5

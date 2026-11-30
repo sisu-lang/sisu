@@ -1308,8 +1308,9 @@ pub(crate) enum DiagnosticKind {
     },
     /// The variant at `at`, which follows the method whose `fn` is at `first_method`.
     VariantAfterMethod { at: Span, first_method: Span },
-    /// The variant `name`, at `at`, which starts with no upper-case letter.
-    VariantCase { name: String, at: Span },
+    /// The variant at `at`, which starts with no upper-case letter; `fix` says what capitalizing
+    /// it gives.
+    VariantCase { fix: VariantFix, at: Span },
     /// A payload of the variant `variant` that labels some fields and not others; `at` is the
     /// first field labeled differently from the first.
     MixedLabels { variant: String, at: Span },
@@ -1326,11 +1327,13 @@ pub(crate) enum DiagnosticKind {
     /// The variant `name`, at `at`, written without its enum where no item or binding takes the
     /// name; `enums` are the enums that have such a variant, in declaration order. `labelled`
     /// are those of `enums` whose name is an open loop label that `at` would follow as the
-    /// start of an unlabeled `break`'s value: they get no fix.
+    /// start of an unlabeled `break`'s value: they get no fix. `in_constant` is whether `at`
+    /// sits inside a constant initializer.
     BareVariant {
         name: String,
         enums: Vec<String>,
         labelled: Vec<String>,
+        in_constant: bool,
         at: Span,
     },
     /// The variant `name`, at `at`, which the enum `enum_name` does not have; `suggestion` is its
@@ -3018,6 +3021,20 @@ pub(crate) enum LowerName {
     Keyword(String),
     /// A reserved word.
     Reserved(String),
+}
+
+/// What capitalizing a lower-case variant name gives (E0113).
+pub(crate) enum VariantFix {
+    /// The first character is not lower case (such as `_foo`), so capitalization changes nothing.
+    None,
+    /// A valid upper-case variant name, offered as an unsafe fix.
+    Name(String),
+    /// A keyword (such as `None`), so no fix is offered.
+    Keyword(String),
+    /// A built-in constructor (`Some`, `Ok`, `Err`), so no fix is offered.
+    Constructor(String),
+    /// A built-in type (`Option`, `Result`), so no fix is offered.
+    Type(String),
 }
 
 /// The guard the help of `BoundTwice` or `ConstantInPattern` suggests.
@@ -6657,20 +6674,24 @@ impl From<DiagnosticKind> for Diagnostic {
                 Diagnostic::coded(code, at, "variants come before methods")
                     .with_secondary(first_method, "the first method")
             }
-            DiagnosticKind::VariantCase { name, at } => {
+            DiagnosticKind::VariantCase { fix, at } => {
                 let message = "a variant name starts with an upper-case letter";
-                // Only a lower-case first letter gets a fix; `_Foo` would still break the rule.
-                let mut chars = name.chars();
-                let capitalized = chars
-                    .next()
-                    .filter(|c| c.is_lowercase())
-                    .map(|c| format!("{}{}", c.to_uppercase(), chars.as_str()));
-                match capitalized {
-                    Some(capitalized) => {
+                match fix {
+                    VariantFix::None => Diagnostic::coded(code, at, message),
+                    VariantFix::Name(capitalized) => {
                         Diagnostic::coded(code, at, format!("{message}: `{capitalized}`"))
                             .with_fix(unsafe_fix("capitalize it", at, &capitalized))
                     }
-                    None => Diagnostic::coded(code, at, message),
+                    VariantFix::Keyword(capitalized) => Diagnostic::coded(code, at, message)
+                        .with_help(format!("`{capitalized}` is a keyword; use a different name")),
+                    VariantFix::Constructor(capitalized) => Diagnostic::coded(code, at, message)
+                        .with_help(format!(
+                            "`{capitalized}` is a built-in name; use a different name"
+                        )),
+                    VariantFix::Type(capitalized) => Diagnostic::coded(code, at, message)
+                        .with_help(format!(
+                            "`{capitalized}` is a built-in type; use a different name"
+                        )),
                 }
             }
             DiagnosticKind::MixedLabels { variant, at } => Diagnostic::coded(
@@ -6693,11 +6714,12 @@ impl From<DiagnosticKind> for Diagnostic {
                 name,
                 enums,
                 labelled,
+                in_constant,
                 at,
             } => {
                 // The whole span is replaced, so parentheses around the name go. The fix is certain
-                // only when one enum has the variant.
-                let safe = enums.len() == 1;
+                // only when one enum has the variant and not inside a constant initializer.
+                let safe = enums.len() == 1 && !in_constant;
                 let qualify = |e: &String| Fix {
                     message: format!("write `{e}.{name}`"),
                     safe,

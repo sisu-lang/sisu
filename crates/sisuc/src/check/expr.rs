@@ -296,7 +296,7 @@ impl Checker<'_> {
                 Err(Poisoned::untyped(reported))
             }
             ExprKind::NoneLit => self.none(e.span, expected),
-            ExprKind::Name(name) => self.name(e.span, *name, use_),
+            ExprKind::Name(name) => self.name(e.span, *name, &[], use_),
             ExprKind::Call {
                 callee,
                 types,
@@ -328,7 +328,7 @@ impl Checker<'_> {
                     return Err(value);
                 }
                 let reported = self.diagnostics.mark();
-                let checked = self.name(name.span, name.name, Use::Read(Expectation::None));
+                let checked = self.name(name.span, name.name, types, Use::Read(Expectation::None));
                 // The type arguments follow the name, so `Holder.W<i64>` followed by `.` does not
                 // parse: the fix of a bare variant would break the syntax.
                 self.diagnostics
@@ -491,7 +491,7 @@ impl Checker<'_> {
     }
 
     /// A read of `name`: a local, a constant, or an unknown name, which is reported.
-    fn name(&mut self, span: Span, name: Symbol, use_: Use) -> Checked {
+    fn name(&mut self, span: Span, name: Symbol, written: &[ast::TypeExpr], use_: Use) -> Checked {
         let quiet = self.body.quiet == Some(span);
         match self.resolve_name(name, names::Site::value(quiet), use_.converted()) {
             Resolved::Local { local, ty, .. } => {
@@ -517,13 +517,21 @@ impl Checker<'_> {
                 });
                 Err(Poisoned::untyped(reported))
             }
-            _ => {
-                let reported = match self.bare_variant(name, span) {
-                    Some(d) => self.diagnostics.error(d),
-                    None => self.not_found(name, span),
-                };
-                Err(Poisoned::untyped(reported))
-            }
+            _ => match self.bare_variant(name, span) {
+                Some((d, id)) => {
+                    let reported = self.diagnostics.error(d);
+                    let member = ast::Ident { name, span };
+                    let site = Site {
+                        name: &member,
+                        written,
+                        angles: span,
+                        parens: None,
+                        expected: use_.expectation(),
+                    };
+                    self.recover_bare_variant(span, id, &member, None, site, reported)
+                }
+                None => Err(Poisoned::untyped(self.not_found(name, span))),
+            },
         }
     }
 

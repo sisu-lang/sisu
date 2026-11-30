@@ -3142,8 +3142,9 @@ impl Checker<'_> {
     }
 
     /// The variant `name`, at `span`, written without its enum: `None` when a binding or an item
-    /// takes the name, or no enum has such a variant.
-    fn bare_variant(&self, name: Symbol, span: Span) -> Option<Diagnostic> {
+    /// takes the name, or no enum has such a variant. Returns the unique `EnumId` when one enum
+    /// declares the variant.
+    fn bare_variant(&self, name: Symbol, span: Span) -> Option<(Diagnostic, Option<tir::EnumId>)> {
         let item = self
             .body
             .scopes
@@ -3156,22 +3157,33 @@ impl Checker<'_> {
             || self.names.interface(name).is_some()
             || self.names.alias(name).is_some()
             || self.names.constant(name).is_some();
-        let enums = self.variant_of(name);
+        if item {
+            return None;
+        }
+        let ids = self.variant_of(name);
+        if ids.is_empty() {
+            return None;
+        }
+        let only = (ids.len() == 1).then(|| ids[0]);
+        let enums: Vec<String> = ids
+            .iter()
+            .map(|id| self.enums[id.0].name.name.to_string())
+            .collect();
         let at_start = self.starts_break_value(span);
         let labelled = enums
             .iter()
             .filter(|e| at_start && self.is_open_label(e))
             .cloned()
             .collect();
-        (!item && !enums.is_empty()).then(|| {
-            DiagnosticKind::BareVariant {
-                name: name.to_string(),
-                enums,
-                labelled,
-                at: span,
-            }
-            .into()
-        })
+        let diagnostic = DiagnosticKind::BareVariant {
+            name: name.to_string(),
+            enums,
+            labelled,
+            in_constant: self.body.in_constant.is_some(),
+            at: span,
+        }
+        .into();
+        Some((diagnostic, only))
     }
 
     /// Whether `at` starts the value of an unlabeled `break`. A fix that writes a name from `at`
