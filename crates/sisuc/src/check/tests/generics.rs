@@ -2100,6 +2100,31 @@ fn waiting_arguments_should_cost_the_same_walk_each() {
     assert_near_linear(walked(50), walked(100), walked(150));
 }
 
+/// A failed `mut` non-result argument checks only its own parameter's join members, so `n` such
+/// arguments in an open `let` cost linear work in `n`.
+#[test]
+fn failed_mut_non_result_arguments_in_open_let_should_scale_linearly() {
+    let work = |n: usize| {
+        let (open, close) = ("[".repeat(20), "]".repeat(20));
+        let types: Vec<_> = (0..n).map(|i| format!("T{i}")).collect();
+        let params: Vec<_> = (0..n)
+            .map(|i| format!("mut a{i}: {open}T{i}{close}"))
+            .collect();
+        let args = vec!["mut 1"; n].join(", ");
+        let assigns: Vec<_> = (0..n).map(|i| format!("    a{i} = a{i}\n")).collect();
+        let src = format!(
+            "fn f<{}>({}) -> i64 {{\n{}    1\n}}\nfn main() {{\n    let x = f({args})\n    let _ = x\n}}\n",
+            types.join(", "),
+            params.join(", "),
+            assigns.concat(),
+        );
+        let (steps, reports) = checked_work(&src);
+        assert_eq!(reports, n, "expected {n} errors, got {reports}");
+        steps
+    };
+    assert_near_linear(work(20), work(40), work(60));
+}
+
 /// A call that leaves type parameters unbound looks at each declared name once to find the
 /// reported ones, so its work grows with them, not with their square; a call that binds them
 /// all looks at none.
