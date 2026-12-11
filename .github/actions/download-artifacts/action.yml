@@ -12,7 +12,7 @@ inputs:
     description: Space-separated list of file names expected under path.
     required: true
 # Artifact listings are eventually consistent, so download-artifact can return 0 while newly
-# uploaded artifacts are still missing. Retry up to 4 times (5s, 10s, 20s) until all files exist.
+# uploaded artifacts are still missing. Try up to 4 times (5s, 10s, 20s) until all files exist.
 runs:
   using: composite
   steps:

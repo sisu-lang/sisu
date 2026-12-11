@@ -767,6 +767,13 @@ class NightlyWorkflowTest(unittest.TestCase):
             self.assertEqual(res.returncode, 1)
             self.assertEqual(sleeps, [])
             self.assertIn("dir.tar.gz", res.stderr)
+            res, sleeps, out = run_download_check(
+                ["1", "08"], download_path=str(dl_dir), expected_files="c.tar.gz"
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stderr, "")
+            self.assertEqual(sleeps, ["08"])
+            self.assertEqual(out, "prior=1\nready=false\n")
             invalid_cases: list[tuple[str, list[str], str | None]] = [
                 ("empty DOWNLOAD_PATH", ["1", "5"], ""),
                 ("unset DOWNLOAD_PATH", ["1", "5"], None),
