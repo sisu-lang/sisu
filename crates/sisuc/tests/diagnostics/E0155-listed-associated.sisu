@@ -1,0 +1,16 @@
+// GIVEN a generic struct whose conformance list names an associated type
+// WHEN `sisu check` runs on it
+// THEN it reports E0155 at 12:22
+interface Has {
+    type Item
+}
+
+interface I<U> {
+    fn get(self) -> U
+}
+
+struct Node<U: Has>: I<U.Item> {
+    value: U
+}
+
+fn main() {}

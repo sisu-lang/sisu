@@ -5646,3 +5646,361 @@ fn blocked_part_should_take_steps_linear_in_the_depth() {
     // The depths are n, 2n and 3n.
     assert_near_linear(count(30), count(60), count(90));
 }
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "one row for each case of the table")]
+fn listed_conformances_should_keep_declaration_bounds_in_scope() {
+    let iface_i = "interface I<T: Eq> {\n    fn get(self) -> T\n}\n";
+    let unchanged_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "missing bound on struct conformance list, unchanged",
+            format!(
+                "{iface_i}struct SMissing<T>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::NotConform, (4, 23))],
+        ),
+        (
+            "missing bound with Self in conformance list, unchanged",
+            format!(
+                "{iface_i}struct S<T>: Eq, I<Self> {{\n    v: T\n    fn get(self) -> Self {{ self }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::NotConform, (4, 20))],
+        ),
+        (
+            "own associated type bare name in header, unchanged",
+            "interface NeedAny<X> {}\nstruct S: NeedAny<Item> {\n    type Item = i64\n}\nfn main() {}\n"
+                .to_string(),
+            vec![(Code::UnknownType, (2, 19))],
+        ),
+        (
+            "own associated type via Self in header, unchanged",
+            "interface Has {\n    type Item\n}\ninterface NeedAny<X> {}\nstruct S: Has, NeedAny<Self.Item> {\n    type Item = i64\n}\nfn main() {}\n"
+                .to_string(),
+            vec![(Code::UnknownType, (5, 24))],
+        ),
+        (
+            "bounded extend block conformance, unchanged",
+            format!(
+                "{iface_i}struct S<T> {{\n    v: T\n}}\nextend<T: Eq> S<T>: I<T> {{\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![],
+        ),
+    ];
+    error_rows(&unchanged_rows);
+
+    let failing_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "struct with bounded type parameter",
+            format!(
+                "{iface_i}struct ImplI<T: Eq>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "class with bounded type parameter",
+            format!(
+                "{iface_i}class ClassImplI<T: Eq>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "enum with bounded type parameter",
+            format!(
+                "{iface_i}enum EnumImplI<T: Eq>: I<T> {{\n    One(T)\n    fn get(self) -> T {{\n        match self {{\n            EnumImplI.One(x) => x\n        }}\n    }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "transitive bound",
+            format!(
+                "{iface_i}interface Sub: Eq {{}}\nstruct STrans<T: Sub>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "parameterized bound in reversed parameter order",
+            "interface B<X> {}\ninterface NeedB<Y: B<Z>, Z> {}\nstruct SParam<U, T: B<U>>: NeedB<T, U> {\n    u: U\n    t: T\n}\nfn main() {}\n"
+                .to_string(),
+            vec![],
+        ),
+        (
+            "multiple non-trivial bounds on one parameter",
+            "interface Show {}\ninterface NeedBoth<T: Eq & Show> {}\nstruct SMulti<T: Eq & Show>: NeedBoth<T> {\n    v: T\n}\nfn main() {}\n"
+                .to_string(),
+            vec![],
+        ),
+        (
+            "one of two bounds satisfied",
+            "interface Show {}\ninterface NeedBoth<T: Eq & Show> {}\nstruct SOne<T: Eq>: NeedBoth<T> {\n    v: T\n}\nfn main() {}\n"
+                .to_string(),
+            vec![(Code::NotConform, (3, 30))],
+        ),
+        (
+            "nested bounded type inside listed interface argument",
+            "struct EqBox<T: Eq> {\n    v: T\n}\ninterface NeedAny<X> {}\nstruct SNest<T: Eq>: NeedAny<EqBox<T>> {\n    v: T\n}\nfn main() {}\n"
+                .to_string(),
+            vec![],
+        ),
+        (
+            "Self in conformance list",
+            format!(
+                "{iface_i}struct S<T: Eq>: Eq, I<Self> {{\n    v: T\n    fn get(self) -> Self {{ self }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "Box of Self in conformance list",
+            format!(
+                "{iface_i}struct Box<X> {{\n    v: X\n}}\nstruct S<T: Eq>: Eq, I<Box<Self>> {{\n    v: T\n    fn get(self) -> Box<Self> {{ Box(v: self) }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "parameter bound using Self",
+            "interface Mirror<X> {}\ninterface NeedMirror<T: Mirror<Self>> {}\nstruct S<T: Mirror<Self>>: NeedMirror<T> {\n    v: T\n}\nfn main() {}\n"
+                .to_string(),
+            vec![],
+        ),
+        (
+            "parameter bound using member type",
+            "interface Has {\n    type Item\n}\ninterface J<X> {}\ninterface K<T: Has & J<T.Item>> {}\nstruct S<T: Has & J<T.Item>>: K<T> {\n    v: T\n}\nfn main() {}\n"
+                .to_string(),
+            vec![],
+        ),
+        (
+            "dependent bounds in reversed parameter order",
+            "interface Base {}\ninterface Use<X: Base> {}\ninterface NeedPair<A: Base, B: Use<A>> {}\nstruct S<Y: Use<X>, X: Base>: NeedPair<X, Y> {\n    x: X\n    y: Y\n}\nfn main() {}\n"
+                .to_string(),
+            vec![],
+        ),
+        (
+            "derived Eq beside generic bounded interface on struct",
+            format!(
+                "{iface_i}struct S<T: Eq>: Eq, I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "derived Eq beside generic bounded interface on enum",
+            format!(
+                "{iface_i}enum E<T: Eq>: Eq, I<T> {{\n    One(T)\n    fn get(self) -> T {{\n        match self {{\n            E.One(x) => x\n        }}\n    }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "inherited bounded interface",
+            "interface Base<T: Eq> {}\ninterface Sub<T: Eq>: Base<T> {}\nstruct SSub<T: Eq>: Sub<T> {\n    v: T\n}\nfn main() {}\n"
+                .to_string(),
+            vec![],
+        ),
+        (
+            "inherited bounded interface with matching extend block",
+            "interface Base<T: Eq> {}\ninterface Sub<T: Eq>: Base<T> {}\nstruct SSub<T: Eq>: Sub<T> {\n    v: T\n}\nextend<T: Eq> SSub<T>: Base<T> {}\nfn main() {}\n"
+                .to_string(),
+            vec![],
+        ),
+        (
+            "inherited bounded interface with stricter extend block",
+            "interface Base<T: Eq> {}\ninterface Sub<T: Eq>: Base<T> {}\nstruct SSub<T: Eq>: Sub<T> {\n    v: T\n}\nextend<T: Ord> SSub<T>: Base<T> {}\nfn main() {}\n"
+                .to_string(),
+            vec![(Code::NotConform, (3, 21))],
+        ),
+    ];
+    error_rows(&failing_rows);
+}
+
+#[test]
+fn listed_conformances_should_not_cascade_e0154_after_a_failed_bound() {
+    let iface_i = "interface I<T: Eq> {\n    fn get(self) -> T\n}\n";
+    let need_two = "interface NeedTwo<A: Eq, B: Eq> {}\n";
+    let failing_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "struct with unknown bound",
+            format!(
+                "{iface_i}struct SBad<T: NoSuch>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::UnknownType, (4, 16))],
+        ),
+        (
+            "class with unknown bound",
+            format!(
+                "{iface_i}class CBad<T: NoSuch>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::UnknownType, (4, 15))],
+        ),
+        (
+            "enum with unknown bound",
+            format!(
+                "{iface_i}enum EBad<T: NoSuch>: I<T> {{\n    One(T)\n    fn get(self) -> T {{\n        match self {{\n            EBad.One(x) => x\n        }}\n    }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::UnknownType, (4, 14))],
+        ),
+        (
+            "struct with non-interface bound",
+            format!(
+                "{iface_i}class Bad {{}}\nstruct SBad<T: Bad>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::NotAnInterface, (5, 16))],
+        ),
+        (
+            "class with non-interface bound",
+            format!(
+                "{iface_i}class Bad {{}}\nclass CBad<T: Bad>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::NotAnInterface, (5, 15))],
+        ),
+        (
+            "enum with non-interface bound",
+            format!(
+                "{iface_i}class Bad {{}}\nenum EBad<T: Bad>: I<T> {{\n    One(T)\n    fn get(self) -> T {{\n        match self {{\n            EBad.One(x) => x\n        }}\n    }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::NotAnInterface, (5, 14))],
+        ),
+        (
+            "compound bound with unknown interface",
+            format!(
+                "{iface_i}struct SBad<T: NoSuch & Eq>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::UnknownType, (4, 16))],
+        ),
+        (
+            "mixed unknown bound beside unbounded parameter",
+            format!(
+                "{need_two}struct SMixed<T: NoSuch, U>: NeedTwo<T, U> {{\n    t: T\n    u: U\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::UnknownType, (2, 18)), (Code::NotConform, (2, 41))],
+        ),
+        (
+            "mixed non-interface bound beside unbounded parameter",
+            format!(
+                "{need_two}class Bad {{}}\nstruct SMixed<T: Bad, U>: NeedTwo<T, U> {{\n    t: T\n    u: U\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::NotAnInterface, (3, 18)), (Code::NotConform, (3, 38))],
+        ),
+    ];
+    error_rows(&failing_rows);
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "one row for each case of the table")]
+fn listed_conformances_should_reject_an_associated_type_argument() {
+    let head = "interface Has {\n    type Item\n}\ninterface I<U> {}\n";
+    let unchanged_rows: Vec<ErrorRow<'_>> = vec![(
+        "extend block with associated type argument, unchanged",
+        format!(
+            "{head}struct H<T> {{\n    v: T\n}}\nextend<T: Has> H<T>: I<T.Item> {{}}\nfn main() {{}}\n"
+        ),
+        vec![(Code::CannotExtend, (8, 22))],
+    )];
+    error_rows(&unchanged_rows);
+
+    let failing_rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "struct conformance with associated type argument",
+            format!("{head}struct Node<U: Has>: I<U.Item> {{\n    u: U\n}}\nfn main() {{}}\n"),
+            vec![(Code::CannotExtend, (5, 22))],
+        ),
+        (
+            "class conformance with associated type argument",
+            format!("{head}class Node<U: Has>: I<U.Item> {{\n    u: U\n}}\nfn main() {{}}\n"),
+            vec![(Code::CannotExtend, (5, 21))],
+        ),
+        (
+            "enum conformance with associated type argument",
+            format!("{head}enum Node<U: Has>: I<U.Item> {{\n    One(U)\n}}\nfn main() {{}}\n"),
+            vec![(Code::CannotExtend, (5, 20))],
+        ),
+        (
+            "nested array associated type argument",
+            format!("{head}struct Node<U: Has>: I<[U.Item]> {{\n    u: U\n}}\nfn main() {{}}\n"),
+            vec![(Code::CannotExtend, (5, 22))],
+        ),
+        (
+            "optional associated type argument",
+            format!("{head}struct Node<U: Has>: I<U.Item?> {{\n    u: U\n}}\nfn main() {{}}\n"),
+            vec![(Code::CannotExtend, (5, 22))],
+        ),
+        (
+            "associated type through inherited bound",
+            format!(
+                "{head}interface Sub: Has {{}}\nstruct Node<U: Sub>: I<U.Item> {{\n    u: U\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::CannotExtend, (6, 22))],
+        ),
+        (
+            "two-step associated type argument",
+            format!(
+                "{head}interface Outer {{\n    type Inner: Has\n}}\nstruct Node<U: Outer>: I<U.Inner.Item> {{\n    u: U\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::CannotExtend, (8, 24))],
+        ),
+        (
+            "any-wrapped associated type argument",
+            format!(
+                "{head}interface Inner<T> {{}}\ninterface Outer<T> {{}}\nstruct Node<U: Has>: Outer<any Inner<U.Item>> {{\n    u: U\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::CannotExtend, (7, 22))],
+        ),
+        (
+            "aliased associated type argument",
+            format!(
+                "{head}type ItemOf<X> = X.Item\nstruct NodeAlias<U: Has>: I<ItemOf<U>> {{\n    u: U\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::CannotExtend, (6, 27))],
+        ),
+        (
+            "associated type on bounded interface without bound on Item",
+            format!(
+                "{head}interface NeedEq<T: Eq> {{}}\nstruct Node<U: Has>: NeedEq<U.Item> {{\n    u: U\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::CannotExtend, (6, 22)), (Code::NotConform, (6, 29))],
+        ),
+        (
+            "valid interface before associated type argument",
+            format!(
+                "{head}interface Valid {{}}\nstruct Node<U: Has>: Valid, I<U.Item> {{\n    u: U\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::CannotExtend, (6, 29))],
+        ),
+        (
+            "associated type argument before valid interface",
+            format!(
+                "{head}interface Valid {{}}\nstruct Node<U: Has>: I<U.Item>, Valid {{\n    u: U\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::CannotExtend, (6, 22))],
+        ),
+        (
+            "valid interface before associated type argument with stray choice",
+            format!(
+                "{head}interface Valid {{}}\nstruct Node<U: Has>: Valid, I<U.Item> {{\n    type Out = i64\n    u: U\n}}\nfn main() {{}}\n"
+            ),
+            vec![
+                (Code::CannotExtend, (6, 29)),
+                (Code::ConformanceBody, (7, 10)),
+            ],
+        ),
+        (
+            "associated type argument before valid interface with stray choice",
+            format!(
+                "{head}interface Valid {{}}\nstruct Node<U: Has>: I<U.Item>, Valid {{\n    type Out = i64\n    u: U\n}}\nfn main() {{}}\n"
+            ),
+            vec![
+                (Code::CannotExtend, (6, 22)),
+                (Code::ConformanceBody, (7, 10)),
+            ],
+        ),
+        (
+            "solo associated type argument with associated type choice",
+            format!(
+                "{head}struct Node<U: Has>: I<U.Item> {{\n    type Out = i64\n    u: U\n}}\nfn main() {{}}\n"
+            ),
+            vec![(Code::CannotExtend, (5, 22))],
+        ),
+        (
+            "associated type written directly as listed interface",
+            format!("{head}struct Node<U: Has>: U.Item {{\n    u: U\n}}\nfn main() {{}}\n"),
+            vec![(Code::NotAnInterface, (5, 22))],
+        ),
+    ];
+    error_rows(&failing_rows);
+}
