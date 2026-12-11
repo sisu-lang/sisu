@@ -1,0 +1,81 @@
+// GIVEN nested calls whose arguments wait on associated types from open locals and defaulted wraps
+// WHEN the program settles each nested call and runs each case
+// THEN each inner and outer argument runs and prints its real value
+interface Source {
+    type Item: Display
+}
+
+struct Good: Source {
+    type Item = i64
+}
+
+struct Pair: Source {
+    type Item = bool
+}
+
+struct BytePair: Source {
+    type Item = u8
+}
+
+struct Wrap<T> {
+    v: T
+}
+
+extend Wrap<i64>: Source {
+    type Item = i64
+}
+
+extend Wrap<u8>: Source {
+    type Item = i64
+}
+
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+
+fn open_local(g: Good?, p: Pair?) {
+    let mut x = None
+    let mut y = None
+    x = put({
+        y = put(true)
+        42
+    })
+    x = g
+    y = p
+    let _ = x
+    let _ = y
+}
+
+fn defaulted_wrap(p: Pair?) {
+    let mut y = None
+    let _a = [
+        put({
+            y = put(false)
+            7
+        }),
+        Some(Wrap(v: 1)),
+    ]
+    y = p
+    let _ = y
+}
+
+fn inner_unlocks_outer(bp: BytePair?) {
+    let n = 5
+    let mut y = None
+    let _a = [
+        put({
+            y = put(n)
+            99
+        }),
+        Some(Wrap(v: n)),
+    ]
+    y = bp
+    let _ = y
+}
+
+fn main() {
+    open_local(Some(Good()), Some(Pair())) // true, 42
+    defaulted_wrap(Some(Pair())) // false, 7
+    inner_unlocks_outer(Some(BytePair())) // 5, 99
+}
