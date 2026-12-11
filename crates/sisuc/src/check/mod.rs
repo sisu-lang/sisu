@@ -1877,6 +1877,14 @@ impl<'src> Checker<'src> {
             table.held_empty() || !result.is_ok() || self.diagnostics.errors() > errors,
             "each held argument with a type should be put back in its call"
         );
+        debug_assert!(
+            self.table_state.dropped_held.is_empty()
+                || !result.is_ok()
+                || self.diagnostics.errors() > 0
+                || !self.parse_errors.is_empty()
+                || !self.loops.borrow().is_empty(),
+            "no held argument should be dropped in a program that reported no error"
+        );
         self.flush_use_conflicts();
         self.table_state = outer_state;
         result

@@ -400,6 +400,17 @@ pub(super) enum HeldPass {
     Final,
 }
 
+/// Which phase `settle_held` runs in during `HeldPass::Final`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FinalPhase {
+    /// Settle concrete targets and non-associated defaultable targets; drop concrete failures.
+    Concrete,
+    /// Default open associated-type targets only when normalization succeeds.
+    DefaultAssoc,
+    /// Drop remaining defaulted-unnormalizable and already-reported held targets.
+    DropFailed,
+}
+
 impl Checker<'_> {
     /// Resolves a held argument's open `Kind::Int` type against `value`, returning `None` when
     /// `Join` should keep it waiting for a later use or `Final`.
@@ -435,6 +446,7 @@ impl Checker<'_> {
     /// Classifies one held argument's resolved target type for `take_held_ready`.
     fn classify_held(
         pass: HeldPass,
+        phase: FinalPhase,
         conformances: &tir::Conformances,
         loops: &std::cell::RefCell<super::StuckChoices>,
         table: &Table,
@@ -454,7 +466,10 @@ impl Checker<'_> {
         }
         let defaulted = table.default_open(normal);
         if defaulted.holds_infer() {
-            return if matches!(pass, HeldPass::Final) && table.reported_open(normal) {
+            return if matches!(pass, HeldPass::Final)
+                && phase == FinalPhase::DropFailed
+                && table.reported_open(normal)
+            {
                 HeldReady::Drop
             } else {
                 HeldReady::Wait
@@ -465,19 +480,23 @@ impl Checker<'_> {
             // `close_held` or `Final` falls back to `i64`.
             HeldReady::Ready(normal)
         } else if matches!(pass, HeldPass::Final) {
-            match super::assoc::normalize_unify_with(conformances, loops, defaulted) {
-                Some(done) => HeldReady::Ready(done),
-                None => HeldReady::Drop,
+            match phase {
+                FinalPhase::Concrete => HeldReady::Wait,
+                FinalPhase::DefaultAssoc => {
+                    super::assoc::normalize_unify_with(conformances, loops, defaulted)
+                        .map_or(HeldReady::Wait, HeldReady::Ready)
+                }
+                FinalPhase::DropFailed => HeldReady::Drop,
             }
         } else {
             HeldReady::Wait
         }
     }
 
-    /// Each held argument whose type is ready now, met with that type and given to `put`, which
-    /// puts it back in its call. `HeldPass::Join(within)` takes only entries inside `within`;
-    /// `HeldPass::Final` takes all remaining ready or defaultable entries. One that `put` leaves
-    /// is held again after the pass so an outer join or the end of the body receives it.
+    /// Settles held arguments whose targets are ready and passes each value to `put`.
+    /// `HeldPass::Join(within)` checks only entries inside `within` and re-holds any unplaced
+    /// value. `HeldPass::Final` runs concrete targets, then normalizable defaults, then drops
+    /// unnormalizable targets, and retries deferred placements outer-first.
     pub(super) fn settle_held(
         &mut self,
         pass: HeldPass,
@@ -489,15 +508,25 @@ impl Checker<'_> {
         };
         let mut unplaced_join: Vec<(Span, Type, Checked)> = Vec::new();
         let mut unplaced_final: Vec<(Span, tir::Expr)> = Vec::new();
+        let mut phase = FinalPhase::Concrete;
         loop {
             let conformances = &self.conformances;
             let loops = &self.loops;
             let (batch, dropped) = self.table.take_held_ready(within, |table, resolved| {
-                Self::classify_held(pass, conformances, loops, table, resolved)
+                Self::classify_held(pass, phase, conformances, loops, table, resolved)
             });
             if batch.is_empty() && dropped.is_empty() {
+                if matches!(pass, HeldPass::Final) {
+                    phase = match phase {
+                        FinalPhase::Concrete => FinalPhase::DefaultAssoc,
+                        FinalPhase::DefaultAssoc => FinalPhase::DropFailed,
+                        FinalPhase::DropFailed => break,
+                    };
+                    continue;
+                }
                 break;
             }
+            phase = FinalPhase::Concrete;
             for held in dropped {
                 self.record_dropped_held(held.at);
                 if let Ok(e) = &held.value {

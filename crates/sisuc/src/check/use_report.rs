@@ -922,31 +922,25 @@ mod tests {
         let src = "fn main() {}\n";
         let program = crate::parser::parse_ok(src);
         let mut checker = Checker::new(&program, src, "");
-        let items: Vec<&crate::ast::Item> = program.items.iter().collect();
-        checker.collect_names(&items, items.len(), &program.broken);
-        checker.interface_signatures(&items);
-        checker.with_table(|c| {
-            // Ignore a sub-interval; a wider interval subsumes inner intervals; disjoint intervals
-            // stay, including an adjacent interval starting at `at.end()`.
-            c.record_dropped_held(Span::new(10, 20));
-            c.record_dropped_held(Span::new(12, 18));
-            assert_eq!(c.table_state.dropped_held.len(), 1);
-            assert!(c.is_dropped_held(Span::new(12, 18)));
+        // Ignore a sub-interval; a wider interval subsumes inner intervals; disjoint intervals
+        // stay, including an adjacent interval starting at `at.end()`.
+        checker.record_dropped_held(Span::new(10, 20));
+        checker.record_dropped_held(Span::new(12, 18));
+        assert_eq!(checker.table_state.dropped_held.len(), 1);
+        assert!(checker.is_dropped_held(Span::new(12, 18)));
 
-            c.record_dropped_held(Span::new(25, 40));
-            assert_eq!(c.table_state.dropped_held.len(), 2);
-            assert!(c.is_dropped_held(Span::new(10, 20)));
-            assert!(c.is_dropped_held(Span::new(28, 38)));
-            assert!(!c.is_dropped_held(Span::new(21, 24)));
+        checker.record_dropped_held(Span::new(25, 40));
+        assert_eq!(checker.table_state.dropped_held.len(), 2);
+        assert!(checker.is_dropped_held(Span::new(10, 20)));
+        assert!(checker.is_dropped_held(Span::new(28, 38)));
+        assert!(!checker.is_dropped_held(Span::new(21, 24)));
 
-            c.record_dropped_held(Span::new(5, 25));
-            assert_eq!(c.table_state.dropped_held.len(), 2);
-            assert!(c.is_dropped_held(Span::new(5, 25)));
-            assert!(c.is_dropped_held(Span::new(10, 20)));
-            assert!(c.is_dropped_held(Span::new(25, 40)));
-            assert!(!c.is_dropped_held(Span::new(4, 25)));
-            Nothing
-        });
+        checker.record_dropped_held(Span::new(5, 25));
+        assert_eq!(checker.table_state.dropped_held.len(), 2);
+        assert!(checker.is_dropped_held(Span::new(5, 25)));
+        assert!(checker.is_dropped_held(Span::new(10, 20)));
+        assert!(checker.is_dropped_held(Span::new(25, 40)));
+        assert!(!checker.is_dropped_held(Span::new(4, 25)));
         assert_eq!(checker.diagnostics.finish(), []);
     }
 
@@ -955,24 +949,18 @@ mod tests {
         let src = "fn main() {}\n";
         let program = crate::parser::parse_ok(src);
         let mut checker = Checker::new(&program, src, "");
-        let items: Vec<&crate::ast::Item> = program.items.iter().collect();
-        checker.collect_names(&items, items.len(), &program.broken);
-        checker.interface_signatures(&items);
-        checker.with_table(|c| {
-            c.record_dropped_held(Span::new(10, 20));
-            c.record_dropped_held(Span::new(30, 40));
+        checker.record_dropped_held(Span::new(10, 20));
+        checker.record_dropped_held(Span::new(30, 40));
 
-            let smark = c.table_state.save();
-            assert!(!c.is_dropped_held(Span::new(10, 20)));
-            c.record_dropped_held(Span::new(50, 60));
-            assert!(c.is_dropped_held(Span::new(52, 58)));
+        let smark = checker.table_state.save();
+        assert!(!checker.is_dropped_held(Span::new(10, 20)));
+        checker.record_dropped_held(Span::new(50, 60));
+        assert!(checker.is_dropped_held(Span::new(52, 58)));
 
-            c.table_state.restore(smark);
-            assert!(c.is_dropped_held(Span::new(10, 20)));
-            assert!(c.is_dropped_held(Span::new(30, 40)));
-            assert!(!c.is_dropped_held(Span::new(52, 58)));
-            Nothing
-        });
+        checker.table_state.restore(smark);
+        assert!(checker.is_dropped_held(Span::new(10, 20)));
+        assert!(checker.is_dropped_held(Span::new(30, 40)));
+        assert!(!checker.is_dropped_held(Span::new(52, 58)));
         assert_eq!(checker.diagnostics.finish(), []);
     }
 }

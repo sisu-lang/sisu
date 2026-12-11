@@ -639,7 +639,6 @@ pub(super) struct HeldArgument {
 }
 
 /// How `Table::take_held_ready` classifies one held argument.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HeldReady {
     Ready(Type),
     Drop,
