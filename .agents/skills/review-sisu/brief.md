@@ -55,8 +55,9 @@ languages do, not by what Sisu did before.
    reachable crash (see "Staging work across tasks" in `CODING_STANDARDS.md`).
 4. **Simplicity and readability.** The smallest design that does the job.
    No option, layer, abstraction or generality that nothing needs yet.
-   Each invariant lives in the module that owns it. Names match
-   `GLOSSARY.md`.
+   New code does not duplicate an existing repository helper; name the
+   helper's path. Functions split by job, not by line count. Each invariant
+   lives in the module that owns it. Names match `GLOSSARY.md`.
 5. **Performance.** Of `sisu`: no clone, allocation or repeat pass
    without a reason, anywhere. On a per-token, per-node or per-lookup
    path, that reason is also measured or obvious. Each new walk, fixpoint
@@ -170,7 +171,15 @@ vague or generic error, or with none.
 # Check, for a diff
 
 - Apply every rule in `CODING_STANDARDS.md`. Approve against the done
-  condition in the spec, the plan or "Focus".
+  condition in the spec, the plan or "Focus". Check that done condition for
+  a missing or partial requirement and for a wrong implementation. Quote the
+  broken line in `Evidence`. A spec requirement outside the task's done
+  condition is a nit. That nothing asked for a behavior is, alone, a nit. A
+  defect in it, or a design that item 4 rules out, still blocks.
+- Read the connected code, not only the diff. When a diff changes a
+  function's behavior, signature or return value, trace every caller and
+  sibling site. Check for a broken caller, or a fix in one caller while the
+  shared rule stays broken.
 - A defect the diff adds blocks. A defect the old code had too is a nit.
 - Check cheap claims yourself: build, run the tests, write a probe
   program. When "Focus" lists a prebuilt `sisu` for a commit, run it, and
@@ -307,7 +316,9 @@ ID>`. Then it has these parts, in this order:
    departure from `rust-best-practices` are nits. A design clearly more complex than the
    job needs is blocking when you can name the simpler design. Everything
    else is a nit, and a nit names the input whose output, diagnostic or
-   cost changes, or says "comment only".
+   cost changes, or says "comment only". Write no "consider" suggestion.
+   Each finding gives a repro, a broken rule or the path of a helper to
+   reuse. A nit also obeys the rule above.
 3. `Checked and clean:` one line per item of the checks above that found
    nothing, with what you looked at.
 4. `Unverified:` each claim you could not check, and why.
