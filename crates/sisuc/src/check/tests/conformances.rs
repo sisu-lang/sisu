@@ -2082,6 +2082,224 @@ fn to_string_should_not_answer_a_call_of_a_field_of_that_name() {
     );
 }
 
+#[test]
+#[expect(clippy::too_many_lines, reason = "one row for each case of the table")]
+fn to_string_should_not_answer_a_call_of_a_struct_field_of_that_name() {
+    let decls = "\
+struct S {
+    to_string: i64
+}
+struct SG<T> {
+    to_string: T
+}
+type SA = S
+type SGA<T> = SG<T>
+struct S2 {
+    x: i64
+}
+";
+    let read_fix = |at: Needle, from, to| {
+        vec![
+            Report::new(Code::FieldNotMethod, at)
+                .fix(true, 1, (from, to))
+                .after(After::Clean),
+        ]
+    };
+
+    let to_string_type_arg = format!(
+        "{decls}fn main() {{\n    let s = S(to_string: 1)\n    print(s.to_string<i64>())\n}}\n"
+    );
+    let x_type_arg =
+        format!("{decls}fn main() {{\n    let s = S2(x: 1)\n    print(s.x<i64>())\n}}\n");
+    let explicit_display = "\
+struct S {
+    to_string: i64
+}
+extend S: Display {
+    fn to_string(self) -> string { \"s\" }
+}
+fn main() {
+    let s = S(to_string: 1)
+    print(s.to_string())
+}
+";
+    let generic_display = "\
+struct S {
+    to_string: i64
+}
+fn show<T: Display>(x: T) -> string { x.to_string() }
+fn main() {
+    print(show(S(to_string: 1)))
+}
+";
+    let unchanged: Vec<ErrorRow<'_>> = vec![
+        (
+            "print on struct with field named to_string, unchanged",
+            format!("{decls}fn main() {{\n    print(S(to_string: 1))\n}}\n"),
+            Vec::new(),
+        ),
+        (
+            "string interpolation on struct with field named to_string, unchanged",
+            format!("{decls}fn main() {{\n    let s = S(to_string: 1)\n    print(\"{{s}}\")\n}}\n"),
+            Vec::new(),
+        ),
+        (
+            "generic Display bound on struct with field named to_string, unchanged",
+            generic_display.to_owned(),
+            Vec::new(),
+        ),
+        (
+            "dot to_string on optional struct with field named to_string, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let os: S? = S(to_string: 1)\n    print(os.to_string())\n}}\n"
+            ),
+            Vec::new(),
+        ),
+        (
+            "explicit Display conformance on struct with field named to_string, unchanged",
+            explicit_display.to_owned(),
+            Vec::new(),
+        ),
+        (
+            "field read of to_string on struct, unchanged",
+            format!(
+                "{decls}fn main() {{\n    let s = S(to_string: 1)\n    let _x: i64 = s.to_string\n}}\n"
+            ),
+            Vec::new(),
+        ),
+        (
+            "generated to_string on struct without to_string field, unchanged",
+            format!("{decls}fn main() {{\n    let s2 = S2(x: 1)\n    print(s2.to_string())\n}}\n"),
+            Vec::new(),
+        ),
+        (
+            "type argument on to_string field of struct, unchanged",
+            to_string_type_arg.clone(),
+            vec![(
+                Code::TypeArguments,
+                where_is(&to_string_type_arg, "s.to_string"),
+            )],
+        ),
+        (
+            "type argument on plain field of struct, unchanged",
+            x_type_arg.clone(),
+            vec![(Code::TypeArguments, where_is(&x_type_arg, "s.x"))],
+        ),
+    ];
+    error_rows(&unchanged);
+
+    let failing_cond = "\
+class Node {}
+struct SG<T> {
+    to_string: T
+}
+extend<T: Eq> SG<T>: Display {
+    fn to_string(self) -> string { \"sg\" }
+}
+fn main() {
+    print(SG(to_string: Node()).to_string())
+}
+";
+    let dup_inherent = "\
+struct S {
+    to_string: i64
+    fn to_string(self) -> string { \"s\" }
+}
+fn main() {
+    let s = S(to_string: 1)
+    print(s.to_string())
+}
+";
+    let failing_extra: Vec<ErrorRow<'_>> = vec![
+        (
+            "generic struct field named to_string with failing conditional Display conformance",
+            failing_cond.to_owned(),
+            vec![(
+                Code::NotConform,
+                where_is(failing_cond, "SG(to_string: Node())"),
+            )],
+        ),
+        (
+            "struct with field named to_string and duplicate inherent method",
+            dup_inherent.to_owned(),
+            vec![
+                (Code::DefinedTwice, (3, 8)),
+                (Code::FieldNotMethod, where_is(dup_inherent, "to_string()")),
+            ],
+        ),
+    ];
+    error_rows(&failing_extra);
+
+    fix_rows(&[
+        FixRow {
+            id: "plain struct field named to_string called with no arguments",
+            src: format!(
+                "{decls}fn main() {{\n    let s = S(to_string: 1)\n    print(s.to_string())\n}}\n"
+            ),
+            reports: read_fix(("s.", "to_string"), "s.to_string()", "s.to_string"),
+        },
+        FixRow {
+            id: "generic struct field named to_string called with no arguments",
+            src: format!("{decls}fn main() {{\n    print(SG(to_string: 1).to_string())\n}}\n"),
+            reports: read_fix(
+                ("SG(to_string: 1).", "to_string"),
+                "SG(to_string: 1).to_string()",
+                "SG(to_string: 1).to_string",
+            ),
+        },
+        FixRow {
+            id: "optional struct field named to_string called with safe operator",
+            src: format!(
+                "{decls}fn main() {{\n    let os: S? = S(to_string: 1)\n    print(os?.to_string())\n}}\n"
+            ),
+            reports: read_fix(("os?.", "to_string"), "os?.to_string()", "os?.to_string"),
+        },
+        FixRow {
+            id: "plain struct alias field named to_string called with no arguments",
+            src: format!(
+                "{decls}fn main() {{\n    let a: SA = SA(to_string: 1)\n    print(a.to_string())\n}}\n"
+            ),
+            reports: read_fix(("a.", "to_string"), "a.to_string()", "a.to_string"),
+        },
+        FixRow {
+            id: "generic struct alias field named to_string called with no arguments",
+            src: format!(
+                "{decls}fn main() {{\n    let a = SGA(to_string: 1)\n    print(a.to_string())\n}}\n"
+            ),
+            reports: read_fix(("a.", "to_string"), "a.to_string()", "a.to_string"),
+        },
+        FixRow {
+            id: "optional generic struct alias field named to_string called with safe operator",
+            src: format!(
+                "{decls}fn main() {{\n    let a: SGA<i64>? = SGA(to_string: 1)\n    print(a?.to_string())\n}}\n"
+            ),
+            reports: read_fix(("a?.", "to_string"), "a?.to_string()", "a?.to_string"),
+        },
+        FixRow {
+            id: "plain struct field named to_string called with one argument",
+            src: format!(
+                "{decls}fn main() {{\n    let s = S(to_string: 1)\n    print(s.to_string(1))\n}}\n"
+            ),
+            reports: vec![Report::new(Code::FieldNotMethod, ("s.", "to_string"))],
+        },
+        FixRow {
+            id: "generic struct field named to_string called with one argument",
+            src: format!("{decls}fn main() {{\n    print(SG(to_string: 1).to_string(2))\n}}\n"),
+            reports: vec![Report::new(
+                Code::FieldNotMethod,
+                ("SG(to_string: 1).", "to_string"),
+            )],
+        },
+        FixRow {
+            id: "optional struct field named to_string called with one argument",
+            src: format!(
+                "{decls}fn main() {{\n    let os: S? = S(to_string: 1)\n    print(os?.to_string(1))\n}}\n"
+            ),
+            reports: vec![Report::new(Code::FieldNotMethod, ("os?.", "to_string"))],
+        },
+    ]);
+}
+
 /// A receiver that failed but kept its type leaves the call a `string`, and the call adds no
 /// error of its own: the part `{if true { 1 }}` of the receiver has no value, which is the one
 /// error.
