@@ -173,8 +173,9 @@ vague or generic error, or with none.
 - Apply every rule in `CODING_STANDARDS.md`. Approve against the done
   condition in the spec, the plan or "Focus". Check that done condition for
   a missing or partial requirement and for a wrong implementation. Quote the
-  broken line in `Evidence`. Behavior that nothing asked for, and a spec
-  requirement outside the task's done condition, are nits.
+  broken line in `Evidence`. A spec requirement outside the task's done
+  condition is a nit. That nothing asked for a behavior is, alone, a nit. A
+  defect in it, or a design that item 4 rules out, still blocks.
 - Read the connected code, not only the diff. When a diff changes a
   function's behavior, signature or return value, trace every caller and
   sibling site. Check for a broken caller, or a fix in one caller while the
