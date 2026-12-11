@@ -628,8 +628,8 @@ fn a_labeled_generic_call_should_still_report_an_open_parameter() {
     let decls = "fn id<T>(x: T) -> T { x }\nfn first<T>(xs: [T]) -> T? { None }\nfn main() {\n    ";
     let rows: [(&str, &[Wanted]); 3] = [
         (
-            "let _a = id(first(xs: []))",
-            &[(Code::CannotInfer, (4, 17)), (LabeledArgument, (4, 23))],
+            "let _ = id(first(xs: []))",
+            &[(Code::CannotInfer, (4, 16)), (LabeledArgument, (4, 22))],
         ),
         (
             "let _a: i64? = id(first(xs: []))",
