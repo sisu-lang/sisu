@@ -1363,9 +1363,9 @@ struct Body {
 }
 
 impl Body {
-    /// Puts `params` in scope, in place of the type parameters there, with empty bounds. Call this
-    /// only when `declare_bounds` follows or for an unbounded alias; otherwise call
-    /// `set_type_scope`.
+    /// Puts `params` in scope with empty bounds, in place of the current type parameters. Call
+    /// this only for an unbounded alias, or before `declare_bounds` or `set_bounds` (such as
+    /// `enter_interface`). Call `set_type_scope` for any other scope.
     fn set_type_params(&mut self, params: &[Symbol]) {
         self.forget_bounds(0);
         self.type_params.clear();

@@ -279,72 +279,73 @@ impl Checker<'_> {
         let mut lists = Vec::new();
         let (mut next_class, mut next_struct, mut next_enum) = (0, 0, 0);
         for item in items {
-            let (holder, params, bounds, conforms, assoc) = match item {
+            let (holder, conforms, assoc) = match item {
                 ast::Item::Class(class) => {
                     let id = tir::ClassId(next_class);
                     next_class += 1;
-                    let info = &self.classes[id.0];
-                    (
-                        Holder::Class(id),
-                        info.type_params.clone(),
-                        info.bounds.clone(),
-                        &class.conforms,
-                        &class.assoc,
-                    )
+                    (Holder::Class(id), &class.conforms, &class.assoc)
                 }
                 ast::Item::Struct(s) => {
                     let id = tir::StructId(next_struct);
                     next_struct += 1;
-                    let info = &self.structs[id.0];
-                    (
-                        Holder::Struct(id),
-                        info.type_params.clone(),
-                        info.bounds.clone(),
-                        &s.conforms,
-                        &s.assoc,
-                    )
+                    (Holder::Struct(id), &s.conforms, &s.assoc)
                 }
                 ast::Item::Enum(e) => {
                     let id = tir::EnumId(next_enum);
                     next_enum += 1;
-                    let info = &self.enums[id.0];
-                    (
-                        Holder::Enum(id),
-                        info.type_params.clone(),
-                        info.bounds.clone(),
-                        &e.conforms,
-                        &e.assoc,
-                    )
+                    (Holder::Enum(id), &e.conforms, &e.assoc)
                 }
                 _ => continue,
             };
             if conforms.is_empty() && assoc.is_empty() {
                 continue;
             }
-            let args = own_args(&params);
-            let receiver = Type::intern(match holder {
-                Holder::Class(id) => TypeKind::Class(id, args),
-                Holder::Struct(id) => TypeKind::Struct(id, args),
-                Holder::Enum(id) => TypeKind::Enum(id, args),
+            let (params, bounds, receiver) = match holder {
+                Holder::Class(id) => {
+                    let info = &self.classes[id.0];
+                    (
+                        &info.type_params,
+                        &info.bounds,
+                        Type::intern(TypeKind::Class(id, own_args(&info.type_params))),
+                    )
+                }
+                Holder::Struct(id) => {
+                    let info = &self.structs[id.0];
+                    (
+                        &info.type_params,
+                        &info.bounds,
+                        Type::intern(TypeKind::Struct(id, own_args(&info.type_params))),
+                    )
+                }
+                Holder::Enum(id) => {
+                    let info = &self.enums[id.0];
+                    (
+                        &info.type_params,
+                        &info.bounds,
+                        Type::intern(TypeKind::Enum(id, own_args(&info.type_params))),
+                    )
+                }
                 Holder::Array | Holder::I64 => {
                     unreachable!("only the body of a class, a struct or an enum lists conformances")
                 }
-            });
-            self.body.self_type = SelfType::Known(receiver);
-            self.body.set_type_scope(&params, bounds);
+            };
             let mut roots = Vec::new();
-            for ty in conforms {
-                let Some(bound) = self.bound(ty, Some(receiver)) else {
-                    continue;
-                };
-                if bound.args.has_assoc() {
-                    self.cannot_conform_assoc(ty);
-                    continue;
+            if !conforms.is_empty() {
+                self.body.self_type = SelfType::Known(receiver);
+                self.body.set_type_scope(params, bounds.clone());
+                for ty in conforms {
+                    let Some(bound) = self.bound(ty, Some(receiver)) else {
+                        continue;
+                    };
+                    if bound.args.has_assoc() {
+                        self.cannot_conform_assoc(ty);
+                        continue;
+                    }
+                    roots.push((bound, ty.bare));
                 }
-                roots.push((bound, ty.bare));
+                self.body.clear_type_params();
+                self.body.self_type = SelfType::Absent;
             }
-            self.body.clear_type_params();
-            self.body.self_type = SelfType::Absent;
             lists.push((holder, receiver, roots));
         }
         lists

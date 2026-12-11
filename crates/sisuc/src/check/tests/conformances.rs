@@ -5858,9 +5858,9 @@ fn listed_conformances_should_not_cascade_e0154_after_a_failed_bound() {
         (
             "compound bound with unknown interface",
             format!(
-                "{iface_i}struct SBad<T: NoSuch & Eq>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
+                "{iface_i}interface Show {{}}\nstruct SBad<T: NoSuch & Show>: I<T> {{\n    v: T\n    fn get(self) -> T {{ self.v }}\n}}\nfn main() {{}}\n"
             ),
-            vec![(Code::UnknownType, (4, 16))],
+            vec![(Code::UnknownType, (5, 16))],
         ),
         (
             "mixed unknown bound beside unbounded parameter",
