@@ -1027,6 +1027,8 @@ struct TableState {
     local_lets: FxHashMap<Span, use_report::LocalLetInfo>,
     /// Insertion log for `local_lets` so speculative rollbacks remove newly added entries.
     local_let_log: Vec<Span>,
+    /// Disjoint maximal spans of dropped held arguments (`start -> end`).
+    dropped_held: BTreeMap<usize, usize>,
 }
 
 /// Snapshot of `TableState` saved before a speculative check in `sibling_waits`.
@@ -1047,6 +1049,7 @@ struct TableStateMark {
     labeled_waits: FxHashSet<Span>,
     let_bindings: FxHashMap<Span, String>,
     open_let_span: Option<Span>,
+    dropped_held: BTreeMap<usize, usize>,
 }
 
 impl TableState {
@@ -1068,6 +1071,7 @@ impl TableState {
             labeled_waits: std::mem::take(&mut self.labeled_waits),
             let_bindings: std::mem::take(&mut self.let_bindings),
             open_let_span: self.open_let_span.take(),
+            dropped_held: std::mem::take(&mut self.dropped_held),
         }
     }
 
@@ -1099,6 +1103,7 @@ impl TableState {
         self.labeled_waits = mark.labeled_waits;
         self.let_bindings = mark.let_bindings;
         self.open_let_span = mark.open_let_span;
+        self.dropped_held = mark.dropped_held;
     }
 }
 
@@ -1861,7 +1866,10 @@ impl<'src> Checker<'src> {
                 }
             }
             debug_assert!(
-                !written.open || self.diagnostics.errors() > 0 || !self.parse_errors.is_empty(),
+                !written.open
+                    || self.diagnostics.errors() > 0
+                    || !self.parse_errors.is_empty()
+                    || !self.loops.borrow().is_empty(),
                 "no inference variable should be left in a program that reported no error"
             );
         }
@@ -1872,6 +1880,32 @@ impl<'src> Checker<'src> {
         self.flush_use_conflicts();
         self.table_state = outer_state;
         result
+    }
+
+    /// Records `at` as a dropped held-argument span, keeping `dropped_held` disjoint and maximal.
+    fn record_dropped_held(&mut self, at: Span) {
+        if self.is_dropped_held(at) {
+            return;
+        }
+        let mut covered = Vec::new();
+        for (&start, &end) in self.table_state.dropped_held.range(at.start()..=at.end()) {
+            if end <= at.end() {
+                covered.push(start);
+            }
+        }
+        for start in covered {
+            self.table_state.dropped_held.remove(&start);
+        }
+        self.table_state.dropped_held.insert(at.start(), at.end());
+    }
+
+    /// Whether `at` lies inside a dropped held-argument span.
+    fn is_dropped_held(&self, at: Span) -> bool {
+        self.table_state
+            .dropped_held
+            .range(..=at.start())
+            .next_back()
+            .is_some_and(|(_, &end)| at.end() <= end)
     }
 
     fn normalize_table_outputs<R: WriteBack>(
