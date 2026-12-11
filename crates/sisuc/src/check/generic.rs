@@ -6668,7 +6668,7 @@ impl Checker<'_> {
                 places: Places::FIRST,
                 muts: 0,
             },
-            // An alias of a generic class, whose parameters its uses bind.
+            // An alias of a generic class or struct, whose parameters its uses bind.
             (None, None) if let Via::To(through) = self.through(name) => {
                 self.alias_callee(&through, args)
             }
@@ -6695,13 +6695,13 @@ impl Checker<'_> {
         }
     }
 
-    /// The shape of a call of `through`, the alias of a class that its arguments construct: the
-    /// class's fields, with the types that the alias's arguments for its parameters make them.
+    /// The shape of a call of `through`, the alias of a class or struct that its arguments
+    /// construct: its fields, with the types that the alias's arguments make them.
     fn alias_callee(&self, through: &Through, args: &[ast::Arg]) -> CallShape {
-        let TypeKind::Class(class, list) = through.ty.kind() else {
+        let Some((owner, list)) = FieldOwner::of(through.ty) else {
             return CallShape::default();
         };
-        let fields: Vec<(Option<Type>, Option<Symbol>)> = (self.classes[class.0].fields.iter())
+        let fields: Vec<(Option<Type>, Option<Symbol>)> = (self.owner_info(owner).fields.iter())
             .map(|f| (f.ty, Some(f.name.name)))
             .map(|(ty, name)| (ty.and_then(|ty| self.subst(ty, list.get())), name))
             .collect();
@@ -7061,12 +7061,13 @@ impl Checker<'_> {
     ) -> Option<Poisoned> {
         // The members of an optional are those of its payload.
         let ty = innermost(type_of(receiver)?);
-        let field = match ty.kind() {
-            TypeKind::Class(id, _) => self.classes[id.0].field(method.name).is_some(),
-            TypeKind::Struct(id, _) => self.structs[id.0].field(method.name).is_some(),
-            TypeKind::Enum(..) => false,
+        let field = if let Some((owner, _)) = FieldOwner::of(ty) {
+            self.owner_info(owner).field(method.name).is_some()
+        } else if matches!(ty.kind(), TypeKind::Enum(..)) {
+            false
+        } else {
             // A built-in's list is reported once its method is found.
-            _ => return None,
+            return None;
         };
         match self.own_method(ty, method.name) {
             // A method with parameters of its own takes the list at its call.

@@ -46,6 +46,15 @@ pub(super) enum FieldOwner {
 }
 
 impl FieldOwner {
+    /// The field-bearing type (class or struct) and its type arguments, if `ty` is one.
+    pub(super) fn of(ty: Type) -> Option<(Self, TypeArgs)> {
+        match ty.kind() {
+            TypeKind::Class(id, args) => Some((Self::Class(id), args)),
+            TypeKind::Struct(id, args) => Some((Self::Struct(id), args)),
+            _ => None,
+        }
+    }
+
     /// The use of its field `index`.
     pub(super) fn used(self, index: usize) -> Used {
         match self {
@@ -221,13 +230,12 @@ impl Checker<'_> {
     /// for its class's parameters. `None` when the field's type is `Error`.
     pub(super) fn field_type(&self, base: Type, index: usize) -> Option<Type> {
         let base = self.resolved(base);
-        let (info, args) = match base.kind() {
-            TypeKind::Class(class, args) => (&self.classes[class.0], args),
-            TypeKind::Struct(id, args) => (&self.structs[id.0], args),
-            _ => panic!(
+        let Some((owner, args)) = FieldOwner::of(base) else {
+            panic!(
                 "a field should only be found on a value of a class or struct type, not `{base}`"
-            ),
+            );
         };
+        let info = self.owner_info(owner);
         assert_eq!(
             args.get().len(),
             info.type_params.len(),
@@ -268,52 +276,49 @@ impl Checker<'_> {
                 Declared::Poisoned(reported) => Err(reported),
             }
         };
-        let d = match ty.kind() {
-            TypeKind::Class(..) | TypeKind::Struct(..) => {
-                let (owner, info) = match ty.kind() {
-                    TypeKind::Class(class, _) => (FieldOwner::Class(class), &self.classes[class.0]),
-                    TypeKind::Struct(id, _) => (FieldOwner::Struct(id), &self.structs[id.0]),
-                    _ => unreachable!("the arm should take only a class or a struct"),
-                };
-                if let Some(index) = info.field(name.name) {
-                    return Ok((owner, index, self.field_type(ty, index)));
-                }
-                if let Some(found) = self.own_method(ty, name.name) {
-                    own_method(self, found)?
-                } else {
-                    let fields = info.fields.iter().map(|f| f.name.name.as_str());
-                    no_member(Definition::Field, self.type_name(shown_ty), name, fields)
-                }
+        let d = if let Some((owner, _)) = FieldOwner::of(ty) {
+            let info = self.owner_info(owner);
+            if let Some(index) = info.field(name.name) {
+                return Ok((owner, index, self.field_type(ty, index)));
             }
-            TypeKind::Enum(..) => {
-                if let Some(found) = self.own_method(ty, name.name) {
-                    own_method(self, found)?
-                } else {
-                    DiagnosticKind::EnumField {
-                        enum_name: self.type_name(shown_ty),
-                        at: name.span,
+            if let Some(found) = self.own_method(ty, name.name) {
+                own_method(self, found)?
+            } else {
+                let fields = info.fields.iter().map(|f| f.name.name.as_str());
+                no_member(Definition::Field, self.type_name(shown_ty), name, fields)
+            }
+        } else {
+            match ty.kind() {
+                TypeKind::Enum(..) => {
+                    if let Some(found) = self.own_method(ty, name.name) {
+                        own_method(self, found)?
+                    } else {
+                        DiagnosticKind::EnumField {
+                            enum_name: self.type_name(shown_ty),
+                            at: name.span,
+                        }
+                        .into()
                     }
-                    .into()
                 }
-            }
-            TypeKind::Array(_) if name.name.as_str() == "len" => {
-                method(self.type_name(shown_ty), true).into()
-            }
-            // A field of the payload gives no value here: `field` and the caller of a write ask
-            // for its class, index and type.
-            TypeKind::Optional(payload) => {
-                return (self.field_of_payload(payload, receiver, name, access))
-                    .map(|(found, _)| found);
-            }
-            _ if self.table.is_open_any(ty) => {
-                return Err(self.report_open_use(receiver.span, ty));
-            }
-            _ => {
-                let shown = self.table.default_open(ty);
-                if ty.holds_infer() {
-                    self.table.poison(ty);
+                TypeKind::Array(_) if name.name.as_str() == "len" => {
+                    method(self.type_name(shown_ty), true).into()
                 }
-                no_member(Definition::Field, self.type_name(shown), name, [])
+                // A field of the payload gives no value here: `field` and the caller of a write ask
+                // for its class, index and type.
+                TypeKind::Optional(payload) => {
+                    return (self.field_of_payload(payload, receiver, name, access))
+                        .map(|(found, _)| found);
+                }
+                _ if self.table.is_open_any(ty) => {
+                    return Err(self.report_open_use(receiver.span, ty));
+                }
+                _ => {
+                    let shown = self.table.default_open(ty);
+                    if ty.holds_infer() {
+                        self.table.poison(ty);
+                    }
+                    no_member(Definition::Field, self.type_name(shown), name, [])
+                }
             }
         };
         Err(self.diagnostics.error(d))
@@ -447,11 +452,10 @@ impl Checker<'_> {
             Access::Push => {}
             Access::Read | Access::Assign | Access::Mut => return false,
         }
-        let info = match ty.kind() {
-            TypeKind::Class(class, _) => &self.classes[class.0],
-            TypeKind::Struct(id, _) => &self.structs[id.0],
-            _ => return false,
+        let Some((owner, _)) = FieldOwner::of(ty) else {
+            return false;
         };
+        let info = self.owner_info(owner);
         let held = info
             .field(name)
             .and_then(|index| self.field_type(ty, index));
@@ -499,11 +503,10 @@ impl Checker<'_> {
     /// Whether `ty` is a class or a struct type whose field `name` has an array type or an
     /// optional array type. Then a `push` onto it writes.
     fn field_is_array(&self, ty: Type, name: Symbol) -> bool {
-        let info = match ty.kind() {
-            TypeKind::Class(class, _) => &self.classes[class.0],
-            TypeKind::Struct(id, _) => &self.structs[id.0],
-            _ => return false,
+        let Some((owner, _)) = FieldOwner::of(ty) else {
+            return false;
         };
+        let info = self.owner_info(owner);
         let held = info
             .field(name)
             .and_then(|index| self.field_type(ty, index));
@@ -697,32 +700,34 @@ impl Checker<'_> {
                 no_member_suggested(Definition::Method, self.type_name(ty), name, methods)
             }
         };
-        let (d, suggested) = match ty.kind() {
-            TypeKind::Class(class, _) => in_fields(&self.classes[class.0]),
-            TypeKind::Struct(id, _) => in_fields(&self.structs[id.0]),
-            TypeKind::Enum(id, _) => {
-                let info = &self.enums[id.0];
-                if info.index.contains_key(&name.name) {
-                    (
-                        DiagnosticKind::MemberKind {
-                            name: name.name.to_string(),
-                            type_name: self.type_name(ty),
-                            method: false,
-                            at: name.span,
-                            receiver: None,
-                        }
-                        .into(),
-                        None,
-                    )
-                } else {
-                    let methods = info.methods.keys().map(|method| method.as_str());
-                    no_member_suggested(Definition::Method, self.type_name(ty), name, methods)
+        let (d, suggested) = if let Some((owner, _)) = FieldOwner::of(ty) {
+            in_fields(self.owner_info(owner))
+        } else {
+            match ty.kind() {
+                TypeKind::Enum(id, _) => {
+                    let info = &self.enums[id.0];
+                    if info.index.contains_key(&name.name) {
+                        (
+                            DiagnosticKind::MemberKind {
+                                name: name.name.to_string(),
+                                type_name: self.type_name(ty),
+                                method: false,
+                                at: name.span,
+                                receiver: None,
+                            }
+                            .into(),
+                            None,
+                        )
+                    } else {
+                        let methods = info.methods.keys().map(|method| method.as_str());
+                        no_member_suggested(Definition::Method, self.type_name(ty), name, methods)
+                    }
                 }
+                _ => (
+                    no_member(Definition::Method, self.type_name(ty), name, []),
+                    None,
+                ),
             }
-            _ => (
-                no_member(Definition::Method, self.type_name(ty), name, []),
-                None,
-            ),
         };
         (self.report_lookup_failure(d, name), suggested)
     }
@@ -865,10 +870,10 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `ty` is a class with a field `to_string`, which a call of that name does not
-    /// reach. The collection of the fields found the answer, so a call reads no field.
+    /// Whether `ty` is a class or struct with a field `to_string`, which a call of that name does
+    /// not reach. The collection of the fields found the answer, so a call reads no field.
     fn names_to_string_field(&self, ty: Type) -> bool {
-        matches!(ty.kind(), TypeKind::Class(class, _) if self.classes[class.0].names_to_string)
+        FieldOwner::of(ty).is_some_and(|(owner, _)| self.owner_info(owner).names_to_string)
     }
 
     /// Whether a block that repeats a conformance of `ty` (E0153) declares the method `name`. The
