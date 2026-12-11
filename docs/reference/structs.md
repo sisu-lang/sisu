@@ -198,7 +198,7 @@ fn main() {
 
 ## Equality and text
 
-`==` and `!=` work on a struct when each of its fields has them. An `any` field has no `==`. [E0159](../diagnostics/E0159.md) `print` and an interpolation work on a struct too. A struct also has a generated `to_string()` method, unless it has a field named `to_string`. [E0058](../diagnostics/E0058.md) The text shows each field with its label.
+`==` and `!=` work on a struct when each of its fields has them. An `any` field has no `==`. [E0159](../diagnostics/E0159.md) `print`, an interpolation and `to_string()` work on a struct too. On a struct with a field named `to_string`, a direct `.to_string()` call names the field ([E0058](../diagnostics/E0058.md)) unless a conformance writes `to_string`. `print`, an interpolation, a `Display` bound and `any Display` still use the generated text. The text shows each field with its label.
 
 ```sisu
 struct Point {

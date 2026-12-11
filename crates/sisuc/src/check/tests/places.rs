@@ -1524,6 +1524,6 @@ fn safe_field_write_on_failed_optional_should_report_may_be_none() {
     // GIVEN a safe field write on a failed optional expression whose type stays `C?`
     let src = "class C {\n    mut v: i64\n}\nfn main() {\n    let x: C? = None\n    (if 1 { x } else { None })?.v = 1\n}\n";
     // WHEN the checker checks the program
-    // THEN `find_field` takes its `Optional` arm and reports E0062 beside E0032
+    // THEN the checker reports E0062 beside E0032 (pre-existing place.rs:1519 defect kept pinned)
     codes(src, &[(Code::MayBeNone, (6, 5)), (Code::Mismatch, (6, 9))]);
 }
