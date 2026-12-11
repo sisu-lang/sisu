@@ -1,8 +1,12 @@
-// GIVEN nested calls whose arguments wait on associated types from open locals and defaulted wraps
-// WHEN the program settles each nested call and runs each case
+// GIVEN held arguments waiting on associated types from open locals, wraps, chains, and ties
+// WHEN the program settles each call and runs every case
 // THEN each inner and outer argument runs and prints its real value
 interface Source {
     type Item: Display
+}
+
+interface OptSource {
+    type Item
 }
 
 struct Good: Source {
@@ -17,6 +21,10 @@ struct BytePair: Source {
     type Item = u8
 }
 
+struct FloatPair: Source {
+    type Item = f64
+}
+
 struct Wrap<T> {
     v: T
 }
@@ -25,13 +33,99 @@ extend Wrap<i64>: Source {
     type Item = i64
 }
 
-extend Wrap<u8>: Source {
+struct ByteWrap<T> {
+    v: T
+}
+
+extend ByteWrap<u8>: Source {
+    type Item = i64
+}
+
+struct OptWrap<T> {
+    v: T
+}
+
+extend OptWrap<u8>: OptSource {
+    type Item = i64?
+}
+
+struct DistinctWrap<T> {
+    v: T
+}
+
+extend DistinctWrap<i64>: Source {
+    type Item = i64
+}
+
+extend DistinctWrap<u8>: Source {
+    type Item = u8
+}
+
+struct HopA<T> {
+    v: T
+}
+
+extend HopA<u8>: Source {
+    type Item = i64
+}
+
+struct HopB<T> {
+    v: T
+}
+
+extend HopB<i64>: Source {
+    type Item = u8
+}
+
+struct StagePair<A, B> {
+    a: A
+    b: B
+}
+
+extend StagePair<u8, i64>: Source {
+    type Item = i64
+}
+
+extend StagePair<u8, u8>: Source {
+    type Item = u8
+}
+
+struct StageHopA<T> {
+    v: T
+}
+
+extend StageHopA<u8>: Source {
+    type Item = u8
+}
+
+struct StageHopB<T> {
+    v: T
+}
+
+extend StageHopB<i64>: Source {
+    type Item = u8
+}
+
+struct FloatWrap<T> {
+    v: T
+}
+
+extend FloatWrap<f64>: Source {
     type Item = i64
 }
 
 fn put<S: Source>(v: S.Item) -> S? {
     print(v)
     None
+}
+
+fn put_push<S: OptSource>(v: S.Item, mut out: [S.Item]) -> S? {
+    out.push(v)
+    None
+}
+
+fn tie<T>(_w: [FloatWrap<T>?], v: T) -> T {
+    v
 }
 
 fn open_local(g: Good?, p: Pair?) {
@@ -65,17 +159,144 @@ fn inner_unlocks_outer(bp: BytePair?) {
     let mut y = None
     let _a = [
         put({
-            y = put(n)
+            print("outer-nested")
+            y = put({
+                print("inner-nested")
+                n
+            })
             99
         }),
-        Some(Wrap(v: n)),
+        Some(ByteWrap(v: n)),
     ]
     y = bp
+    let _ = y
+}
+
+fn non_nested_byte_wrap(bp: BytePair?) {
+    let n = 5
+    let _a = [
+        put({
+            print("outer-byte")
+            88
+        }),
+        Some(ByteWrap(v: n)),
+    ]
+    let mut y = None
+    y = put({
+        print("inner-byte")
+        n
+    })
+    y = bp
+    let _ = y
+}
+
+fn non_nested_opt(bp: BytePair?) {
+    let n = 5
+    let mut out: [i64?] = []
+    let _a = [
+        put_push(
+            {
+                print("outer-opt")
+                Some(42)
+            },
+            mut out
+        ),
+        Some(OptWrap(v: n)),
+    ]
+    let mut y = None
+    y = put({
+        print("inner-opt")
+        n
+    })
+    y = bp
+    let _ = y
+    print(out[0] ?? -1)
+}
+
+fn nested_distinct_wrap(bp: BytePair?) {
+    let n = 6
+    let mut y = None
+    let _a = [
+        put({
+            y = put(n)
+            n
+        }),
+        Some(DistinctWrap(v: n)),
+    ]
+    y = bp
+    let _ = y
+}
+
+fn two_hop_int_chain() {
+    let n1 = 5
+    let n2 = 1
+    let _a = [
+        put({
+            print("outer-hop")
+            77
+        }),
+        Some(HopA(v: n1)),
+    ]
+    let _b = [
+        put({
+            print("inner-hop")
+            n1
+        }),
+        Some(HopB(v: n2)),
+    ]
+}
+
+fn three_stage_chain() {
+    let n1 = 7
+    let n2 = 1
+    let n3 = 3
+    let _p = [
+        put({
+            print("stage-pair")
+            n3
+        }),
+        Some(StagePair(a: n1, b: n3)),
+    ]
+    let _a = [
+        put({
+            print("stage-a")
+            n3
+        }),
+        Some(StageHopA(v: n1)),
+    ]
+    let _b = [
+        put({
+            print("stage-b")
+            n1
+        }),
+        Some(StageHopB(v: n2)),
+    ]
+}
+
+fn float_tie(fp: FloatPair?) {
+    let mut y = None
+    y = put(tie(
+        [
+            put({
+                print("outer-f64")
+                42
+            }),
+            Some(FloatWrap(v: 1)),
+        ],
+        2
+    ))
+    y = fp
     let _ = y
 }
 
 fn main() {
     open_local(Some(Good()), Some(Pair())) // true, 42
     defaulted_wrap(Some(Pair())) // false, 7
-    inner_unlocks_outer(Some(BytePair())) // 5, 99
+    inner_unlocks_outer(Some(BytePair())) // outer-nested, inner-nested, 5, 99
+    non_nested_byte_wrap(Some(BytePair())) // outer-byte, 88, inner-byte, 5
+    non_nested_opt(Some(BytePair())) // outer-opt, inner-opt, 5, 42
+    nested_distinct_wrap(Some(BytePair())) // 6, 6
+    two_hop_int_chain() // outer-hop, 77, inner-hop, 5
+    three_stage_chain() // stage-pair, 3, stage-a, 3, stage-b, 7
+    float_tie(Some(FloatPair())) // outer-f64, 42, 2.0
 }

@@ -3400,9 +3400,316 @@ fn main() {}
         ),
     ];
     for (row, src) in rows {
-        let (_, ds) = checked(&src);
-        let got: Vec<Code> = errors(&src, &ds).into_iter().map(|(c, _)| c).collect();
-        assert_eq!(got, Vec::new(), "row `{row}`");
+        let printed = lowered(&src);
+        assert!(
+            !has_put_none_placeholder(&printed),
+            "row `{row}` left placeholder None in TIR:\n{printed}"
+        );
+    }
+}
+
+fn has_put_none_placeholder(tir: &str) -> bool {
+    tir.match_indices("(call put<").any(|(i, _)| {
+        let bytes = tir.as_bytes();
+        let mut j = i + "(call put".len();
+        let mut depth = 0usize;
+        while j < bytes.len() {
+            match bytes[j] {
+                b'<' => depth += 1,
+                b'>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return tir[j + 1..].starts_with(" None)");
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        false
+    })
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_assoc_settlement_should_not_default_before_concrete_or_defaulted_unlockers() {
+    let error_rows: [(&str, &str, Vec<Code>); 4] = [
+        (
+            "non-nested invalid argument beside ByteWrap unlocked by concrete sibling",
+            "\
+interface Source {
+    type Item
+}
+struct BytePair: Source {
+    type Item = u8
+}
+struct ByteWrap<T> {
+    v: T
+}
+extend ByteWrap<u8>: Source {
+    type Item = i64
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f(p: BytePair?) {
+    let n = 1
+    let _a = [put(\"wrong\"), Some(ByteWrap(v: n))]
+    let mut y = None
+    y = put(n)
+    y = p
+}
+fn main() {}
+",
+            vec![Code::Mismatch],
+        ),
+        (
+            "2-hop int chain invalid argument beside HopA unlocked by HopB",
+            "\
+interface Source {
+    type Item
+}
+struct HopA<T> {
+    v: T
+}
+extend HopA<u8>: Source {
+    type Item = i64
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f() {
+    let n1 = 1
+    let n2 = 2
+    let _a = [put(\"wrong\"), Some(HopA(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}
+fn main() {}
+",
+            vec![Code::Mismatch],
+        ),
+        (
+            "f64 unlocker via non-local Kind::Int invalid argument",
+            "\
+interface Source {
+    type Item
+}
+struct FloatPair: Source {
+    type Item = f64
+}
+struct FloatWrap<T> {
+    v: T
+}
+extend FloatWrap<f64>: Source {
+    type Item = i64
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn tie<T>(_w: [FloatWrap<T>?], v: T) -> T {
+    v
+}
+fn f(fp: FloatPair?) {
+    let mut y = None
+    y = put(tie([put(\"wrong\"), Some(FloatWrap(v: 1))], 2))
+    y = fp
+}
+fn main() {}
+",
+            vec![Code::Mismatch],
+        ),
+        (
+            "reported_open unlocked by concrete sibling still checks argument",
+            "\
+interface Source {
+    type Item
+}
+struct Good: Source {
+    type Item = i64
+}
+struct Pair: Source {
+    type Item = Good?
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f(p: Pair?) {
+    let mut x = None
+    let mut y = None
+    x = put(\"wrong\")
+    let _ = match x {
+        Some(v) => v.missing
+        None => 0
+    }
+    y = put(x)
+    y = p
+}
+fn main() {}
+",
+            vec![Code::Mismatch, Code::CannotInfer],
+        ),
+    ];
+    for (row, src, expected) in error_rows {
+        let (_, ds) = checked(src);
+        let got: Vec<Code> = errors(src, &ds).into_iter().map(|(c, _)| c).collect();
+        assert_eq!(got, expected, "row `{row}`");
+    }
+
+    let clean_rows: [(&str, &str, Option<&str>); 4] = [
+        (
+            "nested distinct Wrap<i64> vs Wrap<u8>",
+            "\
+interface Source {
+    type Item
+}
+struct BytePair: Source {
+    type Item = u8
+}
+struct Wrap<T> {
+    v: T
+}
+extend Wrap<i64>: Source {
+    type Item = i64
+}
+extend Wrap<u8>: Source {
+    type Item = u8
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f(p: BytePair?) {
+    let n = 1
+    let mut y = None
+    let _a = [put({ y = put(n); n }), Some(Wrap(v: n))]
+    y = p
+}
+fn main() {}
+",
+            None,
+        ),
+        (
+            "2-hop int chain valid argument places 42 into HopA<u8>",
+            "\
+interface Source {
+    type Item
+}
+struct HopA<T> {
+    v: T
+}
+extend HopA<u8>: Source {
+    type Item = i64
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f() {
+    let n1 = 1
+    let n2 = 2
+    let _a = [put(42), Some(HopA(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}
+fn main() {}
+",
+            Some("(call put<HopA<u8>> 42)"),
+        ),
+        (
+            "3-stage Pair + HopA + HopB resets to Concrete before defaulting Pair",
+            "\
+interface Source {
+    type Item
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend Pair<u8, i64>: Source {
+    type Item = i64
+}
+extend Pair<u8, u8>: Source {
+    type Item = u8
+}
+struct HopA<T> {
+    v: T
+}
+extend HopA<u8>: Source {
+    type Item = u8
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f() {
+    let n1 = 1
+    let n2 = 2
+    let n3 = 3
+    let _p = [put(n3), Some(Pair(a: n1, b: n3))]
+    let _a = [put(n3), Some(HopA(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}
+fn main() {}
+",
+            None,
+        ),
+        (
+            "f64 unlocker via non-local Kind::Int places 42 into FloatWrap<f64>",
+            "\
+interface Source {
+    type Item
+}
+struct FloatPair: Source {
+    type Item = f64
+}
+struct FloatWrap<T> {
+    v: T
+}
+extend FloatWrap<f64>: Source {
+    type Item = i64
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn tie<T>(_w: [FloatWrap<T>?], v: T) -> T {
+    v
+}
+fn f(fp: FloatPair?) {
+    let mut y = None
+    y = put(tie([put(42), Some(FloatWrap(v: 1))], 2))
+    y = fp
+}
+fn main() {}
+",
+            Some("(call put<FloatWrap<f64>> 42)"),
+        ),
+    ];
+    for (row, src, expected_call) in clean_rows {
+        let printed = lowered(src);
+        assert!(
+            !has_put_none_placeholder(&printed),
+            "row `{row}` left placeholder None in TIR:\n{printed}"
+        );
+        if let Some(call) = expected_call {
+            assert!(
+                printed.contains(call),
+                "row `{row}` missing `{call}` in TIR:\n{printed}"
+            );
+        }
     }
 }
 
