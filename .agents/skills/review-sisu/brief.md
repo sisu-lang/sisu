@@ -55,8 +55,9 @@ languages do, not by what Sisu did before.
    reachable crash (see "Staging work across tasks" in `CODING_STANDARDS.md`).
 4. **Simplicity and readability.** The smallest design that does the job.
    No option, layer, abstraction or generality that nothing needs yet.
-   Each invariant lives in the module that owns it. Names match
-   `GLOSSARY.md`.
+   Reuse an existing helper when the repository has one, and name its path.
+   Split a function by job, not by line count. Each invariant lives in the
+   module that owns it. Names match `GLOSSARY.md`.
 5. **Performance.** Of `sisu`: no clone, allocation or repeat pass
    without a reason, anywhere. On a per-token, per-node or per-lookup
    path, that reason is also measured or obvious. Each new walk, fixpoint
@@ -169,8 +170,14 @@ vague or generic error, or with none.
 
 # Check, for a diff
 
-- Apply every rule in `CODING_STANDARDS.md`. Approve against the done
-  condition in the spec, the plan or "Focus".
+- Apply every rule in `CODING_STANDARDS.md`. Check the diff against the
+  spec, the plan or "Focus" for three defects: a missing or partial
+  requirement, behavior that nothing asked for, and a requirement whose
+  implementation is wrong. Quote the line that each finding breaks.
+- Read the connected code, not only the diff. When a diff changes a
+  function's behavior, signature or return value, trace every caller and
+  sibling helper. Check for a broken caller, or a fix in one caller while
+  the shared rule stays broken.
 - A defect the diff adds blocks. A defect the old code had too is a nit.
 - Check cheap claims yourself: build, run the tests, write a probe
   program. When "Focus" lists a prebuilt `sisu` for a commit, run it, and
@@ -307,7 +314,9 @@ ID>`. Then it has these parts, in this order:
    departure from `rust-best-practices` are nits. A design clearly more complex than the
    job needs is blocking when you can name the simpler design. Everything
    else is a nit, and a nit names the input whose output, diagnostic or
-   cost changes, or says "comment only".
+   cost changes, or says "comment only". Write no vague "consider"
+   suggestions and no speculative worries: every finding needs a concrete
+   case, a broken rule or a named existing helper.
 3. `Checked and clean:` one line per item of the checks above that found
    nothing, with what you looked at.
 4. `Unverified:` each claim you could not check, and why.
