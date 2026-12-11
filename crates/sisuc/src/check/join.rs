@@ -13,7 +13,7 @@ mod join_report;
 
 use super::any::Conversion;
 use super::infer::{
-    Table, can_fill_clash, intern_nominal, nominal, open_infer_mask, strip_optionals,
+    HeldReady, Table, can_fill_clash, intern_nominal, nominal, open_infer_mask, strip_optionals,
 };
 use super::reports::{Held, Reported};
 use super::{Checked, Checker, Expectation, Poisoned, WaitKey, as_optional, is_failed_some};
@@ -439,8 +439,7 @@ impl Checker<'_> {
         loops: &std::cell::RefCell<super::StuckChoices>,
         table: &Table,
         resolved: Type,
-    ) -> super::infer::HeldReady {
-        use super::infer::HeldReady;
+    ) -> HeldReady {
         let normal = if resolved.has_assoc() {
             match super::assoc::normalize_unify_with(conformances, loops, resolved) {
                 Some(done) => done,
@@ -493,7 +492,7 @@ impl Checker<'_> {
         loop {
             let conformances = &self.conformances;
             let loops = &self.loops;
-            let (mut batch, dropped) = self.table.take_held_ready(within, |table, resolved| {
+            let (batch, dropped) = self.table.take_held_ready(within, |table, resolved| {
                 Self::classify_held(pass, conformances, loops, table, resolved)
             });
             if batch.is_empty() && dropped.is_empty() {
@@ -505,7 +504,6 @@ impl Checker<'_> {
                     self.table.poison_any(e.ty);
                 }
             }
-            batch.sort_by_key(|held| (held.at.start(), Reverse(held.at.end())));
             for super::infer::HeldArgument {
                 at,
                 want,
@@ -534,22 +532,16 @@ impl Checker<'_> {
                     .join_form(JoinForm::Loop, heading, &mut member, required, None)
                     .is_err()
                 {
-                    self.record_dropped_held(at);
                     continue;
                 }
                 let Ok(value) = value else {
-                    self.record_dropped_held(at);
                     continue;
                 };
                 let mut value = Some(value);
                 put(at, &mut value);
                 if let Some(value) = value {
                     match pass {
-                        HeldPass::Join(_) => {
-                            if !self.is_dropped_held(at) {
-                                unplaced_join.push((at, want, Ok(value)));
-                            }
-                        }
+                        HeldPass::Join(_) => unplaced_join.push((at, want, Ok(value))),
                         HeldPass::Final => unplaced_final.push((at, value)),
                     }
                 }
@@ -564,7 +556,6 @@ impl Checker<'_> {
                     debug_assert!(
                         self.diagnostics.errors() > 0
                             || !self.parse_errors.is_empty()
-                            || !self.loops.borrow().is_empty()
                             || self.is_dropped_held(at)
                             || self.table.held_contains_span(at),
                         "every settled held argument in a clean body should be placed back in its call"

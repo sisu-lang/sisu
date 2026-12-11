@@ -3185,7 +3185,7 @@ fn main() {}
         (
             "real ChoiceLoops with open local",
             format!(
-                "{choice_loops}fn f(x: W<Leaf>?) {{ let y = None; let _a = [put_i(y), x] }}\nfn main() {{}}\n"
+                "{choice_loops}fn f(x: W<Leaf>?) {{ let y = None; let _a = [put_i(y), x] }}\nfn g(x: W<Leaf>?) {{ let y = None; let _a = [put_i(y), x] }}\nfn main() {{}}\n"
             ),
             vec![Code::UnknownType],
         ),
@@ -3295,6 +3295,134 @@ fn put<S: Source>(_v: S.Item) -> S? {
     None
 }
 ";
+    let rows: [(&str, String); 6] = [
+        (
+            "valid nested open-local held args",
+            format!(
+                "{base}fn f(g: Good?, p: Pair?) {{ let mut x = None; let mut y = None; x = put({{ y = put(true); 1 }}); x = g; y = p }}\nfn main() {{}}\n"
+            ),
+        ),
+        (
+            "valid nested defaulted-int outer and open-local inner",
+            format!(
+                "{base}extend Wrap<i64>: Source {{\n    type Item = i64\n}}\nfn f(p: Pair?) {{ let mut y = None; let _a = [put({{ y = put(true); 1 }}), Some(Wrap(v: 1))]; y = p }}\nfn main() {{}}\n"
+            ),
+        ),
+        (
+            "valid 3-level nested held args",
+            format!(
+                "{base}fn f(g: Good?, p: Pair?, s: Str?) {{ let mut x = None; let mut y = None; let mut z = None; x = put({{ y = put({{ z = put(\"hi\"); true }}); 1 }}); x = g; y = p; z = s }}\nfn main() {{}}\n"
+            ),
+        ),
+        (
+            "valid nested inner-unlocks-outer open-local",
+            "\
+interface Source {
+    type Item
+}
+struct Good: Source {
+    type Item = i64
+}
+struct Pair: Source {
+    type Item = Good?
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f(p: Pair?) {
+    let z = None
+    let mut y = None
+    let _a = [put({ y = put(z); 1 }), z]
+    y = p
+}
+fn main() {}
+"
+            .to_string(),
+        ),
+        (
+            "valid nested inner-unlocks-outer int wrap",
+            "\
+interface Source {
+    type Item
+}
+struct Pair: Source {
+    type Item = u8
+}
+struct Wrap<T> {
+    v: T
+}
+extend Wrap<u8>: Source {
+    type Item = i64
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f(p: Pair?) {
+    let n = 1
+    let mut y = None
+    let _a = [put({ y = put(n); 42 }), Some(Wrap(v: n))]
+    y = p
+}
+fn main() {}
+"
+            .to_string(),
+        ),
+        (
+            "valid 3-level inner-unlocks-middle-unlocks-outer",
+            "\
+interface Source {
+    type Item
+}
+struct Good: Source {
+    type Item = i64
+}
+struct Mid: Source {
+    type Item = Good?
+}
+struct Outer: Source {
+    type Item = Mid?
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f(o: Outer?) {
+    let a = None
+    let b = None
+    let mut y = None
+    let mut z = None
+    let _r = [put({ y = put({ z = put(b); a }); 1 }), a]
+    let _m = [y, b]
+    z = o
+}
+fn main() {}
+"
+            .to_string(),
+        ),
+    ];
+    for (row, src) in rows {
+        let (_, ds) = checked(&src);
+        let got: Vec<Code> = errors(&src, &ds).into_iter().map(|(c, _)| c).collect();
+        assert_eq!(got, Vec::new(), "row `{row}`");
+    }
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error() {
+    let base = "\
+interface Source {
+    type Item
+}
+struct Pair: Source {
+    type Item = bool
+}
+struct Wrap<T> {
+    v: T
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+";
     let named = "\
 struct Named: Source {
     type Item = ctring
@@ -3340,115 +3468,7 @@ fn put_b<T: Base>(_v: T.B) -> T? {
     None
 }
 ";
-    let rows: [(&str, String, Vec<Code>); 13] = [
-        (
-            "valid nested open-local held args",
-            format!(
-                "{base}fn f(g: Good?, p: Pair?) {{ let mut x = None; let mut y = None; x = put({{ y = put(true); 1 }}); x = g; y = p }}\nfn main() {{}}\n"
-            ),
-            vec![],
-        ),
-        (
-            "valid nested defaulted-int outer and open-local inner",
-            format!(
-                "{base}extend Wrap<i64>: Source {{\n    type Item = i64\n}}\nfn f(p: Pair?) {{ let mut y = None; let _a = [put({{ y = put(true); 1 }}), Some(Wrap(v: 1))]; y = p }}\nfn main() {{}}\n"
-            ),
-            vec![],
-        ),
-        (
-            "valid 3-level nested held args",
-            format!(
-                "{base}fn f(g: Good?, p: Pair?, s: Str?) {{ let mut x = None; let mut y = None; let mut z = None; x = put({{ y = put({{ z = put(\"hi\"); true }}); 1 }}); x = g; y = p; z = s }}\nfn main() {{}}\n"
-            ),
-            vec![],
-        ),
-        (
-            "valid nested inner-unlocks-outer open-local",
-            "\
-interface Source {
-    type Item
-}
-struct Good: Source {
-    type Item = i64
-}
-struct Pair: Source {
-    type Item = Good?
-}
-fn put<S: Source>(_v: S.Item) -> S? {
-    None
-}
-fn f(p: Pair?) {
-    let z = None
-    let mut y = None
-    let _a = [put({ y = put(z); 1 }), z]
-    y = p
-}
-fn main() {}
-"
-            .to_string(),
-            vec![],
-        ),
-        (
-            "valid nested inner-unlocks-outer int wrap",
-            "\
-interface Source {
-    type Item
-}
-struct Pair: Source {
-    type Item = u8
-}
-struct Wrap<T> {
-    v: T
-}
-extend Wrap<u8>: Source {
-    type Item = i64
-}
-fn put<S: Source>(_v: S.Item) -> S? {
-    None
-}
-fn f(p: Pair?) {
-    let n = 1
-    let mut y = None
-    let _a = [put({ y = put(n); 42 }), Some(Wrap(v: n))]
-    y = p
-}
-fn main() {}
-"
-            .to_string(),
-            vec![],
-        ),
-        (
-            "valid 3-level inner-unlocks-middle-unlocks-outer",
-            "\
-interface Source {
-    type Item
-}
-struct Good: Source {
-    type Item = i64
-}
-struct Mid: Source {
-    type Item = Good?
-}
-struct Outer: Source {
-    type Item = Mid?
-}
-fn put<S: Source>(_v: S.Item) -> S? {
-    None
-}
-fn f(o: Outer?) {
-    let a = None
-    let b = None
-    let mut y = None
-    let mut z = None
-    let _r = [put({ y = put({ z = put(b); a }); 1 }), a]
-    let _m = [y, b]
-    z = o
-}
-fn main() {}
-"
-            .to_string(),
-            vec![],
-        ),
+    let rows: [(&str, String, Vec<Code>); 7] = [
         (
             "nested held arg inside dropped outer in same join",
             format!(
@@ -3507,7 +3527,7 @@ fn main() {}
 }
 
 #[test]
-fn held_assoc_argument_valid_and_mismatch_neighbours_should_stay_unchanged() {
+fn held_assoc_argument_should_keep_its_report_when_the_target_normalizes() {
     let base = "\
 interface Source {
     type Item

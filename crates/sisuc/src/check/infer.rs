@@ -1029,8 +1029,10 @@ impl Table {
             .any(|held| held.at.start() <= at.start() && at.end() <= held.at.end())
     }
 
-    /// Splits candidate held arguments into ready and dropped batches, keeping waiting entries in
-    /// the list. With `within`, only entries inside that span are checked.
+    /// Splits held arguments into ready and dropped batches, keeping waiting entries in the list.
+    /// Each `Ready` entry updates its `want` to the returned type. With `within`, this checks
+    /// only entries inside that span. A join checks its members just before it, so those are the
+    /// last entries in the list.
     pub(super) fn take_held_ready(
         &mut self,
         within: Option<Span>,

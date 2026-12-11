@@ -918,6 +918,39 @@ mod tests {
     }
 
     #[test]
+    fn record_dropped_held_should_keep_maximal_disjoint_spans() {
+        let src = "fn main() {}\n";
+        let program = crate::parser::parse_ok(src);
+        let mut checker = Checker::new(&program, src, "");
+        let items: Vec<&crate::ast::Item> = program.items.iter().collect();
+        checker.collect_names(&items, items.len(), &program.broken);
+        checker.interface_signatures(&items);
+        checker.with_table(|c| {
+            // Ignore a sub-interval; a wider interval subsumes inner intervals; disjoint intervals
+            // stay, including an adjacent interval starting at `at.end()`.
+            c.record_dropped_held(Span::new(10, 20));
+            c.record_dropped_held(Span::new(12, 18));
+            assert_eq!(c.table_state.dropped_held.len(), 1);
+            assert!(c.is_dropped_held(Span::new(12, 18)));
+
+            c.record_dropped_held(Span::new(25, 40));
+            assert_eq!(c.table_state.dropped_held.len(), 2);
+            assert!(c.is_dropped_held(Span::new(10, 20)));
+            assert!(c.is_dropped_held(Span::new(28, 38)));
+            assert!(!c.is_dropped_held(Span::new(21, 24)));
+
+            c.record_dropped_held(Span::new(5, 25));
+            assert_eq!(c.table_state.dropped_held.len(), 2);
+            assert!(c.is_dropped_held(Span::new(5, 25)));
+            assert!(c.is_dropped_held(Span::new(10, 20)));
+            assert!(c.is_dropped_held(Span::new(25, 40)));
+            assert!(!c.is_dropped_held(Span::new(4, 25)));
+            Nothing
+        });
+        assert_eq!(checker.diagnostics.finish(), []);
+    }
+
+    #[test]
     fn table_state_restore_should_undo_dropped_held_spans() {
         let src = "fn main() {}\n";
         let program = crate::parser::parse_ok(src);
@@ -926,26 +959,9 @@ mod tests {
         checker.collect_names(&items, items.len(), &program.broken);
         checker.interface_signatures(&items);
         checker.with_table(|c| {
-            // Sub-interval is ignored; wider interval subsumes inner intervals; disjoint stays.
             c.record_dropped_held(Span::new(10, 20));
-            c.record_dropped_held(Span::new(12, 18));
-            assert_eq!(c.table_state.dropped_held.len(), 1);
-            assert!(c.is_dropped_held(Span::new(12, 18)));
-
             c.record_dropped_held(Span::new(30, 40));
-            assert_eq!(c.table_state.dropped_held.len(), 2);
-            assert!(c.is_dropped_held(Span::new(10, 20)));
-            assert!(c.is_dropped_held(Span::new(32, 38)));
-            assert!(!c.is_dropped_held(Span::new(21, 29)));
 
-            c.record_dropped_held(Span::new(5, 25));
-            assert_eq!(c.table_state.dropped_held.len(), 2);
-            assert!(c.is_dropped_held(Span::new(5, 25)));
-            assert!(c.is_dropped_held(Span::new(10, 20)));
-            assert!(c.is_dropped_held(Span::new(30, 40)));
-            assert!(!c.is_dropped_held(Span::new(4, 25)));
-
-            // Speculative save and restore undoes new dropped spans.
             let smark = c.table_state.save();
             assert!(!c.is_dropped_held(Span::new(10, 20)));
             c.record_dropped_held(Span::new(50, 60));
