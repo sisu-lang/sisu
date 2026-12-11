@@ -7,6 +7,7 @@ use super::call::{Dot, takes_range};
 use super::expr::{if_some, local, no_member, no_member_suggested, path};
 use super::extend::{holder_of, method_holder};
 use super::generic::{Site, named_params};
+use super::infer::{Nominal, nominal};
 use super::place::{Change, first_safe, is_struct};
 use super::reports::Reported;
 use super::unused_names::Used;
@@ -48,10 +49,10 @@ pub(super) enum FieldOwner {
 impl FieldOwner {
     /// The field-bearing type (class or struct) and its type arguments, if `ty` is one.
     pub(super) fn of(ty: Type) -> Option<(Self, TypeArgs)> {
-        match ty.kind() {
-            TypeKind::Class(id, args) => Some((Self::Class(id), args)),
-            TypeKind::Struct(id, args) => Some((Self::Struct(id), args)),
-            _ => None,
+        match nominal(ty) {
+            Some((Nominal::Class(id), args)) => Some((Self::Class(id), args)),
+            Some((Nominal::Struct(id), args)) => Some((Self::Struct(id), args)),
+            Some((Nominal::Enum(_) | Nominal::Any(_), _)) | None => None,
         }
     }
 

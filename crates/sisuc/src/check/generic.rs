@@ -7061,13 +7061,13 @@ impl Checker<'_> {
     ) -> Option<Poisoned> {
         // The members of an optional are those of its payload.
         let ty = innermost(type_of(receiver)?);
-        let field = if let Some((owner, _)) = FieldOwner::of(ty) {
-            self.owner_info(owner).field(method.name).is_some()
-        } else if matches!(ty.kind(), TypeKind::Enum(..)) {
-            false
-        } else {
-            // A built-in's list is reported once its method is found.
-            return None;
+        let field = match FieldOwner::of(ty) {
+            Some((owner, _)) => self.owner_info(owner).field(method.name).is_some(),
+            None => match ty.kind() {
+                TypeKind::Enum(..) => false,
+                // A built-in's list is reported once its method is found.
+                _ => return None,
+            },
         };
         match self.own_method(ty, method.name) {
             // A method with parameters of its own takes the list at its call.

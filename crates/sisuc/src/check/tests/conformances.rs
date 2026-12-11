@@ -2220,7 +2220,7 @@ fn main() {
             )],
         ),
         (
-            "struct with field named to_string and duplicate inherent method",
+            "struct with field named to_string and duplicate method matches class cascade",
             dup_inherent.to_owned(),
             vec![
                 (Code::DefinedTwice, (3, 8)),
