@@ -1,7 +1,7 @@
 //! Array expressions: literals and their element join, `[v; n]`, indexing and methods.
 
 use super::branch::branch_expectation;
-use super::expr::{branch_free, no_member, path, read_jump, typed};
+use super::expr::{branch_free, no_member_suggested, path, read_jump, typed};
 use super::generic::{mismatch_poison, mismatched};
 use super::infer::Kind;
 use super::join::{Heading, JoinForm};
@@ -533,7 +533,7 @@ impl Checker<'_> {
     pub(super) fn array_method(
         &mut self,
         span: Span,
-        receiver: Checked,
+        (receiver, receiver_expr): (Checked, &ast::Expr),
         ty: Type,
         method: &ast::Ident,
         args: &[ast::Arg],
@@ -562,7 +562,12 @@ impl Checker<'_> {
                 .into()
             } else {
                 let names = METHODS.iter().map(|&(m, _)| m).chain(prelude);
-                no_member(Definition::Method, self.type_name(ty), method, names)
+                let (d, suggested) =
+                    no_member_suggested(Definition::Method, self.type_name(ty), method, names);
+                if let Some(suggested) = suggested {
+                    self.stamp_mutating_method(ty, receiver_expr, suggested);
+                }
+                d
             };
             return self.rejected_lookup(d, method, args);
         };

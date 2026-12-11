@@ -1,0 +1,12 @@
+// GIVEN an enum whose variants are `none(x: bool)`, `some`, `option`, and `north`
+// WHEN `sisu check` runs on it
+// THEN it reports E0113 at 6:5, 7:5, 8:5, and 9:5
+// AND only `north` gets a fix, while the others get help with no fix
+enum Flags {
+    none(x: bool)
+    some
+    option
+    north
+}
+
+fn main() {}

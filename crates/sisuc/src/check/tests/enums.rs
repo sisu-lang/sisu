@@ -204,22 +204,52 @@ fn never_built() {
 }
 
 #[test]
-fn variant_case_fix() {
-    // Each row: the variant, and the name its fix gives, if any.
-    let rows = [
-        ("north", Some("North")),
-        ("_foo", None),
-        ("_1x", None),
-        ("_1", None),
+fn variant_case_should_omit_fix_for_keywords_and_built_ins() {
+    // Lower-case names whose capitalized form is a keyword or built-in must offer no fix, and
+    // must keep valid syntax in `front_end`.
+    let no_fix = [
+        ("none", "none"),
+        ("none(x: bool)", "none"),
+        ("some", "some"),
+        ("some(i64)", "some"),
+        ("ok", "ok"),
+        ("ok(i64)", "ok"),
+        ("err", "err"),
+        ("err(i64)", "err"),
+        ("option", "option"),
+        ("option(i64)", "option"),
+        ("result", "result"),
+        ("result(i64)", "result"),
     ];
-    for (variant, fixed) in rows {
+    for (decl, ident) in no_fix {
+        let src = with_main(&format!("enum Flags {{\n    {decl}\n}}"));
+        let d = diagnostic(&src, Code::VariantCase, (2, 5, ident), &[]);
+        assert!(d.help().is_some(), "row `{decl}`");
+        assert!(fixes(&src, &d).is_empty(), "row `{decl}`");
+        crate::on_compiler_stack(|| {
+            crate::fuzz::front_end(src.as_bytes());
+        });
+    }
+
+    // Names whose capitalized form is valid, or not lower-case, keep their earlier behavior.
+    let unchanged = [
+        ("north, unchanged", "north", Some("North")),
+        ("i64, unchanged", "i64", Some("I64")),
+        ("eq, unchanged", "eq", Some("Eq")),
+        ("nOne, unchanged", "nOne", Some("NOne")),
+        ("_foo, unchanged", "_foo", None),
+        ("_1x, unchanged", "_1x", None),
+        ("_1, unchanged", "_1", None),
+    ];
+    for (label, variant, fixed) in unchanged {
         let src = with_main(&format!("enum D {{\n    {variant}\n}}"));
         let d = diagnostic(&src, Code::VariantCase, (2, 5, variant), &[]);
+        assert!(d.help().is_none(), "row `{label}`");
         let expected: Vec<FixAt<'_>> = fixed
             .map(|f| (false, vec![(2, 5, variant, f.to_owned())]))
             .into_iter()
             .collect();
-        assert_eq!(fixes(&src, &d), expected, "{variant}");
+        assert_eq!(fixes(&src, &d), expected, "row `{label}`");
     }
 }
 
@@ -816,4 +846,241 @@ fn parenthesized_bare_variant_fix_should_replace_the_parentheses() {
             fix_removes_its_code(&src, &d);
         }
     }
+}
+
+/// Bare variant recovery preserves the unique enum type when form matches outside constants, so
+/// safe fixes match the qualified program and keep downstream diagnostics.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "tables covering all bare-variant recovery cases and unchanged neighbours"
+)]
+fn bare_variant_recovery_should_keep_its_enum_type_and_preserve_other_diagnostics() {
+    let recovered: [(&str, &str, &[Wanted]); 22] = [
+        (
+            "non-generic unit comparison",
+            "enum E {\n    A\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > A\n    print(v == E.A)\n}",
+            &[(Code::Mismatch, (7, 15)), (Code::BareVariant, (7, 17))],
+        ),
+        (
+            "non-generic payload call comparison",
+            "enum E {\n    A(i64)\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > A(1)\n    print(v == E.B)\n}",
+            &[(Code::Mismatch, (7, 15)), (Code::BareVariant, (7, 17))],
+        ),
+        (
+            "non-generic payload call bad arg",
+            "enum E {\n    A(i64)\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > A(\"no\")\n    print(v == E.B)\n}",
+            &[
+                (Code::Mismatch, (7, 15)),
+                (Code::BareVariant, (7, 17)),
+                (Code::Mismatch, (7, 19)),
+            ],
+        ),
+        (
+            "non-generic payload call wrong arity",
+            "enum E {\n    A(i64)\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > A(1, 2)\n    print(v == E.B)\n}",
+            &[
+                (Code::Mismatch, (7, 15)),
+                (Code::BareVariant, (7, 17)),
+                (Code::ArgumentCount, (7, 17)),
+            ],
+        ),
+        (
+            "non-generic labeled payload call",
+            "enum E {\n    A(n: i64)\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > A(n: 1)\n    print(v == E.B)\n}",
+            &[(Code::Mismatch, (7, 15)), (Code::BareVariant, (7, 17))],
+        ),
+        (
+            "non-generic payload call mut arg",
+            "enum E {\n    A(i64)\n}\nfn main() {\n    let mut n = 1\n    let _ = A(mut n)\n    print(n)\n}",
+            &[
+                (Code::BareVariant, (6, 13)),
+                (Code::MutMarkerNotMut, (6, 15)),
+            ],
+        ),
+        (
+            "generic unit comparison",
+            "enum E<T> {\n    A\n    B(T)\n}\nfn main() {\n    let x = 3\n    let v = x > A\n    print(v == E.B(1))\n}",
+            &[(Code::Mismatch, (7, 15)), (Code::BareVariant, (7, 17))],
+        ),
+        (
+            "generic payload call comparison",
+            "enum E<T> {\n    A(T)\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > A(1)\n    print(v == E.A(1))\n}",
+            &[(Code::Mismatch, (7, 15)), (Code::BareVariant, (7, 17))],
+        ),
+        (
+            "generic wrapper id(A)",
+            "enum E {\n    A\n    B\n}\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let x = 3\n    let v = x > id(A)\n    print(v == E.A)\n}",
+            &[(Code::Mismatch, (8, 15)), (Code::BareVariant, (8, 20))],
+        ),
+        (
+            "generic wrapper Some(A)",
+            "enum E {\n    A\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > Some(A)\n    print(v == E.A)\n}",
+            &[(Code::Mismatch, (7, 15)), (Code::BareVariant, (7, 22))],
+        ),
+        (
+            "generic wrapper Bq(v: A)",
+            "enum E {\n    A\n    B\n}\nclass Bq<T> {\n    v: T\n}\nfn main() {\n    let x = 3\n    let v = x > Bq(v: A)\n    print(v == E.A)\n}",
+            &[(Code::Mismatch, (10, 15)), (Code::BareVariant, (10, 23))],
+        ),
+        (
+            "generic wrapper id(A(1))",
+            "enum E {\n    A(i64)\n    B\n}\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let x = 3\n    let v = x > id(A(1))\n    print(v == E.B)\n}",
+            &[(Code::Mismatch, (8, 15)), (Code::BareVariant, (8, 20))],
+        ),
+        (
+            "parenthesized bare variant comparison",
+            "enum E {\n    A\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > ((A))\n    print(v == E.A)\n}",
+            &[(Code::Mismatch, (7, 15)), (Code::BareVariant, (7, 17))],
+        ),
+        (
+            "non-generic let binding compared with integer",
+            "enum E {\n    A\n    B\n}\nfn main() {\n    let v = A\n    print(v == 1)\n}",
+            &[(Code::BareVariant, (6, 13)), (Code::CannotCompare, (7, 11))],
+        ),
+        (
+            "generic let binding compared with integer",
+            "enum E<T> {\n    A\n    B(T)\n}\nfn main() {\n    let v = A\n    print(v == 1)\n}",
+            &[(Code::BareVariant, (6, 13)), (Code::CannotCompare, (7, 11))],
+        ),
+        (
+            "if else branch",
+            "enum E {\n    A\n    B\n}\nfn main() {\n    let c = true\n    let _ = if c { 1 } else { A }\n}",
+            &[(Code::Mismatch, (7, 13)), (Code::BareVariant, (7, 31))],
+        ),
+        (
+            "array literal element",
+            "enum E {\n    A\n    B\n}\nfn main() {\n    let _ = [1, A]\n}",
+            &[(Code::Mismatch, (6, 13)), (Code::BareVariant, (6, 17))],
+        ),
+        (
+            "binary addition operand",
+            "enum E {\n    A\n    B\n}\nfn main() {\n    let _ = 1 + A\n}",
+            &[(Code::BareVariant, (6, 17)), (Code::Mismatch, (6, 17))],
+        ),
+        (
+            "generic failing bound",
+            "interface I {\n    fn m(self) -> i64\n}\nenum E<T: I> {\n    A(T)\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > A(1)\n    print(v == E.B)\n}",
+            &[
+                (Code::BareVariant, (10, 17)),
+                (Code::NotConform, (10, 19)),
+                (Code::CannotCompare, (11, 11)),
+            ],
+        ),
+        (
+            "generic wrong arity",
+            "enum E<T> {\n    A(T)\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > A(1, 2)\n    print(v == E.A(1))\n}",
+            &[
+                (Code::BareVariant, (7, 17)),
+                (Code::ArgumentCount, (7, 17)),
+                (Code::CannotCompare, (8, 11)),
+            ],
+        ),
+        (
+            "generic bare unit in let _",
+            "enum Tree<T> {\n    Leaf\n    Node(Tree<T>, T, Tree<T>)\n}\nfn main() {\n    let _ = Leaf\n}",
+            &[(Code::BareVariant, (6, 13)), (Code::CannotInfer, (6, 13))],
+        ),
+        (
+            "generic payload call in array reassignment",
+            "enum GvOnly<T> {\n    GSolo\n    GPair(T)\n}\nfn main() {\n    let mut v = [GPair(1)]\n    v = if true { [1] } else { [2] }\n}",
+            &[(Code::BareVariant, (6, 18)), (Code::Mismatch, (7, 9))],
+        ),
+    ];
+
+    let constants: [(&str, &str, &[Wanted]); 2] = [
+        (
+            "constant comparison",
+            "enum E {\n    A\n}\nconst C = 3 > A\nfn main() {\n    print(C == E.A)\n}",
+            &[(Code::BareVariant, (4, 15)), (Code::CannotCompare, (6, 11))],
+        ),
+        (
+            "constant bare variant",
+            "enum E {\n    A\n}\nconst C = A\nfn main() {}",
+            &[(Code::BareVariant, (4, 11))],
+        ),
+    ];
+
+    let unchanged: [(&str, &str, &[Wanted]); 8] = [
+        (
+            "bare payload variant, unchanged",
+            "enum E {\n    A(i64)\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > A\n    print(v == E.B)\n}",
+            &[(Code::BareVariant, (7, 17)), (Code::CannotCompare, (8, 11))],
+        ),
+        (
+            "unit variant called, unchanged",
+            "enum E {\n    A\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > A()\n    print(v == E.A)\n}",
+            &[(Code::BareVariant, (7, 17)), (Code::CannotCompare, (8, 11))],
+        ),
+        (
+            "bare call with type args, unchanged",
+            "enum E<T> {\n    A(T)\n    B\n}\nfn main() {\n    let x = 3\n    let v = x > A<i64>(1)\n    print(v == E.A(1))\n}",
+            &[(Code::BareVariant, (7, 17)), (Code::CannotCompare, (8, 11))],
+        ),
+        (
+            "applied bare unit variant, unchanged",
+            "enum Holder {\n    W\n}\nfn main() {\n    let _ = W<i64>.x\n}",
+            &[(Code::BareVariant, (5, 13))],
+        ),
+        (
+            "shared variant across two enums, unchanged",
+            "enum E1 {\n    A\n}\nenum E2 {\n    A\n}\nfn main() {\n    let x = 3\n    let v = x > A\n    print(v == E1.A)\n}",
+            &[
+                (Code::BareVariant, (9, 17)),
+                (Code::CannotCompare, (10, 11)),
+            ],
+        ),
+        (
+            "generic let mut bare unit, unchanged",
+            "enum E<T> {\n    A\n    B(T)\n}\nfn main() {\n    let mut v = A\n    v = E.B(1)\n}",
+            &[(Code::BareVariant, (6, 17))],
+        ),
+        (
+            "break after open loop label without label, unchanged",
+            "enum E {\n    A\n}\nfn main() {\n    let _ = E: loop { break A }\n}",
+            &[(Code::BareVariant, (5, 29))],
+        ),
+        (
+            "break after open loop label with label, unchanged",
+            "enum E {\n    A\n}\nfn main() {\n    let _ = F: loop { break F A }\n}",
+            &[(Code::BareVariant, (5, 31))],
+        ),
+    ];
+
+    let mut red = Vec::new();
+    for (expect_unsafe_fix, rows) in [
+        (false, &recovered[..]),
+        (true, &constants[..]),
+        (false, &unchanged[..]),
+    ] {
+        for &(name, src, wanted) in rows {
+            let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+            let found = errors(src, &ds);
+            if found != wanted {
+                red.push(format!("row `{name}`: found {found:?}, wanted {wanted:?}"));
+            }
+            if expect_unsafe_fix {
+                let bv = ds
+                    .iter()
+                    .find(|d| d.code() == Code::BareVariant)
+                    .map(|d| d.fixes().iter().map(Fix::safe).collect::<Vec<_>>());
+                if bv != Some(vec![false]) {
+                    red.push(format!(
+                        "row `{name}`: expected unsafe E0117 fix, got {bv:?}"
+                    ));
+                }
+            }
+            let breaches = crate::on_compiler_stack(|| crate::front_end::safe_fix_breaches(src));
+            if !breaches.is_empty() {
+                red.push(format!("row `{name}` safe-fix breaches: {breaches:?}"));
+            }
+        }
+    }
+
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
 }
