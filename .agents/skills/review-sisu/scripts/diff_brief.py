@@ -6,7 +6,8 @@ template change cannot slip past it. A git command that fails stops the script w
 a failure cannot read as an empty result.
 
 Usage: python3 diff_brief.py REPO TARGET OUT [--kind spec|plan|diff] [--doc PATH]... [--focus FILE]
-           [--mutation-log LOG]... [--coverage FILE] [--round N --prior REPORT... --rulings FILE]
+           [--mutation-log LOG]... [--coverage FILE] [--build-note TEXT]
+           [--round N --prior REPORT... --rulings FILE].
   REPO     the repository root that holds the target (a worktree is fine)
   TARGET   for a diff, BASE..HEAD, written into the brief as full SHAs so that a later commit or
            fetch cannot move it; for a spec or a plan, its path, copied to target-<round>.md next
@@ -39,6 +40,7 @@ the main checkout's gitignored docs/superpowers/ is not in a worktree.
 For a diff, Focus also lists each line the diff removes from the tests with no identical line
 added back, and each test file it deletes, and each sisu build in OUT's bin/<sha>/ that
 build_sisu.sh wrote.
+  --build-note  a note on which sisu binaries were built (passed by review_round.py).
   --round  the review round, 1 by default; a later round keeps the "# Re-review" section and
            needs --prior, the earlier reports, and --rulings, the caller's rulings on them
 The template comes from origin/main, so a branch that started before a change to the review
@@ -70,21 +72,22 @@ def plugin_skill(skill: str, plugin: str | None = None) -> Path | None:
     """Return the SKILL.md of `skill` in Claude Code's installed plugins, or None."""
     try:
         installed = json.loads((Path.home() / ".claude/plugins/installed_plugins.json").read_text())
-        plugins = installed["plugins"]
-        entries = (
-            plugins[plugin]
-            if plugin and plugin in plugins
-            else [entry for group in plugins.values() for entry in group]
-        )
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError):
         return None
-    for entry in entries:
-        try:
-            candidate = Path(entry["installPath"]) / "skills" / skill / "SKILL.md"
-        except (KeyError, TypeError):
+    plugins = installed.get("plugins") if isinstance(installed, dict) else None
+    if not isinstance(plugins, dict):
+        return None
+    groups = [plugins[plugin]] if plugin and plugin in plugins else plugins.values()
+    for group in groups:
+        if not isinstance(group, list):
             continue
-        if candidate.exists():
-            return candidate
+        for entry in group:
+            install_path = entry.get("installPath") if isinstance(entry, dict) else None
+            if not isinstance(install_path, str):
+                continue
+            candidate = Path(install_path) / "skills" / skill / "SKILL.md"
+            if candidate.exists():
+                return candidate
     return None
 
 
@@ -108,7 +111,6 @@ SKILL_SPECS: dict[str, tuple[str, str | None]] = {
     "<codebase-design SKILL.md path>": ("codebase-design", None),
     "<rust-best-practices SKILL.md path>": ("rust-best-practices", "beautiful-rust@beautiful-rust"),
 }
-SKILLS: dict[str, Path | None] = {}
 
 
 def run_git(
@@ -314,7 +316,16 @@ def removed_tests(repo: Path | str, base: str, head: str) -> list[str]:
     "path:line: text". Blank lines and comments are left out.
     """
     deleted = git(
-        repo, "diff", "--name-only", "--diff-filter=D", base, head, "--", *TESTS
+        repo,
+        "-c",
+        "core.quotepath=off",
+        "diff",
+        "--name-only",
+        "--diff-filter=D",
+        base,
+        head,
+        "--",
+        *TESTS,
     ).splitlines()
     # The same output under any user config: no quoted paths, external diff driver or text
     # conversion, and the `a/` and `b/` prefixes that the loop reads.
@@ -383,31 +394,267 @@ RUST_ERROR_PATTERN = re.compile(
 )
 EXTERN_C_PATTERN = re.compile(r'\bextern\s+"C(?:-unwind)?"')
 UNSAFE_PATTERN = re.compile(r"\bunsafe\b")
-STRING_LITERAL = re.compile(r'"(?:\\.|[^"\\])*"')
-TIER_1_FILES = ("Cargo.toml", "Cargo.lock", "build.rs")
-TIER_1_DIRS = ("crates/", "selfhost/")
-TIER_2_DIRS = ("docs/", "site/")
+PUB_ITEM_PATTERN = re.compile(r"^\s*pub(?:\s|$)")
+# Matches comments, char/byte literals, raw strings, and quoted strings on one line.
+RUST_LINE_TOKEN = re.compile(
+    r"//.*|/\*.*?\*/|b?'(?:\\(?:u\{[^}\n]*\}|.)|[^'\\\n])'|[bc]?r(#*)\".*?\"\1|[bc]?\"(?:\\.|[^\"\\])*\""
+)
+RUST_SCAN_TOKEN = re.compile(r"\n|[A-Za-z_]\w*|->|[{}();:]")
+HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 KEEP_ALL_STANDARDS_PATHS = ("CODING_STANDARDS.md", "AGENTS.md")
 KEEP_ALL_STANDARDS_PREFIXES = (".agents/skills/",)
 GENERAL_SECTIONS = frozenset({"Reviewing", "Tests", "Specs and plans", "Code", "Writing"})
 
 
-def rust_line_triggers_skill(line: str) -> bool:
-    """Tell whether one changed Rust line touches unsafe, extern C, or a custom error type."""
-    stripped = line.lstrip()
-    if stripped.startswith("//"):
+def strip_rust_line(line: str) -> str:
+    """Return `line` without comments, char literals, or strings other than C ABI names."""
+
+    def replace(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if token in ('"C"', '"C-unwind"'):
+            return token
+        if token.startswith("/*"):
+            return " "
+        if token.startswith("//"):
+            return ""
+        return '""'
+
+    return RUST_LINE_TOKEN.sub(replace, line)
+
+
+def is_crate_lib(path: str | None) -> bool:
+    """Tell whether `path` is `crates/<name>/src/lib.rs`."""
+    if path is None:
         return False
-    if EXTERN_C_PATTERN.search(stripped) or RUST_ERROR_PATTERN.search(stripped):
+    parts = path.split("/")
+    return (
+        len(parts) == 4  # noqa: PLR2004  crates/<name>/src/lib.rs has four path segments
+        and parts[0] == "crates"
+        and bool(parts[1])
+        and parts[2:] == ["src", "lib.rs"]
+    )
+
+
+def rust_line_triggers_skill(line: str, *, crate_lib: bool = False) -> bool:
+    """Tell whether one changed Rust line touches unsafe, extern C, Error, or lib.rs pub."""
+    code = strip_rust_line(line)
+    if not code.strip():
+        return False
+    if (
+        UNSAFE_PATTERN.search(code)
+        or EXTERN_C_PATTERN.search(code)
+        or RUST_ERROR_PATTERN.search(code)
+    ):
         return True
-    without_strings = STRING_LITERAL.sub('""', stripped)
-    code = without_strings.split("//", 1)[0]
-    return UNSAFE_PATTERN.search(code) is not None
+    return crate_lib and PUB_ITEM_PATTERN.match(code) is not None
+
+
+def _skip_block_comment(text: str, start: int) -> int:
+    """Return index after a nested `/* ... */` comment starting at `start`."""
+    depth = 1
+    i = start + 2
+    end = len(text)
+    while i < end and depth > 0:
+        pair = text[i : i + 2]
+        if pair == "/*":
+            depth += 1
+            i += 2
+        elif pair == "*/":
+            depth -= 1
+            i += 2
+        else:
+            i += 1
+    return i
+
+
+def _skip_raw_string(text: str, start: int, hashes: int) -> int:
+    """Return index after a raw string whose content starts at `start`."""
+    closing = '"' + "#" * hashes
+    pos = text.find(closing, start)
+    return len(text) if pos < 0 else pos + len(closing)
+
+
+def _skip_quoted(text: str, start: int, quote: str) -> int:
+    """Return index after a quoted string starting after `quote` at `start`."""
+    i = start
+    end = len(text)
+    while i < end:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+        elif ch == quote:
+            return i + 1
+        else:
+            i += 1
+    return end
+
+
+def _raw_string_prefix(text: str, i: int) -> tuple[int, int] | None:
+    """Return `(content_start, hashes)` if a raw string starts at `i`, or None."""
+    pos = i + 1 if text[i] in "bc" and text[i + 1 : i + 2] == "r" else i
+    if text[pos : pos + 1] != "r":
+        return None
+    if i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_"):
+        return None
+    j = pos + 1
+    while text[j : j + 1] == "#":
+        j += 1
+    if text[j : j + 1] != '"':
+        return None
+    return j + 1, j - pos - 1
+
+
+def _char_literal_end(text: str, i: int) -> int | None:
+    """Return index after a char or byte literal at `i`, leaving lifetimes untouched."""
+    pos = i + 1 if text[i : i + 2] == "b'" else i
+    if text[pos : pos + 1] != "'":
+        return None
+    if text[pos + 1 : pos + 2] == "\\":
+        j = pos + 2
+        if text[j : j + 2] == "u{":
+            close = text.find("'", j + 2)
+            return close + 1 if close >= 0 and "\n" not in text[j:close] else None
+        return pos + 4 if text[pos + 3 : pos + 4] == "'" else None
+    if text[pos + 1 : pos + 2] not in ("", "'", "\n") and text[pos + 2 : pos + 3] == "'":
+        return pos + 3
+    return None
+
+
+def strip_rust_preserving_lines(text: str) -> str:
+    """Replace Rust comments and string/char literals with spaces while keeping newlines."""
+    out: list[str] = []
+    i = 0
+    end = len(text)
+    while i < end:
+        nxt: int | None = None
+        if text[i : i + 2] == "//":
+            nl = text.find("\n", i + 2)
+            nxt = end if nl < 0 else nl
+        elif text[i : i + 2] == "/*":
+            nxt = _skip_block_comment(text, i)
+        elif raw := _raw_string_prefix(text, i):
+            nxt = _skip_raw_string(text, *raw)
+        elif text[i] == '"' or text[i : i + 2] in ('b"', 'c"'):
+            start = i + 1 if text[i] == '"' else i + 2
+            nxt = _skip_quoted(text, start, '"')
+        else:
+            nxt = _char_literal_end(text, i)
+        if nxt is None:
+            out.append(text[i])
+            i += 1
+            continue
+        span = text[i:nxt]
+        out.append("".join("\n" if ch == "\n" else " " for ch in span))
+        i = nxt
+    return "".join(out)
+
+
+def _next_unsafe_state(
+    tok: str, prev_tok: str, before_unsafe: str, paren_depth: int, *, pending: bool
+) -> tuple[bool, str]:
+    """Return `(pending_unsafe, before_unsafe)` after reading non-brace token `tok`."""
+    if tok == ";":
+        return False, before_unsafe
+    if tok == "unsafe":
+        return pending, prev_tok
+    if (
+        tok in ("fn", "trait", "impl", "extern")
+        and prev_tok == "unsafe"
+        and paren_depth == 0
+        and before_unsafe not in ("->", ":")
+    ):
+        return True, before_unsafe
+    return pending, before_unsafe
+
+
+def unsafe_lines(text: str) -> set[int]:
+    """Return 1-based line numbers inside `unsafe` blocks or `unsafe` item bodies in `text`."""
+    cleaned = strip_rust_preserving_lines(text)
+    if "unsafe" not in cleaned:
+        return set()
+    ranges: list[tuple[int, int]] = []
+    lineno = 1
+    brace_depth = 0
+    paren_depth = 0
+    unsafe_stack: list[tuple[int, int]] = []
+    pending_unsafe = False
+    prev_tok = ""
+    before_unsafe = ""
+    for match in RUST_SCAN_TOKEN.finditer(cleaned):
+        tok = match.group(0)
+        if tok == "\n":
+            lineno += 1
+            continue
+        if tok == "{":
+            brace_depth += 1
+            if prev_tok == "unsafe" or (pending_unsafe and paren_depth == 0):
+                unsafe_stack.append((brace_depth, lineno))
+            pending_unsafe = False
+        elif tok == "}":
+            if unsafe_stack and unsafe_stack[-1][0] == brace_depth:
+                _, start = unsafe_stack.pop()
+                ranges.append((start, lineno))
+            brace_depth = max(0, brace_depth - 1)
+        else:
+            paren_depth = max(0, paren_depth + {"(": 1, ")": -1}.get(tok, 0))
+            pending_unsafe, before_unsafe = _next_unsafe_state(
+                tok, prev_tok, before_unsafe, paren_depth, pending=pending_unsafe
+            )
+        prev_tok = tok
+    ranges.extend((start, lineno) for _, start in unsafe_stack)
+    return {line for start, end in ranges for line in range(start, end + 1)}
+
+
+def file_unsafe_lines(
+    repo: Path | str, rev: str, path: str | None, cache: dict[tuple[str, str], set[int]]
+) -> set[int]:
+    """Return cached `unsafe_lines` for `path` at `rev`, or an empty set when absent."""
+    if path is None:
+        return set()
+    key = (rev, path)
+    if key not in cache:
+        exists = run_git(repo, "cat-file", "-e", f"{rev}:{path}", answers=(0, 1)).returncode == 0
+        if exists:
+            raw = run_git(repo, "show", f"{rev}:{path}").stdout.decode(errors="replace")
+            cache[key] = unsafe_lines(raw) if "unsafe" in raw else set()
+        else:
+            cache[key] = set()
+    return cache[key]
+
+
+def _hunk_hits_unsafe(
+    repo: Path | str,
+    base: str,
+    head: str,
+    hunk: tuple[str | None, int, int, str | None, int, int],
+    cache: dict[tuple[str, str], set[int]],
+) -> bool:
+    """Tell whether `hunk`'s old or new lines fall inside an `unsafe` scope."""
+    old_path, old_start, old_count, new_path, new_start, new_count = hunk
+    if new_path is not None:
+        head_unsafe = file_unsafe_lines(repo, head, new_path, cache)
+        new_span = range(new_start, new_start + new_count) if new_count else (new_start,)
+        if any(line in head_unsafe for line in new_span):
+            return True
+    if old_path is not None and old_count > 0:
+        base_unsafe = file_unsafe_lines(repo, base, old_path, cache)
+        if any(line in base_unsafe for line in range(old_start, old_start + old_count)):
+            return True
+    return False
+
+
+def _diff_path(line: str, prefix: str) -> str | None:
+    """Return the path from a `--- a/...` or `+++ b/...` diff header, or None for `/dev/null`."""
+    rest = line[4:]
+    if rest == "/dev/null":
+        return None
+    return rest.removeprefix(prefix)
 
 
 def needs_rust_best_practices(
     repo: Path | str, base: str, head: str, changed_files: list[str]
 ) -> bool:
-    """Tell whether `base..head` touches unsafe, extern C, runtime, Cargo.toml, or error types."""
+    """Tell whether `base..head` touches unsafe, extern C, runtime, Cargo, lib.rs pub, or Error."""
     if any(
         path.startswith("crates/runtime/") or path == "Cargo.toml" or path.endswith("/Cargo.toml")
         for path in changed_files
@@ -424,31 +671,42 @@ def needs_rust_best_practices(
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
         base,
         head,
         "--",
         "*.rs",
     )
+    old_path: str | None = None
+    new_path: str | None = None
+    hunks: list[tuple[str | None, int, int, str | None, int, int]] = []
     for line in diff.splitlines():
-        if line.startswith(("+++ ", "--- ")):
-            continue
-        if line.startswith(("+", "-")) and rust_line_triggers_skill(line[1:]):
+        if line.startswith("--- "):
+            old_path = _diff_path(line, "a/")
+        elif line.startswith("+++ "):
+            new_path = _diff_path(line, "b/")
+        elif match := HUNK_HEADER.match(line):
+            hunks.append(
+                (
+                    old_path,
+                    int(match.group(1)),
+                    int(match.group(2) or 1),
+                    new_path,
+                    int(match.group(3)),
+                    int(match.group(4) or 1),
+                )
+            )
+        elif (
+            line.startswith("-")
+            and rust_line_triggers_skill(line[1:], crate_lib=is_crate_lib(old_path))
+        ) or (
+            line.startswith("+")
+            and rust_line_triggers_skill(line[1:], crate_lib=is_crate_lib(new_path))
+        ):
             return True
-    return False
-
-
-def build_tier(changed_files: list[str]) -> int:
-    """Return 2 (base and head), 1 (head only), or 0 (none) for `changed_files`."""
-    if any(
-        path.startswith(TIER_1_DIRS)
-        or path in TIER_1_FILES
-        or path.endswith(tuple(f"/{name}" for name in TIER_1_FILES))
-        for path in changed_files
-    ):
-        return 2
-    if any(path.startswith(TIER_2_DIRS) or path.endswith(".sisu") for path in changed_files):
-        return 1
-    return 0
+    cache: dict[tuple[str, str], set[int]] = {}
+    return any(_hunk_hits_unsafe(repo, base, head, hunk, cache) for hunk in hunks)
 
 
 def is_rust_change(changed_files: list[str]) -> bool:
@@ -493,7 +751,7 @@ def section_applies(heading: str, changed_files: list[str]) -> bool:
 
 
 def filter_standards(raw: bytes, repo: Path, changed_files: list[str]) -> bytes:
-    """Return `raw` with domain-irrelevant sections replaced by a pointer to `repo`."""
+    """Return `raw` with domain-irrelevant sections replaced by an `origin/main` git command."""
     if any(
         f in KEEP_ALL_STANDARDS_PATHS or f.startswith(KEEP_ALL_STANDARDS_PREFIXES)
         for f in changed_files
@@ -514,7 +772,7 @@ def filter_standards(raw: bytes, repo: Path, changed_files: list[str]) -> bytes:
             preamble.append(line)
     if not sections:
         return raw
-    full_path = repo / STANDARDS
+    full_cmd = f"git -C {repo} show origin/main:{STANDARDS}"
     parts = ["".join(preamble)]
     for idx, (heading_line, name, body) in enumerate(sections):
         parts.append(heading_line)
@@ -522,7 +780,7 @@ def filter_standards(raw: bytes, repo: Path, changed_files: list[str]) -> bytes:
             parts.append("".join(body))
         else:
             suffix = "\n" if idx == len(sections) - 1 else "\n\n"
-            parts.append(f"\nOmitted for this diff; see `{full_path}` for the full text.{suffix}")
+            parts.append(f"\nOmitted for this diff; run `{full_cmd}` for the full text.{suffix}")
     return "".join(parts).encode("utf-8", errors="surrogateescape")
 
 
@@ -538,6 +796,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     p.add_argument("--mutation-log", action="append", default=[])
     p.add_argument("--coverage")
     p.add_argument("--memory-safety-log")
+    p.add_argument("--build-note")
     p.add_argument("--round", type=int, default=1)
     p.add_argument("--prior", action="append", default=[])
     p.add_argument("--rulings")
@@ -545,8 +804,11 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     repo, out = Path(a.repo).resolve(), Path(a.out).resolve()
     if a.round > 1 and not (a.prior and a.rulings):
         sys.exit("diff_brief: a round after the first needs --prior and --rulings")
-    if a.kind != "diff" and (a.mutation_log or a.coverage or a.memory_safety_log):
-        sys.exit("diff_brief: --mutation-log, --coverage and --memory-safety-log are for a diff")
+    if a.kind != "diff" and (a.mutation_log or a.coverage or a.memory_safety_log or a.build_note):
+        sys.exit(
+            "diff_brief: --mutation-log, --coverage, --memory-safety-log and --build-note "
+            "are for a diff"
+        )
     for path in [
         *a.mutation_log,
         a.coverage,
@@ -568,7 +830,9 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
         if not all(shas):
             sys.exit(f"diff_brief: {a.target} is not a range of two commits in {repo}")
         target = "..".join(shas)
-        changed_files = git(repo, "diff", "--name-only", shas[0], shas[1]).splitlines()
+        changed_files = git(
+            repo, "-c", "core.quotepath=off", "diff", "--name-only", shas[0], shas[1], "--"
+        ).splitlines()
         for mutation_log in a.mutation_log:
             log = Path(mutation_log).resolve()
             if why := log_mismatch(log, repo, shas[0], shas[1], earlier=a.round > 1):
@@ -651,11 +915,8 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
                     for b in builds
                 )
             )
-        elif build_tier(changed_files) == 0:
-            focus_lines.append(
-                "Prebuilt sisu: no compiler binaries were built because no compiler or doc files "
-                "changed."
-            )
+        if a.build_note:
+            focus_lines.append(a.build_note)
     else:
         target = out.parent / f"target-{a.round}{Path(a.target).suffix}"
 
@@ -673,10 +934,6 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     t = t.replace("Target: <path, or base..head>.", f"Target: {target}.")
     t = t.replace("<repository root>", str(repo))
     t = t.replace("<base>..<head>", str(target))
-    t = t.replace("python3 scripts/diag_diff.py", f"python3 {repo}/scripts/diag_diff.py")
-    t = t.replace(
-        "python3 scripts/golden_diff.py", f"python3 {repo}/scripts/golden_diff.py -C {repo}"
-    )
     if "<coding standards path>" not in t:
         rules = None
     rules_path = out.parent / STANDARDS if rules is not None else repo / STANDARDS
@@ -695,7 +952,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     for slot, spec in SKILL_SPECS.items():
         if slot not in t:
             continue
-        path = SKILLS[slot] if slot in SKILLS else find_skill(*spec)
+        path = find_skill(*spec)
         if path and path.exists():
             t = t.replace(slot, str(path))
         else:

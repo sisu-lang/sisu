@@ -427,8 +427,7 @@ class Brief(Repo):
         self.commit_file("Cargo.toml", "[workspace]\n")
         prior = Path(self.repo) / "opus.md"
         prior.write_text("Verdict: changes needed\n")
-        skill = {"<rust-best-practices SKILL.md path>": prior}
-        with mock.patch.dict(diff_brief.SKILLS, skill):
+        with mock.patch.object(diff_brief, "find_skill", return_value=prior):
             first = self.brief("HEAD~1..HEAD")
             later = self.brief(
                 "HEAD~1..HEAD", "--round", "2", "--prior", str(prior), "--rulings", str(prior)
@@ -439,8 +438,7 @@ class Brief(Repo):
     def test_a_first_round_diff_should_only_load_rust_skill_when_risky_code_changes(self) -> None:
         prior = Path(self.repo) / "opus.md"
         prior.write_text("Verdict: changes needed\n")
-        skill = {"<rust-best-practices SKILL.md path>": prior}
-        with mock.patch.dict(diff_brief.SKILLS, skill):
+        with mock.patch.object(diff_brief, "find_skill", return_value=prior):
             for label, path, text in (
                 ("plain python", "scripts/tool.py", "def f(): pass\n"),
                 ("plain rust", "crates/sisuc/src/a.rs", "fn a() {}\n"),
@@ -448,6 +446,31 @@ class Brief(Repo):
                     "rust comment mentioning unsafe fix",
                     "crates/sisuc/src/b.rs",
                     '// Offers an unsafe fix.\nconst MSG: &str = "unsafe fix";\n',
+                ),
+                (
+                    "trailing unsafe comment",
+                    "crates/sisuc/src/c.rs",
+                    "fn c() {} // the unsafe fix\n",
+                ),
+                (
+                    "comment and string with Error",
+                    "crates/sisuc/src/e_str.rs",
+                    'const S: &str = "enum FakeError";\nfn f() {} // impl Error for Fake\n',
+                ),
+                (
+                    "comment and string with extern C",
+                    "crates/sisuc/src/f_str.rs",
+                    'const S: &str = "extern \\"C\\"";\nfn f() {} // extern "C"\n',
+                ),
+                (
+                    "pub(crate) item in lib.rs",
+                    "crates/sisuc/src/lib.rs",
+                    "pub(crate) fn internal() {}\n",
+                ),
+                (
+                    "commented pub item in lib.rs",
+                    "crates/sisuc/src/lib.rs",
+                    "pub(crate) fn internal() {}\n// pub fn commented() {}\n",
                 ),
             ):
                 with self.subTest(label=label):
@@ -458,7 +481,9 @@ class Brief(Repo):
                 ("unsafe block", "crates/sisuc/src/u.rs", "fn u() { unsafe {} }\n"),
                 ("extern C", "crates/sisuc/src/f.rs", 'extern "C" fn f() {}\n'),
                 ("runtime crate", "crates/runtime/src/r.rs", "pub fn r() {}\n"),
+                ("non-ASCII runtime path", "crates/runtime/src/ä.rs", "pub fn a() {}\n"),
                 ("Cargo manifest", "crates/sisuc/Cargo.toml", "[package]\n"),
+                ("pub item in crate lib.rs", "crates/sisuc/src/lib.rs", "pub fn api() {}\n"),
                 ("custom error enum", "crates/sisuc/src/e.rs", "pub enum ParseError { Bad }\n"),
                 ("impl Error", "crates/sisuc/src/e2.rs", "impl Error for MyErr {}\n"),
                 ("derive Error", "crates/sisuc/src/e3.rs", "#[derive(Debug, Error)]\nstruct X;\n"),
@@ -467,16 +492,37 @@ class Brief(Repo):
                     self.commit_file(path, text)
                     self.assertIn("judge the Rust idiom", self.brief("HEAD~1..HEAD"))
 
-    def test_a_tier_three_diff_without_builds_should_record_why_none_were_built(self) -> None:
-        self.commit_file("scripts/tool.py", "x = 1\n")
-        tier3 = self.brief("HEAD~1..HEAD")
-        self.assertIn(
-            "Prebuilt sisu: no compiler binaries were built because no compiler or doc files changed.",
-            tier3,
+    def test_an_edit_inside_an_existing_unsafe_block_should_load_the_rust_skill(self) -> None:
+        prior = Path(self.repo) / "opus.md"
+        prior.write_text("Verdict: changes needed\n")
+        template = (
+            "fn safe_before() {{\n"
+            "    // the unsafe fix\n"
+            "    let s = {safe};\n"
+            "}}\n"
+            "fn has_unsafe() {{\n"
+            "    unsafe {{\n"
+            "        let a = 1;\n"
+            "        let b = {inner};\n"
+            "    }}\n"
+            "}}\n"
         )
-        self.commit_file("crates/sisuc/src/a.rs", "fn a() {}\n")
-        tier1 = self.brief("HEAD~1..HEAD")
-        self.assertNotIn("no compiler binaries were built", tier1)
+        self.commit_file("crates/sisuc/src/u_existing.rs", template.format(safe=1, inner=2))
+        with mock.patch.object(diff_brief, "find_skill", return_value=prior):
+            self.commit_file("crates/sisuc/src/u_existing.rs", template.format(safe=2, inner=2))
+            self.assertNotIn("judge the Rust idiom", self.brief("HEAD~1..HEAD"))
+            self.commit_file("crates/sisuc/src/u_existing.rs", template.format(safe=2, inner=3))
+            self.assertIn("judge the Rust idiom", self.brief("HEAD~1..HEAD"))
+
+    def test_a_build_note_should_appear_in_focus(self) -> None:
+        self.commit_file("scripts/tool.py", "x = 1\n")
+        note = "Prepare built no sisu binary: no compiler files changed."
+        text = self.brief("HEAD~1..HEAD", "--build-note", note)
+        self.assertIn(note, text.split("# Focus", 1)[1])
+        plan = Path(self.repo) / "plan.md"
+        plan.write_text("# Plan\n")
+        with self.assertRaises(SystemExit):
+            self.brief(str(plan), "--kind", "plan", "--build-note", note)
 
     def test_a_diff_brief_should_use_absolute_script_paths_and_repo_flag(self) -> None:
         text = self.brief("HEAD~2..HEAD")
@@ -504,7 +550,8 @@ class Brief(Repo):
         )
         repo_abs = Path(self.repo).resolve()
         placeholder = (
-            f"Omitted for this diff; see `{repo_abs / 'CODING_STANDARDS.md'}` for the full text."
+            f"Omitted for this diff; run `git -C {repo_abs} show origin/main:CODING_STANDARDS.md` "
+            "for the full text."
         )
 
         self.commit_file("scripts/a.py", "x = 1\n")
@@ -581,6 +628,27 @@ class Brief(Repo):
                     diff_brief.find_skill("rust-best-practices", "beautiful-rust@beautiful-rust"),
                     path,
                 )
+
+    def test_plugin_skill_should_return_none_for_malformed_installed_plugins_shapes(self) -> None:
+        fake_home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, fake_home)
+        plugins_json = fake_home / ".claude/plugins/installed_plugins.json"
+        plugins_json.parent.mkdir(parents=True)
+        for raw_payload in (
+            '{"plugins": []}',
+            '{"plugins": {"k": null}}',
+            '{"plugins": {"beautiful-rust@beautiful-rust": null}}',
+            '{"plugins": {"beautiful-rust@beautiful-rust": [{"installPath": 123}]}}',
+            "[]",
+        ):
+            with self.subTest(payload=raw_payload):
+                plugins_json.write_text(raw_payload)
+                with mock.patch.object(Path, "home", return_value=fake_home):
+                    self.assertIsNone(
+                        diff_brief.plugin_skill(
+                            "rust-best-practices", "beautiful-rust@beautiful-rust"
+                        )
+                    )
 
     def test_a_missing_plan_should_fail_before_writing(self) -> None:
         with self.assertRaises(SystemExit):

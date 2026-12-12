@@ -431,7 +431,8 @@ class ReviewRound(unittest.TestCase):
         self.assertEqual(allow.count(f"read_file({agents_skills.resolve()})"), 1)
         self.assertNotIn(f"read_file({absent_plugins.resolve()})", allow)
 
-    def test_prepare_should_select_build_tier_and_write_valid_agy_settings(self) -> None:
+    def setup_tier_build_scripts(self) -> None:
+        """Install a fake build_sisu.sh that records built refs and creates fake binaries."""
         scripts = self.repo / ".agents/skills/review-sisu/scripts"
         (scripts / "build_sisu.sh").write_text(
             "repo=$1 run=$2; shift 2\n"
@@ -445,20 +446,27 @@ class ReviewRound(unittest.TestCase):
         self.git("add", ".")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "tier-build")
 
-        cases: list[tuple[str, str, list[str]]] = [
-            ("tier3-scripts", "scripts/tool.py", []),
-            ("tier3-workflow", ".github/workflows/ci.yml", []),
-            ("tier3-steering", "AGENTS.md", []),
-            ("tier2-docs", "docs/guide.md", ["main"]),
-            ("tier2-site", "site/index.html", ["main"]),
-            ("tier2-sisu", "examples/a.sisu", ["main"]),
-            ("tier1-crates", "crates/sisuc/src/lib.rs", ["main~1", "main"]),
-            ("tier1-cargo-toml", "Cargo.toml", ["main~1", "main"]),
-            ("tier1-cargo-lock", "Cargo.lock", ["main~1", "main"]),
-            ("tier1-build-rs", "build.rs", ["main~1", "main"]),
-            ("tier1-selfhost", "selfhost/lexer.sisu", ["main~1", "main"]),
+    def test_prepare_should_select_the_build_tier_and_note_for_each_path(self) -> None:
+        self.setup_tier_build_scripts()
+        none_note = "Prepare built no sisu binary:"
+        head_note = "The compiler sources did not change, so use the head sisu as the base too."
+        cases: list[tuple[str, str, list[str], str | None]] = [
+            ("none-scripts", "scripts/tool.py", [], none_note),
+            ("none-workflow", ".github/workflows/ci.yml", [], none_note),
+            ("none-steering", "AGENTS.md", [], none_note),
+            ("head-docs", "docs/guide.md", ["main"], head_note),
+            ("head-site", "site/index.html", ["main"], head_note),
+            ("head-sisu", "examples/a.sisu", ["main"], head_note),
+            ("head-selfhost", "selfhost/lexer.sisu", ["main"], head_note),
+            ("both-crates", "crates/sisuc/src/lib.rs", ["main~1", "main"], None),
+            ("both-non-ascii-crate", "crates/runtime/src/ä.rs", ["main~1", "main"], None),
+            ("both-cargo-toml", "Cargo.toml", ["main~1", "main"], None),
+            ("both-cargo-lock", "Cargo.lock", ["main~1", "main"], None),
+            ("both-build-rs", "build.rs", ["main~1", "main"], None),
+            ("both-rust-toolchain", "rust-toolchain.toml", ["main~1", "main"], None),
+            ("both-cargo-config", ".cargo/config.toml", ["main~1", "main"], None),
         ]
-        for label, path, want_refs in cases:
+        for label, path, want_refs, want_note in cases:
             with self.subTest(label=label):
                 run = self.root / f"run-{label}"
                 run.mkdir()
@@ -476,6 +484,33 @@ class ReviewRound(unittest.TestCase):
                     self.assertEqual(built_refs.read_text().split(), want_refs)
                 else:
                     self.assertFalse(built_refs.exists())
+                brief = (run / "brief.md").read_text()
+                if want_note is None:
+                    self.assertNotIn("--build-note", brief)
+                else:
+                    self.assertIn("--build-note", brief)
+                    self.assertIn(want_note, brief)
+
+    def test_prepare_should_write_valid_agy_settings_for_each_build_tier(self) -> None:
+        self.setup_tier_build_scripts()
+        cases = [
+            ("none", "scripts/tool.py", 0),
+            ("head", "docs/guide.md", 1),
+            ("both", "crates/sisuc/src/lib.rs", 2),
+        ]
+        for label, path, want_bins in cases:
+            with self.subTest(label=label):
+                run = self.root / f"run-agy-{label}"
+                run.mkdir()
+                self.commit_file(path)
+                result = subprocess.run(
+                    ["python3", SCRIPT, "prepare", self.repo, run, "main~1..main"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=ENV,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
                 allow = json.loads((run / "agy-settings.json").read_text(encoding="utf-8"))[
                     "permissions"
                 ]["allow"]
@@ -484,7 +519,7 @@ class ReviewRound(unittest.TestCase):
                     for entry in allow
                     if entry.startswith("command(") and entry.endswith("/sisu)")
                 ]
-                self.assertEqual(len(bin_rules), len(want_refs))
+                self.assertEqual(len(bin_rules), want_bins)
                 self.assertIn("command(python3)", allow)
                 self.assertTrue(all(entry and entry != "command()" for entry in allow))
 

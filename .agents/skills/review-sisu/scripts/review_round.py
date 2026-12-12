@@ -1,6 +1,6 @@
 """Do the fixed steps of one review round, so that a caller does not type them by hand.
 
-prepare fetches origin, builds sisu at both ends of a diff, writes the brief, writes
+prepare fetches origin, builds needed ends of a diff, writes the brief, writes
 agy-settings.json and records the checkout. verify records the checkout again, compares the
 records and checks that each report exists. A reviewer that wrote in the repository, or a report
 that is not there, makes verify fail.
@@ -81,6 +81,7 @@ import re
 import subprocess
 import sys
 from collections import Counter, defaultdict
+from enum import StrEnum
 from pathlib import Path
 
 SCRIPTS = ".agents/skills/review-sisu/scripts"
@@ -108,9 +109,26 @@ USER_SKILL_ROOTS = (
     ".gemini/config/skills",
     ".gemini/config/plugins",
 )
-TIER_1_FILES = ("Cargo.toml", "Cargo.lock", "build.rs")
-TIER_1_DIRS = ("crates/", "selfhost/")
-TIER_2_DIRS = ("docs/", "site/")
+
+
+class BuildTier(StrEnum):
+    """Which ends of a diff `prepare` builds `sisu` for."""
+
+    BOTH = "both"
+    HEAD = "head"
+    NONE = "none"
+
+
+BOTH_FILES = ("Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml")
+BOTH_DIRS = ("crates/", ".cargo/")
+HEAD_DIRS = ("docs/", "site/")
+BUILD_NOTES = {
+    BuildTier.HEAD: "The compiler sources did not change, so use the head sisu as the base too.",
+    BuildTier.NONE: (
+        "Prepare built no sisu binary: the diff changes no compiler, Cargo, toolchain, doc, "
+        "site, or .sisu file."
+    ),
+}
 
 
 def git(repo: Path, *args: str) -> bytes:
@@ -322,38 +340,52 @@ def write_agy_settings(repo: Path, run: Path) -> None:
     )
 
 
-def build_tier(repo: Path, base: str, head: str) -> int:
-    """Return 2 (base and head), 1 (head only), or 0 (none) for the files changed in base..head."""
+def build_tier(repo: Path, base: str, head: str) -> BuildTier:
+    """Return which ends of base..head need a `sisu` build: BOTH, HEAD, or NONE."""
     changed = (
-        git(repo, "diff", "--name-only", base, head, "--").decode(errors="replace").splitlines()
+        git(repo, "-c", "core.quotepath=off", "diff", "--name-only", base, head, "--")
+        .decode(errors="replace")
+        .splitlines()
     )
     if any(
-        path.startswith(TIER_1_DIRS)
-        or path in TIER_1_FILES
-        or path.endswith(tuple(f"/{name}" for name in TIER_1_FILES))
+        path.startswith(BOTH_DIRS)
+        or path in BOTH_FILES
+        or path.endswith(tuple(f"/{name}" for name in BOTH_FILES))
         for path in changed
     ):
-        return 2
-    if any(path.startswith(TIER_2_DIRS) or path.endswith(".sisu") for path in changed):
-        return 1
-    return 0
+        return BuildTier.BOTH
+    if any(path.startswith(HEAD_DIRS) or path.endswith(".sisu") for path in changed):
+        return BuildTier.HEAD
+    return BuildTier.NONE
 
 
 def prepare(repo: Path, run: Path, target: str, round_number: int, extra: list[str]) -> None:
     """Build needed ends of a diff, write the brief and agy settings, and record the checkout."""
+    build_args: list[str] = []
     if ends := diff_ends(target):
         base, head = ends
         tier = build_tier(repo, base, head)
-        if tier > 0:
-            commits = [base, head] if tier == 2 else [head]  # noqa: PLR2004  2 means both ends
+        if tier != BuildTier.NONE:
+            commits = [base, head] if tier == BuildTier.BOTH else [head]
             subprocess.run(
                 ["bash", "-s", "--", repo, run, *commits],
                 input=script(repo, "build_sisu.sh"),
                 check=True,
             )
+        if note := BUILD_NOTES.get(tier):
+            build_args = ["--build-note", note]
     brief = run / numbered("brief", round_number)
     subprocess.run(
-        ["python3", "-", repo, target, brief, *round_options(run, round_number), *extra],
+        [
+            "python3",
+            "-",
+            repo,
+            target,
+            brief,
+            *round_options(run, round_number),
+            *build_args,
+            *extra,
+        ],
         input=script(repo, "diff_brief.py"),
         check=True,
     )

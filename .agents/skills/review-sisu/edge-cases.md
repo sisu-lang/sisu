@@ -11,7 +11,7 @@ Read the matching section when a step in [SKILL.md](SKILL.md) points here.
 - The brief lists each build in `RUN/bin` and each line that the diff removes from the tests.
 - Pass the `LOG=` file of each `make mutation-test` run as `--mutation-log` (repeatable). Pass `make coverage BASE=<base> > RUN/coverage.txt` as `--coverage`. Omit each one that did not run. `prepare` stops when a log measured uncommitted changes or a commit outside the range, or when coverage measured a commit other than the head. A stage or group runs mutation tests once on its final head, so task reviews have no log. A log from an earlier commit of the range is accepted, and the brief lists later commits.
 - `MEMORY_PATHS` in `diff_brief.py` lists codegen, MIR, the runtimes, the memory harness, and the programs that the memory tests run. For a diff that changes them, run `make memory-safety > RUN/memory-safety.txt 2>&1` and pass `--memory-safety-log`. CI runs the memory tests only after merge. Without the log, Focus says they did not run. A log of an earlier commit of the range (or the base in a later round) is accepted, and Focus lists later commits. Any other log or uncommitted changes stop `prepare`.
-- `prepare` drops a skill line it cannot find; tell the user in the report. In round 1, it keeps `rust-best-practices` only when the diff touches `unsafe`, `extern "C"`, `crates/runtime/`, `Cargo.toml`, or custom error types. From round 2 on it drops it, because a departure from it is a nit.
+- `prepare` drops a skill line it cannot find; tell the user in the report. In round 1, it keeps `rust-best-practices` only when `CODING_STANDARDS.md` (Reviewing) requires it. From round 2 on it drops it, because a departure from it is a nit.
 
 ## Ruling special cases
 
