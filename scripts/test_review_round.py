@@ -455,6 +455,7 @@ class ReviewRound(unittest.TestCase):
             ("none-workflow", ".github/workflows/ci.yml", [], none_note),
             ("none-steering", "AGENTS.md", [], none_note),
             ("head-docs", "docs/guide.md", ["main"], head_note),
+            ("both-docs-diagnostics", "docs/diagnostics/E0012.md", ["main~1", "main"], None),
             ("head-site", "site/index.html", ["main"], head_note),
             ("head-sisu", "examples/a.sisu", ["main"], head_note),
             ("head-selfhost", "selfhost/lexer.sisu", ["main"], head_note),
@@ -491,6 +492,15 @@ class ReviewRound(unittest.TestCase):
                 else:
                     self.assertIn("--build-note", brief)
                     self.assertIn(want_note, brief)
+
+    def test_prepare_should_build_both_when_runtime_file_moves_out_with_r100(self) -> None:
+        self.setup_tier_build_scripts()
+        self.commit_file("crates/runtime/src/t.rs", "pub fn t() {}\n")
+        self.git("mv", "crates/runtime/src/t.rs", "moved.rs")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "rename")
+        result = self.script("prepare", "main~1..main")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.run_dir / "built-refs").read_text().split(), ["main~1", "main"])
 
     def test_prepare_should_write_round_two_head_build_note_when_round_two_touches_docs(
         self,

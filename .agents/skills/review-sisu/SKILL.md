@@ -46,7 +46,7 @@ Then let `review_round.py` do the fixed steps, for every kind. `<skill base>` is
 python3 <skill base>/scripts/review_round.py prepare <repository root> RUN <target> --kind <spec|plan|diff> --doc <spec or plan>
 ```
 
-It takes `build_sisu.sh`, `diff_brief.py` and `CODING_STANDARDS.md` from `origin/main` into `RUN`. It builds `sisu` into `RUN/bin` for a diff (`BOTH`, `HEAD`, or `NONE`): both ends for compiler or build changes, head for docs, site, or `.sisu`, and none otherwise. It writes `RUN/brief.md` with `RUN/focus.md`, and records the checkout in `RUN/tree-1.txt`. Run it just before the launch. For optional flags (`--doc`, `--pr-body`, `--mutation-log`, `--coverage`, `--memory-safety-log`) and `docs/register.md` guards, see [edge-cases.md](edge-cases.md) (Brief flags and guards).
+It takes `build_sisu.sh`, `diff_brief.py` and `CODING_STANDARDS.md` from `origin/main` into `RUN`. It builds `sisu` into `RUN/bin` for a diff (`BOTH`, `HEAD`, or `NONE`): both ends for compiler, build, or `docs/diagnostics/` changes, head for other docs, site, or `.sisu`, and none otherwise. It writes `RUN/brief.md` with `RUN/focus.md`, and records the checkout in `RUN/tree-1.txt`. Run it just before the launch. For optional flags (`--doc`, `--pr-body`, `--mutation-log`, `--coverage`, `--memory-safety-log`) and `docs/register.md` guards, see [edge-cases.md](edge-cases.md) (Brief flags and guards).
 
 ### 3. Launch the reviewers
 

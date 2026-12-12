@@ -493,15 +493,15 @@ class Brief(Repo):
                 ("runtime crate", "crates/runtime/src/r.rs", "pub fn r() {}\n"),
                 ("non-ASCII runtime path", "crates/runtime/src/ä.rs", "pub fn a() {}\n"),
                 ("Cargo manifest", "crates/sisuc/Cargo.toml", "[package]\n"),
-                ("pub item in crate lib.rs", "crates/sisuc/src/lib.rs", "pub fn api() {}\n"),
+                ("pub item in crate lib.rs", "crates/c1/src/lib.rs", "pub fn api() {}\n"),
                 (
                     "block-commented pub in lib.rs",
-                    "crates/sisuc/src/lib.rs",
+                    "crates/c2/src/lib.rs",
                     "/* note */ pub fn api2() {}\n",
                 ),
                 (
                     "attribute-prefixed pub in lib.rs",
-                    "crates/sisuc/src/lib.rs",
+                    "crates/c3/src/lib.rs",
                     '#[cfg(feature = "fuzz")] pub fn f() {}\n',
                 ),
                 ("custom error enum", "crates/sisuc/src/e.rs", "pub enum ParseError { Bad }\n"),
@@ -669,6 +669,107 @@ class Brief(Repo):
                     self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/err.rs"]
                 )
             )
+
+    def test_whole_file_rust_scanner_should_cover_full_items_and_ignore_multiline_literals(
+        self,
+    ) -> None:
+        with mock.patch.dict(os.environ, ENV, clear=True):
+            self.commit_file(
+                "crates/sisuc/src/lib.rs",
+                "pub enum E {\n    A = 1,\n}\n",
+            )
+            self.commit_file(
+                "crates/sisuc/src/lib.rs",
+                "pub enum E {\n    A = 2,\n}\n",
+            )
+            self.assertTrue(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/lib.rs"]
+                )
+            )
+
+            self.commit_file(
+                "crates/sisuc/src/abi.rs",
+                'extern "C" fn f(x: i32) -> i32 {\n    x + 1\n}\n',
+            )
+            self.commit_file(
+                "crates/sisuc/src/abi.rs",
+                'extern "C" fn f(x: i32) -> i32 {\n    x + 2\n}\n',
+            )
+            self.assertTrue(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/abi.rs"]
+                )
+            )
+
+            self.commit_file(
+                "crates/sisuc/src/usig.rs",
+                "unsafe fn f(\n    a: [u8; 1],\n) -> i32 {\n    0\n}\n",
+            )
+            self.commit_file(
+                "crates/sisuc/src/usig.rs",
+                "unsafe fn f(\n    a: [u8; 2],\n) -> i32 {\n    0\n}\n",
+            )
+            self.assertTrue(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/usig.rs"]
+                )
+            )
+
+            self.commit_file(
+                "crates/sisuc/src/raw.rs",
+                'const DOC: &str = r#"\n1 unsafe fix\n"#;\n',
+            )
+            self.commit_file(
+                "crates/sisuc/src/raw.rs",
+                'const DOC: &str = r#"\n2 unsafe fix\n"#;\n',
+            )
+            self.assertFalse(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/raw.rs"]
+                )
+            )
+
+            self.commit_file(
+                "crates/sisuc/src/blk.rs",
+                "/*\n1 unsafe\n*/\nfn f() {}\n",
+            )
+            self.commit_file(
+                "crates/sisuc/src/blk.rs",
+                "/*\n2 unsafe\n*/\nfn f() {}\n",
+            )
+            self.assertFalse(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/blk.rs"]
+                )
+            )
+
+            deep = "fn d() {\n" + "unsafe {\n" * 400 + "let x = 1;\n" + "}\n" * 400 + "}\n"
+            lines = diff_brief.unsafe_lines(deep)
+            self.assertIn(2, lines)
+            self.assertIn(402, lines)
+            self.assertNotIn(1, lines)
+
+    def test_rename_out_of_runtime_or_into_lib_rs_should_still_trigger_rust_skill(self) -> None:
+        prior = Path(self.repo) / "opus.md"
+        prior.write_text("Verdict: changes needed\n")
+        self.commit_file("crates/runtime/src/t.rs", "fn helper() {}\n")
+        subprocess.run(
+            [*self.git, "mv", "crates/runtime/src/t.rs", "moved.rs"], check=True, env=ENV
+        )
+        subprocess.run([*self.git, "commit", "-q", "-m", "move runtime"], check=True, env=ENV)
+        with mock.patch.object(diff_brief, "find_skill", return_value=prior):
+            self.assertIn("judge the Rust idiom", self.brief("HEAD~1..HEAD"))
+
+        self.commit_file("crates/moved/src/tmp.rs", "pub fn api() {}\n")
+        subprocess.run(
+            [*self.git, "mv", "crates/moved/src/tmp.rs", "crates/moved/src/lib.rs"],
+            check=True,
+            env=ENV,
+        )
+        subprocess.run([*self.git, "commit", "-q", "-m", "move to lib"], check=True, env=ENV)
+        with mock.patch.object(diff_brief, "find_skill", return_value=prior):
+            self.assertIn("judge the Rust idiom", self.brief("HEAD~1..HEAD"))
 
     def test_a_build_note_should_appear_in_focus(self) -> None:
         self.commit_file("scripts/tool.py", "x = 1\n")

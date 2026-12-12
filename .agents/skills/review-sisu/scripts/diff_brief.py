@@ -58,7 +58,7 @@ import re
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "brief.md"
@@ -390,38 +390,17 @@ def drop_line(t: str, start: str) -> str:
     return re.sub(rf"- {re.escape(start)}.*?(?=\n- |\n\n)\n?", "", t, flags=re.DOTALL)
 
 
-RUST_ERROR_PATTERN = re.compile(
-    r"\b(?:enum|struct)\s+\w*Error\b|\bError\s+for\b|#\[derive\([^\]]*\bError\b"
+ITEM_MODIFIERS = frozenset({"pub", "default", "const", "async", "unsafe", "safe", "extern"})
+ITEM_KEYWORDS = frozenset(
+    {"fn", "struct", "enum", "union", "trait", "impl", "mod", "use", "type", "static", "macro"}
 )
-EXTERN_C_PATTERN = re.compile(r'\bextern\s+"C(?:-unwind)?"')
-UNSAFE_PATTERN = re.compile(r"\bunsafe\b")
-PUB_ITEM_PATTERN = re.compile(r"^\s*(?:#\[[^\]]*\]\s*)*pub(?:\s|$)")
-# Matches comments, char/byte literals, raw strings, and quoted strings on one line.
-RUST_LINE_TOKEN = re.compile(
-    r"//.*|/\*.*?\*/|b?'(?:\\(?:u\{[^}\n]*\}|.)|[^'\\\n])'|[bc]?r(#*)\".*?\"\1|[bc]?\"(?:\\.|[^\"\\])*\""
-)
-ITEM_START_TOKENS = frozenset({"", ";", "{", "}", "pub", "const", "async", "default", ")", "]"})
-RUST_SCAN_TOKEN = re.compile(r"\n|[A-Za-z_]\w*|->|[{}()\[\];:<>]")
+SEMICOLON_ITEMS = frozenset({"use", "const", "static", "type"})
+ITEM_BOUNDARY_TOKENS = frozenset({"", ";", "{", "}", "]"})
+RUST_SCAN_TOKEN = re.compile(r'\n|"C(?:-unwind)?"|[A-Za-z_]\w*|->|[{}()\[\];:#!<>=]')
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 KEEP_ALL_STANDARDS_PATHS = ("CODING_STANDARDS.md", "AGENTS.md")
 KEEP_ALL_STANDARDS_PREFIXES = (".agents/skills/",)
 GENERAL_SECTIONS = frozenset({"Reviewing", "Tests", "Specs and plans", "Code", "Writing"})
-
-
-def strip_rust_line(line: str) -> str:
-    """Return `line` without comments, char literals, or strings other than C ABI names."""
-
-    def replace(match: re.Match[str]) -> str:
-        token = match.group(0)
-        if token in ('"C"', '"C-unwind"'):
-            return token
-        if token.startswith("/*"):
-            return " "
-        if token.startswith("//"):
-            return ""
-        return '""'
-
-    return RUST_LINE_TOKEN.sub(replace, line)
 
 
 def is_crate_lib(path: str | None) -> bool:
@@ -435,20 +414,6 @@ def is_crate_lib(path: str | None) -> bool:
         and bool(parts[1])
         and parts[2:] == ["src", "lib.rs"]
     )
-
-
-def rust_line_triggers_skill(line: str, *, crate_lib: bool = False) -> bool:
-    """Tell whether one changed Rust line touches unsafe, extern C, Error, or lib.rs pub."""
-    code = strip_rust_line(line)
-    if not code.strip():
-        return False
-    if (
-        UNSAFE_PATTERN.search(code)
-        or EXTERN_C_PATTERN.search(code)
-        or RUST_ERROR_PATTERN.search(code)
-    ):
-        return True
-    return crate_lib and PUB_ITEM_PATTERN.match(code) is not None
 
 
 def _skip_block_comment(text: str, start: int) -> int:
@@ -523,7 +488,7 @@ def _char_literal_end(text: str, i: int) -> int | None:
 
 
 def strip_rust_preserving_lines(text: str) -> str:
-    """Replace Rust comments and string/char literals with spaces while keeping newlines."""
+    """Replace Rust comments and literals with spaces, keeping newlines and C ABI names."""
     out: list[str] = []
     i = 0
     end = len(text)
@@ -539,6 +504,10 @@ def strip_rust_preserving_lines(text: str) -> str:
         elif text[i] == '"' or text[i : i + 2] in ('b"', 'c"'):
             start = i + 1 if text[i] == '"' else i + 2
             nxt = _skip_quoted(text, start, '"')
+            if text[i:nxt] in ('"C"', '"C-unwind"'):
+                out.append(text[i:nxt])
+                i = nxt
+                continue
         else:
             nxt = _char_literal_end(text, i)
         if nxt is None:
@@ -546,97 +515,324 @@ def strip_rust_preserving_lines(text: str) -> str:
             i += 1
             continue
         span = text[i:nxt]
-        out.append("".join("\n" if ch == "\n" else " " for ch in span))
+        out.append("\n".join(" " * len(part) for part in span.split("\n")))
         i = nxt
     return "".join(out)
 
 
 @dataclass
 class _ScopeScan:
-    """Parser state for finding `unsafe` and custom `Error` brace scopes."""
+    """Parser state for finding risky Rust items and `unsafe` brace scopes."""
 
-    include_errors: bool = False
+    crate_lib: bool = False
+    unsafe_only: bool = False
     brace_depth: int = 0
     paren_depth: int = 0
     bracket_depth: int = 0
-    pending_scope: bool = False
-    in_impl: bool = False
+    lineno: int = 1
     prev_tok: str = ""
-    before_unsafe: str = ""
+    attr_mode: str = ""
+    attr_bracket_depth: int = 0
+    attr_start: int | None = None
+    attr_derive_error: bool = False
+    attr_unsafe: bool = False
+    in_derive: bool = False
+    derive_paren_depth: int = 0
+    pending_bang: bool = False
+    closed_pub_vis: bool = False
+    in_pub_vis: bool = False
+    pub_vis_paren_depth: int = 0
+    pub_pending: bool = False
+    item_start: int | None = None
+    item_brace_depth: int = 0
+    item_kind: str = ""
+    item_risky: bool = False
+    item_after_sig: bool = False
+    in_impl: bool = False
+    unsafe_line: int | None = None
+    scope_stack: list[tuple[int, int]] = field(default_factory=list)
+    ranges: list[tuple[int, int]] = field(default_factory=list)
 
-    def at_signature_level(self) -> bool:
+    def at_sig(self) -> bool:
         """Tell whether the scanner is outside parentheses and square brackets."""
         return self.paren_depth == 0 and self.bracket_depth == 0
 
-    def _step_header(self, tok: str) -> None:
-        """Update pending scope flags for a signature-level token `tok`."""
-        if (
-            tok in ("fn", "trait", "impl", "extern")
-            and self.prev_tok == "unsafe"
-            and self.before_unsafe in ITEM_START_TOKENS
-        ):
-            self.pending_scope = True
-        if not self.include_errors:
+    def _reset_item(self) -> None:
+        self.pub_pending = False
+        self.item_start = None
+        self.item_kind = ""
+        self.item_risky = False
+        self.item_after_sig = False
+        self.in_impl = False
+
+    def _clear_attrs(self) -> None:
+        self.attr_start = None
+        self.attr_derive_error = False
+        self.attr_unsafe = False
+
+    def _record_line(self) -> None:
+        if not self.scope_stack:
+            self.ranges.append((self.lineno, self.lineno))
+
+    def _step_attr_paren(self, tok: str) -> None:
+        if tok == "(":
+            if (
+                self.attr_mode == "outer"
+                and self.prev_tok == "derive"
+                and self.bracket_depth == self.attr_bracket_depth
+                and self.paren_depth == 0
+            ):
+                self.in_derive = True
+                self.derive_paren_depth = 1
+            self.paren_depth += 1
             return
-        if tok == "impl" and self.prev_tok in ITEM_START_TOKENS:
-            self.in_impl = True
-        elif self.prev_tok in ("enum", "struct") and tok.endswith("Error"):
-            self.pending_scope = True
-        elif self.in_impl and tok == "for" and self.prev_tok == "Error":
-            self.pending_scope = True
-            self.in_impl = False
+        self.paren_depth = max(0, self.paren_depth - 1)
+        if self.in_derive and self.paren_depth < self.derive_paren_depth:
+            self.in_derive = False
 
-    def step_non_brace(self, tok: str) -> None:
-        """Update depths and pending scope flags for a non-brace token `tok`."""
-        if tok in ("(", ")"):
-            self.paren_depth = max(0, self.paren_depth + (1 if tok == "(" else -1))
-        elif tok in ("[", "]"):
-            self.bracket_depth = max(0, self.bracket_depth + (1 if tok == "[" else -1))
-        elif tok == ";" and self.at_signature_level():
-            self.pending_scope = False
-            self.in_impl = False
-        elif tok == "unsafe":
-            self.before_unsafe = self.prev_tok
-        elif self.at_signature_level():
-            self._step_header(tok)
+    def _step_attr(self, tok: str) -> None:
+        if tok == "[":
+            self.bracket_depth += 1
+        elif tok == "]":
+            self.bracket_depth = max(0, self.bracket_depth - 1)
+            if self.bracket_depth < self.attr_bracket_depth:
+                self.attr_mode = ""
+                self.in_derive = False
+        elif tok in ("{", "}"):
+            self.brace_depth = max(0, self.brace_depth + (1 if tok == "{" else -1))
+        elif tok in ("(", ")"):
+            self._step_attr_paren(tok)
+        elif self.attr_mode == "outer":
+            if self.in_derive and tok == "Error" and not self.unsafe_only:
+                self.attr_derive_error = True
+            elif (
+                tok == "unsafe"
+                and self.prev_tok == "["
+                and self.bracket_depth == self.attr_bracket_depth
+            ):
+                self.attr_unsafe = True
 
-
-def _rust_scope_lines(text: str, *, include_errors: bool = False) -> set[int]:
-    """Return 1-based line numbers inside `unsafe` (and optionally `Error`) brace scopes."""
-    cleaned = strip_rust_preserving_lines(text)
-    if "unsafe" not in cleaned and not (include_errors and "Error" in cleaned):
-        return set()
-    ranges: list[tuple[int, int]] = []
-    lineno = 1
-    scope_stack: list[tuple[int, int]] = []
-    scan = _ScopeScan(include_errors=include_errors)
-    for match in RUST_SCAN_TOKEN.finditer(cleaned):
-        tok = match.group(0)
-        if tok == "\n":
-            lineno += 1
-            continue
+    def _step_brace(self, tok: str) -> None:
         if tok == "{":
-            scan.brace_depth += 1
-            if scan.prev_tok == "unsafe" or (scan.pending_scope and scan.at_signature_level()):
-                scope_stack.append((scan.brace_depth, lineno))
-            if scan.at_signature_level():
-                scan.pending_scope = False
-                scan.in_impl = False
-        elif tok == "}":
-            if scope_stack and scope_stack[-1][0] == scan.brace_depth:
-                _, start = scope_stack.pop()
-                ranges.append((start, lineno))
-            scan.brace_depth = max(0, scan.brace_depth - 1)
+            self.brace_depth += 1
+            if self.prev_tok == "unsafe" and self.unsafe_line is not None:
+                start = (
+                    self.item_start
+                    if self.item_start is not None and self.at_sig()
+                    else self.unsafe_line
+                )
+                if not self.scope_stack:
+                    self.scope_stack.append((self.brace_depth, start))
+                if self.at_sig():
+                    self._reset_item()
+                    self._clear_attrs()
+            elif (
+                self.at_sig()
+                and self.item_start is not None
+                and self.item_kind not in SEMICOLON_ITEMS
+            ):
+                if self.item_risky and not self.scope_stack:
+                    self.scope_stack.append((self.brace_depth, self.item_start))
+                self._reset_item()
+                self._clear_attrs()
+            return
+        if self.scope_stack and self.scope_stack[-1][0] == self.brace_depth:
+            _, start = self.scope_stack.pop()
+            self.ranges.append((start, self.lineno))
+        self.brace_depth = max(0, self.brace_depth - 1)
+        if self.item_start is not None and self.brace_depth < self.item_brace_depth:
+            self._reset_item()
+        if self.at_sig() and self.item_start is None:
+            self._clear_attrs()
+
+    def _step_nested(self, tok: str) -> None:
+        if tok == "(":
+            self.paren_depth += 1
+        elif tok == ")":
+            self.paren_depth = max(0, self.paren_depth - 1)
+            if self.in_pub_vis and self.paren_depth < self.pub_vis_paren_depth:
+                self.in_pub_vis = False
+                self.closed_pub_vis = True
+        elif tok == "[":
+            self.bracket_depth += 1
+        elif tok == "]":
+            self.bracket_depth = max(0, self.bracket_depth - 1)
+        elif tok == "unsafe" and self.prev_tok != "#":
+            self.unsafe_line = self.lineno
+            self._record_line()
+        elif tok in ('"C"', '"C-unwind"') and self.prev_tok == "extern" and not self.unsafe_only:
+            self._record_line()
+
+    def _step_item_keyword(self, tok: str) -> None:
+        if tok in ("extern", "const"):
+            if not self.item_kind:
+                self.item_kind = tok
+        elif not self.item_kind or self.item_kind in ("const", "extern"):
+            self.item_kind = tok
+            if tok == "impl":
+                self.in_impl = True
+            if tok in ("struct", "enum") and self.attr_derive_error and not self.unsafe_only:
+                self.item_risky = True
+
+    def _step_item_header(self, tok: str) -> None:
+        if tok == "unsafe" and self.prev_tok != "#":
+            self.unsafe_line = self.lineno
+            if not self.item_after_sig:
+                self.item_risky = True
+            else:
+                self._record_line()
+        elif tok in ('"C"', '"C-unwind"') and self.prev_tok == "extern" and not self.unsafe_only:
+            if not self.item_after_sig or self.item_kind == "type":
+                self.item_risky = True
+            else:
+                self._record_line()
+        elif tok in ("extern", "const") or (tok in ITEM_KEYWORDS and self.prev_tok != "#"):
+            self._step_item_keyword(tok)
+        elif tok in ("->", "=", "where"):
+            self.item_after_sig = True
+        elif not self.unsafe_only and (
+            (self.prev_tok in ("struct", "enum") and tok.endswith("Error"))
+            or (self.in_impl and tok == "for" and self.prev_tok == "Error")
+        ):
+            self.item_risky = True
+
+    def _step_pub_pending(self, tok: str) -> bool:
+        self.pub_pending = False
+        if tok == "(":
+            self.in_pub_vis = True
+            self.pub_vis_paren_depth = 1
+            self.paren_depth += 1
+            return True
+        if tok in ITEM_MODIFIERS or tok in ITEM_KEYWORDS:
+            if self.crate_lib and not self.unsafe_only:
+                self.item_risky = True
+            return False
+        self._reset_item()
+        self._clear_attrs()
+        return False
+
+    def _step_semicolon(self) -> None:
+        if (
+            self.item_start is not None
+            and self.brace_depth == self.item_brace_depth
+            and self.item_risky
+            and not self.scope_stack
+        ):
+            self.ranges.append((self.item_start, self.lineno))
+        self._reset_item()
+        self._clear_attrs()
+        self.closed_pub_vis = False
+
+    def _start_item(self, tok: str) -> bool:
+        at_boundary = self.prev_tok in ITEM_BOUNDARY_TOKENS or self.closed_pub_vis
+        self.closed_pub_vis = False
+        if not (at_boundary and (tok in ITEM_MODIFIERS or tok in ITEM_KEYWORDS)):
+            self._clear_attrs()
+            self._record_inline_risk(tok)
+            return False
+        self.item_start = self.attr_start if self.attr_start is not None else self.lineno
+        self.item_brace_depth = self.brace_depth
+        self.attr_start = None
+        if self.attr_unsafe:
+            self.item_risky = True
+        if tok == "pub":
+            self.pub_pending = True
+            return False
+        return True
+
+    def _record_inline_risk(self, tok: str) -> None:
+        if tok == "unsafe" and self.prev_tok != "#":
+            self.unsafe_line = self.lineno
+            self._record_line()
+        elif tok in ('"C"', '"C-unwind"') and self.prev_tok == "extern" and not self.unsafe_only:
+            self._record_line()
+
+    def _step_sig(self, tok: str) -> None:
+        if self.pub_pending and self._step_pub_pending(tok):
+            return
+        if tok in ("(", "["):
+            if tok == "(":
+                self.paren_depth += 1
+            else:
+                self.bracket_depth += 1
+            self.closed_pub_vis = False
+            return
+        if tok == ";":
+            self._step_semicolon()
+            return
+        if tok in ("#", "!") and (tok == "#" or self.prev_tok == "#"):
+            self.pending_bang = tok == "!"
+            return
+        self.pending_bang = False
+        if self.item_start is None:
+            if not self._start_item(tok):
+                return
         else:
-            scan.step_non_brace(tok)
-        scan.prev_tok = tok
-    ranges.extend((start, lineno) for _, start in scope_stack)
-    return {line for start, end in ranges for line in range(start, end + 1)}
+            self.closed_pub_vis = False
+        if self.brace_depth == self.item_brace_depth:
+            self._step_item_header(tok)
+
+    def step(self, tok: str) -> None:
+        """Advance scanner state by one token `tok`."""
+        if tok == "\n":
+            self.lineno += 1
+            return
+        if self.attr_mode:
+            self._step_attr(tok)
+        elif tok in ("{", "}"):
+            self._step_brace(tok)
+        elif tok == "[" and self.at_sig() and (self.prev_tok == "#" or self.pending_bang):
+            self.attr_mode = "inner" if self.pending_bang else "outer"
+            self.attr_bracket_depth = 1
+            if self.attr_mode == "outer" and self.attr_start is None:
+                self.attr_start = self.lineno
+                self.attr_derive_error = False
+                self.attr_unsafe = False
+            self.bracket_depth += 1
+            self.pending_bang = False
+        elif not self.at_sig():
+            self._step_nested(tok)
+        else:
+            self._step_sig(tok)
+        self.prev_tok = tok
+
+
+def _has_risky_keyword(text: str, *, crate_lib: bool, unsafe_only: bool) -> bool:
+    """Return whether `text` contains any keyword that could start a risky scope."""
+    if "unsafe" in text:
+        return True
+    if unsafe_only:
+        return False
+    return "extern" in text or "Error" in text or (crate_lib and "pub" in text)
+
+
+def _rust_scope_lines(text: str, *, crate_lib: bool = False, unsafe_only: bool = False) -> set[int]:
+    """Return 1-based line numbers inside risky Rust items or `unsafe` blocks."""
+    cleaned = strip_rust_preserving_lines(text)
+    if not _has_risky_keyword(cleaned, crate_lib=crate_lib, unsafe_only=unsafe_only):
+        return set()
+    scan = _ScopeScan(crate_lib=crate_lib, unsafe_only=unsafe_only)
+    for match in RUST_SCAN_TOKEN.finditer(cleaned):
+        scan.step(match.group(0))
+    scan.ranges.extend((start, scan.lineno) for _, start in scan.scope_stack)
+    if scan.item_start is not None and scan.item_risky and not scan.scope_stack:
+        scan.ranges.append((scan.item_start, scan.lineno))
+    if not scan.ranges:
+        return set()
+    scan.ranges.sort()
+    covered: set[int] = set()
+    last_end = 0
+    for start, end in scan.ranges:
+        lo = max(start, last_end + 1)
+        if lo <= end:
+            covered.update(range(lo, end + 1))
+            last_end = end
+    return covered
 
 
 def unsafe_lines(text: str) -> set[int]:
     """Return 1-based line numbers inside `unsafe` blocks or `unsafe` item bodies in `text`."""
-    return _rust_scope_lines(text, include_errors=False)
+    return _rust_scope_lines(text, unsafe_only=True)
 
 
 def file_scope_lines(
@@ -645,9 +841,9 @@ def file_scope_lines(
     path: str | None,
     cache: dict[tuple[str, str], set[int]],
     *,
-    include_errors: bool = False,
+    unsafe_only: bool = False,
 ) -> set[int]:
-    """Return cached `unsafe` (and optionally `Error`) scope lines for `path` at `rev`."""
+    """Return cached risky Rust scope lines for `path` at `rev`."""
     if path is None:
         return set()
     key = (rev, path)
@@ -660,8 +856,13 @@ def file_scope_lines(
         )
         if exists:
             raw = run_git(repo, "show", f"{rev}:{path}").stdout.decode(errors="replace")
-            needed = "unsafe" in raw or (include_errors and "Error" in raw)
-            cache[key] = _rust_scope_lines(raw, include_errors=include_errors) if needed else set()
+            crate_lib = is_crate_lib(path)
+            needed = _has_risky_keyword(raw, crate_lib=crate_lib, unsafe_only=unsafe_only)
+            cache[key] = (
+                _rust_scope_lines(raw, crate_lib=crate_lib, unsafe_only=unsafe_only)
+                if needed
+                else set()
+            )
         else:
             cache[key] = set()
     return cache[key]
@@ -671,24 +872,24 @@ def file_unsafe_lines(
     repo: Path | str, rev: str, path: str | None, cache: dict[tuple[str, str], set[int]]
 ) -> set[int]:
     """Return cached `unsafe_lines` for `path` at `rev`, or an empty set when absent."""
-    return file_scope_lines(repo, rev, path, cache, include_errors=False)
+    return file_scope_lines(repo, rev, path, cache, unsafe_only=True)
 
 
-def _hunk_hits_unsafe(
+def _hunk_hits_risky(
     repo: Path | str,
     base: str,
     head: str,
     hunk: tuple[str | None, int, int, str | None, int, int],
     cache: dict[tuple[str, str], set[int]],
 ) -> bool:
-    """Tell whether `hunk`'s old or new lines fall inside an `unsafe` or `Error` scope."""
+    """Tell whether `hunk`'s old or new lines fall inside a risky Rust item or block."""
     old_path, old_start, old_count, new_path, new_start, new_count = hunk
     if new_path is not None and new_count > 0:
-        head_scope = file_scope_lines(repo, head, new_path, cache, include_errors=True)
+        head_scope = file_scope_lines(repo, head, new_path, cache)
         if any(line in head_scope for line in range(new_start, new_start + new_count)):
             return True
     if old_path is not None and old_count > 0:
-        base_scope = file_scope_lines(repo, base, old_path, cache, include_errors=True)
+        base_scope = file_scope_lines(repo, base, old_path, cache)
         if any(line in base_scope for line in range(old_start, old_start + old_count)):
             return True
     return False
@@ -718,6 +919,7 @@ def needs_rust_best_practices(
         "-c",
         "core.quotepath=off",
         "diff",
+        "--no-renames",
         "--unified=0",
         "--no-color",
         "--no-ext-diff",
@@ -731,33 +933,26 @@ def needs_rust_best_practices(
     )
     old_path: str | None = None
     new_path: str | None = None
-    hunks: list[tuple[str | None, int, int, str | None, int, int]] = []
+    cache: dict[tuple[str, str], set[int]] = {}
     for line in diff.splitlines():
-        if line.startswith("--- "):
+        if line.startswith("diff --git "):
+            old_path = new_path = None
+        elif line.startswith("--- "):
             old_path = _diff_path(line, "a/")
         elif line.startswith("+++ "):
             new_path = _diff_path(line, "b/")
         elif match := HUNK_HEADER.match(line):
-            hunks.append(
-                (
-                    old_path,
-                    int(match.group(1)),
-                    int(match.group(2) or 1),
-                    new_path,
-                    int(match.group(3)),
-                    int(match.group(4) or 1),
-                )
+            hunk = (
+                old_path,
+                int(match.group(1)),
+                int(match.group(2) or 1),
+                new_path,
+                int(match.group(3)),
+                int(match.group(4) or 1),
             )
-        elif (
-            line.startswith("-")
-            and rust_line_triggers_skill(line[1:], crate_lib=is_crate_lib(old_path))
-        ) or (
-            line.startswith("+")
-            and rust_line_triggers_skill(line[1:], crate_lib=is_crate_lib(new_path))
-        ):
-            return True
-    cache: dict[tuple[str, str], set[int]] = {}
-    return any(_hunk_hits_unsafe(repo, base, head, hunk, cache) for hunk in hunks)
+            if _hunk_hits_risky(repo, base, head, hunk, cache):
+                return True
+    return False
 
 
 def is_rust_change(changed_files: list[str]) -> bool:
@@ -882,7 +1077,15 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
             sys.exit(f"diff_brief: {a.target} is not a range of two commits in {repo}")
         target = "..".join(shas)
         changed_files = git(
-            repo, "-c", "core.quotepath=off", "diff", "--name-only", shas[0], shas[1], "--"
+            repo,
+            "-c",
+            "core.quotepath=off",
+            "diff",
+            "--no-renames",
+            "--name-only",
+            shas[0],
+            shas[1],
+            "--",
         ).splitlines()
         for mutation_log in a.mutation_log:
             log = Path(mutation_log).resolve()

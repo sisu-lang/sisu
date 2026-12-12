@@ -8,7 +8,6 @@ Usage: python3 golden_diff.py [-C REPO] BASE..HEAD OLD NEW [OLD NEW]...
 Exits 1 when a file differs in any other way.
 """
 
-import argparse
 import subprocess
 import sys
 from pathlib import Path
@@ -59,19 +58,45 @@ def main(span: str, subs: list[tuple[str, str]], repo: str | Path = ".") -> int:
     return 1 if problems else 0
 
 
+def _usage_error(message: str) -> None:
+    """Print `message` to stderr and exit with status 2."""
+    print(f"golden_diff: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
 def parse_args(argv: list[str] | None = None) -> tuple[str, str, list[tuple[str, str]]]:
     """Parse `-C`/`--repo`, `BASE..HEAD`, and `OLD NEW` pairs from `argv`."""
-    parser = argparse.ArgumentParser(
-        description="Check that a re-bless changed expected files only by given substitutions."
-    )
-    parser.add_argument("-C", "--repo", default=".", help="Repository path (default: .)")
-    parser.add_argument("span", metavar="BASE..HEAD")
-    parser.add_argument("pairs", nargs=argparse.REMAINDER, metavar="OLD NEW")
-    args = parser.parse_args(argv)
-    if ".." not in args.span or len(args.pairs) < 2 or len(args.pairs) % 2:  # noqa: PLR2004  one OLD NEW pair minimum
-        parser.error("pass BASE..HEAD and one or more OLD NEW pairs")
-    subs = list(zip(args.pairs[0::2], args.pairs[1::2], strict=False))
-    return args.repo, args.span, subs
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    repo = "."
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok in ("-h", "--help"):
+            print(__doc__ or "", end="")
+            sys.exit(0)
+        if tok in ("-C", "--repo"):
+            if idx + 1 >= len(tokens):
+                _usage_error(f"missing argument for {tok}")
+            repo = tokens[idx + 1]
+            idx += 2
+        elif tok.startswith("--repo="):
+            repo = tok.split("=", 1)[1]
+            idx += 1
+        elif tok.startswith("-C") and len(tok) > 2:  # noqa: PLR2004  short flag with attached path
+            repo = tok[2:]
+            idx += 1
+        elif tok.startswith("-"):
+            _usage_error(f"unknown option: {tok}")
+        else:
+            break
+    if idx >= len(tokens):
+        _usage_error("pass BASE..HEAD and one or more OLD NEW pairs")
+    span = tokens[idx]
+    pairs = tokens[idx + 1 :]
+    if ".." not in span or len(pairs) < 2 or len(pairs) % 2:  # noqa: PLR2004  one OLD NEW pair minimum
+        _usage_error("pass BASE..HEAD and one or more OLD NEW pairs")
+    subs = list(zip(pairs[0::2], pairs[1::2], strict=False))
+    return repo, span, subs
 
 
 if __name__ == "__main__":

@@ -120,7 +120,7 @@ class BuildTier(StrEnum):
 
 
 BOTH_FILES = ("Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml")
-BOTH_DIRS = ("crates/", ".cargo/")
+BOTH_DIRS = ("crates/", ".cargo/", "docs/diagnostics/")
 HEAD_DIRS = ("docs/", "site/")
 BUILD_NOTES = {
     BuildTier.HEAD: "The compiler sources did not change, so use the head sisu as the base too.",
@@ -343,7 +343,17 @@ def write_agy_settings(repo: Path, run: Path) -> None:
 def build_tier(repo: Path, base: str, head: str) -> BuildTier:
     """Return which ends of base..head need a `sisu` build: BOTH, HEAD, or NONE."""
     changed = (
-        git(repo, "-c", "core.quotepath=off", "diff", "--name-only", base, head, "--")
+        git(
+            repo,
+            "-c",
+            "core.quotepath=off",
+            "diff",
+            "--no-renames",
+            "--name-only",
+            base,
+            head,
+            "--",
+        )
         .decode(errors="replace")
         .splitlines()
     )
