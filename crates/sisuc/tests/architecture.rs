@@ -81,14 +81,16 @@ fn is_test(attrs: &[syn::Attribute]) -> bool {
 }
 
 /// The top-level modules each top-level module uses, from one file. `module` is the path of the
-/// module that the visitor is in, from the crate root; `top` is the modules `lib.rs` declares.
+/// module that the visitor is in, from the crate root; `mod_dir` is the directory where its
+/// out-of-line child modules live; `top` is the modules `lib.rs` declares.
 struct Uses<'a> {
     file: &'a Path,
+    mod_dir: PathBuf,
     module: Vec<String>,
     top: &'a [String],
     /// `(user, used)` to the first file that has the use.
     edges: &'a mut BTreeMap<(String, String), PathBuf>,
-    /// Out-of-line `mod name;` items, as the module path and the file that declares them.
+    /// Out-of-line `mod name;` items, as the module path and its resolved file.
     pending: Vec<(Vec<String>, PathBuf)>,
 }
 
@@ -181,12 +183,17 @@ impl<'ast> Visit<'ast> for Uses<'_> {
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        self.module.push(item.ident.to_string());
+        let name = item.ident.to_string();
+        self.module.push(name.clone());
         match &item.content {
-            Some(_) => visit::visit_item_mod(self, item),
+            Some(_) => {
+                self.mod_dir.push(&name);
+                visit::visit_item_mod(self, item);
+                self.mod_dir.pop();
+            }
             None => self
                 .pending
-                .push((self.module.clone(), self.file.to_owned())),
+                .push((self.module.clone(), module_file_in(&self.mod_dir, &name))),
         }
         self.module.pop();
     }
@@ -277,30 +284,30 @@ fn top_modules() -> Vec<String> {
         .collect()
 }
 
-/// Every use of one top-level module by another, outside test code, with the first file that has
-/// it.
-fn uses() -> BTreeMap<(String, String), PathBuf> {
-    let top = top_modules();
+/// Every use of one top-level module by another, outside test code, from `root_file`.
+fn uses_from(root_file: PathBuf, top: &[String]) -> BTreeMap<(String, String), PathBuf> {
     let mut edges = BTreeMap::new();
-    let mut files = vec![(Vec::new(), lib())];
+    let mut files = vec![(Vec::new(), root_file)];
     while let Some((module, file)) = files.pop() {
         let ast = source(&file);
         let mut uses = Uses {
             file: &file,
+            mod_dir: module_dir(&file),
             module,
-            top: &top,
+            top,
             edges: &mut edges,
             pending: Vec::new(),
         };
         uses.visit_file(&ast);
-        let pending = uses.pending;
-        for (module, parent) in pending {
-            let name = module.last().expect("a module path should not be empty");
-            let path = module_file(&parent, name);
-            files.push((module, path));
-        }
+        files.extend(uses.pending);
     }
     edges
+}
+
+/// Every use of one top-level module by another, outside test code, with the first file that has
+/// it.
+fn uses() -> BTreeMap<(String, String), PathBuf> {
+    uses_from(lib(), &top_modules())
 }
 
 /// GIVEN the top-level modules that lib.rs declares
@@ -2320,4 +2327,51 @@ fn non_test_files_should_walk_inline_modules_and_main_root() {
         .collect();
     main_found.sort();
     assert_eq!(main_found, ["helper.rs", "main.rs"]);
+}
+
+/// GIVEN a temporary crate where `a.rs` declares an out-of-line `mod leaf;` inside an inline
+/// `mod inner { ... }` and a `#[cfg(test)] mod test_only;` sibling
+/// WHEN `uses_from` walks its non-test modules
+/// THEN it resolves `a/inner/leaf.rs`, records the cross-module use, and skips `test_only`
+#[test]
+fn uses_should_resolve_out_of_line_modules_inside_inline_modules() {
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("sisuc_arch_uses_{}", std::process::id()));
+    drop(fs::remove_dir_all(&root));
+    let src = root.join("src");
+    fs::create_dir_all(src.join("a/inner")).expect("src/a/inner should be created");
+    let _guard = TempDir(root);
+
+    fs::write(src.join("lib.rs"), "mod a;\nmod b;\nmod c;\nmod d;\n")
+        .expect("lib.rs should be written");
+    fs::write(
+        src.join("a.rs"),
+        "mod inner { mod leaf; #[cfg(test)] mod test_only; }\n",
+    )
+    .expect("a.rs should be written");
+    let leaf = src.join("a/inner/leaf.rs");
+    fs::write(&leaf, "use crate::b::X;\nuse super::super::super::c::Y;\n")
+        .expect("leaf.rs should be written");
+    fs::write(src.join("a/inner/test_only.rs"), "use crate::d::Z;\n")
+        .expect("test_only.rs should be written");
+    fs::write(src.join("b.rs"), "pub struct X;\n").expect("b.rs should be written");
+    fs::write(src.join("c.rs"), "pub struct Y;\n").expect("c.rs should be written");
+    fs::write(src.join("d.rs"), "pub struct Z;\n").expect("d.rs should be written");
+
+    let top = vec![
+        "a".to_owned(),
+        "b".to_owned(),
+        "c".to_owned(),
+        "d".to_owned(),
+    ];
+    let edges = uses_from(src.join("lib.rs"), &top);
+    assert_eq!(edges.get(&("a".to_owned(), "b".to_owned())), Some(&leaf));
+    assert_eq!(edges.get(&("a".to_owned(), "c".to_owned())), Some(&leaf));
+    assert_eq!(edges.len(), 2, "unexpected edges: {edges:?}");
 }

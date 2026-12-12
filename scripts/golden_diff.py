@@ -34,8 +34,19 @@ def git(*args: str, repo: str | Path = ".") -> str:
 def main(span: str, subs: list[tuple[str, str]], repo: str | Path = ".") -> int:
     """Check the golden files changed between the ends of `span`, and return the exit code."""
     base, head = span.split("..")
-    changed = git("diff", "--name-only", "--diff-filter=M", base, head, "--", *CASES, repo=repo)
-    files = [f for f in changed.split() if f.endswith(SUFFIXES)]
+    changed = git(
+        "-c",
+        "core.quotepath=off",
+        "diff",
+        "--name-only",
+        "--diff-filter=M",
+        base,
+        head,
+        "--",
+        *CASES,
+        repo=repo,
+    )
+    files = [f for f in changed.splitlines() if f.endswith(SUFFIXES)]
     lines = problems = 0
     for f in files:
         old = git("show", f"{base}:{f}", repo=repo).split("\n")

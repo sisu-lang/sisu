@@ -96,7 +96,9 @@ class SlowTests(unittest.TestCase):
 
     def run_with_bad_diff(self, env: dict[str, str]) -> list[str]:
         with git_fixture.repo({"a.rs": "fn other() {}\n"}) as tmp:
-            report = Path(tmp, "junit.xml")
+            # Keep "outside" in the report path so the check inspects the message, not the path.
+            report = Path(tmp, "outside-scratch", "junit.xml")
+            report.parent.mkdir(parents=True)
             report.write_text(REPORT, encoding="utf-8")
             run = subprocess.run(
                 [sys.executable, SCRIPT, report, "--diff", "no-such-ref"],
@@ -112,7 +114,7 @@ class SlowTests(unittest.TestCase):
     def test_a_failed_git_diff_should_say_so_and_list_every_slow_test(self) -> None:
         lines = self.run_with_bad_diff({})
         self.assertRegex(lines[0], r"^slow_tests: `git diff no-such-ref` failed: fatal: ")
-        self.assertNotIn("outside", "\n".join(lines))
+        self.assertNotIn("other tests over budget are outside", "\n".join(lines))
         self.assertEqual([line.split()[-1] for line in lines[2:]], ["run::big.sisu", "slow"])
 
     def test_a_missing_git_should_say_so_and_list_every_slow_test(self) -> None:

@@ -183,6 +183,21 @@ class GoldenDiff(unittest.TestCase):
             in_repo.stdout.splitlines(), ["golden_diff: 1 files, 1 changed lines, 0 problems"]
         )
 
+    def test_golden_diff_should_handle_spaces_and_non_ascii_paths(self) -> None:
+        status, lines = self.run_in(
+            {
+                "crates/c/tests/a b.err": "old: x\n",
+                "crates/c/tests/café.out": "old: y\n",
+            },
+            {
+                "crates/c/tests/a b.err": "new: x\n",
+                "crates/c/tests/café.out": "new: y\n",
+            },
+            [("old: ", "new: ")],
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(lines, ["golden_diff: 2 files, 2 changed lines, 0 problems"])
+
 
 if __name__ == "__main__":
     unittest.main()

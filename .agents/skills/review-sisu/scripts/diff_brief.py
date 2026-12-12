@@ -360,9 +360,9 @@ def removed_tests(repo: Path | str, base: str, head: str) -> list[str]:
             new = None
         elif new is None:
             if line.startswith("--- a/"):
-                old = line[6:]
+                old = line[6:].removesuffix("\t")
             elif line.startswith("+++ b/"):
-                new = line[6:]
+                new = line[6:].removesuffix("\t")
         elif line.startswith("@@"):
             # pyrefly: ignore[unsupported-operation]  every hunk header starts with "@@ -N"
             number = int(re.match(r"@@ -(\d+)", line)[1])

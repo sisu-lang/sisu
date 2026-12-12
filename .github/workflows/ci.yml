@@ -44,10 +44,38 @@ jobs:
         env:
           SKIP: architecture
 
+  # Pull requests that change only tooling or non-tested docs skip the two Rust test shards.
+  # Pushes to main and manual runs always run the full suite.
+  changes:
+    name: Detect test scope
+    runs-on: ubuntu-26.04
+    outputs:
+      run-tests: ${{ steps.scope.outputs.run-tests }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != pull_request ]; then
+            echo "run-tests=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          run_tests=$(python3 scripts/ci_needs_test.py "origin/$BASE_REF" HEAD)
+          echo "run-tests=$run_tests" >> "$GITHUB_OUTPUT"
+
   # The tests run in two parts, each on its own runner: `--partition slice:<part>/2` splits the
   # list of tests in turn. A part that fails does not cancel the other.
   test:
     name: Test (part ${{ matrix.part }} of 2)
+    needs: changes
+    if: needs.changes.outputs.run-tests == 'true'
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
@@ -115,16 +143,24 @@ jobs:
           if-no-files-found: warn
 
   # The ruleset requires a check named `Test`. A part that fails, is cancelled or is skipped fails
-  # it.
+  # it, except when `changes` skipped `test` on a tooling or docs pull request.
   test-result:
     name: Test
-    needs: test
+    needs: [changes, test]
     if: always()
     runs-on: ubuntu-26.04
     steps:
       - env:
-          RESULT: ${{ needs.test.result }}
-        run: test "$RESULT" = success
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_TESTS: ${{ needs.changes.outputs.run-tests }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          test "$CHANGES_RESULT" = success
+          if [ "$RUN_TESTS" = false ]; then
+            test "$TEST_RESULT" = skipped
+          else
+            test "$TEST_RESULT" = success
+          fi
 
   # The memory tests of the run cases (ASan, Valgrind, --rc-checks), which the Test job leaves out.
   # They run on main and by hand; `make memory-safety` runs them locally.
