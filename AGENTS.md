@@ -22,7 +22,7 @@ For compile speed and scaling sweeps, use `make compile-speed` and `make scaling
 - Fix code to satisfy Clippy (`#[expect]` with a reason, no `unwrap()` outside tests, `// SAFETY:` comments). For a shape lint such as `clippy::struct_excessive_bools` or `clippy::too_many_lines`, keep a right shape and add `#[expect(<lint>, reason = "...")]`. The lint table changes only with the user's agreement.
 - Python: `ruff.toml` and `pyrefly.toml` hold the rules (`CODING_STANDARDS.md`, Python).
 - Write and review code against `CODING_STANDARDS.md`; its Performance section covers allocation and measurement.
-- Before you write, refactor or review Rust, load the `rust-best-practices` skill from [BeautifulRust](https://github.com/morganlinton/BeautifulRust). An agent without plugin support reads `skills/rust-best-practices/SKILL.md` in that repository. When that skill and this file, `CODING_STANDARDS.md` or the lint table disagree, Sisu's rules apply.
+- Load `rust-best-practices` only when `CODING_STANDARDS.md` (Reviewing) requires it. When it disagrees with Sisu's rules, Sisu's rules apply.
 - When `.codegraph/` exists, call `codegraph_explore` (or `codegraph explore "<query>"`) before grepping to trace callers and readers. Pass 1 to 2 specific symbols with a small `maxFiles` (such as 3) on large modules.
 
 ## Writing

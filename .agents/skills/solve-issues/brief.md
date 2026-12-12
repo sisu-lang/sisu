@@ -11,7 +11,7 @@ You are the executor. The controller found the root causes; this brief states th
 
 Worktree: `<absolute worktree path>` (branch `<branch>`). Task base: `<BASE>`. Never `cd` at the top level. Use absolute paths or `(cd DIR && cmd)`.
 
-Read first: `AGENTS.md` and `CODING_STANDARDS.md` (Writing, Code, Tests, Diagnostics, Performance). Load the `beautiful-rust:rust-best-practices` skill. Write all prose in ASD-STE100 Simplified Technical English. Test names: `<subject>_should_<result>`.
+Read first: `AGENTS.md` and `CODING_STANDARDS.md` (Writing, Code, Tests, Diagnostics, Performance). Load `rust-best-practices` only when `CODING_STANDARDS.md` (Reviewing) requires it. Write all prose in ASD-STE100 Simplified Technical English. Test names: `<subject>_should_<result>`.
 
 ## <#issues>: <shared invariant or issue title>
 

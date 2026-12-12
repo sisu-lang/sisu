@@ -1,6 +1,7 @@
 """Unit tests for review-sisu's diff_brief.py: python3 -m unittest discover -s scripts -p 'test_*.py'."""
 
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -423,16 +424,163 @@ class Brief(Repo):
         self.assertNotIn("Judge the diff by the copy", text)
 
     def test_a_later_diff_round_should_drop_the_rust_skill(self) -> None:
+        self.commit_file("Cargo.toml", "[workspace]\n")
         prior = Path(self.repo) / "opus.md"
         prior.write_text("Verdict: changes needed\n")
         skill = {"<rust-best-practices SKILL.md path>": prior}
         with mock.patch.dict(diff_brief.SKILLS, skill):
-            first = self.brief("HEAD~2..HEAD")
+            first = self.brief("HEAD~1..HEAD")
             later = self.brief(
-                "HEAD~2..HEAD", "--round", "2", "--prior", str(prior), "--rulings", str(prior)
+                "HEAD~1..HEAD", "--round", "2", "--prior", str(prior), "--rulings", str(prior)
             )
         self.assertIn("judge the Rust idiom", first)
         self.assertNotIn("judge the Rust idiom", later)
+
+    def test_a_first_round_diff_should_only_load_rust_skill_when_risky_code_changes(self) -> None:
+        prior = Path(self.repo) / "opus.md"
+        prior.write_text("Verdict: changes needed\n")
+        skill = {"<rust-best-practices SKILL.md path>": prior}
+        with mock.patch.dict(diff_brief.SKILLS, skill):
+            for label, path, text in (
+                ("plain python", "scripts/tool.py", "def f(): pass\n"),
+                ("plain rust", "crates/sisuc/src/a.rs", "fn a() {}\n"),
+                (
+                    "rust comment mentioning unsafe fix",
+                    "crates/sisuc/src/b.rs",
+                    '// Offers an unsafe fix.\nconst MSG: &str = "unsafe fix";\n',
+                ),
+            ):
+                with self.subTest(label=label):
+                    self.commit_file(path, text)
+                    self.assertNotIn("judge the Rust idiom", self.brief("HEAD~1..HEAD"))
+
+            for label, path, text in (
+                ("unsafe block", "crates/sisuc/src/u.rs", "fn u() { unsafe {} }\n"),
+                ("extern C", "crates/sisuc/src/f.rs", 'extern "C" fn f() {}\n'),
+                ("runtime crate", "crates/runtime/src/r.rs", "pub fn r() {}\n"),
+                ("Cargo manifest", "crates/sisuc/Cargo.toml", "[package]\n"),
+                ("custom error enum", "crates/sisuc/src/e.rs", "pub enum ParseError { Bad }\n"),
+                ("impl Error", "crates/sisuc/src/e2.rs", "impl Error for MyErr {}\n"),
+                ("derive Error", "crates/sisuc/src/e3.rs", "#[derive(Debug, Error)]\nstruct X;\n"),
+            ):
+                with self.subTest(label=label):
+                    self.commit_file(path, text)
+                    self.assertIn("judge the Rust idiom", self.brief("HEAD~1..HEAD"))
+
+    def test_a_tier_three_diff_without_builds_should_record_why_none_were_built(self) -> None:
+        self.commit_file("scripts/tool.py", "x = 1\n")
+        tier3 = self.brief("HEAD~1..HEAD")
+        self.assertIn(
+            "Prebuilt sisu: no compiler binaries were built because no compiler or doc files changed.",
+            tier3,
+        )
+        self.commit_file("crates/sisuc/src/a.rs", "fn a() {}\n")
+        tier1 = self.brief("HEAD~1..HEAD")
+        self.assertNotIn("no compiler binaries were built", tier1)
+
+    def test_a_diff_brief_should_use_absolute_script_paths_and_repo_flag(self) -> None:
+        text = self.brief("HEAD~2..HEAD")
+        repo_abs = Path(self.repo).resolve()
+        self.assertIn(f"python3 {repo_abs}/scripts/diag_diff.py", text)
+        self.assertIn(f"python3 {repo_abs}/scripts/golden_diff.py -C {repo_abs}", text)
+
+    def test_a_diff_brief_should_filter_irrelevant_standards_sections(self) -> None:
+        standards = (
+            "# Coding standards\n\nIntro.\n\n"
+            "## Reviewing\n\nReview rule.\n\n"
+            "## Tests\n\nTest rule.\n\n"
+            "## Specs and plans\n\n```gherkin\n## inside fence\n```\n\n"
+            "## Staging work across tasks\n\nStage rule.\n\n"
+            "## Code\n\nCode rule.\n\n"
+            "## Python\n\nPython rule.\n\n"
+            "## Performance\n\nPerf rule.\n\n"
+            "## Diagnostics\n\nDiag rule.\n\n"
+            "## Writing\n\nWriting rule.\n\n"
+            "## Files the compiler writes\n\nCompiler file rule.\n"
+        )
+        self.commit_file("CODING_STANDARDS.md", standards)
+        subprocess.run(
+            [*self.git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True, env=ENV
+        )
+        repo_abs = Path(self.repo).resolve()
+        placeholder = (
+            f"Omitted for this diff; see `{repo_abs / 'CODING_STANDARDS.md'}` for the full text."
+        )
+
+        self.commit_file("scripts/a.py", "x = 1\n")
+        self.brief("HEAD~1..HEAD")
+        py_copy = (self.run_dir / "CODING_STANDARDS.md").read_text()
+        for kept in (
+            "Review rule.",
+            "Test rule.",
+            "## inside fence",
+            "Code rule.",
+            "Python rule.",
+            "Writing rule.",
+        ):
+            self.assertIn(kept, py_copy)
+        for omitted in ("Stage rule.", "Perf rule.", "Diag rule.", "Compiler file rule."):
+            self.assertNotIn(omitted, py_copy)
+        self.assertEqual(py_copy.count(placeholder), 4)
+
+        self.commit_file("docs/guide.md", "doc\n")
+        self.brief("HEAD~1..HEAD")
+        doc_copy = (self.run_dir / "CODING_STANDARDS.md").read_text()
+        self.assertNotIn("Python rule.", doc_copy)
+        self.assertEqual(doc_copy.count(placeholder), 5)
+
+        self.commit_file("crates/sisuc/src/a.rs", "fn a() {}\n")
+        self.brief("HEAD~1..HEAD")
+        rs_copy = (self.run_dir / "CODING_STANDARDS.md").read_text()
+        for kept in ("Stage rule.", "Perf rule.", "Diag rule.", "Compiler file rule."):
+            self.assertIn(kept, rs_copy)
+        self.assertNotIn("Python rule.", rs_copy)
+        self.assertEqual(rs_copy.count(placeholder), 1)
+
+        for path in ("AGENTS.md", ".agents/skills/review-sisu/brief.md", "CODING_STANDARDS.md"):
+            with self.subTest(path=path):
+                self.commit_file(path, "updated\n")
+                self.brief("HEAD~1..HEAD")
+                self.assertEqual((self.run_dir / "CODING_STANDARDS.md").read_text(), standards)
+
+        plan = Path(self.repo) / "plan.md"
+        plan.write_text("# Plan\n")
+        self.brief(str(plan), "--kind", "plan")
+        self.assertEqual((self.run_dir / "CODING_STANDARDS.md").read_text(), standards)
+
+    def test_find_skill_should_search_all_harness_roots_in_order(self) -> None:
+        fake_home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, fake_home)
+        installed_dir = fake_home / "plugin-cache/beautiful-rust"
+        paths = [
+            installed_dir / "skills/rust-best-practices/SKILL.md",
+            fake_home / ".gemini/config/plugins/beautiful-rust/skills/rust-best-practices/SKILL.md",
+            fake_home / ".gemini/config/skills/rust-best-practices/SKILL.md",
+            fake_home / ".claude/skills/rust-best-practices/SKILL.md",
+            fake_home / ".agents/skills/rust-best-practices/SKILL.md",
+        ]
+        plugins_json = fake_home / ".claude/plugins/installed_plugins.json"
+        plugins_json.parent.mkdir(parents=True)
+        plugins_json.write_text(
+            json.dumps(
+                {
+                    "plugins": {
+                        "beautiful-rust@beautiful-rust": [{"installPath": str(installed_dir)}]
+                    }
+                }
+            )
+        )
+        with mock.patch.object(Path, "home", return_value=fake_home):
+            self.assertIsNone(
+                diff_brief.find_skill("rust-best-practices", "beautiful-rust@beautiful-rust")
+            )
+            for path in paths:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("skill\n")
+                self.assertEqual(
+                    diff_brief.find_skill("rust-best-practices", "beautiful-rust@beautiful-rust"),
+                    path,
+                )
 
     def test_a_missing_plan_should_fail_before_writing(self) -> None:
         with self.assertRaises(SystemExit):

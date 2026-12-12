@@ -102,7 +102,15 @@ FINDING = re.compile(r"^### (\d+)\.(.*?)(?=^### |\Z)", re.MULTILINE | re.DOTALL)
 # A full SHA-1 or SHA-256 commit directory name under RUN/bin/.
 FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # User skill roots that agy reviewers read when following AGENTS.md or system skill lists.
-USER_SKILL_ROOTS = (".agents/skills", ".claude/skills", ".gemini/config/plugins")
+USER_SKILL_ROOTS = (
+    ".agents/skills",
+    ".claude/skills",
+    ".gemini/config/skills",
+    ".gemini/config/plugins",
+)
+TIER_1_FILES = ("Cargo.toml", "Cargo.lock", "build.rs")
+TIER_1_DIRS = ("crates/", "selfhost/")
+TIER_2_DIRS = ("docs/", "site/")
 
 
 def git(repo: Path, *args: str) -> bytes:
@@ -314,15 +322,35 @@ def write_agy_settings(repo: Path, run: Path) -> None:
     )
 
 
+def build_tier(repo: Path, base: str, head: str) -> int:
+    """Return 2 (base and head), 1 (head only), or 0 (none) for the files changed in base..head."""
+    changed = (
+        git(repo, "diff", "--name-only", base, head, "--").decode(errors="replace").splitlines()
+    )
+    if any(
+        path.startswith(TIER_1_DIRS)
+        or path in TIER_1_FILES
+        or path.endswith(tuple(f"/{name}" for name in TIER_1_FILES))
+        for path in changed
+    ):
+        return 2
+    if any(path.startswith(TIER_2_DIRS) or path.endswith(".sisu") for path in changed):
+        return 1
+    return 0
+
+
 def prepare(repo: Path, run: Path, target: str, round_number: int, extra: list[str]) -> None:
-    """Build both ends of a diff, write the brief and agy settings, and record the checkout."""
+    """Build needed ends of a diff, write the brief and agy settings, and record the checkout."""
     if ends := diff_ends(target):
         base, head = ends
-        subprocess.run(
-            ["bash", "-s", "--", repo, run, base, head],
-            input=script(repo, "build_sisu.sh"),
-            check=True,
-        )
+        tier = build_tier(repo, base, head)
+        if tier > 0:
+            commits = [base, head] if tier == 2 else [head]  # noqa: PLR2004  2 means both ends
+            subprocess.run(
+                ["bash", "-s", "--", repo, run, *commits],
+                input=script(repo, "build_sisu.sh"),
+                check=True,
+            )
     brief = run / numbered("brief", round_number)
     subprocess.run(
         ["python3", "-", repo, target, brief, *round_options(run, round_number), *extra],

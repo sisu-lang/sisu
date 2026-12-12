@@ -66,22 +66,49 @@ KINDS = ("spec", "plan", "diff")
 FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
-def plugin_skill(plugin: str, skill: str) -> Path | None:
-    """Return the SKILL.md of an installed Claude Code plugin, at its installPath, or None."""
+def plugin_skill(skill: str, plugin: str | None = None) -> Path | None:
+    """Return the SKILL.md of `skill` in Claude Code's installed plugins, or None."""
     try:
         installed = json.loads((Path.home() / ".claude/plugins/installed_plugins.json").read_text())
-        return Path(installed["plugins"][plugin][0]["installPath"]) / "skills" / skill / "SKILL.md"
-    except (OSError, ValueError, KeyError, IndexError):
+        plugins = installed["plugins"]
+        entries = (
+            plugins[plugin]
+            if plugin and plugin in plugins
+            else [entry for group in plugins.values() for entry in group]
+        )
+    except (OSError, ValueError, KeyError, TypeError):
         return None
+    for entry in entries:
+        try:
+            candidate = Path(entry["installPath"]) / "skills" / skill / "SKILL.md"
+        except (KeyError, TypeError):
+            continue
+        if candidate.exists():
+            return candidate
+    return None
 
 
-SKILLS: dict[str, Path | None] = {
-    "<test-audit SKILL.md path>": Path.home() / ".claude/skills/test-audit/SKILL.md",
-    "<codebase-design SKILL.md path>": Path.home() / ".agents/skills/codebase-design/SKILL.md",
-    "<rust-best-practices SKILL.md path>": plugin_skill(
-        "beautiful-rust@beautiful-rust", "rust-best-practices"
-    ),
+def find_skill(skill: str, plugin: str | None = None) -> Path | None:
+    """Return the first existing SKILL.md for `skill` across supported harnesses, or None."""
+    home = Path.home()
+    candidates = [
+        home / ".agents/skills" / skill / "SKILL.md",
+        home / ".claude/skills" / skill / "SKILL.md",
+        home / ".gemini/config/skills" / skill / "SKILL.md",
+        *sorted((home / ".gemini/config/plugins").glob(f"*/skills/{skill}/SKILL.md")),
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return plugin_skill(skill, plugin)
+
+
+SKILL_SPECS: dict[str, tuple[str, str | None]] = {
+    "<test-audit SKILL.md path>": ("test-audit", None),
+    "<codebase-design SKILL.md path>": ("codebase-design", None),
+    "<rust-best-practices SKILL.md path>": ("rust-best-practices", "beautiful-rust@beautiful-rust"),
 }
+SKILLS: dict[str, Path | None] = {}
 
 
 def run_git(
@@ -351,6 +378,154 @@ def drop_line(t: str, start: str) -> str:
     return re.sub(rf"- {re.escape(start)}.*?(?=\n- |\n\n)\n?", "", t, flags=re.DOTALL)
 
 
+RUST_ERROR_PATTERN = re.compile(
+    r"\b(?:enum|struct)\s+\w*Error\b|\bError\s+for\b|#\[derive\([^\]]*\bError\b"
+)
+EXTERN_C_PATTERN = re.compile(r'\bextern\s+"C(?:-unwind)?"')
+UNSAFE_PATTERN = re.compile(r"\bunsafe\b")
+STRING_LITERAL = re.compile(r'"(?:\\.|[^"\\])*"')
+TIER_1_FILES = ("Cargo.toml", "Cargo.lock", "build.rs")
+TIER_1_DIRS = ("crates/", "selfhost/")
+TIER_2_DIRS = ("docs/", "site/")
+KEEP_ALL_STANDARDS_PATHS = ("CODING_STANDARDS.md", "AGENTS.md")
+KEEP_ALL_STANDARDS_PREFIXES = (".agents/skills/",)
+GENERAL_SECTIONS = frozenset({"Reviewing", "Tests", "Specs and plans", "Code", "Writing"})
+
+
+def rust_line_triggers_skill(line: str) -> bool:
+    """Tell whether one changed Rust line touches unsafe, extern C, or a custom error type."""
+    stripped = line.lstrip()
+    if stripped.startswith("//"):
+        return False
+    if EXTERN_C_PATTERN.search(stripped) or RUST_ERROR_PATTERN.search(stripped):
+        return True
+    without_strings = STRING_LITERAL.sub('""', stripped)
+    code = without_strings.split("//", 1)[0]
+    return UNSAFE_PATTERN.search(code) is not None
+
+
+def needs_rust_best_practices(
+    repo: Path | str, base: str, head: str, changed_files: list[str]
+) -> bool:
+    """Tell whether `base..head` touches unsafe, extern C, runtime, Cargo.toml, or error types."""
+    if any(
+        path.startswith("crates/runtime/") or path == "Cargo.toml" or path.endswith("/Cargo.toml")
+        for path in changed_files
+    ):
+        return True
+    if not any(path.endswith(".rs") for path in changed_files):
+        return False
+    diff = git(
+        repo,
+        "-c",
+        "core.quotepath=off",
+        "diff",
+        "--unified=0",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        base,
+        head,
+        "--",
+        "*.rs",
+    )
+    for line in diff.splitlines():
+        if line.startswith(("+++ ", "--- ")):
+            continue
+        if line.startswith(("+", "-")) and rust_line_triggers_skill(line[1:]):
+            return True
+    return False
+
+
+def build_tier(changed_files: list[str]) -> int:
+    """Return 2 (base and head), 1 (head only), or 0 (none) for `changed_files`."""
+    if any(
+        path.startswith(TIER_1_DIRS)
+        or path in TIER_1_FILES
+        or path.endswith(tuple(f"/{name}" for name in TIER_1_FILES))
+        for path in changed_files
+    ):
+        return 2
+    if any(path.startswith(TIER_2_DIRS) or path.endswith(".sisu") for path in changed_files):
+        return 1
+    return 0
+
+
+def is_rust_change(changed_files: list[str]) -> bool:
+    """Tell whether `changed_files` touches Rust code or Cargo manifests."""
+    return any(
+        f.endswith((".rs", "/Cargo.toml", "/Cargo.lock", "/build.rs"))
+        or f in ("Cargo.toml", "Cargo.lock", "build.rs")
+        for f in changed_files
+    )
+
+
+def section_applies(heading: str, changed_files: list[str]) -> bool:
+    """Tell whether section `heading` of CODING_STANDARDS.md applies to `changed_files`."""
+    if heading in GENERAL_SECTIONS:
+        return True
+    has_rust = is_rust_change(changed_files)
+    if heading in ("Staging work across tasks", "Files the compiler writes"):
+        return has_rust
+    if heading == "Python":
+        return any(
+            f.endswith(".py") or f in ("ruff.toml", "pyrefly.toml", "pyproject.toml", "prek.toml")
+            for f in changed_files
+        )
+    if heading == "Performance":
+        return has_rust or any(
+            f.startswith("bench/") or f == "scripts/scaling.py" for f in changed_files
+        )
+    if heading == "Diagnostics":
+        return has_rust or any(
+            f.startswith(
+                (
+                    "docs/diagnostics/",
+                    "site/programs/diagnostics/",
+                    "site/programs/explanations/",
+                    "crates/sisuc/tests/diagnostics/",
+                )
+            )
+            or f.endswith((".err", ".json"))
+            for f in changed_files
+        )
+    return True
+
+
+def filter_standards(raw: bytes, repo: Path, changed_files: list[str]) -> bytes:
+    """Return `raw` with domain-irrelevant sections replaced by a pointer to `repo`."""
+    if any(
+        f in KEEP_ALL_STANDARDS_PATHS or f.startswith(KEEP_ALL_STANDARDS_PREFIXES)
+        for f in changed_files
+    ):
+        return raw
+    text = raw.decode("utf-8", errors="surrogateescape")
+    preamble: list[str] = []
+    sections: list[tuple[str, str, list[str]]] = []
+    in_fence = False
+    for line in text.splitlines(keepends=True):
+        if line.lstrip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("## "):
+            sections.append((line, line[3:].strip(), []))
+        elif sections:
+            sections[-1][2].append(line)
+        else:
+            preamble.append(line)
+    if not sections:
+        return raw
+    full_path = repo / STANDARDS
+    parts = ["".join(preamble)]
+    for idx, (heading_line, name, body) in enumerate(sections):
+        parts.append(heading_line)
+        if section_applies(name, changed_files):
+            parts.append("".join(body))
+        else:
+            suffix = "\n" if idx == len(sections) - 1 else "\n\n"
+            parts.append(f"\nOmitted for this diff; see `{full_path}` for the full text.{suffix}")
+    return "".join(parts).encode("utf-8", errors="surrogateescape")
+
+
 def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch for each option, a statement for each step, and each step reads what the step before it set
     """Write the brief that the command line asks for, and print its path."""
     p = argparse.ArgumentParser()
@@ -384,6 +559,8 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
             sys.exit(f"diff_brief: no file at {Path(path).resolve()}")
 
     rules = main_standards(repo)
+    changed_files: list[str] = []
+    shas: list[str] = []
     focus_lines = []
     if a.kind == "diff":
         base, _, head = a.target.partition("..")
@@ -391,6 +568,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
         if not all(shas):
             sys.exit(f"diff_brief: {a.target} is not a range of two commits in {repo}")
         target = "..".join(shas)
+        changed_files = git(repo, "diff", "--name-only", shas[0], shas[1]).splitlines()
         for mutation_log in a.mutation_log:
             log = Path(mutation_log).resolve()
             if why := log_mismatch(log, repo, shas[0], shas[1], earlier=a.round > 1):
@@ -466,12 +644,17 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
         )
         if builds:
             focus_lines.append(
-                "Prebuilt sisu, one for each commit:\n"
+                "Prebuilt sisu:\n"
                 + "\n".join(
                     f"- {b.parent.name[:8]} "
                     f"{git(repo, 'log', '-1', '--format=%s', b.parent.name)}: {b}"
                     for b in builds
                 )
+            )
+        elif build_tier(changed_files) == 0:
+            focus_lines.append(
+                "Prebuilt sisu: no compiler binaries were built because no compiler or doc files "
+                "changed."
             )
     else:
         target = out.parent / f"target-{a.round}{Path(a.target).suffix}"
@@ -490,6 +673,10 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     t = t.replace("Target: <path, or base..head>.", f"Target: {target}.")
     t = t.replace("<repository root>", str(repo))
     t = t.replace("<base>..<head>", str(target))
+    t = t.replace("python3 scripts/diag_diff.py", f"python3 {repo}/scripts/diag_diff.py")
+    t = t.replace(
+        "python3 scripts/golden_diff.py", f"python3 {repo}/scripts/golden_diff.py -C {repo}"
+    )
     if "<coding standards path>" not in t:
         rules = None
     rules_path = out.parent / STANDARDS if rules is not None else repo / STANDARDS
@@ -499,11 +686,16 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     if a.kind != "diff":
         t = drop_line(t, "For a diff,")
     # A departure from the Rust idiom is a nit, and a later round accepts no nit.
-    if a.kind != "diff" or a.round > 1:
+    if (
+        a.kind != "diff"
+        or a.round > 1
+        or not needs_rust_best_practices(repo, shas[0], shas[1], changed_files)
+    ):
         t = drop_line(t, "`<rust-best-practices SKILL.md path>`")
-    for slot, path in SKILLS.items():
+    for slot, spec in SKILL_SPECS.items():
         if slot not in t:
             continue
+        path = SKILLS[slot] if slot in SKILLS else find_skill(*spec)
         if path and path.exists():
             t = t.replace(slot, str(path))
         else:
@@ -542,7 +734,8 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     if a.kind != "diff":
         shutil.copyfile(a.target, target)
     if rules is not None:
-        rules_path.write_bytes(rules)
+        written_rules = filter_standards(rules, repo, changed_files) if a.kind == "diff" else rules
+        rules_path.write_bytes(written_rules)
     out.write_text(t.replace(focus_slot, focus))
     print(out)
 

@@ -189,8 +189,10 @@ vague or generic error, or with none.
   The run builds what the test needs.
   Plain `cargo test` fails, because only the nextest setup script builds
   the runtime. Build only what Focus does not list, such as
-  a prototype of a fix. To build a commit, export it as "Export a commit to build it"
-  in `CODING_STANDARDS.md` says. Keep two export directories in your
+  a prototype of a fix. To build a commit, export it with
+  `git -C <repo> archive <sha> | tar -x -C <scratch dir>` and link `.llvm`
+  from the repository. Do not use `git worktree add`: it leaves an entry in
+  the shared `.git` that a sandbox cannot prune. Keep two export directories in your
   scratch directory, `base` and `head`; for another commit, empty one and
   export into it again. Build both with one
   `CARGO_TARGET_DIR=<scratch directory>/target`, and copy `sisu` out of
@@ -217,8 +219,8 @@ vague or generic error, or with none.
   that the test names, in your copy, and run the test. A test that still
   passes does not prove its name.
 - To compare diagnostics before and after a change, take the base and
-  the head `sisu` from "Focus", or build them, write probe programs into one directory, and run
-  `python3 scripts/diag_diff.py BASE_SISU HEAD_SISU DIR...`. Add the `probes` directory next to
+  the head `sisu` from "Focus", or build them. Write probe programs into one directory, and run
+  `python3 <repository root>/scripts/diag_diff.py BASE_SISU HEAD_SISU DIR...`. Add the `probes` directory next to
   this brief, when it exists: it holds the probes of the earlier rounds. It prints
   each program the head newly accepts, newly rejects or reports
   differently, with the codes, positions and text of both. It compares the
@@ -227,7 +229,7 @@ vague or generic error, or with none.
   gives. It prints `lost fix` or `new broken fix` when the result leaves
   its report, removes another one or adds a syntax error.
 - When the diff re-blesses expected files by a fixed rewording, run
-  `python3 scripts/golden_diff.py <base>..<head> OLD NEW [OLD NEW]...`
+  `python3 <repository root>/scripts/golden_diff.py -C <repository root> <base>..<head> OLD NEW [OLD NEW]...`
   and sample a few files rather than read them all. It fails on any
   changed line that is not the old line with those substitutions.
 - When "Focus" names a mutation-test log or a coverage result, check the
