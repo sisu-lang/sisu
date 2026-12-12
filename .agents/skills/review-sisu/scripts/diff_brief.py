@@ -58,6 +58,7 @@ import re
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "brief.md"
@@ -394,12 +395,13 @@ RUST_ERROR_PATTERN = re.compile(
 )
 EXTERN_C_PATTERN = re.compile(r'\bextern\s+"C(?:-unwind)?"')
 UNSAFE_PATTERN = re.compile(r"\bunsafe\b")
-PUB_ITEM_PATTERN = re.compile(r"^\s*pub(?:\s|$)")
+PUB_ITEM_PATTERN = re.compile(r"^\s*(?:#\[[^\]]*\]\s*)*pub(?:\s|$)")
 # Matches comments, char/byte literals, raw strings, and quoted strings on one line.
 RUST_LINE_TOKEN = re.compile(
     r"//.*|/\*.*?\*/|b?'(?:\\(?:u\{[^}\n]*\}|.)|[^'\\\n])'|[bc]?r(#*)\".*?\"\1|[bc]?\"(?:\\.|[^\"\\])*\""
 )
-RUST_SCAN_TOKEN = re.compile(r"\n|[A-Za-z_]\w*|->|[{}();:]")
+ITEM_START_TOKENS = frozenset({"", ";", "{", "}", "pub", "const", "async", "default", ")", "]"})
+RUST_SCAN_TOKEN = re.compile(r"\n|[A-Za-z_]\w*|->|[{}()\[\];:<>]")
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 KEEP_ALL_STANDARDS_PATHS = ("CODING_STANDARDS.md", "AGENTS.md")
 KEEP_ALL_STANDARDS_PREFIXES = (".agents/skills/",)
@@ -549,77 +551,127 @@ def strip_rust_preserving_lines(text: str) -> str:
     return "".join(out)
 
 
-def _next_unsafe_state(
-    tok: str, prev_tok: str, before_unsafe: str, paren_depth: int, *, pending: bool
-) -> tuple[bool, str]:
-    """Return `(pending_unsafe, before_unsafe)` after reading non-brace token `tok`."""
-    if tok == ";":
-        return False, before_unsafe
-    if tok == "unsafe":
-        return pending, prev_tok
-    if (
-        tok in ("fn", "trait", "impl", "extern")
-        and prev_tok == "unsafe"
-        and paren_depth == 0
-        and before_unsafe not in ("->", ":")
-    ):
-        return True, before_unsafe
-    return pending, before_unsafe
+@dataclass
+class _ScopeScan:
+    """Parser state for finding `unsafe` and custom `Error` brace scopes."""
+
+    include_errors: bool = False
+    brace_depth: int = 0
+    paren_depth: int = 0
+    bracket_depth: int = 0
+    pending_scope: bool = False
+    in_impl: bool = False
+    prev_tok: str = ""
+    before_unsafe: str = ""
+
+    def at_signature_level(self) -> bool:
+        """Tell whether the scanner is outside parentheses and square brackets."""
+        return self.paren_depth == 0 and self.bracket_depth == 0
+
+    def _step_header(self, tok: str) -> None:
+        """Update pending scope flags for a signature-level token `tok`."""
+        if (
+            tok in ("fn", "trait", "impl", "extern")
+            and self.prev_tok == "unsafe"
+            and self.before_unsafe in ITEM_START_TOKENS
+        ):
+            self.pending_scope = True
+        if not self.include_errors:
+            return
+        if tok == "impl" and self.prev_tok in ITEM_START_TOKENS:
+            self.in_impl = True
+        elif self.prev_tok in ("enum", "struct") and tok.endswith("Error"):
+            self.pending_scope = True
+        elif self.in_impl and tok == "for" and self.prev_tok == "Error":
+            self.pending_scope = True
+            self.in_impl = False
+
+    def step_non_brace(self, tok: str) -> None:
+        """Update depths and pending scope flags for a non-brace token `tok`."""
+        if tok in ("(", ")"):
+            self.paren_depth = max(0, self.paren_depth + (1 if tok == "(" else -1))
+        elif tok in ("[", "]"):
+            self.bracket_depth = max(0, self.bracket_depth + (1 if tok == "[" else -1))
+        elif tok == ";" and self.at_signature_level():
+            self.pending_scope = False
+            self.in_impl = False
+        elif tok == "unsafe":
+            self.before_unsafe = self.prev_tok
+        elif self.at_signature_level():
+            self._step_header(tok)
 
 
-def unsafe_lines(text: str) -> set[int]:
-    """Return 1-based line numbers inside `unsafe` blocks or `unsafe` item bodies in `text`."""
+def _rust_scope_lines(text: str, *, include_errors: bool = False) -> set[int]:
+    """Return 1-based line numbers inside `unsafe` (and optionally `Error`) brace scopes."""
     cleaned = strip_rust_preserving_lines(text)
-    if "unsafe" not in cleaned:
+    if "unsafe" not in cleaned and not (include_errors and "Error" in cleaned):
         return set()
     ranges: list[tuple[int, int]] = []
     lineno = 1
-    brace_depth = 0
-    paren_depth = 0
-    unsafe_stack: list[tuple[int, int]] = []
-    pending_unsafe = False
-    prev_tok = ""
-    before_unsafe = ""
+    scope_stack: list[tuple[int, int]] = []
+    scan = _ScopeScan(include_errors=include_errors)
     for match in RUST_SCAN_TOKEN.finditer(cleaned):
         tok = match.group(0)
         if tok == "\n":
             lineno += 1
             continue
         if tok == "{":
-            brace_depth += 1
-            if prev_tok == "unsafe" or (pending_unsafe and paren_depth == 0):
-                unsafe_stack.append((brace_depth, lineno))
-            pending_unsafe = False
+            scan.brace_depth += 1
+            if scan.prev_tok == "unsafe" or (scan.pending_scope and scan.at_signature_level()):
+                scope_stack.append((scan.brace_depth, lineno))
+            if scan.at_signature_level():
+                scan.pending_scope = False
+                scan.in_impl = False
         elif tok == "}":
-            if unsafe_stack and unsafe_stack[-1][0] == brace_depth:
-                _, start = unsafe_stack.pop()
+            if scope_stack and scope_stack[-1][0] == scan.brace_depth:
+                _, start = scope_stack.pop()
                 ranges.append((start, lineno))
-            brace_depth = max(0, brace_depth - 1)
+            scan.brace_depth = max(0, scan.brace_depth - 1)
         else:
-            paren_depth = max(0, paren_depth + {"(": 1, ")": -1}.get(tok, 0))
-            pending_unsafe, before_unsafe = _next_unsafe_state(
-                tok, prev_tok, before_unsafe, paren_depth, pending=pending_unsafe
-            )
-        prev_tok = tok
-    ranges.extend((start, lineno) for _, start in unsafe_stack)
+            scan.step_non_brace(tok)
+        scan.prev_tok = tok
+    ranges.extend((start, lineno) for _, start in scope_stack)
     return {line for start, end in ranges for line in range(start, end + 1)}
+
+
+def unsafe_lines(text: str) -> set[int]:
+    """Return 1-based line numbers inside `unsafe` blocks or `unsafe` item bodies in `text`."""
+    return _rust_scope_lines(text, include_errors=False)
+
+
+def file_scope_lines(
+    repo: Path | str,
+    rev: str,
+    path: str | None,
+    cache: dict[tuple[str, str], set[int]],
+    *,
+    include_errors: bool = False,
+) -> set[int]:
+    """Return cached `unsafe` (and optionally `Error`) scope lines for `path` at `rev`."""
+    if path is None:
+        return set()
+    key = (rev, path)
+    if key not in cache:
+        exists = (
+            run_git(
+                repo, "rev-parse", "--verify", "--quiet", f"{rev}:{path}", answers=(0, 1)
+            ).returncode
+            == 0
+        )
+        if exists:
+            raw = run_git(repo, "show", f"{rev}:{path}").stdout.decode(errors="replace")
+            needed = "unsafe" in raw or (include_errors and "Error" in raw)
+            cache[key] = _rust_scope_lines(raw, include_errors=include_errors) if needed else set()
+        else:
+            cache[key] = set()
+    return cache[key]
 
 
 def file_unsafe_lines(
     repo: Path | str, rev: str, path: str | None, cache: dict[tuple[str, str], set[int]]
 ) -> set[int]:
     """Return cached `unsafe_lines` for `path` at `rev`, or an empty set when absent."""
-    if path is None:
-        return set()
-    key = (rev, path)
-    if key not in cache:
-        exists = run_git(repo, "cat-file", "-e", f"{rev}:{path}", answers=(0, 1)).returncode == 0
-        if exists:
-            raw = run_git(repo, "show", f"{rev}:{path}").stdout.decode(errors="replace")
-            cache[key] = unsafe_lines(raw) if "unsafe" in raw else set()
-        else:
-            cache[key] = set()
-    return cache[key]
+    return file_scope_lines(repo, rev, path, cache, include_errors=False)
 
 
 def _hunk_hits_unsafe(
@@ -629,23 +681,22 @@ def _hunk_hits_unsafe(
     hunk: tuple[str | None, int, int, str | None, int, int],
     cache: dict[tuple[str, str], set[int]],
 ) -> bool:
-    """Tell whether `hunk`'s old or new lines fall inside an `unsafe` scope."""
+    """Tell whether `hunk`'s old or new lines fall inside an `unsafe` or `Error` scope."""
     old_path, old_start, old_count, new_path, new_start, new_count = hunk
-    if new_path is not None:
-        head_unsafe = file_unsafe_lines(repo, head, new_path, cache)
-        new_span = range(new_start, new_start + new_count) if new_count else (new_start,)
-        if any(line in head_unsafe for line in new_span):
+    if new_path is not None and new_count > 0:
+        head_scope = file_scope_lines(repo, head, new_path, cache, include_errors=True)
+        if any(line in head_scope for line in range(new_start, new_start + new_count)):
             return True
     if old_path is not None and old_count > 0:
-        base_unsafe = file_unsafe_lines(repo, base, old_path, cache)
-        if any(line in base_unsafe for line in range(old_start, old_start + old_count)):
+        base_scope = file_scope_lines(repo, base, old_path, cache, include_errors=True)
+        if any(line in base_scope for line in range(old_start, old_start + old_count)):
             return True
     return False
 
 
 def _diff_path(line: str, prefix: str) -> str | None:
     """Return the path from a `--- a/...` or `+++ b/...` diff header, or None for `/dev/null`."""
-    rest = line[4:]
+    rest = line[4:].removesuffix("\t")
     if rest == "/dev/null":
         return None
     return rest.removeprefix(prefix)

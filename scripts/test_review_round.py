@@ -459,6 +459,7 @@ class ReviewRound(unittest.TestCase):
             ("head-sisu", "examples/a.sisu", ["main"], head_note),
             ("head-selfhost", "selfhost/lexer.sisu", ["main"], head_note),
             ("both-crates", "crates/sisuc/src/lib.rs", ["main~1", "main"], None),
+            ("both-nested-cargo-toml", "fuzz/Cargo.toml", ["main~1", "main"], None),
             ("both-non-ascii-crate", "crates/runtime/src/ä.rs", ["main~1", "main"], None),
             ("both-cargo-toml", "Cargo.toml", ["main~1", "main"], None),
             ("both-cargo-lock", "Cargo.lock", ["main~1", "main"], None),
@@ -490,6 +491,28 @@ class ReviewRound(unittest.TestCase):
                 else:
                     self.assertIn("--build-note", brief)
                     self.assertIn(want_note, brief)
+
+    def test_prepare_should_write_round_two_head_build_note_when_round_two_touches_docs(
+        self,
+    ) -> None:
+        self.setup_tier_build_scripts()
+        self.commit_file("crates/sisuc/src/a.rs", "fn a() {}\n")
+        r1 = self.script("prepare", "main~1..main")
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertNotIn("--build-note", (self.run_dir / "brief.md").read_text())
+        (self.run_dir / "rulings-1.md").write_text("opus 1: Accept: x.\n")
+        (self.run_dir / "opus.md").write_text(REPORT)
+        self.commit_file("docs/guide.md", "doc\n")
+        r2 = self.script("prepare", "main~1..main", "--round", "2")
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertEqual((self.run_dir / "built-refs").read_text().split(), ["main"])
+        brief_r2 = (self.run_dir / "brief-2.md").read_text()
+        self.assertIn(
+            "The compiler sources did not change in this round, so the head sisu matches this "
+            "round's base.",
+            brief_r2,
+        )
+        self.assertNotIn("use the head sisu as the base too", brief_r2)
 
     def test_prepare_should_write_valid_agy_settings_for_each_build_tier(self) -> None:
         self.setup_tier_build_scripts()

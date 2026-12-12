@@ -372,7 +372,14 @@ def prepare(repo: Path, run: Path, target: str, round_number: int, extra: list[s
                 input=script(repo, "build_sisu.sh"),
                 check=True,
             )
-        if note := BUILD_NOTES.get(tier):
+        if tier == BuildTier.HEAD and round_number > 1:
+            note = (
+                "The compiler sources did not change in this round, so the head sisu matches this "
+                "round's base."
+            )
+        else:
+            note = BUILD_NOTES.get(tier)
+        if note:
             build_args = ["--build-note", note]
     brief = run / numbered("brief", round_number)
     subprocess.run(
