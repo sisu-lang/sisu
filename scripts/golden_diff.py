@@ -19,23 +19,32 @@ CASES = (":(glob)crates/*/tests/**", ":(glob)site/programs/**")
 
 def git(*args: str, repo: str | Path = ".") -> str:
     """Run git in `repo` with `args`, and return its stdout."""
-    # An `.out` file holds the program's raw bytes, so a byte that is not UTF-8 is kept as a
-    # surrogate.
+    # Capture raw bytes so CR/CRLF stay verbatim in `-z` paths and `.out` files; non-UTF-8 bytes
+    # are kept as surrogates.
     return subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="surrogateescape",
         check=True,
-    ).stdout
+    ).stdout.decode("utf-8", errors="surrogateescape")
 
 
 def main(span: str, subs: list[tuple[str, str]], repo: str | Path = ".") -> int:
     """Check the golden files changed between the ends of `span`, and return the exit code."""
     base, head = span.split("..")
-    changed = git("diff", "--name-only", "--diff-filter=M", base, head, "--", *CASES, repo=repo)
-    files = [f for f in changed.split() if f.endswith(SUFFIXES)]
+    changed = git(
+        "-c",
+        "core.quotepath=off",
+        "diff",
+        "-z",
+        "--name-only",
+        "--diff-filter=M",
+        base,
+        head,
+        "--",
+        *CASES,
+        repo=repo,
+    )
+    files = [f for f in changed.split("\0") if f.endswith(SUFFIXES)]
     lines = problems = 0
     for f in files:
         old = git("show", f"{base}:{f}", repo=repo).split("\n")

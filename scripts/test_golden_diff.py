@@ -17,7 +17,7 @@ def commit(repo: str, files: dict[str, str]) -> str:
     for name, text in files.items():
         file = Path(repo, name)
         file.parent.mkdir(parents=True, exist_ok=True)
-        with file.open("w", encoding="utf-8") as f:
+        with file.open("w", encoding="utf-8", newline="") as f:
             f.write(text)
     subprocess.run(["git", "-C", repo, "add", "."], check=True)
     subprocess.run(
@@ -57,7 +57,7 @@ class GoldenDiff(unittest.TestCase):
                     status = gd.main(f"{base}..{head}", subs)
             finally:
                 os.chdir(cwd)
-        return status, out.getvalue().splitlines()
+        return status, out.getvalue().rstrip("\n").split("\n")
 
     def test_passes_when_every_change_is_a_substitution(self) -> None:
         status, lines = self.run_in(
@@ -182,6 +182,52 @@ class GoldenDiff(unittest.TestCase):
         self.assertEqual(
             in_repo.stdout.splitlines(), ["golden_diff: 1 files, 1 changed lines, 0 problems"]
         )
+
+    def test_golden_diff_should_handle_spaces_quotes_line_separators_and_non_ascii_paths(
+        self,
+    ) -> None:
+        ok_status, ok_lines = self.run_in(
+            {
+                "crates/c/tests/a b.err": "old: x\n",
+                "crates/c/tests/café.out": "old: y\n",
+            },
+            {
+                "crates/c/tests/a b.err": "new: x\n",
+                "crates/c/tests/café.out": "new: y\n",
+            },
+            [("old: ", "new: ")],
+        )
+        self.assertEqual(ok_status, 0)
+        self.assertEqual(ok_lines, ["golden_diff: 2 files, 2 changed lines, 0 problems"])
+
+        sep_path = "crates/c/tests/a\u2028b.err"
+        quote_path = 'crates/c/tests/a"b.err'
+        cr_path = "crates/c/tests/a\rb.err"
+        lf_path = "crates/c/tests/a\nb.err"
+        crlf_path = "crates/c/tests/crlf.out"
+        bad_status, bad_lines = self.run_in(
+            {
+                sep_path: "old\n",
+                quote_path: "old\n",
+                cr_path: "old\n",
+                lf_path: "same\n",
+                crlf_path: "old\r\n",
+            },
+            {
+                sep_path: "unrelated\n",
+                quote_path: "unrelated\n",
+                cr_path: "unrelated\n",
+                lf_path: "same\n",
+                crlf_path: "new\n",
+            },
+            [("old", "new")],
+        )
+        self.assertEqual(bad_status, 1)
+        self.assertIn(f"{sep_path}: 'old' became 'unrelated'", bad_lines)
+        self.assertIn(f"{quote_path}: 'old' became 'unrelated'", bad_lines)
+        self.assertIn(f"{cr_path}: 'old' became 'unrelated'", bad_lines)
+        self.assertIn(f"{crlf_path}: 'old\\r' became 'new'", bad_lines)
+        self.assertEqual(bad_lines[-1], "golden_diff: 4 files, 4 changed lines, 4 problems")
 
 
 if __name__ == "__main__":

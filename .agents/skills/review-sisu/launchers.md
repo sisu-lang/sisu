@@ -36,13 +36,15 @@ short name (such as `neon`) in `agy`.
 
 For a model that agy (Antigravity CLI) serves, such as `gemini-4-neon-medium`.
 The model name holds the effort, so the launch has no `--effort`. The
-reviewer runs in agy's terminal sandbox, with `RUN` as its workspace.
+reviewer runs in agy's terminal sandbox, with `RUN` as its workspace. Put
+`RUN` under `${TMPDIR:-/tmp}`, outside `~/.gemini/antigravity-cli/brain/<id>/`,
+so another `agy` conversation can write `RUN/<stem>.md`.
 
 `review_round.py prepare` writes `RUN/agy-settings.json` on every round. Each
 `read_file` rule mounts its directory read-only, and `write_file(RUN)` makes
 `RUN` writable. The generated file allows the main checkout (so worktree git works) and every
 skill directory in the brief. It also allows every `sisu` build in `RUN/bin`,
-the safe read commands, and `mcp(GitHits/*)`. It denies writes to the main
+the safe read commands (including `rtk` rewrites), and `mcp(GitHits/*)`. It denies writes to the main
 checkout.
 
 Launch it through `review_round.py run-agy`:
@@ -87,7 +89,7 @@ cd RUN/outside-scratch && kiro-cli chat --no-interactive --trust-all-tools --mod
 
 ## copilot
 
-For a model that copilot serves, such as `gpt-6.1-sol`. Start the call with
+For a model that copilot serves, such as `gpt-6.1-sol` or `gpt-6.3-astra`. Start the call with
 `copilot`, because the permission rule matches that word:
 
 ```
@@ -95,6 +97,7 @@ copilot -p "Read RUN/brief.md and follow it. Your scratch directory is RUN/outsi
 ```
 
 Add one more `--add-dir` for the directory of each skill in the brief.
+`gpt-6.3-astra` works with `--model gpt-6.3-astra --reasoning-effort medium` even when `copilot help config` does not list it.
 
 ## codex
 

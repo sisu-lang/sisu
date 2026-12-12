@@ -27,7 +27,7 @@ For the final diff of a branch, also follow [final-diff.md](final-diff.md).
 ### 1. Set up
 
 1. The repository root is `git rev-parse --show-toplevel` in the checkout that holds the target, which may be a worktree.
-2. `mktemp -d "<scratch>/sisu-review-<name>-XXXX"` makes the run directory, `RUN`. `<scratch>` is the session's scratchpad directory. When the harness gives none, it is `${TMPDIR:-/tmp}`. `$TMPDIR` changes with the sandbox mode. So a sandboxed reviewer cannot write in a directory that an unsandboxed call made under `/tmp`. Then `mkdir RUN/opus-scratch RUN/outside-scratch` makes the reviewers' scratch directories, and `mkdir RUN/probes` makes the directory that keeps the probe programs of every round. `<name>` says what is under review, such as `m8p5-task3` or `attributes-final`. Prompts and reports stay there, outside the repository. Shell variables do not survive between tool calls, so write `RUN` as a literal path.
+2. `mktemp -d "<scratch>/sisu-review-<name>-XXXX"` makes the run directory, `RUN`. `<scratch>` is the session's scratchpad directory. When the harness gives none, it is `${TMPDIR:-/tmp}`. For an `agy` review, always use `${TMPDIR:-/tmp}`, outside `~/.gemini/antigravity-cli/brain/<id>/`, so an outside `agy` reviewer can write `RUN/<stem>.md`. `$TMPDIR` changes with the sandbox mode. So a sandboxed reviewer cannot write in a directory that an unsandboxed call made under `/tmp`. Then `mkdir RUN/opus-scratch RUN/outside-scratch` makes the reviewers' scratch directories, and `mkdir RUN/probes` makes the directory that keeps the probe programs of every round. `<name>` says what is under review, such as `m8p5-task3` or `attributes-final`. Prompts and reports stay there, outside the repository. Shell variables do not survive between tool calls, so write `RUN` as a literal path.
 3. Delete the build directories that have not changed for a day, because a run that never reaches section 6 (Report) keeps its builds: `find <scratch>/sisu-review-*/ -mindepth 1 -maxdepth 1 -type d ! -name probes -mtime +0 -exec rm -rf {} +`.
 4. Run `git fetch origin` before every review: the brief and its script come from `origin/main`, so a branch that started before a change to the criteria gets the current ones.
 5. For the final diff of a branch, do the steps of [final-diff.md](final-diff.md) (Before the launch).
@@ -39,6 +39,8 @@ does not say, such as a task's done condition, a risk, a question to
 answer, or earlier rulings. List the deferred findings and open issues
 that the target touches, so that no reviewer reports them again. Do not
 summarize the target; the reviewer reads it.
+
+Before round 1 on a steering or skill diff, search `AGENTS.md`, `CODING_STANDARDS.md`, and `.agents/skills/`. Check every changed rule subject, status keyword (`BLOCKED`, `DONE_WITH_CONCERNS`), and build-tier constant. List every reconciled rule in the commit message or pull request body (`CODING_STANDARDS.md`, Reviewing). Repeat that list in `RUN/focus.md` when helpful.
 
 Then let `review_round.py` do the fixed steps, for every kind. `<skill base>` is the directory of this file. Run it with the sandbox off, because it runs `git fetch`. Write `RUN` and each file path as an absolute path. Write `<target>` just after `RUN`:
 

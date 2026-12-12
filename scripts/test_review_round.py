@@ -358,6 +358,14 @@ class ReviewRound(unittest.TestCase):
         self.assertIn("read_file(/opt/s2)", allow)
         self.assertEqual(allow.count("read_file(/opt/s1)"), 1)
         self.assertIn(f"write_file({run_abs})", allow)
+        for cmd in (
+            "command(rtk git -C)",
+            "command(rtk rg)",
+            "command(rtk ls)",
+            "command(rtk read)",
+        ):
+            self.assertIn(cmd, allow)
+        self.assertNotIn("command(rtk bypass)", allow)
         bin_rules = [entry for entry in allow if entry.startswith(f"command({run_abs / 'bin'}")]
         self.assertEqual(
             bin_rules,

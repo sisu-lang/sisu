@@ -1093,6 +1093,16 @@ class RemovedTests(unittest.TestCase):
             removed = diff_brief.removed_tests(self.repo, base, head)
         self.assertEqual(removed, ["tests/ä.in:2: gone", "crates/sisuc/tests/ä.rs: deleted"])
 
+    def test_removed_tests_should_strip_trailing_tab_on_paths_with_spaces(self) -> None:
+        # git adds a trailing tab on `--- a/...` and `+++ b/...` headers when a path has a space.
+        self.write({"scripts/test_with space.py": "# old comment\ndef test_a(): pass\n"})
+        base = self.commit("space path")
+        self.write({"scripts/test_with space.py": "def test_b(): pass\n"})
+        head = self.commit("space path edit")
+        with mock.patch.dict(os.environ, ENV, clear=True):
+            removed = diff_brief.removed_tests(self.repo, base, head)
+        self.assertEqual(removed, ["scripts/test_with space.py:2: def test_a(): pass"])
+
     def test_a_diff_brief_should_list_removed_tests_and_prebuilt_sisu(self) -> None:
         run_dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, run_dir)

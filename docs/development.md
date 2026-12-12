@@ -97,10 +97,12 @@ changes a file that the test reads. CI's lint job skips that hook, because its
 test job runs the test.
 
 CI runs the `Test` job in two parts, `Test (part 1 of 2)` and `Test (part 2 of 2)`.
-Each part runs half of the tests (`--partition slice:<part>/2`). The `Test`
-check, which the branch ruleset requires, passes only when both parts pass: a
-part that fails, is cancelled or does not start fails it. The test-name check and
-the filter check give the same result in each part, so only part 1 runs them.
+Each part runs half of the tests (`--partition slice:<part>/2`). A pull request
+whose diff touches only tooling or non-tested docs skips both parts
+(`scripts/ci_needs_test.py`). Otherwise the `Test` check, which the branch
+ruleset requires, passes only when both parts pass. A part that fails, is
+cancelled or does not start fails it. The test-name check and the filter check
+give the same result in each part, so only part 1 runs them.
 
 After the tests pass, `make test` checks each `test(...)` leaf of a filter in
 `.config/nextest.toml`, and CI does the same. A leaf that matches no test, such
