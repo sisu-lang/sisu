@@ -3080,4 +3080,67 @@ mod tests {
         // THEN it returns `None` instead of keeping an unnormalized concrete `Assoc`
         assert_eq!(normalize_open_noting(&all, no_has_item, &mut stuck), None);
     }
+
+    #[test]
+    fn normalize_open_noting_should_keep_assoc_with_concrete_base_and_open_interface_arg() {
+        // GIVEN a conformance `A: Has<i64>` and an `Assoc` with concrete base `A` and open arg `?n`
+        let mut all = Conformances::default();
+        let concrete_a = structure(0, &[]);
+        all.add(
+            InterfaceId(0),
+            Conformance {
+                type_params: 0,
+                target: concrete_a,
+                args: TypeArgs::intern(&[Type::I64]),
+                methods: Vec::new(),
+                assoc: vec![Some(Type::I64)],
+                bounds: Vec::new(),
+            },
+        );
+        let open_infer = crate::check::test_infer_type(0);
+        let assoc = Type::intern(TypeKind::Assoc(
+            concrete_a,
+            InterfaceId(0),
+            TypeArgs::intern(&[open_infer]),
+            0,
+        ));
+        let mut stuck = Vec::new();
+
+        // WHEN `normalize_open_noting` and `normalize_failing` walk `Assoc(A, Has, [?n], 0)`
+        // THEN `normalize_open_noting` keeps it and `normalize_failing` returns `None`
+        assert_eq!(normalize_open_noting(&all, assoc, &mut stuck), Some(assoc));
+        assert_eq!(stuck, Vec::new());
+        assert_eq!(normalize_failing(&all, assoc, None, &mut stuck), None);
+        assert_eq!(stuck, Vec::new());
+    }
+
+    #[test]
+    fn normalize_open_noting_should_keep_builtin_base_assoc_with_open_interface_arg() {
+        // GIVEN an empty conformance map and `Assoc` types on built-in `i64`
+        let all = Conformances::default();
+        let open_infer = crate::check::test_infer_type(0);
+        let open_assoc = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            InterfaceId(0),
+            TypeArgs::intern(&[open_infer]),
+            0,
+        ));
+        let closed_assoc = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            InterfaceId(0),
+            TypeArgs::intern(&[Type::I64]),
+            0,
+        ));
+        let mut stuck = Vec::new();
+
+        // WHEN `normalize_open_noting` walks both associated types
+        // THEN it keeps the open one and returns `None` for the closed one
+        assert_eq!(
+            normalize_open_noting(&all, open_assoc, &mut stuck),
+            Some(open_assoc)
+        );
+        assert_eq!(stuck, Vec::new());
+        assert_eq!(normalize_open_noting(&all, closed_assoc, &mut stuck), None);
+        assert_eq!(stuck, Vec::new());
+    }
 }

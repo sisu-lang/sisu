@@ -46,6 +46,8 @@ thread_local! {
     pub(super) static REQUIRED_JOINS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many non-cached node visits `merge_skeleton`, `any_seed_key`, and `fill_clash` make.
     pub(super) static MERGE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many nodes `put_back` and `put_back_many` have visited, on this thread.
+    pub(super) static PUT_BACK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The candidate of a join that took the fewest wraps so far, with that number.
@@ -2057,6 +2059,8 @@ pub(super) fn put_back(
     if value.is_none() {
         return true;
     }
+    #[cfg(test)]
+    PUT_BACK_STEPS.set(PUT_BACK_STEPS.get() + 1);
     if !(all || e.span.start() <= at.start() && at.end() <= e.span.end()) {
         return false;
     }

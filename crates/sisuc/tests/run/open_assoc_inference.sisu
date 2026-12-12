@@ -1,0 +1,188 @@
+// GIVEN generic calls, field reads, enum patterns, and open joins with open associated types
+// WHEN each open local settles later in the body
+// THEN the compiled program prints every expected value
+interface Has<U> {
+    type Item
+    fn item(self) -> Self.Item
+}
+
+interface HasSingle {
+    type Item
+}
+
+interface Has2<U, V> {}
+
+struct A: Has<i64?> {
+    type Item = i64
+    fn item(self) -> i64 { 1 }
+}
+
+extend A: Has<u8> {
+    type Item = i64
+    fn item(self) -> i64 { 42 }
+}
+
+extend A: Has<i64> {
+    type Item = string
+    fn item(self) -> string { "wrong" }
+}
+
+extend A: Has2<i64?, string?> {}
+
+struct B: Has<string?> {
+    type Item = i64
+    fn item(self) -> i64 { 2 }
+}
+
+struct Wrap<U> {
+    _v: U
+}
+
+extend Wrap<i64?>: HasSingle {
+    type Item = i64
+}
+
+struct Pair<X, Y> {
+    _a: X
+    b: Y
+}
+
+struct Box<V> {
+    v: V
+}
+
+struct Guard<T: Has<U>, U> {
+    _a: T
+    v: U
+}
+
+type GA<U> = Guard<A, U>
+
+struct Boxed<T: Has<U>, U> {
+    _a: T
+    _b: U
+    c: T.Item
+}
+
+struct BoxedSingle<T: HasSingle> {
+    _a: T
+    c: T.Item
+}
+
+struct BoxedOpt<T: Has<U>, U> {
+    _a: T
+    _b: U
+    c: T.Item?
+}
+
+enum Tagged<T: Has<U>, U> {
+    One(T, U, T.Item)
+}
+
+enum TaggedFirst<T: Has<U>, U> {
+    One(T.Item, T, U)
+}
+
+fn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Item> {
+    Pair(_a: a, b: a.item())
+}
+
+fn make_pair_rev<U, T: Has<U>>(_b: U, a: T) -> Pair<T, T.Item> {
+    Pair(_a: a, b: a.item())
+}
+
+fn get_item<T: Has<U>, U>(a: T, _b: U) -> T.Item {
+    a.item()
+}
+
+fn mk_box<T: Has<U>, U>(_a: T, v: U) -> Box<U> {
+    Box(v: v)
+}
+
+fn mk_pair2<T: Has2<U, V>, U, V>(_t: T, a: U, b: V) -> Pair<U, V> {
+    Pair(_a: a, b: b)
+}
+
+fn take<T: Has<U>, U>(_a: T, _b: U, c: T.Item) -> T.Item {
+    c
+}
+
+fn main() {
+    let n1 = None
+    let p1 = make_pair(A(), n1)
+    let _k1: i64? = n1
+    print(p1.b) // 1
+
+    let n2 = None
+    let p2 = make_pair_rev(n2, A())
+    let _k2: i64? = n2
+    print(p2.b) // 1
+
+    let n3 = None
+    let b3 = Boxed(_a: A(), _b: n3, c: 42)
+    let c3 = b3.c
+    let _k3: i64? = n3
+    print(c3) // 42
+
+    let n4 = None
+    let b4 = BoxedSingle(_a: Wrap(_v: n4), c: 55)
+    let c4 = b4.c
+    let _k4: i64? = n4
+    print(c4) // 55
+
+    let n5 = None
+    let b5 = BoxedOpt(_a: A(), _b: n5, c: 33)
+    let c5 = b5.c
+    let _k5: i64? = n5
+    print(c5 ?? 0) // 33
+
+    let n6 = None
+    let t6 = Tagged.One(A(), n6, 66)
+    let v6 = match t6 {
+        Tagged.One(_, _, c) => c
+    }
+    let _k6: i64? = n6
+    print(v6) // 66
+
+    let n7 = None
+    let t7 = TaggedFirst.One(77, A(), n7)
+    let v7 = match t7 {
+        TaggedFirst.One(c, _, _) => c
+    }
+    let _k7: i64? = n7
+    print(v7) // 77
+
+    let n8 = 1
+    let x8 = get_item(A(), n8)
+    let _u8: u8 = n8
+    print(x8 + 1) // 43
+
+    let n9 = None
+    let xs9 = [mk_box(A(), 1), Box(v: n9)]
+    let _k9: i64? = n9
+    print(xs9[0].v ?? 0) // 1
+
+    let n10 = None
+    let xs10 = [GA(_a: A(), v: 1), Guard(_a: A(), v: n10)]
+    let _k10: i64? = n10
+    print(xs10[0].v ?? 0) // 1
+
+    let n11a = None
+    let n11b = None
+    let xs11 = [mk_pair2(A(), 1, "hi"), Pair(_a: n11a, b: n11b)]
+    let _k11a: i64? = n11a
+    let _k11b: string? = n11b
+    print(xs11[0].b ?? "") // hi
+
+    let n12 = None
+    let x12 = take(A(), n12, take(A(), n12, take(A(), n12, 99)))
+    let _k12: i64? = n12
+    print(x12) // 99
+
+    let n13a = None
+    let n13b = None
+    let x13 = take(A(), n13a, take(B(), n13b, 88))
+    let _k13b: string? = n13b
+    let _k13a: i64? = n13a
+    print(x13) // 88
+}
