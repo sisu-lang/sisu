@@ -2127,6 +2127,10 @@ impl Table {
         ty
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the pair dispatch keeps memoization, deferral, and structural arms in one match"
+    )]
     fn unify_work_item(
         &mut self,
         (raw_left, raw_right, outer): UnifyPair,
@@ -2175,6 +2179,26 @@ impl Table {
                     }
                 }
             }
+            (
+                TypeKind::Assoc(ours, from, our_args, place),
+                TypeKind::Assoc(theirs, to, their_args, other),
+            ) if from == to && place == other => {
+                if !state.met.insert((left, right)) {
+                    return Ok(());
+                }
+                let local = self.conflict_pair(raw_left, raw_right, left, right);
+                let next = self.pick_conflict(outer, local);
+                state.work.push((ours, theirs, next));
+                if !pair_args(&mut state.work, our_args, their_args, next) {
+                    return Err(next);
+                }
+            }
+            _ if (matches!(left.kind(), TypeKind::Assoc(..)) && left.holds_infer())
+                || (matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer()) =>
+            {
+                // Defer an unresolved `Assoc` before `state.met` so retry passes re-check it.
+                state.deferred_assoc.push((left, right, outer));
+            }
             _ if !state.met.insert((left, right)) => {}
             (TypeKind::Array(ours), TypeKind::Array(theirs))
             | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
@@ -2210,23 +2234,6 @@ impl Table {
                 if !pair_args(&mut state.work, ours, theirs, next) {
                     return Err(next);
                 }
-            }
-            (
-                TypeKind::Assoc(ours, from, our_args, place),
-                TypeKind::Assoc(theirs, to, their_args, other),
-            ) if from == to && place == other => {
-                let local = self.conflict_pair(raw_left, raw_right, left, right);
-                let next = self.pick_conflict(outer, local);
-                state.work.push((ours, theirs, next));
-                if !pair_args(&mut state.work, our_args, their_args, next) {
-                    return Err(next);
-                }
-            }
-            _ if (matches!(left.kind(), TypeKind::Assoc(..)) && left.holds_infer())
-                || (matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer()) =>
-            {
-                // Defer an unresolved `Assoc` until sibling arguments bind its base.
-                state.deferred_assoc.push((left, right, outer));
             }
             _ => {
                 let local = self.conflict_pair(raw_left, raw_right, left, right);

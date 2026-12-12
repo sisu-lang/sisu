@@ -4846,7 +4846,7 @@ impl Checker<'_> {
         let with: Vec<Type> = (call.bindings.found.iter())
             .map(|&ty| self.table.resolve(listed(ty)))
             .collect();
-        let ret = self.subst(ret, &with)?;
+        let ret = self.subst_open(ret, &with)?;
         // Unify before wrap: under a required type, the result meets the whole type first, also
         // for a parameter that no argument decides, as the `T` of `none()`. A unification that
         // breaks a bound gives way to the wrap. As a guide (`whole`), the call is no conversion
