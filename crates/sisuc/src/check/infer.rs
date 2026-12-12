@@ -2086,35 +2086,141 @@ impl Table {
         normalize: &impl Fn(Type) -> Option<Type>,
     ) -> Result<(), Option<ConflictHint>> {
         let mut state = UnifyState {
-            work: vec![(left, right, None)],
-            deferred_assoc: Vec::new(),
+            work: vec![WorkItem {
+                pair: (left, right, None),
+                slot: None,
+            }],
+            deferred: Vec::new(),
+            waiting: FxHashMap::default(),
             met: FxHashSet::default(),
         };
+        let mut log_cursor = self.log.len();
         loop {
-            while let Some(pair) = state.work.pop() {
-                self.unify_work_item(pair, at, normalize, &mut state)?;
+            while let Some(item) = state.work.pop() {
+                self.unify_work_item(item, at, normalize, &mut state)?;
             }
-            if state.deferred_assoc.is_empty() {
-                return Ok(());
-            }
-            let pending = std::mem::take(&mut state.deferred_assoc);
-            let mut progressed = false;
-            for (raw_left, raw_right, outer) in pending {
-                let left = self.normalize_assoc_side(self.resolve(raw_left), normalize);
-                let right = self.normalize_assoc_side(self.resolve(raw_right), normalize);
-                if left != raw_left || right != raw_right {
-                    progressed = true;
-                }
-                state.work.push((left, right, outer));
-            }
-            if !progressed {
-                // No deferred `Assoc` resolved or normalized; fail cleanly on the first mismatch.
-                let (raw_left, raw_right, outer) = state
-                    .work
-                    .pop()
-                    .expect("deferred assoc queue should be non-empty when checking progress");
-                let local = self.conflict_pair(raw_left, raw_right, raw_left, raw_right);
+            let log_end = self.log.len();
+            self.wake_deferred_assoc(log_cursor, log_end, &mut state);
+            log_cursor = log_end;
+            if state.work.is_empty() {
+                let Some((raw_left, raw_right, outer)) =
+                    state.deferred.into_iter().flatten().next()
+                else {
+                    return Ok(());
+                };
+                let left = self.resolve(raw_left);
+                let right = self.resolve(raw_right);
+                let local = self.conflict_pair(left, right, left, right);
                 return Err(self.pick_conflict(outer, local));
+            }
+        }
+    }
+
+    /// Replays `self.log[log_cursor..log_end]` to forward waiting `Assoc` slots across unions and
+    /// bindings, then re-queues woken slots in deterministic slot order.
+    fn wake_deferred_assoc(&self, log_cursor: usize, log_end: usize, state: &mut UnifyState) {
+        let mut woken = Vec::new();
+        for index in log_cursor..log_end {
+            match self.log[index] {
+                Undo::Union { child, root, .. } => {
+                    let Some(child_set) = state.waiting.remove(&child) else {
+                        continue;
+                    };
+                    let parent_set = state.waiting.entry(root).or_default();
+                    let smaller = if child_set.len() > parent_set.len() {
+                        std::mem::replace(parent_set, child_set)
+                    } else {
+                        child_set
+                    };
+                    for idx in smaller {
+                        if !parent_set.insert(idx) && state.deferred[idx].is_some() {
+                            woken.push(idx);
+                        }
+                    }
+                }
+                Undo::Bind { root, .. } => {
+                    let Some(waiters) = state.waiting.remove(&root) else {
+                        continue;
+                    };
+                    let bound = self
+                        .sets
+                        .root(root)
+                        .bound
+                        .expect("Undo::Bind root should hold a bound type");
+                    let new_roots = if bound.holds_infer() {
+                        self.open_roots(bound)
+                    } else {
+                        Vec::new()
+                    };
+                    for idx in waiters {
+                        if state.deferred[idx].is_some() {
+                            for &nr in &new_roots {
+                                state.waiting.entry(nr).or_default().insert(idx);
+                            }
+                            woken.push(idx);
+                        }
+                    }
+                }
+                Undo::Poison { .. }
+                | Undo::Reported { .. }
+                | Undo::Done { .. }
+                | Undo::Literal { .. }
+                | Undo::Obligation { .. }
+                | Undo::Move { .. }
+                | Undo::Settled { .. }
+                | Undo::Held { .. }
+                | Undo::Open { .. }
+                | Undo::Local { .. }
+                | Undo::LocalMemo { .. }
+                | Undo::Close { .. }
+                | Undo::Touch
+                | Undo::TakeTouched(_)
+                | Undo::PushTouched(_)
+                | Undo::Owner { .. }
+                | Undo::IntUse { .. }
+                | Undo::BoundUse { .. }
+                | Undo::Conflict { .. }
+                | Undo::EarliestLiteral { .. }
+                | Undo::PendingOwner => {}
+            }
+        }
+        woken.sort_unstable();
+        woken.dedup();
+        for idx in woken.into_iter().rev() {
+            let (l, r, o) = state.deferred[idx]
+                .take()
+                .expect("woken slot should hold a deferred pair");
+            state.work.push(WorkItem {
+                pair: (self.resolve(l), self.resolve(r), o),
+                slot: Some(idx),
+            });
+        }
+    }
+
+    fn defer_assoc(
+        &self,
+        raw: (Type, Type),
+        pair: UnifyPair,
+        slot: Option<usize>,
+        state: &mut UnifyState,
+    ) {
+        let idx = if let Some(idx) = slot {
+            idx
+        } else {
+            let idx = state.deferred.len();
+            state.deferred.push(None);
+            idx
+        };
+        let (left, right, _) = pair;
+        state.deferred[idx] = Some(pair);
+        if slot.is_none() || (left, right) != raw {
+            let mut seen = FxHashSet::default();
+            for side in [left, right] {
+                if matches!(side.kind(), TypeKind::Assoc(..)) && side.holds_infer() {
+                    for root in self.open_roots_in(side, &mut seen) {
+                        state.waiting.entry(root).or_default().insert(idx);
+                    }
+                }
             }
         }
     }
@@ -2127,17 +2233,17 @@ impl Table {
             if let Some(normal) = normalize(resolved) {
                 return self.shallow(normal);
             }
+            return resolved;
         }
         ty
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the pair dispatch keeps memoization, deferral, and structural arms in one match"
-    )]
     fn unify_work_item(
         &mut self,
-        (raw_left, raw_right, outer): UnifyPair,
+        WorkItem {
+            pair: (raw_left, raw_right, outer),
+            slot,
+        }: WorkItem,
         at: Span,
         normalize: &impl Fn(Type) -> Option<Type>,
         state: &mut UnifyState,
@@ -2166,7 +2272,7 @@ impl Table {
             (TypeKind::Infer(var), _) => {
                 if !self.bind(var.0, right, at) {
                     if matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer() {
-                        state.deferred_assoc.push((left, right, outer));
+                        self.defer_assoc((raw_left, raw_right), (left, right, outer), slot, state);
                     } else {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
                         return Err(self.pick_conflict(outer, local));
@@ -2176,40 +2282,27 @@ impl Table {
             (_, TypeKind::Infer(var)) => {
                 if !self.bind(var.0, left, at) {
                     if matches!(left.kind(), TypeKind::Assoc(..)) && left.holds_infer() {
-                        state.deferred_assoc.push((left, right, outer));
+                        self.defer_assoc((raw_left, raw_right), (left, right, outer), slot, state);
                     } else {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
                         return Err(self.pick_conflict(outer, local));
                     }
                 }
             }
-            (
-                TypeKind::Assoc(ours, from, our_args, place),
-                TypeKind::Assoc(theirs, to, their_args, other),
-            ) if from == to && place == other => {
-                if !state.met.insert((left, right)) {
-                    return Ok(());
-                }
-                let local = self.conflict_pair(raw_left, raw_right, left, right);
-                let next = self.pick_conflict(outer, local);
-                state.work.push((ours, theirs, next));
-                if !pair_args(&mut state.work, our_args, their_args, next) {
-                    return Err(next);
-                }
-            }
             _ if (matches!(left.kind(), TypeKind::Assoc(..)) && left.holds_infer())
                 || (matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer()) =>
             {
-                // Defer an unresolved `Assoc` before `state.met` so retry passes re-check it.
-                state.deferred_assoc.push((left, right, outer));
+                // Defer an unresolved `Assoc` before `state.met` so root wakeups re-check it.
+                self.defer_assoc((raw_left, raw_right), (left, right, outer), slot, state);
             }
             _ if !state.met.insert((left, right)) => {}
             (TypeKind::Array(ours), TypeKind::Array(theirs))
             | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
                 let local = self.conflict_pair(raw_left, raw_right, left, right);
-                state
-                    .work
-                    .push((ours, theirs, self.pick_conflict(outer, local)));
+                state.work.push(WorkItem {
+                    pair: (ours, theirs, self.pick_conflict(outer, local)),
+                    slot: None,
+                });
             }
             (TypeKind::Class(from, ours), TypeKind::Class(to, theirs)) if from == to => {
                 let local = self.conflict_pair(raw_left, raw_right, left, right);
@@ -3028,17 +3121,23 @@ struct ConflictHint {
     ty: Type,
 }
 
-/// Queues the pairs of the arguments `ours` and `theirs`; `false` when they differ in length.
 type UnifyPair = (Type, Type, Option<ConflictHint>);
 
+struct WorkItem {
+    pair: UnifyPair,
+    slot: Option<usize>,
+}
+
 struct UnifyState {
-    work: Vec<UnifyPair>,
-    deferred_assoc: Vec<UnifyPair>,
+    work: Vec<WorkItem>,
+    deferred: Vec<Option<UnifyPair>>,
+    waiting: FxHashMap<u32, FxHashSet<usize>>,
     met: FxHashSet<(Type, Type)>,
 }
 
+/// Queues the pairs of the arguments `ours` and `theirs`; `false` when they differ in length.
 fn pair_args(
-    work: &mut Vec<(Type, Type, Option<ConflictHint>)>,
+    work: &mut Vec<WorkItem>,
     ours: TypeArgs,
     theirs: TypeArgs,
     outer: Option<ConflictHint>,
@@ -3048,7 +3147,10 @@ fn pair_args(
         ours.iter()
             .copied()
             .zip(theirs.iter().copied())
-            .map(|(a, b)| (a, b, outer)),
+            .map(|(a, b)| WorkItem {
+                pair: (a, b, outer),
+                slot: None,
+            }),
     );
     ours.len() == theirs.len()
 }
@@ -6337,10 +6439,12 @@ mod tests {
                 .is_ok()
         );
 
-        // WHEN two open `Assoc` types share interface and index, their bases unify; mismatched
-        // interface or index fails
+        // WHEN two open `Assoc` types meet without a non-`Assoc` binding, bare unification fails;
+        // a sibling non-`Assoc` slot unions the bases and wakes the deferred `Assoc` pair
         let a = table.fresh(Kind::Any, at(1));
         let b = table.fresh(Kind::Any, at(2));
+        let two_id = tir::StructId(1);
+        let two = |x, y| Type::intern(TypeKind::Struct(two_id, TypeArgs::intern(&[x, y])));
         let assoc_a = Type::intern(TypeKind::Assoc(a, i0, TypeArgs::NONE, 0));
         let assoc_b = Type::intern(TypeKind::Assoc(b, i0, TypeArgs::NONE, 0));
         let assoc_other_iface = Type::intern(TypeKind::Assoc(b, i1, TypeArgs::NONE, 0));
@@ -6358,9 +6462,16 @@ mod tests {
         assert!(
             table
                 .unify_use_normalizing(assoc_a, assoc_b, at(5), |_| None)
+                .is_err()
+        );
+        assert_ne!(table.resolve(a), table.resolve(b));
+        assert!(
+            table
+                .unify_use_normalizing(two(a, assoc_a), two(b, assoc_b), at(6), |_| None)
                 .is_ok()
         );
         assert_eq!(table.resolve(a), table.resolve(b));
+        assert_eq!(table.resolve(assoc_a), table.resolve(assoc_b));
 
         // WHEN a bound infer variable meets a non-`Assoc` compound open type
         // THEN `unify_use_normalizing` fails directly with `UseConflict` instead of deferring
@@ -6552,48 +6663,48 @@ mod tests {
         let mut table = Table::default();
         let t = table.fresh(Kind::Any, at(0));
         let norm_a_str = |ty: Type| (ty == assoc(a_ty, i0)).then_some(Type::STRING);
-        assert!(
-            table
-                .unify_use_normalizing(
-                    two(t, assoc(t, i0)),
-                    two(a_ty, Type::STRING),
-                    at(1),
-                    norm_a_str
-                )
-                .is_ok()
+        let fwd = table.unify_use_normalizing(
+            two(t, assoc(t, i0)),
+            two(a_ty, Type::STRING),
+            at(1),
+            norm_a_str,
         );
+        assert!(fwd.is_ok());
         assert_eq!(table.resolve(t), a_ty);
 
         // Single-projection reversed, unchanged.
         let mut table = Table::default();
         let t = table.fresh(Kind::Any, at(10));
-        assert!(
-            table
-                .unify_use_normalizing(
-                    two(assoc(t, i0), t),
-                    two(Type::STRING, a_ty),
-                    at(11),
-                    norm_a_str
-                )
-                .is_ok()
+        let rev = table.unify_use_normalizing(
+            two(assoc(t, i0), t),
+            two(Type::STRING, a_ty),
+            at(11),
+            norm_a_str,
         );
+        assert!(rev.is_ok());
         assert_eq!(table.resolve(t), a_ty);
 
-        // Duplicate matching-head assoc pair stays memoized, unchanged.
+        // Bare duplicate matching-head `Assoc` pairs fail; a sibling base slot wakes both.
         let mut table = Table::default();
         let t = table.fresh(Kind::Any, at(20));
         let u = table.fresh(Kind::Any, at(21));
-        assert!(
-            table
-                .unify_use_normalizing(
-                    two(assoc(t, i0), assoc(t, i0)),
-                    two(assoc(u, i0), assoc(u, i0)),
-                    at(22),
-                    |_| None,
-                )
-                .is_ok()
+        let bare = table.unify_use_normalizing(
+            two(assoc(t, i0), assoc(t, i0)),
+            two(assoc(u, i0), assoc(u, i0)),
+            at(22),
+            |_| None,
         );
+        assert!(bare.is_err());
+        assert_ne!(table.resolve(t), table.resolve(u));
+        let with_base = table.unify_use_normalizing(
+            triple(t, assoc(t, i0), assoc(t, i0)),
+            triple(u, assoc(u, i0), assoc(u, i0)),
+            at(23),
+            |_| None,
+        );
+        assert!(with_base.is_ok());
         assert_eq!(table.resolve(t), table.resolve(u));
+        assert_eq!(table.resolve(assoc(t, i0)), table.resolve(assoc(u, i0)));
 
         // Bound different-head assoc mismatch and match, unchanged.
         let mut table = Table::default();
@@ -6790,5 +6901,242 @@ mod tests {
             m40,
             m60,
         );
+    }
+
+    #[test]
+    fn unify_use_should_resolve_reversed_open_assoc_pairs() {
+        // Reversed slot order pops `(?a, ?b)` before `(?a.Item, ?b.Item)` so `normalize_assoc_side`
+        // must return `resolved` when `normalize` returns `None`.
+        let rev_id = tir::StructId(0);
+        let i0 = tir::InterfaceId(0);
+        let rev = |b, a| Type::intern(TypeKind::Struct(rev_id, TypeArgs::intern(&[b, a])));
+        let assoc = |base| Type::intern(TypeKind::Assoc(base, i0, TypeArgs::NONE, 0));
+        let param_u = Type::intern(TypeKind::Param(Symbol::intern("U"), 0));
+
+        let mut table = Table::default();
+        let t = table.fresh(Kind::Any, at(0));
+        assert!(
+            table
+                .unify_use(rev(assoc(t), t), rev(assoc(param_u), param_u), at(1))
+                .is_ok()
+        );
+        assert_eq!(table.resolve(t), param_u);
+
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(10));
+        let b = table.fresh(Kind::Any, at(11));
+        assert!(
+            table
+                .unify_use(rev(assoc(a), a), rev(assoc(b), b), at(12))
+                .is_ok()
+        );
+        assert_eq!(table.resolve(a), table.resolve(b));
+        assert_eq!(table.resolve(assoc(a)), table.resolve(assoc(b)));
+    }
+
+    #[test]
+    fn unify_use_normalizing_should_forward_open_roots_on_multi_root_same_batch_bind() {
+        // Pass 1 binds `?r = i64` first and `?t = Box<?u>` second in the same log batch while
+        // slot 0 waits on both `?t` and `?r`; `?u` must still receive slot 0 for pass 2.
+        let tuple_id = tir::StructId(0);
+        let box_id = tir::StructId(1);
+        let a_ty = Type::intern(TypeKind::Struct(tir::StructId(2), TypeArgs::NONE));
+        let d_ty = Type::intern(TypeKind::Struct(tir::StructId(3), TypeArgs::NONE));
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let tuple = |xs: &[Type]| Type::intern(TypeKind::Struct(tuple_id, TypeArgs::intern(xs)));
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let assoc_param =
+            |base, arg| Type::intern(TypeKind::Assoc(base, i0, TypeArgs::intern(&[arg]), 0));
+        let assoc1 = |base| Type::intern(TypeKind::Assoc(base, i1, TypeArgs::NONE, 0));
+
+        for (target, want_ok) in [(Type::STRING, true), (Type::BOOL, false)] {
+            let mut table = Table::default();
+            let t = table.fresh(Kind::Any, at(0));
+            let r = table.fresh(Kind::Any, at(1));
+            let u = table.fresh(Kind::Any, at(2));
+            let d = table.fresh(Kind::Any, at(3));
+            // LIFO pops right-to-left: defer slot 0 (`?t`, `?r`), defer slot 1 (`?d`), then bind
+            // `?r = i64`, `?t = Box<?u>`, and `?d = D` in one pass.
+            let left = tuple(&[d, t, r, assoc1(d), assoc_param(t, r)]);
+            let right = tuple(&[d_ty, boxed(u), Type::I64, boxed(u), target]);
+            let norm = |ty: Type| {
+                if ty == assoc1(d_ty) {
+                    Some(boxed(a_ty))
+                } else if ty == assoc_param(boxed(a_ty), Type::I64) {
+                    Some(Type::STRING)
+                } else {
+                    None
+                }
+            };
+            let res = table.unify_use_normalizing(left, right, at(10), norm);
+            assert_eq!(res.is_ok(), want_ok);
+            if want_ok {
+                assert_eq!(table.resolve(u), a_ty);
+                assert_eq!(table.resolve(t), boxed(a_ty));
+                assert_eq!(table.resolve(r), Type::I64);
+            }
+        }
+    }
+
+    #[test]
+    fn unify_use_normalizing_should_reregister_when_assoc_normalizes_to_second_assoc() {
+        // When an `Assoc` normalizes to a second open `Assoc(?u, I1)`, `defer_assoc` must
+        // register the reused slot on `?u` because `(left, right) != raw`.
+        let tuple_id = tir::StructId(0);
+        let box_id = tir::StructId(1);
+        let a_ty = Type::intern(TypeKind::Struct(tir::StructId(2), TypeArgs::NONE));
+        let b_ty = Type::intern(TypeKind::Struct(tir::StructId(3), TypeArgs::NONE));
+        let d_ty = Type::intern(TypeKind::Struct(tir::StructId(4), TypeArgs::NONE));
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let tuple = |xs: &[Type]| Type::intern(TypeKind::Struct(tuple_id, TypeArgs::intern(xs)));
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let assoc0 = |base| Type::intern(TypeKind::Assoc(base, i0, TypeArgs::NONE, 0));
+        let assoc1 = |base| Type::intern(TypeKind::Assoc(base, i1, TypeArgs::NONE, 0));
+
+        for (target, want_ok) in [(Type::STRING, true), (Type::BOOL, false)] {
+            let mut table = Table::default();
+            let t = table.fresh(Kind::Any, at(0));
+            let u = table.fresh(Kind::Any, at(1));
+            let d = table.fresh(Kind::Any, at(2));
+            let left = tuple(&[d, t, assoc1(d), assoc0(t)]);
+            let right = tuple(&[d_ty, a_ty, boxed(u), target]);
+            let norm = |ty: Type| {
+                if ty == assoc0(a_ty) {
+                    Some(assoc1(u))
+                } else if ty == assoc1(d_ty) {
+                    Some(boxed(b_ty))
+                } else if ty == assoc1(b_ty) {
+                    Some(Type::STRING)
+                } else {
+                    None
+                }
+            };
+            let res = table.unify_use_normalizing(left, right, at(10), norm);
+            assert_eq!(res.is_ok(), want_ok);
+            if want_ok {
+                assert_eq!(table.resolve(u), b_ty);
+            }
+        }
+    }
+
+    #[test]
+    fn unify_use_normalizing_should_merge_waiters_across_union_sizes_and_chains() {
+        // Union a smaller-rank variable with two waiters into a larger-rank variable with zero
+        // waiters so `child_set.len() > parent_set.len()`, and chain unions before binding.
+        let tuple_id = tir::StructId(0);
+        let a_ty = Type::intern(TypeKind::Struct(tir::StructId(1), TypeArgs::NONE));
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let tuple = |xs: &[Type]| Type::intern(TypeKind::Struct(tuple_id, TypeArgs::intern(xs)));
+        let assoc = |base, iface| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+
+        let mut table = Table::default();
+        let child = table.fresh(Kind::Any, at(0));
+        let parent = table.fresh(Kind::Any, at(1));
+        let pad = table.fresh(Kind::Any, at(2));
+        // Grow `parent` to size 2 so `union(child, parent)` keeps `parent` as root.
+        assert!(table.unify(parent, pad).is_some());
+        let int_var = table.fresh(Kind::Int, at(3));
+        // LIFO pops right-to-left: defer two `Assoc(child, ..)` slots (including `Kind::Int`),
+        // union `child` into `parent`, then bind `parent = A`.
+        let left = tuple(&[parent, child, int_var, assoc(child, i0)]);
+        let right = tuple(&[a_ty, parent, assoc(child, i1), Type::STRING]);
+        let norm = |ty: Type| {
+            if ty == assoc(a_ty, i0) {
+                Some(Type::STRING)
+            } else if ty == assoc(a_ty, i1) {
+                Some(Type::I64)
+            } else {
+                None
+            }
+        };
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(10), norm)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(child), a_ty);
+        assert_eq!(table.resolve(int_var), Type::I64);
+
+        // Chained union `?x -> ?y -> ?z` followed by `?z = A` in one pass wakes `?x.Item`.
+        let mut table = Table::default();
+        let x = table.fresh(Kind::Any, at(20));
+        let y = table.fresh(Kind::Any, at(21));
+        let z = table.fresh(Kind::Any, at(22));
+        let left = tuple(&[z, y, x, assoc(x, i0)]);
+        let right = tuple(&[a_ty, z, y, Type::STRING]);
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(30), norm)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(x), a_ty);
+    }
+
+    #[test]
+    fn unify_use_normalizing_should_ignore_settled_tombstones_on_bind_and_union() {
+        // Slot 0 settles in pass 2 while pass 2 binds or unions another root that lists slot 0.
+        // This covers both tombstone checks (`deferred[idx].is_none()`).
+        let tuple_id = tir::StructId(0);
+        let box_id = tir::StructId(1);
+        let two_id = tir::StructId(2);
+        let a_ty = Type::intern(TypeKind::Struct(tir::StructId(3), TypeArgs::NONE));
+        let d_ty = Type::intern(TypeKind::Struct(tir::StructId(4), TypeArgs::NONE));
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let tuple = |xs: &[Type]| Type::intern(TypeKind::Struct(tuple_id, TypeArgs::intern(xs)));
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let two = |x, y| Type::intern(TypeKind::Struct(two_id, TypeArgs::intern(&[x, y])));
+        let assoc_args = |base, args: &[Type]| {
+            Type::intern(TypeKind::Assoc(base, i0, TypeArgs::intern(args), 0))
+        };
+        let assoc1 = |base| Type::intern(TypeKind::Assoc(base, i1, TypeArgs::NONE, 0));
+
+        // Tombstone on `Undo::Bind`: slot 0 settles via `?base = A`, then slot 1 binds `?arg`.
+        let mut table = Table::default();
+        let base = table.fresh(Kind::Any, at(0));
+        let arg = table.fresh(Kind::Any, at(1));
+        let trigger = table.fresh(Kind::Any, at(2));
+        let left = tuple(&[trigger, base, assoc1(trigger), assoc_args(base, &[arg])]);
+        let right = tuple(&[d_ty, a_ty, boxed(arg), Type::STRING]);
+        let norm_bind = |ty: Type| match ty.kind() {
+            TypeKind::Assoc(b, iface, _, 0) if b == a_ty && iface == i0 => Some(Type::STRING),
+            TypeKind::Assoc(b, iface, _, 0) if b == d_ty && iface == i1 => Some(boxed(Type::I64)),
+            _ => None,
+        };
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(10), norm_bind)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(arg), Type::I64);
+
+        // Tombstone on `Undo::Union`: slot 0 settles via `?base = A`, then slot 1 unions `?lhs`
+        // and `?rhs`, which both still hold tombstoned slot 0 in `waiting`.
+        let mut table = Table::default();
+        let base = table.fresh(Kind::Any, at(20));
+        let lhs = table.fresh(Kind::Any, at(21));
+        let rhs = table.fresh(Kind::Any, at(22));
+        let trigger = table.fresh(Kind::Any, at(23));
+        let left = tuple(&[
+            trigger,
+            base,
+            assoc1(trigger),
+            assoc_args(base, &[lhs, rhs]),
+        ]);
+        let right = tuple(&[d_ty, a_ty, two(lhs, rhs), Type::STRING]);
+        let norm_union = |ty: Type| match ty.kind() {
+            TypeKind::Assoc(b, iface, _, 0) if b == a_ty && iface == i0 => Some(Type::STRING),
+            TypeKind::Assoc(b, iface, _, 0) if b == d_ty && iface == i1 => Some(two(lhs, lhs)),
+            _ => None,
+        };
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(30), norm_union)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(lhs), table.resolve(rhs));
     }
 }
