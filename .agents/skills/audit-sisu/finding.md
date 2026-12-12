@@ -15,7 +15,7 @@ Ranked from worst; the report orders findings this way.
 | `leak` | An object outlives its last reference in a program with no reference cycle, at exit or while the program runs |
 | `unsound` | IR the verifier rejects, or undefined behavior on a path a Sisu program can reach, that has not yet misbehaved |
 | `slow` | Sound code with avoidable, measured cost: a redundant retain and release pair, a check `-O2` cannot remove, a missed attribute, dead code emitted; or `sisu` doing avoidable work that instruction counts show, such as a step it repeats or an allocation per token |
-| `gap` | A confusing or misplaced diagnostic, a low but clean limit, or behavior no test would notice breaking |
+| `gap` | A misleading or misplaced diagnostic on a common single-mistake shape (ADR 0054), a low but clean limit, or behavior no test would notice breaking |
 
 Signals that are not `crash`:
 

@@ -32,7 +32,7 @@ Started <date> on origin/main <sha>. Build: <path of the origin/main sisu>.
 
 ## After the merge
 
-- <deferred finding or diagnostic issue>: <runnable repro>.
+- <user-approved deferred finding>: <runnable repro>.
 
 ## Events
 

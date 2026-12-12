@@ -13,6 +13,8 @@ Before you close, comment with the command and its output (`docs/agents/issue-tr
 
 To close an issue as intended, replace its triage label with `wontfix`. Keep its other labels: `PUT` replaces the whole list. Then close it with `not_planned`.
 
+At Stop 1, recommend closing any `diagnostic` issue in the drop tier of `docs/adr/0054-diagnostics-focus-on-first-error-repair.md` as `wontfix`. Also recommend re-labeling any `diagnostic` issue that accepts invalid code or rejects valid code as `bug`.
+
 ## Language decisions
 
 For each issue that disagrees with documented behaviour, write the options and their costs. Post them on the issue, as in step 3.9 of [SKILL.md](SKILL.md).

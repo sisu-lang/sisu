@@ -45,6 +45,8 @@ user's words.
    3. a step or a pointer in a skill, or a line in `AGENTS.md`;
    4. a memory of the agent, for how the agent works with this user;
    5. a GitHub issue, for a defect in `sisu` or in a script.
+
+   Do not propose rules, hooks, or GitHub issues for dropped diagnostic nits (`docs/adr/0054-diagnostics-focus-on-first-error-repair.md`).
 4. **What can we leave in better shape?** Cleanups in the files that this
    work touched: a stale comment, a wrong docs line, dead code, a
    `shortcut:` comment that is now due.

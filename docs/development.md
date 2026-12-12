@@ -647,7 +647,8 @@ The fuzz target, `fuzz/fuzz_targets/front_end.rs`, feeds arbitrary bytes to
 every span and every fix edit is well formed, and that no fix shown leaves the
 source lexing or parsing worse. It also applies each safe fix
 alone and checks the result: the fix deletes no comment, removes its
-diagnostic, and keeps every diagnostic of another code. An input that checks
+diagnostic, and adds no syntax error (ADR 0054). It may remove or shift
+another diagnostic in a multi-error file. An input that checks
 clean is printed as a typed tree and compiled, without and with `--rc-checks`,
 and LLVM must verify both modules; nothing is optimized or linked. A panic, a
 stack overflow, a timeout or running out of memory is a failure. The target lives in `fuzz/`,
@@ -825,8 +826,8 @@ must pass eight properties. Each one has the name of its check:
    error. Each error is E0154, and each starts at the replaced argument. Any
    other error is a cascade, as in issue #283. The bound check runs after the
    clean check, before the builds.
-7. The single-mistake check. One injected mistake gives its errors and nothing
-   else (`GLOSSARY.md`). The generator records the places where it knows the
+7. The single-mistake check. One injected mistake reports its expected errors
+   (`GLOSSARY.md`). The generator records the places where it knows the
    errors of one edit, and picks at most one of each kind for each program. The
    checker, alone, with no build, must report these errors for a copy of the
    program with that one edit:
@@ -850,16 +851,9 @@ must pass eight properties. Each one has the name of its check:
    or at a run of `(` that ends there. The checker starts an E0033 or an E0053
    at the first parenthesis that wraps the expression. Then comes the control.
    The first two mistakes of two different functions, together, must give the
-   errors of both. So a checker that goes quiet after one error fails. An extra
-   error is a cascade (`GLOSSARY.md`). It passes when its pair `<kind> <code>`
-   is in `fuzz/known_cascades.txt`, and a pair that is not in the file fails.
-   A checker fix removes pairs. Only a new cascade that a fuzz run finds adds
-   one. The single-mistake check runs after the bound check, before the builds.
-   A fuzz run sets the variable `SISU_FUZZ_CASCADES` to a file, and the
-   single-mistake check writes there each pair of the baseline that it allows.
-   The summary of the run names each pair of the baseline that no input gave,
-   as a warning in the section "Known cascades". The warning does not change
-   the exit status. The fixed-seed tests do not warn.
+   errors of both. So a checker that goes quiet after one error fails. Extra
+   errors are allowed ([ADR 0054](adr/0054-diagnostics-focus-on-first-error-repair.md)).
+   The single-mistake check runs after the bound check, before the builds.
 8. The join-order check. The order of the members of a join does not change the
    check result. The swap reads the syntax tree of the program, which checks
    clean, and swaps the members of each join in it. The forms are:
@@ -1186,13 +1180,9 @@ resolve it first.
    E0154 at the replaced argument.
 
    For the single-mistake check, run `sisu check` on `broken.sisu`, then use
-   step 2 to decide. A new pair whose extra error follows from a guess
-   (`GLOSSARY.md`, "Cascade") is a new cascade: add it to
-   `fuzz/known_cascades.txt` with a comment line and a repro. An extra error
-   that the source states is a generator bug, an unrecorded true error. A
-   failure "misses" is a checker bug when the source states the error there,
-   because the checker went quiet. It is a generator recording bug when the
-   expected offset or site is wrong.
+   step 2 to decide. A failure "reports no error" or "misses" is a checker bug
+   when the source states the error there, because the checker went quiet. It
+   is a generator recording bug when the expected offset or site is wrong.
 4. For a generator bug, add a test in `crates/sisuc/src/generate/coverage.rs`
    that fails on it, then fix the generator. Never steer the generator around
    a compiler bug.
@@ -1800,9 +1790,9 @@ number in its series, `E` for errors and `W` for warnings.
    `DiagnosticKind::code`; a variant that reports an existing code joins that
    code's row, as `Mismatch | PatternMismatch` does. Add a `DiagnosticKind`
    variant and its arm in `From<DiagnosticKind> for Diagnostic`, with the
-   message, labels, help and fixes. A fix is safe only when applying it always
-   removes the diagnostic and leaves source that lexes and parses; every other
-   fix is an unsafe fix. An idiom fix is safe
+   message, labels, help and fixes. A fix is safe only when applying it
+   removes the diagnostic and adds no lexer or parser error (ADR 0054).
+   Every other fix is an unsafe fix. An idiom fix is safe
    only if the edited source also checks cleanly. When in doubt, it is unsafe.
    A rule need not look for comments or stray characters inside the text its
    fix deletes: `front_end::sound_fixes` makes that fix unsafe for it.

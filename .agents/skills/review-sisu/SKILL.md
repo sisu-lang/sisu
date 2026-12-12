@@ -113,7 +113,7 @@ no ruling, and its counts go into the report to the user.
 - **Reject:** with a reason that cites the target, the code, or `CODING_STANDARDS.md`.
 - **Defer:** with where it goes: a later task, a roadmap entry, or a GitHub issue per `docs/agents/issue-tracker.md`.
 
-For `Other nits:` promotion, `RUN/retro.md` lines, `diagnostic-issues.md` deferrals, and dead-code deletion proof (rule 6), see [edge-cases.md](edge-cases.md) (Ruling special cases).
+For `Other nits:` promotion, `RUN/retro.md` lines, diagnostic nits, and dead-code deletion proof (rule 6), see [edge-cases.md](edge-cases.md) (Ruling special cases).
 
 Rules for ruling:
 
@@ -127,8 +127,8 @@ Rules for ruling:
 
 ### 5. Fix and review again
 
-Fix the accepted findings in the target. Fix the class, not only the repro. For each finding, list the neighbouring cases: the same rule in each position the language allows it. `crates/sisuc/tests/form_matrix.txt` lists the known values and positions, and each new one goes there. After a change to the front end or the form matrix files (`docs/development.md`, Build and test), run `make form-matrix`. Try each case, and fix the cause so that all of them are right. Write the brief for a fix round from [fix-brief.md](fix-brief.md). A `solve-issues` batch starts from [fix-brief.md](fix-brief.md) and adds the batch rules in `solve-issues/brief.md` ("Fix round"). It asks for that list and its results. It also asks for the command and the output behind each claim about `sisu`. The executor writes each probe program to `RUN/probes/<round>/`.
-The executor compares the probes of every round with `python3 scripts/diag_diff.py --apply BASE_SISU HEAD_SISU RUN/probes`, where `BASE_SISU` is the build before the round (`--codes` when rewording many diagnostics on purpose). A panic in codegen or at run time needs a `sisu run` of the probe. A fix to code keeps `make test` passing. A fix that changes behavior adds its tests in a commit before the fix, red at the round base. A change whose tests are in `scripts/test_*.py` has no separate test commit, because the `python-tests` pre-commit hook rejects a red test.
+Fix the accepted findings in the target. Fix the class, not only the repro. For each soundness or crash finding, list the neighbouring cases: the same rule in each position the language allows it. Add a new entry to `crates/sisuc/tests/form_matrix.txt` only for a genuinely new AST or type form, not for diagnostic-only edge shapes (ADR 0054). After a change to the front end or the form matrix files (`docs/development.md`, Build and test), run `make form-matrix`. Try each case, and fix the cause so that all of them are right. Write the brief for a fix round from [fix-brief.md](fix-brief.md). A `solve-issues` batch starts from [fix-brief.md](fix-brief.md) and adds the batch rules in `solve-issues/brief.md` ("Fix round"). It asks for that list and its results. It also asks for the command and the output behind each claim about `sisu`. The executor writes each probe program to `RUN/probes/<round>/`.
+The executor compares the probes of every round with `python3 scripts/diag_diff.py --apply BASE_SISU HEAD_SISU RUN/probes`, where `BASE_SISU` is the build before the round (`--codes` when rewording many diagnostics on purpose). It checks for crashes, accept/reject regressions, and Tier 1 defects (ADR 0054). A panic in codegen or at run time needs a `sisu run` of the probe. A fix to code keeps `make test` passing. A fix that changes behavior adds its tests in a commit before the fix, red at the round base. A change whose tests are in `scripts/test_*.py` has no separate test commit, because the `python-tests` pre-commit hook rejects a red test.
 
 A large fix round of a final diff runs one more mutation test ([final-diff.md](final-diff.md), A large fix round).
 

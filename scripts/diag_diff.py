@@ -1,8 +1,8 @@
 """Compare the diagnostics of two sisu builds on every `.sisu` file under each DIR.
 
 The script prints each program whose diagnostics differ, and each program that crashes the head,
-also when the base crashes. A review uses it to show that a change accepts no program it should
-reject, adds no cascade, changes no text it should keep and crashes on no program.
+also when the base crashes. A review uses it to check that a change accepts no invalid program,
+keeps required text, and crashes on no program.
 
 A diagnostic differs when its code, position, message, labels, help, notes or fixes (their message,
 edits and safe flag) differ. With `--codes`, only the codes, positions and count count, for a change
@@ -26,7 +26,7 @@ It applies the fix alone, and the build that gave it checks the result again. Un
 program, the script prints `lost clean fix` or `lost fix` for a fix of the base, and `new fix` or
 `new broken fix` for a fix of the head. A fix is clean when it keeps the contract of
 `safe_fix_breaches` in `crates/sisuc/src/front_end.rs`: no report of a diagnostic that carries it is
-left where it was, every other code stays, and no lexer or parser error is added. A fix that is not
+left where it was, and no lexer or parser error is added (ADR 0054). A fix that is not
 clean gives the reason, or `crashed` when the build crashes on the result.
 
 It runs at most two sisu processes at once, so that it can run next to other work. `--jobs=N`
@@ -204,12 +204,11 @@ def breaks(sisu: str, source: bytes, found: list[dict[str, Any]], fix: dict[str,
     images = [at(d) for d in others]
     places = [(a["code"], a["primary"]["start"], a["primary"]["end"]) for a in after]
     left = [d["code"] for d in carriers if places.count(at(d)) > images.count(at(d))]
-    removed = minus([d["code"] for d in others], [a["code"] for a in after])
     before = reports(sisu, ["build", "--emit", "ast", "-e", source.decode()]) or []
     syntax = minus([d["code"] for d in ast], [d["code"] for d in before])
     parts = [
         f"{what} {', '.join(codes)}"
-        for what, codes in (("left", left), ("removed", removed), ("added syntax", syntax))
+        for what, codes in (("left", left), ("added syntax", syntax))
         if codes
     ]
     return "; ".join(parts)

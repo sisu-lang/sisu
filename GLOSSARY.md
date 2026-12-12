@@ -800,8 +800,9 @@ Text in a diagnostic, with no span, that says why.
 
 **Fix**:
 An edit to the source, with a message, that resolves a diagnostic. A fix is
-either safe or unsafe: a safe fix always removes the diagnostic and leaves
-source that lexes and parses, and a tool may apply it without asking. An
+either safe or unsafe: a safe fix removes the diagnostic that carries it and
+adds no lexer or parser error, and a tool may apply it without asking. It may
+remove or shift another diagnostic in a multi-error file (ADR 0054). An
 unsafe fix is applied only when the user picks it.
 _Avoid_: suggestion, quick fix, guess, certain fix
 
@@ -840,8 +841,8 @@ than one true error.
 **Injected mistake**:
 One edit that the program fuzzer makes to a valid generated program. The
 generator knows the errors that the edit must give. The single-mistake check
-of the fuzzer makes sure that the checker gives these errors and no *cascade*
-that `fuzz/known_cascades.txt` does not list.
+ensures that the checker reports each expected error, and reports both
+mistakes in two functions together (ADR 0054). Extra errors are allowed.
 
 **Inference variable**:
 A type that the checker does not know yet, which the uses of a value settle.
