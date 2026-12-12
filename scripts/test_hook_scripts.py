@@ -4,9 +4,11 @@ import contextlib
 import io
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import comment_width
 import coverage_off
@@ -407,6 +409,37 @@ class TestNames(unittest.TestCase):
     def test_a_unit_test_should_pass_without_given_when_and_then(self) -> None:
         text = "#[test]\nfn ir_should_verify() {}\n"
         self.assertEqual(run_test_names(text, path="crates/sisuc/src/check/tests/u8.rs"), (0, ""))
+
+
+class PrekConfig(unittest.TestCase):
+    @staticmethod
+    def hooks() -> dict[str, dict[str, Any]]:
+        data = tomllib.loads(
+            (Path(__file__).resolve().parent.parent / "prek.toml").read_text(encoding="utf-8")
+        )
+        return {
+            hook["id"]: hook for repo in data["repos"] for hook in repo["hooks"] if "id" in hook
+        }
+
+    def test_actionlint_hook_should_match_actions_without_filenames(self) -> None:
+        """GIVEN prek.toml WHEN reading actionlint THEN it matches actions with no filenames."""
+        hook = self.hooks()["actionlint"]
+        self.assertIsInstance(hook["pass_filenames"], bool)
+        self.assertFalse(hook["pass_filenames"])
+        self.assertRegex(".github/actions/install-llvm/action.yml", hook["files"])
+        self.assertRegex(".github/workflows/ci.yml", hook["files"])
+
+    def test_text_limits_hook_should_match_yaml_files(self) -> None:
+        """GIVEN prek.toml WHEN reading text-limits THEN its files pattern matches YAML files."""
+        pattern = self.hooks()["text-limits"]["files"]
+        for path in (
+            ".github/workflows/ci.yml",
+            ".github/actionlint.yaml",
+            "docs/development.md",
+            "scripts/text_limits.py",
+        ):
+            with self.subTest(path=path):
+                self.assertRegex(path, pattern)
 
 
 if __name__ == "__main__":

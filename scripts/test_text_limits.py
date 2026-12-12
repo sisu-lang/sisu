@@ -34,6 +34,8 @@ class SentenceTests(unittest.TestCase):
             ("a.py", f'"""{LONG}"""'),
             ("a.py", f"x = 1\n# {LONG}"),
             ("a.sh", f"# {LONG}"),
+            ("a.yml", f"# {LONG}"),
+            ("a.yaml", f"# {LONG}"),
         ]:
             with self.subTest(path=path, text=text[:6]):
                 self.assertEqual(len(found(path, text + "\n")), 1)
@@ -98,7 +100,13 @@ class SentenceTests(unittest.TestCase):
 
     def test_a_table_in_a_comment_should_not_count(self) -> None:
         row = "| " + " ".join(["a"] * 9) + " |"
-        for path, lead in [("a.rs", "///"), ("a.rs", "//"), ("a.py", "#"), ("a.sh", "#")]:
+        for path, lead in [
+            ("a.rs", "///"),
+            ("a.rs", "//"),
+            ("a.py", "#"),
+            ("a.sh", "#"),
+            ("a.yml", "#"),
+        ]:
             with self.subTest(path=path, lead=lead):
                 self.assertEqual(found(path, f"{lead} {row}\n" * 3), [])
 
@@ -195,6 +203,41 @@ class SentenceTests(unittest.TestCase):
     def test_an_unclosed_parenthesis_should_reset_at_the_next_sentence(self) -> None:
         half = " ".join(["word"] * 15)
         self.assertEqual(found("a.md", f"Note (open.\n{half}; {half}.\n"), [])
+
+    def test_yaml_inline_comments_should_be_skipped(self) -> None:
+        """GIVEN YAML lines with inline comments WHEN checked THEN text_limits skips them."""
+        half = " ".join(["word"] * 15)
+        yaml = (
+            f"uses: actions/checkout@abc # {LONG}\n"
+            f'msg: "text # {LONG}"\n'
+            f"key: val # {half}\n"
+            f"# {half}.\n"
+        )
+        self.assertEqual(found("a.yml", yaml), [])
+
+    def test_yaml_block_scalars_should_be_skipped(self) -> None:
+        """GIVEN `#` lines inside YAML block scalars WHEN checked THEN text_limits skips them."""
+        yaml = (
+            "steps:\n"
+            "  - run: |\n"
+            f"      # {LONG}\n"
+            "\n"
+            "      echo ok\n"
+            "  - name: next\n"
+            "    env:\n"
+            "      FOLDED: >-\n"
+            f"        # {LONG}\n"
+            "  - run: |2\n"
+            f"      # {LONG}\n"
+        )
+        self.assertEqual(found("a.yml", yaml), [])
+
+    def test_yaml_comment_after_block_scalar_should_fail(self) -> None:
+        """GIVEN a `#` comment after a YAML block scalar ends WHEN checked THEN it fails."""
+        yaml = f"steps:\n  - run: |\n      # {LONG}\n  # {LONG}\n"
+        got = found("a.yaml", yaml)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(":4: a sentence has 26 words", got[0])
 
 
 class WidthTests(unittest.TestCase):
@@ -401,6 +444,23 @@ class MainTests(unittest.TestCase):
         self.git("merge", "-q", "--no-ff", "--no-commit", "other")
         self.write("a.md", f"{LONG}\n\n{LONG}\n")
         self.assertEqual(self.run_main(), (0, ""))
+
+    def test_an_untracked_file_should_be_checked_under_diff(self) -> None:
+        """GIVEN an untracked file with a violation WHEN diffing HEAD THEN it fails."""
+        for path, body in (
+            ("untracked.md", f"{LONG}\n"),
+            ("untracked.py", f"# {LONG}\n"),
+            ("untracked.yml", f"# {LONG}\n"),
+        ):
+            with self.subTest(path=path):
+                self.write(path, body)
+                status, out = self.run_main(path)
+                self.assertEqual(status, 1)
+                self.assertIn(f"{path}:1: a sentence has 26 words", out)
+
+    def test_an_unchanged_tracked_file_should_still_be_skipped_under_diff(self) -> None:
+        """GIVEN a tracked file with no diff lines WHEN diffing HEAD THEN it passes."""
+        self.assertEqual(self.run_main("a.md"), (0, ""))
 
 
 if __name__ == "__main__":

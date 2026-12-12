@@ -435,14 +435,16 @@ and stops. `LOG=<file>` writes the whole output to that file, opened only once
 the run holds the lock. Use it instead of a shell redirect, which would empty a
 running log before the second run could refuse.
 
-`make test`, `make form-matrix`, `make memory-safety`, `make coverage` and `make miri` also hold
-one lock for all the worktrees of the clone. The lock is `.git/sisu-heavy-run.lock`
+`make test`, `make form-matrix`, `make memory-safety`, `make coverage`, `make miri`, `make fuzz`,
+`make fuzz-coverage`, `make fuzz-gaps`, `make bench`, `make compile-speed` and `make scaling`
+hold one lock for all the worktrees of the clone. The lock is `.git/sisu-heavy-run.lock`
 (`scripts/heavy-run.sh`). Two such runs at the same time link hundreds
 of programs at once, and then the disk stops for every other process. So a
 second run prints `heavy-run: waiting for this run to end: <command> in
 <worktree>` and waits for the first. `make mutation-test` holds its own clone lock (`.git/sisu-mutants.lock`, via
 `SISU_HEAVY_LOCK_NAME`). Two mutation runs still wait for each other, while
-faster targets run freely. A second `make mutation-test` in the same
+faster targets such as `make test` run freely. `make fuzz` and `make form-matrix` take both
+locks in sorted order (`SISU_HEAVY_EXTRA_LOCKS=sisu-mutants.lock`), so neither runs alongside `make mutation-test`. A second `make mutation-test` in the same
 worktree still fails at once. `scripts/heavy-run.sh --status` prints `free`, or
 `held:` and the run that holds the lock; the file alone does not tell, because
 its text stays after the run ends. When the lock cannot be taken (no `flock`,

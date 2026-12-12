@@ -1,6 +1,6 @@
 """Reject a changed sentence of over 25 words in a comment, a docstring or Markdown.
 
-A comment is a whole-line comment of Rust, Sisu, Python or shell.
+A comment is a whole-line comment of Rust, Sisu, Python, shell or YAML.
 
 Also reject a changed Python or shell comment or docstring line of over 100 columns.
 `CODING_STANDARDS.md` (Writing) sets the sentence limit. A sentence that a change touches counts in
@@ -45,6 +45,12 @@ NOT_PROSE = ("#", "<!--", "|")
 HUNK = re.compile(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 # Double-quoted mentions (such as a style rule naming a banned word) stay out of the check.
 QUOTED = re.compile(r'"[^"]*"')
+# A YAML block scalar header after a key or dash, such as `run: |`, `- |2-`, or `key: >+ #`.
+YAML_BLOCK_HEADER = re.compile(
+    r"^(?P<lead>(?: *)(?:- +)*?)"
+    r"(?:(?:[^#:\s\"'](?:[^:]|:(?=\S))*|\"[^\"]*\"|'[^']*'):\s+|-\s+)"
+    r"[|>](?:[+-]?(?P<digit>[1-9])?|(?P<digit2>[1-9])[+-]?)(?:\s+(?:#.*)?)?$"
+)
 BANNED_PHRASES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bblast\s+radius\b", re.IGNORECASE), 'use "impact"'),
     (re.compile(r"\bleverag(?:e[ds]?|ing)\b", re.IGNORECASE), 'use "use"'),
@@ -92,6 +98,34 @@ def python_prose(lines: list[str]) -> list[tuple[int, str]]:
     return sorted(found)
 
 
+def yaml_comments(numbered: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Return the whole-line `#` comments of YAML source, skipping block scalars."""
+    found: list[tuple[int, str]] = []
+    in_block = False
+    min_indent = 0
+    block_indent: int | None = None
+    for n, text in numbered:
+        stripped = text.lstrip(" ")
+        indent = len(text) - len(stripped)
+        if in_block:
+            if not stripped:
+                continue
+            if block_indent is None and indent > min_indent:
+                block_indent = indent
+                continue
+            if block_indent is not None and indent >= block_indent:
+                continue
+            in_block = False
+        if stripped.startswith("#"):
+            found.append((n, stripped.lstrip("#").strip()))
+        elif match := YAML_BLOCK_HEADER.match(text):
+            in_block = True
+            min_indent = len(match.group("lead"))
+            digit = match.group("digit") or match.group("digit2")
+            block_indent = min_indent + int(digit) if digit else None
+    return found
+
+
 def prose(path: str, lines: list[str]) -> list[tuple[int, str]]:
     """Each line of prose in the file, as (line number, text)."""
     # shortcut: a line in a Rust string or a shell heredoc counts as a comment when it starts with
@@ -116,6 +150,8 @@ def prose(path: str, lines: list[str]) -> list[tuple[int, str]]:
             for n, t in numbered
             if t.lstrip().startswith("#") and not t.startswith("#!")
         ]
+    if path.endswith((".yml", ".yaml")):
+        return outside_fences(yaml_comments(numbered))
     return []
 
 
@@ -265,15 +301,34 @@ def findings(path: str, lines: list[str], changed: set[int]) -> list[str]:
     return out
 
 
-def changed_lines(ref: str) -> dict[str, set[int]]:
+def repo_root() -> str:
+    """Return the top-level directory of the current Git worktree."""
+    return subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
+    ).stdout.rstrip("\n")
+
+
+def tracked_files(top: str) -> set[str]:
+    """Return the real paths of files tracked in the Git index at `top`."""
+    out = subprocess.run(
+        ["git", "-C", top, "-c", "core.quotePath=false", "ls-files", "-z", "--full-name"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    ).stdout
+    root = Path(top)
+    return {os.path.realpath(root / rel) for rel in out.split("\0") if rel}
+
+
+def changed_lines(ref: str, top: str | None = None) -> dict[str, set[int]]:
     """Return the line numbers that differ from `ref`, for the absolute path of each file.
 
     A rename counts only the lines that it changes, so Git must see the whole diff and not one
     path.
     """
-    top = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
-    ).stdout.rstrip("\n")
+    root = top or repo_root()
     # The flags hold the output in one form, whatever the user's Git settings and attributes are.
     # shortcut: Git still quotes a name with a tab or a quotation mark, so that file is not read.
     # No file here has such a name. Read `--name-status -z` if one comes.
@@ -310,7 +365,7 @@ def changed_lines(ref: str) -> dict[str, set[int]]:
             in_header = True
         elif in_header and line.startswith("+++ b/"):
             # Git ends the name with a tab when the name holds a space.
-            changed[str(Path(top) / line[6:].rstrip("\t"))] = current
+            changed[os.path.realpath(Path(root) / line[6:].rstrip("\t"))] = current
         elif hunk := HUNK.match(line):
             in_header = False
             first = int(hunk[1])
@@ -327,6 +382,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(argv)
     changed: dict[str, set[int]] = {}
+    tracked: set[str] = set()
     if not args.whole:
         # The diff of a merge holds what the other branch changed.
         merging = subprocess.run(
@@ -334,11 +390,14 @@ def main(argv: list[str]) -> int:
         )
         if merging.returncode == 0:
             return 0
-        changed = changed_lines(args.diff)
+        top = repo_root()
+        changed = changed_lines(args.diff, top)
+        tracked = tracked_files(top)
     bad = 0
     for path in args.paths:
-        ours = changed.get(os.path.realpath(path))
-        if not (ours or args.whole):
+        real = os.path.realpath(path)
+        ours = changed.get(real)
+        if not args.whole and real in tracked and not ours:
             continue
         # A fixture such as `E0072.sisu` holds bytes that are not UTF-8 on purpose.
         with Path(path).open(encoding="utf-8", errors="replace") as f:

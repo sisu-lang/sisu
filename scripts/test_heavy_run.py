@@ -18,7 +18,8 @@ SCRIPT = Path(__file__).absolute().parent / "heavy-run.sh"
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if not k.startswith("GIT_") and k not in {"SISU_HEAVY_LOCK", "SISU_HEAVY_LOCK_NAME"}
+    if not k.startswith("GIT_")
+    and k not in {"SISU_HEAVY_LOCK", "SISU_HEAVY_LOCK_NAME", "SISU_HEAVY_EXTRA_LOCKS"}
 }
 
 
@@ -187,6 +188,35 @@ class HeavyRun(unittest.TestCase):
                 check=True,
             ).stdout
             self.assertEqual(named_status, "held: make mutation-test in /elsewhere (pid 1)\n")
+
+    def test_extra_lock_should_wait_while_mutants_lock_is_held(self) -> None:
+        """GIVEN a held mutants lock WHEN an extra-lock run starts THEN it waits and holds both."""
+        mutants = self.repo / ".git" / "sisu-mutants.lock"
+        with mutants.open("w", encoding="utf-8") as held:
+            held.write("make mutation-test in /elsewhere (pid 1)\n")
+            held.flush()
+            fcntl.flock(held, fcntl.LOCK_EX)
+            run = self.start("touch", "ran", env={"SISU_HEAVY_EXTRA_LOCKS": "sisu-mutants.lock"})
+            wait_for(lambda: "when the lock is free" in self.stderr(), "the waiting message")
+            self.assertIn("make mutation-test in /elsewhere", self.stderr())
+            self.assertIsNone(run.poll())
+            self.assertFalse(self.path("ran").exists())
+        self.assertEqual(run.wait(timeout=20), 0)
+        self.assertTrue(self.path("ran").exists())
+
+    def test_extra_lock_should_hold_both_locks_while_command_runs(self) -> None:
+        """GIVEN a running extra-lock command WHEN checking both locks THEN both are locked."""
+        os.mkfifo(self.path("go"))
+        self.start(
+            "sh",
+            "-c",
+            "touch ready; read line < go",
+            env={"SISU_HEAVY_EXTRA_LOCKS": "sisu-mutants.lock"},
+        )
+        wait_for(lambda: self.path("ready").exists(), "the command to start")
+        for lock_path in (self.lock, self.repo / ".git" / "sisu-mutants.lock"):
+            with lock_path.open(encoding="utf-8") as other, self.assertRaises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 if __name__ == "__main__":

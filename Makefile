@@ -38,7 +38,7 @@ test: ## Run every test but the memory tests (make memory-safety) and the form m
 	python3 scripts/test_health.py --summary target/nextest/default/junit.xml
 
 form-matrix: ## Run the form matrix: each form of tests/form_matrix.txt in each position, checked for no crash and no breaking safe fix
-	scripts/heavy-run.sh cargo nextest run --workspace --locked --ignore-default-filter -E 'binary(form_matrix)'
+	SISU_HEAVY_EXTRA_LOCKS=sisu-mutants.lock scripts/heavy-run.sh cargo nextest run --workspace --locked --ignore-default-filter -E 'binary(form_matrix)'
 
 memory-safety: ## Run the memory checkers (ASan, Valgrind, --rc-checks) of every run case; the last line names the result and the commit
 	head=$$(git rev-parse HEAD); [ -z "$$(git status --porcelain)" ] || dirty=' with uncommitted changes'; \
@@ -55,6 +55,9 @@ bless: ## Fill the expected .out/.err/.json files of the end-to-end cases and th
 
 lint: ## The hooks CI runs: fmt, clippy, typos, shellcheck and the rest
 	prek run --all-files
+	@if [ -n "$$(git ls-files --others --exclude-standard)" ]; then \
+		git -c core.quotepath=off ls-files -z --others --exclude-standard | SKIP="$${SKIP:+$${SKIP},}cargo-fmt,cargo-clippy,cargo-clippy-fuzz,cargo-shear,architecture,test-names-baseline,python-tests,diagnostic-categories,adr-decisions,slow-tests,actionlint" xargs -0 prek run --files; \
+	fi
 
 deny: ## Audit the dependencies: advisories, licenses, sources
 	cargo deny check
@@ -74,24 +77,22 @@ mutation-status: ## The pass, the progress and the time left of the make mutatio
 	@scripts/mutants.sh --status
 
 fuzz: ## Fuzz TARGET (front_end by default, or program) for SECS seconds (1800 by default)
-	scripts/fuzz.sh --target "$(or $(TARGET),front_end)" "$(SECS)"
+	SISU_HEAVY_EXTRA_LOCKS=sisu-mutants.lock scripts/heavy-run.sh scripts/fuzz.sh --target "$(or $(TARGET),front_end)" "$(SECS)"
 
 fuzz-coverage: ## Line coverage per compiler stage of TARGET's corpus and seeds; front_end by default
-	scripts/fuzz.sh --target "$(or $(TARGET),front_end)" --coverage
+	scripts/heavy-run.sh scripts/fuzz.sh --target "$(or $(TARGET),front_end)" --coverage
 
 fuzz-gaps: ## Generator gaps: functions that valid programs reach and no fixed seed reaches; fails on a new one
-	scripts/fuzz.sh --target program --gaps
+	scripts/heavy-run.sh scripts/fuzz.sh --target program --gaps
 
 bench: ## Time the benchmarks in bench/ (BENCH='fib sieve' picks some)
-	scripts/bench.sh $(BENCH)
+	scripts/heavy-run.sh scripts/bench.sh $(BENCH)
 
 compile-speed: ## Compare compile speed with rustc, clang++ and Go (ARGS='--check-only')
-	cargo build --release --quiet -p sisuc -p sisu-runtime-mimalloc
-	python3 scripts/compile_speed.py $(ARGS)
+	scripts/heavy-run.sh sh -c 'cargo build --release --quiet -p sisuc -p sisu-runtime-mimalloc && python3 scripts/compile_speed.py "$$@"' _ $(ARGS)
 
 scaling: ## Find the shapes of program for which a compiler stage is superlinear (ARGS='--shapes ...')
-	cargo build --release --quiet -p sisuc -p sisu-runtime-mimalloc
-	python3 scripts/scaling.py $(ARGS)
+	scripts/heavy-run.sh sh -c 'cargo build --release --quiet -p sisuc -p sisu-runtime-mimalloc && python3 scripts/scaling.py "$$@"' _ $(ARGS)
 
 structs-gate: ## Run the gates of the structs spec on bench/structs/ (ARGS='--class-only' runs the class versions only)
 	cargo build --release --quiet -p sisuc -p sisu-runtime-system
