@@ -18,7 +18,8 @@ SCRIPT = Path(__file__).absolute().parent / "heavy-run.sh"
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if not k.startswith("GIT_") and k not in {"SISU_HEAVY_LOCK", "SISU_HEAVY_LOCK_NAME"}
+    if not k.startswith("GIT_")
+    and k not in {"SISU_HEAVY_LOCK", "SISU_HEAVY_LOCK_NAME", "SISU_HEAVY_EXTRA_LOCKS"}
 }
 
 
@@ -43,14 +44,18 @@ class HeavyRun(unittest.TestCase):
         return self.repo / name
 
     def start(
-        self, *command: str, cwd: Path | None = None, env: dict[str, str] | None = None
+        self,
+        *command: str,
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+        err: Path | None = None,
     ) -> subprocess.Popen[bytes]:
-        with self.err.open("w", encoding="utf-8") as err:
+        with (err or self.err).open("w", encoding="utf-8") as stderr_file:
             run = subprocess.Popen(
                 ["bash", SCRIPT, *command],
                 cwd=cwd or self.repo,
                 env={**ENV, **(env or {})},
-                stderr=err,
+                stderr=stderr_file,
                 start_new_session=True,
             )
         self.addCleanup(self.stop, run)
@@ -187,6 +192,89 @@ class HeavyRun(unittest.TestCase):
                 check=True,
             ).stdout
             self.assertEqual(named_status, "held: make mutation-test in /elsewhere (pid 1)\n")
+
+    def test_extra_lock_should_wait_while_mutants_lock_is_held(self) -> None:
+        """GIVEN a held mutants lock WHEN an extra-lock run starts THEN it waits until release."""
+        mutants = self.repo / ".git" / "sisu-mutants.lock"
+        with mutants.open("w", encoding="utf-8") as held:
+            held.write("make mutation-test in /elsewhere (pid 1)\n")
+            held.flush()
+            fcntl.flock(held, fcntl.LOCK_EX)
+            run = self.start("touch", "ran", env={"SISU_HEAVY_EXTRA_LOCKS": "sisu-mutants.lock"})
+            wait_for(lambda: "when the lock is free" in self.stderr(), "the waiting message")
+            self.assertIn("make mutation-test in /elsewhere", self.stderr())
+            self.assertIsNone(run.poll())
+            self.assertFalse(self.path("ran").exists())
+        self.assertEqual(run.wait(timeout=20), 0)
+        self.assertTrue(self.path("ran").exists())
+
+    def test_extra_lock_should_hold_both_locks_while_command_runs(self) -> None:
+        """GIVEN a running extra-lock command WHEN checking both locks THEN both are locked."""
+        os.mkfifo(self.path("go"))
+        self.start(
+            "sh",
+            "-c",
+            "touch ready; read line < go",
+            env={"SISU_HEAVY_EXTRA_LOCKS": "sisu-mutants.lock"},
+        )
+        wait_for(lambda: self.path("ready").exists(), "the command to start")
+        for lock_path in (self.lock, self.repo / ".git" / "sisu-mutants.lock"):
+            with lock_path.open(encoding="utf-8") as other, self.assertRaises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_extra_lock_should_leave_main_lock_free_while_waiting_on_mutants_lock(self) -> None:
+        """GIVEN a held mutants lock WHEN an extra-lock run waits THEN the main lock stays free."""
+        mutants = self.repo / ".git" / "sisu-mutants.lock"
+        with mutants.open("w", encoding="utf-8") as held:
+            held.write("make mutation-test in /elsewhere (pid 1)\n")
+            held.flush()
+            fcntl.flock(held, fcntl.LOCK_EX)
+            run = self.start("touch", "ran", env={"SISU_HEAVY_EXTRA_LOCKS": "sisu-mutants.lock"})
+            wait_for(lambda: "when the lock is free" in self.stderr(), "the waiting message")
+            with self.lock.open("w", encoding="utf-8") as main_lock:
+                fcntl.flock(main_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.assertEqual(run.wait(timeout=20), 0)
+        self.assertTrue(self.path("ran").exists())
+
+    def test_duplicate_extra_lock_should_not_deadlock(self) -> None:
+        """GIVEN a duplicate main lock in extra locks WHEN running THEN it exits without hanging."""
+        run = self.start("touch", "ran", env={"SISU_HEAVY_EXTRA_LOCKS": "sisu-heavy-run.lock"})
+        self.assertEqual(run.wait(timeout=20), 0)
+        self.assertTrue(self.path("ran").exists())
+
+    def test_opposite_extra_lock_orders_should_not_deadlock(self) -> None:
+        """GIVEN opposite lock lists waiting on a held gate WHEN released THEN both finish."""
+        gate = self.repo / ".git" / "gate"
+        err1 = self.path("err1")
+        err2 = self.path("err2")
+        with gate.open("w", encoding="utf-8") as held:
+            held.write("holder in /elsewhere (pid 1)\n")
+            held.flush()
+            fcntl.flock(held, fcntl.LOCK_EX)
+            run1 = self.start(
+                "touch",
+                "ran1",
+                err=err1,
+                env={"SISU_HEAVY_EXTRA_LOCKS": "x gate y"},
+            )
+            wait_for(
+                lambda: "when the lock is free" in err1.read_text(encoding="utf-8"),
+                "run1 to wait",
+            )
+            run2 = self.start(
+                "touch",
+                "ran2",
+                err=err2,
+                env={"SISU_HEAVY_EXTRA_LOCKS": "y x", "SISU_HEAVY_LOCK_NAME": "gate"},
+            )
+            wait_for(
+                lambda: "when the lock is free" in err2.read_text(encoding="utf-8"),
+                "run2 to wait",
+            )
+        self.assertEqual(run1.wait(timeout=20), 0)
+        self.assertEqual(run2.wait(timeout=20), 0)
+        self.assertTrue(self.path("ran1").exists())
+        self.assertTrue(self.path("ran2").exists())
 
 
 if __name__ == "__main__":

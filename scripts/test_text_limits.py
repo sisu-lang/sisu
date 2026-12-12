@@ -34,6 +34,8 @@ class SentenceTests(unittest.TestCase):
             ("a.py", f'"""{LONG}"""'),
             ("a.py", f"x = 1\n# {LONG}"),
             ("a.sh", f"# {LONG}"),
+            ("a.yml", f"# {LONG}"),
+            ("a.yaml", f"# {LONG}"),
         ]:
             with self.subTest(path=path, text=text[:6]):
                 self.assertEqual(len(found(path, text + "\n")), 1)
@@ -98,7 +100,13 @@ class SentenceTests(unittest.TestCase):
 
     def test_a_table_in_a_comment_should_not_count(self) -> None:
         row = "| " + " ".join(["a"] * 9) + " |"
-        for path, lead in [("a.rs", "///"), ("a.rs", "//"), ("a.py", "#"), ("a.sh", "#")]:
+        for path, lead in [
+            ("a.rs", "///"),
+            ("a.rs", "//"),
+            ("a.py", "#"),
+            ("a.sh", "#"),
+            ("a.yml", "#"),
+        ]:
             with self.subTest(path=path, lead=lead):
                 self.assertEqual(found(path, f"{lead} {row}\n" * 3), [])
 
@@ -195,6 +203,100 @@ class SentenceTests(unittest.TestCase):
     def test_an_unclosed_parenthesis_should_reset_at_the_next_sentence(self) -> None:
         half = " ".join(["word"] * 15)
         self.assertEqual(found("a.md", f"Note (open.\n{half}; {half}.\n"), [])
+
+    def test_yaml_inline_comments_should_be_skipped(self) -> None:
+        """GIVEN YAML lines with inline comments WHEN checked THEN text_limits skips them."""
+        half = " ".join(["word"] * 15)
+        yaml = (
+            f"uses: actions/checkout@abc # {LONG}\n"
+            f'msg: "text # {LONG}"\n'
+            f"key: val # {half}\n"
+            f"# {half}.\n"
+        )
+        self.assertEqual(found("a.yml", yaml), [])
+
+    def test_yaml_block_scalars_should_be_skipped(self) -> None:
+        """GIVEN `#` lines inside YAML block scalars WHEN checked THEN text_limits skips them."""
+        for name, yaml in (
+            (
+                "nested_and_folded",
+                (
+                    "steps:\n"
+                    "  - run: |\n"
+                    f"      # {LONG}\n"
+                    "\n"
+                    "      echo ok\n"
+                    "  - name: next\n"
+                    "    env:\n"
+                    "      FOLDED: >-\n"
+                    f"        # {LONG}\n"
+                    "  - |\n"
+                    f"    # {LONG}\n"
+                ),
+            ),
+            (
+                "same_indent_and_blank_line",
+                f"run: |\n  echo ok\n  # {LONG}\n\n  # {LONG}\n",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(found("a.yml", yaml), [])
+
+    def test_yaml_comment_after_block_scalar_should_fail(self) -> None:
+        """GIVEN a `#` comment after a YAML block scalar ends WHEN checked THEN it fails."""
+        for name, yaml, line in (
+            ("after_sequence_item", f"steps:\n  - run: |\n      # {LONG}\n  # {LONG}\n", 4),
+            (
+                "sibling_key_indent",
+                f"steps:\n  - run: |\n    # {LONG}\n    shell: bash\n",
+                3,
+            ),
+            ("dedented_after_seq_mapping", f"  - run: |\n  # {LONG}\n", 2),
+            ("dedented_after_seq_scalar", f"  - |\n  # {LONG}\n", 2),
+        ):
+            with self.subTest(name=name):
+                got = found("a.yaml", yaml)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(f":{line}: a sentence has 26 words", got[0])
+
+    def test_yaml_explicit_indent_and_node_properties_should_be_handled(self) -> None:
+        """GIVEN explicit indent digits or properties WHEN checked THEN YAML rules hold."""
+        for name, yaml in (
+            ("explicit_indent_2", "run: |2\n    echo ok\n  # leverage\n"),
+            ("anchor_before_block", "run: &script |\n  # leverage\n"),
+            ("tag_and_anchor_folded", "run: &script !!str >-2\n  # leverage\n"),
+            ("sequence_mapping_indent_2", "steps:\n  - run: |2\n      # leverage\n"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(found("a.yml", yaml), [])
+
+        for name, yaml, line in (
+            ("explicit_indent_4_exit", "run: |4\n  # leverage\nshell: bash\n", 2),
+            ("sequence_mapping_exit", "steps:\n  - run: |2\n    # leverage\n", 3),
+        ):
+            with self.subTest(name=name):
+                got = found("a.yml", yaml)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(f":{line}: non-STE phrase 'leverage'", got[0])
+
+    def test_yaml_multiline_quoted_scalars_should_be_skipped(self) -> None:
+        """GIVEN `#` lines inside multiline YAML quotes WHEN checked THEN text_limits skips them."""
+        for name, yaml in (
+            ("double_quoted", 'msg: "one\n  # leverage\n  two"\n'),
+            ("single_quoted", "msg: 'one\n  # leverage\n  two'\n"),
+            ("flow_sequence", 'items: [\n  "one\n  # leverage\n  two"\n]\n'),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(found("a.yml", yaml), [])
+
+        for name, yaml, line in (
+            ("after_double_quoted", 'msg: "one\n  # leverage\n  two"\n# leverage\n', 4),
+            ("plain_scalar_apostrophe", "name: Don't break\n# leverage\n", 2),
+        ):
+            with self.subTest(name=name):
+                got = found("a.yml", yaml)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(f":{line}: non-STE phrase 'leverage'", got[0])
 
 
 class WidthTests(unittest.TestCase):
@@ -356,6 +458,26 @@ class MainTests(unittest.TestCase):
         Path("lnk").symlink_to("real")
         self.assertEqual(self.run_main("lnk/c.md")[0], 1)
 
+    def test_a_file_symlink_in_diff_should_not_hide_its_target(self) -> None:
+        """GIVEN a changed file and an added symlink WHEN diffing HEAD THEN target fails."""
+        self.write("new.md", "Old.\n")
+        self.commit()
+        self.write("new.md", f"Old.\nLine 2.\n{LONG}\n")
+        Path("z.md").symlink_to("new.md")
+        self.git("add", "z.md")
+        status, out = self.run_main("new.md")
+        self.assertEqual(status, 1)
+        self.assertIn("new.md:3: a sentence has 26 words", out)
+
+    def test_a_committed_file_symlink_should_not_hide_an_untracked_target(self) -> None:
+        """GIVEN a committed symlink to an untracked file WHEN diffing THEN target fails."""
+        Path("alias.md").symlink_to("new.md")
+        self.commit()
+        self.write("new.md", f"{LONG}\n")
+        status, out = self.run_main("new.md")
+        self.assertEqual(status, 1)
+        self.assertIn("new.md:1: a sentence has 26 words", out)
+
     def test_a_git_attribute_should_not_hide_a_new_long_sentence(self) -> None:
         self.write("a.md", f"Old.\n\n{LONG}\n\n{LONG}\n")
         self.git("config", "diff.cut.textconv", "sed 1d")
@@ -401,6 +523,31 @@ class MainTests(unittest.TestCase):
         self.git("merge", "-q", "--no-ff", "--no-commit", "other")
         self.write("a.md", f"{LONG}\n\n{LONG}\n")
         self.assertEqual(self.run_main(), (0, ""))
+
+    def test_an_untracked_file_should_be_checked_under_diff(self) -> None:
+        """GIVEN an untracked file with a violation WHEN diffing HEAD THEN it fails."""
+        for path, body in (
+            ("untracked.md", f"{LONG}\n"),
+            ("untracked.py", f"# {LONG}\n"),
+            ("untracked.yml", f"# {LONG}\n"),
+        ):
+            with self.subTest(path=path):
+                self.write(path, body)
+                status, out = self.run_main(path)
+                self.assertEqual(status, 1)
+                self.assertIn(f"{path}:1: a sentence has 26 words", out)
+
+    def test_an_unchanged_tracked_file_should_still_be_skipped_under_diff(self) -> None:
+        """GIVEN a tracked file with no diff lines WHEN diffing HEAD THEN it passes."""
+        self.assertEqual(self.run_main("a.md"), (0, ""))
+
+    def test_tracked_files_should_not_run_when_every_file_has_diff_lines(self) -> None:
+        """GIVEN changed tracked files WHEN diffing HEAD THEN tracked_files is not called."""
+        self.write("a.md", f"{LONG}\n\n{LONG}\n")
+        with mock.patch.object(text_limits, "tracked_files") as mock_tracked:
+            status, out = self.run_main("a.md")
+        self.assertEqual((status, out), (1, self.NEW))
+        mock_tracked.assert_not_called()
 
 
 if __name__ == "__main__":

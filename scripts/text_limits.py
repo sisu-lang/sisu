@@ -1,6 +1,6 @@
 """Reject a changed sentence of over 25 words in a comment, a docstring or Markdown.
 
-A comment is a whole-line comment of Rust, Sisu, Python or shell.
+A comment is a whole-line comment of Rust, Sisu, Python, shell or YAML.
 
 Also reject a changed Python or shell comment or docstring line of over 100 columns.
 `CODING_STANDARDS.md` (Writing) sets the sentence limit. A sentence that a change touches counts in
@@ -11,6 +11,7 @@ does not read diagnostic text in Rust strings or a comment after code. A review 
 
 Usage: python3 text_limits.py --diff REF FILE...
 
+--diff checks each untracked FILE in full, and only changed lines of tracked files.
 --whole checks each line of each FILE, such as a pull request body that is not in Git:
 python3 text_limits.py --whole FILE...
 """
@@ -45,6 +46,8 @@ NOT_PROSE = ("#", "<!--", "|")
 HUNK = re.compile(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 # Double-quoted mentions (such as a style rule naming a banned word) stay out of the check.
 QUOTED = re.compile(r'"[^"]*"')
+# A YAML block scalar indicator, such as `|`, `>-`, or `|2 # comment`.
+YAML_BLOCK_SCALAR = re.compile(r"[|>](?:[+-](?P<d1>[1-9])?|(?P<d2>[1-9])[+-]?)?(?:\s+(?:#.*)?)?$")
 BANNED_PHRASES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bblast\s+radius\b", re.IGNORECASE), 'use "impact"'),
     (re.compile(r"\bleverag(?:e[ds]?|ing)\b", re.IGNORECASE), 'use "use"'),
@@ -92,6 +95,167 @@ def python_prose(lines: list[str]) -> list[tuple[int, str]]:
     return sorted(found)
 
 
+def yaml_quote_close(line: str, start: int, quote: str) -> int | None:
+    """Return the index of the closing `quote` in `line` from `start`, or None."""
+    j, n = start, len(line)
+    while j < n:
+        if quote == '"' and line[j] == "\\":
+            j += 2
+            continue
+        if line[j] == quote:
+            if quote == "'" and j + 1 < n and line[j + 1] == "'":
+                j += 2
+                continue
+            return j
+        j += 1
+    return None
+
+
+def yaml_quoted_key_end(line: str, start: int) -> int | None:
+    """Return the index of the `:` after a quoted YAML key at `start`, or None."""
+    close = yaml_quote_close(line, start + 1, line[start])
+    if close is None:
+        return None
+    end = close + 1
+    return end if end < len(line) and line[end] == ":" else None
+
+
+def yaml_mapping_key_end(line: str, start: int) -> int | None:
+    """Return the index of the `:` ending a YAML mapping key at `start`, or None."""
+    ch = line[start]
+    if ch in ("#", ":"):
+        return None
+    if ch in ('"', "'"):
+        return yaml_quoted_key_end(line, start)
+    j, n = start, len(line)
+    while j < n:
+        if line[j] == ":" and j + 1 < n and line[j + 1].isspace():
+            return j
+        if line[j] == "#" and j > start and line[j - 1].isspace():
+            return None
+        j += 1
+    return None
+
+
+def yaml_skip_properties(line: str, start: int) -> int:
+    """Skip YAML node properties (`&anchor`, `!tag`) and following spaces from `start`."""
+    i, n = start, len(line)
+    while i < n and line[i] in ("&", "!"):
+        end = i
+        while end < n and not line[end].isspace():
+            end += 1
+        if end == n:
+            return i
+        while end < n and line[end].isspace():
+            end += 1
+        i = end
+    return i
+
+
+def yaml_block_header(line: str) -> tuple[int, int | None] | None:
+    """Return `(min_indent, block_indent)` for a YAML block scalar header, or None."""
+    i = len(line) - len(line.lstrip(" "))
+    n = len(line)
+    last_dash: int | None = None
+    while i + 1 < n and line[i] == "-" and line[i + 1] == " ":
+        last_dash = i
+        i += 2
+        while i < n and line[i] == " ":
+            i += 1
+    if i >= n:
+        return None
+    val_start = yaml_skip_properties(line, i)
+    if last_dash is not None and (match := YAML_BLOCK_SCALAR.match(line, val_start)):
+        digit = match.group("d1") or match.group("d2")
+        return last_dash, last_dash + int(digit) if digit else None
+    key_end = yaml_mapping_key_end(line, val_start)
+    if key_end is None:
+        return None
+    k = key_end + 1
+    while k < n and line[k].isspace():
+        k += 1
+    if k == key_end + 1:
+        return None
+    k = yaml_skip_properties(line, k)
+    match = YAML_BLOCK_SCALAR.match(line, k)
+    if match is None:
+        return None
+    digit = match.group("d1") or match.group("d2")
+    return val_start, val_start + int(digit) if digit else None
+
+
+def yaml_unclosed_quote(line: str, start: int = 0) -> str | None:
+    """Return the opening quote (`"` or `'`) if `line[start:]` leaves a YAML scalar unclosed."""
+    i, n = start, len(line)
+    can_start = True
+    while i < n:
+        ch = line[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "#" and (i == start or line[i - 1].isspace()):
+            return None
+        if can_start and ch in ("&", "!"):
+            next_i = yaml_skip_properties(line, i)
+            if next_i == i:
+                return None
+            i = next_i
+            continue
+        if can_start and ch in ('"', "'"):
+            close = yaml_quote_close(line, i + 1, ch)
+            if close is None:
+                return ch
+            i = close + 1
+            can_start = False
+            continue
+        if (
+            (can_start and ch == "-" and (i + 1 == n or line[i + 1].isspace()))
+            or (ch == ":" and (i + 1 == n or line[i + 1].isspace()))
+            or ch in ("[", "{", ",", "]", "}")
+        ):
+            i += 1
+            can_start = True
+            continue
+        can_start = False
+        i += 1
+    return None
+
+
+def yaml_comments(numbered: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Return the whole-line `#` comments of YAML source, skipping block and quoted scalars."""
+    found: list[tuple[int, str]] = []
+    in_block = False
+    min_indent = 0
+    block_indent: int | None = None
+    in_quote: str | None = None
+    for n, text in numbered:
+        if in_quote is not None:
+            close = yaml_quote_close(text, 0, in_quote)
+            if close is None:
+                continue
+            in_quote = yaml_unclosed_quote(text, close + 1)
+            continue
+        stripped = text.lstrip(" ")
+        indent = len(text) - len(stripped)
+        if in_block:
+            if not stripped:
+                continue
+            if block_indent is None and indent > min_indent:
+                block_indent = indent
+                continue
+            if block_indent is not None and indent >= block_indent:
+                continue
+            in_block = False
+        if stripped.startswith("#"):
+            found.append((n, stripped.lstrip("#").strip()))
+        elif (header := yaml_block_header(text)) is not None:
+            in_block = True
+            min_indent, block_indent = header
+        else:
+            in_quote = yaml_unclosed_quote(text)
+    return found
+
+
 def prose(path: str, lines: list[str]) -> list[tuple[int, str]]:
     """Each line of prose in the file, as (line number, text)."""
     # shortcut: a line in a Rust string or a shell heredoc counts as a comment when it starts with
@@ -116,6 +280,8 @@ def prose(path: str, lines: list[str]) -> list[tuple[int, str]]:
             for n, t in numbered
             if t.lstrip().startswith("#") and not t.startswith("#!")
         ]
+    if path.endswith((".yml", ".yaml")):
+        return outside_fences(yaml_comments(numbered))
     return []
 
 
@@ -265,15 +431,40 @@ def findings(path: str, lines: list[str], changed: set[int]) -> list[str]:
     return out
 
 
-def changed_lines(ref: str) -> dict[str, set[int]]:
+def repo_root() -> str:
+    """Return the top-level directory of the current Git worktree."""
+    return subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
+    ).stdout.rstrip("\n")
+
+
+def path_key(path: str | os.PathLike[str]) -> str:
+    """Return a path key resolving parent directories without following a final symlink."""
+    absolute = Path(path).absolute()
+    return str(absolute.parent.resolve() / absolute.name)
+
+
+def tracked_files(top: str) -> set[str]:
+    """Return the path keys of files tracked in the Git index at `top`."""
+    out = subprocess.run(
+        ["git", "-C", top, "-c", "core.quotePath=false", "ls-files", "-z", "--full-name"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    ).stdout
+    root = Path(top)
+    return {path_key(root / rel) for rel in out.split("\0") if rel}
+
+
+def changed_lines(ref: str, top: str | None = None) -> dict[str, set[int]]:
     """Return the line numbers that differ from `ref`, for the absolute path of each file.
 
     A rename counts only the lines that it changes, so Git must see the whole diff and not one
     path.
     """
-    top = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
-    ).stdout.rstrip("\n")
+    root = top or repo_root()
     # The flags hold the output in one form, whatever the user's Git settings and attributes are.
     # shortcut: Git still quotes a name with a tab or a quotation mark, so that file is not read.
     # No file here has such a name. Read `--name-status -z` if one comes.
@@ -310,7 +501,7 @@ def changed_lines(ref: str) -> dict[str, set[int]]:
             in_header = True
         elif in_header and line.startswith("+++ b/"):
             # Git ends the name with a tab when the name holds a space.
-            changed[str(Path(top) / line[6:].rstrip("\t"))] = current
+            changed[path_key(Path(root) / line[6:].rstrip("\t"))] = current
         elif hunk := HUNK.match(line):
             in_header = False
             first = int(hunk[1])
@@ -327,6 +518,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(argv)
     changed: dict[str, set[int]] = {}
+    top = ""
+    tracked: set[str] | None = None
     if not args.whole:
         # The diff of a merge holds what the other branch changed.
         merging = subprocess.run(
@@ -334,12 +527,17 @@ def main(argv: list[str]) -> int:
         )
         if merging.returncode == 0:
             return 0
-        changed = changed_lines(args.diff)
+        top = repo_root()
+        changed = changed_lines(args.diff, top)
     bad = 0
     for path in args.paths:
-        ours = changed.get(os.path.realpath(path))
-        if not (ours or args.whole):
-            continue
+        key = path_key(path)
+        ours = changed.get(key)
+        if not args.whole and not ours:
+            if tracked is None:
+                tracked = tracked_files(top)
+            if key in tracked:
+                continue
         # A fixture such as `E0072.sisu` holds bytes that are not UTF-8 on purpose.
         with Path(path).open(encoding="utf-8", errors="replace") as f:
             lines = f.readlines()

@@ -138,7 +138,7 @@ id = "text-limits"
 name = "changed text keeps to the sentence and comment limits"
 language = "system"
 entry = "python3 scripts/text_limits.py --diff HEAD"
-files = '\.(rs|sisu|py|sh|md)$'
+files = '\.(rs|sisu|py|sh|md|ya?ml)$'
 
 [[repos.hooks]]
 id = "typos"
@@ -219,8 +219,9 @@ rev = "5786ef22e47097ea70c1eede4748d5db79df8c06" # 1.4.1
 hooks = [{ id = "pyrefly-check", additional_dependencies = ["markdown-it-py==4.2.0"] }]
 
 # Lints .github/workflows, including `run:` scripts through shellcheck.
+# A YAML change under .github/actions/ also runs actionlint on all workflows.
 # prek builds it with its own Go toolchain, so it needs no local install.
 [[repos]]
 repo = "https://github.com/rhysd/actionlint"
 rev = "914e7df21a07ef503a81201c76d2b11c789d3fca" # v1.7.12
-hooks = [{ id = "actionlint" }]
+hooks = [{ id = "actionlint", files = '^\.github/(workflows|actions)/', pass_filenames = false }]
