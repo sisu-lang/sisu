@@ -1,0 +1,214 @@
+// GIVEN generic aliases and functions whose return types hold associated types
+// WHEN each call gets its type argument from its expected type
+// THEN `main` prints each expected inner value
+interface Has {
+    type Item
+}
+
+struct Wrap<T> {
+    v: T
+}
+
+extend<T> Wrap<T>: Has {
+    type Item = T
+}
+
+struct Two<A: Has, B> {
+    _a: A?
+    b: B?
+}
+
+type TwoItem<T> = Two<T, T.Item>
+
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(_a: a, b: b)
+}
+
+struct Rev<B, A: Has> {
+    b: B?
+    _a: A?
+}
+
+type RevItem<T> = Rev<T.Item, T>
+
+fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> {
+    Rev(b: b, _a: a)
+}
+
+enum Box2<A: Has, B> {
+    Pair(A?, B?)
+}
+
+type Box2Item<T> = Box2<T, T.Item>
+
+class ClsTwo<A: Has, B> {
+    _a: A?
+    b: B?
+}
+
+type ClsTwoItem<T> = ClsTwo<T, T.Item>
+
+interface HasParam<U> {
+    type Elem
+}
+
+struct _A {}
+
+extend _A: HasParam<i64?> {
+    type Elem = i64
+}
+
+struct P3<X, Y, Z> {
+    x: X?
+    y: Y?
+    z: Z?
+}
+
+fn mk_t_u_item<T: HasParam<U>, U>(x: T?, y: U?, z: T.Elem?) -> P3<T, U, T.Elem> {
+    P3(x: x, y: y, z: z)
+}
+
+fn mk_t_item_u<T: HasParam<U>, U>(x: T?, y: T.Elem?, z: U?) -> P3<T, T.Elem, U> {
+    P3(x: x, y: y, z: z)
+}
+
+fn mk_item_u_t<T: HasParam<U>, U>(x: T.Elem?, y: U?, z: T?) -> P3<T.Elem, U, T> {
+    P3(x: x, y: y, z: z)
+}
+
+interface OutI {
+    type Out
+}
+
+interface MidI {
+    type Mid: OutI
+}
+
+struct _Box1<T> {
+    _v: T
+}
+
+extend<T> _Box1<T>: OutI {
+    type Out = T
+}
+
+struct _Outer<T> {
+    _v: T
+}
+
+extend<T> _Outer<T>: MidI {
+    type Mid = _Box1<T>
+}
+
+struct Pair<A, B> {
+    _a: A?
+    b: B?
+}
+
+fn mk_nested<T: MidI>(a: T?, b: T.Mid.Out?) -> Pair<T, T.Mid.Out> {
+    Pair(_a: a, b: b)
+}
+
+struct Holder {}
+
+extend Holder {
+    fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {
+        Two(_a: a, b: b)
+    }
+}
+
+fn make_tail() -> Two<Wrap<i64>, i64> {
+    TwoItem(_a: None, b: Some(16))
+}
+
+fn consume(x: Two<Wrap<i64>, i64>) -> i64 {
+    x.b ?? 0
+}
+
+fn relay<T: Has>() -> Two<T, T.Item> {
+    TwoItem(_a: None, b: None)
+}
+
+fn main() {
+    let p1: Two<Wrap<i64>, i64> = TwoItem(_a: None, b: Some(5))
+    print(p1.b ?? 0) // 5
+
+    let p2: [Two<Wrap<i64>, i64>] = [TwoItem(_a: None, b: Some(6))]
+    print(p2[0].b ?? 0) // 6
+
+    let mut o = TwoItem(_a: Some(Wrap(v: 1)), b: None)
+    o = TwoItem(_a: None, b: Some(7))
+    print(o.b ?? 0) // 7
+
+    let mut xs = [TwoItem(_a: Some(Wrap(v: 1)), b: None)]
+    xs.push(TwoItem(_a: None, b: Some(8)))
+    print(xs[1].b ?? 0) // 8
+
+    let p3: Two<Wrap<i64>, i64> = two(None, Some(9))
+    print(p3.b ?? 0) // 9
+
+    let r1: Rev<i64, Wrap<i64>> = rev(Some(10), None)
+    print(r1.b ?? 0) // 10
+
+    let r2: Rev<i64, Wrap<i64>> = RevItem(b: Some(11), _a: None)
+    print(r2.b ?? 0) // 11
+
+    let opt1: Two<Wrap<i64>, i64>? = TwoItem(_a: None, b: Some(12))
+    print(opt1?.b ?? 0) // 12
+
+    let opt2: Two<Wrap<i64>, i64>? = two(None, Some(13))
+    print(opt2?.b ?? 0) // 13
+
+    let br1: Two<Wrap<i64>, i64> = if true {
+        TwoItem(_a: None, b: Some(14))
+    } else {
+        two(None, Some(15))
+    }
+    print(br1.b ?? 0) // 14
+
+    let br2: Two<Wrap<i64>, i64> = if false {
+        TwoItem(_a: None, b: Some(14))
+    } else {
+        two(None, Some(15))
+    }
+    print(br2.b ?? 0) // 15
+
+    print(make_tail().b ?? 0) // 16
+    print(consume(TwoItem(_a: None, b: Some(17)))) // 17
+
+    let e: Box2<Wrap<i64>, i64> = Box2Item.Pair(None, Some(18))
+    match e {
+        Box2.Pair(_, b) => print(b ?? 0) // 18
+    }
+
+    let u: Two<Wrap<u8>, u8> = TwoItem(_a: None, b: Some(19))
+    print(u.b ?? 0) // 19
+
+    let c: ClsTwo<Wrap<i64>, i64> = ClsTwoItem(_a: None, b: Some(20))
+    print(c.b ?? 0) // 20
+
+    let rel: Two<Wrap<i64>, i64> = relay()
+    print(rel.b ?? 0) // 0
+
+    let q1: P3<_A, i64?, i64> = mk_t_u_item(None, None, Some(21))
+    print(q1.z ?? 0) // 21
+
+    let q2: P3<_A, i64, i64?> = mk_t_item_u(None, Some(22), None)
+    print(q2.y ?? 0) // 22
+
+    let q3: P3<i64, i64?, _A> = mk_item_u_t(Some(23), None, None)
+    print(q3.x ?? 0) // 23
+
+    let nested: Pair<_Outer<i64>, i64> = mk_nested(None, Some(24))
+    print(nested.b ?? 0) // 24
+
+    let h: Holder? = Some(Holder())
+    let sc: Two<Wrap<i64>, i64>? = h?.make(None, Some(25))
+    print(sc?.b ?? 0) // 25
+
+    let dbl: Two<Wrap<i64>, i64>?? = Some(TwoItem(_a: None, b: Some(26)))
+    match dbl {
+        Some(inner) => print(inner?.b ?? 0) // 26
+        None => print(0)
+    }
+}

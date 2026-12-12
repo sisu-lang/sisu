@@ -11215,3 +11215,479 @@ fn type_alias_with_concrete_base_and_param_interface_arg_controls_should_keep_ex
         codes_row(row, src, &want);
     }
 }
+
+type OwnedAssocNeedleRow = (&'static str, String, &'static [(Code, &'static str)]);
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table covers every positive and mismatch form of expected-type associated-type inference"
+)]
+fn expected_type_should_infer_generic_param_for_assoc_return() {
+    const PRELUDE: &str = "\
+interface Has { type Item }
+struct Wrap<T> { v: T }
+extend<T> Wrap<T>: Has { type Item = T }
+struct Two<A: Has, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(a: a, b: b)
+}
+";
+
+    let rows: Vec<OwnedAssocNeedleRow> = vec![
+        (
+            "issue 871 repro forms infer T from expected type",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _p1: Two<Wrap<i64>, i64> = TwoItem(a: None, b: Some(5))\n\
+                 \x20   let _p2: [Two<Wrap<i64>, i64>] = [TwoItem(a: None, b: Some(5))]\n\
+                 \x20   let mut o = TwoItem(a: Some(Wrap(v: 1)), b: None)\n\
+                 \x20   o = TwoItem(a: None, b: Some(5))\n\
+                 \x20   let mut xs = [TwoItem(a: Some(Wrap(v: 1)), b: None)]\n\
+                 \x20   xs.push(TwoItem(a: None, b: Some(5)))\n\
+                 \x20   let _p3: Two<Wrap<i64>, i64> = two(None, Some(5))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "reversed assoc return Rev<T.Item, T> infers T",
+            format!(
+                "{PRELUDE}struct Rev<B, A: Has> {{ b: B?; a: A? }}\n\
+                 type RevItem<T> = Rev<T.Item, T>\n\
+                 fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> {{ Rev(b: b, a: a) }}\n\
+                 fn main() {{\n\
+                 \x20   let _r1: Rev<i64, Wrap<i64>> = rev(Some(5), None)\n\
+                 \x20   let _r2: Rev<i64, Wrap<i64>> = RevItem(b: Some(5), a: None)\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "optional wrap around assoc return infers T",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _o1: Two<Wrap<i64>, i64>? = TwoItem(a: None, b: Some(5))\n\
+                 \x20   let _o2: Two<Wrap<i64>, i64>? = two(None, Some(5))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "if branches under expected assoc return infer T",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _x: Two<Wrap<i64>, i64> = if true {{\n\
+                 \x20       TwoItem(a: None, b: Some(5))\n\
+                 \x20   }} else {{\n\
+                 \x20       two(None, Some(5))\n\
+                 \x20   }}\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "return tail under expected assoc return infers T",
+            format!(
+                "{PRELUDE}fn make_alias() -> Two<Wrap<i64>, i64> {{\n\
+                 \x20   TwoItem(a: None, b: Some(5))\n\
+                 }}\n\
+                 fn make_fn() -> Two<Wrap<i64>, i64> {{\n\
+                 \x20   two(None, Some(5))\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let _a = make_alias()\n\
+                 \x20   let _b = make_fn()\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "function argument under expected assoc return infers T",
+            format!(
+                "{PRELUDE}fn consume(_x: Two<Wrap<i64>, i64>) {{}}\n\
+                 fn main() {{\n\
+                 \x20   consume(TwoItem(a: None, b: Some(5)))\n\
+                 \x20   consume(two(None, Some(5)))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "generic enum variant alias with assoc return infers T",
+            format!(
+                "{PRELUDE}enum Box2<A: Has, B> {{ Pair(A?, B?) }}\n\
+                 type Box2Item<T> = Box2<T, T.Item>\n\
+                 fn main() {{\n\
+                 \x20   let _e: Box2<Wrap<i64>, i64> = Box2Item.Pair(None, Some(5))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "non-default u8 literal settles through expected assoc return",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _u1: Two<Wrap<u8>, u8> = TwoItem(a: None, b: Some(5))\n\
+                 \x20   let _u2: Two<Wrap<u8>, u8> = two(None, Some(5))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "class alias with assoc return infers T",
+            format!(
+                "{PRELUDE}class ClsTwo<A: Has, B> {{ a: A?; b: B? }}\n\
+                 type ClsTwoItem<T> = ClsTwo<T, T.Item>\n\
+                 fn main() {{\n\
+                 \x20   let _c: ClsTwo<Wrap<i64>, i64> = ClsTwoItem(a: None, b: Some(5))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "generic relay returns Two<T, T.Item> from open alias call",
+            format!(
+                "{PRELUDE}fn relay<T: Has>() -> Two<T, T.Item> {{\n\
+                 \x20   TwoItem(a: None, b: None)\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let _a: Two<Wrap<i64>, i64> = relay()\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "parameterized bound Has<U> infers T and U in all slot orders",
+            String::from(
+                "interface Has<U> { type Item }\n\
+                 struct A {}\n\
+                 extend A: Has<i64?> { type Item = i64 }\n\
+                 struct P3<X, Y, Z> { x: X?; y: Y?; z: Z? }\n\
+                 fn mk_t_u_item<T: Has<U>, U>(x: T?, y: U?, z: T.Item?) -> P3<T, U, T.Item> { P3(x: x, y: y, z: z) }\n\
+                 fn mk_t_item_u<T: Has<U>, U>(x: T?, y: T.Item?, z: U?) -> P3<T, T.Item, U> { P3(x: x, y: y, z: z) }\n\
+                 fn mk_item_u_t<T: Has<U>, U>(x: T.Item?, y: U?, z: T?) -> P3<T.Item, U, T> { P3(x: x, y: y, z: z) }\n\
+                 fn main() {\n\
+                 \x20   let _p1: P3<A, i64?, i64> = mk_t_u_item(None, None, Some(5))\n\
+                 \x20   let _p2: P3<A, i64, i64?> = mk_t_item_u(None, Some(5), None)\n\
+                 \x20   let _p3: P3<i64, i64?, A> = mk_item_u_t(Some(5), None, None)\n\
+                 }",
+            ),
+            &[],
+        ),
+        (
+            "nested associated type T.Mid.Out infers T in forward, reversed, and optional wrap",
+            String::from(
+                "interface OutI { type Out }\n\
+                 interface MidI { type Mid: OutI }\n\
+                 struct Box1<T> { v: T }\n\
+                 extend<T> Box1<T>: OutI { type Out = T }\n\
+                 struct Outer<T> { v: T }\n\
+                 extend<T> Outer<T>: MidI { type Mid = Box1<T> }\n\
+                 struct Pair<A, B> { a: A?; b: B? }\n\
+                 fn mk<T: MidI>(a: T?, b: T.Mid.Out?) -> Pair<T, T.Mid.Out> { Pair(a: a, b: b) }\n\
+                 fn mk_rev<T: MidI>(b: T.Mid.Out?, a: T?) -> Pair<T.Mid.Out, T> { Pair(a: b, b: a) }\n\
+                 fn main() {\n\
+                 \x20   let _p1: Pair<Outer<i64>, i64> = mk(None, Some(5))\n\
+                 \x20   let _p2: Pair<i64, Outer<i64>> = mk_rev(Some(5), None)\n\
+                 \x20   let _p3: Pair<Outer<i64>, i64>? = mk(None, Some(5))\n\
+                 }",
+            ),
+            &[],
+        ),
+        (
+            "safe call with assoc return infers T under optional expected type",
+            format!(
+                "{PRELUDE}struct Holder {{}}\n\
+                 extend Holder {{\n\
+                 \x20   fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {{ Two(a: a, b: b) }}\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let h: Holder? = Some(Holder())\n\
+                 \x20   let _ok: Two<Wrap<i64>, i64>? = h?.make(None, Some(5))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "double optional accepts explicit Some around assoc return",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _ok: Two<Wrap<i64>, i64>?? = Some(TwoItem(a: None, b: Some(5)))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "mismatched expected assoc type reports E0032 at call",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _p: Two<Wrap<i64>, string> = TwoItem(a: None, b: Some(5))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "TwoItem(a: None, b: Some(5))")],
+        ),
+        (
+            "mismatched argument against inferred T.Item reports E0032 at argument",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _p: Two<Wrap<i64>, i64> = TwoItem(a: None, b: Some(\"wrong\"))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "optional-wrap expected assoc mismatch reports E0032 at call",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _p: Two<Wrap<i64>, string>? = TwoItem(a: None, b: Some(5))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "TwoItem(a: None, b: Some(5))")],
+        ),
+        (
+            "optional-wrap argument mismatch reports E0032 at argument",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _p: Two<Wrap<i64>, i64>? = TwoItem(a: None, b: Some(\"wrong\"))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "double optional rejects unwrapped assoc return with E0032",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _bad: Two<Wrap<i64>, i64>?? = TwoItem(a: None, b: Some(5))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "TwoItem(a: None, b: Some(5))")],
+        ),
+        (
+            "safe call with mismatched expected assoc reports E0032 at call",
+            format!(
+                "{PRELUDE}struct Holder {{}}\n\
+                 extend Holder {{\n\
+                 \x20   fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {{ Two(a: a, b: b) }}\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let h: Holder? = Some(Holder())\n\
+                 \x20   let _bad: Two<Wrap<i64>, string>? = h?.make(None, Some(5))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "h?.make(None, Some(5))")],
+        ),
+        (
+            "safe call with mismatched argument reports E0032 at argument",
+            format!(
+                "{PRELUDE}struct Holder {{}}\n\
+                 extend Holder {{\n\
+                 \x20   fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {{ Two(a: a, b: b) }}\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let h: Holder? = Some(Holder())\n\
+                 \x20   let _bad: Two<Wrap<i64>, i64>? = h?.make(None, Some(\"wrong\"))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "nested T.Mid.Out return mismatch reports E0032 at call",
+            String::from(
+                "interface OutI { type Out }\n\
+                 interface MidI { type Mid: OutI }\n\
+                 struct Box1<T> { v: T }\n\
+                 extend<T> Box1<T>: OutI { type Out = T }\n\
+                 struct Outer<T> { v: T }\n\
+                 extend<T> Outer<T>: MidI { type Mid = Box1<T> }\n\
+                 struct Pair<A, B> { a: A?; b: B? }\n\
+                 fn mk<T: MidI>(a: T?, b: T.Mid.Out?) -> Pair<T, T.Mid.Out> { Pair(a: a, b: b) }\n\
+                 fn main() {\n\
+                 \x20   let _bad: Pair<Outer<i64>, string> = mk(None, Some(5))\n\
+                 }",
+            ),
+            &[(Code::Mismatch, "mk(None, Some(5))")],
+        ),
+        (
+            "nested T.Mid.Out argument mismatch reports E0032 at argument",
+            String::from(
+                "interface OutI { type Out }\n\
+                 interface MidI { type Mid: OutI }\n\
+                 struct Box1<T> { v: T }\n\
+                 extend<T> Box1<T>: OutI { type Out = T }\n\
+                 struct Outer<T> { v: T }\n\
+                 extend<T> Outer<T>: MidI { type Mid = Box1<T> }\n\
+                 struct Pair<A, B> { a: A?; b: B? }\n\
+                 fn mk<T: MidI>(a: T?, b: T.Mid.Out?) -> Pair<T, T.Mid.Out> { Pair(a: a, b: b) }\n\
+                 fn main() {\n\
+                 \x20   let _bad: Pair<Outer<i64>, i64> = mk(None, Some(\"wrong\"))\n\
+                 }",
+            ),
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "parameterized P3 assoc mismatch reports E0032 at call",
+            String::from(
+                "interface Has<U> { type Item }\n\
+                 struct A {}\n\
+                 extend A: Has<i64?> { type Item = i64 }\n\
+                 struct P3<X, Y, Z> { x: X?; y: Y?; z: Z? }\n\
+                 fn mk_t_u_item<T: Has<U>, U>(x: T?, y: U?, z: T.Item?) -> P3<T, U, T.Item> { P3(x: x, y: y, z: z) }\n\
+                 fn main() {\n\
+                 \x20   let _bad: P3<A, i64?, string> = mk_t_u_item(None, None, Some(5))\n\
+                 }",
+            ),
+            &[(Code::Mismatch, "mk_t_u_item(None, None, Some(5))")],
+        ),
+        (
+            "generic relay with distinct assoc param reports E0032",
+            format!(
+                "{PRELUDE}fn relay_bad<T: Has, U: Has>() -> Two<T, U.Item> {{\n\
+                 \x20   two(None, None)\n\
+                 }}\n\
+                 fn main() {{}}"
+            ),
+            &[(Code::Mismatch, "two(None, None)")],
+        ),
+        (
+            "u8 literal overflow under expected assoc return reports E0040",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _u: Two<Wrap<u8>, u8> = TwoItem(a: None, b: Some(300))\n\
+                 }}"
+            ),
+            &[(Code::IntegerDoesNotFit, "300")],
+        ),
+        (
+            "unbounded RawTwo<Bad, i64> rejects non-conforming assoc return with E0032",
+            String::from(
+                "interface Has { type Item }\n\
+                 struct RawTwo<A, B> { a: A?; b: B? }\n\
+                 fn raw_two<T: Has>(a: T?, b: T.Item?) -> RawTwo<T, T.Item> { RawTwo(a: a, b: b) }\n\
+                 struct Bad { v: i64 }\n\
+                 fn main() {\n\
+                 \x20   let _b: RawTwo<Bad, i64> = raw_two(None, Some(5))\n\
+                 }",
+            ),
+            &[(Code::Mismatch, "raw_two(None, Some(5))")],
+        ),
+        (
+            "unbounded RawTwo<Bad, i64>? rejects non-conforming assoc return with E0032",
+            String::from(
+                "interface Has { type Item }\n\
+                 struct RawTwo<A, B> { a: A?; b: B? }\n\
+                 fn raw_two<T: Has>(a: T?, b: T.Item?) -> RawTwo<T, T.Item> { RawTwo(a: a, b: b) }\n\
+                 struct Bad { v: i64 }\n\
+                 fn main() {\n\
+                 \x20   let _c: RawTwo<Bad, i64>? = raw_two(None, Some(5))\n\
+                 }",
+            ),
+            &[(Code::Mismatch, "raw_two(None, Some(5))")],
+        ),
+        (
+            "unbound sibling U.Item in expected Triple reports E0032",
+            format!(
+                "{PRELUDE}struct Triple<A, B, C> {{ a: A?; b: B?; c: C? }}\n\
+                 fn mk3<T: Has, U: Has>(a: T?, b: T.Item?, c: U.Item?) -> Triple<T, T.Item, U.Item> {{\n\
+                 \x20   Triple(a: a, b: b, c: c)\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let _x: Triple<Wrap<i64>, i64, bool> = mk3(None, None, None)\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "mk3(None, None, None)")],
+        ),
+    ];
+
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(&src, off))
+            })
+            .collect();
+        codes_row(row, &src, &want);
+    }
+}
+
+#[test]
+fn expected_type_assoc_return_controls_should_keep_existing_errors() {
+    const PRELUDE: &str = "\
+interface Has { type Item }
+struct Wrap<T> { v: T }
+extend<T> Wrap<T>: Has { type Item = T }
+struct Two<A: Has, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+";
+
+    let rows: Vec<OwnedAssocNeedleRow> = vec![
+        (
+            "unannotated assoc alias reports E0050, unchanged",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _p = TwoItem(a: None, b: Some(5))\n\
+                 }}"
+            ),
+            &[(Code::CannotInfer, "TwoItem(a: None, b: Some(5))")],
+        ),
+        (
+            "un-invertible direct T.Item return reports E0050, unchanged",
+            format!(
+                "{PRELUDE}fn lone_item<T: Has>(_x: T?) -> T.Item {{\n\
+                 \x20   panic(\"unused\")\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let _x: i64 = lone_item(None)\n\
+                 }}"
+            ),
+            &[(Code::CannotInfer, "lone_item(None)")],
+        ),
+        (
+            "non-conforming Two<Bad, i64>? annotation reports E0154, unchanged",
+            format!(
+                "{PRELUDE}struct Bad {{ v: i64 }}\n\
+                 fn main() {{\n\
+                 \x20   let _a: Two<Bad, i64>? = TwoItem(a: None, b: Some(5))\n\
+                 }}"
+            ),
+            &[(Code::NotConform, "Bad, i64")],
+        ),
+        (
+            "non-optional safe call reports E0032, unchanged",
+            format!(
+                "{PRELUDE}struct Holder {{}}\n\
+                 extend Holder {{\n\
+                 \x20   fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {{ Two(a: a, b: b) }}\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let h: Holder? = Some(Holder())\n\
+                 \x20   let _p: Two<Wrap<i64>, i64> = h?.make(None, Some(5))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "h?.make(None, Some(5))")],
+        ),
+    ];
+
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(&src, off))
+            })
+            .collect();
+        codes_row(row, &src, &want);
+    }
+}

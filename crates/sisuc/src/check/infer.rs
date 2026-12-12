@@ -6447,4 +6447,188 @@ mod tests {
         assert!(!table.held_contains_span(Span::new(10, 21)));
         assert!(!table.held_contains_span(Span::new(5, 25)));
     }
+
+    #[test]
+    fn unify_use_normalizing_should_not_drop_deferred_assoc_when_sibling_progresses() {
+        let triple_id = tir::StructId(0);
+        let box_id = tir::StructId(1);
+        let a_ty = Type::intern(TypeKind::Struct(tir::StructId(2), TypeArgs::NONE));
+        let b_ty = Type::intern(TypeKind::Struct(tir::StructId(3), TypeArgs::NONE));
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let triple =
+            |x, y, z| Type::intern(TypeKind::Struct(triple_id, TypeArgs::intern(&[x, y, z])));
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let assoc = |base, iface| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+
+        // Slot order puts `(?U.Item, bool)` on `work` above `(?T, A)` so pass 1 defers it.
+        let mut table = Table::default();
+        let t = table.fresh(Kind::Any, at(0));
+        let u = table.fresh(Kind::Any, at(1));
+        let left = triple(t, assoc(t, i0), assoc(u, i0));
+        let right = triple(a_ty, Type::STRING, Type::BOOL);
+        let norm_a_str = |ty: Type| (ty == assoc(a_ty, i0)).then_some(Type::STRING);
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(2), norm_a_str)
+                .is_err(),
+            "unbound sibling assoc must fail when another assoc progresses"
+        );
+
+        // Pass 1 defers `(?U.Item, bool)` before `(?T, A)`, and retry 1 pops it before `?U` binds.
+        let mut table = Table::default();
+        let t = table.fresh(Kind::Any, at(10));
+        let u = table.fresh(Kind::Any, at(11));
+        let left = triple(t, assoc(u, i0), assoc(t, i0));
+        let right = triple(a_ty, Type::BOOL, boxed(u));
+        let norm_chain = |ty: Type| {
+            if ty == assoc(a_ty, i0) {
+                Some(boxed(b_ty))
+            } else if ty == assoc(b_ty, i0) {
+                Some(Type::STRING)
+            } else {
+                None
+            }
+        };
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(12), norm_chain)
+                .is_err(),
+            "multi-pass chained assoc mismatch must fail after second pass binds ?U"
+        );
+
+        let mut table = Table::default();
+        let t = table.fresh(Kind::Any, at(20));
+        let u = table.fresh(Kind::Any, at(21));
+        let left = triple(t, assoc(u, i0), assoc(t, i0));
+        let right = triple(a_ty, Type::STRING, boxed(u));
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(22), norm_chain)
+                .is_ok(),
+            "multi-pass chained assoc match must succeed"
+        );
+        assert_eq!(table.resolve(u), b_ty);
+
+        let mut table = Table::default();
+        let t = table.fresh(Kind::Any, at(30));
+        let u = table.fresh(Kind::Any, at(31));
+        let v = table.fresh(Kind::Any, at(32));
+        let left = triple(t, assoc(t, i0), assoc(u, i0));
+        let right = triple(a_ty, Type::STRING, assoc(v, i1));
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(33), norm_a_str)
+                .is_err(),
+            "different-head unbound sibling assoc pair must fail after sibling progress"
+        );
+    }
+
+    #[test]
+    fn unify_use_normalizing_should_keep_assoc_forward_reversed_and_matching_head_controls() {
+        let two_id = tir::StructId(0);
+        let triple_id = tir::StructId(1);
+        let a_ty = Type::intern(TypeKind::Struct(tir::StructId(2), TypeArgs::NONE));
+        let b_ty = Type::intern(TypeKind::Struct(tir::StructId(3), TypeArgs::NONE));
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let two = |x, y| Type::intern(TypeKind::Struct(two_id, TypeArgs::intern(&[x, y])));
+        let triple =
+            |x, y, z| Type::intern(TypeKind::Struct(triple_id, TypeArgs::intern(&[x, y, z])));
+        let assoc = |base, iface| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+
+        // Single-projection forward, unchanged.
+        let mut table = Table::default();
+        let t = table.fresh(Kind::Any, at(0));
+        let norm_a_str = |ty: Type| (ty == assoc(a_ty, i0)).then_some(Type::STRING);
+        assert!(
+            table
+                .unify_use_normalizing(
+                    two(t, assoc(t, i0)),
+                    two(a_ty, Type::STRING),
+                    at(1),
+                    norm_a_str
+                )
+                .is_ok()
+        );
+        assert_eq!(table.resolve(t), a_ty);
+
+        // Single-projection reversed, unchanged.
+        let mut table = Table::default();
+        let t = table.fresh(Kind::Any, at(10));
+        assert!(
+            table
+                .unify_use_normalizing(
+                    two(assoc(t, i0), t),
+                    two(Type::STRING, a_ty),
+                    at(11),
+                    norm_a_str
+                )
+                .is_ok()
+        );
+        assert_eq!(table.resolve(t), a_ty);
+
+        // Duplicate matching-head assoc pair stays memoized, unchanged.
+        let mut table = Table::default();
+        let t = table.fresh(Kind::Any, at(20));
+        let u = table.fresh(Kind::Any, at(21));
+        assert!(
+            table
+                .unify_use_normalizing(
+                    two(assoc(t, i0), assoc(t, i0)),
+                    two(assoc(u, i0), assoc(u, i0)),
+                    at(22),
+                    |_| None,
+                )
+                .is_ok()
+        );
+        assert_eq!(table.resolve(t), table.resolve(u));
+
+        // Bound different-head assoc mismatch and match, unchanged.
+        let mut table = Table::default();
+        let t = table.fresh(Kind::Any, at(30));
+        let u = table.fresh(Kind::Any, at(31));
+        let norm_mismatch = |ty: Type| {
+            if ty == assoc(a_ty, i0) {
+                Some(Type::STRING)
+            } else if ty == assoc(b_ty, i1) {
+                Some(Type::BOOL)
+            } else {
+                None
+            }
+        };
+        assert!(
+            table
+                .unify_use_normalizing(
+                    triple(t, u, assoc(t, i0)),
+                    triple(a_ty, b_ty, assoc(u, i1)),
+                    at(32),
+                    norm_mismatch,
+                )
+                .is_err()
+        );
+
+        let mut table = Table::default();
+        let t = table.fresh(Kind::Any, at(40));
+        let u = table.fresh(Kind::Any, at(41));
+        let norm_match = |ty: Type| {
+            if ty == assoc(a_ty, i0) || ty == assoc(b_ty, i1) {
+                Some(Type::STRING)
+            } else {
+                None
+            }
+        };
+        assert!(
+            table
+                .unify_use_normalizing(
+                    triple(t, u, assoc(t, i0)),
+                    triple(a_ty, b_ty, assoc(u, i1)),
+                    at(42),
+                    norm_match,
+                )
+                .is_ok()
+        );
+        assert_eq!(table.resolve(t), a_ty);
+        assert_eq!(table.resolve(u), b_ty);
+    }
 }
