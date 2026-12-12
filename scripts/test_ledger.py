@@ -384,6 +384,7 @@ class PatchCommands(unittest.TestCase):
         self.git("config", "diff.noprefix", "true")
         self.git("config", "diff.mnemonicPrefix", "true")
         self.git("config", "color.diff", "always")
+        self.git("config", "diff.external", "true")
         (self.repo / "tracked.txt").write_text("v1\n", encoding="utf-8")
         (self.repo / "new.txt").write_text("added\n", encoding="utf-8")
         patch = self.patches / "cfg.patch"

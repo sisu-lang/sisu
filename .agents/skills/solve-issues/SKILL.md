@@ -140,7 +140,7 @@ Do this once for each group. On resume, use the worktree in the ledger.
 4. Read its report, and act on its status:
    - **DONE:** commit the work (below), then go to step 6.5.
    - **BLOCKED:** the stated cause is wrong. Do step 3 again for that issue, then Stop 2 again.
-   - **DONE_WITH_CONCERNS:** check each concern, then commit the work.
+   - **DONE_WITH_CONCERNS:** check each concern. When the executor stopped on a failing test or probe, diagnose it and resume or dispatch again; otherwise commit the work.
 
    Before you commit, stop each executor background job and run `ledger.py apply-patches` as the user's git identity; see [edge-cases.md](edge-cases.md) (Committing executor patches; Script tests).
 5. Run `(cd <worktree> && nice -n 19 make coverage BASE=<BASE> > <ledger folder>/<group>-task-<N>-coverage.txt 2>&1)` on the clean `HEAD`. Read `Uncovered regions touching changed code` and `Missed branches on changed lines` (`CODING_STANDARDS.md`, Tests). Have the executor test each line (then commit and re-run coverage), or note why in `RUN/focus.md`. State the Stop 2 scope ruling, covered sibling sites, and paid or deferred `docs/register.md` rows in `RUN/focus.md`. Then run `review-sisu` on `<BASE>..HEAD` with `--coverage`. It writes the review brief, launches the reviewers, and says how to rule and when to ask the user.
