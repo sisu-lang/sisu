@@ -2299,8 +2299,10 @@ impl Checker<'_> {
                 }
                 // A join of its own meets what the members decide (see `late_argument`).
                 Some(_) if joins(i) => continue,
-                // An associated type of a decided parameter waits for the joins.
-                Some(param) if param.has_assoc() && !decided.is_empty() => continue,
+                // An unresolved associated type waits for the late loop to hold or check it.
+                Some(param) if param.has_assoc() && self.known_in(&call, param).is_none() => {
+                    continue;
+                }
                 Some(param) => self.known_argument(&call, i, &arg.value, param),
             };
             // A call at a place that names two or more decided parameters is closed only (Q28).
@@ -3104,6 +3106,7 @@ impl Checker<'_> {
             .collect();
         order.sort_unstable();
         let outer_waits = self.outer_waits(&call, sig, expected);
+        let mut held_args: Vec<Span> = Vec::new();
         for (waits, i) in order {
             let arg = &args[i];
             let param =
@@ -3180,13 +3183,16 @@ impl Checker<'_> {
                 None if let want = param.subst(&listed_all(&call))
                     && self.table.resolve(want).holds_infer() =>
                 {
-                    if expected == Expectation::Member || self.table.holds_local_any(want) {
-                        // The join or an open local decides the parameter. Hold the argument now
-                        // so `settle_held` checks it once the type settles.
+                    if !self.table.reported_open(want)
+                        && (outer_waits || !self.table.holds_non_local_any(want))
+                    {
+                        // The join, an open local, or an open integer decides the parameter.
+                        // Hold the argument now so `settle_held` checks it once the type settles.
                         let at = arg.value.span;
                         let value = self.value(&arg.value, Expectation::Member);
                         let exits = value.as_ref().is_ok_and(tir::Expr::exits);
                         self.table.hold(at, want, value);
+                        held_args.push(at);
                         Ok(tir::Expr::placeholder(want, at, exits))
                     } else {
                         mark(self.operand(&arg.value, Expectation::Poisoned))
@@ -3235,6 +3241,9 @@ impl Checker<'_> {
                 Ok(()) => {}
                 // A mismatch, or a misfit that the code using the value reports.
                 Err(poisoned) if poisoned.mismatch || poisoned.found.is_some() => {
+                    if !held_args.is_empty() {
+                        self.drop_failed_held(&held_args);
+                    }
                     self.mut_final(&mut call, sig, args, None);
                     return Err(poisoned);
                 }
@@ -3328,6 +3337,9 @@ impl Checker<'_> {
         );
         self.mut_final(&mut call, sig, args, failed.is_none().then_some(list));
         if let Some(reported) = failed {
+            if !held_args.is_empty() {
+                self.drop_failed_held(&held_args);
+            }
             // A held conflict is an error of this call too.
             if let Some((held, _)) = conflict {
                 self.diagnostics.restore(held);
@@ -4069,10 +4081,15 @@ impl Checker<'_> {
         if !self.unify(built_ret, candidate) {
             return None;
         }
+        let with: Vec<Type> = with
+            .into_iter()
+            .map(|t| self.normalize_concrete(self.table.resolve(t)))
+            .collect();
         let mut waits = Vec::new();
         for (t, bound, at) in bounds {
-            let part = self.normalize_concrete(self.table.resolve(with[t]));
-            if part.holds_infer() {
+            let part = with[t];
+            let args = self.subst_args(bound.args, &with);
+            if part.holds_infer() || args.get().iter().any(|&a| self.table.holds_local(a)) {
                 waits.push(OpenWait {
                     on: part,
                     bound,
@@ -4082,7 +4099,6 @@ impl Checker<'_> {
                 });
                 continue;
             }
-            let args = self.subst_args(bound.args, &with);
             if !self.conforms(part, bound.interface, args) {
                 return None;
             }
@@ -4151,29 +4167,25 @@ impl Checker<'_> {
         waits: &mut Vec<OpenWait>,
     ) -> bool {
         let on = self.normalize_concrete(self.table.resolve(on));
-        if on.holds_infer() {
-            let with: Vec<Type> = bound_with
-                .iter()
-                .map(|&t| self.normalize_concrete(self.table.resolve(t)))
-                .collect();
+        let resolved: Vec<Type> = bound_with
+            .iter()
+            .map(|&t| self.normalize_concrete(self.table.resolve(t)))
+            .collect();
+        let args = if bound.args == TypeArgs::NONE {
+            TypeArgs::NONE
+        } else {
+            self.subst_args(bound.args, &resolved)
+        };
+        if on.holds_infer() || args.get().iter().any(|&a| self.table.holds_local(a)) {
             waits.push(OpenWait {
                 on,
                 bound,
-                with,
+                with: resolved,
                 at,
                 implied,
             });
             return true;
         }
-        let args = if bound.args == TypeArgs::NONE {
-            TypeArgs::NONE
-        } else {
-            let resolved: Vec<Type> = bound_with
-                .iter()
-                .map(|&t| self.normalize_concrete(self.table.resolve(t)))
-                .collect();
-            self.subst_args(bound.args, &resolved)
-        };
         self.conforms(on, bound.interface, args)
     }
 
@@ -4253,6 +4265,16 @@ impl Checker<'_> {
         for wait in waits {
             let resolved: Vec<Type> = wait.with.iter().map(|&ty| self.table.resolve(ty)).collect();
             let on = self.table.resolve(wait.on);
+            let wait_on = if on.holds_infer() {
+                on
+            } else {
+                self.subst_args(wait.bound.args, &resolved)
+                    .get()
+                    .iter()
+                    .copied()
+                    .find(|arg| arg.holds_infer())
+                    .unwrap_or(on)
+            };
             let id = ObligationId(self.table_state.obligations.len());
             self.table_state.obligations.push(BoundObligation {
                 at: wait.at,
@@ -4264,8 +4286,18 @@ impl Checker<'_> {
                 implied: wait.implied,
             });
             let snapshot = self.table.snapshot();
-            self.table.obligation(on, id);
+            self.table.obligation(wait_on, id);
             self.keep_snapshot(snapshot);
+        }
+    }
+
+    /// Drops held arguments owned by a failed call and poisons their open variables.
+    fn drop_failed_held(&mut self, spans: &[Span]) {
+        for held in self.table.drop_held_spans(spans) {
+            self.record_dropped_held(held.at);
+            if let Ok(e) = &held.value {
+                self.table.poison_any(e.ty);
+            }
         }
     }
 

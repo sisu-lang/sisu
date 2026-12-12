@@ -797,7 +797,7 @@ impl Table {
     }
 
     /// Whether `ty` holds an unpoisoned open `Any` root that does not belong to a local.
-    fn holds_non_local_any(&self, ty: Type) -> bool {
+    pub(super) fn holds_non_local_any(&self, ty: Type) -> bool {
         (self.open_flags(ty) & OPEN_NON_LOCAL_ANY) != 0
     }
 
@@ -1026,6 +1026,24 @@ impl Table {
         self.held
             .iter()
             .any(|held| held.at.start() <= at.start() && at.end() <= held.at.end())
+    }
+
+    /// Removes and returns every held argument whose span lies inside any span in `spans`.
+    pub(super) fn drop_held_spans(&mut self, spans: &[Span]) -> Vec<HeldArgument> {
+        let mut dropped = Vec::new();
+        let mut kept = Vec::with_capacity(self.held.len());
+        for held in self.held.drain(..) {
+            let inside = spans
+                .iter()
+                .any(|s| s.start() <= held.at.start() && held.at.end() <= s.end());
+            if inside {
+                dropped.push(held);
+            } else {
+                kept.push(held);
+            }
+        }
+        self.held = kept;
+        dropped
     }
 
     /// Splits held arguments into ready and dropped batches, keeping waiting entries in the list.

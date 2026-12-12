@@ -2074,6 +2074,22 @@ pub(super) fn put_back(
     value.is_none()
 }
 
+/// Puts every settled held argument in `pending` back in place of its `None` placeholder in `e`
+/// in one walk, placing outer arguments before nested ones.
+pub(super) fn put_back_many(e: &mut tir::Expr, pending: &mut FxHashMap<Span, tir::Expr>) {
+    if pending.is_empty() {
+        return;
+    }
+    #[cfg(test)]
+    PUT_BACK_STEPS.set(PUT_BACK_STEPS.get() + 1);
+    if matches!(e.kind, ExprKind::None)
+        && let Some(value) = pending.remove(&e.span)
+    {
+        *e = value;
+    }
+    e.each_child_mut(&mut |child| put_back_many(child, pending));
+}
+
 /// Calls `f` on each value position directly in `e`. These are each branch's value of an `if` or
 /// an `if let` with an `else` and of a `match`, and a block's value. They are also each element
 /// of an array literal, the fill value of `[v; n]`, the payload of a `Some` and the operand of

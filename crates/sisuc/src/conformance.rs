@@ -1014,7 +1014,7 @@ pub(crate) fn normalize_noting(
     normalize_failing(conformances, ty, None, stuck)
 }
 
-/// `normalize_noting`, keeping `Assoc` nodes whose base is an open `Infer` variable.
+/// `normalize_noting`, keeping `Assoc` nodes whose base or arguments hold an open `Infer` variable.
 pub(crate) fn normalize_open_noting(
     conformances: &Conformances,
     ty: Type,
@@ -1069,7 +1069,8 @@ struct Normalizer<'a> {
     start: Option<Type>,
     /// The type in place of an associated type that has no type and holds no hole, if any.
     failed: Option<Type>,
-    /// Whether `Assoc` on an `Infer` base stays unnormalized instead of returning `None`.
+    /// Whether an `Assoc` whose base or arguments hold an open `Infer` variable stays unnormalized
+    /// instead of returning `None`.
     keep_infer: bool,
     stuck: &'a mut Vec<Stuck>,
 }
@@ -1118,12 +1119,12 @@ impl Normalizer<'_> {
         match base.kind() {
             TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => {
                 self.choice(assoc).or_else(|| {
-                    (self.keep_infer && self.stuck.is_empty() && base.holds_infer())
+                    (self.keep_infer && self.stuck.is_empty() && assoc.holds_infer())
                         .then_some(assoc)
                 })
             }
             TypeKind::Param(..) | TypeKind::Assoc(..) => Some(assoc),
-            _ => (self.keep_infer && base.holds_infer()).then_some(assoc),
+            _ => (self.keep_infer && self.stuck.is_empty() && assoc.holds_infer()).then_some(assoc),
         }
     }
 
