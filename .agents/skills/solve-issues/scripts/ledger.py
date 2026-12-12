@@ -36,6 +36,8 @@ DIFF_CMD = (
     "diff",
     "--no-color",
     "--no-ext-diff",
+    "--no-textconv",
+    "-U3",
     "--src-prefix=a/",
     "--dst-prefix=b/",
     "--binary",
@@ -194,16 +196,28 @@ def run_git(
     return done
 
 
-def build_patch(worktree: Path) -> bytes:
-    """Return all uncommitted tracked and untracked changes in `worktree` since `HEAD`."""
+def require_worktree_root(worktree: Path) -> None:
+    """Verify that `worktree` is a repository root, not a subdirectory."""
     if not worktree.is_dir():
         raise ValueError(f"worktree does not exist: {worktree}")
+    prefix = (
+        run_git(worktree, ("rev-parse", "--show-prefix"))
+        .stdout.decode("utf-8", errors="replace")
+        .strip()
+    )
+    if prefix:
+        raise ValueError(
+            f"pass the repository or worktree root, not a subdirectory ({prefix}): {worktree}"
+        )
+
+
+def build_patch(worktree: Path) -> tuple[bytes, list[str]]:
+    """Return the uncommitted patch since `HEAD` and the untracked relative paths."""
+    require_worktree_root(worktree)
     parts = [run_git(worktree, (*DIFF_CMD, "HEAD")).stdout]
-    untracked = run_git(worktree, ("ls-files", "--others", "--exclude-standard", "-z")).stdout
-    for raw in untracked.split(b"\x00"):
-        if not raw:
-            continue
-        rel = os.fsdecode(raw)
+    raw_untracked = run_git(worktree, ("ls-files", "--others", "--exclude-standard", "-z")).stdout
+    untracked = [os.fsdecode(part) for part in raw_untracked.split(b"\x00") if part]
+    for rel in untracked:
         # `git diff --no-index` exits 1 when differences exist and 0 when none do.
         diff = run_git(
             worktree,
@@ -211,12 +225,28 @@ def build_patch(worktree: Path) -> bytes:
             ok_codes=(0, 1),
         )
         parts.append(diff.stdout)
-    return b"".join(parts)
+    return b"".join(parts), untracked
+
+
+def remove_paths(worktree: Path, rel_paths: Sequence[str]) -> None:
+    """Delete `rel_paths` in `worktree` and prune any parent directories left empty."""
+    root = worktree.resolve()
+    for rel in rel_paths:
+        path = root / rel
+        if path.is_symlink() or path.exists():
+            path.unlink()
+        parent = path.parent
+        while parent != root:
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+            parent = parent.parent
 
 
 def save_patch(worktree: Path, patch_path: Path) -> None:
     """Write all changes since `HEAD` in `worktree`, new files included, to `patch_path`."""
-    patch = build_patch(worktree)
+    patch, _ = build_patch(worktree)
     if not patch:
         raise ValueError(f"worktree has no uncommitted changes: {worktree}")
     patch_path.parent.mkdir(parents=True, exist_ok=True)
@@ -243,26 +273,35 @@ def resolve_patch_pairs(pairs: Sequence[tuple[Path, Path]]) -> list[tuple[Path, 
 
 def apply_patches(worktree: Path, pairs: Sequence[tuple[Path, Path]]) -> str:
     """Verify the last patch matches `worktree`, then reset, apply, and commit each pair."""
-    if not worktree.is_dir():
-        raise ValueError(f"worktree does not exist: {worktree}")
+    require_worktree_root(worktree)
     resolved = resolve_patch_pairs(pairs)
     base = run_git(worktree, ("rev-parse", "--verify", "HEAD")).stdout.decode("utf-8").strip()
+    staged = run_git(worktree, ("diff", "--cached", "--quiet", "HEAD", "--"), ok_codes=(0, 1))
+    if staged.returncode != 0:
+        raise ValueError(f"worktree has staged changes in the index: {worktree}")
     expected = resolved[-1][0].read_bytes()
-    if build_patch(worktree) != expected:
+    patch, untracked = build_patch(worktree)
+    if patch != expected:
         raise ValueError(f"the last patch {pairs[-1][0]} does not match {worktree}")
     with tempfile.TemporaryDirectory() as tmp:
         dry_env = os.environ | {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
         for patch_file, _ in resolved:
             run_git(worktree, ("read-tree", base), env=dry_env)
-            run_git(worktree, ("apply", "--cached", str(patch_file)), env=dry_env)
+            run_git(
+                worktree,
+                ("apply", "--cached", "--whitespace=nowarn", str(patch_file)),
+                env=dry_env,
+            )
+    remove_paths(worktree, untracked)
     for patch_file, msg_file in resolved:
         run_git(worktree, ("read-tree", "--reset", "-u", base))
-        run_git(worktree, ("clean", "-fdq"))
-        run_git(worktree, ("apply", "--index", str(patch_file)))
+        run_git(worktree, ("apply", "--index", "--whitespace=nowarn", str(patch_file)))
         run_git(worktree, ("commit", "-F", str(msg_file)))
-    status = run_git(worktree, ("status", "--short")).stdout.decode("utf-8", errors="replace")
-    if status.strip():
-        raise ValueError(f"worktree is not clean after applying patches:\n{status}")
+        status = run_git(
+            worktree, ("status", "--porcelain=v1", "--untracked-files=all")
+        ).stdout.decode("utf-8", errors="replace")
+        if status.strip():
+            raise ValueError(f"worktree is not clean after commit:\n{status}")
     return run_git(worktree, ("log", f"-{len(resolved)}", "--oneline")).stdout.decode(
         "utf-8", errors="replace"
     )
