@@ -5,7 +5,8 @@ on:
   pull_request:
     paths: [.github/workflows/nightly-build.yml, install.sh, 'scripts/nightly_*', scripts/test_install.py,
             'scripts/test_nightly_*.py', .github/actions/install-llvm/action.yml, scripts/install-llvm.sh,
-            .config/about.toml, .config/about.hbs, '.config/notices/**']
+            '.github/actions/download-artifacts/**', .config/about.toml, .config/about.hbs,
+            '.config/notices/**']
 permissions: {contents: read}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -107,11 +108,11 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.pick.outputs.sha }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: ./.github/actions/download-artifacts
         with:
           pattern: tarball-*
-          merge-multiple: true
           path: out
+          files: sisu-x86_64-linux.tar.gz sisu-aarch64-linux.tar.gz sisu-aarch64-macos.tar.gz
       - run: |
           cd out
           sha256sum sisu-*.tar.gz > SHA256SUMS
@@ -153,10 +154,10 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.pick.outputs.sha }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: ./.github/actions/download-artifacts
         with:
-          merge-multiple: true
           path: dl
+          files: sisu-x86_64-linux.tar.gz sisu-aarch64-linux.tar.gz sisu-aarch64-macos.tar.gz SHA256SUMS install.sh welcome.sisu
       # After checkout, because the Homebrew git of macos-15 needs this zstd for HTTPS.
       - if: runner.os == 'macOS'
         run: brew uninstall --ignore-dependencies --force zstd
@@ -182,10 +183,10 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.pick.outputs.sha }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: ./.github/actions/download-artifacts
         with:
-          merge-multiple: true
           path: dl
+          files: sisu-x86_64-linux.tar.gz sisu-aarch64-linux.tar.gz sisu-aarch64-macos.tar.gz SHA256SUMS install.sh welcome.sisu
       - run: python3 -m unittest discover -s scripts -p 'test_install.py'
       - run: SISU_ARTIFACTS=$PWD/dl python3 scripts/nightly_installer_real.py
 

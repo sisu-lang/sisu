@@ -7,6 +7,7 @@ holds the mapping one level deeper, and a `|` value holds its block, so that the
 `run: |` block is never a key. Limit: a flow map with a nested flow map that has a comma.
 """
 
+import os
 import re
 import subprocess
 import tempfile
@@ -17,6 +18,14 @@ from typing import Any
 
 ROOT = Path(__file__).absolute().parent / ".."
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly-build.yml"
+DOWNLOAD_ACTION = ROOT / ".github" / "actions" / "download-artifacts" / "action.yml"
+DOWNLOAD_CHECK = ROOT / ".github" / "actions" / "download-artifacts" / "check.sh"
+TARBALLS = [
+    "sisu-x86_64-linux.tar.gz",
+    "sisu-aarch64-linux.tar.gz",
+    "sisu-aarch64-macos.tar.gz",
+]
+RELEASE_ASSETS = [*TARBALLS, "SHA256SUMS", "install.sh", "welcome.sisu"]
 PICKED = "${{ needs.pick.outputs.sha }}"
 JOBS = [
     "pick",
@@ -115,6 +124,7 @@ PULL_REQUEST_PATHS = [
     "scripts/test_nightly_*.py",
     ".github/actions/install-llvm/action.yml",
     "scripts/install-llvm.sh",
+    ".github/actions/download-artifacts/**",
     ".config/about.toml",
     ".config/about.hbs",
     ".config/notices/**",
@@ -198,11 +208,11 @@ def jobs(test: unittest.TestCase, path: Path = WORKFLOW) -> dict[str, list[str]]
     return found
 
 
-def top(test: unittest.TestCase, key: str) -> list[str]:
+def top(test: unittest.TestCase, key: str, path: Path = WORKFLOW) -> list[str]:
     """The lines under a key at column 0."""
-    lines = workflow(test)
+    lines = workflow(test, path)
     if f"{key}:" not in lines:
-        test.fail(f"no {key}: in the workflow")
+        test.fail(f"no {key}: in {path}")
     body: list[str] = []
     for line in lines[lines.index(f"{key}:") + 1 :]:
         if line.strip() and not line.startswith(" "):
@@ -258,23 +268,28 @@ def part(step: dict[str, Any], key: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def steps(job: list[str]) -> list[dict[str, Any]]:
+def steps(job: list[str], indent: int = 4) -> list[dict[str, Any]]:
     """The steps of the job as dicts of their keys; `- {uses: x}` is a step too."""
-    if "    steps:" not in job:
+    header = " " * indent + "steps:"
+    if header not in job:
         return []
+    item_prefix = " " * (indent + 2)
+    dash_prefix = item_prefix + "- "
+    key_indent = indent + 4
+    key_prefix = " " * key_indent
     found: list[list[str]] = []
-    for line in job[job.index("    steps:") + 1 :]:
-        if not line.startswith("      "):
+    for line in job[job.index(header) + 1 :]:
+        if not line.startswith(item_prefix):
             break
-        if line.startswith("      - "):
-            found.append(["        " + line[8:]])
+        if line.startswith(dash_prefix):
+            found.append([key_prefix + line[key_indent:]])
         elif found:
             found[-1].append(line)
     parsed: list[dict[str, Any]] = []
     for lines in found:
         first = lines[0].strip()
         step = flow_map(first) if first.startswith("{") else {}
-        step.update(mapping(lines[1:] if first.startswith("{") else lines, 8))
+        step.update(mapping(lines[1:] if first.startswith("{") else lines, key_indent))
         parsed.append(step)
     return parsed
 
@@ -297,6 +312,46 @@ def checkouts(job: list[str]) -> list[dict[str, Any]]:
 
 def unquote(value: str) -> str:
     return value.strip("'")
+
+
+def run_download_check(
+    args: list[str],
+    *,
+    download_path: str | None,
+    expected_files: str | None,
+    prior_output: str | None = "prior=1\n",
+) -> tuple[subprocess.CompletedProcess[str], list[str], str]:
+    """Run check.sh with a fake sleep on PATH and return (result, sleep_args, output_text)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        fake_bin = tmp_path / "bin"
+        fake_bin.mkdir()
+        sleep_log = tmp_path / "sleep.log"
+        fake_sleep = fake_bin / "sleep"
+        fake_sleep.write_text(
+            f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{sleep_log}"\n',
+            encoding="utf-8",
+        )
+        fake_sleep.chmod(0o755)
+        env = {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
+        if download_path is not None:
+            env["DOWNLOAD_PATH"] = download_path
+        if expected_files is not None:
+            env["EXPECTED_FILES"] = expected_files
+        output_file = tmp_path / "github_output"
+        if prior_output is not None:
+            output_file.write_text(prior_output, encoding="utf-8")
+            env["GITHUB_OUTPUT"] = str(output_file)
+        result = subprocess.run(
+            ["bash", str(DOWNLOAD_CHECK), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        sleeps = sleep_log.read_text(encoding="utf-8").splitlines() if sleep_log.is_file() else []
+        output = output_file.read_text(encoding="utf-8") if output_file.is_file() else ""
+        return result, sleeps, output
 
 
 class NightlyWorkflowTest(unittest.TestCase):
@@ -538,9 +593,205 @@ class NightlyWorkflowTest(unittest.TestCase):
         for path in (
             "install.sh",
             ".github/workflows/nightly-build.yml",
+            ".github/actions/download-artifacts/action.yml",
+            ".github/actions/download-artifacts/check.sh",
             "scripts/nightly_smoke.sh",
         ):
             self.assertRegex(path, pattern)
+
+    def test_download_jobs_should_use_the_retry_action_with_expected_files(self) -> None:
+        found = jobs(self)
+        for name, job in found.items():
+            direct = [u for u in uses(job) if u.startswith("actions/download-artifact@")]
+            self.assertEqual(direct, [], name)
+        expected = {
+            "checksums": ("out", "tarball-*", TARBALLS),
+            "clean-machine": ("dl", None, RELEASE_ASSETS),
+            "installer-tests": ("dl", None, RELEASE_ASSETS),
+        }
+        for name, (want_path, want_pattern, want_files) in expected.items():
+            st = steps(found[name])
+            checkout_idxs = [
+                i
+                for i, s in enumerate(st)
+                if str(s.get("uses", "")).startswith("actions/checkout@")
+            ]
+            dl_idxs = [
+                i
+                for i, s in enumerate(st)
+                if s.get("uses") == "./.github/actions/download-artifacts"
+            ]
+            self.assertEqual(len(checkout_idxs), 1, name)
+            self.assertEqual(len(dl_idxs), 1, name)
+            self.assertGreater(dl_idxs[0], checkout_idxs[0], name)
+            step = st[dl_idxs[0]]
+            self.assertNotIn("if", step, name)
+            self.assertNotIn("continue-on-error", step, name)
+            inputs = part(step, "with")
+            self.assertEqual(inputs.get("path"), want_path, name)
+            self.assertEqual(inputs.get("pattern"), want_pattern, name)
+            self.assertEqual(str(inputs.get("files", "")).split(), want_files, name)
+
+    def test_download_action_should_pin_sha_obey_gates_and_chain_retries(self) -> None:
+        self.assertTrue(DOWNLOAD_ACTION.is_file(), DOWNLOAD_ACTION)
+        self.assertTrue(DOWNLOAD_CHECK.is_file(), DOWNLOAD_CHECK)
+        self.assertTrue(os.access(DOWNLOAD_CHECK, os.X_OK), DOWNLOAD_CHECK)
+        for path in (DOWNLOAD_ACTION, DOWNLOAD_CHECK):
+            text = path.read_text(encoding="utf-8")
+            self.assertIsNone(GATE.search(text), str(path))
+            self.assertIsNone(TOKEN.search(text), str(path))
+        inputs = mapping(top(self, "inputs", DOWNLOAD_ACTION), 2)
+        self.assertEqual(inputs["path"].get("required"), "true")
+        self.assertEqual(inputs["files"].get("required"), "true")
+        self.assertEqual(inputs["pattern"].get("required"), "false")
+        self.assertEqual(inputs["pattern"].get("default"), "''")
+        runs_lines = top(self, "runs", DOWNLOAD_ACTION)
+        self.assertEqual(mapping(runs_lines, 2).get("using"), "composite")
+        st = steps(runs_lines, indent=2)
+        self.assertEqual(len(st), 8)
+        want_with = {
+            "pattern": "${{ inputs.pattern }}",
+            "merge-multiple": "true",
+            "path": "${{ inputs.path }}",
+        }
+        want_env = {
+            "DOWNLOAD_PATH": "${{ inputs.path }}",
+            "EXPECTED_FILES": "${{ inputs.files }}",
+            "ACTION_PATH": "${{ github.action_path }}",
+        }
+        schedule = [
+            (None, "check1", "1 5"),
+            ("steps.check1.outputs.ready == 'false'", "check2", "2 10"),
+            ("steps.check2.outputs.ready == 'false'", "check3", "3 20"),
+            ("steps.check3.outputs.ready == 'false'", None, "4 0"),
+        ]
+        pins: set[str] = set()
+        for i, (cond, check_id, args) in enumerate(schedule):
+            dl, chk = st[2 * i], st[2 * i + 1]
+            pin = str(dl.get("uses", ""))
+            self.assertRegex(pin, r"^actions/download-artifact@[0-9a-f]{40}$")
+            pins.add(pin)
+            self.assertEqual(part(dl, "with"), want_with)
+            self.assertEqual(dl.get("if"), cond)
+            self.assertEqual(chk.get("if"), cond)
+            self.assertEqual(chk.get("id"), check_id)
+            self.assertEqual(chk.get("shell"), "bash")
+            self.assertEqual(part(chk, "env"), want_env)
+            run_cmd = str(chk.get("run", ""))
+            self.assertEqual(run_cmd, f'bash "$ACTION_PATH/check.sh" {args}')
+            self.assertNotIn("${{", run_cmd)
+        self.assertEqual(len(pins), 1)
+
+    def test_download_check_script_should_handle_present_missing_and_final_attempts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dl_dir = Path(tmp) / "dl"
+            dl_dir.mkdir()
+            (dl_dir / "a.tar.gz").write_text("ok", encoding="utf-8")
+            (dl_dir / "b.tar.gz").write_text("ok", encoding="utf-8")
+            for args in (["1", "5"], ["4", "0"]):
+                res, sleeps, out = run_download_check(
+                    args, download_path=str(dl_dir), expected_files="a.tar.gz b.tar.gz"
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(sleeps, [])
+                self.assertEqual(out, "prior=1\nready=true\n")
+            res, sleeps, out = run_download_check(
+                ["1", "5"], download_path=str(dl_dir), expected_files="a.tar.gz c.tar.gz"
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(sleeps, ["5"])
+            self.assertEqual(out, "prior=1\nready=false\n")
+            self.assertIn("c.tar.gz", res.stdout)
+            self.assertNotIn("a.tar.gz", res.stdout)
+            missing_dir = str(Path(tmp) / "absent")
+            res, sleeps, out = run_download_check(
+                ["1", "5"], download_path=missing_dir, expected_files="a.tar.gz"
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(sleeps, ["5"])
+            self.assertEqual(out, "prior=1\nready=false\n")
+            res, sleeps, out = run_download_check(
+                ["4", "0"], download_path=missing_dir, expected_files="a.tar.gz"
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertEqual(sleeps, [])
+            self.assertEqual(out, "prior=1\n")
+            res, sleeps, out = run_download_check(
+                ["4", "0"], download_path=str(dl_dir), expected_files="a.tar.gz c.tar.gz"
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertEqual(sleeps, [])
+            self.assertEqual(out, "prior=1\n")
+            self.assertEqual(res.stderr.strip(), "Missing expected files after attempt 4: c.tar.gz")
+            res, sleeps, _ = run_download_check(
+                ["1", "5"],
+                download_path=str(dl_dir),
+                expected_files="a.tar.gz b.tar.gz",
+                prior_output=None,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(sleeps, [])
+            res, sleeps, _ = run_download_check(
+                ["1", "5"],
+                download_path=str(dl_dir),
+                expected_files="a.tar.gz c.tar.gz",
+                prior_output=None,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(sleeps, ["5"])
+
+    def test_download_check_script_should_reject_invalid_inputs_and_handle_edge_cases(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dl_dir = Path(tmp) / "dl"
+            dl_dir.mkdir()
+            (dl_dir / "a.tar.gz").write_text("ok", encoding="utf-8")
+            (dl_dir / "dir.tar.gz").mkdir()
+            for empty in ("", "   \n\t ", None):
+                res, sleeps, out = run_download_check(
+                    ["1", "5"], download_path=str(dl_dir), expected_files=empty
+                )
+                self.assertEqual(res.returncode, 1, repr(empty))
+                self.assertEqual(sleeps, [])
+                self.assertEqual(out, "prior=1\n")
+            res, sleeps, out = run_download_check(
+                ["4", "0"], download_path=str(dl_dir), expected_files="\na.tar.gz\nc.tar.gz\n"
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertEqual(sleeps, [])
+            self.assertEqual(out, "prior=1\n")
+            self.assertIn("c.tar.gz", res.stderr)
+            self.assertNotIn("a.tar.gz", res.stderr)
+            res, sleeps, out = run_download_check(
+                ["4", "0"], download_path=str(dl_dir), expected_files="dir.tar.gz"
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertEqual(sleeps, [])
+            self.assertIn("dir.tar.gz", res.stderr)
+            res, sleeps, out = run_download_check(
+                ["1", "08"], download_path=str(dl_dir), expected_files="c.tar.gz"
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stderr, "")
+            self.assertEqual(sleeps, ["08"])
+            self.assertEqual(out, "prior=1\nready=false\n")
+            invalid_cases: list[tuple[str, list[str], str | None]] = [
+                ("empty DOWNLOAD_PATH", ["1", "5"], ""),
+                ("unset DOWNLOAD_PATH", ["1", "5"], None),
+                ("0 args", [], str(dl_dir)),
+                ("1 arg", ["1"], str(dl_dir)),
+                ("3 args", ["1", "5", "extra"], str(dl_dir)),
+                ("attempt 0", ["0", "5"], str(dl_dir)),
+                ("attempt non-int", ["abc", "5"], str(dl_dir)),
+                ("wait negative", ["1", "-1"], str(dl_dir)),
+                ("wait non-int", ["1", "abc"], str(dl_dir)),
+            ]
+            for label, args, dl_path in invalid_cases:
+                res, sleeps, out = run_download_check(
+                    args, download_path=dl_path, expected_files="a.tar.gz"
+                )
+                self.assertEqual(res.returncode, 1, label)
+                self.assertEqual(sleeps, [], label)
+                self.assertEqual(out, "prior=1\n", label)
 
 
 if __name__ == "__main__":

@@ -90,10 +90,7 @@ gitignored, and the docs do not link to it.
   from another branch. Never write output from memory or from the diff.
 - Write the executables you compile to `$TMPDIR`, not the repository root.
   Keep source paths as the docs show them, because panic messages quote them.
-- Probe each example and each rule sentence that you write, as
-  `.agents/skills/review-sisu/fix-brief.md` says. Probe each edge clause you
-  add or edit in `docs/reference/` or `docs/diagnostics/` with `sisu check`.
-  Scan the whole page for sibling forms, such as `[None; length]` beside `[]`.
+- Probe each example, edge clause, and rule sentence you add or edit in `docs/reference/` or `docs/diagnostics/` as `CODING_STANDARDS.md` (Reviewing) says. Scan the whole page for sibling forms, such as `[None; length]` beside `[]`.
 - Confirm each path, flag and function name in the code. Use CodeGraph when
   `.codegraph/` exists, otherwise grep.
 - Link to a file that exists on `main` or that this change adds. Write a path
