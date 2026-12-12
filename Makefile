@@ -53,10 +53,11 @@ test-health: ## Show the counts, times and slowest tests of the last make test
 bless: ## Fill the expected .out/.err/.json files of the end-to-end cases and the site's programs
 	SISU_BLESS=1 cargo nextest run -E 'binary(cases)'
 
-lint: ## The hooks CI runs: fmt, clippy, typos, shellcheck and the rest
+lint: ## The hooks CI runs, plus untracked non-ignored files: fmt, clippy, typos, shellcheck and the rest
 	prek run --all-files
 	@if [ -n "$$(git ls-files --others --exclude-standard)" ]; then \
-		git -c core.quotepath=off ls-files -z --others --exclude-standard | SKIP="$${SKIP:+$${SKIP},}cargo-fmt,cargo-clippy,cargo-clippy-fuzz,cargo-shear,architecture,test-names-baseline,python-tests,diagnostic-categories,adr-decisions,slow-tests,actionlint" xargs -0 prek run --files; \
+		skip=$$(python3 -c 'import pathlib, tomllib; d = tomllib.loads(pathlib.Path("prek.toml").read_text(encoding="utf-8")); print(",".join(["pyrefly-check"] + [h["id"] for r in d["repos"] for h in r["hooks"] if h.get("pass_filenames") is False or h.get("always_run")]))'); \
+		git -c core.quotepath=off ls-files -z --others --exclude-standard | SKIP="$${SKIP:+$${SKIP},}$$skip" xargs -0 prek run --files; \
 	fi
 
 deny: ## Audit the dependencies: advisories, licenses, sources

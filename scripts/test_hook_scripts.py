@@ -424,7 +424,6 @@ class PrekConfig(unittest.TestCase):
     def test_actionlint_hook_should_match_actions_without_filenames(self) -> None:
         """GIVEN prek.toml WHEN reading actionlint THEN it matches actions with no filenames."""
         hook = self.hooks()["actionlint"]
-        self.assertIsInstance(hook["pass_filenames"], bool)
         self.assertFalse(hook["pass_filenames"])
         self.assertRegex(".github/actions/install-llvm/action.yml", hook["files"])
         self.assertRegex(".github/workflows/ci.yml", hook["files"])

@@ -190,7 +190,7 @@ class HeavyRun(unittest.TestCase):
             self.assertEqual(named_status, "held: make mutation-test in /elsewhere (pid 1)\n")
 
     def test_extra_lock_should_wait_while_mutants_lock_is_held(self) -> None:
-        """GIVEN a held mutants lock WHEN an extra-lock run starts THEN it waits and holds both."""
+        """GIVEN a held mutants lock WHEN an extra-lock run starts THEN it waits until release."""
         mutants = self.repo / ".git" / "sisu-mutants.lock"
         with mutants.open("w", encoding="utf-8") as held:
             held.write("make mutation-test in /elsewhere (pid 1)\n")
@@ -217,6 +217,26 @@ class HeavyRun(unittest.TestCase):
         for lock_path in (self.lock, self.repo / ".git" / "sisu-mutants.lock"):
             with lock_path.open(encoding="utf-8") as other, self.assertRaises(BlockingIOError):
                 fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_extra_lock_should_leave_main_lock_free_while_waiting_on_mutants_lock(self) -> None:
+        """GIVEN a held mutants lock WHEN an extra-lock run waits THEN the main lock stays free."""
+        mutants = self.repo / ".git" / "sisu-mutants.lock"
+        with mutants.open("w", encoding="utf-8") as held:
+            held.write("make mutation-test in /elsewhere (pid 1)\n")
+            held.flush()
+            fcntl.flock(held, fcntl.LOCK_EX)
+            run = self.start("touch", "ran", env={"SISU_HEAVY_EXTRA_LOCKS": "sisu-mutants.lock"})
+            wait_for(lambda: "when the lock is free" in self.stderr(), "the waiting message")
+            with self.lock.open("w", encoding="utf-8") as main_lock:
+                fcntl.flock(main_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.assertEqual(run.wait(timeout=20), 0)
+        self.assertTrue(self.path("ran").exists())
+
+    def test_duplicate_extra_lock_should_not_deadlock(self) -> None:
+        """GIVEN a duplicate main lock in extra locks WHEN running THEN it exits without hanging."""
+        run = self.start("touch", "ran", env={"SISU_HEAVY_EXTRA_LOCKS": "sisu-heavy-run.lock"})
+        self.assertEqual(run.wait(timeout=20), 0)
+        self.assertTrue(self.path("ran").exists())
 
 
 if __name__ == "__main__":

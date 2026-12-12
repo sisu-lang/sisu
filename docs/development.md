@@ -66,7 +66,7 @@ $ make build   # sisu and the two runtime archives
 $ make test    # unit tests and end-to-end cases, but not the memory tests or the form matrix
 $ make form-matrix   # the form matrix: each form in each position (CI runs it too)
 $ make memory-safety   # the memory tests: ASan, Valgrind and --rc-checks on every run case
-$ make lint    # fmt, clippy (also with the fuzz feature), expect messages, unused dependencies, Ruff and Pyrefly on the Python files, typos, file hygiene, shell and workflow lint, as in CI
+$ make lint    # fmt, clippy (also with the fuzz feature), expect messages, unused dependencies, Ruff and Pyrefly on the Python files, typos, file hygiene, shell and workflow lint, as in CI, plus untracked non-ignored files
 $ make deny    # advisories, licenses, sources
 $ make miri    # the runtime's unit tests under Miri, which stops at undefined behaviour
 $ make check   # lint, test and deny; CI also runs make miri
@@ -443,8 +443,8 @@ of programs at once, and then the disk stops for every other process. So a
 second run prints `heavy-run: waiting for this run to end: <command> in
 <worktree>` and waits for the first. `make mutation-test` holds its own clone lock (`.git/sisu-mutants.lock`, via
 `SISU_HEAVY_LOCK_NAME`). Two mutation runs still wait for each other, while
-faster targets such as `make test` run freely. `make fuzz` and `make form-matrix` take both
-locks in sorted order (`SISU_HEAVY_EXTRA_LOCKS=sisu-mutants.lock`), so neither runs alongside `make mutation-test`. A second `make mutation-test` in the same
+faster targets such as `make test` run freely. `make fuzz` and `make form-matrix` take extra
+locks first (`SISU_HEAVY_EXTRA_LOCKS=sisu-mutants.lock`), so neither runs alongside `make mutation-test`. Waiting on `sisu-mutants.lock` leaves the main lock free. A second `make mutation-test` in the same
 worktree still fails at once. `scripts/heavy-run.sh --status` prints `free`, or
 `held:` and the run that holds the lock; the file alone does not tell, because
 its text stays after the run ends. When the lock cannot be taken (no `flock`,

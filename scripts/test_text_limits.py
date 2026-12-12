@@ -217,27 +217,47 @@ class SentenceTests(unittest.TestCase):
 
     def test_yaml_block_scalars_should_be_skipped(self) -> None:
         """GIVEN `#` lines inside YAML block scalars WHEN checked THEN text_limits skips them."""
-        yaml = (
-            "steps:\n"
-            "  - run: |\n"
-            f"      # {LONG}\n"
-            "\n"
-            "      echo ok\n"
-            "  - name: next\n"
-            "    env:\n"
-            "      FOLDED: >-\n"
-            f"        # {LONG}\n"
-            "  - run: |2\n"
-            f"      # {LONG}\n"
-        )
-        self.assertEqual(found("a.yml", yaml), [])
+        for name, yaml in (
+            (
+                "nested_and_folded",
+                (
+                    "steps:\n"
+                    "  - run: |\n"
+                    f"      # {LONG}\n"
+                    "\n"
+                    "      echo ok\n"
+                    "  - name: next\n"
+                    "    env:\n"
+                    "      FOLDED: >-\n"
+                    f"        # {LONG}\n"
+                    "  - |\n"
+                    f"    # {LONG}\n"
+                ),
+            ),
+            (
+                "same_indent_and_blank_line",
+                f"run: |\n  echo ok\n  # {LONG}\n\n  # {LONG}\n",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(found("a.yml", yaml), [])
 
     def test_yaml_comment_after_block_scalar_should_fail(self) -> None:
         """GIVEN a `#` comment after a YAML block scalar ends WHEN checked THEN it fails."""
-        yaml = f"steps:\n  - run: |\n      # {LONG}\n  # {LONG}\n"
-        got = found("a.yaml", yaml)
-        self.assertEqual(len(got), 1, got)
-        self.assertIn(":4: a sentence has 26 words", got[0])
+        for name, yaml, line in (
+            ("after_sequence_item", f"steps:\n  - run: |\n      # {LONG}\n  # {LONG}\n", 4),
+            (
+                "sibling_key_indent",
+                f"steps:\n  - run: |\n    # {LONG}\n    shell: bash\n",
+                3,
+            ),
+            ("dedented_after_seq_mapping", f"  - run: |\n  # {LONG}\n", 2),
+            ("dedented_after_seq_scalar", f"  - |\n  # {LONG}\n", 2),
+        ):
+            with self.subTest(name=name):
+                got = found("a.yaml", yaml)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(f":{line}: a sentence has 26 words", got[0])
 
 
 class WidthTests(unittest.TestCase):
@@ -461,6 +481,14 @@ class MainTests(unittest.TestCase):
     def test_an_unchanged_tracked_file_should_still_be_skipped_under_diff(self) -> None:
         """GIVEN a tracked file with no diff lines WHEN diffing HEAD THEN it passes."""
         self.assertEqual(self.run_main("a.md"), (0, ""))
+
+    def test_tracked_files_should_not_run_when_every_file_has_diff_lines(self) -> None:
+        """GIVEN changed tracked files WHEN diffing HEAD THEN tracked_files is not called."""
+        self.write("a.md", f"{LONG}\n\n{LONG}\n")
+        with mock.patch.object(text_limits, "tracked_files") as mock_tracked:
+            status, out = self.run_main("a.md")
+        self.assertEqual((status, out), (1, self.NEW))
+        mock_tracked.assert_not_called()
 
 
 if __name__ == "__main__":

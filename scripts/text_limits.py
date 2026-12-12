@@ -11,6 +11,7 @@ does not read diagnostic text in Rust strings or a comment after code. A review 
 
 Usage: python3 text_limits.py --diff REF FILE...
 
+--diff checks each untracked FILE in full, and only changed lines of tracked files.
 --whole checks each line of each FILE, such as a pull request body that is not in Git:
 python3 text_limits.py --whole FILE...
 """
@@ -45,12 +46,8 @@ NOT_PROSE = ("#", "<!--", "|")
 HUNK = re.compile(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 # Double-quoted mentions (such as a style rule naming a banned word) stay out of the check.
 QUOTED = re.compile(r'"[^"]*"')
-# A YAML block scalar header after a key or dash, such as `run: |`, `- |2-`, or `key: >+ #`.
-YAML_BLOCK_HEADER = re.compile(
-    r"^(?P<lead>(?: *)(?:- +)*?)"
-    r"(?:(?:[^#:\s\"'](?:[^:]|:(?=\S))*|\"[^\"]*\"|'[^']*'):\s+|-\s+)"
-    r"[|>](?:[+-]?(?P<digit>[1-9])?|(?P<digit2>[1-9])[+-]?)(?:\s+(?:#.*)?)?$"
-)
+# A YAML block scalar indicator, such as `|`, `>-`, or `|2 # comment`.
+YAML_BLOCK_SCALAR = re.compile(r"[|>](?:[+-][1-9]?|[1-9][+-]?)?(?:\s+(?:#.*)?)?$")
 BANNED_PHRASES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bblast\s+radius\b", re.IGNORECASE), 'use "impact"'),
     (re.compile(r"\bleverag(?:e[ds]?|ing)\b", re.IGNORECASE), 'use "use"'),
@@ -98,6 +95,64 @@ def python_prose(lines: list[str]) -> list[tuple[int, str]]:
     return sorted(found)
 
 
+def yaml_quoted_key_end(line: str, start: int) -> int | None:
+    """Return the index of the `:` after a quoted YAML key at `start`, or None."""
+    quote = line[start]
+    j, n = start + 1, len(line)
+    while j < n:
+        if quote == '"' and line[j] == "\\":
+            j += 2
+            continue
+        if line[j] == quote:
+            if quote == "'" and j + 1 < n and line[j + 1] == "'":
+                j += 2
+                continue
+            j += 1
+            return j if j < n and line[j] == ":" else None
+        j += 1
+    return None
+
+
+def yaml_mapping_key_end(line: str, start: int) -> int | None:
+    """Return the index of the `:` ending a YAML mapping key at `start`, or None."""
+    ch = line[start]
+    if ch in ("#", ":"):
+        return None
+    if ch in ('"', "'"):
+        return yaml_quoted_key_end(line, start)
+    j, n = start, len(line)
+    while j < n:
+        if line[j] == ":" and j + 1 < n and line[j + 1].isspace():
+            return j
+        if line[j] == "#" and j > start and line[j - 1].isspace():
+            return None
+        j += 1
+    return None
+
+
+def yaml_block_min_indent(line: str) -> int | None:
+    """Return the minimum indent of a YAML block scalar header, or None."""
+    i = len(line) - len(line.lstrip(" "))
+    n = len(line)
+    last_dash: int | None = None
+    while i + 1 < n and line[i] == "-" and line[i + 1] == " ":
+        last_dash = i
+        i += 2
+        while i < n and line[i] == " ":
+            i += 1
+    if i >= n:
+        return None
+    if last_dash is not None and YAML_BLOCK_SCALAR.match(line, i):
+        return last_dash
+    key_end = yaml_mapping_key_end(line, i)
+    if key_end is None:
+        return None
+    k = key_end + 1
+    while k < n and line[k].isspace():
+        k += 1
+    return i if k > key_end + 1 and YAML_BLOCK_SCALAR.match(line, k) else None
+
+
 def yaml_comments(numbered: list[tuple[int, str]]) -> list[tuple[int, str]]:
     """Return the whole-line `#` comments of YAML source, skipping block scalars."""
     found: list[tuple[int, str]] = []
@@ -118,11 +173,10 @@ def yaml_comments(numbered: list[tuple[int, str]]) -> list[tuple[int, str]]:
             in_block = False
         if stripped.startswith("#"):
             found.append((n, stripped.lstrip("#").strip()))
-        elif match := YAML_BLOCK_HEADER.match(text):
+        elif (found_indent := yaml_block_min_indent(text)) is not None:
             in_block = True
-            min_indent = len(match.group("lead"))
-            digit = match.group("digit") or match.group("digit2")
-            block_indent = min_indent + int(digit) if digit else None
+            min_indent = found_indent
+            block_indent = None
     return found
 
 
@@ -382,7 +436,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(argv)
     changed: dict[str, set[int]] = {}
-    tracked: set[str] = set()
+    top = ""
+    tracked: set[str] | None = None
     if not args.whole:
         # The diff of a merge holds what the other branch changed.
         merging = subprocess.run(
@@ -392,13 +447,15 @@ def main(argv: list[str]) -> int:
             return 0
         top = repo_root()
         changed = changed_lines(args.diff, top)
-        tracked = tracked_files(top)
     bad = 0
     for path in args.paths:
         real = os.path.realpath(path)
         ours = changed.get(real)
-        if not args.whole and real in tracked and not ours:
-            continue
+        if not args.whole and not ours:
+            if tracked is None:
+                tracked = tracked_files(top)
+            if real in tracked:
+                continue
         # A fixture such as `E0072.sisu` holds bytes that are not UTF-8 on purpose.
         with Path(path).open(encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
