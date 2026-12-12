@@ -3,6 +3,7 @@
 
 use super::parity::parity_found;
 use super::*;
+use crate::check::infer::DROP_HELD_STEPS;
 use crate::check::join::{PUT_BACK_STEPS, VALUE_STEPS};
 
 /// The classes the rows name, and an empty `main`, after the line a row tests.
@@ -11034,4 +11035,180 @@ fn put_back_steps_should_scale_linearly_with_repeated_held_arguments() {
         s20 > 0 && s40 * 10 <= s20 * 23 && s80 * 10 <= s40 * 23,
         "put_back steps should grow linearly: s20={s20}, s40={s40}, s80={s80}"
     );
+}
+
+#[test]
+fn drop_held_steps_should_scale_linearly_on_repeated_failed_calls() {
+    use std::fmt::Write;
+    // Sizes 20, 40, and 60 are about 10x the smallest failing pair and separate linear from O(n^2).
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has<U> {\n    type Item\n}\n\
+             struct A: Has<i64?> {\n    type Item = i64\n}\n\
+             fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\n\
+             fn fail_e0050<T: Has<U>, U, W>(_a: T, _b: U, _c: T.Item, _w: W) {}\n\
+             fn main() {\n    let n = None\n",
+        );
+        for _ in 0..n {
+            let _ = writeln!(src, "    take(A(), n, 42)");
+        }
+        for _ in 0..n {
+            let _ = writeln!(src, "    fail_e0050(A(), n, 42, None)");
+        }
+        src.push_str("    let _k: i64? = n\n}\n");
+        DROP_HELD_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), n, "n={n}: {ds:?}");
+        assert!(
+            ds.iter().all(|d| d.code() == Code::CannotInfer),
+            "n={n}: {ds:?}"
+        );
+        DROP_HELD_STEPS.get()
+    };
+    assert_near_linear(measure(20), measure(40), measure(60));
+}
+
+#[test]
+fn drop_held_steps_should_scale_linearly_on_wide_failed_call() {
+    use std::fmt::Write;
+    // Sizes 20, 40, and 60 keep the power-of-two boundary 32 between 20 and 40 for binary search.
+    let measure = |k: usize| {
+        let mut src = String::from(
+            "interface Has<U> {\n    type Item\n}\n\
+             struct A: Has<i64?> {\n    type Item = i64\n}\n\
+             fn fail_wide<T: Has<U>, U, W>(_a: T, _b: U",
+        );
+        for i in 0..k {
+            let _ = write!(src, ", _c{i}: T.Item");
+        }
+        src.push_str(", _w: W) {}\nfn main() {\n    let n = None\n    fail_wide(A(), n");
+        for _ in 0..k {
+            src.push_str(", 42");
+        }
+        src.push_str(", None)\n    let _k: i64? = n\n}\n");
+        DROP_HELD_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), 1, "k={k}: {ds:?}");
+        assert_eq!(ds[0].code(), Code::CannotInfer, "k={k}: {ds:?}");
+        DROP_HELD_STEPS.get()
+    };
+    assert_near_linear(measure(20), measure(40), measure(60));
+}
+
+#[test]
+fn failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_ones() {
+    let rows: [AssocNeedleRow; 3] = [
+        (
+            "early close_call mismatch keeps earlier call held argument, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nfn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\nfn mk<T: Has<U>, U, R>(_a: T, _b: U, _c: T.Item) -> [R] { [] }\nfn main() {\n    let n = None\n    take(A(), n, \"bad_first\")\n    let _bad: string = mk(A(), n, \"wrong\")\n    let _k: i64? = n\n}",
+            &[
+                (Code::Mismatch, "\"bad_first\""),
+                (Code::Mismatch, "mk(A(), n, \"wrong\")"),
+            ],
+        ),
+        (
+            "late tail call inside failing call keeps its held argument, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Pair<X, Y> {\n    _x: X\n    _y: Y\n}\nfn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Item) -> U { b }\nfn outer<T: Has<U>, U, R, W>(_a: T, _b: U, _c: T.Item, _d: Pair<U, R>, _e: W) {}\nfn main() {\n    let n = None\n    outer(A(), n, \"outer_held\", if true {\n        Pair(_x: take_u(A(), n, \"bad_inner\"), _y: 1)\n    } else {\n        Pair(_x: n, _y: 2)\n    }, None)\n    let _k: i64? = n\n}",
+            &[
+                (Code::CannotInfer, "outer(A(), n"),
+                (Code::Mismatch, "\"bad_inner\""),
+            ],
+        ),
+        (
+            "failed call with errored held argument reports both without panic, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nfn mk<T: Has<U>, U, R>(_a: T, _b: U, _c: T.Item) -> [R] { [] }\nfn main() {\n    let n = None\n    let _bad: string = mk(A(), n, unknown_name)\n    let _k: i64? = n\n}",
+            &[
+                (Code::Mismatch, "mk(A(), n, unknown_name)"),
+                (Code::BindingNotFound, "unknown_name"),
+            ],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(src, off))
+            })
+            .collect();
+        codes_row(row, src, &want);
+    }
+}
+
+#[test]
+fn type_alias_with_concrete_base_and_param_interface_arg_should_check_assoc_fields() {
+    let rows: [AssocNeedleRow; 4] = [
+        (
+            "struct alias with open interface arg rejects mismatched associated field",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype BoxA<U> = Boxed<A, U>\nfn main() {\n    let n = None\n    let _b = BoxA(_a: A(), _b: n, c: \"wrong\")\n    let _k: i64? = n\n}",
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "struct alias with concrete interface arg rejects mismatched associated field",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype BoxA<U> = Boxed<A, U>\nfn main() {\n    let _b = BoxA(_a: A(), _b: Some(1), c: \"wrong\")\n}",
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "enum alias with open interface arg rejects mismatched associated payload",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nenum EBox<T: Has<U>, U> {\n    One(T, U, T.Item)\n}\ntype EnumA<U> = EBox<A, U>\nfn main() {\n    let n = None\n    let _e = EnumA.One(A(), n, \"wrong\")\n    let _k: i64? = n\n}",
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "class alias with open interface arg rejects mismatched associated field",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nclass CBox<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype ClassA<U> = CBox<A, U>\nfn main() {\n    let n = None\n    let _c = ClassA(_a: A(), _b: n, c: \"wrong\")\n    let _k: i64? = n\n}",
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(src, off))
+            })
+            .collect();
+        codes_row(row, src, &want);
+    }
+}
+
+#[test]
+fn type_alias_with_concrete_base_and_param_interface_arg_controls_should_keep_existing_behavior() {
+    let rows: [AssocNeedleRow; 4] = [
+        (
+            "valid struct alias with concrete base and param interface arg, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype BoxA<U> = Boxed<A, U>\nfn main() {\n    let n = None\n    let _b = BoxA(_a: A(), _b: n, c: 42)\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "valid enum alias with concrete base and param interface arg, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nenum EBox<T: Has<U>, U> {\n    One(T, U, T.Item)\n}\ntype EnumA<U> = EBox<A, U>\nfn main() {\n    let n = None\n    let _e = EnumA.One(A(), n, 42)\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "valid class alias with concrete base and param interface arg, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nclass CBox<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype ClassA<U> = CBox<A, U>\nfn main() {\n    let n = None\n    let _c = ClassA(_a: A(), _b: n, c: 42)\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "non-conforming struct alias reports E0154, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct Bad {}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype BadAlias<U> = Boxed<Bad, U>\nfn main() {\n    let n = None\n    let _b = BadAlias(_a: Bad(), _b: n, c: 42)\n    let _k: i64? = n\n}",
+            &[(Code::NotConform, "BadAlias(_a: Bad()")],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(src, off))
+            })
+            .collect();
+        codes_row(row, src, &want);
+    }
 }

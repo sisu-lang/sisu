@@ -56,6 +56,8 @@ thread_local! {
     pub(super) static FIND_MISMATCH_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The nodes walked around the union-find circle in `Table::bind`.
     pub(super) static BIND_CIRCLE_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The held entries and span checks that `drop_held_spans` has run.
+    pub(super) static DROP_HELD_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a variable stands for.
@@ -1033,9 +1035,13 @@ impl Table {
         let mut dropped = Vec::new();
         let mut kept = Vec::with_capacity(self.held.len());
         for held in self.held.drain(..) {
-            let inside = spans
-                .iter()
-                .any(|s| s.start() <= held.at.start() && held.at.end() <= s.end());
+            #[cfg(test)]
+            DROP_HELD_STEPS.set(DROP_HELD_STEPS.get() + 1);
+            let inside = spans.iter().any(|s| {
+                #[cfg(test)]
+                DROP_HELD_STEPS.set(DROP_HELD_STEPS.get() + 1);
+                s.start() <= held.at.start() && held.at.end() <= s.end()
+            });
             if inside {
                 dropped.push(held);
             } else {

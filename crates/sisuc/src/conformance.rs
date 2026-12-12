@@ -3144,4 +3144,40 @@ mod tests {
         assert_eq!(normalize_open_noting(&all, closed_assoc, &mut stuck), None);
         assert_eq!(stuck, Vec::new());
     }
+
+    #[test]
+    fn normalize_should_keep_assoc_with_concrete_base_and_param_interface_arg() {
+        // GIVEN a conformance `A: Has<i64>` and `Assoc` nodes with a `Param` interface argument
+        let mut all = Conformances::default();
+        let concrete_a = structure(0, &[]);
+        all.add(
+            InterfaceId(0),
+            Conformance {
+                type_params: 0,
+                target: concrete_a,
+                args: TypeArgs::intern(&[Type::I64]),
+                methods: Vec::new(),
+                assoc: vec![Some(Type::I64)],
+                bounds: Vec::new(),
+            },
+        );
+        let param_u = Type::intern(TypeKind::Param(Symbol::intern("U"), 0));
+        let with_param = Type::intern(TypeKind::Assoc(
+            concrete_a,
+            InterfaceId(0),
+            TypeArgs::intern(&[param_u]),
+            0,
+        ));
+        let builtin_with_param = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            InterfaceId(0),
+            TypeArgs::intern(&[param_u]),
+            0,
+        ));
+
+        // WHEN `normalize` walks both associated types
+        // THEN it keeps the nominal base and returns `None` for the built-in base
+        assert_eq!(normalize(&all, with_param), Some(with_param));
+        assert_eq!(normalize(&all, builtin_with_param), None);
+    }
 }

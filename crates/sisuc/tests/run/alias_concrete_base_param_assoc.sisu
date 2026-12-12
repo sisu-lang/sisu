@@ -1,0 +1,49 @@
+// GIVEN struct, enum, and class aliases whose concrete base conforms to a parameterized interface
+// WHEN each alias receives a valid associated type value and its open local settles
+// THEN the compiled program prints 42 for each alias
+interface Has<U> {
+    type Item
+}
+
+struct A: Has<i64?> {
+    type Item = i64
+}
+
+struct Boxed<T: Has<U>, U> {
+    _a: T
+    _b: U
+    c: T.Item
+}
+
+enum EBox<T: Has<U>, U> {
+    One(T, U, T.Item)
+}
+
+class CBox<T: Has<U>, U> {
+    _a: T
+    _b: U
+    c: T.Item
+}
+
+type BoxA<U> = Boxed<A, U>
+type EnumA<U> = EBox<A, U>
+type ClassA<U> = CBox<A, U>
+
+fn main() {
+    let n1 = None
+    let b = BoxA(_a: A(), _b: n1, c: 42)
+    let _k1: i64? = n1
+    print(b.c) // 42
+
+    let n2 = None
+    let e = EnumA.One(A(), n2, 42)
+    match e {
+        One(_, _, c) => print(c) // 42
+    }
+    let _k2: i64? = n2
+
+    let n3 = None
+    let ca = ClassA(_a: A(), _b: n3, c: 42)
+    let _k3: i64? = n3
+    print(ca.c) // 42
+}
