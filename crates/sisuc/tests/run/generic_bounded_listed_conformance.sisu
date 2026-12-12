@@ -1,0 +1,84 @@
+// GIVEN a generic struct, class and enum whose conformance lists use a bounded parameter
+// WHEN each value is passed to a generic function and an `any` interface value
+// THEN each call prints the expected value and equality result
+interface I<T: Eq> {
+    fn get(self) -> T
+    fn matches(self, other: T) -> bool
+}
+
+struct ImplI<T: Eq>: I<T> {
+    v: T
+
+    fn get(self) -> T {
+        self.v
+    }
+
+    fn matches(self, other: T) -> bool {
+        self.v == other
+    }
+}
+
+class ClassImplI<T: Eq>: I<T> {
+    v: T
+
+    fn get(self) -> T {
+        self.v
+    }
+
+    fn matches(self, other: T) -> bool {
+        self.v == other
+    }
+}
+
+enum EnumImplI<T: Eq>: I<T> {
+    One(T)
+
+    fn get(self) -> T {
+        match self {
+            EnumImplI.One(x) => x
+        }
+    }
+
+    fn matches(self, other: T) -> bool {
+        match self {
+            EnumImplI.One(x) => x == other
+        }
+    }
+}
+
+fn read_i<T: Eq, X: I<T>>(x: X) -> T {
+    x.get()
+}
+
+fn same_i<T: Eq, X: I<T>>(x: X, target: T) -> bool {
+    x.matches(target)
+}
+
+fn main() {
+    let s = ImplI(v: 10)
+    let rs: i64 = read_i(s)
+    print(rs) // 10
+    print(same_i(s, 10)) // true
+    print(same_i(s, 11)) // false
+    let a_s: any I<i64> = s
+    print(a_s.get()) // 10
+    print(a_s.matches(10)) // true
+
+    let c = ClassImplI(v: 20)
+    let rc: i64 = read_i(c)
+    print(rc) // 20
+    print(same_i(c, 20)) // true
+    print(same_i(c, 21)) // false
+    let a_c: any I<i64> = c
+    print(a_c.get()) // 20
+    print(a_c.matches(20)) // true
+
+    let e = EnumImplI.One(30)
+    let re: i64 = read_i(e)
+    print(re) // 30
+    print(same_i(e, 30)) // true
+    print(same_i(e, 31)) // false
+    let a_e: any I<i64> = e
+    print(a_e.get()) // 30
+    print(a_e.matches(30)) // true
+}

@@ -279,50 +279,73 @@ impl Checker<'_> {
         let mut lists = Vec::new();
         let (mut next_class, mut next_struct, mut next_enum) = (0, 0, 0);
         for item in items {
-            let (holder, params, conforms, assoc) = match item {
+            let (holder, conforms, assoc) = match item {
                 ast::Item::Class(class) => {
                     let id = tir::ClassId(next_class);
                     next_class += 1;
-                    let params = self.classes[id.0].type_params.clone();
-                    (Holder::Class(id), params, &class.conforms, &class.assoc)
+                    (Holder::Class(id), &class.conforms, &class.assoc)
                 }
                 ast::Item::Struct(s) => {
                     let id = tir::StructId(next_struct);
                     next_struct += 1;
-                    let params = self.structs[id.0].type_params.clone();
-                    (Holder::Struct(id), params, &s.conforms, &s.assoc)
+                    (Holder::Struct(id), &s.conforms, &s.assoc)
                 }
                 ast::Item::Enum(e) => {
                     let id = tir::EnumId(next_enum);
                     next_enum += 1;
-                    let params = self.enums[id.0].type_params.clone();
-                    (Holder::Enum(id), params, &e.conforms, &e.assoc)
+                    (Holder::Enum(id), &e.conforms, &e.assoc)
                 }
                 _ => continue,
             };
             if conforms.is_empty() && assoc.is_empty() {
                 continue;
             }
-            let args = own_args(&params);
-            let receiver = Type::intern(match holder {
-                Holder::Class(id) => TypeKind::Class(id, args),
-                Holder::Struct(id) => TypeKind::Struct(id, args),
-                Holder::Enum(id) => TypeKind::Enum(id, args),
+            let (params, bounds, receiver) = match holder {
+                Holder::Class(id) => {
+                    let info = &self.classes[id.0];
+                    (
+                        &info.type_params,
+                        &info.bounds,
+                        Type::intern(TypeKind::Class(id, own_args(&info.type_params))),
+                    )
+                }
+                Holder::Struct(id) => {
+                    let info = &self.structs[id.0];
+                    (
+                        &info.type_params,
+                        &info.bounds,
+                        Type::intern(TypeKind::Struct(id, own_args(&info.type_params))),
+                    )
+                }
+                Holder::Enum(id) => {
+                    let info = &self.enums[id.0];
+                    (
+                        &info.type_params,
+                        &info.bounds,
+                        Type::intern(TypeKind::Enum(id, own_args(&info.type_params))),
+                    )
+                }
                 Holder::Array | Holder::I64 => {
                     unreachable!("only the body of a class, a struct or an enum lists conformances")
                 }
-            });
-            self.body.self_type = SelfType::Known(receiver);
-            self.body.set_type_params(&params);
+            };
             let mut roots = Vec::new();
-            for ty in conforms {
-                let Some(bound) = self.bound(ty, Some(receiver)) else {
-                    continue;
-                };
-                roots.push((bound, ty.bare));
+            if !conforms.is_empty() {
+                self.body.self_type = SelfType::Known(receiver);
+                self.body.set_type_scope(params, bounds.clone());
+                for ty in conforms {
+                    let Some(bound) = self.bound(ty, Some(receiver)) else {
+                        continue;
+                    };
+                    if bound.args.has_assoc() {
+                        self.cannot_conform_assoc(ty);
+                        continue;
+                    }
+                    roots.push((bound, ty.bare));
+                }
+                self.body.clear_type_params();
+                self.body.self_type = SelfType::Absent;
             }
-            self.body.set_type_params(&[]);
-            self.body.self_type = SelfType::Absent;
             lists.push((holder, receiver, roots));
         }
         lists
@@ -368,6 +391,10 @@ impl Checker<'_> {
         source: Source,
         added: &mut Added,
     ) -> Option<Pending> {
+        debug_assert!(
+            !bound.args.has_assoc(),
+            "a recorded conformance should hold no associated type in its arguments"
+        );
         let (params, bounds) = self.source_params(source);
         let clash = conformance::clash(
             &self.conformances,
@@ -664,8 +691,7 @@ impl Checker<'_> {
             })
             .collect();
         let (leaf, _) = self.with_body(Body::default(), |checker| {
-            checker.body.set_type_params(&params);
-            checker.body.set_bounds(0, bounds);
+            checker.body.set_type_scope(&params, bounds);
             checker.rule_failure(target, interface.interface)
         });
         leaf
@@ -868,8 +894,7 @@ impl Checker<'_> {
             })
             .collect();
         self.with_body(Body::default(), |checker| {
-            checker.body.set_type_params(&params);
-            checker.body.set_bounds(0, bounds);
+            checker.body.set_type_scope(&params, bounds);
             for (chosen, bounds) in chosen.into_iter().zip(declared) {
                 let Some((ty, at)) = chosen else { continue };
                 for bound in bounds {
@@ -996,8 +1021,7 @@ impl Checker<'_> {
         let (params, bounds) = self.source_params(p.source);
         let scope = Body::default();
         self.with_body(scope, |checker| {
-            checker.body.set_type_params(&params);
-            checker.body.set_bounds(0, bounds);
+            checker.body.set_type_scope(&params, bounds);
             for (k, &(interface, args)) in closure.iter().enumerate().skip(1) {
                 let (parent, requires) = reached[k - 1];
                 let via = closure[parent].0;
@@ -1028,8 +1052,7 @@ impl Checker<'_> {
         let (params, bounds) = self.source_params(Source::Body(found.holder));
         let (interface, args) = found.inherited;
         self.with_body(Body::default(), |checker| {
-            checker.body.set_type_params(&params);
-            checker.body.set_bounds(0, bounds);
+            checker.body.set_type_scope(&params, bounds);
             if !checker.conforms(found.receiver, interface, args) {
                 checker.report_inherited(
                     (found.receiver, found.at),

@@ -2947,6 +2947,203 @@ struct Bad {}
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "one row for each case of the table")]
+fn generic_struct_alias_should_infer_open_type_parameters_like_a_class_alias() {
+    let decls = "\
+struct O {}
+extend O {
+    fn get(self, x: i64) -> i64 { x }
+}
+struct SPair<A, B> {
+    b: B
+}
+type SAlias<A, B> = SPair<A, B>
+type SSwap<B, A> = SPair<A, B>
+type SFix<A> = SPair<A, i64>
+type SA2<A, B> = SAlias<A, B>
+type SAOpt<A> = SPair<A?, i64>
+fn sfst<A, B>(_p: SPair<A, B>, _q: B) -> A? { None }
+fn sfst_rev<A, B>(_q: B, _p: SPair<A, B>) -> A? { None }
+fn sfst_plain<A, B>(_p: SPair<A, B>, _q: B) -> A { panic(\"none\") }
+fn sfst_opt<A, B>(_p: SPair<A, B>?, _q: B) -> A? { None }
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+type SFix2<A> = SPair2<A, i64>
+fn sfst2<A, B>(_p: SPair2<A, B>) -> A? { None }
+fn none_of<T>() -> T? { None }
+fn id<T>(x: T) -> T { x }
+
+enum Flag {
+    On
+    Off
+}
+
+struct SBPair<A: Eq, B> {
+    b: B
+}
+type SBA<A, B> = SBPair<A, B>
+fn sbfst<A: Eq, B>(_p: SBPair<A, B>, _q: B) -> A? { None }
+
+interface Has {
+    type Item
+}
+struct HasInt: Has {
+    v: i64
+    type Item = i64
+}
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+struct SAssoc3<A, B, C> {
+    b: B
+    c: C
+}
+type SAssoc<A, B> = SAssoc3<A, B, B.Item>
+fn sfst_assoc<A, B, C>(_p: SAssoc3<A, B, C>, _q: B) -> A? { None }
+struct Two<A, B> {
+    a: A
+    b: B
+    c: i64
+}
+type TwoItem<T> = Two<T, T.Item>
+fn sfst_two<A, B>(_p: Two<A, B>) -> A? { None }
+
+class CPair<A, B> {
+    b: B
+}
+type CAlias<A, B> = CPair<A, B>
+fn cfst<A, B>(_p: CPair<A, B>, _q: B) -> A? { None }
+
+enum EPair<A, B> {
+    P(b: B)
+}
+type EAlias<A, B> = EPair<A, B>
+fn efst<A, B>(_p: EPair<A, B>, _q: B) -> A? { None }
+
+struct SBox {
+    b: i64
+}
+type SConc = SBox
+";
+    let program = |body: &str| format!("{decls}fn main() {{\n    let o = O()\n    {body}\n}}\n");
+
+    let extra_arg = program("let _s: i64? = sfst(SAlias(b: o.get(1), extra: 2), 1)");
+    let extra_at = line_col(
+        &extra_arg,
+        extra_arg
+            .find("extra: 2")
+            .expect("the program should hold the extra argument"),
+    );
+    let unchanged: Vec<ErrorRow<'_>> = vec![
+        (
+            "generic class alias with open parameter, unchanged",
+            program("let _c: i64? = cfst(CAlias(b: o.get(1)), 1)"),
+            Vec::new(),
+        ),
+        (
+            "direct generic struct constructor with open parameter, unchanged",
+            program("let _s: i64? = sfst(SPair(b: o.get(1)), 1)"),
+            Vec::new(),
+        ),
+        (
+            "generic enum alias variant with open parameter, unchanged",
+            program("let _e: i64? = efst(EAlias.P(b: o.get(1)), 1)"),
+            Vec::new(),
+        ),
+        (
+            "non-generic struct alias constructor, unchanged",
+            program("let _s: SBox = id(SConc(b: o.get(1)))"),
+            Vec::new(),
+        ),
+        (
+            "generic struct alias with extra field argument, unchanged",
+            extra_arg,
+            vec![(Code::TooManyArguments, extra_at)],
+        ),
+    ];
+    error_rows(&unchanged);
+
+    let failing_at_base: Vec<ErrorRow<'_>> = [
+        (
+            "generic struct alias with open parameter in generic call",
+            "let _s: i64? = sfst(SAlias(b: o.get(1)), 1)",
+        ),
+        (
+            "generic struct alias with reversed argument order",
+            "let _s: i64? = sfst_rev(1, SAlias(b: o.get(1)))",
+        ),
+        (
+            "generic struct alias with swapped type parameters",
+            "let _s: i64? = sfst(SSwap(b: o.get(1)), 1)",
+        ),
+        (
+            "generic struct alias with one fixed type parameter",
+            "let _s: i64? = sfst(SFix(b: o.get(1)), 1)",
+        ),
+        (
+            "chained generic struct alias with open parameter",
+            "let _s: i64? = sfst(SA2(b: o.get(1)), 1)",
+        ),
+        (
+            "generic struct alias carrying u8 integer literal",
+            "let _x: u8? = sfst2(SFix2(a: 1, b: o.get(2)))",
+        ),
+        (
+            "generic struct alias carrying f64 integer literal",
+            "let _x: f64? = sfst2(SFix2(a: 1, b: o.get(2)))",
+        ),
+        (
+            "generic struct alias carrying waiting call argument",
+            "let _x: string?? = sfst2(SFix2(a: none_of(), b: o.get(2)))",
+        ),
+        (
+            "generic struct alias with optional type parameter result",
+            "let _s: string? = sfst_plain(SAOpt(b: o.get(1)), 1)",
+        ),
+        (
+            "generic struct alias in then branch beside None",
+            "let c = true\n    let _s: i64? = sfst_opt(if c { SAlias(b: o.get(1)) } else { None }, 1)",
+        ),
+        (
+            "generic struct alias in else branch beside None",
+            "let c = true\n    let _s: i64? = sfst_opt(if c { None } else { SAlias(b: o.get(1)) }, 1)",
+        ),
+        (
+            "generic struct alias inside nested generic id call",
+            "let _s: i64? = sfst(id(SAlias(b: o.get(1))), 1)",
+        ),
+        (
+            "generic struct alias inside enum match arm beside None",
+            "let f = Flag.On\n    let _s: i64? = sfst_opt(match f {\n        Flag.On => SAlias(b: o.get(1))\n        Flag.Off => None\n    }, 1)",
+        ),
+        (
+            "generic struct alias inside dbg call",
+            "let _s: i64? = sfst(dbg(SAlias(b: o.get(1))), 1)",
+        ),
+        (
+            "generic struct alias with bounded type parameter",
+            "let _s: i64? = sbfst(SBA(b: o.get(1)), 1)",
+        ),
+        (
+            "generic struct alias with associated type field",
+            "let h = HasInt(v: 1)\n    let _s: i64? = sfst_assoc(SAssoc(b: h, c: o.get(2)), h)",
+        ),
+        (
+            "generic struct alias TwoItem carrying Wrap u8 literal",
+            "let _s: Wrap<u8>? = sfst_two(TwoItem(a: Wrap(v: 1), b: 1, c: o.get(2)))",
+        ),
+    ]
+    .into_iter()
+    .map(|(name, body)| (name, program(body), Vec::new()))
+    .collect();
+    error_rows(&failing_at_base);
+}
+
+#[test]
 #[expect(clippy::too_many_lines, reason = "a table of rows")]
 fn held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking() {
     let base = "\

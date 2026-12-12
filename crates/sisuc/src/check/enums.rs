@@ -296,7 +296,7 @@ impl Checker<'_> {
                 });
             }
         }
-        self.body.set_type_params(&[]);
+        self.body.clear_type_params();
         for method in &e.methods {
             let func = tir::FuncId(self.signatures.len());
             if self.first_definition(&mut first, Definition::Method, Some(owner), &method.name) {

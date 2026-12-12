@@ -142,13 +142,10 @@ impl Checker<'_> {
         args: &[ast::Arg],
         through: &Through,
     ) -> Checked {
+        if let Some((owner, _)) = FieldOwner::of(through.ty) {
+            return self.construct_class(span, owner, site, args, Some(through));
+        }
         match through.ty.kind() {
-            TypeKind::Class(class, _) => {
-                self.construct_class(span, FieldOwner::Class(class), site, args, Some(through))
-            }
-            TypeKind::Struct(id, _) => {
-                self.construct_class(span, FieldOwner::Struct(id), site, args, Some(through))
-            }
             TypeKind::I64 | TypeKind::U8 | TypeKind::F64 | TypeKind::Char | TypeKind::String => {
                 let converted = self.convert(span, site.name.span, through.ty, args);
                 // The parameters of the alias bind to nothing: reported once the call checks.
@@ -1744,8 +1741,7 @@ impl Checker<'_> {
             // The fields have the types that the alias's arguments for the class's parameters
             // make them.
             Some(through) => {
-                let (TypeKind::Class(_, list) | TypeKind::Struct(_, list)) = through.ty.kind()
-                else {
+                let Some((_, list)) = FieldOwner::of(through.ty) else {
                     unreachable!("an alias that builds a value should name a class or a struct");
                 };
                 let named: Vec<_> = info.fields.iter().map(|f| (f.name.name, f.ty)).collect();

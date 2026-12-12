@@ -1,0 +1,37 @@
+{
+  "tolerances": {
+    "stripped_bytes": {
+      "percent": 5,
+      "min_delta": 16384,
+      "note": "Allow 5% or 16384 bytes for Ubuntu linker and CRT padding changes."
+    },
+    "peak_rss_kib": {
+      "percent": 20,
+      "min_delta": 1024,
+      "note": "Allow 20% or 1024 KiB for glibc and kernel page-fault variance across runners."
+    },
+    "startup_instructions": {
+      "percent": 15,
+      "min_delta": 0,
+      "note": "Allow 15% for glibc and path shifts in small startup counts across Linux releases."
+    }
+  },
+  "metrics": {
+    "hello": {
+      "stripped_bytes": 386216,
+      "peak_rss_kib": 1424,
+      "startup_instructions": 257895
+    },
+    "hello_mimalloc": {
+      "stripped_bytes": 580840
+    },
+    "binary_trees": {
+      "stripped_bytes": 386176,
+      "peak_rss_kib": 34192
+    },
+    "selfhost_lexer": {
+      "stripped_bytes": 416352,
+      "peak_rss_kib": 4300
+    }
+  }
+}

@@ -30,7 +30,7 @@ Eight small programs timed in Sisu, C, Rust, Go, Java and Python, with the numbe
   <section class="ph"><div class="w">
     <h1>How fast is Sisu?</h1>
     <p class="lede">Eight small programs, each written with the same algorithm in Sisu, C, Rust, Go, Java and Python. The numbers show where Sisu stands today, not how fast it will be.</p>
-    <p class="meta">Intel Core i9-14900K under Linux 7.0 · The commit and date are named below the table · Prose checked against the repository at commit 590a03e3</p>
+    <p class="meta">Intel Core i9-14900K under Linux 7.0 · The commit and date are named below the table · Prose checked against the repository at commit 7aa9cfcf</p>
   </div></section>
   <!-- source: docs/benchmarks.md (intro, Results) -->
 
@@ -58,7 +58,7 @@ Eight small programs timed in Sisu, C, Rust, Go, Java and Python, with the numbe
       <p>Each element write checks the index against the bounds and the array's count against 1, and each addition checks for overflow. The checks are the whole gap to C. Removing the overflow checks by hand made no measurable difference.</p>
       <p>A loop now makes the arrays it writes unique once, before it starts (<a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0021-a-loop-makes-its-written-arrays-unique-before-it-starts.md">ADR 0021</a>). In a separate session on a busy machine, that took the fastest run from 690 ms to 640 ms, against C's 610 ms. The bounds checks remain: LLVM cannot prove the index is in range.</p>
       <h3>hello: the link step</h3>
-      <p>Lexing, parsing and checking <code>hello</code> take 1.4 ms, timed with hyperfine on one pinned CPU after a warm-up. The whole <code>sisu build -O2</code> build takes 27.6 ms, and the link through <code>cc</code> alone takes 21.9 ms of that. The bench script's 0.051 s does not compare directly: it comes from a later commit and from <code>--codegen-units 1</code>, and the script neither pins nor warms up its builds. A faster edit-to-output loop starts with the link, not the compiler.</p>
+      <p>Lexing, parsing and checking <code>hello</code> take 1.4 ms, timed with hyperfine on one pinned CPU after a warm-up. The whole <code>sisu build -O2</code> build takes 27.6 ms, and the link through <code>cc</code> alone takes 21.9 ms of that. The bench script's 0.051 s does not compare directly: it comes from a later commit and from <code>--codegen-units 1</code>, before the script pinned or warmed up its builds. A faster edit-to-output loop starts with the link, not the compiler.</p>
     </div>
   </div></section>
   <!-- source: docs/benchmarks.md (Where binary_trees spends its time, quicksort on an array value, Where a hello build spends its time, What the numbers mean) -->
@@ -83,8 +83,8 @@ Eight small programs timed in Sisu, C, Rust, Go, Java and Python, with the numbe
     <div class="prose">
       <ul>
         <li>Each program uses the same algorithm in every language, written plainly, with no tuning for one language.</li>
-        <li>Each figure is the median of 9 runs. <code>taskset</code> pins every run to one CPU, so Go and the JVM see a single CPU, and the JVM picks its serial garbage collector.</li>
-        <li>Wall time is elapsed time. CPU time is user plus system time, so a garbage collector or JIT thread counts too. Both come from <code>/usr/bin/time</code>.</li>
+        <li>The tables above show the median of 9 runs. Now <code>scripts/bench.sh</code> defaults to 5 runs (any positive odd count), discards one warm-up build and run, and pins builds and runs to one P-core CPU with <code>taskset</code>. Go and the JVM see one CPU, so the JVM picks its serial collector. The script prints Min and Median wall time, and marks cells with <code>*</code> when spread exceeds 3%.</li>
+        <li>Wall time is elapsed time from Bash's <code>$EPOCHREALTIME</code>. CPU time (user plus system) and peak memory come from <code>/usr/bin/time</code>.</li>
         <li>Every process runs whole, so startup counts: JVM startup and JIT warm-up for Java, interpreter startup for Python.</li>
         <li>The inputs are constants in the source. No compiler folded a program to its answer: the run times grow with the input.</li>
         <li>The checks differ. Sisu checks integer overflow and array bounds. Rust, Go and Java check bounds but not overflow. C checks neither.</li>
@@ -108,7 +108,7 @@ Eight small programs timed in Sisu, C, Rust, Go, Java and Python, with the numbe
       <figure class="code"><figcaption class="cap">terminal</figcaption><pre data-lang="sh">
 $ make bench                       # all benchmarks
 $ make bench BENCH='fib sieve'     # some of them
-$ RUNS=10 BENCH_CPU=4 make bench
+$ RUNS=9 BENCH_CPU=4 make bench
 </pre></figure>
     </div>
   </div></section>
