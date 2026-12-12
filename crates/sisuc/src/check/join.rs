@@ -13,7 +13,7 @@ mod join_report;
 
 use super::any::Conversion;
 use super::infer::{
-    Table, can_fill_clash, intern_nominal, nominal, open_infer_mask, strip_optionals,
+    HeldReady, Table, can_fill_clash, intern_nominal, nominal, open_infer_mask, strip_optionals,
 };
 use super::reports::{Held, Reported};
 use super::{Checked, Checker, Expectation, Poisoned, WaitKey, as_optional, is_failed_some};
@@ -400,6 +400,17 @@ pub(super) enum HeldPass {
     Final,
 }
 
+/// Which phase `settle_held` runs in during `HeldPass::Final`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FinalPhase {
+    /// Settle concrete targets and non-associated defaultable targets; drop concrete failures.
+    Concrete,
+    /// Default open associated-type targets only when normalization succeeds.
+    DefaultAssoc,
+    /// Drop remaining defaulted-unnormalizable and already-reported held targets.
+    DropFailed,
+}
+
 impl Checker<'_> {
     /// Resolves a held argument's open `Kind::Int` type against `value`, returning `None` when
     /// `Join` should keep it waiting for a later use or `Final`.
@@ -432,10 +443,60 @@ impl Checker<'_> {
         }
     }
 
-    /// Each held argument whose type is ready now, met with that type and given to `put`, which
-    /// puts it back in its call. `HeldPass::Join(within)` takes only entries inside `within`;
-    /// `HeldPass::Final` takes all remaining ready or defaultable entries. One that `put` leaves
-    /// is held again after the pass so an outer join or the end of the body receives it.
+    /// Classifies one held argument's resolved target type for `take_held_ready`.
+    fn classify_held(
+        pass: HeldPass,
+        phase: FinalPhase,
+        conformances: &tir::Conformances,
+        loops: &std::cell::RefCell<super::StuckChoices>,
+        table: &Table,
+        resolved: Type,
+    ) -> HeldReady {
+        let normal = if resolved.has_assoc() {
+            match super::assoc::normalize_unify_with(conformances, loops, resolved) {
+                Some(done) => done,
+                None if !resolved.holds_infer() => return HeldReady::Drop,
+                None => resolved,
+            }
+        } else {
+            resolved
+        };
+        if !normal.holds_infer() {
+            return HeldReady::Ready(normal);
+        }
+        let defaulted = table.default_open(normal);
+        if defaulted.holds_infer() {
+            return if matches!(pass, HeldPass::Final)
+                && phase == FinalPhase::DropFailed
+                && table.reported_open(normal)
+            {
+                HeldReady::Drop
+            } else {
+                HeldReady::Wait
+            };
+        }
+        if !normal.has_assoc() {
+            // Keep defaultable `Kind::Int` open so a `u8`/`f64` held value binds it before
+            // `close_held` or `Final` falls back to `i64`.
+            HeldReady::Ready(normal)
+        } else if matches!(pass, HeldPass::Final) {
+            match phase {
+                FinalPhase::Concrete => HeldReady::Wait,
+                FinalPhase::DefaultAssoc => {
+                    super::assoc::normalize_unify_with(conformances, loops, defaulted)
+                        .map_or(HeldReady::Wait, HeldReady::Ready)
+                }
+                FinalPhase::DropFailed => HeldReady::Drop,
+            }
+        } else {
+            HeldReady::Wait
+        }
+    }
+
+    /// Settles held arguments whose targets are ready and passes each value to `put`.
+    /// `HeldPass::Join(within)` checks only entries inside `within` and re-holds any unplaced
+    /// value. `HeldPass::Final` runs concrete targets, then normalizable defaults, then drops
+    /// unnormalizable targets, and retries deferred placements outer-first.
     pub(super) fn settle_held(
         &mut self,
         pass: HeldPass,
@@ -445,40 +506,32 @@ impl Checker<'_> {
             HeldPass::Join(span) => Some(span),
             HeldPass::Final => None,
         };
-        let mut unplaced: Vec<(Span, Type, Checked)> = Vec::new();
+        let mut unplaced_join: Vec<(Span, Type, Checked)> = Vec::new();
+        let mut unplaced_final: Vec<(Span, tir::Expr)> = Vec::new();
+        let mut phase = FinalPhase::Concrete;
         loop {
             let conformances = &self.conformances;
             let loops = &self.loops;
-            let batch = self.table.take_held_ready(within, |table, resolved| {
-                let normal = if resolved.has_assoc() {
-                    super::assoc::normalize_unify_with(conformances, loops, resolved)
-                        .unwrap_or(resolved)
-                } else {
-                    resolved
-                };
-                if !normal.holds_infer() {
-                    return if normal.has_assoc() {
-                        super::assoc::normalize_unify_with(conformances, loops, normal)
-                    } else {
-                        Some(normal)
-                    };
-                }
-                let defaulted = table.default_open(normal);
-                if defaulted.holds_infer() {
-                    return None;
-                }
-                if !normal.has_assoc() {
-                    // Keep defaultable `Kind::Int` open so a `u8`/`f64` held value binds it
-                    // before `close_held` or `Final` falls back to `i64`.
-                    Some(normal)
-                } else if matches!(pass, HeldPass::Final) {
-                    super::assoc::normalize_unify_with(conformances, loops, defaulted)
-                } else {
-                    None
-                }
+            let (batch, dropped) = self.table.take_held_ready(within, |table, resolved| {
+                Self::classify_held(pass, phase, conformances, loops, table, resolved)
             });
-            if batch.is_empty() {
+            if batch.is_empty() && dropped.is_empty() {
+                if matches!(pass, HeldPass::Final) {
+                    phase = match phase {
+                        FinalPhase::Concrete => FinalPhase::DefaultAssoc,
+                        FinalPhase::DefaultAssoc => FinalPhase::DropFailed,
+                        FinalPhase::DropFailed => break,
+                    };
+                    continue;
+                }
                 break;
+            }
+            phase = FinalPhase::Concrete;
+            for held in dropped {
+                self.record_dropped_held(held.at);
+                if let Ok(e) = &held.value {
+                    self.table.poison_any(e.ty);
+                }
             }
             for super::infer::HeldArgument {
                 at,
@@ -487,7 +540,7 @@ impl Checker<'_> {
             } in batch
             {
                 let Some(want) = self.settle_held_want(pass, at, want, &value) else {
-                    unplaced.push((at, self.table.resolve(want), value));
+                    unplaced_join.push((at, self.table.resolve(want), value));
                     continue;
                 };
                 let heading = Heading {
@@ -516,18 +569,30 @@ impl Checker<'_> {
                 let mut value = Some(value);
                 put(at, &mut value);
                 if let Some(value) = value {
-                    if matches!(pass, HeldPass::Join(_)) {
-                        unplaced.push((at, want, Ok(value)));
-                    } else {
-                        debug_assert!(
-                            self.diagnostics.errors() > 0 || !self.parse_errors.is_empty(),
-                            "every settled held argument in a clean body should be placed back in its call"
-                        );
+                    match pass {
+                        HeldPass::Join(_) => unplaced_join.push((at, want, Ok(value))),
+                        HeldPass::Final => unplaced_final.push((at, value)),
                     }
                 }
             }
         }
-        for (at, want, value) in unplaced {
+        if !unplaced_final.is_empty() {
+            unplaced_final.sort_by_key(|(at, _)| (at.start(), Reverse(at.end())));
+            for (at, value) in unplaced_final {
+                let mut value = Some(value);
+                put(at, &mut value);
+                if value.is_some() {
+                    debug_assert!(
+                        self.diagnostics.errors() > 0
+                            || !self.parse_errors.is_empty()
+                            || self.is_dropped_held(at)
+                            || self.table.held_contains_span(at),
+                        "every settled held argument in a clean body should be placed back in its call"
+                    );
+                }
+            }
+        }
+        for (at, want, value) in unplaced_join {
             self.table.hold(at, want, value);
         }
     }

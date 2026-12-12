@@ -3142,3 +3142,964 @@ type SConc = SBox
     .collect();
     error_rows(&failing_at_base);
 }
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn held_assoc_argument_with_unnormalizable_target_should_report_source_error_without_panicking() {
+    let base = "\
+interface Source {
+    type Item
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn pick<T>(a: T, _b: T) -> T {
+    a
+}
+fn id<T>(v: T) -> T {
+    v
+}
+";
+    let named = "\
+struct Named: Source, Eq {
+    type Item = ctring
+}
+"; // spellchecker:disable-line
+    let choice_loops = "\
+interface I {
+    type A: I
+}
+struct Leaf: I {
+    type A = W<Leaf>
+}
+struct W<T> {
+    v: T
+}
+extend<T: I> W<T>: I {
+    type A = T.A.A
+}
+fn put_i<T: I>(_v: T.A) -> T? {
+    None
+}
+";
+    let choice_too_deep = "\
+interface Base {
+    type B: Base
+}
+struct Outer<T> {
+    v: T
+}
+struct W<T> {
+    v: T
+}
+extend<T: Base> Outer<T>: Base {
+    type B = W<Outer<Outer<T>>>
+}
+extend<T: Base> W<T>: Base {
+    type B = T.B.B
+}
+struct Seed: Base {
+    type B = Seed
+}
+fn put_b<T: Base>(_v: T.B) -> T? {
+    None
+}
+";
+    let rows: [(&str, String, Vec<Code>); 33] = [
+        (
+            "unknown assoc choice in array put-first",
+            format!("{base}{named}fn f(os: Named?) {{ let _a = [put(1), os] }}\nfn main() {{}}\n"),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice in array target-first",
+            format!("{base}{named}fn f(os: Named?) {{ let _a = [os, put(1)] }}\nfn main() {{}}\n"),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice in if",
+            format!(
+                "{base}{named}fn f(c: bool, os: Named?) {{ let _a = if c {{ put(1) }} else {{ os }} }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice in match",
+            format!(
+                "{base}{named}fn f(k: i64, os: Named?) {{ let _a = match k {{ 0 => put(1); _ => os }} }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice in loop break",
+            format!(
+                "{base}{named}fn f(c: bool, os: Named?) {{ let _a = loop {{ if c {{ break put(1) }}; break os }} }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice in equal",
+            format!("{base}{named}fn f(os: Named?) {{ let _a = put(1) == os }}\nfn main() {{}}\n"),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice in coalesce",
+            format!("{base}{named}fn f(os: Named?) {{ let _a = os ?? put(1) }}\nfn main() {{}}\n"),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice in generic pick",
+            format!(
+                "{base}{named}fn f(os: Named?) {{ let _a = pick(put(1), os) }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice in put-first open local",
+            format!(
+                "{base}{named}fn f(os: Named?) {{ let mut x = None; x = put(1); x = os }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice in put-first open array",
+            format!(
+                "{base}{named}fn f(os: Named?) {{ let mut a = []; a.push(put(1)); a.push(os) }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice on method",
+            format!(
+                "{base}{named}struct Caller {{}}\nextend Caller {{\n    fn put<S: Source>(self, _v: S.Item) -> S? {{ None }}\n}}\nfn f(os: Named?) {{ let _a = [Caller().put(1), os] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice on struct constructor",
+            format!(
+                "{base}{named}struct Box<S: Source> {{\n    v: S.Item?\n}}\nfn f(b: Box<Named>) {{ let _a = [Box(v: Some(1)), b] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice on enum variant constructor",
+            format!(
+                "{base}{named}enum E<S: Source> {{\n    A(S.Item)\n    B\n}}\nfn f(e: E<Named>) {{ let _a = [E.A(1), e] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice on class constructor",
+            format!(
+                "{base}{named}class CBox<S: Source> {{\n    v: S.Item?\n}}\nfn f(b: CBox<Named>) {{ let _a = [CBox(v: Some(1)), b] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "compound array broken assoc",
+            format!(
+                "{base}struct Named: Source {{\n    type Item = [ctring]\n}}\nfn f(os: Named?) {{ let _a = [put(1), os] }}\nfn main() {{}}\n" // spellchecker:disable-line
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "compound optional broken assoc",
+            format!(
+                "{base}struct Named: Source {{\n    type Item = ctring?\n}}\nfn f(os: Named?) {{ let _a = [put(1), os] }}\nfn main() {{}}\n" // spellchecker:disable-line
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "two-assoc call with one valid and one broken",
+            "\
+interface Pair2 {
+    type A
+    type B
+}
+struct Broken2: Pair2 {
+    type A = i64
+    type B = ctring
+}
+fn put2<S: Pair2>(_a: S.A, _b: S.B) -> S? {
+    None
+}
+fn f(x: Broken2?) {
+    let _a = [put2(1, 2), x]
+}
+fn main() {}
+"
+            .to_string(), // spellchecker:disable-line
+            vec![Code::UnknownType],
+        ),
+        (
+            "missing assoc choice",
+            format!(
+                "{base}struct Bad: Source {{}}\nfn f(x: Bad?) {{ let _a = [put(1), x] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::ConformanceBody],
+        ),
+        (
+            "missing assoc choice with open local",
+            format!(
+                "{base}struct Bad: Source {{}}\nfn f(x: Bad?) {{ let y = None; let _a = [put(y), x] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::ConformanceBody],
+        ),
+        (
+            "nested broken assoc",
+            "\
+interface HasVal {
+    type Val
+}
+interface Outer {
+    type Item: HasVal
+}
+struct BadInner: HasVal {
+    type Val = missing
+}
+struct WrapBad: Outer {
+    type Item = BadInner
+}
+fn put_val<S: Outer>(_v: S.Item.Val) -> S? {
+    None
+}
+fn f(x: WrapBad?) {
+    let _a = [put_val(1), x]
+}
+fn main() {}
+"
+            .to_string(),
+            vec![Code::UnknownType],
+        ),
+        (
+            "real ChoiceLoops",
+            format!(
+                "{choice_loops}fn f(x: W<Leaf>?) {{ let _a = [put_i(1), x] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "real ChoiceLoops with open local",
+            format!(
+                "{choice_loops}fn f(x: W<Leaf>?) {{ let y = None; let _a = [put_i(y), x] }}\nfn g(x: W<Leaf>?) {{ let y = None; let _a = [put_i(y), x] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "real ChoiceTooDeep",
+            format!(
+                "{choice_too_deep}fn f(x: W<Outer<Seed>>?) {{ let _a = [put_b(1), x] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "real ChoiceTooDeep with open local",
+            format!(
+                "{choice_too_deep}fn f(x: W<Outer<Seed>>?) {{ let y = None; let _a = [put_b(y), x] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "defaulted int conformance with broken assoc",
+            format!(
+                "{base}struct Wrap<T> {{\n    v: T\n}}\nextend Wrap<i64>: Source {{\n    type Item = ctring\n}}\nfn f() {{ let _a = [put(1), Some(Wrap(v: 1))] }}\nfn main() {{}}\n" // spellchecker:disable-line
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "u8 conformance with broken assoc",
+            format!(
+                "{base}struct Wrap<T> {{\n    v: T\n}}\nextend Wrap<u8>: Source {{\n    type Item = ctring\n}}\nfn f(u: u8) {{ let _a = [put(1), Some(Wrap(v: u))] }}\nfn main() {{}}\n" // spellchecker:disable-line
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice with None held arg",
+            format!(
+                "{base}{named}fn f(os: Named?) {{ let _a = [put(None), os] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice with empty array held arg",
+            format!("{base}{named}fn f(os: Named?) {{ let _a = [put([]), os] }}\nfn main() {{}}\n"),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice with id(None) held arg",
+            format!(
+                "{base}{named}fn f(os: Named?) {{ let _a = [put(id(None)), os] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice with open local held arg",
+            format!(
+                "{base}{named}fn f(os: Named?) {{ let y = None; let _a = [put(y), os] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice with put(put(1)) held arg",
+            format!(
+                "{base}{named}fn f(os: Named?) {{ let _a = [put(put(1)), os] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "unknown assoc choice with put(put(None)) held arg",
+            format!(
+                "{base}{named}fn f(os: Named?) {{ let _a = [put(put(None)), os] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "non-conforming Plain with open local",
+            format!(
+                "{base}struct Plain {{}}\nfn f(x: Plain?) {{ let y = None; let _a = [put(y), x] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::NotConform],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let (_, ds) = checked(&src);
+        let got: Vec<Code> = errors(&src, &ds).into_iter().map(|(c, _)| c).collect();
+        assert_eq!(got, expected, "row `{row}`");
+    }
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn nested_held_assoc_arguments_should_settle_outer_before_inner() {
+    let base = "\
+interface Source {
+    type Item
+}
+struct Good: Source {
+    type Item = i64
+}
+struct Pair: Source {
+    type Item = bool
+}
+struct Str: Source {
+    type Item = string
+}
+struct Wrap<T> {
+    v: T
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+";
+    let rows: [(&str, String); 6] = [
+        (
+            "valid nested open-local held args",
+            format!(
+                "{base}fn f(g: Good?, p: Pair?) {{ let mut x = None; let mut y = None; x = put({{ y = put(true); 1 }}); x = g; y = p }}\nfn main() {{}}\n"
+            ),
+        ),
+        (
+            "valid nested defaulted-int outer and open-local inner",
+            format!(
+                "{base}extend Wrap<i64>: Source {{\n    type Item = i64\n}}\nfn f(p: Pair?) {{ let mut y = None; let _a = [put({{ y = put(true); 1 }}), Some(Wrap(v: 1))]; y = p }}\nfn main() {{}}\n"
+            ),
+        ),
+        (
+            "valid 3-level nested held args",
+            format!(
+                "{base}fn f(g: Good?, p: Pair?, s: Str?) {{ let mut x = None; let mut y = None; let mut z = None; x = put({{ y = put({{ z = put(\"hi\"); true }}); 1 }}); x = g; y = p; z = s }}\nfn main() {{}}\n"
+            ),
+        ),
+        (
+            "valid nested inner-unlocks-outer open-local",
+            "\
+interface Source {
+    type Item
+}
+struct Good: Source {
+    type Item = i64
+}
+struct Pair: Source {
+    type Item = Good?
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f(p: Pair?) {
+    let z = None
+    let mut y = None
+    let _a = [put({ y = put(z); 1 }), z]
+    y = p
+}
+fn main() {}
+"
+            .to_string(),
+        ),
+        (
+            "valid nested inner-unlocks-outer int wrap",
+            "\
+interface Source {
+    type Item
+}
+struct Pair: Source {
+    type Item = u8
+}
+struct Wrap<T> {
+    v: T
+}
+extend Wrap<u8>: Source {
+    type Item = i64
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f(p: Pair?) {
+    let n = 1
+    let mut y = None
+    let _a = [put({ y = put(n); 42 }), Some(Wrap(v: n))]
+    y = p
+}
+fn main() {}
+"
+            .to_string(),
+        ),
+        (
+            "valid 3-level inner-unlocks-middle-unlocks-outer",
+            "\
+interface Source {
+    type Item
+}
+struct Good: Source {
+    type Item = i64
+}
+struct Mid: Source {
+    type Item = Good?
+}
+struct Outer: Source {
+    type Item = Mid?
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f(o: Outer?) {
+    let a = None
+    let b = None
+    let mut y = None
+    let mut z = None
+    let _r = [put({ y = put({ z = put(b); a }); 1 }), a]
+    let _m = [y, b]
+    z = o
+}
+fn main() {}
+"
+            .to_string(),
+        ),
+    ];
+    for (row, src) in rows {
+        let printed = lowered(&src);
+        assert!(
+            !has_put_none_placeholder(&printed),
+            "row `{row}` left placeholder None in TIR:\n{printed}"
+        );
+    }
+}
+
+fn has_put_none_placeholder(tir: &str) -> bool {
+    tir.match_indices("(call put<").any(|(i, _)| {
+        let bytes = tir.as_bytes();
+        let mut j = i + "(call put".len();
+        let mut depth = 0usize;
+        while j < bytes.len() {
+            match bytes[j] {
+                b'<' => depth += 1,
+                b'>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return tir[j + 1..].starts_with(" None)");
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        false
+    })
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_assoc_settlement_should_not_default_before_concrete_or_defaulted_unlockers() {
+    let error_rows: [(&str, &str, Vec<Code>); 4] = [
+        (
+            "non-nested invalid argument beside ByteWrap unlocked by concrete sibling",
+            "\
+interface Source {
+    type Item
+}
+struct BytePair: Source {
+    type Item = u8
+}
+struct ByteWrap<T> {
+    v: T
+}
+extend ByteWrap<u8>: Source {
+    type Item = i64
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f(p: BytePair?) {
+    let n = 1
+    let _a = [put(\"wrong\"), Some(ByteWrap(v: n))]
+    let mut y = None
+    y = put(n)
+    y = p
+}
+fn main() {}
+",
+            vec![Code::Mismatch],
+        ),
+        (
+            "2-hop int chain invalid argument beside HopA unlocked by HopB",
+            "\
+interface Source {
+    type Item
+}
+struct HopA<T> {
+    v: T
+}
+extend HopA<u8>: Source {
+    type Item = i64
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f() {
+    let n1 = 1
+    let n2 = 2
+    let _a = [put(\"wrong\"), Some(HopA(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}
+fn main() {}
+",
+            vec![Code::Mismatch],
+        ),
+        (
+            "f64 unlocker via non-local Kind::Int invalid argument",
+            "\
+interface Source {
+    type Item
+}
+struct FloatPair: Source {
+    type Item = f64
+}
+struct FloatWrap<T> {
+    v: T
+}
+extend FloatWrap<f64>: Source {
+    type Item = i64
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn tie<T>(_w: [FloatWrap<T>?], v: T) -> T {
+    v
+}
+fn f(fp: FloatPair?) {
+    let mut y = None
+    y = put(tie([put(\"wrong\"), Some(FloatWrap(v: 1))], 2))
+    y = fp
+}
+fn main() {}
+",
+            vec![Code::Mismatch],
+        ),
+        (
+            "reported_open unlocked by concrete sibling still checks argument",
+            "\
+interface Source {
+    type Item
+}
+struct Good: Source {
+    type Item = i64
+}
+struct Pair: Source {
+    type Item = Good?
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f(p: Pair?) {
+    let mut x = None
+    let mut y = None
+    x = put(\"wrong\")
+    let _ = match x {
+        Some(v) => v.missing
+        None => 0
+    }
+    y = put(x)
+    y = p
+}
+fn main() {}
+",
+            vec![Code::Mismatch, Code::CannotInfer],
+        ),
+    ];
+    for (row, src, expected) in error_rows {
+        let (_, ds) = checked(src);
+        let got: Vec<Code> = errors(src, &ds).into_iter().map(|(c, _)| c).collect();
+        assert_eq!(got, expected, "row `{row}`");
+    }
+
+    let clean_rows: [(&str, &str, Option<&str>); 4] = [
+        (
+            "nested distinct Wrap<i64> vs Wrap<u8>",
+            "\
+interface Source {
+    type Item
+}
+struct BytePair: Source {
+    type Item = u8
+}
+struct Wrap<T> {
+    v: T
+}
+extend Wrap<i64>: Source {
+    type Item = i64
+}
+extend Wrap<u8>: Source {
+    type Item = u8
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f(p: BytePair?) {
+    let n = 1
+    let mut y = None
+    let _a = [put({ y = put(n); n }), Some(Wrap(v: n))]
+    y = p
+}
+fn main() {}
+",
+            None,
+        ),
+        (
+            "2-hop int chain valid argument places 42 into HopA<u8>",
+            "\
+interface Source {
+    type Item
+}
+struct HopA<T> {
+    v: T
+}
+extend HopA<u8>: Source {
+    type Item = i64
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f() {
+    let n1 = 1
+    let n2 = 2
+    let _a = [put(42), Some(HopA(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}
+fn main() {}
+",
+            Some("(call put<HopA<u8>> 42)"),
+        ),
+        (
+            "3-stage Pair + HopA + HopB resets to Concrete before defaulting Pair",
+            "\
+interface Source {
+    type Item
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend Pair<u8, i64>: Source {
+    type Item = i64
+}
+extend Pair<u8, u8>: Source {
+    type Item = u8
+}
+struct HopA<T> {
+    v: T
+}
+extend HopA<u8>: Source {
+    type Item = u8
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f() {
+    let n1 = 1
+    let n2 = 2
+    let n3 = 3
+    let _p = [put(n3), Some(Pair(a: n1, b: n3))]
+    let _a = [put(n3), Some(HopA(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}
+fn main() {}
+",
+            None,
+        ),
+        (
+            "f64 unlocker via non-local Kind::Int places 42 into FloatWrap<f64>",
+            "\
+interface Source {
+    type Item
+}
+struct FloatPair: Source {
+    type Item = f64
+}
+struct FloatWrap<T> {
+    v: T
+}
+extend FloatWrap<f64>: Source {
+    type Item = i64
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn tie<T>(_w: [FloatWrap<T>?], v: T) -> T {
+    v
+}
+fn f(fp: FloatPair?) {
+    let mut y = None
+    y = put(tie([put(42), Some(FloatWrap(v: 1))], 2))
+    y = fp
+}
+fn main() {}
+",
+            Some("(call put<FloatWrap<f64>> 42)"),
+        ),
+    ];
+    for (row, src, expected_call) in clean_rows {
+        let printed = lowered(src);
+        assert!(
+            !has_put_none_placeholder(&printed),
+            "row `{row}` left placeholder None in TIR:\n{printed}"
+        );
+        if let Some(call) = expected_call {
+            assert!(
+                printed.contains(call),
+                "row `{row}` missing `{call}` in TIR:\n{printed}"
+            );
+        }
+    }
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn nested_held_argument_inside_a_dropped_outer_should_report_only_the_source_error() {
+    let base = "\
+interface Source {
+    type Item
+}
+struct Pair: Source {
+    type Item = bool
+}
+struct Wrap<T> {
+    v: T
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+";
+    let named = "\
+struct Named: Source {
+    type Item = ctring
+}
+"; // spellchecker:disable-line
+    let choice_loops = "\
+interface I {
+    type A: I
+}
+struct Leaf: I {
+    type A = W<Leaf>
+}
+struct W<T> {
+    v: T
+}
+extend<T: I> W<T>: I {
+    type A = T.A.A
+}
+fn put_i<T: I>(_v: T.A) -> T? {
+    None
+}
+";
+    let choice_too_deep = "\
+interface Base {
+    type B: Base
+}
+struct Outer<T> {
+    v: T
+}
+struct W<T> {
+    v: T
+}
+extend<T: Base> Outer<T>: Base {
+    type B = W<Outer<Outer<T>>>
+}
+extend<T: Base> W<T>: Base {
+    type B = T.B.B
+}
+struct Seed: Base {
+    type B = Seed
+}
+fn put_b<T: Base>(_v: T.B) -> T? {
+    None
+}
+";
+    let rows: [(&str, String, Vec<Code>); 7] = [
+        (
+            "nested held arg inside dropped outer in same join",
+            format!(
+                "{base}{named}fn f(p: Pair?, os: Named?) {{ let mut y = None; let _a = [put({{ y = put(true); 1 }}), {{ y = p; os }}] }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "nested held arg inside dropped outer at final",
+            format!(
+                "{base}{named}fn f(p: Pair?, os: Named?) {{ let mut y = None; let _a = [put({{ y = put(true); 1 }}), os]; y = p }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "nested held arg inside ChoiceLoops outer",
+            format!(
+                "{base}{choice_loops}fn f(p: Pair?, x: W<Leaf>?) {{ let mut y = None; let _a = [put_i({{ y = put(true); 1 }}), x]; y = p }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "nested held arg inside ChoiceTooDeep outer",
+            format!(
+                "{base}{choice_too_deep}fn f(p: Pair?, x: W<Outer<Seed>>?) {{ let mut y = None; let _a = [put_b({{ y = put(true); 1 }}), x]; y = p }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "nested held arg inside non-conforming Wrap<i64>",
+            format!(
+                "{base}fn f(p: Pair?) {{ let mut y = None; let _a = [put({{ y = put(true); 1 }}), Some(Wrap(v: 1))]; y = p }}\nfn main() {{}}\n"
+            ),
+            vec![Code::NotConform],
+        ),
+        (
+            "nested held arg with open local inside non-conforming Wrap<i64>",
+            format!(
+                "{base}fn f(p: Pair?) {{ let z = None; let mut y = None; let _a = [put({{ y = put(true); z }}), Some(Wrap(v: 1))]; y = p }}\nfn main() {{}}\n"
+            ),
+            vec![Code::NotConform],
+        ),
+        (
+            "nested held arg inside unsettled open local",
+            format!(
+                "{base}fn f(p: Pair?) {{ let mut x = None; let mut y = None; x = put({{ y = put(true); 1 }}); y = p }}\nfn main() {{}}\n"
+            ),
+            vec![Code::CannotInfer],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let (_, ds) = checked(&src);
+        let got: Vec<Code> = errors(&src, &ds).into_iter().map(|(c, _)| c).collect();
+        assert_eq!(got, expected, "row `{row}`");
+    }
+}
+
+#[test]
+fn held_assoc_argument_should_keep_its_report_when_the_target_normalizes() {
+    let base = "\
+interface Source {
+    type Item
+}
+struct Pair: Source {
+    type Item = bool
+}
+struct IntPair: Source {
+    type Item = i64
+}
+struct Plain {}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+";
+    let named = "\
+struct Named: Source {
+    type Item = ctring
+}
+"; // spellchecker:disable-line
+    let rows: [(&str, String, Vec<Code>); 7] = [
+        (
+            "nested held arg with mismatch inside broken outer, unchanged",
+            format!(
+                "{base}{named}fn f(p: Pair?, os: Named?) {{ let mut y = None; let _a = [put({{ y = put(\"wrong\"); 1 }}), os]; y = p }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType, Code::Mismatch],
+        ),
+        (
+            "reversed open local, unchanged",
+            format!(
+                "{base}{named}fn f(os: Named?) {{ let mut x = None; x = os; x = put(1) }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "reversed open array, unchanged",
+            format!(
+                "{base}{named}fn f(os: Named?) {{ let mut a = []; a.push(os); a.push(put(1)) }}\nfn main() {{}}\n"
+            ),
+            vec![Code::UnknownType],
+        ),
+        (
+            "valid generic parameter, unchanged",
+            format!(
+                "{base}fn f<T: Source>(v: T.Item, x: T?) {{ let _a = [put(v), x] }}\nfn main() {{}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "valid Pair mismatch, unchanged",
+            format!("{base}fn f(x: IntPair?) {{ let _a = [put(\"bad\"), x] }}\nfn main() {{}}\n"),
+            vec![Code::Mismatch],
+        ),
+        (
+            "direct call to Named, unchanged",
+            format!("{base}{named}fn f() -> Named? {{ put(1) }}\nfn main() {{}}\n"),
+            vec![Code::UnknownType],
+        ),
+        (
+            "direct call to Plain with open local, unchanged",
+            format!("{base}fn f() -> Plain? {{ let y = None; put(y) }}\nfn main() {{}}\n"),
+            vec![Code::NotConform],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let (_, ds) = checked(&src);
+        let got: Vec<Code> = errors(&src, &ds).into_iter().map(|(c, _)| c).collect();
+        assert_eq!(got, expected, "row `{row}`");
+    }
+}
