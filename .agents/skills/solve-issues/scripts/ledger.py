@@ -1,4 +1,4 @@
-"""Reserve a batch ledger, add one line to it, or set a group's state (ledger.md gives its form).
+"""Manage a batch ledger or save and apply executor patches (ledger.md gives its form).
 
 Usage:
   python3 ledger.py init <scratch-dir> <prefix>
@@ -12,10 +12,17 @@ Usage:
   python3 ledger.py <progress.md> group <group> "<state>"
   python3 ledger.py group <progress.md> <group> "<state>"
       sets the State cell of the group's row in Groups.
+  python3 ledger.py save-patch <worktree> <patch-file>
+      writes all changes since HEAD, new files included, to <patch-file>.
+  python3 ledger.py apply-patches <worktree> <patch1> <message1> [<patch2> <message2> ...]
+      checks the last patch against <worktree> and commits each pair in order.
 """
 
+import os
 import string
+import subprocess
 import sys
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -153,11 +160,122 @@ def run_init(argv: list[str], now: datetime) -> int:
     return 0
 
 
+def run_git(
+    worktree: Path, args: Sequence[str], *, ok_codes: tuple[int, ...] = (0,)
+) -> subprocess.CompletedProcess[bytes]:
+    """Run `git -C <worktree>` with `args`, and raise `ValueError` on an unexpected exit."""
+    done = subprocess.run(["git", "-C", str(worktree), *args], capture_output=True, check=False)
+    if done.returncode not in ok_codes:
+        err = done.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"git {' '.join(args)} failed ({done.returncode}): {err}")
+    return done
+
+
+def build_patch(worktree: Path) -> bytes:
+    """Return all uncommitted tracked and untracked changes in `worktree` since `HEAD`."""
+    if not worktree.is_dir():
+        raise ValueError(f"worktree does not exist: {worktree}")
+    parts = [run_git(worktree, ("diff", "--binary", "HEAD")).stdout]
+    untracked = run_git(worktree, ("ls-files", "--others", "--exclude-standard", "-z")).stdout
+    for raw in untracked.split(b"\x00"):
+        if not raw:
+            continue
+        rel = os.fsdecode(raw)
+        # `git diff --no-index` exits 1 when differences exist and 0 when none do.
+        diff = run_git(
+            worktree,
+            ("diff", "--binary", "--no-index", "--", "/dev/null", rel),
+            ok_codes=(0, 1),
+        )
+        parts.append(diff.stdout)
+    return b"".join(parts)
+
+
+def save_patch(worktree: Path, patch_path: Path) -> None:
+    """Write all changes since `HEAD` in `worktree`, new files included, to `patch_path`."""
+    patch = build_patch(worktree)
+    if not patch:
+        raise ValueError(f"worktree has no uncommitted changes: {worktree}")
+    patch_path.parent.mkdir(parents=True, exist_ok=True)
+    patch_path.write_bytes(patch)
+
+
+def apply_patches(worktree: Path, pairs: Sequence[tuple[Path, Path]]) -> str:
+    """Verify the last patch matches `worktree`, then reset, apply, and commit each pair."""
+    if not pairs:
+        raise ValueError("at least one <patch> <message> pair is required")
+    if not worktree.is_dir():
+        raise ValueError(f"worktree does not exist: {worktree}")
+    resolved: list[tuple[Path, Path]] = []
+    for patch, msg in pairs:
+        p = patch.resolve()
+        m = msg.resolve()
+        if not p.is_file():
+            raise ValueError(f"patch file does not exist: {patch}")
+        if not m.is_file():
+            raise ValueError(f"message file does not exist: {msg}")
+        if not m.read_text(encoding="utf-8").strip():
+            raise ValueError(f"message file is empty: {msg}")
+        resolved.append((p, m))
+    base = run_git(worktree, ("rev-parse", "--verify", "HEAD")).stdout.decode("utf-8").strip()
+    expected = resolved[-1][0].read_bytes()
+    if build_patch(worktree) != expected:
+        raise ValueError(f"the last patch {pairs[-1][0]} does not match {worktree}")
+    for patch_file, msg_file in resolved:
+        run_git(worktree, ("read-tree", "--reset", "-u", base))
+        run_git(worktree, ("clean", "-fdq"))
+        run_git(worktree, ("apply", "--index", str(patch_file)))
+        run_git(worktree, ("commit", "-F", str(msg_file)))
+    status = run_git(worktree, ("status", "--short")).stdout.decode("utf-8", errors="replace")
+    if status.strip():
+        raise ValueError(f"worktree is not clean after applying patches:\n{status}")
+    return run_git(worktree, ("log", f"-{len(resolved)}", "--oneline")).stdout.decode(
+        "utf-8", errors="replace"
+    )
+
+
+def run_save_patch(argv: list[str]) -> int:
+    """Handle `ledger.py save-patch <worktree> <patch-file>` and return its exit code."""
+    match argv[1:]:
+        case [worktree, patch_file]:
+            try:
+                save_patch(Path(worktree), Path(patch_file))
+            except (OSError, ValueError) as e:
+                print(f"ledger.py: {e}", file=sys.stderr)
+                return 2
+            return 0
+        case _:
+            print(__doc__, file=sys.stderr)
+            return 2
+
+
+def run_apply_patches(argv: list[str]) -> int:
+    """Handle `ledger.py apply-patches <worktree> <patch> <msg>...` and return its exit code."""
+    pair_size = 2
+    match argv[1:]:
+        case [worktree, *rest] if rest and len(rest) % pair_size == 0:
+            pairs = [(Path(rest[i]), Path(rest[i + 1])) for i in range(0, len(rest), pair_size)]
+            try:
+                log = apply_patches(Path(worktree), pairs)
+            except (OSError, ValueError) as e:
+                print(f"ledger.py: {e}", file=sys.stderr)
+                return 2
+            print(log, end="")
+            return 0
+        case _:
+            print(__doc__, file=sys.stderr)
+            return 2
+
+
 def main(argv: list[str]) -> int:
     """Run the command that `argv` gives on the ledger, and return the exit code."""
     now = datetime.now().astimezone()
     if argv and argv[0] == "init":
         return run_init(argv, now)
+    if argv and argv[0] == "save-patch":
+        return run_save_patch(argv)
+    if argv and argv[0] == "apply-patches":
+        return run_apply_patches(argv)
     parsed = parse_args(argv)
     if parsed is None:
         print(__doc__, file=sys.stderr)
