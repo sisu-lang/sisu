@@ -174,21 +174,7 @@ impl<'ast> Visit<'ast> for Uses<'_> {
                 self.file.display()
             );
         }
-        let attrs = match item {
-            syn::Item::Const(i) => &i.attrs,
-            syn::Item::Enum(i) => &i.attrs,
-            syn::Item::Fn(i) => &i.attrs,
-            syn::Item::Impl(i) => &i.attrs,
-            syn::Item::Mod(i) => &i.attrs,
-            syn::Item::Static(i) => &i.attrs,
-            syn::Item::Struct(i) => &i.attrs,
-            syn::Item::Trait(i) => &i.attrs,
-            syn::Item::Type(i) => &i.attrs,
-            syn::Item::Use(i) => &i.attrs,
-            syn::Item::Macro(i) => &i.attrs,
-            _ => return visit::visit_item(self, item),
-        };
-        if !is_test(attrs) {
+        if !item_attrs(item).is_some_and(is_test) {
             visit::visit_item(self, item);
         }
     }
@@ -205,13 +191,7 @@ impl<'ast> Visit<'ast> for Uses<'_> {
     }
 
     fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
-        let test = match item {
-            syn::ImplItem::Const(i) => is_test(&i.attrs),
-            syn::ImplItem::Fn(i) => is_test(&i.attrs),
-            syn::ImplItem::Type(i) => is_test(&i.attrs),
-            _ => false,
-        };
-        if !test {
+        if !impl_item_attrs(item).is_some_and(is_test) {
             visit::visit_impl_item(self, item);
         }
     }
@@ -566,31 +546,29 @@ fn the_optimize_guard_should_find_each_use_of_optimize() {
     );
 }
 
-/// The `.rs` files under `dir`, as paths of `/`-joined names relative to `root`.
-fn rust_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
-    let entries =
-        fs::read_dir(dir).unwrap_or_else(|e| panic!("{} should be readable: {e}", dir.display()));
-    for entry in entries {
-        let path = entry
-            .unwrap_or_else(|e| panic!("{} should list its entries: {e}", dir.display()))
-            .path();
-        if path.is_dir() {
-            rust_files(root, &path, out);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            let relative = path
-                .strip_prefix(root)
-                .expect("a file under `src` should have a path under `src`");
-            out.push(relative.to_string_lossy().replace('\\', "/"));
+/// The non-test module files reachable from `seeds`, as `/`-joined paths relative to `root`
+/// paired with their parsed syntax trees.
+fn non_test_files(root: &Path, seeds: &[PathBuf]) -> Vec<(String, syn::File)> {
+    let mut files = Vec::new();
+    let mut stack = seeds.to_vec();
+    while let Some(path) = stack.pop() {
+        let ast = source(&path);
+        for item in &ast.items {
+            if let syn::Item::Mod(m) = item
+                && m.content.is_none()
+                && !is_test(&m.attrs)
+            {
+                stack.push(module_file(&path, &m.ident.to_string()));
+            }
         }
+        let relative = path
+            .strip_prefix(root)
+            .expect("a file under `src` should have a path under `src`")
+            .to_string_lossy()
+            .replace('\\', "/");
+        files.push((relative, ast));
     }
-}
-
-fn is_test_file(file: &str) -> bool {
-    file == "tests.rs"
-        || file.starts_with("tests/")
-        || file.contains("/tests/")
-        || file.ends_with("/tests.rs")
-        || file.ends_with("/asan_tests.rs")
+    files
 }
 
 fn item_attrs(item: &syn::Item) -> Option<&[syn::Attribute]> {
@@ -693,20 +671,11 @@ fn is_write_back_unreachable(expr: &syn::Expr) -> bool {
     )
 }
 
-fn parse_matches_body(
-    input: syn::parse::ParseStream<'_>,
-) -> syn::Result<(syn::Expr, syn::Pat, Option<syn::Expr>)> {
-    let expr: syn::Expr = input.parse()?;
-    let _: syn::Token![,] = input.parse()?;
-    let pat = syn::Pat::parse_multi_with_leading_vert(input)?;
-    let guard = if input.peek(syn::Token![if]) {
-        let _: syn::Token![if] = input.parse()?;
-        Some(input.parse()?)
-    } else {
-        None
-    };
-    let _: Option<syn::Token![,]> = input.parse()?;
-    Ok((expr, pat, guard))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TokenSep {
+    None,
+    ColonColon,
+    Dot,
 }
 
 #[derive(Default)]
@@ -741,6 +710,84 @@ impl InferMatches {
         if self.is_type_kind_infer(path) {
             self.count += 1;
         }
+    }
+
+    fn count_macro_tokens(&mut self, input: syn::parse::ParseStream<'_>) -> syn::Result<()> {
+        let mut prev2: Option<String> = None;
+        let mut prev1: Option<String> = None;
+        let mut after_sep = TokenSep::None;
+        while !input.is_empty() {
+            if input.peek(syn::token::Paren) {
+                let inner;
+                syn::parenthesized!(inner in input);
+                self.count_macro_tokens(&inner)?;
+                prev2 = None;
+                prev1 = None;
+                after_sep = TokenSep::None;
+            } else if input.peek(syn::token::Brace) {
+                let inner;
+                syn::braced!(inner in input);
+                self.count_macro_tokens(&inner)?;
+                prev2 = None;
+                prev1 = None;
+                after_sep = TokenSep::None;
+            } else if input.peek(syn::token::Bracket) {
+                let inner;
+                syn::bracketed!(inner in input);
+                self.count_macro_tokens(&inner)?;
+                prev2 = None;
+                prev1 = None;
+                after_sep = TokenSep::None;
+            } else if input.peek(syn::Token![::]) {
+                let _: syn::Token![::] = input.parse()?;
+                after_sep = TokenSep::ColonColon;
+            } else if input.peek(syn::Token![.]) {
+                let _: syn::Token![.] = input.parse()?;
+                prev2 = None;
+                prev1 = None;
+                after_sep = TokenSep::Dot;
+            } else if input.peek(syn::Ident) {
+                let ident: syn::Ident = input.parse()?;
+                let name = ident.to_string();
+                match after_sep {
+                    TokenSep::ColonColon => {
+                        let is_owner = prev1.as_deref().is_some_and(|owner| {
+                            owner == "TypeKind" || self.aliases.iter().any(|a| a == owner)
+                        });
+                        if name == "Infer" && is_owner && prev2.as_deref() != Some("ast") {
+                            self.count += 1;
+                        }
+                        prev2 = prev1.take();
+                        prev1 = Some(name);
+                    }
+                    TokenSep::Dot => {
+                        prev2 = None;
+                        prev1 = Some(name);
+                    }
+                    TokenSep::None => {
+                        if !input.peek(syn::Token![::])
+                            && self.infer_aliases.iter().any(|alias| alias == &name)
+                        {
+                            self.count += 1;
+                        }
+                        prev2 = None;
+                        prev1 = Some(name);
+                    }
+                }
+                after_sep = TokenSep::None;
+            } else {
+                input.step(|cursor| {
+                    cursor
+                        .token_tree()
+                        .map(|(_, rest)| ((), rest))
+                        .ok_or_else(|| cursor.error("unexpected end of macro tokens"))
+                })?;
+                prev2 = None;
+                prev1 = None;
+                after_sep = TokenSep::None;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -785,38 +832,6 @@ impl<'ast> Visit<'ast> for InferMatches {
         let saved_aliases = self.aliases.len();
         let saved_infer = self.infer_aliases.len();
         visit::visit_item_mod(self, item);
-        self.aliases.truncate(saved_aliases);
-        self.infer_aliases.truncate(saved_infer);
-    }
-
-    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-        let saved_aliases = self.aliases.len();
-        let saved_infer = self.infer_aliases.len();
-        visit::visit_item_fn(self, item);
-        self.aliases.truncate(saved_aliases);
-        self.infer_aliases.truncate(saved_infer);
-    }
-
-    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
-        let saved_aliases = self.aliases.len();
-        let saved_infer = self.infer_aliases.len();
-        visit::visit_item_impl(self, item);
-        self.aliases.truncate(saved_aliases);
-        self.infer_aliases.truncate(saved_infer);
-    }
-
-    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
-        let saved_aliases = self.aliases.len();
-        let saved_infer = self.infer_aliases.len();
-        visit::visit_impl_item_fn(self, item);
-        self.aliases.truncate(saved_aliases);
-        self.infer_aliases.truncate(saved_infer);
-    }
-
-    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
-        let saved_aliases = self.aliases.len();
-        let saved_infer = self.infer_aliases.len();
-        visit::visit_trait_item_fn(self, item);
         self.aliases.truncate(saved_aliases);
         self.infer_aliases.truncate(saved_infer);
     }
@@ -875,27 +890,11 @@ impl<'ast> Visit<'ast> for InferMatches {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        if mac
-            .path
-            .segments
-            .last()
-            .is_some_and(|seg| seg.ident == "matches")
-        {
-            if let Ok((expr, pat, guard)) = mac.parse_body_with(parse_matches_body) {
-                self.visit_expr(&expr);
-                self.visit_pat(&pat);
-                if let Some(guard) = guard {
-                    self.visit_expr(&guard);
-                }
-            }
-        } else {
-            let parser = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
-            if let Ok(args) = mac.parse_body_with(parser) {
-                for arg in &args {
-                    self.visit_expr(arg);
-                }
-            }
-        }
+        syn::parse::Parser::parse2(
+            |input: syn::parse::ParseStream<'_>| self.count_macro_tokens(input),
+            mac.tokens.clone(),
+        )
+        .expect("macro tokens should parse as token trees");
         visit::visit_macro(self, mac);
     }
 }
@@ -912,14 +911,11 @@ fn count_infer_matches(file: &syn::File) -> usize {
 /// `TypeKind::Infer` in code, with how many times each file uses it.
 fn infer_matches() -> BTreeMap<String, usize> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    rust_files(&root, &root, &mut files);
     let mut found = BTreeMap::new();
-    for file in files
-        .into_iter()
-        .filter(|f| f != "check/infer.rs" && !f.starts_with("check/infer/") && !is_test_file(f))
-    {
-        let parsed = source(&root.join(&file));
+    for (file, parsed) in non_test_files(&root, &[lib(), root.join("main.rs")]) {
+        if file == "check/infer.rs" || file.starts_with("check/infer/") {
+            continue;
+        }
         let count = count_infer_matches(&parsed);
         if count > 0 {
             found.insert(file, count);
@@ -943,7 +939,8 @@ fn check_infer_matches(found: &BTreeMap<String, usize>, allowed: &[(&str, usize)
         if now > limit {
             wrong.push(format!(
                 "`{file}` has {now} `TypeKind::Infer`, the row says {limit}: resolve a body type \
-                 in `resolve_local` or `close`, or use `super::infer::nominal`, not matched here"
+                 in `resolve_local` or `close`, or use `check::infer::nominal` inside `check/` to \
+                 match a nominal head, instead of matching it here"
             ));
         } else if now == 0 {
             wrong.push(format!("`{file}` has no `TypeKind::Infer`: remove its row"));
@@ -1102,6 +1099,7 @@ fn collect_type_kind_aliases(
         }
         syn::UseTree::Glob(_) => {
             if under_type_kind {
+                infer_aliases.push("Infer".to_owned());
                 *saw_unqualified = true;
             }
         }
@@ -1138,19 +1136,6 @@ fn path_name(path: &syn::Path) -> String {
 fn type_name(ty: &syn::Type) -> String {
     match ty {
         syn::Type::Path(path) => path_name(&path.path),
-        syn::Type::Reference(reference) => {
-            let mutability = if reference.mutability.is_some() {
-                "mut "
-            } else {
-                ""
-            };
-            format!("&{mutability}{}", type_name(&reference.elem))
-        }
-        syn::Type::Slice(slice) => format!("[{}]", type_name(&slice.elem)),
-        syn::Type::Tuple(tuple) => {
-            let elems: Vec<String> = tuple.elems.iter().map(type_name).collect();
-            format!("({})", elems.join(", "))
-        }
         _ => "_".to_owned(),
     }
 }
@@ -1162,7 +1147,6 @@ struct TypeKindWildcards {
     mod_stack: Vec<String>,
     impl_stack: Vec<String>,
     fn_stack: Vec<String>,
-    seen_fns: BTreeMap<String, usize>,
     counts: BTreeMap<String, usize>,
 }
 
@@ -1175,20 +1159,6 @@ impl TypeKindWildcards {
         } else {
             Some(self.mod_stack.join("::"))
         }
-    }
-
-    fn push_fn_key(&mut self, base: String) {
-        let seen = self
-            .seen_fns
-            .entry(base.clone())
-            .and_modify(|count| *count += 1)
-            .or_insert(1);
-        let key = if *seen == 1 {
-            base
-        } else {
-            format!("{base}#{seen}")
-        };
-        self.fn_stack.push(key);
     }
 }
 
@@ -1222,11 +1192,11 @@ impl<'ast> Visit<'ast> for TypeKindWildcards {
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         let saved = self.aliases.len();
         let name = item.sig.ident.to_string();
-        let base = match self.scoped_prefix() {
+        let key = match self.scoped_prefix() {
             Some(prefix) => format!("{prefix}::{name}"),
             None => name,
         };
-        self.push_fn_key(base);
+        self.fn_stack.push(key);
         visit::visit_item_fn(self, item);
         self.fn_stack.pop();
         self.aliases.truncate(saved);
@@ -1255,7 +1225,7 @@ impl<'ast> Visit<'ast> for TypeKindWildcards {
             .impl_stack
             .last()
             .expect("an impl method should sit inside an impl");
-        self.push_fn_key(format!("{owner}::{}", item.sig.ident));
+        self.fn_stack.push(format!("{owner}::{}", item.sig.ident));
         visit::visit_impl_item_fn(self, item);
         self.fn_stack.pop();
         self.aliases.truncate(saved);
@@ -1280,40 +1250,10 @@ impl<'ast> Visit<'ast> for TypeKindWildcards {
             .impl_stack
             .last()
             .expect("a trait method should sit inside a trait");
-        self.push_fn_key(format!("{owner}::{}", item.sig.ident));
+        self.fn_stack.push(format!("{owner}::{}", item.sig.ident));
         visit::visit_trait_item_fn(self, item);
         self.fn_stack.pop();
         self.aliases.truncate(saved);
-    }
-
-    fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
-        if self.fn_stack.is_empty() {
-            let name = item.ident.to_string();
-            let base = match self.scoped_prefix() {
-                Some(prefix) => format!("{prefix}::{name}"),
-                None => name,
-            };
-            self.push_fn_key(base);
-            visit::visit_item_const(self, item);
-            self.fn_stack.pop();
-        } else {
-            visit::visit_item_const(self, item);
-        }
-    }
-
-    fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
-        if self.fn_stack.is_empty() {
-            let name = item.ident.to_string();
-            let base = match self.scoped_prefix() {
-                Some(prefix) => format!("{prefix}::{name}"),
-                None => name,
-            };
-            self.push_fn_key(base);
-            visit::visit_item_static(self, item);
-            self.fn_stack.pop();
-        } else {
-            visit::visit_item_static(self, item);
-        }
     }
 
     fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
@@ -1376,13 +1316,9 @@ fn count_type_kind_wildcards(file: &syn::File) -> (BTreeMap<String, usize>, bool
 /// `src/check/`, keyed by `(file, fn)`.
 fn type_kind_wildcards() -> (BTreeMap<(String, String), usize>, Vec<String>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let check = root.join("check");
-    let mut files = Vec::new();
-    rust_files(&root, &check, &mut files);
     let mut found = BTreeMap::new();
     let mut globs = Vec::new();
-    for file in files.into_iter().filter(|f| !is_test_file(f)) {
-        let parsed = source(&root.join(&file));
+    for (file, parsed) in non_test_files(&root, &[root.join("check/mod.rs")]) {
         let (counts, saw_glob) = count_type_kind_wildcards(&parsed);
         if saw_glob {
             globs.push(file.clone());
@@ -1419,13 +1355,13 @@ fn check_type_kind_wildcards(
             .find_map(|&(f, k, n)| (f == file && k == fn_key).then_some(n))
             .unwrap_or(0);
         let now = found
-            .iter()
-            .find_map(|((f, k), &n)| (f == file && k == fn_key).then_some(n))
+            .get(&(file.to_owned(), fn_key.to_owned()))
+            .copied()
             .unwrap_or(0);
         if now > limit {
             wrong.push(format!(
                 "`{file}` (`{fn_key}`) has {now} wildcard `TypeKind` match arm(s), the row says \
-                 {limit}: list each `TypeKind` variant explicitly or use `super::infer::nominal` \
+                 {limit}: list each `TypeKind` variant explicitly or use `check::infer::nominal` \
                  (CODING_STANDARDS.md)"
             ));
         } else if now == 0 {
@@ -1576,6 +1512,95 @@ fn type_kind_wildcards_should_not_grow() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+const INFER_EDGE_PROBES: &[(&str, &str, usize)] = &[
+    (
+        "cfg(test) local statement",
+        "fn f() { #[cfg(test)] let _ = TypeKind::Infer(InferId(0)); }",
+        0,
+    ),
+    (
+        "cfg(test) impl method",
+        "impl X { #[cfg(test)] fn f(t: Type) -> bool { matches!(t.kind(), TypeKind::Infer(_)) } }",
+        0,
+    ),
+    (
+        "guarded write_back unreachable arm",
+        r#"fn f(t: Type, ok: bool) -> bool {
+            match t.kind() {
+                TypeKind::Infer(_) if ok => {
+                    unreachable!("the checker's write_back should leave no inference variable")
+                }
+                _ => false,
+            }
+        }"#,
+        1,
+    ),
+    (
+        "bare write_back unreachable arm",
+        r#"fn f(t: Type) -> bool {
+            match t.kind() {
+                TypeKind::Infer(_) => unreachable!("the checker's write_back should leave no inference variable"),
+                _ => false,
+            }
+        }"#,
+        0,
+    ),
+    (
+        "semicolon block write_back unreachable arm",
+        r#"fn f(t: Type) -> bool {
+            match t.kind() {
+                TypeKind::Infer(_) => {
+                    unreachable!("the checker's write_back should leave no inference variable");
+                }
+                _ => false,
+            }
+        }"#,
+        0,
+    ),
+    (
+        "TypeKind glob import",
+        "fn f(k: TypeKind) -> bool { use crate::types::TypeKind::*; matches!(k, Infer(_)) }",
+        1,
+    ),
+    (
+        "TypeKind glob import ignores ast::TypeKind::Infer",
+        "fn f(k: ast::TypeKind) -> bool { use crate::types::TypeKind::*; matches!(k, ast::TypeKind::Infer(_)) }",
+        0,
+    ),
+    (
+        "renamed Infer variant import",
+        "fn f(k: TypeKind) -> bool { use crate::tir::TypeKind::Infer as I; matches!(k, I(_)) }",
+        1,
+    ),
+    (
+        "type alias to TypeKind",
+        "fn f(k: TypeKind) -> bool { type AliasKind = TypeKind; matches!(k, AliasKind::Infer(_)) }",
+        1,
+    ),
+    (
+        "guarded matches! macro",
+        "fn f(k: TypeKind, ok: bool) -> bool { matches!(k, TypeKind::Infer(_) if ok) }",
+        1,
+    ),
+    (
+        "vec! macro with TypeKind::Infer",
+        "fn f(id: InferId) -> Vec<TypeKind> { vec![TypeKind::Infer(id); 2] }",
+        1,
+    ),
+    (
+        "block scope restores aliases",
+        "fn a(k: TypeKind) -> bool { use crate::tir::TypeKind::Infer as I; type AK = TypeKind; matches!(k, I(_)) && matches!(k, AK::Infer(_)) }
+         fn b(k: Other) -> bool { matches!(k, I(_)) || matches!(k, AK::Infer(_)) }",
+        2,
+    ),
+    (
+        "module scope restores aliases",
+        "mod inner { use crate::tir::TypeKind::Infer as I; type AK = TypeKind; fn a(k: TypeKind) -> bool { matches!(k, I(_)) && matches!(k, AK::Infer(_)) } }
+         fn outside(k: Other) -> bool { matches!(k, I(_)) || matches!(k, AK::Infer(_)) }",
+        2,
+    ),
+];
+
 /// GIVEN synthetic Rust code with `TypeKind::Infer` in comments, strings, tests, and real code
 /// WHEN the infer guard counts `TypeKind::Infer` uses in the syntax tree
 /// THEN it ignores comments, strings, `write_back` unreachable arms, and tests while counting
@@ -1638,10 +1663,15 @@ fn infer_match_guard_should_ignore_comments_and_count_ast_matches() {
     let errors = check_infer_matches(&found, &[("check/example.rs", 1)]);
     assert_eq!(errors.len(), 1, "expected one ratchet failure");
     assert!(
-        errors[0].contains("super::infer::nominal"),
-        "failure message should mention super::infer::nominal: {}",
+        errors[0].contains("check::infer::nominal"),
+        "failure message should mention check::infer::nominal: {}",
         errors[0]
     );
+
+    for &(label, src, want) in INFER_EDGE_PROBES {
+        let parsed = syn::parse_file(src).unwrap_or_else(|e| panic!("{label} should parse: {e}"));
+        assert_eq!(count_infer_matches(&parsed), want, "{label}");
+    }
 }
 
 /// GIVEN synthetic `match` expressions over `TypeKind` and other enums
@@ -1745,9 +1775,9 @@ fn type_kind_wildcard_guard_should_count_only_catch_all_arms() {
     }
 }
 
-/// GIVEN two functions in one file and two impls with the same method name
-/// WHEN a wildcard is deleted in one function and added in the other
-/// THEN the per-function ratchet rejects both the missing old entry and the new function entry
+/// GIVEN free functions, inherent impls, a trait impl, a trait default method, and a submodule
+/// WHEN a wildcard moves from `alpha` to `beta` while the other keys keep their rows
+/// THEN the ratchet flags `alpha` as removed and `beta` with the `check::infer::nominal` hint
 #[test]
 fn type_kind_wildcard_guard_should_key_by_file_and_function() {
     const PROBE: &str = "\
@@ -1762,6 +1792,12 @@ fn type_kind_wildcard_guard_should_key_by_file_and_function() {
         impl Trait for First {
             fn check(t: Type) -> bool { match t.kind() { TypeKind::I64 => true, _ => false } }
         }
+        trait Helper {
+            fn help(t: Type) -> bool { match t.kind() { TypeKind::I64 => true, _ => false } }
+        }
+        mod inner {
+            fn helper(t: Type) -> bool { match t.kind() { TypeKind::I64 => true, _ => false } }
+        }
     ";
     let probe = syn::parse_file(PROBE).expect("the per-function probe should parse");
     let (counts, saw_glob) = count_type_kind_wildcards(&probe);
@@ -1773,8 +1809,10 @@ fn type_kind_wildcard_guard_should_key_by_file_and_function() {
     let allowed = [
         ("check/sample.rs", "<First as Trait>::check", 1),
         ("check/sample.rs", "First::check", 1),
+        ("check/sample.rs", "Helper::help", 1),
         ("check/sample.rs", "Second::check", 1),
         ("check/sample.rs", "alpha", 1),
+        ("check/sample.rs", "inner::helper", 1),
     ];
     let errors = check_type_kind_wildcards(&found, &[], &allowed);
     assert_eq!(
@@ -1788,7 +1826,7 @@ fn type_kind_wildcard_guard_should_key_by_file_and_function() {
         errors[0]
     );
     assert!(
-        errors[1].contains("`beta`") && errors[1].contains("super::infer::nominal"),
+        errors[1].contains("`beta`") && errors[1].contains("check::infer::nominal"),
         "second error should flag new wildcard in beta with nominal hint: {}",
         errors[1]
     );
