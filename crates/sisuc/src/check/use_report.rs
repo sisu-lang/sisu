@@ -916,4 +916,51 @@ mod tests {
         });
         assert_eq!(checker.diagnostics.finish(), []);
     }
+
+    #[test]
+    fn record_dropped_held_should_keep_maximal_disjoint_spans() {
+        let src = "fn main() {}\n";
+        let program = crate::parser::parse_ok(src);
+        let mut checker = Checker::new(&program, src, "");
+        // Ignore a sub-interval; a wider interval subsumes inner intervals; disjoint intervals
+        // stay, including an adjacent interval starting at `at.end()`.
+        checker.record_dropped_held(Span::new(10, 20));
+        checker.record_dropped_held(Span::new(12, 18));
+        assert_eq!(checker.table_state.dropped_held.len(), 1);
+        assert!(checker.is_dropped_held(Span::new(12, 18)));
+
+        checker.record_dropped_held(Span::new(25, 40));
+        assert_eq!(checker.table_state.dropped_held.len(), 2);
+        assert!(checker.is_dropped_held(Span::new(10, 20)));
+        assert!(checker.is_dropped_held(Span::new(28, 38)));
+        assert!(!checker.is_dropped_held(Span::new(21, 24)));
+
+        checker.record_dropped_held(Span::new(5, 25));
+        assert_eq!(checker.table_state.dropped_held.len(), 2);
+        assert!(checker.is_dropped_held(Span::new(5, 25)));
+        assert!(checker.is_dropped_held(Span::new(10, 20)));
+        assert!(checker.is_dropped_held(Span::new(25, 40)));
+        assert!(!checker.is_dropped_held(Span::new(4, 25)));
+        assert_eq!(checker.diagnostics.finish(), []);
+    }
+
+    #[test]
+    fn table_state_restore_should_undo_dropped_held_spans() {
+        let src = "fn main() {}\n";
+        let program = crate::parser::parse_ok(src);
+        let mut checker = Checker::new(&program, src, "");
+        checker.record_dropped_held(Span::new(10, 20));
+        checker.record_dropped_held(Span::new(30, 40));
+
+        let smark = checker.table_state.save();
+        assert!(!checker.is_dropped_held(Span::new(10, 20)));
+        checker.record_dropped_held(Span::new(50, 60));
+        assert!(checker.is_dropped_held(Span::new(52, 58)));
+
+        checker.table_state.restore(smark);
+        assert!(checker.is_dropped_held(Span::new(10, 20)));
+        assert!(checker.is_dropped_held(Span::new(30, 40)));
+        assert!(!checker.is_dropped_held(Span::new(52, 58)));
+        assert_eq!(checker.diagnostics.finish(), []);
+    }
 }
