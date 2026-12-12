@@ -87,11 +87,8 @@ def git(repo: Path | str, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="surrogateescape",
         check=True,
-    ).stdout
+    ).stdout.decode("utf-8", errors="surrogateescape")
 
 
 def changed_files(base_ref: str, head_ref: str, repo: Path | str = ".") -> list[str]:

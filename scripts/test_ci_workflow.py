@@ -39,6 +39,9 @@ class CiTestJobTests(unittest.TestCase):
         self.assertEqual(part(change_steps[0], "with").get("fetch-depth"), "0")
         scope = change_steps[1]
         self.assertEqual(scope.get("id"), "scope")
+        scope_env = part(scope, "env")
+        self.assertEqual(scope_env.get("EVENT_NAME"), "${{ github.event_name }}")
+        self.assertEqual(scope_env.get("BASE_REF"), "${{ github.base_ref }}")
         step_timeout = int(str(scope.get("timeout-minutes", "0")))
         self.assertGreater(step_timeout, 0)
         self.assertLess(step_timeout, job_timeout)
@@ -69,6 +72,82 @@ class CiTestJobTests(unittest.TestCase):
                     out_file.read_text(encoding="utf-8").splitlines(),
                     ["run-tests=true"],
                     event,
+                )
+        with git_fixture.repo(
+            {
+                "scripts/ci_needs_test.py": SCRIPT.read_text(encoding="utf-8"),
+                "crates/sisuc/src/a.rs": "fn a() {}\n",
+                "docs/note.md": "a\n",
+            }
+        ) as repo:
+            base = git_fixture.git(repo, "rev-parse", "HEAD").strip()
+            git_fixture.git(repo, "update-ref", "refs/remotes/origin/main", base)
+            git_fixture.write(repo, "docs/note.md", "b\n")
+            git_fixture.git(repo, "add", "docs/note.md")
+            git_fixture.git(
+                repo,
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "docs",
+            )
+            with tempfile.TemporaryDirectory() as out_dir:
+                docs_out = Path(out_dir, "docs.out")
+                docs_out.write_text("", encoding="utf-8")
+                docs_run = subprocess.run(
+                    ["bash", "-c", script],
+                    cwd=repo,
+                    capture_output=True,
+                    text=True,
+                    env={
+                        **git_fixture.env(),
+                        "EVENT_NAME": "pull_request",
+                        "BASE_REF": "main",
+                        "GITHUB_OUTPUT": str(docs_out),
+                    },
+                    check=False,
+                )
+                self.assertEqual((docs_run.returncode, docs_run.stderr), (0, ""))
+                self.assertEqual(
+                    docs_out.read_text(encoding="utf-8").splitlines(), ["run-tests=false"]
+                )
+
+                git_fixture.git(repo, "mv", "crates/sisuc/src/a.rs", "docs/moved.md")
+                git_fixture.git(
+                    repo,
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-qm",
+                    "move rust",
+                )
+                rust_out = Path(out_dir, "rust.out")
+                rust_out.write_text("", encoding="utf-8")
+                rust_run = subprocess.run(
+                    ["bash", "-c", script],
+                    cwd=repo,
+                    capture_output=True,
+                    text=True,
+                    env={
+                        **git_fixture.env(),
+                        "EVENT_NAME": "pull_request",
+                        "BASE_REF": "main",
+                        "GITHUB_OUTPUT": str(rust_out),
+                    },
+                    check=False,
+                )
+                self.assertEqual((rust_run.returncode, rust_run.stderr), (0, ""))
+                self.assertEqual(
+                    rust_out.read_text(encoding="utf-8").splitlines(), ["run-tests=true"]
                 )
         test_keys = job_map(self.job("test"))
         self.assertEqual(test_keys.get("needs"), "changes")

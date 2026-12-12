@@ -17,7 +17,7 @@ def commit(repo: str, files: dict[str, str]) -> str:
     for name, text in files.items():
         file = Path(repo, name)
         file.parent.mkdir(parents=True, exist_ok=True)
-        with file.open("w", encoding="utf-8") as f:
+        with file.open("w", encoding="utf-8", newline="") as f:
             f.write(text)
     subprocess.run(["git", "-C", repo, "add", "."], check=True)
     subprocess.run(
@@ -202,15 +202,32 @@ class GoldenDiff(unittest.TestCase):
 
         sep_path = "crates/c/tests/a\u2028b.err"
         quote_path = 'crates/c/tests/a"b.err'
+        cr_path = "crates/c/tests/a\rb.err"
+        lf_path = "crates/c/tests/a\nb.err"
+        crlf_path = "crates/c/tests/crlf.out"
         bad_status, bad_lines = self.run_in(
-            {sep_path: "old\n", quote_path: "old\n"},
-            {sep_path: "unrelated\n", quote_path: "unrelated\n"},
+            {
+                sep_path: "old\n",
+                quote_path: "old\n",
+                cr_path: "old\n",
+                lf_path: "same\n",
+                crlf_path: "old\r\n",
+            },
+            {
+                sep_path: "unrelated\n",
+                quote_path: "unrelated\n",
+                cr_path: "unrelated\n",
+                lf_path: "same\n",
+                crlf_path: "new\n",
+            },
             [("old", "new")],
         )
         self.assertEqual(bad_status, 1)
         self.assertIn(f"{sep_path}: 'old' became 'unrelated'", bad_lines)
         self.assertIn(f"{quote_path}: 'old' became 'unrelated'", bad_lines)
-        self.assertEqual(bad_lines[-1], "golden_diff: 2 files, 2 changed lines, 2 problems")
+        self.assertIn(f"{cr_path}: 'old' became 'unrelated'", bad_lines)
+        self.assertIn(f"{crlf_path}: 'old\\r' became 'new'", bad_lines)
+        self.assertEqual(bad_lines[-1], "golden_diff: 4 files, 4 changed lines, 4 problems")
 
 
 if __name__ == "__main__":
