@@ -1,0 +1,71 @@
+name: Download artifacts
+description: Downloads workflow artifacts and retries until all expected files exist.
+inputs:
+  path:
+    description: Destination directory for the downloaded files.
+    required: true
+  pattern:
+    description: Optional artifact name glob passed to actions/download-artifact.
+    required: false
+    default: ''
+  files:
+    description: Space-separated list of file names expected under path.
+    required: true
+# Artifact listings are eventually consistent, so download-artifact can return 0 while newly
+# uploaded artifacts are still missing. Try up to 4 times (5s, 10s, 20s) until all files exist.
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: ${{ inputs.pattern }}
+        merge-multiple: true
+        path: ${{ inputs.path }}
+    - id: check1
+      shell: bash
+      env:
+        DOWNLOAD_PATH: ${{ inputs.path }}
+        EXPECTED_FILES: ${{ inputs.files }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "$ACTION_PATH/check.sh" 1 5
+    - if: steps.check1.outputs.ready == 'false'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: ${{ inputs.pattern }}
+        merge-multiple: true
+        path: ${{ inputs.path }}
+    - id: check2
+      if: steps.check1.outputs.ready == 'false'
+      shell: bash
+      env:
+        DOWNLOAD_PATH: ${{ inputs.path }}
+        EXPECTED_FILES: ${{ inputs.files }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "$ACTION_PATH/check.sh" 2 10
+    - if: steps.check2.outputs.ready == 'false'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: ${{ inputs.pattern }}
+        merge-multiple: true
+        path: ${{ inputs.path }}
+    - id: check3
+      if: steps.check2.outputs.ready == 'false'
+      shell: bash
+      env:
+        DOWNLOAD_PATH: ${{ inputs.path }}
+        EXPECTED_FILES: ${{ inputs.files }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "$ACTION_PATH/check.sh" 3 20
+    - if: steps.check3.outputs.ready == 'false'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: ${{ inputs.pattern }}
+        merge-multiple: true
+        path: ${{ inputs.path }}
+    - if: steps.check3.outputs.ready == 'false'
+      shell: bash
+      env:
+        DOWNLOAD_PATH: ${{ inputs.path }}
+        EXPECTED_FILES: ${{ inputs.files }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "$ACTION_PATH/check.sh" 4 0
