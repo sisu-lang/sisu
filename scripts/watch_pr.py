@@ -117,8 +117,8 @@ def job_error(html_url: str | None) -> str:
     return " | ".join(tail)[:300]
 
 
-def events(pr: str, me: str, seen: set[str] | None = None) -> list[tuple[str, str]]:
-    """Return each event now on the pull request, as (key, line)."""
+def poll(pr: str, me: str, seen: set[str] | None = None) -> tuple[list[tuple[str, str]], str]:
+    """Return pull request events as (key, line) pairs and a status line."""
     found: list[tuple[str, str]] = [
         (
             f"review {review['id']} {review['state']} {digest(review['body'])}",
@@ -157,6 +157,10 @@ def events(pr: str, me: str, seen: set[str] | None = None) -> list[tuple[str, st
     sha = pull["head"]["sha"]
     runs = gh(f"{REPO}/commits/{sha}/check-runs?per_page=100", "check_runs")
     failed = [r for r in runs if r["status"] == "completed" and r["conclusion"] not in PASSED]
+    review_pending = any(IN_PROGRESS in (c["body"] or "") for c in comments) or bool(
+        pull.get("requested_reviewers") or pull.get("requested_teams")
+    )
+    review = "review pending" if review_pending else "no review pending"
     if failed:
         key = f"ci-fail {sha}"
         summary = (
@@ -186,14 +190,22 @@ def events(pr: str, me: str, seen: set[str] | None = None) -> list[tuple[str, st
             if s["app"]["slug"] == "github-actions"
         )
     ):
-        review_pending = any(IN_PROGRESS in (c["body"] or "") for c in comments) or bool(
-            pull.get("requested_reviewers") or pull.get("requested_teams")
-        )
-        review = "review pending" if review_pending else "no review pending"
         found.append(
             (f"ci-done {sha}", f"checks passed at {sha[:8]}: {len(runs)} checks; {review}")
         )
-    return found
+    pending = [r for r in runs if r["status"] != "completed"]
+    passed = len(runs) - len(failed) - len(pending)
+    names = sorted(r["name"] for r in pending if r.get("name"))
+    pending_text = f"{len(pending)} pending" + (f" ({', '.join(names)})" if names else "")
+    status = (
+        f"waiting at {sha[:8]}: {passed} passed, {pending_text}, {len(failed)} failed; {review}"
+    )
+    return found, status
+
+
+def events(pr: str, me: str, seen: set[str] | None = None) -> list[tuple[str, str]]:
+    """Return each event now on the pull request, as (key, line)."""
+    return poll(pr, me, seen)[0]
 
 
 def main() -> int:
@@ -208,11 +220,14 @@ def main() -> int:
     )
     seen = set(json.loads(state.read_text())) if state.exists() else set()
     me: str | None = None
+    last_status: str | None = None
     start = time.monotonic()
     while True:
+        status: str | None = None
         try:
             me = me or gh("user")["login"]
-            new = [(k, line) for k, line in events(pr, me, seen) if k not in seen]
+            found, status = poll(pr, me, seen)
+            new = [(k, line) for k, line in found if k not in seen]
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
             # A network fault, a rate limit or a hung request: try again at the next poll.
             print(
@@ -225,6 +240,10 @@ def main() -> int:
             with state.open("w") as f:
                 json.dump(sorted(seen | {k for k, _ in new}), f)
             return 0
+        if status is not None and status != last_status:
+            elapsed = time.monotonic() - start
+            print(f"{status} ({elapsed:.0f}s)", file=sys.stderr, flush=True)
+            last_status = status
         if time.monotonic() - start >= LIMIT:
             print(f"no event in {LIMIT:.0f} s")
             return 1

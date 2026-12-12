@@ -20,6 +20,17 @@ FAKE_GH = f"""#!{sys.executable}
 import base64, json, os, sys, time
 table = json.load(open(os.environ['GH_TABLE']))
 key = sys.argv[-1].split('?')[0]
+if isinstance(table, list):
+    idx_file = os.environ['GH_TABLE'] + '.idx'
+    idx = int(open(idx_file).read()) if os.path.exists(idx_file) else -1
+    if key == 'repos/sisu-lang/sisu/pulls/7/reviews':
+        idx = min(idx + 1, len(table) - 1)
+        open(idx_file, 'w').write(str(idx))
+    table = table[max(idx, 0)]
+if '__wait__' in table and key == 'repos/sisu-lang/sisu/pulls/7/reviews':
+    deadline = time.monotonic() + 2.0
+    while not os.path.exists(table['__wait__']) and time.monotonic() < deadline:
+        time.sleep(0.01)
 if key not in table or table[key] is None:
     # Real `gh api` writes the JSON error body to stdout before exiting 1.
     print('{{"message":"Not Found"}}')
@@ -78,19 +89,26 @@ class WatchPr(unittest.TestCase):
             },
         }
 
-    def watch(self, **extra_env: str) -> subprocess.CompletedProcess[str]:
-        (self.dir / "table.json").write_text(json.dumps(self.table))
-        env = dict(
-            os.environ,
-            PATH=f"{self.dir}:{os.environ['PATH']}",
-            GH_TABLE=str(self.dir / "table.json"),
-            WATCH_PR_POLL="0",
-            WATCH_PR_LIMIT="0",
+    def _env(
+        self, polls: list[dict[str, Any]] | None = None, /, **extra_env: str
+    ) -> dict[str, str]:
+        (self.dir / "table.json").write_text(json.dumps(self.table if polls is None else polls))
+        (self.dir / "table.json.idx").unlink(missing_ok=True)
+        return {
+            **os.environ,
+            "PATH": f"{self.dir}:{os.environ['PATH']}",
+            "GH_TABLE": str(self.dir / "table.json"),
+            "WATCH_PR_POLL": "0",
+            "WATCH_PR_LIMIT": "0",
             **extra_env,
-        )
+        }
+
+    def watch(
+        self, polls: list[dict[str, Any]] | None = None, /, **extra_env: str
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, SCRIPT, "7", self.state],
-            env=env,
+            env=self._env(polls, **extra_env),
             capture_output=True,
             text=True,
             check=False,
@@ -390,6 +408,103 @@ class WatchPr(unittest.TestCase):
                 out = self.watch(**extra_env)
                 self.assertEqual(out.returncode, 0, out.stderr)
                 self.assertEqual(out.stdout, f"checks failed at abcdef01: Lint {url}\n")
+
+    def test_watch_should_emit_status_deltas_to_stderr_and_skip_duplicates(self) -> None:
+        """GIVEN a pull request whose checks and review state change across polls.
+        WHEN watch_pr polls until all checks pass.
+        THEN stderr gets one line per status change, and stdout keeps only the pass line.
+        """
+        note = "<!-- This is an auto-generated comment: review in progress -->"
+
+        def snapshot(
+            runs: list[dict[str, Any]], comments: list[dict[str, Any]] | None = None
+        ) -> dict[str, Any]:
+            return {
+                **self.table,
+                f"{P}/commits/abcdef0123/check-runs": {"check_runs": runs},
+                f"{P}/issues/7/comments": comments or [],
+            }
+
+        pending_build = {"status": "in_progress", "name": "build"}
+        pending_test = {"status": "queued", "name": "test"}
+        pending_lint = {"status": "in_progress", "name": "lint"}
+        passed_build = {"status": "completed", "conclusion": "success", "name": "build"}
+        passed_lint = {"status": "completed", "conclusion": "success", "name": "lint"}
+        in_progress_note = [comment(1, "coderabbitai[bot]", note)]
+
+        polls = [
+            snapshot([pending_build, pending_test]),
+            snapshot([pending_build, pending_test]),
+            snapshot([passed_build, pending_test]),
+            snapshot([passed_build, pending_lint]),
+            snapshot([passed_build, pending_lint], in_progress_note),
+            snapshot([passed_build, pending_lint], in_progress_note),
+            snapshot([passed_build, passed_lint]),
+        ]
+        out = self.watch(polls, WATCH_PR_LIMIT="5")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout, "checks passed at abcdef01: 2 checks; no review pending\n")
+        expected = [
+            r"^waiting at abcdef01: 0 passed, 2 pending \(build, test\), 0 failed; no review pending \(\d+s\)$",
+            r"^waiting at abcdef01: 1 passed, 1 pending \(test\), 0 failed; no review pending \(\d+s\)$",
+            r"^waiting at abcdef01: 1 passed, 1 pending \(lint\), 0 failed; no review pending \(\d+s\)$",
+            r"^waiting at abcdef01: 1 passed, 1 pending \(lint\), 0 failed; review pending \(\d+s\)$",
+        ]
+        lines = out.stderr.splitlines()
+        self.assertEqual(len(lines), len(expected), out.stderr)
+        for line, pattern in zip(lines, expected, strict=True):
+            self.assertRegex(line, pattern)
+
+    def test_watch_should_flush_stderr_status_while_waiting_for_next_poll(self) -> None:
+        """GIVEN a pull request with one pending check on poll one and a blocked second poll.
+        WHEN watch_pr runs in a subprocess.
+        THEN stderr yields the status line before exit, and stdout prints only the pass line.
+        """
+        gate = self.dir / "go"
+        runs_key = f"{P}/commits/abcdef0123/check-runs"
+        poll1 = {
+            **self.table,
+            runs_key: {"check_runs": [{"status": "in_progress", "name": "test"}]},
+        }
+        poll2 = {
+            **self.table,
+            "__wait__": str(gate),
+            runs_key: {
+                "check_runs": [{"status": "completed", "conclusion": "success", "name": "test"}]
+            },
+        }
+        with subprocess.Popen(
+            [sys.executable, SCRIPT, "7", self.state],
+            env=self._env([poll1, poll2], WATCH_PR_LIMIT="5"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as proc:
+            assert proc.stderr is not None
+            line = proc.stderr.readline()
+            self.assertIsNone(proc.poll())
+            self.assertRegex(
+                line,
+                r"^waiting at abcdef01: 0 passed, 1 pending \(test\), 0 failed; no review pending \(\d+s\)\n$",
+            )
+            gate.touch()
+            stdout, stderr = proc.communicate(timeout=5)
+            self.assertEqual(proc.returncode, 0, stderr)
+            self.assertEqual(stdout, "checks passed at abcdef01: 1 checks; no review pending\n")
+            self.assertEqual(stderr, "")
+
+    def test_watch_should_keep_stdout_unchanged_when_timeout_follows_stderr_status(self) -> None:
+        """GIVEN a pull request with one pending check and a zero time limit.
+        WHEN watch_pr polls once and times out.
+        THEN stderr receives the status line, and stdout prints only the timeout line.
+        """
+        out = self.watch()
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(out.stdout, "no event in 0 s\n")
+        self.assertRegex(
+            out.stderr,
+            r"^waiting at abcdef01: 0 passed, 1 pending, 0 failed; no review pending \(\d+s\)\n$",
+        )
 
 
 if __name__ == "__main__":
