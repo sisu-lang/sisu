@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 import unittest.mock
-from contextlib import redirect_stderr
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
@@ -296,6 +296,9 @@ class PatchCommands(unittest.TestCase):
                 ["apply-patches", str(self.repo), str(patch1), str(msg1), str(patch2), str(msg2)]
             )
         self.assertEqual(code, 0)
+        printed = out.getvalue()
+        self.assertIn("Apply final fix", printed)
+        self.assertIn("Add test file", printed)
         self.assertEqual(self.git("status", "--short"), "")
         subjects = self.git("log", "--format=%s", f"{self.base}..HEAD").splitlines()
         self.assertEqual(subjects, ["Apply final fix", "Add test file"])
@@ -324,7 +327,7 @@ class PatchCommands(unittest.TestCase):
         self.assertIn("does not match", err.getvalue())
         self.assertEqual(self.git("rev-parse", "HEAD").strip(), self.base)
 
-    def test_apply_patches_should_fail_on_empty_message_or_bad_args(self) -> None:
+    def test_apply_patches_should_fail_on_empty_message(self) -> None:
         (self.repo / "tracked.txt").write_text("v1\n", encoding="utf-8")
         patch1 = self.patches / "commit-1.patch"
         empty_msg = self.patches / "empty.txt"
@@ -335,12 +338,158 @@ class PatchCommands(unittest.TestCase):
             unittest.mock.patch.dict(os.environ, ENV, clear=True),
             redirect_stderr(StringIO()) as err,
         ):
-            self.assertEqual(
-                ledger.main(["apply-patches", str(self.repo), str(patch1), str(empty_msg)]), 2
-            )
-            self.assertEqual(ledger.main(["apply-patches", str(self.repo), str(patch1)]), 2)
+            code = ledger.main(["apply-patches", str(self.repo), str(patch1), str(empty_msg)])
+        self.assertEqual(code, 2)
         self.assertIn("message file is empty", err.getvalue())
+
+    def test_apply_patches_should_fail_on_bad_args(self) -> None:
+        with redirect_stderr(StringIO()) as err:
+            self.assertEqual(ledger.main(["apply-patches", str(self.repo), "only-one"]), 2)
         self.assertIn("apply-patches <worktree>", err.getvalue())
+
+    def test_save_patch_and_apply_patches_should_round_trip_binary_files(self) -> None:
+        tracked_bin = self.repo / "tracked.bin"
+        tracked_bin.write_bytes(b"\x00\x01\x02\xff")
+        self.git("add", "tracked.bin")
+        self.git("commit", "-q", "-m", "add binary")
+
+        tracked_bin.write_bytes(b"\x00\x01\x03\xfe")
+        new_bin = self.repo / "new.bin"
+        new_bin.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00")
+        patch = self.patches / "bin.patch"
+        msg = self.patches / "bin.txt"
+        msg.write_text("Update binary files\n", encoding="utf-8")
+
+        with (
+            unittest.mock.patch.dict(os.environ, ENV, clear=True),
+            redirect_stdout(StringIO()),
+        ):
+            self.assertEqual(ledger.main(["save-patch", str(self.repo), str(patch)]), 0)
+            self.assertEqual(
+                ledger.main(["apply-patches", str(self.repo), str(patch), str(msg)]), 0
+            )
+        for name, want in (
+            ("tracked.bin", b"\x00\x01\x03\xfe"),
+            ("new.bin", b"\x89PNG\r\n\x1a\n\x00\x00"),
+        ):
+            blob = subprocess.run(
+                ["git", "-C", str(self.repo), "show", f"HEAD:{name}"],
+                check=True,
+                capture_output=True,
+                env=ENV,
+            ).stdout
+            self.assertEqual(blob, want)
+
+    def test_save_patch_and_apply_patches_should_ignore_user_diff_config(self) -> None:
+        self.git("config", "diff.noprefix", "true")
+        self.git("config", "diff.mnemonicPrefix", "true")
+        self.git("config", "color.diff", "always")
+        (self.repo / "tracked.txt").write_text("v1\n", encoding="utf-8")
+        (self.repo / "new.txt").write_text("added\n", encoding="utf-8")
+        patch = self.patches / "cfg.patch"
+        msg = self.patches / "cfg.txt"
+        msg.write_text("Apply with diff config\n", encoding="utf-8")
+
+        with unittest.mock.patch.dict(os.environ, ENV, clear=True):
+            self.assertEqual(ledger.main(["save-patch", str(self.repo), str(patch)]), 0)
+        text = patch.read_text(encoding="utf-8")
+        self.assertIn("diff --git a/tracked.txt b/tracked.txt", text)
+        self.assertIn("diff --git a/new.txt b/new.txt", text)
+        self.assertNotIn("\x1b[", text)
+        with (
+            unittest.mock.patch.dict(os.environ, ENV, clear=True),
+            redirect_stdout(StringIO()),
+        ):
+            self.assertEqual(
+                ledger.main(["apply-patches", str(self.repo), str(patch), str(msg)]), 0
+            )
+        self.assertEqual(self.git("show", "HEAD:tracked.txt"), "v1\n")
+        self.assertEqual(self.git("show", "HEAD:new.txt"), "added\n")
+
+    def test_apply_patches_should_preserve_worktree_when_earlier_patch_fails_dry_run(self) -> None:
+        (self.repo / "tracked.txt").write_text("v1\n", encoding="utf-8")
+        (self.repo / "untracked.txt").write_text("keep me\n", encoding="utf-8")
+        bad_patch = self.patches / "commit-1.patch"
+        bad_patch.write_text(
+            "diff --git a/tracked.txt b/tracked.txt\n"
+            "--- a/tracked.txt\n"
+            "+++ b/tracked.txt\n"
+            "@@ -1 +1 @@\n"
+            "-wrong\n"
+            "+v1\n",
+            encoding="utf-8",
+        )
+        msg1 = self.patches / "commit-1.txt"
+        msg1.write_text("Bad patch\n", encoding="utf-8")
+        good_patch = self.patches / "commit-2.patch"
+        msg2 = self.patches / "commit-2.txt"
+        msg2.write_text("Final patch\n", encoding="utf-8")
+
+        with unittest.mock.patch.dict(os.environ, ENV, clear=True):
+            self.assertEqual(ledger.main(["save-patch", str(self.repo), str(good_patch)]), 0)
+        with (
+            unittest.mock.patch.dict(os.environ, ENV, clear=True),
+            redirect_stderr(StringIO()) as err,
+        ):
+            code = ledger.main(
+                [
+                    "apply-patches",
+                    str(self.repo),
+                    str(bad_patch),
+                    str(msg1),
+                    str(good_patch),
+                    str(msg2),
+                ]
+            )
+        self.assertEqual(code, 2)
+        self.assertIn("failed", err.getvalue())
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), self.base)
+        self.assertEqual((self.repo / "tracked.txt").read_text(encoding="utf-8"), "v1\n")
+        self.assertEqual((self.repo / "untracked.txt").read_text(encoding="utf-8"), "keep me\n")
+
+    def test_run_git_should_include_stdout_when_stderr_is_empty(self) -> None:
+        with (
+            unittest.mock.patch.dict(os.environ, ENV, clear=True),
+            self.assertRaises(ValueError) as ctx,
+        ):
+            ledger.run_git(self.repo, ("commit", "-m", "empty"))
+        self.assertIn("nothing to commit", str(ctx.exception))
+
+    def test_apply_patches_should_accept_relative_patch_and_message_paths(self) -> None:
+        (self.repo / "tracked.txt").write_text("v1\n", encoding="utf-8")
+        patch = self.patches / "rel.patch"
+        msg = self.patches / "rel.txt"
+        msg.write_text("Relative commit\n", encoding="utf-8")
+
+        with unittest.mock.patch.dict(os.environ, ENV, clear=True):
+            self.assertEqual(ledger.main(["save-patch", str(self.repo), str(patch)]), 0)
+        with (
+            unittest.mock.patch.dict(os.environ, ENV, clear=True),
+            chdir(self.patches),
+            redirect_stdout(StringIO()),
+        ):
+            code = ledger.main(["apply-patches", str(self.repo), "rel.patch", "rel.txt"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.git("show", "HEAD:tracked.txt"), "v1\n")
+
+    def test_apply_patches_should_fail_when_worktree_is_dirty_after_commit(self) -> None:
+        (self.repo / "tracked.txt").write_text("v1\n", encoding="utf-8")
+        patch = self.patches / "hook.patch"
+        msg = self.patches / "hook.txt"
+        msg.write_text("Commit with hook\n", encoding="utf-8")
+        hook = self.repo / ".git" / "hooks" / "post-commit"
+        hook.write_text("#!/bin/sh\necho dirty > dirty.txt\n", encoding="utf-8")
+        hook.chmod(0o755)
+
+        with unittest.mock.patch.dict(os.environ, ENV, clear=True):
+            self.assertEqual(ledger.main(["save-patch", str(self.repo), str(patch)]), 0)
+        with (
+            unittest.mock.patch.dict(os.environ, ENV, clear=True),
+            redirect_stderr(StringIO()) as err,
+        ):
+            code = ledger.main(["apply-patches", str(self.repo), str(patch), str(msg)])
+        self.assertEqual(code, 2)
+        self.assertIn("worktree is not clean", err.getvalue())
 
 
 if __name__ == "__main__":

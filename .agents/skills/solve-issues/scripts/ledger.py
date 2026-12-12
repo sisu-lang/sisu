@@ -22,11 +22,24 @@ import os
 import string
 import subprocess
 import sys
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 
 SUBCOMMANDS = ("event", "after-merge", "group")
+DIFF_CMD = (
+    "-c",
+    "diff.noprefix=false",
+    "-c",
+    "diff.mnemonicPrefix=false",
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--binary",
+)
 TEMPLATE = (
     "# Batch {batch}\n\n"
     "Started {date} on origin/main <sha>. Build: <path of the origin/main sisu>.\n\n"
@@ -161,12 +174,22 @@ def run_init(argv: list[str], now: datetime) -> int:
 
 
 def run_git(
-    worktree: Path, args: Sequence[str], *, ok_codes: tuple[int, ...] = (0,)
+    worktree: Path,
+    args: Sequence[str],
+    *,
+    ok_codes: tuple[int, ...] = (0,),
+    env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     """Run `git -C <worktree>` with `args`, and raise `ValueError` on an unexpected exit."""
-    done = subprocess.run(["git", "-C", str(worktree), *args], capture_output=True, check=False)
+    done = subprocess.run(
+        ["git", "-C", str(worktree), *args],
+        capture_output=True,
+        check=False,
+        env=env,
+    )
     if done.returncode not in ok_codes:
-        err = done.stderr.decode("utf-8", errors="replace").strip()
+        raw = done.stderr.strip() or done.stdout
+        err = raw.decode("utf-8", errors="replace").strip()
         raise ValueError(f"git {' '.join(args)} failed ({done.returncode}): {err}")
     return done
 
@@ -175,7 +198,7 @@ def build_patch(worktree: Path) -> bytes:
     """Return all uncommitted tracked and untracked changes in `worktree` since `HEAD`."""
     if not worktree.is_dir():
         raise ValueError(f"worktree does not exist: {worktree}")
-    parts = [run_git(worktree, ("diff", "--binary", "HEAD")).stdout]
+    parts = [run_git(worktree, (*DIFF_CMD, "HEAD")).stdout]
     untracked = run_git(worktree, ("ls-files", "--others", "--exclude-standard", "-z")).stdout
     for raw in untracked.split(b"\x00"):
         if not raw:
@@ -184,7 +207,7 @@ def build_patch(worktree: Path) -> bytes:
         # `git diff --no-index` exits 1 when differences exist and 0 when none do.
         diff = run_git(
             worktree,
-            ("diff", "--binary", "--no-index", "--", "/dev/null", rel),
+            (*DIFF_CMD, "--no-index", "--", "/dev/null", rel),
             ok_codes=(0, 1),
         )
         parts.append(diff.stdout)
@@ -200,12 +223,10 @@ def save_patch(worktree: Path, patch_path: Path) -> None:
     patch_path.write_bytes(patch)
 
 
-def apply_patches(worktree: Path, pairs: Sequence[tuple[Path, Path]]) -> str:
-    """Verify the last patch matches `worktree`, then reset, apply, and commit each pair."""
+def resolve_patch_pairs(pairs: Sequence[tuple[Path, Path]]) -> list[tuple[Path, Path]]:
+    """Validate each `<patch> <message>` pair and return resolved paths."""
     if not pairs:
         raise ValueError("at least one <patch> <message> pair is required")
-    if not worktree.is_dir():
-        raise ValueError(f"worktree does not exist: {worktree}")
     resolved: list[tuple[Path, Path]] = []
     for patch, msg in pairs:
         p = patch.resolve()
@@ -217,10 +238,23 @@ def apply_patches(worktree: Path, pairs: Sequence[tuple[Path, Path]]) -> str:
         if not m.read_text(encoding="utf-8").strip():
             raise ValueError(f"message file is empty: {msg}")
         resolved.append((p, m))
+    return resolved
+
+
+def apply_patches(worktree: Path, pairs: Sequence[tuple[Path, Path]]) -> str:
+    """Verify the last patch matches `worktree`, then reset, apply, and commit each pair."""
+    if not worktree.is_dir():
+        raise ValueError(f"worktree does not exist: {worktree}")
+    resolved = resolve_patch_pairs(pairs)
     base = run_git(worktree, ("rev-parse", "--verify", "HEAD")).stdout.decode("utf-8").strip()
     expected = resolved[-1][0].read_bytes()
     if build_patch(worktree) != expected:
         raise ValueError(f"the last patch {pairs[-1][0]} does not match {worktree}")
+    with tempfile.TemporaryDirectory() as tmp:
+        dry_env = os.environ | {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        for patch_file, _ in resolved:
+            run_git(worktree, ("read-tree", base), env=dry_env)
+            run_git(worktree, ("apply", "--cached", str(patch_file)), env=dry_env)
     for patch_file, msg_file in resolved:
         run_git(worktree, ("read-tree", "--reset", "-u", base))
         run_git(worktree, ("clean", "-fdq"))

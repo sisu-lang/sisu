@@ -7,11 +7,11 @@ Copy this file to `.scratch/<batch>/<group>-task-<N>-brief.md`. Fill every
 ```markdown
 # Group <group>, task <N>: <what the task fixes> (<#issues>)
 
-You are the executor. The controller found the root causes; this brief states them. Implement exactly this, with tests. Do not widen or shrink the approved scope. When the code shows that the brief is wrong, stop and report BLOCKED with the evidence. After 3 consecutive failed attempts on the same failing test or probe, stop and report BLOCKED with the exact error.
+You are the executor. The controller found the root causes; this brief states them. Implement exactly this, with tests. Do not widen or shrink the approved scope. When the code shows that the brief is wrong, stop and report BLOCKED with the evidence. After 3 consecutive failed attempts on the same test or probe, stop and report DONE_WITH_CONCERNS. Include the exact error and failed attempts.
 
 Worktree: `<absolute worktree path>` (branch `<branch>`). Task base: `<BASE>`. Base sisu: `<path of the task base sisu>`. Never `cd` at the top level. Use absolute paths or `(cd DIR && cmd)`.
 
-Read first: `AGENTS.md` and `CODING_STANDARDS.md` (Writing, Code, Tests, Diagnostics, Performance). Load the `beautiful-rust:rust-best-practices` skill. Write all prose in ASD-STE100 Simplified Technical English. Test names: `<subject>_should_<result>`. Probe candidate Sisu snippets inline with `sisu check -e '<code>'` or `sisu run -e '<code>'` before editing Rust tests. Use `super::infer::nominal` when matching nominal types, and never spend existing `TypeKind` wildcard budget in new type classifiers.
+Read first: `AGENTS.md` and `CODING_STANDARDS.md` (Writing, Code, Tests, Diagnostics, Performance). Load the `beautiful-rust:rust-best-practices` skill. Write all prose in ASD-STE100 Simplified Technical English. Test names: `<subject>_should_<result>`. Probe candidate Sisu snippets inline with `sisu check -e '<code>'` or `sisu run -e '<code>'` before editing Rust tests. Use `check/infer.rs::nominal` when matching nominal types, and never spend existing `TypeKind` wildcard budget in new type classifiers.
 
 ## <#issues>: <shared invariant or issue title>
 

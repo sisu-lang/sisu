@@ -57,7 +57,7 @@ When the log prints `mutation-test: pass 1 (unit tests) missed N` with `N > 25`:
 
 - Write `Summary` in the present tense, put pre-fix symptoms in `Evidence`, and use plain headings such as `Impact`.
 - Check each `Impact` claim of unchanged behavior against every changed pass.
-- Check each commit hash and file count against `git log --stat origin/main..HEAD`. Keep per-commit counts separate from the branch total. Cite `origin/main` without a commit SHA, or cite a branch commit, so merges keep the body valid.
+- Check each commit hash and file count against `git log --stat origin/main..HEAD`. Keep per-commit counts separate from the branch total. Follow the `origin/main` citation rule in [edge-cases.md](../review-sisu/edge-cases.md) (Brief flags and guards).
 - Use `GLOSSARY.md` spelling such as lower-case `tir` and `mir`.
 - Check `--emit tir` diffs on existing fixtures when a pass unwraps a spill.
 - Take each number in `Evidence` from a run on the final head, or name the commit of the run.
