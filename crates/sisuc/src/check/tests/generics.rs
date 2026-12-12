@@ -11691,3 +11691,212 @@ type TwoItem<T> = Two<T, T.Item>
         codes_row(row, &src, &want);
     }
 }
+
+#[test]
+fn expected_type_should_reject_symbolic_assoc_without_non_assoc_binding() {
+    const PRELUDE: &str = "\
+interface Has { type Item }
+fn lone<T: Has>(_t: T?) -> T.Item? { None }
+struct Box<X> { v: X? }
+fn box_lone<T: Has>(_t: T?) -> Box<T.Item> { Box(v: None) }
+struct Two<X, Y> { a: X?; b: Y? }
+fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Item> { Two(a: a, b: None) }
+";
+
+    let rows: Vec<OwnedAssocNeedleRow> = vec![
+        (
+            "relay return U.Item? rejects bare Assoc inference with E0050",
+            format!("{PRELUDE}fn relay<U: Has>() -> U.Item? {{ lone(None) }}\nfn main() {{}}"),
+            &[(Code::CannotInfer, "lone(None)")],
+        ),
+        (
+            "relay_let binding U.Item? rejects bare Assoc inference with E0050",
+            format!(
+                "{PRELUDE}fn relay_let<U: Has>() {{ let _x: U.Item? = lone(None) }}\nfn main() {{}}"
+            ),
+            &[(Code::CannotInfer, "lone(None)")],
+        ),
+        (
+            "relay_box return Box<U.Item> rejects bare Assoc inference with E0050",
+            format!(
+                "{PRELUDE}fn relay_box<U: Has>() -> Box<U.Item> {{ box_lone(None) }}\nfn main() {{}}"
+            ),
+            &[(Code::CannotInfer, "box_lone(None)")],
+        ),
+        (
+            "partial return Two<i64, U.Item> reports E0032 when A comes from return context",
+            format!(
+                "{PRELUDE}fn partial<U: Has>() -> Two<i64, U.Item> {{ two_u(None, None) }}\nfn main() {{}}"
+            ),
+            &[(Code::Mismatch, "two_u(None, None)")],
+        ),
+        (
+            "partial_let Two<i64, U.Item> reports E0032 when A comes from expected type",
+            format!(
+                "{PRELUDE}fn partial_let<U: Has>() {{ let _x: Two<i64, U.Item> = two_u(None, None) }}\nfn main() {{}}"
+            ),
+            &[(Code::Mismatch, "two_u(None, None)")],
+        ),
+        (
+            "partial_direct Two<i64, U.Item> reports E0050 for B when A binds from argument",
+            format!(
+                "{PRELUDE}fn partial_direct<U: Has>() -> Two<i64, U.Item> {{ two_u(1, None) }}\nfn main() {{}}"
+            ),
+            &[(Code::CannotInfer, "two_u(1, None)")],
+        ),
+        (
+            "relay_call_arg rejects bare Assoc inference with E0050",
+            format!(
+                "{PRELUDE}fn take<U: Has>(_v: U.Item?) {{}}\n\
+                 fn relay_call_arg<U: Has>() {{ take<U>(lone(None)) }}\nfn main() {{}}"
+            ),
+            &[(Code::CannotInfer, "lone(None)")],
+        ),
+        (
+            "relay_array_elem rejects bare Assoc inference with E0050",
+            format!(
+                "{PRELUDE}fn relay_array_elem<U: Has>() -> [U.Item?] {{ [lone(None)] }}\nfn main() {{}}"
+            ),
+            &[(Code::CannotInfer, "lone(None)")],
+        ),
+    ];
+
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(&src, off))
+            })
+            .collect();
+        codes_row(row, &src, &want);
+    }
+}
+
+#[test]
+fn expected_type_should_accept_forwarding_assoc_conformance() {
+    const PRELUDE: &str = "\
+interface Has { type Item }
+struct Wrap<T> { v: T }
+extend<U: Has> Wrap<U>: Has { type Item = U.Item }
+struct Two<A: Has, B> { a: A?; b: B? }
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> { Two(a: a, b: b) }
+struct Rev<B, A: Has> { b: B?; a: A? }
+fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> { Rev(b: b, a: a) }
+";
+
+    let rows: Vec<OwnedAssocNeedleRow> = vec![
+        (
+            "forward Two<Wrap<U>, U.Item> infers T = Wrap<U>",
+            format!(
+                "{PRELUDE}fn forward<U: Has>() -> Two<Wrap<U>, U.Item> {{\n\
+                 \x20   two(None, None)\n\
+                 }}\n\
+                 fn main() {{}}"
+            ),
+            &[],
+        ),
+        (
+            "forward_wrap_nested Two<Wrap<Wrap<U>>, U.Item> and Rev infer nested Wrap",
+            format!(
+                "{PRELUDE}fn forward_nested<U: Has>() -> Two<Wrap<Wrap<U>>, U.Item> {{\n\
+                 \x20   two(None, None)\n\
+                 }}\n\
+                 fn forward_nested_rev<U: Has>() -> Rev<U.Item, Wrap<Wrap<U>>> {{\n\
+                 \x20   rev(None, None)\n\
+                 }}\n\
+                 fn main() {{}}"
+            ),
+            &[],
+        ),
+        (
+            "forward and forward_rev instantiate with concrete conforming type A",
+            format!(
+                "{PRELUDE}struct A {{}}\n\
+                 extend A: Has {{ type Item = i64 }}\n\
+                 fn forward<U: Has>() -> Two<Wrap<U>, U.Item> {{ two(None, None) }}\n\
+                 fn forward_rev<U: Has>() -> Rev<U.Item, Wrap<U>> {{ rev(None, None) }}\n\
+                 fn main() {{\n\
+                 \x20   let _x = forward<A>()\n\
+                 \x20   let _y = forward_rev<A>()\n\
+                 }}"
+            ),
+            &[],
+        ),
+    ];
+
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(&src, off))
+            })
+            .collect();
+        codes_row(row, &src, &want);
+    }
+}
+
+#[test]
+fn expected_type_assoc_controls_should_keep_open_and_reversed_behavior() {
+    let rows: Vec<OwnedAssocNeedleRow> = vec![
+        (
+            "forward_rev Rev<U.Item, Wrap<U>> infers T = Wrap<U>, unchanged",
+            String::from(
+                "interface Has { type Item }\n\
+                 struct Wrap<T> { v: T }\n\
+                 extend<U: Has> Wrap<U>: Has { type Item = U.Item }\n\
+                 struct Rev<B, A: Has> { b: B?; a: A? }\n\
+                 fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> { Rev(b: b, a: a) }\n\
+                 fn forward_rev<U: Has>() -> Rev<U.Item, Wrap<U>> { rev(None, None) }\n\
+                 fn main() {}",
+            ),
+            &[],
+        ),
+        (
+            "rev_eq_open unifies two open Rev locals before target settles them, unchanged",
+            String::from(
+                "interface Has { type Item }\n\
+                 struct Rev<B, A: Has> { b: B?; a: A? }\n\
+                 fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> { Rev(b: b, a: a) }\n\
+                 fn same<X>(_x: X, _y: X) {}\n\
+                 fn pair_rev_eq<U: Has>(target: Rev<U.Item, U>) {\n\
+                 \x20   let a = rev(None, None)\n\
+                 \x20   let b = rev(None, None)\n\
+                 \x20   same(a, b)\n\
+                 \x20   same(a, target)\n\
+                 }\n\
+                 fn main() {}",
+            ),
+            &[],
+        ),
+        (
+            "partial_concrete Two<i64, i64> reports E0032 at call, unchanged",
+            String::from(
+                "interface Has { type Item }\n\
+                 struct Two<X, Y> { a: X?; b: Y? }\n\
+                 fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Item> { Two(a: a, b: None) }\n\
+                 fn partial_concrete() -> Two<i64, i64> { two_u(None, None) }\n\
+                 fn main() {}",
+            ),
+            &[(Code::Mismatch, "two_u(None, None)")],
+        ),
+    ];
+
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(&src, off))
+            })
+            .collect();
+        codes_row(row, &src, &want);
+    }
+}

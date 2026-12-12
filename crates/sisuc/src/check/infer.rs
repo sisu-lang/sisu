@@ -58,6 +58,8 @@ thread_local! {
     pub(super) static BIND_CIRCLE_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The held entries and span checks that `drop_held_spans` has run.
     pub(super) static DROP_HELD_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The `Assoc` sides that `normalize_assoc_side` has checked.
+    pub(super) static UNIFY_ASSOC_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a variable stands for.
@@ -2119,6 +2121,8 @@ impl Table {
 
     fn normalize_assoc_side(&self, ty: Type, normalize: &impl Fn(Type) -> Option<Type>) -> Type {
         if matches!(ty.kind(), TypeKind::Assoc(..)) {
+            #[cfg(test)]
+            UNIFY_ASSOC_STEPS.set(UNIFY_ASSOC_STEPS.get() + 1);
             let resolved = self.resolve(ty);
             if let Some(normal) = normalize(resolved) {
                 return self.shallow(normal);
@@ -6637,5 +6641,154 @@ mod tests {
         );
         assert_eq!(table.resolve(t), a_ty);
         assert_eq!(table.resolve(u), b_ty);
+    }
+
+    #[test]
+    fn unify_use_normalizing_should_not_treat_assoc_as_injective() {
+        let two_id = tir::StructId(0);
+        let wrap_id = tir::StructId(1);
+        let i0 = tir::InterfaceId(0);
+        let two = |x, y| Type::intern(TypeKind::Struct(two_id, TypeArgs::intern(&[x, y])));
+        let wrap = |x| Type::intern(TypeKind::Struct(wrap_id, TypeArgs::intern(&[x])));
+        let assoc = |base| Type::intern(TypeKind::Assoc(base, i0, TypeArgs::NONE, 0));
+        let param_u = Type::intern(TypeKind::Param(Symbol::intern("U"), 0));
+
+        // Bare matching-head open `Assoc` pairs must fail and keep both variables separate.
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(0));
+        let b = table.fresh(Kind::Any, at(1));
+        assert!(
+            table
+                .unify_use_normalizing(assoc(a), assoc(b), at(2), |_| None)
+                .is_err(),
+            "bare matching-head Assoc pair must not unify injectively"
+        );
+        assert_ne!(table.resolve(a), table.resolve(b));
+
+        // Bare open `Assoc` against symbolic `Param(U).Item` must fail and leave `?a` open.
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(10));
+        assert!(
+            table
+                .unify_use_normalizing(assoc(a), assoc(param_u), at(11), |_| None)
+                .is_err(),
+            "bare Assoc against symbolic param Assoc must not bind base"
+        );
+        assert_eq!(table.resolve(a), a);
+
+        // Forwarding conformance `Wrap<U>.Item = U.Item` must wait for `(?t, Wrap<U>)` before
+        // normalizing `?t.Item`.
+        let mut table = Table::default();
+        let t = table.fresh(Kind::Any, at(20));
+        let wrapped_u = wrap(param_u);
+        let norm_forward = |ty: Type| (ty == assoc(wrapped_u)).then_some(assoc(param_u));
+        assert!(
+            table
+                .unify_use_normalizing(
+                    two(t, assoc(t)),
+                    two(wrapped_u, assoc(param_u)),
+                    at(21),
+                    norm_forward,
+                )
+                .is_ok(),
+            "forwarding Assoc conformance must succeed regardless of slot order"
+        );
+        assert_eq!(table.resolve(t), wrapped_u);
+
+        // Non-`Assoc` slot still binds `?a` to `?b` or `Param(U)` so sibling `Assoc` unifies.
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(30));
+        let b = table.fresh(Kind::Any, at(31));
+        assert!(
+            table
+                .unify_use_normalizing(two(a, assoc(a)), two(b, assoc(b)), at(32), |_| None)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(a), table.resolve(b));
+
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(40));
+        assert!(
+            table
+                .unify_use_normalizing(
+                    two(a, assoc(a)),
+                    two(param_u, assoc(param_u)),
+                    at(41),
+                    |_| None,
+                )
+                .is_ok()
+        );
+        assert_eq!(table.resolve(a), param_u);
+    }
+
+    #[test]
+    fn unify_assoc_steps_should_scale_linearly_on_alternating_assoc_chain() {
+        // Place `(?t_0, S_0)` at slot 0, even steps ascending, and odd steps descending so a
+        // full-queue retry loop resolves only one step per pass.
+        let measure = |k: usize, valid: bool| {
+            let tuple_id = tir::StructId(0);
+            let box_id = tir::StructId(1);
+            let i0 = tir::InterfaceId(0);
+            let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+            let assoc = |base| Type::intern(TypeKind::Assoc(base, i0, TypeArgs::NONE, 0));
+            let s_ty =
+                |idx: usize| Type::intern(TypeKind::Struct(tir::StructId(idx + 2), TypeArgs::NONE));
+
+            let mut table = Table::default();
+            let vars: Vec<Type> = (0..k).map(|i| table.fresh(Kind::Any, at(i))).collect();
+            let mut left_slots = Vec::with_capacity(k + 1);
+            let mut right_slots = Vec::with_capacity(k + 1);
+
+            left_slots.push(vars[0]);
+            right_slots.push(s_ty(0));
+
+            let push_step = |step: usize, left: &mut Vec<Type>, right: &mut Vec<Type>| {
+                left.push(assoc(vars[step - 1]));
+                if step == k {
+                    right.push(if valid { Type::STRING } else { Type::BOOL });
+                } else {
+                    right.push(boxed(vars[step]));
+                }
+            };
+            for step in (2..=k).step_by(2) {
+                push_step(step, &mut left_slots, &mut right_slots);
+            }
+            for step in (1..k).step_by(2).rev() {
+                push_step(step, &mut left_slots, &mut right_slots);
+            }
+
+            let left = Type::intern(TypeKind::Struct(tuple_id, TypeArgs::intern(&left_slots)));
+            let right = Type::intern(TypeKind::Struct(tuple_id, TypeArgs::intern(&right_slots)));
+            let mut map = FxHashMap::default();
+            for step in 1..k {
+                map.insert(assoc(s_ty(step - 1)), boxed(s_ty(step)));
+            }
+            map.insert(assoc(s_ty(k - 1)), Type::STRING);
+
+            UNIFY_ASSOC_STEPS.set(0);
+            let result =
+                table.unify_use_normalizing(left, right, at(k), |ty| map.get(&ty).copied());
+            assert_eq!(result.is_ok(), valid);
+            if valid {
+                assert_eq!(table.resolve(vars[k - 1]), s_ty(k - 1));
+            }
+            UNIFY_ASSOC_STEPS.get()
+        };
+
+        let (v20, v40, v60) = (measure(20, true), measure(40, true), measure(60, true));
+        crate::mir::tests::assert_near_linear_for(
+            "alternating assoc chain (valid): ",
+            v20,
+            v40,
+            v60,
+        );
+
+        let (m20, m40, m60) = (measure(20, false), measure(40, false), measure(60, false));
+        crate::mir::tests::assert_near_linear_for(
+            "alternating assoc chain (late mismatch): ",
+            m20,
+            m40,
+            m60,
+        );
     }
 }
