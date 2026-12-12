@@ -272,3 +272,12 @@ fn array_fill_of_empty_array_with_bad_count_should_report_array_first() {
         &[(Code::CannotInfer, (2, 14)), (Code::Mismatch, (2, 18))],
     );
 }
+
+#[test]
+fn field_access_on_open_array_element_should_report_cannot_infer() {
+    // GIVEN a field read on an element of an open empty array
+    let src = "fn main() {\n    let xs = []\n    let _ = xs[0].x\n}\n";
+    // WHEN the checker checks the program
+    // THEN it reports E0050 at the element receiver
+    codes(src, &[(Code::CannotInfer, (3, 13))]);
+}

@@ -43,3 +43,5 @@ check/generic.rs	<sisuc::check::Checker>::check_open_wait
 check/join.rs	<sisuc::check::Checker>::open_wrap_if_needed
 ## Only a multi-depth optional join with nested `any` type arguments reaches this helper. The generator does not emit nested `any` type arguments in multi-depth optional joins. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/join.rs	<sisuc::check::Checker>::fill_clash_args
+## Only a generic class or struct type alias constructor inside a generic call reaches this helper. The generator does not emit generic type alias constructors. `generic_struct_alias_infer.sisu` reaches it.
+check/generic.rs	<sisuc::check::Checker>::alias_callee

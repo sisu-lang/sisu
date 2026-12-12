@@ -1,0 +1,44 @@
+// GIVEN generic struct type aliases whose constructors leave a type parameter open or carry a literal
+// WHEN each alias constructor is passed to a generic function and its fields are read back
+// THEN the program compiles and prints the expected values
+struct O {}
+
+extend O {
+    fn get(self, x: i64) -> i64 {
+        x
+    }
+}
+
+struct SPair<A, B> {
+    b: B
+}
+
+type SAlias<A, B> = SPair<A, B>
+
+fn sfst<A, B>(p: SPair<A, B>, _q: B) -> A? {
+    print(p.b)
+    None
+}
+
+struct SPair2<A, B> {
+    a: A
+    b: B
+}
+
+type SFix2<A> = SPair2<A, i64>
+
+fn sfst2<A, B>(p: SPair2<A, B>) -> A? {
+    print(p.b)
+    Some(p.a)
+}
+
+fn main() {
+    let o = O()
+    let s: i64? = sfst(SAlias(b: o.get(7)), 1) // 7
+    print(s ?? 0) // 0
+    let u: u8? = sfst2(SFix2(a: 42, b: o.get(9))) // 9
+    print(u ?? 0) // 42
+    let p2: SPair2<u8, i64> = SFix2(a: 5, b: o.get(13))
+    print(p2.a) // 5
+    print(p2.b) // 13
+}

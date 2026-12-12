@@ -1518,3 +1518,12 @@ fn deep_exiting_index_chain_on_parked_receiver_should_check_linearly() {
     };
     assert_near_linear(steps(10), steps(20), steps(30));
 }
+
+#[test]
+fn safe_field_write_on_failed_optional_should_report_may_be_none() {
+    // GIVEN a safe field write on a failed optional expression whose type stays `C?`
+    let src = "class C {\n    mut v: i64\n}\nfn main() {\n    let x: C? = None\n    (if 1 { x } else { None })?.v = 1\n}\n";
+    // WHEN the checker checks the program
+    // THEN the checker reports E0062 beside E0032 (pre-existing place.rs:1519 defect kept pinned)
+    codes(src, &[(Code::MayBeNone, (6, 5)), (Code::Mismatch, (6, 9))]);
+}

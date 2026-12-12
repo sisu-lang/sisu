@@ -832,9 +832,8 @@ impl Checker<'_> {
             .collect();
         let own = TypeArgs::intern(&own);
         let mut body = Body::default();
-        body.set_type_params(params);
+        body.set_type_scope(params, self.interfaces[id.0].bounds.clone());
         body.self_type = SelfType::Known(Type::intern(TypeKind::Param(params[0], 0)));
-        body.set_bounds(0, self.interfaces[id.0].bounds.clone());
         body.assoc = self.assoc_choices(id, own);
         body
     }
@@ -3522,8 +3521,7 @@ impl Checker<'_> {
             }
             let scope = waiting.scopes[waiting.scope_of[group[0]]].clone();
             self.with_body(Body::default(), |checker| {
-                checker.body.set_type_params(&scope.params);
-                checker.body.set_bounds(0, scope.bounds);
+                checker.body.set_type_scope(&scope.params, scope.bounds);
                 checker.body.self_type = scope.self_type;
                 for &i in group {
                     // A query that an earlier check made may have run this one.
@@ -3749,8 +3747,7 @@ impl Checker<'_> {
                 .collect();
             let own = TypeArgs::intern(&own);
             self.with_body(Body::default(), |checker| {
-                checker.body.set_type_params(&params);
-                checker.body.set_bounds(0, bounds);
+                checker.body.set_type_scope(&params, bounds);
                 // `Self` is first, and conforms to the interface itself.
                 checker.read_places(1);
                 // The associated types: each over `Self`.
@@ -3776,8 +3773,7 @@ impl Checker<'_> {
     /// `bounds` by place.
     fn read_bounds(&mut self, params: &[Symbol], bounds: Vec<Bounds>, from: usize) {
         self.with_body(Body::default(), |checker| {
-            checker.body.set_type_params(params);
-            checker.body.set_bounds(0, bounds);
+            checker.body.set_type_scope(params, bounds);
             checker.read_places(from);
         });
     }

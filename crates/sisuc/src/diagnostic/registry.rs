@@ -3169,6 +3169,8 @@ pub(crate) enum CannotExtendForm {
     },
     /// The target or an interface argument, as written, names an associated type.
     Associated,
+    /// A listed conformance, as written, names an associated type in an interface argument.
+    ListedAssociated,
     /// The target is an `any` type, an interface value.
     Any,
 }
@@ -4222,6 +4224,10 @@ impl From<DiagnosticKind> for Diagnostic {
                     }
                     CannotExtendForm::Associated => (
                         format!("an `extend` block cannot name an associated type in `{written}`"),
+                        None,
+                    ),
+                    CannotExtendForm::ListedAssociated => (
+                        format!("a conformance cannot name an associated type in `{written}`"),
                         None,
                     ),
                     CannotExtendForm::Any => (

@@ -935,7 +935,7 @@ fn type_kind_wildcards_should_not_grow() {
         ("check/interface.rs", 5),
         ("check/join.rs", 11),
         ("check/join/join_report.rs", 1),
-        ("check/member.rs", 7),
+        ("check/member.rs", 3),
         ("check/mod.rs", 5),
         ("check/operator.rs", 1),
         ("check/optional.rs", 2),
