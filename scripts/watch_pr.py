@@ -118,6 +118,13 @@ def job_error(html_url: str | None) -> str:
     return " | ".join(tail)[:300]
 
 
+def pending_name(name: str) -> str:
+    """Return a single-line name, JSON-quoted when it has delimiters or control characters."""
+    if any(c in ',"\\' or not c.isprintable() for c in name):
+        return json.dumps(name)
+    return name
+
+
 def poll(pr: str, me: str, seen: set[str] | None = None) -> tuple[list[tuple[str, str]], str]:
     """Return pull request events as (key, line) pairs and a status line."""
     found: list[tuple[str, str]] = [
@@ -196,7 +203,7 @@ def poll(pr: str, me: str, seen: set[str] | None = None) -> tuple[list[tuple[str
         )
     pending = [r for r in runs if r["status"] != "completed"]
     passed = len(runs) - len(failed) - len(pending)
-    names = sorted(r["name"] for r in pending if r.get("name"))
+    names = [pending_name(name) for name in sorted(r["name"] for r in pending if r.get("name"))]
     pending_text = f"{len(pending)} pending" + (f" ({', '.join(names)})" if names else "")
     status = (
         f"waiting at {sha[:8]}: {passed} passed, {pending_text}, {len(failed)} failed; {review}"

@@ -6,6 +6,7 @@ Each test runs the script with a fake `gh` on PATH that answers from a table.
 import base64
 import json
 import os
+import select
 import shutil
 import stat
 import subprocess
@@ -28,9 +29,12 @@ if isinstance(table, list):
         open(idx_file, 'w').write(str(idx))
     table = table[max(idx, 0)]
 if '__wait__' in table and key == 'repos/sisu-lang/sisu/pulls/7/reviews':
-    deadline = time.monotonic() + 2.0
+    deadline = time.monotonic() + 3.0
     while not os.path.exists(table['__wait__']) and time.monotonic() < deadline:
         time.sleep(0.01)
+    if not os.path.exists(table['__wait__']):
+        sys.stderr.write('timed out waiting for gate\\n')
+        sys.exit(1)
 if key not in table or table[key] is None:
     # Real `gh api` writes the JSON error body to stdout before exiting 1.
     print('{{"message":"Not Found"}}')
@@ -481,18 +485,127 @@ class WatchPr(unittest.TestCase):
             stderr=subprocess.PIPE,
             text=True,
         ) as proc:
-            assert proc.stderr is not None
-            line = proc.stderr.readline()
-            self.assertIsNone(proc.poll())
-            self.assertRegex(
-                line,
-                r"^waiting at abcdef01: 0 passed, 1 pending \(test\), 0 failed; no review pending \(\d+s\)\n$",
-            )
-            gate.touch()
+            try:
+                assert proc.stderr is not None
+                ready, _, _ = select.select([proc.stderr], (), (), 1.5)
+                self.assertTrue(ready, "status line did not arrive before next poll")
+                line = proc.stderr.readline()
+                self.assertIsNone(proc.poll())
+                self.assertRegex(
+                    line,
+                    r"^waiting at abcdef01: 0 passed, 1 pending \(test\), 0 failed; no review pending \(\d+s\)\n$",
+                )
+            finally:
+                gate.touch()
             stdout, stderr = proc.communicate(timeout=5)
             self.assertEqual(proc.returncode, 0, stderr)
             self.assertEqual(stdout, "checks passed at abcdef01: 1 checks; no review pending\n")
             self.assertEqual(stderr, "")
+
+    def test_watch_should_distinguish_comma_in_name_from_separate_pending_names(self) -> None:
+        """GIVEN pending checks whose names split commas differently across two polls.
+        WHEN watch_pr polls until all checks pass.
+        THEN stderr emits two distinct status lines before the pass line.
+        """
+        runs_key = f"{P}/commits/abcdef0123/check-runs"
+        poll1 = {
+            **self.table,
+            runs_key: {
+                "check_runs": [
+                    {"status": "in_progress", "name": "build, linux"},
+                    {"status": "in_progress", "name": "test"},
+                ]
+            },
+        }
+        poll2 = {
+            **self.table,
+            runs_key: {
+                "check_runs": [
+                    {"status": "in_progress", "name": "build"},
+                    {"status": "in_progress", "name": "linux, test"},
+                ]
+            },
+        }
+        poll3 = {
+            **self.table,
+            runs_key: {
+                "check_runs": [
+                    {"status": "completed", "conclusion": "success", "name": "build"},
+                    {"status": "completed", "conclusion": "success", "name": "linux, test"},
+                ]
+            },
+        }
+        out = self.watch([poll1, poll2, poll3], WATCH_PR_LIMIT="5")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        lines = out.stderr.splitlines()
+        self.assertEqual(len(lines), 2, out.stderr)
+        self.assertRegex(
+            lines[0],
+            r'^waiting at abcdef01: 0 passed, 2 pending \("build, linux", test\), 0 failed; no review pending \(\d+s\)$',
+        )
+        self.assertRegex(
+            lines[1],
+            r'^waiting at abcdef01: 0 passed, 2 pending \(build, "linux, test"\), 0 failed; no review pending \(\d+s\)$',
+        )
+
+    def test_watch_should_keep_pending_name_with_newline_on_one_stderr_line(self) -> None:
+        """GIVEN a pending check whose name contains a newline character.
+        WHEN watch_pr polls once and times out.
+        THEN stderr prints the status on one physical line.
+        """
+        self.table[f"{P}/commits/abcdef0123/check-runs"] = {
+            "check_runs": [{"status": "in_progress", "name": "build\nlinux"}]
+        }
+        out = self.watch()
+        self.assertEqual(out.returncode, 1, out.stderr)
+        lines = out.stderr.splitlines()
+        self.assertEqual(len(lines), 1, out.stderr)
+        self.assertRegex(
+            lines[0],
+            r'^waiting at abcdef01: 0 passed, 1 pending \("build\\nlinux"\), 0 failed; no review pending \(\d+s\)$',
+        )
+
+    def test_watch_should_suppress_duplicate_status_when_pending_names_reorder(self) -> None:
+        """GIVEN two polls with the same pending checks in opposite order.
+        WHEN watch_pr polls until checks pass.
+        THEN stderr prints only one waiting line.
+        """
+        runs_key = f"{P}/commits/abcdef0123/check-runs"
+        poll1 = {
+            **self.table,
+            runs_key: {
+                "check_runs": [
+                    {"status": "in_progress", "name": "test"},
+                    {"status": "in_progress", "name": "build, linux"},
+                ]
+            },
+        }
+        poll2 = {
+            **self.table,
+            runs_key: {
+                "check_runs": [
+                    {"status": "in_progress", "name": "build, linux"},
+                    {"status": "in_progress", "name": "test"},
+                ]
+            },
+        }
+        poll3 = {
+            **self.table,
+            runs_key: {
+                "check_runs": [
+                    {"status": "completed", "conclusion": "success", "name": "build, linux"},
+                    {"status": "completed", "conclusion": "success", "name": "test"},
+                ]
+            },
+        }
+        out = self.watch([poll1, poll2, poll3], WATCH_PR_LIMIT="5")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        lines = out.stderr.splitlines()
+        self.assertEqual(len(lines), 1, out.stderr)
+        self.assertRegex(
+            lines[0],
+            r'^waiting at abcdef01: 0 passed, 2 pending \("build, linux", test\), 0 failed; no review pending \(\d+s\)$',
+        )
 
     def test_watch_should_keep_stdout_unchanged_when_timeout_follows_stderr_status(self) -> None:
         """GIVEN a pull request with one pending check and a zero time limit.
