@@ -9,7 +9,8 @@ all checks of the head with none failed. That passing check event ends with "; r
 replaces it is. A bot comment that asks for no action is not an event: CodeRabbit's "No actionable
 comments", and a coverage line with each changed line covered or none. After a failed check, a rerun
 that passes is an event. Each list reads 100 items. Each line holds the first 300 characters of the
-body and the URL of the full text.
+body and the URL of the full text. On `stderr`, it prints a `waiting at <sha>: ...` line when check
+counts, pending names, or review state change.
 STATE_FILE (by default $TMPDIR/watch-pr-<PR>.json) keeps the events already printed, so the next run
 prints only newer ones. Run it with `run_in_background` and the sandbox off (`gh api` is REST and
 needs the network). Run it again only while checks or a review are pending (stop after
@@ -203,11 +204,6 @@ def poll(pr: str, me: str, seen: set[str] | None = None) -> tuple[list[tuple[str
     return found, status
 
 
-def events(pr: str, me: str, seen: set[str] | None = None) -> list[tuple[str, str]]:
-    """Return each event now on the pull request, as (key, line)."""
-    return poll(pr, me, seen)[0]
-
-
 def main() -> int:
     """Wait for an event on the pull request, print it, and return the exit code."""
     if len(sys.argv) not in (2, 3):
@@ -242,7 +238,7 @@ def main() -> int:
             return 0
         if status is not None and status != last_status:
             elapsed = time.monotonic() - start
-            print(f"{status} ({elapsed:.0f}s)", file=sys.stderr, flush=True)
+            print(f"{status} ({elapsed:.0f}s)", file=sys.stderr)
             last_status = status
         if time.monotonic() - start >= LIMIT:
             print(f"no event in {LIMIT:.0f} s")

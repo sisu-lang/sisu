@@ -433,7 +433,7 @@ class WatchPr(unittest.TestCase):
         in_progress_note = [comment(1, "coderabbitai[bot]", note)]
 
         polls = [
-            snapshot([pending_build, pending_test]),
+            snapshot([pending_test, pending_build]),
             snapshot([pending_build, pending_test]),
             snapshot([passed_build, pending_test]),
             snapshot([passed_build, pending_lint]),
@@ -455,10 +455,11 @@ class WatchPr(unittest.TestCase):
         for line, pattern in zip(lines, expected, strict=True):
             self.assertRegex(line, pattern)
 
-    def test_watch_should_flush_stderr_status_while_waiting_for_next_poll(self) -> None:
+    def test_watch_should_print_each_status_line_before_the_next_poll(self) -> None:
         """GIVEN a pull request with one pending check on poll one and a blocked second poll.
         WHEN watch_pr runs in a subprocess.
-        THEN stderr yields the status line before exit, and stdout prints only the pass line.
+        THEN stderr prints the status line before the next poll finishes, and stdout prints only
+        the pass line.
         """
         gate = self.dir / "go"
         runs_key = f"{P}/commits/abcdef0123/check-runs"
@@ -505,6 +506,56 @@ class WatchPr(unittest.TestCase):
             out.stderr,
             r"^waiting at abcdef01: 0 passed, 1 pending, 0 failed; no review pending \(\d+s\)\n$",
         )
+
+    def test_watch_should_print_failed_and_passed_counts_when_failure_was_seen(self) -> None:
+        """GIVEN a state file with a seen failure key and one check of each state.
+        WHEN watch_pr polls once and hits the time limit.
+        THEN stderr prints the passed, pending, and failed counts.
+        """
+        self.state.write_text(json.dumps(["ci-fail abcdef0123"]))
+        self.table[f"{P}/commits/abcdef0123/check-runs"] = {
+            "check_runs": [
+                {"status": "completed", "conclusion": "success", "name": "build"},
+                {"status": "in_progress", "name": "test"},
+                {"status": "completed", "conclusion": "failure", "name": "lint", "html_url": "u"},
+            ]
+        }
+        out = self.watch()
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertEqual(out.stdout, "no event in 0 s\n")
+        self.assertRegex(
+            out.stderr,
+            r"^waiting at abcdef01: 1 passed, 1 pending \(test\), 1 failed; no review pending \(\d+s\)\n$",
+        )
+
+    def test_watch_should_keep_last_status_across_a_transient_gh_error(self) -> None:
+        """GIVEN a pull request that stays pending around a failed gh api poll.
+        WHEN watch_pr polls through the error and recovers before checks pass.
+        THEN stderr prints one waiting line, one error line, and no duplicate on recovery.
+        """
+        runs_key = f"{P}/commits/abcdef0123/check-runs"
+        waiting = {
+            **self.table,
+            runs_key: {"check_runs": [{"status": "in_progress", "name": "test"}]},
+        }
+        errored = {**self.table, runs_key: None}
+        passed = {
+            **self.table,
+            runs_key: {
+                "check_runs": [{"status": "completed", "conclusion": "success", "name": "test"}]
+            },
+        }
+        out = self.watch([waiting, errored, waiting, passed], WATCH_PR_LIMIT="5")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout, "checks passed at abcdef01: 1 checks; no review pending\n")
+        self.assertNotIn("None (", out.stderr)
+        lines = out.stderr.splitlines()
+        self.assertEqual(len(lines), 2, out.stderr)
+        self.assertRegex(
+            lines[0],
+            r"^waiting at abcdef01: 0 passed, 1 pending \(test\), 0 failed; no review pending \(\d+s\)$",
+        )
+        self.assertTrue(lines[1].startswith("gh api failed, trying again:"), lines[1])
 
 
 if __name__ == "__main__":
