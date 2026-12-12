@@ -1038,9 +1038,6 @@ impl Table {
     /// Removes and returns held arguments from `from` onward inside any disjoint span in `spans`.
     pub(super) fn drop_held_spans(&mut self, from: usize, spans: &mut [Span]) -> Vec<HeldArgument> {
         let from = from.min(self.held.len());
-        if from == self.held.len() || spans.is_empty() {
-            return Vec::new();
-        }
         spans.sort_unstable_by_key(|s| s.start());
         let mut dropped = Vec::new();
         let mut kept = Vec::new();

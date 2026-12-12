@@ -11092,7 +11092,7 @@ fn drop_held_steps_should_scale_linearly_on_wide_failed_call() {
 
 #[test]
 fn failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_ones() {
-    let rows: [AssocNeedleRow; 3] = [
+    let rows: [AssocNeedleRow; 4] = [
         (
             "early close_call mismatch keeps earlier call held argument, unchanged",
             "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nfn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\nfn mk<T: Has<U>, U, R>(_a: T, _b: U, _c: T.Item) -> [R] { [] }\nfn main() {\n    let n = None\n    take(A(), n, \"bad_first\")\n    let _bad: string = mk(A(), n, \"wrong\")\n    let _k: i64? = n\n}",
@@ -11104,6 +11104,14 @@ fn failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_on
         (
             "late tail call inside failing call keeps its held argument, unchanged",
             "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Pair<X, Y> {\n    _x: X\n    _y: Y\n}\nfn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Item) -> U { b }\nfn outer<T: Has<U>, U, R, W>(_a: T, _b: U, _c: T.Item, _d: Pair<U, R>, _e: W) {}\nfn main() {\n    let n = None\n    outer(A(), n, \"outer_held\", if true {\n        Pair(_x: take_u(A(), n, \"bad_inner\"), _y: 1)\n    } else {\n        Pair(_x: n, _y: 2)\n    }, None)\n    let _k: i64? = n\n}",
+            &[
+                (Code::CannotInfer, "outer(A(), n"),
+                (Code::Mismatch, "\"bad_inner\""),
+            ],
+        ),
+        (
+            "late tail call before dropped held span keeps its held argument, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Pair<X, Y> {\n    _x: X\n    _y: Y\n}\nfn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Item) -> U { b }\nfn outer<T: Has<U>, U, R, W>(_a: T, _b: U, _d: Pair<U, R>, _c: T.Item, _e: W) {}\nfn main() {\n    let n = None\n    outer(A(), n, if true {\n        Pair(_x: take_u(A(), n, \"bad_inner\"), _y: 1)\n    } else {\n        Pair(_x: n, _y: 2)\n    }, \"outer_held\", None)\n    let _k: i64? = n\n}",
             &[
                 (Code::CannotInfer, "outer(A(), n"),
                 (Code::Mismatch, "\"bad_inner\""),
