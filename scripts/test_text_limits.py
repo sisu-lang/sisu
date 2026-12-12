@@ -259,6 +259,45 @@ class SentenceTests(unittest.TestCase):
                 self.assertEqual(len(got), 1, got)
                 self.assertIn(f":{line}: a sentence has 26 words", got[0])
 
+    def test_yaml_explicit_indent_and_node_properties_should_be_handled(self) -> None:
+        """GIVEN explicit indent digits or properties WHEN checked THEN YAML rules hold."""
+        for name, yaml in (
+            ("explicit_indent_2", "run: |2\n    echo ok\n  # leverage\n"),
+            ("anchor_before_block", "run: &script |\n  # leverage\n"),
+            ("tag_and_anchor_folded", "run: &script !!str >-2\n  # leverage\n"),
+            ("sequence_mapping_indent_2", "steps:\n  - run: |2\n      # leverage\n"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(found("a.yml", yaml), [])
+
+        for name, yaml, line in (
+            ("explicit_indent_4_exit", "run: |4\n  # leverage\nshell: bash\n", 2),
+            ("sequence_mapping_exit", "steps:\n  - run: |2\n    # leverage\n", 3),
+        ):
+            with self.subTest(name=name):
+                got = found("a.yml", yaml)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(f":{line}: non-STE phrase 'leverage'", got[0])
+
+    def test_yaml_multiline_quoted_scalars_should_be_skipped(self) -> None:
+        """GIVEN `#` lines inside multiline YAML quotes WHEN checked THEN text_limits skips them."""
+        for name, yaml in (
+            ("double_quoted", 'msg: "one\n  # leverage\n  two"\n'),
+            ("single_quoted", "msg: 'one\n  # leverage\n  two'\n"),
+            ("flow_sequence", 'items: [\n  "one\n  # leverage\n  two"\n]\n'),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(found("a.yml", yaml), [])
+
+        for name, yaml, line in (
+            ("after_double_quoted", 'msg: "one\n  # leverage\n  two"\n# leverage\n', 4),
+            ("plain_scalar_apostrophe", "name: Don't break\n# leverage\n", 2),
+        ):
+            with self.subTest(name=name):
+                got = found("a.yml", yaml)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(f":{line}: non-STE phrase 'leverage'", got[0])
+
 
 class WidthTests(unittest.TestCase):
     WIDE = "# " + "w" * 99
@@ -418,6 +457,26 @@ class MainTests(unittest.TestCase):
         self.git("add", ".")
         Path("lnk").symlink_to("real")
         self.assertEqual(self.run_main("lnk/c.md")[0], 1)
+
+    def test_a_file_symlink_in_diff_should_not_hide_its_target(self) -> None:
+        """GIVEN a changed file and an added symlink WHEN diffing HEAD THEN target fails."""
+        self.write("new.md", "Old.\n")
+        self.commit()
+        self.write("new.md", f"Old.\nLine 2.\n{LONG}\n")
+        Path("z.md").symlink_to("new.md")
+        self.git("add", "z.md")
+        status, out = self.run_main("new.md")
+        self.assertEqual(status, 1)
+        self.assertIn("new.md:3: a sentence has 26 words", out)
+
+    def test_a_committed_file_symlink_should_not_hide_an_untracked_target(self) -> None:
+        """GIVEN a committed symlink to an untracked file WHEN diffing THEN target fails."""
+        Path("alias.md").symlink_to("new.md")
+        self.commit()
+        self.write("new.md", f"{LONG}\n")
+        status, out = self.run_main("new.md")
+        self.assertEqual(status, 1)
+        self.assertIn("new.md:1: a sentence has 26 words", out)
 
     def test_a_git_attribute_should_not_hide_a_new_long_sentence(self) -> None:
         self.write("a.md", f"Old.\n\n{LONG}\n\n{LONG}\n")

@@ -44,14 +44,18 @@ class HeavyRun(unittest.TestCase):
         return self.repo / name
 
     def start(
-        self, *command: str, cwd: Path | None = None, env: dict[str, str] | None = None
+        self,
+        *command: str,
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+        err: Path | None = None,
     ) -> subprocess.Popen[bytes]:
-        with self.err.open("w", encoding="utf-8") as err:
+        with (err or self.err).open("w", encoding="utf-8") as stderr_file:
             run = subprocess.Popen(
                 ["bash", SCRIPT, *command],
                 cwd=cwd or self.repo,
                 env={**ENV, **(env or {})},
-                stderr=err,
+                stderr=stderr_file,
                 start_new_session=True,
             )
         self.addCleanup(self.stop, run)
@@ -237,6 +241,40 @@ class HeavyRun(unittest.TestCase):
         run = self.start("touch", "ran", env={"SISU_HEAVY_EXTRA_LOCKS": "sisu-heavy-run.lock"})
         self.assertEqual(run.wait(timeout=20), 0)
         self.assertTrue(self.path("ran").exists())
+
+    def test_opposite_extra_lock_orders_should_not_deadlock(self) -> None:
+        """GIVEN opposite lock lists waiting on a held gate WHEN released THEN both finish."""
+        gate = self.repo / ".git" / "gate"
+        err1 = self.path("err1")
+        err2 = self.path("err2")
+        with gate.open("w", encoding="utf-8") as held:
+            held.write("holder in /elsewhere (pid 1)\n")
+            held.flush()
+            fcntl.flock(held, fcntl.LOCK_EX)
+            run1 = self.start(
+                "touch",
+                "ran1",
+                err=err1,
+                env={"SISU_HEAVY_EXTRA_LOCKS": "x gate y"},
+            )
+            wait_for(
+                lambda: "when the lock is free" in err1.read_text(encoding="utf-8"),
+                "run1 to wait",
+            )
+            run2 = self.start(
+                "touch",
+                "ran2",
+                err=err2,
+                env={"SISU_HEAVY_EXTRA_LOCKS": "y x", "SISU_HEAVY_LOCK_NAME": "gate"},
+            )
+            wait_for(
+                lambda: "when the lock is free" in err2.read_text(encoding="utf-8"),
+                "run2 to wait",
+            )
+        self.assertEqual(run1.wait(timeout=20), 0)
+        self.assertEqual(run2.wait(timeout=20), 0)
+        self.assertTrue(self.path("ran1").exists())
+        self.assertTrue(self.path("ran2").exists())
 
 
 if __name__ == "__main__":

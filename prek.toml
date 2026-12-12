@@ -219,7 +219,7 @@ rev = "5786ef22e47097ea70c1eede4748d5db79df8c06" # 1.4.1
 hooks = [{ id = "pyrefly-check", additional_dependencies = ["markdown-it-py==4.2.0"] }]
 
 # Lints .github/workflows, including `run:` scripts through shellcheck.
-# A change under .github/actions/ also runs actionlint on every workflow that calls it.
+# A YAML change under .github/actions/ also runs actionlint on all workflows.
 # prek builds it with its own Go toolchain, so it needs no local install.
 [[repos]]
 repo = "https://github.com/rhysd/actionlint"
