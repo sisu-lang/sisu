@@ -80,12 +80,21 @@ class ReviewRound(unittest.TestCase):
             env=ENV,
         )
 
+    def commit_file(self, path: str, text: str = "x\n") -> None:
+        """Commit `text` at `path` on HEAD."""
+        file = self.repo / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", path)
+
     def test_a_first_round_of_a_diff_should_build_both_ends_and_record_the_checkout(self) -> None:
+        self.commit_file("crates/sisuc/src/a.rs", "fn a() {}\n")
         (self.run_dir / "focus.md").write_text("focus")
-        result = self.script("prepare", "main..main", "--doc", "spec.md")
+        result = self.script("prepare", "main~1..main", "--doc", "spec.md")
         self.assertEqual(result.returncode, 0, result.stderr)
         built = (self.run_dir / "build-args").read_text().split()
-        self.assertEqual(built[2:], ["main", "main"])
+        self.assertEqual(built[2:], ["main~1", "main"])
         brief = (self.run_dir / "brief.md").read_text()
         self.assertIn(f"--focus {self.run_dir / 'focus.md'}", brief)
         self.assertIn("--doc spec.md", brief)
@@ -322,10 +331,12 @@ class ReviewRound(unittest.TestCase):
             "Path(sys.argv[3]).write_text("
             '"Read `/opt/s1/SKILL.md`, `/opt/s2/SKILL.md`, and `/opt/s1/SKILL.md`.")\n'
         )
+        (self.repo / "crates/sisuc/src").mkdir(parents=True, exist_ok=True)
+        (self.repo / "crates/sisuc/src/a.rs").write_text("fn a() {}\n")
         self.git("add", ".")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "skills")
         result = subprocess.run(
-            ["python3", SCRIPT, "prepare", worktree, self.run_dir, "main..main"],
+            ["python3", SCRIPT, "prepare", worktree, self.run_dir, "main~1..main"],
             capture_output=True,
             text=True,
             check=False,
@@ -390,9 +401,11 @@ class ReviewRound(unittest.TestCase):
         fake_home = self.root / "home"
         agents_skills = fake_home / ".agents/skills"
         claude_skills = fake_home / ".claude/skills"
+        gemini_skills = fake_home / ".gemini/config/skills"
         absent_plugins = fake_home / ".gemini/config/plugins"
         agents_skills.mkdir(parents=True)
         claude_skills.mkdir(parents=True)
+        gemini_skills.mkdir(parents=True)
         scripts = self.repo / ".agents/skills/review-sisu/scripts"
         (scripts / "diff_brief.py").write_text(
             "import sys\nfrom pathlib import Path\n"
@@ -414,8 +427,134 @@ class ReviewRound(unittest.TestCase):
         self.assertIn(f"read_file({self.run_dir.resolve()})", allow)
         self.assertIn(f"read_file({agents_skills.resolve()})", allow)
         self.assertIn(f"read_file({claude_skills.resolve()})", allow)
+        self.assertIn(f"read_file({gemini_skills.resolve()})", allow)
         self.assertEqual(allow.count(f"read_file({agents_skills.resolve()})"), 1)
         self.assertNotIn(f"read_file({absent_plugins.resolve()})", allow)
+
+    def setup_tier_build_scripts(self) -> None:
+        """Install a fake build_sisu.sh that records built refs and creates fake binaries."""
+        scripts = self.repo / ".agents/skills/review-sisu/scripts"
+        (scripts / "build_sisu.sh").write_text(
+            "repo=$1 run=$2; shift 2\n"
+            'echo "$*" > "$run/built-refs"\n'
+            'for ref in "$@"; do\n'
+            '  sha=$(git -C "$repo" rev-parse "$ref")\n'
+            '  mkdir -p "$run/bin/$sha"\n'
+            '  touch "$run/bin/$sha/sisu"\n'
+            "done\n"
+        )
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "tier-build")
+
+    def test_prepare_should_select_the_build_tier_and_note_for_each_path(self) -> None:
+        self.setup_tier_build_scripts()
+        none_note = "Prepare built no sisu binary:"
+        head_note = "The compiler sources did not change, so use the head sisu as the base too."
+        cases: list[tuple[str, str, list[str], str | None]] = [
+            ("none-scripts", "scripts/tool.py", [], none_note),
+            ("none-workflow", ".github/workflows/ci.yml", [], none_note),
+            ("none-steering", "AGENTS.md", [], none_note),
+            ("head-docs", "docs/guide.md", ["main"], head_note),
+            ("both-docs-diagnostics", "docs/diagnostics/E0012.md", ["main~1", "main"], None),
+            ("head-site", "site/index.html", ["main"], head_note),
+            ("head-sisu", "examples/a.sisu", ["main"], head_note),
+            ("head-selfhost", "selfhost/lexer.sisu", ["main"], head_note),
+            ("both-crates", "crates/sisuc/src/lib.rs", ["main~1", "main"], None),
+            ("both-nested-cargo-toml", "fuzz/Cargo.toml", ["main~1", "main"], None),
+            ("both-non-ascii-crate", "crates/runtime/src/ä.rs", ["main~1", "main"], None),
+            ("both-cargo-toml", "Cargo.toml", ["main~1", "main"], None),
+            ("both-cargo-lock", "Cargo.lock", ["main~1", "main"], None),
+            ("both-build-rs", "build.rs", ["main~1", "main"], None),
+            ("both-rust-toolchain", "rust-toolchain.toml", ["main~1", "main"], None),
+            ("both-cargo-config", ".cargo/config.toml", ["main~1", "main"], None),
+        ]
+        for label, path, want_refs, want_note in cases:
+            with self.subTest(label=label):
+                run = self.root / f"run-{label}"
+                run.mkdir()
+                self.commit_file(path)
+                result = subprocess.run(
+                    ["python3", SCRIPT, "prepare", self.repo, run, "main~1..main"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=ENV,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                built_refs = run / "built-refs"
+                if want_refs:
+                    self.assertEqual(built_refs.read_text().split(), want_refs)
+                else:
+                    self.assertFalse(built_refs.exists())
+                brief = (run / "brief.md").read_text()
+                if want_note is None:
+                    self.assertNotIn("--build-note", brief)
+                else:
+                    self.assertIn("--build-note", brief)
+                    self.assertIn(want_note, brief)
+
+    def test_prepare_should_build_both_when_runtime_file_moves_out_with_r100(self) -> None:
+        self.setup_tier_build_scripts()
+        self.commit_file("crates/runtime/src/t.rs", "pub fn t() {}\n")
+        self.git("mv", "crates/runtime/src/t.rs", "moved.rs")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "rename")
+        result = self.script("prepare", "main~1..main")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.run_dir / "built-refs").read_text().split(), ["main~1", "main"])
+
+    def test_prepare_should_write_round_two_head_build_note_when_round_two_touches_docs(
+        self,
+    ) -> None:
+        self.setup_tier_build_scripts()
+        self.commit_file("crates/sisuc/src/a.rs", "fn a() {}\n")
+        r1 = self.script("prepare", "main~1..main")
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertNotIn("--build-note", (self.run_dir / "brief.md").read_text())
+        (self.run_dir / "rulings-1.md").write_text("opus 1: Accept: x.\n")
+        (self.run_dir / "opus.md").write_text(REPORT)
+        self.commit_file("docs/guide.md", "doc\n")
+        r2 = self.script("prepare", "main~1..main", "--round", "2")
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertEqual((self.run_dir / "built-refs").read_text().split(), ["main"])
+        brief_r2 = (self.run_dir / "brief-2.md").read_text()
+        self.assertIn(
+            "The compiler sources did not change in this round, so the head sisu matches this "
+            "round's base.",
+            brief_r2,
+        )
+        self.assertNotIn("use the head sisu as the base too", brief_r2)
+
+    def test_prepare_should_write_valid_agy_settings_for_each_build_tier(self) -> None:
+        self.setup_tier_build_scripts()
+        cases = [
+            ("none", "scripts/tool.py", 0),
+            ("head", "docs/guide.md", 1),
+            ("both", "crates/sisuc/src/lib.rs", 2),
+        ]
+        for label, path, want_bins in cases:
+            with self.subTest(label=label):
+                run = self.root / f"run-agy-{label}"
+                run.mkdir()
+                self.commit_file(path)
+                result = subprocess.run(
+                    ["python3", SCRIPT, "prepare", self.repo, run, "main~1..main"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=ENV,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                allow = json.loads((run / "agy-settings.json").read_text(encoding="utf-8"))[
+                    "permissions"
+                ]["allow"]
+                bin_rules = [
+                    entry
+                    for entry in allow
+                    if entry.startswith("command(") and entry.endswith("/sisu)")
+                ]
+                self.assertEqual(len(bin_rules), want_bins)
+                self.assertIn("command(python3)", allow)
+                self.assertTrue(all(entry and entry != "command()" for entry in allow))
 
     def test_verify_should_strip_the_current_round_suffix_from_a_report_stem(self) -> None:
         self.script("prepare", "main..main")

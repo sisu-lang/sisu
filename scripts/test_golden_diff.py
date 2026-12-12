@@ -110,6 +110,79 @@ class GoldenDiff(unittest.TestCase):
             out.getvalue().splitlines()[-1], "golden_diff: 1 files, 1 changed lines, 1 problems"
         )
 
+    def test_golden_diff_should_run_with_repo_flag_from_another_cwd(self) -> None:
+        script = Path(__file__).resolve().parent / "golden_diff.py"
+        with (
+            tempfile.TemporaryDirectory() as repo,
+            tempfile.TemporaryDirectory() as other_cwd,
+        ):
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            base = commit(repo, {"crates/c/tests/a.err": "old -O2\n"})
+            head = commit(repo, {"crates/c/tests/a.err": "new -O3\n"})
+            # Passing -O2 and -O3 verifies REMAINDER does not treat replacement flags as options.
+            ok = subprocess.run(
+                [
+                    "python3",
+                    str(script),
+                    "-C",
+                    repo,
+                    f"{base}..{head}",
+                    "-O2",
+                    "-O3",
+                    "old",
+                    "new",
+                ],
+                cwd=other_cwd,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            bad = subprocess.run(
+                ["python3", str(script), "--repo", repo, f"{base}..{head}", "only", "one"],
+                cwd=other_cwd,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertEqual(
+            ok.stdout.splitlines(), ["golden_diff: 1 files, 1 changed lines, 0 problems"]
+        )
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("1 problems", bad.stdout)
+
+    def test_golden_diff_should_keep_literal_double_dash_substitution(self) -> None:
+        script = Path(__file__).resolve().parent / "golden_diff.py"
+        with (
+            tempfile.TemporaryDirectory() as repo,
+            tempfile.TemporaryDirectory() as other_cwd,
+        ):
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            base = commit(repo, {"crates/c/tests/a.err": "flag -- here\n"})
+            head = commit(repo, {"crates/c/tests/a.err": "flag - here\n"})
+            with_repo = subprocess.run(
+                ["python3", str(script), "-C", repo, f"{base}..{head}", "--", "-"],
+                cwd=other_cwd,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            in_repo = subprocess.run(
+                ["python3", str(script), f"{base}..{head}", "--", "-"],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(with_repo.returncode, 0, with_repo.stderr)
+        self.assertEqual(
+            with_repo.stdout.splitlines(), ["golden_diff: 1 files, 1 changed lines, 0 problems"]
+        )
+        self.assertEqual(in_repo.returncode, 0, in_repo.stderr)
+        self.assertEqual(
+            in_repo.stdout.splitlines(), ["golden_diff: 1 files, 1 changed lines, 0 problems"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

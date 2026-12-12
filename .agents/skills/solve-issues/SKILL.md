@@ -52,7 +52,7 @@ The batch runs for hours, and the context gets compacted. Keep its state in `.sc
 1. Run `git fetch origin`, and reserve a new batch folder atomically with `python3 .agents/skills/solve-issues/scripts/ledger.py init .scratch issues-<date>`. It creates a unique folder and prints its `progress.md` path. Fill in the `origin/main` SHA and the build path from step 1.2. Do all root-cause work on `origin/main`.
 2. Build `sisu` at `origin/main` once for the batch:
    `git -C <repo> show origin/main:.agents/skills/review-sisu/scripts/build_sisu.sh | bash -s -- <repo> ${TMPDIR:-/tmp}/sisu-issues-<batch> origin/main`.
-   Use the `sisu` path that it prints. It exports the commit. Do not use `git worktree add` for this build (`CODING_STANDARDS.md`, Reviewing).
+   Use the `sisu` path that it prints. It exports the commit. Do not use `git worktree add` for this build: it leaves an entry in `.git` that a sandbox cannot prune.
 3. List the open issues (`gh api 'repos/sisu-lang/sisu/issues?state=open&per_page=100' --paginate`, sandbox off) and skip each item with `pull_request`. When the user names the issues, run step 1.5 on them and keep the open list to spot shared causes.
 4. When the user names no issues, take the open list and filter it with step 1.5.
 5. Leave out each issue that a branch or a pull request fixes, and each issue on hold. Look in these places:

@@ -1,6 +1,7 @@
 """Unit tests for review-sisu's diff_brief.py: python3 -m unittest discover -s scripts -p 'test_*.py'."""
 
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -423,16 +424,489 @@ class Brief(Repo):
         self.assertNotIn("Judge the diff by the copy", text)
 
     def test_a_later_diff_round_should_drop_the_rust_skill(self) -> None:
+        self.commit_file("Cargo.toml", "[workspace]\n")
         prior = Path(self.repo) / "opus.md"
         prior.write_text("Verdict: changes needed\n")
-        skill = {"<rust-best-practices SKILL.md path>": prior}
-        with mock.patch.dict(diff_brief.SKILLS, skill):
-            first = self.brief("HEAD~2..HEAD")
+        with mock.patch.object(diff_brief, "find_skill", return_value=prior):
+            first = self.brief("HEAD~1..HEAD")
             later = self.brief(
-                "HEAD~2..HEAD", "--round", "2", "--prior", str(prior), "--rulings", str(prior)
+                "HEAD~1..HEAD", "--round", "2", "--prior", str(prior), "--rulings", str(prior)
             )
         self.assertIn("judge the Rust idiom", first)
         self.assertNotIn("judge the Rust idiom", later)
+
+    def test_a_first_round_diff_should_only_load_rust_skill_when_risky_code_changes(self) -> None:
+        prior = Path(self.repo) / "opus.md"
+        prior.write_text("Verdict: changes needed\n")
+        with mock.patch.object(diff_brief, "find_skill", return_value=prior):
+            for label, path, text in (
+                ("plain python", "scripts/tool.py", "def f(): pass\n"),
+                ("plain rust", "crates/sisuc/src/a.rs", "fn a() {}\n"),
+                (
+                    "rust comment mentioning unsafe fix",
+                    "crates/sisuc/src/b.rs",
+                    '// Offers an unsafe fix.\nconst MSG: &str = "unsafe fix";\n',
+                ),
+                (
+                    "trailing unsafe comment",
+                    "crates/sisuc/src/c.rs",
+                    "fn c() {} // the unsafe fix\n",
+                ),
+                (
+                    "comment and string with Error",
+                    "crates/sisuc/src/e_str.rs",
+                    'const S: &str = "enum FakeError";\nfn f() {} // impl Error for Fake\n',
+                ),
+                (
+                    "comment and string with extern C",
+                    "crates/sisuc/src/f_str.rs",
+                    'const S: &str = "extern \\"C\\"";\nfn f() {} // extern "C"\n',
+                ),
+                (
+                    "pub(crate) item in lib.rs",
+                    "crates/sisuc/src/lib.rs",
+                    "pub(crate) fn internal() {}\n",
+                ),
+                (
+                    "commented pub item in lib.rs",
+                    "crates/sisuc/src/lib.rs",
+                    "pub(crate) fn internal() {}\n// pub fn commented() {}\n",
+                ),
+                (
+                    "pub fn outside lib.rs",
+                    "crates/sisuc/src/other.rs",
+                    "pub fn internal() {}\n",
+                ),
+            ):
+                with self.subTest(label=label):
+                    self.commit_file(path, text)
+                    self.assertNotIn("judge the Rust idiom", self.brief("HEAD~1..HEAD"))
+
+            for label, path, text in (
+                ("unsafe block", "crates/sisuc/src/u.rs", "fn u() { unsafe {} }\n"),
+                ("extern C", "crates/sisuc/src/f.rs", 'extern "C" fn f() {}\n'),
+                (
+                    "extern C-unwind",
+                    "crates/sisuc/src/f_unwind.rs",
+                    'extern "C-unwind" fn f() {}\n',
+                ),
+                ("runtime crate", "crates/runtime/src/r.rs", "pub fn r() {}\n"),
+                ("non-ASCII runtime path", "crates/runtime/src/ä.rs", "pub fn a() {}\n"),
+                ("Cargo manifest", "crates/sisuc/Cargo.toml", "[package]\n"),
+                ("pub item in crate lib.rs", "crates/c1/src/lib.rs", "pub fn api() {}\n"),
+                (
+                    "block-commented pub in lib.rs",
+                    "crates/c2/src/lib.rs",
+                    "/* note */ pub fn api2() {}\n",
+                ),
+                (
+                    "attribute-prefixed pub in lib.rs",
+                    "crates/c3/src/lib.rs",
+                    '#[cfg(feature = "fuzz")] pub fn f() {}\n',
+                ),
+                ("custom error enum", "crates/sisuc/src/e.rs", "pub enum ParseError { Bad }\n"),
+                ("impl Error", "crates/sisuc/src/e2.rs", "impl Error for MyErr {}\n"),
+                ("derive Error", "crates/sisuc/src/e3.rs", "#[derive(Debug, Error)]\nstruct X;\n"),
+            ):
+                with self.subTest(label=label):
+                    self.commit_file(path, text)
+                    self.assertIn("judge the Rust idiom", self.brief("HEAD~1..HEAD"))
+
+    def test_an_edit_inside_an_existing_unsafe_block_should_load_the_rust_skill(self) -> None:
+        prior = Path(self.repo) / "opus.md"
+        prior.write_text("Verdict: changes needed\n")
+        template = (
+            "fn safe_before() {{\n"
+            "    // the unsafe fix\n"
+            "    let s = {safe};\n"
+            "}}\n"
+            "fn has_unsafe() {{\n"
+            "    unsafe {{\n"
+            '        let _ = ("}}", r#"}}"#, \'}}\', /* }} */);\n'
+            "        let b = {inner};\n"
+            "    }}\n"
+            "}}\n"
+        )
+        self.commit_file("crates/sisuc/src/u_existing.rs", template.format(safe=1, inner=2))
+        with mock.patch.object(diff_brief, "find_skill", return_value=prior):
+            self.commit_file("crates/sisuc/src/u_existing.rs", template.format(safe=2, inner=2))
+            self.assertNotIn("judge the Rust idiom", self.brief("HEAD~1..HEAD"))
+            self.commit_file("crates/sisuc/src/u_existing.rs", template.format(safe=2, inner=3))
+            self.assertIn("judge the Rust idiom", self.brief("HEAD~1..HEAD"))
+
+    def test_file_unsafe_lines_and_space_path_should_handle_absent_and_existing_files(self) -> None:
+        self.commit_file(
+            "crates/sisuc/src/a b.rs",
+            "fn safe() {\n    let s = 1;\n}\nfn has_unsafe() {\n    unsafe {\n        let x = 1;\n    }\n}\n",
+        )
+        with mock.patch.dict(os.environ, ENV, clear=True):
+            self.assertEqual(
+                diff_brief.file_unsafe_lines(self.repo, "HEAD", "crates/sisuc/src/absent.rs", {}),
+                set(),
+            )
+            self.commit_file(
+                "crates/sisuc/src/a b.rs",
+                "fn safe() {\n    let s = 2;\n}\nfn has_unsafe() {\n    unsafe {\n        let x = 1;\n    }\n}\n",
+            )
+            self.assertFalse(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/a b.rs"]
+                )
+            )
+            self.commit_file(
+                "crates/sisuc/src/a b.rs",
+                "fn safe() {\n    let s = 2;\n}\nfn has_unsafe() {\n    unsafe {\n        let x = 2;\n    }\n}\n",
+            )
+            self.assertTrue(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/a b.rs"]
+                )
+            )
+
+    def test_unsafe_scope_detection_should_handle_deletions_signatures_and_error_bodies(
+        self,
+    ) -> None:
+        with mock.patch.dict(os.environ, ENV, clear=True):
+            self.commit_file(
+                "crates/sisuc/src/del.rs",
+                "fn f() {\n    unsafe {\n        let a = 1;\n        let b = 2;\n    }\n    let after = 3;\n}\n",
+            )
+            self.commit_file(
+                "crates/sisuc/src/del.rs",
+                "fn f() {\n    unsafe {\n        let a = 1;\n        let b = 2;\n    }\n}\n",
+            )
+            self.assertFalse(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/del.rs"]
+                )
+            )
+            self.commit_file(
+                "crates/sisuc/src/del.rs",
+                "fn f() {\n    unsafe {\n        let a = 1;\n    }\n}\n",
+            )
+            self.assertTrue(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/del.rs"]
+                )
+            )
+
+            self.commit_file(
+                "crates/sisuc/src/sig.rs",
+                "type Cb = Option<unsafe fn()>;\nfn safe_fn() {\n    let x = 1;\n}\n"
+                "unsafe fn has_const_ret() -> [u8; { 1 + 1 }] {\n    let y = 1;\n    [0; 2]\n}\n"
+                "unsafe fn plain_unsafe_fn() {\n    let z = 1;\n}\n",
+            )
+            self.commit_file(
+                "crates/sisuc/src/sig.rs",
+                "type Cb = Option<unsafe fn()>;\nfn safe_fn() {\n    let x = 2;\n}\n"
+                "unsafe fn has_const_ret() -> [u8; { 1 + 1 }] {\n    let y = 1;\n    [0; 2]\n}\n"
+                "unsafe fn plain_unsafe_fn() {\n    let z = 1;\n}\n",
+            )
+            self.assertFalse(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/sig.rs"]
+                )
+            )
+            self.commit_file(
+                "crates/sisuc/src/sig.rs",
+                "type Cb = Option<unsafe fn()>;\nfn safe_fn() {\n    let x = 2;\n}\n"
+                "unsafe fn has_const_ret() -> [u8; { 1 + 1 }] {\n    let y = 2;\n    [0; 2]\n}\n"
+                "unsafe fn plain_unsafe_fn() {\n    let z = 1;\n}\n",
+            )
+            self.assertTrue(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/sig.rs"]
+                )
+            )
+            self.commit_file(
+                "crates/sisuc/src/sig.rs",
+                "type Cb = Option<unsafe fn()>;\nfn safe_fn() {\n    let x = 2;\n}\n"
+                "unsafe fn has_const_ret() -> [u8; { 1 + 1 }] {\n    let y = 2;\n    [0; 2]\n}\n"
+                "unsafe fn plain_unsafe_fn() {\n    let z = 2;\n}\n",
+            )
+            self.assertTrue(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/sig.rs"]
+                )
+            )
+
+            self.commit_file(
+                "crates/sisuc/src/err.rs",
+                "pub enum CheckError {\n    A,\n}\n"
+                "impl std::error::Error for CheckError {\n    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {\n        None\n    }\n}\n"
+                "fn helper() {\n    let h = 1;\n}\n",
+            )
+            self.commit_file(
+                "crates/sisuc/src/err.rs",
+                "pub enum CheckError {\n    A,\n    B(String),\n}\n"
+                "impl std::error::Error for CheckError {\n    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {\n        None\n    }\n}\n"
+                "fn helper() {\n    let h = 1;\n}\n",
+            )
+            self.assertTrue(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/err.rs"]
+                )
+            )
+            self.commit_file(
+                "crates/sisuc/src/err.rs",
+                "pub enum CheckError {\n    A,\n    B(String),\n}\n"
+                "impl std::error::Error for CheckError {\n    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {\n        None\n    }\n}\n"
+                "fn helper() {\n    let h = 2;\n}\n",
+            )
+            self.assertFalse(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/err.rs"]
+                )
+            )
+            self.commit_file(
+                "crates/sisuc/src/err.rs",
+                "pub enum CheckError {\n    A,\n    B(String),\n}\n"
+                "impl std::error::Error for CheckError {\n    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {\n        todo!()\n    }\n}\n"
+                "fn helper() {\n    let h = 2;\n}\n",
+            )
+            self.assertTrue(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/err.rs"]
+                )
+            )
+
+    def test_whole_file_rust_scanner_should_cover_full_items_and_ignore_multiline_literals(
+        self,
+    ) -> None:
+        with mock.patch.dict(os.environ, ENV, clear=True):
+            self.commit_file(
+                "crates/sisuc/src/lib.rs",
+                "pub enum E {\n    A = 1,\n}\n",
+            )
+            self.commit_file(
+                "crates/sisuc/src/lib.rs",
+                "pub enum E {\n    A = 2,\n}\n",
+            )
+            self.assertTrue(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/lib.rs"]
+                )
+            )
+
+            self.commit_file(
+                "crates/sisuc/src/abi.rs",
+                'extern "C" fn f(x: i32) -> i32 {\n    x + 1\n}\n',
+            )
+            self.commit_file(
+                "crates/sisuc/src/abi.rs",
+                'extern "C" fn f(x: i32) -> i32 {\n    x + 2\n}\n',
+            )
+            self.assertTrue(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/abi.rs"]
+                )
+            )
+
+            self.commit_file(
+                "crates/sisuc/src/usig.rs",
+                "unsafe fn f(\n    a: [u8; 1],\n) -> i32 {\n    0\n}\n",
+            )
+            self.commit_file(
+                "crates/sisuc/src/usig.rs",
+                "unsafe fn f(\n    a: [u8; 2],\n) -> i32 {\n    0\n}\n",
+            )
+            self.assertTrue(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/usig.rs"]
+                )
+            )
+
+            self.commit_file(
+                "crates/sisuc/src/raw.rs",
+                'const DOC: &str = r#"\n1 unsafe fix\n"#;\n',
+            )
+            self.commit_file(
+                "crates/sisuc/src/raw.rs",
+                'const DOC: &str = r#"\n2 unsafe fix\n"#;\n',
+            )
+            self.assertFalse(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/raw.rs"]
+                )
+            )
+
+            self.commit_file(
+                "crates/sisuc/src/blk.rs",
+                "/*\n1 unsafe\n*/\nfn f() {}\n",
+            )
+            self.commit_file(
+                "crates/sisuc/src/blk.rs",
+                "/*\n2 unsafe\n*/\nfn f() {}\n",
+            )
+            self.assertFalse(
+                diff_brief.needs_rust_best_practices(
+                    self.repo, "HEAD~1", "HEAD", ["crates/sisuc/src/blk.rs"]
+                )
+            )
+
+            deep = "fn d() {\n" + "unsafe {\n" * 400 + "let x = 1;\n" + "}\n" * 400 + "}\n"
+            lines = diff_brief.unsafe_lines(deep)
+            self.assertIn(2, lines)
+            self.assertIn(402, lines)
+            self.assertNotIn(1, lines)
+
+    def test_rename_out_of_runtime_or_into_lib_rs_should_still_trigger_rust_skill(self) -> None:
+        prior = Path(self.repo) / "opus.md"
+        prior.write_text("Verdict: changes needed\n")
+        self.commit_file("crates/runtime/src/t.rs", "fn helper() {}\n")
+        subprocess.run(
+            [*self.git, "mv", "crates/runtime/src/t.rs", "moved.rs"], check=True, env=ENV
+        )
+        subprocess.run([*self.git, "commit", "-q", "-m", "move runtime"], check=True, env=ENV)
+        with mock.patch.object(diff_brief, "find_skill", return_value=prior):
+            self.assertIn("judge the Rust idiom", self.brief("HEAD~1..HEAD"))
+
+        self.commit_file("crates/moved/src/tmp.rs", "pub fn api() {}\n")
+        subprocess.run(
+            [*self.git, "mv", "crates/moved/src/tmp.rs", "crates/moved/src/lib.rs"],
+            check=True,
+            env=ENV,
+        )
+        subprocess.run([*self.git, "commit", "-q", "-m", "move to lib"], check=True, env=ENV)
+        with mock.patch.object(diff_brief, "find_skill", return_value=prior):
+            self.assertIn("judge the Rust idiom", self.brief("HEAD~1..HEAD"))
+
+    def test_a_build_note_should_appear_in_focus(self) -> None:
+        self.commit_file("scripts/tool.py", "x = 1\n")
+        note = "Prepare built no sisu binary: no compiler files changed."
+        text = self.brief("HEAD~1..HEAD", "--build-note", note)
+        self.assertIn(note, text.split("# Focus", 1)[1])
+        plan = Path(self.repo) / "plan.md"
+        plan.write_text("# Plan\n")
+        with self.assertRaises(SystemExit):
+            self.brief(str(plan), "--kind", "plan", "--build-note", note)
+
+    def test_a_diff_brief_should_use_absolute_script_paths_and_repo_flag(self) -> None:
+        text = self.brief("HEAD~2..HEAD")
+        repo_abs = Path(self.repo).resolve()
+        self.assertIn(f"python3 {repo_abs}/scripts/diag_diff.py", text)
+        self.assertIn(f"python3 {repo_abs}/scripts/golden_diff.py -C {repo_abs}", text)
+
+    def test_a_diff_brief_should_filter_irrelevant_standards_sections(self) -> None:
+        standards = (
+            "# Coding standards\n\nIntro.\n\n"
+            "## Reviewing\n\nReview rule.\n\n"
+            "## Tests\n\nTest rule.\n\n"
+            "## Specs and plans\n\n```gherkin\n## inside fence\n```\n\n"
+            "## Staging work across tasks\n\nStage rule.\n\n"
+            "## Code\n\nCode rule.\n\n"
+            "## Python\n\nPython rule.\n\n"
+            "## Performance\n\nPerf rule.\n\n"
+            "## Diagnostics\n\nDiag rule.\n\n"
+            "## Writing\n\nWriting rule.\n\n"
+            "## Files the compiler writes\n\nCompiler file rule.\n"
+        )
+        self.commit_file("CODING_STANDARDS.md", standards)
+        subprocess.run(
+            [*self.git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True, env=ENV
+        )
+        repo_abs = Path(self.repo).resolve()
+        placeholder = (
+            f"Omitted for this diff; run `git -C {repo_abs} show origin/main:CODING_STANDARDS.md` "
+            "for the full text."
+        )
+
+        self.commit_file("scripts/a.py", "x = 1\n")
+        self.brief("HEAD~1..HEAD")
+        py_copy = (self.run_dir / "CODING_STANDARDS.md").read_text()
+        for kept in (
+            "Review rule.",
+            "Test rule.",
+            "## inside fence",
+            "Code rule.",
+            "Python rule.",
+            "Writing rule.",
+        ):
+            self.assertIn(kept, py_copy)
+        for omitted in ("Stage rule.", "Perf rule.", "Diag rule.", "Compiler file rule."):
+            self.assertNotIn(omitted, py_copy)
+        self.assertEqual(py_copy.count(placeholder), 4)
+
+        self.commit_file("docs/guide.md", "doc\n")
+        self.brief("HEAD~1..HEAD")
+        doc_copy = (self.run_dir / "CODING_STANDARDS.md").read_text()
+        self.assertNotIn("Python rule.", doc_copy)
+        self.assertEqual(doc_copy.count(placeholder), 5)
+
+        self.commit_file("crates/sisuc/src/a.rs", "fn a() {}\n")
+        self.brief("HEAD~1..HEAD")
+        rs_copy = (self.run_dir / "CODING_STANDARDS.md").read_text()
+        for kept in ("Stage rule.", "Perf rule.", "Diag rule.", "Compiler file rule."):
+            self.assertIn(kept, rs_copy)
+        self.assertNotIn("Python rule.", rs_copy)
+        self.assertEqual(rs_copy.count(placeholder), 1)
+
+        for path in ("AGENTS.md", ".agents/skills/review-sisu/brief.md", "CODING_STANDARDS.md"):
+            with self.subTest(path=path):
+                self.commit_file(path, "updated\n")
+                self.brief("HEAD~1..HEAD")
+                self.assertEqual((self.run_dir / "CODING_STANDARDS.md").read_text(), standards)
+
+        plan = Path(self.repo) / "plan.md"
+        plan.write_text("# Plan\n")
+        self.brief(str(plan), "--kind", "plan")
+        self.assertEqual((self.run_dir / "CODING_STANDARDS.md").read_text(), standards)
+
+    def test_find_skill_should_search_all_harness_roots_in_order(self) -> None:
+        fake_home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, fake_home)
+        installed_dir = fake_home / "plugin-cache/beautiful-rust"
+        paths = [
+            installed_dir / "skills/rust-best-practices/SKILL.md",
+            fake_home / ".gemini/config/plugins/beautiful-rust/skills/rust-best-practices/SKILL.md",
+            fake_home / ".gemini/config/skills/rust-best-practices/SKILL.md",
+            fake_home / ".claude/skills/rust-best-practices/SKILL.md",
+            fake_home / ".agents/skills/rust-best-practices/SKILL.md",
+        ]
+        plugins_json = fake_home / ".claude/plugins/installed_plugins.json"
+        plugins_json.parent.mkdir(parents=True)
+        plugins_json.write_text(
+            json.dumps(
+                {
+                    "plugins": {
+                        "beautiful-rust@beautiful-rust": [{"installPath": str(installed_dir)}]
+                    }
+                }
+            )
+        )
+        with mock.patch.object(Path, "home", return_value=fake_home):
+            self.assertIsNone(
+                diff_brief.find_skill("rust-best-practices", "beautiful-rust@beautiful-rust")
+            )
+            for path in paths:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("skill\n")
+                self.assertEqual(
+                    diff_brief.find_skill("rust-best-practices", "beautiful-rust@beautiful-rust"),
+                    path,
+                )
+
+    def test_plugin_skill_should_return_none_for_malformed_installed_plugins_shapes(self) -> None:
+        fake_home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, fake_home)
+        plugins_json = fake_home / ".claude/plugins/installed_plugins.json"
+        plugins_json.parent.mkdir(parents=True)
+        for raw_payload in (
+            '{"plugins": []}',
+            '{"plugins": {"k": null}}',
+            '{"plugins": {"beautiful-rust@beautiful-rust": null}}',
+            '{"plugins": {"beautiful-rust@beautiful-rust": ["bad"]}}',
+            '{"plugins": {"beautiful-rust@beautiful-rust": [{"installPath": 123}]}}',
+            "[]",
+        ):
+            with self.subTest(payload=raw_payload):
+                plugins_json.write_text(raw_payload)
+                with mock.patch.object(Path, "home", return_value=fake_home):
+                    self.assertIsNone(
+                        diff_brief.plugin_skill(
+                            "rust-best-practices", "beautiful-rust@beautiful-rust"
+                        )
+                    )
 
     def test_a_missing_plan_should_fail_before_writing(self) -> None:
         with self.assertRaises(SystemExit):
@@ -610,13 +1084,14 @@ class RemovedTests(unittest.TestCase):
 
     def test_removed_tests_should_name_a_path_that_is_not_ascii_as_written(self) -> None:
         # git quotes such a path as "tests/\303\244.in" unless core.quotepath is off.
-        self.write({"tests/ä.in": "kept\ngone\n"})
+        self.write({"tests/ä.in": "kept\ngone\n", "crates/sisuc/tests/ä.rs": "fn t() {}\n"})
         base = self.commit("a umlaut")
         self.write({"tests/ä.in": "kept\n"})
+        (self.repo / "crates/sisuc/tests/ä.rs").unlink()
         head = self.commit("a umlaut edit")
         with mock.patch.dict(os.environ, ENV, clear=True):
             removed = diff_brief.removed_tests(self.repo, base, head)
-        self.assertEqual(removed, ["tests/ä.in:2: gone"])
+        self.assertEqual(removed, ["tests/ä.in:2: gone", "crates/sisuc/tests/ä.rs: deleted"])
 
     def test_a_diff_brief_should_list_removed_tests_and_prebuilt_sisu(self) -> None:
         run_dir = Path(tempfile.mkdtemp())

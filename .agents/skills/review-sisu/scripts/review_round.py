@@ -1,6 +1,6 @@
 """Do the fixed steps of one review round, so that a caller does not type them by hand.
 
-prepare fetches origin, builds sisu at both ends of a diff, writes the brief, writes
+prepare fetches origin, builds needed ends of a diff, writes the brief, writes
 agy-settings.json and records the checkout. verify records the checkout again, compares the
 records and checks that each report exists. A reviewer that wrote in the repository, or a report
 that is not there, makes verify fail.
@@ -81,6 +81,7 @@ import re
 import subprocess
 import sys
 from collections import Counter, defaultdict
+from enum import StrEnum
 from pathlib import Path
 
 SCRIPTS = ".agents/skills/review-sisu/scripts"
@@ -102,7 +103,32 @@ FINDING = re.compile(r"^### (\d+)\.(.*?)(?=^### |\Z)", re.MULTILINE | re.DOTALL)
 # A full SHA-1 or SHA-256 commit directory name under RUN/bin/.
 FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # User skill roots that agy reviewers read when following AGENTS.md or system skill lists.
-USER_SKILL_ROOTS = (".agents/skills", ".claude/skills", ".gemini/config/plugins")
+USER_SKILL_ROOTS = (
+    ".agents/skills",
+    ".claude/skills",
+    ".gemini/config/skills",
+    ".gemini/config/plugins",
+)
+
+
+class BuildTier(StrEnum):
+    """Which ends of a diff `prepare` builds `sisu` for."""
+
+    BOTH = "both"
+    HEAD = "head"
+    NONE = "none"
+
+
+BOTH_FILES = ("Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml")
+BOTH_DIRS = ("crates/", ".cargo/", "docs/diagnostics/")
+HEAD_DIRS = ("docs/", "site/")
+BUILD_NOTES = {
+    BuildTier.HEAD: "The compiler sources did not change, so use the head sisu as the base too.",
+    BuildTier.NONE: (
+        "Prepare built no sisu binary: the diff changes no compiler, Cargo, toolchain, doc, "
+        "site, or .sisu file."
+    ),
+}
 
 
 def git(repo: Path, *args: str) -> bytes:
@@ -314,18 +340,69 @@ def write_agy_settings(repo: Path, run: Path) -> None:
     )
 
 
+def build_tier(repo: Path, base: str, head: str) -> BuildTier:
+    """Return which ends of base..head need a `sisu` build: BOTH, HEAD, or NONE."""
+    changed = (
+        git(
+            repo,
+            "-c",
+            "core.quotepath=off",
+            "diff",
+            "--no-renames",
+            "--name-only",
+            base,
+            head,
+            "--",
+        )
+        .decode(errors="replace")
+        .splitlines()
+    )
+    if any(
+        path.startswith(BOTH_DIRS)
+        or path in BOTH_FILES
+        or path.endswith(tuple(f"/{name}" for name in BOTH_FILES))
+        for path in changed
+    ):
+        return BuildTier.BOTH
+    if any(path.startswith(HEAD_DIRS) or path.endswith(".sisu") for path in changed):
+        return BuildTier.HEAD
+    return BuildTier.NONE
+
+
 def prepare(repo: Path, run: Path, target: str, round_number: int, extra: list[str]) -> None:
-    """Build both ends of a diff, write the brief and agy settings, and record the checkout."""
+    """Build needed ends of a diff, write the brief and agy settings, and record the checkout."""
+    build_args: list[str] = []
     if ends := diff_ends(target):
         base, head = ends
-        subprocess.run(
-            ["bash", "-s", "--", repo, run, base, head],
-            input=script(repo, "build_sisu.sh"),
-            check=True,
-        )
+        tier = build_tier(repo, base, head)
+        if tier != BuildTier.NONE:
+            commits = [base, head] if tier == BuildTier.BOTH else [head]
+            subprocess.run(
+                ["bash", "-s", "--", repo, run, *commits],
+                input=script(repo, "build_sisu.sh"),
+                check=True,
+            )
+        if tier == BuildTier.HEAD and round_number > 1:
+            note = (
+                "The compiler sources did not change in this round, so the head sisu matches this "
+                "round's base."
+            )
+        else:
+            note = BUILD_NOTES.get(tier)
+        if note:
+            build_args = ["--build-note", note]
     brief = run / numbered("brief", round_number)
     subprocess.run(
-        ["python3", "-", repo, target, brief, *round_options(run, round_number), *extra],
+        [
+            "python3",
+            "-",
+            repo,
+            target,
+            brief,
+            *round_options(run, round_number),
+            *build_args,
+            *extra,
+        ],
         input=script(repo, "diff_brief.py"),
         check=True,
     )

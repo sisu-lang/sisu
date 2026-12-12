@@ -72,9 +72,7 @@ so the command fails in the same way. A `deny` rule gives the model an
 error, and the run goes on.
 
 The prompt tells the reviewer which commands to use in place of `grep`,
-`find`, `tar`, `cargo` and `make`. A script that runs git with no `-C`, such
-as `scripts/golden_diff.py`, fails in `RUN`. Run these scripts yourself, and
-put their output into `RUN`.
+`find`, `tar`, `cargo` and `make`.
 
 ## kiro-cli
 

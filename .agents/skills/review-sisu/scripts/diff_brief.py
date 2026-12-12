@@ -6,7 +6,8 @@ template change cannot slip past it. A git command that fails stops the script w
 a failure cannot read as an empty result.
 
 Usage: python3 diff_brief.py REPO TARGET OUT [--kind spec|plan|diff] [--doc PATH]... [--focus FILE]
-           [--mutation-log LOG]... [--coverage FILE] [--round N --prior REPORT... --rulings FILE]
+           [--mutation-log LOG]... [--coverage FILE] [--build-note TEXT]
+           [--round N --prior REPORT... --rulings FILE].
   REPO     the repository root that holds the target (a worktree is fine)
   TARGET   for a diff, BASE..HEAD, written into the brief as full SHAs so that a later commit or
            fetch cannot move it; for a spec or a plan, its path, copied to target-<round>.md next
@@ -39,6 +40,7 @@ the main checkout's gitignored docs/superpowers/ is not in a worktree.
 For a diff, Focus also lists each line the diff removes from the tests with no identical line
 added back, and each test file it deletes, and each sisu build in OUT's bin/<sha>/ that
 build_sisu.sh wrote.
+  --build-note  a note on which sisu binaries were built (passed by review_round.py).
   --round  the review round, 1 by default; a later round keeps the "# Re-review" section and
            needs --prior, the earlier reports, and --rulings, the caller's rulings on them
 The template comes from origin/main, so a branch that started before a change to the review
@@ -56,6 +58,7 @@ import re
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "brief.md"
@@ -66,21 +69,48 @@ KINDS = ("spec", "plan", "diff")
 FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
-def plugin_skill(plugin: str, skill: str) -> Path | None:
-    """Return the SKILL.md of an installed Claude Code plugin, at its installPath, or None."""
+def plugin_skill(skill: str, plugin: str | None = None) -> Path | None:
+    """Return the SKILL.md of `skill` in Claude Code's installed plugins, or None."""
     try:
         installed = json.loads((Path.home() / ".claude/plugins/installed_plugins.json").read_text())
-        return Path(installed["plugins"][plugin][0]["installPath"]) / "skills" / skill / "SKILL.md"
-    except (OSError, ValueError, KeyError, IndexError):
+    except (OSError, ValueError):
         return None
+    plugins = installed.get("plugins") if isinstance(installed, dict) else None
+    if not isinstance(plugins, dict):
+        return None
+    groups = [plugins[plugin]] if plugin and plugin in plugins else plugins.values()
+    for group in groups:
+        if not isinstance(group, list):
+            continue
+        for entry in group:
+            install_path = entry.get("installPath") if isinstance(entry, dict) else None
+            if not isinstance(install_path, str):
+                continue
+            candidate = Path(install_path) / "skills" / skill / "SKILL.md"
+            if candidate.exists():
+                return candidate
+    return None
 
 
-SKILLS: dict[str, Path | None] = {
-    "<test-audit SKILL.md path>": Path.home() / ".claude/skills/test-audit/SKILL.md",
-    "<codebase-design SKILL.md path>": Path.home() / ".agents/skills/codebase-design/SKILL.md",
-    "<rust-best-practices SKILL.md path>": plugin_skill(
-        "beautiful-rust@beautiful-rust", "rust-best-practices"
-    ),
+def find_skill(skill: str, plugin: str | None = None) -> Path | None:
+    """Return the first existing SKILL.md for `skill` across supported harnesses, or None."""
+    home = Path.home()
+    candidates = [
+        home / ".agents/skills" / skill / "SKILL.md",
+        home / ".claude/skills" / skill / "SKILL.md",
+        home / ".gemini/config/skills" / skill / "SKILL.md",
+        *sorted((home / ".gemini/config/plugins").glob(f"*/skills/{skill}/SKILL.md")),
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return plugin_skill(skill, plugin)
+
+
+SKILL_SPECS: dict[str, tuple[str, str | None]] = {
+    "<test-audit SKILL.md path>": ("test-audit", None),
+    "<codebase-design SKILL.md path>": ("codebase-design", None),
+    "<rust-best-practices SKILL.md path>": ("rust-best-practices", "beautiful-rust@beautiful-rust"),
 }
 
 
@@ -287,7 +317,16 @@ def removed_tests(repo: Path | str, base: str, head: str) -> list[str]:
     "path:line: text". Blank lines and comments are left out.
     """
     deleted = git(
-        repo, "diff", "--name-only", "--diff-filter=D", base, head, "--", *TESTS
+        repo,
+        "-c",
+        "core.quotepath=off",
+        "diff",
+        "--name-only",
+        "--diff-filter=D",
+        base,
+        head,
+        "--",
+        *TESTS,
     ).splitlines()
     # The same output under any user config: no quoted paths, external diff driver or text
     # conversion, and the `a/` and `b/` prefixes that the loop reads.
@@ -351,6 +390,646 @@ def drop_line(t: str, start: str) -> str:
     return re.sub(rf"- {re.escape(start)}.*?(?=\n- |\n\n)\n?", "", t, flags=re.DOTALL)
 
 
+ITEM_MODIFIERS = frozenset({"pub", "default", "const", "async", "unsafe", "safe", "extern"})
+ITEM_KEYWORDS = frozenset(
+    {"fn", "struct", "enum", "union", "trait", "impl", "mod", "use", "type", "static", "macro"}
+)
+SEMICOLON_ITEMS = frozenset({"use", "const", "static", "type"})
+ITEM_BOUNDARY_TOKENS = frozenset({"", ";", "{", "}", "]"})
+RUST_SCAN_TOKEN = re.compile(r'\n|"C(?:-unwind)?"|[A-Za-z_]\w*|->|[{}()\[\];:#!<>=]')
+HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+KEEP_ALL_STANDARDS_PATHS = ("CODING_STANDARDS.md", "AGENTS.md")
+KEEP_ALL_STANDARDS_PREFIXES = (".agents/skills/",)
+GENERAL_SECTIONS = frozenset({"Reviewing", "Tests", "Specs and plans", "Code", "Writing"})
+
+
+def is_crate_lib(path: str | None) -> bool:
+    """Tell whether `path` is `crates/<name>/src/lib.rs`."""
+    if path is None:
+        return False
+    parts = path.split("/")
+    return (
+        len(parts) == 4  # noqa: PLR2004  crates/<name>/src/lib.rs has four path segments
+        and parts[0] == "crates"
+        and bool(parts[1])
+        and parts[2:] == ["src", "lib.rs"]
+    )
+
+
+def _skip_block_comment(text: str, start: int) -> int:
+    """Return index after a nested `/* ... */` comment starting at `start`."""
+    depth = 1
+    i = start + 2
+    end = len(text)
+    while i < end and depth > 0:
+        pair = text[i : i + 2]
+        if pair == "/*":
+            depth += 1
+            i += 2
+        elif pair == "*/":
+            depth -= 1
+            i += 2
+        else:
+            i += 1
+    return i
+
+
+def _skip_raw_string(text: str, start: int, hashes: int) -> int:
+    """Return index after a raw string whose content starts at `start`."""
+    closing = '"' + "#" * hashes
+    pos = text.find(closing, start)
+    return len(text) if pos < 0 else pos + len(closing)
+
+
+def _skip_quoted(text: str, start: int, quote: str) -> int:
+    """Return index after a quoted string starting after `quote` at `start`."""
+    i = start
+    end = len(text)
+    while i < end:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+        elif ch == quote:
+            return i + 1
+        else:
+            i += 1
+    return end
+
+
+def _raw_string_prefix(text: str, i: int) -> tuple[int, int] | None:
+    """Return `(content_start, hashes)` if a raw string starts at `i`, or None."""
+    pos = i + 1 if text[i] in "bc" and text[i + 1 : i + 2] == "r" else i
+    if text[pos : pos + 1] != "r":
+        return None
+    if i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_"):
+        return None
+    j = pos + 1
+    while text[j : j + 1] == "#":
+        j += 1
+    if text[j : j + 1] != '"':
+        return None
+    return j + 1, j - pos - 1
+
+
+def _char_literal_end(text: str, i: int) -> int | None:
+    """Return index after a char or byte literal at `i`, leaving lifetimes untouched."""
+    pos = i + 1 if text[i : i + 2] == "b'" else i
+    if text[pos : pos + 1] != "'":
+        return None
+    if text[pos + 1 : pos + 2] == "\\":
+        j = pos + 2
+        if text[j : j + 2] == "u{":
+            close = text.find("'", j + 2)
+            return close + 1 if close >= 0 and "\n" not in text[j:close] else None
+        return pos + 4 if text[pos + 3 : pos + 4] == "'" else None
+    if text[pos + 1 : pos + 2] not in ("", "'", "\n") and text[pos + 2 : pos + 3] == "'":
+        return pos + 3
+    return None
+
+
+def strip_rust_preserving_lines(text: str) -> str:
+    """Replace Rust comments and literals with spaces, keeping newlines and C ABI names."""
+    out: list[str] = []
+    i = 0
+    end = len(text)
+    while i < end:
+        nxt: int | None = None
+        if text[i : i + 2] == "//":
+            nl = text.find("\n", i + 2)
+            nxt = end if nl < 0 else nl
+        elif text[i : i + 2] == "/*":
+            nxt = _skip_block_comment(text, i)
+        elif raw := _raw_string_prefix(text, i):
+            nxt = _skip_raw_string(text, *raw)
+        elif text[i] == '"' or text[i : i + 2] in ('b"', 'c"'):
+            start = i + 1 if text[i] == '"' else i + 2
+            nxt = _skip_quoted(text, start, '"')
+            if text[i:nxt] in ('"C"', '"C-unwind"'):
+                out.append(text[i:nxt])
+                i = nxt
+                continue
+        else:
+            nxt = _char_literal_end(text, i)
+        if nxt is None:
+            out.append(text[i])
+            i += 1
+            continue
+        span = text[i:nxt]
+        out.append("\n".join(" " * len(part) for part in span.split("\n")))
+        i = nxt
+    return "".join(out)
+
+
+@dataclass
+class _ScopeScan:
+    """Parser state for finding risky Rust items and `unsafe` brace scopes."""
+
+    crate_lib: bool = False
+    unsafe_only: bool = False
+    brace_depth: int = 0
+    paren_depth: int = 0
+    bracket_depth: int = 0
+    lineno: int = 1
+    prev_tok: str = ""
+    attr_mode: str = ""
+    attr_bracket_depth: int = 0
+    attr_start: int | None = None
+    attr_derive_error: bool = False
+    attr_unsafe: bool = False
+    in_derive: bool = False
+    derive_paren_depth: int = 0
+    pending_bang: bool = False
+    closed_pub_vis: bool = False
+    in_pub_vis: bool = False
+    pub_vis_paren_depth: int = 0
+    pub_pending: bool = False
+    item_start: int | None = None
+    item_brace_depth: int = 0
+    item_kind: str = ""
+    item_risky: bool = False
+    item_after_sig: bool = False
+    in_impl: bool = False
+    unsafe_line: int | None = None
+    scope_stack: list[tuple[int, int]] = field(default_factory=list)
+    ranges: list[tuple[int, int]] = field(default_factory=list)
+
+    def at_sig(self) -> bool:
+        """Tell whether the scanner is outside parentheses and square brackets."""
+        return self.paren_depth == 0 and self.bracket_depth == 0
+
+    def _reset_item(self) -> None:
+        self.pub_pending = False
+        self.item_start = None
+        self.item_kind = ""
+        self.item_risky = False
+        self.item_after_sig = False
+        self.in_impl = False
+
+    def _clear_attrs(self) -> None:
+        self.attr_start = None
+        self.attr_derive_error = False
+        self.attr_unsafe = False
+
+    def _record_line(self) -> None:
+        if not self.scope_stack:
+            self.ranges.append((self.lineno, self.lineno))
+
+    def _step_attr_paren(self, tok: str) -> None:
+        if tok == "(":
+            if (
+                self.attr_mode == "outer"
+                and self.prev_tok == "derive"
+                and self.bracket_depth == self.attr_bracket_depth
+                and self.paren_depth == 0
+            ):
+                self.in_derive = True
+                self.derive_paren_depth = 1
+            self.paren_depth += 1
+            return
+        self.paren_depth = max(0, self.paren_depth - 1)
+        if self.in_derive and self.paren_depth < self.derive_paren_depth:
+            self.in_derive = False
+
+    def _step_attr(self, tok: str) -> None:
+        if tok == "[":
+            self.bracket_depth += 1
+        elif tok == "]":
+            self.bracket_depth = max(0, self.bracket_depth - 1)
+            if self.bracket_depth < self.attr_bracket_depth:
+                self.attr_mode = ""
+                self.in_derive = False
+        elif tok in ("{", "}"):
+            self.brace_depth = max(0, self.brace_depth + (1 if tok == "{" else -1))
+        elif tok in ("(", ")"):
+            self._step_attr_paren(tok)
+        elif self.attr_mode == "outer":
+            if self.in_derive and tok == "Error" and not self.unsafe_only:
+                self.attr_derive_error = True
+            elif (
+                tok == "unsafe"
+                and self.prev_tok == "["
+                and self.bracket_depth == self.attr_bracket_depth
+            ):
+                self.attr_unsafe = True
+
+    def _step_brace(self, tok: str) -> None:
+        if tok == "{":
+            self.brace_depth += 1
+            if self.prev_tok == "unsafe" and self.unsafe_line is not None:
+                start = (
+                    self.item_start
+                    if self.item_start is not None and self.at_sig()
+                    else self.unsafe_line
+                )
+                if not self.scope_stack:
+                    self.scope_stack.append((self.brace_depth, start))
+                if self.at_sig():
+                    self._reset_item()
+                    self._clear_attrs()
+            elif (
+                self.at_sig()
+                and self.item_start is not None
+                and self.item_kind not in SEMICOLON_ITEMS
+            ):
+                if self.item_risky and not self.scope_stack:
+                    self.scope_stack.append((self.brace_depth, self.item_start))
+                self._reset_item()
+                self._clear_attrs()
+            return
+        if self.scope_stack and self.scope_stack[-1][0] == self.brace_depth:
+            _, start = self.scope_stack.pop()
+            self.ranges.append((start, self.lineno))
+        self.brace_depth = max(0, self.brace_depth - 1)
+        if self.item_start is not None and self.brace_depth < self.item_brace_depth:
+            self._reset_item()
+        if self.at_sig() and self.item_start is None:
+            self._clear_attrs()
+
+    def _step_nested(self, tok: str) -> None:
+        if tok == "(":
+            self.paren_depth += 1
+        elif tok == ")":
+            self.paren_depth = max(0, self.paren_depth - 1)
+            if self.in_pub_vis and self.paren_depth < self.pub_vis_paren_depth:
+                self.in_pub_vis = False
+                self.closed_pub_vis = True
+        elif tok == "[":
+            self.bracket_depth += 1
+        elif tok == "]":
+            self.bracket_depth = max(0, self.bracket_depth - 1)
+        elif tok == "unsafe" and self.prev_tok != "#":
+            self.unsafe_line = self.lineno
+            self._record_line()
+        elif tok in ('"C"', '"C-unwind"') and self.prev_tok == "extern" and not self.unsafe_only:
+            self._record_line()
+
+    def _step_item_keyword(self, tok: str) -> None:
+        if tok in ("extern", "const"):
+            if not self.item_kind:
+                self.item_kind = tok
+        elif not self.item_kind or self.item_kind in ("const", "extern"):
+            self.item_kind = tok
+            if tok == "impl":
+                self.in_impl = True
+            if tok in ("struct", "enum") and self.attr_derive_error and not self.unsafe_only:
+                self.item_risky = True
+
+    def _step_item_header(self, tok: str) -> None:
+        if tok == "unsafe" and self.prev_tok != "#":
+            self.unsafe_line = self.lineno
+            if not self.item_after_sig:
+                self.item_risky = True
+            else:
+                self._record_line()
+        elif tok in ('"C"', '"C-unwind"') and self.prev_tok == "extern" and not self.unsafe_only:
+            if not self.item_after_sig or self.item_kind == "type":
+                self.item_risky = True
+            else:
+                self._record_line()
+        elif tok in ("extern", "const") or (tok in ITEM_KEYWORDS and self.prev_tok != "#"):
+            self._step_item_keyword(tok)
+        elif tok in ("->", "=", "where"):
+            self.item_after_sig = True
+        elif not self.unsafe_only and (
+            (self.prev_tok in ("struct", "enum") and tok.endswith("Error"))
+            or (self.in_impl and tok == "for" and self.prev_tok == "Error")
+        ):
+            self.item_risky = True
+
+    def _step_pub_pending(self, tok: str) -> bool:
+        self.pub_pending = False
+        if tok == "(":
+            self.in_pub_vis = True
+            self.pub_vis_paren_depth = 1
+            self.paren_depth += 1
+            return True
+        if tok in ITEM_MODIFIERS or tok in ITEM_KEYWORDS:
+            if self.crate_lib and not self.unsafe_only:
+                self.item_risky = True
+            return False
+        self._reset_item()
+        self._clear_attrs()
+        return False
+
+    def _step_semicolon(self) -> None:
+        if (
+            self.item_start is not None
+            and self.brace_depth == self.item_brace_depth
+            and self.item_risky
+            and not self.scope_stack
+        ):
+            self.ranges.append((self.item_start, self.lineno))
+        self._reset_item()
+        self._clear_attrs()
+        self.closed_pub_vis = False
+
+    def _start_item(self, tok: str) -> bool:
+        at_boundary = self.prev_tok in ITEM_BOUNDARY_TOKENS or self.closed_pub_vis
+        self.closed_pub_vis = False
+        if not (at_boundary and (tok in ITEM_MODIFIERS or tok in ITEM_KEYWORDS)):
+            self._clear_attrs()
+            self._record_inline_risk(tok)
+            return False
+        self.item_start = self.attr_start if self.attr_start is not None else self.lineno
+        self.item_brace_depth = self.brace_depth
+        self.attr_start = None
+        if self.attr_unsafe:
+            self.item_risky = True
+        if tok == "pub":
+            self.pub_pending = True
+            return False
+        return True
+
+    def _record_inline_risk(self, tok: str) -> None:
+        if tok == "unsafe" and self.prev_tok != "#":
+            self.unsafe_line = self.lineno
+            self._record_line()
+        elif tok in ('"C"', '"C-unwind"') and self.prev_tok == "extern" and not self.unsafe_only:
+            self._record_line()
+
+    def _step_sig(self, tok: str) -> None:
+        if self.pub_pending and self._step_pub_pending(tok):
+            return
+        if tok in ("(", "["):
+            if tok == "(":
+                self.paren_depth += 1
+            else:
+                self.bracket_depth += 1
+            self.closed_pub_vis = False
+            return
+        if tok == ";":
+            self._step_semicolon()
+            return
+        if tok in ("#", "!") and (tok == "#" or self.prev_tok == "#"):
+            self.pending_bang = tok == "!"
+            return
+        self.pending_bang = False
+        if self.item_start is None:
+            if not self._start_item(tok):
+                return
+        else:
+            self.closed_pub_vis = False
+        if self.brace_depth == self.item_brace_depth:
+            self._step_item_header(tok)
+
+    def step(self, tok: str) -> None:
+        """Advance scanner state by one token `tok`."""
+        if tok == "\n":
+            self.lineno += 1
+            return
+        if self.attr_mode:
+            self._step_attr(tok)
+        elif tok in ("{", "}"):
+            self._step_brace(tok)
+        elif tok == "[" and self.at_sig() and (self.prev_tok == "#" or self.pending_bang):
+            self.attr_mode = "inner" if self.pending_bang else "outer"
+            self.attr_bracket_depth = 1
+            if self.attr_mode == "outer" and self.attr_start is None:
+                self.attr_start = self.lineno
+                self.attr_derive_error = False
+                self.attr_unsafe = False
+            self.bracket_depth += 1
+            self.pending_bang = False
+        elif not self.at_sig():
+            self._step_nested(tok)
+        else:
+            self._step_sig(tok)
+        self.prev_tok = tok
+
+
+def _has_risky_keyword(text: str, *, crate_lib: bool, unsafe_only: bool) -> bool:
+    """Return whether `text` contains any keyword that could start a risky scope."""
+    if "unsafe" in text:
+        return True
+    if unsafe_only:
+        return False
+    return "extern" in text or "Error" in text or (crate_lib and "pub" in text)
+
+
+def _rust_scope_lines(text: str, *, crate_lib: bool = False, unsafe_only: bool = False) -> set[int]:
+    """Return 1-based line numbers inside risky Rust items or `unsafe` blocks."""
+    cleaned = strip_rust_preserving_lines(text)
+    if not _has_risky_keyword(cleaned, crate_lib=crate_lib, unsafe_only=unsafe_only):
+        return set()
+    scan = _ScopeScan(crate_lib=crate_lib, unsafe_only=unsafe_only)
+    for match in RUST_SCAN_TOKEN.finditer(cleaned):
+        scan.step(match.group(0))
+    scan.ranges.extend((start, scan.lineno) for _, start in scan.scope_stack)
+    if scan.item_start is not None and scan.item_risky and not scan.scope_stack:
+        scan.ranges.append((scan.item_start, scan.lineno))
+    if not scan.ranges:
+        return set()
+    scan.ranges.sort()
+    covered: set[int] = set()
+    last_end = 0
+    for start, end in scan.ranges:
+        lo = max(start, last_end + 1)
+        if lo <= end:
+            covered.update(range(lo, end + 1))
+            last_end = end
+    return covered
+
+
+def unsafe_lines(text: str) -> set[int]:
+    """Return 1-based line numbers inside `unsafe` blocks or `unsafe` item bodies in `text`."""
+    return _rust_scope_lines(text, unsafe_only=True)
+
+
+def file_scope_lines(
+    repo: Path | str,
+    rev: str,
+    path: str | None,
+    cache: dict[tuple[str, str], set[int]],
+    *,
+    unsafe_only: bool = False,
+) -> set[int]:
+    """Return cached risky Rust scope lines for `path` at `rev`."""
+    if path is None:
+        return set()
+    key = (rev, path)
+    if key not in cache:
+        exists = (
+            run_git(
+                repo, "rev-parse", "--verify", "--quiet", f"{rev}:{path}", answers=(0, 1)
+            ).returncode
+            == 0
+        )
+        if exists:
+            raw = run_git(repo, "show", f"{rev}:{path}").stdout.decode(errors="replace")
+            crate_lib = is_crate_lib(path)
+            needed = _has_risky_keyword(raw, crate_lib=crate_lib, unsafe_only=unsafe_only)
+            cache[key] = (
+                _rust_scope_lines(raw, crate_lib=crate_lib, unsafe_only=unsafe_only)
+                if needed
+                else set()
+            )
+        else:
+            cache[key] = set()
+    return cache[key]
+
+
+def file_unsafe_lines(
+    repo: Path | str, rev: str, path: str | None, cache: dict[tuple[str, str], set[int]]
+) -> set[int]:
+    """Return cached `unsafe_lines` for `path` at `rev`, or an empty set when absent."""
+    return file_scope_lines(repo, rev, path, cache, unsafe_only=True)
+
+
+def _hunk_hits_risky(
+    repo: Path | str,
+    base: str,
+    head: str,
+    hunk: tuple[str | None, int, int, str | None, int, int],
+    cache: dict[tuple[str, str], set[int]],
+) -> bool:
+    """Tell whether `hunk`'s old or new lines fall inside a risky Rust item or block."""
+    old_path, old_start, old_count, new_path, new_start, new_count = hunk
+    if new_path is not None and new_count > 0:
+        head_scope = file_scope_lines(repo, head, new_path, cache)
+        if any(line in head_scope for line in range(new_start, new_start + new_count)):
+            return True
+    if old_path is not None and old_count > 0:
+        base_scope = file_scope_lines(repo, base, old_path, cache)
+        if any(line in base_scope for line in range(old_start, old_start + old_count)):
+            return True
+    return False
+
+
+def _diff_path(line: str, prefix: str) -> str | None:
+    """Return the path from a `--- a/...` or `+++ b/...` diff header, or None for `/dev/null`."""
+    rest = line[4:].removesuffix("\t")
+    if rest == "/dev/null":
+        return None
+    return rest.removeprefix(prefix)
+
+
+def needs_rust_best_practices(
+    repo: Path | str, base: str, head: str, changed_files: list[str]
+) -> bool:
+    """Tell whether `base..head` touches unsafe, extern C, runtime, Cargo, lib.rs pub, or Error."""
+    if any(
+        path.startswith("crates/runtime/") or path == "Cargo.toml" or path.endswith("/Cargo.toml")
+        for path in changed_files
+    ):
+        return True
+    if not any(path.endswith(".rs") for path in changed_files):
+        return False
+    diff = git(
+        repo,
+        "-c",
+        "core.quotepath=off",
+        "diff",
+        "--no-renames",
+        "--unified=0",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        base,
+        head,
+        "--",
+        "*.rs",
+    )
+    old_path: str | None = None
+    new_path: str | None = None
+    cache: dict[tuple[str, str], set[int]] = {}
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            old_path = new_path = None
+        elif line.startswith("--- "):
+            old_path = _diff_path(line, "a/")
+        elif line.startswith("+++ "):
+            new_path = _diff_path(line, "b/")
+        elif match := HUNK_HEADER.match(line):
+            hunk = (
+                old_path,
+                int(match.group(1)),
+                int(match.group(2) or 1),
+                new_path,
+                int(match.group(3)),
+                int(match.group(4) or 1),
+            )
+            if _hunk_hits_risky(repo, base, head, hunk, cache):
+                return True
+    return False
+
+
+def is_rust_change(changed_files: list[str]) -> bool:
+    """Tell whether `changed_files` touches Rust code or Cargo manifests."""
+    return any(
+        f.endswith((".rs", "/Cargo.toml", "/Cargo.lock", "/build.rs"))
+        or f in ("Cargo.toml", "Cargo.lock", "build.rs")
+        for f in changed_files
+    )
+
+
+def section_applies(heading: str, changed_files: list[str]) -> bool:
+    """Tell whether section `heading` of CODING_STANDARDS.md applies to `changed_files`."""
+    if heading in GENERAL_SECTIONS:
+        return True
+    has_rust = is_rust_change(changed_files)
+    if heading in ("Staging work across tasks", "Files the compiler writes"):
+        return has_rust
+    if heading == "Python":
+        return any(
+            f.endswith(".py") or f in ("ruff.toml", "pyrefly.toml", "pyproject.toml", "prek.toml")
+            for f in changed_files
+        )
+    if heading == "Performance":
+        return has_rust or any(
+            f.startswith("bench/") or f == "scripts/scaling.py" for f in changed_files
+        )
+    if heading == "Diagnostics":
+        return has_rust or any(
+            f.startswith(
+                (
+                    "docs/diagnostics/",
+                    "site/programs/diagnostics/",
+                    "site/programs/explanations/",
+                    "crates/sisuc/tests/diagnostics/",
+                )
+            )
+            or f.endswith((".err", ".json"))
+            for f in changed_files
+        )
+    return True
+
+
+def filter_standards(raw: bytes, repo: Path, changed_files: list[str]) -> bytes:
+    """Return `raw` with domain-irrelevant sections replaced by an `origin/main` git command."""
+    if any(
+        f in KEEP_ALL_STANDARDS_PATHS or f.startswith(KEEP_ALL_STANDARDS_PREFIXES)
+        for f in changed_files
+    ):
+        return raw
+    text = raw.decode("utf-8", errors="surrogateescape")
+    preamble: list[str] = []
+    sections: list[tuple[str, str, list[str]]] = []
+    in_fence = False
+    for line in text.splitlines(keepends=True):
+        if line.lstrip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("## "):
+            sections.append((line, line[3:].strip(), []))
+        elif sections:
+            sections[-1][2].append(line)
+        else:
+            preamble.append(line)
+    if not sections:
+        return raw
+    full_cmd = f"git -C {repo} show origin/main:{STANDARDS}"
+    parts = ["".join(preamble)]
+    for idx, (heading_line, name, body) in enumerate(sections):
+        parts.append(heading_line)
+        if section_applies(name, changed_files):
+            parts.append("".join(body))
+        else:
+            suffix = "\n" if idx == len(sections) - 1 else "\n\n"
+            parts.append(f"\nOmitted for this diff; run `{full_cmd}` for the full text.{suffix}")
+    return "".join(parts).encode("utf-8", errors="surrogateescape")
+
+
 def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch for each option, a statement for each step, and each step reads what the step before it set
     """Write the brief that the command line asks for, and print its path."""
     p = argparse.ArgumentParser()
@@ -363,6 +1042,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     p.add_argument("--mutation-log", action="append", default=[])
     p.add_argument("--coverage")
     p.add_argument("--memory-safety-log")
+    p.add_argument("--build-note")
     p.add_argument("--round", type=int, default=1)
     p.add_argument("--prior", action="append", default=[])
     p.add_argument("--rulings")
@@ -370,8 +1050,11 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     repo, out = Path(a.repo).resolve(), Path(a.out).resolve()
     if a.round > 1 and not (a.prior and a.rulings):
         sys.exit("diff_brief: a round after the first needs --prior and --rulings")
-    if a.kind != "diff" and (a.mutation_log or a.coverage or a.memory_safety_log):
-        sys.exit("diff_brief: --mutation-log, --coverage and --memory-safety-log are for a diff")
+    if a.kind != "diff" and (a.mutation_log or a.coverage or a.memory_safety_log or a.build_note):
+        sys.exit(
+            "diff_brief: --mutation-log, --coverage, --memory-safety-log and --build-note "
+            "are for a diff"
+        )
     for path in [
         *a.mutation_log,
         a.coverage,
@@ -384,6 +1067,8 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
             sys.exit(f"diff_brief: no file at {Path(path).resolve()}")
 
     rules = main_standards(repo)
+    changed_files: list[str] = []
+    shas: list[str] = []
     focus_lines = []
     if a.kind == "diff":
         base, _, head = a.target.partition("..")
@@ -391,6 +1076,17 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
         if not all(shas):
             sys.exit(f"diff_brief: {a.target} is not a range of two commits in {repo}")
         target = "..".join(shas)
+        changed_files = git(
+            repo,
+            "-c",
+            "core.quotepath=off",
+            "diff",
+            "--no-renames",
+            "--name-only",
+            shas[0],
+            shas[1],
+            "--",
+        ).splitlines()
         for mutation_log in a.mutation_log:
             log = Path(mutation_log).resolve()
             if why := log_mismatch(log, repo, shas[0], shas[1], earlier=a.round > 1):
@@ -466,13 +1162,15 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
         )
         if builds:
             focus_lines.append(
-                "Prebuilt sisu, one for each commit:\n"
+                "Prebuilt sisu:\n"
                 + "\n".join(
                     f"- {b.parent.name[:8]} "
                     f"{git(repo, 'log', '-1', '--format=%s', b.parent.name)}: {b}"
                     for b in builds
                 )
             )
+        if a.build_note:
+            focus_lines.append(a.build_note)
     else:
         target = out.parent / f"target-{a.round}{Path(a.target).suffix}"
 
@@ -499,11 +1197,16 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     if a.kind != "diff":
         t = drop_line(t, "For a diff,")
     # A departure from the Rust idiom is a nit, and a later round accepts no nit.
-    if a.kind != "diff" or a.round > 1:
+    if (
+        a.kind != "diff"
+        or a.round > 1
+        or not needs_rust_best_practices(repo, shas[0], shas[1], changed_files)
+    ):
         t = drop_line(t, "`<rust-best-practices SKILL.md path>`")
-    for slot, path in SKILLS.items():
+    for slot, spec in SKILL_SPECS.items():
         if slot not in t:
             continue
+        path = find_skill(*spec)
         if path and path.exists():
             t = t.replace(slot, str(path))
         else:
@@ -542,7 +1245,8 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     if a.kind != "diff":
         shutil.copyfile(a.target, target)
     if rules is not None:
-        rules_path.write_bytes(rules)
+        written_rules = filter_standards(rules, repo, changed_files) if a.kind == "diff" else rules
+        rules_path.write_bytes(written_rules)
     out.write_text(t.replace(focus_slot, focus))
     print(out)
 
