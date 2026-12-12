@@ -1,0 +1,8 @@
+error[E0155]: a conformance cannot name an associated type in `I<U.Item>`
+  --> E0155-listed-associated.sisu:12:22
+   |
+12 | struct Node<U: Has>: I<U.Item> {
+   |                      ^^^^^^^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0155

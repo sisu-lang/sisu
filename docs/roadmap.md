@@ -1448,9 +1448,9 @@ These do not make code nicer to write, so they wait:
   calls such as `sisu_alloc` and `sisu_free`. The reference-count helpers
   (`@sisu_rc.*`) are already generated into each program, so LLVM inlines
   them today. On the binary_trees benchmark with glibc, a direct call to
-  `malloc` ran no faster than `sisu_alloc`. With mimalloc, `sisu_alloc` and
-  `sisu_free` take 20% of the program's instructions, and no direct call has
-  been timed ([Benchmarks](benchmarks.md)), so time one before building this.
+  `malloc` ran no faster than `sisu_alloc`. With mimalloc, replacing `sisu_alloc`
+  and `sisu_free` with direct `mi_malloc` and `mi_free` calls cut instructions
+  by 31.8% and pinned wall time by 21.3% ([Benchmarks](benchmarks.md)).
 
   Bitcode ties two LLVM versions together. LLVM reads bitcode written by
   older releases, not newer ones, so `sisu`'s LLVM must read what the pinned

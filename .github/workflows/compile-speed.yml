@@ -1,12 +1,15 @@
 name: Compile speed
 
 # This job runs the agreement check of `make compile-speed` and the scaling sweep of
-# `make scaling`. It fails on a superlinear case with no row in `scripts/scaling.py`, on a row
-# that looks fixed, and on a check that fails. It never fails on a measured time: callgrind counts
-# do not depend on the load of the runner. They also change a little with the file paths and the C
-# library. So on another machine, such as the runner of this job, a ratio near a number of the
-# rule can fall on the other side. Each script has a total time bound (300 and 3600 seconds). It
-# stops with exit code 1 when it runs over, as a guard against a hang. GitHub mails a failed
+# `make scaling`. It also runs the footprint ratchet of `make footprint` and the `-O2`
+# bounds-check report of `scripts/rc-calls.sh --bounds`. The job fails on a superlinear case with
+# no row in `scripts/scaling.py`, or on a row that looks fixed. A footprint regression or a failed
+# check also fails the job. It never fails on a measured time: callgrind counts, stripped binary
+# size, and peak RSS do not depend on runner CPU speed. Callgrind counts change a little with the
+# paths and the C library. So on another machine, such as the runner of this job, a ratio near
+# a number of the rule can fall on the other side. Each Python script has a total time bound
+# (300, 3600, and 300 seconds). The bounds-check step has a 5-minute timeout. These limits guard
+# against a hang. A Python script that runs over stops with exit code 1. GitHub mails a failed
 # scheduled run to the user who last changed the `cron` line, when that user has Actions
 # notifications on.
 
@@ -31,7 +34,7 @@ jobs:
   compile-speed:
     name: Check the compile-speed inputs and sweep the scaling
     runs-on: ubuntu-26.04
-    timeout-minutes: 80
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,21 +46,48 @@ jobs:
           go-version: stable
           cache: false
       - run: sudo apt-get update && sudo apt-get install --yes valgrind
-      - run: cargo build --release --locked -p sisuc -p sisu-runtime-mimalloc
+      - id: build
+        run: cargo build --release --locked -p sisuc -p sisu-runtime-mimalloc -p sisu-runtime-system
       - id: check
         run: python3 scripts/compile_speed.py --check-only --time-bound 300
       # A failed check does not skip the sweep. On the runner, a full sweep took 24 to more than
       # 30 minutes in November 2026, so the bound is 60 minutes.
       - if: success() || steps.check.outcome == 'failure'
         run: python3 scripts/scaling.py --time-bound 3600
+      - name: Check footprint ratchet
+        if: (success() || failure()) && steps.build.outcome == 'success'
+        run: python3 scripts/footprint_gate.py --sisu target/release/sisu --time-bound 300
+      - name: Count surviving -O2 bounds checks
+        if: (success() || failure()) && steps.build.outcome == 'success'
+        timeout-minutes: 5
+        run: |
+          scripts/rc-calls.sh --bounds target/release/sisu > target/bounds-report.tmp && mv target/bounds-report.tmp target/bounds-report.txt
+          cat target/bounds-report.txt
       - name: Summary
         if: always()
         run: |
-          if [ -f target/scaling/table.md ]; then
-            cat target/scaling/table.md
-          else
-            echo "The sweep wrote no table."
-          fi >> "$GITHUB_STEP_SUMMARY"
+          {
+            if [ -f target/scaling/table.md ]; then
+              cat target/scaling/table.md
+            else
+              echo "The sweep wrote no table."
+            fi
+            echo ""
+            if [ -f target/footprint/table.md ]; then
+              cat target/footprint/table.md
+            else
+              echo "The footprint ratchet did not finish."
+            fi
+            echo ""
+            if [ -f target/bounds-report.txt ]; then
+              echo "### Bounds-check report (-O2)"
+              echo '```'
+              cat target/bounds-report.txt
+              echo '```'
+            else
+              echo "The bounds-check report did not finish."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

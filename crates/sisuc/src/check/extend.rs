@@ -86,7 +86,7 @@ impl<'a> Checker<'_> {
         let interface = (extend.interface.as_ref()).map(|ty| {
             let bound = self.bound(ty, target)?;
             // The block's parameters could not be found from the receiver (see `extend_target`).
-            if bound.args.get().iter().any(|arg| arg.has_assoc()) {
+            if bound.args.has_assoc() {
                 self.cannot_extend_assoc(ty);
                 return None;
             }
@@ -159,7 +159,7 @@ impl<'a> Checker<'_> {
             }
             declared.push((method, receiver));
         }
-        self.body.set_type_params(&[]);
+        self.body.clear_type_params();
         self.body.self_type = SelfType::Absent;
         self.body.assoc = std::rc::Rc::default();
         if let (Some(target), Some(holder)) = (usable, holder) {

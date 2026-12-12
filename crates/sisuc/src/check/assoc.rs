@@ -264,6 +264,16 @@ impl Checker<'_> {
         });
     }
 
+    /// Reports that the written type `ty`, a listed conformance, names an associated type in an
+    /// interface argument.
+    pub(super) fn cannot_conform_assoc(&mut self, ty: &ast::TypeExpr) {
+        self.error(DiagnosticKind::CannotExtend {
+            written: ty.to_string(),
+            at: ty.bare,
+            form: CannotExtendForm::ListedAssociated,
+        });
+    }
+
     /// The type `base.name`, written as `ty`: the associated type `name` of the type parameter or
     /// associated type `base` names, through the one interface of its bounds that declares it.
     /// `None`, reported, for a base that is no type parameter, a base with no such associated

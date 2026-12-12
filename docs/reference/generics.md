@@ -672,6 +672,7 @@ fn main() {
 - A class prints its name and its type arguments, never its fields. A class with a `to_string` method prints the text of that method.
 - An enum that writes `to_string` prints its own text.
 - `to_string()` is a method of every type except `never`. It gives the text that `print` writes, as a `string`.
+- On a class or struct with a field named `to_string`, a direct `.to_string()` call names the field unless a conformance writes `to_string`. With no covering conformance, the call reports [E0058](../diagnostics/E0058.md). When a conformance writes `to_string` but its bounds fail, the call reports [E0154](../diagnostics/E0154.md). `print`, an interpolation, a `Display` bound and `any Display` still use the generated text.
 - A method named `to_string` must be `fn to_string(self) -> string`.
 - When the bounds of a written `to_string` do not hold for the receiver, the generated one answers. An example is `extend<T: Eq> Box<T>` and a `Box<Node>`. For any other method, bounds that fail are an error.
 

@@ -180,6 +180,10 @@ struct Sa {
     n: i64
 }
 type Am = Sa
+struct Sgp<A, B> {
+    b: B
+}
+type Sgpa<A, B> = Sgp<A, B>
 struct Sxs {
     n: i64
     xs: [i64]
@@ -411,6 +415,13 @@ fn sb() {
 extend Eb: Nope {}
 type Ae = Sa
 extend Ae {}
+struct BadPr: Source {
+    type Elem = Missing
+    fn first(self) -> Missing { loop {} }
+}
+fn bad_pr(x: BadPr?) {
+    let _a = [hput(true), x]
+}
 fn failed<U: Missing, V>(u: U, v: V, c: bool, d: bool, k: i64, n: any Named, p: any Pet, op: (any Pet)?, ob: Bx?, st: St) {
     let mut mq: (any Pet)? = op
     {stmt}
@@ -483,6 +494,9 @@ OP.Some(p, p)
 Option.Some(n: p)
 Bqa(v: p, w: 1)
 Bqa<Fox>(1)
+Sgpa(b: sm().get())
+Sgpa(b: p, w: 1)
+Sgpa<Fox, Fox>(1)
 # A variant of an enum through an alias that holds an optional, bare and under a call that waits.
 Bva.E
 Bva.B(v: None)
@@ -639,6 +653,8 @@ let _a = Hb(a: hput($))
 let mut _a = opr(); _a = hput($)
 w: loop { let _a = [hput(if c { break w } else { $ }), opr()]; break }
 for _i in [1] { let _a = [opr(), hput(if c { continue } else { $ })] }
+let mut _hx = None; let mut _hy = None; _hx = hput({ _hy = hput($); true }); _hx = opr(); _hy = opr()
+let mut _hx = None; let mut _hy = None; _hx = hput({ _hy = hput($); true }); _hy = opr()
 # A method call that leaves its parameter open, two calls down in a side of `==`, `!=` and `??`,
 # an element and a branch, beside the value: the value gives the parameter its type.
 let _a = id(nfirst(Bm(v: 1).make(c))) == $

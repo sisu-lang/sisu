@@ -638,6 +638,13 @@ pub(super) struct HeldArgument {
     pub(super) value: Checked,
 }
 
+/// How `Table::take_held_ready` classifies one held argument.
+pub(super) enum HeldReady {
+    Ready(Type),
+    Drop,
+    Wait,
+}
+
 /// A generic call whose open form a join can try: an index into the table's list of such calls.
 #[derive(Clone, Copy)]
 pub(super) struct OpenCall(usize);
@@ -1014,35 +1021,46 @@ impl Table {
         self.held.is_empty()
     }
 
-    /// The held arguments whose resolved type `ready` accepts, taken out of the list with each
-    /// entry's `want` updated to the returned type. With `within`, only entries inside that span.
-    /// A join checks its members just before it, so those are the last entries in the list.
+    /// Whether any held argument still in the table encloses `at`.
+    pub(super) fn held_contains_span(&self, at: Span) -> bool {
+        self.held
+            .iter()
+            .any(|held| held.at.start() <= at.start() && at.end() <= held.at.end())
+    }
+
+    /// Splits held arguments into ready and dropped batches, keeping waiting entries in the list.
+    /// Each `Ready` entry updates its `want` to the returned type. With `within`, this checks
+    /// only entries inside that span. A join checks its members just before it, so those are the
+    /// last entries in the list.
     pub(super) fn take_held_ready(
         &mut self,
         within: Option<Span>,
-        mut ready: impl FnMut(&Self, Type) -> Option<Type>,
-    ) -> Vec<HeldArgument> {
+        mut ready: impl FnMut(&Self, Type) -> HeldReady,
+    ) -> (Vec<HeldArgument>, Vec<HeldArgument>) {
         let inside = |held: &HeldArgument| {
             within.is_none_or(|span| span.start() <= held.at.start() && held.at.end() <= span.end())
         };
         let from = (self.held.iter().rposition(|held| !inside(held))).map_or(0, |i| i + 1);
         if from == self.held.len() {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
         let mut known = Vec::new();
+        let mut dropped = Vec::new();
         let mut open = Vec::new();
         let candidates = self.held.split_off(from);
         for mut held in candidates {
             let resolved = self.resolve(held.want);
-            if let Some(want) = ready(self, resolved) {
-                held.want = want;
-                known.push(held);
-            } else {
-                open.push(held);
+            match ready(self, resolved) {
+                HeldReady::Ready(want) => {
+                    held.want = want;
+                    known.push(held);
+                }
+                HeldReady::Drop => dropped.push(held),
+                HeldReady::Wait => open.push(held),
             }
         }
         self.held.extend(open);
-        known
+        (known, dropped)
     }
 
     /// The open call at `at`, if any.
@@ -6373,5 +6391,28 @@ mod tests {
             let reported: Vec<Code> = c.diagnostics.iter().map(Diagnostic::code).collect();
             assert_eq!(reported, [Code::IntegerDoesNotFit]);
         });
+    }
+
+    #[test]
+    fn table_held_contains_span_should_match_enclosing_entries_only() {
+        let mut table = Table::default();
+        assert!(!table.held_contains_span(Span::new(10, 20)));
+
+        let dummy = Ok(tir::Expr::new(
+            ExprKind::Int(1),
+            Type::I64,
+            Span::new(10, 20),
+        ));
+        table.hold(Span::new(10, 20), Type::I64, dummy);
+
+        assert!(table.held_contains_span(Span::new(10, 20)));
+        assert!(table.held_contains_span(Span::new(12, 18)));
+        assert!(table.held_contains_span(Span::new(10, 15)));
+        assert!(table.held_contains_span(Span::new(15, 20)));
+        assert!(!table.held_contains_span(Span::new(0, 9)));
+        assert!(!table.held_contains_span(Span::new(21, 30)));
+        assert!(!table.held_contains_span(Span::new(9, 20)));
+        assert!(!table.held_contains_span(Span::new(10, 21)));
+        assert!(!table.held_contains_span(Span::new(5, 25)));
     }
 }

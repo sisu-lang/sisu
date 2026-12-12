@@ -1027,6 +1027,8 @@ struct TableState {
     local_lets: FxHashMap<Span, use_report::LocalLetInfo>,
     /// Insertion log for `local_lets` so speculative rollbacks remove newly added entries.
     local_let_log: Vec<Span>,
+    /// Disjoint maximal spans of dropped held arguments (`start -> end`).
+    dropped_held: BTreeMap<usize, usize>,
 }
 
 /// Snapshot of `TableState` saved before a speculative check in `sibling_waits`.
@@ -1047,6 +1049,7 @@ struct TableStateMark {
     labeled_waits: FxHashSet<Span>,
     let_bindings: FxHashMap<Span, String>,
     open_let_span: Option<Span>,
+    dropped_held: BTreeMap<usize, usize>,
 }
 
 impl TableState {
@@ -1068,6 +1071,7 @@ impl TableState {
             labeled_waits: std::mem::take(&mut self.labeled_waits),
             let_bindings: std::mem::take(&mut self.let_bindings),
             open_let_span: self.open_let_span.take(),
+            dropped_held: std::mem::take(&mut self.dropped_held),
         }
     }
 
@@ -1099,6 +1103,7 @@ impl TableState {
         self.labeled_waits = mark.labeled_waits;
         self.let_bindings = mark.let_bindings;
         self.open_let_span = mark.open_let_span;
+        self.dropped_held = mark.dropped_held;
     }
 }
 
@@ -1363,7 +1368,9 @@ struct Body {
 }
 
 impl Body {
-    /// Puts `params` in scope, in place of the type parameters there.
+    /// Puts `params` in scope with empty bounds, in place of the current type parameters. Call
+    /// this only for an unbounded alias, or before `declare_bounds` or `set_bounds` (such as
+    /// `enter_interface`). Call `set_type_scope` for any other scope.
     fn set_type_params(&mut self, params: &[Symbol]) {
         self.forget_bounds(0);
         self.type_params.clear();
@@ -1375,6 +1382,17 @@ impl Body {
             PARAM_STEPS.set(PARAM_STEPS.get() + 1);
             self.type_param_at.insert(name, i);
         }
+    }
+
+    /// Puts `params` and their `bounds` in scope, in place of the current type parameters.
+    fn set_type_scope(&mut self, params: &[Symbol], bounds: Vec<Bounds>) {
+        self.set_type_params(params);
+        self.set_bounds(0, bounds);
+    }
+
+    /// Removes all type parameters and their bounds from scope.
+    fn clear_type_params(&mut self) {
+        self.set_type_params(&[]);
     }
 
     /// Puts `params` after the type parameters in scope; a name in scope keeps its place.
@@ -1861,7 +1879,10 @@ impl<'src> Checker<'src> {
                 }
             }
             debug_assert!(
-                !written.open || self.diagnostics.errors() > 0 || !self.parse_errors.is_empty(),
+                !written.open
+                    || self.diagnostics.errors() > 0
+                    || !self.parse_errors.is_empty()
+                    || !self.loops.borrow().is_empty(),
                 "no inference variable should be left in a program that reported no error"
             );
         }
@@ -1869,9 +1890,43 @@ impl<'src> Checker<'src> {
             table.held_empty() || !result.is_ok() || self.diagnostics.errors() > errors,
             "each held argument with a type should be put back in its call"
         );
+        debug_assert!(
+            self.table_state.dropped_held.is_empty()
+                || !result.is_ok()
+                || self.diagnostics.errors() > 0
+                || !self.parse_errors.is_empty()
+                || !self.loops.borrow().is_empty(),
+            "no held argument should be dropped in a program that reported no error"
+        );
         self.flush_use_conflicts();
         self.table_state = outer_state;
         result
+    }
+
+    /// Records `at` as a dropped held-argument span, keeping `dropped_held` disjoint and maximal.
+    fn record_dropped_held(&mut self, at: Span) {
+        if self.is_dropped_held(at) {
+            return;
+        }
+        let mut covered = Vec::new();
+        for (&start, &end) in self.table_state.dropped_held.range(at.start()..=at.end()) {
+            if end <= at.end() {
+                covered.push(start);
+            }
+        }
+        for start in covered {
+            self.table_state.dropped_held.remove(&start);
+        }
+        self.table_state.dropped_held.insert(at.start(), at.end());
+    }
+
+    /// Whether `at` lies inside a dropped held-argument span.
+    fn is_dropped_held(&self, at: Span) -> bool {
+        self.table_state
+            .dropped_held
+            .range(..=at.start())
+            .next_back()
+            .is_some_and(|(_, &end)| at.end() <= end)
     }
 
     fn normalize_table_outputs<R: WriteBack>(
@@ -2451,7 +2506,7 @@ impl Checker<'_> {
         }
         // The choices come before the fields and the signatures, which may name them.
         self.holder_info(holder).assoc = self.declare_choices(decl.assoc, owner_name);
-        self.body.set_type_params(&[]);
+        self.body.clear_type_params();
         let mut first = FxHashMap::default();
         let mut scoped = false;
         for member in decl.members {
@@ -2460,9 +2515,8 @@ impl Checker<'_> {
                     // The parameters stay in scope from one field to the next, and a method takes
                     // them out.
                     if !scoped {
-                        self.body.set_type_params(&owner);
                         let bounds = self.holder_info(holder).bounds.clone();
-                        self.body.set_bounds(0, bounds);
+                        self.body.set_type_scope(&owner, bounds);
                         scoped = true;
                     }
                     let from = self.queued();
@@ -2520,7 +2574,7 @@ impl Checker<'_> {
                 }
             }
         }
-        self.body.set_type_params(&[]);
+        self.body.clear_type_params();
         for method in decl.broken_methods {
             let reported = self.proof(method.span); // proof: parser mark
             (self.holder_info(holder).methods).insert(method.name, Declared::Poisoned(reported));
@@ -2550,8 +2604,7 @@ impl Checker<'_> {
         owner_bounds: Vec<Bounds>,
     ) {
         let type_params = self.type_params(owner, &f.type_params);
-        self.body.set_type_params(&type_params);
-        self.body.set_bounds(0, owner_bounds);
+        self.body.set_type_scope(&type_params, owner_bounds);
         let bounds = self.declare_bounds(owner.len(), Vec::new(), &f.type_params);
         let func = tir::FuncId(self.signatures.len());
         // A mismatch shows an alias as written only where the type is the declaration's own: it
@@ -2578,7 +2631,7 @@ impl Checker<'_> {
             .filter(|_| ret.is_some_and(|ty| !ty.has_param()));
         self.keep_at(from..self.queued(), Slot::Ret(func));
         let anys = self.signature_anys.take().unwrap_or_default();
-        self.body.set_type_params(&[]);
+        self.body.clear_type_params();
         // A class method's `mut self` is E0018, and its `self` stays a value.
         let self_mut = f.mut_self.is_some()
             && !matches!(self.body.self_type, SelfType::Known(ty) if matches!(ty.kind(), TypeKind::Class(..)));
@@ -2934,7 +2987,6 @@ impl Checker<'_> {
             self_mut,
             ..Body::default()
         };
-        fresh.set_type_params(&sig.type_params);
         fresh.assoc = self.assoc_scope(id, owner);
         // The method's own bounds come after the places of its owner's parameters, which have none
         // when the class or enum is not bounded.
@@ -2944,7 +2996,7 @@ impl Checker<'_> {
         };
         bounds.resize(owner_params, Bounds::default());
         bounds.extend(sig.bounds.iter().cloned());
-        fresh.set_bounds(0, bounds);
+        fresh.set_type_scope(&sig.type_params, bounds);
         let ((params, body, misfit), state) = self.with_body(fresh, |c| {
             // The signature's bounds name interfaces for this function. The bounds of a block's
             // parameters are named once, by the block (`record_block_bounds`).
