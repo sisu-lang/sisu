@@ -6,7 +6,7 @@ Read the matching section when a step in [SKILL.md](SKILL.md) points here.
 
 - `<target>` is the path of a spec or a plan, or `<base>..<head>` for a diff. Write a branch as `origin/main..<branch>`. The brief writes a diff's range as full SHAs and copies a spec or a plan to `RUN/target-<round>.md`.
 - Repeat `--doc` for each document the reviewer reads with the target; omit it when there is none.
-- Pass a pull request body as `--pr-body`, not `--doc`. `prepare` checks each of its lines against the text limits, then gives it to the reviewer as a `--doc`.
+- Pass a pull request body as `--pr-body`, not `--doc`. `prepare` checks each of its lines against the text limits, then gives it to the reviewer as a `--doc`. In a pull request body, cite `origin/main` without a commit SHA, or a branch commit, so merges keep it valid.
 - `prepare` stops when a diff grows an "in N fields" count in `docs/register.md` and neither Focus nor the body names the row. Name the row and the reason, then run it again.
 - The brief lists each build in `RUN/bin` and each line that the diff removes from the tests.
 - Pass the `LOG=` file of each `make mutation-test` run as `--mutation-log` (repeatable). Pass `make coverage BASE=<base> > RUN/coverage.txt` as `--coverage`. Omit each one that did not run. `prepare` stops when a log measured uncommitted changes or a commit outside the range, or when coverage measured a commit other than the head. A stage or group runs mutation tests once on its final head, so task reviews have no log. A log from an earlier commit of the range is accepted, and the brief lists later commits.

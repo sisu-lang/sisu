@@ -1,7 +1,7 @@
 # Fix-round brief
 
 Write each fix-round brief from this template. Step 5 of [SKILL.md](SKILL.md) gives the rules.
-A `solve-issues` batch uses the "Fix round" part of `solve-issues/brief.md` instead.
+A `solve-issues` batch starts from this template and adds the batch rules in `solve-issues/brief.md` ("Fix round").
 The brief is ready only when each item has its "Neighbours" table. A table with one row
 fixes one shape, and the next round finds the others.
 
@@ -31,12 +31,7 @@ A change whose tests are in `scripts/test_*.py` has no separate test commit, bec
    | <the finding's repro> | <...> | <...> | RUN/probes/<round>/<name>.sisu |
    | <each neighbour> | <...> | <...> | <...> |
 
-   Docs text: when the fix gives a sentence for a doc, each example in the sentence is one row
-   of the table, with its probe. When a probe contradicts the sentence, change the sentence and
-   report the row. Probe each kind of member that a new rule sentence lists (a literal, `None`,
-   an array, a call, a struct, an enum value), in both orders, with and without an expected type.
-   Add a test of the members in each order, with a generic struct leaf and an enum leaf, not only
-   `1`, `None`, `Some(1)` and `[]`.
+   Docs text: when the fix gives a sentence for a doc, probe each covered form and member (`CODING_STANDARDS.md`, Reviewing). Put each example in the table with its probe. When a probe contradicts the sentence, change the sentence and report the row.
 
    Tests: <the fixture or the run case that holds each row, and the mutation each new test
    kills>. For each new loop or recursive walk over `Type`, `tir::Expr`, or tables, state its
@@ -45,7 +40,7 @@ A change whose tests are in `scripts/test_*.py` has no separate test commit, bec
    or "alias chain", not only n copies of one statement.
 
 Report, do not add: when a check (a hook, a lint, a test table) seems to need a new exemption,
-report the hit and the reason, and add nothing.
+report the hit and the reason, and add nothing. The controller rules on it.
 
 After the fix: `make test`, `prek run --all-files`, clippy clean. After a change to the front end or the form matrix files (`docs/development.md`, Build and test), also run
 `make form-matrix`. Compare the probes with

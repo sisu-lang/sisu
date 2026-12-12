@@ -18,10 +18,13 @@ Before you commit, stop each background job of the executor. The task notificati
 
 The executor's sandbox cannot write the git index, so the executor writes each commit as a message file and a patch (`brief.md`, step 4). Each patch holds all changes since the starting `HEAD`: `<BASE>`, or the round base in a fix round.
 
-1. Check that the last patch holds the whole worktree. Write a new patch with the command of `brief.md` step 4 and compare it with `cmp`.
-2. For each pair in order, run `git -C <worktree> read-tree --reset -u <that HEAD> && git -C <worktree> clean -fdq && git -C <worktree> apply --index <patch> && git -C <worktree> commit -F <message file>`.
-3. Commit as the user's git identity, one commit per Bash call, with the sandbox off.
-4. Check `git log -1`. After the last commit, `git -C <worktree> status --short` must print nothing.
+Run `ledger.py apply-patches` as the user's git identity with the sandbox off:
+
+```
+python3 .agents/skills/solve-issues/scripts/ledger.py apply-patches <worktree> <patch1> <message1> [<patch2> <message2> ...]
+```
+
+It checks that the last patch matches the worktree and resets to the starting `HEAD` before each patch. It then commits each pair in order, verifies a clean `git status`, and prints the new commits.
 
 ## Script tests (`scripts/test_*.py`)
 
@@ -54,7 +57,7 @@ When the log prints `mutation-test: pass 1 (unit tests) missed N` with `N > 25`:
 
 - Write `Summary` in the present tense, put pre-fix symptoms in `Evidence`, and use plain headings such as `Impact`.
 - Check each `Impact` claim of unchanged behavior against every changed pass.
-- Check each commit hash and file count against `git log --stat origin/main..HEAD`. Keep per-commit counts separate from the branch total.
+- Check each commit hash and file count against `git log --stat origin/main..HEAD`. Keep per-commit counts separate from the branch total. Cite `origin/main` without a commit SHA, or cite a branch commit, so merges keep the body valid.
 - Use `GLOSSARY.md` spelling such as lower-case `tir` and `mir`.
 - Check `--emit tir` diffs on existing fixtures when a pass unwraps a spill.
 - Take each number in `Evidence` from a run on the final head, or name the commit of the run.
