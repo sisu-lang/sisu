@@ -572,12 +572,34 @@ A pull request that changes `codegen`, the runtime or ownership is merged
 only after someone has read its CodSpeed report, including changes below the
 threshold. Any regression that is kept is explained in the description.
 
+`make rc-calls` compares `sisu_rc.*` call counts in raw IR against a base
+commit. By default, `BASE` is where `HEAD` left `origin/main`. Pass
+`BASE=<commit>` to compare against another commit. When a head count rises and
+the optional `rc-calls.allow` file in `scripts/` has no line for it, `make
+rc-calls` exits with code 1. Each line of that file is a leak fix with its
+Valgrind case: `program`, `function`, and `helper`, separated by tabs. Run
+`make bounds-report` to count surviving `sisu_panic_bounds` calls in `-O2` IR
+across the benchmarks and `selfhost/lexer.sisu`.
+
+`make footprint` checks stripped binary size, peak resident set size (RSS), and
+`hello` startup instructions against `scripts/footprint-baseline.json`. It
+builds `hello`, `binary_trees`, and `selfhost_lexer` with `--allocator system`,
+plus `hello` with the default `mimalloc` allocator. Then
+`scripts/footprint_gate.py` runs `strip`, `/usr/bin/time`, and `valgrind`, prints
+a table, and writes `target/footprint/table.md`. Each limit is the baseline plus
+the larger of `percent` of the baseline and `min_delta`. The check exits with
+code 1 when any metric exceeds its limit.
+
+When a change grows a metric on purpose, copy the measured value into
+`scripts/footprint-baseline.json` in the same pull request. If a metric falls,
+lower its baseline.
+
 ### The nightly compile-speed job
 
 The `Compile speed` workflow (`.github/workflows/compile-speed.yml`) runs
 every night at 03:41 UTC, and by hand with `workflow_dispatch`. It builds
-`sisu` in release mode and installs `valgrind` and Go. Then it runs two
-scripts:
+`sisu` and both runtimes in release mode, and installs `valgrind` and Go.
+Then it runs four scripts:
 
 1. `scripts/compile_speed.py --check-only` builds the smallest size of the
    compile-speed program in each language and compares the output of the
@@ -585,21 +607,34 @@ scripts:
 2. `scripts/scaling.py` runs the scaling sweep
    (`docs/benchmarks.md`, "The scaling sweep"). A failed check in step 1 does
    not skip it.
+3. `scripts/footprint_gate.py --sisu target/release/sisu` checks stripped
+   binary size, peak RSS, and `hello` startup instructions against
+   `scripts/footprint-baseline.json`. It runs after the sweep whenever the
+   build succeeds.
+4. `scripts/rc-calls.sh --bounds target/release/sisu` counts surviving
+   `sisu_panic_bounds` calls in `-O2` IR for the benchmark programs and
+   `selfhost/lexer.sisu`. This report is informational, and the step never
+   fails on a count. It runs after the footprint step whenever the build
+   succeeds.
 
-The job fails when a check fails, when a stage is superlinear for a shape
-and `KNOWN` in `scripts/scaling.py` has no row for it, and when a row looks
-fixed. A known case is a line on stdout and a warning annotation on the run.
-It does not fail the job. The job never fails on a measured time.
+The job fails when a check fails or when a footprint metric exceeds its limit.
+It also fails when a stage is superlinear without a `KNOWN` row in
+`scripts/scaling.py`, or when a row looks fixed. A known case is a line on
+stdout and a warning annotation on the run. It does not fail the job. The job
+never fails on a measured time.
 
-The table of the sweep is in the summary of the run. The artifact `scaling`
-holds `table.md`, `counts.json` and the program of each shape at each size.
-A sweep that stops early still writes the shapes that it measured, then a line
-`scaling: <message>`. To run the sweep on
-your machine, use `make scaling`. In the job, each script has a total time
-bound. The job gives `--time-bound 300` to step 1 and `--time-bound 3600` to
-the sweep. A script that runs over exits with code 1. The bound is a guard
-against a hang. In a local `make scaling`, the sweep has the same bound of 3600
-seconds, the default of `scripts/scaling.py`. The build before it has no bound.
+The summary of the run holds the scaling table, the footprint table, and the
+bounds-check report. The artifact `scaling` holds `table.md`, `counts.json`,
+and the program of each shape at each size. A sweep that stops early still
+writes the shapes that it measured, then a line `scaling: <message>`. Run
+`make scaling` for the sweep, `make footprint` for footprint, and
+`make bounds-report` for bounds checks. In the job, the three Python scripts
+each have a total time bound. The job gives `--time-bound 300` to step 1,
+`--time-bound 3600` to the sweep, and `--time-bound 300` to the footprint
+check. Step 4 has a 5-minute step timeout. A script that runs over its time
+bound exits with code 1. These limits guard against a hang. In a local `make
+scaling`, the sweep uses the 3600-second default of `scripts/scaling.py`. The
+build before it has no bound.
 
 The scheduled run starts only from the default branch. After a change to the
 workflow, start it once by hand from the Actions tab. GitHub disables a
@@ -1804,6 +1839,7 @@ must accept any syntax those programs use.
 | `ruff.toml`, `pyrefly.toml` | The rules for each tracked Python file: Ruff for lint and format, Pyrefly for types. The Python hooks of `prek.toml` run them (see `CODING_STANDARDS.md`, Python). |
 | `Makefile` | The entry point for the commands; `make help` lists its targets. |
 | `scripts` | `install-llvm.sh`, `mutants.sh`, `coverage.sh`, `codspeed-prep.sh`, `fuzz.sh`, `fuzz_program_plan.py`, which plans each run of the program fuzz workflow, `fuzz_seeds.py`, which writes the program fuzzer's 128 seeds, `fuzz_gaps.py`, which finds the generator gaps, `text_limits.py`, which checks the sentence, comment and banned-phrase limits on changed text or on a whole file such as a pull request body, `watch_pr.py`, which waits for the next review with text, comment from someone other than you, or check result of a pull request (and reports whether a review is pending when checks pass), `pr_threads.py`, which lists the review threads of a pull request, open ones first, `diag_diff.py`, which compares the diagnostics of two `sisu` builds for a review and, with `--apply`, checks each safe fix that only one of them gives, `golden_diff.py`, which checks that a re-bless only reworded expected files, `count_instructions.py`, which counts the instructions of one `sisu` command on a base commit and on the working tree, `scaling.py`, which finds the shapes of program for which a compiler stage is superlinear, `open_pr.py`, which opens a pull request from a title and a body file, `merge_pr.py`, which squash-merges a pull request once its checks pass (`--cleanup` removes the worktree of one merged in the UI), and the scripts prek hooks run, such as `check-expect-messages.sh` and `slow_tests.py`. |
+| `scripts/footprint_gate.py` | Checks stripped binary size, peak RSS and `hello` start-up instructions against `scripts/footprint-baseline.json` (`make footprint`). |
 | `scripts/nightly_build.py` | The steps of the nightly build workflow that use the GitHub API: `pick`, `publish`, `prune` and `report`. |
 | `scripts/nightly_check.py` | The checks of the nightly build: the binary's commit, its Linux and macOS libraries, and the tarball's names. |
 | `scripts/nightly_smoke.sh` | Runs each site program that has an `.out` file with both allocators, on a clean machine of the nightly build. |

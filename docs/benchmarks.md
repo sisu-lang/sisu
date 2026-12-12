@@ -121,15 +121,23 @@ Toolchains: `sisu build -O2 --codegen-units 1` (LLVM 23), Ubuntu clang 18.1.3 wi
 
 ## What the numbers mean
 
-- **Wall** is elapsed time. **CPU** is user plus system time, so the work of a
-  garbage collector or JIT thread counts too. Both come from `/usr/bin/time`.
+The `8d96d34` tables above come from an earlier `scripts/bench.sh` with one
+`Wall (s)` column, 9 runs, unpinned builds, and no warmup. The bullets below
+describe the current `scripts/bench.sh`.
+
+- **Min** and **Median** are wall time to the millisecond (`$EPOCHREALTIME`),
+  after 1 warmup run. **CPU** and **Peak RSS** come from `/usr/bin/time`. **CPU**
+  adds user and system time, so garbage collector or JIT threads count too.
+- A `*` next to **Median** or **Build** marks a spread `(max - min) / min`
+  over 3%.
 - **Peak RSS** is the most memory the process held at once.
 - **Binary** is the size of the stripped executable. Java and Python have none:
   they need their runtime installed. A Sisu binary links the runtime
   (`libsisu_runtime_mimalloc.a`, written in Rust, with mimalloc inside)
   statically, which accounts for most of its size.
-- **Build** is the wall time to compile the one file and link it, the median
-  of 9 builds, to the millisecond.
+- **Build** is the median wall time to compile and link one file, to the
+  millisecond, after 1 warmup build. `taskset` pins each build to one CPU and
+  slows multi-threaded toolchains (`javac`, `go build`).
 - Every process runs whole, so startup counts. Java pays for JVM startup and
   JIT warm-up, Python for interpreter startup.
 - `taskset` pins each run to one CPU. Go and the JVM therefore see a single
@@ -187,17 +195,38 @@ bullet names the state it measured.
   removed, `check` still runs 1.8 times C's instructions, but they are
   register operations that the CPU predicts well.
 - **The runtime wraps the allocator.** `sisu_alloc` validates the layout and
-  calls Rust's allocator, which calls mimalloc; `sisu_free` does the same.
-  With glibc, a wrapper that called `malloc` directly ran no faster, so
-  link-time optimization with the runtime (roadmap) looked like a small gain.
-  With mimalloc, callgrind counted 28 instructions a call in `sisu_alloc` and
-  5 in `sisu_free`, 20% of the program's instructions at commit 7d4d6d0. No
-  direct-call wrapper has been timed against mimalloc.
+  calls Rust's allocator, and Rust's allocator calls mimalloc. `sisu_free` calls
+  Rust's deallocator and updates the live count. With glibc, a wrapper that
+  called `malloc` directly ran no faster, so link-time optimization with the
+  runtime (roadmap) looked like a small gain then. With mimalloc, callgrind
+  counted 28 instructions a call in `sisu_alloc` and 5 in `sisu_free`, 20% of
+  the program's instructions at commit 7d4d6d0. At commit 7fccb69, an experiment
+  edited the `-O2` IR by hand to call `mi_malloc` and `mi_free` instead of
+  `sisu_alloc` and `sisu_free`. LLVM 23 `clang -O2` compiled both IR modules,
+  and `cc` linked each with `libsisu_runtime_mimalloc.a`. Both binaries printed
+  the same output as the `sisu`-built binary. Direct `mi_malloc` and `mi_free`
+  skip the layout checks, the zero-size and null aborts, the live count in both
+  wrappers, and the Rust allocator layer. Because `MiMalloc` calls
+  `mi_malloc_aligned`, direct `mi_malloc` also skips mimalloc's alignment
+  checks. Alignment 8 is below mimalloc's 16-byte guarantee, so the swap is
+  valid. That extra work explains why callgrind instructions fell 31.8%, from
+  11.03 billion to 7.52 billion. That saving is about 51 instructions per pair,
+  against 33 in the wrappers. The `sisu`-built binary ran 34 thousand more
+  instructions than the clang baseline, so the clang rebuild is a fair baseline.
+  `taskset -c 2` pinned both binaries to CPU 2, and `hyperfine` timed 15 runs
+  after 5 warmups. Minimum wall time fell 21.3%, from 510.3 ms to 401.5 ms. Mean
+  wall time fell from 541.7 ± 68.1 ms (max 739.6 ms) to 412.3 ± 6.1 ms. Other
+  work loaded the 32-CPU host, with a 1-minute load average of 16.66 before and
+  14.19 after. Because load spikes inflated the baseline mean, read the minimum
+  wall time and callgrind counts. With mimalloc, the wrapper and allocator
+  layers cost up to a third of the instructions. Link-time optimization or a
+  checked direct call can recover part of that cost.
 
 Sisu is now ahead of C on this program, because mimalloc's allocation and free
 take fewer instructions than glibc's. What Sisu pays that C does not is the
-counting itself: a store when an object is made, and a load, subtract and
-store when it is released. ADR 0005 accepts that cost.
+counting itself and the runtime allocator wrapper. Counting adds a store when an
+object is made, and a load, subtract and store when it is released. ADR 0005
+accepts the counting cost.
 
 ## quicksort on an array value
 
@@ -305,9 +334,50 @@ runs (`taskset -c 2 hyperfine -N -w 5 -r 50 ...`):
 - The link through `cc`, which `sisu` runs as its last step, takes about
   22 of the 28 ms. A faster edit-to-output loop starts there, not in the
   compiler.
-- The Build column does not compare directly with these figures. It comes from
-  a later commit and from `--codegen-units 1`, and `scripts/bench.sh` does not
-  pin or warm up its builds.
+- The Build column in the 8d96d34 tables does not compare directly with these
+  figures. It comes from a later commit and from `--codegen-units 1`, before
+  `scripts/bench.sh` pinned or warmed up its builds. Now `scripts/bench.sh`
+  pins builds to one CPU and discards 1 warmup build.
+
+## Where Sisu pays more
+
+Zero-cost abstractions are a non-goal in
+[ADR 0027](adr/0027-what-sisu-is-for.md). Sisu pays for reference counting
+and run-time checks to stay correct. The compiler removes only the checks and
+counts that it proves unnecessary. The sections above and
+[ADR 0046](adr/0046-structs-replace-classes.md) show six places where Sisu
+pays more. The first three bullets compare a Sisu program with its C
+version. The next two come from the ADR 0046 spike compiler with
+`--allocator system` and compare two Sisu forms of one program. The last
+bullet describes snapshots under value semantics.
+
+- **A fixed start-up cost.** A `hello` binary links the runtime statically
+  into a 555 KiB stripped executable, against 14 KiB in C. The runtime is
+  written in Rust with mimalloc inside. The running process holds 6.0 MiB
+  peak RSS, against 1.4 MiB in C.
+- **Larger heap nodes.** A `binary_trees` node takes 24 bytes for its
+  reference count and two fields, against 16 bytes in C. Peak RSS reaches
+  65.8 MiB, against 33.6 MiB in C. The larger node explains at most 1.5 times
+  C's memory. The rest is unmeasured and likely comes from mimalloc.
+- **Run-time checks.** Bounds checks and count checks cause the remaining
+  `quicksort` gap to C. After loop hoisting, `quicksort` keeps one count
+  check per call and the bounds checks. In the [quicksort](#quicksort) table,
+  Sisu takes 0.58 s, against 0.53 s in C.
+- **Boxed enum trees.** A binary search tree of 20 000 keys took 88.4 M
+  instructions as an enum, against 27.4 M instructions as a class. That
+  3.2x cost happens because `match` takes apart and rebuilds each level of
+  the insert path.
+- **Writes through `get` and `set`.** `get` returns a value that the
+  container slot still holds. The first write copies it. Repeated updates
+  to a growing array in a slot cost 102.8 M instructions at 5 000, and
+  1 623 M at 20 000. A direct path cost 1.38 M and 4.83 M instructions at
+  those counts.
+- **Snapshots across writes.** Value semantics apply to arrays
+  ([ADR 0007](adr/0007-arrays-are-values.md)) and structs today. Once class
+  removal finishes (ADR 0046), value semantics cover all named data with
+  fields. A snapshot held across a write forces a copy on the first write. A
+  loop becomes quadratic when each iteration keeps a new snapshot before
+  writing.
 
 ## Compile speed
 
@@ -654,15 +724,19 @@ This table lists each feature or path and the benchmark that measures it:
 ```sh
 make bench                       # all benchmarks
 make bench BENCH='fib sieve'     # some of them
-RUNS=10 BENCH_CPU=4 make bench
+RUNS=9 BENCH_CPU=4 make bench
+ALLOCATORS="mimalloc system" make bench
 ```
 
 The script builds `sisu` in release mode and then runs each program in every
 language whose toolchain is on `PATH`. It stops if a program prints something
 other than the Sisu version, and it prints the tables above with the commit,
-date and machine. It needs `clang`, `rustc`, `go`, `javac` and `java`, and
-`python3.14` (or the interpreter `PYTHON` names); any that is missing is
-skipped. If mise installs Go and Java, put them on `PATH` with
+date and machine. `RUNS` must be a positive odd integer (default 5).
+`BENCH_CPU` defaults to 2. The script rejects Intel E-cores unless you set
+`ALLOW_ECORE=1`. Set `ALLOCATORS="mimalloc system"` to also time Sisu with the
+system allocator (`Sisu (system)`). The script needs `clang`, `rustc`, `go`,
+`javac` and `java`, and `python3.14` (or the interpreter `PYTHON` names); any
+that is missing is skipped. If mise installs Go and Java, put them on `PATH` with
 `mise exec go java -- make bench`. Build outputs go to `target/bench/`.
 
 The numbers depend on the machine. Rerun the script and replace the tables when

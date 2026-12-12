@@ -9,7 +9,7 @@ BENCH =
 ARGS =
 
 .DEFAULT_GOAL := help
-.PHONY: help setup audit-setup build test form-matrix memory-safety test-health bless lint deny miri check coverage mutation-test mutation-status fuzz fuzz-coverage fuzz-gaps bench compile-speed scaling structs-gate callgrind site
+.PHONY: help setup audit-setup build test form-matrix memory-safety test-health bless lint deny miri check coverage mutation-test mutation-status fuzz fuzz-coverage fuzz-gaps bench compile-speed scaling structs-gate footprint rc-calls bounds-report callgrind site
 
 help: ## List the targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-z-]+:.*## / { printf "  %-15s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -96,6 +96,15 @@ scaling: ## Find the shapes of program for which a compiler stage is superlinear
 structs-gate: ## Run the gates of the structs spec on bench/structs/ (ARGS='--class-only' runs the class versions only)
 	cargo build --release --quiet -p sisuc -p sisu-runtime-system
 	python3 scripts/structs_gate.py $(ARGS)
+
+footprint: ## Check stripped size, peak RSS and hello startup instructions against the baseline
+	python3 scripts/footprint_gate.py $(ARGS)
+
+rc-calls: ## Compare sisu_rc.* call sites against BASE
+	scripts/rc-calls.sh --base "$(BASE)"
+
+bounds-report: ## Count surviving -O2 sisu_panic_bounds calls (informational)
+	scripts/rc-calls.sh --bounds
 
 callgrind: ## Count the instructions of sisu check, as CodSpeed does
 	scripts/codspeed-prep.sh
