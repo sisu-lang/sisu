@@ -49,6 +49,7 @@ jobs:
   changes:
     name: Detect test scope
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     outputs:
       run-tests: ${{ steps.scope.outputs.run-tests }}
     steps:
@@ -58,6 +59,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - id: scope
+        timeout-minutes: 2
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}

@@ -40,7 +40,7 @@ answer, or earlier rulings. List the deferred findings and open issues
 that the target touches, so that no reviewer reports them again. Do not
 summarize the target; the reviewer reads it.
 
-Before round 1 on a steering or skill diff, search `AGENTS.md`, `CODING_STANDARDS.md`, and `.agents/skills/`. Check every changed rule subject, status keyword (`BLOCKED`, `DONE_WITH_CONCERNS`), and build-tier constant. List every reconciled rule in the commit message, pull request body, or `RUN/focus.md` (`CODING_STANDARDS.md`, Reviewing).
+Before round 1 on a steering or skill diff, search `AGENTS.md`, `CODING_STANDARDS.md`, and `.agents/skills/`. Check every changed rule subject, status keyword (`BLOCKED`, `DONE_WITH_CONCERNS`), and build-tier constant. List every reconciled rule in the commit message or pull request body (`CODING_STANDARDS.md`, Reviewing). Repeat that list in `RUN/focus.md` when helpful.
 
 Then let `review_round.py` do the fixed steps, for every kind. `<skill base>` is the directory of this file. Run it with the sandbox off, because it runs `git fetch`. Write `RUN` and each file path as an absolute path. Write `<target>` just after `RUN`:
 

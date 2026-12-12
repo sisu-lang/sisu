@@ -57,7 +57,7 @@ class GoldenDiff(unittest.TestCase):
                     status = gd.main(f"{base}..{head}", subs)
             finally:
                 os.chdir(cwd)
-        return status, out.getvalue().splitlines()
+        return status, out.getvalue().rstrip("\n").split("\n")
 
     def test_passes_when_every_change_is_a_substitution(self) -> None:
         status, lines = self.run_in(
@@ -183,8 +183,10 @@ class GoldenDiff(unittest.TestCase):
             in_repo.stdout.splitlines(), ["golden_diff: 1 files, 1 changed lines, 0 problems"]
         )
 
-    def test_golden_diff_should_handle_spaces_and_non_ascii_paths(self) -> None:
-        status, lines = self.run_in(
+    def test_golden_diff_should_handle_spaces_quotes_line_separators_and_non_ascii_paths(
+        self,
+    ) -> None:
+        ok_status, ok_lines = self.run_in(
             {
                 "crates/c/tests/a b.err": "old: x\n",
                 "crates/c/tests/café.out": "old: y\n",
@@ -195,8 +197,20 @@ class GoldenDiff(unittest.TestCase):
             },
             [("old: ", "new: ")],
         )
-        self.assertEqual(status, 0)
-        self.assertEqual(lines, ["golden_diff: 2 files, 2 changed lines, 0 problems"])
+        self.assertEqual(ok_status, 0)
+        self.assertEqual(ok_lines, ["golden_diff: 2 files, 2 changed lines, 0 problems"])
+
+        sep_path = "crates/c/tests/a\u2028b.err"
+        quote_path = 'crates/c/tests/a"b.err'
+        bad_status, bad_lines = self.run_in(
+            {sep_path: "old\n", quote_path: "old\n"},
+            {sep_path: "unrelated\n", quote_path: "unrelated\n"},
+            [("old", "new")],
+        )
+        self.assertEqual(bad_status, 1)
+        self.assertIn(f"{sep_path}: 'old' became 'unrelated'", bad_lines)
+        self.assertIn(f"{quote_path}: 'old' became 'unrelated'", bad_lines)
+        self.assertEqual(bad_lines[-1], "golden_diff: 2 files, 2 changed lines, 2 problems")
 
 
 if __name__ == "__main__":

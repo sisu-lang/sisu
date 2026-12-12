@@ -6,6 +6,7 @@ indentation parser of test_nightly_workflow.py and use no YAML library.
 
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -30,16 +31,45 @@ class CiTestJobTests(unittest.TestCase):
         self.assertEqual(
             keys.get("outputs", {}).get("run-tests"), "${{ steps.scope.outputs.run-tests }}"
         )
+        job_timeout = int(str(keys.get("timeout-minutes", "0")))
+        self.assertGreater(job_timeout, 0)
         change_steps = steps(changes)
         self.assertEqual(len(change_steps), 2)
         self.assertEqual(change_steps[0].get("if"), "github.event_name == 'pull_request'")
         self.assertEqual(part(change_steps[0], "with").get("fetch-depth"), "0")
         scope = change_steps[1]
         self.assertEqual(scope.get("id"), "scope")
+        step_timeout = int(str(scope.get("timeout-minutes", "0")))
+        self.assertGreater(step_timeout, 0)
+        self.assertLess(step_timeout, job_timeout)
+        scope_lines = run_lines(scope)
         self.assertIn(
             'run_tests=$(python3 scripts/ci_needs_test.py "origin/$BASE_REF" HEAD)',
-            run_lines(scope),
+            scope_lines,
         )
+        script = "\n".join(scope_lines)
+        with tempfile.TemporaryDirectory() as tmp:
+            for event in ("push", "workflow_dispatch"):
+                out_file = Path(tmp, f"{event}.out")
+                out_file.write_text("", encoding="utf-8")
+                run = subprocess.run(
+                    ["bash", "-c", script],
+                    capture_output=True,
+                    text=True,
+                    env={
+                        **git_fixture.env(),
+                        "EVENT_NAME": event,
+                        "BASE_REF": "",
+                        "GITHUB_OUTPUT": str(out_file),
+                    },
+                    check=False,
+                )
+                self.assertEqual((run.returncode, run.stderr), (0, ""), event)
+                self.assertEqual(
+                    out_file.read_text(encoding="utf-8").splitlines(),
+                    ["run-tests=true"],
+                    event,
+                )
         test_keys = job_map(self.job("test"))
         self.assertEqual(test_keys.get("needs"), "changes")
         self.assertEqual(test_keys.get("if"), "needs.changes.outputs.run-tests == 'true'")
@@ -128,7 +158,8 @@ class CiNeedsTestTests(unittest.TestCase):
             "scripts/watch_pr.py",
             "scripts/test_ci_workflow.py",
         ]
-        self.assertFalse(cnt.needs_test(skip_paths))
+        for path in skip_paths:
+            self.assertFalse(cnt.needs_test([path]), path)
 
     def test_compiler_test_read_doc_and_unknown_paths_should_run_tests(self) -> None:
         must_run = [
@@ -146,11 +177,13 @@ class CiNeedsTestTests(unittest.TestCase):
             "docs/register.md",
             "docs/diagnostics/E0001.md",
             "docs/reference/structs.md",
+            "docs/test.rs",
             ".github/workflows/ci.yml",
             ".github/actions/install-llvm/action.yml",
             "scripts/build-runtime.sh",
             "scripts/changed_tests.py",
             "scripts/ci_needs_test.py",
+            "scripts/install-llvm.sh",
             "scripts/nextest_filters.py",
             "scripts/slow_tests.py",
             "scripts/test_health.py",

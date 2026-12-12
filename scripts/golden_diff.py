@@ -38,6 +38,7 @@ def main(span: str, subs: list[tuple[str, str]], repo: str | Path = ".") -> int:
         "-c",
         "core.quotepath=off",
         "diff",
+        "-z",
         "--name-only",
         "--diff-filter=M",
         base,
@@ -46,7 +47,7 @@ def main(span: str, subs: list[tuple[str, str]], repo: str | Path = ".") -> int:
         *CASES,
         repo=repo,
     )
-    files = [f for f in changed.splitlines() if f.endswith(SUFFIXES)]
+    files = [f for f in changed.split("\0") if f.endswith(SUFFIXES)]
     lines = problems = 0
     for f in files:
         old = git("show", f"{base}:{f}", repo=repo).split("\n")

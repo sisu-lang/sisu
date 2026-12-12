@@ -49,6 +49,7 @@ TEST_SCRIPTS_EXACT = frozenset(
         "scripts/build-runtime.sh",
         "scripts/changed_tests.py",
         "scripts/ci_needs_test.py",
+        "scripts/install-llvm.sh",
         "scripts/nextest_filters.py",
         "scripts/slow_tests.py",
         "scripts/test_health.py",
@@ -60,6 +61,8 @@ TEST_SCRIPTS_EXACT = frozenset(
 
 def path_skips_test(path: str) -> bool:
     """Tell whether changes to `path` alone cannot affect the Rust `Test` job."""
+    if path.endswith(".rs"):
+        return False
     if path in SKIP_EXACT or path.startswith(SKIP_PREFIXES):
         return True
     if path.startswith("docs/"):
