@@ -7073,6 +7073,30 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(table.resolve(x), a_ty);
+
+        // Disjoint waiters on both sides of a union merge without waking until the root binds.
+        let mut table = Table::default();
+        let lhs = table.fresh(Kind::Any, at(40));
+        let rhs = table.fresh(Kind::Any, at(41));
+        let left = tuple(&[rhs, lhs, assoc(rhs, i1), assoc(lhs, i0)]);
+        let right = tuple(&[a_ty, rhs, Type::I64, Type::STRING]);
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(50), norm)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(lhs), a_ty);
+        // Reject when the merged child waiter disagrees after the parent root binds.
+        let mut table = Table::default();
+        let lhs = table.fresh(Kind::Any, at(60));
+        let rhs = table.fresh(Kind::Any, at(61));
+        let left = tuple(&[rhs, lhs, assoc(rhs, i1), assoc(lhs, i0)]);
+        let right = tuple(&[a_ty, rhs, Type::I64, Type::BOOL]);
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(70), norm)
+                .is_err()
+        );
     }
 
     #[test]
