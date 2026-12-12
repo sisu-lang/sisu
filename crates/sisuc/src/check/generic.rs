@@ -3106,6 +3106,7 @@ impl Checker<'_> {
             .collect();
         order.sort_unstable();
         let outer_waits = self.outer_waits(&call, sig, expected);
+        let held_from = self.table.held_len();
         let mut held_args: Vec<Span> = Vec::new();
         for (waits, i) in order {
             let arg = &args[i];
@@ -3242,7 +3243,7 @@ impl Checker<'_> {
                 // A mismatch, or a misfit that the code using the value reports.
                 Err(poisoned) if poisoned.mismatch || poisoned.found.is_some() => {
                     if !held_args.is_empty() {
-                        self.drop_failed_held(&held_args);
+                        self.drop_failed_held(held_from, &mut held_args);
                     }
                     self.mut_final(&mut call, sig, args, None);
                     return Err(poisoned);
@@ -3338,7 +3339,7 @@ impl Checker<'_> {
         self.mut_final(&mut call, sig, args, failed.is_none().then_some(list));
         if let Some(reported) = failed {
             if !held_args.is_empty() {
-                self.drop_failed_held(&held_args);
+                self.drop_failed_held(held_from, &mut held_args);
             }
             // A held conflict is an error of this call too.
             if let Some((held, _)) = conflict {
@@ -4292,8 +4293,8 @@ impl Checker<'_> {
     }
 
     /// Drops held arguments owned by a failed call and poisons their open variables.
-    fn drop_failed_held(&mut self, spans: &[Span]) {
-        for held in self.table.drop_held_spans(spans) {
+    fn drop_failed_held(&mut self, from: usize, spans: &mut [Span]) {
+        for held in self.table.drop_held_spans(from, spans) {
             self.record_dropped_held(held.at);
             if let Ok(e) = &held.value {
                 self.table.poison_any(e.ty);

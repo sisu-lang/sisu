@@ -1030,25 +1030,36 @@ impl Table {
             .any(|held| held.at.start() <= at.start() && at.end() <= held.at.end())
     }
 
-    /// Removes and returns every held argument whose span lies inside any span in `spans`.
-    pub(super) fn drop_held_spans(&mut self, spans: &[Span]) -> Vec<HeldArgument> {
+    /// Returns how many held arguments remain in the table.
+    pub(super) fn held_len(&self) -> usize {
+        self.held.len()
+    }
+
+    /// Removes and returns held arguments from `from` onward inside any disjoint span in `spans`.
+    pub(super) fn drop_held_spans(&mut self, from: usize, spans: &mut [Span]) -> Vec<HeldArgument> {
+        let from = from.min(self.held.len());
+        if from == self.held.len() || spans.is_empty() {
+            return Vec::new();
+        }
+        spans.sort_unstable_by_key(|s| s.start());
         let mut dropped = Vec::new();
-        let mut kept = Vec::with_capacity(self.held.len());
-        for held in self.held.drain(..) {
+        let mut kept = Vec::new();
+        for held in self.held.split_off(from) {
             #[cfg(test)]
             DROP_HELD_STEPS.set(DROP_HELD_STEPS.get() + 1);
-            let inside = spans.iter().any(|s| {
+            let idx = spans.partition_point(|s| {
                 #[cfg(test)]
                 DROP_HELD_STEPS.set(DROP_HELD_STEPS.get() + 1);
-                s.start() <= held.at.start() && held.at.end() <= s.end()
+                s.start() <= held.at.start()
             });
+            let inside = idx > 0 && held.at.end() <= spans[idx - 1].end();
             if inside {
                 dropped.push(held);
             } else {
                 kept.push(held);
             }
         }
-        self.held = kept;
+        self.held.extend(kept);
         dropped
     }
 

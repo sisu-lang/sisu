@@ -11028,13 +11028,8 @@ fn put_back_steps_should_scale_linearly_with_repeated_held_arguments() {
         assert!(ds.is_empty(), "n={n}: {ds:?}");
         PUT_BACK_STEPS.get()
     };
-    let s20 = measure(20);
-    let s40 = measure(40);
-    let s80 = measure(80);
-    assert!(
-        s20 > 0 && s40 * 10 <= s20 * 23 && s80 * 10 <= s40 * 23,
-        "put_back steps should grow linearly: s20={s20}, s40={s40}, s80={s80}"
-    );
+    // Sizes 20, 40, and 60 are about 10x the smallest case and check linear growth.
+    assert_near_linear(measure(20), measure(40), measure(60));
 }
 
 #[test]

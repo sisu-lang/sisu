@@ -1119,12 +1119,13 @@ impl Normalizer<'_> {
         match base.kind() {
             TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => {
                 self.choice(assoc).or_else(|| {
-                    (self.keep_infer && self.stuck.is_empty() && assoc.holds_infer())
-                        .then_some(assoc)
+                    (self.stuck.is_empty()
+                        && (assoc.has_param() || self.keep_infer && assoc.holds_infer()))
+                    .then_some(assoc)
                 })
             }
             TypeKind::Param(..) | TypeKind::Assoc(..) => Some(assoc),
-            _ => (self.keep_infer && self.stuck.is_empty() && assoc.holds_infer()).then_some(assoc),
+            _ => (self.keep_infer && assoc.holds_infer()).then_some(assoc),
         }
     }
 

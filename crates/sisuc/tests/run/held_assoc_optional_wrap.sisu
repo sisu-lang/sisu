@@ -1,6 +1,6 @@
 // GIVEN generic calls and methods that accept an optional associated type parameter
 // WHEN each call receives a bare value while the receiver or type argument is still open
-// THEN each held argument wraps into an optional and prints the wrapped value
+// THEN each held argument wraps into an optional and prints `false`
 interface Has {
     type Item
 }

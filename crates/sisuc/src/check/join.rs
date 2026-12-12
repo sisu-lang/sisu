@@ -293,7 +293,7 @@ impl Checker<'_> {
                     self.settle_held(HeldPass::Join(site.heading.whole), &mut |at, value| {
                         for member in members.iter_mut() {
                             if let Ok(e) = &mut *member.value
-                                && put_back(e, at, value, false)
+                                && put_back(e, at, value)
                             {
                                 return;
                             }
@@ -498,7 +498,7 @@ impl Checker<'_> {
     /// Settles held arguments whose targets are ready and passes each value to `put`.
     /// `HeldPass::Join(within)` checks only entries inside `within` and re-holds any unplaced
     /// value. `HeldPass::Final` runs concrete targets, then normalizable defaults, then drops
-    /// unnormalizable targets, and retries deferred placements outer-first.
+    /// unnormalizable targets.
     pub(super) fn settle_held(
         &mut self,
         pass: HeldPass,
@@ -509,7 +509,6 @@ impl Checker<'_> {
             HeldPass::Final => None,
         };
         let mut unplaced_join: Vec<(Span, Type, Checked)> = Vec::new();
-        let mut unplaced_final: Vec<(Span, tir::Expr)> = Vec::new();
         let mut phase = FinalPhase::Concrete;
         loop {
             let conformances = &self.conformances;
@@ -571,26 +570,11 @@ impl Checker<'_> {
                 let mut value = Some(value);
                 put(at, &mut value);
                 if let Some(value) = value {
-                    match pass {
-                        HeldPass::Join(_) => unplaced_join.push((at, want, Ok(value))),
-                        HeldPass::Final => unplaced_final.push((at, value)),
-                    }
-                }
-            }
-        }
-        if !unplaced_final.is_empty() {
-            unplaced_final.sort_by_key(|(at, _)| (at.start(), Reverse(at.end())));
-            for (at, value) in unplaced_final {
-                let mut value = Some(value);
-                put(at, &mut value);
-                if value.is_some() {
                     debug_assert!(
-                        self.diagnostics.errors() > 0
-                            || !self.parse_errors.is_empty()
-                            || self.is_dropped_held(at)
-                            || self.table.held_contains_span(at),
-                        "every settled held argument in a clean body should be placed back in its call"
+                        matches!(pass, HeldPass::Join(_)),
+                        "`HeldPass::Final` should always take the settled held argument"
                     );
+                    unplaced_join.push((at, want, Ok(value)));
                 }
             }
         }
@@ -2046,14 +2030,8 @@ pub(super) fn waiting_call(table: &Table, e: &mut tir::Expr, ty: Type) -> bool {
 }
 
 /// Puts `value` in place of the `None` that a held argument at `at` left in `e` (see
-/// `Table::hold`). Returns whether it found that place. With `all` the walk enters each node, else
-/// only the nodes whose spans hold `at`.
-pub(super) fn put_back(
-    e: &mut tir::Expr,
-    at: Span,
-    value: &mut Option<tir::Expr>,
-    all: bool,
-) -> bool {
+/// `Table::hold`). Returns whether it found that place, entering only nodes whose spans hold `at`.
+pub(super) fn put_back(e: &mut tir::Expr, at: Span, value: &mut Option<tir::Expr>) -> bool {
     #[cfg(test)]
     super::reached("put_back");
     if value.is_none() {
@@ -2061,7 +2039,7 @@ pub(super) fn put_back(
     }
     #[cfg(test)]
     PUT_BACK_STEPS.set(PUT_BACK_STEPS.get() + 1);
-    if !(all || e.span.start() <= at.start() && at.end() <= e.span.end()) {
+    if !(e.span.start() <= at.start() && at.end() <= e.span.end()) {
         return false;
     }
     if e.span == at && matches!(e.kind, ExprKind::None) {
@@ -2069,7 +2047,7 @@ pub(super) fn put_back(
         return true;
     }
     e.each_child_mut(&mut |child| {
-        put_back(child, at, value, all);
+        put_back(child, at, value);
     });
     value.is_none()
 }
@@ -3271,15 +3249,17 @@ mod tests {
     }
 
     #[test]
-    fn put_back_should_replace_only_the_none_of_the_held_argument() {
+    fn put_back_many_should_replace_only_the_none_of_the_held_argument() {
         // GIVEN an array of two `None`, whose second is the place of a held argument
         let none = |n| tir::Expr::new(ExprKind::None, Type::optional(Type::I64), at(n));
         let optional = Type::optional(Type::I64);
         let mut e = array(vec![none(1), none(2)], optional, 3);
-        let mut value = Some(tir::Expr::new(ExprKind::Int(7), Type::I64, at(2)));
-        // WHEN the argument goes back, with a walk of the whole tree
-        assert!(put_back(&mut e, at(2), &mut value, true));
-        // THEN the second `None` holds it, and the first is still `None`
+        let mut pending = FxHashMap::default();
+        pending.insert(at(2), tir::Expr::new(ExprKind::Int(7), Type::I64, at(2)));
+        // WHEN `put_back_many` walks the whole tree
+        put_back_many(&mut e, &mut pending);
+        // THEN the second `None` holds it, the first stays `None`, and `pending` is empty
+        assert!(pending.is_empty());
         let ExprKind::ArrayLit(elements) = &e.kind else {
             panic!("the expression should be an array");
         };

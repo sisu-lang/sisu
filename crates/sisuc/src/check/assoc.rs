@@ -86,7 +86,8 @@ impl Checker<'_> {
         normal
     }
 
-    /// `normalize` keeping `Assoc` on `Infer` bases intact.
+    /// `normalize` keeping `Assoc` nodes whose base or interface arguments hold an `Infer`
+    /// variable.
     pub(super) fn normalize_open(&self, ty: Type) -> Option<Type> {
         if !ty.has_assoc() {
             return Some(ty);
@@ -127,8 +128,8 @@ impl Checker<'_> {
         }
     }
 
-    /// Like `subst`, but keeps `Assoc` nodes on open `Infer` bases for open-call returns and
-    /// checks.
+    /// Like `subst`, but keeps `Assoc` nodes whose base or interface arguments hold an open
+    /// `Infer` variable.
     pub(super) fn subst_open(&self, ty: Type, args: &[Type]) -> Option<Type> {
         let (substituted, assoc) = ty.subst_noting_assoc(args);
         if assoc {

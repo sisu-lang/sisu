@@ -1907,9 +1907,10 @@ impl<'src> Checker<'src> {
     ) {
         let mut placed: FxHashMap<Span, tir::Expr> = FxHashMap::default();
         self.settle_held(join::HeldPass::Final, &mut |at, value| {
-            if let Some(expr) = value.take()
-                && ok
-            {
+            let expr = value
+                .take()
+                .expect("`settle_held` should pass `Some` to `put`");
+            if ok {
                 placed.insert(at, expr);
             }
         });
