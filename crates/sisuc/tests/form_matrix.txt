@@ -1,9 +1,8 @@
 # The form matrix: each spelling of a value that the checker treats in its own way, in each
 # position that a join or an expected type gives it.
 #
-# A fix brief and a review take their "fix the class" list from here: list each value in each
-# context, and probe each pair. When a review finds a form that this file does not name, add
-# it here, so that the next list has it.
+# `tests/form_matrix.rs` is a no-crash and safe-fix-syntax oracle (ADR 0054). Add a new entry
+# here only for a genuinely new AST or type form, not for diagnostic-only edge shapes.
 #
 # `tests/form_matrix.rs` puts each value of `[values]` into the `$` of each line of `[contexts]`.
 # It writes the statement into the two `{stmt}` places of `[template]` (`main` and a generic
@@ -17,7 +16,7 @@
 #
 # Most programs are wrong. The test fails when `sisu check` crashes on one, as a reached `panic!`
 # or `assert!` in the checker does. It also fails when a safe fix of one breaks its contract: applied
-# alone, it removes a diagnostic that does not carry it, or adds a syntax error.
+# alone, it leaves its report or adds a syntax error (ADR 0054).
 #
 # A line that starts with `#` is a comment. Each value and each context is one line.
 #

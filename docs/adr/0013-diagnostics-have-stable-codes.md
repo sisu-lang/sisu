@@ -76,3 +76,5 @@ that failed. Shared code, not review by hand, keeps this so: one name resolver
 and one poison rule ([ADR 0049](0049-one-name-resolver-and-one-poison-rule.md)).
 A change that adds a cascade blocks its review. An old cascade on a rare form is
 an ordinary issue.
+
+Note (2026-12-12, [ADR 0054](0054-diagnostics-focus-on-first-error-repair.md)): diagnostics focus on first-error repair. A safe fix may remove or shift another diagnostic in a multi-error file. Prose `help` text may show code. Rare-shape code choices, cascades and diagnostic polish are dropped instead of filed.

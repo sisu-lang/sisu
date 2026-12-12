@@ -29,8 +29,9 @@ the mir or the LLVM module: the process exits soon after, and the OS frees all
 of its memory faster. `--emit`, `run` (which waits for the program) and the
 fuzzer free them.
 `fuzz.rs` runs the `check` path on raw bytes and asserts that every
-diagnostic span and fix edit is well formed, and that every safe fix, applied
-alone, deletes no comment and removes its diagnostic and no other. For an
+diagnostic span and fix edit is well formed. It also asserts that every safe
+fix, applied alone, deletes no comment, removes its diagnostic, and adds no
+syntax error (ADR 0054). For an
 input that checks clean, it also prints the typed tree, builds its mir and
 runs codegen, and LLVM must verify the module. The program fuzzer adds two
 modules, compiled only in tests and under the `fuzz` feature: `generate/`

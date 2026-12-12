@@ -119,7 +119,6 @@ class ReviewRound(unittest.TestCase):
         for name in (
             *names,
             "target-1.md",
-            "diagnostic-issues.md",
             "focus-2.md",
             "retro.md",
             "CODING_STANDARDS.md",

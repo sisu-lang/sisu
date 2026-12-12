@@ -11,19 +11,19 @@
 //! other value is the one that the method writes to a `mut` parameter. The bound check is that a
 //! copy where one argument breaks the bound of its type parameter gets only E0154, at that
 //! argument. The single-mistake check is that a copy of the program with one injected mistake
-//! gives the errors of that mistake and no other. A copy with two mistakes in two functions gives
-//! the errors of both. A pair `<kind> <code>` in `fuzz/known_cascades.txt` is a known extra error.
+//! gives the errors of that mistake (ADR 0054). A copy with two mistakes in two functions gives
+//! the errors of both. Extra errors are allowed.
 //! The join-order check is that the program, with the members of each join in the other order,
 //! checks clean.
 
 use std::fmt::{self, Write as _};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::os::unix::process::ExitStatusExt;
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
-use std::sync::{Arc, LazyLock, Mutex, Once};
+use std::sync::{Arc, Mutex, Once};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -120,7 +120,8 @@ enum Property {
     Answer,
     /// A broken bound gives only E0154, at its argument.
     Bound,
-    /// One injected mistake gives its errors and no other.
+    /// One injected mistake gives its expected errors, and a two-function control gives both
+    /// (ADR 0054).
     SingleMistake,
     /// The program has no error with the members of each join in the other order.
     JoinOrder,
@@ -338,9 +339,7 @@ fn judge(g: &Generated, runtime: &Path, dir: &Path) -> Result<(), (Failure, Stri
     let rewritten = checked("rewritten", &g.rewritten).map_err(|f| (f, String::new()))?;
     // Only checks, so before the builds that take most of the time.
     judge_bounds(g).map_err(|f| (f, String::new()))?;
-    let seen = std::env::var_os("SISU_FUZZ_CASCADES");
-    judge_mistakes(g, known_cascades(), seen.as_deref().map(Path::new))
-        .map_err(|f| (f, String::new()))?;
+    judge_mistakes(g).map_err(|f| (f, String::new()))?;
     judge_join_order(g).map_err(|f| (f, String::new()))?;
     // The checks passed, so a later panic has no broken copy to leave.
     note_broken(None);
@@ -440,19 +439,12 @@ fn judge_bounds(g: &Generated) -> Result<(), Failure> {
 }
 
 /// The single-mistake check for `g`: each mistake alone, then the control (the first two mistakes
-/// of different functions, together). Each must give exactly its errors. A known cascade passes.
-/// `known` holds the pairs it allows. Each known pair that it allows is appended to `seen`, as
-/// `<kind> <code>\n`, when `seen` names a file.
-fn judge_mistakes(
-    g: &Generated,
-    known: &[(Kind, String)],
-    seen: Option<&Path>,
-) -> Result<(), Failure> {
-    g.mistakes
-        .iter()
-        .try_for_each(|m| judge_edit(g, &[m], known, seen))?;
+/// of different functions, together). Each must report its expected errors (ADR 0054). Extra
+/// errors are allowed.
+fn judge_mistakes(g: &Generated) -> Result<(), Failure> {
+    g.mistakes.iter().try_for_each(|m| judge_edit(g, &[m]))?;
     let control = control_of(g);
-    control.map_or(Ok(()), |pair| judge_edit(g, &pair, known, seen))
+    control.map_or(Ok(()), |pair| judge_edit(g, &pair))
 }
 
 /// The control of `g`: its first two mistakes, in kind order, of different functions. A copy of an
@@ -470,20 +462,11 @@ fn control_of(g: &Generated) -> Option<[&Mistake; 2]> {
 
 /// The checker's errors on `g.program` with each of `mistakes` applied, against their errors. An
 /// expected error matches an error with its code that starts at its offset, or at a run of `(`
-/// that ends there. Each error matches at most one. Any other error is a cascade.
+/// that ends there. Each error matches at most one. Extra errors are allowed (ADR 0054).
 ///
 /// The matching is linear: the expected errors are counted by code and offset, and each error
 /// looks up the offsets of the run of `(` that starts at it.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one pass matches the errors of an edit to the expected ones and writes the known pairs"
-)]
-fn judge_edit(
-    g: &Generated,
-    mistakes: &[&Mistake],
-    known: &[(Kind, String)],
-    seen: Option<&Path>,
-) -> Result<(), Failure> {
+fn judge_edit(g: &Generated, mistakes: &[&Mistake]) -> Result<(), Failure> {
     // From the last edit to the first, so that an edit leaves the offsets before it as they are.
     let mut edits = mistakes.to_vec();
     edits.sort_by_key(|m| std::cmp::Reverse(m.at.start));
@@ -524,47 +507,26 @@ fn judge_edit(
     for &key in &expected {
         *unmatched.entry(key).or_default() += 1;
     }
-    let mut extra = Vec::new();
     for error in &errors {
         let (code, start) = (error.code().as_str(), error.span().start());
         // The offsets of the run of `(` that starts at the error, and the one after it.
         let mut at = start;
-        let found = loop {
+        loop {
             if let Some(count) = unmatched.get_mut(&(code, at)).filter(|count| **count > 0) {
                 *count -= 1;
-                break true;
+                break;
             }
             if changed.as_bytes().get(at) != Some(&b'(') {
-                break false;
+                break;
             }
             at += 1;
-        };
-        if !found {
-            extra.push(code);
         }
     }
-    let all_errors = errors.len();
-    let is_known = |code: &str, m: &Mistake| {
-        known
-            .iter()
-            .any(|(kind, pair)| *kind == m.kind && pair == code)
-    };
-    let what = if all_errors == 0 {
+    let what = if errors.is_empty() {
         Some("reports no error".to_string())
     } else if let Some(&(code, at)) = (expected.iter()).find(|key| unmatched[key] > 0) {
         let (line, col) = LineIndex::new(&changed).line_col(&changed, at);
         Some(format!("misses {code} at {line}:{col}"))
-    } else if let Some(code) = extra
-        .iter()
-        .find(|&&code| !mistakes.iter().any(|m| is_known(code, m)))
-    {
-        let pairs: Vec<String> = (mistakes.iter())
-            .map(|m| format!("`{} {code}`", m.kind.name()))
-            .collect();
-        Some(format!(
-            "reports the new pair {}, which is not in fuzz/known_cascades.txt",
-            pairs.join(" or ")
-        ))
     } else {
         None
     };
@@ -575,23 +537,6 @@ fn judge_edit(
             broken: Some(changed),
             ..Failure::new(Property::SingleMistake, detail)
         });
-    }
-    if let Some(seen) = seen {
-        // The pair is true when one kind knows the code, whichever mistake gave the error.
-        // When two kinds know the code, the cause is not known, so no pair is written.
-        let lines: Vec<String> = (extra.iter())
-            .filter_map(|code| {
-                let mut kinds = mistakes
-                    .iter()
-                    .filter(|m| is_known(code, m))
-                    .map(|m| m.kind);
-                let first = kinds.next()?;
-                kinds
-                    .all(|kind| kind == first)
-                    .then(|| format!("{} {code}\n", first.name()))
-            })
-            .collect();
-        append_lines(seen, &lines);
     }
     Ok(())
 }
@@ -613,19 +558,6 @@ fn describe(g: &Generated, mistakes: &[&Mistake]) -> String {
         .expect("a write to a string should not fail");
     }
     detail
-}
-
-/// Appends `lines` to the file `seen`, which it makes when it is not there. It opens the file
-/// only when there is a line. Each line is one `write_all`, because more than one fuzz process
-/// appends to the file.
-fn append_lines(seen: &Path, lines: &[String]) {
-    let appended = lines.first().map_or(Ok(()), |_| {
-        let mut file = OpenOptions::new().append(true).create(true).open(seen)?;
-        lines
-            .iter()
-            .try_for_each(|line| file.write_all(line.as_bytes()))
-    });
-    appended.unwrap_or_else(|e| panic!("the fuzzer should append to {}: {e}", seen.display()));
 }
 
 /// The starts of the errors of `source`, in the checker's order. The copy is noted first, so that a
@@ -672,36 +604,6 @@ fn judge_join_order(g: &Generated) -> Result<(), Failure> {
             format!("the checker rejects the program with each join swapped\n{rendered}"),
         )
     })
-}
-
-/// The pairs of `fuzz/known_cascades.txt`, parsed once.
-fn known_cascades() -> &'static [(Kind, String)] {
-    static PAIRS: LazyLock<Vec<(Kind, String)>> =
-        LazyLock::new(|| parse_cascades(include_str!("../../../fuzz/known_cascades.txt")));
-    &PAIRS
-}
-
-/// The pairs of `text`, one `<kind> <code>` on each line that is not empty and does not start with
-/// `#`. A line of another form panics with its number.
-fn parse_cascades(text: &str) -> Vec<(Kind, String)> {
-    (text.lines().enumerate())
-        .filter(|(_, line)| !line.trim().is_empty() && !line.starts_with('#'))
-        .map(|(n, line)| {
-            let mut words = line.split_whitespace();
-            let pair = (
-                words.next().and_then(Kind::named),
-                words.next(),
-                words.next(),
-            );
-            let (Some(kind), Some(code), None) = pair else {
-                panic!(
-                    "fuzz/known_cascades.txt line {} is not `<kind> <code>`: {line}",
-                    n + 1
-                )
-            };
-            (kind, code.to_string())
-        })
-        .collect()
 }
 
 /// The clean check and the verify check: `source` checks with no error, W0010 or W0011, and its MIR
@@ -1107,7 +1009,7 @@ mod tests {
         Answer, BUILDS, Exit, FORCE, FORCED_ORDER_ERROR, Force, Known, LIMIT, Property, Run, build,
         builds, checked, control_of, error_starts, is_marked, judge, judge_bounds, judge_builds,
         judge_edit, judge_join_order, judge_known, judge_marked, judge_mistakes, judge_pair,
-        judge_source, known_cascades, parse_cascades, program, program_in, run,
+        judge_source, program, program_in, run,
     };
     use crate::Allocator;
     use crate::diagnostic::Severity;
@@ -2160,7 +2062,7 @@ mod tests {
     /// failure instead of the first: `cargo nextest run -p sisuc --lib
     /// single_mistake_check_should_hold_for_the_fuzz_seeds --run-ignored only --no-capture`. It
     /// prints the mistakes of each kind, the programs with a control, the time, and the seed and
-    /// first line of each failure. A new pair of the checker goes into `fuzz/known_cascades.txt`.
+    /// first line of each failure.
     #[test]
     #[ignore = "runs only on demand, over the seeds 0..FUZZ_SEEDS of the fuzz run"]
     fn single_mistake_check_should_hold_for_the_fuzz_seeds() {
@@ -2177,7 +2079,7 @@ mod tests {
             }
             controls += usize::from(control_of(&g).is_some());
             let start = Instant::now();
-            let result = judge_mistakes(&g, known_cascades(), None);
+            let result = judge_mistakes(&g);
             judging += start.elapsed();
             if let Err(f) = result {
                 let first = f.detail.lines().next().unwrap_or("");
@@ -2693,17 +2595,10 @@ mod tests {
         mistake(Kind::Local, (at, "n"), "yy + n[0]", &[("E0033", at)])
     }
 
-    /// The pairs of `list`, as a test passes them in place of the file.
-    fn pairs(list: &[(Kind, &str)]) -> Vec<(Kind, String)> {
-        (list.iter())
-            .map(|&(kind, code)| (kind, code.to_string()))
-            .collect()
-    }
-
     #[test]
     fn single_mistake_check_should_pass_a_literal_mistake() {
         let g = with_mistakes(LITERAL, vec![literal_mistake()]);
-        judge_mistakes(&g, &[], None).expect("one E0032 at the literal should pass");
+        judge_mistakes(&g).expect("one E0032 at the literal should pass");
     }
 
     /// GIVEN a function that the edit writes a second time, before the first one
@@ -2711,7 +2606,7 @@ mod tests {
     /// THEN it expects E0034 at the name of the original, which is now the second definition
     #[test]
     fn single_mistake_check_should_pass_a_duplicate_mistake() {
-        judge_mistakes(&with_mistakes(TWO, vec![duplicate_mistake()]), &[], None)
+        judge_mistakes(&with_mistakes(TWO, vec![duplicate_mistake()]))
             .expect("one E0034 at the second definition should pass");
     }
 
@@ -2729,7 +2624,7 @@ mod tests {
     fn single_mistake_check_should_pass_a_callee_mistake() {
         let at = nth(CALLEE, "f1", 1);
         let m = mistake(Kind::Callee, (at, "f1"), "missing", &[("E0052", at)]);
-        judge_mistakes(&with_mistakes(CALLEE, vec![m]), &[], None)
+        judge_mistakes(&with_mistakes(CALLEE, vec![m]))
             .expect("one E0052 at the callee should pass");
     }
 
@@ -2738,7 +2633,7 @@ mod tests {
         let program = "fn main() {\n    let v1 = 1\n    print((v1))\n}\n";
         let at = nth(program, "v1", 1);
         let m = mistake(Kind::Local, (at, "v1"), "missing", &[("E0033", at)]);
-        judge_mistakes(&with_mistakes(program, vec![m]), &[], None)
+        judge_mistakes(&with_mistakes(program, vec![m]))
             .expect("an E0033 at the parenthesis before the name should pass");
     }
 
@@ -2746,7 +2641,7 @@ mod tests {
     fn single_mistake_check_should_pass_an_argument_mistake_in_parentheses() {
         let (call, arg) = (nth(CALLEE, "f1", 1), nth(CALLEE, "3", 0));
         let m = mistake(Kind::Argument, (arg, "3"), "", &[("E0053", call)]);
-        judge_mistakes(&with_mistakes(CALLEE, vec![m]), &[], None)
+        judge_mistakes(&with_mistakes(CALLEE, vec![m]))
             .expect("an E0053 at the parenthesis before the call should pass");
     }
 
@@ -2759,7 +2654,7 @@ mod tests {
         );
         let errors = uses.map(|at| ("E0033", at));
         let m = mistake(Kind::Declaration, (first, "v1"), "missing", &errors);
-        judge_mistakes(&with_mistakes(program, vec![m]), &[], None)
+        judge_mistakes(&with_mistakes(program, vec![m]))
             .expect("one E0033 at each use should pass");
     }
 
@@ -2767,7 +2662,7 @@ mod tests {
     fn single_mistake_check_should_fail_when_the_edit_gives_no_error() {
         FORCE.set(Some(Force::Conforming));
         let g = with_mistakes(LITERAL, vec![literal_mistake()]);
-        let failure = judge_mistakes(&g, &[], None).expect_err("an edit with no error should fail");
+        let failure = judge_mistakes(&g).expect_err("an edit with no error should fail");
         assert_eq!(failure.property, Property::SingleMistake);
         assert!(
             failure.detail.contains("reports no error"),
@@ -2776,29 +2671,10 @@ mod tests {
         );
     }
 
-    /// GIVEN an argument mistake whose call gives E0053, and a method call after it that gives
-    /// a second E0053 at the same offset
-    /// WHEN `judge_mistakes` checks it
-    /// THEN the second E0053 is an extra error: one expected error matches one error only
-    #[test]
-    fn single_mistake_check_should_not_match_two_errors_to_one_expected_error() {
-        let program =
-            "fn f1(a: i64, b: i64) -> i64 {\n    1\n}\nfn main() {\n    print(f1(1, 2).max())\n}\n";
-        let (call, comma) = (nth(program, "f1", 1), nth(program, ", 2", 0));
-        let m = mistake(Kind::Argument, (comma, ", 2"), "", &[("E0053", call)]);
-        let failure = judge_mistakes(&with_mistakes(program, vec![m]), &[], None)
-            .expect_err("the second E0053 should be an extra error");
-        assert!(
-            failure.detail.contains("`argument E0053`"),
-            "{}",
-            failure.detail
-        );
-    }
-
     #[test]
     fn single_mistake_check_should_report_both_mistakes_of_the_control() {
         let [a, b] = two_mistakes("missing");
-        judge_edit(&with_mistakes(TWO, vec![]), &[&a, &b], &[], None)
+        judge_edit(&with_mistakes(TWO, vec![]), &[&a, &b])
             .expect("E0032 and E0052 together should pass");
     }
 
@@ -2806,7 +2682,7 @@ mod tests {
     fn single_mistake_check_should_check_the_control() {
         FORCE.set(Some(Force::QuietControl));
         let g = with_mistakes(TWO, Vec::from(two_mistakes("missing")));
-        let failure = judge_mistakes(&g, &[], None).expect_err("a quiet control should fail");
+        let failure = judge_mistakes(&g).expect_err("a quiet control should fail");
         assert_eq!(failure.property, Property::SingleMistake);
         assert!(
             failure.detail.contains("reports no error"),
@@ -2826,7 +2702,7 @@ mod tests {
     fn single_mistake_check_should_fail_when_the_control_misses_an_error() {
         // The callee keeps its own name, so the second edit gives no error.
         let [a, b] = two_mistakes("f1");
-        let failure = judge_edit(&with_mistakes(TWO, vec![]), &[&a, &b], &[], None)
+        let failure = judge_edit(&with_mistakes(TWO, vec![]), &[&a, &b])
             .expect_err("a missing E0052 should fail");
         assert_eq!(failure.property, Property::SingleMistake);
         assert!(
@@ -2836,133 +2712,13 @@ mod tests {
         );
     }
 
+    /// GIVEN a local mistake that gives its expected E0033 and an extra E0068
+    /// WHEN `judge_mistakes` checks it
+    /// THEN it passes, because ADR 0054 allows extra errors
     #[test]
-    fn single_mistake_check_should_pass_a_known_pair() {
+    fn single_mistake_check_should_allow_extra_errors() {
         let g = with_mistakes(INDEXED, vec![indexed_mistake(INDEXED, 0)]);
-        judge_mistakes(&g, &pairs(&[(Kind::Local, "E0068")]), None)
-            .expect("`local E0068` is in the list");
-    }
-
-    #[test]
-    fn single_mistake_check_should_fail_a_new_pair() {
-        // The list holds the code for another kind, so it does not know `local E0068`.
-        let known = pairs(&[(Kind::Literal, "E0068")]);
-        let m = indexed_mistake(INDEXED, 0);
-        let failure = judge_mistakes(&with_mistakes(INDEXED, vec![m]), &known, None)
-            .expect_err("a new pair should fail");
-        assert_eq!(failure.property, Property::SingleMistake);
-        assert_eq!(
-            failure.detail.lines().next(),
-            Some("`yy + n[0]` replaces `n` at 3:13 (local)")
-        );
-        assert!(
-            failure.detail.contains("`local E0068`")
-                && failure.detail.contains("fuzz/known_cascades.txt"),
-            "{}",
-            failure.detail
-        );
-        assert_eq!(
-            failure.broken.as_deref(),
-            Some("fn main() {\n    let n = 1\n    let b = yy + n[0]\n    print(b)\n}\n")
-        );
-    }
-
-    #[test]
-    fn single_mistake_check_should_write_each_known_pair_that_it_allows() {
-        let scratch = Scratch::new();
-        let seen = scratch.0.join("seen.txt");
-        // A line of another fuzz process, which the append must keep.
-        fs::write(&seen, "literal E0032\n").expect("the test should write the file");
-        let g = with_mistakes(INDEXED, vec![indexed_mistake(INDEXED, 0)]);
-        judge_mistakes(&g, &pairs(&[(Kind::Local, "E0068")]), Some(&seen))
-            .expect("`local E0068` is in the list");
-        assert_eq!(
-            fs::read_to_string(&seen).ok().as_deref(),
-            Some("literal E0032\nlocal E0068\n")
-        );
-    }
-
-    /// GIVEN a control where only the `local` mistake knows the extra E0068
-    /// WHEN `judge_mistakes` checks it with a `seen` file
-    /// THEN it passes, and the file holds `local E0068` for the mistake alone and for the control.
-    #[test]
-    fn single_mistake_check_should_pass_a_control_whose_pair_is_known_for_one_kind() {
-        let program = format!("fn f1(depth: i64) -> i64 {{\n    5\n}}\n{INDEXED}");
-        let five = nth(&program, "5", 0);
-        let literal = Mistake {
-            function: Some(0),
-            ..mistake(Kind::Literal, (five, "5"), "true", &[("E0032", five)])
-        };
-        let local = indexed_mistake(&program, 0);
-        let scratch = Scratch::new();
-        let seen = scratch.0.join("seen.txt");
-        let g = with_mistakes(&program, vec![literal, local]);
-        judge_mistakes(&g, &pairs(&[(Kind::Local, "E0068")]), Some(&seen))
-            .expect("`local E0068` is known for the local kind");
-        // Once from the mistake alone, and once from the control, where only one kind knows it.
-        assert_eq!(
-            fs::read_to_string(&seen).ok().as_deref(),
-            Some("local E0068\nlocal E0068\n")
-        );
-    }
-
-    /// GIVEN a control of two `local` mistakes, so that one kind knows the extra E0068
-    /// WHEN `judge_edit` checks it with a `seen` file
-    /// THEN it passes and writes `local E0068` for each extra error, which is true whichever
-    /// mistake gave the error.
-    #[test]
-    fn single_mistake_check_should_write_a_pair_that_one_kind_knows_for_both_mistakes_of_a_control()
-    {
-        let function = "fn f1(depth: i64) -> i64 {\n    let n = 1\n    let b = n\n    print(b)\n    depth\n}\n";
-        let program = format!("{function}{INDEXED}");
-        let (a, b) = (
-            Mistake {
-                function: Some(0),
-                ..indexed_mistake(&program, 0)
-            },
-            indexed_mistake(&program, 1),
-        );
-        let scratch = Scratch::new();
-        let seen = scratch.0.join("seen.txt");
-        let known = pairs(&[(Kind::Local, "E0068")]);
-        judge_edit(
-            &with_mistakes(&program, vec![]),
-            &[&a, &b],
-            &known,
-            Some(&seen),
-        )
-        .expect("`local E0068` is in the list");
-        assert_eq!(
-            fs::read_to_string(&seen).ok().as_deref(),
-            Some("local E0068\nlocal E0068\n"),
-            "one line for each of the two extra errors"
-        );
-    }
-
-    /// GIVEN a control of a `literal` and a `local` mistake
-    /// AND an extra E0068 that both kinds know
-    /// WHEN `judge_edit` checks it with a `seen` file
-    /// THEN it passes and writes no line, because it cannot tell which kind gave the error.
-    #[test]
-    fn single_mistake_check_should_not_write_a_pair_that_two_kinds_know() {
-        let program = format!("fn f1(depth: i64) -> i64 {{\n    5\n}}\n{INDEXED}");
-        let five = nth(&program, "5", 0);
-        let literal = Mistake {
-            function: Some(0),
-            ..mistake(Kind::Literal, (five, "5"), "true", &[("E0032", five)])
-        };
-        let local = indexed_mistake(&program, 0);
-        let scratch = Scratch::new();
-        let seen = scratch.0.join("seen.txt");
-        let known = pairs(&[(Kind::Literal, "E0068"), (Kind::Local, "E0068")]);
-        judge_edit(
-            &with_mistakes(&program, vec![]),
-            &[&literal, &local],
-            &known,
-            Some(&seen),
-        )
-        .expect("`literal E0068` and `local E0068` are in the list");
-        assert_eq!(fs::read_to_string(&seen).unwrap_or_default(), "");
+        judge_mistakes(&g).expect("an extra error beside the expected E0033 should pass");
     }
 
     /// GIVEN a local mistake that renames the first use, with its E0033 expected at the second
@@ -2974,7 +2730,7 @@ mod tests {
         let program = "fn main() {\n    let v1 = 1\n    print(v1)\n    print(v1)\n}\n";
         let (first, second) = (nth(program, "v1", 1), nth(program, "v1", 2));
         let m = mistake(Kind::Local, (first, "v1"), "missing", &[("E0033", second)]);
-        let failure = judge_mistakes(&with_mistakes(program, vec![m]), &[], None)
+        let failure = judge_mistakes(&with_mistakes(program, vec![m]))
             .expect_err("an error before its expected offset should not match");
         assert!(
             failure.detail.contains("misses E0033"),
@@ -2983,33 +2739,16 @@ mod tests {
         );
     }
 
-    #[test]
-    #[should_panic(expected = "line 2")]
-    fn parse_cascades_should_name_the_line_of_a_bad_pair() {
-        parse_cascades("# a comment\nlocal E0050 extra\n");
-    }
-
-    #[test]
-    fn the_known_cascades_should_parse() {
-        for (_, code) in known_cascades() {
-            let digits = code.strip_prefix('E').unwrap_or("");
-            assert!(
-                digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_digit()),
-                "{code}"
-            );
-        }
-    }
-
     /// The bound check and the single-mistake check for every site of the seed `n`. The replacement
     /// of a bound site must break its bound and nothing else. Each mistake alone, then the control,
-    /// must give its errors and nothing else. One seed for each test, so that each stays within its
-    /// time budget and nextest runs them in parallel. The 64 tests together take the 64 seeds that
-    /// `coverage::seeds` gives. Each program is generated once.
+    /// must give its expected errors (ADR 0054). One seed for each test, so that each stays within
+    /// its time budget and nextest runs them in parallel. The 64 tests together take the 64 seeds
+    /// that `coverage::seeds` gives. Each program is generated once.
     fn seed_should_report_only_its_errors(n: u64) {
         const _: () = assert!(coverage::SEEDS == 64, "add or drop a test of a seed");
         let g = generate(&seed(n));
         judge_bounds(&g)
-            .and_then(|()| judge_mistakes(&g, known_cascades(), None))
+            .and_then(|()| judge_mistakes(&g))
             .unwrap_or_else(|f| panic!("seed {n}: property {}: {}", f.property, f.detail));
     }
 

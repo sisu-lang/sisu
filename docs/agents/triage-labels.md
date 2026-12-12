@@ -6,8 +6,8 @@ Each GitHub issue has one kind, one area and one triage label. A `bug`, `diagnos
 
 | Label        | Use for                                                     |
 | ------------ | ----------------------------------------------------------- |
-| `bug`        | Wrong output, unsound code, a crash or a panic              |
-| `diagnostic` | An error or warning that is wrong, misleading or missing    |
+| `bug`        | Wrong output, unsound code, a crash or panic, an accepted invalid program, or a rejected valid program |
+| `diagnostic` | A misleading or misplaced error on a common single-mistake shape that stalls repair (ADR 0054)         |
 | `perf`       | Compile time, run time or memory that is too high           |
 | `cleanup`    | Code that works but is harder to read or change than needed |
 | `test`       | Tests, fuzzers and other checks                             |
@@ -20,9 +20,11 @@ Each GitHub issue has one kind, one area and one triage label. A `bug`, `diagnos
 
 | Label             | Meaning                                                                                        |
 | ----------------- | ---------------------------------------------------------------------------------------------- |
-| `severity:high`   | Wrong program output, unsound code, or a crash or panic on a valid program                     |
-| `severity:medium` | A misleading or missing diagnostic, a false error, or a large slowdown on a realistic program  |
-| `severity:low`    | Cosmetic wording, a small defect in a fix, or a slowdown only on unusual or hand-built input   |
+| `severity:high`   | Wrong program output, unsound code, a crash or panic, or accepting invalid or rejecting valid code |
+| `severity:medium` | A misleading or misplaced diagnostic on a common single-mistake shape, or a large slowdown on realistic code |
+| `severity:low`    | A small diagnostic gap that still stalls repair (ADR 0054), or a slowdown on unusual input |
+
+Rare-shape code tie-breaks, multi-error cascades, missing autofixes, and wording polish are below the filing bar (`docs/adr/0054-diagnostics-focus-on-first-error-repair.md`). Do not file them as `severity:low` issues.
 
 ## Triage
 

@@ -64,3 +64,5 @@ asserts it with `debug_assert!` before `finish`.
 - Milestone 11 adds modules to the resolver.
 - Structs part 1 registers `struct_ids` through the resolver.
 - A true error can wait for the next run, and a fixture pins each such case.
+
+Note (2026-12-12, [ADR 0054](0054-diagnostics-focus-on-first-error-repair.md)): `Poisoned` and `Reported` stay, but edge cascades on compound invalid inputs are dropped and no longer tracked in `fuzz/known_cascades.txt`.

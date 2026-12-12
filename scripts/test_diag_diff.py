@@ -450,7 +450,7 @@ class DiagDiff(unittest.TestCase):
             [line for line in out.getvalue().splitlines() if line.startswith(("  lost", "  new"))],
             [
                 "  lost clean fix: E0048 1:1 keep",
-                "  lost fix: E0043 1:3 cascade: removed W0001",
+                "  lost clean fix: E0043 1:3 cascade",
                 "  new fix: E0048 1:1 new",
                 "  new broken fix: E0048 1:1 broken: left E0048; added syntax E0011",
                 "  new broken fix: E0048 1:1 crash: crashed",

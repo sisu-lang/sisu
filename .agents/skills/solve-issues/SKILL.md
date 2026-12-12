@@ -98,7 +98,7 @@ group:
 
 1. Reproduce it with the `origin/main` build.
 2. Find the broken invariant in the code: the owner module, the function, the line, and why it fails.
-3. Grep every sibling site across the compiler that states or calls the same rule, not only one function. Probe each sibling site and each position in `crates/sisuc/tests/form_matrix.txt`. Add each new form or position to `form_matrix.txt`, and keep the probes in the ledger folder.
+3. Grep every sibling site across the compiler that states or calls the same rule, not only one function. Probe sibling sites for soundness and crashes. Add a new entry to `crates/sisuc/tests/form_matrix.txt` only for a genuinely new AST or type form, not for diagnostic-only edge shapes (ADR 0054). Keep the probes in the ledger folder.
 4. Step back before you choose the fix:
    - Read `docs/register.md`. Never fight an unbuilt ruling or rewrite code owned by a scheduled milestone; ask at Stop 2 instead.
    - Check whether an unowned `Debt` row (`No plan owns it yet`) or another open issue shares this cause. Check each candidate open issue against step 1.5 first.

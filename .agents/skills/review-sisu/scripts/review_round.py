@@ -41,7 +41,7 @@ accepted in place of its STEM.
 Each file name follows the round: round 1 writes brief.md and tree-1.txt, round 2 writes brief-2.md
 and tree-2.txt. RUN/focus.md (focus-N.md in a later round) goes in when it exists. A later round
 also takes rulings-<N-1>.md, which must exist, and each report in RUN: each Markdown file that is
-not a brief, a focus, a rulings file, a copy of the target, diagnostic-issues.md, retro.md or
+not a brief, a focus, a rulings file, a copy of the target, retro.md or
 the copy of CODING_STANDARDS.md.
 Each other OPTION goes to diff_brief.py as it is, such as --doc, --mutation-log, --coverage and
 --memory-safety-log.
@@ -94,7 +94,6 @@ NOT_REPORTS = {
     "focus",
     "rulings",
     "target",
-    "diagnostic-issues",
     "retro",
     "CODING_STANDARDS",
 }

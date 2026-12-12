@@ -32,8 +32,8 @@ impl Kind {
         Kind::Duplicate,
     ];
 
-    /// The name in `fuzz/known_cascades.txt`: "literal", "callee", "local", "argument",
-    /// "declaration", "duplicate".
+    /// The name printed in single-mistake failure messages: "literal", "callee", "local",
+    /// "argument", "declaration", "duplicate".
     pub(crate) fn name(self) -> &'static str {
         match self {
             Kind::Literal => "literal",
@@ -43,11 +43,6 @@ impl Kind {
             Kind::Declaration => "declaration",
             Kind::Duplicate => "duplicate",
         }
-    }
-
-    /// The kind that `name` gives, if any.
-    pub(crate) fn named(name: &str) -> Option<Kind> {
-        Kind::ALL.into_iter().find(|kind| kind.name() == name)
     }
 }
 
@@ -272,14 +267,6 @@ mod tests {
     fn one(kind: Kind, program: &str, text: &str) -> Option<Mistake> {
         let sites = [site(kind, program, text, None)];
         choose(&sites, program, b"").pop()
-    }
-
-    #[test]
-    fn kind_named_should_find_each_name() {
-        for kind in Kind::ALL {
-            assert_eq!(Kind::named(kind.name()), Some(kind));
-        }
-        assert_eq!(Kind::named("bound"), None);
     }
 
     #[test]

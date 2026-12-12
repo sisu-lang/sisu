@@ -6,7 +6,7 @@
 use inkwell::context::Context;
 use inkwell::module::Module;
 
-use crate::diagnostic::{Code, Diagnostic, Edit, Fix};
+use crate::diagnostic::{Diagnostic, Edit, Fix};
 use crate::report::{Format, Reporter};
 use crate::source::Span;
 use crate::tir::Program;
@@ -135,63 +135,37 @@ pub(crate) fn assert_spans(source: &str, diagnostics: &[Diagnostic]) {
 // shortcut: fixes past the first `ALONE` go unchecked; raise it if a bug hides behind one.
 const ALONE: usize = 64;
 
-/// Asserts that each safe fix of `diagnostics`, which the front end reports for `source`, keeps
-/// ADR 0013's promise when applied alone: it deletes no comment, removes its diagnostic (none of
-/// its code spans what it did), and keeps every diagnostic of another code, among those the
-/// front end reports before the first lexer error, which stops the parser, and those the lexer
-/// reports.
-/// It may also remove other reports of its own code, as one `mut` resolves each assignment it
-/// allowed, and it may reveal diagnostics it was hiding. Another diagnostic is kept when any
-/// diagnostic lies within what it spanned, since the fixed source may let the front end name the
-/// same problem more exactly, or reveal an error inside it that the checker stops at; otherwise
-/// it is matched by code, since a fix may move or rename what one quotes.
+/// Asserts that each safe fix shown removes its diagnostic and deletes no comment (ADR 0054).
+/// When the source lexes without a bracket error, it also asserts that the fix adds no syntax
+/// error code. Applied alone, no report of its code spans what it did. It may remove or shift
+/// another diagnostic in a multi-error file, and it may reveal hidden ones.
 fn assert_safe_fixes(source: &str, diagnostics: &[Diagnostic]) {
-    let codes = |ds: &[Diagnostic]| ds.iter().map(Diagnostic::code).collect::<Vec<_>>();
-    // Where the first lexer error starts: past it, what the parser reports depends on where it
-    // stopped, which a fix may change, so only the lexer's own reports are compared there.
-    let first = |ds: &[Diagnostic]| ds.iter().map(|e| e.span().start()).min();
-    let (lexer_diagnostics, comments) = lexed(source);
-    let stop = first(&lexer_diagnostics).unwrap_or(usize::MAX);
+    let comments = crate::lexer::lex(source).ok().map(|lexed| lexed.comments);
     let safe = diagnostics
         .iter()
         .flat_map(|d| d.fixes().iter().filter(|f| f.safe()).map(move |f| (d, f)));
     for (d, fix) in safe.take(ALONE) {
         let code = d.code();
-        for edit in fix.edits() {
-            let span = edit.span();
-            assert!(
-                !comments.iter().any(|c| span.range().contains(c)),
-                "{code:?}: a safe fix deletes a comment in {span:?}"
-            );
+        if let Some(comments) = &comments {
+            for edit in fix.edits() {
+                let span = edit.span();
+                assert!(
+                    !comments.iter().any(|c| span.range().contains(c)),
+                    "{code:?}: a safe fix deletes a comment in {span:?}"
+                );
+            }
         }
         let fixed = fix.apply(source);
+        if comments.is_some() {
+            let added = crate::front_end::added_syntax(source, &fixed);
+            assert!(
+                added.is_empty(),
+                "{code:?}: a safe fix adds syntax errors {added:?}:\n{fixed}"
+            );
+        }
         let after = crate::front_end::front_end(&fixed).1;
         let moved = |at: usize| crate::front_end::moved(fix, at);
         let moved_span = |s: Span| (moved(s.start()), moved(s.end()));
-        // A diagnostic within `e`'s span reports the same problem, or one that stops the
-        // checker before it reaches `e`'s.
-        let spans_it = |e: &Diagnostic| {
-            let (start, end) = moved_span(e.span());
-            after
-                .iter()
-                .any(|a| start <= a.span().start() && a.span().end() <= end)
-        };
-        let (fixed_lexer_diagnostics, _) = lexed(&fixed);
-        let fixed_stop = first(&fixed_lexer_diagnostics).unwrap_or(usize::MAX);
-        let before_stops =
-            |e: &Diagnostic| e.span().start() < stop && moved(e.span().start()) < fixed_stop;
-        let unplaced: Vec<Code> = diagnostics
-            .iter()
-            .filter(|e| before_stops(e) && !spans_it(e))
-            .map(Diagnostic::code)
-            .collect();
-        keeps_others(code, &unplaced, &mut codes(&after), &fixed);
-        keeps_others(
-            code,
-            &codes(&lexer_diagnostics),
-            &mut codes(&fixed_lexer_diagnostics),
-            &fixed,
-        );
         // A report of the code where `d` was is another one's when the fix moved that one there.
         let at = moved_span(d.span());
         let moved_there = diagnostics
@@ -222,25 +196,6 @@ fn assert_fixes_keep_syntax(source: &str, diagnostics: &[Diagnostic]) {
             "{:?}: a fix breaks the syntax:\n{fixed}",
             d.code()
         );
-    }
-}
-
-/// The diagnostics the lexer reports for `source`, and where each comment starts.
-fn lexed(source: &str) -> (Vec<Diagnostic>, Vec<usize>) {
-    match crate::lexer::lex(source) {
-        Ok(lexed) => (lexed.diagnostics, lexed.comments),
-        Err(d) => (vec![d], Vec::new()),
-    }
-}
-
-/// Takes from `after` one report of each code in `before` other than `code`, the code of the
-/// safe fix that turned the source into `fixed`; panics when one is missing.
-fn keeps_others(code: Code, before: &[Code], after: &mut Vec<Code>, fixed: &str) {
-    for &other in before.iter().filter(|&&c| c != code) {
-        let Some(at) = after.iter().position(|&c| c == other) else {
-            panic!("{code:?}: a safe fix removes {other:?} too:\n{fixed}");
-        };
-        after.swap_remove(at);
     }
 }
 
@@ -288,7 +243,7 @@ mod tests {
     }
 
     /// A `;` that ends a statement still open at it: removing it changes how the file lexes. The
-    /// fixes shown must keep the syntax, and the safe ones must keep every other report.
+    /// fixes shown must keep the syntax, and the safe ones must remove their own reports.
     #[test]
     fn front_end_should_pass_on_a_redundant_semicolon_that_ends_an_open_statement() {
         use crate::front_end::w0007_rows::{
@@ -324,8 +279,8 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
-    /// Inputs that the fuzz target found. A fix must keep the syntax, and a safe one must keep
-    /// every report of another code.
+    /// Inputs that the fuzz target found. A fix must keep the syntax, and a safe one must remove
+    /// its own diagnostic and add no syntax error (ADR 0054).
     #[test]
     fn front_end_should_pass_on_an_input_it_failed_on() {
         let rows = [
@@ -627,8 +582,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a safe fix removes")]
-    fn rejects_a_safe_fix_that_removes_another_diagnostic() {
+    fn assert_safe_fixes_should_allow_removing_another_diagnostic() {
         let at = STRAY.find('$').expect("STRAY has a `$`");
         let underscore = STRAY.find('_').expect("STRAY has a `_`");
         let edits = [
@@ -641,39 +595,16 @@ mod tests {
     /// No lexer error, so the checker runs: W0002 on `x`, E0052 on `Q`, W0003 on `todo`.
     const CHECKED: &str = "enum E {\n    P(i64)\n}\nfn main() {\n    let mut x = 1\n    print(x)\n    let _ = Q(1)\n    todo\n}\n";
 
-    /// The diagnostics of `CHECKED`, the W0002 given only the safe fix that drops `mut ` and
-    /// writes `call` in place of `Q`.
-    fn checked_with_fix(call: &str) -> Vec<Diagnostic> {
+    /// Calling `print` in place of `Q` drops the E0052 alongside W0002, which ADR 0054 allows.
+    #[test]
+    fn assert_safe_fixes_should_allow_removing_another_checker_diagnostic() {
         let mut ds = crate::front_end::front_end(CHECKED).1;
-        let codes: Vec<Code> = ds.iter().map(Diagnostic::code).collect();
-        assert_eq!(
-            codes,
-            [
-                Code::NeverReassigned,
-                Code::FunctionNotFound,
-                Code::TodoLeft
-            ]
-        );
         let mutable = CHECKED.find("mut ").expect("CHECKED has a `mut`");
         let q = CHECKED.find('Q').expect("CHECKED calls `Q`");
         ds[0] = ds[0]
             .clone()
-            .with_safe_fix_for_test(&[(span(mutable, mutable + 4), ""), (span(q, q + 1), call)]);
-        ds
-    }
-
-    /// Calling `P` in place of `Q` turns the E0052 into an E0117 at the same place: the same
-    /// problem, named more exactly.
-    #[test]
-    fn accepts_a_safe_fix_that_renames_another_diagnostic() {
-        assert_safe_fixes(CHECKED, &checked_with_fix("P"));
-    }
-
-    /// Calling `print` in place of `Q` drops the E0052, while the W0003, outside it, stays.
-    #[test]
-    #[should_panic(expected = "a safe fix removes FunctionNotFound too")]
-    fn rejects_a_safe_fix_that_removes_another_diagnostic_of_the_checker() {
-        assert_safe_fixes(CHECKED, &checked_with_fix("print"));
+            .with_safe_fix_for_test(&[(span(mutable, mutable + 4), ""), (span(q, q + 1), "print")]);
+        assert_safe_fixes(CHECKED, &ds);
     }
 
     /// An edit before the `$` that adds a byte moves where its report must not be.
@@ -718,6 +649,20 @@ mod tests {
         let mut ds = crate::front_end::front_end(CHECKED).1;
         ds[0] = ds[0].clone().with_safe_fix_for_test(&[(span(0, 0), "(")]);
         assert_fixes_keep_syntax(CHECKED, &crate::front_end::sound_fixes(CHECKED, &ds));
+    }
+
+    /// Replacing `$` (E0001) with `1_` (E0002) keeps the error count at 1, so badness alone misses
+    /// it. `assert_safe_fixes` must still reject the new syntax error code.
+    #[test]
+    #[should_panic(expected = "a safe fix adds syntax errors")]
+    fn assert_safe_fixes_should_reject_replacing_a_syntax_error_with_another() {
+        let src = "fn main() {\n    $\n}\n";
+        let mut ds = crate::front_end::front_end(src).1;
+        let at = src.find('$').expect("src should contain `$`");
+        ds[0] = ds[0]
+            .clone()
+            .with_safe_fix_for_test(&[(span(at, at + 1), "1_")]);
+        assert_safe_fixes(src, &ds);
     }
 
     #[test]

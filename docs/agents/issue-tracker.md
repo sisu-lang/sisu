@@ -15,7 +15,7 @@ The title gives the symptom that a user sees, or a concrete task. The body has t
 
 Write the text in ASD-STE100 Simplified Technical English (`CODING_STANDARDS.md`, Writing). Do not write reviewer or model names, plan or task references, mutant notes, `/tmp` paths, or commit hashes that exist only on a branch.
 
-Give each issue one kind label, one area label and one triage label. A `bug`, `diagnostic` or `perf` issue also gets one severity label. `triage-labels.md` lists the labels.
+Give each issue one kind label, one area label and one triage label. A `bug`, `diagnostic` or `perf` issue also gets one severity label. `triage-labels.md` lists the labels. Accepting an invalid program or rejecting a valid one is a `bug`, not a `diagnostic`. A new `diagnostic` issue must meet the bar in `docs/adr/0054-diagnostics-focus-on-first-error-repair.md` and requires user approval.
 
 ## Commands
 

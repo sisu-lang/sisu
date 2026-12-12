@@ -95,28 +95,34 @@ languages do, not by what Sisu did before.
 
 # Diagnostics
 
-Each new or changed diagnostic must earn its place:
+Follow `CODING_STANDARDS.md` (Reviewing, Diagnostics) and
+`docs/adr/0054-diagnostics-focus-on-first-error-repair.md`.
 
-- A real user makes this mistake. A contrived mistake gets no diagnostic
-  of its own.
-- No existing code covers it. A new code only when its explanation would
-  differ from every existing code's; otherwise it is a new form of an
-  existing code. One rule reports one code wherever it fires.
-- It tells the user more than the general error would.
-- The message says what is wrong. The label says what the code under it
-  did. The help says what to do next. Each is simple, clear and specific
-  technical English: short sentences, common words, the names the user
-  wrote, no compiler-internal terms.
-- The primary span covers the offending code.
-- It offers a fix only when the fix is obvious and simple.
-- One mistake gives only true errors, not a cascade (`GLOSSARY.md`).
-- The trigger fits the message. Try inputs at the edge of the trigger,
-  for example the same line after a complete construct instead of an
-  incomplete one. Each input the trigger matches makes the message true;
-  an input where the message would be false is a finding.
+Each new or changed diagnostic on common single-mistake code must:
 
-Report the opposite too: a likely mistake that the target leaves with a
-vague or generic error, or with none.
+- State a true Sisu rule in simple, clear technical English, with user names
+  and no compiler-internal terms.
+- Put its primary span on the broken code, never on an unrelated item.
+- Keep one code per rule, and add a new code only when its explanation
+  differs from every existing code's.
+- Offer an autofix only for trivial mechanical edits (such as `;` or unused
+  `mut`). Plain `help` text may show exact code.
+- Keep every safe fix sound: applied alone, it removes its own report and
+  adds no lexer or parser error.
+
+Drop and do not report:
+
+- Which error code or span wins when two or more constraints fail at once.
+- Multi-error cascades, hidden second errors, or a safe fix that clears or
+  shifts another diagnostic.
+- Missing autofixes, missing specialized codes where a general error is true,
+  or wording and secondary-label polish when the primary span is right.
+- Diagnostic quality on rare shapes (any combination of two or more edge
+  features). Examples are a failed branch, generic inference, a `unit` control
+  expression, and a duplicate declaration.
+
+Accepting an invalid program or rejecting a valid one is a correctness `bug`,
+not a diagnostic nit, and always blocks.
 
 # Check, for a spec
 
@@ -221,13 +227,11 @@ vague or generic error, or with none.
 - To compare diagnostics before and after a change, take the base and
   the head `sisu` from "Focus", or build them. Write probe programs into one directory, and run
   `python3 <repository root>/scripts/diag_diff.py BASE_SISU HEAD_SISU DIR...`. Add the `probes` directory next to
-  this brief, when it exists: it holds the probes of the earlier rounds. It prints
-  each program the head newly accepts, newly rejects or reports
-  differently, with the codes, positions and text of both. It compares the
-  message, the labels, the help and the fixes too; `--codes` compares only
-  codes and positions. `--apply` applies each safe fix that only one build
-  gives. It prints `lost fix` or `new broken fix` when the result leaves
-  its report, removes another one or adds a syntax error.
+  this brief, when it exists: it holds the probes of the earlier rounds. Check
+  for crashes, newly accepted invalid programs, newly rejected valid programs,
+  and Tier 1 regressions (ADR 0054). Ignore code swaps or text tweaks on
+  already-invalid rare shapes. `--apply` checks each changed safe fix and
+  prints `new broken fix` when it leaves its report or adds a syntax error.
 - When the diff re-blesses expected files by a fixed rewording, run
   `python3 <repository root>/scripts/golden_diff.py -C <repository root> <base>..<head> OLD NEW [OLD NEW]...`
   and sample a few files rather than read them all. It fails on any
@@ -255,11 +259,11 @@ work under review.
 - The previous version: <previous version>. Compare it with the target.
 - For each accepted finding, say fixed, partly fixed or not fixed. Run
   its repro on the target.
-- For each fix, try the neighbouring cases: the same rule in each
-  position the language allows it, and each path the fix changed.
-  `crates/sisuc/tests/form_matrix.txt` lists the known values and
-  positions; report each one that it does not name. A regression that a
-  fix adds blocks.
+- For each fix, try the neighbouring cases for soundness and crashes: the
+  same rule in each position the language allows it, and each path the fix
+  changed. Do not report missing diagnostic-only shapes or diagnostic code
+  differences on rare invalid forms (ADR 0054). A soundness or crash
+  regression that a fix adds blocks.
 - Compare with the base of the whole work, not with the base of this
   round. A defect that the work added blocks, also when an earlier fix
   round added it.
@@ -305,12 +309,11 @@ ID>`. Then it has these parts, in this order:
    A finding is blocking when it means wrong behavior, a crash, a leak or
    unsound IR. It is also blocking when `sisu` accepts an invalid program
    or rejects a valid one. It is also blocking when a diagnostic code or
-   text differs from the spec's. On a shape that people commonly write,
-   more findings are blocking: a wrong diagnostic code or span, a cascade
-   that the diff adds, and wrong, misleading, vague or jargon-heavy
-   wording. On a rare shape, one that you build to find an edge, these are
-   nits. `CODING_STANDARDS.md` says why ("A wrong diagnostic on a rare
-   shape is an issue"). Say why a shape is common when you block for it. It
+   text differs from the spec's, or a safe fix breaks its contract. On a
+   common single-mistake shape, a false Sisu rule, compiler jargon, or a
+   span on an unrelated item also blocks. Drop every rare-shape, cascade,
+   code-tie-break, missing-fix, and polish diagnostic nit per
+   `CODING_STANDARDS.md` and ADR 0054. It
    is also blocking when it means semantics the target leaves undefined, or
    a task no reviewer can check. It is also blocking when it means a broken
    rule of `CODING_STANDARDS.md` that it does not itself call a nit. A

@@ -295,8 +295,8 @@ fn fixtures() -> Vec<(PathBuf, Code)> {
         .collect()
 }
 
-/// Applying one safe fix removes the diagnostics that carry it and no other, and adds no syntax
-/// error (`safe_fix_breaches`). The message lists every fix that breaks it.
+/// Applying one safe fix removes the diagnostics that carry it and adds no syntax error
+/// (`safe_fix_breaches`, ADR 0054). The message lists every fix that breaks it.
 #[test]
 fn each_safe_fix_should_remove_exactly_its_diagnostic() {
     let mut checked = 0;

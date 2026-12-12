@@ -658,7 +658,6 @@ crates/sisuc/src/front_end.rs::unnamed_item_stops_the_checker
 crates/sisuc/src/front_end.rs::warnings_print_beside_syntax_errors
 crates/sisuc/src/fuzz.rs::accepts_a_safe_fix_that_removes_a_diagnostic_past_a_lexer_error
 crates/sisuc/src/fuzz.rs::accepts_a_safe_fix_that_removes_only_its_diagnostic
-crates/sisuc/src/fuzz.rs::accepts_a_safe_fix_that_renames_another_diagnostic
 crates/sisuc/src/fuzz.rs::accepts_spans_and_edits_at_the_edges
 crates/sisuc/src/fuzz.rs::compiles_a_clean_input_with_and_without_rc_checks
 crates/sisuc/src/fuzz.rs::prints_the_mir_of_a_clean_input
@@ -669,8 +668,6 @@ crates/sisuc/src/fuzz.rs::rejects_a_module_llvm_does_not_verify
 crates/sisuc/src/fuzz.rs::rejects_a_safe_fix_that_deletes_a_comment
 crates/sisuc/src/fuzz.rs::rejects_a_safe_fix_that_leaves_its_diagnostic
 crates/sisuc/src/fuzz.rs::rejects_a_safe_fix_that_leaves_its_diagnostic_moved
-crates/sisuc/src/fuzz.rs::rejects_a_safe_fix_that_removes_another_diagnostic
-crates/sisuc/src/fuzz.rs::rejects_a_safe_fix_that_removes_another_diagnostic_of_the_checker
 crates/sisuc/src/fuzz.rs::rejects_an_insertion_after_a_replacement_at_its_start
 crates/sisuc/src/fuzz.rs::rejects_an_insertion_inside_a_replacement
 crates/sisuc/src/fuzz.rs::rejects_end_inside_a_char

@@ -257,10 +257,11 @@ A diagnostic about the source:
   `note:` line.
 - `fixes`: a list of edits that resolve the diagnostic, each with:
   - `message`: what the fix does;
-  - `safe`: `true` for a safe fix, whose edits always remove the diagnostic
-    and leave source that lexes and parses; `false` for an unsafe fix, which is
-    likely but not proven, such as a did-you-mean suggestion, or a line join or
-    idiom rewrite whose edits would delete a comment;
+  - `safe`: `true` for a safe fix, whose edits remove the diagnostic and add
+    no lexer or parser error (ADR 0054). Existing syntax errors may remain,
+    and other diagnostics may be removed or shifted. `false` is for an unsafe
+    fix, such as a did-you-mean suggestion, or a rewrite whose edits would
+    delete a comment;
   - `edits`: a list of `start`, `end`, `line` and `column` as in a span, and
     `replacement`, the text that replaces the range.
 

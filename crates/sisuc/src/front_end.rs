@@ -370,15 +370,14 @@ fn badness(syntax: &Result<Vec<Diagnostic>, Diagnostic>) -> (bool, usize) {
 }
 
 /// Each safe fix of `source` that breaks the contract of the safe fixes, one line for each.
-/// Applied alone, a safe fix must remove the diagnostics that carry it, keep every other code,
-/// and add no lexer or parser error: a diagnostic that goes away with it was a cascade of the same
-/// mistake (ADR 0013). The checker may still report errors that the fix reveals, also of the
-/// carriers' code, but not where a carrier was. A fix that two diagnostics carry is applied once.
+/// Applied alone, a safe fix must remove the diagnostics that carry it and add no lexer or parser
+/// error (ADR 0054). It may remove or shift another diagnostic in a multi-error file. The checker
+/// may still report errors that the fix reveals, also of the carriers' code, but not where a
+/// carrier was. A fix that two diagnostics carry is applied once.
 ///
 /// The caller runs it on a thread with a stack of `STACK_SIZE`, as `front_end` needs. The
 /// fixture test of `diagnostic::explanations` and `tests/form_matrix.rs` call it.
 pub fn safe_fix_breaches(source: &str) -> Vec<String> {
-    let codes = |ds: &[Diagnostic]| ds.iter().map(Diagnostic::code).collect::<Vec<_>>();
     let diagnostics = sound_fixes(source, &front_end(source).1);
     let mut applied: Vec<&Fix> = Vec::new();
     let mut breaches = Vec::new();
@@ -410,11 +409,10 @@ pub fn safe_fix_breaches(source: &str) -> Vec<String> {
                 })
                 .map(|e| e.code())
                 .collect();
-            let removed = minus(others.iter().map(|e| e.code()).collect(), &codes(&after));
             let syntax = added_syntax(source, &result);
-            if !left.is_empty() || !removed.is_empty() || !syntax.is_empty() {
+            if !left.is_empty() || !syntax.is_empty() {
                 breaches.push(format!(
-                    "the safe fix of {:?} at {:?} left {left:?}, removed {removed:?} and added \
+                    "the safe fix of {:?} at {:?} left {left:?} and added \
                      the syntax errors {syntax:?}:\n{result}",
                     d.code(),
                     d.span()
