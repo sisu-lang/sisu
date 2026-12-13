@@ -34,10 +34,11 @@ fix, applied alone, deletes no comment, removes its diagnostic, and adds no
 syntax error (ADR 0054). For an
 input that checks clean, it also prints the typed tree, builds its mir and
 runs codegen, and LLVM must verify the module. The program fuzzer adds two
-modules, compiled only in tests and under the `fuzz` feature: `generate/`
+modules, compiled only in tests and under the `fuzz` feature. `generate/`
 turns fuzz bytes into a well-typed program, its standard input and a rewritten
-copy that must print the same, and `fuzz_program.rs` builds both at O0, at
-`-O2` and with `--rc-checks`, runs each build and judges the runs
+copy that must print the same. `fuzz_program.rs` builds both at O0, at `-O2`
+in one codegen unit, with `--rc-checks` and at `-O2 --codegen-units 4`. It
+runs each build and judges the runs
 ([ADR 0033](adr/0033-every-language-feature-has-a-generator-rule.md)).
 `sisu check` and `sisu build --emit`
 stop the pipeline early, as

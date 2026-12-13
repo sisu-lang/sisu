@@ -799,10 +799,11 @@ must pass eight properties. Each one has the name of its check:
 1. The clean check. It checks clean. Warnings are allowed.
 2. The verify check. Its mir builds and certifies, and LLVM verifies its module,
    without and with `--rc-checks`.
-3. The exit check. Its O0, `-O2` and `--rc-checks` builds each run and exit 0 or
-   101, never by a signal or past 10 s. They agree on stdout, stderr and exit
-   code. The `--rc-checks` build reports no count fault, and no leak when it
-   exits 0: a panic exits at once, before the leak check.
+3. The exit check. It runs four builds: O0, `-O2` (one codegen unit),
+   `--rc-checks` and `-O2 --codegen-units 4`. Each build exits 0 or 101, never
+   by a signal or past 10 s. They agree on stdout, stderr and exit code. The
+   `--rc-checks` build reports no count fault, and no leak when it exits 0: a
+   panic exits at once, before the leak check.
 4. The rewrite check. The rewritten copy runs as the program does. Panic
    locations and the `<file>:<line>:<col>: ` that starts each `dbg` line are
    left out of the comparison; the text and the value of a `dbg` line are
