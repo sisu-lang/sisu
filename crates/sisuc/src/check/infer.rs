@@ -60,6 +60,8 @@ thread_local! {
     pub(super) static DROP_HELD_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The `Assoc` sides that `normalize_assoc_side` has checked.
     pub(super) static UNIFY_ASSOC_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The waiter edges inserted or inspected by deferred `Assoc` wakeups.
+    pub(super) static UNIFY_WAKE_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a variable stands for.
@@ -2133,6 +2135,8 @@ impl Table {
                         child_set
                     };
                     for idx in smaller {
+                        #[cfg(test)]
+                        UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
                         if !parent_set.insert(idx) && state.deferred[idx].is_some() {
                             woken.push(idx);
                         }
@@ -2153,8 +2157,12 @@ impl Table {
                         Vec::new()
                     };
                     for idx in waiters {
+                        #[cfg(test)]
+                        UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
                         if state.deferred[idx].is_some() {
                             for &nr in &new_roots {
+                                #[cfg(test)]
+                                UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
                                 state.waiting.entry(nr).or_default().insert(idx);
                             }
                             woken.push(idx);
@@ -2218,6 +2226,8 @@ impl Table {
             for side in [left, right] {
                 if matches!(side.kind(), TypeKind::Assoc(..)) && side.holds_infer() {
                     for root in self.open_roots_in(side, &mut seen) {
+                        #[cfg(test)]
+                        UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
                         state.waiting.entry(root).or_default().insert(idx);
                     }
                 }
@@ -7162,5 +7172,89 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(table.resolve(lhs), table.resolve(rhs));
+    }
+
+    #[test]
+    fn unify_wake_steps_should_scale_linearly_on_shared_root_bound_to_multi_root_type() {
+        // GIVEN `m` deferred waiters sharing `?root.Item` where `?root` binds to `_Big<?u_0..u_m>`
+        // WHEN checked both with 1-pass settlement and with pass-2 binding of all `u_j`
+        // THEN `UNIFY_WAKE_STEPS` scales linearly in `m`
+        let big_id = tir::StructId(0);
+        let lots_id = tir::StructId(1);
+        let box_id = tir::StructId(2);
+        let i0 = tir::InterfaceId(0);
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let big = |xs: &[Type]| Type::intern(TypeKind::Struct(big_id, TypeArgs::intern(xs)));
+        let lots = |xs: &[Type]| Type::intern(TypeKind::Struct(lots_id, TypeArgs::intern(xs)));
+        let assoc = |base| Type::intern(TypeKind::Assoc(base, i0, TypeArgs::NONE, 0));
+
+        let measure = |m: usize, bind_children: bool| -> usize {
+            let mut table = Table::default();
+            let root = table.fresh(Kind::Any, at(0));
+            let child_vars: Vec<Type> = (0..m).map(|j| table.fresh(Kind::Any, at(j + 1))).collect();
+            let value_vars: Vec<Type> = (0..m)
+                .map(|j| table.fresh(Kind::Any, at(m + j + 1)))
+                .collect();
+            let big_open = big(&child_vars);
+            let big_closed = big(&vec![Type::I64; m]);
+            let trigger_slot = assoc(root);
+
+            let mut left_fields = Vec::with_capacity(m + 2);
+            let mut right_fields = Vec::with_capacity(m + 2);
+            // Slot 0 pops last (LIFO), binding `?root` after all `m` waiters defer.
+            left_fields.push(root);
+            right_fields.push(big_open);
+            if bind_children {
+                // One extra slot binds all `u_j = i64` once `trigger` wakes on pass 2.
+                let gate = table.fresh(Kind::Any, at(2 * m + 1));
+                let gate_id = tir::InterfaceId(1);
+                let gate_assoc = Type::intern(TypeKind::Assoc(gate, gate_id, TypeArgs::NONE, 0));
+                left_fields.push(gate);
+                right_fields.push(Type::I64);
+                left_fields.push(gate_assoc);
+                right_fields.push(big_open);
+            }
+            for &val in &value_vars {
+                left_fields.push(trigger_slot);
+                right_fields.push(boxed(val));
+            }
+            let left = lots(&left_fields);
+            let right = lots(&right_fields);
+            let gate_assoc_i64 = Type::intern(TypeKind::Assoc(
+                Type::I64,
+                tir::InterfaceId(1),
+                TypeArgs::NONE,
+                0,
+            ));
+
+            UNIFY_WAKE_STEPS.set(0);
+            let result = table.unify_use_normalizing(left, right, at(3 * m), |ty| {
+                if ty == gate_assoc_i64 {
+                    Some(big_closed)
+                } else if bind_children {
+                    (ty == assoc(big_closed)).then_some(boxed(Type::I64))
+                } else {
+                    (ty == assoc(big_open)).then_some(boxed(Type::I64))
+                }
+            });
+            assert!(result.is_ok(), "m={m}, bind_children={bind_children}");
+            assert_eq!(table.resolve(value_vars[m - 1]), Type::I64);
+            UNIFY_WAKE_STEPS.get()
+        };
+
+        let (n20, n40, n60) = (measure(20, false), measure(40, false), measure(60, false));
+        crate::mir::tests::assert_near_linear_for(
+            "shared root multi-root bind (1-pass): ",
+            n20,
+            n40,
+            n60,
+        );
+        let (b20, b40, b60) = (measure(20, true), measure(40, true), measure(60, true));
+        crate::mir::tests::assert_near_linear_for(
+            "shared root multi-root bind (2-pass): ",
+            b20,
+            b40,
+            b60,
+        );
     }
 }
