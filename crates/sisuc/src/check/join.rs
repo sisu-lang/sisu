@@ -46,6 +46,8 @@ thread_local! {
     pub(super) static REQUIRED_JOINS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many non-cached node visits `merge_skeleton`, `any_seed_key`, and `fill_clash` make.
     pub(super) static MERGE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many nodes `put_back` and `put_back_many` have visited, on this thread.
+    pub(super) static PUT_BACK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The candidate of a join that took the fewest wraps so far, with that number.
@@ -291,7 +293,7 @@ impl Checker<'_> {
                     self.settle_held(HeldPass::Join(site.heading.whole), &mut |at, value| {
                         for member in members.iter_mut() {
                             if let Ok(e) = &mut *member.value
-                                && put_back(e, at, value, false)
+                                && put_back(e, at, value)
                             {
                                 return;
                             }
@@ -496,7 +498,7 @@ impl Checker<'_> {
     /// Settles held arguments whose targets are ready and passes each value to `put`.
     /// `HeldPass::Join(within)` checks only entries inside `within` and re-holds any unplaced
     /// value. `HeldPass::Final` runs concrete targets, then normalizable defaults, then drops
-    /// unnormalizable targets, and retries deferred placements outer-first.
+    /// unnormalizable targets.
     pub(super) fn settle_held(
         &mut self,
         pass: HeldPass,
@@ -507,7 +509,6 @@ impl Checker<'_> {
             HeldPass::Final => None,
         };
         let mut unplaced_join: Vec<(Span, Type, Checked)> = Vec::new();
-        let mut unplaced_final: Vec<(Span, tir::Expr)> = Vec::new();
         let mut phase = FinalPhase::Concrete;
         loop {
             let conformances = &self.conformances;
@@ -569,26 +570,11 @@ impl Checker<'_> {
                 let mut value = Some(value);
                 put(at, &mut value);
                 if let Some(value) = value {
-                    match pass {
-                        HeldPass::Join(_) => unplaced_join.push((at, want, Ok(value))),
-                        HeldPass::Final => unplaced_final.push((at, value)),
-                    }
-                }
-            }
-        }
-        if !unplaced_final.is_empty() {
-            unplaced_final.sort_by_key(|(at, _)| (at.start(), Reverse(at.end())));
-            for (at, value) in unplaced_final {
-                let mut value = Some(value);
-                put(at, &mut value);
-                if value.is_some() {
                     debug_assert!(
-                        self.diagnostics.errors() > 0
-                            || !self.parse_errors.is_empty()
-                            || self.is_dropped_held(at)
-                            || self.table.held_contains_span(at),
-                        "every settled held argument in a clean body should be placed back in its call"
+                        matches!(pass, HeldPass::Join(_)),
+                        "`HeldPass::Final` should always take the settled held argument"
                     );
+                    unplaced_join.push((at, want, Ok(value)));
                 }
             }
         }
@@ -622,9 +608,20 @@ impl Checker<'_> {
         let snapshot = self.table.snapshot();
         let one = rest.iter().all(|&ty| {
             self.table
-                .unify_use_normalizing(first, ty, Span::new(0, 0), |t| {
-                    super::assoc::normalize_unify_with(&self.conformances, &self.loops, t)
-                })
+                .unify_use_with(
+                    first,
+                    ty,
+                    Span::new(0, 0),
+                    |t| super::assoc::normalize_unify_with(&self.conformances, &self.loops, t),
+                    |base, iface, args| {
+                        super::assoc::assoc_may_normalize_open(
+                            &self.conformances,
+                            base,
+                            iface,
+                            args,
+                        )
+                    },
+                )
                 .is_ok()
         });
         self.table.rollback(snapshot);
@@ -2044,20 +2041,16 @@ pub(super) fn waiting_call(table: &Table, e: &mut tir::Expr, ty: Type) -> bool {
 }
 
 /// Puts `value` in place of the `None` that a held argument at `at` left in `e` (see
-/// `Table::hold`). Returns whether it found that place. With `all` the walk enters each node, else
-/// only the nodes whose spans hold `at`.
-pub(super) fn put_back(
-    e: &mut tir::Expr,
-    at: Span,
-    value: &mut Option<tir::Expr>,
-    all: bool,
-) -> bool {
+/// `Table::hold`). Returns whether it found that place, entering only nodes whose spans hold `at`.
+pub(super) fn put_back(e: &mut tir::Expr, at: Span, value: &mut Option<tir::Expr>) -> bool {
     #[cfg(test)]
     super::reached("put_back");
     if value.is_none() {
         return true;
     }
-    if !(all || e.span.start() <= at.start() && at.end() <= e.span.end()) {
+    #[cfg(test)]
+    PUT_BACK_STEPS.set(PUT_BACK_STEPS.get() + 1);
+    if !(e.span.start() <= at.start() && at.end() <= e.span.end()) {
         return false;
     }
     if e.span == at && matches!(e.kind, ExprKind::None) {
@@ -2065,9 +2058,25 @@ pub(super) fn put_back(
         return true;
     }
     e.each_child_mut(&mut |child| {
-        put_back(child, at, value, all);
+        put_back(child, at, value);
     });
     value.is_none()
+}
+
+/// Puts every settled held argument in `pending` back in place of its `None` placeholder in `e`
+/// in one walk, placing outer arguments before nested ones.
+pub(super) fn put_back_many(e: &mut tir::Expr, pending: &mut FxHashMap<Span, tir::Expr>) {
+    if pending.is_empty() {
+        return;
+    }
+    #[cfg(test)]
+    PUT_BACK_STEPS.set(PUT_BACK_STEPS.get() + 1);
+    if matches!(e.kind, ExprKind::None)
+        && let Some(value) = pending.remove(&e.span)
+    {
+        *e = value;
+    }
+    e.each_child_mut(&mut |child| put_back_many(child, pending));
 }
 
 /// Calls `f` on each value position directly in `e`. These are each branch's value of an `if` or
@@ -3251,15 +3260,17 @@ mod tests {
     }
 
     #[test]
-    fn put_back_should_replace_only_the_none_of_the_held_argument() {
+    fn put_back_many_should_replace_only_the_none_of_the_held_argument() {
         // GIVEN an array of two `None`, whose second is the place of a held argument
         let none = |n| tir::Expr::new(ExprKind::None, Type::optional(Type::I64), at(n));
         let optional = Type::optional(Type::I64);
         let mut e = array(vec![none(1), none(2)], optional, 3);
-        let mut value = Some(tir::Expr::new(ExprKind::Int(7), Type::I64, at(2)));
-        // WHEN the argument goes back, with a walk of the whole tree
-        assert!(put_back(&mut e, at(2), &mut value, true));
-        // THEN the second `None` holds it, and the first is still `None`
+        let mut pending = FxHashMap::default();
+        pending.insert(at(2), tir::Expr::new(ExprKind::Int(7), Type::I64, at(2)));
+        // WHEN `put_back_many` walks the whole tree
+        put_back_many(&mut e, &mut pending);
+        // THEN the second `None` holds it, the first stays `None`, and `pending` is empty
+        assert!(pending.is_empty());
         let ExprKind::ArrayLit(elements) = &e.kind else {
             panic!("the expression should be an array");
         };
@@ -3652,5 +3663,53 @@ mod tests {
             clashed_open_bucket_steps(40),
             clashed_open_bucket_steps(60),
         );
+    }
+
+    #[test]
+    fn put_back_should_replace_placeholder_and_skip_disjoint_sibling_spans() {
+        // GIVEN expressions whose spans lie before, around, and after a held placeholder span
+        // WHEN `put_back` searches each tree for that placeholder
+        // THEN disjoint trees return false in one step without descending, and the enclosing tree
+        // replaces the placeholder
+        let target = Span::new(12, 15);
+        let replacement = tir::Expr::new(ExprKind::Int(7), Type::I64, target);
+
+        let before_child = tir::Expr::new(ExprKind::Int(1), Type::I64, Span::new(2, 5));
+        let mut before = tir::Expr::new(
+            ExprKind::Wrap(Box::new(before_child)),
+            Type::optional(Type::I64),
+            Span::new(0, 10),
+        );
+        let mut value = Some(replacement);
+        PUT_BACK_STEPS.set(0);
+        assert!(!put_back(&mut before, target, &mut value));
+        assert_eq!(PUT_BACK_STEPS.get(), 1);
+        assert!(value.is_some());
+
+        let after_child = tir::Expr::new(ExprKind::Int(2), Type::I64, Span::new(22, 25));
+        let mut after = tir::Expr::new(
+            ExprKind::Wrap(Box::new(after_child)),
+            Type::optional(Type::I64),
+            Span::new(20, 30),
+        );
+        PUT_BACK_STEPS.set(0);
+        assert!(!put_back(&mut after, target, &mut value));
+        assert_eq!(PUT_BACK_STEPS.get(), 1);
+        assert!(value.is_some());
+
+        let placeholder = tir::Expr::new(ExprKind::None, Type::I64, target);
+        let mut around = tir::Expr::new(
+            ExprKind::Wrap(Box::new(placeholder)),
+            Type::optional(Type::I64),
+            Span::new(10, 20),
+        );
+        PUT_BACK_STEPS.set(0);
+        assert!(put_back(&mut around, target, &mut value));
+        assert_eq!(PUT_BACK_STEPS.get(), 2);
+        assert!(value.is_none());
+        let ExprKind::Wrap(inner) = &around.kind else {
+            panic!("expected wrap around replaced placeholder");
+        };
+        assert!(matches!(inner.kind, ExprKind::Int(7)));
     }
 }

@@ -1810,14 +1810,10 @@ impl<'src> Checker<'src> {
             self.diagnostics.error(d);
         }
         // A held argument that no join put back goes back in place now.
-        self.settle_held(join::HeldPass::Final, &mut |at, value| {
-            if result.is_ok() {
-                result.each_root_mut(&mut |e| {
-                    join::put_back(e, at, value, true);
-                });
-            } else {
-                *value = None;
-            }
+        self.settle_final_held(result.is_ok(), |placed| {
+            result.each_root_mut(&mut |e| {
+                join::put_back_many(e, placed);
+            });
         });
         self.report_held_conflicts();
         self.report_left_waiting();
@@ -1901,6 +1897,35 @@ impl<'src> Checker<'src> {
         self.flush_use_conflicts();
         self.table_state = outer_state;
         result
+    }
+
+    /// Settles remaining held arguments for `HeldPass::Final` and puts them back in one pass.
+    fn settle_final_held(
+        &mut self,
+        ok: bool,
+        put_all: impl FnOnce(&mut FxHashMap<Span, tir::Expr>),
+    ) {
+        let mut placed: FxHashMap<Span, tir::Expr> = FxHashMap::default();
+        self.settle_held(join::HeldPass::Final, &mut |at, value| {
+            let expr = value
+                .take()
+                .expect("`settle_held` should pass `Some` to `put`");
+            if ok {
+                placed.insert(at, expr);
+            }
+        });
+        if !placed.is_empty() {
+            put_all(&mut placed);
+            for at in placed.keys().copied() {
+                debug_assert!(
+                    self.diagnostics.errors() > 0
+                        || !self.parse_errors.is_empty()
+                        || self.is_dropped_held(at)
+                        || self.table.held_contains_span(at),
+                    "every settled held argument in a clean body should be placed back in its call"
+                );
+            }
+        }
     }
 
     /// Records `at` as a dropped held-argument span, keeping `dropped_held` disjoint and maximal.
@@ -3145,13 +3170,11 @@ impl Checker<'_> {
                 _ => {}
             }
             // Settle remaining held arguments while `c.body.locals` is still live for diagnostics.
-            c.settle_held(join::HeldPass::Final, &mut |at, value| {
+            c.settle_final_held(body.is_ok(), |placed| {
                 if let Ok(done) = &mut body {
                     done.each_expr_mut(&mut |e| {
-                        join::put_back(e, at, value, true);
+                        join::put_back_many(e, placed);
                     });
-                } else {
-                    *value = None;
                 }
             });
             (params, body, misfit)

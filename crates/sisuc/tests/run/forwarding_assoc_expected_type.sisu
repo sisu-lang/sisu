@@ -1,0 +1,61 @@
+// GIVEN a forwarding conformance whose associated type equals the inner type parameter's item
+// WHEN generic functions infer their type parameter from `Two<_Wrap<U>, U.Item>` and `Rev<U.Item, _Wrap<U>>`
+// THEN `main` instantiates both functions with a concrete type and prints each value
+interface Has {
+    type Item
+}
+
+struct _A {}
+
+extend _A: Has {
+    type Item = i64
+}
+
+struct _Wrap<T> {
+    _v: T
+}
+
+extend<U: Has> _Wrap<U>: Has {
+    type Item = U.Item
+}
+
+struct Two<A: Has, B> {
+    _a: A?
+    b: B?
+}
+
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(_a: a, b: b)
+}
+
+struct Rev<B, A: Has> {
+    b: B?
+    _a: A?
+}
+
+fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> {
+    Rev(b: b, _a: a)
+}
+
+fn forward<U: Has>(item: U.Item) -> Two<_Wrap<U>, U.Item> {
+    two(None, Some(item))
+}
+
+fn forward_nested<U: Has>(item: U.Item) -> Two<_Wrap<_Wrap<U>>, U.Item> {
+    two(None, Some(item))
+}
+
+fn forward_rev<U: Has>(item: U.Item) -> Rev<U.Item, _Wrap<U>> {
+    rev(Some(item), None)
+}
+
+fn main() {
+    let x = forward<_A>(10)
+    print(x.b ?? 0) // 10
+
+    let y = forward_nested<_A>(20)
+    print(y.b ?? 0) // 20
+
+    let z = forward_rev<_A>(30)
+    print(z.b ?? 0) // 30
+}

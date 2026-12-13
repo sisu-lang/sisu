@@ -1892,7 +1892,7 @@ impl Checker<'_> {
                 let fields = &info.variants[variant].fields;
                 let fields = fields
                     .iter()
-                    .map(|ty| ty.and_then(|ty| self.subst(ty, args.get())));
+                    .map(|ty| ty.and_then(|ty| self.subst_open(ty, args.get())));
                 return Ok((id, variant, fields.collect()));
             }
         };

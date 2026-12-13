@@ -43,6 +43,7 @@ check/place.rs	sisuc::check::place::spilled_base
 check/place.rs	sisuc::check::place::spilled_index
 ## Only a bounded generic type alias that opens in a join reaches these helpers. The generator does not emit bounded generic type aliases. `generic_join_any_and_bounded_alias_should_run.sisu` reaches them.
 check/generic.rs	<sisuc::check::Checker>::check_open_wait
+check/generic.rs	<sisuc::check::Checker>::resolve_open_wait_type
 check/join.rs	<sisuc::check::Checker>::open_wrap_if_needed
 ## Only a multi-depth optional join with nested `any` type arguments reaches this helper. The generator does not emit nested `any` type arguments in multi-depth optional joins. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/join.rs	<sisuc::check::Checker>::fill_clash_args
@@ -50,3 +51,16 @@ check/join.rs	<sisuc::check::Checker>::fill_clash_args
 check/generic.rs	<sisuc::check::Checker>::alias_callee
 ## Valid programs reach this helper only on a line-initial `{`, as in `nested_held_argument_should_keep_inner_and_outer_values.sisu:198`. The generator never starts a line with `{`.
 lexer/mod.rs	sisuc::lexer::last_code
+## Only a generic call whose argument calls a method on a bounded type parameter reaches this helper. The generator does not emit that call shape. `open_assoc_inference.sisu` reaches it.
+check/generic.rs	<sisuc::check::Checker>::bound_shape
+## Only unification of an open associated type reaches these deferred-unification helpers. The generator does not emit open associated-type unification. `expected_type_assoc_return.sisu` and `forwarding_assoc_expected_type.sisu` reach them.
+check/assoc.rs	sisuc::check::assoc::assoc_may_normalize_open
+check/infer.rs	<sisuc::check::infer::Table>::decrement_open_parent
+check/infer.rs	<sisuc::check::infer::Table>::defer_assoc
+check/infer.rs	<sisuc::check::infer::Table>::mark_phase2
+check/infer.rs	<sisuc::check::infer::Table>::register_open_type
+check/infer.rs	<sisuc::check::infer::Table>::wake_dirty_assoc
+check/infer.rs	sisuc::check::infer::assoc_side_key
+check/infer.rs	sisuc::check::infer::for_each_open_child
+## Only a held associated-type argument that settles after its join reaches this helper. The generator's `gap_put` settles inside its join. `open_assoc_inference.sisu` and `held_assoc_optional_wrap.sisu` reach it.
+check/join.rs	sisuc::check::join::put_back_many

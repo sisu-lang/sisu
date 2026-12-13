@@ -1,0 +1,52 @@
+// GIVEN generic calls and methods that accept an optional associated type parameter
+// WHEN each call receives a bare value while the receiver or type argument is still open
+// THEN each held argument wraps into an optional and prints `false`
+interface Has {
+    type Item
+}
+
+interface HasParam<U> {
+    type Item
+}
+
+struct Wrap<U> {
+    _v: U
+}
+
+extend Wrap<i64>: Has {
+    type Item = i64
+}
+
+struct A: HasParam<i64?> {
+    type Item = i64
+}
+
+struct Boxed<T: HasParam<U>, U> {
+    _a: T
+    _b: U
+
+    fn take_c(self, c: T.Item?) -> bool {
+        c == None
+    }
+}
+
+fn take_wrap<T: Has>(_x: T, y: T.Item?) -> bool {
+    y == None
+}
+
+fn make<T: Has>(x: T?, y: T.Item?) -> T? {
+    print(y == None) // false
+    x
+}
+
+fn main() {
+    print(take_wrap(Wrap(_v: 1), 42)) // false
+
+    let x = make(None, 42)
+    let _k: Wrap<i64>? = x
+
+    let n = None
+    let b = Boxed(_a: A(), _b: n)
+    print(b.take_c(42)) // false
+    let _kn: i64? = n
+}

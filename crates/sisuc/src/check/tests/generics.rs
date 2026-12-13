@@ -3,7 +3,9 @@
 
 use super::parity::parity_found;
 use super::*;
-use crate::check::join::VALUE_STEPS;
+use crate::check::generic::OPEN_WAIT_STEPS;
+use crate::check::infer::DROP_HELD_STEPS;
+use crate::check::join::{PUT_BACK_STEPS, VALUE_STEPS};
 
 /// The classes the rows name, and an empty `main`, after the line a row tests.
 const DECLS: &str = "class Cell<T> {\n    value: T\n    next: Cell<T>?\n}\nclass Stack<T> {\n    mut top: Cell<T>?\n}\nclass Point {\n    x: i64\n}\nfn main() {}";
@@ -10731,4 +10733,1551 @@ fn a_method_call_in_a_closed_inner_call_should_report_its_wrong_argument() {
         let col = 5 + call.find(at).expect("a row should hold its place");
         codes_row(row, &src, &[(Code::Mismatch, (line, col))]);
     }
+}
+
+type AssocNeedleRow = (&'static str, &'static str, &'static [(Code, &'static str)]);
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of open associated-type and open-bound inference cases"
+)]
+#[test]
+fn open_assoc_and_open_bound_inference_should_resolve_when_locals_settle() {
+    with_prelude();
+    let rows: [AssocNeedleRow; 26] = [
+        (
+            "pair return with open optional interface argument",
+            "interface Has<U> {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n    fn item(self) -> i64 { 1 }\n}\nstruct Pair<X, Y> {\n    _a: X\n    _b: Y\n}\nfn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Item> {\n    Pair(_a: a, _b: a.item())\n}\nfn main() {\n    let n = None\n    let _p = make_pair(A(), n)\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "reversed type parameter and argument order",
+            "interface Has<U> {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n    fn item(self) -> i64 { 1 }\n}\nstruct Pair<X, Y> {\n    _a: X\n    _b: Y\n}\nfn make_pair<U, T: Has<U>>(_b: U, a: T) -> Pair<T, T.Item> {\n    Pair(_a: a, _b: a.item())\n}\nfn main() {\n    let n = None\n    let _p = make_pair(n, A())\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "pair return with open integer local",
+            "interface Has<U> {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct A: Has<i64> {\n    type Item = string\n    fn item(self) -> string { \"ok\" }\n}\nstruct Pair<X, Y> {\n    _a: X\n    _b: Y\n}\nfn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Item> {\n    Pair(_a: a, _b: a.item())\n}\nfn main() {\n    let n = 1\n    let _p = make_pair(A(), n)\n}",
+            &[],
+        ),
+        (
+            "pair return with optional float interface argument",
+            "interface Has<U> {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct A: Has<f64?> {\n    type Item = i64\n    fn item(self) -> i64 { 7 }\n}\nstruct Pair<X, Y> {\n    _a: X\n    _b: Y\n}\nfn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Item> {\n    Pair(_a: a, _b: a.item())\n}\nfn main() {\n    let n = None\n    let _p = make_pair(A(), n)\n    let _k: f64? = n\n}",
+            &[],
+        ),
+        (
+            "direct associated type return",
+            "interface Has<U> {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n    fn item(self) -> i64 { 5 }\n}\nfn get_item<T: Has<U>, U>(a: T, _b: U) -> T.Item {\n    a.item()\n}\nfn main() {\n    let n = None\n    let _x = get_item(A(), n)\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "method returning associated type",
+            "interface Has<U> {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n    fn item(self) -> i64 { 9 }\n}\nstruct W {\n    fn get<T: Has<U>, U>(self, a: T, _b: U) -> T.Item {\n        a.item()\n    }\n}\nfn main() {\n    let n = None\n    let _x = W().get(A(), n)\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "nested associated type return",
+            "interface Inner {\n    type Out\n    fn out(self) -> Self.Out\n}\nstruct M: Inner {\n    type Out = string\n    fn out(self) -> string { \"deep\" }\n}\ninterface Outer<U> {\n    type Mid: Inner\n    fn mid(self) -> Self.Mid\n}\nstruct A: Outer<i64?> {\n    type Mid = M\n    fn mid(self) -> M { M() }\n}\nfn get_out<T: Outer<U>, U>(a: T, _b: U) -> T.Mid.Out {\n    a.mid().out()\n}\nfn main() {\n    let n = None\n    let _x = get_out(A(), n)\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "open integer local settled to u8 picks competing conformance",
+            "interface Has<U> {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct A: Has<u8> {\n    type Item = i64\n    fn item(self) -> i64 { 42 }\n}\nextend A: Has<i64> {\n    type Item = string\n    fn item(self) -> string { \"wrong\" }\n}\nfn get_item<T: Has<U>, U>(a: T, _b: U) -> T.Item {\n    a.item()\n}\nfn main() {\n    let n = 1\n    let x = get_item(A(), n)\n    let _u: u8 = n\n    print(x + 1)\n}",
+            &[],
+        ),
+        (
+            "field read on struct with concrete base and open interface arg",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\nfn main() {\n    let n = None\n    let x = Boxed(_a: A(), _b: n, c: 42)\n    let _c = x.c\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "field read on struct with open receiver parameter",
+            "interface Has {\n    type Item\n}\nstruct Wrap<U> {\n    _v: U\n}\nextend Wrap<i64?>: Has {\n    type Item = i64\n}\nstruct Boxed<T: Has> {\n    _a: T\n    c: T.Item\n}\nfn main() {\n    let n = None\n    let x = Boxed(_a: Wrap(_v: n), c: 42)\n    let _c = x.c\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "field read on optional associated type field",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item?\n}\nfn main() {\n    let n = None\n    let x = Boxed(_a: A(), _b: n, c: 33)\n    let _c = x.c\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "variant pattern binding on enum with concrete base and open arg",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nenum Boxed<T: Has<U>, U> {\n    One(T, U, T.Item)\n}\nfn main() {\n    let n = None\n    let x = Boxed.One(A(), n, 42)\n    let _v = match x {\n        Boxed.One(_, _, c) => c\n    }\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "variant pattern binding on enum with open base parameter",
+            "interface Has {\n    type Item\n}\nstruct Wrap<U> {\n    _v: U\n}\nextend Wrap<i64?>: Has {\n    type Item = i64\n}\nenum Boxed<T: Has> {\n    One(T, T.Item)\n}\nfn main() {\n    let n = None\n    let x = Boxed.One(Wrap(_v: n), 42)\n    let _v = match x {\n        Boxed.One(_, c) => c\n    }\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "variant pattern first field binding on open associated payload",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nenum Boxed<T: Has<U>, U> {\n    One(T.Item, T, U)\n}\nfn main() {\n    let n = None\n    let x = Boxed.One(42, A(), n)\n    let _v = match x {\n        Boxed.One(c, _, _) => c\n    }\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "variant pattern literal on unresolved associated payload reports E0127",
+            "interface Has {\n    type Item\n}\nstruct Wrap<U> {\n    _v: U\n}\nextend Wrap<i64?>: Has {\n    type Item = bool\n}\nenum Boxed<T: Has> {\n    One(T, T.Item)\n}\nfn main() {\n    let n = None\n    let x = Boxed.One(Wrap(_v: n), true)\n    let _v = match x {\n        Boxed.One(_, true) => 1\n        _ => 0\n    }\n    let _k: i64? = n\n}",
+            &[(Code::OnlyNamePosition, "true) => 1")],
+        ),
+        (
+            "annotated let with open associated return reports E0032",
+            "interface Has<U> {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n    fn item(self) -> i64 { 1 }\n}\nfn get_item<T: Has<U>, U>(a: T, _b: U) -> T.Item {\n    a.item()\n}\nfn main() {\n    let n = None\n    let _x: i64 = get_item(A(), n)\n    let _k: i64? = n\n}",
+            &[(Code::Mismatch, "get_item(A(), n)")],
+        ),
+        (
+            "open call bound defers for open local interface argument",
+            "interface Has<U> {}\nstruct A: Has<i64?> {}\nstruct Box<V> {\n    _v: V\n}\nfn mk<T: Has<U>, U>(_a: T, v: U) -> Box<U> {\n    Box(_v: v)\n}\nfn main() {\n    let n = None\n    let _xs = [mk(A(), 1), Box(_v: n)]\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "open call bound defers when open local member comes first",
+            "interface Has<U> {}\nstruct A: Has<i64?> {}\nstruct Box<V> {\n    _v: V\n}\nfn mk<T: Has<U>, U>(_a: T, v: U) -> Box<U> {\n    Box(_v: v)\n}\nfn main() {\n    let n = None\n    let _xs = [Box(_v: n), mk(A(), 1)]\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "open call bound defers for open local settled to u8 optional",
+            "interface Has<U> {}\nstruct A: Has<u8?> {}\nstruct Box<V> {\n    _v: V\n}\nfn mk<T: Has<U>, U>(_a: T, v: U) -> Box<U> {\n    Box(_v: v)\n}\nfn main() {\n    let n = None\n    let _xs = [mk(A(), 1), Box(_v: n)]\n    let _k: u8? = n\n}",
+            &[],
+        ),
+        (
+            "open call deferred bound reports single E0154 after join settles",
+            "interface Has<U> {}\nstruct A: Has<i64?> {}\nstruct Box<V> {\n    _v: V\n}\nfn mk<T: Has<U>, U>(_a: T, v: U) -> Box<U> {\n    Box(_v: v)\n}\nfn main() {\n    let n = None\n    let _xs = [mk(A(), 1), Box(_v: n)]\n    let _k: u8? = n\n}",
+            &[(Code::NotConform, "A()")],
+        ),
+        (
+            "alias constructor bound defers for open local interface argument",
+            "interface Has<U> {}\nstruct A: Has<i64?> {}\nstruct Guard<T: Has<U>, U> {\n    _a: T\n    _v: U\n}\ntype GA<U> = Guard<A, U>\nfn main() {\n    let n = None\n    let _xs = [GA(_a: A(), _v: 1), Guard(_a: A(), _v: n)]\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "alias constructor deferred bound reports E0154 when local disagrees",
+            "interface Has<U> {}\nstruct A: Has<i64?> {}\nstruct Guard<T: Has<U>, U> {\n    _a: T\n    _v: U\n}\ntype GA<U> = Guard<A, U>\nfn main() {\n    let n = None\n    let _xs = [GA(_a: A(), _v: 1), Guard(_a: A(), _v: n)]\n    let _k: u8? = n\n}",
+            &[
+                (Code::NotConform, "GA(_a: A(), _v: 1)"),
+                (Code::NotConform, "A(), _v: n"),
+            ],
+        ),
+        (
+            "open call with two open interface arguments defers and passes",
+            "interface Has2<U, V> {}\nstruct A: Has2<i64?, string?> {}\nstruct Pair<X, Y> {\n    _a: X\n    _b: Y\n}\nfn mk<T: Has2<U, V>, U, V>(_t: T, a: U, b: V) -> Pair<U, V> {\n    Pair(_a: a, _b: b)\n}\nfn main() {\n    let n1 = None\n    let n2 = None\n    let _xs = [mk(A(), 1, \"hi\"), Pair(_a: n1, _b: n2)]\n    let _k1: i64? = n1\n    let _k2: string? = n2\n}",
+            &[],
+        ),
+        (
+            "open call with two open interface arguments reports E0154 on second",
+            "interface Has2<U, V> {}\nstruct A: Has2<i64?, string?> {}\nstruct Pair<X, Y> {\n    _a: X\n    _b: Y\n}\nfn mk<T: Has2<U, V>, U, V>(_t: T, a: U, b: V) -> Pair<U, V> {\n    Pair(_a: a, _b: b)\n}\nfn main() {\n    let n1 = None\n    let n2 = None\n    let _xs = [mk(A(), 1, None), Pair(_a: n1, _b: n2)]\n    let _k1: i64? = n1\n    let _k2: bool? = n2\n}",
+            &[(Code::NotConform, "A()")],
+        ),
+        (
+            "three level nested held arguments settle cleanly",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nfn take<T: Has<U>, U>(_a: T, _b: U, c: T.Item) -> T.Item {\n    c\n}\nfn main() {\n    let n = None\n    let _x = take(A(), n, take(A(), n, take(A(), n, 99)))\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "two independent locals nested held arguments settled inner first",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct B: Has<string?> {\n    type Item = i64\n}\nfn take<T: Has<U>, U>(_a: T, _b: U, c: T.Item) -> T.Item {\n    c\n}\nfn main() {\n    let n1 = None\n    let n2 = None\n    let _x = take(A(), n1, take(B(), n2, 88))\n    let _k2: string? = n2\n    let _k1: i64? = n1\n}",
+            &[],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(src, off))
+            })
+            .collect();
+        codes_row(row, src, &want);
+    }
+}
+
+#[test]
+fn held_assoc_arguments_should_reject_mismatched_types() {
+    with_prelude();
+    let rows: [(&str, &str, &str); 8] = [
+        (
+            "local integer argument with mismatched associated parameter",
+            "interface Has {\n    type Item\n}\nstruct Wrap<U> {\n    _v: U\n}\nextend Wrap<i64>: Has {\n    type Item = string\n}\nfn take_wrap<T: Has>(_x: T, _y: T.Item) {}\nfn main() {\n    let n = 1\n    take_wrap(Wrap(_v: n), 999)\n}",
+            "999",
+        ),
+        (
+            "literal integer argument with mismatched associated parameter",
+            "interface Has {\n    type Item\n}\nstruct Wrap<U> {\n    _v: U\n}\nextend Wrap<i64>: Has {\n    type Item = string\n}\nfn take_wrap<T: Has>(_x: T, _y: T.Item) {}\nfn main() {\n    take_wrap(Wrap(_v: 1), 999)\n}",
+            "999",
+        ),
+        (
+            "reversed literal integer argument with mismatched associated parameter",
+            "interface Has {\n    type Item\n}\nstruct Wrap<U> {\n    _v: U\n}\nextend Wrap<i64>: Has {\n    type Item = string\n}\nfn take_wrap<T: Has>(_y: T.Item, _x: T) {}\nfn main() {\n    take_wrap(999, Wrap(_v: 1))\n}",
+            "999",
+        ),
+        (
+            "competing u8 and i64 conformances reject integer when settled to u8",
+            "interface Has {\n    type Item\n}\nstruct Wrap<U> {\n    _v: U\n}\nextend Wrap<u8>: Has {\n    type Item = string\n}\nextend Wrap<i64>: Has {\n    type Item = i64\n}\nfn take_wrap<T: Has>(_x: T, _y: T.Item) {}\nfn main() {\n    let n = 1\n    take_wrap(Wrap(_v: n), 999)\n    let _u: u8 = n\n}",
+            "999",
+        ),
+        (
+            "open let call rejects mismatched associated argument",
+            "interface Has {\n    type Item\n}\nstruct Wrap<U> {\n    _v: U\n}\nextend Wrap<i64>: Has {\n    type Item = i64\n}\nfn make<T: Has>(x: T?, _y: T.Item) -> T? {\n    x\n}\nfn main() {\n    let _w = Wrap(_v: 0)\n    let x = make(None, \"wrong\")\n    let _k: Wrap<i64>? = x\n}",
+            "\"wrong\"",
+        ),
+        (
+            "reversed open let call rejects mismatched associated argument",
+            "interface Has {\n    type Item\n}\nstruct Wrap<U> {\n    _v: U\n}\nextend Wrap<i64>: Has {\n    type Item = i64\n}\nfn make<T: Has>(_y: T.Item, x: T?) -> T? {\n    x\n}\nfn main() {\n    let _w = Wrap(_v: 0)\n    let x = make(\"wrong\", None)\n    let _k: Wrap<i64>? = x\n}",
+            "\"wrong\"",
+        ),
+        (
+            "owner bound method rejects wrong arg on concrete base with open arg",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    fn take_c(self, _c: T.Item) {}\n}\nfn main() {\n    let n = None\n    let x = Boxed(_a: A(), _b: n)\n    x.take_c(\"wrong\")\n    let _k: i64? = n\n}",
+            "\"wrong\"",
+        ),
+        (
+            "owner bound method rejects wrong arg on open base receiver",
+            "interface Has {\n    type Item\n}\nstruct Wrap<U> {\n    _v: U\n}\nextend Wrap<i64?>: Has {\n    type Item = i64\n}\nstruct Boxed<T: Has> {\n    _a: T\n    fn take_c(self, _c: T.Item) {}\n}\nfn main() {\n    let n = None\n    let x = Boxed(_a: Wrap(_v: n))\n    x.take_c(\"wrong\")\n    let _k: i64? = n\n}",
+            "\"wrong\"",
+        ),
+    ];
+    for (row, src, needle) in rows {
+        let off = src
+            .rfind(needle)
+            .expect("every test row should hold its span needle");
+        codes_row(row, src, &[(Code::Mismatch, line_col(src, off))]);
+    }
+}
+
+#[test]
+fn open_assoc_controls_should_keep_existing_behavior() {
+    with_prelude();
+    let rows: [AssocNeedleRow; 9] = [
+        (
+            "non-conforming settled string optional argument, unchanged",
+            "interface Has<U> {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n    fn item(self) -> i64 { 1 }\n}\nstruct Pair<X, Y> {\n    _a: X\n    _b: Y\n}\nfn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Item> {\n    Pair(_a: a, _b: a.item())\n}\nfn main() {\n    let n = None\n    let _p = make_pair(A(), n)\n    let _k: string? = n\n}",
+            &[(Code::NotConform, "A()")],
+        ),
+        (
+            "non-conforming concrete struct argument, unchanged",
+            "interface Has<U> {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct Bad {}\nstruct Pair<X, Y> {\n    _a: X\n    _b: Y\n}\nfn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Item> {\n    Pair(_a: a, _b: a.item())\n}\nfn main() {\n    let n = None\n    let _p = make_pair(Bad(), n)\n    let _k: i64? = n\n}",
+            &[(Code::NotConform, "Bad()")],
+        ),
+        (
+            "unsettled optional local reports E0050, unchanged",
+            "interface Has<U> {\n    type Item\n    fn item(self) -> Self.Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n    fn item(self) -> i64 { 1 }\n}\nstruct Pair<X, Y> {\n    _a: X\n    _b: Y\n}\nfn make_pair<T: Has<U>, U>(a: T, _b: U) -> Pair<T, T.Item> {\n    Pair(_a: a, _b: a.item())\n}\nfn main() {\n    let n = None\n    let _p = make_pair(A(), n)\n}",
+            &[(Code::CannotInfer, "None")],
+        ),
+        (
+            "cyclic self associated type reports E0030, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = Self.Item\n}\nfn main() {\n    let _a = A()\n}",
+            &[(Code::UnknownType, "Self.Item")],
+        ),
+        (
+            "poisoned first argument suppresses extra E0050 on second, unchanged",
+            "interface Has {\n    type Item\n}\nfn take<T: Has>(_x: T, _y: T.Item) {}\nfn bad_generic<Z>() -> Z {\n    panic(\"x\")\n}\nfn main() {\n    take(unknown_name, bad_generic())\n}",
+            &[(Code::BindingNotFound, "unknown_name")],
+        ),
+        (
+            "inline float literal join checks cleanly, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<f64> {\n    type Item = i64\n}\nfn take<T: Has<U>, U>(_a: T, _b: U) -> T.Item {\n    panic(\"x\")\n}\nfn main() {\n    let xs = [1, 2.5]\n    let _y = take(A(), xs[0])\n}",
+            &[],
+        ),
+        (
+            "late method argument with u8 local settles cleanly, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<u8> {\n    type Item = string\n}\nstruct Triple<X, Y, Z> {\n    _x: X\n    _y: Y\n    _z: Z\n}\nstruct M {\n    fn mk<X, Y, Z>(self, x: X, y: Y, z: Z) -> Triple<X, Y, Z> {\n        Triple(_x: x, _y: y, _z: z)\n    }\n}\nfn take<T: Has<U>, U>(_a: T, _b: U, _c: Triple<T, U, T.Item>) {}\nfn main() {\n    let n = 1\n    let m = M()\n    take(A(), n, m.mk(A(), n, \"ok\"))\n    let _u: u8 = n\n}",
+            &[],
+        ),
+        (
+            "late method argument with default i64 local settles cleanly, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64> {\n    type Item = string\n}\nstruct Triple<X, Y, Z> {\n    _x: X\n    _y: Y\n    _z: Z\n}\nstruct M {\n    fn mk<X, Y, Z>(self, x: X, y: Y, z: Z) -> Triple<X, Y, Z> {\n        Triple(_x: x, _y: y, _z: z)\n    }\n}\nfn take<T: Has<U>, U>(_a: T, _b: U, _c: Triple<T, U, T.Item>) {}\nfn main() {\n    let n = 1\n    let m = M()\n    take(A(), n, m.mk(A(), n, \"ok\"))\n}",
+            &[],
+        ),
+        (
+            "late method argument with non-conforming base reports E0154, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct Bad {}\nstruct Triple<X, Y, Z> {\n    _x: X\n    _y: Y\n    _z: Z\n}\nstruct M {\n    fn mk<X, Y, Z>(self, x: X, y: Y, z: Z) -> Triple<X, Y, Z> {\n        Triple(_x: x, _y: y, _z: z)\n    }\n}\nfn take<T: Has<U>, U>(_a: T, _b: U, _c: Triple<T, U, T.Item>) {}\nfn main() {\n    let n = 1\n    let m = M()\n    take(Bad(), n, m.mk(Bad(), n, \"ok\"))\n}",
+            &[(Code::NotConform, "Bad(), n, m.mk")],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(src, off))
+            })
+            .collect();
+        codes_row(row, src, &want);
+    }
+}
+
+#[test]
+fn put_back_steps_should_scale_linearly_with_repeated_held_arguments() {
+    use std::fmt::Write;
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has<U> {\n    type Item\n}\n\
+             struct A: Has<i64?> {\n    type Item = string\n}\n\
+             fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\n\
+             fn main() {\n    let n = None\n",
+        );
+        for _ in 0..n {
+            let _ = writeln!(src, "    take(A(), n, \"ok\")");
+        }
+        src.push_str("    let _k: i64? = n\n}\n");
+        PUT_BACK_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(ds.is_empty(), "n={n}: {ds:?}");
+        PUT_BACK_STEPS.get()
+    };
+    // Sizes 20, 40, and 60 are about 10x the smallest case and check linear growth.
+    assert_near_linear(measure(20), measure(40), measure(60));
+}
+
+#[test]
+fn drop_held_steps_should_scale_linearly_on_repeated_failed_calls() {
+    use std::fmt::Write;
+    // Sizes 20, 40, and 60 are about 10x the smallest failing pair and separate linear from O(n^2).
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has<U> {\n    type Item\n}\n\
+             struct A: Has<i64?> {\n    type Item = i64\n}\n\
+             fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\n\
+             fn fail_e0050<T: Has<U>, U, W>(_a: T, _b: U, _c: T.Item, _w: W) {}\n\
+             fn main() {\n    let n = None\n",
+        );
+        for _ in 0..n {
+            let _ = writeln!(src, "    take(A(), n, 42)");
+        }
+        for _ in 0..n {
+            let _ = writeln!(src, "    fail_e0050(A(), n, 42, None)");
+        }
+        src.push_str("    let _k: i64? = n\n}\n");
+        DROP_HELD_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), n, "n={n}: {ds:?}");
+        assert!(
+            ds.iter().all(|d| d.code() == Code::CannotInfer),
+            "n={n}: {ds:?}"
+        );
+        DROP_HELD_STEPS.get()
+    };
+    assert_near_linear(measure(20), measure(40), measure(60));
+}
+
+#[test]
+fn drop_held_steps_should_scale_linearly_on_wide_failed_call() {
+    use std::fmt::Write;
+    // Sizes 16, 32, and 48 cross a power-of-two boundary for binary search.
+    let measure = |k: usize| {
+        let mut src = String::from(
+            "interface Has<U> {\n    type Item\n}\n\
+             struct A: Has<i64?> {\n    type Item = i64\n}\n\
+             fn fail_wide<T: Has<U>, U, W>(_a: T, _b: U",
+        );
+        for i in 0..k {
+            let _ = write!(src, ", _c{i}: T.Item");
+        }
+        src.push_str(", _w: W) {}\nfn main() {\n    let n = None\n    fail_wide(A(), n");
+        for _ in 0..k {
+            src.push_str(", 42");
+        }
+        src.push_str(", None)\n    let _k: i64? = n\n}\n");
+        DROP_HELD_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), 1, "k={k}: {ds:?}");
+        assert_eq!(ds[0].code(), Code::CannotInfer, "k={k}: {ds:?}");
+        DROP_HELD_STEPS.get()
+    };
+    assert_near_linear(measure(16), measure(32), measure(48));
+}
+
+#[test]
+fn failed_call_held_cleanup_should_keep_sibling_held_arguments_and_drop_owned_ones() {
+    let rows: [AssocNeedleRow; 9] = [
+        (
+            "early close_call mismatch keeps earlier call held argument, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nfn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\nfn mk<T: Has<U>, U, R>(_a: T, _b: U, _c: T.Item) -> [R] { [] }\nfn main() {\n    let n = None\n    take(A(), n, \"bad_first\")\n    let _bad: string = mk(A(), n, \"wrong\")\n    let _k: i64? = n\n}",
+            &[
+                (Code::Mismatch, "\"bad_first\""),
+                (Code::Mismatch, "mk(A(), n, \"wrong\")"),
+            ],
+        ),
+        (
+            "late tail call inside failing call keeps its held argument, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Pair<X, Y> {\n    _x: X\n    _y: Y\n}\nfn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Item) -> U { b }\nfn outer<T: Has<U>, U, R, W>(_a: T, _b: U, _c: T.Item, _d: Pair<U, R>, _e: W) {}\nfn main() {\n    let n = None\n    outer(A(), n, \"outer_held\", if true {\n        Pair(_x: take_u(A(), n, \"bad_inner\"), _y: 1)\n    } else {\n        Pair(_x: n, _y: 2)\n    }, None)\n    let _k: i64? = n\n}",
+            &[
+                (Code::CannotInfer, "outer(A(), n"),
+                (Code::Mismatch, "\"bad_inner\""),
+            ],
+        ),
+        (
+            "late tail call before dropped held span keeps its held argument, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Pair<X, Y> {\n    _x: X\n    _y: Y\n}\nfn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Item) -> U { b }\nfn outer<T: Has<U>, U, R, W>(_a: T, _b: U, _d: Pair<U, R>, _c: T.Item, _e: W) {}\nfn main() {\n    let n = None\n    outer(A(), n, if true {\n        Pair(_x: take_u(A(), n, \"bad_inner\"), _y: 1)\n    } else {\n        Pair(_x: n, _y: 2)\n    }, \"outer_held\", None)\n    let _k: i64? = n\n}",
+            &[
+                (Code::CannotInfer, "outer(A(), n"),
+                (Code::Mismatch, "\"bad_inner\""),
+            ],
+        ),
+        (
+            "failed call with errored held argument reports both without panic, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nfn mk<T: Has<U>, U, R>(_a: T, _b: U, _c: T.Item) -> [R] { [] }\nfn main() {\n    let n = None\n    let _bad: string = mk(A(), n, unknown_name)\n    let _k: i64? = n\n}",
+            &[
+                (Code::Mismatch, "mk(A(), n, unknown_name)"),
+                (Code::BindingNotFound, "unknown_name"),
+            ],
+        ),
+        (
+            "interleaved nested join between two dropped held arguments on late failure, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Pair<X, Y> {\n    _x: X\n    _y: Y\n}\nfn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Item) -> U { b }\nfn outer<T: Has<U>, U, R, W>(_a: T, _b: U, _c1: T.Item, _d: Pair<U, R>, _c2: T.Item, _w: W) {}\nfn main() {\n    let n = None\n    outer(A(), n, \"held1\", if true {\n        Pair(_x: take_u(A(), n, \"bad_inner\"), _y: 1)\n    } else {\n        Pair(_x: n, _y: 2)\n    }, \"held2\", None)\n    let _k: i64? = n\n}",
+            &[
+                (Code::CannotInfer, "outer(A(), n"),
+                (Code::Mismatch, "\"bad_inner\""),
+            ],
+        ),
+        (
+            "interleaved nested join between two dropped held arguments on early mismatch, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Pair<X, Y> {\n    _x: X\n    _y: Y\n}\nfn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Item) -> U { b }\nfn outer_ret<T: Has<U>, U, R, W>(_a: T, _b: U, _c1: T.Item, _d: Pair<U, R>, _c2: T.Item) -> [W] { [] }\nfn main() {\n    let n = None\n    let _bad: string = outer_ret(A(), n, \"held1\", if true {\n        Pair(_x: take_u(A(), n, \"bad_inner\"), _y: 1)\n    } else {\n        Pair(_x: n, _y: 2)\n    }, \"held2\")\n    let _k: i64? = n\n}",
+            &[
+                (Code::Mismatch, "outer_ret(A(), n"),
+                (Code::Mismatch, "\"bad_inner\""),
+            ],
+        ),
+        (
+            "nested succeeding hold inside dropped held argument drops both, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nfn take_val<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) -> i64 { 1 }\nfn fail_outer<T: Has<U>, U, W>(_a: T, _b: U, _c: T.Item, _w: W) {}\nfn main() {\n    let n = None\n    fail_outer(A(), n, take_val(A(), n, \"nested_in_held\"), None)\n    let _k: i64? = n\n}",
+            &[(Code::CannotInfer, "fail_outer(A(), n")],
+        ),
+        (
+            "nested failing call inside dropped held argument drops both, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nfn fail_inner<T: Has<U>, U, W>(_a: T, _b: U, _c: T.Item, _w: W) -> i64 { 1 }\nfn fail_outer<T: Has<U>, U, W>(_a: T, _b: U, _c1: T.Item, _c2: T.Item, _w: W) {}\nfn main() {\n    let n = None\n    fail_outer(A(), n, fail_inner(A(), n, \"inner_held\", None), \"outer_held2\", None)\n    let _k: i64? = n\n}",
+            &[
+                (Code::CannotInfer, "fail_outer(A(), n"),
+                (Code::CannotInfer, "fail_inner(A(), n"),
+            ],
+        ),
+        (
+            "speculative join rollback between two dropped held arguments keeps inner hold, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nfn take_u<T: Has<U>, U>(_a: T, b: U, _c: T.Item) -> U { b }\nfn wrap_open<X>(x: X) -> X? { Some(x) }\nfn outer<T: Has<U>, U, W>(_a: T, _b: U, _c1: T.Item, _d: U, _c2: T.Item, _w: W) {}\nfn main() {\n    let n = None\n    outer(A(), n, \"held1\", if true { wrap_open(1) } else { let _x = take_u(A(), n, \"bad_inner\"); Some(2) }, \"held2\", None)\n    let _k: i64? = n\n}",
+            &[
+                (Code::CannotInfer, "outer(A(), n"),
+                (Code::Mismatch, "\"bad_inner\""),
+            ],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(src, off))
+            })
+            .collect();
+        codes_row(row, src, &want);
+    }
+}
+
+#[test]
+fn type_alias_with_concrete_base_and_param_interface_arg_should_check_assoc_fields() {
+    let rows: [AssocNeedleRow; 4] = [
+        (
+            "struct alias with open interface arg rejects mismatched associated field",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype BoxA<U> = Boxed<A, U>\nfn main() {\n    let n = None\n    let _b = BoxA(_a: A(), _b: n, c: \"wrong\")\n    let _k: i64? = n\n}",
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "struct alias with concrete interface arg rejects mismatched associated field",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype BoxA<U> = Boxed<A, U>\nfn main() {\n    let _b = BoxA(_a: A(), _b: Some(1), c: \"wrong\")\n}",
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "enum alias with open interface arg rejects mismatched associated payload",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nenum EBox<T: Has<U>, U> {\n    One(T, U, T.Item)\n}\ntype EnumA<U> = EBox<A, U>\nfn main() {\n    let n = None\n    let _e = EnumA.One(A(), n, \"wrong\")\n    let _k: i64? = n\n}",
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "class alias with open interface arg rejects mismatched associated field",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nclass CBox<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype ClassA<U> = CBox<A, U>\nfn main() {\n    let n = None\n    let _c = ClassA(_a: A(), _b: n, c: \"wrong\")\n    let _k: i64? = n\n}",
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(src, off))
+            })
+            .collect();
+        codes_row(row, src, &want);
+    }
+}
+
+#[test]
+fn type_alias_with_concrete_base_and_param_interface_arg_controls_should_keep_existing_behavior() {
+    let rows: [AssocNeedleRow; 4] = [
+        (
+            "valid struct alias with concrete base and param interface arg, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype BoxA<U> = Boxed<A, U>\nfn main() {\n    let n = None\n    let _b = BoxA(_a: A(), _b: n, c: 42)\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "valid enum alias with concrete base and param interface arg, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nenum EBox<T: Has<U>, U> {\n    One(T, U, T.Item)\n}\ntype EnumA<U> = EBox<A, U>\nfn main() {\n    let n = None\n    let _e = EnumA.One(A(), n, 42)\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "valid class alias with concrete base and param interface arg, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nclass CBox<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype ClassA<U> = CBox<A, U>\nfn main() {\n    let n = None\n    let _c = ClassA(_a: A(), _b: n, c: 42)\n    let _k: i64? = n\n}",
+            &[],
+        ),
+        (
+            "non-conforming struct alias reports E0154, unchanged",
+            "interface Has<U> {\n    type Item\n}\nstruct Bad {}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    c: T.Item\n}\ntype BadAlias<U> = Boxed<Bad, U>\nfn main() {\n    let n = None\n    let _b = BadAlias(_a: Bad(), _b: n, c: 42)\n    let _k: i64? = n\n}",
+            &[(Code::NotConform, "BadAlias(_a: Bad()")],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(src, off))
+            })
+            .collect();
+        codes_row(row, src, &want);
+    }
+}
+
+type OwnedAssocNeedleRow = (&'static str, String, &'static [(Code, &'static str)]);
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table covers every positive and mismatch form of expected-type associated-type inference"
+)]
+fn expected_type_should_infer_generic_param_for_assoc_return() {
+    const PRELUDE: &str = "\
+interface Has { type Item }
+struct Wrap<T> { v: T }
+extend<T> Wrap<T>: Has { type Item = T }
+struct Two<A: Has, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> {
+    Two(a: a, b: b)
+}
+";
+
+    let rows: Vec<OwnedAssocNeedleRow> = vec![
+        (
+            "issue 871 repro forms infer T from expected type",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _p1: Two<Wrap<i64>, i64> = TwoItem(a: None, b: Some(5))\n\
+                 \x20   let _p2: [Two<Wrap<i64>, i64>] = [TwoItem(a: None, b: Some(5))]\n\
+                 \x20   let mut o = TwoItem(a: Some(Wrap(v: 1)), b: None)\n\
+                 \x20   o = TwoItem(a: None, b: Some(5))\n\
+                 \x20   let mut xs = [TwoItem(a: Some(Wrap(v: 1)), b: None)]\n\
+                 \x20   xs.push(TwoItem(a: None, b: Some(5)))\n\
+                 \x20   let _p3: Two<Wrap<i64>, i64> = two(None, Some(5))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "reversed assoc return Rev<T.Item, T> infers T",
+            format!(
+                "{PRELUDE}struct Rev<B, A: Has> {{ b: B?; a: A? }}\n\
+                 type RevItem<T> = Rev<T.Item, T>\n\
+                 fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> {{ Rev(b: b, a: a) }}\n\
+                 fn main() {{\n\
+                 \x20   let _r1: Rev<i64, Wrap<i64>> = rev(Some(5), None)\n\
+                 \x20   let _r2: Rev<i64, Wrap<i64>> = RevItem(b: Some(5), a: None)\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "optional wrap around assoc return infers T",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _o1: Two<Wrap<i64>, i64>? = TwoItem(a: None, b: Some(5))\n\
+                 \x20   let _o2: Two<Wrap<i64>, i64>? = two(None, Some(5))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "if branches under expected assoc return infer T",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _x: Two<Wrap<i64>, i64> = if true {{\n\
+                 \x20       TwoItem(a: None, b: Some(5))\n\
+                 \x20   }} else {{\n\
+                 \x20       two(None, Some(5))\n\
+                 \x20   }}\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "return tail under expected assoc return infers T",
+            format!(
+                "{PRELUDE}fn make_alias() -> Two<Wrap<i64>, i64> {{\n\
+                 \x20   TwoItem(a: None, b: Some(5))\n\
+                 }}\n\
+                 fn make_fn() -> Two<Wrap<i64>, i64> {{\n\
+                 \x20   two(None, Some(5))\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let _a = make_alias()\n\
+                 \x20   let _b = make_fn()\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "function argument under expected assoc return infers T",
+            format!(
+                "{PRELUDE}fn consume(_x: Two<Wrap<i64>, i64>) {{}}\n\
+                 fn main() {{\n\
+                 \x20   consume(TwoItem(a: None, b: Some(5)))\n\
+                 \x20   consume(two(None, Some(5)))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "generic enum variant alias with assoc return infers T",
+            format!(
+                "{PRELUDE}enum Box2<A: Has, B> {{ Pair(A?, B?) }}\n\
+                 type Box2Item<T> = Box2<T, T.Item>\n\
+                 fn main() {{\n\
+                 \x20   let _e: Box2<Wrap<i64>, i64> = Box2Item.Pair(None, Some(5))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "non-default u8 literal settles through expected assoc return",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _u1: Two<Wrap<u8>, u8> = TwoItem(a: None, b: Some(5))\n\
+                 \x20   let _u2: Two<Wrap<u8>, u8> = two(None, Some(5))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "class alias with assoc return infers T",
+            format!(
+                "{PRELUDE}class ClsTwo<A: Has, B> {{ a: A?; b: B? }}\n\
+                 type ClsTwoItem<T> = ClsTwo<T, T.Item>\n\
+                 fn main() {{\n\
+                 \x20   let _c: ClsTwo<Wrap<i64>, i64> = ClsTwoItem(a: None, b: Some(5))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "generic relay returns Two<T, T.Item> from open alias call",
+            format!(
+                "{PRELUDE}fn relay<T: Has>() -> Two<T, T.Item> {{\n\
+                 \x20   TwoItem(a: None, b: None)\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let _a: Two<Wrap<i64>, i64> = relay()\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "parameterized bound Has<U> infers T and U in all slot orders",
+            String::from(
+                "interface Has<U> { type Item }\n\
+                 struct A {}\n\
+                 extend A: Has<i64?> { type Item = i64 }\n\
+                 struct P3<X, Y, Z> { x: X?; y: Y?; z: Z? }\n\
+                 fn mk_t_u_item<T: Has<U>, U>(x: T?, y: U?, z: T.Item?) -> P3<T, U, T.Item> { P3(x: x, y: y, z: z) }\n\
+                 fn mk_t_item_u<T: Has<U>, U>(x: T?, y: T.Item?, z: U?) -> P3<T, T.Item, U> { P3(x: x, y: y, z: z) }\n\
+                 fn mk_item_u_t<T: Has<U>, U>(x: T.Item?, y: U?, z: T?) -> P3<T.Item, U, T> { P3(x: x, y: y, z: z) }\n\
+                 fn main() {\n\
+                 \x20   let _p1: P3<A, i64?, i64> = mk_t_u_item(None, None, Some(5))\n\
+                 \x20   let _p2: P3<A, i64, i64?> = mk_t_item_u(None, Some(5), None)\n\
+                 \x20   let _p3: P3<i64, i64?, A> = mk_item_u_t(Some(5), None, None)\n\
+                 }",
+            ),
+            &[],
+        ),
+        (
+            "nested associated type T.Mid.Out infers T in forward, reversed, and optional wrap",
+            String::from(
+                "interface OutI { type Out }\n\
+                 interface MidI { type Mid: OutI }\n\
+                 struct Box1<T> { v: T }\n\
+                 extend<T> Box1<T>: OutI { type Out = T }\n\
+                 struct Outer<T> { v: T }\n\
+                 extend<T> Outer<T>: MidI { type Mid = Box1<T> }\n\
+                 struct Pair<A, B> { a: A?; b: B? }\n\
+                 fn mk<T: MidI>(a: T?, b: T.Mid.Out?) -> Pair<T, T.Mid.Out> { Pair(a: a, b: b) }\n\
+                 fn mk_rev<T: MidI>(b: T.Mid.Out?, a: T?) -> Pair<T.Mid.Out, T> { Pair(a: b, b: a) }\n\
+                 fn main() {\n\
+                 \x20   let _p1: Pair<Outer<i64>, i64> = mk(None, Some(5))\n\
+                 \x20   let _p2: Pair<i64, Outer<i64>> = mk_rev(Some(5), None)\n\
+                 \x20   let _p3: Pair<Outer<i64>, i64>? = mk(None, Some(5))\n\
+                 }",
+            ),
+            &[],
+        ),
+        (
+            "safe call with assoc return infers T under optional expected type",
+            format!(
+                "{PRELUDE}struct Holder {{}}\n\
+                 extend Holder {{\n\
+                 \x20   fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {{ Two(a: a, b: b) }}\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let h: Holder? = Some(Holder())\n\
+                 \x20   let _ok: Two<Wrap<i64>, i64>? = h?.make(None, Some(5))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "double optional accepts explicit Some around assoc return",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _ok: Two<Wrap<i64>, i64>?? = Some(TwoItem(a: None, b: Some(5)))\n\
+                 }}"
+            ),
+            &[],
+        ),
+        (
+            "mismatched expected assoc type reports E0032 at call",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _p: Two<Wrap<i64>, string> = TwoItem(a: None, b: Some(5))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "TwoItem(a: None, b: Some(5))")],
+        ),
+        (
+            "mismatched argument against inferred T.Item reports E0032 at argument",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _p: Two<Wrap<i64>, i64> = TwoItem(a: None, b: Some(\"wrong\"))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "optional-wrap expected assoc mismatch reports E0032 at call",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _p: Two<Wrap<i64>, string>? = TwoItem(a: None, b: Some(5))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "TwoItem(a: None, b: Some(5))")],
+        ),
+        (
+            "optional-wrap argument mismatch reports E0032 at argument",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _p: Two<Wrap<i64>, i64>? = TwoItem(a: None, b: Some(\"wrong\"))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "double optional rejects unwrapped assoc return with E0032",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _bad: Two<Wrap<i64>, i64>?? = TwoItem(a: None, b: Some(5))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "TwoItem(a: None, b: Some(5))")],
+        ),
+        (
+            "safe call with mismatched expected assoc reports E0032 at call",
+            format!(
+                "{PRELUDE}struct Holder {{}}\n\
+                 extend Holder {{\n\
+                 \x20   fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {{ Two(a: a, b: b) }}\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let h: Holder? = Some(Holder())\n\
+                 \x20   let _bad: Two<Wrap<i64>, string>? = h?.make(None, Some(5))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "h?.make(None, Some(5))")],
+        ),
+        (
+            "safe call with mismatched argument reports E0032 at argument",
+            format!(
+                "{PRELUDE}struct Holder {{}}\n\
+                 extend Holder {{\n\
+                 \x20   fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {{ Two(a: a, b: b) }}\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let h: Holder? = Some(Holder())\n\
+                 \x20   let _bad: Two<Wrap<i64>, i64>? = h?.make(None, Some(\"wrong\"))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "nested T.Mid.Out return mismatch reports E0032 at call",
+            String::from(
+                "interface OutI { type Out }\n\
+                 interface MidI { type Mid: OutI }\n\
+                 struct Box1<T> { v: T }\n\
+                 extend<T> Box1<T>: OutI { type Out = T }\n\
+                 struct Outer<T> { v: T }\n\
+                 extend<T> Outer<T>: MidI { type Mid = Box1<T> }\n\
+                 struct Pair<A, B> { a: A?; b: B? }\n\
+                 fn mk<T: MidI>(a: T?, b: T.Mid.Out?) -> Pair<T, T.Mid.Out> { Pair(a: a, b: b) }\n\
+                 fn main() {\n\
+                 \x20   let _bad: Pair<Outer<i64>, string> = mk(None, Some(5))\n\
+                 }",
+            ),
+            &[(Code::Mismatch, "mk(None, Some(5))")],
+        ),
+        (
+            "nested T.Mid.Out argument mismatch reports E0032 at argument",
+            String::from(
+                "interface OutI { type Out }\n\
+                 interface MidI { type Mid: OutI }\n\
+                 struct Box1<T> { v: T }\n\
+                 extend<T> Box1<T>: OutI { type Out = T }\n\
+                 struct Outer<T> { v: T }\n\
+                 extend<T> Outer<T>: MidI { type Mid = Box1<T> }\n\
+                 struct Pair<A, B> { a: A?; b: B? }\n\
+                 fn mk<T: MidI>(a: T?, b: T.Mid.Out?) -> Pair<T, T.Mid.Out> { Pair(a: a, b: b) }\n\
+                 fn main() {\n\
+                 \x20   let _bad: Pair<Outer<i64>, i64> = mk(None, Some(\"wrong\"))\n\
+                 }",
+            ),
+            &[(Code::Mismatch, "\"wrong\"")],
+        ),
+        (
+            "parameterized P3 assoc mismatch reports E0032 at call",
+            String::from(
+                "interface Has<U> { type Item }\n\
+                 struct A {}\n\
+                 extend A: Has<i64?> { type Item = i64 }\n\
+                 struct P3<X, Y, Z> { x: X?; y: Y?; z: Z? }\n\
+                 fn mk_t_u_item<T: Has<U>, U>(x: T?, y: U?, z: T.Item?) -> P3<T, U, T.Item> { P3(x: x, y: y, z: z) }\n\
+                 fn main() {\n\
+                 \x20   let _bad: P3<A, i64?, string> = mk_t_u_item(None, None, Some(5))\n\
+                 }",
+            ),
+            &[(Code::Mismatch, "mk_t_u_item(None, None, Some(5))")],
+        ),
+        (
+            "generic relay with distinct assoc param reports E0032",
+            format!(
+                "{PRELUDE}fn relay_bad<T: Has, U: Has>() -> Two<T, U.Item> {{\n\
+                 \x20   two(None, None)\n\
+                 }}\n\
+                 fn main() {{}}"
+            ),
+            &[(Code::Mismatch, "two(None, None)")],
+        ),
+        (
+            "u8 literal overflow under expected assoc return reports E0040",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _u: Two<Wrap<u8>, u8> = TwoItem(a: None, b: Some(300))\n\
+                 }}"
+            ),
+            &[(Code::IntegerDoesNotFit, "300")],
+        ),
+        (
+            "unbounded RawTwo<Bad, i64> rejects non-conforming assoc return with E0032",
+            String::from(
+                "interface Has { type Item }\n\
+                 struct RawTwo<A, B> { a: A?; b: B? }\n\
+                 fn raw_two<T: Has>(a: T?, b: T.Item?) -> RawTwo<T, T.Item> { RawTwo(a: a, b: b) }\n\
+                 struct Bad { v: i64 }\n\
+                 fn main() {\n\
+                 \x20   let _b: RawTwo<Bad, i64> = raw_two(None, Some(5))\n\
+                 }",
+            ),
+            &[(Code::Mismatch, "raw_two(None, Some(5))")],
+        ),
+        (
+            "unbounded RawTwo<Bad, i64>? rejects non-conforming assoc return with E0032",
+            String::from(
+                "interface Has { type Item }\n\
+                 struct RawTwo<A, B> { a: A?; b: B? }\n\
+                 fn raw_two<T: Has>(a: T?, b: T.Item?) -> RawTwo<T, T.Item> { RawTwo(a: a, b: b) }\n\
+                 struct Bad { v: i64 }\n\
+                 fn main() {\n\
+                 \x20   let _c: RawTwo<Bad, i64>? = raw_two(None, Some(5))\n\
+                 }",
+            ),
+            &[(Code::Mismatch, "raw_two(None, Some(5))")],
+        ),
+        (
+            "unbound sibling U.Item in expected Triple reports E0032",
+            format!(
+                "{PRELUDE}struct Triple<A, B, C> {{ a: A?; b: B?; c: C? }}\n\
+                 fn mk3<T: Has, U: Has>(a: T?, b: T.Item?, c: U.Item?) -> Triple<T, T.Item, U.Item> {{\n\
+                 \x20   Triple(a: a, b: b, c: c)\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let _x: Triple<Wrap<i64>, i64, bool> = mk3(None, None, None)\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "mk3(None, None, None)")],
+        ),
+    ];
+
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(&src, off))
+            })
+            .collect();
+        codes_row(row, &src, &want);
+    }
+}
+
+#[test]
+fn expected_type_assoc_return_controls_should_keep_existing_errors() {
+    const PRELUDE: &str = "\
+interface Has { type Item }
+struct Wrap<T> { v: T }
+extend<T> Wrap<T>: Has { type Item = T }
+struct Two<A: Has, B> {
+    a: A?
+    b: B?
+}
+type TwoItem<T> = Two<T, T.Item>
+";
+
+    let rows: Vec<OwnedAssocNeedleRow> = vec![
+        (
+            "unannotated assoc alias reports E0050, unchanged",
+            format!(
+                "{PRELUDE}fn main() {{\n\
+                 \x20   let _p = TwoItem(a: None, b: Some(5))\n\
+                 }}"
+            ),
+            &[(Code::CannotInfer, "TwoItem(a: None, b: Some(5))")],
+        ),
+        (
+            "un-invertible direct T.Item return reports E0050, unchanged",
+            format!(
+                "{PRELUDE}fn lone_item<T: Has>(_x: T?) -> T.Item {{\n\
+                 \x20   panic(\"unused\")\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let _x: i64 = lone_item(None)\n\
+                 }}"
+            ),
+            &[(Code::CannotInfer, "lone_item(None)")],
+        ),
+        (
+            "non-conforming Two<Bad, i64>? annotation reports E0154, unchanged",
+            format!(
+                "{PRELUDE}struct Bad {{ v: i64 }}\n\
+                 fn main() {{\n\
+                 \x20   let _a: Two<Bad, i64>? = TwoItem(a: None, b: Some(5))\n\
+                 }}"
+            ),
+            &[(Code::NotConform, "Bad, i64")],
+        ),
+        (
+            "non-optional safe call reports E0032, unchanged",
+            format!(
+                "{PRELUDE}struct Holder {{}}\n\
+                 extend Holder {{\n\
+                 \x20   fn make<T: Has>(self, a: T?, b: T.Item?) -> Two<T, T.Item> {{ Two(a: a, b: b) }}\n\
+                 }}\n\
+                 fn main() {{\n\
+                 \x20   let h: Holder? = Some(Holder())\n\
+                 \x20   let _p: Two<Wrap<i64>, i64> = h?.make(None, Some(5))\n\
+                 }}"
+            ),
+            &[(Code::Mismatch, "h?.make(None, Some(5))")],
+        ),
+    ];
+
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(&src, off))
+            })
+            .collect();
+        codes_row(row, &src, &want);
+    }
+}
+
+#[test]
+fn expected_type_should_reject_symbolic_assoc_without_non_assoc_binding() {
+    const PRELUDE: &str = "\
+interface Has { type Item }
+fn lone<T: Has>(_t: T?) -> T.Item? { None }
+struct Box<X> { v: X? }
+fn box_lone<T: Has>(_t: T?) -> Box<T.Item> { Box(v: None) }
+struct Two<X, Y> { a: X?; b: Y? }
+fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Item> { Two(a: a, b: None) }
+";
+
+    let rows: Vec<OwnedAssocNeedleRow> = vec![
+        (
+            "relay return U.Item? rejects bare Assoc inference with E0050",
+            format!("{PRELUDE}fn relay<U: Has>() -> U.Item? {{ lone(None) }}\nfn main() {{}}"),
+            &[(Code::CannotInfer, "lone(None)")],
+        ),
+        (
+            "relay_let binding U.Item? rejects bare Assoc inference with E0050",
+            format!(
+                "{PRELUDE}fn relay_let<U: Has>() {{ let _x: U.Item? = lone(None) }}\nfn main() {{}}"
+            ),
+            &[(Code::CannotInfer, "lone(None)")],
+        ),
+        (
+            "relay_box return Box<U.Item> rejects bare Assoc inference with E0050",
+            format!(
+                "{PRELUDE}fn relay_box<U: Has>() -> Box<U.Item> {{ box_lone(None) }}\nfn main() {{}}"
+            ),
+            &[(Code::CannotInfer, "box_lone(None)")],
+        ),
+        (
+            "partial return Two<i64, U.Item> reports E0032 when A comes from return context",
+            format!(
+                "{PRELUDE}fn partial<U: Has>() -> Two<i64, U.Item> {{ two_u(None, None) }}\nfn main() {{}}"
+            ),
+            &[(Code::Mismatch, "two_u(None, None)")],
+        ),
+        (
+            "partial_let Two<i64, U.Item> reports E0032 when A comes from expected type",
+            format!(
+                "{PRELUDE}fn partial_let<U: Has>() {{ let _x: Two<i64, U.Item> = two_u(None, None) }}\nfn main() {{}}"
+            ),
+            &[(Code::Mismatch, "two_u(None, None)")],
+        ),
+        (
+            "partial_direct Two<i64, U.Item> reports E0050 for B when A binds from argument",
+            format!(
+                "{PRELUDE}fn partial_direct<U: Has>() -> Two<i64, U.Item> {{ two_u(1, None) }}\nfn main() {{}}"
+            ),
+            &[(Code::CannotInfer, "two_u(1, None)")],
+        ),
+        (
+            "relay_call_arg rejects bare Assoc inference with E0050",
+            format!(
+                "{PRELUDE}fn take<U: Has>(_v: U.Item?) {{}}\n\
+                 fn relay_call_arg<U: Has>() {{ take<U>(lone(None)) }}\nfn main() {{}}"
+            ),
+            &[(Code::CannotInfer, "lone(None)")],
+        ),
+        (
+            "relay_array_elem rejects bare Assoc inference with E0050",
+            format!(
+                "{PRELUDE}fn relay_array_elem<U: Has>() -> [U.Item?] {{ [lone(None)] }}\nfn main() {{}}"
+            ),
+            &[(Code::CannotInfer, "lone(None)")],
+        ),
+    ];
+
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(&src, off))
+            })
+            .collect();
+        codes_row(row, &src, &want);
+    }
+}
+
+#[test]
+fn expected_type_should_accept_forwarding_assoc_conformance() {
+    const PRELUDE: &str = "\
+interface Has { type Item }
+struct Wrap<T> { v: T }
+extend<U: Has> Wrap<U>: Has { type Item = U.Item }
+struct Two<A: Has, B> { a: A?; b: B? }
+fn two<T: Has>(a: T?, b: T.Item?) -> Two<T, T.Item> { Two(a: a, b: b) }
+struct Rev<B, A: Has> { b: B?; a: A? }
+fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> { Rev(b: b, a: a) }
+";
+
+    let rows: Vec<OwnedAssocNeedleRow> = vec![
+        (
+            "forward Two<Wrap<U>, U.Item> infers T = Wrap<U>",
+            format!(
+                "{PRELUDE}fn forward<U: Has>() -> Two<Wrap<U>, U.Item> {{\n\
+                 \x20   two(None, None)\n\
+                 }}\n\
+                 fn main() {{}}"
+            ),
+            &[],
+        ),
+        (
+            "forward_wrap_nested Two<Wrap<Wrap<U>>, U.Item> and Rev infer nested Wrap",
+            format!(
+                "{PRELUDE}fn forward_nested<U: Has>() -> Two<Wrap<Wrap<U>>, U.Item> {{\n\
+                 \x20   two(None, None)\n\
+                 }}\n\
+                 fn forward_nested_rev<U: Has>() -> Rev<U.Item, Wrap<Wrap<U>>> {{\n\
+                 \x20   rev(None, None)\n\
+                 }}\n\
+                 fn main() {{}}"
+            ),
+            &[],
+        ),
+        (
+            "forward and forward_rev instantiate with concrete conforming type A",
+            format!(
+                "{PRELUDE}struct A {{}}\n\
+                 extend A: Has {{ type Item = i64 }}\n\
+                 fn forward<U: Has>() -> Two<Wrap<U>, U.Item> {{ two(None, None) }}\n\
+                 fn forward_rev<U: Has>() -> Rev<U.Item, Wrap<U>> {{ rev(None, None) }}\n\
+                 fn main() {{\n\
+                 \x20   let _x = forward<A>()\n\
+                 \x20   let _y = forward_rev<A>()\n\
+                 }}"
+            ),
+            &[],
+        ),
+    ];
+
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(&src, off))
+            })
+            .collect();
+        codes_row(row, &src, &want);
+    }
+}
+
+#[test]
+fn expected_type_assoc_controls_should_keep_open_and_reversed_behavior() {
+    let rows: Vec<OwnedAssocNeedleRow> = vec![
+        (
+            "forward_rev Rev<U.Item, Wrap<U>> infers T = Wrap<U>, unchanged",
+            String::from(
+                "interface Has { type Item }\n\
+                 struct Wrap<T> { v: T }\n\
+                 extend<U: Has> Wrap<U>: Has { type Item = U.Item }\n\
+                 struct Rev<B, A: Has> { b: B?; a: A? }\n\
+                 fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> { Rev(b: b, a: a) }\n\
+                 fn forward_rev<U: Has>() -> Rev<U.Item, Wrap<U>> { rev(None, None) }\n\
+                 fn main() {}",
+            ),
+            &[],
+        ),
+        (
+            "rev_eq_open unifies two open Rev locals before target settles them, unchanged",
+            String::from(
+                "interface Has { type Item }\n\
+                 struct Rev<B, A: Has> { b: B?; a: A? }\n\
+                 fn rev<T: Has>(b: T.Item?, a: T?) -> Rev<T.Item, T> { Rev(b: b, a: a) }\n\
+                 fn same<X>(_x: X, _y: X) {}\n\
+                 fn pair_rev_eq<U: Has>(target: Rev<U.Item, U>) {\n\
+                 \x20   let a = rev(None, None)\n\
+                 \x20   let b = rev(None, None)\n\
+                 \x20   same(a, b)\n\
+                 \x20   same(a, target)\n\
+                 }\n\
+                 fn main() {}",
+            ),
+            &[],
+        ),
+        (
+            "partial_concrete Two<i64, i64> reports E0032 at call, unchanged",
+            String::from(
+                "interface Has { type Item }\n\
+                 struct Two<X, Y> { a: X?; b: Y? }\n\
+                 fn two_u<A, B: Has>(a: A?, _b: B?) -> Two<A, B.Item> { Two(a: a, b: None) }\n\
+                 fn partial_concrete() -> Two<i64, i64> { two_u(None, None) }\n\
+                 fn main() {}",
+            ),
+            &[(Code::Mismatch, "two_u(None, None)")],
+        ),
+    ];
+
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(&src, off))
+            })
+            .collect();
+        codes_row(row, &src, &want);
+    }
+}
+
+#[test]
+fn a_call_should_not_hold_an_associated_type_arg_after_its_local_var_was_reported() {
+    // GIVEN an open local variable whose type was already reported as unknown
+    // WHEN a generic call passes a bad argument at that variable's associated type before the local
+    // settles
+    // THEN the call poisons the argument instead of holding it, so no second mismatch reports
+    let src = "\
+interface Source {
+    type Item
+}
+struct Good: Source {
+    type Item = i64
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f() {
+    let mut x = None
+    let _ = match x {
+        Some(v) => v.missing
+        None => 0
+    }
+    x = put(\"wrong\")
+    x = Some(Good())
+}
+fn main() {}
+";
+    let (_, ds) = checked(src);
+    let got: Vec<Code> = errors(src, &ds).into_iter().map(|(c, _)| c).collect();
+    assert_eq!(got, vec![Code::CannotInfer], "diagnostics: {ds:?}");
+}
+
+#[test]
+fn owner_method_arg_settling_open_receiver_should_check_assoc_arg() {
+    let rows: [AssocNeedleRow; 9] = [
+        (
+            "plain associated type argument after receiver settlement",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    fn take(self, _b: U, c: T.Item) -> T.Item {\n        c\n    }\n}\nfn main() {\n    let n = None\n    let b = Boxed(_a: A(), _b: n)\n    let k: i64? = Some(2)\n    let _r: i64 = b.take(k, 42)\n}",
+            &[],
+        ),
+        (
+            "optional associated type argument with bare literal after receiver settlement",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    fn take_opt(self, _b: U, c: T.Item?) -> T.Item? {\n        c\n    }\n}\nfn main() {\n    let n = None\n    let b = Boxed(_a: A(), _b: n)\n    let k: i64? = Some(2)\n    let _r: i64? = b.take_opt(k, 42)\n}",
+            &[],
+        ),
+        (
+            "optional associated type argument with Some after receiver settlement",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    fn take_opt(self, _b: U, c: T.Item?) -> T.Item? {\n        c\n    }\n}\nfn main() {\n    let n = None\n    let b = Boxed(_a: A(), _b: n)\n    let k: i64? = Some(2)\n    let _r: i64? = b.take_opt(k, Some(42))\n}",
+            &[],
+        ),
+        (
+            "mismatched associated type argument after receiver settlement",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    fn take(self, _b: U, c: T.Item) -> T.Item {\n        c\n    }\n}\nfn main() {\n    let n = None\n    let b = Boxed(_a: A(), _b: n)\n    let k: i64? = Some(2)\n    let _r = b.take(k, \"bad\")\n}",
+            &[(Code::Mismatch, "\"bad\"")],
+        ),
+        (
+            "reversed argument order with matching associated type argument",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    fn take(self, c: T.Item, _b: U) -> T.Item {\n        c\n    }\n}\nfn main() {\n    let n = None\n    let b = Boxed(_a: A(), _b: n)\n    let k: i64? = Some(2)\n    let _r: i64 = b.take(42, k)\n}",
+            &[],
+        ),
+        (
+            "reversed argument order with mismatched associated type argument",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    fn take(self, c: T.Item, _b: U) -> T.Item {\n        c\n    }\n}\nfn main() {\n    let n = None\n    let b = Boxed(_a: A(), _b: n)\n    let k: i64? = Some(2)\n    let _r = b.take(\"bad\", k)\n}",
+            &[(Code::Mismatch, "\"bad\"")],
+        ),
+        (
+            "open receiver type parameter settled by method argument",
+            "interface Has {\n    type Item\n}\nstruct A: Has {\n    type Item = i64\n}\nstruct Boxed<T: Has> {\n    _a: T?\n    fn take(self, _a: T, c: T.Item) -> T.Item {\n        c\n    }\n}\nfn main() {\n    let b = Boxed(_a: None)\n    let _r: i64 = b.take(A(), 42)\n}",
+            &[],
+        ),
+        (
+            "open integer receiver argument settled to u8 by method argument",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<u8> {\n    type Item = string\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    fn take(self, _b: U, c: T.Item) -> T.Item {\n        c\n    }\n}\nfn main() {\n    let n = 1\n    let b = Boxed(_a: A(), _b: n)\n    let k: u8 = 2\n    let _r: string = b.take(k, \"ok\")\n}",
+            &[],
+        ),
+        (
+            "failed generic method reports return mismatch using resolved associated type",
+            "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    fn take<V>(self, _b: U, c: T.Item, _v: V) -> T.Item {\n        c\n    }\n}\nfn main() {\n    let n = None\n    let b = Boxed(_a: A(), _b: n)\n    let k: i64? = Some(2)\n    let _x: string = b.take(k, 42, None)\n}",
+            &[
+                (Code::Mismatch, "b.take(k, 42, None)"),
+                (Code::CannotInfer, "take(k, 42, None)"),
+            ],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(src, off))
+            })
+            .collect();
+        codes_row(row, src, &want);
+    }
+}
+
+#[test]
+fn owner_method_arg_settling_open_receiver_controls_should_keep_existing_behavior() {
+    let rows: [AssocNeedleRow; 1] = [(
+        "non-conforming receiver settlement reports E0154 without panic, unchanged",
+        "interface Has<U> {\n    type Item\n}\nstruct A: Has<i64?> {\n    type Item = i64\n}\nstruct Boxed<T: Has<U>, U> {\n    _a: T\n    _b: U\n    fn take(self, _b: U, c: T.Item) -> T.Item {\n        c\n    }\n}\nfn main() {\n    let n = None\n    let b = Boxed(_a: A(), _b: n)\n    let k: string? = Some(\"x\")\n    let _r = b.take(k, 42)\n}",
+        &[(Code::NotConform, "A()")],
+    )];
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(src, off))
+            })
+            .collect();
+        codes_row(row, src, &want);
+    }
+}
+
+#[test]
+fn open_wait_steps_should_scale_linearly_on_wide_closed_bounds() {
+    use std::fmt::Write;
+    let measure = |k: usize, with_arg: bool| {
+        let mut src = String::from(if with_arg {
+            "interface Has<X> {}\nstruct A: Has<i64> {}\nstruct Guard<"
+        } else {
+            "interface Has {}\nstruct A: Has {}\nstruct Guard<"
+        });
+        for i in 0..k {
+            if with_arg {
+                let _ = write!(src, "T{i}: Has<i64>, ");
+            } else {
+                let _ = write!(src, "T{i}: Has, ");
+            }
+        }
+        src.push_str("U> {\n");
+        for i in 0..k {
+            let _ = writeln!(src, "    _a{i}: T{i}");
+        }
+        src.push_str("    _u: U\n}\ntype G<U> = Guard<");
+        for _ in 0..k {
+            src.push_str("A, ");
+        }
+        src.push_str("U>\nfn main() {\n    let _g = if true {\n        G(");
+        for i in 0..k {
+            let _ = write!(src, "_a{i}: A(), ");
+        }
+        src.push_str("_u: 1)\n    } else {\n        G(");
+        for i in 0..k {
+            let _ = write!(src, "_a{i}: A(), ");
+        }
+        src.push_str("_u: Some(2))\n    }\n}\n");
+        OPEN_WAIT_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(ds.is_empty(), "k={k}, with_arg={with_arg}: {ds:?}");
+        let steps = OPEN_WAIT_STEPS.get();
+        assert!(
+            steps > 0,
+            "k={k}, with_arg={with_arg}: expected open wait steps"
+        );
+        steps
+    };
+    // Sizes 16, 32, and 48 are equally spaced and separate linear from O(k^2) bound scans.
+    assert_near_linear(measure(16, false), measure(32, false), measure(48, false));
+    assert_near_linear(measure(16, true), measure(32, true), measure(48, true));
+}
+
+#[test]
+fn open_wait_bound_controls_should_keep_existing_behavior() {
+    let rows: [AssocNeedleRow; 6] = [
+        (
+            "open receiver on plain bound reports E0154 when non-conforming, unchanged",
+            "interface Has {}\nstruct A: Has {}\nstruct Guard<T: Has, U> {\n    _a: T\n    _u: U\n}\ntype G<T, U> = Guard<T, U>\nfn main() {\n    let t = None\n    let _g = if true {\n        G(_a: t, _u: 1)\n    } else {\n        G(_a: t, _u: Some(2))\n    }\n    let _k: A? = t\n}",
+            &[
+                (Code::NotConform, "G(_a: t, _u: 1)"),
+                (Code::NotConform, "G(_a: t, _u: Some(2))"),
+            ],
+        ),
+        (
+            "open receiver on plain bound settles cleanly when conforming, unchanged",
+            "interface Has {}\nstruct A: Has {}\nstruct Guard<T: Has, U> {\n    _a: T?\n    _u: U\n}\ntype G<T, U> = Guard<T, U>\nfn main() {\n    let t = None\n    let _g = if true {\n        G(_a: t, _u: 1)\n    } else {\n        G(_a: t, _u: Some(2))\n    }\n    let _k: A? = t\n}",
+            &[],
+        ),
+        (
+            "closed receiver on parameterized bound with open local arg settles cleanly, unchanged",
+            "interface Has<V> {}\nstruct A: Has<i64?> {}\nstruct Guard<T: Has<V>, V, U> {\n    _a: T\n    _v: V\n    _u: U\n}\ntype G<V, U> = Guard<A, V, U>\nfn main() {\n    let v = None\n    let _g = if true {\n        G(_a: A(), _v: v, _u: 1)\n    } else {\n        G(_a: A(), _v: v, _u: Some(2))\n    }\n    let _k: i64? = v\n}",
+            &[],
+        ),
+        (
+            "closed receiver on parameterized bound with open local arg reports E0154, unchanged",
+            "interface Has<V> {}\nstruct A: Has<i64?> {}\nstruct Guard<T: Has<V>, V, U> {\n    _a: T\n    _v: V\n    _u: U\n}\ntype G<V, U> = Guard<A, V, U>\nfn main() {\n    let v = None\n    let _g = if true {\n        G(_a: A(), _v: v, _u: 1)\n    } else {\n        G(_a: A(), _v: v, _u: Some(2))\n    }\n    let _k: string? = v\n}",
+            &[
+                (Code::NotConform, "G(_a: A(), _v: v, _u: 1)"),
+                (Code::NotConform, "G(_a: A(), _v: v, _u: Some(2))"),
+            ],
+        ),
+        (
+            "open join with associated type interface argument checks cleanly, unchanged",
+            "interface Has {\n    type Item\n}\ninterface Needs<X> {}\nstruct A: Has {\n    type Item = i64\n}\nstruct B: Needs<i64> {}\nstruct Guard<T0: Has, T1: Needs<T0.Item>, U> {\n    _a: T0\n    _b: T1\n    _u: U\n}\ntype G<U> = Guard<A, B, U>\nfn main() {\n    let _g = if true {\n        G(_a: A(), _b: B(), _u: 1)\n    } else {\n        G(_a: A(), _b: B(), _u: Some(2))\n    }\n}",
+            &[],
+        ),
+        (
+            "open receiver on closed parameterized bound reports E0154 when non-conforming, unchanged",
+            "interface Has<X> {}\nstruct Bad {}\nstruct Guard<T: Has<i64>, U> {\n    _a: T\n    _u: U\n}\ntype G<T, U> = Guard<T, U>\nfn main() {\n    let t = None\n    let _g = if true {\n        G(_a: t, _u: 1)\n    } else {\n        G(_a: t, _u: Some(2))\n    }\n    let _k: Bad? = t\n}",
+            &[
+                (Code::NotConform, "G(_a: t, _u: 1)"),
+                (Code::NotConform, "G(_a: t, _u: Some(2))"),
+            ],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(src, off))
+            })
+            .collect();
+        codes_row(row, src, &want);
+    }
+}
+
+fn phase_two_multi_root_assoc_src(m: usize, direct: bool, bad_last: bool) -> String {
+    use std::fmt::Write;
+    let u_params = (0..m)
+        .map(|j| format!("U{j}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let i64_args = vec!["i64"; m].join(", ");
+    let mut src = String::from(
+        "interface ChainI {\n    type Next\n}\n\
+         struct Step<T, U> {\n    _t: T?\n    _u: U?\n}\n",
+    );
+    for j in 0..=m {
+        let _ = writeln!(src, "struct Tag{j} {{}}");
+    }
+    for j in 0..m {
+        let _ = writeln!(
+            src,
+            "struct Gate{j}<A, X> {{\n    _a: A?\n    _x: X?\n}}\n\
+             extend<X> Gate{j}<Tag{j}, X>: ChainI {{\n    type Next = Step<Tag{}, i64>\n}}",
+            j + 1
+        );
+    }
+    src.push_str("interface BigI {\n");
+    for j in 0..m {
+        let _ = writeln!(src, "    type A{j}");
+    }
+    let _ = writeln!(src, "}}\nstruct Big<{u_params}> {{");
+    for j in 0..m {
+        let _ = writeln!(src, "    _u{j}: U{j}?");
+    }
+    let _ = writeln!(src, "}}\nextend Big<{i64_args}>: BigI {{");
+    for j in 0..m {
+        let _ = writeln!(src, "    type A{j} = bool");
+    }
+    src.push_str("}\nstruct Tuple<B");
+    for j in 0..m {
+        let _ = write!(src, ", P{j}, G{j}, N{j}");
+    }
+    src.push_str(", S0> {\n");
+    if !direct {
+        src.push_str("    _b: B?\n");
+    }
+    for j in 0..m {
+        let _ = writeln!(src, "    _p{j}: P{j}?\n    _g{j}: G{j}?\n    _n{j}: N{j}?");
+    }
+    src.push_str("    _s0: S0?\n");
+    if direct {
+        src.push_str("    _b: B?\n");
+    }
+    let tuple_init = |out: &mut String| {
+        out.push_str(" {\n    Tuple(");
+        if !direct {
+            out.push_str("_b: None, ");
+        }
+        for j in 0..m {
+            let _ = write!(out, "_p{j}: None, _g{j}: None, _n{j}: None, ");
+        }
+        out.push_str("_s0: None");
+        if direct {
+            out.push_str(", _b: None");
+        }
+        out.push_str(")\n}\n");
+    };
+    src.push_str("}\nfn mk_a<B: BigI");
+    for j in 0..m {
+        let _ = write!(src, ", G{j}: ChainI");
+    }
+    src.push_str(">() -> Tuple<B");
+    for j in 0..m {
+        let _ = write!(src, ", B.A{j}, G{j}, G{j}.Next");
+    }
+    src.push_str(", Tag0>");
+    tuple_init(&mut src);
+    src.push_str("fn mk_b<X");
+    for j in 0..m {
+        let _ = write!(src, ", U{j}, T{j}");
+    }
+    let _ = write!(src, ", T{m}>(_x: X) -> Tuple<Big<{u_params}>");
+    for j in 0..m {
+        let want_p = if bad_last && j == 0 { "string" } else { "bool" };
+        let _ = write!(src, ", {want_p}, Gate{j}<T{j}, X>, Step<T{}, U{j}>", j + 1);
+    }
+    src.push_str(", T0>");
+    tuple_init(&mut src);
+    src.push_str(
+        "fn same<Z>(_a: Z, _b: Z) {}\n\
+         fn main() {\n    let x = None\n    same(mk_a(), mk_b(x))\n    let _k: i64? = x\n}\n",
+    );
+    src
+}
+
+#[test]
+fn unify_wake_steps_should_scale_linearly_on_phase_two_waves_with_concrete_multi_root_assoc() {
+    use crate::check::infer::UNIFY_WAKE_STEPS;
+
+    // GIVEN `m` partial-conformance gates driving `m` Phase-2 waves that bind `?u_0..u_{m-1}` of
+    // concrete-conformance `Big<i64, ...>: BigI { type A0..A_{m-1} }`
+    // WHEN unified in both direct (`Big` bound before `Assoc`s defer) and indirect (`?b` bound to
+    // `Big` after `Assoc`s defer) slot orders
+    // THEN `UNIFY_WAKE_STEPS` scales linearly in `m`
+    let measure = |m: usize, direct: bool| {
+        let src = phase_two_multi_root_assoc_src(m, direct, false);
+        UNIFY_WAKE_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(ds.is_empty(), "m={m}, direct={direct}: {ds:?}");
+        UNIFY_WAKE_STEPS.get()
+    };
+
+    // Negative control: mismatched `Big.A0` must still report E0032 once all waves settle.
+    let (_, bad_ds) = checked(&phase_two_multi_root_assoc_src(4, true, true));
+    assert!(
+        bad_ds.iter().any(|d| d.code() == Code::Mismatch),
+        "expected E0032 on mismatched Big.A0: {bad_ds:?}"
+    );
+
+    assert_near_linear(measure(16, true), measure(32, true), measure(48, true));
+    assert_near_linear(measure(16, false), measure(32, false), measure(48, false));
 }

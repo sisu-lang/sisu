@@ -1,0 +1,34 @@
+// GIVEN a generic method whose first argument settles the receiver's open type parameter
+// WHEN a `mut` optional chain passes at `T.Item` on a failing call
+// THEN it reports E0050 and E0170 naming `i64`, not `A.Item`
+interface Has<U> {
+    type Item
+}
+
+struct A: Has<i64?> {
+    type Item = i64
+}
+
+struct Inner {
+    x: string
+}
+
+struct Outer {
+    i: Inner?
+}
+
+struct Boxed<T: Has<U>, U> {
+    _a: T
+    _b: U
+    fn take_mut<W>(self, _b: U, mut c: T.Item, _w: W) {
+        c = c
+    }
+}
+
+fn main() {
+    let n = None
+    let b = Boxed(_a: A(), _b: n)
+    let k: i64? = Some(2)
+    let mut o = Outer(i: Some(Inner(x: "wrong")))
+    b.take_mut(k, mut o.i?.x, None)
+}

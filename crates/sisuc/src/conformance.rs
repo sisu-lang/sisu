@@ -1014,7 +1014,7 @@ pub(crate) fn normalize_noting(
     normalize_failing(conformances, ty, None, stuck)
 }
 
-/// `normalize_noting`, keeping `Assoc` nodes whose base is an open `Infer` variable.
+/// `normalize_noting`, keeping `Assoc` nodes whose base or arguments hold an open `Infer` variable.
 pub(crate) fn normalize_open_noting(
     conformances: &Conformances,
     ty: Type,
@@ -1069,7 +1069,8 @@ struct Normalizer<'a> {
     start: Option<Type>,
     /// The type in place of an associated type that has no type and holds no hole, if any.
     failed: Option<Type>,
-    /// Whether `Assoc` on an `Infer` base stays unnormalized instead of returning `None`.
+    /// Whether an `Assoc` whose base or arguments hold an open `Infer` variable stays unnormalized
+    /// instead of returning `None`.
     keep_infer: bool,
     stuck: &'a mut Vec<Stuck>,
 }
@@ -1118,12 +1119,13 @@ impl Normalizer<'_> {
         match base.kind() {
             TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => {
                 self.choice(assoc).or_else(|| {
-                    (self.keep_infer && self.stuck.is_empty() && base.holds_infer())
-                        .then_some(assoc)
+                    (self.stuck.is_empty()
+                        && (assoc.has_param() || self.keep_infer && assoc.holds_infer()))
+                    .then_some(assoc)
                 })
             }
             TypeKind::Param(..) | TypeKind::Assoc(..) => Some(assoc),
-            _ => (self.keep_infer && base.holds_infer()).then_some(assoc),
+            _ => (self.keep_infer && assoc.holds_infer()).then_some(assoc),
         }
     }
 
@@ -3079,5 +3081,104 @@ mod tests {
         // WHEN `normalize_open_noting` walks `NoHas.Item`
         // THEN it returns `None` instead of keeping an unnormalized concrete `Assoc`
         assert_eq!(normalize_open_noting(&all, no_has_item, &mut stuck), None);
+    }
+
+    #[test]
+    fn normalize_open_noting_should_keep_assoc_with_concrete_base_and_open_interface_arg() {
+        // GIVEN a conformance `A: Has<i64>` and an `Assoc` with concrete base `A` and open arg `?n`
+        let mut all = Conformances::default();
+        let concrete_a = structure(0, &[]);
+        all.add(
+            InterfaceId(0),
+            Conformance {
+                type_params: 0,
+                target: concrete_a,
+                args: TypeArgs::intern(&[Type::I64]),
+                methods: Vec::new(),
+                assoc: vec![Some(Type::I64)],
+                bounds: Vec::new(),
+            },
+        );
+        let open_infer = crate::check::test_infer_type(0);
+        let assoc = Type::intern(TypeKind::Assoc(
+            concrete_a,
+            InterfaceId(0),
+            TypeArgs::intern(&[open_infer]),
+            0,
+        ));
+        let mut stuck = Vec::new();
+
+        // WHEN `normalize_open_noting` and `normalize_failing` walk `Assoc(A, Has, [?n], 0)`
+        // THEN `normalize_open_noting` keeps it and `normalize_failing` returns `None`
+        assert_eq!(normalize_open_noting(&all, assoc, &mut stuck), Some(assoc));
+        assert_eq!(stuck, Vec::new());
+        assert_eq!(normalize_failing(&all, assoc, None, &mut stuck), None);
+        assert_eq!(stuck, Vec::new());
+    }
+
+    #[test]
+    fn normalize_open_noting_should_keep_builtin_base_assoc_with_open_interface_arg() {
+        // GIVEN an empty conformance map and `Assoc` types on built-in `i64`
+        let all = Conformances::default();
+        let open_infer = crate::check::test_infer_type(0);
+        let open_assoc = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            InterfaceId(0),
+            TypeArgs::intern(&[open_infer]),
+            0,
+        ));
+        let closed_assoc = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            InterfaceId(0),
+            TypeArgs::intern(&[Type::I64]),
+            0,
+        ));
+        let mut stuck = Vec::new();
+
+        // WHEN `normalize_open_noting` walks both associated types
+        // THEN it keeps the open one and returns `None` for the closed one
+        assert_eq!(
+            normalize_open_noting(&all, open_assoc, &mut stuck),
+            Some(open_assoc)
+        );
+        assert_eq!(stuck, Vec::new());
+        assert_eq!(normalize_open_noting(&all, closed_assoc, &mut stuck), None);
+        assert_eq!(stuck, Vec::new());
+    }
+
+    #[test]
+    fn normalize_should_keep_assoc_with_concrete_base_and_param_interface_arg() {
+        // GIVEN a conformance `A: Has<i64>` and `Assoc` nodes with a `Param` interface argument
+        let mut all = Conformances::default();
+        let concrete_a = structure(0, &[]);
+        all.add(
+            InterfaceId(0),
+            Conformance {
+                type_params: 0,
+                target: concrete_a,
+                args: TypeArgs::intern(&[Type::I64]),
+                methods: Vec::new(),
+                assoc: vec![Some(Type::I64)],
+                bounds: Vec::new(),
+            },
+        );
+        let param_u = Type::intern(TypeKind::Param(Symbol::intern("U"), 0));
+        let with_param = Type::intern(TypeKind::Assoc(
+            concrete_a,
+            InterfaceId(0),
+            TypeArgs::intern(&[param_u]),
+            0,
+        ));
+        let builtin_with_param = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            InterfaceId(0),
+            TypeArgs::intern(&[param_u]),
+            0,
+        ));
+
+        // WHEN `normalize` walks both associated types
+        // THEN it keeps the nominal base and returns `None` for the built-in base
+        assert_eq!(normalize(&all, with_param), Some(with_param));
+        assert_eq!(normalize(&all, builtin_with_param), None);
     }
 }

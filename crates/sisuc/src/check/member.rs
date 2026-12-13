@@ -244,7 +244,7 @@ impl Checker<'_> {
         );
         info.fields[index]
             .ty
-            .and_then(|ty| self.subst(ty, args.get()))
+            .and_then(|ty| self.subst_open(ty, args.get()))
     }
 
     /// The class, index and type of field `name` of `receiver`, a value of type `base`. `Err` with
