@@ -50,3 +50,10 @@ check/join.rs	<sisuc::check::Checker>::fill_clash_args
 check/generic.rs	<sisuc::check::Checker>::alias_callee
 ## Valid programs reach this helper only on a line-initial `{`, as in `nested_held_argument_should_keep_inner_and_outer_values.sisu:198`. The generator never starts a line with `{`.
 lexer/mod.rs	sisuc::lexer::last_code
+## Only a generic call whose argument calls a method on a bounded type parameter reaches this helper. The generator does not emit that call shape. `open_assoc_inference.sisu` reaches it.
+check/generic.rs	<sisuc::check::Checker>::bound_shape
+## Only unification of an open associated type reaches these deferred-unification helpers. The generator does not emit open associated-type unification. `expected_type_assoc_return.sisu` and `forwarding_assoc_expected_type.sisu` reach them.
+check/infer.rs	<sisuc::check::infer::Table>::defer_assoc
+check/infer.rs	sisuc::check::infer::assoc_side_key
+## Only a held associated-type argument that settles after its join reaches this helper. The generator's `gap_put` settles inside its join. `open_assoc_inference.sisu` and `held_assoc_optional_wrap.sisu` reach it.
+check/join.rs	sisuc::check::join::put_back_many
