@@ -112,10 +112,10 @@ does not read a regex, `~` or `#` leaf, so it fails those too.
 
 `make form-matrix` runs the form matrix, `crates/sisuc/tests/form_matrix.rs`. It
 puts each value of `form_matrix.txt` (a small expression) in each context (a
-place where an expression can go). Then it runs `sisu check` on each of the
-40,000 programs. `make test` leaves it out, because each of its 16 parts takes
-about 90 s. CI runs it on each pull request, in the `Test` job. Run it after a
-change to the front end (`parser.rs`, `lexer/`, `check/`, `diagnostic/` or
+place where an expression can go). Then it runs the front end and text renderer
+in-process on each of the 56,240 programs. `make test` leaves it out. CI runs it
+on Linux x86-64 in the `Test` job, and skips it on ARM64 and macOS. Run it after
+a change to the front end (`parser.rs`, `lexer/`, `check/`, `diagnostic/` or
 `front_end.rs`) or to the form matrix files (`form_matrix.rs` and
 `form_matrix.txt`). The filter check of `make test` accepts that the form matrix
 is left out, and no other test.
@@ -158,7 +158,8 @@ Its last `memory-safety:` line says `PASS` or `FAIL`, then `(HEAD <sha>)`.
 It adds `with uncommitted changes` when the tree was not clean or HEAD moved during the run.
 `review-sisu` takes this output as `--memory-safety-log`.
 CI runs them in the `Memory safety (ASan, Valgrind)` job on a push to main and by hand with `workflow_dispatch`.
-`make mutation-test` and the ARM64 and macOS jobs keep them (`--ignore-default-filter`).
+`make mutation-test` keeps them (`--ignore-default-filter`). The ARM64 and macOS
+jobs keep them too, while skipping the platform-independent form matrix.
 
 The top comment of a `diagnostics/` case can name a position, such as `at 7:9`
 or `(6:10)`. Each one must be where a primary or a secondary span of the

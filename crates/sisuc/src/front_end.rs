@@ -2,11 +2,12 @@
 
 use std::iter;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::diagnostic::{Code, Diagnostic, DiagnosticKind, Edit, Fix, FixVerdict, Severity};
-use crate::source::{PRELUDE_BASE, Span};
+use crate::source::{LineIndex, PRELUDE_BASE, Span};
 use crate::timings::{Stage, Timings};
 use crate::{ast, check, lexer, mono, parser, tir};
 
@@ -92,9 +93,20 @@ pub(crate) fn checked_timed(
     if !parsed.checkable {
         return (None, parsed.diagnostics);
     }
-    let prelude = timings.time(Stage::Prelude, || prelude_program(prelude));
+    let owned = timings.time(Stage::Prelude, || {
+        if prelude == PRELUDE_SOURCE {
+            let _ = default_prelude();
+            None
+        } else {
+            Some(prelude_program(prelude))
+        }
+    });
+    let prelude = match &owned {
+        Some(p) => p,
+        None => default_prelude(),
+    };
     let (program, checked) = timings.time(Stage::Check, || {
-        check::check(&parsed.program, &prelude, source, &parsed.diagnostics)
+        check::check(&parsed.program, prelude, source, &parsed.diagnostics)
     });
     if let Some(d) = checked.iter().find(|d| points_into_prelude(d)) {
         internal_error(d);
@@ -111,6 +123,12 @@ pub(crate) struct PreludeProgram {
     pub(crate) program: ast::Program,
     /// `LANG_SOURCE`, a line break and the prelude, whose first byte has offset `PRELUDE_BASE`.
     pub(crate) text: String,
+}
+
+/// The cached syntax tree of `PRELUDE_SOURCE`, built once per process.
+fn default_prelude() -> &'static PreludeProgram {
+    static CACHED: OnceLock<PreludeProgram> = OnceLock::new();
+    CACHED.get_or_init(|| prelude_program(PRELUDE_SOURCE))
 }
 
 /// The syntax tree of `LANG_SOURCE` followed by `prelude`, whose spans start at `PRELUDE_BASE`,
@@ -376,13 +394,52 @@ fn badness(syntax: &Result<Vec<Diagnostic>, Diagnostic>) -> (bool, usize) {
 /// carrier was. A fix that two diagnostics carry is applied once.
 ///
 /// The caller runs it on a thread with a stack of `STACK_SIZE`, as `front_end` needs. The
-/// fixture test of `diagnostic::explanations` and `tests/form_matrix.rs` call it.
+/// fixture test of `diagnostic::explanations` and the unit tests call it.
 pub fn safe_fix_breaches(source: &str) -> Vec<String> {
     let diagnostics = sound_fixes(source, &front_end(source).1);
+    safe_fix_breaches_of(source, &diagnostics, None)
+}
+
+/// Checks `source` through the front end, renders its diagnostics as text, and returns every
+/// safe-fix breach (ADR 0054).
+///
+/// When `fixes_from` is `Some(offset)`, skips safe fixes whose edits all end at or before
+/// `offset` and skips rendering warnings that end before `offset`. That lets `tests/form_matrix.rs`
+/// check each injected statement in one pass without repeating template warnings.
+///
+/// The caller runs it on a thread with a stack of `STACK_SIZE`, as `front_end` needs.
+pub fn check_form_matrix(source: &str, fixes_from: Option<usize>) -> Vec<String> {
+    let diagnostics = sound_fixes(source, &front_end(source).1);
+    if !diagnostics.is_empty() {
+        let lines = LineIndex::new(source);
+        for d in &diagnostics {
+            if d.severity() == Severity::Error
+                || fixes_from.is_none_or(|from| d.span().end() >= from)
+            {
+                drop(d.render("<inline>", source, &lines, false));
+            }
+        }
+    }
+    safe_fix_breaches_of(source, &diagnostics, fixes_from)
+}
+
+/// Checks each safe fix in `diagnostics` against the safe-fix contract for `source`.
+/// Skips fixes whose edits all end at or before `offset` when `fixes_from` is `Some(offset)`.
+fn safe_fix_breaches_of(
+    source: &str,
+    diagnostics: &[Diagnostic],
+    fixes_from: Option<usize>,
+) -> Vec<String> {
     let mut applied: Vec<&Fix> = Vec::new();
     let mut breaches = Vec::new();
-    for d in &diagnostics {
+    let mut before_syntax: Option<Vec<Code>> = None;
+    for d in diagnostics {
         for fix in d.fixes().iter().filter(|f| f.safe()) {
+            if let Some(from) = fixes_from
+                && fix.edits().iter().all(|e| e.span().end() <= from)
+            {
+                continue;
+            }
             if applied.contains(&fix) {
                 continue;
             }
@@ -409,7 +466,8 @@ pub fn safe_fix_breaches(source: &str) -> Vec<String> {
                 })
                 .map(|e| e.code())
                 .collect();
-            let syntax = added_syntax(source, &result);
+            let before = before_syntax.get_or_insert_with(|| syntax_codes(source));
+            let syntax = minus(syntax_codes(&result), before);
             if !left.is_empty() || !syntax.is_empty() {
                 breaches.push(format!(
                     "the safe fix of {:?} at {:?} left {left:?} and added \
@@ -575,6 +633,22 @@ mod tests {
     fn safe_fix_breaches_should_not_count_a_moved_report_as_left() {
         let src = "fn main() {\n    print(1)\n; ;\n}\n";
         assert_eq!(safe_fix_breaches(src), Vec::<String>::new());
+    }
+
+    #[test]
+    fn check_form_matrix_should_render_and_check_fixes_from_offset() {
+        let src = "fn main() {\n    let mut a = 1\n    print(a)\n    let _x: i64 = \"no\"\n    let mut b = 2\n    print(b)\n}\n";
+        let offset = src
+            .find("let _x")
+            .expect("source should contain the second block");
+        assert_eq!(
+            crate::on_compiler_stack(|| check_form_matrix(src, None)),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            crate::on_compiler_stack(|| check_form_matrix(src, Some(offset))),
+            Vec::<String>::new()
+        );
     }
 
     /// `checked` stops before `mono`, which `front_end` runs: `sisu check` names no
@@ -3978,7 +4052,7 @@ fn main() {
             let first = diagnostics.first().expect("the type should be reported");
             assert_eq!(first.code(), code, "{src}");
             assert_eq!(&src[first.span().range()], text, "{src}");
-            first.render("t.sisu", src, &crate::source::LineIndex::new(src), false);
+            first.render("t.sisu", src, &LineIndex::new(src), false);
         }
     }
 

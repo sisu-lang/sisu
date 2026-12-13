@@ -373,6 +373,12 @@ fn generic<U: Named, V, W: Km>(u: U, v: V, c: bool, d: bool, k: i64, n: any Name
     let mut mu = g()
     let mut su = Su(u: g())
     let mut xu = [g()]
+    if c {
+        mq = op
+        mu = g()
+        su = Su(u: g())
+        xu = [g()]
+    }
     let hw = AssocPairAlias(a: Some(HasWrap(v: 1)), b: None)
     let ohw = if c { Some(AssocPairAlias(a: Some(HasWrap(v: 1)), b: None)) } else { None }
     {stmt}
@@ -393,6 +399,12 @@ fn main() {
     let mut mu = g()
     let mut su = Su(u: g())
     let mut xu = [g()]
+    if c {
+        mq = op
+        mu = g()
+        su = Su(u: g())
+        xu = [g()]
+    }
     {stmt}
 }
 
@@ -423,6 +435,9 @@ fn bad_pr(x: BadPr?) {
 }
 fn failed<U: Missing, V>(u: U, v: V, c: bool, d: bool, k: i64, n: any Named, p: any Pet, op: (any Pet)?, ob: Bx?, st: St) {
     let mut mq: (any Pet)? = op
+    if c {
+        mq = op
+    }
     {stmt}
 }
 

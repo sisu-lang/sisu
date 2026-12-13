@@ -10,9 +10,8 @@ path = "junit.xml"
 
 [profile.default]
 # The memory tests of the run cases run in `make memory-safety` and on a push to main, not in
-# `make test`. The form matrix (`binary(form_matrix)`) runs in `make form-matrix` and in CI, not in
-# `make test`: its 16 parts take about 90 s each. scripts/nextest_filters.py fails when this filter
-# leaves out any other test.
+# `make test`. The form matrix (`binary(form_matrix)`) runs in `make form-matrix` and in Linux CI,
+# not in `make test`. scripts/nextest_filters.py fails when this filter leaves out any other test.
 default-filter = 'not (binary(cases) & test(memory::)) & not binary(form_matrix)'
 
 [profile.memory]
@@ -195,7 +194,7 @@ setup = "build-runtime"
 # The `asan_runs_should_` test starts the test binary again with `ASAN_OPTIONS` set. The four
 # `selfhost_valgrind_` tests run the lexer in Sisu under Valgrind on two large inputs.
 [[profile.default.overrides]]
-filter = "binary(programs) & (test(allocation_counts) | test(valgrind_run_should_report_a_leaked_cycle) | test(valgrind_runs_should_refuse_a_mimalloc_build_and_a_stripped_build) | test(read_line_should_return_long_lines_whole_across_buffer_refills) | test(bless_) | test(same_named_cases_should_not_share_an_executable_when_run_at_once) | test(invalid_utf8_should_become_the_replacement_character_in_input_and_arguments) | test(print_should_allocate_one_buffer_however_much_it_prints) | test(o2_calls_marker_) | test(o2_indirect_calls_marker_) | test(selfhost_valgrind_) | test(run_case_should_) | test(memory_case_should_) | test(output_and_memory_tests_should_) | test(asan_runs_should_))"
+filter = "binary(programs) & (test(allocation_counts) | test(_allocations_should_match_the_reference) | test(valgrind_run_should_report_a_leaked_cycle) | test(valgrind_runs_should_refuse_a_mimalloc_build_and_a_stripped_build) | test(read_line_should_return_long_lines_whole_across_buffer_refills) | test(bless_) | test(same_named_cases_should_not_share_an_executable_when_run_at_once) | test(invalid_utf8_should_become_the_replacement_character_in_input_and_arguments) | test(print_should_allocate_one_buffer_however_much_it_prints) | test(o2_calls_marker_) | test(o2_indirect_calls_marker_) | test(selfhost_valgrind_) | test(run_case_should_) | test(memory_case_should_) | test(output_and_memory_tests_should_) | test(asan_runs_should_))"
 priority = 100
 
 # A `memory::` case builds four times on Linux, and runs under ASan and under Valgrind, so these

@@ -219,6 +219,30 @@ class CiTestJobTests(unittest.TestCase):
         self.assertEqual(upload[0].get("if"), slow[0].get("if"))
         self.assertEqual(upload[0].get("continue-on-error"), "true")
 
+    def test_memory_and_platform_jobs_should_narrow_their_test_scope(self) -> None:
+        memory_runs = [
+            line
+            for step in steps(self.job("memory-safety"))
+            for line in run_lines(step)
+            if "--profile memory" in line
+        ]
+        self.assertEqual(
+            memory_runs,
+            ["cargo nextest run -p sisuc --test cases --locked --profile memory"],
+        )
+        expected_platform = (
+            "cargo nextest run --workspace --locked --profile ci"
+            " --ignore-default-filter -E 'not binary(form_matrix)'"
+        )
+        for job_name in ("test-arm64", "test-macos"):
+            runs = [
+                line
+                for step in steps(self.job(job_name))
+                for line in run_lines(step)
+                if "cargo nextest run" in line
+            ]
+            self.assertEqual(runs, [expected_platform], job_name)
+
 
 class CiNeedsTestTests(unittest.TestCase):
     def test_pure_tooling_and_non_tested_doc_paths_should_skip_tests(self) -> None:
