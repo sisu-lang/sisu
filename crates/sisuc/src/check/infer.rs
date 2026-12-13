@@ -1330,12 +1330,26 @@ impl Table {
         at: Span,
         normalize: impl Fn(Type) -> Option<Type>,
     ) -> Result<Vec<Waiting>, Option<UseConflict>> {
+        self.unify_use_with(a, b, at, normalize, |_, _, _| true)
+    }
+
+    /// `unify_use` that normalizes `TypeKind::Assoc` types via `normalize` and gates Phase-2
+    /// open-type wakeups via `can_normalize_open`.
+    #[must_use = "a check that was waiting for a type must be reported"]
+    pub(super) fn unify_use_with(
+        &mut self,
+        a: Type,
+        b: Type,
+        at: Span,
+        normalize: impl Fn(Type) -> Option<Type>,
+        can_normalize_open: impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
+    ) -> Result<Vec<Waiting>, Option<UseConflict>> {
         // Two concrete types with no `Assoc` unify only when they are one type: no snapshot needed.
         if !a.holds_infer() && !b.holds_infer() && !a.has_assoc() && !b.has_assoc() {
             return if a == b { Ok(Vec::new()) } else { Err(None) };
         }
         let snapshot = self.snapshot();
-        match self.unify_pairs(a, b, at, &normalize) {
+        match self.unify_pairs(a, b, at, &normalize, &can_normalize_open) {
             Ok(()) => Ok(self.keep(snapshot)),
             Err(conflict) => {
                 self.rollback(snapshot);
@@ -2090,6 +2104,7 @@ impl Table {
         right: Type,
         at: Span,
         normalize: &impl Fn(Type) -> Option<Type>,
+        can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
     ) -> Result<(), Option<ConflictHint>> {
         let mut state = UnifyState {
             work: vec![WorkItem {
@@ -2102,6 +2117,8 @@ impl Table {
             remaining: FxHashMap::default(),
             root_parents: FxHashMap::default(),
             type_parents: FxHashMap::default(),
+            phase2_watch: FxHashSet::default(),
+            phase2_parents: FxHashMap::default(),
             assoc_keys: FxHashMap::default(),
             dirty_open: FxHashSet::default(),
             met: FxHashSet::default(),
@@ -2109,10 +2126,10 @@ impl Table {
         let mut log_cursor = self.log.len();
         loop {
             while let Some(item) = state.work.pop() {
-                self.unify_work_item(item, at, normalize, &mut state)?;
+                self.unify_work_item(item, at, normalize, can_normalize_open, &mut state)?;
             }
             let log_end = self.log.len();
-            self.wake_deferred_assoc(log_cursor, log_end, &mut state);
+            self.wake_deferred_assoc(log_cursor, log_end, can_normalize_open, &mut state);
             log_cursor = log_end;
             if state.work.is_empty() && !state.dirty_open.is_empty() {
                 self.wake_dirty_assoc(normalize, &mut state);
@@ -2165,7 +2182,7 @@ impl Table {
         *rem -= 1;
         if *rem == 0 {
             closed_queue.push_back(parent);
-        } else {
+        } else if state.phase2_watch.contains(&parent) {
             state.dirty_open.insert(parent);
         }
     }
@@ -2178,7 +2195,7 @@ impl Table {
                 continue;
             }
             let mut rem = 0usize;
-            let mut add_child = |child: Type| {
+            for_each_open_child(t, |child| {
                 if let TypeKind::Infer(v) = child.kind() {
                     let root = self.find(v.0);
                     if state.root_parents.entry(root).or_default().insert(t) {
@@ -2186,49 +2203,46 @@ impl Table {
                         UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
                         rem += 1;
                     }
-                } else if child.holds_infer()
-                    && state.type_parents.entry(child).or_default().insert(t)
-                {
+                } else if state.type_parents.entry(child).or_default().insert(t) {
                     #[cfg(test)]
                     UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
                     rem += 1;
                     stack.push(child);
                 }
-            };
-            match t.kind() {
-                TypeKind::Array(inner) | TypeKind::Optional(inner) => add_child(inner),
-                TypeKind::Class(_, args)
-                | TypeKind::Struct(_, args)
-                | TypeKind::Enum(_, args)
-                | TypeKind::Any(_, args) => {
-                    for &arg in args.get() {
-                        add_child(arg);
-                    }
-                }
-                TypeKind::Assoc(base, _, args, _) => {
-                    add_child(base);
-                    for &arg in args.get() {
-                        add_child(arg);
-                    }
-                }
-                TypeKind::Infer(_)
-                | TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
-                | TypeKind::Bool
-                | TypeKind::Char
-                | TypeKind::String
-                | TypeKind::Unit
-                | TypeKind::Never
-                | TypeKind::Param(..) => {}
-            }
+            });
             state.remaining.insert(t, rem);
+        }
+    }
+
+    /// Marks `ty` and its open non-`Infer` descendants as Phase-2-watched in the DAG once.
+    fn mark_phase2(ty: Type, state: &mut UnifyState) {
+        let mut stack = vec![ty];
+        while let Some(t) = stack.pop() {
+            if !state.phase2_watch.insert(t) {
+                continue;
+            }
+            for_each_open_child(t, |child| {
+                if !matches!(child.kind(), TypeKind::Infer(_)) {
+                    state.phase2_parents.entry(child).or_default().insert(t);
+                    stack.push(child);
+                }
+            });
         }
     }
 
     /// Replays `self.log[log_cursor..log_end]` on the open-type DAG and wakes every `AssocKey`
     /// whose open side just closed.
-    fn wake_deferred_assoc(&self, log_cursor: usize, log_end: usize, state: &mut UnifyState) {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive Undo match keeps log replay and closed-queue propagation together"
+    )]
+    fn wake_deferred_assoc(
+        &self,
+        log_cursor: usize,
+        log_end: usize,
+        can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
+        state: &mut UnifyState,
+    ) {
         let mut closed_queue = VecDeque::new();
         for index in log_cursor..log_end {
             match self.log[index] {
@@ -2245,7 +2259,9 @@ impl Table {
                     for parent in smaller {
                         #[cfg(test)]
                         UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
-                        state.dirty_open.insert(parent);
+                        if state.phase2_watch.contains(&parent) {
+                            state.dirty_open.insert(parent);
+                        }
                         if !parent_set.insert(parent) {
                             // `parent` stays in `root_parents[root]`, so `remaining` stays > 0.
                             *state
@@ -2260,19 +2276,44 @@ impl Table {
                     let Some(parents) = state.root_parents.remove(&root) else {
                         continue;
                     };
-                    let bound = self.resolve(Type::intern(TypeKind::Infer(InferId(root))));
+                    let root_ty = Type::intern(TypeKind::Infer(InferId(root)));
+                    let bound = self.resolve(root_ty);
                     if bound.holds_infer() {
                         self.register_open_type(bound, state);
+                        let mut watch_bound = false;
                         for parent in parents {
                             #[cfg(test)]
                             UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
-                            state.dirty_open.insert(parent);
+                            if state.phase2_watch.contains(&parent) {
+                                let still_watch = if let TypeKind::Assoc(base, iface, args, _) =
+                                    parent.kind()
+                                    && base == root_ty
+                                    && !state.assoc_keys.get(&parent).is_some_and(|ks| {
+                                        ks.iter().any(|k| matches!(k, (Some(_), Some(_))))
+                                    }) {
+                                    can_normalize_open(bound, iface, args)
+                                } else {
+                                    true
+                                };
+                                if still_watch {
+                                    state.dirty_open.insert(parent);
+                                    state
+                                        .phase2_parents
+                                        .entry(bound)
+                                        .or_default()
+                                        .insert(parent);
+                                    watch_bound = true;
+                                }
+                            }
                             if !state.type_parents.entry(bound).or_default().insert(parent) {
                                 // `parent` stays in `type_parents[bound]`, so `remaining > 0`.
                                 *state.remaining.get_mut(&parent).expect(
                                     "registered open parent should have a remaining count",
                                 ) -= 1;
                             }
+                        }
+                        if watch_bound {
+                            Self::mark_phase2(bound, state);
                         }
                     } else {
                         for parent in parents {
@@ -2307,6 +2348,7 @@ impl Table {
         }
         let mut ready_keys = FxHashSet::default();
         while let Some(node) = closed_queue.pop_front() {
+            state.phase2_parents.remove(&node);
             if let Some(keys) = state.assoc_keys.get(&node) {
                 ready_keys.extend(keys.iter().copied());
             }
@@ -2321,7 +2363,8 @@ impl Table {
         self.queue_woken_keys(ready_keys, state);
     }
 
-    /// Phase 2 wakeup: walks dirty open types once `work` drains and wakes keys that now progress.
+    /// Phase 2 wakeup: walks dirty Phase-2-watched types once `work` drains and wakes keys that now
+    /// make progress.
     fn wake_dirty_assoc(&self, normalize: &impl Fn(Type) -> Option<Type>, state: &mut UnifyState) {
         let mut visited = FxHashSet::default();
         let mut queue = VecDeque::new();
@@ -2340,7 +2383,7 @@ impl Table {
                     }
                 }
             }
-            if let Some(parents) = state.type_parents.get(&node) {
+            if let Some(parents) = state.phase2_parents.get(&node) {
                 for &parent in parents {
                     if visited.insert(parent) {
                         queue.push_back(parent);
@@ -2348,10 +2391,13 @@ impl Table {
                 }
             }
         }
-        let side_progress = |side: Option<Type>| {
+        let mut side_cache: FxHashMap<Type, bool> = FxHashMap::default();
+        let mut side_progress = |side: Option<Type>| {
             side.is_some_and(|s| {
-                let resolved = self.resolve(s);
-                normalize(resolved).is_some_and(|n| n != resolved)
+                *side_cache.entry(s).or_insert_with(|| {
+                    let resolved = self.resolve(s);
+                    normalize(resolved).is_some_and(|n| n != resolved)
+                })
             })
         };
         let mut ready_keys = Vec::new();
@@ -2367,7 +2413,13 @@ impl Table {
         self.queue_woken_keys(ready_keys, state);
     }
 
-    fn defer_assoc(&self, pair: UnifyPair, slot: Option<usize>, state: &mut UnifyState) {
+    fn defer_assoc(
+        &self,
+        pair: UnifyPair,
+        slot: Option<usize>,
+        can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
+        state: &mut UnifyState,
+    ) {
         let idx = if let Some(idx) = slot {
             idx
         } else {
@@ -2382,9 +2434,19 @@ impl Table {
         let is_new = matches!(entry, std::collections::hash_map::Entry::Vacant(_));
         entry.or_default().push(idx);
         if is_new {
+            let watch_phase2 = matches!(key, (Some(_), Some(_)))
+                || [key.0, key.1].into_iter().flatten().any(|side| {
+                    let TypeKind::Assoc(base, iface, args, _) = side.kind() else {
+                        unreachable!("`assoc_side_key` should return only `Assoc` types");
+                    };
+                    can_normalize_open(base, iface, args)
+                });
             for side in [key.0, key.1].into_iter().flatten() {
                 state.assoc_keys.entry(side).or_default().push(key);
                 self.register_open_type(side, state);
+                if watch_phase2 {
+                    Self::mark_phase2(side, state);
+                }
             }
         }
     }
@@ -2418,6 +2480,7 @@ impl Table {
         }: WorkItem,
         at: Span,
         normalize: &impl Fn(Type) -> Option<Type>,
+        can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
         state: &mut UnifyState,
     ) -> Result<(), Option<ConflictHint>> {
         let left = self.normalize_assoc_side(self.shallow(raw_left), normalize);
@@ -2444,7 +2507,7 @@ impl Table {
             (TypeKind::Infer(var), _) => {
                 if !self.bind(var.0, right, at) {
                     if matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer() {
-                        self.defer_assoc((left, right, outer), slot, state);
+                        self.defer_assoc((left, right, outer), slot, can_normalize_open, state);
                     } else {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
                         return Err(self.pick_conflict(outer, local));
@@ -2454,7 +2517,7 @@ impl Table {
             (_, TypeKind::Infer(var)) => {
                 if !self.bind(var.0, left, at) {
                     if matches!(left.kind(), TypeKind::Assoc(..)) && left.holds_infer() {
-                        self.defer_assoc((left, right, outer), slot, state);
+                        self.defer_assoc((left, right, outer), slot, can_normalize_open, state);
                     } else {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
                         return Err(self.pick_conflict(outer, local));
@@ -2465,7 +2528,7 @@ impl Table {
                 || (matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer()) =>
             {
                 // Defer an unresolved `Assoc` before `state.met` so root wakeups re-check it.
-                self.defer_assoc((left, right, outer), slot, state);
+                self.defer_assoc((left, right, outer), slot, can_normalize_open, state);
             }
             _ if !state.met.insert((left, right)) => {}
             (TypeKind::Array(ours), TypeKind::Array(theirs))
@@ -3302,6 +3365,42 @@ fn assoc_side_key(ty: Type) -> Option<Type> {
     (matches!(ty.kind(), TypeKind::Assoc(..)) && ty.holds_infer()).then_some(ty)
 }
 
+/// Calls `visit` for every direct child of `ty` that holds an inference variable.
+fn for_each_open_child(ty: Type, mut visit: impl FnMut(Type)) {
+    let mut check = |child: Type| {
+        if child.holds_infer() {
+            visit(child);
+        }
+    };
+    match ty.kind() {
+        TypeKind::Array(inner) | TypeKind::Optional(inner) => check(inner),
+        TypeKind::Class(_, args)
+        | TypeKind::Struct(_, args)
+        | TypeKind::Enum(_, args)
+        | TypeKind::Any(_, args) => {
+            for &arg in args.get() {
+                check(arg);
+            }
+        }
+        TypeKind::Assoc(base, _, args, _) => {
+            check(base);
+            for &arg in args.get() {
+                check(arg);
+            }
+        }
+        TypeKind::Infer(_)
+        | TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Param(..) => {}
+    }
+}
+
 struct WorkItem {
     pair: UnifyPair,
     slot: Option<usize>,
@@ -3315,6 +3414,8 @@ struct UnifyState {
     remaining: FxHashMap<Type, usize>,
     root_parents: FxHashMap<u32, FxHashSet<Type>>,
     type_parents: FxHashMap<Type, FxHashSet<Type>>,
+    phase2_watch: FxHashSet<Type>,
+    phase2_parents: FxHashMap<Type, FxHashSet<Type>>,
     assoc_keys: FxHashMap<Type, Vec<AssocKey>>,
     dirty_open: FxHashSet<Type>,
     met: FxHashSet<(Type, Type)>,
@@ -3687,9 +3788,15 @@ impl Checker<'_> {
         b: Type,
         at: Span,
     ) -> Result<(), Option<UseConflict>> {
-        let ready = self.table.unify_use_normalizing(a, b, at, |ty| {
-            super::assoc::normalize_unify_with(&self.conformances, &self.loops, ty)
-        })?;
+        let ready = self.table.unify_use_with(
+            a,
+            b,
+            at,
+            |ty| super::assoc::normalize_unify_with(&self.conformances, &self.loops, ty),
+            |base, iface, args| {
+                super::assoc::assoc_may_normalize_open(&self.conformances, base, iface, args)
+            },
+        )?;
         for waiting in ready {
             self.report_waiting(waiting);
         }
@@ -3703,9 +3810,15 @@ impl Checker<'_> {
         let snapshot = self.table.snapshot();
         if self
             .table
-            .unify_use_normalizing(a, b, at, |ty| {
-                super::assoc::normalize_unify_with(&self.conformances, &self.loops, ty)
-            })
+            .unify_use_with(
+                a,
+                b,
+                at,
+                |ty| super::assoc::normalize_unify_with(&self.conformances, &self.loops, ty),
+                |base, iface, args| {
+                    super::assoc::assoc_may_normalize_open(&self.conformances, base, iface, args)
+                },
+            )
             .is_err()
             || !self.ready_bounds_hold(snapshot)
         {

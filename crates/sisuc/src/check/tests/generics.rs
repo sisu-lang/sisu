@@ -12162,3 +12162,122 @@ fn open_wait_bound_controls_should_keep_existing_behavior() {
         codes_row(row, src, &want);
     }
 }
+
+fn phase_two_multi_root_assoc_src(m: usize, direct: bool, bad_last: bool) -> String {
+    use std::fmt::Write;
+    let u_params = (0..m)
+        .map(|j| format!("U{j}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let i64_args = vec!["i64"; m].join(", ");
+    let mut src = String::from(
+        "interface ChainI {\n    type Next\n}\n\
+         struct Step<T, U> {\n    _t: T?\n    _u: U?\n}\n",
+    );
+    for j in 0..=m {
+        let _ = writeln!(src, "struct Tag{j} {{}}");
+    }
+    for j in 0..m {
+        let _ = writeln!(
+            src,
+            "struct Gate{j}<A, X> {{\n    _a: A?\n    _x: X?\n}}\n\
+             extend<X> Gate{j}<Tag{j}, X>: ChainI {{\n    type Next = Step<Tag{}, i64>\n}}",
+            j + 1
+        );
+    }
+    src.push_str("interface BigI {\n");
+    for j in 0..m {
+        let _ = writeln!(src, "    type A{j}");
+    }
+    let _ = writeln!(src, "}}\nstruct Big<{u_params}> {{");
+    for j in 0..m {
+        let _ = writeln!(src, "    _u{j}: U{j}?");
+    }
+    let _ = writeln!(src, "}}\nextend Big<{i64_args}>: BigI {{");
+    for j in 0..m {
+        let _ = writeln!(src, "    type A{j} = bool");
+    }
+    src.push_str("}\nstruct Tuple<B");
+    for j in 0..m {
+        let _ = write!(src, ", P{j}, G{j}, N{j}");
+    }
+    src.push_str(", S0> {\n");
+    if !direct {
+        src.push_str("    _b: B?\n");
+    }
+    for j in 0..m {
+        let _ = writeln!(src, "    _p{j}: P{j}?\n    _g{j}: G{j}?\n    _n{j}: N{j}?");
+    }
+    src.push_str("    _s0: S0?\n");
+    if direct {
+        src.push_str("    _b: B?\n");
+    }
+    let tuple_init = |out: &mut String| {
+        out.push_str(" {\n    Tuple(");
+        if !direct {
+            out.push_str("_b: None, ");
+        }
+        for j in 0..m {
+            let _ = write!(out, "_p{j}: None, _g{j}: None, _n{j}: None, ");
+        }
+        out.push_str("_s0: None");
+        if direct {
+            out.push_str(", _b: None");
+        }
+        out.push_str(")\n}\n");
+    };
+    src.push_str("}\nfn mk_a<B: BigI");
+    for j in 0..m {
+        let _ = write!(src, ", G{j}: ChainI");
+    }
+    src.push_str(">() -> Tuple<B");
+    for j in 0..m {
+        let _ = write!(src, ", B.A{j}, G{j}, G{j}.Next");
+    }
+    src.push_str(", Tag0>");
+    tuple_init(&mut src);
+    src.push_str("fn mk_b<X");
+    for j in 0..m {
+        let _ = write!(src, ", U{j}, T{j}");
+    }
+    let _ = write!(src, ", T{m}>(_x: X) -> Tuple<Big<{u_params}>");
+    for j in 0..m {
+        let want_p = if bad_last && j == 0 { "string" } else { "bool" };
+        let _ = write!(src, ", {want_p}, Gate{j}<T{j}, X>, Step<T{}, U{j}>", j + 1);
+    }
+    src.push_str(", T0>");
+    tuple_init(&mut src);
+    src.push_str(
+        "fn same<Z>(_a: Z, _b: Z) {}\n\
+         fn main() {\n    let x = None\n    same(mk_a(), mk_b(x))\n    let _k: i64? = x\n}\n",
+    );
+    src
+}
+
+#[test]
+fn unify_wake_steps_should_scale_linearly_on_phase_two_waves_with_concrete_multi_root_assoc() {
+    use crate::check::infer::UNIFY_WAKE_STEPS;
+
+    // GIVEN `m` partial-conformance gates driving `m` Phase-2 waves that bind `?u_0..u_{m-1}` of
+    // concrete-conformance `Big<i64, ...>: BigI { type A0..A_{m-1} }`
+    // WHEN unified in both direct (`Big` bound before `Assoc`s defer) and indirect (`?b` bound to
+    // `Big` after `Assoc`s defer) slot orders
+    // THEN `UNIFY_WAKE_STEPS` scales linearly in `m`
+    let measure = |m: usize, direct: bool| {
+        let src = phase_two_multi_root_assoc_src(m, direct, false);
+        UNIFY_WAKE_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(ds.is_empty(), "m={m}, direct={direct}: {ds:?}");
+        UNIFY_WAKE_STEPS.get()
+    };
+
+    // Negative control: mismatched `Big.A0` must still report E0032 once all waves settle.
+    let (_, bad_ds) = checked(&phase_two_multi_root_assoc_src(4, true, true));
+    assert!(
+        bad_ds.iter().any(|d| d.code() == Code::Mismatch),
+        "expected E0032 on mismatched Big.A0: {bad_ds:?}"
+    );
+
+    assert_near_linear(measure(16, true), measure(32, true), measure(48, true));
+    assert_near_linear(measure(16, false), measure(32, false), measure(48, false));
+}

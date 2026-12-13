@@ -608,9 +608,20 @@ impl Checker<'_> {
         let snapshot = self.table.snapshot();
         let one = rest.iter().all(|&ty| {
             self.table
-                .unify_use_normalizing(first, ty, Span::new(0, 0), |t| {
-                    super::assoc::normalize_unify_with(&self.conformances, &self.loops, t)
-                })
+                .unify_use_with(
+                    first,
+                    ty,
+                    Span::new(0, 0),
+                    |t| super::assoc::normalize_unify_with(&self.conformances, &self.loops, t),
+                    |base, iface, args| {
+                        super::assoc::assoc_may_normalize_open(
+                            &self.conformances,
+                            base,
+                            iface,
+                            args,
+                        )
+                    },
+                )
                 .is_ok()
         });
         self.table.rollback(snapshot);

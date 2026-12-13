@@ -636,6 +636,19 @@ pub(super) fn normalize_unify_with(
     normal
 }
 
+/// Whether an open `Assoc(base, interface, args, _)` can normalize before all its variables close.
+pub(super) fn assoc_may_normalize_open(
+    conformances: &crate::tir::Conformances,
+    base: Type,
+    interface: InterfaceId,
+    args: TypeArgs,
+) -> bool {
+    base.has_assoc()
+        || args.has_assoc()
+        || crate::tir::head_of(base)
+            .is_none_or(|head| !conformances.generic(interface, head).is_empty())
+}
+
 fn record_stuck_in(loops: &std::cell::RefCell<super::StuckChoices>, stuck: Vec<Stuck>) {
     if !stuck.is_empty() {
         let mut known = loops.borrow_mut();
