@@ -11,6 +11,7 @@
 //! table that made it: no check-wide cache keeps a key that holds one (`Type::holds_infer`).
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -56,7 +57,7 @@ thread_local! {
     pub(super) static FIND_MISMATCH_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The nodes walked around the union-find circle in `Table::bind`.
     pub(super) static BIND_CIRCLE_STEPS: Cell<usize> = const { Cell::new(0) };
-    /// The held entries and span checks that `drop_held_spans` has run.
+    /// The held entries that `drop_held_ranges` has inspected.
     pub(super) static DROP_HELD_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The `Assoc` sides that `normalize_assoc_side` has checked.
     pub(super) static UNIFY_ASSOC_STEPS: Cell<usize> = const { Cell::new(0) };
@@ -1039,22 +1040,25 @@ impl Table {
         self.held.len()
     }
 
-    /// Removes and returns held arguments from `from` onward inside any disjoint span in `spans`.
-    pub(super) fn drop_held_spans(&mut self, from: usize, spans: &mut [Span]) -> Vec<HeldArgument> {
-        let from = from.min(self.held.len());
-        spans.sort_unstable_by_key(|s| s.start());
+    /// Removes and returns held arguments at the sorted, disjoint index `ranges`.
+    pub(super) fn drop_held_ranges(
+        &mut self,
+        ranges: &[std::ops::Range<usize>],
+    ) -> Vec<HeldArgument> {
+        let Some(first) = ranges.first().map(|r| r.start) else {
+            return Vec::new();
+        };
         let mut dropped = Vec::new();
         let mut kept = Vec::new();
-        for held in self.held.split_off(from) {
+        let mut next_range = 0;
+        for (offset, held) in self.held.split_off(first).into_iter().enumerate() {
             #[cfg(test)]
             DROP_HELD_STEPS.set(DROP_HELD_STEPS.get() + 1);
-            let idx = spans.partition_point(|s| {
-                #[cfg(test)]
-                DROP_HELD_STEPS.set(DROP_HELD_STEPS.get() + 1);
-                s.start() <= held.at.start()
-            });
-            let inside = idx > 0 && held.at.end() <= spans[idx - 1].end();
-            if inside {
+            let idx = first + offset;
+            if next_range < ranges.len() && idx >= ranges[next_range].end {
+                next_range += 1;
+            }
+            if next_range < ranges.len() && idx >= ranges[next_range].start {
                 dropped.push(held);
             } else {
                 kept.push(held);
@@ -2094,7 +2098,12 @@ impl Table {
             }],
             deferred: Vec::new(),
             key_waiters: FxHashMap::default(),
-            waiting: FxHashMap::default(),
+            registered: FxHashSet::default(),
+            remaining: FxHashMap::default(),
+            root_parents: FxHashMap::default(),
+            type_parents: FxHashMap::default(),
+            assoc_keys: FxHashMap::default(),
+            dirty_open: FxHashSet::default(),
             met: FxHashSet::default(),
         };
         let mut log_cursor = self.log.len();
@@ -2105,6 +2114,9 @@ impl Table {
             let log_end = self.log.len();
             self.wake_deferred_assoc(log_cursor, log_end, &mut state);
             log_cursor = log_end;
+            if state.work.is_empty() && !state.dirty_open.is_empty() {
+                self.wake_dirty_assoc(normalize, &mut state);
+            }
             if state.work.is_empty() {
                 let Some((raw_left, raw_right, outer)) =
                     state.deferred.into_iter().flatten().next()
@@ -2119,38 +2131,155 @@ impl Table {
         }
     }
 
-    /// Replays `self.log[log_cursor..log_end]` to forward waiting `Assoc` keys across unions and
-    /// bindings, then re-queues woken slots in deterministic slot order.
+    /// Re-queues every slot waiting on `keys` in deterministic slot order.
+    fn queue_woken_keys(&self, keys: impl IntoIterator<Item = AssocKey>, state: &mut UnifyState) {
+        let mut woken = Vec::new();
+        for key in keys {
+            if let Some(slots) = state.key_waiters.remove(&key) {
+                woken.extend(slots);
+            }
+        }
+        woken.sort_unstable();
+        for idx in woken.into_iter().rev() {
+            #[cfg(test)]
+            UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
+            let (l, r, o) = state.deferred[idx]
+                .take()
+                .expect("woken slot should hold a deferred pair");
+            state.work.push(WorkItem {
+                pair: (self.resolve(l), self.resolve(r), o),
+                slot: Some(idx),
+            });
+        }
+    }
+
+    fn decrement_open_parent(
+        parent: Type,
+        state: &mut UnifyState,
+        closed_queue: &mut VecDeque<Type>,
+    ) {
+        let rem = state
+            .remaining
+            .get_mut(&parent)
+            .expect("registered open parent should have a remaining count");
+        *rem -= 1;
+        if *rem == 0 {
+            closed_queue.push_back(parent);
+        } else {
+            state.dirty_open.insert(parent);
+        }
+    }
+
+    /// Registers an open compound type and its open descendants in the dependency DAG once.
+    fn register_open_type(&self, ty: Type, state: &mut UnifyState) {
+        let mut stack = vec![ty];
+        while let Some(t) = stack.pop() {
+            if !state.registered.insert(t) {
+                continue;
+            }
+            let mut rem = 0usize;
+            let mut add_child = |child: Type| {
+                if let TypeKind::Infer(v) = child.kind() {
+                    let root = self.find(v.0);
+                    if state.root_parents.entry(root).or_default().insert(t) {
+                        #[cfg(test)]
+                        UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
+                        rem += 1;
+                    }
+                } else if child.holds_infer()
+                    && state.type_parents.entry(child).or_default().insert(t)
+                {
+                    #[cfg(test)]
+                    UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
+                    rem += 1;
+                    stack.push(child);
+                }
+            };
+            match t.kind() {
+                TypeKind::Array(inner) | TypeKind::Optional(inner) => add_child(inner),
+                TypeKind::Class(_, args)
+                | TypeKind::Struct(_, args)
+                | TypeKind::Enum(_, args)
+                | TypeKind::Any(_, args) => {
+                    for &arg in args.get() {
+                        add_child(arg);
+                    }
+                }
+                TypeKind::Assoc(base, _, args, _) => {
+                    add_child(base);
+                    for &arg in args.get() {
+                        add_child(arg);
+                    }
+                }
+                TypeKind::Infer(_)
+                | TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..) => {}
+            }
+            state.remaining.insert(t, rem);
+        }
+    }
+
+    /// Replays `self.log[log_cursor..log_end]` on the open-type DAG and wakes every `AssocKey`
+    /// whose open side just closed.
     fn wake_deferred_assoc(&self, log_cursor: usize, log_end: usize, state: &mut UnifyState) {
-        let mut woken_keys = FxHashSet::default();
+        let mut closed_queue = VecDeque::new();
         for index in log_cursor..log_end {
             match self.log[index] {
                 Undo::Union { child, root, .. } => {
-                    let Some(child_set) = state.waiting.remove(&child) else {
+                    let Some(child_set) = state.root_parents.remove(&child) else {
                         continue;
                     };
-                    let parent_set = state.waiting.entry(root).or_default();
+                    let parent_set = state.root_parents.entry(root).or_default();
                     let smaller = if child_set.len() > parent_set.len() {
                         std::mem::replace(parent_set, child_set)
                     } else {
                         child_set
                     };
-                    for key in smaller {
+                    for parent in smaller {
                         #[cfg(test)]
                         UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
-                        if !parent_set.insert(key) {
-                            woken_keys.insert(key);
+                        state.dirty_open.insert(parent);
+                        if !parent_set.insert(parent) {
+                            // `parent` stays in `root_parents[root]`, so `remaining` stays > 0.
+                            *state
+                                .remaining
+                                .get_mut(&parent)
+                                .expect("registered open parent should have a remaining count") -=
+                                1;
                         }
                     }
                 }
                 Undo::Bind { root, .. } => {
-                    let Some(keys) = state.waiting.remove(&root) else {
+                    let Some(parents) = state.root_parents.remove(&root) else {
                         continue;
                     };
-                    for key in keys {
-                        #[cfg(test)]
-                        UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
-                        woken_keys.insert(key);
+                    let bound = self.resolve(Type::intern(TypeKind::Infer(InferId(root))));
+                    if bound.holds_infer() {
+                        self.register_open_type(bound, state);
+                        for parent in parents {
+                            #[cfg(test)]
+                            UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
+                            state.dirty_open.insert(parent);
+                            if !state.type_parents.entry(bound).or_default().insert(parent) {
+                                // `parent` stays in `type_parents[bound]`, so `remaining > 0`.
+                                *state.remaining.get_mut(&parent).expect(
+                                    "registered open parent should have a remaining count",
+                                ) -= 1;
+                            }
+                        }
+                    } else {
+                        for parent in parents {
+                            #[cfg(test)]
+                            UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
+                            Self::decrement_open_parent(parent, state, &mut closed_queue);
+                        }
                     }
                 }
                 Undo::Poison { .. }
@@ -2176,24 +2305,66 @@ impl Table {
                 | Undo::PendingOwner => {}
             }
         }
-        let mut woken = Vec::new();
-        for key in woken_keys {
-            if let Some(slots) = state.key_waiters.remove(&key) {
-                woken.extend(slots);
+        let mut ready_keys = FxHashSet::default();
+        while let Some(node) = closed_queue.pop_front() {
+            if let Some(keys) = state.assoc_keys.get(&node) {
+                ready_keys.extend(keys.iter().copied());
+            }
+            if let Some(parents) = state.type_parents.remove(&node) {
+                for parent in parents {
+                    #[cfg(test)]
+                    UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
+                    Self::decrement_open_parent(parent, state, &mut closed_queue);
+                }
             }
         }
-        woken.sort_unstable();
-        for idx in woken.into_iter().rev() {
+        self.queue_woken_keys(ready_keys, state);
+    }
+
+    /// Phase 2 wakeup: walks dirty open types once `work` drains and wakes keys that now progress.
+    fn wake_dirty_assoc(&self, normalize: &impl Fn(Type) -> Option<Type>, state: &mut UnifyState) {
+        let mut visited = FxHashSet::default();
+        let mut queue = VecDeque::new();
+        for node in state.dirty_open.drain() {
+            visited.insert(node);
+            queue.push_back(node);
+        }
+        let mut candidate_keys = FxHashSet::default();
+        while let Some(node) = queue.pop_front() {
             #[cfg(test)]
             UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
-            let (l, r, o) = state.deferred[idx]
-                .take()
-                .expect("woken slot should hold a deferred pair");
-            state.work.push(WorkItem {
-                pair: (self.resolve(l), self.resolve(r), o),
-                slot: Some(idx),
-            });
+            if let Some(keys) = state.assoc_keys.get(&node) {
+                for &key in keys {
+                    if state.key_waiters.contains_key(&key) {
+                        candidate_keys.insert(key);
+                    }
+                }
+            }
+            if let Some(parents) = state.type_parents.get(&node) {
+                for &parent in parents {
+                    if visited.insert(parent) {
+                        queue.push_back(parent);
+                    }
+                }
+            }
         }
+        let side_progress = |side: Option<Type>| {
+            side.is_some_and(|s| {
+                let resolved = self.resolve(s);
+                normalize(resolved).is_some_and(|n| n != resolved)
+            })
+        };
+        let mut ready_keys = Vec::new();
+        for key in candidate_keys {
+            let eq_progress = match key {
+                (Some(l), Some(r)) => self.resolve(l) == self.resolve(r),
+                _ => false,
+            };
+            if side_progress(key.0) || side_progress(key.1) || eq_progress {
+                ready_keys.push(key);
+            }
+        }
+        self.queue_woken_keys(ready_keys, state);
     }
 
     fn defer_assoc(&self, pair: UnifyPair, slot: Option<usize>, state: &mut UnifyState) {
@@ -2211,26 +2382,30 @@ impl Table {
         let is_new = matches!(entry, std::collections::hash_map::Entry::Vacant(_));
         entry.or_default().push(idx);
         if is_new {
-            let mut seen = FxHashSet::default();
             for side in [key.0, key.1].into_iter().flatten() {
-                for root in self.open_roots_in(side, &mut seen) {
-                    #[cfg(test)]
-                    UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
-                    state.waiting.entry(root).or_default().insert(key);
-                }
+                state.assoc_keys.entry(side).or_default().push(key);
+                self.register_open_type(side, state);
             }
         }
     }
 
-    fn normalize_assoc_side(&self, ty: Type, normalize: &impl Fn(Type) -> Option<Type>) -> Type {
-        if matches!(ty.kind(), TypeKind::Assoc(..)) {
+    fn normalize_assoc_side(
+        &self,
+        mut ty: Type,
+        normalize: &impl Fn(Type) -> Option<Type>,
+    ) -> Type {
+        while matches!(ty.kind(), TypeKind::Assoc(..)) {
             #[cfg(test)]
             UNIFY_ASSOC_STEPS.set(UNIFY_ASSOC_STEPS.get() + 1);
             let resolved = self.resolve(ty);
-            if let Some(normal) = normalize(resolved) {
-                return self.shallow(normal);
+            let Some(normal) = normalize(resolved) else {
+                return resolved;
+            };
+            let next = self.shallow(normal);
+            if next == resolved {
+                return resolved;
             }
-            return resolved;
+            ty = next;
         }
         ty
     }
@@ -3136,7 +3311,12 @@ struct UnifyState {
     work: Vec<WorkItem>,
     deferred: Vec<Option<UnifyPair>>,
     key_waiters: FxHashMap<AssocKey, Vec<usize>>,
-    waiting: FxHashMap<u32, FxHashSet<AssocKey>>,
+    registered: FxHashSet<Type>,
+    remaining: FxHashMap<Type, usize>,
+    root_parents: FxHashMap<u32, FxHashSet<Type>>,
+    type_parents: FxHashMap<Type, FxHashSet<Type>>,
+    assoc_keys: FxHashMap<Type, Vec<AssocKey>>,
+    dirty_open: FxHashSet<Type>,
     met: FxHashSet<(Type, Type)>,
 }
 
@@ -7291,8 +7471,8 @@ mod tests {
         UNIFY_WAKE_STEPS.set(0);
         let result = table.unify_use_normalizing(left, right, at(100), |_| None);
         assert!(result.is_err());
-        // 21 defer registrations + 1 step to move `parent`'s 1-key set into `child`'s 20-key set.
-        assert_eq!(UNIFY_WAKE_STEPS.get(), child_keys + 2);
+        // 21 defer registrations + 1 union move + 1 Phase 2 visit of the moved parent.
+        assert_eq!(UNIFY_WAKE_STEPS.get(), child_keys + 3);
     }
 
     #[test]
@@ -7542,6 +7722,425 @@ mod tests {
             table
                 .unify_use_normalizing(assoc0(a_ty), Type::STRING, at(1), norm)
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn drop_held_ranges_should_drop_disjoint_ranges_and_keep_gaps_and_tail() {
+        let mut table = Table::default();
+        assert!(table.drop_held_ranges(&[]).is_empty());
+
+        for i in 0..6usize {
+            let span = Span::new(i * 10, i * 10 + 5);
+            table.hold(
+                span,
+                Type::I64,
+                Ok(tir::Expr::placeholder(Type::I64, span, false)),
+            );
+        }
+        // Drop [1..2] and [3..4], keeping prefix [0], gap [2], and two tail entries [4, 5].
+        DROP_HELD_STEPS.set(0);
+        let dropped = table.drop_held_ranges(&[1..2, 3..4]);
+        assert_eq!(DROP_HELD_STEPS.get(), 5);
+        assert_eq!(
+            dropped.iter().map(|h| h.at.start()).collect::<Vec<_>>(),
+            vec![10, 30]
+        );
+        assert_eq!(
+            table.held.iter().map(|h| h.at.start()).collect::<Vec<_>>(),
+            vec![0, 20, 40, 50]
+        );
+    }
+
+    #[test]
+    fn unify_use_normalizing_should_handle_prebound_open_and_duplicate_dag_children() {
+        let tuple_id = tir::StructId(0);
+        let pair_id = tir::StructId(1);
+        let box_id = tir::StructId(2);
+        let a_ty = Type::intern(TypeKind::Struct(tir::StructId(3), TypeArgs::NONE));
+        let b_ty = Type::intern(TypeKind::Struct(tir::StructId(4), TypeArgs::NONE));
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let tuple = |xs: &[Type]| Type::intern(TypeKind::Struct(tuple_id, TypeArgs::intern(xs)));
+        let pair = |x, y| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[x, y])));
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let assoc0 = |base| Type::intern(TypeKind::Assoc(base, i0, TypeArgs::NONE, 0));
+        let assoc1 = |base| Type::intern(TypeKind::Assoc(base, i1, TypeArgs::NONE, 0));
+
+        // 1. Pre-bound open `?u = Box<?v>` returned by `normalize`: `?v = B` must wake `Assoc`.
+        let mut table = Table::default();
+        let outer = table.fresh(Kind::Any, at(0));
+        let inner = table.fresh(Kind::Any, at(1));
+        assert!(table.unify(outer, boxed(inner)).is_some());
+        let left = tuple(&[inner, assoc0(a_ty)]);
+        let right = tuple(&[b_ty, Type::STRING]);
+        let norm_prebound = |ty: Type| {
+            if ty == assoc0(a_ty) {
+                Some(assoc1(outer))
+            } else if ty == assoc1(boxed(b_ty)) {
+                Some(Type::STRING)
+            } else {
+                None
+            }
+        };
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(2), norm_prebound)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(inner), b_ty);
+
+        // 2. Duplicate `Infer` child `Pair<?x, ?x>`, duplicate compound `Pair<Box<?x>, Box<?x>>`,
+        // `Array`, `Optional`, and closed child `Pair<i64, ?x>`.
+        let mut table = Table::default();
+        let var = table.fresh(Kind::Any, at(10));
+        let left = tuple(&[
+            var,
+            assoc0(pair(var, var)),
+            assoc0(pair(boxed(var), boxed(var))),
+            assoc0(Type::array(var)),
+            assoc0(Type::optional(var)),
+            assoc0(pair(Type::I64, var)),
+        ]);
+        let right = tuple(&[
+            Type::I64,
+            Type::STRING,
+            Type::STRING,
+            Type::STRING,
+            Type::STRING,
+            Type::STRING,
+        ]);
+        let norm_dups = |ty: Type| {
+            if ty == assoc0(pair(Type::I64, Type::I64))
+                || ty == assoc0(pair(boxed(Type::I64), boxed(Type::I64)))
+                || ty == assoc0(Type::array(Type::I64))
+                || ty == assoc0(Type::optional(Type::I64))
+            {
+                Some(Type::STRING)
+            } else {
+                None
+            }
+        };
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(11), norm_dups)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn unify_use_normalizing_should_handle_sibling_binds_and_union_dups() {
+        let tuple_id = tir::StructId(0);
+        let pair_id = tir::StructId(1);
+        let box_id = tir::StructId(2);
+        let a_ty = Type::intern(TypeKind::Struct(tir::StructId(3), TypeArgs::NONE));
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let tuple = |xs: &[Type]| Type::intern(TypeKind::Struct(tuple_id, TypeArgs::intern(xs)));
+        let pair = |x, y| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[x, y])));
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let assoc0 = |base| Type::intern(TypeKind::Assoc(base, i0, TypeArgs::NONE, 0));
+        let assoc1 = |base| Type::intern(TypeKind::Assoc(base, i1, TypeArgs::NONE, 0));
+
+        // Two sibling binds `?left = Box<?shared>` and `?right = Box<?shared>` in Wave 1, then
+        // `?shared = i64` in Wave 2.
+        let mut table = Table::default();
+        let v_left = table.fresh(Kind::Any, at(20));
+        let v_right = table.fresh(Kind::Any, at(21));
+        let shared = table.fresh(Kind::Any, at(22));
+        let other = table.fresh(Kind::Any, at(23));
+        let gate = table.fresh(Kind::Any, at(24));
+        let left = tuple(&[
+            gate,
+            v_left,
+            v_right,
+            assoc1(gate),
+            assoc0(pair(v_left, v_right)),
+            assoc0(pair(boxed(other), shared)),
+        ]);
+        let right = tuple(&[
+            a_ty,
+            boxed(shared),
+            boxed(shared),
+            pair(shared, other),
+            Type::STRING,
+            Type::BOOL,
+        ]);
+        let norm_sibling = |ty: Type| {
+            if ty == assoc1(a_ty) {
+                Some(pair(Type::I64, Type::I64))
+            } else if ty == assoc0(pair(boxed(Type::I64), boxed(Type::I64))) {
+                Some(Type::STRING)
+            } else if ty == assoc0(pair(boxed(Type::I64), Type::I64)) {
+                Some(Type::BOOL)
+            } else {
+                None
+            }
+        };
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(25), norm_sibling)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(shared), Type::I64);
+        assert_eq!(table.resolve(other), Type::I64);
+
+        // Union duplicate-child decrement: `Pair<?x, ?y>.Item` with `?x == ?y`, then `?y = i64`.
+        let mut table = Table::default();
+        let u_lhs = table.fresh(Kind::Any, at(30));
+        let u_rhs = table.fresh(Kind::Any, at(31));
+        let gate = table.fresh(Kind::Any, at(32));
+        let left = tuple(&[gate, u_lhs, assoc1(gate), assoc0(pair(u_lhs, u_rhs))]);
+        let right = tuple(&[a_ty, u_rhs, boxed(u_rhs), Type::STRING]);
+        let norm_union_dup = |ty: Type| {
+            if ty == assoc1(a_ty) {
+                Some(boxed(Type::I64))
+            } else if ty == assoc0(pair(Type::I64, Type::I64)) {
+                Some(Type::STRING)
+            } else {
+                None
+            }
+        };
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(33), norm_union_dup)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(u_lhs), Type::I64);
+    }
+
+    #[test]
+    fn unify_use_normalizing_should_handle_param_narrowing_and_partial_closes() {
+        let tuple_id = tir::StructId(0);
+        let pair_id = tir::StructId(1);
+        let box_id = tir::StructId(2);
+        let a_ty = Type::intern(TypeKind::Struct(tir::StructId(3), TypeArgs::NONE));
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let tuple = |xs: &[Type]| Type::intern(TypeKind::Struct(tuple_id, TypeArgs::intern(xs)));
+        let pair = |x, y| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[x, y])));
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let assoc0 = |base| Type::intern(TypeKind::Assoc(base, i0, TypeArgs::NONE, 0));
+        let assoc1 = |base| Type::intern(TypeKind::Assoc(base, i1, TypeArgs::NONE, 0));
+
+        // Closed non-normalizable `Param(U)` paired with open `Assoc(?rhs, I0)` re-defers under
+        // narrowed key `(None, Some(Assoc(?rhs, I0)))` and settles in Wave 2.
+        let param_u = Type::intern(TypeKind::Param(Symbol::intern("U"), 0));
+        let mut table = Table::default();
+        let p_lhs = table.fresh(Kind::Any, at(40));
+        let p_rhs = table.fresh(Kind::Any, at(41));
+        let gate = table.fresh(Kind::Any, at(42));
+        let left = tuple(&[gate, p_lhs, assoc1(gate), assoc0(p_lhs)]);
+        let right = tuple(&[a_ty, param_u, boxed(p_rhs), assoc0(p_rhs)]);
+        let norm_param = |ty: Type| (ty == assoc1(a_ty)).then_some(boxed(param_u));
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(43), norm_param)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(p_rhs), param_u);
+
+        // Intermediate `Box<?first>` closes in Wave 1 while sibling `?second` stays open until
+        // Wave 2.
+        let mut table = Table::default();
+        let first = table.fresh(Kind::Any, at(50));
+        let second = table.fresh(Kind::Any, at(51));
+        let gate = table.fresh(Kind::Any, at(52));
+        let left = tuple(&[
+            gate,
+            first,
+            assoc1(gate),
+            assoc0(pair(boxed(first), second)),
+        ]);
+        let right = tuple(&[a_ty, Type::I64, boxed(second), Type::STRING]);
+        let norm_partial_close = |ty: Type| {
+            if ty == assoc1(a_ty) {
+                Some(boxed(Type::I64))
+            } else if ty == assoc0(pair(boxed(Type::I64), Type::I64)) {
+                Some(Type::STRING)
+            } else {
+                None
+            }
+        };
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(53), norm_partial_close)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(second), Type::I64);
+    }
+
+    #[test]
+    fn unify_use_normalizing_should_wake_partial_conformance_and_diamond_in_phase_two() {
+        let tuple_id = tir::StructId(0);
+        let pair_id = tir::StructId(1);
+        let box_id = tir::StructId(2);
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let tuple = |xs: &[Type]| Type::intern(TypeKind::Struct(tuple_id, TypeArgs::intern(xs)));
+        let pair = |x, y| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[x, y])));
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let assoc0 = |base| Type::intern(TypeKind::Assoc(base, i0, TypeArgs::NONE, 0));
+        let assoc1 = |base| Type::intern(TypeKind::Assoc(base, i1, TypeArgs::NONE, 0));
+
+        // 1. Partial conformance on left side (`Pair<?first, i64>.Item -> string`) and right side
+        // (`(string, Pair<i64, ?second>.Item)`), plus multi-hop BFS `Assoc(Box<Pair<...>>)`.
+        let mut table = Table::default();
+        let first = table.fresh(Kind::Any, at(0));
+        let second = table.fresh(Kind::Any, at(1));
+        let left = tuple(&[
+            first,
+            assoc0(pair(first, second)),
+            Type::STRING,
+            assoc0(boxed(pair(first, second))),
+        ]);
+        let right = tuple(&[
+            Type::I64,
+            Type::STRING,
+            assoc0(pair(first, second)),
+            Type::BOOL,
+        ]);
+        let norm_partial = |ty: Type| match ty.kind() {
+            TypeKind::Assoc(base, iface, _, 0) if iface == i0 => match base.kind() {
+                TypeKind::Struct(id, args)
+                    if id == pair_id && args.get().first() == Some(&Type::I64) =>
+                {
+                    Some(Type::STRING)
+                }
+                TypeKind::Struct(id, args) if id == box_id => {
+                    if let TypeKind::Struct(inner_id, inner_args) = args.get()[0].kind()
+                        && inner_id == pair_id
+                        && inner_args.get().first() == Some(&Type::I64)
+                    {
+                        Some(Type::BOOL)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(2), norm_partial)
+                .is_ok()
+        );
+
+        // 2. Diamond upward BFS dedup: both `Box<?lhs>` and `Box<?rhs>` are dirty and share
+        // `Pair<Box<?lhs>, Box<?rhs>>`, so `visited.insert(parent)` hits both true and false.
+        let mut table = Table::default();
+        let d_lhs = table.fresh(Kind::Any, at(10));
+        let d_rhs = table.fresh(Kind::Any, at(11));
+        let d_inner1 = table.fresh(Kind::Any, at(12));
+        let d_inner2 = table.fresh(Kind::Any, at(13));
+        let left = tuple(&[d_lhs, d_rhs, assoc0(pair(boxed(d_lhs), boxed(d_rhs)))]);
+        let right = tuple(&[boxed(d_inner1), boxed(d_inner2), Type::STRING]);
+        let norm_diamond = |ty: Type| {
+            (ty == assoc0(pair(boxed(boxed(d_inner1)), boxed(boxed(d_inner2)))))
+                .then_some(Type::STRING)
+        };
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(14), norm_diamond)
+                .is_ok()
+        );
+
+        // 3. Settled 2-sided key whose open right side later becomes dirty in Phase 2 exercises
+        // `key_waiters.contains_key(&key) == false`.
+        let mut table = Table::default();
+        let s_left = table.fresh(Kind::Any, at(20));
+        let s_mid = table.fresh(Kind::Any, at(21));
+        let s_open = table.fresh(Kind::Any, at(22));
+        let gate = table.fresh(Kind::Any, at(23));
+        let left = tuple(&[gate, s_left, assoc1(gate), assoc0(s_left)]);
+        let right = tuple(&[
+            Type::I64,
+            Type::I64,
+            boxed(s_mid),
+            assoc0(pair(s_mid, s_open)),
+        ]);
+        let norm_settled = |ty: Type| {
+            if ty == assoc1(Type::I64) {
+                Some(boxed(Type::I64))
+            } else if ty == assoc0(Type::I64) || ty == assoc0(pair(s_mid, s_open)) {
+                Some(Type::STRING)
+            } else {
+                None
+            }
+        };
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(24), norm_settled)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn unify_use_normalizing_should_handle_phase_two_identity_occurs_and_union_eq() {
+        let tuple_id = tir::StructId(0);
+        let pair_id = tir::StructId(1);
+        let box_id = tir::StructId(2);
+        let i0 = tir::InterfaceId(0);
+        let tuple = |xs: &[Type]| Type::intern(TypeKind::Struct(tuple_id, TypeArgs::intern(xs)));
+        let pair = |x, y| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[x, y])));
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let assoc0 = |base| Type::intern(TypeKind::Assoc(base, i0, TypeArgs::NONE, 0));
+
+        // 1. Identity guard in both `normalize_assoc_side` and Phase 2: `normalize(rl) == Some(rl)`
+        // must terminate with `Err` instead of looping.
+        let mut table = Table::default();
+        let id_lhs = table.fresh(Kind::Any, at(30));
+        let id_rhs = table.fresh(Kind::Any, at(31));
+        let left = tuple(&[id_lhs, assoc0(pair(id_lhs, id_rhs))]);
+        let right = tuple(&[Type::I64, Type::STRING]);
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(32), Some)
+                .is_err()
+        );
+
+        // 2. Occurs-check deferral `(?rec, Assoc(Box<?rec>, I0))` settled by `?rec = Pair<i64, ?y>`
+        // in Phase 2 via partial conformance on `Box<Pair<i64, ?y>>`.
+        let mut table = Table::default();
+        let rec = table.fresh(Kind::Any, at(40));
+        let elem = table.fresh(Kind::Any, at(41));
+        let left = tuple(&[rec, rec]);
+        let right = tuple(&[pair(Type::I64, elem), assoc0(boxed(rec))]);
+        let norm_occurs = |ty: Type| {
+            (ty == assoc0(boxed(pair(Type::I64, elem)))).then_some(pair(Type::I64, Type::STRING))
+        };
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(42), norm_occurs)
+                .is_ok()
+        );
+        assert_eq!(table.resolve(elem), Type::STRING);
+
+        // 3. Union equality `(?lhs.Item, ?rhs.Item)` settled by `?lhs == ?rhs` in Phase 2.
+        let mut table = Table::default();
+        let eq_lhs = table.fresh(Kind::Any, at(50));
+        let eq_rhs = table.fresh(Kind::Any, at(51));
+        let left = tuple(&[eq_lhs, assoc0(eq_lhs)]);
+        let right = tuple(&[eq_rhs, assoc0(eq_rhs)]);
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(52), |_| None)
+                .is_ok()
+        );
+
+        // 4. No-progress Phase 2 on 2-sided key `(Assoc(?lhs, I0), Assoc(?rhs, I0))` where `?lhs`
+        // unions with unrelated `?other`: `resolve(l) != resolve(r)` leaves the pair deferred.
+        let mut table = Table::default();
+        let np_lhs = table.fresh(Kind::Any, at(60));
+        let np_rhs = table.fresh(Kind::Any, at(61));
+        let np_other = table.fresh(Kind::Any, at(62));
+        let left = tuple(&[np_lhs, assoc0(np_lhs)]);
+        let right = tuple(&[np_other, assoc0(np_rhs)]);
+        assert!(
+            table
+                .unify_use_normalizing(left, right, at(63), |_| None)
+                .is_err()
         );
     }
 }

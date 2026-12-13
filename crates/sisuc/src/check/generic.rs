@@ -2010,7 +2010,9 @@ impl Checker<'_> {
     /// conformance chose. `None` while `ty` names a parameter that is unbound, and too when a base
     /// has no conformance, which its bound check reports: the argument then waits.
     fn known(&self, bindings: &Bindings, ty: Type) -> Option<Type> {
-        bindings.known(ty).and_then(|ty| self.normalize(ty))
+        bindings
+            .known(ty)
+            .and_then(|ty| self.normalize(self.table.resolve(ty)))
     }
 
     /// `known` for `ty`, a parameter type of the call or a part of one: only a call whose
@@ -2024,7 +2026,7 @@ impl Checker<'_> {
 
     /// `bindings.printed(ty)`, with the associated types of known types replaced.
     pub(super) fn printed(&self, bindings: &Bindings, ty: Type) -> Type {
-        let printed = bindings.printed(ty);
+        let printed = self.table.resolve(bindings.printed(ty));
         self.normalize(printed).unwrap_or(printed)
     }
 
@@ -3108,8 +3110,7 @@ impl Checker<'_> {
             .collect();
         order.sort_unstable();
         let outer_waits = self.outer_waits(&call, sig, expected);
-        let held_from = self.table.held_len();
-        let mut held_args: Vec<Span> = Vec::new();
+        let mut held_ranges: Vec<std::ops::Range<usize>> = Vec::new();
         for (waits, i) in order {
             let arg = &args[i];
             let param =
@@ -3192,10 +3193,11 @@ impl Checker<'_> {
                         // The join, an open local, or an open integer decides the parameter.
                         // Hold the argument now so `settle_held` checks it once the type settles.
                         let at = arg.value.span;
+                        let range_start = self.table.held_len();
                         let value = self.value(&arg.value, Expectation::Member);
                         let exits = value.as_ref().is_ok_and(tir::Expr::exits);
                         self.table.hold(at, want, value);
-                        held_args.push(at);
+                        held_ranges.push(range_start..self.table.held_len());
                         Ok(tir::Expr::placeholder(want, at, exits))
                     } else {
                         mark(self.operand(&arg.value, Expectation::Poisoned))
@@ -3244,9 +3246,7 @@ impl Checker<'_> {
                 Ok(()) => {}
                 // A mismatch, or a misfit that the code using the value reports.
                 Err(poisoned) if poisoned.mismatch || poisoned.found.is_some() => {
-                    if !held_args.is_empty() {
-                        self.drop_failed_held(held_from, &mut held_args);
-                    }
+                    self.drop_failed_held(&held_ranges);
                     self.mut_final(&mut call, sig, args, None);
                     return Err(poisoned);
                 }
@@ -3340,9 +3340,7 @@ impl Checker<'_> {
         );
         self.mut_final(&mut call, sig, args, failed.is_none().then_some(list));
         if let Some(reported) = failed {
-            if !held_args.is_empty() {
-                self.drop_failed_held(held_from, &mut held_args);
-            }
+            self.drop_failed_held(&held_ranges);
             // A held conflict is an error of this call too.
             if let Some((held, _)) = conflict {
                 self.diagnostics.restore(held);
@@ -4136,6 +4134,7 @@ impl Checker<'_> {
             }) else {
                 return false;
             };
+            let ty = self.resolved(ty);
             if let Some((interface, bound_at, base)) = kind {
                 let bound = Bound {
                     interface,
@@ -4176,20 +4175,35 @@ impl Checker<'_> {
         waits: &mut Vec<OpenWait>,
     ) -> bool {
         let on = self.resolve_open_wait_type(on);
-        let resolved: Vec<Type> = bound_with
-            .iter()
-            .map(|&t| self.resolve_open_wait_type(t))
-            .collect();
-        let args = if bound.args == TypeArgs::NONE {
-            TypeArgs::NONE
+        if bound.args == TypeArgs::NONE {
+            if on.holds_infer() {
+                waits.push(OpenWait {
+                    on,
+                    bound,
+                    with: Vec::new(),
+                    at,
+                    implied,
+                });
+                return true;
+            }
+            return self.conforms(on, bound.interface, TypeArgs::NONE);
+        }
+        let raw_args = self.subst_args(bound.args, bound_with);
+        let args = if raw_args.holds_infer() {
+            let resolved: Vec<Type> = raw_args
+                .get()
+                .iter()
+                .map(|&a| self.resolve_open_wait_type(a))
+                .collect();
+            TypeArgs::intern(&resolved)
         } else {
-            self.subst_args(bound.args, &resolved)
+            raw_args
         };
         if on.holds_infer() || args.get().iter().any(|&a| self.table.holds_local(a)) {
             waits.push(OpenWait {
                 on,
                 bound,
-                with: resolved,
+                with: bound_with.to_vec(),
                 at,
                 implied,
             });
@@ -4301,8 +4315,8 @@ impl Checker<'_> {
     }
 
     /// Drops held arguments owned by a failed call and poisons their open variables.
-    fn drop_failed_held(&mut self, from: usize, spans: &mut [Span]) {
-        for held in self.table.drop_held_spans(from, spans) {
+    fn drop_failed_held(&mut self, ranges: &[std::ops::Range<usize>]) {
+        for held in self.table.drop_held_ranges(ranges) {
             self.record_dropped_held(held.at);
             if let Ok(e) = &held.value {
                 self.table.poison_any(e.ty);
