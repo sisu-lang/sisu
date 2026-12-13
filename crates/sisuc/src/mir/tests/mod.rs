@@ -357,7 +357,7 @@ pub(super) const ANY_SHAPE: &str = "interface Shape {\n    fn area(self) -> f64\
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "table test covers each Statement and Rvalue::may_call_written row"
+    reason = "table test covers each Statement, Rvalue and Store operand row"
 )]
 fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
     let mut b = Builder::new("f");
@@ -501,12 +501,87 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             ),
             false,
         ),
+        ("use", assign(plain, Rvalue::Use(one())), false),
         ("copy", assign(counted, Rvalue::Copy(whole(counted))), false),
+        (
+            "copy_str",
+            assign(counted, Rvalue::CopyStr("x".to_owned())),
+            false,
+        ),
         (
             "borrow",
             assign(counted, Rvalue::Borrow(whole(counted))),
             false,
         ),
+        ("unwrap", assign(plain, Rvalue::Unwrap(one())), false),
+        (
+            "new",
+            assign(
+                counted,
+                Rvalue::New {
+                    class: ClassId(0),
+                    args: Vec::new(),
+                },
+            ),
+            false,
+        ),
+        (
+            "struct",
+            assign(
+                plain,
+                Rvalue::Struct {
+                    id: StructId(0),
+                    args: Vec::new(),
+                },
+            ),
+            false,
+        ),
+        (
+            "variant",
+            assign(
+                plain,
+                Rvalue::Variant {
+                    id: EnumId(0),
+                    variant: 0,
+                    args: Vec::new(),
+                    reuse: Vec::new(),
+                },
+            ),
+            false,
+        ),
+        (
+            "array_lit",
+            assign(counted, Rvalue::ArrayLit(Vec::new())),
+            false,
+        ),
+        (
+            "array_fill",
+            assign(
+                counted,
+                Rvalue::ArrayFill {
+                    value: one(),
+                    len: one(),
+                    span,
+                },
+            ),
+            false,
+        ),
+        (
+            "slice",
+            assign(
+                counted,
+                Rvalue::Slice {
+                    base: read(counted),
+                    start: None,
+                    end: None,
+                    inclusive: false,
+                    safe: false,
+                    span,
+                },
+            ),
+            false,
+        ),
+        ("wrap", assign(plain, Rvalue::Wrap(one())), false),
         (
             "to_any",
             assign(counted, Rvalue::ToAny(Operand::Move(counted))),
@@ -515,6 +590,113 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
         (
             "trim",
             assign(counted, Rvalue::Trim(Operand::Move(counted))),
+            false,
+        ),
+        (
+            "concat",
+            assign(
+                counted,
+                Rvalue::Concat {
+                    lhs: Operand::Move(counted),
+                    rhs: Operand::Move(counted),
+                },
+            ),
+            false,
+        ),
+        ("read_line", assign(counted, Rvalue::ReadLine), false),
+        ("out", assign(plain, Rvalue::Out { index: 0 }), false),
+        (
+            "set_out",
+            assign_none(Rvalue::SetOut {
+                index: 0,
+                value: one(),
+            }),
+            false,
+        ),
+        (
+            "chars",
+            assign(counted, Rvalue::Chars(read(counted))),
+            false,
+        ),
+        (
+            "bytes",
+            assign(counted, Rvalue::Bytes(read(counted))),
+            false,
+        ),
+        (
+            "words",
+            assign(counted, Rvalue::Words(read(counted))),
+            false,
+        ),
+        (
+            "from_chars",
+            assign(counted, Rvalue::FromChars(read(counted))),
+            false,
+        ),
+        ("len", assign(plain, Rvalue::Len(read(counted))), false),
+        (
+            "len_words",
+            assign(plain, Rvalue::LenWords(read(counted))),
+            false,
+        ),
+        ("convert", assign(plain, Rvalue::Convert(one())), false),
+        (
+            "math",
+            assign(
+                plain,
+                Rvalue::Math {
+                    op: MathOp::Abs,
+                    operands: vec![one()],
+                },
+            ),
+            false,
+        ),
+        (
+            "unary",
+            assign(
+                plain,
+                Rvalue::Unary {
+                    op: UnaryOp::Neg,
+                    operand: one(),
+                    span,
+                },
+            ),
+            false,
+        ),
+        (
+            "binary",
+            assign(
+                plain,
+                Rvalue::Binary {
+                    op: BinaryOp::Add,
+                    lhs: one(),
+                    rhs: one(),
+                    span,
+                },
+            ),
+            false,
+        ),
+        (
+            "compare",
+            assign(
+                plain,
+                Rvalue::Compare {
+                    op: CompareOp::Lt,
+                    lhs: one(),
+                    rhs: one(),
+                },
+            ),
+            false,
+        ),
+        (
+            "is",
+            assign(
+                plain,
+                Rvalue::Is {
+                    lhs: read(counted),
+                    rhs: read(counted),
+                },
+            ),
             false,
         ),
         (
@@ -558,6 +740,14 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             true,
         ),
         (
+            "store of whole uncounted read",
+            Statement::Store {
+                place: whole(plain),
+                value: read(plain),
+            },
+            false,
+        ),
+        (
             "store of projected read",
             Statement::Store {
                 place: whole(plain),
@@ -592,6 +782,22 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             Statement::Store {
                 place: whole(plain),
                 value: one(),
+            },
+            false,
+        ),
+        (
+            "store of use operand",
+            Statement::Store {
+                place: whole(counted),
+                value: Operand::Use(counted),
+            },
+            false,
+        ),
+        (
+            "store of guarded operand",
+            Statement::Store {
+                place: whole(counted),
+                value: Operand::Guarded(counted),
             },
             false,
         ),

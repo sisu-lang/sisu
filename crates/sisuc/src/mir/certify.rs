@@ -333,10 +333,10 @@ impl Kills {
     }
 }
 
-/// Rule 3's clobbers: the statements that may free or change what a borrow through an unstable
-/// place reads. A call can replace any field or element; a `take` into a counted local and
-/// a store of a counted value can free one; and a `make_unique` decides on a count that a
-/// borrow does not hold.
+/// Rule 3's clobbers (`Statement::clobbers`): statements that may free or change what a borrow
+/// through an unstable place reads. A call that is not quiet can replace any field or element,
+/// and a counted `take` or store can free one. A `make_unique` or `push` decides on a count that
+/// a borrow does not hold.
 struct Clobbers {
     /// Whether each local borrows through an unstable place, or from a local that does.
     unstable: Vec<bool>,

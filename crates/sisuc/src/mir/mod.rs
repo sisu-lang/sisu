@@ -20,9 +20,9 @@
 //! after the call. A borrowed parameter has no scope release.
 //!
 //! A call through the table of an `any` value (`DynCall`) has a fixed convention: its receiver is
-//! borrowed, read in place, and every other argument is owned, so the entry of the table adapts to
-//! the concrete method's own flags (ADR 0029). A conversion to `any` (`ToAny`) consumes its
-//! operand. Each may run any written method, so each is a clobber (`may_call_written`).
+//! borrowed, read in place, and every other argument is owned. The entry of the table adapts to
+//! the concrete method's own flags (ADR 0029). It may run any written method, so it is a clobber
+//! (`may_call_written`). A conversion to `any` (`ToAny`) consumes its operand.
 //!
 //! A `mut` parameter (ADR 0043) has an out slot: the caller passes one more pointer for it, and
 //! the function stores the parameter's final value there with `SetOut`, before each `return`.
@@ -480,9 +480,9 @@ impl Rvalue {
     /// free what a borrow reads: a `Call` that is not quiet, a `DynCall`, whose table may hold any
     /// written method, an `Equal` whose helper reaches a written `eq`, and a `Print`, `Dbg` or
     /// `Interpolate` whose helper reaches a written `to_string`.
-    /// Pair removal and the certifier both ask this, so they agree.
+    /// `Statement::clobbers` asks this.
     #[deny(clippy::wildcard_enum_match_arm)]
-    pub(crate) fn may_call_written(&self) -> bool {
+    fn may_call_written(&self) -> bool {
         match self {
             Rvalue::Call { quiet, .. } => !*quiet,
             // The table of an `any` value may hold any written method of the type inside.

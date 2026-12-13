@@ -16,10 +16,9 @@
 //!    into `p`'s value in place.
 //! 3. Between them, nothing consumes, assigns, releases or writes `p.local`.
 //! 4. When `p` goes through a `mut` field or an element, a projection that is not `stable`,
-//!    nothing between them clobbers: a call, a `take` into a counted local, a store of a counted
-//!    value, or a `make_unique`. A call can replace such a field or element, a `take` or a
-//!    counted store can free one, and a `make_unique` decides on the count that the copy would
-//!    hold.
+//!    nothing between them clobbers (`Statement::clobbers`). A call that is not quiet can replace
+//!    such a field or element, and a counted `take` or store can free one. A `make_unique` or
+//!    `push` decides on the count that the copy would hold.
 //!
 //! The pass walks each block once, in order: each open member maps to its candidate, and each
 //! candidate keeps the mentions of its members seen so far, and the root's kills and the block's
