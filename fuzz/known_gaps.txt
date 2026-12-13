@@ -9,15 +9,18 @@ diagnostic/mod.rs	<sisuc::diagnostic::Fix>::apply
 diagnostic/mod.rs	<sisuc::diagnostic::Fix>::message
 diagnostic/mod.rs	<sisuc::diagnostic::Fix>::safe
 diagnostic/registry.rs	<sisuc::diagnostic::registry::Code>::explanation
+front_end.rs	sisuc::front_end::added_syntax
 front_end.rs	sisuc::front_end::badness
 front_end.rs	sisuc::front_end::code_counts
 front_end.rs	sisuc::front_end::decode
 front_end.rs	sisuc::front_end::ends_a_line
 front_end.rs	sisuc::front_end::marks
+front_end.rs	sisuc::front_end::minus
 front_end.rs	sisuc::front_end::moved
 front_end.rs	sisuc::front_end::other_mark_in
 front_end.rs	sisuc::front_end::sound_fixes
 front_end.rs	sisuc::front_end::syntax
+front_end.rs	sisuc::front_end::syntax_codes
 front_end.rs	sisuc::front_end::syntax_diagnostics
 front_end.rs	sisuc::front_end::syntax_errors
 lib.rs	sisuc::check_bytes
@@ -45,3 +48,5 @@ check/join.rs	<sisuc::check::Checker>::open_wrap_if_needed
 check/join.rs	<sisuc::check::Checker>::fill_clash_args
 ## Only a generic class or struct type alias constructor inside a generic call reaches this helper. The generator does not emit generic type alias constructors. `generic_struct_alias_infer.sisu` reaches it.
 check/generic.rs	<sisuc::check::Checker>::alias_callee
+## Valid programs reach this helper only on a line-initial `{`, as in `nested_held_argument_should_keep_inner_and_outer_values.sisu:198`. The generator never starts a line with `{`.
+lexer/mod.rs	sisuc::lexer::last_code

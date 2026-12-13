@@ -365,21 +365,20 @@ allocation_counts! {
     (slice_trim_string_quarter, "100\n", "0\n", 3000),
 }
 
-/// One test, `allocations_should_match_the_reference`: each pair is a program and the reference
-/// program that does the same work without the feature under test. Both run under Valgrind at
-/// both optimization levels, and their extra allocations must be equal.
-const REFERENCES: &[(&str, &str)] = &[
-    // The push onto `a[..3]`, the last use of a block with room, is in place.
-    ("slice_push_grow", "slice_push_grow_ref"),
-    // The binary search on slices allocates what the search with `lo` and `hi` does.
-    ("slice_search", "slice_search_ref"),
-    // `Some(xs[1..3])` allocates what `Some(xs)` does: `Some` is not a trim point.
-    ("slice_some", "slice_some_ref"),
-    // An array of structs grows as an array of `i64`s does: each struct is inline, in no box.
-    ("struct_array_growth", "struct_array_growth_ref"),
-];
+/// Checks that `program` and its `reference` make the same number of extra allocations under
+/// Valgrind at both optimization levels.
+fn assert_allocations_match(program: &str, reference: &str) {
+    for o2 in [false, true] {
+        assert_eq!(
+            extra_allocs(program, o2).2,
+            extra_allocs(reference, o2).2,
+            "{program} against {reference}, o2: {o2}"
+        );
+    }
+}
 
-/// GIVEN a program and its reference program, each with an `iterations()` loop
+/// GIVEN `slice_push_grow` and `slice_push_grow_ref`, where the push onto `a[..3]` is the last use
+/// of a block with room
 /// WHEN both run under Valgrind, built with `-O2` and without
 /// THEN they make the same number of extra allocations
 #[test]
@@ -387,16 +386,44 @@ const REFERENCES: &[(&str, &str)] = &[
     not(target_os = "linux"),
     ignore = "reads Valgrind's output, and Valgrind runs only on Linux"
 )]
-fn allocations_should_match_the_reference() {
-    for (program, reference) in REFERENCES {
-        for o2 in [false, true] {
-            assert_eq!(
-                extra_allocs(program, o2).2,
-                extra_allocs(reference, o2).2,
-                "{program} against {reference}, o2: {o2}"
-            );
-        }
-    }
+fn slice_push_grow_allocations_should_match_the_reference() {
+    assert_allocations_match("slice_push_grow", "slice_push_grow_ref");
+}
+
+/// GIVEN `slice_search` and `slice_search_ref`, binary search on slices versus `lo` and `hi`
+/// WHEN both run under Valgrind, built with `-O2` and without
+/// THEN they make the same number of extra allocations
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "reads Valgrind's output, and Valgrind runs only on Linux"
+)]
+fn slice_search_allocations_should_match_the_reference() {
+    assert_allocations_match("slice_search", "slice_search_ref");
+}
+
+/// GIVEN `slice_some` and `slice_some_ref`, where `Some(xs[1..3])` is not a trim point
+/// WHEN both run under Valgrind, built with `-O2` and without
+/// THEN they make the same number of extra allocations
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "reads Valgrind's output, and Valgrind runs only on Linux"
+)]
+fn slice_some_allocations_should_match_the_reference() {
+    assert_allocations_match("slice_some", "slice_some_ref");
+}
+
+/// GIVEN `struct_array_growth` and `struct_array_growth_ref`, an array of structs versus `i64`
+/// WHEN both run under Valgrind, built with `-O2` and without
+/// THEN they make the same number of extra allocations
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "reads Valgrind's output, and Valgrind runs only on Linux"
+)]
+fn struct_array_growth_allocations_should_match_the_reference() {
+    assert_allocations_match("struct_array_growth", "struct_array_growth_ref");
 }
 
 /// GIVEN a queue of 1000 elements and a loop of `iterations() * 10` steps that drops its front
