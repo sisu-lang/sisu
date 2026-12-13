@@ -75,6 +75,17 @@ struct BoxedOpt<T: Has<U>, U> {
     c: T.Item?
 }
 
+struct BoxedMethod<T: Has<U>, U> {
+    _a: T
+    _b: U
+    fn take(self, _b: U, c: T.Item) -> T.Item {
+        c
+    }
+    fn take_opt(self, _b: U, c: T.Item?) -> T.Item? {
+        c
+    }
+}
+
 enum Tagged<T: Has<U>, U> {
     One(T, U, T.Item)
 }
@@ -185,4 +196,11 @@ fn main() {
     let _k13b: string? = n13b
     let _k13a: i64? = n13a
     print(x13) // 88
+
+    let n14 = None
+    let b14 = BoxedMethod(_a: A(), _b: n14)
+    let k14: i64? = Some(2)
+    print(b14.take(k14, 42)) // 42
+    print(b14.take_opt(k14, 42) ?? 0) // 42
+    print(b14.take_opt(k14, Some(99)) ?? 0) // 99
 }

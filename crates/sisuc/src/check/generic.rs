@@ -1198,6 +1198,8 @@ thread_local! {
     /// How many `...` the example of an E0050 has written on this thread: one for each type
     /// parameter of the callee, each time the report is made.
     pub(super) static EXAMPLE_DOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many types `resolve_open_wait_type` has resolved in `check_open_wait` on this thread.
+    pub(super) static OPEN_WAIT_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A generic callee as a call sees it: a function or method, a class's constructor, or an
@@ -4158,6 +4160,12 @@ impl Checker<'_> {
         true
     }
 
+    fn resolve_open_wait_type(&self, ty: Type) -> Type {
+        #[cfg(test)]
+        OPEN_WAIT_STEPS.set(OPEN_WAIT_STEPS.get() + 1);
+        self.resolved(ty)
+    }
+
     fn check_open_wait(
         &mut self,
         on: Type,
@@ -4167,10 +4175,10 @@ impl Checker<'_> {
         implied: Option<Span>,
         waits: &mut Vec<OpenWait>,
     ) -> bool {
-        let on = self.normalize_concrete(self.table.resolve(on));
+        let on = self.resolve_open_wait_type(on);
         let resolved: Vec<Type> = bound_with
             .iter()
-            .map(|&t| self.normalize_concrete(self.table.resolve(t)))
+            .map(|&t| self.resolve_open_wait_type(t))
             .collect();
         let args = if bound.args == TypeArgs::NONE {
             TypeArgs::NONE

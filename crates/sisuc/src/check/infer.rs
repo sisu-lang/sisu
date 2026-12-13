@@ -7339,4 +7339,209 @@ mod tests {
             .expect_err("`[?any] = ?int` should fail immediately");
         assert_eq!(err.map(|c| (c.var, c.ty)), Some((r_int1_var, r_open_arr)));
     }
+
+    #[test]
+    fn unify_wake_steps_should_scale_linearly_on_staggered_shared_assoc_waves() {
+        // `k` copies of `Wide<?t_0..t_{k-1}>.Item` paired with `bool` beside a `k`-wave chain
+        // binding one `?t_j` per wave.
+        let wide_id = tir::StructId(0);
+        let lots_id = tir::StructId(1);
+        let pair_id = tir::StructId(2);
+        let i_wide = tir::InterfaceId(0);
+        let i_chain = tir::InterfaceId(1);
+        let wide = |xs: &[Type]| Type::intern(TypeKind::Struct(wide_id, TypeArgs::intern(xs)));
+        let lots = |xs: &[Type]| Type::intern(TypeKind::Struct(lots_id, TypeArgs::intern(xs)));
+        let pair = |a, b| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[a, b])));
+        let tag = |j: usize| Type::intern(TypeKind::Struct(tir::StructId(10 + j), TypeArgs::NONE));
+        let assoc = |base, iface| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+
+        let measure = |k: usize| -> (usize, usize) {
+            let mut table = Table::default();
+            let t_vars: Vec<Type> = (0..k).map(|j| table.fresh(Kind::Any, at(j))).collect();
+            let c_vars: Vec<Type> = (0..k).map(|j| table.fresh(Kind::Any, at(k + j))).collect();
+            let wide_open = wide(&t_vars);
+            let wide_closed = wide(&vec![Type::I64; k]);
+            let shared_assoc = assoc(wide_open, i_wide);
+
+            let mut left_fields = Vec::with_capacity(2 * k + 1);
+            let mut right_fields = Vec::with_capacity(2 * k + 1);
+            // Index 0 pops last (LIFO), binding `?c_0 = Tag(0)` after every waiter defers.
+            left_fields.push(c_vars[0]);
+            right_fields.push(tag(0));
+            for j in 0..k {
+                left_fields.push(assoc(c_vars[j], i_chain));
+                if j + 1 < k {
+                    right_fields.push(pair(t_vars[j], c_vars[j + 1]));
+                } else {
+                    right_fields.push(pair(t_vars[j], Type::I64));
+                }
+            }
+            for _ in 0..k {
+                left_fields.push(shared_assoc);
+                right_fields.push(Type::BOOL);
+            }
+            let left = lots(&left_fields);
+            let right = lots(&right_fields);
+
+            UNIFY_WAKE_STEPS.set(0);
+            UNIFY_ASSOC_STEPS.set(0);
+            let res = table.unify_use_normalizing(left, right, at(3 * k), |ty| {
+                if ty == assoc(wide_closed, i_wide) {
+                    return Some(Type::BOOL);
+                }
+                if let TypeKind::Assoc(base, iface, _, 0) = ty.kind()
+                    && iface == i_chain
+                    && let TypeKind::Struct(tir::StructId(id), _) = base.kind()
+                    && id >= 10
+                    && id - 10 < k
+                {
+                    let j = id - 10;
+                    return Some(if j + 1 < k {
+                        pair(Type::I64, tag(j + 1))
+                    } else {
+                        pair(Type::I64, Type::I64)
+                    });
+                }
+                None
+            });
+            assert!(res.is_ok(), "k={k}: {res:?}");
+            assert_eq!(table.resolve(t_vars[k - 1]), Type::I64);
+            (UNIFY_WAKE_STEPS.get(), UNIFY_ASSOC_STEPS.get())
+        };
+
+        let ((w20, a20), (w40, a40), (w60, a60)) = (measure(20), measure(40), measure(60));
+        crate::mir::tests::assert_near_linear_for(
+            "staggered shared assoc waves (wake): ",
+            w20,
+            w40,
+            w60,
+        );
+        crate::mir::tests::assert_near_linear_for(
+            "staggered shared assoc waves (assoc): ",
+            a20,
+            a40,
+            a60,
+        );
+    }
+
+    #[test]
+    fn unify_wake_steps_should_scale_linearly_on_distinct_assocs_sharing_multi_root_base() {
+        // `m` distinct associated items `0..m` sharing one `Big<?u_0..u_{m-1}>` base, measured
+        // under both 1-pass batch binding and `m`-wave staggered binding.
+        let big_id = tir::StructId(0);
+        let lots_id = tir::StructId(1);
+        let pair_id = tir::StructId(2);
+        let i_big = tir::InterfaceId(0);
+        let i_chain = tir::InterfaceId(1);
+        let big = |xs: &[Type]| Type::intern(TypeKind::Struct(big_id, TypeArgs::intern(xs)));
+        let lots = |xs: &[Type]| Type::intern(TypeKind::Struct(lots_id, TypeArgs::intern(xs)));
+        let pair = |a, b| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[a, b])));
+        let tag = |j: usize| Type::intern(TypeKind::Struct(tir::StructId(10 + j), TypeArgs::NONE));
+        let assoc_k = |base, k: u32| Type::intern(TypeKind::Assoc(base, i_big, TypeArgs::NONE, k));
+        let assoc_chain = |base| Type::intern(TypeKind::Assoc(base, i_chain, TypeArgs::NONE, 0));
+
+        let measure = |m: usize, staggered: bool| -> usize {
+            let mut table = Table::default();
+            let u_vars: Vec<Type> = (0..m).map(|j| table.fresh(Kind::Any, at(j))).collect();
+            let big_open = big(&u_vars);
+            let big_closed = big(&vec![Type::I64; m]);
+
+            let mut left_fields = Vec::with_capacity(2 * m + 1);
+            let mut right_fields = Vec::with_capacity(2 * m + 1);
+            if staggered {
+                let c_vars: Vec<Type> = (0..m).map(|j| table.fresh(Kind::Any, at(m + j))).collect();
+                left_fields.push(c_vars[0]);
+                right_fields.push(tag(0));
+                for j in 0..m {
+                    left_fields.push(assoc_chain(c_vars[j]));
+                    if j + 1 < m {
+                        right_fields.push(pair(u_vars[j], c_vars[j + 1]));
+                    } else {
+                        right_fields.push(pair(u_vars[j], Type::I64));
+                    }
+                }
+            } else {
+                for &u in &u_vars {
+                    left_fields.push(u);
+                    right_fields.push(Type::I64);
+                }
+            }
+            for item in 0..m {
+                left_fields.push(assoc_k(big_open, u32::try_from(item).unwrap()));
+                right_fields.push(Type::BOOL);
+            }
+            let left = lots(&left_fields);
+            let right = lots(&right_fields);
+
+            UNIFY_WAKE_STEPS.set(0);
+            let res = table.unify_use_normalizing(left, right, at(3 * m), |ty| {
+                if let TypeKind::Assoc(base, iface, _, _) = ty.kind() {
+                    if iface == i_big && base == big_closed {
+                        return Some(Type::BOOL);
+                    }
+                    if iface == i_chain
+                        && let TypeKind::Struct(tir::StructId(id), _) = base.kind()
+                        && id >= 10
+                        && id - 10 < m
+                    {
+                        let j = id - 10;
+                        return Some(if j + 1 < m {
+                            pair(Type::I64, tag(j + 1))
+                        } else {
+                            pair(Type::I64, Type::I64)
+                        });
+                    }
+                }
+                None
+            });
+            assert!(res.is_ok(), "m={m}, staggered={staggered}: {res:?}");
+            assert_eq!(table.resolve(u_vars[m - 1]), Type::I64);
+            UNIFY_WAKE_STEPS.get()
+        };
+
+        let (b20, b40, b60) = (measure(20, false), measure(40, false), measure(60, false));
+        crate::mir::tests::assert_near_linear_for(
+            "distinct assocs sharing multi-root base (batch): ",
+            b20,
+            b40,
+            b60,
+        );
+        let (s20, s40, s60) = (measure(20, true), measure(40, true), measure(60, true));
+        crate::mir::tests::assert_near_linear_for(
+            "distinct assocs sharing multi-root base (staggered): ",
+            s20,
+            s40,
+            s60,
+        );
+    }
+
+    #[test]
+    fn unify_use_normalizing_should_resolve_prebound_closed_assoc_returned_by_normalize() {
+        // When `normalize` returns `Assoc(?u, I1)` and `?u` is already bound to closed `B`,
+        // `normalize_assoc_side` must loop until it resolves `?u` and normalizes `Assoc(B, I1)`.
+        let a_ty = Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::NONE));
+        let b_ty = Type::intern(TypeKind::Struct(tir::StructId(1), TypeArgs::NONE));
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let assoc0 = |base| Type::intern(TypeKind::Assoc(base, i0, TypeArgs::NONE, 0));
+        let assoc1 = |base| Type::intern(TypeKind::Assoc(base, i1, TypeArgs::NONE, 0));
+
+        let mut table = Table::default();
+        let u = table.fresh(Kind::Any, at(0));
+        assert!(table.unify(u, b_ty).is_some());
+        let norm = |ty: Type| {
+            if ty == assoc0(a_ty) {
+                Some(assoc1(u))
+            } else if ty == assoc1(b_ty) {
+                Some(Type::STRING)
+            } else {
+                None
+            }
+        };
+        assert!(
+            table
+                .unify_use_normalizing(assoc0(a_ty), Type::STRING, at(1), norm)
+                .is_ok()
+        );
+    }
 }

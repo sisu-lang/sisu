@@ -1,0 +1,21 @@
+error[E0050]: cannot infer `W` for `take_mut`
+  --> E0170-associated-receiver.sisu:33:7
+   |
+33 |     b.take_mut(k, mut o.i?.x, None)
+   |       ^^^^^^^^
+   |
+   = help: write the type: `take_mut<...>(...)`
+
+error[E0170]: `o.i?.x` can be missing, so it cannot be a `mut` argument
+  --> E0170-associated-receiver.sisu:33:23
+   |
+33 |     b.take_mut(k, mut o.i?.x, None)
+   |                       ^^^^^^ this reads as `string?`, but `Boxed.take_mut` reads and writes back `i64`
+   |
+  ::: E0170-associated-receiver.sisu:23:37
+   |
+23 |     fn take_mut<W>(self, _b: U, mut c: T.Item, _w: W) {
+   |                                     - declared `T.Item` here
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0050, E0170
