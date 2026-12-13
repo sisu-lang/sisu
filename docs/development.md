@@ -586,7 +586,8 @@ the optional `rc-calls.allow` file in `scripts/` has no line for it, `make
 rc-calls` exits with code 1. Each line of that file is a leak fix with its
 Valgrind case: `program`, `function`, and `helper`, separated by tabs. Run
 `make bounds-report` to count surviving `sisu_panic_bounds` calls in `-O2` IR
-across the benchmarks and `selfhost/lexer.sisu`.
+across the benchmarks and `selfhost/lexer.sisu`. For each non-zero program, it
+lists counts by function and source location.
 
 `make footprint` checks stripped binary size, peak resident set size (RSS), and
 `hello` startup instructions against `scripts/footprint-baseline.json`. It
@@ -620,9 +621,9 @@ Then it runs four scripts:
    build succeeds.
 4. `scripts/rc-calls.sh --bounds target/release/sisu` counts surviving
    `sisu_panic_bounds` calls in `-O2` IR for the benchmark programs and
-   `selfhost/lexer.sisu`. This report is informational, and the step never
-   fails on a count. It runs after the footprint step whenever the build
-   succeeds.
+   `selfhost/lexer.sisu`. It groups non-zero counts by function and source
+   location. This report is informational, and the step never fails on a count.
+   It runs after the footprint step whenever the build succeeds.
 
 The job fails when a check fails or when a footprint metric exceeds its limit.
 It also fails when a stage is superlinear without a `KNOWN` row in

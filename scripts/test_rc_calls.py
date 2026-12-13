@@ -168,7 +168,7 @@ class RcCallsTests(unittest.TestCase):
     def test_bounds_should_count_only_after_o2_calls_and_skip_site_programs(self) -> None:
         """GIVEN `-O2` IR with calls before and after `; after default<O2>` and declarations
         WHEN `scripts/rc-calls.sh --bounds SISU` runs
-        THEN it counts only post-O2 calls, prints each program and total, and exits 0
+        THEN it counts only post-O2 calls, prints detail lines for non-zero programs, and exits 0
         """
         big_calls = "\n".join(
             "  call void @sisu_panic_bounds(ptr null, i64 0, i64 0, i64 0)" for _ in range(150)
@@ -193,18 +193,62 @@ class RcCallsTests(unittest.TestCase):
         )
         res = self.run_script("--bounds", str(stub))
         self.assertEqual(res.returncode, 0, res.stderr)
-        lines = res.stdout.strip().splitlines()
         self.assertEqual(
-            [line.split() for line in lines],
+            res.stdout.splitlines(),
             [
-                ["bench/fib/main.sisu", "2"],
-                ["bench/features/slice/main.sisu", "150"],
-                ["selfhost/lexer.sisu", "0"],
-                ["total", "152"],
+                f"{'bench/fib/main.sisu':<40} 2",
+                "  <unknown>\t<unknown>\t2",
+                f"{'bench/features/slice/main.sisu':<40} 150",
+                "  <unknown>\t<unknown>\t150",
+                f"{'selfhost/lexer.sisu':<40} 0",
+                f"{'total':<40} 152",
             ],
         )
         scanned = (self.repo / "bounds.log").read_text(encoding="utf-8").splitlines()
         self.assertNotIn("site/programs/demo.sisu", scanned)
+
+    def test_bounds_should_resolve_locations_aggregate_duplicates_and_mark_unknowns(
+        self,
+    ) -> None:
+        """GIVEN post-O2 IR with global strings, quoted names, attributes, and non-global calls
+        WHEN `scripts/rc-calls.sh --bounds SISU` runs
+        THEN it groups sorted per-function and location counts and marks missing values unknown
+        """
+        ir_fib = (
+            "; before default<O2>\n"
+            "; after default<O2>\n"
+            '@report.text = private unnamed_addr constant [25 x i8] c"bench/fib/main.sisu:10:5\\00", align 1\n'
+            "define void @sisu.work() {\n"
+            "  call void @sisu_panic_bounds(ptr nonnull @report.text, i64 24, i64 0, i64 1)\n"
+            "  call void @sisu_panic_bounds(ptr nonnull @report.text, i64 24, i64 0, i64 1)\n"
+            "  tail call void @sisu_panic_bounds("
+            'ptr nonnull captures(address, provenance) @"report.text.2", i64 26, i64 0, i64 1)\n'
+            "}\n"
+            'define internal fastcc void @"sisu.Stack<char>.pop"() {\n'
+            "  call void @sisu_panic_bounds(ptr nonnull @report.text, i64 24, i64 0, i64 1)\n"
+            "}\n"
+            "define i32 @main() {\n"
+            "  call void @sisu_panic_bounds(ptr %p, i64 0, i64 0, i64 0)\n"
+            "  call void @sisu_panic_bounds(ptr null, i64 0, i64 0, i64 0)\n"
+            "}\n"
+            '@"report.text.2" = private unnamed_addr constant [23 x i8] c"\\C3\\A4\\\\22.sisu:20:9\\00", align 1\n'
+        )
+        stub = self.make_bounds_stub("sisu-bounds-locs", {"bench/fib/main.sisu": ir_fib})
+        res = self.run_script("--bounds", str(stub))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(
+            res.stdout.splitlines(),
+            [
+                f"{'bench/fib/main.sisu':<40} 6",
+                '  @"sisu.Stack<char>.pop"\tbench/fib/main.sisu:10:5\t1',
+                "  @main\t<unknown>\t2",
+                "  @sisu.work\tbench/fib/main.sisu:10:5\t2",
+                "  @sisu.work\tä\\22.sisu:20:9\t1",
+                f"{'bench/features/slice/main.sisu':<40} 0",
+                f"{'selfhost/lexer.sisu':<40} 0",
+                f"{'total':<40} 6",
+            ],
+        )
 
     def test_bounds_should_exit_two_when_after_o2_marker_is_missing(self) -> None:
         """GIVEN `-O2` IR missing the `; after default<O2>` section marker
