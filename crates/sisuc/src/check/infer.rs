@@ -2093,6 +2093,7 @@ impl Table {
                 slot: None,
             }],
             deferred: Vec::new(),
+            key_waiters: FxHashMap::default(),
             waiting: FxHashMap::default(),
             met: FxHashSet::default(),
         };
@@ -2118,10 +2119,10 @@ impl Table {
         }
     }
 
-    /// Replays `self.log[log_cursor..log_end]` to forward waiting `Assoc` slots across unions and
+    /// Replays `self.log[log_cursor..log_end]` to forward waiting `Assoc` keys across unions and
     /// bindings, then re-queues woken slots in deterministic slot order.
     fn wake_deferred_assoc(&self, log_cursor: usize, log_end: usize, state: &mut UnifyState) {
-        let mut woken = Vec::new();
+        let mut woken_keys = FxHashSet::default();
         for index in log_cursor..log_end {
             match self.log[index] {
                 Undo::Union { child, root, .. } => {
@@ -2134,39 +2135,22 @@ impl Table {
                     } else {
                         child_set
                     };
-                    for idx in smaller {
+                    for key in smaller {
                         #[cfg(test)]
                         UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
-                        if !parent_set.insert(idx) && state.deferred[idx].is_some() {
-                            woken.push(idx);
+                        if !parent_set.insert(key) {
+                            woken_keys.insert(key);
                         }
                     }
                 }
                 Undo::Bind { root, .. } => {
-                    let Some(waiters) = state.waiting.remove(&root) else {
+                    let Some(keys) = state.waiting.remove(&root) else {
                         continue;
                     };
-                    let bound = self
-                        .sets
-                        .root(root)
-                        .bound
-                        .expect("Undo::Bind root should hold a bound type");
-                    let new_roots = if bound.holds_infer() {
-                        self.open_roots(bound)
-                    } else {
-                        Vec::new()
-                    };
-                    for idx in waiters {
+                    for key in keys {
                         #[cfg(test)]
                         UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
-                        if state.deferred[idx].is_some() {
-                            for &nr in &new_roots {
-                                #[cfg(test)]
-                                UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
-                                state.waiting.entry(nr).or_default().insert(idx);
-                            }
-                            woken.push(idx);
-                        }
+                        woken_keys.insert(key);
                     }
                 }
                 Undo::Poison { .. }
@@ -2192,9 +2176,16 @@ impl Table {
                 | Undo::PendingOwner => {}
             }
         }
+        let mut woken = Vec::new();
+        for key in woken_keys {
+            if let Some(slots) = state.key_waiters.remove(&key) {
+                woken.extend(slots);
+            }
+        }
         woken.sort_unstable();
-        woken.dedup();
         for idx in woken.into_iter().rev() {
+            #[cfg(test)]
+            UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
             let (l, r, o) = state.deferred[idx]
                 .take()
                 .expect("woken slot should hold a deferred pair");
@@ -2205,13 +2196,7 @@ impl Table {
         }
     }
 
-    fn defer_assoc(
-        &self,
-        raw: (Type, Type),
-        pair: UnifyPair,
-        slot: Option<usize>,
-        state: &mut UnifyState,
-    ) {
+    fn defer_assoc(&self, pair: UnifyPair, slot: Option<usize>, state: &mut UnifyState) {
         let idx = if let Some(idx) = slot {
             idx
         } else {
@@ -2221,15 +2206,17 @@ impl Table {
         };
         let (left, right, _) = pair;
         state.deferred[idx] = Some(pair);
-        if slot.is_none() || (left, right) != raw {
+        let key = (assoc_side_key(left), assoc_side_key(right));
+        let entry = state.key_waiters.entry(key);
+        let is_new = matches!(entry, std::collections::hash_map::Entry::Vacant(_));
+        entry.or_default().push(idx);
+        if is_new {
             let mut seen = FxHashSet::default();
-            for side in [left, right] {
-                if matches!(side.kind(), TypeKind::Assoc(..)) && side.holds_infer() {
-                    for root in self.open_roots_in(side, &mut seen) {
-                        #[cfg(test)]
-                        UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
-                        state.waiting.entry(root).or_default().insert(idx);
-                    }
+            for side in [key.0, key.1].into_iter().flatten() {
+                for root in self.open_roots_in(side, &mut seen) {
+                    #[cfg(test)]
+                    UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
+                    state.waiting.entry(root).or_default().insert(key);
                 }
             }
         }
@@ -2282,7 +2269,7 @@ impl Table {
             (TypeKind::Infer(var), _) => {
                 if !self.bind(var.0, right, at) {
                     if matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer() {
-                        self.defer_assoc((raw_left, raw_right), (left, right, outer), slot, state);
+                        self.defer_assoc((left, right, outer), slot, state);
                     } else {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
                         return Err(self.pick_conflict(outer, local));
@@ -2292,7 +2279,7 @@ impl Table {
             (_, TypeKind::Infer(var)) => {
                 if !self.bind(var.0, left, at) {
                     if matches!(left.kind(), TypeKind::Assoc(..)) && left.holds_infer() {
-                        self.defer_assoc((raw_left, raw_right), (left, right, outer), slot, state);
+                        self.defer_assoc((left, right, outer), slot, state);
                     } else {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
                         return Err(self.pick_conflict(outer, local));
@@ -2303,7 +2290,7 @@ impl Table {
                 || (matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer()) =>
             {
                 // Defer an unresolved `Assoc` before `state.met` so root wakeups re-check it.
-                self.defer_assoc((raw_left, raw_right), (left, right, outer), slot, state);
+                self.defer_assoc((left, right, outer), slot, state);
             }
             _ if !state.met.insert((left, right)) => {}
             (TypeKind::Array(ours), TypeKind::Array(theirs))
@@ -3133,6 +3120,13 @@ struct ConflictHint {
 
 type UnifyPair = (Type, Type, Option<ConflictHint>);
 
+/// Grouping key for deferred `Assoc` pairs: the open `Assoc` type on each side, if any.
+type AssocKey = (Option<Type>, Option<Type>);
+
+fn assoc_side_key(ty: Type) -> Option<Type> {
+    (matches!(ty.kind(), TypeKind::Assoc(..)) && ty.holds_infer()).then_some(ty)
+}
+
 struct WorkItem {
     pair: UnifyPair,
     slot: Option<usize>,
@@ -3141,7 +3135,8 @@ struct WorkItem {
 struct UnifyState {
     work: Vec<WorkItem>,
     deferred: Vec<Option<UnifyPair>>,
-    waiting: FxHashMap<u32, FxHashSet<usize>>,
+    key_waiters: FxHashMap<AssocKey, Vec<usize>>,
+    waiting: FxHashMap<u32, FxHashSet<AssocKey>>,
     met: FxHashSet<(Type, Type)>,
 }
 
