@@ -433,6 +433,13 @@ fn render_form_matrix_diagnostics(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Start offsets of diagnostics whose safe fix `safe_fix_breaches_of` checked on this thread,
+    /// so tests can prove `check_form_matrix` ran its fix checks instead of returning early.
+    static CHECKED_FIX_STARTS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Checks each safe fix in `diagnostics` against the safe-fix contract for `source`.
 /// Skips fixes whose edits all end at or before `offset` when `fixes_from` is `Some(offset)`.
 fn safe_fix_breaches_of(
@@ -454,6 +461,8 @@ fn safe_fix_breaches_of(
                 continue;
             }
             applied.push(fix);
+            #[cfg(test)]
+            CHECKED_FIX_STARTS.with_borrow_mut(|starts| starts.push(d.span().start()));
             let result = fix.apply(source);
             let after = front_end(&result).1;
             let (carriers, others): (Vec<&Diagnostic>, Vec<&Diagnostic>) =
@@ -677,13 +686,29 @@ mod tests {
             "Some(offset) should skip the earlier fix and check the later one: {}",
             after[0]
         );
+        let (none_breaches, none_starts) = crate::on_compiler_stack(|| {
+            CHECKED_FIX_STARTS.with_borrow_mut(Vec::clear);
+            let breaches = check_form_matrix(src, None);
+            let starts = CHECKED_FIX_STARTS.with_borrow(Clone::clone);
+            (breaches, starts)
+        });
+        assert_eq!(none_breaches, Vec::<String>::new());
         assert_eq!(
-            crate::on_compiler_stack(|| check_form_matrix(src, None)),
-            Vec::<String>::new()
+            none_starts,
+            vec![raw[0].span().start(), raw[1].span().start()],
+            "None should check both fixes through check_form_matrix"
         );
+        let (offset_breaches, offset_starts) = crate::on_compiler_stack(|| {
+            CHECKED_FIX_STARTS.with_borrow_mut(Vec::clear);
+            let breaches = check_form_matrix(src, Some(offset));
+            let starts = CHECKED_FIX_STARTS.with_borrow(Clone::clone);
+            (breaches, starts)
+        });
+        assert_eq!(offset_breaches, Vec::<String>::new());
         assert_eq!(
-            crate::on_compiler_stack(|| check_form_matrix(src, Some(offset))),
-            Vec::<String>::new()
+            offset_starts,
+            vec![raw[1].span().start()],
+            "Some(offset) should check only the later fix through check_form_matrix"
         );
     }
 
@@ -700,6 +725,18 @@ mod tests {
         let raw = crate::on_compiler_stack(|| sound_fixes(src, &front_end(src).1));
         let early_bad = raw[0].clone().with_safe_fix_for_test(&[(bad_span, "")]);
         render_form_matrix_diagnostics(src, &[early_bad], Some(offset));
+    }
+
+    #[test]
+    #[should_panic(expected = "does not sit on char boundaries")]
+    fn render_form_matrix_diagnostics_should_render_warnings_ending_at_offset() {
+        let src = "// ä\nfn main() {\n    let mut a = 1\n    print(a)\n    let mut b = 2\n    print(b)\n}\n";
+        let bad_at = src.find('ä').expect("source should contain `ä`");
+        let bad_span = Span::new(bad_at, bad_at + 1);
+        let raw = crate::on_compiler_stack(|| sound_fixes(src, &front_end(src).1));
+        let late_bad = raw[1].clone().with_safe_fix_for_test(&[(bad_span, "")]);
+        let exact_end = late_bad.span().end();
+        render_form_matrix_diagnostics(src, &[late_bad], Some(exact_end));
     }
 
     #[test]
