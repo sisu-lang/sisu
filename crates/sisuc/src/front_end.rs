@@ -408,19 +408,29 @@ pub fn safe_fix_breaches(source: &str) -> Vec<String> {
 /// check each injected statement in one pass without repeating template warnings.
 ///
 /// The caller runs it on a thread with a stack of `STACK_SIZE`, as `front_end` needs.
+#[must_use]
 pub fn check_form_matrix(source: &str, fixes_from: Option<usize>) -> Vec<String> {
     let diagnostics = sound_fixes(source, &front_end(source).1);
-    if !diagnostics.is_empty() {
-        let lines = LineIndex::new(source);
-        for d in &diagnostics {
-            if d.severity() == Severity::Error
-                || fixes_from.is_none_or(|from| d.span().end() >= from)
-            {
-                drop(d.render("<inline>", source, &lines, false));
-            }
+    render_form_matrix_diagnostics(source, &diagnostics, fixes_from);
+    safe_fix_breaches_of(source, &diagnostics, fixes_from)
+}
+
+/// Renders every error in `diagnostics`, plus every warning that ends at or after `fixes_from`
+/// (or all diagnostics when `fixes_from` is `None`).
+fn render_form_matrix_diagnostics(
+    source: &str,
+    diagnostics: &[Diagnostic],
+    fixes_from: Option<usize>,
+) {
+    if diagnostics.is_empty() {
+        return;
+    }
+    let lines = LineIndex::new(source);
+    for d in diagnostics {
+        if d.severity() == Severity::Error || fixes_from.is_none_or(|from| d.span().end() >= from) {
+            drop(d.render("<inline>", source, &lines, false));
         }
     }
-    safe_fix_breaches_of(source, &diagnostics, fixes_from)
 }
 
 /// Checks each safe fix in `diagnostics` against the safe-fix contract for `source`.
@@ -636,11 +646,37 @@ mod tests {
     }
 
     #[test]
-    fn check_form_matrix_should_render_and_check_fixes_from_offset() {
-        let src = "fn main() {\n    let mut a = 1\n    print(a)\n    let _x: i64 = \"no\"\n    let mut b = 2\n    print(b)\n}\n";
+    fn check_form_matrix_should_skip_fixes_before_the_offset_and_report_later_breaches() {
+        let src =
+            "fn main() {\n    let mut a = 1\n    print(a)\n    let mut b = 2\n    print(b)\n}\n";
+        let first_mut = src.find("mut a").expect("source should contain `mut a`");
+        let second_mut = src.find("mut b").expect("source should contain `mut b`");
         let offset = src
-            .find("let _x")
-            .expect("source should contain the second block");
+            .find("let mut b")
+            .expect("source should contain `let mut b`");
+        let raw = crate::on_compiler_stack(|| sound_fixes(src, &front_end(src).1));
+        assert_eq!(raw.len(), 2, "source should report two W0002 warnings");
+        let broken = vec![
+            raw[0]
+                .clone()
+                .with_safe_fix_for_test(&[(Span::new(first_mut, first_mut + 3), "$")]),
+            raw[1]
+                .clone()
+                .with_safe_fix_for_test(&[(Span::new(second_mut, second_mut + 3), "$")]),
+        ];
+        let all = crate::on_compiler_stack(|| safe_fix_breaches_of(src, &broken, None));
+        assert_eq!(all.len(), 2, "None should report both broken fixes");
+        let after = crate::on_compiler_stack(|| safe_fix_breaches_of(src, &broken, Some(offset)));
+        assert_eq!(
+            after.len(),
+            1,
+            "Some(offset) should report only the later fix"
+        );
+        assert!(
+            after[0].contains("let $ b") && !after[0].contains("let $ a"),
+            "Some(offset) should skip the earlier fix and check the later one: {}",
+            after[0]
+        );
         assert_eq!(
             crate::on_compiler_stack(|| check_form_matrix(src, None)),
             Vec::<String>::new()
@@ -649,6 +685,54 @@ mod tests {
             crate::on_compiler_stack(|| check_form_matrix(src, Some(offset))),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn render_form_matrix_diagnostics_should_skip_earlier_warnings() {
+        // Non-ASCII `ä` gives a non-boundary byte offset that triggers `Diagnostic::render`'s
+        // debug assertion if rendered.
+        let src = "// ä\nfn main() {\n    let mut a = 1\n    print(a)\n    let mut b = 2\n    print(b)\n}\n";
+        let bad_at = src.find('ä').expect("source should contain `ä`");
+        let bad_span = Span::new(bad_at, bad_at + 1);
+        let offset = src
+            .find("let mut b")
+            .expect("source should contain `let mut b`");
+        let raw = crate::on_compiler_stack(|| sound_fixes(src, &front_end(src).1));
+        let early_bad = raw[0].clone().with_safe_fix_for_test(&[(bad_span, "")]);
+        render_form_matrix_diagnostics(src, &[early_bad], Some(offset));
+    }
+
+    #[test]
+    #[should_panic(expected = "does not sit on char boundaries")]
+    fn render_form_matrix_diagnostics_should_render_warnings_at_or_after_offset() {
+        let src = "// ä\nfn main() {\n    let mut a = 1\n    print(a)\n    let mut b = 2\n    print(b)\n}\n";
+        let bad_at = src.find('ä').expect("source should contain `ä`");
+        let bad_span = Span::new(bad_at, bad_at + 1);
+        let offset = src
+            .find("let mut b")
+            .expect("source should contain `let mut b`");
+        let raw = crate::on_compiler_stack(|| sound_fixes(src, &front_end(src).1));
+        let late_bad = raw[1].clone().with_safe_fix_for_test(&[(bad_span, "")]);
+        render_form_matrix_diagnostics(src, &[late_bad], Some(offset));
+    }
+
+    #[test]
+    #[should_panic(expected = "does not sit on char boundaries")]
+    fn render_form_matrix_diagnostics_should_render_errors_before_offset() {
+        let src =
+            "// ä\nfn main() {\n    let _x: i64 = \"no\"\n    let mut b = 2\n    print(b)\n}\n";
+        let bad_at = src.find('ä').expect("source should contain `ä`");
+        let bad_span = Span::new(bad_at, bad_at + 1);
+        let offset = src
+            .find("let mut b")
+            .expect("source should contain `let mut b`");
+        let raw = crate::on_compiler_stack(|| sound_fixes(src, &front_end(src).1));
+        let err = raw
+            .into_iter()
+            .find(|d| d.severity() == Severity::Error)
+            .expect("source should report an error before offset")
+            .with_safe_fix_for_test(&[(bad_span, "")]);
+        render_form_matrix_diagnostics(src, &[err], Some(offset));
     }
 
     /// `checked` stops before `mono`, which `front_end` runs: `sisu check` names no

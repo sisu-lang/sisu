@@ -317,8 +317,9 @@ fn template_should_check_with_no_error() {
 }
 
 /// GIVEN the forms of `form_matrix.txt` and the split of `part`
-/// WHEN the indexes of each part are collected
-/// THEN each program is in exactly one part, and the total holds each value in each context.
+/// WHEN the indexes of each part and the generated cells of `program_at` are checked
+/// THEN each index is in exactly one part, and `program_at` inserts every value in every context
+/// in both template slots and in the failed function.
 #[test]
 fn parts_should_hold_each_program_once() {
     let forms = forms();
@@ -330,9 +331,72 @@ fn parts_should_hold_each_program_once() {
         (0..total).collect::<Vec<_>>(),
         "each index should be in one part"
     );
+    let mut index = 0usize;
+    let base_template_len =
+        forms.template_head.len() + forms.template_mid.len() + forms.template_tail.len();
+    for context in &forms.contexts {
+        for value in &forms.values {
+            let expected_stmt = context.replace('$', value);
+            let (which, program, stmt, stmt_start) = forms.program_at(index);
+            assert_eq!(which, "template", "cell {index} should be a template cell");
+            assert_eq!(
+                stmt, expected_stmt,
+                "cell {index} should match value/context"
+            );
+            assert_eq!(
+                stmt_start,
+                forms.template_head.len(),
+                "cell {index} should report the first template insertion offset"
+            );
+            assert_eq!(
+                program.len(),
+                base_template_len + expected_stmt.len() * 2,
+                "cell {index} should insert the statement twice"
+            );
+            assert_eq!(
+                &program[stmt_start..stmt_start + expected_stmt.len()],
+                expected_stmt.as_str(),
+                "cell {index} should hold the statement in the generic function"
+            );
+            let second_start = stmt_start + expected_stmt.len() + forms.template_mid.len();
+            assert_eq!(
+                &program[second_start..second_start + expected_stmt.len()],
+                expected_stmt.as_str(),
+                "cell {index} should hold the statement in `main`"
+            );
+            index += 1;
+        }
+    }
+    let base_failed_len = forms.failed_head.len() + forms.failed_tail.len();
+    for context in &forms.contexts {
+        for value in &forms.failed_values {
+            let expected_stmt = context.replace('$', value);
+            let (which, program, stmt, stmt_start) = forms.program_at(index);
+            assert_eq!(which, "failed", "cell {index} should be a failed cell");
+            assert_eq!(
+                stmt, expected_stmt,
+                "cell {index} should match value/context"
+            );
+            assert_eq!(
+                stmt_start,
+                forms.failed_head.len(),
+                "cell {index} should report the failed-function insertion offset"
+            );
+            assert_eq!(
+                program.len(),
+                base_failed_len + expected_stmt.len(),
+                "cell {index} should insert the statement once"
+            );
+            assert_eq!(
+                &program[stmt_start..stmt_start + expected_stmt.len()],
+                expected_stmt.as_str(),
+                "cell {index} should hold the statement in `failed`"
+            );
+            index += 1;
+        }
+    }
     assert_eq!(
-        total,
-        (forms.values.len() + forms.failed_values.len()) * forms.contexts.len(),
+        index, total,
         "there should be one program for each value in each context"
     );
 }

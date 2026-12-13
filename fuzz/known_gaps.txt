@@ -48,5 +48,5 @@ check/join.rs	<sisuc::check::Checker>::open_wrap_if_needed
 check/join.rs	<sisuc::check::Checker>::fill_clash_args
 ## Only a generic class or struct type alias constructor inside a generic call reaches this helper. The generator does not emit generic type alias constructors. `generic_struct_alias_infer.sisu` reaches it.
 check/generic.rs	<sisuc::check::Checker>::alias_callee
-## Only a line-initial `{` or a lexer skip reaches this helper. The generator never starts a line with `{`. `nested_held_argument_should_keep_inner_and_outer_values.sisu` reaches it.
+## Valid programs reach this helper only on a line-initial `{`, as in `nested_held_argument_should_keep_inner_and_outer_values.sisu:198`. The generator never starts a line with `{`.
 lexer/mod.rs	sisuc::lexer::last_code
