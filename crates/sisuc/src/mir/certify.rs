@@ -348,10 +348,6 @@ struct Clobbers {
 }
 
 impl Clobbers {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the match lists every rvalue, so that a new one is placed here"
-    )]
     fn new(function: &Function, tree: &Tree) -> Self {
         let locals = function.locals.len();
         // Each local is marked as it is queued, so it is queued, and its edges walked, once.
@@ -370,69 +366,19 @@ impl Clobbers {
             let mut so_far = 0;
             for stmt in &block.stmts {
                 before.push(so_far);
-                let clobbers = match stmt {
-                    Statement::Assign { dest, value } => match value {
-                        value if value.may_call_written() => true,
-                        value if let Some(place) = borrowed_place(value) => {
-                            if let Some(dest) = *dest {
-                                if !place.projections.iter().all(Projection::stable)
-                                    && !unstable[dest.0]
-                                {
-                                    unstable[dest.0] = true;
-                                    work.push(dest.0);
-                                }
-                                edges.push((place.local.0, dest.0));
-                            }
-                            false
-                        }
-                        Rvalue::Call { .. }
-                        | Rvalue::DynCall { .. }
-                        | Rvalue::ToAny(_)
-                        | Rvalue::Trim(_)
-                        | Rvalue::Use(_)
-                        | Rvalue::Copy(_)
-                        | Rvalue::CopyStr(_)
-                        | Rvalue::Borrow(_)
-                        | Rvalue::Unwrap(_)
-                        | Rvalue::New { .. }
-                        | Rvalue::Struct { .. }
-                        | Rvalue::Variant { .. }
-                        | Rvalue::ArrayLit(_)
-                        | Rvalue::ArrayFill { .. }
-                        | Rvalue::Slice { .. }
-                        | Rvalue::Wrap(_)
-                        | Rvalue::Concat { .. }
-                        | Rvalue::Interpolate { .. }
-                        | Rvalue::ReadLine
-                        | Rvalue::Out { .. }
-                        | Rvalue::SetOut { .. }
-                        | Rvalue::Chars(_)
-                        | Rvalue::Bytes(_)
-                        | Rvalue::Words(_)
-                        | Rvalue::FromChars(_)
-                        | Rvalue::Len(_)
-                        | Rvalue::LenWords(_)
-                        | Rvalue::Convert(_)
-                        | Rvalue::Math { .. }
-                        | Rvalue::Unary { .. }
-                        | Rvalue::Binary { .. }
-                        | Rvalue::Compare { .. }
-                        | Rvalue::Equal { .. }
-                        | Rvalue::Is { .. }
-                        | Rvalue::Print { .. }
-                        | Rvalue::Dbg { .. } => false,
-                    },
-                    Statement::Take { dest, .. } => function.locals[dest.0].counted,
-                    Statement::Store { value, .. } => counted_value(function, value),
-                    Statement::MakeUnique { .. } | Statement::Push { .. } => true,
-                    Statement::Release(_)
-                    | Statement::ScopeRelease(_)
-                    | Statement::Check(_)
-                    | Statement::End(_)
-                    | Statement::TakeApart { .. }
-                    | Statement::Free(_) => false,
-                };
-                so_far += usize::from(clobbers);
+                if let Statement::Assign {
+                    dest: Some(dest),
+                    value,
+                } = stmt
+                    && let Some(place) = borrowed_place(value)
+                {
+                    if !place.projections.iter().all(Projection::stable) && !unstable[dest.0] {
+                        unstable[dest.0] = true;
+                        work.push(dest.0);
+                    }
+                    edges.push((place.local.0, dest.0));
+                }
+                so_far += usize::from(stmt.clobbers(function));
             }
             before.push(so_far);
             if so_far > 0 {
@@ -828,7 +774,7 @@ pub(super) fn statement<'a>(
 /// place, as pair removal leaves it. Such a slice is not `safe` and holds no count, so it is a
 /// borrow of that local. A slice of a projection is no borrow, and no lowering makes one. A `safe`
 /// slice is no borrow, because it releases its base when a check fails. The match lists each
-/// rvalue, as `Clobbers::new` does, so a new one must be placed here too.
+/// rvalue, as `Rvalue::may_call_written` does, so a new one must be placed here too.
 fn borrowed_place(value: &Rvalue) -> Option<&Place> {
     match value {
         Rvalue::Borrow(place) => Some(place),

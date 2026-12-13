@@ -269,71 +269,39 @@ fn allowed(
     }
 }
 
-/// What `stmt` is to the pass. The clobbers are the certifier's (`certify::Clobbers`).
+/// What `stmt` is to the pass. Condition 4's clobbers come from `Statement::clobbers`.
 fn kind<'a>(function: &Function, stmt: &'a Statement) -> Kind<'a> {
     match stmt {
-        Statement::Assign { dest, value } => match (value, *dest) {
-            (Rvalue::Copy(place), Some(t)) => Kind::Copy(t, place),
-            (
+        Statement::Assign {
+            dest: Some(t),
+            value: Rvalue::Copy(place),
+        } => Kind::Copy(*t, place),
+        Statement::Assign {
+            dest: Some(u),
+            value:
                 Rvalue::Use(Operand::Move(m))
                 | Rvalue::Slice {
                     base: Operand::Move(m),
                     safe: false,
                     ..
                 },
-                Some(u),
-            ) => Kind::Step(u, *m),
-            (value, _) if value.may_call_written() => Kind::Clobber,
-            (
-                Rvalue::Call { .. }
-                | Rvalue::DynCall { .. }
-                | Rvalue::ToAny(_)
-                | Rvalue::Trim(_)
-                | Rvalue::Use(_)
-                | Rvalue::Copy(_)
-                | Rvalue::CopyStr(_)
-                | Rvalue::Borrow(_)
-                | Rvalue::Unwrap(_)
-                | Rvalue::New { .. }
-                | Rvalue::Struct { .. }
-                | Rvalue::Variant { .. }
-                | Rvalue::ArrayLit(_)
-                | Rvalue::ArrayFill { .. }
-                | Rvalue::Slice { .. }
-                | Rvalue::Wrap(_)
-                | Rvalue::Concat { .. }
-                | Rvalue::Interpolate { .. }
-                | Rvalue::ReadLine
-                | Rvalue::Out { .. }
-                | Rvalue::SetOut { .. }
-                | Rvalue::Chars(_)
-                | Rvalue::Bytes(_)
-                | Rvalue::Words(_)
-                | Rvalue::FromChars(_)
-                | Rvalue::Len(_)
-                | Rvalue::LenWords(_)
-                | Rvalue::Convert(_)
-                | Rvalue::Math { .. }
-                | Rvalue::Unary { .. }
-                | Rvalue::Binary { .. }
-                | Rvalue::Compare { .. }
-                | Rvalue::Equal { .. }
-                | Rvalue::Is { .. }
-                | Rvalue::Print { .. }
-                | Rvalue::Dbg { .. },
-                _,
-            ) => Kind::Other,
-        },
-        Statement::Take { dest, .. } if function.locals[dest.0].counted => Kind::Clobber,
-        Statement::Store { value, .. } if certify::counted_value(function, value) => Kind::Clobber,
-        Statement::MakeUnique { .. } | Statement::Push { .. } => Kind::Clobber,
+        } => Kind::Step(*u, *m),
         Statement::Release(local) | Statement::Free(local) => Kind::Release(*local),
-        Statement::Take { .. }
+        Statement::Assign { .. }
+        | Statement::Take { .. }
         | Statement::Store { .. }
+        | Statement::Push { .. }
         | Statement::ScopeRelease(_)
+        | Statement::MakeUnique { .. }
         | Statement::Check(_)
         | Statement::End(_)
-        | Statement::TakeApart { .. } => Kind::Other,
+        | Statement::TakeApart { .. } => {
+            if stmt.clobbers(function) {
+                Kind::Clobber
+            } else {
+                Kind::Other
+            }
+        }
     }
 }
 

@@ -353,3 +353,282 @@ pub(super) const ANY_SHAPE: &str = "interface Shape {\n    fn area(self) -> f64\
     class Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\n\
     interface Tag: AnyObject {\n    fn mark(self, s: string) -> string\n}\n\
     class Label: Tag {\n    n: string\n    fn mark(self, s: string) -> string { s }\n}\n";
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table test covers each Statement and Rvalue::may_call_written row"
+)]
+fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
+    let mut b = Builder::new("f");
+    let plain = b.local("n", Type::I64);
+    let counted = b.local("s", Type::STRING);
+    let token = b.token("tok", Type::STRING);
+    let function = b.finish();
+    let span = Span::new(0, 0);
+    let one = || Operand::Const(Const::Int(1, Type::I64));
+    let projected = Place {
+        local: counted,
+        projections: vec![Projection::Field {
+            index: 0,
+            mutable: false,
+        }],
+        borrow: false,
+        guard: false,
+    };
+    let assign_none = |value| Statement::Assign { dest: None, value };
+    let rows: &[(&str, Statement, bool)] = &[
+        (
+            "non-quiet call",
+            assign_none(Rvalue::Call {
+                func: FuncId(0),
+                args: Vec::new(),
+                borrowed: Vec::new(),
+                span,
+                quiet: false,
+            }),
+            true,
+        ),
+        (
+            "quiet call",
+            assign_none(Rvalue::Call {
+                func: FuncId(0),
+                args: Vec::new(),
+                borrowed: Vec::new(),
+                span,
+                quiet: true,
+            }),
+            false,
+        ),
+        (
+            "dynamic call",
+            assign_none(Rvalue::DynCall {
+                interface: tir::InterfaceId(0),
+                iargs: tir::TypeArgs::NONE,
+                method: 0,
+                args: vec![read(counted)],
+                muts: vec![false],
+            }),
+            true,
+        ),
+        (
+            "equal that calls written eq",
+            assign(
+                plain,
+                Rvalue::Equal {
+                    negated: false,
+                    lhs: one(),
+                    rhs: one(),
+                    calls: true,
+                    none: None,
+                },
+            ),
+            true,
+        ),
+        (
+            "equal without written eq",
+            assign(
+                plain,
+                Rvalue::Equal {
+                    negated: false,
+                    lhs: one(),
+                    rhs: one(),
+                    calls: false,
+                    none: None,
+                },
+            ),
+            false,
+        ),
+        (
+            "print that calls written to_string",
+            assign_none(Rvalue::Print {
+                stream: Stream::Stdout,
+                operand: one(),
+                calls: true,
+            }),
+            true,
+        ),
+        (
+            "print without written to_string",
+            assign_none(Rvalue::Print {
+                stream: Stream::Stdout,
+                operand: one(),
+                calls: false,
+            }),
+            false,
+        ),
+        (
+            "dbg that calls written to_string",
+            assign_none(Rvalue::Dbg {
+                at: span,
+                text: "1".to_owned(),
+                operand: one(),
+                calls: true,
+            }),
+            true,
+        ),
+        (
+            "dbg without written to_string",
+            assign_none(Rvalue::Dbg {
+                at: span,
+                text: "1".to_owned(),
+                operand: one(),
+                calls: false,
+            }),
+            false,
+        ),
+        (
+            "interpolate that calls written to_string",
+            assign(
+                counted,
+                Rvalue::Interpolate {
+                    parts: vec![one()],
+                    formats: Vec::new(),
+                    calls: true,
+                },
+            ),
+            true,
+        ),
+        (
+            "interpolate without written to_string",
+            assign(
+                counted,
+                Rvalue::Interpolate {
+                    parts: vec![one()],
+                    formats: Vec::new(),
+                    calls: false,
+                },
+            ),
+            false,
+        ),
+        ("copy", assign(counted, Rvalue::Copy(whole(counted))), false),
+        (
+            "borrow",
+            assign(counted, Rvalue::Borrow(whole(counted))),
+            false,
+        ),
+        (
+            "to_any",
+            assign(counted, Rvalue::ToAny(Operand::Move(counted))),
+            false,
+        ),
+        (
+            "trim",
+            assign(counted, Rvalue::Trim(Operand::Move(counted))),
+            false,
+        ),
+        (
+            "take into counted local",
+            Statement::Take {
+                dest: counted,
+                place: whole(counted),
+            },
+            true,
+        ),
+        (
+            "take into uncounted local",
+            Statement::Take {
+                dest: plain,
+                place: whole(plain),
+            },
+            false,
+        ),
+        (
+            "store of moved counted local",
+            Statement::Store {
+                place: whole(counted),
+                value: Operand::Move(counted),
+            },
+            true,
+        ),
+        (
+            "store of moved uncounted local",
+            Statement::Store {
+                place: whole(plain),
+                value: Operand::Move(plain),
+            },
+            false,
+        ),
+        (
+            "store of whole counted read",
+            Statement::Store {
+                place: whole(counted),
+                value: read(counted),
+            },
+            true,
+        ),
+        (
+            "store of projected read",
+            Statement::Store {
+                place: whole(plain),
+                value: Operand::Read(projected),
+            },
+            false,
+        ),
+        (
+            "store of counted None",
+            Statement::Store {
+                place: whole(counted),
+                value: Operand::Const(Const::None {
+                    ty: Type::optional(Type::STRING),
+                    counted: true,
+                }),
+            },
+            true,
+        ),
+        (
+            "store of uncounted None",
+            Statement::Store {
+                place: whole(plain),
+                value: Operand::Const(Const::None {
+                    ty: Type::optional(Type::I64),
+                    counted: false,
+                }),
+            },
+            false,
+        ),
+        (
+            "store of scalar const",
+            Statement::Store {
+                place: whole(plain),
+                value: one(),
+            },
+            false,
+        ),
+        (
+            "make_unique",
+            Statement::MakeUnique {
+                place: whole(counted),
+                start: UniqueStart::Root,
+            },
+            true,
+        ),
+        (
+            "push",
+            Statement::Push {
+                place: whole(counted),
+                value: one(),
+                at: span,
+            },
+            true,
+        ),
+        ("release", Statement::Release(counted), false),
+        ("scope release", Statement::ScopeRelease(counted), false),
+        ("check", Statement::Check(whole(counted)), false),
+        ("end", Statement::End(counted), false),
+        (
+            "take_apart",
+            Statement::TakeApart {
+                scrutinee: counted,
+                tokens: Vec::new(),
+                bindings: Vec::new(),
+                rest: Vec::new(),
+            },
+            false,
+        ),
+        ("free", Statement::Free(token), false),
+    ];
+    for (row, stmt, expected) in rows {
+        assert_eq!(stmt.clobbers(&function), *expected, "row `{row}`");
+    }
+}
