@@ -3653,4 +3653,52 @@ mod tests {
             clashed_open_bucket_steps(60),
         );
     }
+
+    #[test]
+    fn put_back_should_replace_placeholder_and_skip_disjoint_sibling_spans() {
+        // GIVEN expressions whose spans lie before, around, and after a held placeholder span
+        // WHEN `put_back` searches each tree for that placeholder
+        // THEN disjoint trees return false in one step without descending, and the enclosing tree
+        // replaces the placeholder
+        let target = Span::new(12, 15);
+        let replacement = tir::Expr::new(ExprKind::Int(7), Type::I64, target);
+
+        let before_child = tir::Expr::new(ExprKind::Int(1), Type::I64, Span::new(2, 5));
+        let mut before = tir::Expr::new(
+            ExprKind::Wrap(Box::new(before_child)),
+            Type::optional(Type::I64),
+            Span::new(0, 10),
+        );
+        let mut value = Some(replacement);
+        PUT_BACK_STEPS.set(0);
+        assert!(!put_back(&mut before, target, &mut value));
+        assert_eq!(PUT_BACK_STEPS.get(), 1);
+        assert!(value.is_some());
+
+        let after_child = tir::Expr::new(ExprKind::Int(2), Type::I64, Span::new(22, 25));
+        let mut after = tir::Expr::new(
+            ExprKind::Wrap(Box::new(after_child)),
+            Type::optional(Type::I64),
+            Span::new(20, 30),
+        );
+        PUT_BACK_STEPS.set(0);
+        assert!(!put_back(&mut after, target, &mut value));
+        assert_eq!(PUT_BACK_STEPS.get(), 1);
+        assert!(value.is_some());
+
+        let placeholder = tir::Expr::new(ExprKind::None, Type::I64, target);
+        let mut around = tir::Expr::new(
+            ExprKind::Wrap(Box::new(placeholder)),
+            Type::optional(Type::I64),
+            Span::new(10, 20),
+        );
+        PUT_BACK_STEPS.set(0);
+        assert!(put_back(&mut around, target, &mut value));
+        assert_eq!(PUT_BACK_STEPS.get(), 2);
+        assert!(value.is_none());
+        let ExprKind::Wrap(inner) = &around.kind else {
+            panic!("expected wrap around replaced placeholder");
+        };
+        assert!(matches!(inner.kind, ExprKind::Int(7)));
+    }
 }

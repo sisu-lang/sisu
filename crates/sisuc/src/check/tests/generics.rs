@@ -11900,3 +11900,35 @@ fn expected_type_assoc_controls_should_keep_open_and_reversed_behavior() {
         codes_row(row, &src, &want);
     }
 }
+
+#[test]
+fn a_call_should_not_hold_an_associated_type_arg_after_its_local_var_was_reported() {
+    // GIVEN an open local variable whose type was already reported as unknown
+    // WHEN a generic call passes a bad argument at that variable's associated type before the local
+    // settles
+    // THEN the call poisons the argument instead of holding it, so no second mismatch reports
+    let src = "\
+interface Source {
+    type Item
+}
+struct Good: Source {
+    type Item = i64
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn f() {
+    let mut x = None
+    let _ = match x {
+        Some(v) => v.missing
+        None => 0
+    }
+    x = put(\"wrong\")
+    x = Some(Good())
+}
+fn main() {}
+";
+    let (_, ds) = checked(src);
+    let got: Vec<Code> = errors(src, &ds).into_iter().map(|(c, _)| c).collect();
+    assert_eq!(got, vec![Code::CannotInfer], "diagnostics: {ds:?}");
+}

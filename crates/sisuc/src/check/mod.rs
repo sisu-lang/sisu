@@ -1914,7 +1914,7 @@ impl<'src> Checker<'src> {
                 placed.insert(at, expr);
             }
         });
-        if ok && !placed.is_empty() {
+        if !placed.is_empty() {
             put_all(&mut placed);
             for at in placed.keys().copied() {
                 debug_assert!(

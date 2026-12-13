@@ -7252,4 +7252,91 @@ mod tests {
             b60,
         );
     }
+
+    #[test]
+    fn wake_deferred_assoc_should_merge_smaller_waiter_set_into_larger() {
+        // GIVEN `parent` (size 1, 1 deferred key) and `child` (size 1, 20 deferred keys)
+        // WHEN `unify_use_normalizing` unions `(parent, child)` so `parent` stays the union root
+        // THEN `wake_deferred_assoc` iterates only the smaller 1-key set instead of the 20-key set
+        let tuple_id = tir::StructId(0);
+        let tuple = |xs: &[Type]| Type::intern(TypeKind::Struct(tuple_id, TypeArgs::intern(xs)));
+        let assoc_i = |base, iface| {
+            Type::intern(TypeKind::Assoc(
+                base,
+                tir::InterfaceId(iface),
+                TypeArgs::NONE,
+                0,
+            ))
+        };
+
+        let mut table = Table::default();
+        let parent = table.fresh(Kind::Any, at(0));
+        let child = table.fresh(Kind::Any, at(1));
+        let child_keys = 20usize;
+
+        let mut left_fields = Vec::with_capacity(child_keys + 2);
+        let mut right_fields = Vec::with_capacity(child_keys + 2);
+        // Slot 0 pops last (LIFO), unioning `(parent, child)` after all 21 keys defer.
+        left_fields.push(parent);
+        right_fields.push(child);
+        left_fields.push(assoc_i(parent, 0));
+        right_fields.push(Type::I64);
+        for k in 1..=child_keys {
+            left_fields.push(assoc_i(child, k));
+            right_fields.push(Type::I64);
+        }
+        let left = tuple(&left_fields);
+        let right = tuple(&right_fields);
+
+        UNIFY_WAKE_STEPS.set(0);
+        let result = table.unify_use_normalizing(left, right, at(100), |_| None);
+        assert!(result.is_err());
+        // 21 defer registrations + 1 step to move `parent`'s 1-key set into `child`'s 20-key set.
+        assert_eq!(UNIFY_WAKE_STEPS.get(), child_keys + 2);
+    }
+
+    #[test]
+    fn unify_pairs_should_reject_failed_bind_immediately_when_not_open_assoc() {
+        // GIVEN a failed `bind` on a non-`Assoc` open type ahead of a second conflict
+        // WHEN `unify_use_normalizing` runs with the variable on the left and on the right
+        // THEN each call fails immediately on the first pair instead of deferring it
+        let pair_id = tir::StructId(0);
+        let pair = |a, b| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[a, b])));
+
+        let mut left_table = Table::default();
+        let int1 = left_table.fresh(Kind::Int, at(0));
+        let int2 = left_table.fresh(Kind::Int, at(1));
+        let any_elem = left_table.fresh(Kind::Any, at(2));
+        let open_arr = Type::array(any_elem);
+        let TypeKind::Infer(int1_var) = int1.kind() else {
+            panic!("expected infer var");
+        };
+        let err = left_table
+            .unify_use_normalizing(
+                pair(int2, int1),
+                pair(Type::STRING, open_arr),
+                at(10),
+                |_| None,
+            )
+            .expect_err("`?int = [?any]` should fail immediately");
+        assert_eq!(err.map(|c| (c.var, c.ty)), Some((int1_var, open_arr)));
+
+        let mut right_table = Table::default();
+        let r_int1 = right_table.fresh(Kind::Int, at(20));
+        let r_int2 = right_table.fresh(Kind::Int, at(21));
+        let r_any_elem = right_table.fresh(Kind::Any, at(22));
+        let r_open_arr = Type::array(r_any_elem);
+        let TypeKind::Infer(r_int1_var) = r_int1.kind() else {
+            panic!("expected infer var");
+        };
+        let err = right_table
+            .unify_use_normalizing(
+                pair(Type::STRING, r_open_arr),
+                pair(r_int2, r_int1),
+                at(30),
+                |_| None,
+            )
+            .expect_err("`[?any] = ?int` should fail immediately");
+        assert_eq!(err.map(|c| (c.var, c.ty)), Some((r_int1_var, r_open_arr)));
+    }
 }
