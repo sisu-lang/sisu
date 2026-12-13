@@ -205,6 +205,56 @@ class ProgramSeeds(unittest.TestCase):
             self.assertEqual(len(lines), 2, lines)
             self.assertTrue(lines[1].endswith(" 128 128"), lines[1])
 
+    def test_program_target_should_append_llvm_bin_only_when_ld_lld_exists(self) -> None:
+        """GIVEN a repo with or without an executable `.llvm/23/bin/ld.lld`.
+
+        WHEN `scripts/fuzz.sh --target program` runs `cargo fuzz run`
+        THEN `PATH` ends with `<repo>/.llvm/23/bin` only when `ld.lld` exists.
+        """
+        path_cargo = (
+            "#!/usr/bin/env bash\n"
+            'if [[ $1 == fuzz && $2 == run ]]; then printf "%s\\n" "$PATH" >"$FAKE_PATH_OUT"; fi\n'
+            '[[ $1 == fuzz && $2 == --version ]] && echo "cargo-fuzz 0.0.0"\n'
+            "exit 0\n"
+        )
+        inherited = [p for p in ENV["PATH"].split(os.pathsep) if not p.endswith("/.llvm/23/bin")]
+        for has_lld in (True, False):
+            with self.subTest(has_lld=has_lld), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                scripts = repo / "scripts"
+                scripts.mkdir()
+                for name in ("fuzz.sh", "fuzz_seeds.py"):
+                    shutil.copy(SCRIPT.parent / name, scripts)
+                (repo / "fuzz").mkdir(parents=True)
+                bin_dir = repo / "bin"
+                write_executable(bin_dir, "cargo", path_cargo)
+                if has_lld:
+                    write_executable(repo / ".llvm" / "23" / "bin", "ld.lld", "#!/bin/sh\nexit 0\n")
+                git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+                subprocess.run([*git, "init", "-q"], check=True, env=ENV)
+                subprocess.run(
+                    [*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True, env=ENV
+                )
+                base_path = os.pathsep.join([str(bin_dir), *inherited])
+                path_out = repo / "path.txt"
+                env = dict(ENV, PATH=base_path, FAKE_PATH_OUT=str(path_out))
+                run = subprocess.run(
+                    ["bash", "scripts/fuzz.sh", "--target", "program", "1"],
+                    cwd=repo,
+                    capture_output=True,
+                    env=env,
+                    timeout=60,
+                    check=False,
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+                captured_path = path_out.read_text(encoding="utf-8").strip()
+                expected = (
+                    f"{base_path}:{repo.resolve() / '.llvm' / '23' / 'bin'}"
+                    if has_lld
+                    else base_path
+                )
+                self.assertEqual(captured_path, expected)
+
 
 # The fake tools of the gap check. Each writes to $FAKE_LOG what it saw, so that a test can tell
 # a run that stopped at a tool from one that never reached it. $FAKE_FAIL names the step to fail:

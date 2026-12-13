@@ -23,7 +23,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -646,6 +646,38 @@ fn checked(name: &str, source: &str) -> Result<Program, Failure> {
     Ok(program)
 }
 
+/// Returns `"lld"` on Linux when `lld` passes the linker probe, or `None`.
+const fn select_linker(is_linux: bool, lld_works: bool) -> Option<&'static str> {
+    if is_linux && lld_works {
+        Some("lld")
+    } else {
+        None
+    }
+}
+
+/// Probes `lld` once per process and returns the linker flag value for `builds`.
+fn preferred_linker() -> Option<&'static str> {
+    static LINKER: OnceLock<Option<&'static str>> = OnceLock::new();
+    *LINKER.get_or_init(|| {
+        select_linker(
+            cfg!(target_os = "linux"),
+            crate::link::probe_linker(Some("lld")).is_ok(),
+        )
+    })
+}
+
+/// Copies `backend` with its `linker` field set to `linker`.
+fn backend_with_linker(backend: &Backend, linker: Option<&str>) -> Backend {
+    Backend {
+        level: backend.level,
+        rc_checks: backend.rc_checks,
+        linker: linker.map(str::to_owned),
+        allocator: backend.allocator,
+        sanitize: backend.sanitize,
+        units: backend.units,
+    }
+}
+
 /// Builds `program`, checked from `source`, four ways into `dir`, and runs each build with
 /// `stdin` for at most `limit`.
 fn builds(
@@ -659,7 +691,8 @@ fn builds(
 ) -> [Run; 4] {
     std::array::from_fn(|i| {
         let exe = dir.join(format!("{name}-{i}"));
-        build(name, source, program, &BUILDS[i].1, runtime, &exe);
+        let backend = backend_with_linker(&BUILDS[i].1, preferred_linker());
+        build(name, source, program, &backend, runtime, &exe);
         run(&exe, stdin, dir, limit)
     })
 }
@@ -1006,12 +1039,11 @@ mod tests {
 
     use super::dbg_location;
     use super::{
-        Answer, BUILDS, Exit, FORCE, FORCED_ORDER_ERROR, Force, Known, LIMIT, Property, Run, build,
-        builds, checked, control_of, error_starts, is_marked, judge, judge_bounds, judge_builds,
-        judge_edit, judge_join_order, judge_known, judge_marked, judge_mistakes, judge_pair,
-        judge_source, program, program_in, run,
+        Answer, BUILDS, Exit, FORCE, FORCED_ORDER_ERROR, Force, Known, LIMIT, OptLevel, Property,
+        Run, backend_with_linker, build, builds, checked, control_of, error_starts, is_marked,
+        judge, judge_bounds, judge_builds, judge_edit, judge_join_order, judge_known, judge_marked,
+        judge_mistakes, judge_pair, judge_source, program, program_in, run, select_linker,
     };
-    use crate::Allocator;
     use crate::diagnostic::Severity;
     use crate::fresh_names;
     use crate::generate::coverage::FUZZ_SEEDS;
@@ -1020,6 +1052,7 @@ mod tests {
         BoundSite, Generated, Kind, MAIN_ARGS_GATE, Mistake, coverage, generate,
     };
     use crate::link::test_runtime;
+    use crate::{Allocator, Backend, Sanitizer};
 
     /// A directory of the test's own, removed when dropped.
     struct Scratch(PathBuf);
@@ -3429,5 +3462,34 @@ mod tests {
         let mut changed = g.program.clone();
         changed.replace_range(m.at.clone(), &m.by);
         assert_eq!(dump_file(&scratch.0, "broken.sisu"), changed);
+    }
+
+    #[test]
+    fn select_linker_should_use_lld_only_on_linux_when_probe_succeeds() {
+        assert_eq!(select_linker(true, true), Some("lld"));
+        assert_eq!(select_linker(true, false), None);
+        assert_eq!(select_linker(false, true), None);
+        assert_eq!(select_linker(false, false), None);
+    }
+
+    #[test]
+    fn backend_with_linker_should_override_only_the_linker_field() {
+        let base = Backend {
+            level: OptLevel::O2,
+            rc_checks: true,
+            linker: Some("bfd".to_owned()),
+            allocator: Some(Allocator::System),
+            sanitize: Some(Sanitizer::Address),
+            units: Some(4),
+        };
+        for expected in [Some("lld"), None] {
+            let updated = backend_with_linker(&base, expected);
+            assert_eq!(updated.linker.as_deref(), expected);
+            assert!(matches!(updated.level, OptLevel::O2));
+            assert!(updated.rc_checks);
+            assert!(matches!(updated.allocator, Some(Allocator::System)));
+            assert!(matches!(updated.sanitize, Some(Sanitizer::Address)));
+            assert_eq!(updated.units, Some(4));
+        }
     }
 }

@@ -586,7 +586,8 @@ the optional `rc-calls.allow` file in `scripts/` has no line for it, `make
 rc-calls` exits with code 1. Each line of that file is a leak fix with its
 Valgrind case: `program`, `function`, and `helper`, separated by tabs. Run
 `make bounds-report` to count surviving `sisu_panic_bounds` calls in `-O2` IR
-across the benchmarks and `selfhost/lexer.sisu`.
+across the benchmarks and `selfhost/lexer.sisu`. For each non-zero program, it
+lists counts by function and source location.
 
 `make footprint` checks stripped binary size, peak resident set size (RSS), and
 `hello` startup instructions against `scripts/footprint-baseline.json`. It
@@ -620,9 +621,9 @@ Then it runs four scripts:
    build succeeds.
 4. `scripts/rc-calls.sh --bounds target/release/sisu` counts surviving
    `sisu_panic_bounds` calls in `-O2` IR for the benchmark programs and
-   `selfhost/lexer.sisu`. This report is informational, and the step never
-   fails on a count. It runs after the footprint step whenever the build
-   succeeds.
+   `selfhost/lexer.sisu`. It groups non-zero counts by function and source
+   location. This report is informational, and the step never fails on a count.
+   It runs after the footprint step whenever the build succeeds.
 
 The job fails when a check fails or when a footprint metric exceeds its limit.
 It also fails when a stage is superlinear without a `KNOWN` row in
@@ -799,10 +800,11 @@ must pass eight properties. Each one has the name of its check:
 1. The clean check. It checks clean. Warnings are allowed.
 2. The verify check. Its mir builds and certifies, and LLVM verifies its module,
    without and with `--rc-checks`.
-3. The exit check. Its O0, `-O2` and `--rc-checks` builds each run and exit 0 or
-   101, never by a signal or past 10 s. They agree on stdout, stderr and exit
-   code. The `--rc-checks` build reports no count fault, and no leak when it
-   exits 0: a panic exits at once, before the leak check.
+3. The exit check. It runs four builds: O0, `-O2` (one codegen unit),
+   `--rc-checks` and `-O2 --codegen-units 4`. Each build exits 0 or 101, never
+   by a signal or past 10 s. They agree on stdout, stderr and exit code. The
+   `--rc-checks` build reports no count fault, and no leak when it exits 0: a
+   panic exits at once, before the leak check.
 4. The rewrite check. The rewritten copy runs as the program does. Panic
    locations and the `<file>:<line>:<col>: ` that starts each `dbg` line are
    left out of the comparison; the text and the value of a `dbg` line are
@@ -940,6 +942,11 @@ than a 32-core machine. Before `-len_control=0`, when the programs were
 smaller, the rate was about 2 a second per core when busy and 5 on an idle
 core, where one input took about 0.2 s on one thread, nine tenths of it
 linking.
+
+On Linux, `fuzz_program` passes `-fuse-ld=lld` to `cc` when the `lld` probe
+succeeds, and uses `cc`'s default linker when the probe fails. For `program`,
+`scripts/fuzz.sh` appends `.llvm/23/bin` to `PATH` when `ld.lld` is executable
+there.
 
 A replay prints the failure to stderr: the failed check as
 `<check>: <what disagreed>`, such as `the exit check: ...`, or `compiler panic`.

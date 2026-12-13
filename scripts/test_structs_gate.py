@@ -12,12 +12,12 @@ for the executable, the mode and the size. No test starts a real compiler or val
 import contextlib
 import io
 import os
+import re
 import stat
 import tempfile
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
-from typing import override
 from unittest import mock
 
 import structs_gate as sg
@@ -25,6 +25,8 @@ import structs_gate as sg
 # The counts of a program: {"name mode": (count at 1x, count at 4x)}. The name is
 # `<program>-<version>`, and the mode is `-` for a program that has none.
 Counts = dict[str, tuple[int, int]]
+# The standard output bytes of a run: {(name, mode, size): bytes}.
+Outputs = dict[tuple[str, str, str], bytes]
 
 
 def script(path: Path, text: str) -> None:
@@ -40,10 +42,14 @@ def count_lines(counts: Counts) -> Iterator[str]:
         yield f"{name} {mode} 1x {one}\n{name} {mode} 4x {four}\n"
 
 
-def stubs(tmp: Path, counts: Counts) -> str:
+def stubs(tmp: Path, counts: Counts, outputs: Outputs | None = None) -> str:
     """Write the stub `sisu` and `valgrind` in `tmp/bin`, and return that PATH."""
     bin_dir = tmp / "bin"
     bin_dir.mkdir()
+    out_data = tmp / "out_data"
+    out_data.mkdir()
+    for (name, mode, size), payload in (outputs or {}).items():
+        (out_data / f"{name}_{mode}_{size}").write_bytes(payload)
     log = tmp / "log"
     table = tmp / "counts.txt"
     table.write_text("".join(count_lines(counts)))
@@ -64,6 +70,8 @@ def stubs(tmp: Path, counts: Counts) -> str:
         'name="${3##*/}"; mode="${4:--}"\n'
         "read -r size\n"
         f'n=$(/usr/bin/awk -v k="$name $mode $size" \'$1 " " $2 " " $3 == k {{ print $4 }}\' {table})\n'
+        f'out_file="{out_data}/${{name}}_${{mode}}_${{size}}"\n'
+        '[ ! -f "$out_file" ] || /bin/cat "$out_file"\n'
         # A key with no count is a run that ends with exit code 0 and no `Collected` line.
         '[ -z "$n" ] || echo "==1== Collected : $n" >&2\n',
     )
@@ -71,23 +79,28 @@ def stubs(tmp: Path, counts: Counts) -> str:
 
 
 class GateTest(unittest.TestCase):
-    @override
-    def setUp(self) -> None:
+    tmp: Path
+
+    def run_gate(
+        self,
+        program: str,
+        counts: Counts,
+        *argv: str,
+        outputs: Outputs | None = None,
+    ) -> tuple[int, str, str]:
+        """Run `main` on one fake program; return the exit code, standard output and error."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        self.bench = self.tmp / "bench"
-        self.out = self.tmp / "out"
-
-    def run_gate(self, program: str, counts: Counts, *argv: str) -> tuple[int, str, str]:
-        """Run `main` on one fake program; return the exit code, standard output and error."""
-        directory = self.bench / program
+        bench = self.tmp / "bench"
+        out_dir = self.tmp / "out"
+        directory = bench / program
         directory.mkdir(parents=True)
         for name in ("struct.sisu", "class.sisu"):
             (directory / name).write_text("fn main() {}\n")
         (directory / "input-1x.txt").write_text("1x\n")
         (directory / "input-4x.txt").write_text("4x\n")
-        path = stubs(self.tmp, counts)
+        path = stubs(self.tmp, counts, outputs)
         out, err = io.StringIO(), io.StringIO()
         with (
             mock.patch.dict(os.environ, {"PATH": path}),
@@ -99,11 +112,11 @@ class GateTest(unittest.TestCase):
                     "--programs",
                     program,
                     "--bench",
-                    str(self.bench),
+                    str(bench),
                     "--sisu",
                     f"{path}/sisu",
                     "--out",
-                    str(self.out),
+                    str(out_dir),
                     *argv,
                 ]
             )
@@ -289,6 +302,80 @@ class GateTest(unittest.TestCase):
         """
         found = {p.name for p in sg.BENCH.iterdir() if p.is_dir()}
         self.assertEqual(found, set(sg.PROGRAMS))
+
+    def test_gate_should_pass_when_class_and_struct_stdout_match(self) -> None:
+        """GIVEN class and struct runs that print identical non-empty stdout at 1x and 4x
+        WHEN `scripts/structs_gate.py` runs them
+        THEN the exit code is 0 and the struct row says pass
+        """
+        counts = {"tree-class": (100, 400), "tree-struct": (100, 400)}
+        outputs = {
+            ("tree-class", "-", "1x"): b"one\n",
+            ("tree-struct", "-", "1x"): b"one\n",
+            ("tree-class", "-", "4x"): b"four\n",
+            ("tree-struct", "-", "4x"): b"four\n",
+        }
+        code, out, err = self.run_gate("tree", counts, outputs=outputs)
+        self.assertEqual((code, err), (0, ""))
+        self.assertRegex(out, r"tree\s+struct\s+100\s+400\s+4\.00\s+pass")
+
+    def test_gate_should_fail_when_stdout_differs_at_1x_or_4x(self) -> None:
+        """GIVEN class and struct runs with passing instruction ratios whose stdout differs
+        WHEN `scripts/structs_gate.py` runs them
+        THEN the exit code is 1 and the struct row reports the differing size
+        """
+        counts = {"tree-class": (100, 400), "tree-struct": (100, 400)}
+        cases: list[tuple[str, Outputs]] = [
+            (
+                "1x",
+                {
+                    ("tree-class", "-", "1x"): b"one-a\n",
+                    ("tree-struct", "-", "1x"): b"one-b\n",
+                    ("tree-class", "-", "4x"): b"four\n",
+                    ("tree-struct", "-", "4x"): b"four\n",
+                },
+            ),
+            (
+                "4x",
+                {
+                    ("tree-class", "-", "1x"): b"one\n",
+                    ("tree-struct", "-", "1x"): b"one\n",
+                    ("tree-class", "-", "4x"): b"four-a\n",
+                    ("tree-struct", "-", "4x"): b"four-b\n",
+                },
+            ),
+        ]
+        for size, outputs in cases:
+            with self.subTest(size=size):
+                code, out, _ = self.run_gate("tree", counts, outputs=outputs)
+                self.assertEqual(code, 1)
+                self.assertRegex(out, rf"tree\s+struct\s+.*FAIL: .*stdout differs at {size}")
+
+    def test_gate_should_fail_when_parser_stdout_differs_in_either_mode(self) -> None:
+        """GIVEN parser runs whose stdout differs only after 70,000 identical bytes
+        WHEN `scripts/structs_gate.py` runs them
+        THEN the exit code is 1 and the struct row reports the differing size and mode
+        """
+        counts = {
+            "parser-class dump": (150, 600),
+            "parser-class lex": (100, 400),
+            "parser-struct dump": (150, 600),
+            "parser-struct lex": (100, 400),
+        }
+        prefix = b"a" * 70_000
+        for size, mode in (("1x", "dump"), ("1x", "lex"), ("4x", "dump")):
+            label = f"{size} ({mode})"
+            outputs: Outputs = {
+                ("parser-class", mode, size): prefix + b"x",
+                ("parser-struct", mode, size): prefix + b"y",
+            }
+            with self.subTest(label=label):
+                code, out, _ = self.run_gate("parser", counts, outputs=outputs)
+                self.assertEqual(code, 1)
+                self.assertRegex(
+                    out,
+                    rf"parser\s+struct\s+.*FAIL: .*stdout differs at {re.escape(label)}",
+                )
 
 
 if __name__ == "__main__":

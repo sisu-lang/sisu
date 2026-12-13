@@ -2,7 +2,7 @@
 # Fuzzes the compiler with cargo-fuzz. front_end (fuzz/fuzz_targets/front_end.rs) runs the front
 # end on every input, and codegen on each input that checks clean. program
 # (fuzz/fuzz_targets/program.rs) turns each input into a well-typed program, builds and runs it
-# three ways with its rewritten copy, and judges the runs (ADR 0033).
+# four ways with its rewritten copy, and judges the runs (ADR 0033).
 # Every libFuzzer flag lives here, so CI never repeats one.
 #   scripts/fuzz.sh [--target <target>] [seconds]   fuzz for <seconds>, 1800 by default
 #   scripts/fuzz.sh [--target <target>] --replay <input>   run one input.
@@ -91,6 +91,10 @@ export RUST_BACKTRACE=1
 if [[ $target == program ]]; then
     cargo build --release -p sisu-runtime-mimalloc || exit 2
     export SISU_RUNTIME=$PWD/target/release/libsisu_runtime_mimalloc.a
+    # Append so `.llvm/23/bin/clang` and `llvm-config` do not shadow system tools.
+    if [[ -x $PWD/.llvm/23/bin/ld.lld ]]; then
+        export PATH="$PATH:$PWD/.llvm/23/bin"
+    fi
 fi
 # How many crashes are replayed, each for at most replay_seconds (set per target above, past
 # libFuzzer's own -timeout, for the program's start-up): a regression can leave one crash- per
