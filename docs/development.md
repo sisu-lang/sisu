@@ -942,6 +942,11 @@ smaller, the rate was about 2 a second per core when busy and 5 on an idle
 core, where one input took about 0.2 s on one thread, nine tenths of it
 linking.
 
+On Linux, `fuzz_program` passes `-fuse-ld=lld` to `cc` when the `lld` probe
+succeeds, and uses `cc`'s default linker when the probe fails. For `program`,
+`scripts/fuzz.sh` appends `.llvm/23/bin` to `PATH` when `ld.lld` is executable
+there.
+
 A replay prints the failure to stderr: the failed check as
 `<check>: <what disagreed>`, such as `the exit check: ...`, or `compiler panic`.
 Then come the program, the rewritten copy and the standard input, each under a
