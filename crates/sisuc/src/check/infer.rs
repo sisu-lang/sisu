@@ -7866,10 +7866,12 @@ mod tests {
             Type::STRING,
             Type::BOOL,
         ]);
+        let sibling_hits = Cell::new(0usize);
         let norm_sibling = |ty: Type| {
             if ty == assoc1(a_ty) {
                 Some(pair(Type::I64, Type::I64))
             } else if ty == assoc0(pair(boxed(Type::I64), boxed(Type::I64))) {
+                sibling_hits.set(sibling_hits.get() + 1);
                 Some(Type::STRING)
             } else if ty == assoc0(pair(boxed(Type::I64), Type::I64)) {
                 Some(Type::BOOL)
@@ -7884,6 +7886,8 @@ mod tests {
         );
         assert_eq!(table.resolve(shared), Type::I64);
         assert_eq!(table.resolve(other), Type::I64);
+        // Phase 1 must close `Pair` directly without falling back to Phase 2.
+        assert_eq!(sibling_hits.get(), 1);
 
         // Union duplicate-child decrement: `Pair<?x, ?y>.Item` with `?x == ?y`, then `?y = i64`.
         let mut table = Table::default();
@@ -7892,10 +7896,12 @@ mod tests {
         let gate = table.fresh(Kind::Any, at(32));
         let left = tuple(&[gate, u_lhs, assoc1(gate), assoc0(pair(u_lhs, u_rhs))]);
         let right = tuple(&[a_ty, u_rhs, boxed(u_rhs), Type::STRING]);
+        let union_hits = Cell::new(0usize);
         let norm_union_dup = |ty: Type| {
             if ty == assoc1(a_ty) {
                 Some(boxed(Type::I64))
             } else if ty == assoc0(pair(Type::I64, Type::I64)) {
+                union_hits.set(union_hits.get() + 1);
                 Some(Type::STRING)
             } else {
                 None
@@ -7907,6 +7913,7 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(table.resolve(u_lhs), Type::I64);
+        assert_eq!(union_hits.get(), 1);
     }
 
     #[test]
