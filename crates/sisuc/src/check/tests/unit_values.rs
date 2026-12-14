@@ -1966,8 +1966,8 @@ fn some_of_an_if_without_else_should_report_no_value() {
         (
             "member join settled coalesce inside Some",
             "",
-            "let _a = [Some(o ?? if c { g() }), None]",
-            at_c(),
+            "let _a = [Some(if c { o ?? if d { g() } } else { g() }), None]",
+            at_d(),
         ),
         (
             "member join loop inside Some",
@@ -2387,6 +2387,7 @@ fn valueless_should_ignore_written_match_with_unit_type() {
 fn some_and_array_unit_controls_should_keep_existing_behavior() {
     let at_c = || vec![(Code::NoValue, "if c")];
     let at_d = || vec![(Code::NoValue, "if d")];
+    let at_if_let = || vec![(Code::NoValue, "if let")];
     let rows: Vec<SomeDbgRow<'_>> = vec![
         (
             "Some of unit call, unchanged",
@@ -2483,6 +2484,54 @@ fn some_and_array_unit_controls_should_keep_existing_behavior() {
             "",
             "let _y: i64? = Some(if c { g() })",
             at_c(),
+        ),
+        (
+            "nested open array settles to valueless if, unchanged",
+            "",
+            "let _a = [[if c { if d { 1 } } else { g() }], [g()]]",
+            at_d(),
+        ),
+        (
+            "nested open array fill settles to valueless if, unchanged",
+            "",
+            "let _a = [[if c { if d { 1 } } else { g() }; 2], [g(); 2]]",
+            at_d(),
+        ),
+        (
+            "settled array with valueless if branch, unchanged",
+            "",
+            "let _a = [if c { if d { 1 } } else { g() }]",
+            at_d(),
+        ),
+        (
+            "settled array with valueless enum if let branch, unchanged",
+            "",
+            "let _a = [if c { if let E.A = e { 1 } } else { g() }]",
+            at_if_let(),
+        ),
+        (
+            "settled array with valueless optional if let branch, unchanged",
+            "",
+            "let _a = [if c { if let _x = o { 1 } } else { g() }]",
+            at_if_let(),
+        ),
+        (
+            "generic pair_opt with valid Option.Some if-else, unchanged",
+            "",
+            "let _a = pair_opt(Option.Some(if c { g() } else { g() }), g())",
+            vec![],
+        ),
+        (
+            "generic pair_opt with user Some method on unit if, unchanged",
+            "struct W {\n    _n: i64\n    fn Some(self, _x: unit) -> unit? { None }\n}",
+            "let w = W(_n: 0); let _a = pair_opt(w.Some(if c { g() }), g())",
+            vec![],
+        ),
+        (
+            "member join settled generic call inside Some, unchanged",
+            "",
+            "let _a = [Some(id(g())), None]",
+            vec![],
         ),
     ];
     some_dbg_rows(&rows);
