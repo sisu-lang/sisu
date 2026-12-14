@@ -1841,9 +1841,11 @@ impl<'src> Checker<'src> {
         if !table.is_empty() {
             let written = result.write_back_all(&mut table);
             let mut unsettled = written.unsettled;
-            unsettled.extend(table.drain_unsettled_locals());
-            unsettled.sort_by_key(|u| (u.origin.start(), u.origin.end()));
-            unsettled.dedup_by_key(|u| u.origin);
+            let drained = table.drain_unsettled_locals();
+            if !drained.is_empty() {
+                unsettled.extend(drained);
+                infer::dedup_unsettled(&mut unsettled);
+            }
             for item in unsettled {
                 let _reported = self.report_unsettled(item);
             }

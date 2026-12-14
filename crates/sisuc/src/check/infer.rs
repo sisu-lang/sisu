@@ -537,8 +537,10 @@ enum Undo {
         root: u32,
         was: Option<LiteralOrigin>,
     },
-    /// Appends one entry to `Table::pending_literal_origins`.
-    PendingLiteralOrigin,
+    /// Appends one entry to `Table::pending_local_origins` or `Table::pending_non_local_origins`.
+    PendingLiteralOrigin {
+        local: bool,
+    },
 }
 
 /// A mark in the undo log and in the queue of ready checks.
@@ -582,9 +584,12 @@ pub(super) struct Table {
     local_marked: FxHashMap<Type, LocalMark>,
     /// Deferred `(ty, owner)` propagations skipped when `local_marked` already held `Owned`.
     pending_owners: Vec<(Type, LocalOwner)>,
-    /// Deferred `(ty, origin)` propagations recorded when a literal-backed root binds to a type
-    /// that holds inference variables.
-    pending_literal_origins: Vec<(Type, LiteralOrigin)>,
+    /// Deferred `(ty, origin)` propagations whose targets hold only local open variables, flushed
+    /// at function end.
+    pending_local_origins: Vec<(Type, LiteralOrigin)>,
+    /// Deferred `(ty, origin)` propagations whose targets hold at least one non-local open
+    /// variable, flushed by `unsettled_non_local`.
+    pending_non_local_origins: Vec<(Type, LiteralOrigin)>,
     /// Roots touched in active close segments, truncated by `close_held` or carried by `break`.
     touched: Vec<u32>,
     /// The types that `rebuild` made, one memo for each `Open`. Thus a walk at each level of a
@@ -1554,8 +1559,12 @@ impl Table {
                 Undo::LiteralOrigin { root, was } => {
                     self.slots[root as usize].literal_origin = was;
                 }
-                Undo::PendingLiteralOrigin => {
-                    self.pending_literal_origins.pop();
+                Undo::PendingLiteralOrigin { local } => {
+                    if local {
+                        self.pending_local_origins.pop();
+                    } else {
+                        self.pending_non_local_origins.pop();
+                    }
                 }
             }
         }
@@ -1674,12 +1683,11 @@ impl Table {
                 && !known.poisoned
                 && !known.reported
             {
-                found.push(self.unsettled_entry(root));
+                found.push(self.unsettled_entry(root, true));
                 self.poison_root(root);
             }
         }
-        found.sort_by_key(|u| (u.origin.start(), u.origin.end()));
-        found.dedup_by_key(|u| u.origin);
+        dedup_unsettled(&mut found);
         found
     }
 
@@ -1689,18 +1697,18 @@ impl Table {
             let known = self.sets.root(root);
             let skip = skip_local && known.of_local;
             if known.kind == Kind::Any && !known.poisoned && !known.reported && !skip {
-                found.push(self.unsettled_entry(root));
+                found.push(self.unsettled_entry(root, !skip_local));
                 self.poison_root(root);
             }
         }
-        found.sort_by_key(|u| (u.origin.start(), u.origin.end()));
-        found.dedup_by_key(|u| u.origin);
+        dedup_unsettled(&mut found);
         found
     }
 
     /// Builds the `Unsettled` entry for `root`, preferring its earliest source literal origin.
-    fn unsettled_entry(&mut self, root: u32) -> Unsettled {
-        if let Some(lit) = self.literal_origin(root) {
+    fn unsettled_entry(&mut self, root: u32, include_local: bool) -> Unsettled {
+        self.flush_pending_literal_origins(include_local);
+        if let Some(lit) = self.slots[self.find(root) as usize].literal_origin {
             Unsettled {
                 origin: lit.span,
                 literal: Some(lit.literal),
@@ -1846,30 +1854,41 @@ impl Table {
     }
 
     /// Updates `root`'s earliest literal origin when `origin` starts earlier in the source.
-    fn set_literal_origin(&mut self, root: u32, origin: LiteralOrigin) {
+    /// Returns `true` when `root` changed.
+    fn set_literal_origin(&mut self, root: u32, origin: LiteralOrigin) -> bool {
         let slot = &mut self.slots[root as usize];
         if slot
             .literal_origin
             .is_some_and(|existing| existing.span.start() <= origin.span.start())
         {
-            return;
+            return false;
         }
         let was = slot.literal_origin;
         slot.literal_origin = Some(origin);
         self.record(Undo::LiteralOrigin { root, was });
+        true
     }
 
     /// Propagates deferred `(ty, origin)` pairs in ascending source order so every reachable root
     /// holds the earliest literal origin while visiting each type at most once.
-    fn flush_pending_literal_origins(&mut self) {
-        if self.pending_literal_origins.is_empty() {
+    fn flush_pending_literal_origins(&mut self, include_local: bool) {
+        if self.pending_non_local_origins.is_empty()
+            && (!include_local || self.pending_local_origins.is_empty())
+        {
             return;
         }
-        let pending = if self.open.get() == 0 {
-            std::mem::take(&mut self.pending_literal_origins)
+        let mut pending = if self.open.get() == 0 {
+            std::mem::take(&mut self.pending_non_local_origins)
         } else {
-            self.pending_literal_origins.clone()
+            self.pending_non_local_origins.clone()
         };
+        if include_local {
+            if self.open.get() == 0 {
+                pending.append(&mut self.pending_local_origins);
+            } else {
+                pending.extend_from_slice(&self.pending_local_origins);
+            }
+        }
         let mut earliest: FxHashMap<Type, LiteralOrigin> = FxHashMap::default();
         for (ty, origin) in pending {
             earliest
@@ -1891,13 +1910,19 @@ impl Table {
                 if !cur.holds_infer() || !visited.insert(cur) {
                     continue;
                 }
+                if !include_local && !self.holds_non_local(cur) {
+                    self.pending_local_origins.push((cur, origin));
+                    self.record(Undo::PendingLiteralOrigin { local: true });
+                    continue;
+                }
                 #[cfg(test)]
                 LITERAL_ORIGIN_FLUSH_STEPS.set(LITERAL_ORIGIN_FLUSH_STEPS.get() + 1);
                 match cur.kind() {
                     TypeKind::Infer(id) => {
                         let root = self.find(id.0);
-                        self.set_literal_origin(root, origin);
-                        if let Some(bound) = self.sets.root(root).bound {
+                        if self.set_literal_origin(root, origin)
+                            && let Some(bound) = self.sets.root(root).bound
+                        {
                             stack.push(bound);
                         }
                     }
@@ -1925,8 +1950,10 @@ impl Table {
     }
 
     /// The earliest literal origin of `root`, if any.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub(super) fn literal_origin(&mut self, root: u32) -> Option<LiteralOrigin> {
-        self.flush_pending_literal_origins();
+        self.flush_pending_literal_origins(true);
         self.slots[self.find(root) as usize].literal_origin
     }
 
@@ -1978,7 +2005,7 @@ impl Table {
             | TypeKind::Any(..)
             | TypeKind::Param(..)
             | TypeKind::Assoc(..) => {
-                self.flush_pending_literal_origins();
+                self.flush_pending_literal_origins(self.holds_local(ty));
                 self.open_roots(ty)
                     .into_iter()
                     .filter_map(|root| self.slots[root as usize].literal_origin)
@@ -2492,7 +2519,7 @@ impl Table {
                 | Undo::EarliestLiteral { .. }
                 | Undo::PendingOwner
                 | Undo::LiteralOrigin { .. }
-                | Undo::PendingLiteralOrigin => {}
+                | Undo::PendingLiteralOrigin { .. } => {}
             }
         }
         let mut ready_keys = FxHashSet::default();
@@ -2863,16 +2890,21 @@ impl Table {
             Kind::Int | Kind::Integer | Kind::Any => {}
         }
         self.bind_raw(root, ty);
-        if ty.holds_infer()
-            && let Some(origin) = self.slots[root as usize].literal_origin
-        {
-            self.pending_literal_origins.push((ty, origin));
-            self.record(Undo::PendingLiteralOrigin);
-        }
         self.set_bound_use(root, at);
         if known.of_local {
             let owner = self.slots[root as usize].owner;
             self.mark_local_in(ty, owner, owner.map(|_| at));
+        }
+        if ty.holds_infer()
+            && let Some(origin) = self.slots[root as usize].literal_origin
+        {
+            let local = known.of_local || !self.holds_non_local(ty);
+            if local {
+                self.pending_local_origins.push((ty, origin));
+            } else {
+                self.pending_non_local_origins.push((ty, origin));
+            }
+            self.record(Undo::PendingLiteralOrigin { local });
         }
         if known.reported && ty.holds_infer() {
             self.mark_reported(ty);
@@ -3639,7 +3671,7 @@ impl Written {
                         },
                     );
                     if !known.poisoned && !known.reported {
-                        self.unsettled.push(table.unsettled_entry(root));
+                        self.unsettled.push(table.unsettled_entry(root, true));
                     }
                 }
             }
@@ -3660,12 +3692,18 @@ impl Written {
         let mut written = Written::default();
         walk(&mut |ty| written.settle(table, *ty));
         walk(&mut |ty| written.put(table, ty));
-        written
-            .unsettled
-            .sort_by_key(|u| (u.origin.start(), u.origin.end()));
-        written.unsettled.dedup_by_key(|u| u.origin);
+        dedup_unsettled(&mut written.unsettled);
         written
     }
+}
+
+/// Sorts unsettled entries in source order and keeps one entry per span.
+pub(super) fn dedup_unsettled(unsettled: &mut Vec<Unsettled>) {
+    if unsettled.len() <= 1 {
+        return;
+    }
+    unsettled.sort_by_key(|u| (u.origin.start(), u.origin.end()));
+    unsettled.dedup_by_key(|u| u.origin);
 }
 
 /// A checked result whose types the write-back puts in place: each open `Int` is `i64`, and each
