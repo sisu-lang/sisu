@@ -1,0 +1,12 @@
+error[E0032]: the elements of this array have different types
+  --> E0032-two-interfaces-join.sisu:19:14
+   |
+19 |     let xs = [X(), Y()]
+   |              ^---  --- `Y`
+   |               |
+   |               `X`
+   |
+   = help: the values have no shared type; each of `any A` and `any B` holds each of them
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

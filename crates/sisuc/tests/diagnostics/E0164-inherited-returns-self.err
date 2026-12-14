@@ -1,0 +1,10 @@
+error[E0164]: `Sub` cannot be used as `any Sub`: it inherits `Base`, whose `clone_it` returns `Self`
+ --> E0164-inherited-returns-self.sisu:8:13
+  |
+8 | fn f(x: any Sub) {
+  |             ^^^ used after `any` here
+  |
+  = help: use a type parameter: `T: Sub`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0164

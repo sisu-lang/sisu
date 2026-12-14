@@ -1,0 +1,13 @@
+// GIVEN a mutable variable `x` redeclared with `let` and passed as a `mut` argument
+// WHEN `sisu check` runs on `bump(mut x)`
+// THEN it reports E0169 noting that `x` is redeclared with `let`
+fn bump(mut v: i64) {
+    v += 1
+}
+fn main() {
+    let mut x = 1
+    x = 2
+    let x = 3
+    bump(mut x)
+    print(x)
+}

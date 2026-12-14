@@ -1,0 +1,11 @@
+// GIVEN an interface `Sub` that inherits `Base`, whose method `clone_it` returns `Self`
+// WHEN `sisu check` runs on a parameter of type `any Sub`
+// THEN it reports E0164 naming the inherited interface and method
+interface Base {
+    fn clone_it(self) -> Self
+}
+interface Sub: Base {}
+fn f(x: any Sub) {
+    print(1)
+}
+fn main() {}

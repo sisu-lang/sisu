@@ -5057,4 +5057,51 @@ mod tests {
             assert_eq!(lexed.diagnostics.len() + lexed.warnings.len(), 1, "{kind}");
         }
     }
+
+    #[test]
+    fn lexer_should_keep_edge_semicolons_nested_bound_colons_and_line_breaks() {
+        // `;` after a line break before `.` stays, and `;` between an item header and `{` stays.
+        let dot_semi = lex("fn main() {\n    let x = 1\n    ;.len()\n}\n").expect("lexes");
+        assert!(
+            dot_semi
+                .tokens
+                .iter()
+                .any(|t| t.kind == TokenKind::Semicolon)
+        );
+        let paren_dot_semi =
+            lex("fn main() {\n    let _ = (\n        1\n        ;.len()\n    )\n}\n")
+                .expect("lexes");
+        assert!(
+            paren_dot_semi
+                .tokens
+                .iter()
+                .any(|t| t.kind == TokenKind::Semicolon)
+        );
+        let header_semi = lex("fn main(); { }\n").expect("lexes");
+        assert!(
+            header_semi
+                .tokens
+                .iter()
+                .any(|t| t.kind == TokenKind::Semicolon)
+        );
+        let item_expr_semi = lex("fn main(); 1\n").expect("lexes");
+        assert!(
+            item_expr_semi
+                .tokens
+                .iter()
+                .any(|t| t.kind == TokenKind::Newline)
+        );
+
+        // Nested `:` inside type parameter bounds and `>=` on a new line after a type parameter.
+        let nested_colon = lex("fn f<T: A<B: C>>() {}\n").expect("lexes");
+        assert_eq!(nested_colon.diagnostics, []);
+        let nested_param_colon = lex("fn f<T, A<B: C>>() {}\n").expect("lexes");
+        assert_eq!(nested_param_colon.diagnostics, []);
+        let ge_break = lex("fn f<T\n>= 1>() {}\n").expect("lexes");
+        assert!(ge_break.tokens.iter().any(|t| t.kind == TokenKind::Ge));
+
+        // `else` on a new line inside `(...)` after a non-ending operator does not emit E0015.
+        let else_after_op = lex("fn main() {\n    let _ = (1 +\n    else 2)\n}\n").expect("lexes");
+        assert_eq!(else_after_op.diagnostics, []);
+    }
 }

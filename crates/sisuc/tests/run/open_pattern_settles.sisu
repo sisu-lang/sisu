@@ -1,0 +1,81 @@
+// GIVEN unannotated empty arrays whose element types are settled by `if let` and `match` patterns
+// WHEN the program runs
+// THEN each pattern settles its array type and matches the pushed value at runtime
+enum Boxed<T> {
+    Val(T)
+    Empty
+}
+type MyBox<T> = Boxed<T>
+type MyOpt<T> = T?
+
+fn main() {
+    let mut a = []
+    for step in 0..2 {
+        if step == 1 {
+            if let x = a[0] {
+                let n: i64 = x
+                print(n) // 42
+            }
+        } else {
+            a.push(Some(42))
+        }
+    }
+
+    let mut b = []
+    for step in 0..2 {
+        if step == 1 {
+            match b[0] {
+                Option.Some(v) => {
+                    let n: i64 = v
+                    print(n) // 7
+                }
+                Option.None => print(0)
+            }
+        } else {
+            b.push(Some(7))
+        }
+    }
+
+    let mut c = []
+    for step in 0..2 {
+        if step == 1 {
+            match c[0] {
+                'a'..'z' => print("lower") // lower
+                _ => print("other")
+            }
+        } else {
+            c.push('m')
+        }
+    }
+
+    let mut d = []
+    for step in 0..2 {
+        if step == 1 {
+            match d[0] {
+                MyBox.Val(v) => {
+                    let n: i64 = v
+                    print(n) // 9
+                }
+                MyBox.Empty => print(0)
+            }
+        } else {
+            d.push(Boxed.Val(9))
+            d.push(Boxed.Empty)
+        }
+    }
+
+    let mut e = []
+    for step in 0..2 {
+        if step == 1 {
+            match e[0] {
+                MyOpt.Some(v) => {
+                    let s: string = v
+                    print(s) // ok
+                }
+                MyOpt.None => print("none")
+            }
+        } else {
+            e.push(Some("ok"))
+        }
+    }
+}

@@ -1575,4 +1575,17 @@ error[E0011]: expected `=`, found end of line
         }
         assert!(len > 0);
     }
+
+    #[test]
+    fn render_should_keep_full_long_line_when_it_contains_carriage_return() {
+        let prefix = "let x = ";
+        let filler = "a".repeat(200);
+        let source = format!("{prefix}{filler}\r{filler}\n");
+        let lines = LineIndex::new(&source);
+        let d = error(Span::new(prefix.len(), prefix.len() + 4), "m");
+        assert_eq!(
+            d.render("cr.sisu", &source, &lines, false),
+            render_whole(&d, "cr.sisu", &source)
+        );
+    }
 }

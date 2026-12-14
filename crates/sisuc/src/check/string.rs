@@ -880,4 +880,14 @@ mod tests {
             assert!(!name.chars().any(|c| c != ' ' && invisible(c)), "{name}");
         }
     }
+
+    #[test]
+    fn parenthesized_should_distinguish_single_grouped_expressions() {
+        assert!(parenthesized("(a + b)"));
+        assert!(parenthesized("((a))"));
+        assert!(!parenthesized(""));
+        assert!(!parenthesized("x"));
+        assert!(!parenthesized("(a) + (b)"));
+        assert!(!parenthesized("(a"));
+    }
 }

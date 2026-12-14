@@ -1,0 +1,77 @@
+// GIVEN inherited interface methods, nested writes, optional alias constructors, and open array fills
+// WHEN the program builds and runs
+// THEN each operation produces the expected value
+interface Base {
+    fn base_val(self) -> i64
+}
+
+interface Sub: Base {}
+
+fn read_sub<T: Sub>(x: T) -> i64 {
+    x.base_val()
+}
+
+struct SubStruct: Sub {
+    v: i64
+    fn base_val(self) -> i64 {
+        self.v
+    }
+}
+
+struct Inner {
+    b: i64
+}
+
+struct Outer {
+    a: Inner
+}
+
+class Holder {
+    mut arr: [i64]
+}
+
+type Opt<T> = T?
+
+fn same<T>(a: T, b: T) -> T {
+    let _ = b
+    a
+}
+
+fn pick_index() -> i64 {
+    0
+}
+
+fn main() {
+    let sub = SubStruct(v: 22)
+    print(read_sub(sub)) // 22
+
+    let mut out = Outer(a: Inner(b: 1))
+    out.a.b = 33
+    print(out.a.b) // 33
+
+    let opt_h: Holder? = Some(Holder(arr: [1]))
+    if let h = opt_h {
+        h.arr.push(44)
+        print(h.arr.len()) // 2
+    }
+
+    let x: Opt<i64> = Opt.Some(5)
+    let y = Some<i64>(6)
+    print((x ?? 0) + (y ?? 0)) // 11
+
+    let mut nested = [[10]]
+    nested[pick_index()].push(20)
+    print(nested[0].len()) // 2
+
+    print(same({ 7 }, { 8 })) // 7
+
+    let mut fill_arr = []
+    for step in 0..2 {
+        if step == 1 {
+            let filled = [fill_arr[0]; 2]
+            print(filled.len()) // 2
+        } else {
+            fill_arr.push(9)
+        }
+    }
+}

@@ -1,0 +1,47 @@
+// GIVEN an interface with `mut` and `unit` methods and two counted structs
+// WHEN calls run through an `any` value and each struct assigns to itself
+// THEN each method updates or prints as expected
+interface Counter {
+    fn bump(self, mut total: i64, delta: i64) -> i64
+    fn log(self, label: string, extra: i64)
+}
+
+struct Tally: Counter {
+    base: i64
+    fn bump(self, mut total: i64, delta: i64) -> i64 {
+        total += self.base + delta
+        total
+    }
+    fn log(self, label: string, extra: i64) {
+        print("{label}:{self.base + extra}")
+    }
+}
+
+struct FourWords {
+    text: string
+    a: i64
+    b: i64
+    c: i64
+}
+
+struct ThreeWords {
+    text: string
+    a: i64
+    b: i64
+}
+
+fn main() {
+    let c: any Counter = Tally(base: 10)
+    let mut sum = 1
+    print(c.bump(mut sum, 5)) // 16
+    print(sum) // 16
+    c.log("now", 2) // now:12
+
+    let mut f = FourWords(text: "four", a: 1, b: 2, c: 3)
+    f = f
+    print("{f.text}:{f.a + f.b + f.c}") // four:6
+
+    let mut w = ThreeWords(text: "ok", a: 1, b: 2)
+    w = w
+    print("{w.text}:{w.a + w.b}") // ok:3
+}
