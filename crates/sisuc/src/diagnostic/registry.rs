@@ -826,7 +826,7 @@ pub(crate) enum DiagnosticKind {
     },
     /// A `return` at `at` with no value, in a function that returns a `want`.
     ReturnNeedsValue { want: String, at: Span },
-    /// A `return` with the value at `at`, in a function that returns none. `function` is that
+    /// A `return` with the value at `at`, in a function that returns `unit`. `function` is that
     /// function, when the body belongs to one.
     UnexpectedReturnValue {
         at: Span,
@@ -4984,7 +4984,7 @@ impl From<DiagnosticKind> for Diagnostic {
             } => Diagnostic::coded(
                 code,
                 at,
-                "`main` takes no parameters, or one `[string]`, and returns no value",
+                "`main` takes no parameters, or one `[string]`, and returns `unit`",
             ),
             DiagnosticKind::MainSignature {
                 at,
@@ -5370,7 +5370,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 Diagnostic::coded(code, at, format!("`return` needs a value of type `{want}`"))
             }
             DiagnosticKind::UnexpectedReturnValue { at, function } => {
-                let d = Diagnostic::coded(code, at, "this function returns no value");
+                let d = Diagnostic::coded(code, at, "this function returns `unit`");
                 match function {
                     Some(NoReturn {
                         name,

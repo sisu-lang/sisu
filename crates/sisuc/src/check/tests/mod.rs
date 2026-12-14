@@ -2881,11 +2881,11 @@ fn a_value_returned_from_a_function_with_no_return_type_should_offer_the_type() 
         ),
         row("F12", &long_names, vec![secondary_only("x")]),
         row("F13", aliases, vec![secondary_only("x")]),
-        // A function with no return type returns `unit` already: `-> unit` changes nothing.
+        // A function that returns `unit` accepts `return` of a `unit` value.
         row(
             "F16",
             "fn g() {}\nfn f() { return g() }\nfn main() {}",
-            vec![secondary_only("g()")],
+            vec![],
         ),
         // A written `-> unit`: the label points at it, and the fix replaces it.
         row(
@@ -2901,10 +2901,7 @@ fn a_value_returned_from_a_function_with_no_return_type_should_offer_the_type() 
         row(
             "F18",
             "fn g() {}\nfn f() -> unit { return g() }\nfn main() {}",
-            vec![
-                Report::new(Code::UnexpectedReturnValue, ("return ", "g()"))
-                    .secondary(&[("f() -> ", "unit")]),
-            ],
+            vec![],
         ),
         // The same through an alias of `unit`.
         row(
@@ -2918,6 +2915,125 @@ fn a_value_returned_from_a_function_with_no_return_type_should_offer_the_type() 
             ],
         ),
     ]);
+}
+
+#[test]
+fn unexpected_return_value_fix_should_omit_open_and_over_depth_types_and_default_ints() {
+    use std::fmt::Write;
+    let row = |id, src: &str, reports| FixRow {
+        id,
+        src: src.to_owned(),
+        reports,
+    };
+    let secondary_only = |value| {
+        Report::new(Code::UnexpectedReturnValue, ("return ", value)).secondary(&[("fn ", "f")])
+    };
+    // 257 `.A` steps exceed the parser's depth limit of 256 and `NAME_LIMIT`.
+    let mut deep_assoc = String::from(
+        "interface I {\n    type A: I\n    fn next(self) -> A\n}\nfn f<T: I>(x0: T) {\n",
+    );
+    for i in 1..=257 {
+        let _ = writeln!(deep_assoc, "    let x{i} = x{}.next()", i - 1);
+    }
+    deep_assoc.push_str("    return x257\n}\nfn main() {}");
+    fix_rows(&[
+        row(
+            "open None",
+            "fn f() { let x = None; return x }\nfn main() {}",
+            vec![
+                Report::new(Code::CannotInfer, ("let x = ", "None")).help(true),
+                secondary_only("x"),
+            ],
+        ),
+        row(
+            "open array",
+            "fn f() { let xs = []; return xs }\nfn main() {}",
+            vec![
+                Report::new(Code::CannotInfer, ("let xs = ", "[]")).help(true),
+                secondary_only("xs"),
+            ],
+        ),
+        row(
+            "open int",
+            "fn f() { let n = 1; return n }\nfn main() {}",
+            vec![
+                Report::new(Code::UnexpectedReturnValue, ("return ", "n"))
+                    .secondary(&[("fn ", "f")])
+                    .fix(false, 1, ("f() {", "f() -> i64 {"))
+                    .after(After::Clean),
+            ],
+        ),
+        row(
+            "open int with unit return",
+            "fn f() -> unit { let n = 1; return n }\nfn main() {}",
+            vec![
+                Report::new(Code::UnexpectedReturnValue, ("return ", "n"))
+                    .secondary(&[("f() -> ", "unit")])
+                    .fix(false, 1, ("f() -> unit {", "f() -> i64 {"))
+                    .after(After::Clean),
+            ],
+        ),
+        row(
+            "over-depth associated type",
+            &deep_assoc,
+            vec![secondary_only("x257")],
+        ),
+    ]);
+}
+
+#[test]
+fn unexpected_return_value_fix_should_keep_short_associated_types() {
+    fix_rows(&[FixRow {
+        id: "two-step associated type, unchanged",
+        src: "interface I {\n    type A: I\n    fn next(self) -> A\n}\nfn f<T: I>(x0: T) {\n    let x1 = x0.next()\n    let x2 = x1.next()\n    return x2\n}\nfn main() {}"
+            .to_owned(),
+        reports: vec![
+            Report::new(Code::UnexpectedReturnValue, ("return ", "x2"))
+                .secondary(&[("fn ", "f")])
+                .fix(false, 1, ("(x0: T) {", "(x0: T) -> T.A.A {"))
+                .after(After::Clean),
+        ],
+    }]);
+}
+
+#[test]
+fn whole_type_name_should_reject_open_hole_never_cut_and_over_limit_types() {
+    joins::with_params("interface I {\n    type A: I\n}\n", "x: i64", |c, _| {
+        let iface = (0..c.interfaces.len())
+            .find(|&i| c.interfaces[i].name.name == Symbol::intern("I"))
+            .map(tir::InterfaceId)
+            .expect("the test interface `I` should be declared");
+        let open = c.table.fresh(infer::Kind::Any, Span::new(0, 0));
+        let hole = Type::intern(TypeKind::Param(
+            Symbol::intern("_"),
+            crate::types::HOLE_INDEX,
+        ));
+        let cut = (0..140).fold(Type::I64, |inner, _| Type::array(inner));
+        let assoc_chain = |steps: usize| {
+            let mut ty = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+            for _ in 0..steps {
+                ty = Type::intern(TypeKind::Assoc(ty, iface, TypeArgs::NONE, 0));
+            }
+            ty
+        };
+        // 128 `.A` steps give length `1 + 256 = 257 > NAME_LIMIT` without cutting.
+        let over_limit = assoc_chain(128);
+        // 127 `.A` steps give length `1 + 254 = 255 <= NAME_LIMIT`.
+        let within_limit = assoc_chain(127);
+
+        assert_eq!(c.whole_type_name(open), None);
+        assert_eq!(c.whole_type_name(Type::optional(open)), None);
+        assert_eq!(c.whole_type_name(hole), None);
+        assert_eq!(c.whole_type_name(Type::NEVER), None);
+        assert_eq!(c.whole_type_name(cut), None);
+        assert_eq!(c.whole_type_name(over_limit), None);
+        assert!(c.whole_type_name(within_limit).is_some());
+        assert_eq!(c.whole_type_name(Type::I64).as_deref(), Some("i64"));
+        assert_eq!(
+            c.whole_type_name(Type::array(Type::STRING)).as_deref(),
+            Some("[string]")
+        );
+    });
 }
 
 #[test]

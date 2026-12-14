@@ -17,7 +17,7 @@ A function becomes a value that a program can pass, store and return. An *iterat
 
 ## Function types
 
-A *function type* is written `(T1, T2) -> R`. It lists the types of the parameters and the type of the result. `() -> R` takes nothing. A function that returns no value has the result type `unit`.
+A *function type* is written `(T1, T2) -> R`. It lists the types of the parameters and the type of the result. `() -> R` takes nothing. A function with no written return type has the result type `unit`.
 
 ```sisu pending
 fn add(a: i64, b: i64) -> i64 {

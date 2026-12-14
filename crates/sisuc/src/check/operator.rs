@@ -16,7 +16,6 @@ use crate::ast::{self, CompareOp, ExprKind};
 use crate::diagnostic::{Diagnostic, DiagnosticKind, Expected, PeelIs, PeelLayers};
 use crate::lang::{self, Dispatch};
 use crate::source::Span;
-use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
 
 impl Checker<'_> {
@@ -195,6 +194,9 @@ impl Checker<'_> {
     /// an `else`, a `match`, a non-empty array, or a `loop` whose `break`s give a value. It can
     /// also be a block that ends in one of these, or a `dbg` or `Some` of one.
     pub(super) fn own_join(&self, e: &ast::Expr) -> Option<(JoinForm, Span)> {
+        if let Some(arg) = self.wrapped_arg(e) {
+            return self.own_join(arg);
+        }
         match &e.kind {
             ExprKind::If {
                 else_block: Some(_),
@@ -216,15 +218,6 @@ impl Checker<'_> {
                 ..
             } => Some((JoinForm::Loop, *keyword)),
             ExprKind::Block(block) => super::tail(block).and_then(|tail| self.own_join(tail)),
-            // `dbg` and `Some` give their argument's join, as `nested_join` takes it.
-            ExprKind::Call { callee, args, .. }
-                if callee.name.as_str() == "dbg" || callee.name == Symbol::SOME =>
-            {
-                match args.as_slice() {
-                    [arg] => self.own_join(&arg.value),
-                    _ => None,
-                }
-            }
             _ => None,
         }
     }

@@ -1,4 +1,4 @@
-error[E0037]: this function returns no value
+error[E0037]: this function returns `unit`
  --> E0037-return-operand.sisu:5:18
   |
 4 | fn f() {

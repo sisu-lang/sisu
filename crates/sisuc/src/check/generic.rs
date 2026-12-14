@@ -12,7 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::alias::{Through, UseCheck, Via};
 use super::array::innermost;
-use super::expr::{nested_join, option_written, read_jump};
+use super::expr::{option_written, read_jump};
 use super::infer::{Kind, ObligationId, OpenCall};
 use super::interface::{AppliedScope, Bound, Bounds, Required};
 use super::join::{Heading, JoinForm, JoinMember, Place, part_at, target};
@@ -2430,7 +2430,7 @@ impl Checker<'_> {
                 // nothing. A nested join is tested by the join, leaf by leaf, and so is a call
                 // that waits with a held conflict. A nested join whose leaves decide nothing of
                 // `T` gives the join no type: it is tested here and waits as a member that is open.
-                let joins = nested_join(&args[i].value)
+                let joins = self.nested_join(&args[i].value)
                     && self.leaves_decide(value, param.subst(&with), name);
                 let tested = value.as_mut().is_ok_and(|e| !self.holds_conflict(e)) && !joins;
                 if !(split[i] && pending[i].is_empty() && !bound_early)
@@ -2498,7 +2498,7 @@ impl Checker<'_> {
                         let shown_place =
                             (self.table).default_open(self.table.resolve(param.subst(&with)));
                         with[t] = param_t;
-                        if nested_join(&args[i].value)
+                        if self.nested_join(&args[i].value)
                             && let Ok(e) = value
                             && let Some(reported) =
                                 self.report_misfit_leaves(e, shown_place, origin)
@@ -2588,7 +2588,7 @@ impl Checker<'_> {
             by_context[t] = bounded
                 && (!open.is_empty() || !members.is_empty())
                 && (members.iter_mut()).all(|(i, m)| {
-                    let ty = if nested_join(&args[*i].value) {
+                    let ty = if self.nested_join(&args[*i].value) {
                         let at = m.at;
                         let member = JoinMember {
                             value: &mut *m.value,
@@ -2819,7 +2819,7 @@ impl Checker<'_> {
                         }
                         // A nested join knows only now whether its value is a valueless `if`.
                         for (m, &i) in members.iter_mut().zip(&of) {
-                            if nested_join(&args[i].value)
+                            if self.nested_join(&args[i].value)
                                 && let Some(reported) = self.refuse_settled_valueless(m.value)
                             {
                                 failed.get_or_insert(reported);
@@ -2876,7 +2876,7 @@ impl Checker<'_> {
                         link(self, i, &decided.copied().collect::<Vec<_>>())
                     }
                 };
-                let is_nested = !split_here && nested_join(&args[i].value);
+                let is_nested = !split_here && self.nested_join(&args[i].value);
                 let mut nested_reported = None;
                 let mut unified = if is_nested {
                     if let Some(Ok(expr)) = call.slots[i].as_mut() {
@@ -2997,7 +2997,7 @@ impl Checker<'_> {
                 }
                 let Some(want) = want else { continue };
                 let want = self.table.resolve(want);
-                if nested_join(&args[i].value) && !defaulted {
+                if self.nested_join(&args[i].value) && !defaulted {
                     let at = args[i].value.span;
                     // `[x; n]` is the one nested join with no form of its own: its value is
                     // an element.
