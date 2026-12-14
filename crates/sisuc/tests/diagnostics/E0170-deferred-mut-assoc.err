@@ -1,0 +1,28 @@
+error[E0170]: the `mut` argument `u` has type `string?`, but the parameter `x` of `takes_i64` has type `i64?`
+  --> E0170-deferred-mut-assoc.sisu:35:19
+   |
+35 |     takes_i64(mut u)
+   |                   ^ has type `string?`
+   |
+  ::: E0170-deferred-mut-assoc.sisu:16:18
+   |
+16 | fn takes_i64(mut x: i64?) {
+   |                  - declared `i64?` here
+   |
+   = help: a `mut` argument must have exactly the parameter's type: the callee stores an `i64?` back into the place
+
+error[E0170]: the `mut` argument `v` has type `string`, but the parameter `c` of `bump` has type `i64`
+  --> E0170-deferred-mut-assoc.sisu:41:22
+   |
+41 |     bump(A(), n, mut v)
+   |                      ^ has type `string`
+   |
+  ::: E0170-deferred-mut-assoc.sisu:28:42
+   |
+28 | fn bump<T: HasU<U>, U>(_a: T, _b: U, mut c: T.Item) {
+   |                                          - declared `T.Item` here
+   |
+   = help: a `mut` argument must have exactly the parameter's type: the callee stores an `i64` back into the place
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0170
