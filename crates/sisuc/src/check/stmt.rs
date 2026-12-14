@@ -1656,7 +1656,7 @@ impl Checker<'_> {
         };
         #[cfg(test)]
         let converted_before: Vec<bool> = values.iter().map(converted).collect();
-        let ty = if frame.failed.is_some() {
+        let mut ty = if frame.failed.is_some() {
             for value in &values {
                 if let Some(ty) = type_of(value) {
                     self.table.poison_any(ty);
@@ -1701,6 +1701,14 @@ impl Checker<'_> {
             }
             Some(joined)
         };
+        if !dropped
+            && (frame.expected != Expectation::Member || frame.bare.is_some())
+            && ty.as_ref().is_some_and(Result::is_ok)
+            && let Some(reported) =
+                (values.iter_mut()).find_map(|value| self.refuse_settled_valueless(value))
+        {
+            ty = Some(Err(Poisoned::untyped(reported)));
+        }
         // Carried `break` entries join this loop's close segment after its own join runs.
         self.table.push_touched(std::mem::take(&mut frame.touched));
         #[cfg(test)]

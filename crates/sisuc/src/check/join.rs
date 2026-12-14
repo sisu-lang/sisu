@@ -1633,16 +1633,30 @@ impl Checker<'_> {
                     Descent::ArrayElement => false,
                     Descent::Forward => in_some_payload,
                 };
+                let is_loop = matches!(e.kind, ExprKind::Loop { .. });
+                let mut loop_unlifted = None;
                 let mut failed = Ok(());
                 value_positions(e, &mut |child| {
                     let settled = self.settle_at_span_in(child, part, at, child_in_some);
                     failed = failed.and(settled);
+                    if is_loop && failed.is_ok() {
+                        if !self.body.dropped_join
+                            && let Some((val_at, if_let)) = self.valueless(child)
+                        {
+                            failed = Err(self.no_value(val_at, super::expr::no_else(if_let)));
+                        } else if loop_unlifted.is_none() {
+                            loop_unlifted = self.unlifted(child);
+                        }
+                    }
                 });
                 if !opened {
                     let _ = self.unify_use(e.ty, own, at);
                 }
                 e.ty = own;
                 failed?;
+                if let Some(found) = loop_unlifted {
+                    self.body.loop_unlifted.entry(e.span).or_insert(found);
+                }
                 if matches!(descent, Descent::ArrayElement)
                     && self.body.array_branches.get(&e.span)
                         == Some(&super::expr::ArrayBranches::Open)

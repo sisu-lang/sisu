@@ -1280,11 +1280,11 @@ impl Checker<'_> {
     }
 
     /// The span of the `if` without an `else` whose branch has a value, when `e` is one or gives
-    /// the value of one: through a block's value, a branch, an arm, a wrap or an element of an
-    /// array. Such an `if` has no value. Only a `unit`, a `unit?` or an array can give one, so the
-    /// walk stops at any other type. The
-    /// second part says that the `if` is an `if let`. A nested join leaves an inference variable
-    /// in its nodes, so each type is read through the table.
+    /// the value of one: through a block's value, a branch, an arm, a wrap, a `dbg` or an element
+    /// of an array. Such an `if` has no value. Only a `unit`, a `unit?` or an array can give one,
+    /// so the walk stops at any other type. The second part says that the `if` is an `if let`. A
+    /// nested join leaves an inference variable in its nodes, so each type is read through the
+    /// table.
     pub(super) fn valueless(&self, e: &tir::Expr) -> Option<(Span, bool)> {
         without_value(e, ValueWalk::Valued, self)
     }
