@@ -5,10 +5,13 @@ runs:
   steps:
     # llvm-config names these system libraries; libzstd.a by absolute path. The ARM64 Linux
     # build also names libffi. The macOS runners already have them.
+    # GitHub's Ubuntu runners add Microsoft's apt source, which returns 403 on some AWS runners.
+    # Sisu installs Ubuntu packages only, so remove that source before apt-get update.
     - name: Install LLVM's system libraries
       if: runner.os == 'Linux'
       shell: bash
       run: |
+        sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
         sudo apt-get update
         sudo apt-get install --yes --no-install-recommends libzstd-dev libxml2-dev zlib1g-dev libffi-dev
     # The script pins the LLVM version and checksum, so a version bump changes the key.
