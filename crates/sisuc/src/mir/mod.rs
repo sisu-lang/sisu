@@ -20,9 +20,9 @@
 //! after the call. A borrowed parameter has no scope release.
 //!
 //! A call through the table of an `any` value (`DynCall`) has a fixed convention: its receiver is
-//! borrowed, read in place, and every other argument is owned, so the entry of the table adapts to
-//! the concrete method's own flags (ADR 0029). A conversion to `any` (`ToAny`) consumes its
-//! operand. Each may run any written method, so each is a clobber (`may_call_written`).
+//! borrowed, read in place, and every other argument is owned. The entry of the table adapts to
+//! the concrete method's own flags (ADR 0029). It may run any written method, so it is a clobber
+//! (`may_call_written`). A conversion to `any` (`ToAny`) consumes its operand.
 //!
 //! A `mut` parameter (ADR 0043) has an out slot: the caller passes one more pointer for it, and
 //! the function stores the parameter's final value there with `SetOut`, before each `return`.
@@ -117,8 +117,8 @@ pub(crate) struct Function {
     /// location of its caller, which its panics report. They are no locals, so no pass sees them.
     pub(crate) prelude: bool,
     /// Whether a call of the function writes and frees nothing its caller can reach: no statement
-    /// of its body is a clobber (see `Rvalue::may_call_written`), a call of a quiet function
-    /// aside. Only a prelude function is quiet; `params::quiet` decides it.
+    /// of its body is a clobber (see `Statement::clobbers`), a call of a quiet function aside.
+    /// Only a prelude function is quiet; `params::quiet` decides it.
     pub(crate) quiet: bool,
     /// The parameters, then `tir`'s locals with `tir`'s ids, then the temporaries.
     pub(crate) locals: Vec<Local>,
@@ -480,9 +480,9 @@ impl Rvalue {
     /// free what a borrow reads: a `Call` that is not quiet, a `DynCall`, whose table may hold any
     /// written method, an `Equal` whose helper reaches a written `eq`, and a `Print`, `Dbg` or
     /// `Interpolate` whose helper reaches a written `to_string`.
-    /// Pair removal and the certifier both ask this, so they agree.
+    /// `Statement::clobbers` asks this.
     #[deny(clippy::wildcard_enum_match_arm)]
-    pub(crate) fn may_call_written(&self) -> bool {
+    fn may_call_written(&self) -> bool {
         match self {
             Rvalue::Call { quiet, .. } => !*quiet,
             // The table of an `any` value may hold any written method of the type inside.
@@ -584,6 +584,27 @@ pub(crate) enum Statement {
     },
     /// Frees a token's block, if it holds one; the block's contents were moved out.
     Free(LocalId),
+}
+
+impl Statement {
+    /// Whether this statement may free or change what a borrow through a `mut` field or an
+    /// element reads. `params::quiet`, `pairs::kind` and `certify::Clobbers` all ask this, so
+    /// they agree.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub(super) fn clobbers(&self, function: &Function) -> bool {
+        match self {
+            Statement::Assign { value, .. } => value.may_call_written(),
+            Statement::Take { dest, .. } => function.locals[dest.0].counted,
+            Statement::Store { value, .. } => certify::counted_value(function, value),
+            Statement::MakeUnique { .. } | Statement::Push { .. } => true,
+            Statement::Release(_)
+            | Statement::ScopeRelease(_)
+            | Statement::Check(_)
+            | Statement::End(_)
+            | Statement::TakeApart { .. }
+            | Statement::Free(_) => false,
+        }
+    }
 }
 
 /// Where a `MakeUnique` statement starts checking bounds and making boxes or arrays unique.
@@ -754,7 +775,7 @@ fn quiet_checked(functions: &[Function]) {
                 );
             }
             assert!(
-                !function.quiet || !params::clobbers(function, stmt),
+                !function.quiet || !stmt.clobbers(function),
                 "quiet fn {} should hold no clobber but a call of a quiet function",
                 function.name
             );

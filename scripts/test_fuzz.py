@@ -436,6 +436,7 @@ class GapsCheck(unittest.TestCase):
         summary: str | None = None,
         old_profiles: bool = False,
         corpus: bool = False,
+        no_cache: bool | str = False,
     ) -> GapsRun:
         """Runs fuzz.sh with `args`. The fake llvm-cov prints `seeds` for the program target and
         `valid` for front_end, which both default to the three anchors.
@@ -463,6 +464,10 @@ class GapsCheck(unittest.TestCase):
             FAKE_SEEDS_JSON=str(fixtures["seeds"]),
             FAKE_VALID_JSON=str(fixtures["valid"]),
         )
+        if no_cache is True:
+            env["SISU_FUZZ_GAPS_NO_CACHE"] = "1"
+        elif isinstance(no_cache, str):
+            env["SISU_FUZZ_GAPS_NO_CACHE"] = no_cache
         run = subprocess.run(
             ["bash", "scripts/fuzz.sh", *args],
             cwd=self.repo,
@@ -633,6 +638,120 @@ class GapsCheck(unittest.TestCase):
         self.assertEqual(run.code, 7, run.stdout + run.stderr)
         self.assertEqual([line for line in run.log if line.startswith("coverage")], [])
         self.assertNotIn("## Generator gaps", run.summary)
+
+    def test_gaps_should_hit_both_caches_when_only_known_gaps_changes(self) -> None:
+        first = self.gaps(valid=export(*ANCHORS, NEW_GAP))
+        self.assertEqual(first.code, 1, first.stdout + first.stderr)
+        self.assertEqual(len(first.calls("program")), 1)
+        self.assertEqual(len(first.calls("front_end")), 1)
+        (self.work / "log").unlink()
+        second = self.gaps(valid=export(*ANCHORS, NEW_GAP), known=f"## a reason\n{NEW_GAP_KEY}\n")
+        self.assertEqual(second.code, 0, second.stdout + second.stderr)
+        self.assertEqual(second.calls("program"), [])
+        self.assertEqual(second.calls("front_end"), [])
+
+    def test_gaps_should_keep_seeds_cache_when_a_run_fixture_changes(self) -> None:
+        first = self.gaps()
+        self.assertEqual(first.code, 0, first.stdout + first.stderr)
+        (self.work / "log").unlink()
+        self.put("crates/sisuc/tests/run/added.sisu", "fn main() {}\n")
+        second = self.gaps()
+        self.assertEqual(second.code, 0, second.stdout + second.stderr)
+        self.assertEqual(second.calls("program"), [])
+        self.assertEqual(len(second.calls("front_end")), 1)
+
+    def test_gaps_should_invalidate_both_caches_when_compiler_source_changes(self) -> None:
+        self.put("crates/sisuc/src/check/a.rs", "fn a() {}\n")
+        first = self.gaps()
+        self.assertEqual(first.code, 0, first.stdout + first.stderr)
+        (self.work / "log").unlink()
+        self.put("crates/sisuc/src/check/a.rs", "fn a() { let _x = 1; }\n")
+        second = self.gaps()
+        self.assertEqual(second.code, 0, second.stdout + second.stderr)
+        self.assertEqual(len(second.calls("program")), 1)
+        self.assertEqual(len(second.calls("front_end")), 1)
+
+    def test_gaps_should_not_cache_a_broken_measurement(self) -> None:
+        broken = self.gaps(valid=export(ANCHORS[1], ANCHORS[2]))
+        self.assertEqual(broken.code, 2, broken.stdout + broken.stderr)
+        cache_files = list((self.repo / "target" / "fuzz-gaps").glob("*.json"))
+        self.assertEqual(cache_files, [])
+        (self.work / "log").unlink()
+        recovered = self.gaps()
+        self.assertEqual(recovered.code, 0, recovered.stdout + recovered.stderr)
+        self.assertEqual(len(recovered.calls("program")), 1)
+        self.assertEqual(len(recovered.calls("front_end")), 1)
+
+    def test_gaps_no_cache_env_should_bypass_existing_cache(self) -> None:
+        first = self.gaps()
+        self.assertEqual(first.code, 0, first.stdout + first.stderr)
+        (self.work / "log").unlink()
+        zero = self.gaps(no_cache="0")
+        self.assertEqual(zero.code, 0, zero.stdout + zero.stderr)
+        self.assertEqual(zero.calls("program"), [])
+        self.assertEqual(zero.calls("front_end"), [])
+        one = self.gaps(no_cache="1")
+        self.assertEqual(one.code, 0, one.stdout + one.stderr)
+        self.assertEqual(len(one.calls("program")), 1)
+        self.assertEqual(len(one.calls("front_end")), 1)
+
+    def test_gaps_should_invalidate_both_caches_when_build_or_script_inputs_change(self) -> None:
+        self.put("crates/sisuc/Cargo.toml", "[package]\nname = 'sisuc'\n")
+        self.put("crates/sisuc/build.rs", "fn main() {}\n")
+        self.put("docs/diagnostics/E0001.md", "# E0001\n")
+        first = self.gaps()
+        self.assertEqual(first.code, 0, first.stdout + first.stderr)
+        updates = (
+            ("crates/sisuc/Cargo.toml", "[package]\nname = 'sisuc'\nversion = '0.1.0'\n"),
+            ("crates/sisuc/build.rs", 'fn main() { println!("cargo:rerun-if-changed=a"); }\n'),
+            ("docs/diagnostics/E0001.md", "# E0001 updated\n"),
+            (
+                "scripts/fuzz.sh",
+                (self.repo / "scripts" / "fuzz.sh").read_text(encoding="utf-8")
+                + "# cache key check\n",
+            ),
+        )
+        for path, text in updates:
+            with self.subTest(path=path):
+                (self.work / "log").unlink(missing_ok=True)
+                self.put(path, text)
+                run = self.gaps()
+                self.assertEqual(run.code, 0, run.stdout + run.stderr)
+                self.assertEqual(len(run.calls("program")), 1)
+                self.assertEqual(len(run.calls("front_end")), 1)
+
+    def test_gaps_cache_refresh_should_replace_same_hash_cleanly_and_drop_older_hashes(
+        self,
+    ) -> None:
+        first = self.gaps()
+        self.assertEqual(first.code, 0, first.stdout + first.stderr)
+        cache_dir = self.repo / "target" / "fuzz-gaps"
+        initial_files = sorted(p.name for p in cache_dir.iterdir())
+        self.assertEqual(len(initial_files), 2, initial_files)
+        self.put("target/fuzz-gaps/seeds-oldhash.json", "{}")
+        self.put("target/fuzz-gaps/valid-oldhash.json", "{}")
+        (self.work / "log").unlink()
+        refreshed = self.gaps(
+            valid=export(*ANCHORS, NEW_GAP),
+            known=f"## a reason\n{NEW_GAP_KEY}\n",
+            no_cache=True,
+        )
+        self.assertEqual(refreshed.code, 0, refreshed.stdout + refreshed.stderr)
+        self.assertEqual(sorted(p.name for p in cache_dir.iterdir()), initial_files)
+        recheck = self.gaps()
+        self.assertEqual(recheck.code, 1, recheck.stdout + recheck.stderr)
+        self.assertIn(NEW_GAP_KEY, recheck.stdout.splitlines())
+
+    def test_gaps_cache_save_failure_should_keep_existing_cache_and_remove_temp_file(self) -> None:
+        first = self.gaps()
+        self.assertEqual(first.code, 0, first.stdout + first.stderr)
+        cache_dir = self.repo / "target" / "fuzz-gaps"
+        initial_files = sorted(p.name for p in cache_dir.iterdir())
+        self.assertEqual(len(initial_files), 2, initial_files)
+        write_executable(self.bin, "mv", "#!/usr/bin/env bash\nexit 1\n")
+        failed = self.gaps(no_cache=True)
+        self.assertNotEqual(failed.code, 0, failed.stdout + failed.stderr)
+        self.assertEqual(sorted(p.name for p in cache_dir.iterdir()), initial_files)
 
 
 # The fake cargo of --against. In an export under target/against, `cargo fuzz run` exits with

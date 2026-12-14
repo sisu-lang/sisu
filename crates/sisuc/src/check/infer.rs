@@ -2098,6 +2098,12 @@ impl Table {
 
     /// Whether `left` and `right` unify, by the pairs of their parts. A pair is met once, and a
     /// failure leaves what it did to the caller's rollback.
+    ///
+    /// Tests of `unify_pairs` must hold linear cost on four shapes:
+    /// - an alternating chain;
+    /// - `m` waiters on one root bound to an `n`-root type;
+    /// - `m` keys sharing one `n`-root child;
+    /// - staggered waves binding one root per wave while unready keys wait.
     fn unify_pairs(
         &mut self,
         left: Type,

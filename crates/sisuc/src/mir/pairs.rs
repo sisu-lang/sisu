@@ -9,17 +9,15 @@
 //!
 //! 1. Every mention of every member, anywhere in the function, terminators included, falls
 //!    between the copy and that release.
-//! 2. Between them, a member is only read, moved on by `u = move m` or by a slice that is not
-//!    `safe`, or written through by a `take`, a store or a `make_unique` when its type is a
-//!    class. A write into an array or a
-//!    string copy is copy-on-write of a value with a second holder; as a borrow it would write
-//!    into `p`'s value in place.
+//! 2. Between them, a member is only read, or moved on by `u = move m` or a non-`safe` slice.
+//!    When its type is a class, a `take`, a store, a `push` or a `make_unique` may also write
+//!    through it. A write into an array or a string copy is copy-on-write of a value with a
+//!    second holder; as a borrow it would write into `p`'s value in place.
 //! 3. Between them, nothing consumes, assigns, releases or writes `p.local`.
 //! 4. When `p` goes through a `mut` field or an element, a projection that is not `stable`,
-//!    nothing between them clobbers: a call, a `take` into a counted local, a store of a counted
-//!    value, or a `make_unique`. A call can replace such a field or element, a `take` or a
-//!    counted store can free one, and a `make_unique` decides on the count that the copy would
-//!    hold.
+//!    nothing between them clobbers (`Statement::clobbers`). A call that is not quiet can replace
+//!    such a field or element, and a counted `take` or store can free one. A `make_unique` or
+//!    `push` decides on the count that the copy would hold.
 //!
 //! The pass walks each block once, in order: each open member maps to its candidate, and each
 //! candidate keeps the mentions of its members seen so far, and the root's kills and the block's
@@ -269,71 +267,39 @@ fn allowed(
     }
 }
 
-/// What `stmt` is to the pass. The clobbers are the certifier's (`certify::Clobbers`).
+/// What `stmt` is to the pass. Condition 4's clobbers come from `Statement::clobbers`.
 fn kind<'a>(function: &Function, stmt: &'a Statement) -> Kind<'a> {
     match stmt {
-        Statement::Assign { dest, value } => match (value, *dest) {
-            (Rvalue::Copy(place), Some(t)) => Kind::Copy(t, place),
-            (
+        Statement::Assign {
+            dest: Some(t),
+            value: Rvalue::Copy(place),
+        } => Kind::Copy(*t, place),
+        Statement::Assign {
+            dest: Some(u),
+            value:
                 Rvalue::Use(Operand::Move(m))
                 | Rvalue::Slice {
                     base: Operand::Move(m),
                     safe: false,
                     ..
                 },
-                Some(u),
-            ) => Kind::Step(u, *m),
-            (value, _) if value.may_call_written() => Kind::Clobber,
-            (
-                Rvalue::Call { .. }
-                | Rvalue::DynCall { .. }
-                | Rvalue::ToAny(_)
-                | Rvalue::Trim(_)
-                | Rvalue::Use(_)
-                | Rvalue::Copy(_)
-                | Rvalue::CopyStr(_)
-                | Rvalue::Borrow(_)
-                | Rvalue::Unwrap(_)
-                | Rvalue::New { .. }
-                | Rvalue::Struct { .. }
-                | Rvalue::Variant { .. }
-                | Rvalue::ArrayLit(_)
-                | Rvalue::ArrayFill { .. }
-                | Rvalue::Slice { .. }
-                | Rvalue::Wrap(_)
-                | Rvalue::Concat { .. }
-                | Rvalue::Interpolate { .. }
-                | Rvalue::ReadLine
-                | Rvalue::Out { .. }
-                | Rvalue::SetOut { .. }
-                | Rvalue::Chars(_)
-                | Rvalue::Bytes(_)
-                | Rvalue::Words(_)
-                | Rvalue::FromChars(_)
-                | Rvalue::Len(_)
-                | Rvalue::LenWords(_)
-                | Rvalue::Convert(_)
-                | Rvalue::Math { .. }
-                | Rvalue::Unary { .. }
-                | Rvalue::Binary { .. }
-                | Rvalue::Compare { .. }
-                | Rvalue::Equal { .. }
-                | Rvalue::Is { .. }
-                | Rvalue::Print { .. }
-                | Rvalue::Dbg { .. },
-                _,
-            ) => Kind::Other,
-        },
-        Statement::Take { dest, .. } if function.locals[dest.0].counted => Kind::Clobber,
-        Statement::Store { value, .. } if certify::counted_value(function, value) => Kind::Clobber,
-        Statement::MakeUnique { .. } | Statement::Push { .. } => Kind::Clobber,
+        } => Kind::Step(*u, *m),
         Statement::Release(local) | Statement::Free(local) => Kind::Release(*local),
-        Statement::Take { .. }
+        Statement::Assign { .. }
+        | Statement::Take { .. }
         | Statement::Store { .. }
+        | Statement::Push { .. }
         | Statement::ScopeRelease(_)
+        | Statement::MakeUnique { .. }
         | Statement::Check(_)
         | Statement::End(_)
-        | Statement::TakeApart { .. } => Kind::Other,
+        | Statement::TakeApart { .. } => {
+            if stmt.clobbers(function) {
+                Kind::Clobber
+            } else {
+                Kind::Other
+            }
+        }
     }
 }
 

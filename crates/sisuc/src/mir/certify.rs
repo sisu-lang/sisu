@@ -14,8 +14,9 @@
 //! An owned or borrowed value that leaves its region is an error, so a cycle that leaks is
 //! caught whether or not `Function::loops` records it.
 //!
-//! Rule 3 ends a borrow through an unstable place at any call: one through a `mut` field or an
-//! element (`Projection::stable`). Weak fields come in milestone 9, and will be unstable.
+//! Rule 3 ends a borrow through an unstable place at any clobber (`Statement::clobbers`): one
+//! through a `mut` field or an element (`Projection::stable`). Weak fields come in milestone 9,
+//! and will be unstable.
 //!
 //! A borrowed parameter starts borrowed, and stays borrowed to the end: its root is the caller.
 //! A call's arguments follow its own flags: a borrowed one is read in place, an owned one is
@@ -54,18 +55,18 @@ pub(crate) enum Rule {
     Consume,
     /// Rule 2: a read of a local that may be empty or ended.
     Read,
-    /// Rule 3: the root of the local's borrow is consumed, assigned, released or written while
-    /// it is borrowed, or a call, a counted write or a `make_unique` happens while it borrows
-    /// through a `mut` field or an element; or a statement reads a root in place and then
-    /// consumes, assigns or releases it.
+    /// Rule 3: the root of the local's borrow is consumed, assigned, released or written while it
+    /// is borrowed. A clobber (`Statement::clobbers`) happens while it borrows through a `mut`
+    /// field or an element. Or a statement reads a root in place and then consumes, assigns or
+    /// releases it.
     Borrow,
     /// Rule 4: a `return` where the local may be owned.
     Return,
     /// Rule 5: an assignment to a local that may be owned.
     Assign,
-    /// Rule 3: a `take`, a store or a `make_unique` writes through a local that may be
+    /// Rule 3: a `take`, a store, a `push` or a `make_unique` writes through a local that may be
     /// borrowed and is not an object. An array or a string with a second holder is copied on
-    /// write, but a borrow holds no count, so the write would go into its root's value.
+    /// write. A borrow holds no count, so the write would go into its root's value.
     WriteBorrowed,
     /// A `push` or a `make_unique` whose path holds a `Some` that no test proves: each needs a
     /// `TestPresent` of the path up to it, on a chain of present edges back from the write.
@@ -333,10 +334,10 @@ impl Kills {
     }
 }
 
-/// Rule 3's clobbers: the statements that may free or change what a borrow through an unstable
-/// place reads. A call can replace any field or element; a `take` into a counted local and
-/// a store of a counted value can free one; and a `make_unique` decides on a count that a
-/// borrow does not hold.
+/// Rule 3's clobbers (`Statement::clobbers`): statements that may free or change what a borrow
+/// through an unstable place reads. A call that is not quiet can replace any field or element,
+/// and a counted `take` or store can free one. A `make_unique` or `push` decides on a count that
+/// a borrow does not hold.
 struct Clobbers {
     /// Whether each local borrows through an unstable place, or from a local that does.
     unstable: Vec<bool>,
@@ -348,10 +349,6 @@ struct Clobbers {
 }
 
 impl Clobbers {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the match lists every rvalue, so that a new one is placed here"
-    )]
     fn new(function: &Function, tree: &Tree) -> Self {
         let locals = function.locals.len();
         // Each local is marked as it is queued, so it is queued, and its edges walked, once.
@@ -370,69 +367,19 @@ impl Clobbers {
             let mut so_far = 0;
             for stmt in &block.stmts {
                 before.push(so_far);
-                let clobbers = match stmt {
-                    Statement::Assign { dest, value } => match value {
-                        value if value.may_call_written() => true,
-                        value if let Some(place) = borrowed_place(value) => {
-                            if let Some(dest) = *dest {
-                                if !place.projections.iter().all(Projection::stable)
-                                    && !unstable[dest.0]
-                                {
-                                    unstable[dest.0] = true;
-                                    work.push(dest.0);
-                                }
-                                edges.push((place.local.0, dest.0));
-                            }
-                            false
-                        }
-                        Rvalue::Call { .. }
-                        | Rvalue::DynCall { .. }
-                        | Rvalue::ToAny(_)
-                        | Rvalue::Trim(_)
-                        | Rvalue::Use(_)
-                        | Rvalue::Copy(_)
-                        | Rvalue::CopyStr(_)
-                        | Rvalue::Borrow(_)
-                        | Rvalue::Unwrap(_)
-                        | Rvalue::New { .. }
-                        | Rvalue::Struct { .. }
-                        | Rvalue::Variant { .. }
-                        | Rvalue::ArrayLit(_)
-                        | Rvalue::ArrayFill { .. }
-                        | Rvalue::Slice { .. }
-                        | Rvalue::Wrap(_)
-                        | Rvalue::Concat { .. }
-                        | Rvalue::Interpolate { .. }
-                        | Rvalue::ReadLine
-                        | Rvalue::Out { .. }
-                        | Rvalue::SetOut { .. }
-                        | Rvalue::Chars(_)
-                        | Rvalue::Bytes(_)
-                        | Rvalue::Words(_)
-                        | Rvalue::FromChars(_)
-                        | Rvalue::Len(_)
-                        | Rvalue::LenWords(_)
-                        | Rvalue::Convert(_)
-                        | Rvalue::Math { .. }
-                        | Rvalue::Unary { .. }
-                        | Rvalue::Binary { .. }
-                        | Rvalue::Compare { .. }
-                        | Rvalue::Equal { .. }
-                        | Rvalue::Is { .. }
-                        | Rvalue::Print { .. }
-                        | Rvalue::Dbg { .. } => false,
-                    },
-                    Statement::Take { dest, .. } => function.locals[dest.0].counted,
-                    Statement::Store { value, .. } => counted_value(function, value),
-                    Statement::MakeUnique { .. } | Statement::Push { .. } => true,
-                    Statement::Release(_)
-                    | Statement::ScopeRelease(_)
-                    | Statement::Check(_)
-                    | Statement::End(_)
-                    | Statement::TakeApart { .. }
-                    | Statement::Free(_) => false,
-                };
-                so_far += usize::from(clobbers);
+                if let Statement::Assign {
+                    dest: Some(dest),
+                    value,
+                } = stmt
+                    && let Some(place) = borrowed_place(value)
+                {
+                    if !place.projections.iter().all(Projection::stable) && !unstable[dest.0] {
+                        unstable[dest.0] = true;
+                        work.push(dest.0);
+                    }
+                    edges.push((place.local.0, dest.0));
+                }
+                so_far += usize::from(stmt.clobbers(function));
             }
             before.push(so_far);
             if so_far > 0 {
@@ -828,7 +775,7 @@ pub(super) fn statement<'a>(
 /// place, as pair removal leaves it. Such a slice is not `safe` and holds no count, so it is a
 /// borrow of that local. A slice of a projection is no borrow, and no lowering makes one. A `safe`
 /// slice is no borrow, because it releases its base when a check fails. The match lists each
-/// rvalue, as `Clobbers::new` does, so a new one must be placed here too.
+/// rvalue, as `Rvalue::may_call_written` does, so a new one must be placed here too.
 fn borrowed_place(value: &Rvalue) -> Option<&Place> {
     match value {
         Rvalue::Borrow(place) => Some(place),
