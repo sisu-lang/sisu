@@ -783,10 +783,7 @@ impl Checker<'_> {
             return;
         };
         if let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, want, write) {
-            if self.table.reported_open(watch)
-                || self.table.reported_open(want)
-                || self.table.reported_open(write)
-            {
+            if self.table.pair_reported_open(want, write) {
                 return;
             }
             if let Some(super::generic::DeferredCheck::MutArg(stored)) =
@@ -867,10 +864,7 @@ impl Checker<'_> {
                 return Ok(self.mut_slot(arg, place, parts));
             };
             if let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, want, have) {
-                if !(self.table.reported_open(watch)
-                    || self.table.reported_open(want)
-                    || self.table.reported_open(have))
-                {
+                if !self.table.pair_reported_open(want, have) {
                     let read = place.value_ty().unwrap_or(have);
                     let entry = DeferredMutArg::from_site(
                         arg.value.span,

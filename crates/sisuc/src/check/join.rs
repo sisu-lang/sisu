@@ -417,16 +417,8 @@ enum FinalPhase {
     DropFailed,
 }
 
-#[derive(Clone, Copy, Eq)]
+#[derive(Clone, Copy)]
 struct HeldIdx(usize);
-
-impl PartialEq for HeldIdx {
-    fn eq(&self, other: &Self) -> bool {
-        #[cfg(test)]
-        HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
-        self.0 == other.0
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum FallbackId {
@@ -3216,7 +3208,7 @@ fn any_seed_key_memo(mut ty: Type, memo: &mut FxHashMap<Type, Type>) -> Type {
 mod tests {
     use super::*;
     use crate::check::expectation::Origin;
-    use crate::check::infer::{Kind, LiteralCheck};
+    use crate::check::infer::{Kind, LiteralCheck, ObligationId};
     use crate::check::tests::joins::with_params;
     use crate::diagnostic::Code;
     use crate::mir::tests::assert_near_linear;
@@ -4475,5 +4467,236 @@ mod tests {
             panic!("expected wrap around replaced placeholder");
         };
         assert!(matches!(inner.kind, ExprKind::Int(7)));
+    }
+
+    /// GIVEN an open type that holds both an integer variable and a general variable
+    /// WHEN `pick_held_watch_root` selects a watch root
+    /// THEN it picks the non-integer root, falls back to the integer root, and returns `None` for
+    ///   concrete types
+    #[test]
+    fn pick_held_watch_root_should_prefer_non_int_root() {
+        let mut table = Table::default();
+        let int_ty = table.fresh(Kind::Int, at(0));
+        let any_ty = table.fresh(Kind::Any, at(1));
+        let int_root = table.open_roots(int_ty)[0];
+        let any_root = table.open_roots(any_ty)[0];
+        let pair = Type::intern(TypeKind::Struct(
+            StructId(0),
+            TypeArgs::intern(&[int_ty, any_ty]),
+        ));
+
+        assert_eq!(pick_held_watch_root(&table, pair), Some(any_root));
+        assert_eq!(pick_held_watch_root(&table, int_ty), Some(int_root));
+        assert_eq!(pick_held_watch_root(&table, Type::I64), None);
+    }
+
+    /// GIVEN two producers on one root and an earlier-span consumer watching that root
+    /// WHEN producers retire one by one or clear their produced roots
+    /// THEN the consumer wakes only after the last producer leaves the root
+    #[test]
+    fn final_kahn_should_order_consumer_after_multiple_producers() {
+        let mut table = Table::default();
+        let t1 = table.fresh(Kind::Int, at(0));
+        let r1 = table.open_roots(t1)[0];
+        let p1 = FallbackId::Held(0);
+        let p2 = FallbackId::Held(1);
+        let consumer = FallbackId::Check(ObligationId(0));
+
+        let mut kahn = FinalKahn::default();
+        let epoch_before = kahn.union_epoch;
+        kahn.register_or_update_producer(p1, vec![r1], &table);
+        let epoch_after_first = kahn.union_epoch;
+        assert_ne!(epoch_after_first, epoch_before);
+        kahn.register_or_update_producer(p2, vec![r1], &table);
+        assert_eq!(kahn.union_epoch, epoch_after_first);
+        kahn.promote(p1, Type::I64, Vec::new(), at(10), &table);
+        kahn.promote(p2, Type::I64, Vec::new(), at(20), &table);
+        kahn.promote(consumer, t1, vec![r1], at(0), &table);
+
+        assert!(kahn.pop_next(&table) == Some(p1));
+        kahn.retire(p1, &table);
+        assert_eq!(kahn.producer_count.get(&r1), Some(&1));
+        assert!(kahn.pop_next(&table) == Some(p2));
+
+        kahn.retire(p2, &table);
+        assert_eq!(kahn.producer_count.get(&r1), None);
+        assert!(kahn.pop_next(&table) == Some(consumer));
+        kahn.retire(consumer, &table);
+        assert!(kahn.pop_next(&table).is_none());
+
+        let t2 = table.fresh(Kind::Int, at(30));
+        let r2 = table.open_roots(t2)[0];
+        let p3 = FallbackId::Held(2);
+        let c2 = FallbackId::Check(ObligationId(1));
+        kahn.register_or_update_producer(p3, vec![r2], &table);
+        kahn.promote(c2, t2, vec![r2], at(31), &table);
+        kahn.register_or_update_producer(p3, Vec::new(), &table);
+        assert!(!kahn.produced.contains_key(&p3));
+        assert!(kahn.pop_next(&table) == Some(c2));
+    }
+
+    /// GIVEN ready check and held entries whose watched roots later merge into a produced root
+    /// WHEN `merge_union` records the merge and `pop_next` runs
+    /// THEN a zero-producer merge keeps `union_epoch` steady, and a produced merge reblocks both
+    ///   consumers behind the producer
+    #[test]
+    fn final_kahn_should_reblock_ready_check_and_held_after_union() {
+        let mut table = Table::default();
+        table.set_track_final(true);
+        let mut kahn = FinalKahn::default();
+
+        let z1 = table.fresh(Kind::Int, at(0));
+        let z2 = table.fresh(Kind::Int, at(1));
+        let epoch_before = kahn.union_epoch;
+        assert!(table.unify(z1, z2).is_some());
+        for (small, big) in table.take_final_unions() {
+            kahn.merge_union(small, big, &table);
+        }
+        assert_eq!(kahn.union_epoch, epoch_before);
+
+        let t1 = table.fresh(Kind::Int, at(10));
+        let t2 = table.fresh(Kind::Int, at(11));
+        let t3 = table.fresh(Kind::Int, at(12));
+        let r1 = table.open_roots(t1)[0];
+        let r2 = table.open_roots(t2)[0];
+        let r3 = table.open_roots(t3)[0];
+        let chk = FallbackId::Check(ObligationId(0));
+        let held = FallbackId::Held(0);
+        let prod = FallbackId::Held(1);
+
+        kahn.promote(chk, t1, vec![r1], at(10), &table);
+        kahn.promote(held, t2, vec![r2], at(11), &table);
+        kahn.register_or_update_producer(prod, vec![r3], &table);
+        kahn.promote(prod, Type::I64, Vec::new(), at(12), &table);
+
+        let epoch_before_merge = kahn.union_epoch;
+        assert!(table.unify(t1, t3).is_some());
+        assert!(table.unify(t2, t3).is_some());
+        for (small, big) in table.take_final_unions() {
+            kahn.merge_union(small, big, &table);
+        }
+        assert_ne!(kahn.union_epoch, epoch_before_merge);
+
+        assert!(kahn.pop_next(&table) == Some(prod));
+        kahn.retire(prod, &table);
+        assert!(kahn.pop_next(&table) == Some(chk));
+        assert!(kahn.pop_next(&table) == Some(held));
+    }
+
+    /// GIVEN retired, suspended, repromoted, and newly re-produced entries in `FinalKahn`
+    /// WHEN `retire`, `promote`, `drain_ready_root`, and `pop_next` run
+    /// THEN each method ignores duplicate, retired, suspended, and stale-generation entries
+    #[test]
+    fn final_kahn_should_skip_retired_suspended_and_stale_generation_entries() {
+        let mut table = Table::default();
+        let mut kahn = FinalKahn::default();
+
+        // Double `retire` and `promote` on retired or already-promoted entries do nothing.
+        let p_dup = FallbackId::Held(10);
+        kahn.promote(p_dup, Type::I64, Vec::new(), at(10), &table);
+        kahn.retire(p_dup, &table);
+        let gen_after_first = kahn.promote_gen.get(&p_dup).copied();
+        kahn.retire(p_dup, &table);
+        assert_eq!(kahn.promote_gen.get(&p_dup).copied(), gen_after_first);
+        kahn.promote(p_dup, Type::I64, Vec::new(), at(10), &table);
+        assert!(!kahn.promoted.contains(&p_dup));
+
+        let c_once = FallbackId::Check(ObligationId(20));
+        kahn.promote(c_once, Type::I64, Vec::new(), at(20), &table);
+        let gen_once = kahn.promote_gen.get(&c_once).copied();
+        let ready_before = kahn.ready_checks.len();
+        kahn.promote(c_once, Type::I64, Vec::new(), at(20), &table);
+        assert_eq!(kahn.promote_gen.get(&c_once).copied(), gen_once);
+        assert_eq!(kahn.ready_checks.len(), ready_before);
+        kahn.retire(c_once, &table);
+
+        // `drain_ready_root` returns early when new producers register before the drain runs.
+        let t_reprod = table.fresh(Kind::Int, at(21));
+        let r_reprod = table.open_roots(t_reprod)[0];
+        let p_reprod1 = FallbackId::Held(21);
+        let p_reprod2 = FallbackId::Held(22);
+        let p_reprod3 = FallbackId::Held(23);
+        let w_reprod = FallbackId::Check(ObligationId(21));
+        kahn.register_or_update_producer(p_reprod1, vec![r_reprod], &table);
+        kahn.promote(w_reprod, t_reprod, vec![r_reprod], at(21), &table);
+        kahn.retire(p_reprod1, &table);
+        kahn.register_or_update_producer(p_reprod2, vec![r_reprod], &table);
+        kahn.register_or_update_producer(p_reprod3, vec![r_reprod], &table);
+        kahn.drain_ready_root(r_reprod, &table);
+        assert!(kahn.waiting_on_root.contains_key(&r_reprod));
+        kahn.retire(p_reprod2, &table);
+        kahn.retire(p_reprod3, &table);
+        kahn.retire(w_reprod, &table);
+
+        // `drain_ready_root` skips retired, suspended, and stale-generation waiters.
+        let t_a = table.fresh(Kind::Int, at(30));
+        let t_b = table.fresh(Kind::Int, at(31));
+        let r_a = table.open_roots(t_a)[0];
+        let r_b = table.open_roots(t_b)[0];
+        let p_a = FallbackId::Held(30);
+        let p_b = FallbackId::Held(31);
+        let w_ret = FallbackId::Check(ObligationId(30));
+        let w_susp = FallbackId::Check(ObligationId(31));
+        let w_stale = FallbackId::Check(ObligationId(32));
+        kahn.register_or_update_producer(p_a, vec![r_a], &table);
+        kahn.register_or_update_producer(p_b, vec![r_b], &table);
+        kahn.promote(w_ret, t_a, vec![r_a], at(30), &table);
+        kahn.promote(w_susp, t_a, vec![r_a], at(31), &table);
+        kahn.promote(w_stale, t_a, vec![r_a, r_b], at(32), &table);
+        kahn.retire(w_ret, &table);
+        kahn.suspend(w_susp, &table);
+        kahn.repromote(w_stale, t_a, vec![r_a, r_b], at(32), &table);
+        kahn.retire(p_a, &table);
+        kahn.drain_ready_root(r_a, &table);
+        assert_eq!(kahn.blocked_roots.get(&w_stale), Some(&1));
+        assert!(
+            !kahn
+                .ready_checks
+                .iter()
+                .any(|&(id, _)| { matches!(id, ObligationId(30..=32)) })
+        );
+
+        // `pop_next` skips retired, suspended, and stale entries in every queue and the heap.
+        let mut kahn2 = FinalKahn::default();
+        let t_blk = table.fresh(Kind::Int, at(40));
+        let r_blk = table.open_roots(t_blk)[0];
+        kahn2.register_or_update_producer(FallbackId::Held(99), vec![r_blk], &table);
+
+        let c_ret = FallbackId::Check(ObligationId(40));
+        let c_susp = FallbackId::Check(ObligationId(41));
+        let c_stale = FallbackId::Check(ObligationId(42));
+        let c_ok = FallbackId::Check(ObligationId(43));
+        kahn2.promote(c_ret, Type::I64, Vec::new(), at(40), &table);
+        kahn2.promote(c_susp, Type::I64, Vec::new(), at(41), &table);
+        kahn2.promote(c_stale, Type::I64, Vec::new(), at(50), &table);
+        kahn2.promote(c_ok, Type::I64, Vec::new(), at(55), &table);
+        kahn2.retire(c_ret, &table);
+        kahn2.suspend(c_susp, &table);
+        kahn2.repromote(c_stale, t_blk, vec![r_blk], at(50), &table);
+
+        let h_ret = FallbackId::Held(40);
+        let h_susp = FallbackId::Held(41);
+        let h_stale = FallbackId::Held(42);
+        let h_ok = FallbackId::Held(43);
+        kahn2.promote(h_ret, Type::I64, Vec::new(), at(44), &table);
+        kahn2.promote(h_susp, Type::I64, Vec::new(), at(45), &table);
+        kahn2.promote(h_stale, Type::I64, Vec::new(), at(51), &table);
+        kahn2.promote(h_ok, Type::I64, Vec::new(), at(56), &table);
+        kahn2.retire(h_ret, &table);
+        kahn2.suspend(h_susp, &table);
+        kahn2.repromote(h_stale, t_blk, vec![r_blk], at(51), &table);
+
+        let f_ret = FallbackId::Held(44);
+        let f_susp = FallbackId::Held(45);
+        let f_ok = FallbackId::Held(46);
+        kahn2.promote(f_ret, t_blk, vec![r_blk], at(1), &table);
+        kahn2.promote(f_susp, t_blk, vec![r_blk], at(2), &table);
+        kahn2.promote(f_ok, t_blk, vec![r_blk], at(3), &table);
+        kahn2.retire(f_ret, &table);
+        kahn2.suspend(f_susp, &table);
+
+        assert!(kahn2.pop_next(&table) == Some(c_ok));
+        assert!(kahn2.pop_next(&table) == Some(h_ok));
+        assert!(kahn2.pop_next(&table) == Some(f_ok));
     }
 }

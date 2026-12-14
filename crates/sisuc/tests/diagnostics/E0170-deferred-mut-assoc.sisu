@@ -25,6 +25,10 @@ struct A: HasU<i64?> {
     type Item = i64
 }
 
+struct OptHas: HasU<i64?> {
+    type Item = i64?
+}
+
 fn bump<T: HasU<U>, U>(_a: T, _b: U, mut c: T.Item) {
     c = c
 }
@@ -41,4 +45,10 @@ fn main() {
     bump(A(), n, mut v)
     let _kn: i64? = n
     let _uv = v
+
+    let n2 = None
+    let mut w: i64 = 1
+    bump(OptHas(), n2, mut w)
+    let _kn2: i64? = n2
+    let _uw = w
 }

@@ -4372,3 +4372,150 @@ fn deferred_mut_final_scheduler_should_keep_producers_and_late_watches() {
         assert_eq!(error_texts(src), expected, "row `{row}`");
     }
 }
+
+/// GIVEN `?.` chain `mut` arguments in generic calls with failed bounds, conflicting open locals,
+///   or a non-first parameter position
+/// WHEN `mut_final` finishes checking the call
+/// THEN it reports E0170 with the chain's read type, parameter position, and `ChainLabel`
+#[test]
+fn chain_mut_arg_should_report_mut_type_in_generic_calls() {
+    use crate::diagnostic::{ChainForm, ChainLabel, DiagnosticKind};
+
+    let failed_bound = "interface Has { type Item }\n\
+        struct Box { v: i64 }\n\
+        fn take_mut<T: Has>(mut x: T) { x = x }\n\
+        fn main() {\n\
+            let mut b: Box? = Some(Box(v: 1))\n\
+            take_mut(mut b?.v)\n\
+            let _ub = b\n\
+        }\n";
+    assert_eq!(
+        error_texts(failed_bound),
+        [(Code::NotConform, "b?.v"), (Code::MutArgumentType, "b?.v"),],
+        "failed bound should still report E0170 on chain"
+    );
+
+    let open_conflict = "interface Has { type Item }\n\
+        struct A: Has { type Item = string }\n\
+        struct Box<X> { v: X }\n\
+        fn take_mut<T: Has>(_a: T, mut x: T.Item) { x = x }\n\
+        fn main() {\n\
+            let x = None\n\
+            let mut b = Some(Box(v: x))\n\
+            let _k: i64? = x\n\
+            take_mut(A(), mut b?.v)\n\
+            let _ub = b\n\
+        }\n";
+    assert_eq!(
+        error_texts(open_conflict),
+        [(Code::MutArgumentType, "b?.v")],
+        "chain should report E0170 rather than use-conflict E0032"
+    );
+
+    let positioned = "struct Box { v: i64 }\n\
+        fn take_mut<T>(_a: i64, _b: i64, mut x: T) { x = x }\n\
+        fn main() {\n\
+            let mut b: Box? = Some(Box(v: 1))\n\
+            take_mut(1, 2, mut b?.v)\n\
+            let _ub = b\n\
+        }\n";
+    let d = only(positioned, Code::MutArgumentType);
+    let arg_at = positioned
+        .find("b?.v")
+        .expect("test source should hold b?.v");
+    let decl_at = positioned
+        .find("x: T")
+        .expect("test source should hold x: T");
+    let expected: Diagnostic = DiagnosticKind::MutArgumentType {
+        at: Span::new(arg_at, arg_at + 4),
+        arg: String::from("b?.v"),
+        name: Some(String::from("x")),
+        position: 3,
+        callee: String::from("take_mut"),
+        found: String::from("i64?"),
+        want: String::from("i64"),
+        declared: Some(Span::new(decl_at, decl_at + 1)),
+        declared_as: String::from("T"),
+        promotes: false,
+        chain: Some(ChainForm {
+            shown: Some(String::from("b?.v")),
+            label: ChainLabel::WriteType,
+            help: None,
+        }),
+    }
+    .into();
+    assert_eq!(d, expected);
+}
+
+/// GIVEN deferred `mut` arguments at parameter 3 whose settled types mismatch in four forms
+/// WHEN `report_mut_arg` emits E0170
+/// THEN it preserves the 1-based position, declared span, and `promotes` flag for each form
+#[test]
+fn deferred_mut_arg_should_report_position_declared_span_and_promotion() {
+    use crate::diagnostic::DiagnosticKind;
+
+    let prelude = "interface HasU<U> { type Item }\n\
+        struct PlainHas: HasU<i64?> { type Item = i64 }\n\
+        struct OptHas: HasU<i64?> { type Item = i64? }\n\
+        fn bump<T: HasU<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n";
+    let cases = [
+        (
+            "promotes_i64_to_opt_i64",
+            "OptHas",
+            "let mut v: i64 = 1",
+            "i64",
+            "i64?",
+            true,
+        ),
+        (
+            "non_opt_string_to_opt_i64_does_not_promote",
+            "OptHas",
+            "let mut v = \"wrong\"",
+            "string",
+            "i64?",
+            false,
+        ),
+        (
+            "non_opt_string_to_plain_i64_does_not_promote",
+            "PlainHas",
+            "let mut v = \"wrong\"",
+            "string",
+            "i64",
+            false,
+        ),
+        (
+            "opt_string_to_opt_i64_does_not_promote",
+            "OptHas",
+            "let mut v: string? = None",
+            "string?",
+            "i64?",
+            false,
+        ),
+    ];
+
+    for (row, host, init, found, want, promotes) in cases {
+        let src = format!(
+            "{prelude}fn main() {{\n    let n = None\n    {init}\n    bump({host}(), n, mut v)\n    let _kn: i64? = n\n    let _uv = v\n}}\n"
+        );
+        let d = only(&src, Code::MutArgumentType);
+        let arg_at = src.find("mut v)").expect("test source should hold mut v") + 4;
+        let decl_at = src
+            .find("c: T.Item")
+            .expect("test source should hold c: T.Item");
+        let expected: Diagnostic = DiagnosticKind::MutArgumentType {
+            at: Span::new(arg_at, arg_at + 1),
+            arg: String::from("v"),
+            name: Some(String::from("c")),
+            position: 3,
+            callee: String::from("bump"),
+            found: String::from(found),
+            want: String::from(want),
+            declared: Some(Span::new(decl_at, decl_at + 1)),
+            declared_as: String::from("T.Item"),
+            promotes,
+            chain: None,
+        }
+        .into();
+        assert_eq!(d, expected, "row `{row}`");
+    }
+}

@@ -2303,6 +2303,11 @@ impl Table {
         if has_any { all_any_done } else { all_poisoned }
     }
 
+    /// Whether either type holds an open variable that already reported an error.
+    pub(super) fn pair_reported_open(&self, a: Type, b: Type) -> bool {
+        self.reported_open(a) || self.reported_open(b)
+    }
+
     /// Marks each open `Any` variable in `ty` as reported without poisoning it against later
     /// settling uses.
     pub(super) fn mark_reported(&mut self, ty: Type) {
@@ -7519,6 +7524,24 @@ mod tests {
 
         assert!(!table.reported_open(inner));
         assert!(table.reported_open(outer));
+    }
+
+    #[test]
+    fn pair_reported_open_should_check_both_sides() {
+        let mut table = Table::default();
+        let left = table.fresh(Kind::Any, at(0));
+        let right = table.fresh(Kind::Any, at(1));
+        table.register_local(Type::optional(left), Symbol::intern("a"), at(0));
+        table.register_local(Type::optional(right), Symbol::intern("b"), at(1));
+        assert!(!table.pair_reported_open(left, right));
+
+        let snap = table.snapshot();
+        table.mark_reported(left);
+        assert!(table.pair_reported_open(left, right));
+        table.rollback(snap);
+
+        table.mark_reported(right);
+        assert!(table.pair_reported_open(left, right));
     }
 
     #[test]

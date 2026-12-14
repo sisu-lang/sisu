@@ -1414,26 +1414,20 @@ fn ends_in_optional(mut ty: Type) -> bool {
     matches!(ty.kind(), TypeKind::Optional(_))
 }
 
-/// Reads element `pos` of a sorted member index slice, counting the read in tests.
-fn member_index_at(members: &[usize], pos: usize) -> usize {
+/// Returns whether `target` is at `of[*cursor]`, advancing `cursor` when matched.
+fn sorted_member_contains(of: &[usize], cursor: &mut usize, target: usize) -> bool {
+    let Some(&member) = of.get(*cursor) else {
+        return false;
+    };
     #[cfg(test)]
     OPENABLE_MEMBER_CHECKS.set(OPENABLE_MEMBER_CHECKS.get() + 1);
-    members[pos]
-}
-
-/// Returns whether `target` appears in strictly increasing `of`, advancing `cursor` linearly.
-fn sorted_member_contains(of: &[usize], cursor: &mut usize, target: usize) -> bool {
-    while *cursor < of.len() {
-        match member_index_at(of, *cursor).cmp(&target) {
-            std::cmp::Ordering::Less => *cursor += 1,
-            std::cmp::Ordering::Equal => {
-                *cursor += 1;
-                return true;
-            }
-            std::cmp::Ordering::Greater => return false,
-        }
+    debug_assert!(member >= target, "of should stay a subset of dependents_of");
+    if member == target {
+        *cursor += 1;
+        true
+    } else {
+        false
     }
-    false
 }
 
 /// How a late argument matched its expected type.
@@ -3139,10 +3133,7 @@ impl Checker<'_> {
                     continue;
                 };
                 if let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, want, ty) {
-                    if !(self.table.reported_open(watch)
-                        || self.table.reported_open(want)
-                        || self.table.reported_open(ty))
-                    {
+                    if !self.table.pair_reported_open(want, ty) {
                         self.defer_tied_arg(
                             watch,
                             TiedArgCheck {
@@ -4609,10 +4600,7 @@ impl Checker<'_> {
             return;
         };
         if let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, want, arg_ty) {
-            if self.table.reported_open(watch)
-                || self.table.reported_open(want)
-                || self.table.reported_open(arg_ty)
-            {
+            if self.table.pair_reported_open(want, arg_ty) {
                 return;
             }
             if let Some(DeferredCheck::TiedArg(stored)) = self.table_state.obligations.get_mut(id.0)
@@ -4793,10 +4781,7 @@ impl Checker<'_> {
             return true;
         };
         if let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, filled, ty) {
-            if !(self.table.reported_open(watch)
-                || self.table.reported_open(filled)
-                || self.table.reported_open(ty))
-            {
+            if !self.table.pair_reported_open(filled, ty) {
                 self.defer_tied_arg(
                     watch,
                     TiedArgCheck {
@@ -5814,12 +5799,9 @@ impl Checker<'_> {
             };
             let write = self.table.resolve(shape.write);
             if !shape.has_chain()
-                && let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, write, fit)
+                && super::assoc::pick_open_assoc_pair(&self.table, write, fit).is_some()
             {
-                if !(self.table.reported_open(watch)
-                    || self.table.reported_open(write)
-                    || self.table.reported_open(fit))
-                {
+                if !self.table.pair_reported_open(write, fit) {
                     apply_decided = true;
                 }
                 call.mut_shapes.push((i, shape));
@@ -5950,10 +5932,7 @@ impl Checker<'_> {
             if !chain
                 && let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, want, write)
             {
-                if !(self.table.reported_open(watch)
-                    || self.table.reported_open(want)
-                    || self.table.reported_open(write))
-                {
+                if !self.table.pair_reported_open(want, write) {
                     let entry = super::mut_args::DeferredMutArg::from_site(
                         args[i].value.span,
                         (write, shape.read, shape.raw_ty),
@@ -6182,8 +6161,8 @@ impl Checker<'_> {
         {
             let mut named = vec![false; call.bindings.found.len()];
             for i in params_named(pattern, Reach::OutsideAssoc) {
-                if i < named.len() {
-                    named[i] = true;
+                if let Some(slot) = named.get_mut(i) {
+                    *slot = true;
                 }
             }
             let mut opened = Vec::new();

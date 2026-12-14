@@ -14718,3 +14718,208 @@ fn tied_duplicate_arguments_should_report_once_per_argument() {
         red.join("\n")
     );
 }
+
+/// GIVEN deferred consumers on earlier lines than the integer producers that settle them
+/// WHEN final settlement orders held arguments and `Int`-woken checks
+/// THEN producers run before consumers and both programs check without errors
+#[test]
+fn deferred_final_settlement_should_order_int_woken_producer_before_consumer() {
+    let mut red = Vec::new();
+    for (row, src) in [
+        (
+            "reverse_held_producer_before_tied_consumer",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has<u8> { type Item = bool }\n\
+             struct Two<X, Y> { _a: X; _b: Y }\n\
+             fn take_h<T: Has<U>, U>(_a: T, _u: U, _c: T.Item) {}\n\
+             fn take_t<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}\n\
+             fn main() {\n\
+                 let m = 1\n\
+                 let n = 2\n\
+                 take_t(B(), m, Two(_a: true, _b: false))\n\
+                 take_h(A(), n, m)\n\
+             }\n",
+        ),
+        (
+            "int_woken_producer_runs_before_earlier_held_consumer",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct A: Has<i64> { type Item = bool? }\n\
+             struct B: Has2<bool?, i64> { type Item = u8 }\n\
+             struct C: Has<u8> { type Item = string }\n\
+             extend C: Has<i64> { type Item = bool }\n\
+             fn take_h<T: Has<U>, U>(_a: T, _u: U, _c: T.Item) {}\n\
+             fn bump2<T: Has2<U, V>, U, V>(_a: T, _u: U, _v: V, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let m = 1\n\
+                 let mut k = 2\n\
+                 let n = 3\n\
+                 take_h(C(), k, \"ok\")\n\
+                 take_h(A(), n, a)\n\
+                 bump2(B(), a, m, mut k)\n\
+                 let _uk = k\n\
+             }\n",
+        ),
+    ] {
+        let (program, ds) = checked(src);
+        if !ds.is_empty() || program.is_none() {
+            let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+            red.push(format!("row `{row}`: found {found:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+/// GIVEN generic calls that already failed in a join or an early bound beside a mismatched tied arg
+/// WHEN `infer_call` finishes joining the call
+/// THEN it skips the tied-argument pass and reports only the primary failure
+#[test]
+fn tied_loop_should_skip_when_call_already_failed() {
+    let mut red = Vec::new();
+    for (row, src, expected) in [
+        (
+            "join_failed_skips_tied_mismatch",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = string }\n\
+             struct Two<X, Y> { _a: X; _b: Y }\n\
+             fn take<T: Has, V, W>(_a: T, _v1: V, _v2: V, _t: Two<W, T.Item>) {}\n\
+             fn main() {\n\
+                 take(A(), 1, \"bad\", Two(_a: true, _b: 99))\n\
+             }\n",
+            vec![(Code::Mismatch, (6, 1))],
+        ),
+        (
+            "early_bound_failed_skips_tied_mismatch",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = string }\n\
+             struct NoHas {}\n\
+             struct Two<X, Y> { _a: X; _b: Y }\n\
+             fn take<T: Has, U: Has, W>(_a: T, _u: U, _t: Two<W, T.Item>) {}\n\
+             fn main() {\n\
+                 take(A(), NoHas(), Two(_a: true, _b: 99))\n\
+             }\n",
+            vec![(Code::NotConform, (7, 11))],
+        ),
+    ] {
+        let (program, ds) = checked(src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        if found != expected {
+            red.push(format!("row `{row}`: found {found:?}, wanted {expected:?}"));
+        }
+        if program.is_some() {
+            red.push(format!("row `{row}`: expected error to withhold TIR"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+/// GIVEN a tied argument whose parameter names an unbound type parameter inside an associated type
+/// WHEN `infer_call` resolves the tied argument before finishing bindings
+/// THEN it skips deferring a check with `never` and reports only E0050 for the unbound parameter
+#[test]
+fn tied_loop_should_skip_param_with_unknown_type_param() {
+    use crate::check::mut_args::DEFERRED_CHECK_STEPS;
+
+    let src = "interface Has<U> { type Item }\n\
+        struct A: Has<i64> { type Item = string }\n\
+        struct Two<X, Y> { _a: X; _b: Y }\n\
+        fn take<T: Has<U>, U, W>(_a: T?, _t: Two<W, T.Item>) {}\n\
+        fn main() {\n\
+            let a = None\n\
+            take(a, Two(_a: true, _b: \"ok\"))\n\
+            let _ka: A? = a\n\
+        }\n";
+    DEFERRED_CHECK_STEPS.set(0);
+    let (program, ds) = checked(src);
+    let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+    assert_eq!(found, vec![(Code::CannotInfer, (7, 1))]);
+    assert!(program.is_none());
+    assert_eq!(DEFERRED_CHECK_STEPS.get(), 0);
+}
+
+/// GIVEN a `match` expression at a `T.Item` parameter whose arms are integer literals
+/// WHEN the surrounding array tries to widen the call from `i64` to `i64?`
+/// THEN `can_open_or_enter` refuses widening and reports E0032
+#[test]
+fn tied_match_should_reject_optional_widening() {
+    let src = "interface Has<U> { type Item }\n\
+        struct A: Has<i64> { type Item = i64 }\n\
+        extend A: Has<i64?> { type Item = i64? }\n\
+        fn make<T: Has<U>, U>(_a: T, _u: U, x: T.Item) -> T.Item { x }\n\
+        fn main() {\n\
+            let x = 1\n\
+            let b: i64? = None\n\
+            let _xs = [make(A(), x, match true { true => 1; false => 2 }), b]\n\
+        }\n";
+    let (program, ds) = checked(src);
+    let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+    assert_eq!(found, vec![(Code::Mismatch, (8, 11))]);
+    assert!(program.is_none());
+}
+
+/// GIVEN a late argument holding an open associated type against a plain expected parameter type
+/// WHEN `meets_whole` checks the late argument and the base later settles
+/// THEN a matching associated type compiles clean and a conflicting associated type reports E0032
+#[test]
+fn late_argument_with_open_assoc_should_check_against_plain_expected_type() {
+    let mut red = Vec::new();
+    for (row, src, expected) in [
+        (
+            "late_open_assoc_matches_plain_expected",
+            "interface Has { type Item }\n\
+             struct B: Has { type Item = string }\n\
+             struct Two<X, Y> { _a: X; _b: Y }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn take<V, W>(_t: Two<V, Two<W, string?>>) {}\n\
+             fn main() {\n\
+                 let b = None\n\
+                 take(if true { Two(_a: true, _b: Two(_a: 1, _b: get_item(b))) } else { Two(_a: false, _b: Two(_a: 2, _b: None)) })\n\
+                 let _k: B? = b\n\
+                 let _b = B()\n\
+             }\n",
+            vec![],
+        ),
+        (
+            "late_open_assoc_mismatches_plain_expected",
+            "interface Has { type Item }\n\
+             struct B: Has { type Item = i64 }\n\
+             struct Two<X, Y> { _a: X; _b: Y }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn take<V, W>(_t: Two<V, Two<W, string?>>) {}\n\
+             fn main() {\n\
+                 let b = None\n\
+                 take(if true { Two(_a: true, _b: Two(_a: 1, _b: get_item(b))) } else { Two(_a: false, _b: Two(_a: 2, _b: None)) })\n\
+                 let _k: B? = b\n\
+             }\n",
+            vec![(Code::Mismatch, (8, 6))],
+        ),
+    ] {
+        let (program, ds) = checked(src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        if found != expected {
+            red.push(format!("row `{row}`: found {found:?}, wanted {expected:?}"));
+        }
+        let failed = !expected.is_empty();
+        if program.is_none() != failed {
+            red.push(format!("row `{row}`: program.is_none() != {failed}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
