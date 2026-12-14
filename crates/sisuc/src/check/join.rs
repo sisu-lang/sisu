@@ -120,6 +120,14 @@ enum Joined {
     Never,
 }
 
+/// How `settle_at_span_in` carries `in_some_payload` into an entered expression's children.
+#[derive(Clone, Copy)]
+enum Descent {
+    Forward,
+    ArrayElement,
+    WrapPayload,
+}
+
 /// The members of a join that has no candidate, in groups by type.
 struct Conflict {
     groups: Vec<Group>,
@@ -1421,7 +1429,7 @@ impl Checker<'_> {
         }
         self.open_target(e, target);
         ensure_stack(|| match self.enter(e, target) {
-            Some((part, wrapped)) => {
+            Some((part, wrapped, _)) => {
                 let own = if wrapped { Type::array(part) } else { target };
                 let opened = if matches!(e.kind, ExprKind::Wrap(_))
                     && !self.closed_wrap_converts(e, part, own)
@@ -1480,7 +1488,7 @@ impl Checker<'_> {
                 self.rollback_candidate(mark);
             }
             self.open_target(e, target);
-            if let Some((part, _)) = self.enter(e, target) {
+            if let Some((part, _, _)) = self.enter(e, target) {
                 let mut found = None;
                 value_positions(e, &mut |child| {
                     if found.is_none() {
@@ -1610,7 +1618,7 @@ impl Checker<'_> {
         }
         self.open_target_at(e, target, at);
         ensure_stack(|| {
-            if let Some((part, wrapped)) = self.enter(e, target) {
+            if let Some((part, wrapped, descent)) = self.enter(e, target) {
                 let own = if wrapped { Type::array(part) } else { target };
                 let opened = if matches!(e.kind, ExprKind::Wrap(_))
                     && !self.closed_wrap_converts(e, part, own)
@@ -1620,12 +1628,10 @@ impl Checker<'_> {
                 } else {
                     false
                 };
-                let child_in_some = match &e.kind {
-                    ExprKind::Wrap(_) => {
-                        !matches!(self.table.shallow(part).kind(), TypeKind::Optional(_))
-                    }
-                    ExprKind::ArrayLit(_) | ExprKind::ArrayFill { .. } => false,
-                    _ => in_some_payload,
+                let child_in_some = match descent {
+                    Descent::WrapPayload => true,
+                    Descent::ArrayElement => false,
+                    Descent::Forward => in_some_payload,
                 };
                 let mut failed = Ok(());
                 value_positions(e, &mut |child| {
@@ -1637,6 +1643,15 @@ impl Checker<'_> {
                 }
                 e.ty = own;
                 failed?;
+                if matches!(descent, Descent::ArrayElement)
+                    && self.body.array_branches.get(&e.span)
+                        == Some(&super::expr::ArrayBranches::Open)
+                {
+                    self.body.array_branches.remove(&e.span);
+                    let status =
+                        super::expr::array_branches(e, &self.table, &self.body.array_branches);
+                    self.body.array_branches.insert(e.span, status);
+                }
                 if wrapped {
                     self.convert_in_place(e, &[Conversion::Wrap])?;
                 }
@@ -1649,13 +1664,11 @@ impl Checker<'_> {
                             let snapshot = self.table.snapshot();
                             if let Some(steps) = self.conversion_at(e.ty, target, at) {
                                 self.keep_snapshot(snapshot);
-                                self.convert_in_place(e, &steps)?;
-                                return self.reject_some_unlifted(e, in_some_payload);
+                                return self.convert_in_place(e, &steps);
                             }
                             self.table.rollback(snapshot);
                         }
-                        self.settle_open(call, e, target)?;
-                        self.reject_some_unlifted(e, in_some_payload)
+                        self.settle_open(call, e, target)
                     }
                     None => match self.conversion_at(e.ty, target, at) {
                         Some(steps) => {
@@ -1800,10 +1813,9 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// The part of `target` at the value positions of `e`, and whether `e` itself then wraps, or
-    /// `None` when `e` converts at its top: a made value, or an array or a `Some` whose `target`
-    /// has another shape.
-    fn enter(&self, e: &tir::Expr, target: Type) -> Option<(Type, bool)> {
+    /// The part of `target` at the value positions of `e`, whether `e` itself then wraps, and how
+    /// `in_some_payload` descends into children; `None` when `e` converts at its top.
+    fn enter(&self, e: &tir::Expr, target: Type) -> Option<(Type, bool, Descent)> {
         // Only the head of `target` counts: the part is the rest, as it stands.
         let target = self.table.shallow(target);
         match &e.kind {
@@ -1817,20 +1829,20 @@ impl Checker<'_> {
             }
             | ExprKind::Block(_)
             | ExprKind::Loop { .. }
-            | ExprKind::Dbg { .. } => Some((target, false)),
+            | ExprKind::Dbg { .. } => Some((target, false, Descent::Forward)),
             ExprKind::Match { arms, .. } if !arms.iter().any(|arm| arm.made) => {
-                Some((target, false))
+                Some((target, false, Descent::Forward))
             }
             ExprKind::ArrayLit(_) | ExprKind::ArrayFill { .. } => match target.kind() {
-                TypeKind::Array(element) => Some((element, false)),
+                TypeKind::Array(element) => Some((element, false, Descent::ArrayElement)),
                 TypeKind::Optional(payload) => match self.table.shallow(payload).kind() {
-                    TypeKind::Array(element) => Some((element, true)),
+                    TypeKind::Array(element) => Some((element, true, Descent::ArrayElement)),
                     _ => None,
                 },
                 _ => None,
             },
             ExprKind::Wrap(_) => match target.kind() {
-                TypeKind::Optional(payload) => Some((payload, false)),
+                TypeKind::Optional(payload) => Some((payload, false, Descent::WrapPayload)),
                 _ => None,
             },
             // No value position: the value converts at its top. Each kind is named, so that a new

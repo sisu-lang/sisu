@@ -407,7 +407,7 @@ impl Checker<'_> {
             // A leaf that the join wrapped converts at its wrap: it is reported against the
             // optional, as a value written there is.
             if matches!(e.kind, ExprKind::Wrap(_))
-                && let Some((payload, _)) = self.enter(e, target)
+                && let Some((payload, _, _)) = self.enter(e, target)
                 && let ExprKind::Wrap(inner) = &mut e.kind
                 && self.enter(inner, payload).is_none()
                 && self.leaf_fails(inner, payload)
@@ -415,7 +415,7 @@ impl Checker<'_> {
                 let got = self.closed_form(inner);
                 return Some(self.report_value(inner, got, target, origin, top));
             }
-            let Some((part, _)) = self.enter(e, target) else {
+            let Some((part, _, _)) = self.enter(e, target) else {
                 if !self.leaf_fails(e, target) {
                     return None;
                 }

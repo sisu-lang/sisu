@@ -693,7 +693,7 @@ thread_local! {
     pub(super) static EXPR_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many expressions `without_value` has visited on this thread.
     pub(super) static VALUE_WALK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many expressions `branch_free` has visited on this thread.
+    /// How many expressions `array_branches` has visited on this thread.
     pub(super) static BRANCH_FREE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many unary `-` and operator expressions `int_literal` has walked on this thread, those
     /// it answers from `body.int_literals` not counted.
@@ -1357,9 +1357,9 @@ struct Body {
     /// gives. It is read when the loop's `unit` lifts to `unit?` (see `unlifted`). The values are
     /// in the loop's body, where `without_value` does not walk.
     loop_unlifted: FxHashMap<Span, (Span, bool)>,
-    /// The span of each array literal and array fill whose value no `if` and no `match` gives
-    /// through its elements (see `branch_free`). The walk of `without_value` does not enter it.
-    branch_free: FxHashSet<Span>,
+    /// Branch status of each array literal and array fill (see `array_branches`). `without_value`
+    /// skips `Clean` and `Open` arrays; `settle_at_span_in` refreshes `Open` ones.
+    array_branches: FxHashMap<Span, expr::ArrayBranches>,
     /// The return type of a generic call, by the call's span. With it, at the index of each bare
     /// type parameter that one argument alone decides, that argument's span and type. A list by
     /// index keeps the note and the look-up of a parameter in constant time. The directed report of
