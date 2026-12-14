@@ -17,18 +17,33 @@ fn k(c: bool) {
     return if c { log("k") }
 }
 
-fn m(mut x: i64) {
-    let s = "owned"
+fn m(mut x: i64, early: bool) {
+    let owned = ["{x}"]
     x = 7
-    return log(s)
+    if early {
+        return log("owned")
+    }
+    print(owned[0])
 }
 
-fn report_pair<T: Display>(a: T?, b: T) {
-    print(a ?? b)
+interface Has<U> {
+    type Item: Display
 }
 
-fn held() {
-    return report_pair(None, "held")
+struct Boxed: Has<i64?> {
+    type Item = string
+}
+
+fn show<T: Has<U>, U>(_a: T, _b: U, c: T.Item) {
+    print(c)
+}
+
+fn held(early: bool) {
+    let n = None
+    if early {
+        return show(Boxed(), n, "held")
+    }
+    let _: i64? = n
 }
 
 fn main() {
@@ -37,8 +52,8 @@ fn main() {
     h()                 // h
     k(true)             // k
     k(false)
-    m(mut v)            // owned
+    m(mut v, true)      // owned
     print(v)            // 7
-    held()              // held
+    held(true)          // held
     return log("end")   // end
 }

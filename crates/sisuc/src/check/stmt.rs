@@ -1146,9 +1146,7 @@ impl Checker<'_> {
                 _ => None,
             },
             Some(value) if self.body.ret == Some(Type::UNIT) => {
-                let close_mark = self.table.enter_close();
                 let checked = self.value_in(value, Expectation::None, true);
-                self.table.close_held(close_mark);
                 match checked {
                     Ok(mut expr) if self.unify_unit_return(expr.ty, value.span) => {
                         expr.ty = Type::UNIT;

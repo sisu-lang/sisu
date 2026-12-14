@@ -828,7 +828,7 @@ pub(crate) enum DiagnosticKind {
     },
     /// A `return` at `at` with no value, in a function that returns a `want`.
     ReturnNeedsValue { want: String, at: Span },
-    /// A `return` with the value at `at`, in a function that returns none. `function` is that
+    /// A `return` with the value at `at`, in a function that returns `unit`. `function` is that
     /// function, when the body belongs to one.
     UnexpectedReturnValue {
         at: Span,
