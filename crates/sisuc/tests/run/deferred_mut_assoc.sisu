@@ -58,6 +58,30 @@ extend<X> Wrap<X>: HasU<i64?> {
     type Item = X
 }
 
+extend<X> Wrap<X>: HasU<i64> {
+    type Item = X?
+}
+
+interface Has2<U, V> {
+    type Item
+}
+
+struct TwoToU8: Has2<i64, i64> {
+    type Item = u8
+}
+
+struct U8OrInt: HasU<u8> {
+    type Item = bool
+}
+
+extend U8OrInt: HasU<i64> {
+    type Item = string
+}
+
+struct OptU8ToBool: HasU<u8?> {
+    type Item = bool
+}
+
 fn get_item<T: Has>(_a: T?) -> T.Item? {
     None
 }
@@ -94,6 +118,12 @@ fn box_mut<W>(mut x: W) -> Wrap<W> {
     x = x
     Wrap(x: x)
 }
+
+fn bump2<T: Has2<U, V>, U, V>(_a: T, _b: U, _c: V, mut d: T.Item) {
+    d = d
+}
+
+fn take_u<T: HasU<U>, U>(_a: T, _b: U, _c: T.Item) {}
 
 fn main() {
     let n1 = None
@@ -174,4 +204,40 @@ fn main() {
     let _k11: i64? = n11
     print(x11) // 11
     print(v11) // 12
+
+    let x12 = 1
+    let y12 = 2
+    let mut z12 = 3
+    let mut w12 = true
+    bump(U8OrInt(), z12, mut w12)
+    bump2(TwoToU8(), x12, y12, mut z12)
+    print(w12) // true
+
+    let x13 = 1
+    let y13 = 2
+    let mut z13 = 3
+    let mut w13 = true
+    bump2(TwoToU8(), x13, y13, mut z13)
+    bump(U8ToBool(), z13, mut w13)
+    print(w13) // true
+
+    let n14a = 1
+    let n14b = 2
+    let m14 = 3
+    let mut v14 = None
+    let mut w14 = true
+    bump(OptU8ToBool(), v14, mut w14)
+    bump(Wrap(x: m14), n14a, mut v14)
+    take_u(IntToOptU8(), n14b, v14)
+    print(w14) // true
+
+    let n15a = 1
+    let n15b = 2
+    let m15 = 3
+    let mut v15 = None
+    let mut w15 = true
+    bump(Wrap(x: m15), n15a, mut v15)
+    bump(U8ToBool(), m15, mut w15)
+    take_u(IntToOptU8(), n15b, v15)
+    print(w15) // true
 }
