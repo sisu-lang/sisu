@@ -456,8 +456,9 @@ struct FinalKahn {
     watched_roots: FxHashMap<FallbackId, Vec<u32>>,
     promote_gen: FxHashMap<FallbackId, u32>,
     promote_epoch: FxHashMap<FallbackId, u32>,
-    promoted: FxHashSet<FallbackId>,
+    promoted: FxHashMap<FallbackId, ((usize, usize), u8)>,
     in_heap: FxHashSet<FallbackId>,
+    unheaped: Vec<FallbackId>,
     retired: RetiredSet,
     union_epoch: u32,
     ready_checks: VecDeque<(super::infer::ObligationId, u32)>,
@@ -569,14 +570,18 @@ impl FinalKahn {
         at: Span,
         table: &Table,
     ) {
-        if self.retired.0.contains(&id) || self.promoted.contains(&id) {
+        if self.retired.0.contains(&id) || self.promoted.contains_key(&id) {
             return;
         }
         let resolved_gate = table.resolve(watch_gate);
         if table.holds_open_any(resolved_gate) {
             return;
         }
-        self.promoted.insert(id);
+        let kind_tag = match id {
+            FallbackId::Check(_) => 0,
+            FallbackId::Held(_) => 1,
+        };
+        self.promoted.insert(id, ((at.start(), at.end()), kind_tag));
         let ver = self.next_gen(id);
         let mut blocked = 0usize;
         for &root in &watched {
@@ -592,15 +597,8 @@ impl FinalKahn {
         self.watched_roots.insert(id, watched);
         self.blocked_roots.insert(id, blocked);
         self.promote_epoch.insert(id, self.union_epoch);
-        let kind_tag = match id {
-            FallbackId::Check(_) => 0,
-            FallbackId::Held(_) => 1,
-        };
-        if self.in_heap.insert(id) {
-            #[cfg(test)]
-            FINAL_HEAP_OPS.set(FINAL_HEAP_OPS.get() + 1);
-            self.heap
-                .push(Reverse(((at.start(), at.end()), kind_tag, id)));
+        if !self.in_heap.contains(&id) {
+            self.unheaped.push(id);
         }
         if blocked == 0 {
             self.push_ready(id, ver);
@@ -728,11 +726,24 @@ impl FinalKahn {
                 self.drain_ready_root(raw_root, table);
                 continue;
             }
+            if self.promoted.is_empty() {
+                return None;
+            }
+            for id in self.unheaped.drain(..) {
+                if !self.retired.0.contains(&id)
+                    && let Some(&key) = self.promoted.get(&id)
+                    && self.in_heap.insert(id)
+                {
+                    #[cfg(test)]
+                    FINAL_HEAP_OPS.set(FINAL_HEAP_OPS.get() + 1);
+                    self.heap.push(Reverse((key.0, key.1, id)));
+                }
+            }
             while let Some(Reverse((_, _, id))) = self.heap.pop() {
                 #[cfg(test)]
                 FINAL_HEAP_OPS.set(FINAL_HEAP_OPS.get() + 1);
                 self.in_heap.remove(&id);
-                if !self.retired.contains(&id) && self.promoted.contains(&id) {
+                if !self.retired.contains(&id) && self.promoted.contains_key(&id) {
                     return Some(id);
                 }
             }
@@ -2948,6 +2959,38 @@ fn block_positions(block: &mut tir::Block, span: Span, f: &mut impl FnMut(&mut t
     }
 }
 
+/// Calls `f` on each `break` value in `body` that exits the enclosing loop, without recording
+/// `VALUE_STEPS` or synthesizing `unit` nodes for bare `break`s.
+pub(super) fn loop_break_values(
+    body: &mut tir::Block,
+    crossed: bool,
+    f: &mut impl FnMut(&mut tir::Expr),
+) {
+    body.each_expr_mut(&mut |child| loop_breaks_walk(child, 0, crossed, f));
+}
+
+fn loop_breaks_walk(
+    e: &mut tir::Expr,
+    depth: usize,
+    crossed: bool,
+    f: &mut impl FnMut(&mut tir::Expr),
+) {
+    let nested = matches!(e.kind, ExprKind::Loop { .. });
+    if nested && !crossed {
+        return;
+    }
+    if let ExprKind::Break { value, .. } = &mut e.kind {
+        if depth == 0
+            && let Some(val) = value.as_mut()
+        {
+            f(val);
+        }
+        return;
+    }
+    let next_depth = depth + usize::from(nested);
+    e.each_child_mut(&mut |child| loop_breaks_walk(child, next_depth, crossed, f));
+}
+
 /// Calls `f` on each `break` value in `e` that ends the loop `depth` loops out from `e`. A bare
 /// `break` gives `f` a `unit`, which the `break` keeps only when `f` changes it, as a block with
 /// no value does (see `block_positions`). It enters nested loops only when `crossed`: when a
@@ -4612,7 +4655,7 @@ mod tests {
         kahn.retire(p_dup, &table);
         assert_eq!(kahn.promote_gen.get(&p_dup).copied(), gen_after_first);
         kahn.promote(p_dup, Type::I64, Vec::new(), at(10), &table);
-        assert!(!kahn.promoted.contains(&p_dup));
+        assert!(!kahn.promoted.contains_key(&p_dup));
 
         let c_once = FallbackId::Check(ObligationId(20));
         kahn.promote(c_once, Type::I64, Vec::new(), at(20), &table);

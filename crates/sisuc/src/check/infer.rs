@@ -118,6 +118,123 @@ pub(super) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
     }
 }
 
+/// Extracts the nominal head and type arguments of a matched nominal type.
+fn nominal_of(ty: Type) -> (Nominal, TypeArgs) {
+    let Some(parts) = nominal(ty) else {
+        unreachable!("nominal should decompose every nominal type matched by callers");
+    };
+    parts
+}
+
+/// Partitioned queue of open `Assoc` watch subterms for a deferred value check.
+#[derive(Default)]
+pub(super) struct PendingWatches {
+    any: Vec<Type>,
+    any_cursor: usize,
+    ints: Vec<Type>,
+    int_cursor: usize,
+    watching: Option<Type>,
+}
+
+impl PendingWatches {
+    /// Pops and records the next unsettled watch target, preferring `Kind::Any` before `Int`.
+    pub(super) fn take_next(&mut self, table: &Table) -> Option<Type> {
+        while self.any_cursor < self.any.len() {
+            let sub = table.resolve(self.any[self.any_cursor]);
+            self.any_cursor += 1;
+            if !sub.holds_infer() {
+                continue;
+            }
+            if table.holds_open_any(sub) {
+                self.watching = Some(sub);
+                return Some(sub);
+            }
+            self.ints.push(sub);
+        }
+        while self.int_cursor < self.ints.len() {
+            let sub = table.resolve(self.ints[self.int_cursor]);
+            self.int_cursor += 1;
+            if !sub.holds_infer() {
+                continue;
+            }
+            self.watching = Some(sub);
+            return Some(sub);
+        }
+        self.watching = None;
+        None
+    }
+
+    /// Advances to the next unsettled watch only if the previously watched subterm has settled.
+    pub(super) fn advance_after_settled(&mut self, table: &Table) -> Option<Type> {
+        if let Some(current) = self.watching
+            && table.resolve(current).holds_infer()
+        {
+            return None;
+        }
+        self.take_next(table)
+    }
+}
+
+/// Substitutes only the parameter indices in `bindings`, memoized by `Type`.
+pub(super) fn subst_sparse(ty: Type, bindings: &FxHashMap<usize, Type>) -> Type {
+    if !ty.has_param() || bindings.is_empty() {
+        return ty;
+    }
+    let mut memo = FxHashMap::default();
+    subst_sparse_in(ty, bindings, &mut memo)
+}
+
+fn subst_sparse_in(
+    ty: Type,
+    bindings: &FxHashMap<usize, Type>,
+    memo: &mut FxHashMap<Type, Type>,
+) -> Type {
+    if !ty.has_param() {
+        return ty;
+    }
+    if let Some(&cached) = memo.get(&ty) {
+        return cached;
+    }
+    let out = ensure_stack(|| match ty.kind() {
+        TypeKind::Param(_, idx) => bindings.get(&(idx as usize)).copied().unwrap_or(ty),
+        TypeKind::Array(element) => Type::array(subst_sparse_in(element, bindings, memo)),
+        TypeKind::Optional(payload) => Type::optional(subst_sparse_in(payload, bindings, memo)),
+        TypeKind::Assoc(base, interface, args, k) => {
+            let mapped: Vec<Type> = args
+                .get()
+                .iter()
+                .map(|&arg| subst_sparse_in(arg, bindings, memo))
+                .collect();
+            Type::intern(TypeKind::Assoc(
+                subst_sparse_in(base, bindings, memo),
+                interface,
+                TypeArgs::intern(&mapped),
+                k,
+            ))
+        }
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            let (head, args) = nominal_of(ty);
+            let mapped: Vec<Type> = args
+                .get()
+                .iter()
+                .map(|&arg| subst_sparse_in(arg, bindings, memo))
+                .collect();
+            intern_nominal(head, TypeArgs::intern(&mapped))
+        }
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Infer(_) => ty,
+    });
+    memo.insert(ty, out);
+    out
+}
+
 /// Interns a nominal type from its head and type arguments.
 pub(super) fn intern_nominal(head: Nominal, args: TypeArgs) -> Type {
     match head {
@@ -155,9 +272,7 @@ pub(super) fn strip_optionals(
             ))
         }
         TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
-            let Some((head, args)) = nominal(ty) else {
-                unreachable!("nominal should match Struct, Enum, Class, and Any");
-            };
+            let (head, args) = nominal_of(ty);
             let args: Vec<_> = args
                 .get()
                 .iter()
@@ -203,9 +318,7 @@ pub(super) fn open_infer_mask(ty: Type, hole: Type, memo: &mut FxHashMap<Type, T
             ))
         }
         TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
-            let Some((head, args)) = nominal(ty) else {
-                unreachable!("nominal should match Struct, Enum, Class, and Any");
-            };
+            let (head, args) = nominal_of(ty);
             let args: Vec<_> = args
                 .get()
                 .iter()
@@ -1015,9 +1128,7 @@ impl Table {
                 | TypeKind::Enum(..)
                 | TypeKind::Class(..)
                 | TypeKind::Any(..) => {
-                    let Some((_, args)) = nominal(cur) else {
-                        unreachable!("nominal should match Struct, Enum, Class, and Any");
-                    };
+                    let (_, args) = nominal_of(cur);
                     stack.extend(args.get());
                 }
                 TypeKind::Assoc(base, _, args, _) => {
@@ -1093,9 +1204,7 @@ impl Table {
                 self.open_assoc_walk(inner, seen, fallback_int)
             }
             TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
-                let Some((_, args)) = nominal(ty) else {
-                    unreachable!("nominal should match Struct, Enum, Class, and Any");
-                };
+                let (_, args) = nominal_of(ty);
                 for &arg in args.get() {
                     if let Some(found) = self.open_assoc_walk(arg, seen, fallback_int) {
                         return Some(found);
@@ -1114,6 +1223,132 @@ impl Table {
             | TypeKind::Param(..)
             | TypeKind::Infer(_) => None,
         })
+    }
+
+    /// Collects all open `Assoc` watch subterms in `(a, b)` in one linear DAG pass, partitioned
+    /// into `Kind::Any`-holding subterms and `Int`-only subterms.
+    pub(super) fn open_assocs_to_watch(&self, a: Type, b: Type) -> PendingWatches {
+        let mut pending = PendingWatches::default();
+        let mut seen = FxHashSet::default();
+        let mut seen_watches = FxHashSet::default();
+        for ty in [self.resolve(a), self.resolve(b)] {
+            if ty.has_assoc() && ty.holds_infer() {
+                self.collect_open_assocs_in(ty, &mut seen, &mut seen_watches, &mut pending);
+            }
+        }
+        pending
+    }
+
+    fn collect_open_assocs_in(
+        &self,
+        ty: Type,
+        seen: &mut FxHashSet<Type>,
+        seen_watches: &mut FxHashSet<Type>,
+        pending: &mut PendingWatches,
+    ) {
+        #[cfg(test)]
+        DEFERRED_ASSOC_SCAN_NODES.set(DEFERRED_ASSOC_SCAN_NODES.get() + 1);
+        if !ty.has_assoc() || !ty.holds_infer() || !seen.insert(ty) {
+            return;
+        }
+        let push_watch =
+            |watch: Type, seen_watches: &mut FxHashSet<Type>, pending: &mut PendingWatches| {
+                if !seen_watches.insert(watch) {
+                    return;
+                }
+                if self.holds_open_any(watch) {
+                    pending.any.push(watch);
+                } else {
+                    pending.ints.push(watch);
+                }
+            };
+        ensure_stack(|| match ty.kind() {
+            TypeKind::Assoc(base, _, args, _) => {
+                if args.holds_infer() && !base.has_assoc() && !self.is_open_var(base) {
+                    for &arg in args.get() {
+                        if arg.holds_infer() {
+                            push_watch(arg, seen_watches, pending);
+                        }
+                    }
+                    return;
+                }
+                if base.has_assoc() && base.holds_infer() {
+                    let before = pending.any.len() + pending.ints.len();
+                    self.collect_open_assocs_in(base, seen, seen_watches, pending);
+                    if pending.any.len() + pending.ints.len() > before {
+                        return;
+                    }
+                }
+                push_watch(ty, seen_watches, pending);
+            }
+            TypeKind::Array(inner) | TypeKind::Optional(inner) => {
+                self.collect_open_assocs_in(inner, seen, seen_watches, pending);
+            }
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+                let (_, args) = nominal_of(ty);
+                for &arg in args.get() {
+                    self.collect_open_assocs_in(arg, seen, seen_watches, pending);
+                }
+            }
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..)
+            | TypeKind::Infer(_) => {}
+        });
+    }
+
+    /// Replaces each `Assoc` subterm of `ty` with a fresh `Kind::Any` variable, memoized by `Type`.
+    pub(super) fn open_all_assocs(&mut self, ty: Type, at: Span) -> Type {
+        if !ty.has_assoc() {
+            return ty;
+        }
+        let mut memo = FxHashMap::default();
+        self.open_all_assocs_in(ty, at, &mut memo)
+    }
+
+    fn open_all_assocs_in(&mut self, ty: Type, at: Span, memo: &mut FxHashMap<Type, Type>) -> Type {
+        #[cfg(test)]
+        ASSOC_OPEN_STEPS.set(ASSOC_OPEN_STEPS.get() + 1);
+        if !ty.has_assoc() {
+            return ty;
+        }
+        if let Some(&cached) = memo.get(&ty) {
+            return cached;
+        }
+        let out = ensure_stack(|| match ty.kind() {
+            TypeKind::Assoc(..) => self.fresh(Kind::Any, at),
+            TypeKind::Array(element) => Type::array(self.open_all_assocs_in(element, at, memo)),
+            TypeKind::Optional(payload) => {
+                Type::optional(self.open_all_assocs_in(payload, at, memo))
+            }
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+                let (head, args) = nominal_of(ty);
+                let opened: Vec<Type> = args
+                    .get()
+                    .iter()
+                    .map(|&arg| self.open_all_assocs_in(arg, at, memo))
+                    .collect();
+                intern_nominal(head, TypeArgs::intern(&opened))
+            }
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..)
+            | TypeKind::Infer(_) => ty,
+        });
+        memo.insert(ty, out);
+        out
     }
 
     /// Replaces each open `Assoc` subterm of `ty` with a fresh `Kind::Any` variable, recording
@@ -1156,9 +1391,7 @@ impl Table {
                 Type::optional(self.open_open_assocs_in(inner, at, opened, memo))
             }
             TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
-                let Some((head, args)) = nominal(ty) else {
-                    unreachable!("nominal should match Struct, Enum, Class, and Any");
-                };
+                let (head, args) = nominal_of(ty);
                 let mapped: Vec<Type> = args
                     .get()
                     .iter()
@@ -1264,9 +1497,7 @@ impl Table {
                 self.walk_assoc_roots(inner, in_assoc, seen, inside, outside);
             }
             TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
-                let Some((_, args)) = nominal(ty) else {
-                    unreachable!("nominal should match Struct, Enum, Class, and Any");
-                };
+                let (_, args) = nominal_of(ty);
                 for &arg in args.get() {
                     self.walk_assoc_roots(arg, in_assoc, seen, inside, outside);
                 }
@@ -1759,13 +1990,13 @@ impl Table {
         });
     }
 
-    /// Advances only `any_cursor` on `ob_idx` looking for an unbound `Kind::Any` root.
-    fn advance_any_cursor(&mut self, ob_idx: usize) -> (Option<u32>, (usize, usize, bool)) {
-        let mut saved = {
-            let ob = &self.obligations[ob_idx];
-            (ob.any_cursor, ob.int_cursor, ob.dirty_any)
-        };
-        let mut refilled = false;
+    /// Scans `any_cursor` for an unbound `Kind::Any` root, refilling once if `dirty_any` is set.
+    fn scan_any_cursor(
+        &mut self,
+        ob_idx: usize,
+        saved: &mut (usize, usize, bool),
+        refilled: &mut bool,
+    ) -> Option<u32> {
         loop {
             while self.obligations[ob_idx].any_cursor < self.obligations[ob_idx].roots.len() {
                 let idx = self.obligations[ob_idx].any_cursor;
@@ -1774,20 +2005,31 @@ impl Table {
                 let (root, known) = self.inspect_obligation_root(candidate);
                 if known.bound.is_none() {
                     if known.kind == Kind::Any {
-                        return (Some(root), saved);
+                        return Some(root);
                     }
                 } else if known.bound.is_some_and(Type::holds_infer) {
                     self.obligations[ob_idx].dirty_any = true;
                 }
             }
-            if !refilled && self.obligations[ob_idx].dirty_any {
-                self.refill_obligation_roots(ob_idx, saved);
-                saved = (0, 0, false);
-                refilled = true;
+            if !*refilled && self.obligations[ob_idx].dirty_any {
+                self.refill_obligation_roots(ob_idx, *saved);
+                *saved = (0, 0, false);
+                *refilled = true;
                 continue;
             }
-            return (None, saved);
+            return None;
         }
+    }
+
+    /// Advances only `any_cursor` on `ob_idx` looking for an unbound `Kind::Any` root.
+    fn advance_any_cursor(&mut self, ob_idx: usize) -> (Option<u32>, (usize, usize, bool)) {
+        let mut saved = {
+            let ob = &self.obligations[ob_idx];
+            (ob.any_cursor, ob.int_cursor, ob.dirty_any)
+        };
+        let mut refilled = false;
+        let found = self.scan_any_cursor(ob_idx, &mut saved, &mut refilled);
+        (found, saved)
     }
 
     /// Advances watch cursors on `ob_idx`, preferring unbound `Kind::Any` roots before `Int` roots.
@@ -1805,24 +2047,8 @@ impl Table {
         }
         let mut refilled = false;
         loop {
-            while self.obligations[ob_idx].any_cursor < self.obligations[ob_idx].roots.len() {
-                let idx = self.obligations[ob_idx].any_cursor;
-                self.obligations[ob_idx].any_cursor = idx + 1;
-                let candidate = self.obligations[ob_idx].roots[idx];
-                let (root, known) = self.inspect_obligation_root(candidate);
-                if known.bound.is_none() {
-                    if known.kind == Kind::Any {
-                        return (Some(root), saved);
-                    }
-                } else if known.bound.is_some_and(Type::holds_infer) {
-                    self.obligations[ob_idx].dirty_any = true;
-                }
-            }
-            if !refilled && self.obligations[ob_idx].dirty_any {
-                self.refill_obligation_roots(ob_idx, saved);
-                saved = (0, 0, false);
-                refilled = true;
-                continue;
+            if let Some(root) = self.scan_any_cursor(ob_idx, &mut saved, &mut refilled) {
+                return (Some(root), saved);
             }
             while self.obligations[ob_idx].int_cursor < self.obligations[ob_idx].roots.len() {
                 let idx = self.obligations[ob_idx].int_cursor;
@@ -4345,6 +4571,275 @@ impl WriteBack for Result<tir::Expr, Poisoned> {
 }
 
 impl Checker<'_> {
+    /// Normalizes concrete associated types in `place` whose paired positions across `expr`'s
+    /// value leaves hold no open associated type.
+    pub(super) fn normalize_place_for_expr(
+        &self,
+        place: Type,
+        expr: &mut tir::Expr,
+        is_nested: bool,
+    ) -> Type {
+        if !place.has_assoc() {
+            return place;
+        }
+        if !is_nested {
+            return self.normalize_place_against(place, expr.ty);
+        }
+        let mut leaves = Vec::new();
+        let mut seen = FxHashSet::default();
+        self.collect_nested_leaf_types(expr, &mut leaves, &mut seen);
+        if leaves.is_empty() {
+            return place;
+        }
+        self.normalize_place_against_all(place, &leaves)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive ExprKind match without a wildcard arm"
+    )]
+    fn collect_nested_leaf_types(
+        &self,
+        expr: &mut tir::Expr,
+        out: &mut Vec<Type>,
+        seen: &mut FxHashSet<Type>,
+    ) {
+        ensure_stack(|| match &mut expr.kind {
+            ExprKind::If {
+                then_block,
+                else_block: Some(else_block),
+                ..
+            }
+            | ExprKind::IfSome {
+                then_block,
+                else_block: Some(else_block),
+                ..
+            } => {
+                if let Some(val) = then_block.value.as_deref_mut() {
+                    self.collect_nested_leaf_types(val, out, seen);
+                }
+                if let Some(val) = else_block.value.as_deref_mut() {
+                    self.collect_nested_leaf_types(val, out, seen);
+                }
+            }
+            ExprKind::Match { arms, .. } if !arms.iter().any(|arm| arm.made) => {
+                for arm in arms {
+                    if let Some(val) = arm.body.value.as_deref_mut() {
+                        self.collect_nested_leaf_types(val, out, seen);
+                    }
+                }
+            }
+            ExprKind::Block(block) => {
+                if let Some(val) = block.value.as_deref_mut() {
+                    self.collect_nested_leaf_types(val, out, seen);
+                }
+            }
+            ExprKind::Loop { body, crossed } => {
+                super::join::loop_break_values(body, *crossed, &mut |val| {
+                    self.collect_nested_leaf_types(val, out, seen);
+                });
+            }
+            ExprKind::Dbg { operand, .. } => self.collect_nested_leaf_types(operand, out, seen),
+            ExprKind::Wrap(inner) => {
+                let mut inner_leaves = Vec::new();
+                let mut inner_seen = FxHashSet::default();
+                self.collect_nested_leaf_types(inner, &mut inner_leaves, &mut inner_seen);
+                for ty in inner_leaves {
+                    let wrapped = Type::optional(ty);
+                    if seen.insert(wrapped) {
+                        out.push(wrapped);
+                    }
+                }
+            }
+            ExprKind::ArrayLit(elems) => {
+                if elems.is_empty() {
+                    let resolved = self.table.resolve(expr.ty);
+                    if seen.insert(resolved) {
+                        out.push(resolved);
+                    }
+                    return;
+                }
+                let mut elem_leaves = Vec::new();
+                let mut elem_seen = FxHashSet::default();
+                for el in elems {
+                    self.collect_nested_leaf_types(el, &mut elem_leaves, &mut elem_seen);
+                }
+                for ty in elem_leaves {
+                    let arr = Type::array(ty);
+                    if seen.insert(arr) {
+                        out.push(arr);
+                    }
+                }
+            }
+            ExprKind::ArrayFill { value, .. } => {
+                let mut elem_leaves = Vec::new();
+                let mut elem_seen = FxHashSet::default();
+                self.collect_nested_leaf_types(value, &mut elem_leaves, &mut elem_seen);
+                for ty in elem_leaves {
+                    let arr = Type::array(ty);
+                    if seen.insert(arr) {
+                        out.push(arr);
+                    }
+                }
+            }
+            ExprKind::If {
+                else_block: None, ..
+            }
+            | ExprKind::IfSome {
+                else_block: None, ..
+            }
+            | ExprKind::Match { .. }
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::None
+            | ExprKind::Unit
+            | ExprKind::Local(_)
+            | ExprKind::Call { .. }
+            | ExprKind::InterfaceCall { .. }
+            | ExprKind::New { .. }
+            | ExprKind::Variant { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Struct { .. }
+            | ExprKind::StructField { .. }
+            | ExprKind::ToAny(_)
+            | ExprKind::DynCall { .. }
+            | ExprKind::Convert(_)
+            | ExprKind::Print { .. }
+            | ExprKind::Panic(_)
+            | ExprKind::ReadLine
+            | ExprKind::Index { .. }
+            | ExprKind::Slice { .. }
+            | ExprKind::Len(_)
+            | ExprKind::Chars(_)
+            | ExprKind::Bytes(_)
+            | ExprKind::Words(_)
+            | ExprKind::FromChars(_)
+            | ExprKind::Math { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::Interpolate { .. }
+            | ExprKind::Concat { .. }
+            | ExprKind::Compare { .. }
+            | ExprKind::Equal { .. }
+            | ExprKind::Is { .. }
+            | ExprKind::Break { .. }
+            | ExprKind::Continue { .. }
+            | ExprKind::Return(_)
+            | ExprKind::MutCall { .. } => {
+                let resolved = self.table.resolve(expr.ty);
+                if seen.insert(resolved) {
+                    out.push(resolved);
+                }
+            }
+        });
+    }
+
+    fn normalize_place_against_all(&self, place: Type, tys: &[Type]) -> Type {
+        if !place.has_assoc() || tys.is_empty() {
+            return place;
+        }
+        if let &[single] = tys {
+            return self.normalize_place_against(place, single);
+        }
+        let mut resolved = Vec::with_capacity(tys.len());
+        let mut seen = FxHashSet::default();
+        let mut any_open_assoc = false;
+        for &ty in tys {
+            let r = self.table.resolve(ty);
+            if r.has_assoc() && r.holds_infer() {
+                any_open_assoc = true;
+            }
+            if seen.insert(r) {
+                resolved.push(r);
+            }
+        }
+        if !any_open_assoc {
+            return self.normalize_open(place).unwrap_or(place);
+        }
+        ensure_stack(|| match place.kind() {
+            TypeKind::Assoc(..) => {
+                if resolved
+                    .iter()
+                    .all(|&ty| super::assoc::open_assoc_to_watch(&self.table, ty).is_none())
+                {
+                    self.normalize_open(place).unwrap_or(place)
+                } else {
+                    place
+                }
+            }
+            TypeKind::Optional(p) => {
+                let inner_tys: Vec<Type> = resolved
+                    .iter()
+                    .map(|&ty| {
+                        if let TypeKind::Optional(inner) = ty.kind() {
+                            inner
+                        } else {
+                            ty
+                        }
+                    })
+                    .collect();
+                Type::optional(self.normalize_place_against_all(p, &inner_tys))
+            }
+            TypeKind::Array(p) => {
+                let mut elem_tys = Vec::new();
+                for &ty in &resolved {
+                    if let TypeKind::Array(t) = ty.kind() {
+                        elem_tys.push(t);
+                    } else if super::assoc::open_assoc_to_watch(&self.table, ty).is_some() {
+                        return place;
+                    }
+                }
+                if elem_tys.is_empty() {
+                    place
+                } else {
+                    Type::array(self.normalize_place_against_all(p, &elem_tys))
+                }
+            }
+            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                let (p_head, p_args) = nominal_of(place);
+                let arity = p_args.get().len();
+                let mut per_arg: Vec<Vec<Type>> = vec![Vec::new(); arity];
+                let mut matched = false;
+                for &ty in &resolved {
+                    if let Some((t_head, t_args)) = nominal(ty)
+                        && t_head == p_head
+                        && t_args.get().len() == arity
+                    {
+                        matched = true;
+                        for (slot, &arg) in per_arg.iter_mut().zip(t_args.get()) {
+                            slot.push(arg);
+                        }
+                    } else if super::assoc::open_assoc_to_watch(&self.table, ty).is_some() {
+                        return place;
+                    }
+                }
+                if !matched {
+                    return place;
+                }
+                let mapped: Vec<Type> = p_args
+                    .get()
+                    .iter()
+                    .zip(&per_arg)
+                    .map(|(&p, arg_tys)| self.normalize_place_against_all(p, arg_tys))
+                    .collect();
+                intern_nominal(p_head, TypeArgs::intern(&mapped))
+            }
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..)
+            | TypeKind::Infer(_) => place,
+        })
+    }
+
     /// Normalizes concrete associated types in `place` whose paired positions in `ty` hold no
     /// open associated type, leaving positions paired with open associated types un-normalized.
     pub(super) fn normalize_place_against(&self, place: Type, ty: Type) -> Type {
@@ -4408,42 +4903,16 @@ impl Checker<'_> {
                         place
                     }
                 }
-                TypeKind::Class(id, p_args) => {
-                    if let TypeKind::Class(t_id, t_args) = ty.kind()
-                        && id == t_id
+                TypeKind::Class(..)
+                | TypeKind::Struct(..)
+                | TypeKind::Enum(..)
+                | TypeKind::Any(..) => {
+                    let (p_head, p_args) = nominal_of(place);
+                    if let Some((t_head, t_args)) = nominal(ty)
+                        && p_head == t_head
                         && p_args.get().len() == t_args.get().len()
                     {
-                        Type::intern(TypeKind::Class(id, pair_args(p_args, t_args, memo)))
-                    } else {
-                        place
-                    }
-                }
-                TypeKind::Struct(id, p_args) => {
-                    if let TypeKind::Struct(t_id, t_args) = ty.kind()
-                        && id == t_id
-                        && p_args.get().len() == t_args.get().len()
-                    {
-                        Type::intern(TypeKind::Struct(id, pair_args(p_args, t_args, memo)))
-                    } else {
-                        place
-                    }
-                }
-                TypeKind::Enum(id, p_args) => {
-                    if let TypeKind::Enum(t_id, t_args) = ty.kind()
-                        && id == t_id
-                        && p_args.get().len() == t_args.get().len()
-                    {
-                        Type::intern(TypeKind::Enum(id, pair_args(p_args, t_args, memo)))
-                    } else {
-                        place
-                    }
-                }
-                TypeKind::Any(id, p_args) => {
-                    if let TypeKind::Any(t_id, t_args) = ty.kind()
-                        && id == t_id
-                        && p_args.get().len() == t_args.get().len()
-                    {
-                        Type::intern(TypeKind::Any(id, pair_args(p_args, t_args, memo)))
+                        intern_nominal(p_head, pair_args(p_args, t_args, memo))
                     } else {
                         place
                     }

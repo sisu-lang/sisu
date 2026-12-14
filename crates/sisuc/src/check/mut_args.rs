@@ -107,6 +107,7 @@ pub(super) struct DeferredMutArg {
     pub(super) want: Type,
     pub(super) declared_as: Type,
     pub(super) raw_ty: Option<Type>,
+    pub(super) pending: super::infer::PendingWatches,
 }
 
 impl DeferredMutArg {
@@ -115,6 +116,7 @@ impl DeferredMutArg {
         (write, read, raw_ty): (Type, Type, Option<Type>),
         (want, declared_as): (Type, Type),
         (site, at): (&MutSite<'_>, usize),
+        pending: super::infer::PendingWatches,
     ) -> Self {
         let param_name = site.names.get(at).map(|n| n.name);
         let param_declared = site
@@ -133,6 +135,7 @@ impl DeferredMutArg {
             want,
             declared_as,
             raw_ty,
+            pending,
         }
     }
 }
@@ -760,6 +763,9 @@ impl Checker<'_> {
     pub(super) fn report_mut_arg(&mut self, id: super::infer::ObligationId) {
         #[cfg(test)]
         DEFERRED_CHECK_STEPS.set(DEFERRED_CHECK_STEPS.get() + 1);
+        if self.advance_deferred_watches(id) {
+            return;
+        }
         let (arg_span, entry_want, entry_write, entry_read, entry_declared_as, raw_ty) =
             match self.table_state.obligations.get(id.0) {
                 Some(super::generic::DeferredCheck::MutArg(entry)) => (
@@ -782,7 +788,8 @@ impl Checker<'_> {
         let Some(write) = self.normalize_for_deferred(entry_write) else {
             return;
         };
-        if let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, want, write) {
+        let mut pending = self.table.open_assocs_to_watch(want, write);
+        if let Some(watch) = pending.take_next(&self.table) {
             if self.table.pair_reported_open(want, write) {
                 return;
             }
@@ -792,6 +799,7 @@ impl Checker<'_> {
                 stored.want = want;
                 stored.write = write;
                 stored.read = write;
+                stored.pending = pending;
             }
             let snapshot = self.table.snapshot();
             self.table.obligation(watch, id);
@@ -863,7 +871,8 @@ impl Checker<'_> {
             let Some(have) = self.normalize_for_deferred(have) else {
                 return Ok(self.mut_slot(arg, place, parts));
             };
-            if let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, want, have) {
+            let mut pending = self.table.open_assocs_to_watch(want, have);
+            if let Some(watch) = pending.take_next(&self.table) {
                 if !self.table.pair_reported_open(want, have) {
                     let read = place.value_ty().unwrap_or(have);
                     let entry = DeferredMutArg::from_site(
@@ -871,6 +880,7 @@ impl Checker<'_> {
                         (have, read, place.raw_ty),
                         (want, want),
                         (site, at),
+                        pending,
                     );
                     self.defer_mut_arg(watch, entry);
                 }
@@ -929,17 +939,47 @@ impl Checker<'_> {
             let reported = (place.reported).unwrap_or_else(|| self.proof(at)); // proof: held misfit
             return mark((Err(Poisoned::untyped(reported)), true));
         }
+        let mut opt_p = pattern;
+        let mut opt_h = self.table.resolve(have);
+        while let (TypeKind::Optional(pi), TypeKind::Optional(hi)) = (opt_p.kind(), opt_h.kind()) {
+            opt_p = pi;
+            opt_h = self.table.resolve(hi);
+        }
+        if matches!(opt_p.kind(), TypeKind::Optional(_))
+            && matches!(opt_h.kind(), TypeKind::Assoc(..))
+            && super::assoc::open_assoc_to_watch(&self.table, opt_h).is_some()
+        {
+            for i in super::generic::params_named(pattern, super::generic::Reach::OutsideAssoc) {
+                if let Some(slot) = call.bindings.found.get_mut(i)
+                    && slot.is_none()
+                {
+                    *slot = Some(self.table.fresh(super::infer::Kind::Any, arg.value.span));
+                    call.bindings.fresh.push(i);
+                }
+            }
+            self.report_fresh(call, arg.value.span);
+            call.mut_shapes.push((at, shape));
+            return Ok(self.mut_slot(arg, place, parts));
+        }
         if !self.bind_param(call, pattern, have, arg.value.span) {
             if super::assoc::open_assoc_to_watch(&self.table, have).is_some() {
+                let touched =
+                    super::generic::params_named(pattern, super::generic::Reach::OutsideAssoc);
                 #[cfg(test)]
-                super::generic::BIND_PARAM_SLOTS_VISITED.set(
-                    super::generic::BIND_PARAM_SLOTS_VISITED.get() + call.bindings.found.len(),
-                );
+                super::generic::BIND_PARAM_SLOTS_VISITED
+                    .set(super::generic::BIND_PARAM_SLOTS_VISITED.get() + 1 + touched.len());
                 let snapshot = self.table.snapshot();
-                let saved_found = call.bindings.found.clone();
+                let saved: Vec<_> = touched
+                    .iter()
+                    .filter_map(|&i| {
+                        call.bindings
+                            .found
+                            .get(i)
+                            .map(|&found| (i, found, call.origin.raw(i)))
+                    })
+                    .collect();
                 let saved_fresh = call.bindings.fresh.len();
                 let saved_kept = call.bindings.kept;
-                let saved_origin = call.origin.clone();
                 let resolved_have = self.table.resolve(have);
                 let mut opened = Vec::new();
                 let opened_have =
@@ -951,17 +991,26 @@ impl Checker<'_> {
                             let _ = self.unify_use(fresh_var, original_assoc, arg.value.span);
                         }
                     }
-                    for ty in call.bindings.found.iter_mut().flatten() {
-                        *ty = self.table.resolve(*ty);
+                    for &i in &touched {
+                        if let Some(Some(ty)) = call.bindings.found.get_mut(i) {
+                            *ty = self.table.resolve(*ty);
+                        }
+                    }
+                    for &i in &call.bindings.fresh[saved_fresh..] {
+                        if let Some(Some(ty)) = call.bindings.found.get_mut(i) {
+                            *ty = self.table.resolve(*ty);
+                        }
                     }
                     self.keep_snapshot(snapshot);
                     call.mut_shapes.push((at, shape));
                     return Ok(self.mut_slot(arg, place, parts));
                 }
-                call.bindings.found = saved_found;
+                for (i, found, origin) in saved {
+                    call.bindings.found[i] = found;
+                    call.origin.restore(i, origin);
+                }
                 call.bindings.fresh.truncate(saved_fresh);
                 call.bindings.kept = saved_kept;
-                call.origin = saved_origin;
                 self.table.rollback(snapshot);
             }
             let want = self.printed(&call.bindings, pattern);
@@ -1692,6 +1741,7 @@ mod tests {
             (Type::I64, Type::I64, None),
             (Type::STRING, Type::STRING),
             (&site, 2),
+            crate::check::infer::PendingWatches::default(),
         );
         assert_eq!(entry.position, 3);
         assert_eq!(entry.param_name, None);
