@@ -24,7 +24,14 @@ ENV = {
     k: v
     for k, v in os.environ.items()
     if not k.startswith("GIT_")
-    and k not in ("LOG", "CARGO_MUTANTS_JOBS", "NEXTEST_TEST_THREADS", "MUTANTS_PASS2_TIMEOUT")
+    and k
+    not in (
+        "LOG",
+        "CARGO_MUTANTS_JOBS",
+        "NEXTEST_TEST_THREADS",
+        "MUTANTS_PASS2_TIMEOUT",
+        "MUTANTS_PASS1_ONLY",
+    )
 }
 # The fake cargo mutants records its jobs, niceness and arguments, and whether an old mutants.out
 # was there. A run without an anchored `--re` argument is the first pass: it records `args`. A run
@@ -991,6 +998,129 @@ class Mutants(unittest.TestCase):
         run = self.mutate(env={"MUTANTS_MAX": "301"}, list=301, caught=1)
         self.assertEqual(run.returncode, 0)
         self.assertTrue(self.seen("args"))
+
+    def run_raw(
+        self, *args: str, env: dict[str, str] | None = None, **fake: object
+    ) -> subprocess.CompletedProcess[str]:
+        full_env = dict(
+            ENV,
+            PATH=f"{self.bin}:{ENV['PATH']}",
+            TMPDIR=str(self.repo),
+            **(env or {}),
+            **{f"FAKE_{k.upper()}": str(v) for k, v in fake.items()},
+        )
+        return subprocess.run(
+            ["bash", "scripts/mutants.sh", *args],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            env=full_env,
+            timeout=30,
+            check=False,
+        )
+
+    def test_log_flag_should_redirect_output_and_not_reach_cargo(self) -> None:
+        self.rust_commit()
+        for form in (
+            ("--log", str(self.log), "HEAD~1"),
+            ("HEAD~1", "--log", str(self.log)),
+            (f"--log={self.log}", "HEAD~1"),
+            ("HEAD~1", f"--log={self.log}"),
+        ):
+            with self.subTest(form=form):
+                if self.log.exists():
+                    self.log.unlink()
+                run = self.run_raw(*form, caught=2)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertEqual(run.stdout, "")
+                self.assertEqual(
+                    self.last_line(),
+                    f"mutation-test: PASS: 2 caught, 0 unviable, 0 missed, 0 timeouts (HEAD {self.head()})",
+                )
+                cargo_args = (self.repo / "args").read_text(encoding="utf-8")
+                self.assertNotIn("--log", cargo_args)
+
+    def test_log_flag_should_leave_existing_log_alone_when_locked(self) -> None:
+        self.log.write_text("first run\n", encoding="utf-8")
+        (self.repo / "target").mkdir()
+        with (self.repo / "target" / "mutation-test.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            run = self.run_raw("--log", str(self.log), "HEAD~1")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("mutation-test: FAIL: another make mutation-test is running", run.stdout)
+        self.assertEqual(self.log.read_text(encoding="utf-8"), "first run\n")
+
+    def test_log_flag_without_value_should_fail(self) -> None:
+        for bad in (("--log",), ("--log=",), ("HEAD~1", "--log"), ("--log", "--pass1-only")):
+            with self.subTest(bad=bad):
+                run = self.run_raw(*bad)
+                self.assertEqual(run.returncode, 1)
+                self.assertIn("mutation-test: FAIL: --log needs a file path", run.stdout)
+                self.assertFalse(self.seen("seen"))
+                self.assertFalse(self.seen("--pass1-only"))
+
+    def test_pass1_only_should_skip_pass2_when_pass1_misses(self) -> None:
+        self.rust_commit()
+        run = self.mutate("--pass1-only", caught=2, missed=1, timeout=1, exit=3)
+        self.assertEqual(run.returncode, 1)
+        self.assertFalse(self.seen("args2"))
+        self.assertFalse(self.seen("args_lib"))
+        self.assertNotIn("--pass1-only", (self.repo / "args").read_text(encoding="utf-8"))
+        self.assertIn("--pass1-only; pass 2 skipped", self.log_text())
+        self.assertNotIn("pass 2 tests only what pass 1 does not catch", self.log_text())
+        self.assertIn(
+            "mutation-test: pass 1 (unit tests) missed 1 and timed out on 1; skipping pass 2 (--pass1-only)",
+            self.log_text(),
+        )
+        self.assertEqual(
+            self.last_line(),
+            "mutation-test: FAIL: 2 caught, 0 unviable, 1 missed, 1 timeouts "
+            f"(pass 2 skipped (--pass1-only)) (HEAD {self.head()})",
+        )
+
+    def test_pass1_only_should_fail_when_pass1_times_out(self) -> None:
+        self.rust_commit()
+        run = self.mutate("--pass1-only", caught=2, missed=0, timeout=1, exit=3)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertFalse(self.seen("args2"))
+        last = self.last_line()
+        self.assertTrue(last.startswith("mutation-test: FAIL:"), last)
+        self.assertIn("pass 2 skipped (--pass1-only)", last)
+        self.assertTrue(last.endswith(f"(HEAD {self.head()})"), last)
+
+    def test_pass1_only_should_pass_when_pass1_catches_all_mutants(self) -> None:
+        self.rust_commit()
+        run = self.mutate("--pass1-only", caught=3)
+        self.assertEqual(run.returncode, 0)
+        self.assertFalse(self.seen("args2"))
+        self.assertIn("--pass1-only; pass 2 skipped", self.log_text())
+        self.assertNotIn("pass 2 tests only what pass 1 does not catch", self.log_text())
+        self.assertEqual(
+            self.last_line(),
+            f"mutation-test: PASS: 3 caught, 0 unviable, 0 missed, 0 timeouts (HEAD {self.head()})",
+        )
+
+    def test_mutants_pass1_only_env_should_skip_pass2_on_misses(self) -> None:
+        self.rust_commit()
+        run = self.mutate(env={"MUTANTS_PASS1_ONLY": "1"}, caught=1, missed=1, exit=2)
+        self.assertEqual(run.returncode, 1)
+        self.assertFalse(self.seen("args2"))
+        self.assertIn("skipping pass 2 (--pass1-only)", self.log_text())
+
+    def test_empty_base_with_pass1_only_should_default_to_merge_base(self) -> None:
+        subprocess.run(
+            [*self.git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True, env=ENV
+        )
+        self.rust_commit()
+        run = self.run_raw("", "--pass1-only", "--log", str(self.log), caught=1, missed=1, exit=2)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertFalse(self.seen("args2"))
+        self.assertIn("skipping pass 2 (--pass1-only)", self.log_text())
+        self.assertEqual(
+            self.last_line(),
+            "mutation-test: FAIL: 1 caught, 0 unviable, 1 missed, 0 timeouts "
+            f"(pass 2 skipped (--pass1-only)) (HEAD {self.head()})",
+        )
 
 
 if __name__ == "__main__":

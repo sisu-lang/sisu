@@ -193,6 +193,66 @@ copy_programs() {
     done
 }
 
+# Return a SHA-256 cache key over the toolchain and every existing tracked or untracked source path.
+gaps_cache_key() {
+    python3 - "$@" <<'PY'
+import hashlib
+import subprocess
+import sys
+from pathlib import Path
+
+h = hashlib.sha256()
+for cmd in (["rustc", "-vV"], ["rustc", "--print", "sysroot"]):
+    res = subprocess.run(cmd, capture_output=True, check=False)
+    h.update(res.stdout)
+    h.update(b"\0")
+existing = [p for p in sys.argv[1:] if Path(p).exists()]
+if existing:
+    out = subprocess.check_output(
+        [
+            "git",
+            "-c",
+            "core.quotepath=off",
+            "ls-files",
+            "-co",
+            "--exclude-standard",
+            "-z",
+            "--",
+            *existing,
+        ]
+    )
+    for rel_bytes in sorted(set(out.split(b"\0"))):
+        if not rel_bytes:
+            continue
+        path = Path(rel_bytes.decode("utf-8", errors="surrogateescape"))
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        h.update(rel_bytes)
+        h.update(b"\0")
+        h.update(str(len(data)).encode())
+        h.update(b"\0")
+        h.update(data)
+print(h.hexdigest())
+PY
+}
+
+# Atomically save coverage JSON at $2 into $1/$3-$4.json, replacing older $3 files.
+save_gaps_cache() {
+    local cache_dir=$1 src=$2 kind=$3 hash=$4 target_file old
+    mkdir -p "$cache_dir"
+    cache_tmp=$(mktemp "$cache_dir/$kind.XXXXXX")
+    cat "$src" >"$cache_tmp"
+    target_file=$cache_dir/$kind-$hash.json
+    mv -f "$cache_tmp" "$target_file"
+    cache_tmp=
+    for old in "$cache_dir/$kind-"*.json; do
+        if [[ -e $old && $old != "$target_file" ]]; then
+            rm -f "$old"
+        fi
+    done
+}
+
 # The generator gaps (scripts/fuzz_gaps.py): the functions that a valid program reaches and no
 # fixed seed reaches. The seeds alone are the generator's side, with no corpus, so the result
 # depends on the commit and not on what a night kept. The valid side is every program of tests/run
@@ -208,17 +268,50 @@ gaps() {
             exit 2
         fi
     done
+    local cache_dir=target/fuzz-gaps seeds_hash valid_hash seeds_cache valid_cache
+    local seeds_json valid_json seeds_hit=false valid_hit=false
+    seeds_hash=$(gaps_cache_key \
+        scripts/fuzz_seeds.py scripts/fuzz.sh Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml \
+        fuzz/Cargo.toml fuzz/Cargo.lock fuzz/common fuzz/fuzz_targets/program.rs \
+        crates/sisuc/Cargo.toml crates/sisuc/build.rs crates/sisuc/src docs/diagnostics \
+        crates/runtime crates/runtime-mimalloc)
+    valid_hash=$(gaps_cache_key \
+        scripts/fuzz.sh Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml \
+        fuzz/Cargo.toml fuzz/Cargo.lock fuzz/common fuzz/fuzz_targets/front_end.rs \
+        crates/sisuc/Cargo.toml crates/sisuc/build.rs crates/sisuc/src docs/diagnostics \
+        crates/sisuc/tests/run crates/sisuc/tests/run-fail)
+    seeds_cache=$cache_dir/seeds-$seeds_hash.json
+    valid_cache=$cache_dir/valid-$valid_hash.json
     gaps_dir=$(mktemp -d)
-    mkdir "$gaps_dir/programs"
-    copy_programs "$gaps_dir/programs" crates/sisuc/tests/run crates/sisuc/tests/run-fail
-    # cargo-fuzz merges old raw profiles, so a stale profile could hide a gap.
-    rm -rf fuzz/coverage/program fuzz/coverage/front_end
-    run_fuzz_coverage program "$seeds"
-    export_coverage program >"$gaps_dir/seeds.json"
-    run_fuzz_coverage front_end "$gaps_dir/programs"
-    export_coverage front_end >"$gaps_dir/valid.json"
+    if [[ ${SISU_FUZZ_GAPS_NO_CACHE:-} != 1 && -s $valid_cache ]]; then
+        valid_json=$valid_cache
+        valid_hit=true
+    else
+        mkdir "$gaps_dir/programs"
+        copy_programs "$gaps_dir/programs" crates/sisuc/tests/run crates/sisuc/tests/run-fail
+    fi
+    if [[ ${SISU_FUZZ_GAPS_NO_CACHE:-} != 1 && -s $seeds_cache ]]; then
+        seeds_json=$seeds_cache
+        seeds_hit=true
+    else
+        seeds_json=$gaps_dir/seeds.json
+        # cargo-fuzz merges old raw profiles, so a stale profile could hide a gap.
+        rm -rf fuzz/coverage/program
+        run_fuzz_coverage program "$seeds"
+        export_coverage program >"$seeds_json"
+    fi
+    if [[ $valid_hit == false ]]; then
+        valid_json=$gaps_dir/valid.json
+        rm -rf fuzz/coverage/front_end
+        run_fuzz_coverage front_end "$gaps_dir/programs"
+        export_coverage front_end >"$valid_json"
+    fi
     local status=0 output
-    output=$(python3 scripts/fuzz_gaps.py "$gaps_dir/seeds.json" "$gaps_dir/valid.json" fuzz/known_gaps.txt) || status=$?
+    output=$(python3 scripts/fuzz_gaps.py "$seeds_json" "$valid_json" fuzz/known_gaps.txt) || status=$?
+    if ((status == 0 || status == 1)); then
+        [[ $seeds_hit == true ]] || save_gaps_cache "$cache_dir" "$seeds_json" seeds "$seeds_hash"
+        [[ $valid_hit == true ]] || save_gaps_cache "$cache_dir" "$valid_json" valid "$valid_hash"
+    fi
     echo "$output"
     mkdir -p fuzz/artifacts
     { echo; echo "$output"; } >>fuzz/artifacts/summary.md
@@ -289,7 +382,8 @@ marker=$(mktemp)
 replay_out=$(mktemp)
 gaps_dir=
 coverage_log=
-trap 'rm -rf "$seeds" "$marker" "$replay_out" "$gaps_dir" "$coverage_log"' EXIT
+cache_tmp=
+trap 'rm -rf "$seeds" "$marker" "$replay_out" "$gaps_dir" "$coverage_log" "$cache_tmp"' EXIT
 if [[ $target == program ]]; then
     python3 scripts/fuzz_seeds.py "$seeds"
 else

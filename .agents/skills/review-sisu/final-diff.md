@@ -16,7 +16,7 @@ Do these after step 1.4 of `SKILL.md`.
 Some flows run mutation tests. In the final review of such a flow, a fix round can change over 50 Rust lines outside the tests, such as a new algorithm. Then it runs one mutation test on its head before the re-review. The stage's or group's run came before that round, so no line is mutated twice. `git diff --shortstat <round base> HEAD -- '*.rs' ':!**/tests/**' ':!**/tests.rs'` gives the count. Run this with Bash `run_in_background`:
 
 ```
-(cd <worktree> && env CARGO_MUTANTS_JOBS=2 nice -n 19 make mutation-test BASE=<round base> LOG=RUN/mutation-<round>.log)
+(cd <worktree> && make mutation-test BASE=<round base> LOG=RUN/mutation-<round>.log)
 ```
 
 Put each surviving mutant into the round, with a test that kills it or a reason it is equivalent. A mutant whose only effect is extra work that stays linear is not pinned. It gets the note `accepted: extra work only: <the work>` (`CODING_STANDARDS.md`, Tests). Pass the log as another `--mutation-log`.

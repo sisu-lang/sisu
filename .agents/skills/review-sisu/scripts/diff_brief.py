@@ -30,7 +30,9 @@ the main checkout's gitignored docs/superpowers/ is not in a worktree.
   --coverage  the output of `make coverage` for the diff; Focus names it. Fails when the file does
            not exist, or when its last `coverage:` line does not name the diff's head commit, or
            says the run measured uncommitted changes or saw HEAD change. Unlike a mutation log,
-           coverage of an earlier commit is refused: it is cheap to run again at the head
+           coverage of an earlier commit is refused: it is cheap to run again at the head.
+           Also fails on an uncovered changed region or missed changed branch unless --focus names
+           its path:line.
   --memory-safety-log  the output of `make memory-safety` for the diff; Focus names it with its
            result. Fails as --coverage does, but a log of an earlier commit of the range is
            accepted. With --round above 1, so is a log of the range's base or before it. Focus
@@ -260,6 +262,38 @@ def head_mismatch(  # noqa: PLR0913  two keyword options of one check: which ear
             f"run make {target} again at the head"
         )
     return None
+
+
+COVERAGE_SECTIONS = (
+    "Uncovered regions touching changed code:",
+    "Missed branches on changed lines:",
+)
+
+
+def coverage_gaps(path: Path) -> list[str]:
+    """Return deduplicated `path:line` entries of uncovered regions and missed branches."""
+    lines = path.read_text().splitlines()
+    start = max((i for i, line in enumerate(lines) if line.startswith("coverage: ")), default=0)
+    gaps: dict[str, None] = {}
+    in_section = False
+    for line in lines[start:]:
+        stripped = line.strip()
+        if stripped in COVERAGE_SECTIONS:
+            in_section = True
+        elif not stripped:
+            in_section = False
+        elif in_section and (match := re.match(r"^([^:\s]+:\d+):", line)):
+            gaps[match[1]] = None
+    return list(gaps)
+
+
+def unjustified_coverage_gaps(path: Path, focus_text: str) -> list[str]:
+    """Return each `path:line` gap in `path` that `focus_text` does not name."""
+    return [
+        key
+        for key in coverage_gaps(path)
+        if not re.search(rf"(?<![A-Za-z0-9_./-]){re.escape(key)}(?!\d)", focus_text)
+    ]
 
 
 def changes(repo: Path | str, base: str, head: str, *paths: str) -> bool:
@@ -1059,6 +1093,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
         *a.mutation_log,
         a.coverage,
         a.memory_safety_log,
+        a.focus,
         *a.prior,
         a.rulings,
         a.target if a.kind != "diff" else None,
@@ -1067,6 +1102,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
             sys.exit(f"diff_brief: no file at {Path(path).resolve()}")
 
     rules = main_standards(repo)
+    focus_text = Path(a.focus).read_text().strip() if a.focus else ""
     changed_files: list[str] = []
     shas: list[str] = []
     focus_lines = []
@@ -1111,6 +1147,13 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
             coverage = Path(a.coverage).resolve()
             if why := head_mismatch(coverage, repo, shas[1], "coverage"):
                 sys.exit(f"diff_brief: {why}")
+            if gaps := unjustified_coverage_gaps(coverage, focus_text):
+                focus_file = "RUN/focus.md" if a.round == 1 else f"RUN/focus-{a.round}.md"
+                sys.exit(
+                    "diff_brief: unjustified coverage gaps: "
+                    + ", ".join(gaps)
+                    + f"; add tests or justify each path:line in {focus_file}"
+                )
             focus_lines.append(f"Coverage result: {coverage}")
         ran = shas[0]
         if a.memory_safety_log:
@@ -1240,8 +1283,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     )
     if left or focus_slot not in t:
         sys.exit(f"diff_brief: unfilled slots: {left or [focus_slot + ' missing']}")
-    focus = Path(a.focus).read_text().strip() if a.focus else ""
-    focus = "\n\n".join(filter(None, ["\n".join(focus_lines), focus])) or "none"
+    focus = "\n\n".join(filter(None, ["\n".join(focus_lines), focus_text])) or "none"
     if a.kind != "diff":
         shutil.copyfile(a.target, target)
     if rules is not None:
