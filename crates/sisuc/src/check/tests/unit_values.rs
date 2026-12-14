@@ -2854,3 +2854,101 @@ fn main() {
         Some((join::JoinForm::If, _))
     ));
 }
+
+#[test]
+fn settled_loop_break_should_report_no_value_in_valued_and_some_contexts() {
+    let at_d = || vec![(Code::NoValue, "if d")];
+    let rows: Vec<SomeDbgRow<'_>> = vec![
+        (
+            "return loop with valueless if branch",
+            "",
+            "return loop { break if c { if d { 1 } } else { g() } }",
+            at_d(),
+        ),
+        (
+            "let loop with valueless if branch",
+            "",
+            "let _x = loop { break if c { if d { 1 } } else { g() } }",
+            at_d(),
+        ),
+        (
+            "let loop with second break valueless if branch",
+            "",
+            "let _x = loop { if c { break g() } else { break if c { if d { 1 } } else { g() } } }",
+            at_d(),
+        ),
+        (
+            "array loop first with valueless if branch",
+            "",
+            "let _x = [loop { break if c { if d { 1 } } else { g() } }, g()]",
+            at_d(),
+        ),
+        (
+            "array loop second with valueless if branch",
+            "",
+            "let _x = [g(), loop { break if c { if d { 1 } } else { g() } }]",
+            at_d(),
+        ),
+        (
+            "Some loop with valueless if branch",
+            "",
+            "let _x = Some(loop { break if c { if d { 1 } } else { g() } })",
+            at_d(),
+        ),
+        (
+            "generic id loop with valueless if branch",
+            "",
+            "let _x = id(loop { break if c { if d { 1 } } else { g() } })",
+            at_d(),
+        ),
+        (
+            "array bare break loop with valueless if branch",
+            "",
+            "let _x = [loop { if c { break if c { if d { 1 } } else { g() } }; break }, g()]",
+            at_d(),
+        ),
+        (
+            "Some deferred loop with unit if without else",
+            "",
+            "let _x = Some(loop { break if c { if d { g() } } else { g() } })",
+            at_d(),
+        ),
+        (
+            "Option.Some deferred loop with unit if without else",
+            "",
+            "let _x = Option.Some(loop { break if c { if d { g() } } else { g() } })",
+            at_d(),
+        ),
+        (
+            "Opt.Some deferred loop with unit if without else",
+            "",
+            "let _x = Opt.Some(loop { break if c { if d { g() } } else { g() } })",
+            at_d(),
+        ),
+        (
+            "Some dbg deferred loop with unit if without else",
+            "",
+            "let _x = Some(dbg(loop { break if c { if d { g() } } else { g() } }))",
+            at_d(),
+        ),
+        (
+            "Some nested deferred loop with unit if without else",
+            "",
+            "let _x = Some(loop { break loop { break if c { if d { g() } } else { g() } } })",
+            at_d(),
+        ),
+        (
+            "Some deferred loop second break with unit if without else",
+            "",
+            "let _x = Some(loop { if c { break g() } else { break if c { if d { g() } } else { g() } } })",
+            at_d(),
+        ),
+        (
+            "return print Some to_string deferred loop with unit if without else",
+            "",
+            "return print(Some(loop { break if c { if d { g() } } else { g() } }).to_string())",
+            at_d(),
+        ),
+    ];
+    some_dbg_rows(&rows);
+}
