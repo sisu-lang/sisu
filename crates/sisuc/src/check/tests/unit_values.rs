@@ -2682,3 +2682,175 @@ fn return_unit_value_controls_should_keep_existing_diagnostics() {
         red.join("\n")
     );
 }
+
+#[test]
+fn wrapped_arg_should_match_only_dbg_and_untyped_option_some() {
+    // GIVEN calls to `dbg`, `Some`, `Option.Some`, alias `Opt.Some`, and non-matching calls
+    let src = "\
+type Opt<T> = T?
+fn main() {
+    let _a = dbg(1)
+    let _b = Some(1)
+    let _c = Option.Some(1)
+    let _d = Opt.Some(1)
+    let _e = Option.Some<i64>(1)
+    let _f = Option.other(1)
+    let _g = w.Some(1)
+    let _h = Option<i64>.Some(1)
+    let _i = foo(1)
+}
+";
+    let program = parse_ok(src);
+    let prelude = prelude_program(PRELUDE_SOURCE);
+    let mut checker = Checker::new(&program, src, &prelude.text);
+    let option =
+        |item: &&ast::Item| matches!(item, ast::Item::Enum(e) if e.name.name == Symbol::OPTION);
+    let items: Vec<&ast::Item> = program
+        .items
+        .iter()
+        .chain(prelude.program.items.iter().filter(|item| !option(item)))
+        .collect();
+    drop(checker.declare_items(&items, program.items.len(), &program.broken));
+    let main_fn = program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ast::Item::Function(f) if f.name.name.as_str() == "main" => Some(f),
+            _ => None,
+        })
+        .expect("main function should exist");
+    let exprs: Vec<&ast::Expr> = main_fn
+        .body
+        .stmts
+        .iter()
+        .map(|stmt| match &stmt.kind {
+            ast::StmtKind::Let { init, .. } => init,
+            other => panic!("expected let statement, got {other:?}"),
+        })
+        .collect();
+    // WHEN `wrapped_arg` inspects each expression
+    let got: Vec<bool> = exprs
+        .iter()
+        .map(|e| checker.wrapped_arg(e).is_some())
+        .collect();
+    // THEN only `dbg`, `Some`, `Option.Some`, and untyped `Opt.Some` match
+    assert_eq!(
+        got,
+        vec![true, true, true, true, false, false, false, false, false]
+    );
+}
+
+#[test]
+fn array_branches_should_descend_into_settled_array_and_optional_unit_joins() {
+    // GIVEN an array whose settled `if`/`else` element has type `[unit]` holding a valueless `if`
+    let src = "\
+fn g() {}
+fn main() {
+    let c = true
+    let b = true
+    let d = true
+    let _a = [if c { [if b { if d { 1 } } else { g() }] } else { [g()] }]
+}
+";
+    // WHEN checked
+    let (_, ds) = checked(src);
+    // THEN `array_branches` enters the `[unit]` branch join so `without_value` reports E0043
+    assert_eq!(
+        errors(src, &ds),
+        vec![(Code::NoValue, (6, 30))],
+        "settled `[unit]` branch join should keep `NeedsWalk`"
+    );
+
+    // GIVEN a settled `If` of type `unit?` wrapping a valueless no-`else` `If`
+    let empty = "fn main() {}";
+    let program = parse_ok(empty);
+    let checker = Checker::new(&program, empty, "");
+    let span = Span::new(0, 1);
+    let valueless_if = tir::Expr::new(
+        tir::ExprKind::If {
+            cond: Box::new(tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span)),
+            then_block: tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(tir::Expr::new(
+                    tir::ExprKind::Int(1),
+                    Type::I64,
+                    span,
+                ))),
+                ty: Type::I64,
+            },
+            else_block: None,
+        },
+        Type::UNIT,
+        span,
+    );
+    let opt_unit = Type::optional(Type::UNIT);
+    let joined = tir::Expr::new(
+        tir::ExprKind::If {
+            cond: Box::new(tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span)),
+            then_block: tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(tir::Expr::new(
+                    tir::ExprKind::Wrap(Box::new(valueless_if)),
+                    opt_unit,
+                    span,
+                ))),
+                ty: opt_unit,
+            },
+            else_block: Some(tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(tir::Expr::new(
+                    tir::ExprKind::None,
+                    opt_unit,
+                    span,
+                ))),
+                ty: opt_unit,
+            }),
+        },
+        opt_unit,
+        span,
+    );
+    // WHEN `array_branches` classifies the settled `unit?` join
+    let status = expr::array_branches(&joined, &checker.table, &FxHashMap::default());
+    // THEN it returns `NeedsWalk`, not `Clean`
+    assert!(status == expr::ArrayBranches::NeedsWalk);
+}
+
+#[test]
+fn own_join_should_descend_into_blocks_and_wrapped_args() {
+    // GIVEN block and `Option.Some` expressions wrapping an `if`/`else`
+    let src = "\
+fn main() {
+    let _a = { if true { 1 } else { 2 } }
+    let _b = Option.Some({ if true { 1 } else { 2 } })
+}
+";
+    let program = parse_ok(src);
+    let checker = Checker::new(&program, src, "");
+    let main_fn = program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ast::Item::Function(f) if f.name.name.as_str() == "main" => Some(f),
+            _ => None,
+        })
+        .expect("main function should exist");
+    let exprs: Vec<&ast::Expr> = main_fn
+        .body
+        .stmts
+        .iter()
+        .map(|stmt| match &stmt.kind {
+            ast::StmtKind::Let { init, .. } => init,
+            other => panic!("expected let statement, got {other:?}"),
+        })
+        .collect();
+    // WHEN `own_join` inspects each expression
+    // THEN both descend through the block and wrapper to `JoinForm::If`
+    assert!(matches!(
+        checker.own_join(exprs[0]),
+        Some((join::JoinForm::If, _))
+    ));
+    assert!(matches!(
+        checker.own_join(exprs[1]),
+        Some((join::JoinForm::If, _))
+    ));
+}
