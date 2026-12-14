@@ -8611,7 +8611,7 @@ mod tests {
             })
         );
 
-        // 3. Union-after-bind before flush.
+        // 3. Multi-hop bind overwriting a later literal origin before flush.
         let mut t = Table::default();
         let arr = t.fresh_literal(Literal::EmptyArray, at(10));
         let none = t.fresh_literal(Literal::None, at(20));
@@ -8626,18 +8626,35 @@ mod tests {
             })
         );
 
-        // 4. Worklist ascending sort and `earliest.and_modify`: push later `Pair<?shared, ?other>`
-        // before earlier `?shared`, plus duplicate `Pair<?shared, ?other>` with earlier origin.
+        // 3b. Union-after-bind before flush propagates through the unified open root.
+        let mut t = Table::default();
+        let arr = t.fresh_literal(Literal::EmptyArray, at(10));
+        let inner = t.fresh(Kind::Any, at(3));
+        let unbound_other = t.fresh(Kind::Any, at(1));
+        assert!(t.unify(arr, Type::optional(inner)).is_some());
+        assert!(t.unify(inner, unbound_other).is_some());
+        assert_eq!(
+            t.literal_origin(root_of(&t, unbound_other)),
+            Some(LiteralOrigin {
+                span: at(10),
+                literal: Literal::EmptyArray,
+            })
+        );
+
+        // 4. Worklist ascending sort and `earliest.and_modify`: push later
+        // `Pair<?shared?, ?other>` before earlier `?shared?`, plus duplicate
+        // `Pair<?shared?, ?other>` with earlier origin.
         let mut t = Table::default();
         let shared = t.fresh(Kind::Any, at(1));
         let other = t.fresh(Kind::Any, at(2));
-        let shared_pair = pair(shared, other);
+        let shared_opt = Type::optional(shared);
+        let shared_pair = pair(shared_opt, other);
         let late_outer = t.fresh_literal(Literal::None, at(30));
         let mid_outer = t.fresh_literal(Literal::EmptyArray, at(20));
         let early_shared = t.fresh_literal(Literal::None, at(5));
         assert!(t.unify(late_outer, shared_pair).is_some());
         assert!(t.unify(mid_outer, shared_pair).is_some());
-        assert!(t.unify(early_shared, shared).is_some());
+        assert!(t.unify(early_shared, shared_opt).is_some());
         assert_eq!(
             t.literal_origin(root_of(&t, shared)),
             Some(LiteralOrigin {
@@ -8710,14 +8727,51 @@ mod tests {
             }]
         );
 
-        // 7. Rollback of `PendingLiteralOrigin` before flush leaves no stale propagation.
+        // 7. Separate local-only and non-local-only rollback of `PendingLiteralOrigin` kills
+        // swapping the `local` flag in `Table::rollback`.
         let mut t = Table::default();
-        let arr = t.fresh_literal(Literal::EmptyArray, at(10));
-        let target = t.fresh(Kind::Any, at(2));
-        let snap = t.snapshot();
-        assert!(t.unify(arr, Type::optional(target)).is_some());
-        t.rollback(snap);
-        assert_eq!(t.literal_origin(root_of(&t, target)), None);
+        let pre_non_local = t.fresh_literal(Literal::EmptyArray, at(5));
+        let pre_nl_target = t.fresh(Kind::Any, at(1));
+        assert!(
+            t.unify(pre_non_local, Type::optional(pre_nl_target))
+                .is_some()
+        );
+        let snap_local = t.snapshot();
+        let local_arr = t.fresh_literal(Literal::None, at(10));
+        t.mark_local(local_arr);
+        let local_target = t.fresh(Kind::Any, at(2));
+        assert!(t.unify(local_arr, Type::optional(local_target)).is_some());
+        t.rollback(snap_local);
+        assert_eq!(t.literal_origin(root_of(&t, local_target)), None);
+        assert_eq!(
+            t.literal_origin(root_of(&t, pre_nl_target)),
+            Some(LiteralOrigin {
+                span: at(5),
+                literal: Literal::EmptyArray,
+            })
+        );
+
+        let mut t = Table::default();
+        let pre_local = t.fresh_literal(Literal::EmptyArray, at(5));
+        t.mark_local(pre_local);
+        let pre_local_target = t.fresh(Kind::Any, at(1));
+        assert!(
+            t.unify(pre_local, Type::optional(pre_local_target))
+                .is_some()
+        );
+        let snap_nl = t.snapshot();
+        let nl_arr = t.fresh_literal(Literal::None, at(10));
+        let nl_target = t.fresh(Kind::Any, at(2));
+        assert!(t.unify(nl_arr, Type::optional(nl_target)).is_some());
+        t.rollback(snap_nl);
+        assert_eq!(t.literal_origin(root_of(&t, nl_target)), None);
+        assert_eq!(
+            t.literal_origin(root_of(&t, pre_local_target)),
+            Some(LiteralOrigin {
+                span: at(5),
+                literal: Literal::EmptyArray,
+            })
+        );
 
         // 8. Snapshot-open flush preserves pre-snapshot pending entries across rollback.
         let mut t = Table::default();
@@ -8745,6 +8799,109 @@ mod tests {
                 literal: Literal::EmptyArray,
             })
         );
+
+        // 9. Local pending binds stay un-flushed during `unsettled_non_local`.
+        let mut t = Table::default();
+        let local_arr = t.fresh_literal(Literal::EmptyArray, at(10));
+        t.mark_local(local_arr);
+        let local_inner = t.fresh(Kind::Any, at(2));
+        assert!(t.unify(local_arr, Type::optional(local_inner)).is_some());
+        let non_local = t.fresh_literal(Literal::None, at(20));
+        LITERAL_ORIGIN_FLUSH_STEPS.set(0);
+        assert_eq!(
+            t.unsettled_non_local(non_local),
+            [Unsettled {
+                origin: at(20),
+                literal: Some(Literal::None),
+            }]
+        );
+        assert_eq!(LITERAL_ORIGIN_FLUSH_STEPS.get(), 0);
+        assert_eq!(
+            t.literal_origin(root_of(&t, local_inner)),
+            Some(LiteralOrigin {
+                span: at(10),
+                literal: Literal::EmptyArray,
+            })
+        );
+
+        // 10. `set_literal_origin` returning `false` skips descending into `bound` for equal or
+        // later origins while still descending when improving from `None` or a later origin.
+        let mut t = Table::default();
+        let mid = t.fresh(Kind::Any, at(1));
+        let leaf = t.fresh(Kind::Any, at(2));
+        let mut deep = leaf;
+        for _ in 0..8 {
+            deep = Type::array(deep);
+        }
+        assert!(t.unify(mid, deep).is_some());
+        let first = t.fresh_literal(Literal::None, at(20));
+        assert!(t.unify(first, Type::optional(mid)).is_some());
+        assert_eq!(
+            t.literal_origin(root_of(&t, leaf)),
+            Some(LiteralOrigin {
+                span: at(20),
+                literal: Literal::None,
+            })
+        );
+        let same = t.fresh_literal(Literal::EmptyArray, at(20));
+        let later = t.fresh_literal(Literal::EmptyArray, at(30));
+        assert!(t.unify(same, Type::optional(mid)).is_some());
+        assert!(t.unify(later, Type::optional(mid)).is_some());
+        LITERAL_ORIGIN_FLUSH_STEPS.set(0);
+        t.flush_pending_literal_origins(true);
+        assert_eq!(LITERAL_ORIGIN_FLUSH_STEPS.get(), 2);
+        assert_eq!(
+            t.literal_origin(root_of(&t, leaf)),
+            Some(LiteralOrigin {
+                span: at(20),
+                literal: Literal::None,
+            })
+        );
+        let earlier = t.fresh_literal(Literal::EmptyArray, at(5));
+        assert!(t.unify(earlier, Type::optional(mid)).is_some());
+        LITERAL_ORIGIN_FLUSH_STEPS.set(0);
+        assert_eq!(
+            t.literal_origin(root_of(&t, leaf)),
+            Some(LiteralOrigin {
+                span: at(5),
+                literal: Literal::EmptyArray,
+            })
+        );
+        assert!(LITERAL_ORIGIN_FLUSH_STEPS.get() > 8);
+
+        // 11. Mixed `Pair<Array^k(?local), ?non_local>` defers the local subtree during
+        // `!include_local` without peeling it, then propagates it on full flush.
+        let mut t = Table::default();
+        let local_leaf = t.fresh(Kind::Any, at(1));
+        t.mark_local(local_leaf);
+        let mut arr_local = local_leaf;
+        for _ in 0..8 {
+            arr_local = Type::array(arr_local);
+        }
+        let non_local_leaf = t.fresh(Kind::Any, at(2));
+        let mixed = pair(arr_local, non_local_leaf);
+        let src = t.fresh_literal(Literal::EmptyArray, at(10));
+        assert!(t.unify(src, mixed).is_some());
+        LITERAL_ORIGIN_FLUSH_STEPS.set(0);
+        assert_eq!(
+            t.unsettled_non_local(mixed),
+            [Unsettled {
+                origin: at(10),
+                literal: Some(Literal::EmptyArray),
+            }]
+        );
+        assert_eq!(LITERAL_ORIGIN_FLUSH_STEPS.get(), 2);
+        assert_eq!(
+            t.slots[root_of(&t, local_leaf) as usize].literal_origin,
+            None
+        );
+        assert_eq!(
+            t.literal_origin(root_of(&t, local_leaf)),
+            Some(LiteralOrigin {
+                span: at(10),
+                literal: Literal::EmptyArray,
+            })
+        );
     }
 
     #[test]
@@ -8756,18 +8913,13 @@ mod tests {
                 origin,
                 literal: None,
             });
-            let expected: Diagnostic = DiagnosticKind::CannotInferAtUse {
-                expr: Some("x".to_string()),
-                local: None,
-                help: None,
-                fix: None,
-                at: origin,
-            }
-            .into();
             let got: Vec<&Diagnostic> = c.diagnostics.iter().collect();
-            assert_eq!(got, [&expected]);
+            assert_eq!(got.len(), 1);
             assert_eq!(got[0].code(), Code::CannotInfer);
+            assert_eq!(got[0].span(), origin);
+            assert!(got[0].label().is_none());
             assert!(got[0].help().is_none());
+            assert_eq!(got[0].fixes(), []);
         });
     }
 

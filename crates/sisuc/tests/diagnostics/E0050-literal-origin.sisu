@@ -80,4 +80,31 @@ fn push_none_into_empty_array() {
     items.push(None)
 }
 
+fn non_local_parenthesized_empty_array() {
+    let _ = ([]) == ([])
+}
+
+fn parenthesized_empty_array_if_let() {
+    let items = ([])
+    if let x = items[0] {
+        print(1)
+    }
+}
+
+fn option_none_nested_match() {
+    let found = Option.None
+    match found {
+        Some(Some(inner)) => print(1)
+        _ => print(2)
+    }
+}
+
+fn parenthesized_none_nested_match() {
+    let found = (None)
+    match found {
+        Some(Some(inner)) => print(1)
+        _ => print(2)
+    }
+}
+
 fn main() {}
