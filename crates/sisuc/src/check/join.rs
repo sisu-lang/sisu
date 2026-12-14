@@ -453,12 +453,14 @@ struct FinalKahn {
     blocked_roots: FxHashMap<FallbackId, usize>,
     watched_roots: FxHashMap<FallbackId, Vec<u32>>,
     promote_gen: FxHashMap<FallbackId, u32>,
+    promote_epoch: FxHashMap<FallbackId, u32>,
     promoted: FxHashSet<FallbackId>,
     in_heap: FxHashSet<FallbackId>,
     retired: RetiredSet,
     union_epoch: u32,
-    ready_checks: VecDeque<(super::infer::ObligationId, u32, u32)>,
-    ready_held: VecDeque<(usize, u32, u32)>,
+    ready_checks: VecDeque<(super::infer::ObligationId, u32)>,
+    ready_held: VecDeque<(usize, u32)>,
+    ready_roots: VecDeque<u32>,
     heap: BinaryHeap<FallbackHeapKey>,
 }
 
@@ -488,10 +490,9 @@ impl FinalKahn {
     }
 
     fn push_ready(&mut self, id: FallbackId, ver: u32) {
-        let epoch = self.union_epoch;
         match id {
-            FallbackId::Check(ob_id) => self.ready_checks.push_back((ob_id, ver, epoch)),
-            FallbackId::Held(idx) => self.ready_held.push_back((idx, ver, epoch)),
+            FallbackId::Check(ob_id) => self.ready_checks.push_back((ob_id, ver)),
+            FallbackId::Held(idx) => self.ready_held.push_back((idx, ver)),
         }
     }
 
@@ -588,6 +589,7 @@ impl FinalKahn {
         }
         self.watched_roots.insert(id, watched);
         self.blocked_roots.insert(id, blocked);
+        self.promote_epoch.insert(id, self.union_epoch);
         let kind_tag = match id {
             FallbackId::Check(_) => 0,
             FallbackId::Held(_) => 1,
@@ -612,21 +614,21 @@ impl FinalKahn {
         };
         if zero {
             self.producer_count.remove(&root);
-            if let Some(waiters) = self.waiting_on_root.remove(&root) {
-                for (consumer, ver) in waiters {
-                    if self.retired.0.contains(&consumer)
-                        || !self.promoted.contains(&consumer)
-                        || self.promote_gen.get(&consumer).copied() != Some(ver)
-                    {
-                        continue;
-                    }
-                    if let Some(rem) = self.blocked_roots.get_mut(&consumer) {
-                        *rem = rem.saturating_sub(1);
-                        if *rem == 0 {
-                            self.push_ready(consumer, ver);
-                        }
-                    }
-                }
+            if self.waiting_on_root.contains_key(&root) {
+                self.ready_roots.push_back(root);
+            }
+        }
+    }
+
+    fn suspend(&mut self, id: FallbackId, table: &Table) {
+        self.promoted.remove(&id);
+        self.watched_roots.remove(&id);
+        self.blocked_roots.remove(&id);
+        self.promote_epoch.remove(&id);
+        let _ = self.next_gen(id);
+        if let Some(roots) = self.produced.remove(&id) {
+            for raw_root in roots {
+                self.decrement_producer_root(raw_root, table);
             }
         }
     }
@@ -635,13 +637,7 @@ impl FinalKahn {
         if !self.retired.insert(id) {
             return;
         }
-        self.promoted.remove(&id);
-        self.watched_roots.remove(&id);
-        if let Some(roots) = self.produced.remove(&id) {
-            for raw_root in roots {
-                self.decrement_producer_root(raw_root, table);
-            }
-        }
+        self.suspend(id, table);
     }
 
     fn reblock_if_produced(&mut self, id: FallbackId, table: &Table) -> bool {
@@ -660,6 +656,7 @@ impl FinalKahn {
         }
         let next_ver = self.next_gen(id);
         self.blocked_roots.insert(id, blocked_set.len());
+        self.promote_epoch.insert(id, self.union_epoch);
         for root in blocked_set {
             self.waiting_on_root
                 .entry(root)
@@ -669,40 +666,74 @@ impl FinalKahn {
         true
     }
 
+    fn drain_ready_root(&mut self, raw_root: u32, table: &Table) {
+        let root = table.find_root(raw_root);
+        if self.producer_count.get(&root).copied().unwrap_or(0) > 0 {
+            return;
+        }
+        let Some(waiters) = self.waiting_on_root.remove(&root) else {
+            return;
+        };
+        for (consumer, ver) in waiters {
+            if self.retired.0.contains(&consumer)
+                || !self.promoted.contains(&consumer)
+                || self.promote_gen.get(&consumer).copied() != Some(ver)
+            {
+                continue;
+            }
+            if let Some(rem) = self.blocked_roots.get_mut(&consumer) {
+                *rem = rem.saturating_sub(1);
+                if *rem == 0 {
+                    self.push_ready(consumer, ver);
+                }
+            }
+        }
+    }
+
     fn pop_next(&mut self, table: &Table) -> Option<FallbackId> {
-        while let Some((ob_id, ver, push_epoch)) = self.ready_checks.pop_front() {
-            let id = FallbackId::Check(ob_id);
-            if self.retired.contains(&id)
-                || !self.promoted.contains(&id)
-                || self.promote_gen.get(&id).copied() != Some(ver)
-            {
-                continue;
-            }
-            if push_epoch != self.union_epoch && self.reblock_if_produced(id, table) {
-                continue;
-            }
-            return Some(id);
-        }
-        while let Some((idx, ver, push_epoch)) = self.ready_held.pop_front() {
-            let id = FallbackId::Held(idx);
-            if self.retired.contains(&id)
-                || !self.promoted.contains(&id)
-                || self.promote_gen.get(&id).copied() != Some(ver)
-            {
-                continue;
-            }
-            if push_epoch != self.union_epoch && self.reblock_if_produced(id, table) {
-                continue;
-            }
-            return Some(id);
-        }
-        while let Some(Reverse((_, _, id))) = self.heap.pop() {
-            self.in_heap.remove(&id);
-            if !self.retired.contains(&id) && self.promoted.contains(&id) {
+        loop {
+            while let Some((ob_id, ver)) = self.ready_checks.pop_front() {
+                let id = FallbackId::Check(ob_id);
+                if self.retired.contains(&id)
+                    || !self.promoted.contains(&id)
+                    || self.promote_gen.get(&id).copied() != Some(ver)
+                {
+                    continue;
+                }
+                if self.promote_epoch.get(&id).copied() != Some(self.union_epoch)
+                    && self.reblock_if_produced(id, table)
+                {
+                    continue;
+                }
                 return Some(id);
             }
+            while let Some((idx, ver)) = self.ready_held.pop_front() {
+                let id = FallbackId::Held(idx);
+                if self.retired.contains(&id)
+                    || !self.promoted.contains(&id)
+                    || self.promote_gen.get(&id).copied() != Some(ver)
+                {
+                    continue;
+                }
+                if self.promote_epoch.get(&id).copied() != Some(self.union_epoch)
+                    && self.reblock_if_produced(id, table)
+                {
+                    continue;
+                }
+                return Some(id);
+            }
+            if let Some(raw_root) = self.ready_roots.pop_front() {
+                self.drain_ready_root(raw_root, table);
+                continue;
+            }
+            while let Some(Reverse((_, _, id))) = self.heap.pop() {
+                self.in_heap.remove(&id);
+                if !self.retired.contains(&id) && self.promoted.contains(&id) {
+                    return Some(id);
+                }
+            }
+            return None;
         }
-        None
     }
 }
 
@@ -1211,10 +1242,10 @@ impl Checker<'_> {
                             kahn.retire(FallbackId::Held(idx), &self.table);
                         }
                         HeldReady::Wait => {
-                            if let Some(root) = pick_held_watch_root(&self.table, resolved) {
+                            for root in self.table.open_roots(resolved) {
                                 held_watch.entry(root).or_default().push(idx);
                             }
-                            kahn.retire(FallbackId::Held(idx), &self.table);
+                            kahn.suspend(FallbackId::Held(idx), &self.table);
                         }
                     }
                 }
