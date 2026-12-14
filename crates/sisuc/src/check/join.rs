@@ -637,6 +637,9 @@ impl FinalKahn {
         if !self.retired.insert(id) {
             return;
         }
+        if let FallbackId::Check(ob_id) = id {
+            self.live_ob.remove(&ob_id);
+        }
         self.suspend(id, table);
     }
 
@@ -675,10 +678,7 @@ impl FinalKahn {
             return;
         };
         for (consumer, ver) in waiters {
-            if self.retired.0.contains(&consumer)
-                || !self.promoted.contains(&consumer)
-                || self.promote_gen.get(&consumer).copied() != Some(ver)
-            {
+            if self.promote_gen.get(&consumer).copied() != Some(ver) {
                 continue;
             }
             if let Some(rem) = self.blocked_roots.get_mut(&consumer) {
@@ -694,10 +694,9 @@ impl FinalKahn {
         loop {
             while let Some((ob_id, ver)) = self.ready_checks.pop_front() {
                 let id = FallbackId::Check(ob_id);
-                if self.retired.contains(&id)
-                    || !self.promoted.contains(&id)
-                    || self.promote_gen.get(&id).copied() != Some(ver)
-                {
+                #[cfg(test)]
+                FINAL_POP_CANDIDATES.set(FINAL_POP_CANDIDATES.get() + 1);
+                if self.promote_gen.get(&id).copied() != Some(ver) {
                     continue;
                 }
                 if self.promote_epoch.get(&id).copied() != Some(self.union_epoch)
@@ -709,10 +708,9 @@ impl FinalKahn {
             }
             while let Some((idx, ver)) = self.ready_held.pop_front() {
                 let id = FallbackId::Held(idx);
-                if self.retired.contains(&id)
-                    || !self.promoted.contains(&id)
-                    || self.promote_gen.get(&id).copied() != Some(ver)
-                {
+                #[cfg(test)]
+                FINAL_POP_CANDIDATES.set(FINAL_POP_CANDIDATES.get() + 1);
+                if self.promote_gen.get(&id).copied() != Some(ver) {
                     continue;
                 }
                 if self.promote_epoch.get(&id).copied() != Some(self.union_epoch)
@@ -1027,10 +1025,10 @@ impl Checker<'_> {
             }
         }
         for ob_idx in self.table.take_int_woken() {
-            let Some((id, watch, done)) = self.table.obligation_info(ob_idx) else {
+            let Some((id, watch, _)) = self.table.obligation_info(ob_idx) else {
                 continue;
             };
-            if done || kahn.live_ob(id) != Some(ob_idx) {
+            if kahn.live_ob(id) != Some(ob_idx) {
                 continue;
             }
             self.sync_final_check(id, watch, false, kahn);
@@ -4502,6 +4500,11 @@ mod tests {
         let p2 = FallbackId::Held(1);
         let consumer = FallbackId::Check(ObligationId(0));
 
+        let t_other = table.fresh(Kind::Int, at(1));
+        let r_other = table.open_roots(t_other)[0];
+        let p_other = FallbackId::Held(9);
+        let earlier_blocked = FallbackId::Check(ObligationId(9));
+
         let mut kahn = FinalKahn::default();
         let epoch_before = kahn.union_epoch;
         kahn.register_or_update_producer(p1, vec![r1], &table);
@@ -4509,9 +4512,11 @@ mod tests {
         assert_ne!(epoch_after_first, epoch_before);
         kahn.register_or_update_producer(p2, vec![r1], &table);
         assert_eq!(kahn.union_epoch, epoch_after_first);
+        kahn.register_or_update_producer(p_other, vec![r_other], &table);
         kahn.promote(p1, Type::I64, Vec::new(), at(10), &table);
         kahn.promote(p2, Type::I64, Vec::new(), at(20), &table);
-        kahn.promote(consumer, t1, vec![r1], at(0), &table);
+        kahn.promote(earlier_blocked, t_other, vec![r_other], at(0), &table);
+        kahn.promote(consumer, t1, vec![r1], at(5), &table);
 
         assert!(kahn.pop_next(&table) == Some(p1));
         kahn.retire(p1, &table);
@@ -4522,6 +4527,8 @@ mod tests {
         assert_eq!(kahn.producer_count.get(&r1), None);
         assert!(kahn.pop_next(&table) == Some(consumer));
         kahn.retire(consumer, &table);
+        kahn.retire(earlier_blocked, &table);
+        kahn.retire(p_other, &table);
         assert!(kahn.pop_next(&table).is_none());
 
         let t2 = table.fresh(Kind::Int, at(30));
@@ -4645,6 +4652,7 @@ mod tests {
         kahn.promote(w_stale, t_a, vec![r_a, r_b], at(32), &table);
         kahn.retire(w_ret, &table);
         kahn.suspend(w_susp, &table);
+        kahn.repromote(w_stale, t_a, vec![r_a, r_b], at(32), &table);
         kahn.repromote(w_stale, t_a, vec![r_a, r_b], at(32), &table);
         kahn.retire(p_a, &table);
         kahn.drain_ready_root(r_a, &table);

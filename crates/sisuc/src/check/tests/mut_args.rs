@@ -4519,3 +4519,20 @@ fn deferred_mut_arg_should_report_position_declared_span_and_promotion() {
         assert_eq!(d, expected, "row `{row}`");
     }
 }
+
+/// GIVEN a plain `mut` local whose open type was settled to `i64?` by an earlier use
+/// WHEN a generic call passes it to a `T.Item` parameter that resolves to `string?`
+/// THEN `mut_final` reports a use-conflict E0032 rather than E0170
+#[test]
+fn plain_mut_arg_with_conflicting_open_local_should_report_uses_disagree() {
+    let src = "interface Has { type Item }\n\
+        struct A: Has { type Item = string? }\n\
+        fn take_mut<T: Has>(_a: T, mut x: T.Item) { x = x }\n\
+        fn main() {\n\
+            let mut x = None\n\
+            let _a: i64? = x\n\
+            take_mut(A(), mut x)\n\
+            let _ux = x\n\
+        }\n";
+    assert_eq!(error_texts(src), [(Code::Mismatch, "x")]);
+}

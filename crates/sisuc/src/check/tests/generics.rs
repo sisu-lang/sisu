@@ -14744,21 +14744,24 @@ fn deferred_final_settlement_should_order_int_woken_producer_before_consumer() {
         (
             "int_woken_producer_runs_before_earlier_held_consumer",
             "interface Has<U> { type Item }\n\
-             interface Has2<U, V> { type Item }\n\
+             struct Two<X, Y> { _x: X; _y: Y }\n\
              struct A: Has<i64> { type Item = bool? }\n\
-             struct B: Has2<bool?, i64> { type Item = u8 }\n\
+             extend A: Has<u8> { type Item = string? }\n\
+             struct B: Has<Two<bool?, i64>> { type Item = u8 }\n\
+             extend B: Has<Two<bool?, u8>> { type Item = i64 }\n\
+             extend B: Has<Two<string?, i64>> { type Item = bool }\n\
              struct C: Has<u8> { type Item = string }\n\
              extend C: Has<i64> { type Item = bool }\n\
              fn take_h<T: Has<U>, U>(_a: T, _u: U, _c: T.Item) {}\n\
-             fn bump2<T: Has2<U, V>, U, V>(_a: T, _u: U, _v: V, mut c: T.Item) { c = c }\n\
+             fn bump<T: Has<U>, U>(_a: T, _u: U, mut c: T.Item) { c = c }\n\
              fn main() {\n\
                  let a = None\n\
                  let m = 1\n\
                  let mut k = 2\n\
                  let n = 3\n\
                  take_h(C(), k, \"ok\")\n\
+                 bump(B(), Two(_x: a, _y: m), mut k)\n\
                  take_h(A(), n, a)\n\
-                 bump2(B(), a, m, mut k)\n\
                  let _uk = k\n\
              }\n",
         ),
@@ -14789,11 +14792,13 @@ fn tied_loop_should_skip_when_call_already_failed() {
             "interface Has { type Item }\n\
              struct A: Has { type Item = string }\n\
              struct Two<X, Y> { _a: X; _b: Y }\n\
-             fn take<T: Has, V, W>(_a: T, _v1: V, _v2: V, _t: Two<W, T.Item>) {}\n\
+             fn take<T: Has, W, V>(_a: T?, _t: Two<W, T.Item>, _v1: V, _v2: V) {}\n\
              fn main() {\n\
-                 take(A(), 1, \"bad\", Two(_a: true, _b: 99))\n\
+                 let a = None\n\
+                 take(a, Two(_a: true, _b: 99), 1, \"bad\")\n\
+                 let _ka: A? = a\n\
              }\n",
-            vec![(Code::Mismatch, (6, 1))],
+            vec![(Code::Mismatch, (7, 1))],
         ),
         (
             "early_bound_failed_skips_tied_mismatch",
@@ -14801,11 +14806,13 @@ fn tied_loop_should_skip_when_call_already_failed() {
              struct A: Has { type Item = string }\n\
              struct NoHas {}\n\
              struct Two<X, Y> { _a: X; _b: Y }\n\
-             fn take<T: Has, U: Has, W>(_a: T, _u: U, _t: Two<W, T.Item>) {}\n\
+             fn take<T: Has, W, U: Has>(_a: T?, _t: Two<W, T.Item>, _u: U) {}\n\
              fn main() {\n\
-                 take(A(), NoHas(), Two(_a: true, _b: 99))\n\
+                 let a = None\n\
+                 take(a, Two(_a: true, _b: 99), NoHas())\n\
+                 let _ka: A? = a\n\
              }\n",
-            vec![(Code::NotConform, (7, 11))],
+            vec![(Code::NotConform, (8, 32))],
         ),
     ] {
         let (program, ds) = checked(src);
@@ -14850,23 +14857,126 @@ fn tied_loop_should_skip_param_with_unknown_type_param() {
 }
 
 /// GIVEN a `match` expression at a `T.Item` parameter whose arms are integer literals
-/// WHEN the surrounding array tries to widen the call from `i64` to `i64?`
+/// WHEN the surrounding array tries to widen the call from `Box<i64>` to `Box<i64?>`
 /// THEN `can_open_or_enter` refuses widening and reports E0032
 #[test]
 fn tied_match_should_reject_optional_widening() {
     let src = "interface Has<U> { type Item }\n\
         struct A: Has<i64> { type Item = i64 }\n\
         extend A: Has<i64?> { type Item = i64? }\n\
-        fn make<T: Has<U>, U>(_a: T, _u: U, x: T.Item) -> T.Item { x }\n\
+        struct Box<U> { _v: U }\n\
+        fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }\n\
         fn main() {\n\
-            let x = 1\n\
-            let b: i64? = None\n\
+            let x: i64 = 1\n\
+            let b: Box<i64?> = Box(_v: None)\n\
             let _xs = [make(A(), x, match true { true => 1; false => 2 }), b]\n\
         }\n";
     let (program, ds) = checked(src);
     let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
-    assert_eq!(found, vec![(Code::Mismatch, (8, 11))]);
+    assert_eq!(found, vec![(Code::Mismatch, (9, 11))]);
     assert!(program.is_none());
+}
+
+/// GIVEN a method named `Some` on a user struct at an optional `T.Item` parameter
+/// WHEN the surrounding array tries to widen the call from `Box<i64>` to `Box<i64?>`
+/// THEN `is_explicit_some` rejects the non-`Option` receiver and reports E0032
+#[test]
+fn non_option_some_method_should_reject_optional_widening() {
+    let src = "interface Has<U> { type Item }\n\
+        struct A: Has<i64> { type Item = i64? }\n\
+        extend A: Has<i64?> { type Item = i64?? }\n\
+        struct Box<U> { _v: U }\n\
+        struct S {\n\
+            fn Some(self) -> i64 { 1 }\n\
+        }\n\
+        fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }\n\
+        fn main() {\n\
+            let s = S()\n\
+            let x: i64 = 1\n\
+            let b: Box<i64?> = Box(_v: None)\n\
+            let _xs = [make(A(), x, s.Some()), b]\n\
+        }\n";
+    let (program, ds) = checked(src);
+    let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+    assert_eq!(found, vec![(Code::Mismatch, (13, 11))]);
+    assert!(program.is_none());
+}
+
+/// GIVEN a generic call with a `mut`, held, or late-wrapped argument depending on `U`
+/// WHEN a surrounding array tries to widen `U` from `i64` to `i64?` while `T.Item` stays `i64`
+/// THEN `openable` rejects opening `U` and reports E0032 for each disqualifier
+#[test]
+fn openable_should_skip_mut_held_and_late_wrapped_dependents() {
+    let mut red = Vec::new();
+    for (row, src, expected) in [
+        (
+            "is_mut_dependent_blocks_widening",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64 }\n\
+             extend A: Has<i64?> { type Item = i64 }\n\
+             struct Box<U> { _v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, mut c: T.Item) -> Box<U> { c = c; Box(_v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let mut v: i64 = 2\n\
+                 let b: Box<i64?> = Box(_v: None)\n\
+                 let _xs = [make(A(), x, mut v), b]\n\
+                 let _uv = v\n\
+             }\n",
+            vec![(Code::Mismatch, (10, 11))],
+        ),
+        (
+            "held_arg_dependent_blocks_widening",
+            "interface Has2<U, V> { type Item }\n\
+             struct A: Has2<i64, i64> { type Item = i64 }\n\
+             extend A: Has2<i64, u8> { type Item = i64 }\n\
+             extend A: Has2<i64?, i64> { type Item = i64 }\n\
+             extend A: Has2<i64?, u8> { type Item = i64 }\n\
+             struct Box<U> { _v: U }\n\
+             fn make<T: Has2<U, V>, U, V>(_a: T, u: U, _v: V, _w: T.Item) -> Box<U> { Box(_v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let n = 2\n\
+                 let b: Box<i64?> = Box(_v: None)\n\
+                 let _xs = [make(A(), x, n, 3), b]\n\
+             }\n",
+            vec![(Code::Mismatch, (12, 11))],
+        ),
+        (
+            "late_wrapped_dependent_blocks_widening",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64 }\n\
+             extend A: Has<i64?> { type Item = i64 }\n\
+             struct Box<U> { _v: U }\n\
+             struct Two<X, Y> { _x: X; _y: Y }\n\
+             struct S {\n\
+                 fn mk(self, _n: i64) -> Two<bool, Two<i64, i64>> { Two(_x: true, _y: Two(_x: 1, _y: 2)) }\n\
+             }\n\
+             fn make<T: Has<U>, U, V, W>(_a: T, u: U, _w: Two<V, Two<W, T.Item>>?) -> Box<U> { Box(_v: u) }\n\
+             fn main() {\n\
+                 let s = S()\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(_v: None)\n\
+                 let _xs = [make(A(), x, if true { s.mk(1) } else { s.mk(2) }), b]\n\
+             }\n",
+            vec![(Code::Mismatch, (14, 11))],
+        ),
+    ] {
+        let (program, ds) = checked(src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        if found != expected {
+            red.push(format!("row `{row}`: found {found:?}, wanted {expected:?}"));
+        }
+        if program.is_some() {
+            red.push(format!("row `{row}`: expected error to withhold TIR"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
 }
 
 /// GIVEN a late argument holding an open associated type against a plain expected parameter type

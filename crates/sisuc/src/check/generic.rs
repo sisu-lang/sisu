@@ -2329,7 +2329,6 @@ impl Checker<'_> {
                 dependents_of[t].push(i);
             }
         }
-        let mut held_arg = vec![false; args.len()];
         let mut deferred_tied = vec![false; args.len()];
         let mut late_wrapped = vec![false; args.len()];
         let joins = |i: usize| index.decided_at(i).next().is_some();
@@ -3110,8 +3109,7 @@ impl Checker<'_> {
                 call.slots[i] = Some(Err(Poisoned::untyped(reported)));
             }
         }
-        if failed.is_none() && call.failed.is_none() && call.rejected.is_none() && !tied.is_empty()
-        {
+        if failed.or(call.failed).or(call.rejected).is_none() && !tied.is_empty() {
             tied.sort_unstable();
             tied.dedup();
             let listed = listed_all(&call);
@@ -3121,11 +3119,9 @@ impl Checker<'_> {
                 else {
                     continue;
                 };
-                let want = match self.known_in(&call, param) {
-                    Some(want) => Some(want),
-                    None if call.bindings.unknown_param(param).is_some() => None,
-                    None => self.subst_open(param, &listed),
-                };
+                let want = self
+                    .known_in(&call, param)
+                    .or_else(|| self.subst_open(param, &listed));
                 let Some(want) = want.and_then(|ty| self.normalize_for_deferred(ty)) else {
                     continue;
                 };
@@ -3302,7 +3298,6 @@ impl Checker<'_> {
                         let value = self.value(&arg.value, Expectation::Member);
                         let exits = value.as_ref().is_ok_and(tir::Expr::exits);
                         self.table.hold(at, want, value);
-                        held_arg[i] = true;
                         held_ranges.push(range_start..self.table.held_len());
                         Ok(tir::Expr::placeholder(want, at, exits))
                     } else {
@@ -3480,7 +3475,7 @@ impl Checker<'_> {
                 if sorted_member_contains(of, &mut cursor, i) {
                     return true;
                 }
-                if is_mut(i) || held_arg[i] || late_wrapped[i] {
+                if late_wrapped[i] {
                     return false;
                 }
                 let Some(Ok(expr)) = &call.slots[i] else {

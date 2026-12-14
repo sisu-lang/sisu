@@ -1663,3 +1663,67 @@ impl Checker<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+    use crate::check::tests::joins::with_params;
+    use crate::diagnostic::{Diagnostic, DiagnosticKind};
+
+    /// GIVEN a `MutSite` with no parameter names and a `mut` argument at index 2
+    /// WHEN `DeferredMutArg::from_site` and `Checker::report_mut_type` build diagnostics
+    /// THEN both record the 1-based position `3`
+    #[test]
+    fn mut_site_without_names_should_report_one_based_position() {
+        let muts = [false, false, true];
+        let site = MutSite {
+            callee: "anon",
+            muts: &muts,
+            names: &[],
+        };
+        let arg_span = Span::new(6, 7);
+        let entry = DeferredMutArg::from_site(
+            arg_span,
+            (Type::I64, Type::I64, None),
+            (Type::STRING, Type::STRING),
+            (&site, 2),
+        );
+        assert_eq!(entry.position, 3);
+        assert_eq!(entry.param_name, None);
+        assert_eq!(entry.param_declared, None);
+
+        let diag = with_params("const x = 1\n", "", |c, _| {
+            let arg = ast::Expr {
+                kind: ast::ExprKind::Name(Symbol::intern("x")),
+                span: arg_span,
+            };
+            let shape = PlaceShape {
+                write: Type::I64,
+                read: Type::I64,
+                raw_ty: None,
+                chain: None,
+            };
+            let _ = c.report_mut_type(&arg, &shape, (&site, 2), (Type::STRING, Type::STRING));
+            std::mem::take(&mut c.diagnostics)
+                .finish()
+                .into_iter()
+                .next()
+        });
+        let expected: Diagnostic = DiagnosticKind::MutArgumentType {
+            at: arg_span,
+            arg: String::from("x"),
+            name: None,
+            position: 3,
+            callee: String::from("anon"),
+            found: String::from("i64"),
+            want: String::from("string"),
+            declared: None,
+            declared_as: String::from("string"),
+            promotes: false,
+            chain: None,
+        }
+        .into();
+        assert_eq!(diag, Some(expected));
+    }
+}
