@@ -347,6 +347,25 @@ pub(crate) fn assert_near_linear_for(row: &str, one: usize, two: usize, three: u
     );
 }
 
+/// Asserts that `measure(n)`, `measure(2 * n)` and `measure(3 * n)` grow near-linearly.
+/// `n` must be a power of two so `O(n log n)` crosses a `log2` boundary between `2n` and `3n`.
+pub(crate) fn assert_near_linear_at(n: usize, measure: impl FnMut(usize) -> usize) {
+    assert_near_linear_for_at("", n, measure);
+}
+
+/// `assert_near_linear_at` for a table row: a failure message starts with `row`.
+pub(crate) fn assert_near_linear_for_at(
+    row: &str,
+    n: usize,
+    mut measure: impl FnMut(usize) -> usize,
+) {
+    assert!(
+        n > 0 && n.is_power_of_two(),
+        "{row}base size {n} should be a power of two so O(n log n) crosses a log2 boundary between 2n and 3n"
+    );
+    assert_near_linear_for(row, measure(n), measure(2 * n), measure(3 * n));
+}
+
 /// An interface `Shape`, the class `Circle` that conforms to it, and `Tag`, a class-only
 /// interface with an argument that `Label` conforms to: the interface values of the `any` rows.
 pub(super) const ANY_SHAPE: &str = "interface Shape {\n    fn area(self) -> f64\n}\n\
@@ -837,4 +856,37 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
     for (row, stmt, expected) in rows {
         assert_eq!(stmt.clobbers(&function), *expected, "row `{row}`");
     }
+}
+
+#[test]
+fn assert_near_linear_at_should_pass_on_linear_growth() {
+    assert_near_linear_at(16, |k| 3 * k);
+}
+
+#[test]
+#[should_panic(expected = "the second step adds")]
+fn assert_near_linear_at_should_fail_on_discrete_n_log_n_growth() {
+    assert_near_linear_at(16, |k| k * k.next_power_of_two().trailing_zeros() as usize);
+}
+
+#[test]
+#[should_panic(expected = "the second step adds")]
+fn assert_near_linear_at_should_fail_on_smooth_n_log_n_growth() {
+    assert_near_linear_at(16, |k| {
+        let k_f64 = f64::from(u32::try_from(k).expect("small test size should fit in u32"));
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "small positive test product fits in usize"
+        )]
+        {
+            (k_f64 * k_f64.log2()).round() as usize
+        }
+    });
+}
+
+#[test]
+#[should_panic(expected = "should be a power of two")]
+fn assert_near_linear_at_should_reject_non_power_of_two_base() {
+    assert_near_linear_at(20, |k| k);
 }

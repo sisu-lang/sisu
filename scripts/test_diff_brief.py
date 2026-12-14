@@ -273,6 +273,102 @@ class Brief(Repo):
             f"Coverage result: {coverage}", self.brief("HEAD~2..HEAD", "--coverage", str(coverage))
         )
 
+    def test_coverage_with_none_sections_should_pass(self) -> None:
+        coverage = Path(self.repo) / "coverage.txt"
+        coverage.write_text(
+            f"coverage: measured (HEAD {self.head})\n"
+            "Coverage: lines 90.0%, regions 90.0%, branches 90.0%, changed lines 100.0% (2 of 2).\n\n"
+            "Uncovered regions touching changed code:\n(none)\n\n"
+            "Other uncovered regions in changed files (advisory):\n"
+            "crates/sisuc/src/a.rs:99:1-99:10: fn adv()\n\n"
+            "Missed branches on changed lines:\n(none)\n"
+        )
+        self.assertIn(
+            f"Coverage result: {coverage}", self.brief("HEAD~2..HEAD", "--coverage", str(coverage))
+        )
+
+    def test_uncovered_changed_region_should_fail_without_focus_justification(self) -> None:
+        coverage = Path(self.repo) / "coverage.txt"
+        coverage.write_text(
+            "Uncovered regions touching changed code:\n"
+            "crates/sisuc/src/noise.rs:5:1-5:5: build noise before coverage line\n\n"
+            f"coverage: measured (HEAD {self.head})\n"
+            "Uncovered regions touching changed code:\n"
+            "crates/sisuc/src/a.rs:12:5-12:18: return None\n\n"
+            "Missed branches on changed lines:\n(none)\n"
+        )
+        with self.assertRaises(SystemExit) as stop:
+            self.brief("HEAD~2..HEAD", "--coverage", str(coverage))
+        msg = str(stop.exception)
+        self.assertIn("crates/sisuc/src/a.rs:12", msg)
+        self.assertNotIn("noise.rs:5", msg)
+        self.assertIn("RUN/focus.md", msg)
+
+    def test_missed_changed_branch_should_fail_without_focus_justification(self) -> None:
+        coverage = Path(self.repo) / "coverage.txt"
+        coverage.write_text(
+            f"coverage: measured (HEAD {self.head})\n"
+            "Uncovered regions touching changed code:\n(none)\n\n"
+            "Missed branches on changed lines:\n"
+            "crates/sisuc/src/b.rs:27: missed 1 of 2: if flag {\n"
+        )
+        with self.assertRaises(SystemExit) as stop:
+            self.brief("HEAD~2..HEAD", "--coverage", str(coverage))
+        self.assertIn("crates/sisuc/src/b.rs:27", str(stop.exception))
+
+    def test_justified_coverage_gaps_in_focus_should_pass(self) -> None:
+        coverage = Path(self.repo) / "coverage.txt"
+        coverage.write_text(
+            f"coverage: measured (HEAD {self.head})\n"
+            "Uncovered regions touching changed code:\n"
+            "crates/sisuc/src/a.rs:12:5-12:18: return None\n\n"
+            "Missed branches on changed lines:\n"
+            "crates/sisuc/src/b.rs:27: missed 1 of 2: if flag {\n"
+        )
+        focus = Path(self.repo) / "focus.md"
+        focus.write_text(
+            "- `crates/sisuc/src/a.rs:12`: defensive fallback.\n"
+            "- `crates/sisuc/src/b.rs:27`: false side requires OOM.\n"
+        )
+        text = self.brief("HEAD~2..HEAD", "--coverage", str(coverage), "--focus", str(focus))
+        self.assertIn(f"Coverage result: {coverage}", text)
+
+    def test_coverage_focus_justification_should_require_line_boundary_match(self) -> None:
+        coverage = Path(self.repo) / "coverage.txt"
+        coverage.write_text(
+            f"coverage: measured (HEAD {self.head})\n"
+            "Uncovered regions touching changed code:\n"
+            "crates/sisuc/src/a.rs:1:1-1:9: fn f()\n"
+        )
+        focus = Path(self.repo) / "focus.md"
+        focus.write_text("crates/sisuc/src/a.rs:10: unrelated.\n")
+        with self.assertRaises(SystemExit) as stop:
+            self.brief("HEAD~2..HEAD", "--coverage", str(coverage), "--focus", str(focus))
+        self.assertIn("crates/sisuc/src/a.rs:1", str(stop.exception))
+
+    def test_round_two_coverage_failure_should_name_focus_two(self) -> None:
+        coverage = Path(self.repo) / "coverage.txt"
+        coverage.write_text(
+            f"coverage: measured (HEAD {self.head})\n"
+            "Uncovered regions touching changed code:\n"
+            "crates/sisuc/src/a.rs:12:5-12:18: return None\n"
+        )
+        prior = Path(self.repo) / "opus.md"
+        prior.write_text("Verdict: changes needed\n")
+        with self.assertRaises(SystemExit) as stop:
+            self.brief(
+                "HEAD~1..HEAD",
+                "--coverage",
+                str(coverage),
+                "--round",
+                "2",
+                "--prior",
+                str(prior),
+                "--rulings",
+                str(prior),
+            )
+        self.assertIn("RUN/focus-2.md", str(stop.exception))
+
     def commit_file(self, path: str, text: str) -> None:
         """Commit `text` at `path` on HEAD."""
         file = Path(self.repo) / path

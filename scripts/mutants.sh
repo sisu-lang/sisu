@@ -49,11 +49,12 @@
 # A diff that changes no .rs file passes without running cargo mutants.
 # More than 300 mutants (MUTANTS_MAX sets another limit) fails at once, before a pass starts.
 # One run holds the worktree's lock; a second run prints a FAIL line and stops.
-# With LOG=<file>, all output goes there, opened only once this run holds the lock:
-# a shell redirect would truncate a running log before a second run could refuse.
+# With LOG=<file> or --log <file>, all output goes there, opened after taking the lock.
+# A shell redirect would truncate a running log before a second run could refuse.
+# --pass1-only (or MUTANTS_PASS1_ONLY=1) stops after pass 1 and skips pass 2.
 # --status prints the pass, the progress and the time left of the run in this worktree. Quote
 # that line for the time of a run: the rate of pass 1 says nothing about pass 2.
-#   [LOG=<file>] scripts/mutants.sh [base] [cargo-mutants args...]
+#   [LOG=<file>] scripts/mutants.sh [--log <file>] [--pass1-only] [base] [cargo-mutants args...]
 #   scripts/mutants.sh --status
 set -euo pipefail
 
@@ -111,6 +112,42 @@ if [[ ${1:-} == --status ]]; then
   status_report
   exit 0
 fi
+pass1_only=
+[[ ${MUTANTS_PASS1_ONLY:-} == 1 ]] && pass1_only=yes
+args=()
+while (($# > 0)); do
+  case $1 in
+    --)
+      args+=("$@")
+      break
+      ;;
+    --log)
+      if (($# < 2)) || [[ -z $2 ]]; then
+        echo "mutation-test: FAIL: --log needs a file path"
+        exit 1
+      fi
+      LOG=$2
+      shift 2
+      ;;
+    --log=*)
+      LOG=${1#--log=}
+      if [[ -z $LOG ]]; then
+        echo "mutation-test: FAIL: --log needs a file path"
+        exit 1
+      fi
+      shift
+      ;;
+    --pass1-only)
+      pass1_only=yes
+      shift
+      ;;
+    *)
+      args+=("$1")
+      shift
+      ;;
+  esac
+done
+if ((${#args[@]} > 0)); then set -- "${args[@]}"; else set --; fi
 exec {worktree_lock}>target/mutation-test.lock
 if ! flock -n "$worktree_lock"; then
   echo "mutation-test: FAIL: another make mutation-test is running in this worktree; wait for it to end"
@@ -155,8 +192,12 @@ head=$(git rev-parse HEAD)
 rust_tree() { { git ls-files -s -- '*.rs' && git diff HEAD -- '*.rs'; } | sha1sum; }
 rust_tree_at_start=$(rust_tree)
 # origin/main, not main: a local main falls behind, and then the range takes in merged work.
-base=${1:-$(git merge-base origin/main HEAD)}
-[[ $# -gt 0 ]] && shift
+if (($# > 0)) && [[ $1 != -* ]]; then
+  base=${1:-$(git merge-base origin/main HEAD)}
+  shift
+else
+  base=$(git merge-base origin/main HEAD)
+fi
 not_run=
 test_args=
 caller_timeout=
@@ -337,47 +378,51 @@ stop_if_rust_changed() {
 
 # Pass 2: exit 2 is a missed mutant and 3 a timeout; any other failure stops the run here.
 if [[ -z $test_args && -n $tested ]] && ((status == 2 || status == 3)) && ((missed + timeouts > 0)); then
-  pass1="pass 1 tested $((caught + unviable + missed + timeouts)): $missed missed"
-  ((timeouts == 0)) || pass1+=", $timeouts timed out"
-  stop_if_rust_changed
-  echo "mutation-test: pass 1 (unit tests) missed $missed and timed out on $timeouts; pass 2 tests them in two groups"
-  # Each pass rotates mutants.out, so the names of pass 1 are saved first.
-  lists=$(mktemp -d)
-  survivors=$lists/survivors
-  lib_names=$lists/lib
-  suite_names=$lists/suite
-  for kind in missed timeout; do
-    if [[ -f mutants.out/$kind.txt ]]; then cat "mutants.out/$kind.txt"; fi
-  done | sort -u >"$survivors"
-  touch "$lib_names" "$suite_names"
-  while IFS= read -r name; do
-    group=$suite_names
-    for prefix in "${LIB_ONLY[@]}"; do [[ $name == "$prefix"* ]] && group=$lib_names; done
-    printf '%s\n' "$name" >>"$group"
-  done <"$survivors"
-  # An explicit --timeout beats the baseline wait; cargo mutants reads a new baseline in each run.
-  pass2_args=()
-  [[ -n $caller_timeout ]] || pass2_args=(--timeout "${MUTANTS_PASS2_TIMEOUT:-600}")
-  # Only the script selects mutants in pass 2.
-  skip=
-  for arg in "$@"; do
-    if [[ -n $skip ]]; then
-      skip=
-      continue
-    fi
-    case $arg in
-      --re | -F | --regex | --examine-re | --examine-regex) skip=yes ;;
-      --re=* | -F* | --regex=* | --examine-re=* | --examine-regex=* | --iterate) ;;
-      *) pass2_args+=("$arg") ;;
-    esac
-  done
-  missed=0
-  timeouts=0
-  group_status=0
-  run_group lib-only "$lib_names" "the unit tests (--lib)" -- --lib
-  stop_if_rust_changed
-  run_group whole-suite "$suite_names" "the whole suite" -- --ignore-default-filter
-  status=$group_status
+  if [[ -n $pass1_only ]]; then
+    echo "mutation-test: pass 1 (unit tests) missed $missed and timed out on $timeouts; skipping pass 2 (--pass1-only)"
+  else
+    pass1="pass 1 tested $((caught + unviable + missed + timeouts)): $missed missed"
+    ((timeouts == 0)) || pass1+=", $timeouts timed out"
+    stop_if_rust_changed
+    echo "mutation-test: pass 1 (unit tests) missed $missed and timed out on $timeouts; pass 2 tests them in two groups"
+    # Each pass rotates mutants.out, so the names of pass 1 are saved first.
+    lists=$(mktemp -d)
+    survivors=$lists/survivors
+    lib_names=$lists/lib
+    suite_names=$lists/suite
+    for kind in missed timeout; do
+      if [[ -f mutants.out/$kind.txt ]]; then cat "mutants.out/$kind.txt"; fi
+    done | sort -u >"$survivors"
+    touch "$lib_names" "$suite_names"
+    while IFS= read -r name; do
+      group=$suite_names
+      for prefix in "${LIB_ONLY[@]}"; do [[ $name == "$prefix"* ]] && group=$lib_names; done
+      printf '%s\n' "$name" >>"$group"
+    done <"$survivors"
+    # An explicit --timeout beats the baseline wait; cargo mutants reads a new baseline in each run.
+    pass2_args=()
+    [[ -n $caller_timeout ]] || pass2_args=(--timeout "${MUTANTS_PASS2_TIMEOUT:-600}")
+    # Only the script selects mutants in pass 2.
+    skip=
+    for arg in "$@"; do
+      if [[ -n $skip ]]; then
+        skip=
+        continue
+      fi
+      case $arg in
+        --re | -F | --regex | --examine-re | --examine-regex) skip=yes ;;
+        --re=* | -F* | --regex=* | --examine-re=* | --examine-regex=* | --iterate) ;;
+        *) pass2_args+=("$arg") ;;
+      esac
+    done
+    missed=0
+    timeouts=0
+    group_status=0
+    run_group lib-only "$lib_names" "the unit tests (--lib)" -- --lib
+    stop_if_rust_changed
+    run_group whole-suite "$suite_names" "the whole suite" -- --ignore-default-filter
+    status=$group_status
+  fi
 fi
 # A mutant that hangs the tests is caught, but cargo mutants exits 3 for a timeout even
 # when another mutant was missed, so only the missed count can pass it.
