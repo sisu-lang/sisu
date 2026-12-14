@@ -2952,3 +2952,40 @@ fn settled_loop_break_should_report_no_value_in_valued_and_some_contexts() {
     ];
     some_dbg_rows(&rows);
 }
+
+#[test]
+fn settled_loop_break_controls_should_keep_existing_behavior() {
+    let rows: Vec<SomeDbgRow<'_>> = vec![
+        (
+            "return loop with unit if without else, unchanged",
+            "",
+            "return loop { break if c { if d { g() } } else { g() } }",
+            vec![],
+        ),
+        (
+            "dropped loop statement with valueless if branch, unchanged",
+            "",
+            "loop { break if c { if d { 1 } } else { g() } }",
+            vec![],
+        ),
+        (
+            "dropped join loop with valueless if branch, unchanged",
+            "",
+            "if c { loop { break if c { if d { 1 } } else { g() } } } else { g() }",
+            vec![],
+        ),
+        (
+            "let loop with unit if without else, unchanged",
+            "",
+            "let _x = loop { break if c { if d { g() } } else { g() } }",
+            vec![],
+        ),
+        (
+            "Some loop breaking unit array with if without else, unchanged",
+            "",
+            "let _x = Some(loop { break [if d { g() }] })",
+            vec![],
+        ),
+    ];
+    some_dbg_rows(&rows);
+}

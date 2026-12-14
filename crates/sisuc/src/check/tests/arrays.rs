@@ -1288,7 +1288,7 @@ fn value_walk_steps(row: &str, n: usize, src: &str) -> (usize, usize) {
 #[test]
 fn nested_some_and_dbg_should_cost_linear_value_walk_steps() {
     type DepthSource = fn(usize) -> String;
-    let rows: [(&str, bool, DepthSource); 10] = [
+    let rows: [(&str, bool, DepthSource); 11] = [
         ("nested Some", false, |n| {
             let expr = format!("{}g(){}", "Some(".repeat(n), ")".repeat(n));
             format!("fn g() {{}}\nfn main() {{\n    let _a = {expr}\n}}\n")
@@ -1340,6 +1340,14 @@ fn nested_some_and_dbg_should_cost_linear_value_walk_steps() {
                 "{}[[if c {{ g() }} else {{ g() }}]]{}",
                 "[".repeat(n),
                 "; 2]".repeat(n)
+            );
+            format!("fn g() {{}}\nfn main() {{\n    let c = true\n    let _a = {expr}\n}}\n")
+        }),
+        ("nested loop inside Some", false, |n| {
+            let expr = format!(
+                "Some({}if c {{ g() }} else {{ g() }}{})",
+                "loop { break ".repeat(n),
+                " }".repeat(n)
             );
             format!("fn g() {{}}\nfn main() {{\n    let c = true\n    let _a = {expr}\n}}\n")
         }),
