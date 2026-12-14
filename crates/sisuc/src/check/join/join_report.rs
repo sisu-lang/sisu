@@ -2053,6 +2053,63 @@ mod tests {
     }
 
     #[test]
+    fn declare_fix_should_omit_cut_or_open_return_types() {
+        type BuildReturn = fn(&mut Checker<'_>) -> Type;
+        let mut red = Vec::new();
+        let cases: [(&str, BuildReturn); 3] = [
+            ("cut return type", |_: &mut Checker<'_>| {
+                let param = Type::intern(TypeKind::Param(Symbol::intern("T"), MARK_INDEX));
+                (0..140).fold(param, |inner, _| Type::array(inner))
+            }),
+            ("open infer return type", |c: &mut Checker<'_>| {
+                Type::array(c.table.fresh(Kind::Any, at(9)))
+            }),
+            ("hole return type", |_: &mut Checker<'_>| {
+                Type::array(Type::intern(TypeKind::Param(
+                    Symbol::intern("_"),
+                    HOLE_INDEX,
+                )))
+            }),
+        ];
+        for (row, build) in cases {
+            let kind = with_params(EYE_LID, "x: Eye, y: Lid", |c, types| {
+                let mut values = vec![Ok(eye(types[0], 1)), Ok(eye(types[1], 2))];
+                let mut members = whole(&mut values);
+                let site = Site {
+                    heading: Heading {
+                        head: head(),
+                        whole: head(),
+                        returns: Some(build(c)),
+                    },
+                    ..site(call())
+                };
+                let Err(conflict) = c.join_members(&mut members, site.hole, None, None) else {
+                    panic!("the members should have no candidate");
+                };
+                c.conflict_kind(site, Some(Span::new(4, 5)), &conflict)
+            });
+            let DiagnosticKind::JoinMismatch { fix, .. } = kind else {
+                red.push(format!("row `{row}`: expected `JoinMismatch`"));
+                continue;
+            };
+            if let Some(fix) = fix {
+                let kind = match fix {
+                    JoinFix::Declare { ty, .. } => format!("Declare({ty})"),
+                    JoinFix::Convert(_) => "Convert".to_owned(),
+                    JoinFix::FloatLiteral { text, .. } => format!("FloatLiteral({text})"),
+                };
+                red.push(format!("row `{row}`: expected no fix, found {kind}"));
+            }
+        }
+        assert!(
+            red.is_empty(),
+            "{} red rows:\n{}",
+            red.len(),
+            red.join("\n")
+        );
+    }
+
+    #[test]
     fn agreeing_members_should_report_the_types_of_the_join() {
         let kind = |form: JoinForm| {
             with_params("", "", |c, _| {

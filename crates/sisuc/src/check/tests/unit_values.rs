@@ -2536,3 +2536,82 @@ fn some_and_array_unit_controls_should_keep_existing_behavior() {
     ];
     some_dbg_rows(&rows);
 }
+
+#[test]
+fn return_unit_value_should_be_accepted_and_settle_open_locals() {
+    with_prelude();
+    let mut red = Vec::new();
+    for (row, src, wanted) in [
+        (
+            "no return type",
+            "fn g() {}\nfn f() {\n    return g()\n}\nfn main() { f() }",
+            vec![],
+        ),
+        (
+            "explicit unit return",
+            "fn g() {}\nfn f() -> unit {\n    return g()\n}\nfn main() { f() }",
+            vec![],
+        ),
+        (
+            "unit alias return",
+            "type U = unit\nfn g() {}\nfn f() -> U {\n    return g()\n}\nfn main() { f() }",
+            vec![],
+        ),
+        (
+            "main without return type",
+            "fn g() {}\nfn main() {\n    return g()\n}",
+            vec![],
+        ),
+        (
+            "main with unit return",
+            "fn g() {}\nfn main() -> unit {\n    return g()\n}",
+            vec![],
+        ),
+        (
+            "if without else",
+            "fn g() {}\nfn f(c: bool) {\n    return if c { g() }\n}\nfn main() { f(true) }",
+            vec![],
+        ),
+        (
+            "if with else",
+            "fn g() {}\nfn f(c: bool) {\n    return if c { g() } else { g() }\n}\nfn main() { f(true) }",
+            vec![],
+        ),
+        (
+            "open local settled by return then unit annotation",
+            "fn main() {\n    let a = None\n    if let x = a { return x }\n    let _: unit? = a\n}",
+            vec![],
+        ),
+        (
+            "open local settled by unit annotation then return",
+            "fn main() {\n    let a = None\n    let _: unit? = a\n    if let x = a { return x }\n}",
+            vec![],
+        ),
+        (
+            "open local settled by return disagrees with i64 annotation",
+            "fn main() {\n    let a = None\n    if let x = a { return x }\n    let _: i64? = a\n}",
+            vec![(Code::Mismatch, (4, 19), vec![(3, 27)])],
+        ),
+        (
+            "open local settled by return fails waiting bound",
+            "interface Show {\n    fn show(self)\n}\nfn need_show<T: Show>(_x: T?) {}\nfn main() {\n    let a = None\n    need_show(a)\n    if let x = a { return x }\n}",
+            vec![(Code::NotConform, (7, 5), vec![(4, 17)])],
+        ),
+        (
+            "failed unit call does not cascade E0037",
+            "fn g(x: i64) {}\nfn f() {\n    return g(\"bad\")\n}\nfn main() {}",
+            vec![(Code::Mismatch, (3, 14), vec![(1, 9)])],
+        ),
+    ] {
+        let got = found(src);
+        if got != wanted {
+            red.push(format!("row `{row}`: found {got:?}, wanted {wanted:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}

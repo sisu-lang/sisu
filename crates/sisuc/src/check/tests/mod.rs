@@ -2881,11 +2881,11 @@ fn a_value_returned_from_a_function_with_no_return_type_should_offer_the_type() 
         ),
         row("F12", &long_names, vec![secondary_only("x")]),
         row("F13", aliases, vec![secondary_only("x")]),
-        // A function with no return type returns `unit` already: `-> unit` changes nothing.
+        // A function that returns `unit` accepts `return` of a `unit` value.
         row(
             "F16",
             "fn g() {}\nfn f() { return g() }\nfn main() {}",
-            vec![secondary_only("g()")],
+            vec![],
         ),
         // A written `-> unit`: the label points at it, and the fix replaces it.
         row(
@@ -2901,10 +2901,7 @@ fn a_value_returned_from_a_function_with_no_return_type_should_offer_the_type() 
         row(
             "F18",
             "fn g() {}\nfn f() -> unit { return g() }\nfn main() {}",
-            vec![
-                Report::new(Code::UnexpectedReturnValue, ("return ", "g()"))
-                    .secondary(&[("f() -> ", "unit")]),
-            ],
+            vec![],
         ),
         // The same through an alias of `unit`.
         row(
@@ -2916,6 +2913,70 @@ fn a_value_returned_from_a_function_with_no_return_type_should_offer_the_type() 
                     .fix(false, 1, ("f() -> U {", "f() -> i64 {"))
                     .after(After::Clean),
             ],
+        ),
+    ]);
+}
+
+#[test]
+fn unexpected_return_value_fix_should_omit_open_and_over_depth_types_and_default_ints() {
+    use std::fmt::Write;
+    let row = |id, src: &str, reports| FixRow {
+        id,
+        src: src.to_owned(),
+        reports,
+    };
+    let secondary_only = |value| {
+        Report::new(Code::UnexpectedReturnValue, ("return ", value)).secondary(&[("fn ", "f")])
+    };
+    // 257 `.A` steps exceed the parser's depth limit of 256 and `NAME_LIMIT`.
+    let mut deep_assoc = String::from(
+        "interface I {\n    type A: I\n    fn next(self) -> A\n}\nfn f<T: I>(x0: T) {\n",
+    );
+    for i in 1..=257 {
+        let _ = writeln!(deep_assoc, "    let x{i} = x{}.next()", i - 1);
+    }
+    deep_assoc.push_str("    return x257\n}\nfn main() {}");
+    fix_rows(&[
+        row(
+            "open None",
+            "fn f() { let x = None; return x }\nfn main() {}",
+            vec![
+                Report::new(Code::CannotInfer, ("let x = ", "None")).help(true),
+                secondary_only("x"),
+            ],
+        ),
+        row(
+            "open array",
+            "fn f() { let xs = []; return xs }\nfn main() {}",
+            vec![
+                Report::new(Code::CannotInfer, ("let xs = ", "[]")).help(true),
+                secondary_only("xs"),
+            ],
+        ),
+        row(
+            "open int",
+            "fn f() { let n = 1; return n }\nfn main() {}",
+            vec![
+                Report::new(Code::UnexpectedReturnValue, ("return ", "n"))
+                    .secondary(&[("fn ", "f")])
+                    .fix(false, 1, ("f() {", "f() -> i64 {"))
+                    .after(After::Clean),
+            ],
+        ),
+        row(
+            "open int with unit return",
+            "fn f() -> unit { let n = 1; return n }\nfn main() {}",
+            vec![
+                Report::new(Code::UnexpectedReturnValue, ("return ", "n"))
+                    .secondary(&[("f() -> ", "unit")])
+                    .fix(false, 1, ("f() -> unit {", "f() -> i64 {"))
+                    .after(After::Clean),
+            ],
+        ),
+        row(
+            "over-depth associated type",
+            &deep_assoc,
+            vec![secondary_only("x257")],
         ),
     ]);
 }

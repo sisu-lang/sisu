@@ -1,0 +1,44 @@
+// GIVEN functions that return `unit` with `return` of `unit` values across effects, branches and generics
+// WHEN the program runs
+// THEN each `return` runs its effects, stores `mut` changes, frees owned values and prints each line
+fn log(s: string) {
+    print(s)
+}
+
+fn f() {
+    return log("f")
+}
+
+fn h() -> unit {
+    return log("h")
+}
+
+fn k(c: bool) {
+    return if c { log("k") }
+}
+
+fn m(mut x: i64) {
+    let s = "owned"
+    x = 7
+    return log(s)
+}
+
+fn report_pair<T: Display>(a: T?, b: T) {
+    print(a ?? b)
+}
+
+fn held() {
+    return report_pair(None, "held")
+}
+
+fn main() {
+    let mut v = 1
+    f()                 // f
+    h()                 // h
+    k(true)             // k
+    k(false)
+    m(mut v)            // owned
+    print(v)            // 7
+    held()              // held
+    return log("end")   // end
+}
