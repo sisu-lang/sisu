@@ -8852,4 +8852,78 @@ mod tests {
             steps
         });
     }
+
+    #[test]
+    fn flush_pending_literal_origins_should_scale_linearly_across_repeated_flushes() {
+        use std::fmt::Write;
+
+        let measure = |src: &str, want_errors: usize| {
+            LITERAL_ORIGIN_FLUSH_STEPS.set(0);
+            let (_, ds) = crate::check::tests::checked(src);
+            assert_eq!(ds.len(), want_errors, "{ds:?}");
+            assert!(ds.iter().all(|d| d.code() == Code::CannotInfer), "{ds:?}");
+            LITERAL_ORIGIN_FLUSH_STEPS.get()
+        };
+
+        // 1. Forward local bind chain interleaved with non-local E0050 flushes.
+        crate::mir::tests::assert_near_linear_for_at("repeated flush forward: ", 32, |n| {
+            let mut src = String::from("fn main() {\n    let a0 = []\n");
+            for i in 1..=n {
+                let prev = i - 1;
+                let _ = writeln!(src, "    let mut a{i} = []");
+                let _ = writeln!(src, "    a{i}.push(a{prev})");
+                src.push_str("    let _ = ([]) == ([])\n");
+            }
+            src.push_str("}\n");
+            let steps = measure(&src, n + 1);
+            assert!(steps >= n);
+            steps
+        });
+
+        // 2. Reverse local bind chain interleaved with non-local E0050 flushes.
+        crate::mir::tests::assert_near_linear_for_at("repeated flush reverse: ", 32, |n| {
+            let mut src = String::from("fn main() {\n");
+            for i in 0..n {
+                let _ = writeln!(src, "    let mut a{i} = []");
+            }
+            let _ = writeln!(src, "    let a{n} = []");
+            for i in (0..n).rev() {
+                let next = i + 1;
+                let _ = writeln!(src, "    a{i}.push(a{next})");
+                src.push_str("    let _ = ([]) == ([])\n");
+            }
+            src.push_str("}\n");
+            let steps = measure(&src, n + 1);
+            assert!(steps >= n);
+            steps
+        });
+
+        // 3. Non-local bind into a growing local chain interleaved with non-local flushes.
+        crate::mir::tests::assert_near_linear_for_at("non-local into local chain: ", 32, |n| {
+            let mut src = String::from("fn main() {\n    let a0 = []\n");
+            for i in 1..=n {
+                let prev = i - 1;
+                let _ = writeln!(src, "    let mut a{i} = []");
+                let _ = writeln!(src, "    a{i}.push(a{prev})");
+                let _ = writeln!(src, "    let _ = [a{i}, []]");
+                src.push_str("    let _ = ([]) == ([])\n");
+            }
+            src.push_str("}\n");
+            let steps = measure(&src, n + 1);
+            assert!(steps >= n);
+            steps
+        });
+
+        // 4. Repeated non-local `None ?? None` statements flush linearly.
+        crate::mir::tests::assert_near_linear_for_at("repeated non-local coalesce: ", 32, |n| {
+            let mut src = String::from("fn main() {\n");
+            for _ in 0..n {
+                src.push_str("    let _ = None ?? None\n");
+            }
+            src.push_str("}\n");
+            let steps = measure(&src, n);
+            assert!(steps >= n);
+            steps
+        });
+    }
 }
