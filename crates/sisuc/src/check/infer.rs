@@ -1910,13 +1910,13 @@ impl Table {
                 if !cur.holds_infer() || !visited.insert(cur) {
                     continue;
                 }
+                #[cfg(test)]
+                LITERAL_ORIGIN_FLUSH_STEPS.set(LITERAL_ORIGIN_FLUSH_STEPS.get() + 1);
                 if !include_local && !self.holds_non_local(cur) {
                     self.pending_local_origins.push((cur, origin));
                     self.record(Undo::PendingLiteralOrigin { local: true });
                     continue;
                 }
-                #[cfg(test)]
-                LITERAL_ORIGIN_FLUSH_STEPS.set(LITERAL_ORIGIN_FLUSH_STEPS.get() + 1);
                 match cur.kind() {
                     TypeKind::Infer(id) => {
                         let root = self.find(id.0);
@@ -8773,7 +8773,8 @@ mod tests {
             })
         );
 
-        // 8. Snapshot-open flush preserves pre-snapshot pending entries across rollback.
+        // 8. Snapshot-open flush preserves pre-snapshot pending entries across rollback (both
+        // non-local and local queues).
         let mut t = Table::default();
         let pre = t.fresh_literal(Literal::EmptyArray, at(10));
         let pre_target = t.fresh(Kind::Any, at(2));
@@ -8794,6 +8795,39 @@ mod tests {
         assert_eq!(t.literal_origin(root_of(&t, inside_target)), None);
         assert_eq!(
             t.literal_origin(root_of(&t, pre_target)),
+            Some(LiteralOrigin {
+                span: at(10),
+                literal: Literal::EmptyArray,
+            })
+        );
+
+        let mut t = Table::default();
+        let pre_local = t.fresh_literal(Literal::EmptyArray, at(10));
+        t.mark_local(pre_local);
+        let pre_local_target = t.fresh(Kind::Any, at(2));
+        assert!(
+            t.unify(pre_local, Type::optional(pre_local_target))
+                .is_some()
+        );
+        let snap = t.snapshot();
+        let inside_local = t.fresh_literal(Literal::None, at(5));
+        t.mark_local(inside_local);
+        let inside_local_target = t.fresh(Kind::Any, at(3));
+        assert!(
+            t.unify(inside_local, Type::optional(inside_local_target))
+                .is_some()
+        );
+        assert_eq!(
+            t.literal_origin(root_of(&t, inside_local_target)),
+            Some(LiteralOrigin {
+                span: at(5),
+                literal: Literal::None,
+            })
+        );
+        t.rollback(snap);
+        assert_eq!(t.literal_origin(root_of(&t, inside_local_target)), None);
+        assert_eq!(
+            t.literal_origin(root_of(&t, pre_local_target)),
             Some(LiteralOrigin {
                 span: at(10),
                 literal: Literal::EmptyArray,
@@ -8890,7 +8924,7 @@ mod tests {
                 literal: Some(Literal::EmptyArray),
             }]
         );
-        assert_eq!(LITERAL_ORIGIN_FLUSH_STEPS.get(), 2);
+        assert_eq!(LITERAL_ORIGIN_FLUSH_STEPS.get(), 3);
         assert_eq!(
             t.slots[root_of(&t, local_leaf) as usize].literal_origin,
             None
@@ -8950,6 +8984,15 @@ mod tests {
         assert!(table.unify(arr_elem, boxed(bound_var)).is_some());
         assert_eq!(
             table.open_literal_hint(boxed(bound_var)),
+            Some(Literal::EmptyArray)
+        );
+
+        let local_arr = table.fresh_literal(Literal::EmptyArray, at(30));
+        table.mark_local(local_arr);
+        let local_bound = table.fresh(Kind::Any, at(3));
+        assert!(table.unify(local_arr, boxed(local_bound)).is_some());
+        assert_eq!(
+            table.open_literal_hint(boxed(local_bound)),
             Some(Literal::EmptyArray)
         );
     }
@@ -9115,5 +9158,24 @@ mod tests {
             assert!(steps >= n);
             steps
         });
+
+        // 5. Local bind chain interleaved with non-local `None ?? None` flushes stays linear.
+        crate::mir::tests::assert_near_linear_for_at(
+            "local chain with non-local bind: ",
+            32,
+            |n| {
+                let mut src = String::from("fn main() {\n    let a0 = []\n");
+                for i in 1..=n {
+                    let prev = i - 1;
+                    let _ = writeln!(src, "    let mut a{i} = []");
+                    let _ = writeln!(src, "    a{i}.push(a{prev})");
+                    src.push_str("    let _ = None ?? None\n");
+                }
+                src.push_str("}\n");
+                let steps = measure(&src, n + 1);
+                assert!(steps >= n);
+                steps
+            },
+        );
     }
 }
