@@ -7714,6 +7714,39 @@ mod tests {
     }
 
     #[test]
+    fn settled_open_call_should_return_none_until_rollback() {
+        // GIVEN an open call at `kept`
+        let entry = OpenEntry {
+            ret: Type::I64,
+            marked: Type::I64,
+            types: Vec::new(),
+            params: Vec::new(),
+            bounds: Vec::new(),
+            checks: Rc::from([]),
+            members: Vec::new(),
+            conflict: None,
+        };
+        let kept = Span::new(0, 1);
+        let call = tir::Expr::new(
+            tir::ExprKind::Struct {
+                id: tir::StructId(0),
+                args: Vec::new(),
+            },
+            Type::I64,
+            kept,
+        );
+        let mut table = super::super::infer::Table::default();
+        table.add_open(kept, entry);
+        let snapshot = table.snapshot();
+        // WHEN the open call settles inside a snapshot
+        table.settle(kept);
+        // THEN `open_call` returns `None` until the snapshot rolls back
+        assert!(table.open_call(&call).is_none());
+        table.rollback(snapshot);
+        assert!(table.open_call(&call).is_some());
+    }
+
+    #[test]
     fn open_at_should_count_argument_wraps() {
         // GIVEN an open `Box(v: 1)` call targeting `Box<i64?>`
         crate::check::tests::joins::with_params(
