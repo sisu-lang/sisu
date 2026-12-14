@@ -1029,74 +1029,30 @@ impl Checker<'_> {
                     #[cfg(test)]
                     super::mut_args::DEFERRED_CHECK_STEPS
                         .set(super::mut_args::DEFERRED_CHECK_STEPS.get() + 1);
-                    let norm_want = self.normalize_for_deferred(entry_want);
-                    let norm_write = self.normalize_for_deferred(entry_write);
-                    if let (Some(want), Some(write)) = (norm_want, norm_write) {
-                        if let Some(next_watch) =
+                    let next_int_watch = self
+                        .normalize_for_deferred(entry_want)
+                        .zip(self.normalize_for_deferred(entry_write))
+                        .and_then(|(want, write)| {
                             super::assoc::pick_open_assoc_pair(&self.table, want, write)
-                        {
-                            if self.table.holds_open_any(next_watch) {
-                                self.table.mark_obligation_done(ob_idx);
-                                kahn.retire(FallbackId::Check(ob_idx), &self.table);
-                                if !(self.table.reported_open(next_watch)
-                                    || self.table.reported_open(want)
-                                    || self.table.reported_open(write))
-                                {
-                                    if let Some(super::generic::DeferredCheck::MutArg(stored)) =
-                                        self.table_state.obligations.get_mut(id.0)
-                                    {
-                                        stored.want = want;
-                                        stored.write = write;
-                                        stored.read = write;
-                                    }
-                                    let snapshot = self.table.snapshot();
-                                    self.table.obligation(next_watch, id);
-                                    self.keep_snapshot(snapshot);
-                                }
-                                self.drain_final_events(
-                                    &mut held_slots,
-                                    &mut held_watch,
-                                    &mut concrete_ready,
-                                    &mut kahn,
-                                );
-                                continue;
-                            }
-                            let bound = self.commit_default_ints(next_watch);
-                            if !bound
-                                && !self.table.obligation_info(ob_idx).is_none_or(|(_, _, d)| d)
-                            {
-                                self.table.mark_obligation_done(ob_idx);
-                                self.report_mut_arg(id);
-                            }
-                            kahn.retire(FallbackId::Check(ob_idx), &self.table);
-                            self.drain_final_events(
-                                &mut held_slots,
-                                &mut held_watch,
-                                &mut concrete_ready,
-                                &mut kahn,
-                            );
-                        } else {
+                        })
+                        .filter(|&next_watch| !self.table.holds_open_any(next_watch));
+                    if let Some(next_watch) = next_int_watch {
+                        let bound = self.commit_default_ints(next_watch);
+                        if !bound && !self.table.obligation_info(ob_idx).is_none_or(|(_, _, d)| d) {
                             self.table.mark_obligation_done(ob_idx);
                             self.report_mut_arg(id);
-                            kahn.retire(FallbackId::Check(ob_idx), &self.table);
-                            self.drain_final_events(
-                                &mut held_slots,
-                                &mut held_watch,
-                                &mut concrete_ready,
-                                &mut kahn,
-                            );
                         }
                     } else {
                         self.table.mark_obligation_done(ob_idx);
                         self.report_mut_arg(id);
-                        kahn.retire(FallbackId::Check(ob_idx), &self.table);
-                        self.drain_final_events(
-                            &mut held_slots,
-                            &mut held_watch,
-                            &mut concrete_ready,
-                            &mut kahn,
-                        );
                     }
+                    kahn.retire(FallbackId::Check(ob_idx), &self.table);
+                    self.drain_final_events(
+                        &mut held_slots,
+                        &mut held_watch,
+                        &mut concrete_ready,
+                        &mut kahn,
+                    );
                 }
                 FallbackId::Held(idx) => {
                     let Some(held) = held_slots[idx].as_mut() else {

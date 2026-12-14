@@ -8960,4 +8960,104 @@ mod tests {
         assert_eq!(table.final_unions, Vec::<(u32, u32)>::new());
         table.set_track_final(false);
     }
+
+    #[test]
+    fn obligation_rewatch_and_wake_should_handle_any_move_dirty_refill_cursors_rollback_and_int_woken()
+     {
+        let i0 = tir::InterfaceId(0);
+        let box_id = tir::StructId(0);
+        let pair_id = tir::StructId(1);
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let pair = |x, y| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[x, y])));
+        let root_of = |ty: Type| match ty.kind() {
+            TypeKind::Infer(id) => id.0,
+            _ => unreachable!("fresh should return Infer"),
+        };
+
+        // 1. `rewatch_any_to_int` moves obligation from `?a` to `?b` (`Undo::Move`) and rolls back.
+        // `open_roots` pops args LIFO, so `[b, a]` visits `a` before `b`.
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(0));
+        let b = table.fresh(Kind::Any, at(1));
+        let m = table.fresh(Kind::Int, at(2));
+        let assoc = Type::intern(TypeKind::Assoc(Type::I64, i0, TypeArgs::intern(&[b, a]), 0));
+        let snap0 = table.snapshot();
+        table.obligation(assoc, ObligationId(0));
+        drop(table.keep(snap0));
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert_eq!(table.obligations[0].any_cursor, 1);
+
+        let snap = table.snapshot();
+        assert!(table.unify(a, m).is_some());
+        assert_eq!(table.obligations[0].at, root_of(b));
+        assert_eq!(table.obligations[0].any_cursor, 2);
+        table.rollback(snap);
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert_eq!(table.obligations[0].any_cursor, 1);
+
+        // 2. `advance_any_cursor` sets `dirty_any` and refills when a non-watched root `?x` bound
+        // to `Box<?inner>` before `?a` unioned with `?m: Int`.
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(10));
+        let x = table.fresh(Kind::Any, at(11));
+        let inner = table.fresh(Kind::Any, at(12));
+        let m = table.fresh(Kind::Int, at(13));
+        let assoc = Type::intern(TypeKind::Assoc(Type::I64, i0, TypeArgs::intern(&[x, a]), 0));
+        let snap0 = table.snapshot();
+        table.obligation(assoc, ObligationId(0));
+        drop(table.keep(snap0));
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert!(table.unify(x, boxed(inner)).is_some());
+        assert!(!table.obligations[0].dirty_any);
+
+        let snap = table.snapshot();
+        assert!(table.unify(a, m).is_some());
+        assert_eq!(table.obligations[0].at, table.find(root_of(inner)));
+        assert!(!table.is_open_int(table.obligations[0].at));
+        table.rollback(snap);
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert_eq!(table.obligations[0].any_cursor, 1);
+        assert!(!table.obligations[0].dirty_any);
+
+        // 3. `Undo::Cursors` rollback when `rewatch_any_to_int` advances `any_cursor` while
+        // staying on `?a`.
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(20));
+        let int_arg = table.fresh(Kind::Int, at(21));
+        let m = table.fresh(Kind::Int, at(22));
+        let assoc = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            i0,
+            TypeArgs::intern(&[int_arg, a]),
+            0,
+        ));
+        let snap0 = table.snapshot();
+        table.obligation(assoc, ObligationId(0));
+        drop(table.keep(snap0));
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert_eq!(table.obligations[0].any_cursor, 1);
+
+        let snap = table.snapshot();
+        assert!(table.unify(a, m).is_some());
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert_eq!(table.obligations[0].any_cursor, 2);
+        table.rollback(snap);
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert_eq!(table.obligations[0].any_cursor, 1);
+
+        // 4. `Table::wake` with `track_final = true` moves `Pair<?m, ?a>` to `?m` and pushes to
+        // `int_woken`.
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(30));
+        let m = table.fresh(Kind::Int, at(31));
+        let snap0 = table.snapshot();
+        table.obligation(pair(m, a), ObligationId(0));
+        drop(table.keep(snap0));
+        assert_eq!(table.obligations[0].at, root_of(a));
+        table.set_track_final(true);
+        assert!(table.unify(a, Type::I64).is_some());
+        assert_eq!(table.obligations[0].at, root_of(m));
+        assert_eq!(table.take_int_woken(), vec![0]);
+        table.set_track_final(false);
+    }
 }

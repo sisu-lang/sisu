@@ -3720,3 +3720,128 @@ fn deferred_mut_reverse_chain_should_not_overflow_small_stack() {
         .expect("the 512 KiB thread should not overflow");
     assert!(ok, "expected only E0170 at `last`");
 }
+
+/// GIVEN deferred `mut` edge shapes (nested associated bases, open `Int` bases, final root
+///   unions, dropped held arguments, optional-promotion mismatches, and pre-failed checks)
+/// WHEN each program is checked
+/// THEN each edge shape reports its expected diagnostics cleanly
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers the six targeted deferred `mut` edge cases"
+)]
+fn deferred_mut_arg_edge_cases_should_handle_nested_bases_unions_drops_and_promotions() {
+    const E154: Code = Code::NotConform;
+
+    let rows: &[DeferredMutRow] = &[
+        (
+            "nested assoc base in deferred mut",
+            "interface Out { type Final }\n\
+             interface Mid<U> { type Next: Out }\n\
+             struct Leaf: Out { type Final = i64 }\n\
+             struct A: Mid<i64?> { type Next = Leaf }\n\
+             fn bump<T: Mid<U>, U>(_a: T, _b: U, mut c: T.Next.Final) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = \"wrong\"\n\
+                 bump(A(), n, mut v)\n\
+                 let _k: i64? = n\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "open int in assoc base without interface args in deferred mut",
+            "interface Has { type Item }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend Wrap<i64>: Has { type Item = string }\n\
+             fn bump<T: Has>(_a: T, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut v = true\n\
+                 bump(Wrap(_x: n), mut v)\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "final union merges active producer count and consumer waiters",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has<u8> { type Item = bool }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend<X> Wrap<X>: Has<i64> { type Item = X }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n1 = 1\n\
+                 let n2 = 2\n\
+                 let m1 = 3\n\
+                 let m1b = 4\n\
+                 let _eq = (m1 == m1b)\n\
+                 let mut m2 = 5\n\
+                 let mut w = true\n\
+                 bump(B(), m2, mut w)\n\
+                 bump(Wrap(_x: m1), n1, mut m2)\n\
+                 bump(A(), n2, mut m2)\n\
+                 let _u = w\n\
+             }",
+            &[],
+        ),
+        (
+            "held argument drops when deferred mut binds non-conforming base",
+            "interface Has<U> { type Item }\n\
+             struct Bad {}\n\
+             struct Maker: Has<i64> { type Item = Bad? }\n\
+             interface Want { type Out }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn take<T: Want>(_a: T?, _c: T.Out) {}\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut b = None\n\
+                 take(b, 1)\n\
+                 bump(Maker(), n, mut b)\n\
+             }",
+            &[(E154, "take(b, 1)")],
+        ),
+        (
+            "deferred mut reports optional promotion mismatch",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = i64? }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = 1\n\
+                 bump(A(), n, mut v)\n\
+                 let _k: i64? = n\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "step two check delegates directly when other operand fails normalization",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64 }\n\
+             struct MakeU8: Has<i64> { type Item = u8 }\n\
+             interface Want { type Out }\n\
+             struct Box<X> { _x: X }\n\
+             extend Box<i64>: Want { type Out = i64 }\n\
+             fn get_out<T: Want>(_a: T) -> T.Out? { None }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump_opt<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item?) { c = c }\n\
+             fn main() {\n\
+                 let n1 = 1\n\
+                 let n2 = 2\n\
+                 let mut b = 3\n\
+                 let mut v = get_out(Box(_x: b))\n\
+                 bump(MakeU8(), n2, mut b)\n\
+                 bump_opt(A(), n1, mut v)\n\
+                 let _u = v\n\
+             }",
+            &[(E154, "get_out(Box(_x: b))")],
+        ),
+    ];
+
+    for &(row, src, expected) in rows {
+        assert_eq!(error_texts(src), expected, "row `{row}`");
+    }
+}
