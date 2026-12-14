@@ -1753,3 +1753,568 @@ fn unit_elements_should_bind_an_open_optional_element_type() {
         codes_row(call, &format!("{decls}{call}\n}}"), expected);
     }
 }
+
+/// Declarations shared by the `Some`, `dbg`, and optional-array tables, with `items` before `main`
+/// and `used` inside `main`.
+fn with_some_and_dbg(items: &str, used: &str) -> String {
+    format!(
+        "type UOpt = unit?\ntype Opt<T> = T?\nenum E {{\n    A\n    B\n}}\nenum GBox<T> {{\n    V(T)\n}}\nstruct S {{\n    x: unit?\n}}\nfn g() {{}}\nfn id<T>(x: T) -> T {{ x }}\nfn pick<T>(a: T, b: T) -> T {{ a }}\n{items}\nfn main() {{\n    let b = true\n    let c = true\n    let d = true\n    let n = 1\n    let o: unit? = None\n    let e = E.A\n    {used}\n}}"
+    )
+}
+
+/// One row of the `with_some_and_dbg` tables: row name, extra items, statement in `main`, and
+/// wanted reports. Each report is `(code, text)`, at the last start of `text` in the program.
+type SomeDbgRow<'a> = (&'a str, &'a str, &'a str, Vec<(Code, &'a str)>);
+
+/// Checks each row of `rows` in `with_some_and_dbg` and lists every failing row.
+fn some_dbg_rows(rows: &[SomeDbgRow<'_>]) {
+    with_prelude();
+    let mut red = Vec::new();
+    for (row, items, used, wanted) in rows {
+        let src = with_some_and_dbg(items, used);
+        let wanted: Vec<_> = (wanted.iter())
+            .map(|&(code, text)| {
+                let offset = src
+                    .rfind(text)
+                    .expect("each wanted text should appear in its program");
+                (code, line_col(&src, offset), false)
+            })
+            .collect();
+        let Ok(found) = std::panic::catch_unwind(|| reports(&src)) else {
+            red.push(format!("row `{row}`: the checker panicked"));
+            continue;
+        };
+        if found != wanted {
+            red.push(format!("row `{row}`: found {found:?}, wanted {wanted:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every failing `Some` form and context"
+)]
+fn some_of_an_if_without_else_should_report_no_value() {
+    let at_c = || vec![(Code::NoValue, "if c")];
+    let at_d = || vec![(Code::NoValue, "if d")];
+    let at_if_let = || vec![(Code::NoValue, "if let")];
+    let rows: Vec<SomeDbgRow<'_>> = vec![
+        (
+            "typed let",
+            "",
+            "let _y: unit? = Some(if c { g() })",
+            at_c(),
+        ),
+        ("untyped let", "", "let _y = Some(if c { g() })", at_c()),
+        (
+            "typed Option.Some",
+            "",
+            "let _y: unit? = Option.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "untyped Option.Some",
+            "",
+            "let _y = Option.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "typed Option<unit>.Some",
+            "",
+            "let _y: unit? = Option<unit>.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "untyped Option<unit>.Some",
+            "",
+            "let _y = Option<unit>.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "typed closed alias",
+            "",
+            "let _y: unit? = UOpt.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "untyped closed alias",
+            "",
+            "let _y = UOpt.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "typed generic alias",
+            "",
+            "let _y: unit? = Opt.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "untyped generic alias",
+            "",
+            "let _y = Opt.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "member join with Option.Some",
+            "",
+            "let _a = [Option.Some(if c { if d { g() } } else { g() }), None]",
+            at_d(),
+        ),
+        (
+            "member join with Option<unit>.Some",
+            "",
+            "let _a = [Option<unit>.Some(if c { if d { g() } } else { g() }), None]",
+            at_d(),
+        ),
+        (
+            "member join with closed alias",
+            "",
+            "let _a = [UOpt.Some(if c { if d { g() } } else { g() }), None]",
+            at_d(),
+        ),
+        (
+            "member join with generic alias",
+            "",
+            "let _a = [Opt.Some(if c { if d { g() } } else { g() }), None]",
+            at_d(),
+        ),
+        (
+            "member join direct Some then None",
+            "",
+            "let _a = [Some(if c { g() }), None]",
+            at_c(),
+        ),
+        (
+            "member join None then direct Some",
+            "",
+            "let _a = [None, Some(if c { g() })]",
+            at_c(),
+        ),
+        (
+            "member join nested if in then branch",
+            "",
+            "let _a = [Some(if c { if d { g() } } else { g() }), None]",
+            at_d(),
+        ),
+        (
+            "member join nested if in else branch",
+            "",
+            "let _a = [Some(if c { g() } else { if d { g() } }), None]",
+            at_d(),
+        ),
+        (
+            "member join None before nested Some",
+            "",
+            "let _a = [None, Some(if c { if d { g() } } else { g() })]",
+            at_d(),
+        ),
+        (
+            "singleton array of nested Some",
+            "",
+            "let _a = [Some(if c { if d { g() } } else { g() })]",
+            at_d(),
+        ),
+        (
+            "member join nested Some then Some(g())",
+            "",
+            "let _a = [Some(if c { if d { g() } } else { g() }), Some(g())]",
+            at_d(),
+        ),
+        (
+            "member join Some(g()) then nested Some",
+            "",
+            "let _a = [Some(g()), Some(if c { if d { g() } } else { g() })]",
+            at_d(),
+        ),
+        (
+            "generic pick nested Some then None",
+            "",
+            "let _a = pick(Some(if c { if d { g() } } else { g() }), None)",
+            at_d(),
+        ),
+        (
+            "generic pick None then nested Some",
+            "",
+            "let _a = pick(None, Some(if c { if d { g() } } else { g() }))",
+            at_d(),
+        ),
+        (
+            "nested Some(Some) beside None",
+            "",
+            "let _a = [Some(Some(if c { if d { g() } } else { g() })), None]",
+            at_d(),
+        ),
+        (
+            "nested Some(Some) beside Some(None)",
+            "",
+            "let _a = [Some(Some(if c { if d { g() } } else { g() })), Some(None)]",
+            at_d(),
+        ),
+        (
+            "nested Some(Some) beside Some(Some(g()))",
+            "",
+            "let _a = [Some(Some(if c { if d { g() } } else { g() })), Some(Some(g()))]",
+            at_d(),
+        ),
+        (
+            "member join settled coalesce inside Some",
+            "",
+            "let _a = [Some(o ?? if c { g() }), None]",
+            at_c(),
+        ),
+        (
+            "member join loop inside Some",
+            "",
+            "let _a = [Some(loop { break if c { if d { g() } } else { g() } }), None]",
+            at_d(),
+        ),
+        (
+            "member join dbg inside Some",
+            "",
+            "let _a = [Some(dbg(if c { if d { g() } } else { g() })), None]",
+            at_d(),
+        ),
+        (
+            "member join enum if let inside Some",
+            "",
+            "let _a = [Some(if let E.A = e { if c { g() } } else { g() }), None]",
+            at_c(),
+        ),
+        (
+            "member join optional if let inside Some",
+            "",
+            "let _a = [Some(if let _x = o { if c { g() } } else { g() }), None]",
+            at_c(),
+        ),
+        (
+            "member join match inside Some",
+            "",
+            "let _a = [Some(match n { 1 => if c { g() }; _ => g() }), None]",
+            at_c(),
+        ),
+        (
+            "return Some",
+            "fn f(c: bool) -> unit? { return Some(if c { g() }) }",
+            "let _v = f(c)",
+            at_c(),
+        ),
+        (
+            "left side of coalesce",
+            "",
+            "let _a = Some(if c { g() }) ?? g()",
+            at_c(),
+        ),
+        (
+            "right side of coalesce",
+            "",
+            "let _a = o ?? Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "equality operand",
+            "",
+            "let _a = Some(if c { g() }) == None",
+            at_c(),
+        ),
+        (
+            "struct field",
+            "",
+            "let _a = S(x: Some(if c { g() }))",
+            at_c(),
+        ),
+        (
+            "generic enum payload",
+            "",
+            "let _a = GBox.V(Some(if c { g() }))",
+            at_c(),
+        ),
+        (
+            "match arm",
+            "",
+            "let _a = match n { 1 => Some(if c { g() }); _ => None }",
+            at_c(),
+        ),
+        (
+            "if branch",
+            "",
+            "let _a = if b { Some(if c { g() }) } else { None }",
+            at_c(),
+        ),
+        (
+            "loop break",
+            "",
+            "let _a = loop { break Some(if c { g() }) }",
+            at_c(),
+        ),
+        (
+            "if with never branch",
+            "",
+            "let _a = Some(if c { return })",
+            at_c(),
+        ),
+        ("dropped statement", "", "Some(if c { g() })", at_c()),
+        (
+            "dropped if branch",
+            "",
+            "if b { Some(if c { g() }) }",
+            at_c(),
+        ),
+        (
+            "labeled Some argument",
+            "",
+            "let _a = Some(x: if c { g() })",
+            vec![(Code::LabeledArgument, "x:"), (Code::NoValue, "if c")],
+        ),
+        (
+            "block inside Some",
+            "",
+            "let _a = Some({ if c { g() } })",
+            at_c(),
+        ),
+        (
+            "optional if let inside Some",
+            "",
+            "let _a = Some(if let _x = o { g() })",
+            at_if_let(),
+        ),
+        (
+            "enum if let inside Some",
+            "",
+            "let _a = Some(if let E.A = e { g() })",
+            at_if_let(),
+        ),
+        (
+            "loop break if inside Some",
+            "",
+            "let _a = Some(loop { break if c { g() } })",
+            at_c(),
+        ),
+        (
+            "direct nested Some(Some)",
+            "",
+            "let _a = Some(Some(if c { g() }))",
+            at_c(),
+        ),
+    ];
+    some_dbg_rows(&rows);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every failing `dbg` form and context"
+)]
+fn dbg_of_an_if_without_else_should_report_no_value() {
+    let at_c = || vec![(Code::NoValue, "if c")];
+    let at_d = || vec![(Code::NoValue, "if d")];
+    let rows: Vec<SomeDbgRow<'_>> = vec![
+        (
+            "lifted let",
+            "",
+            "let _y: unit? = dbg(if c { g() })",
+            at_c(),
+        ),
+        (
+            "typed Some of dbg",
+            "",
+            "let _y: unit? = Some(dbg(if c { g() }))",
+            at_c(),
+        ),
+        (
+            "untyped Some of dbg",
+            "",
+            "let _y = Some(dbg(if c { g() }))",
+            at_c(),
+        ),
+        (
+            "unit? function tail",
+            "fn f(c: bool) -> unit? { dbg(if c { g() }) }",
+            "let _v = f(c)",
+            at_c(),
+        ),
+        (
+            "return in unit? function",
+            "fn f(c: bool) -> unit? { return dbg(if c { g() }) }",
+            "let _v = f(c)",
+            at_c(),
+        ),
+        (
+            "lifted nested dbg",
+            "",
+            "let _y: unit? = dbg(dbg(if c { g() }))",
+            at_c(),
+        ),
+        (
+            "lifted loop break dbg",
+            "",
+            "let _y: unit? = loop { break dbg(if c { g() }) }",
+            at_c(),
+        ),
+        (
+            "member join id of dbg",
+            "",
+            "let _a = [id(dbg(if c { if d { 1 } } else { g() })), None]",
+            at_d(),
+        ),
+        (
+            "member join id of nested dbg",
+            "",
+            "let _a = [id(dbg(dbg(if c { if d { 1 } } else { g() }))), None]",
+            at_d(),
+        ),
+        (
+            "array of dbg and unit",
+            "",
+            "let _a = [dbg(if c { if d { 1 } } else { g() }), g()]",
+            at_d(),
+        ),
+        (
+            "if branch with dbg",
+            "",
+            "let _a = if b { dbg(if c { if d { 1 } } else { g() }) } else { g() }",
+            at_d(),
+        ),
+        (
+            "match arm with dbg",
+            "",
+            "let _a = match n { 1 => dbg(if c { if d { 1 } } else { g() }); _ => g() }",
+            at_d(),
+        ),
+        (
+            "member join id of block with dbg",
+            "",
+            "let _a = [id({ dbg(if c { if d { 1 } } else { g() }) }), None]",
+            at_d(),
+        ),
+        (
+            "member join id of if with dbg",
+            "",
+            "let _a = [id(if b { dbg(if c { if d { 1 } } else { g() }) } else { g() }), None]",
+            at_d(),
+        ),
+        (
+            "nested array with dbg",
+            "",
+            "let _a = [[dbg(if c { if d { 1 } } else { g() }), g()]]",
+            at_d(),
+        ),
+        (
+            "equality with dbg",
+            "",
+            "let _a = dbg(if c { if d { 1 } } else { g() }) == g()",
+            at_d(),
+        ),
+        (
+            "generic pick with dbg",
+            "",
+            "let _a = pick(dbg(if c { if d { 1 } } else { g() }), g())",
+            at_d(),
+        ),
+    ];
+    some_dbg_rows(&rows);
+}
+
+#[test]
+fn array_of_unit_with_if_without_else_should_lift_to_optional_array() {
+    let rows: Vec<SomeDbgRow<'_>> = vec![
+        (
+            "optional array literal",
+            "",
+            "let _a: [unit]? = [if c { g() }]",
+            vec![],
+        ),
+        (
+            "optional array fill",
+            "",
+            "let _a: [unit]? = [if c { g() }; 2]",
+            vec![],
+        ),
+        (
+            "optional nested array",
+            "",
+            "let _a: [[unit]]? = [[if c { g() }]]",
+            vec![],
+        ),
+        (
+            "array of optional unit array",
+            "",
+            "let _a: [[unit]?] = [[if c { g() }]]",
+            vec![],
+        ),
+        (
+            "member join array literal beside None",
+            "",
+            "let _a = [[if c { g() }], None]",
+            vec![],
+        ),
+        (
+            "member join array fill beside None",
+            "",
+            "let _a = [[if c { g() }; 2], None]",
+            vec![],
+        ),
+    ];
+    some_dbg_rows(&rows);
+}
+
+#[test]
+fn valueless_should_ignore_written_match_with_unit_type() {
+    let src = "fn main() {}";
+    let program = parse_ok(src);
+    let checker = Checker::new(&program, src, "");
+    let span = Span::new(0, 1);
+    let make_match = |made| {
+        let valued_arm = tir::Arm {
+            pattern: tir::Pattern {
+                kind: tir::PatternKind::Wild,
+                span,
+            },
+            bindings: Vec::new(),
+            guard: None,
+            body: tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(tir::Expr::new(
+                    tir::ExprKind::Int(1),
+                    Type::I64,
+                    span,
+                ))),
+                ty: Type::I64,
+            },
+            reachable: true,
+            made: false,
+        };
+        let fallback_arm = tir::Arm {
+            pattern: tir::Pattern {
+                kind: tir::PatternKind::Wild,
+                span,
+            },
+            bindings: Vec::new(),
+            guard: None,
+            body: tir::Block {
+                stmts: Vec::new(),
+                value: None,
+                ty: Type::UNIT,
+            },
+            reachable: true,
+            made,
+        };
+        tir::Expr::new(
+            tir::ExprKind::Match {
+                scrutinee: Box::new(tir::Expr::new(tir::ExprKind::Int(0), Type::I64, span)),
+                temp: tir::LocalId(0),
+                arms: vec![valued_arm, fallback_arm],
+            },
+            Type::UNIT,
+            span,
+        )
+    };
+    assert_eq!(checker.valueless(&make_match(false)), None);
+    assert_eq!(checker.valueless(&make_match(true)), Some((span, true)));
+}
