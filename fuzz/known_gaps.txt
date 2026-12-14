@@ -65,16 +65,26 @@ check/infer.rs	sisuc::check::infer::for_each_open_child
 ## Only a held associated-type argument that settles after its join reaches this helper. The generator's `gap_put` settles inside its join. `open_assoc_inference.sisu` and `held_assoc_optional_wrap.sisu` reach it.
 check/join.rs	sisuc::check::join::put_back_many
 ## Only a deferred `mut` or tied associated-type check and producer-ordered final settlement reach these helpers. The generator does not emit deferred associated-type checks or `Int`-only producer-consumer chains. `deferred_mut_assoc.sisu` and `deferred_tied_assoc.sisu` reach them.
+check/assoc.rs	sisuc::check::assoc::pick_open_assoc_pair
+check/generic.rs	<sisuc::check::Checker>::advance_deferred_watches
 check/generic.rs	<sisuc::check::Checker>::defer_tied_arg
 check/generic.rs	<sisuc::check::Checker>::report_tied_arg
 check/generic.rs	<sisuc::check::generic::Bindings>::bind_all
+check/generic.rs	<sisuc::check::generic::DeferredCheck>::pending_watches_mut
+check/generic.rs	<sisuc::check::generic::origins::Origins>::raw
+check/infer.rs	<sisuc::check::Checker>::collect_nested_leaf_types
 check/infer.rs	<sisuc::check::Checker>::commit_default_ints
 check/infer.rs	<sisuc::check::Checker>::normalize_place_against
+check/infer.rs	<sisuc::check::Checker>::normalize_place_against_all
+check/infer.rs	<sisuc::check::Checker>::normalize_place_for_expr
 check/infer.rs	<sisuc::check::Checker>::normalize_place_pair
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::cmp::PartialEq>::eq
+check/infer.rs	<sisuc::check::infer::PendingWatches>::advance_after_settled
 check/infer.rs	<sisuc::check::infer::Table>::assoc_and_outside_roots
+check/infer.rs	<sisuc::check::infer::Table>::collect_open_assocs_in
 check/infer.rs	<sisuc::check::infer::Table>::find_root
 check/infer.rs	<sisuc::check::infer::Table>::obligation_info
+check/infer.rs	<sisuc::check::infer::Table>::open_all_assocs_in
 check/infer.rs	<sisuc::check::infer::Table>::open_assoc_walk
 check/infer.rs	<sisuc::check::infer::Table>::open_open_assocs
 check/infer.rs	<sisuc::check::infer::Table>::open_open_assocs_in
@@ -99,7 +109,6 @@ check/join.rs	<sisuc::check::join::FinalKahn>::repromote
 check/join.rs	<sisuc::check::join::FinalKahn>::retire
 check/join.rs	<sisuc::check::join::FinalKahn>::set_live_ob
 check/join.rs	<sisuc::check::join::FinalKahn>::suspend
-check/join.rs	<sisuc::check::join::RetiredSet>::contains
 check/join.rs	<sisuc::check::join::RetiredSet>::insert
 check/mut_args.rs	<sisuc::check::Checker>::defer_mut_arg
 check/mut_args.rs	<sisuc::check::Checker>::report_mut_arg
