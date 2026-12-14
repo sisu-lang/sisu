@@ -1,0 +1,82 @@
+error[E0050]: cannot infer the type of `[]`
+  --> E0050-literal-origin.sisu:19:13
+   |
+19 |     let a = []
+   |             ^^
+   |
+   = help: write the type: `let a: [...] = []`
+
+error[E0050]: cannot infer the type of `[]`
+  --> E0050-literal-origin.sisu:26:13
+   |
+26 |     let a = []
+   |             ^^
+   |
+   = help: write the type: `let a: [...] = []`
+
+error[E0050]: cannot infer the type of `[]`
+  --> E0050-literal-origin.sisu:33:13
+   |
+33 |     let a = []
+   |             ^^
+   |
+   = help: write the type: `let a: [...] = []`
+
+error[E0050]: cannot infer the type of `[]`
+  --> E0050-literal-origin.sisu:41:17
+   |
+41 |     let items = []
+   |                 ^^
+   |
+   = help: write the type: `let items: [...] = []`
+
+error[E0050]: cannot infer the type of `[]`
+  --> E0050-literal-origin.sisu:48:17
+   |
+48 |     let items = []
+   |                 ^^
+   |
+   = help: write the type: `let items: [...] = []`
+
+error[E0050]: cannot infer the type of `[]`
+  --> E0050-literal-origin.sisu:55:17
+   |
+55 |     let items = []
+   |                 ^^
+   |
+   = help: write the type: `let items: [...] = []`
+
+error[E0050]: cannot infer the type of `[]`
+  --> E0050-literal-origin.sisu:61:21
+   |
+61 |         let items = []
+   |                     ^^
+   |
+   = help: write the type: `let items: [...] = []`
+
+error[E0050]: cannot infer the type of `[]`
+  --> E0050-literal-origin.sisu:67:17
+   |
+67 |     let items = ([])
+   |                 ^^^^
+   |
+   = help: write the type: `let items: [...] = []`
+
+error[E0050]: cannot infer the type of `None`
+  --> E0050-literal-origin.sisu:71:17
+   |
+71 |     let found = None
+   |                 ^^^^
+   |
+   = help: write the type: `let found: ...? = None`
+
+error[E0050]: cannot infer the type of `[]`
+  --> E0050-literal-origin.sisu:79:21
+   |
+79 |     let mut items = []
+   |                     ^^
+   |
+   = help: write the type: `let mut items: [...] = []`
+
+sisu: 10 errors
+sisu: for more on a code, run `sisu explain <code>`: E0050

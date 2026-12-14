@@ -5843,3 +5843,401 @@ fn outer_waiting_method_should_poison_owner_only_when_unfixed() {
     ];
     error_rows(&rows);
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers each literal-origin propagation neighbour"
+)]
+fn unsettled_literal_origin_should_point_at_earliest_source_literal() {
+    enum WantErr {
+        CannotInfer {
+            pos: (usize, usize),
+            literal: Literal,
+            binding: Option<&'static str>,
+        },
+        Other(Code, (usize, usize)),
+    }
+
+    let infer = |line, col, literal, binding| WantErr::CannotInfer {
+        pos: (line, col),
+        literal,
+        binding,
+    };
+
+    let rows: Vec<(&str, &str, Vec<WantErr>)> = vec![
+        (
+            "if let unwrap on empty array",
+            "fn main() {\n    let a = []\n    if let x = a[0] {\n        print(1)\n    }\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "while let unwrap on empty array",
+            "fn main() {\n    let a = []\n    while let x = a[0] {\n        print(1)\n    }\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "let else unwrap on empty array",
+            "fn main() {\n    let a = []\n    let x = a[0] else {\n        return\n    }\n    print(1)\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "if let wildcard on empty array",
+            "fn main() {\n    let a = []\n    if let _ = a[0] {\n        print(1)\n    }\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "if let Some on empty array",
+            "fn main() {\n    let a = []\n    if let Some(x) = a[0] {\n        print(1)\n    }\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "if let None on empty array",
+            "fn main() {\n    let a = []\n    if let None = a[0] {\n        print(1)\n    }\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "if let Option.Some on empty array",
+            "fn main() {\n    let a = []\n    if let Option.Some(x) = a[0] {\n        print(1)\n    }\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "if let Node.Leaf on empty array",
+            "enum Node<U> {\n    Leaf(U)\n    Empty\n}\nfn main() {\n    let items = []\n    if let Node.Leaf(u) = items[0] {\n        print(1)\n    }\n}\n",
+            vec![infer(6, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "if let optional alias Maybe.Some on empty array",
+            "type Maybe<U> = U?\nfn main() {\n    let items = []\n    if let Maybe.Some(u) = items[0] {\n        print(1)\n    }\n}\n",
+            vec![infer(3, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "if let enum alias Wrap.Leaf on empty array",
+            "enum Node<U> {\n    Leaf(U)\n    Empty\n}\ntype Wrap<U> = Node<U>\nfn main() {\n    let items = []\n    if let Wrap.Leaf(u) = items[0] {\n        print(1)\n    }\n}\n",
+            vec![infer(7, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "match Some and None on empty array",
+            "fn main() {\n    let items = []\n    match items[0] {\n        Some(u) => print(1)\n        None => print(2)\n    }\n}\n",
+            vec![infer(2, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "match Node.Leaf and Node.Empty on empty array",
+            "enum Node<U> {\n    Leaf(U)\n    Empty\n}\nfn main() {\n    let items = []\n    match items[0] {\n        Node.Leaf(u) => print(1)\n        Node.Empty => print(2)\n    }\n}\n",
+            vec![infer(6, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "nested match on None",
+            "fn main() {\n    let found = None\n    match found {\n        Some(Some(y)) => print(1)\n        _ => print(2)\n    }\n}\n",
+            vec![infer(2, 17, Literal::None, Some("found"))],
+        ),
+        (
+            "nested if let on None",
+            "fn main() {\n    let found = None\n    if let Some(y) = found {\n        if let z = y {\n            print(1)\n        }\n    }\n}\n",
+            vec![infer(2, 17, Literal::None, Some("found"))],
+        ),
+        (
+            "nested match on Option.None",
+            "fn main() {\n    let found = Option.None\n    match found {\n        Some(Some(y)) => print(1)\n        _ => print(2)\n    }\n}\n",
+            vec![infer(2, 17, Literal::None, Some("found"))],
+        ),
+        (
+            "nested match on parenthesized None",
+            "fn main() {\n    let found = (None)\n    match found {\n        Some(Some(y)) => print(1)\n        _ => print(2)\n    }\n}\n",
+            vec![infer(2, 17, Literal::None, Some("found"))],
+        ),
+        (
+            "generic call expecting optional on empty array",
+            "fn take<U>(x: U?) {}\nfn main() {\n    let items = []\n    take(items[0])\n}\n",
+            vec![infer(3, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "generic call expecting array on empty array",
+            "fn take<U>(x: [U]) {}\nfn main() {\n    let items = []\n    take(items[0])\n}\n",
+            vec![infer(3, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "generic call expecting enum on empty array",
+            "enum Node<U> {\n    Leaf(U)\n    Empty\n}\nfn take<U>(x: Node<U>) {}\nfn main() {\n    let items = []\n    take(items[0])\n}\n",
+            vec![infer(7, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "generic call expecting struct on empty array",
+            "struct Box<U> {\n    v: U\n}\nfn take<U>(x: Box<U>) {}\nfn main() {\n    let items = []\n    take(items[0])\n}\n",
+            vec![infer(6, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "generic call expecting class on empty array",
+            "class Box<U> {\n    v: U\n}\nfn take<U>(x: Box<U>) {}\nfn main() {\n    let items = []\n    take(items[0])\n}\n",
+            vec![infer(6, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "generic call expecting any interface on empty array",
+            "interface Show<U> {\n    fn show(self) -> U\n}\nfn take<U>(x: any Show<U>) {}\nfn main() {\n    let items = []\n    take(items[0])\n}\n",
+            vec![infer(6, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "generic call expecting nested optional on None",
+            "fn take<U>(x: U??) {}\nfn main() {\n    let found = None\n    take(found)\n}\n",
+            vec![infer(3, 17, Literal::None, Some("found"))],
+        ),
+        (
+            "earlier synthetic span in union",
+            "fn id_drop<U>(x: U) {}\nfn main() {\n    id_drop({\n        let items = []\n        items[0]\n    })\n}\n",
+            vec![infer(4, 21, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "earlier synthetic span in bind",
+            "fn main() {\n    if let x = {\n        let items = []\n        items[0]\n    } {\n        print(1)\n    }\n}\n",
+            vec![infer(3, 21, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "parenthesized empty array",
+            "fn main() {\n    let items = ([])\n}\n",
+            vec![infer(2, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "parenthesized empty array in if let",
+            "fn main() {\n    let items = ([])\n    if let x = items[0] {\n        print(1)\n    }\n}\n",
+            vec![infer(2, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "multi-hop if let on empty array",
+            "fn main() {\n    let a = []\n    if let x = a[0] {\n        if let y = x {\n            print(1)\n        }\n    }\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "local hop into if let on empty array",
+            "fn main() {\n    let a = []\n    let w = a[0]\n    if let x = w {\n        print(1)\n    }\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "two-parameter enum partial settle",
+            "enum Pair<U, V> {\n    One(U)\n    Two(V)\n}\nfn main() {\n    let items = []\n    if let Pair.One(u) = items[0] {\n        let _: i64 = u\n        print(1)\n    }\n}\n",
+            vec![infer(6, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "two-parameter enum both open deduplicated",
+            "enum Pair<U, V> {\n    One(U)\n    Two(V)\n}\nfn main() {\n    let items = []\n    if let Pair.One(u) = items[0] {\n        print(1)\n    }\n}\n",
+            vec![infer(6, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "push None into empty array",
+            "fn main() {\n    let mut a = []\n    a.push(None)\n}\n",
+            vec![infer(2, 17, Literal::EmptyArray, Some("mut a"))],
+        ),
+        (
+            "push empty array into empty array",
+            "fn main() {\n    let mut a = []\n    a.push([])\n}\n",
+            vec![infer(2, 17, Literal::EmptyArray, Some("mut a"))],
+        ),
+        (
+            "join empty array earlier than None",
+            "fn main() {\n    let a = []\n    let b = None\n    let _ = [a[0], b]\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "reversed join with empty array earlier than None",
+            "fn main() {\n    let a = []\n    let b = None\n    let _ = [b, a[0]]\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "drain_unsettled_locals after failed return drops tir",
+            "enum Pair<U, V> {\n    One(U)\n    Two(V)\n}\nfn f() -> i64 {\n    let items = []\n    if let Pair.One(u) = items[0] {\n        print(1)\n    }\n    \"bad\"\n}\nfn main() {\n    print(f())\n}\n",
+            vec![
+                infer(6, 17, Literal::EmptyArray, Some("items")),
+                WantErr::Other(Code::Mismatch, (10, 5)),
+            ],
+        ),
+        (
+            "non-local parenthesized empty array equality",
+            "fn main() {\n    let _ = ([]) == ([])\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, None)],
+        ),
+        (
+            "non-local None coalesced with None",
+            "fn main() {\n    let _ = None ?? None\n}\n",
+            vec![infer(2, 13, Literal::None, None)],
+        ),
+        (
+            "non-local generic call on conditional parenthesized empty array",
+            "fn take<U>(x: U?) {}\nfn main() {\n    take((if true { ([]) } else { ([]) })[0])\n}\n",
+            vec![infer(3, 21, Literal::EmptyArray, None)],
+        ),
+        (
+            "union after bind keeps earlier empty array",
+            "fn main() {\n    let a = []\n    let b = None\n    if let x = a[0] {\n        let _ = [x, b]\n    }\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "two pending entries for same type keep earlier empty array",
+            "fn main() {\n    let a = []\n    let b = []\n    if let x = b[0] {\n        let _ = [b, a]\n        print(1)\n    }\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "two-parameter call with opt before items reports both literals",
+            "enum Pair<U, V> {\n    One(U)\n    Two(V)\n}\nfn take<U, V>(x: Pair<U, V>, y: U?) {}\nfn main() {\n    let opt = None\n    let items = []\n    take(items[0], opt)\n}\n",
+            vec![
+                infer(7, 15, Literal::None, Some("opt")),
+                infer(8, 17, Literal::EmptyArray, Some("items")),
+            ],
+        ),
+        (
+            "two-parameter call with items before opt reports items once",
+            "enum Pair<U, V> {\n    One(U)\n    Two(V)\n}\nfn take<U, V>(x: Pair<U, V>, y: U?) {}\nfn main() {\n    let items = []\n    let opt = None\n    take(items[0], opt)\n}\n",
+            vec![infer(7, 17, Literal::EmptyArray, Some("items"))],
+        ),
+        (
+            "bind after flush keeps literal origin of earlier empty array",
+            "fn main() {\n    let a = []\n    if let x = a[0] {\n        let _ = if true { [] } else { [] }\n        if let y = x {\n            print(1)\n        }\n    }\n}\n",
+            vec![
+                infer(2, 13, Literal::EmptyArray, Some("a")),
+                infer(4, 27, Literal::EmptyArray, None),
+            ],
+        ),
+        (
+            "for loop item unwrapped from empty array",
+            "fn main() {\n    let a = []\n    for item in a {\n        if let x = item {\n            print(1)\n        }\n    }\n}\n",
+            vec![infer(2, 13, Literal::EmptyArray, Some("a"))],
+        ),
+        (
+            "repeat of empty array unwrapped",
+            "fn main() {\n    let a = [[]; 3]\n    if let x = a[0][0] {\n        print(1)\n    }\n}\n",
+            vec![infer(2, 14, Literal::EmptyArray, None)],
+        ),
+        (
+            "repeat of None unwrapped",
+            "fn main() {\n    let a = [None; 3]\n    if let x = a[0] {\n        if let y = x {\n            print(1)\n        }\n    }\n}\n",
+            vec![infer(2, 14, Literal::None, None)],
+        ),
+        (
+            "block returning empty array local unwrapped",
+            "fn main() {\n    let a = {\n        let b = []\n        b\n    }\n    if let x = a[0] {\n        print(1)\n    }\n}\n",
+            vec![infer(3, 17, Literal::EmptyArray, Some("b"))],
+        ),
+    ];
+
+    let mut red = Vec::new();
+    for (name, src, wanted) in rows {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+        let errs: Vec<&Diagnostic> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        if errs.len() != wanted.len() {
+            red.push(format!(
+                "row `{name}`: found {} errors ({:?}), wanted {}",
+                errs.len(),
+                errors(src, &ds),
+                wanted.len()
+            ));
+            continue;
+        }
+        for (i, (d, want)) in errs.iter().zip(wanted.iter()).enumerate() {
+            match want {
+                WantErr::CannotInfer {
+                    pos,
+                    literal,
+                    binding,
+                } => {
+                    let got_pos = at(src, d.span());
+                    let expected: Diagnostic = DiagnosticKind::CannotInfer {
+                        literal: *literal,
+                        binding: binding.map(str::to_string),
+                        at: d.span(),
+                    }
+                    .into();
+                    if got_pos != *pos || **d != expected {
+                        red.push(format!(
+                            "row `{name}`[{i}]: got ({:?}, {:?}), wanted (CannotInfer, {pos:?}, binding={binding:?})",
+                            d.code(),
+                            got_pos
+                        ));
+                    }
+                }
+                WantErr::Other(code, pos) => {
+                    let got = (d.code(), at(src, d.span()));
+                    if got != (*code, *pos) {
+                        red.push(format!(
+                            "row `{name}`[{i}]: got {got:?}, wanted ({code:?}, {pos:?})"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn unsettled_literal_origin_controls_should_keep_existing_behavior() {
+    let error_cases: Vec<ErrorRow<'_>> = vec![
+        (
+            "None earlier than empty array in join, unchanged",
+            "fn main() {\n    let b = None\n    let a = []\n    let _ = [b, a[0]]\n}\n".to_string(),
+            vec![(Code::CannotInfer, (2, 13))],
+        ),
+        (
+            "open use inside if let, unchanged",
+            "fn main() {\n    let a = []\n    if let x = a[0] {\n        print(x.len())\n    }\n}\n"
+                .to_string(),
+            vec![(Code::CannotInfer, (4, 15))],
+        ),
+        (
+            "generic call returning open optional, unchanged",
+            "fn make<U>() -> U? {\n    None\n}\nfn main() {\n    if let x = make() {\n        print(1)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::CannotInfer, (5, 16))],
+        ),
+        (
+            "nested Some(None), unchanged",
+            "fn main() {\n    let v = Some(None)\n    if let x = v {\n        if let y = x {\n            print(1)\n        }\n    }\n}\n"
+                .to_string(),
+            vec![(Code::CannotInfer, (2, 13))],
+        ),
+        (
+            "alias Opt.None, unchanged",
+            "type Opt<T> = T?\nfn main() {\n    let x = Opt.None\n}\n".to_string(),
+            vec![(Code::CannotInfer, (3, 13))],
+        ),
+        (
+            "plain None, unchanged",
+            "fn main() {\n    let found = None\n}\n".to_string(),
+            vec![(Code::CannotInfer, (2, 17))],
+        ),
+        (
+            "plain empty array, unchanged",
+            "fn main() {\n    let a = []\n}\n".to_string(),
+            vec![(Code::CannotInfer, (2, 13))],
+        ),
+        (
+            "plain array of None, unchanged",
+            "fn main() {\n    let _ = [None]\n}\n".to_string(),
+            vec![(Code::CannotInfer, (2, 14))],
+        ),
+    ];
+    error_rows(&error_cases);
+
+    let valid_cases = [
+        (
+            "settled if let on empty array, unchanged",
+            "fn main() {\n    let a = []\n    if let x = a[0] {\n        let y: i64 = x\n        print(y)\n    }\n}\n",
+            "a",
+            "[i64?]",
+        ),
+        (
+            "later-settled if let on empty array, unchanged",
+            "fn main() {\n    let mut a = []\n    if let x = a[0] {\n        let _ = x\n        print(1)\n    }\n    a.push(Some(1))\n}\n",
+            "a",
+            "[i64?]",
+        ),
+    ];
+    for (row, src, name, want) in valid_cases {
+        assert_eq!(local_type(src, "main", name), want, "row `{row}`");
+    }
+}
