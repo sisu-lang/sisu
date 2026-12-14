@@ -1174,6 +1174,10 @@ thread_local! {
     pub(super) static LISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many binding entries `listed_all` has copied on this thread.
     pub(super) static TIED_BIND_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many sorted member entries `member_index_at` has read in `openable.retain` on this
+    /// thread.
+    pub(super) static OPENABLE_MEMBER_CHECKS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
     /// How many due bounds `check_early` has looked at on this thread.
     pub(super) static EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many lookups of `body.ahead` have found an entry on this thread.
@@ -1410,6 +1414,28 @@ fn ends_in_optional(mut ty: Type) -> bool {
     matches!(ty.kind(), TypeKind::Optional(_))
 }
 
+/// Reads element `pos` of a sorted member index slice, counting the read in tests.
+fn member_index_at(members: &[usize], pos: usize) -> usize {
+    #[cfg(test)]
+    OPENABLE_MEMBER_CHECKS.set(OPENABLE_MEMBER_CHECKS.get() + 1);
+    members[pos]
+}
+
+/// Returns whether `target` appears in strictly increasing `of`, advancing `cursor` linearly.
+fn sorted_member_contains(of: &[usize], cursor: &mut usize, target: usize) -> bool {
+    while *cursor < of.len() {
+        match member_index_at(of, *cursor).cmp(&target) {
+            std::cmp::Ordering::Less => *cursor += 1,
+            std::cmp::Ordering::Equal => {
+                *cursor += 1;
+                return true;
+            }
+            std::cmp::Ordering::Greater => return false,
+        }
+    }
+    false
+}
+
 /// How a late argument matched its expected type.
 enum LateMatch {
     Whole,
@@ -1478,9 +1504,9 @@ pub(super) struct OpenEntry {
     bounds: Vec<(usize, Bound, Span)>,
     /// Alias `UseCheck`s attached to this call so open forms re-check them.
     pub(super) checks: Rc<[UseCheck]>,
-    /// Each member at a place of an open parameter: the span of its argument and the type of its
-    /// parameter, as the callee declares it.
-    members: Vec<(Span, Type)>,
+    /// Each member at a place of an open parameter: the span of its argument, the type of its
+    /// parameter as the callee declares it, and whether it requires an exact match with zero wraps.
+    members: Vec<(Span, Type, bool)>,
     /// The report of a join of an open parameter that had no candidate, held for the outer join
     /// (review sol 4). The open form that settles drops it. Else it is reported where the outer
     /// join fails, where the value closes, or at the end of the function.
@@ -2666,6 +2692,14 @@ impl Checker<'_> {
                 let place = param.subst(&scratch);
                 let place = if place.has_assoc() {
                     tied.push(i);
+                    let place = if !nested_join(&args[i].value)
+                        && !type_of(value).is_some_and(|ty| {
+                            super::assoc::open_assoc_to_watch(&self.table, ty).is_some()
+                        }) {
+                        self.normalize_open(place).unwrap_or(place)
+                    } else {
+                        place
+                    };
                     self.assoc_open(place, argument)
                 } else {
                     place
@@ -3092,70 +3126,36 @@ impl Checker<'_> {
                 else {
                     continue;
                 };
-                let (want, ty) = match self.known_in(&call, param) {
-                    None => {
-                        if call.bindings.unknown_param(param).is_some() {
-                            continue;
-                        }
-                        let Some(want) = self
-                            .subst_open(param, &listed)
-                            .and_then(|ty| self.normalize_for_deferred(ty))
-                        else {
-                            continue;
-                        };
-                        let Some(ty) = self.normalize_for_deferred(ty) else {
-                            continue;
-                        };
-                        if let Some(watch) =
-                            super::assoc::pick_open_assoc_pair(&self.table, want, ty)
-                        {
-                            if !(self.table.reported_open(watch)
-                                || self.table.reported_open(want)
-                                || self.table.reported_open(ty))
-                            {
-                                self.defer_tied_arg(
-                                    watch,
-                                    TiedArgCheck {
-                                        at: args[i].value.span,
-                                        arg_ty: ty,
-                                        want,
-                                        origin: call.declarer.origin(i),
-                                        wrapped: false,
-                                    },
-                                );
-                                deferred_tied[i] = true;
-                            }
-                            continue;
-                        }
-                        (want, ty)
-                    }
-                    Some(want) => {
-                        let want = self.table.resolve(want);
-                        let Some(ty) = self.normalize_for_deferred(ty) else {
-                            continue;
-                        };
-                        if let Some(watch) = super::assoc::open_assoc_to_watch(&self.table, ty) {
-                            if !(self.table.reported_open(watch)
-                                || self.table.reported_open(want)
-                                || self.table.reported_open(ty))
-                            {
-                                self.defer_tied_arg(
-                                    watch,
-                                    TiedArgCheck {
-                                        at: args[i].value.span,
-                                        arg_ty: ty,
-                                        want,
-                                        origin: call.declarer.origin(i),
-                                        wrapped: false,
-                                    },
-                                );
-                                deferred_tied[i] = true;
-                            }
-                            continue;
-                        }
-                        (want, ty)
-                    }
+                let want = match self.known_in(&call, param) {
+                    Some(want) => Some(want),
+                    None if call.bindings.unknown_param(param).is_some() => None,
+                    None => self.subst_open(param, &listed),
                 };
+                let Some(want) = want.and_then(|ty| self.normalize_for_deferred(ty)) else {
+                    continue;
+                };
+                let Some(ty) = self.normalize_for_deferred(ty) else {
+                    continue;
+                };
+                if let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, want, ty) {
+                    if !(self.table.reported_open(watch)
+                        || self.table.reported_open(want)
+                        || self.table.reported_open(ty))
+                    {
+                        self.defer_tied_arg(
+                            watch,
+                            TiedArgCheck {
+                                at: args[i].value.span,
+                                arg_ty: ty,
+                                want,
+                                origin: call.declarer.origin(i),
+                                wrapped: false,
+                            },
+                        );
+                        deferred_tied[i] = true;
+                    }
+                    continue;
+                }
                 if nested_join(&args[i].value) {
                     let at = args[i].value.span;
                     // `[x; n]` is the one nested join with no form of its own: its value is
@@ -3472,12 +3472,20 @@ impl Checker<'_> {
                 ..Poisoned::new(ty, reported)
             });
         }
+        let mut exact_dep = vec![false; args.len()];
         openable.retain(|(t, _, of)| {
-            dependents_of[*t].iter().all(|&i| {
+            debug_assert!(
+                of.windows(2).all(|w| w[0] < w[1])
+                    && dependents_of[*t].windows(2).all(|w| w[0] < w[1]),
+                "openable member lists should stay strictly increasing"
+            );
+            let mut cursor = 0;
+            let mut marked_exact = Vec::new();
+            let keep = dependents_of[*t].iter().all(|&i| {
                 if deferred_tied[i] {
                     return false;
                 }
-                if of.contains(&i) {
+                if sorted_member_contains(of, &mut cursor, i) {
                     return true;
                 }
                 if is_mut(i) || held_arg[i] || late_wrapped[i] {
@@ -3490,11 +3498,31 @@ impl Checker<'_> {
                 if !ty.holds_infer() && !ends_in_optional(ty) {
                     return true;
                 }
-                matches!(expr.kind, tir::ExprKind::Wrap(_))
+                if let tir::ExprKind::Wrap(inner) = &expr.kind
                     && self.is_explicit_some(&args[i].value)
                     && !self.table.holds_open_any(ty)
-            })
+                    && !ends_in_optional(self.table.resolve(inner.ty))
+                {
+                    return true;
+                }
+                if !ty.holds_infer() && ends_in_optional(ty) {
+                    marked_exact.push(i);
+                    return true;
+                }
+                false
+            });
+            if keep {
+                for i in marked_exact {
+                    exact_dep[i] = true;
+                }
+            }
+            keep
         });
+        for (_, _, of) in &openable {
+            for &i in of {
+                exact_dep[i] = false;
+            }
+        }
         if !openable.is_empty()
             && let Some(ret) = sig.ret
             && !call.has_failed_slot()
@@ -3510,7 +3538,7 @@ impl Checker<'_> {
                     if !std::mem::replace(&mut seen_member[i], true)
                         && let Some(param) = sig.params[i]
                     {
-                        members.push((args[i].value.span, param));
+                        members.push((args[i].value.span, param, exact_dep[i]));
                     }
                 }
             }
@@ -4379,14 +4407,20 @@ impl Checker<'_> {
         let members = self.table.open_entry(call).members.clone();
         let mut wraps = 0;
         let mut args = ArgumentsAt::of(e);
-        for (at, param) in members {
+        for (at, param, exact_only) in members {
             let arg = args.as_mut()?.get(at)?;
             let param = if param.has_assoc() {
                 self.subst_open(param, &with)?
             } else {
                 param.subst(&with)
             };
-            wraps += self.converts_at(arg, param)?;
+            if exact_only {
+                if self.table.resolve(arg.ty) != self.table.resolve(param) {
+                    return None;
+                }
+            } else {
+                wraps += self.converts_at(arg, param)?;
+            }
         }
         Some(wraps)
     }
@@ -4494,7 +4528,10 @@ impl Checker<'_> {
         let (ret, members) = (entry.ret, entry.members.clone());
         let mut outcome = Ok(());
         let mut args = ArgumentsAt::of(e);
-        for (at, param) in members {
+        for (at, param, exact_only) in members {
+            if exact_only {
+                continue;
+            }
             if let Some(arg) = args.as_mut().and_then(|args| args.get(at)) {
                 let param = if param.has_assoc() {
                     self.subst_open(param, &with)
@@ -7714,7 +7751,7 @@ mod tests {
                         params: vec![(name_t, 0)],
                         bounds: Vec::new(),
                         checks: Rc::from([]),
-                        members: vec![(arg_span, param_t)],
+                        members: vec![(arg_span, param_t, false)],
                         conflict: None,
                     },
                 );

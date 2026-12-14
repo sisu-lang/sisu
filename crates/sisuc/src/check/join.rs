@@ -1037,7 +1037,7 @@ impl Checker<'_> {
         }
     }
 
-    /// Linear, producer-ordered final settlement for held arguments and deferred `mut` checks.
+    /// Linear, producer-ordered final settlement for held arguments and deferred value checks.
     #[expect(
         clippy::too_many_lines,
         reason = "three-step final settlement coordinates concrete held, Kahn fallback, and drop"

@@ -13110,11 +13110,7 @@ fn openable_call_should_validate_or_exclude_dependent_arguments() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "table of unchanged control cases for tied, late, and openable calls"
-)]
-fn tied_and_openable_controls_should_stay_unchanged() {
+fn tied_assoc_arg_controls_should_stay_unchanged() {
     let mut red = Vec::new();
     for (row, src, expected) in [
         (
@@ -13157,6 +13153,89 @@ fn tied_and_openable_controls_should_stay_unchanged() {
              }\n",
             vec![(Code::NotConform, (9, 15))],
         ),
+        (
+            "concrete_t_item_guides_if_join, unchanged",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64? }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn take<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}\n\
+             fn main() {\n\
+                 take(A(), if true { Two(a: true, b: 1) } else { Two(a: false, b: 2) })\n\
+             }\n",
+            vec![],
+        ),
+    ] {
+        let (program, ds) = checked(src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        if found != expected {
+            red.push(format!("row `{row}`: found {found:?}, wanted {expected:?}"));
+        }
+        let failed = expected
+            .iter()
+            .any(|(c, _)| c.severity() == Severity::Error);
+        if program.is_none() != failed {
+            red.push(format!("row `{row}`: program.is_none() != {failed}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn late_assoc_arg_controls_should_stay_unchanged() {
+    let payload_src = "interface Has { type Item }\n\
+         struct A: Has { type Item = string }\n\
+         struct Two<X, Y> { a: X; b: Y }\n\
+         fn take<T: Has, V, W>(_a: T?, _t: Two<V, Two<W, T.Item>>?) {}\n\
+         fn main() {\n\
+             let a = None\n\
+             take(a, if true { Two(a: true, b: Two(a: 1, b: \"ok\")) } else { Two(a: false, b: Two(a: 2, b: \"no\")) })\n\
+             let _k: A? = a\n\
+         }\n";
+    let (program, ds) = checked(payload_src);
+    assert!(
+        ds.is_empty(),
+        "row `late_opt_payload_valid, unchanged`: unexpected {ds:?}"
+    );
+    let program = program.expect("clean check should produce TIR");
+    let main = program
+        .functions
+        .iter()
+        .find(|f| f.name == "main")
+        .expect("main function should exist");
+    let call_arg = main.body.stmts.iter().find_map(|stmt| match stmt {
+        tir::Stmt::Expr(expr) => match &expr.kind {
+            tir::ExprKind::Call { args, .. } => args.get(1),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert!(
+        matches!(
+            call_arg,
+            Some(arg)
+                if matches!(
+                    &arg.kind,
+                    tir::ExprKind::Wrap(inner) if matches!(inner.kind, tir::ExprKind::If { .. })
+                )
+        ),
+        "row `late_opt_payload_valid, unchanged`: wanted Wrap(If), found {:?}",
+        call_arg.map(|e| &e.kind)
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of unchanged control cases for openable dependent arguments"
+)]
+fn openable_call_controls_should_stay_unchanged() {
+    let mut red = Vec::new();
+    for (row, src, expected) in [
         (
             "openable_concrete_same_item_forward, unchanged",
             "interface Has<U> { type Item }\n\
@@ -13242,6 +13321,133 @@ fn tied_and_openable_controls_should_stay_unchanged() {
              }\n",
             vec![(Code::Mismatch, (8, 11))],
         ),
+        (
+            "changed_optional_dep_rejected, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64?? }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let z: i64? = None\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, z), b]\n\
+             }\n",
+            vec![(Code::Mismatch, (10, 11))],
+        ),
+        (
+            "changed_array_optional_dep_rejected, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = [i64?] }\n\
+             extend A: Has<i64?> { type Item = [i64??] }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, [Some(1)]), b]\n\
+             }\n",
+            vec![(Code::Mismatch, (9, 11))],
+        ),
+        (
+            "unchanged_explicit_some_none_preserved, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64? }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, Some(None)), b]\n\
+             }\n",
+            vec![],
+        ),
+        (
+            "explicit_option_some_non_optional_inner, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64 }\n\
+             extend A: Has<i64?> { type Item = i64? }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, Option.Some(1)), b]\n\
+             }\n",
+            vec![],
+        ),
+        (
+            "explicit_option_typed_some_non_optional_inner, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64 }\n\
+             extend A: Has<i64?> { type Item = i64? }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, Option<i64>.Some(1)), b]\n\
+             }\n",
+            vec![],
+        ),
+        (
+            "explicit_alias_opt_some_non_optional_inner, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64 }\n\
+             extend A: Has<i64?> { type Item = i64? }\n\
+             struct Box<U> { v: U }\n\
+             type Opt<X> = X?\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, Opt.Some(1)), b]\n\
+             }\n",
+            vec![],
+        ),
+        (
+            "method_call_non_some_dependent_rejected, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64?? }\n\
+             struct Box<U> { v: U }\n\
+             struct S { fn val(self) -> i64 { 1 } }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let s = S()\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, s.val()), b]\n\
+             }\n",
+            vec![(Code::Mismatch, (11, 11))],
+        ),
+        (
+            "implicit_wrap_literal_changed_item_rejected, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64?? }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, 1), b]\n\
+             }\n",
+            vec![(Code::Mismatch, (9, 11))],
+        ),
+        (
+            "two_item_implicit_wrap_literal_rejected, unchanged",
+            "interface Has { type Item }\n\
+             struct Wrap<T>: Has { v: T; type Item = T }\n\
+             struct Two<A, B> { a: A?; b: B? }\n\
+             type TwoItem<T> = Two<T, T.Item>\n\
+             fn main() {\n\
+                 let _xs = [TwoItem(a: Some(Wrap(v: 1)), b: 1), Two<Wrap<i64?>, i64?>(a: None, b: None)]\n\
+             }\n",
+            vec![(Code::Mismatch, (6, 11))],
+        ),
     ] {
         let (program, ds) = checked(src);
         let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
@@ -13255,47 +13461,6 @@ fn tied_and_openable_controls_should_stay_unchanged() {
             red.push(format!("row `{row}`: program.is_none() != {failed}"));
         }
     }
-
-    let payload_src = "interface Has { type Item }\n\
-         struct A: Has { type Item = string }\n\
-         struct Two<X, Y> { a: X; b: Y }\n\
-         fn take<T: Has, V, W>(_a: T?, _t: Two<V, Two<W, T.Item>>?) {}\n\
-         fn main() {\n\
-             let a = None\n\
-             take(a, if true { Two(a: true, b: Two(a: 1, b: \"ok\")) } else { Two(a: false, b: Two(a: 2, b: \"no\")) })\n\
-             let _k: A? = a\n\
-         }\n";
-    let (program, ds) = checked(payload_src);
-    if !ds.is_empty() {
-        red.push(format!(
-            "row `late_opt_payload_valid, unchanged`: unexpected {ds:?}"
-        ));
-    } else if let Some(program) = program {
-        let main = program
-            .functions
-            .iter()
-            .find(|f| f.name == "main")
-            .expect("main function should exist");
-        let call_arg = main.body.stmts.iter().find_map(|stmt| match stmt {
-            tir::Stmt::Expr(expr) => match &expr.kind {
-                tir::ExprKind::Call { args, .. } => args.get(1),
-                _ => None,
-            },
-            _ => None,
-        });
-        match call_arg {
-            Some(arg)
-                if matches!(
-                    &arg.kind,
-                    tir::ExprKind::Wrap(inner) if matches!(inner.kind, tir::ExprKind::If { .. })
-                ) => {}
-            other => red.push(format!(
-                "row `late_opt_payload_valid, unchanged`: wanted Wrap(If), found {:?}",
-                other.map(|e| &e.kind)
-            )),
-        }
-    }
-
     assert!(
         red.is_empty(),
         "{} red rows:\n{}",
@@ -13305,10 +13470,6 @@ fn tied_and_openable_controls_should_stay_unchanged() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "table of FinalKahn producer-consumer orderings and left-waiting poisoning"
-)]
 fn tied_arg_final_kahn_should_order_producers_before_consumers() {
     let decls = "interface Has<U> { type Item }\n\
          struct A: Has<i64> { type Item = u8 }\n\
@@ -13319,7 +13480,7 @@ fn tied_arg_final_kahn_should_order_producers_before_consumers() {
          fn take_h<T: Has<U>, U>(_a: T, _u: U, _c: T.Item) {}\n\
          fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}\n";
     let mut red = Vec::new();
-    for (row, src, expected) in [
+    for (row, src) in [
         (
             "mut_arg_to_tied_arg_producer_first",
             format!(
@@ -13331,7 +13492,6 @@ fn tied_arg_final_kahn_should_order_producers_before_consumers() {
                      let _um = m\n\
                  }}\n"
             ),
-            vec![],
         ),
         (
             "mut_arg_to_tied_arg_consumer_first",
@@ -13344,7 +13504,6 @@ fn tied_arg_final_kahn_should_order_producers_before_consumers() {
                      let _um = m\n\
                  }}\n"
             ),
-            vec![],
         ),
         (
             "tied_arg_to_mut_arg_producer_first",
@@ -13358,7 +13517,6 @@ fn tied_arg_final_kahn_should_order_producers_before_consumers() {
                      let _uw = w\n\
                  }}\n"
             ),
-            vec![],
         ),
         (
             "tied_arg_to_mut_arg_consumer_first",
@@ -13372,7 +13530,6 @@ fn tied_arg_final_kahn_should_order_producers_before_consumers() {
                      let _uw = w\n\
                  }}\n"
             ),
-            vec![],
         ),
         (
             "tied_arg_to_held_producer_first",
@@ -13384,7 +13541,6 @@ fn tied_arg_final_kahn_should_order_producers_before_consumers() {
                      take_h(B(), m, true)\n\
                  }}\n"
             ),
-            vec![],
         ),
         (
             "tied_arg_to_held_consumer_first",
@@ -13396,8 +13552,29 @@ fn tied_arg_final_kahn_should_order_producers_before_consumers() {
                      take(A(), n, Two(a: true, b: m))\n\
                  }}\n"
             ),
-            vec![],
         ),
+    ] {
+        let (program, ds) = checked(&src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(&src, d.span()))).collect();
+        if !found.is_empty() {
+            red.push(format!("row `{row}`: found {found:?}, wanted []"));
+        }
+        if program.is_none() {
+            red.push(format!("row `{row}`: clean check should produce TIR"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn tied_arg_left_waiting_should_poison_non_local_open_vars() {
+    let mut red = Vec::new();
+    for (row, src, expected) in [
         (
             "tied_arg_left_waiting_poisons_non_local",
             "interface Has<U> { type Item }\n\
@@ -13407,8 +13584,7 @@ fn tied_arg_final_kahn_should_order_producers_before_consumers() {
              fn main() {\n\
                  let n = None\n\
                  take(A(), n, Two(a: true, b: None))\n\
-             }\n"
-            .to_string(),
+             }\n",
             vec![(Code::CannotInfer, (6, 9))],
         ),
         (
@@ -13421,21 +13597,17 @@ fn tied_arg_final_kahn_should_order_producers_before_consumers() {
              fn main() {\n\
                  let a = None\n\
                  take(A(), Two(a: true, b: get_item(a)))\n\
-             }\n"
-            .to_string(),
+             }\n",
             vec![(Code::CannotInfer, (8, 11))],
         ),
     ] {
-        let (program, ds) = checked(&src);
-        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(&src, d.span()))).collect();
+        let (program, ds) = checked(src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
         if found != expected {
             red.push(format!("row `{row}`: found {found:?}, wanted {expected:?}"));
         }
-        let failed = expected
-            .iter()
-            .any(|(c, _)| c.severity() == Severity::Error);
-        if program.is_none() != failed {
-            red.push(format!("row `{row}`: program.is_none() != {failed}"));
+        if program.is_some() {
+            red.push(format!("row `{row}`: expected error to withhold TIR"));
         }
     }
     assert!(
@@ -13846,5 +14018,173 @@ fn tied_owner_open_assoc_should_defer_until_owner_settles() {
         "{} red rows:\n{}",
         red.len(),
         red.join("\n")
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of deferred tied re-registration and reported_open silent-skip cases"
+)]
+fn deferred_tied_arg_should_reregister_and_skip_reported_open_vars() {
+    let mut red = Vec::new();
+    for (row, src, expected) in [
+        (
+            "report_tied_arg_two_stage_reregister_valid, unchanged",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = string? }\n\
+             struct B: Has { type Item = string }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn take<T: Has, V>(_a: T?, _t: Two<V, T.Item>) {}\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let b = None\n\
+                 take(a, Two(a: true, b: get_item(b)))\n\
+                 let _ka: A? = a\n\
+                 let _kb: B? = b\n\
+             }\n",
+            vec![],
+        ),
+        (
+            "report_tied_arg_two_stage_reregister_mismatch, unchanged",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = string? }\n\
+             struct B: Has { type Item = i64 }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn take<T: Has, V>(_a: T?, _t: Two<V, T.Item>) {}\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let b = None\n\
+                 take(a, Two(a: true, b: get_item(b)))\n\
+                 let _ka: A? = a\n\
+                 let _kb: B? = b\n\
+             }\n",
+            vec![(Code::Mismatch, (10, 9))],
+        ),
+        (
+            "report_tied_arg_stage_two_reported_open_skips, unchanged",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = string? }\n\
+             struct B: Has { type Item = i64 }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn take<T: Has, V>(_a: T?, _t: Two<V, T.Item>) {}\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let b = None\n\
+                 take(a, Two(a: true, b: get_item(b)))\n\
+                 let _bad: bool = b\n\
+                 let _ka: A? = a\n\
+                 let _kb: B? = b\n\
+             }\n",
+            vec![(Code::Mismatch, (11, 18))],
+        ),
+        (
+            "report_tied_arg_want_holds_infer_poisons_local, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             struct WrapA<X>: Has<i64?> { x: X; type Item = Two<X, string> }\n\
+             fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let x = None\n\
+                 take(WrapA(x: x), n, Two(a: true, b: Two(a: 1, b: false)))\n\
+                 let _k: i64? = n\n\
+             }\n",
+            vec![(Code::Mismatch, (8, 22))],
+        ),
+        (
+            "tied_reported_open_skips_deferral, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = string }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let _bad: bool = n\n\
+                 take(A(), n, Two(a: true, b: false))\n\
+                 let _k: i64? = n\n\
+             }\n",
+            vec![(Code::Mismatch, (7, 18))],
+        ),
+        (
+            "meets_whole_reported_open_skips_deferral, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = string }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let _bad: bool = n\n\
+                 take(A(), n, if true { Two(a: true, b: false) } else { Two(a: false, b: true) })\n\
+                 let _k: i64? = n\n\
+             }\n",
+            vec![(Code::Mismatch, (7, 18))],
+        ),
+    ] {
+        let (program, ds) = checked(src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        if found != expected {
+            red.push(format!("row `{row}`: found {found:?}, wanted {expected:?}"));
+        }
+        let failed = expected
+            .iter()
+            .any(|(c, _)| c.severity() == Severity::Error);
+        if program.is_none() != failed {
+            red.push(format!("row `{row}`: program.is_none() != {failed}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn openable_retain_should_scale_linearly_on_wide_join_call() {
+    use std::fmt::Write;
+
+    use crate::check::generic::OPENABLE_MEMBER_CHECKS;
+
+    let measure = |n: usize| {
+        let mut src = String::from("struct Box<T> { v: T }\nfn many<T>(");
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            let _ = write!(src, "_a{i}: T");
+        }
+        src.push_str(
+            ") -> Box<T> { Box(v: _a0) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [many(",
+        );
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            src.push('x');
+        }
+        src.push_str("), b]\n}\n");
+        OPENABLE_MEMBER_CHECKS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "wide openable call n={n}: {ds:?}"
+        );
+        OPENABLE_MEMBER_CHECKS.get()
+    };
+
+    assert_near_linear_for(
+        "wide openable call OPENABLE_MEMBER_CHECKS: ",
+        measure(16),
+        measure(32),
+        measure(48),
     );
 }
