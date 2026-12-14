@@ -96,13 +96,12 @@ pub(super) struct PlaceShape {
 }
 
 /// A deferred `mut` argument check waiting on an open associated type.
-#[derive(Clone)]
 pub(super) struct DeferredMutArg {
     pub(super) arg_span: Span,
-    pub(super) param_name: Option<String>,
+    pub(super) param_name: Option<Symbol>,
     pub(super) param_declared: Option<Span>,
     pub(super) position: usize,
-    pub(super) callee: String,
+    pub(super) callee: Box<str>,
     pub(super) write: Type,
     pub(super) read: Type,
     pub(super) want: Type,
@@ -117,7 +116,7 @@ impl DeferredMutArg {
         (want, declared_as): (Type, Type),
         (site, at): (&MutSite<'_>, usize),
     ) -> Self {
-        let param_name = site.names.get(at).map(|n| n.name.to_string());
+        let param_name = site.names.get(at).map(|n| n.name);
         let param_declared = site
             .names
             .get(at)
@@ -128,7 +127,7 @@ impl DeferredMutArg {
             param_name,
             param_declared,
             position: at + 1,
-            callee: site.callee.to_string(),
+            callee: Box::from(site.callee),
             write,
             read,
             want,
@@ -587,6 +586,34 @@ impl Checker<'_> {
         }
     }
 
+    /// Emits E0170 (`DiagnosticKind::MutArgumentType`), materializing names only on error.
+    fn mut_argument_type_diag(
+        &mut self,
+        at: Span,
+        (name, declared, position, callee): (Option<Symbol>, Option<Span>, usize, String),
+        (found, want, declared_as): (Type, Type, Type),
+        chain: Option<ChainForm>,
+    ) -> Reported {
+        let promotes = chain.is_none()
+            && !matches!(found.kind(), TypeKind::Optional(_))
+            && matches!(want.kind(), TypeKind::Optional(_))
+            && want.without_optionals() == found;
+        let d = DiagnosticKind::MutArgumentType {
+            at,
+            arg: self.source.text(at).to_string(),
+            name: name.map(|n| n.to_string()),
+            position,
+            callee,
+            found: self.type_name(found),
+            want: self.type_name(want),
+            declared,
+            declared_as: self.type_name(declared_as),
+            promotes,
+            chain,
+        };
+        self.error(d)
+    }
+
     /// Reports E0170 for the `mut` argument `arg` at place `at`, whose place has the types of
     /// `shape` and whose parameter has the type `want` once inference is done. `declared_as` is
     /// the parameter's type as it is declared. The proof of the report.
@@ -597,7 +624,7 @@ impl Checker<'_> {
         (site, at): (&MutSite<'_>, usize),
         (want, declared_as): (Type, Type),
     ) -> Reported {
-        let name = site.names.get(at).map(|n| n.name.to_string());
+        let name = site.names.get(at).map(|n| n.name);
         let declared = site
             .names
             .get(at)
@@ -646,25 +673,12 @@ impl Checker<'_> {
             });
             ChainForm { shown, label, help }
         });
-        let found = shape_read;
-        let promotes = chain.is_none()
-            && !matches!(found.kind(), TypeKind::Optional(_))
-            && matches!(want.kind(), TypeKind::Optional(_))
-            && want.without_optionals() == found;
-        let d = DiagnosticKind::MutArgumentType {
-            at: arg.span,
-            arg: self.source.text(arg.span).to_string(),
-            name,
-            position: at + 1,
-            callee: site.callee.to_string(),
-            found: self.type_name(found),
-            want: self.type_name(want),
-            declared,
-            declared_as: self.type_name(declared_as),
-            promotes,
+        self.mut_argument_type_diag(
+            arg.span,
+            (name, declared, at + 1, site.callee.to_string()),
+            (shape_read, want, declared_as),
             chain,
-        };
-        self.error(d)
+        )
     }
 
     /// The temp that stands for the `mut` argument `arg` in its call, and the part that the call
@@ -746,14 +760,22 @@ impl Checker<'_> {
     pub(super) fn report_mut_arg(&mut self, id: super::infer::ObligationId) {
         #[cfg(test)]
         DEFERRED_CHECK_STEPS.set(DEFERRED_CHECK_STEPS.get() + 1);
-        let entry = match self.table_state.obligations.get(id.0) {
-            Some(super::generic::DeferredCheck::MutArg(entry)) => entry.clone(),
-            Some(super::generic::DeferredCheck::Bound(_)) | None => return,
-        };
-        let Some(want) = self.normalize_for_deferred(entry.want) else {
+        let (arg_span, entry_want, entry_write, entry_read, entry_declared_as, raw_ty) =
+            match self.table_state.obligations.get(id.0) {
+                Some(super::generic::DeferredCheck::MutArg(entry)) => (
+                    entry.arg_span,
+                    entry.want,
+                    entry.write,
+                    entry.read,
+                    entry.declared_as,
+                    entry.raw_ty,
+                ),
+                Some(super::generic::DeferredCheck::Bound(_)) | None => return,
+            };
+        let Some(want) = self.normalize_for_deferred(entry_want) else {
             return;
         };
-        let Some(write) = self.normalize_for_deferred(entry.write) else {
+        let Some(write) = self.normalize_for_deferred(entry_write) else {
             return;
         };
         if let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, want, write) {
@@ -777,17 +799,17 @@ impl Checker<'_> {
         }
         if write == want
             || ((write.holds_infer() || want.holds_infer())
-                && self.unify_use(write, want, entry.arg_span).is_ok())
+                && self.unify_use(write, want, arg_span).is_ok())
         {
             return;
         }
         if self
-            .try_report_use_conflict(entry.arg_span, entry.raw_ty, None, write, want)
+            .try_report_use_conflict(arg_span, raw_ty, None, write, want)
             .is_some()
         {
             return;
         }
-        let read = self.normalize_for_deferred(entry.read).unwrap_or(write);
+        let read = self.normalize_for_deferred(entry_read).unwrap_or(write);
         if write.holds_infer() {
             self.table.poison(write);
         }
@@ -796,24 +818,23 @@ impl Checker<'_> {
         }
         let found = self.table.default_open(read);
         let want = self.table.default_open(want);
-        let declared_as = self.table.default_open(entry.declared_as);
-        let promotes = !matches!(found.kind(), TypeKind::Optional(_))
-            && matches!(want.kind(), TypeKind::Optional(_))
-            && want.without_optionals() == found;
-        let d = DiagnosticKind::MutArgumentType {
-            at: entry.arg_span,
-            arg: self.source.text(entry.arg_span).to_string(),
-            name: entry.param_name,
-            position: entry.position,
-            callee: entry.callee,
-            found: self.type_name(found),
-            want: self.type_name(want),
-            declared: entry.param_declared,
-            declared_as: self.type_name(declared_as),
-            promotes,
-            chain: None,
-        };
-        let _reported = self.error(d);
+        let declared_as = self.table.default_open(entry_declared_as);
+        let (param_name, param_declared, position, callee) =
+            match self.table_state.obligations.get(id.0) {
+                Some(super::generic::DeferredCheck::MutArg(entry)) => (
+                    entry.param_name,
+                    entry.param_declared,
+                    entry.position,
+                    entry.callee.to_string(),
+                ),
+                Some(super::generic::DeferredCheck::Bound(_)) | None => return,
+            };
+        let _reported = self.mut_argument_type_diag(
+            arg_span,
+            (param_name, param_declared, position, callee),
+            (found, want, declared_as),
+            None,
+        );
     }
 
     /// The `mut` argument `arg` at place `at` of a call that `site` describes, whose parameter

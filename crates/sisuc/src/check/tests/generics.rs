@@ -12286,7 +12286,7 @@ fn unify_wake_steps_should_scale_linearly_on_phase_two_waves_with_concrete_multi
 fn settle_final_held_should_scale_linearly_on_reverse_mut_chain_and_mixed_held_workload() {
     use std::fmt::Write;
 
-    use crate::check::join::HELD_FINAL_STEPS;
+    use crate::check::join::{FINAL_POP_CANDIDATES, HELD_FINAL_STEPS};
     use crate::check::mut_args::DEFERRED_CHECK_STEPS;
 
     // 1. Reverse N-call `mut` chain (`Int`-to-`Int` producer before consumer).
@@ -12371,18 +12371,155 @@ fn settle_final_held_should_scale_linearly_on_reverse_mut_chain_and_mixed_held_w
         }
         src.push_str("}\n");
         DEFERRED_CHECK_STEPS.set(0);
+        FINAL_POP_CANDIDATES.set(0);
         let (_, ds) = checked(&src);
         let errs = ds
             .iter()
             .filter(|d| d.code() == Code::MutArgumentType)
             .count();
         assert_eq!(errs, m, "cycles m={m}: {ds:?}");
-        DEFERRED_CHECK_STEPS.get()
+        (DEFERRED_CHECK_STEPS.get(), FINAL_POP_CANDIDATES.get())
+    };
+    let (c16, c32, c48) = (measure_cycles(16), measure_cycles(32), measure_cycles(48));
+    assert_near_linear_for("cycles DEFERRED_CHECK_STEPS: ", c16.0, c32.0, c48.0);
+    assert_near_linear_for("cycles FINAL_POP_CANDIDATES: ", c16.1, c32.1, c48.1);
+}
+
+#[test]
+fn open_open_assocs_should_scale_linearly_on_shared_dag() {
+    use std::fmt::Write;
+
+    use crate::check::infer::OPEN_ASSOC_REWRITE_STEPS;
+
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             struct Pair<X, Y> { x: X; y: Y }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn dup<T>(v: T) -> Pair<T, T> { Pair(x: v, y: v) }\n\
+             fn take<W>(mut v: Pair<W, i64?>) { v = v }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let v0 = get_item(a)\n",
+        );
+        for i in 1..=n {
+            let _ = writeln!(src, "    let v{i} = dup(v{})", i - 1);
+        }
+        let _ = writeln!(
+            src,
+            "    let mut p = Pair(x: v{n}, y: v0)\n\
+                 take(mut p)\n\
+                 let _k: A? = a\n\
+                 let _u = p\n\
+             }}"
+        );
+        OPEN_ASSOC_REWRITE_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "shared DAG n={n}: {ds:?}"
+        );
+        OPEN_ASSOC_REWRITE_STEPS.get()
+    };
+
+    assert_near_linear_for(
+        "open_open_assocs shared DAG steps: ",
+        measure(6),
+        measure(12),
+        measure(18),
+    );
+    let steps_30 = measure(30);
+    assert!(
+        steps_30 < 500,
+        "shared DAG at n=30 should stay linear: {steps_30}"
+    );
+}
+
+#[test]
+fn settle_final_held_should_scale_linearly_on_concrete_held_and_wide_roots() {
+    use std::fmt::Write;
+
+    use crate::check::infer::KAHN_ROOT_STEPS;
+    use crate::check::join::HELD_FINAL_STEPS;
+
+    // 1. Concrete-ready held arguments should seed without quadratic `contains` scans.
+    let measure_concrete_held = |n: usize| {
+        let mut src = String::from(
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = i64 }\n\
+             fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\n\
+             fn main() {\n\
+                 let n = None\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(src, "    take(A(), n, {i})");
+        }
+        src.push_str("    let _k: i64? = n\n}\n");
+        HELD_FINAL_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "concrete held n={n}: {ds:?}"
+        );
+        HELD_FINAL_STEPS.get()
     };
     assert_near_linear_for(
-        "mutual 2-cycles DEFERRED_CHECK_STEPS: ",
-        measure_cycles(16),
-        measure_cycles(32),
-        measure_cycles(48),
+        "concrete-ready held HELD_FINAL_STEPS: ",
+        measure_concrete_held(16),
+        measure_concrete_held(32),
+        measure_concrete_held(48),
+    );
+
+    // 2. Wide argument with `k` distinct open output roots should deduplicate in O(k).
+    let measure_wide_roots = |k: usize| {
+        let mut src = String::from("interface Has<U> { type Item }\nstruct Wide<");
+        for i in 0..k {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            let _ = write!(src, "T{i}");
+        }
+        src.push_str("> { ");
+        for i in 0..k {
+            if i > 0 {
+                src.push_str("; ");
+            }
+            let _ = write!(src, "_v{i}: T{i}");
+        }
+        src.push_str(" }\nstruct A: Has<i64> { type Item = Wide<");
+        for i in 0..k {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            src.push_str("i64");
+        }
+        src.push_str(
+            "> }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut w = Wide(",
+        );
+        for i in 0..k {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            let _ = write!(src, "_v{i}: {i}");
+        }
+        src.push_str(")\n    bump(A(), n, mut w)\n    let _u = w\n}\n");
+        KAHN_ROOT_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "wide roots k={k}: {ds:?}"
+        );
+        KAHN_ROOT_STEPS.get()
+    };
+    assert_near_linear_for(
+        "wide output roots KAHN_ROOT_STEPS: ",
+        measure_wide_roots(16),
+        measure_wide_roots(32),
+        measure_wide_roots(48),
     );
 }

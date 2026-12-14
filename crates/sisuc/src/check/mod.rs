@@ -1903,7 +1903,7 @@ impl<'src> Checker<'src> {
         result
     }
 
-    /// Settles remaining held arguments for `HeldPass::Final` and puts them back in one pass.
+    /// Settles remaining held arguments at the end of a body and puts them back in one pass.
     fn settle_final_held(
         &mut self,
         ok: bool,
