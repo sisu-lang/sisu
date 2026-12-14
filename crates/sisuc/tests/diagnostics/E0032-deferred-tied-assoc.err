@@ -1,0 +1,46 @@
+error[E0032]: expected `Two<bool, string>`, found `Two<bool, bool>`
+  --> E0032-deferred-tied-assoc.sisu:68:29
+   |
+68 |     take_tied_u(AOpt(), n1, Two(_a: true, _b: false))
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0032]: expected `Two<bool, string?>`, found `Two<bool, i64?>`
+  --> E0032-deferred-tied-assoc.sisu:72:26
+   |
+72 |     take_tied(AStrOpt(), Two(_a: true, _b: get_item(a2)))
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0032]: expected `Two<bool, Two<i64, string>>?`, found `i64?`
+  --> E0032-deferred-tied-assoc.sisu:77:38
+   |
+77 |     take_late_u(AInt(), m3, true, 1, c3?.make(1))
+   |                                      ^^^^^^^^^^^
+
+error[E0032]: expected `Two<bool, Two<i64, i64>>?`, found `Two<bool, Two<i64, string>>?`
+  --> E0032-deferred-tied-assoc.sisu:81:19
+   |
+81 |     take_late(a4, c4?.make(1))
+   |                   ^^^^^^^^^^^
+
+error[E0032]: expected `Two<bool, Two<i64, string>>?`, found `Two<bool, Two<i64, i64>>`
+  --> E0032-deferred-tied-assoc.sisu:87:9
+   |
+87 | /         if true {
+88 | |             Two(_a: true, _b: Two(_a: 1, _b: 9))
+89 | |         } else {
+90 | |             Two(_a: false, _b: Two(_a: 2, _b: 8))
+91 | |         }
+   | |_________^
+
+error[E0032]: expected `Two<bool, string?>`, found `Two<bool, i64?>`
+   --> E0032-deferred-tied-assoc.sisu:98:9
+    |
+ 98 | /         if true {
+ 99 | |             Two(_a: true, _b: get_item(a6))
+100 | |         } else {
+101 | |             Two(_a: false, _b: get_item(a6))
+102 | |         }
+    | |_________^
+
+sisu: 6 errors
+sisu: for more on a code, run `sisu explain <code>`: E0032

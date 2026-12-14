@@ -1,0 +1,177 @@
+// GIVEN valid deferred tied, late optional, and openable generic calls with associated types
+// WHEN the compiled program runs
+// THEN it prints each expected value
+interface Has {
+    type Item
+}
+
+interface HasU<U> {
+    type Out
+    fn extract(self, x: Self.Out) -> i64
+}
+
+struct Two<X, Y> {
+    a: X
+    b: Y
+}
+
+struct AOpt: HasU<i64?> {
+    type Out = string
+    fn extract(self, _x: string) -> i64 {
+        0
+    }
+}
+
+struct ADual: HasU<i64> {
+    type Out = string
+    fn extract(self, _x: string) -> i64 {
+        0
+    }
+}
+
+extend ADual: HasU<u8> {
+    type Out = bool
+    fn extract(self, _x: bool) -> i64 {
+        0
+    }
+}
+
+struct AStr: Has {
+    type Item = string
+}
+
+struct C {
+    fn make(self, n: i64) -> Two<bool, Two<i64, string>> {
+        Two(a: true, b: Two(a: n, b: "ok"))
+    }
+}
+
+struct SameItem: HasU<i64> {
+    type Out = i64
+    fn extract(self, x: i64) -> i64 {
+        x
+    }
+}
+
+extend SameItem: HasU<i64?> {
+    type Out = i64
+    fn extract(self, x: i64) -> i64 {
+        x
+    }
+}
+
+struct WrapItem: HasU<i64> {
+    type Out = i64
+    fn extract(self, x: i64) -> i64 {
+        x
+    }
+}
+
+extend WrapItem: HasU<i64?> {
+    type Out = i64?
+    fn extract(self, x: i64?) -> i64 {
+        x ?? 0
+    }
+}
+
+struct Box<U> {
+    v: U
+}
+
+struct Wrap<T>: Has {
+    v: T
+    type Item = T
+}
+
+struct TwoOpt<A, B> {
+    a: A?
+    b: B?
+}
+
+type TwoItem<T> = TwoOpt<T, T.Item>
+
+fn take_tied<T: HasU<U>, U, V>(_a: T, _u: U, t: Two<V, T.Out>) -> T.Out {
+    let _first = t.a
+    t.b
+}
+
+fn take_late_item<T: Has, V, W>(_a: T?, t: Two<V, Two<W, T.Item>>?) -> T.Item? {
+    if let Some(outer) = t {
+        let _first = outer.a
+        let _second = outer.b.a
+        return Some(outer.b.b)
+    }
+    None
+}
+
+fn make_box<T: HasU<U>, U>(a: T, u: U, item: T.Out) -> Box<U> {
+    print(a.extract(item))
+    Box(v: u)
+}
+
+fn read_nested(x: TwoOpt<Wrap<i64?>, i64?>) -> i64 {
+    let av = if let Some(w) = x.a { w.v ?? 0 } else { 0 }
+    let bv = if let Some(inner) = x.b {
+        if let Some(n) = inner { n } else { 0 }
+    } else {
+        0
+    }
+    av * 10 + bv
+}
+
+fn main() {
+    let a1 = None
+    let c1: C? = None
+    let r1 = take_late_item(a1, c1?.make(1))
+    let c2: C? = Some(C())
+    let r2 = take_late_item(a1, c2?.make(7))
+    let _k1: AStr? = a1
+    let _a_used = AStr()
+    print(r1 ?? "none") // none
+    print(r2 ?? "none") // ok
+
+    let a2 = None
+    let late_val = take_late_item(
+        a2,
+        if true {
+            Two(a: true, b: Two(a: 1, b: "ok"))
+        } else {
+            Two(a: false, b: Two(a: 2, b: "no"))
+        }
+    )
+    let _k2: AStr? = a2
+    print(late_val ?? "none") // ok
+
+    let n3 = None
+    print(take_tied(AOpt(), n3, Two(a: true, b: "ok"))) // ok
+    let _k3: i64? = n3
+
+    let m4 = 1
+    print(take_tied(ADual(), m4, Two(a: true, b: false))) // false
+    let _k4: u8 = m4
+
+    let x5: i64 = 1
+    let b5: Box<i64?> = Box(v: None)
+    let xs5 = [make_box(SameItem(), x5, 500), b5] // 500
+    let ys5 = [b5, make_box(SameItem(), x5, 501)] // 501
+    print(xs5[0].v ?? 0) // 1
+    print(ys5[1].v ?? 0) // 1
+
+    let x6: i64 = 1
+    let b6: Box<i64?> = Box(v: None)
+    let xs6 = [make_box(WrapItem(), x6, 999), b6] // 999
+    let ys6 = [b6, make_box(WrapItem(), x6, 998)] // 998
+    print(xs6[0].v ?? 0) // 1
+    print(ys6[1].v ?? 0) // 1
+
+    let xs7 = [
+        TwoItem(a: Some(Wrap(v: 1)), b: Some(1)),
+        TwoOpt<Wrap<i64?>, i64?>(a: None, b: None)
+    ]
+    let ys7 = [
+        TwoOpt<Wrap<i64?>, i64?>(a: None, b: None),
+        TwoItem(a: Some(Wrap(v: 1)), b: Some(1))
+    ]
+    print(read_nested(xs7[0])) // 11
+    print(read_nested(ys7[1])) // 11
+}

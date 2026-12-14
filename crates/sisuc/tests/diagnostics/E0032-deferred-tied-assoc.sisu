@@ -1,0 +1,105 @@
+// GIVEN deferred tied and late optional arguments whose associated types settle to wrong types
+// WHEN `sisu check` runs on the file
+// THEN it reports E0032 with each settled concrete type instead of `_.Item`
+interface Has {
+    type Item
+}
+
+interface HasU<U> {
+    type Item
+}
+
+struct Two<X, Y> {
+    _a: X
+    _b: Y
+}
+
+struct AOpt: HasU<i64?> {
+    type Item = string
+}
+
+struct AInt: HasU<i64> {
+    type Item = string
+}
+
+struct AStrOpt: Has {
+    type Item = string?
+}
+
+struct AStr: Has {
+    type Item = string
+}
+
+struct AIntItem: Has {
+    type Item = i64
+}
+
+struct CInt {
+    fn make(self, n: i64) -> i64 {
+        n
+    }
+}
+
+struct CTwo {
+    fn make(self, n: i64) -> Two<bool, Two<i64, string>> {
+        Two(_a: true, _b: Two(_a: n, _b: "ok"))
+    }
+}
+
+fn get_item<T: Has>(_a: T?) -> T.Item? {
+    None
+}
+
+fn take_tied_u<T: HasU<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}
+
+fn take_tied<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}
+
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+
+fn take_late<T: Has, V, W>(_a: T?, _t: Two<V, Two<W, T.Item>>?) {}
+
+fn main() {
+    let _u1 = AStr()
+    let _u2 = AIntItem()
+    let _u3 = CInt()
+    let _u4 = CTwo()
+
+    let n1 = None
+    take_tied_u(AOpt(), n1, Two(_a: true, _b: false))
+    let _k1: i64? = n1
+
+    let a2 = None
+    take_tied(AStrOpt(), Two(_a: true, _b: get_item(a2)))
+    let _k2: AIntItem? = a2
+
+    let m3 = 1
+    let c3: CInt? = None
+    take_late_u(AInt(), m3, true, 1, c3?.make(1))
+
+    let a4 = None
+    let c4: CTwo? = None
+    take_late(a4, c4?.make(1))
+    let _k4: AIntItem? = a4
+
+    let a5 = None
+    take_late(
+        a5,
+        if true {
+            Two(_a: true, _b: Two(_a: 1, _b: 9))
+        } else {
+            Two(_a: false, _b: Two(_a: 2, _b: 8))
+        }
+    )
+    let _k5: AStr? = a5
+
+    let a6 = None
+    take_tied(
+        AStrOpt(),
+        if true {
+            Two(_a: true, _b: get_item(a6))
+        } else {
+            Two(_a: false, _b: get_item(a6))
+        }
+    )
+    let _k6: AIntItem? = a6
+}
