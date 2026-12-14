@@ -12523,3 +12523,75 @@ fn settle_final_held_should_scale_linearly_on_concrete_held_and_wide_roots() {
         measure_wide_roots(48),
     );
 }
+
+#[test]
+fn settle_final_held_should_scale_linearly_on_shared_root_reblock_fanout() {
+    use std::fmt::Write;
+
+    use crate::check::join::FINAL_POP_CANDIDATES;
+
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct Tri<X, Y, Z> { _x: X; _y: Y; _z: Z }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend<X> Wrap<X>: Has<i64> { type Item = X? }\n\
+             extend<X> Wrap<X>: Has2<i64, i64> { type Item = X? }\n\
+             struct TriWrap<X> { _x: X }\n\
+             extend<X> TriWrap<X>: Has<i64> { type Item = Tri<i64, X?, i64> }\n\
+             extend<X> TriWrap<X>: Has2<i64, i64> { type Item = Tri<i64, X?, i64> }\n\
+             struct D: Has<i64> { type Item = bool }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump2<T: Has2<U, V>, U, V>(_a: T, _b: U, _c: V, mut d: T.Item) { d = d }\n\
+             fn main() {\n\
+                 let r = 1\n",
+        );
+        for i in 1..=n {
+            let _ = writeln!(
+                src,
+                "    let a{i} = 1\n\
+                     let q{i} = 1\n\
+                     let r{i} = 1\n\
+                     let mut k{i} = 1\n\
+                     let mut v{i} = None\n\
+                     let mut b{i} = 1\n\
+                     let mut tq{i} = Tri(_x: k{i}, _y: v{i}, _z: b{i})"
+            );
+        }
+        src.push_str("    bump(Wrap(_x: r), a1, mut v1)\n");
+        for i in 1..=n {
+            let _ = writeln!(
+                src,
+                "    let mut w{i} = true\n    bump(D(), r, mut w{i})\n    let _uw{i} = w{i}"
+            );
+        }
+        src.push_str("    bump(TriWrap(_x: r1), q1, mut tq1)\n");
+        for i in 2..=n {
+            let prev = i - 1;
+            let _ = writeln!(src, "    bump2(Wrap(_x: r), a{i}, k{prev}, mut v{i})");
+            let _ = writeln!(
+                src,
+                "    bump2(TriWrap(_x: r{i}), q{i}, b{prev}, mut tq{i})"
+            );
+        }
+        for i in 1..=n {
+            let _ = writeln!(src, "    let _utq{i} = tq{i}\n    let _uv{i} = v{i}");
+        }
+        src.push_str("}\n");
+        FINAL_POP_CANDIDATES.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "reblock fanout n={n}: {ds:?}"
+        );
+        FINAL_POP_CANDIDATES.get()
+    };
+
+    assert_near_linear_for(
+        "shared-root reblock fanout FINAL_POP_CANDIDATES: ",
+        measure(16),
+        measure(32),
+        measure(48),
+    );
+}

@@ -3879,6 +3879,24 @@ fn deferred_mut_arg_controls_should_stay_unchanged() {
              }",
             &[],
         ),
+        (
+            "held two-arg assoc cycle with producer first, unchanged",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has2<u8, i64> { type Item = i64 }\n\
+             fn take2<T: Has2<U, V>, U, V>(_a: T, _u: U, _v: V, _c: T.Item) {}\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let mut m = 1\n\
+                 let n = 2\n\
+                 let v = 3\n\
+                 bump(A(), v, mut m)\n\
+                 take2(B(), m, n, v)\n\
+                 let _um = m\n\
+             }",
+            &[],
+        ),
     ];
 
     for &(row, src, expected) in rows {
@@ -4297,6 +4315,54 @@ fn deferred_mut_final_scheduler_should_keep_producers_and_late_watches() {
                  let _uv = v\n\
                  let _uw = w\n\
                  let _uk = k\n\
+             }",
+            &[],
+        ),
+        (
+            "held two-arg assoc cycle suspends instead of retiring permanently",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has2<u8, i64> { type Item = i64 }\n\
+             fn take2<T: Has2<U, V>, U, V>(_a: T, _u: U, _v: V, _c: T.Item) {}\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let mut m = 1\n\
+                 let n = 2\n\
+                 let v = 3\n\
+                 take2(B(), m, n, v)\n\
+                 bump(A(), v, mut m)\n\
+                 let _um = m\n\
+             }",
+            &[],
+        ),
+        (
+            "multi-root check re-blocks after union on unblocked root before first producer retires",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend<X> Wrap<X>: Has<i64> { type Item = X? }\n\
+             struct MakeU8Opt: Has<i64> { type Item = u8? }\n\
+             struct MakeI64: Has<i64> { type Item = i64 }\n\
+             struct C: Has2<u8, i64> { type Item = bool }\n\
+             extend C: Has2<i64, i64> { type Item = string }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump2<T: Has2<U, V>, U, V>(_a: T, _b: U, _c: V, mut d: T.Item) { d = d }\n\
+             fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\n\
+             fn main() {\n\
+                 let n0 = 1\n\
+                 let n1 = 2\n\
+                 let n2 = 3\n\
+                 let mut r1 = 5\n\
+                 let r2 = 6\n\
+                 let mut v = None\n\
+                 let mut w = true\n\
+                 bump2(C(), r2, r1, mut w)\n\
+                 bump(Wrap(_x: r2), n1, mut v)\n\
+                 bump(MakeI64(), n0, mut r1)\n\
+                 take(MakeU8Opt(), n2, v)\n\
+                 let _uw = w\n\
+                 let _ur1 = r1\n\
              }",
             &[],
         ),
