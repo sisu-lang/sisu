@@ -1276,6 +1276,55 @@ fn nested_array_literal_should_cost_linear_value_walk_steps() {
     }
 }
 
+/// The expressions that `without_value` visits when `src` is checked cleanly.
+fn value_walk_steps(row: &str, n: usize, src: &str) -> usize {
+    VALUE_WALK_STEPS.set(0);
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    assert!(errors(src, &ds).is_empty(), "row `{row}` at depth {n}");
+    VALUE_WALK_STEPS.get()
+}
+
+#[test]
+fn nested_some_and_dbg_should_cost_linear_value_walk_steps() {
+    type DepthSource = fn(usize) -> String;
+    let rows: [(&str, DepthSource); 6] = [
+        ("nested Some", |n| {
+            let expr = format!("{}g(){}", "Some(".repeat(n), ")".repeat(n));
+            format!("fn g() {{}}\nfn main() {{\n    let _a = {expr}\n}}\n")
+        }),
+        ("member join nested Some", |n| {
+            let expr = format!(
+                "{}if c {{ g() }} else {{ g() }}{}",
+                "Some(".repeat(n),
+                ")".repeat(n)
+            );
+            format!(
+                "fn g() {{}}\nfn main() {{\n    let c = true\n    let _a = [{expr}, None]\n}}\n"
+            )
+        }),
+        ("plain dbg", |n| {
+            let expr = format!("{}g(){}", "dbg(".repeat(n), ")".repeat(n));
+            format!("fn g() {{}}\nfn main() {{\n    let _a = {expr}\n}}\n")
+        }),
+        ("alternating dbg and block", |n| {
+            let expr = format!("{}g(){}", "dbg({ ".repeat(n), " })".repeat(n));
+            format!("fn g() {{}}\nfn main() {{\n    let _a = {expr}\n}}\n")
+        }),
+        ("lifted dbg", |n| {
+            let expr = format!("{}g(){}", "dbg(".repeat(n), ")".repeat(n));
+            format!("fn g() {{}}\nfn main() {{\n    let _y: unit? = {expr}\n}}\n")
+        }),
+        ("nested array of dbg", |n| {
+            let expr = format!("{}dbg(g()){}", "[".repeat(n), "]".repeat(n));
+            format!("fn g() {{}}\nfn main() {{\n    let _a = {expr}\n}}\n")
+        }),
+    ];
+    for (row, build) in rows {
+        let steps = [16, 32, 48].map(|n| value_walk_steps(row, n, &build(n)));
+        assert_near_linear_for(&format!("row `{row}`: "), steps[0], steps[1], steps[2]);
+    }
+}
+
 /// The value positions that `converts_at` visits when `main` is checked, whose `let` takes `n`
 /// nested layers around `[1]`, each beside a `[]`.
 fn beside_empty_converts_steps(n: usize) -> usize {

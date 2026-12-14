@@ -2318,3 +2318,112 @@ fn valueless_should_ignore_written_match_with_unit_type() {
     assert_eq!(checker.valueless(&make_match(false)), None);
     assert_eq!(checker.valueless(&make_match(true)), Some((span, true)));
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every must-pass `Some` and optional-array control row"
+)]
+fn some_and_array_unit_controls_should_keep_existing_behavior() {
+    let at_c = || vec![(Code::NoValue, "if c")];
+    let at_d = || vec![(Code::NoValue, "if d")];
+    let rows: Vec<SomeDbgRow<'_>> = vec![
+        (
+            "Some of unit call, unchanged",
+            "",
+            "let _a = Some(g())",
+            vec![],
+        ),
+        (
+            "Some of if with else, unchanged",
+            "",
+            "let _a = Some(if c { g() } else { g() })",
+            vec![],
+        ),
+        (
+            "Some of unit local from if, unchanged",
+            "",
+            "let u = if c { g() }; let _a = Some(u)",
+            vec![],
+        ),
+        (
+            "Some of unit array literal, unchanged",
+            "",
+            "let _a = Some([if c { g() }])",
+            vec![],
+        ),
+        (
+            "Some of unit array fill, unchanged",
+            "",
+            "let _a = Some([if c { g() }; 2])",
+            vec![],
+        ),
+        (
+            "member join Some of unit array beside None, unchanged",
+            "",
+            "let _a = [Some([if c { g() }]), None]",
+            vec![],
+        ),
+        (
+            "member join Some of nested unit array beside None, unchanged",
+            "",
+            "let _a = [Some([if c { if d { g() } } else { g() }]), None]",
+            vec![],
+        ),
+        (
+            "member join Some of unit array fill beside None, unchanged",
+            "",
+            "let _a = [Some([if c { g() }; 2]), None]",
+            vec![],
+        ),
+        (
+            "array of optional unit literal, unchanged",
+            "",
+            "let _a: [unit?] = [if c { g() }]",
+            at_c(),
+        ),
+        (
+            "array of optional unit fill, unchanged",
+            "",
+            "let _a: [unit?] = [if c { g() }; 2]",
+            at_c(),
+        ),
+        (
+            "nested array of optional unit, unchanged",
+            "",
+            "let _a: [[unit?]] = [[if c { g() }]]",
+            at_c(),
+        ),
+        (
+            "optional array of optional unit, unchanged",
+            "",
+            "let _a: [unit?]? = [if c { g() }]",
+            at_c(),
+        ),
+        (
+            "optional array with valued if without else, unchanged",
+            "",
+            "let _a: [unit]? = [if c { 1 }]",
+            at_c(),
+        ),
+        (
+            "optional array with nested valued if without else, unchanged",
+            "",
+            "let _a: [unit]? = [if c { if d { 1 } } else { g() }]",
+            at_d(),
+        ),
+        (
+            "optional array fill with nested valued if without else, unchanged",
+            "",
+            "let _a: [unit]? = [if c { if d { 1 } } else { g() }; 2]",
+            at_d(),
+        ),
+        (
+            "Some of unit if for optional i64, unchanged",
+            "",
+            "let _y: i64? = Some(if c { g() })",
+            at_c(),
+        ),
+    ];
+    some_dbg_rows(&rows);
+}

@@ -115,7 +115,7 @@ fn main() {
 - The condition must be a `bool`. [E0032](../diagnostics/E0032.md)
 - The branches are the members of a [join](#joins). [E0032](../diagnostics/E0032.md)
 - A branch of the type `never` takes the type of the others ([Types](types.md#never)).
-- An `if` without an `else` whose branch gives `unit` gives a `unit` value. When its branch has a value of another type, the `if` has no value. It is a statement. Where `unit?` is expected, an `if` without an `else` has no value either. [E0043](../diagnostics/E0043.md)
+- An `if` without an `else` whose branch gives `unit` gives a `unit` value. When its branch has a value of another type, the `if` has no value. It is a statement. Where `unit?` is expected, or inside `Some(...)`, an `if` without an `else` has no value either. [E0043](../diagnostics/E0043.md)
 - An `else if` is an `if` in the `else` branch.
 
 ```sisu

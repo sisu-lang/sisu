@@ -1575,14 +1575,42 @@ impl Checker<'_> {
         target: Type,
         at: Span,
     ) -> Result<(), Reported> {
+        self.settle_at_span_in(e, target, at, false)
+    }
+
+    /// Rejects a settled `unit` leaf inside `Some(...)` when an `if` without an `else` gives it.
+    fn reject_some_unlifted(
+        &mut self,
+        e: &tir::Expr,
+        in_some_payload: bool,
+    ) -> Result<(), Reported> {
+        if in_some_payload
+            && self.table.resolve(e.ty) == Type::UNIT
+            && let Some((at, if_let)) = self.unlifted(e)
+        {
+            return Err(self.no_value(at, super::expr::no_else(if_let)));
+        }
+        Ok(())
+    }
+
+    fn settle_at_span_in(
+        &mut self,
+        e: &mut tir::Expr,
+        target: Type,
+        at: Span,
+        in_some_payload: bool,
+    ) -> Result<(), Reported> {
         #[cfg(test)]
         SETTLED.set(SETTLED.get() + 1);
-        if e.ty == Type::NEVER || self.settled_as(e, target) || self.settled_join(e, target) {
+        if e.ty == Type::NEVER {
             return Ok(());
         }
+        if self.settled_as(e, target) || self.settled_join(e, target) {
+            return self.reject_some_unlifted(e, in_some_payload);
+        }
         self.open_target_at(e, target, at);
-        ensure_stack(|| match self.enter(e, target) {
-            Some((part, wrapped)) => {
+        ensure_stack(|| {
+            if let Some((part, wrapped)) = self.enter(e, target) {
                 let own = if wrapped { Type::array(part) } else { target };
                 let opened = if matches!(e.kind, ExprKind::Wrap(_))
                     && !self.closed_wrap_converts(e, part, own)
@@ -1592,9 +1620,16 @@ impl Checker<'_> {
                 } else {
                     false
                 };
+                let child_in_some = match &e.kind {
+                    ExprKind::Wrap(_) => {
+                        !matches!(self.table.shallow(part).kind(), TypeKind::Optional(_))
+                    }
+                    ExprKind::ArrayLit(_) | ExprKind::ArrayFill { .. } => false,
+                    _ => in_some_payload,
+                };
                 let mut failed = Ok(());
                 value_positions(e, &mut |child| {
-                    let settled = self.settle_at_span(child, part, at);
+                    let settled = self.settle_at_span_in(child, part, at, child_in_some);
                     failed = failed.and(settled);
                 });
                 if !opened {
@@ -1606,27 +1641,33 @@ impl Checker<'_> {
                     self.convert_in_place(e, &[Conversion::Wrap])?;
                 }
                 Ok(())
-            }
-            None => match self.table.open_call(e) {
-                // As `converts_at`: the closed form when it converts, else the open form.
-                Some(call) => {
-                    if !self.table.open_entry(call).conflicts() {
-                        let snapshot = self.table.snapshot();
-                        if let Some(steps) = self.conversion_at(e.ty, target, at) {
-                            self.keep_snapshot(snapshot);
-                            return self.convert_in_place(e, &steps);
+            } else {
+                match self.table.open_call(e) {
+                    // As `converts_at`: the closed form when it converts, else the open form.
+                    Some(call) => {
+                        if !self.table.open_entry(call).conflicts() {
+                            let snapshot = self.table.snapshot();
+                            if let Some(steps) = self.conversion_at(e.ty, target, at) {
+                                self.keep_snapshot(snapshot);
+                                self.convert_in_place(e, &steps)?;
+                                return self.reject_some_unlifted(e, in_some_payload);
+                            }
+                            self.table.rollback(snapshot);
                         }
-                        self.table.rollback(snapshot);
+                        self.settle_open(call, e, target)?;
+                        self.reject_some_unlifted(e, in_some_payload)
                     }
-                    self.settle_open(call, e, target)
+                    None => match self.conversion_at(e.ty, target, at) {
+                        Some(steps) => {
+                            self.convert_in_place(e, &steps)?;
+                            self.reject_some_unlifted(e, in_some_payload)
+                        }
+                        // `converts_at` took this value under the same bindings, so no value gets
+                        // here.
+                        None => Err(self.proof(e.span)),
+                    },
                 }
-                None => match self.conversion_at(e.ty, target, at) {
-                    Some(steps) => self.convert_in_place(e, &steps),
-                    // `converts_at` took this value under the same bindings, so no value gets
-                    // here.
-                    None => Err(self.proof(e.span)),
-                },
-            },
+            }
         })
     }
 

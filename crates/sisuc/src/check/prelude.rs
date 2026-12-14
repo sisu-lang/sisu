@@ -136,15 +136,21 @@ impl Checker<'_> {
         // The argument of `dbg` is a value position, so a member stays a member. Not `value()`: a
         // `never` argument needs its own code.
         let checked = read_jump(self.expr(&arg.value, expected));
-        let error = match type_of(&checked) {
-            Some(Type::NEVER) => DiagnosticKind::PrintNever {
+        let error = if type_of(&checked) == Some(Type::NEVER) {
+            DiagnosticKind::PrintNever {
                 function,
                 at: self.never_at(arg.value.span),
-            },
-            _ => match self.missing_value(&arg.value, &checked, Expectation::None, false) {
+            }
+        } else {
+            let missing = if function == "dbg" {
+                self.missing_dbg_value(&checked)
+            } else {
+                self.missing_value(&arg.value, &checked, Expectation::None, false)
+            };
+            match missing {
                 Some((at, cause)) => DiagnosticKind::NoValue { at, cause },
                 None => return Ok((arg, checked, labeled)),
-            },
+            }
         };
         Err(Err(Poisoned::new(ret, self.diagnostics.error(error))))
     }
