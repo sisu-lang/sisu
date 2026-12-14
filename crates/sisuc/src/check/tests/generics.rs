@@ -13534,3 +13534,317 @@ fn deferred_tied_chain_should_scale_linearly_in_final_settlement() {
         measure(48),
     );
 }
+
+#[test]
+fn concrete_tied_assoc_should_guide_non_nested_join_arguments() {
+    let mut red = Vec::new();
+    for (row, src) in [
+        (
+            "concrete_t_item_guides_two_ctor",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64? }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn take<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}\n\
+             fn main() {\n\
+                 take(A(), Two(a: true, b: 1))\n\
+             }\n",
+        ),
+        (
+            "concrete_t_item_guides_block_wrapped_ctor",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64? }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn take<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}\n\
+             fn main() {\n\
+                 take(A(), { Two(a: true, b: 1) })\n\
+             }\n",
+        ),
+        (
+            "concrete_t_item_guides_block_with_stmt_ctor",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64? }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn take<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}\n\
+             fn main() {\n\
+                 take(A(), { let _x = 0; Two(a: true, b: 1) })\n\
+             }\n",
+        ),
+        (
+            "concrete_t_item_guides_optional_param_ctor",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64? }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn take<T: Has, V>(_a: T, _t: Two<V, T.Item>?) {}\n\
+             fn main() {\n\
+                 take(A(), Some(Two(a: true, b: 1)))\n\
+             }\n",
+        ),
+    ] {
+        let (program, ds) = checked(src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        if !found.is_empty() {
+            red.push(format!("row `{row}`: found {found:?}, wanted []"));
+            continue;
+        }
+        let printed = program.expect("clean check should produce TIR").to_string();
+        if !printed.contains("(struct Two true (wrap 1))") {
+            red.push(format!(
+                "row `{row}`: missing `(struct Two true (wrap 1))` in TIR `{printed}`"
+            ));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn openable_call_should_keep_unchanged_optional_dependents() {
+    let mut red = Vec::new();
+    for (row, src, wanted_tir) in [
+        (
+            "unchanged_optional_dep_forward",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64? }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let z: i64? = None\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, z), b]\n\
+             }\n",
+            "(call make<A, i64?> (struct A) (wrap x#0) z#1)",
+        ),
+        (
+            "unchanged_optional_dep_reverse",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64? }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let z: i64? = None\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _ys = [b, make(A(), x, z)]\n\
+             }\n",
+            "(call make<A, i64?> (struct A) (wrap x#0) z#1)",
+        ),
+        (
+            "unchanged_array_optional_dep",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = [i64?] }\n\
+             extend A: Has<i64?> { type Item = [i64?] }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, [Some(1)]), b]\n\
+             }\n",
+            "(call make<A, i64?> (struct A) (wrap x#0) (array (wrap 1)))",
+        ),
+        (
+            "unchanged_implicit_wrap_optional_dep",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64? }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, 1), b]\n\
+             }\n",
+            "(call make<A, i64?> (struct A) (wrap x#0) (wrap 1))",
+        ),
+    ] {
+        let (program, ds) = checked(src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        if !found.is_empty() {
+            red.push(format!("row `{row}`: found {found:?}, wanted []"));
+            continue;
+        }
+        let printed = program.expect("clean check should produce TIR").to_string();
+        if !printed.contains(wanted_tir) {
+            red.push(format!(
+                "row `{row}`: missing `{wanted_tir}` in TIR `{printed}`"
+            ));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn openable_call_should_reject_explicit_some_with_optional_payload() {
+    let mut red = Vec::new();
+    for (row, src, expected) in [
+        (
+            "explicit_some_none_forward",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64?? }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, Some(None)), b]\n\
+             }\n",
+            vec![(Code::Mismatch, (9, 11))],
+        ),
+        (
+            "explicit_some_none_reverse",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64?? }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _ys = [b, make(A(), x, Some(None))]\n\
+             }\n",
+            vec![(Code::Mismatch, (9, 11))],
+        ),
+        (
+            "explicit_some_int_triple_wrap",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64?? }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, Some(1)), b]\n\
+             }\n",
+            vec![(Code::Mismatch, (9, 11))],
+        ),
+        (
+            "explicit_option_some_int_triple_wrap",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64?? }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, Option.Some(1)), b]\n\
+             }\n",
+            vec![(Code::Mismatch, (9, 11))],
+        ),
+        (
+            "explicit_some_if_triple_wrap",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64?? }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _item: T.Item?) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, Some(if true { 1 } else { 2 })), b]\n\
+             }\n",
+            vec![(Code::Mismatch, (9, 11))],
+        ),
+        (
+            "two_item_nested_some_triple_wrap",
+            "interface Has { type Item }\n\
+             struct Wrap<T>: Has { v: T; type Item = T }\n\
+             struct Two<A, B> { a: A?; b: B? }\n\
+             type TwoItem<T> = Two<T, T.Item>\n\
+             fn main() {\n\
+                 let _xs = [TwoItem(a: Some(Wrap(v: Some(1))), b: Some(1)), Two<Wrap<i64??>, i64??>(a: None, b: None)]\n\
+             }\n",
+            vec![(Code::Mismatch, (6, 11))],
+        ),
+    ] {
+        let (program, ds) = checked(src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        if found != expected {
+            red.push(format!("row `{row}`: found {found:?}, wanted {expected:?}"));
+        }
+        if program.is_some() {
+            red.push(format!("row `{row}`: expected error to withhold TIR"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn tied_owner_open_assoc_should_defer_until_owner_settles() {
+    let mut red = Vec::new();
+    for (row, src, expected) in [
+        (
+            "owner_open_assoc_valid",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             struct BoxU<U> {\n\
+                 u: U\n\
+                 fn take<V>(self, _t: [Two<V, U>]) {}\n\
+             }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let b = BoxU(u: get_item(a))\n\
+                 b.take([Two(a: true, b: Some(1))])\n\
+                 let _k: A? = a\n\
+             }\n",
+            vec![],
+        ),
+        (
+            "owner_open_assoc_mismatch",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = string }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             struct BoxU<U> {\n\
+                 u: U\n\
+                 fn take<V>(self, _t: [Two<V, U>]) {}\n\
+             }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let b = BoxU(u: get_item(a))\n\
+                 b.take([Two(a: true, b: Some(1))])\n\
+                 let _k: A? = a\n\
+             }\n",
+            vec![(Code::Mismatch, (12, 8))],
+        ),
+    ] {
+        let (program, ds) = checked(src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        if found != expected {
+            red.push(format!("row `{row}`: found {found:?}, wanted {expected:?}"));
+        }
+        let failed = expected
+            .iter()
+            .any(|(c, _)| c.severity() == Severity::Error);
+        if program.is_none() != failed {
+            red.push(format!("row `{row}`: program.is_none() != {failed}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}

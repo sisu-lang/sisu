@@ -40,6 +40,10 @@ struct AStr: Has {
     type Item = string
 }
 
+struct AIntOpt: Has {
+    type Item = i64?
+}
+
 struct C {
     fn make(self, n: i64) -> Two<bool, Two<i64, string>> {
         Two(a: true, b: Two(a: n, b: "ok"))
@@ -74,6 +78,20 @@ extend WrapItem: HasU<i64?> {
     }
 }
 
+struct SameOptItem: HasU<i64> {
+    type Out = i64?
+    fn extract(self, x: i64?) -> i64 {
+        x ?? 0
+    }
+}
+
+extend SameOptItem: HasU<i64?> {
+    type Out = i64?
+    fn extract(self, x: i64?) -> i64 {
+        x ?? 0
+    }
+}
+
 struct Box<U> {
     v: U
 }
@@ -93,6 +111,10 @@ type TwoItem<T> = TwoOpt<T, T.Item>
 fn take_tied<T: HasU<U>, U, V>(_a: T, _u: U, t: Two<V, T.Out>) -> T.Out {
     let _first = t.a
     t.b
+}
+
+fn take_concrete_tied<T: Has, V>(_a: T, t: Two<V, T.Item>) -> Two<V, T.Item> {
+    t
 }
 
 fn take_late_item<T: Has, V, W>(_a: T?, t: Two<V, Two<W, T.Item>>?) -> T.Item? {
@@ -174,4 +196,16 @@ fn main() {
     ]
     print(read_nested(xs7[0])) // 11
     print(read_nested(ys7[1])) // 11
+
+    let guided = take_concrete_tied(AIntOpt(), Two(a: true, b: 1))
+    print(guided.a) // true
+    print(guided.b ?? 0) // 1
+
+    let x8: i64 = 1
+    let z8: i64? = None
+    let b8: Box<i64?> = Box(v: None)
+    let xs8 = [make_box(SameOptItem(), x8, z8), b8] // 0
+    let ys8 = [b8, make_box(SameOptItem(), x8, z8)] // 0
+    print(xs8[0].v ?? 0) // 1
+    print(ys8[1].v ?? 0) // 1
 }

@@ -46,6 +46,11 @@ struct CTwo {
     }
 }
 
+struct BoxU<U> {
+    _u: U
+    fn take<V>(self, _t: [Two<V, U>]) {}
+}
+
 fn get_item<T: Has>(_a: T?) -> T.Item? {
     None
 }
@@ -102,4 +107,9 @@ fn main() {
         }
     )
     let _k6: AIntItem? = a6
+
+    let a7 = None
+    let box7 = BoxU(_u: get_item(a7))
+    box7.take([Two(_a: true, _b: Some(1))])
+    let _k7: AStr? = a7
 }
