@@ -14,8 +14,9 @@
 //! An owned or borrowed value that leaves its region is an error, so a cycle that leaks is
 //! caught whether or not `Function::loops` records it.
 //!
-//! Rule 3 ends a borrow through an unstable place at any call: one through a `mut` field or an
-//! element (`Projection::stable`). Weak fields come in milestone 9, and will be unstable.
+//! Rule 3 ends a borrow through an unstable place at any clobber (`Statement::clobbers`): one
+//! through a `mut` field or an element (`Projection::stable`). Weak fields come in milestone 9,
+//! and will be unstable.
 //!
 //! A borrowed parameter starts borrowed, and stays borrowed to the end: its root is the caller.
 //! A call's arguments follow its own flags: a borrowed one is read in place, an owned one is
@@ -54,18 +55,18 @@ pub(crate) enum Rule {
     Consume,
     /// Rule 2: a read of a local that may be empty or ended.
     Read,
-    /// Rule 3: the root of the local's borrow is consumed, assigned, released or written while
-    /// it is borrowed, or a call, a counted write or a `make_unique` happens while it borrows
-    /// through a `mut` field or an element; or a statement reads a root in place and then
-    /// consumes, assigns or releases it.
+    /// Rule 3: the root of the local's borrow is consumed, assigned, released or written while it
+    /// is borrowed. A clobber (`Statement::clobbers`) happens while it borrows through a `mut`
+    /// field or an element. Or a statement reads a root in place and then consumes, assigns or
+    /// releases it.
     Borrow,
     /// Rule 4: a `return` where the local may be owned.
     Return,
     /// Rule 5: an assignment to a local that may be owned.
     Assign,
-    /// Rule 3: a `take`, a store or a `make_unique` writes through a local that may be
+    /// Rule 3: a `take`, a store, a `push` or a `make_unique` writes through a local that may be
     /// borrowed and is not an object. An array or a string with a second holder is copied on
-    /// write, but a borrow holds no count, so the write would go into its root's value.
+    /// write. A borrow holds no count, so the write would go into its root's value.
     WriteBorrowed,
     /// A `push` or a `make_unique` whose path holds a `Some` that no test proves: each needs a
     /// `TestPresent` of the path up to it, on a chain of present edges back from the write.

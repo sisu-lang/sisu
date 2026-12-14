@@ -9,11 +9,10 @@
 //!
 //! 1. Every mention of every member, anywhere in the function, terminators included, falls
 //!    between the copy and that release.
-//! 2. Between them, a member is only read, moved on by `u = move m` or by a slice that is not
-//!    `safe`, or written through by a `take`, a store or a `make_unique` when its type is a
-//!    class. A write into an array or a
-//!    string copy is copy-on-write of a value with a second holder; as a borrow it would write
-//!    into `p`'s value in place.
+//! 2. Between them, a member is only read, or moved on by `u = move m` or a non-`safe` slice.
+//!    When its type is a class, a `take`, a store, a `push` or a `make_unique` may also write
+//!    through it. A write into an array or a string copy is copy-on-write of a value with a
+//!    second holder; as a borrow it would write into `p`'s value in place.
 //! 3. Between them, nothing consumes, assigns, releases or writes `p.local`.
 //! 4. When `p` goes through a `mut` field or an element, a projection that is not `stable`,
 //!    nothing between them clobbers (`Statement::clobbers`). A call that is not quiet can replace
