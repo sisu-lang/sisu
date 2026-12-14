@@ -38,6 +38,10 @@ impl Checker<'_> {
     }
 
     /// `some`, before it records a `Some` that gave an error.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks all forms of `Some` and rejects valueless `unit` payloads in one place"
+    )]
     fn some_of(
         &mut self,
         span: Span,
@@ -134,6 +138,17 @@ impl Checker<'_> {
                     .expect("`Some` should have the one argument it checked");
                 (arg, found, list)
             }
+        };
+        let arg = match arg {
+            Ok(inner)
+                if self.table.resolve(inner.ty) == Type::UNIT
+                    && let Some((at, if_let)) = self.unlifted(&inner) =>
+            {
+                Err(Poisoned::untyped(
+                    self.no_value(at, super::expr::no_else(if_let)),
+                ))
+            }
+            arg => arg,
         };
         // A mismatched argument is one that failed.
         match (arg, labeled) {

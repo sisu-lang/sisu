@@ -407,7 +407,7 @@ impl Checker<'_> {
             // A leaf that the join wrapped converts at its wrap: it is reported against the
             // optional, as a value written there is.
             if matches!(e.kind, ExprKind::Wrap(_))
-                && let Some((payload, _)) = self.enter(e, target)
+                && let Some((payload, _, _)) = self.enter(e, target)
                 && let ExprKind::Wrap(inner) = &mut e.kind
                 && self.enter(inner, payload).is_none()
                 && self.leaf_fails(inner, payload)
@@ -415,7 +415,7 @@ impl Checker<'_> {
                 let got = self.closed_form(inner);
                 return Some(self.report_value(inner, got, target, origin, top));
             }
-            let Some((part, _)) = self.enter(e, target) else {
+            let Some((part, _, _)) = self.enter(e, target) else {
                 if !self.leaf_fails(e, target) {
                     return None;
                 }
@@ -931,7 +931,7 @@ impl Checker<'_> {
                 let ty = match (site.form, site.heading.returns, site.hole) {
                     (JoinForm::Array, ..) => format!("[any {name}]"),
                     (JoinForm::Call { .. }, Some(returns), Some(hole)) => {
-                        self.type_name(fill(returns, hole, any))
+                        self.whole_type_name(fill(returns, hole, any))?
                     }
                     _ => format!("any {name}"),
                 };
@@ -2050,6 +2050,63 @@ mod tests {
             panic!("the fix should write a type after the name");
         };
         assert_eq!(ty, "[any Seen]");
+    }
+
+    #[test]
+    fn declare_fix_should_omit_cut_or_open_return_types() {
+        type BuildReturn = fn(&mut Checker<'_>) -> Type;
+        let mut red = Vec::new();
+        let cases: [(&str, BuildReturn); 3] = [
+            ("cut return type", |_: &mut Checker<'_>| {
+                let param = Type::intern(TypeKind::Param(Symbol::intern("T"), MARK_INDEX));
+                (0..140).fold(param, |inner, _| Type::array(inner))
+            }),
+            ("open infer return type", |c: &mut Checker<'_>| {
+                Type::array(c.table.fresh(Kind::Any, at(9)))
+            }),
+            ("hole return type", |_: &mut Checker<'_>| {
+                Type::array(Type::intern(TypeKind::Param(
+                    Symbol::intern("_"),
+                    HOLE_INDEX,
+                )))
+            }),
+        ];
+        for (row, build) in cases {
+            let kind = with_params(EYE_LID, "x: Eye, y: Lid", |c, types| {
+                let mut values = vec![Ok(eye(types[0], 1)), Ok(eye(types[1], 2))];
+                let mut members = whole(&mut values);
+                let site = Site {
+                    heading: Heading {
+                        head: head(),
+                        whole: head(),
+                        returns: Some(build(c)),
+                    },
+                    ..site(call())
+                };
+                let Err(conflict) = c.join_members(&mut members, site.hole, None, None) else {
+                    panic!("the members should have no candidate");
+                };
+                c.conflict_kind(site, Some(Span::new(4, 5)), &conflict)
+            });
+            let DiagnosticKind::JoinMismatch { fix, .. } = kind else {
+                red.push(format!("row `{row}`: expected `JoinMismatch`"));
+                continue;
+            };
+            if let Some(fix) = fix {
+                let kind = match fix {
+                    JoinFix::Declare { ty, .. } => format!("Declare({ty})"),
+                    JoinFix::Convert(_) => "Convert".to_owned(),
+                    JoinFix::FloatLiteral { text, .. } => format!("FloatLiteral({text})"),
+                };
+                red.push(format!("row `{row}`: expected no fix, found {kind}"));
+            }
+        }
+        assert!(
+            red.is_empty(),
+            "{} red rows:\n{}",
+            red.len(),
+            red.join("\n")
+        );
     }
 
     #[test]

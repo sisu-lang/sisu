@@ -386,6 +386,7 @@ the base go to `cargo mutants`:
 ```console
 $ make mutation-test                        # changes since main
 $ make mutation-test BASE=feat/m3-writes    # changes since the stage below
+$ make mutation-test ARGS=--pass1-only      # stop after pass 1 on misses or timeouts
 $ scripts/mutants.sh HEAD~1 --list          # list the mutants, test none
 ```
 
@@ -434,9 +435,11 @@ first figures of a pass are high, because the rate holds the baseline run.
 
 One `make mutation-test` runs at a time in a worktree; a second one prints
 `mutation-test: FAIL: another make mutation-test is running in this worktree`
-and stops. `LOG=<file>` writes the whole output to that file, opened only once
-the run holds the lock. Use it instead of a shell redirect, which would empty a
-running log before the second run could refuse.
+and stops. `LOG=<file>` or `--log <file>` writes the whole output to that file,
+opened only once the run holds the lock. Use it instead of a shell redirect,
+which would empty a running log before the second run could refuse.
+`--pass1-only` (or `MUTANTS_PASS1_ONLY=1`) skips pass 2 and fails with a note
+whenever pass 1 misses or times out.
 
 `make test`, `make form-matrix`, `make memory-safety`, `make coverage`, `make miri`, `make fuzz`,
 `make fuzz-coverage`, `make fuzz-gaps`, `make bench`, `make compile-speed` and `make scaling`
@@ -976,7 +979,10 @@ the commit and not on what a night kept. The second run is `front_end` over the
 `.sisu` files of `crates/sisuc/tests/run` and `crates/sisuc/tests/run-fail`.
 `tests/diagnostics` holds invalid programs and stays out. Then
 `scripts/fuzz_gaps.py` compares the two exports with `fuzz/known_gaps.txt`.
-`make fuzz-gaps` runs it. A run takes about 4 minutes when the builds are warm.
+`make fuzz-gaps` runs it. A cold run takes about 4 minutes when the builds are
+warm. `scripts/fuzz.sh` caches the `seeds` and `valid` exports in
+`target/fuzz-gaps/` by their full source and toolchain hash, skipping broken
+exit-2 runs. Set `SISU_FUZZ_GAPS_NO_CACHE=1` to bypass the cache.
 The check reads function names with `c++filt -s rust` from GNU binutils. A
 `c++filt` that is missing, or that cannot read Rust names, gives exit 2.
 

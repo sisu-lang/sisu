@@ -2048,6 +2048,7 @@ impl Gen<'_> {
     /// - an open integer literal added to an `f64` (`Table::closed_int`);
     /// - an open empty array formatted and added before a string push settles it
     ///   (`finish_deferred_formats`, `finish_deferred_ops`);
+    /// - a `unit` function that returns a `unit` call (`unify_unit_return`);
     /// - the generic forms of `GENERIC_GAP_ITEMS` that the joins bullet below does not list, each
     ///   for the points of the checker in `GAP_POINTS` (`coverage.rs`):
     ///   - `gap_chain`: a bound that waits for a later parameter, and one that names an earlier;
@@ -2121,7 +2122,7 @@ impl Gen<'_> {
     fn gap_forms(&mut self, calls: &mut Calls) {
         self.known_text(|g| {
             g.w.text(
-                "class PushTally {\n    mut total: i64\n    fn push(self, x: i64) -> i64 {\n        self.total += x\n        self.total\n    }\n}\nclass PushHolder {\n    mut held: PushTally?\n    kept: PushTally\n}\nclass AppendField {\n    mut text: string\n}\nenum PushKind {\n    One\n    fn push(self, x: i64) -> i64 { x }\n}\nfn twice_set(mut a: i64, _b: i64, mut c: i64) {\n    a += 10\n    c += 20\n}",
+                "class PushTally {\n    mut total: i64\n    fn push(self, x: i64) -> i64 {\n        self.total += x\n        self.total\n    }\n}\nclass PushHolder {\n    mut held: PushTally?\n    kept: PushTally\n}\nclass AppendField {\n    mut text: string\n}\nenum PushKind {\n    One\n    fn push(self, x: i64) -> i64 { x }\n}\nfn twice_set(mut a: i64, _b: i64, mut c: i64) {\n    a += 10\n    c += 20\n}\nfn gap_unit_noop() {}\nfn gap_return_unit() {\n    return gap_unit_noop()\n}",
             );
             g.w.line();
             g.w.text(GENERIC_GAP_ITEMS);
@@ -2247,6 +2248,7 @@ impl Gen<'_> {
             "let _ = 1 + 1.5",
             "1 + 2",
             "let mut gap_open_fmt = []; if false { print(\"{gap_open_fmt[0]:5}\"); print(gap_open_fmt[0] + gap_open_fmt[0]) }; gap_open_fmt.push(\"a\")",
+            "gap_return_unit()",
         ] {
             calls.push(line);
         }

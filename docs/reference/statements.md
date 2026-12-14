@@ -644,7 +644,7 @@ fn main() {
 
 ## return
 
-`return value` ends the function and gives its value to the caller. `return` alone ends a function that has no return type. A `return` leaves all the loops around it.
+`return value` ends the function and gives its value to the caller. `return` alone ends a function that returns `unit`. A `return` leaves all the loops around it.
 
 ```sisu
 fn find(xs: [i64], wanted: i64) -> i64 {
@@ -664,9 +664,9 @@ fn main() {
 
 **Rules**
 
-- In a function with a return type, each `return` needs a value. [E0036](../diagnostics/E0036.md)
+- In a function whose return type is not `unit`, each `return` needs a value. [E0036](../diagnostics/E0036.md)
 - The value of a `return` must have the return type. Where the type is a `T?`, a `T` becomes a `T?`. [E0032](../diagnostics/E0032.md)
-- In a function without a return type, a `return` has no value. [E0037](../diagnostics/E0037.md)
+- In a function that returns `unit`, `return` stands alone or returns a `unit` value. [E0037](../diagnostics/E0037.md)
 - The value must be an expression that has a value, so `return panic("stop")` is an error. [E0043](../diagnostics/E0043.md)
 - A `return` from the first call of `main` ends the program. Another call of `main` returns to its caller ([Functions](functions.md#main)).
 

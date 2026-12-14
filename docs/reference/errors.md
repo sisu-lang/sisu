@@ -61,7 +61,7 @@ fn main() {
 - `-> i64 | bool` is an error, because `bool` does not conform to `Error`. `Result<i64, bool>` is the same error.
 - A generic function that returns `T | E` needs the bound `E: Error`.
 - `string` conforms to `Error`. So `-> i64 | string` is a function that fails with a message.
-- A function that returns no value on success returns `unit | E`. There is no form `fn save(...) | IoError`.
+- A function that returns `unit` on success returns `unit | E`. There is no form `fn save(...) | IoError`.
 
 **Forms that are errors**
 

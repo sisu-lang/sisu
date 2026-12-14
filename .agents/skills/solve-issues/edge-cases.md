@@ -45,11 +45,11 @@ When `make mutation-test` stops at once with more than 300 mutants:
 - A diff that only moves code can have no file that earns a run. Record that in the ledger and omit `--mutation-log` in step 7.5.
 - Use `MUTANTS_MAX=<n>` only when the user asks for all of them.
 
-When the log prints `mutation-test: pass 1 (unit tests) missed N` with `N > 25`:
+When you expect many unit-test misses, start with `make mutation-test LOG=<log> ARGS=--pass1-only` (or `--pass1-only` on `scripts/mutants.sh`) to skip pass 2. When the log prints `mutation-test: pass 1 (unit tests) missed N` with `N > 25`:
 
 1. Stop the run.
 2. Read pass 1's misses from the `MISSED` lines above that line (`grep -a '^MISSED' <log>`).
-3. Add unit tests for the real misses, commit them, and run the mutation test again. Or run `LOG=<same log> scripts/mutants.sh <base> --file <a> ... -- -E <filter>` once. The last line of the new run is the summary for step 7.5.
+3. Add unit tests for the real misses, commit them, and run the mutation test again. Or run `scripts/mutants.sh --log <same log> <base> --file <a> ... -- -E <filter>` once. The last line of the new run is the summary for step 7.5.
 
 ## Pull request body checks
 
