@@ -1753,3 +1753,1245 @@ fn unit_elements_should_bind_an_open_optional_element_type() {
         codes_row(call, &format!("{decls}{call}\n}}"), expected);
     }
 }
+
+/// Declarations shared by the `Some`, `dbg`, and optional-array tables, with `items` before `main`
+/// and `used` inside `main`.
+fn with_some_and_dbg(items: &str, used: &str) -> String {
+    format!(
+        "type UOpt = unit?\ntype Opt<T> = T?\ntype Opt2<T> = Opt<T>\nenum E {{\n    A\n    B\n}}\nenum GBox<T> {{\n    V(T)\n}}\nstruct S {{\n    x: unit?\n}}\nfn g() {{}}\nfn id<T>(x: T) -> T {{ x }}\nfn pick<T>(a: T, b: T) -> T {{ a }}\nfn pair_opt<T>(a: T?, b: T) -> T? {{ a }}\nfn pair_opt_rev<T>(a: T, b: T?) -> T? {{ b }}\nfn pair_opt_two<T>(a: T??, b: T) -> T?? {{ a }}\nfn pair_opt_two_rev<T>(a: T, b: T??) -> T?? {{ b }}\n{items}\nfn main() {{\n    let b = true\n    let c = true\n    let d = true\n    let n = 1\n    let o: unit? = None\n    let e = E.A\n    {used}\n}}"
+    )
+}
+
+/// One row of the `with_some_and_dbg` tables: row name, extra items, statement in `main`, and
+/// wanted reports. Each report is `(code, text)`, at the last start of `text` in the program.
+type SomeDbgRow<'a> = (&'a str, &'a str, &'a str, Vec<(Code, &'a str)>);
+
+/// Checks each row of `rows` in `with_some_and_dbg` and lists every failing row.
+fn some_dbg_rows(rows: &[SomeDbgRow<'_>]) {
+    with_prelude();
+    let mut red = Vec::new();
+    for (row, items, used, wanted) in rows {
+        let src = with_some_and_dbg(items, used);
+        let wanted: Vec<_> = (wanted.iter())
+            .map(|&(code, text)| {
+                let offset = src
+                    .rfind(text)
+                    .expect("each wanted text should appear in its program");
+                (code, line_col(&src, offset), false)
+            })
+            .collect();
+        let Ok(found) = std::panic::catch_unwind(|| reports(&src)) else {
+            red.push(format!("row `{row}`: the checker panicked"));
+            continue;
+        };
+        if found != wanted {
+            red.push(format!("row `{row}`: found {found:?}, wanted {wanted:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every failing `Some` form and context"
+)]
+fn some_of_an_if_without_else_should_report_no_value() {
+    let at_c = || vec![(Code::NoValue, "if c")];
+    let at_d = || vec![(Code::NoValue, "if d")];
+    let at_if_let = || vec![(Code::NoValue, "if let")];
+    let rows: Vec<SomeDbgRow<'_>> = vec![
+        (
+            "typed let",
+            "",
+            "let _y: unit? = Some(if c { g() })",
+            at_c(),
+        ),
+        ("untyped let", "", "let _y = Some(if c { g() })", at_c()),
+        (
+            "typed Option.Some",
+            "",
+            "let _y: unit? = Option.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "untyped Option.Some",
+            "",
+            "let _y = Option.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "typed Option<unit>.Some",
+            "",
+            "let _y: unit? = Option<unit>.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "untyped Option<unit>.Some",
+            "",
+            "let _y = Option<unit>.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "typed closed alias",
+            "",
+            "let _y: unit? = UOpt.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "untyped closed alias",
+            "",
+            "let _y = UOpt.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "typed generic alias",
+            "",
+            "let _y: unit? = Opt.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "untyped generic alias",
+            "",
+            "let _y = Opt.Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "member join with Option.Some",
+            "",
+            "let _a = [Option.Some(if c { if d { g() } } else { g() }), None]",
+            at_d(),
+        ),
+        (
+            "member join with Option<unit>.Some",
+            "",
+            "let _a = [Option<unit>.Some(if c { if d { g() } } else { g() }), None]",
+            at_d(),
+        ),
+        (
+            "member join with closed alias",
+            "",
+            "let _a = [UOpt.Some(if c { if d { g() } } else { g() }), None]",
+            at_d(),
+        ),
+        (
+            "member join with generic alias",
+            "",
+            "let _a = [Opt.Some(if c { if d { g() } } else { g() }), None]",
+            at_d(),
+        ),
+        (
+            "member join direct Some then None",
+            "",
+            "let _a = [Some(if c { g() }), None]",
+            at_c(),
+        ),
+        (
+            "member join None then direct Some",
+            "",
+            "let _a = [None, Some(if c { g() })]",
+            at_c(),
+        ),
+        (
+            "member join nested if in then branch",
+            "",
+            "let _a = [Some(if c { if d { g() } } else { g() }), None]",
+            at_d(),
+        ),
+        (
+            "member join nested if in else branch",
+            "",
+            "let _a = [Some(if c { g() } else { if d { g() } }), None]",
+            at_d(),
+        ),
+        (
+            "member join None before nested Some",
+            "",
+            "let _a = [None, Some(if c { if d { g() } } else { g() })]",
+            at_d(),
+        ),
+        (
+            "singleton array of nested Some",
+            "",
+            "let _a = [Some(if c { if d { g() } } else { g() })]",
+            at_d(),
+        ),
+        (
+            "member join nested Some then Some(g())",
+            "",
+            "let _a = [Some(if c { if d { g() } } else { g() }), Some(g())]",
+            at_d(),
+        ),
+        (
+            "member join Some(g()) then nested Some",
+            "",
+            "let _a = [Some(g()), Some(if c { if d { g() } } else { g() })]",
+            at_d(),
+        ),
+        (
+            "generic pick nested Some then None",
+            "",
+            "let _a = pick(Some(if c { if d { g() } } else { g() }), None)",
+            at_d(),
+        ),
+        (
+            "generic pick None then nested Some",
+            "",
+            "let _a = pick(None, Some(if c { if d { g() } } else { g() }))",
+            at_d(),
+        ),
+        (
+            "nested Some(Some) beside None",
+            "",
+            "let _a = [Some(Some(if c { if d { g() } } else { g() })), None]",
+            at_d(),
+        ),
+        (
+            "nested Some(Some) beside Some(None)",
+            "",
+            "let _a = [Some(Some(if c { if d { g() } } else { g() })), Some(None)]",
+            at_d(),
+        ),
+        (
+            "nested Some(Some) beside Some(Some(g()))",
+            "",
+            "let _a = [Some(Some(if c { if d { g() } } else { g() })), Some(Some(g()))]",
+            at_d(),
+        ),
+        (
+            "member join settled coalesce inside Some",
+            "",
+            "let _a = [Some(if c { o ?? if d { g() } } else { g() }), None]",
+            at_d(),
+        ),
+        (
+            "member join loop inside Some",
+            "",
+            "let _a = [Some(loop { break if c { if d { g() } } else { g() } }), None]",
+            at_d(),
+        ),
+        (
+            "member join dbg inside Some",
+            "",
+            "let _a = [Some(dbg(if c { if d { g() } } else { g() })), None]",
+            at_d(),
+        ),
+        (
+            "member join enum if let inside Some",
+            "",
+            "let _a = [Some(if let E.A = e { if c { g() } } else { g() }), None]",
+            at_c(),
+        ),
+        (
+            "member join optional if let inside Some",
+            "",
+            "let _a = [Some(if let _x = o { if c { g() } } else { g() }), None]",
+            at_c(),
+        ),
+        (
+            "member join match inside Some",
+            "",
+            "let _a = [Some(match n { 1 => if c { g() }; _ => g() }), None]",
+            at_c(),
+        ),
+        (
+            "return Some",
+            "fn f(c: bool) -> unit? { return Some(if c { g() }) }",
+            "let _v = f(c)",
+            at_c(),
+        ),
+        (
+            "left side of coalesce",
+            "",
+            "let _a = Some(if c { g() }) ?? g()",
+            at_c(),
+        ),
+        (
+            "right side of coalesce",
+            "",
+            "let _a = o ?? Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "equality operand",
+            "",
+            "let _a = Some(if c { g() }) == None",
+            at_c(),
+        ),
+        (
+            "struct field",
+            "",
+            "let _a = S(x: Some(if c { g() }))",
+            at_c(),
+        ),
+        (
+            "generic enum payload",
+            "",
+            "let _a = GBox.V(Some(if c { g() }))",
+            at_c(),
+        ),
+        (
+            "match arm",
+            "",
+            "let _a = match n { 1 => Some(if c { g() }); _ => None }",
+            at_c(),
+        ),
+        (
+            "if branch",
+            "",
+            "let _a = if b { Some(if c { g() }) } else { None }",
+            at_c(),
+        ),
+        (
+            "loop break",
+            "",
+            "let _a = loop { break Some(if c { g() }) }",
+            at_c(),
+        ),
+        (
+            "if with never branch",
+            "",
+            "let _a = Some(if c { return })",
+            at_c(),
+        ),
+        ("dropped statement", "", "Some(if c { g() })", at_c()),
+        (
+            "dropped if branch",
+            "",
+            "if b { Some(if c { g() }) }",
+            at_c(),
+        ),
+        (
+            "labeled Some argument",
+            "",
+            "let _a = Some(x: if c { g() })",
+            vec![(Code::LabeledArgument, "x:"), (Code::NoValue, "if c")],
+        ),
+        (
+            "block inside Some",
+            "",
+            "let _a = Some({ if c { g() } })",
+            at_c(),
+        ),
+        (
+            "optional if let inside Some",
+            "",
+            "let _a = Some(if let _x = o { g() })",
+            at_if_let(),
+        ),
+        (
+            "enum if let inside Some",
+            "",
+            "let _a = Some(if let E.A = e { g() })",
+            at_if_let(),
+        ),
+        (
+            "loop break if inside Some",
+            "",
+            "let _a = Some(loop { break if c { g() } })",
+            at_c(),
+        ),
+        (
+            "direct nested Some(Some)",
+            "",
+            "let _a = Some(Some(if c { g() }))",
+            at_c(),
+        ),
+        (
+            "generic pair_opt with Option.Some",
+            "",
+            "let _a = pair_opt(Option.Some(if c { if d { g() } } else { g() }), g())",
+            at_d(),
+        ),
+        (
+            "generic pair_opt_rev with Option.Some",
+            "",
+            "let _a = pair_opt_rev(g(), Option.Some(if c { if d { g() } } else { g() }))",
+            at_d(),
+        ),
+        (
+            "generic pair_opt with generic alias Some",
+            "",
+            "let _a = pair_opt(Opt.Some(if c { if d { g() } } else { g() }), g())",
+            at_d(),
+        ),
+        (
+            "generic pair_opt_rev with generic alias Some",
+            "",
+            "let _a = pair_opt_rev(g(), Opt.Some(if c { if d { g() } } else { g() }))",
+            at_d(),
+        ),
+        (
+            "generic pair_opt with chained alias Some",
+            "",
+            "let _a = pair_opt(Opt2.Some(if c { if d { g() } } else { g() }), g())",
+            at_d(),
+        ),
+        (
+            "generic pair_opt with Option.Some of dbg",
+            "",
+            "let _a = pair_opt(Option.Some(dbg(if c { if d { g() } } else { g() })), g())",
+            at_d(),
+        ),
+        (
+            "generic pair_opt_two with Some of Option.Some",
+            "",
+            "let _a = pair_opt_two(Some(Option.Some(if c { if d { g() } } else { g() })), g())",
+            at_d(),
+        ),
+        (
+            "generic pair_opt_two_rev with Some of Option.Some",
+            "",
+            "let _a = pair_opt_two_rev(g(), Some(Option.Some(if c { if d { g() } } else { g() })))",
+            at_d(),
+        ),
+        (
+            "generic pair_opt_two with Option.Some of Some",
+            "",
+            "let _a = pair_opt_two(Option.Some(Some(if c { if d { g() } } else { g() })), g())",
+            at_d(),
+        ),
+        (
+            "generic pair_opt_two with Some of dbg of Option.Some",
+            "",
+            "let _a = pair_opt_two(Some(dbg(Option.Some(if c { if d { g() } } else { g() }))), g())",
+            at_d(),
+        ),
+    ];
+    some_dbg_rows(&rows);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every failing `dbg` form and context"
+)]
+fn dbg_of_an_if_without_else_should_report_no_value() {
+    let at_c = || vec![(Code::NoValue, "if c")];
+    let at_d = || vec![(Code::NoValue, "if d")];
+    let rows: Vec<SomeDbgRow<'_>> = vec![
+        (
+            "lifted let",
+            "",
+            "let _y: unit? = dbg(if c { g() })",
+            at_c(),
+        ),
+        (
+            "typed Some of dbg",
+            "",
+            "let _y: unit? = Some(dbg(if c { g() }))",
+            at_c(),
+        ),
+        (
+            "untyped Some of dbg",
+            "",
+            "let _y = Some(dbg(if c { g() }))",
+            at_c(),
+        ),
+        (
+            "unit? function tail",
+            "fn f(c: bool) -> unit? { dbg(if c { g() }) }",
+            "let _v = f(c)",
+            at_c(),
+        ),
+        (
+            "return in unit? function",
+            "fn f(c: bool) -> unit? { return dbg(if c { g() }) }",
+            "let _v = f(c)",
+            at_c(),
+        ),
+        (
+            "lifted nested dbg",
+            "",
+            "let _y: unit? = dbg(dbg(if c { g() }))",
+            at_c(),
+        ),
+        (
+            "lifted loop break dbg",
+            "",
+            "let _y: unit? = loop { break dbg(if c { g() }) }",
+            at_c(),
+        ),
+        (
+            "member join id of dbg",
+            "",
+            "let _a = [id(dbg(if c { if d { 1 } } else { g() })), None]",
+            at_d(),
+        ),
+        (
+            "member join id of nested dbg",
+            "",
+            "let _a = [id(dbg(dbg(if c { if d { 1 } } else { g() }))), None]",
+            at_d(),
+        ),
+        (
+            "array of dbg and unit",
+            "",
+            "let _a = [dbg(if c { if d { 1 } } else { g() }), g()]",
+            at_d(),
+        ),
+        (
+            "if branch with dbg",
+            "",
+            "let _a = if b { dbg(if c { if d { 1 } } else { g() }) } else { g() }",
+            at_d(),
+        ),
+        (
+            "match arm with dbg",
+            "",
+            "let _a = match n { 1 => dbg(if c { if d { 1 } } else { g() }); _ => g() }",
+            at_d(),
+        ),
+        (
+            "member join id of block with dbg",
+            "",
+            "let _a = [id({ dbg(if c { if d { 1 } } else { g() }) }), None]",
+            at_d(),
+        ),
+        (
+            "member join id of if with dbg",
+            "",
+            "let _a = [id(if b { dbg(if c { if d { 1 } } else { g() }) } else { g() }), None]",
+            at_d(),
+        ),
+        (
+            "nested array with dbg",
+            "",
+            "let _a = [[dbg(if c { if d { 1 } } else { g() }), g()]]",
+            at_d(),
+        ),
+        (
+            "equality with dbg",
+            "",
+            "let _a = dbg(if c { if d { 1 } } else { g() }) == g()",
+            at_d(),
+        ),
+        (
+            "generic pick with dbg",
+            "",
+            "let _a = pick(dbg(if c { if d { 1 } } else { g() }), g())",
+            at_d(),
+        ),
+    ];
+    some_dbg_rows(&rows);
+}
+
+#[test]
+fn array_of_unit_with_if_without_else_should_lift_to_optional_array() {
+    let rows: Vec<SomeDbgRow<'_>> = vec![
+        (
+            "optional array literal",
+            "",
+            "let _a: [unit]? = [if c { g() }]",
+            vec![],
+        ),
+        (
+            "optional array fill",
+            "",
+            "let _a: [unit]? = [if c { g() }; 2]",
+            vec![],
+        ),
+        (
+            "optional nested array",
+            "",
+            "let _a: [[unit]]? = [[if c { g() }]]",
+            vec![],
+        ),
+        (
+            "array of optional unit array",
+            "",
+            "let _a: [[unit]?] = [[if c { g() }]]",
+            vec![],
+        ),
+        (
+            "member join array literal beside None",
+            "",
+            "let _a = [[if c { g() }], None]",
+            vec![],
+        ),
+        (
+            "member join array fill beside None",
+            "",
+            "let _a = [[if c { g() }; 2], None]",
+            vec![],
+        ),
+    ];
+    some_dbg_rows(&rows);
+}
+
+#[test]
+fn valueless_should_ignore_written_match_with_unit_type() {
+    let src = "fn main() {}";
+    let program = parse_ok(src);
+    let checker = Checker::new(&program, src, "");
+    let span = Span::new(0, 1);
+    let make_match = |made| {
+        let valued_arm = tir::Arm {
+            pattern: tir::Pattern {
+                kind: tir::PatternKind::Wild,
+                span,
+            },
+            bindings: Vec::new(),
+            guard: None,
+            body: tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(tir::Expr::new(
+                    tir::ExprKind::Int(1),
+                    Type::I64,
+                    span,
+                ))),
+                ty: Type::I64,
+            },
+            reachable: true,
+            made: false,
+        };
+        let fallback_arm = tir::Arm {
+            pattern: tir::Pattern {
+                kind: tir::PatternKind::Wild,
+                span,
+            },
+            bindings: Vec::new(),
+            guard: None,
+            body: tir::Block {
+                stmts: Vec::new(),
+                value: None,
+                ty: Type::UNIT,
+            },
+            reachable: true,
+            made,
+        };
+        tir::Expr::new(
+            tir::ExprKind::Match {
+                scrutinee: Box::new(tir::Expr::new(tir::ExprKind::Int(0), Type::I64, span)),
+                temp: tir::LocalId(0),
+                arms: vec![valued_arm, fallback_arm],
+            },
+            Type::UNIT,
+            span,
+        )
+    };
+    assert_eq!(checker.valueless(&make_match(false)), None);
+    assert_eq!(checker.valueless(&make_match(true)), Some((span, true)));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every must-pass `Some` and optional-array control row"
+)]
+fn some_and_array_unit_controls_should_keep_existing_behavior() {
+    let at_c = || vec![(Code::NoValue, "if c")];
+    let at_d = || vec![(Code::NoValue, "if d")];
+    let at_if_let = || vec![(Code::NoValue, "if let")];
+    let rows: Vec<SomeDbgRow<'_>> = vec![
+        (
+            "Some of unit call, unchanged",
+            "",
+            "let _a = Some(g())",
+            vec![],
+        ),
+        (
+            "Some of if with else, unchanged",
+            "",
+            "let _a = Some(if c { g() } else { g() })",
+            vec![],
+        ),
+        (
+            "Some of unit local from if, unchanged",
+            "",
+            "let u = if c { g() }; let _a = Some(u)",
+            vec![],
+        ),
+        (
+            "Some of unit array literal, unchanged",
+            "",
+            "let _a = Some([if c { g() }])",
+            vec![],
+        ),
+        (
+            "Some of unit array fill, unchanged",
+            "",
+            "let _a = Some([if c { g() }; 2])",
+            vec![],
+        ),
+        (
+            "member join Some of unit array beside None, unchanged",
+            "",
+            "let _a = [Some([if c { g() }]), None]",
+            vec![],
+        ),
+        (
+            "member join Some of nested unit array beside None, unchanged",
+            "",
+            "let _a = [Some([if c { if d { g() } } else { g() }]), None]",
+            vec![],
+        ),
+        (
+            "member join Some of unit array fill beside None, unchanged",
+            "",
+            "let _a = [Some([if c { g() }; 2]), None]",
+            vec![],
+        ),
+        (
+            "array of optional unit literal, unchanged",
+            "",
+            "let _a: [unit?] = [if c { g() }]",
+            at_c(),
+        ),
+        (
+            "array of optional unit fill, unchanged",
+            "",
+            "let _a: [unit?] = [if c { g() }; 2]",
+            at_c(),
+        ),
+        (
+            "nested array of optional unit, unchanged",
+            "",
+            "let _a: [[unit?]] = [[if c { g() }]]",
+            at_c(),
+        ),
+        (
+            "optional array of optional unit, unchanged",
+            "",
+            "let _a: [unit?]? = [if c { g() }]",
+            at_c(),
+        ),
+        (
+            "optional array with valued if without else, unchanged",
+            "",
+            "let _a: [unit]? = [if c { 1 }]",
+            at_c(),
+        ),
+        (
+            "optional array with nested valued if without else, unchanged",
+            "",
+            "let _a: [unit]? = [if c { if d { 1 } } else { g() }]",
+            at_d(),
+        ),
+        (
+            "optional array fill with nested valued if without else, unchanged",
+            "",
+            "let _a: [unit]? = [if c { if d { 1 } } else { g() }; 2]",
+            at_d(),
+        ),
+        (
+            "Some of unit if for optional i64, unchanged",
+            "",
+            "let _y: i64? = Some(if c { g() })",
+            at_c(),
+        ),
+        (
+            "nested open array settles to valueless if, unchanged",
+            "",
+            "let _a = [[if c { if d { 1 } } else { g() }], [g()]]",
+            at_d(),
+        ),
+        (
+            "nested open array fill settles to valueless if, unchanged",
+            "",
+            "let _a = [[if c { if d { 1 } } else { g() }; 2], [g(); 2]]",
+            at_d(),
+        ),
+        (
+            "settled array with valueless if branch, unchanged",
+            "",
+            "let _a = [if c { if d { 1 } } else { g() }]",
+            at_d(),
+        ),
+        (
+            "settled array with valueless enum if let branch, unchanged",
+            "",
+            "let _a = [if c { if let E.A = e { 1 } } else { g() }]",
+            at_if_let(),
+        ),
+        (
+            "settled array with valueless optional if let branch, unchanged",
+            "",
+            "let _a = [if c { if let _x = o { 1 } } else { g() }]",
+            at_if_let(),
+        ),
+        (
+            "generic pair_opt with valid Option.Some if-else, unchanged",
+            "",
+            "let _a = pair_opt(Option.Some(if c { g() } else { g() }), g())",
+            vec![],
+        ),
+        (
+            "generic pair_opt with user Some method on unit if, unchanged",
+            "struct W {\n    _n: i64\n    fn Some(self, _x: unit) -> unit? { None }\n}",
+            "let w = W(_n: 0); let _a = pair_opt(w.Some(if c { g() }), g())",
+            vec![],
+        ),
+        (
+            "member join settled generic call inside Some, unchanged",
+            "",
+            "let _a = [Some(id(g())), None]",
+            vec![],
+        ),
+    ];
+    some_dbg_rows(&rows);
+}
+
+#[test]
+fn return_unit_value_should_be_accepted_and_settle_open_locals() {
+    with_prelude();
+    let mut red = Vec::new();
+    for (row, src, wanted) in [
+        (
+            "no return type",
+            "fn g() {}\nfn f() {\n    return g()\n}\nfn main() { f() }",
+            vec![],
+        ),
+        (
+            "explicit unit return",
+            "fn g() {}\nfn f() -> unit {\n    return g()\n}\nfn main() { f() }",
+            vec![],
+        ),
+        (
+            "unit alias return",
+            "type U = unit\nfn g() {}\nfn f() -> U {\n    return g()\n}\nfn main() { f() }",
+            vec![],
+        ),
+        (
+            "main without return type",
+            "fn g() {}\nfn main() {\n    return g()\n}",
+            vec![],
+        ),
+        (
+            "main with unit return",
+            "fn g() {}\nfn main() -> unit {\n    return g()\n}",
+            vec![],
+        ),
+        (
+            "if without else",
+            "fn g() {}\nfn f(c: bool) {\n    return if c { g() }\n}\nfn main() { f(true) }",
+            vec![],
+        ),
+        (
+            "if with else",
+            "fn g() {}\nfn f(c: bool) {\n    return if c { g() } else { g() }\n}\nfn main() { f(true) }",
+            vec![],
+        ),
+        (
+            "open local settled by return then unit annotation",
+            "fn main() {\n    let a = None\n    if let x = a { return x }\n    let _: unit? = a\n}",
+            vec![],
+        ),
+        (
+            "open local settled by unit annotation then return",
+            "fn main() {\n    let a = None\n    let _: unit? = a\n    if let x = a { return x }\n}",
+            vec![],
+        ),
+        (
+            "open local settled by return disagrees with i64 annotation",
+            "fn main() {\n    let a = None\n    if let x = a { return x }\n    let _: i64? = a\n}",
+            vec![(Code::Mismatch, (4, 19), vec![(3, 27)])],
+        ),
+        (
+            "open local settled by return fails waiting bound",
+            "interface Show {\n    fn show(self)\n}\nfn need_show<T: Show>(_x: T?) {}\nfn main() {\n    let a = None\n    need_show(a)\n    if let x = a { return x }\n}",
+            vec![(Code::NotConform, (7, 5), vec![(4, 17)])],
+        ),
+        (
+            "failed unit call does not cascade E0037",
+            "fn g(x: i64) {}\nfn f() {\n    return g(\"bad\")\n}\nfn main() {}",
+            vec![(Code::Mismatch, (3, 14), vec![(1, 9)])],
+        ),
+    ] {
+        let got = found(src);
+        if got != wanted {
+            red.push(format!("row `{row}`: found {got:?}, wanted {wanted:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn return_unit_value_controls_should_keep_existing_diagnostics() {
+    with_prelude();
+    fix_rows(&[FixRow {
+        id: "settled i64 open local offers i64 fix, unchanged",
+        src: "fn f() { let a = None; let _: i64? = a; if let x = a { return x } }\nfn main() {}"
+            .to_owned(),
+        reports: vec![
+            Report::new(Code::UnexpectedReturnValue, ("return ", "x"))
+                .secondary(&[("fn ", "f")])
+                .fix(false, 1, ("f() {", "f() -> i64 {")),
+        ],
+    }]);
+    let mut red = Vec::new();
+    for (row, src, wanted) in [
+        (
+            "failed non-unit call keeps E0032 and E0037, unchanged",
+            "fn h(x: i64) -> i64 { x }\nfn f() {\n    return h(\"bad\")\n}\nfn main() {}",
+            vec![
+                (Code::UnexpectedReturnValue, (3, 12), vec![(2, 4)]),
+                (Code::Mismatch, (3, 14), vec![(1, 9)]),
+            ],
+        ),
+        (
+            "valueless if in return stays E0043, unchanged",
+            "fn f(c: bool) {\n    return if c { 1 }\n}\nfn main() { f(true) }",
+            vec![(Code::NoValue, (2, 12), vec![])],
+        ),
+        (
+            "return panic stays E0043, unchanged",
+            "fn f() {\n    return panic(\"stop\")\n}\nfn main() { f() }",
+            vec![(Code::NoValue, (2, 12), vec![])],
+        ),
+        (
+            "bare return in main with unit return, unchanged",
+            "fn main() -> unit {\n    return\n}",
+            vec![],
+        ),
+        (
+            "bare return in unit alias function, unchanged",
+            "type U = unit\nfn f() -> U {\n    return\n}\nfn main() { f() }",
+            vec![],
+        ),
+        (
+            "main with unit return, unchanged",
+            "fn main() -> unit {}",
+            vec![],
+        ),
+        (
+            "main with unit alias return, unchanged",
+            "type U = unit\nfn main() -> U {}",
+            vec![],
+        ),
+    ] {
+        let got = found(src);
+        if got != wanted {
+            red.push(format!("row `{row}`: found {got:?}, wanted {wanted:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn wrapped_arg_should_match_only_dbg_and_untyped_option_some() {
+    // GIVEN calls to `dbg`, `Some`, `Option.Some`, alias `Opt.Some`, and non-matching calls
+    let src = "\
+type Opt<T> = T?
+fn main() {
+    let _a = dbg(1)
+    let _b = Some(1)
+    let _c = Option.Some(1)
+    let _d = Opt.Some(1)
+    let _e = Option.Some<i64>(1)
+    let _f = Option.other(1)
+    let _g = w.Some(1)
+    let _h = Option<i64>.Some(1)
+    let _i = foo(1)
+}
+";
+    let program = parse_ok(src);
+    let prelude = prelude_program(PRELUDE_SOURCE);
+    let mut checker = Checker::new(&program, src, &prelude.text);
+    let option =
+        |item: &&ast::Item| matches!(item, ast::Item::Enum(e) if e.name.name == Symbol::OPTION);
+    let items: Vec<&ast::Item> = program
+        .items
+        .iter()
+        .chain(prelude.program.items.iter().filter(|item| !option(item)))
+        .collect();
+    drop(checker.declare_items(&items, program.items.len(), &program.broken));
+    let main_fn = program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ast::Item::Function(f) if f.name.name.as_str() == "main" => Some(f),
+            _ => None,
+        })
+        .expect("main function should exist");
+    let exprs: Vec<&ast::Expr> = main_fn
+        .body
+        .stmts
+        .iter()
+        .map(|stmt| match &stmt.kind {
+            ast::StmtKind::Let { init, .. } => init,
+            other => panic!("expected let statement, got {other:?}"),
+        })
+        .collect();
+    // WHEN `wrapped_arg` inspects each expression
+    let got: Vec<bool> = exprs
+        .iter()
+        .map(|e| checker.wrapped_arg(e).is_some())
+        .collect();
+    // THEN only `dbg`, `Some`, `Option.Some`, and untyped `Opt.Some` match
+    assert_eq!(
+        got,
+        vec![true, true, true, true, false, false, false, false, false]
+    );
+}
+
+#[test]
+fn array_branches_should_descend_into_settled_array_and_optional_unit_joins() {
+    // GIVEN an array whose settled `if`/`else` element has type `[unit]` holding a valueless `if`
+    let src = "\
+fn g() {}
+fn main() {
+    let c = true
+    let b = true
+    let d = true
+    let _a = [if c { [if b { if d { 1 } } else { g() }] } else { [g()] }]
+}
+";
+    // WHEN checked
+    let (_, ds) = checked(src);
+    // THEN `array_branches` enters the `[unit]` branch join so `without_value` reports E0043
+    assert_eq!(
+        errors(src, &ds),
+        vec![(Code::NoValue, (6, 30))],
+        "settled `[unit]` branch join should keep `NeedsWalk`"
+    );
+
+    // GIVEN a settled `If` of type `unit?` wrapping a valueless no-`else` `If`
+    let empty = "fn main() {}";
+    let program = parse_ok(empty);
+    let checker = Checker::new(&program, empty, "");
+    let span = Span::new(0, 1);
+    let valueless_if = tir::Expr::new(
+        tir::ExprKind::If {
+            cond: Box::new(tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span)),
+            then_block: tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(tir::Expr::new(
+                    tir::ExprKind::Int(1),
+                    Type::I64,
+                    span,
+                ))),
+                ty: Type::I64,
+            },
+            else_block: None,
+        },
+        Type::UNIT,
+        span,
+    );
+    let opt_unit = Type::optional(Type::UNIT);
+    let joined = tir::Expr::new(
+        tir::ExprKind::If {
+            cond: Box::new(tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span)),
+            then_block: tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(tir::Expr::new(
+                    tir::ExprKind::Wrap(Box::new(valueless_if)),
+                    opt_unit,
+                    span,
+                ))),
+                ty: opt_unit,
+            },
+            else_block: Some(tir::Block {
+                stmts: Vec::new(),
+                value: Some(Box::new(tir::Expr::new(
+                    tir::ExprKind::None,
+                    opt_unit,
+                    span,
+                ))),
+                ty: opt_unit,
+            }),
+        },
+        opt_unit,
+        span,
+    );
+    // WHEN `array_branches` classifies the settled `unit?` join
+    let status = expr::array_branches(&joined, &checker.table, &FxHashMap::default());
+    // THEN it returns `NeedsWalk`, not `Clean`
+    assert!(status == expr::ArrayBranches::NeedsWalk);
+}
+
+#[test]
+fn own_join_should_descend_into_blocks_and_wrapped_args() {
+    // GIVEN block and `Option.Some` expressions wrapping an `if`/`else`
+    let src = "\
+fn main() {
+    let _a = { if true { 1 } else { 2 } }
+    let _b = Option.Some({ if true { 1 } else { 2 } })
+}
+";
+    let program = parse_ok(src);
+    let checker = Checker::new(&program, src, "");
+    let main_fn = program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ast::Item::Function(f) if f.name.name.as_str() == "main" => Some(f),
+            _ => None,
+        })
+        .expect("main function should exist");
+    let exprs: Vec<&ast::Expr> = main_fn
+        .body
+        .stmts
+        .iter()
+        .map(|stmt| match &stmt.kind {
+            ast::StmtKind::Let { init, .. } => init,
+            other => panic!("expected let statement, got {other:?}"),
+        })
+        .collect();
+    // WHEN `own_join` inspects each expression
+    // THEN both descend through the block and wrapper to `JoinForm::If`
+    assert!(matches!(
+        checker.own_join(exprs[0]),
+        Some((join::JoinForm::If, _))
+    ));
+    assert!(matches!(
+        checker.own_join(exprs[1]),
+        Some((join::JoinForm::If, _))
+    ));
+}
+
+#[test]
+fn settled_loop_break_should_report_no_value_in_valued_and_some_contexts() {
+    let at_d = || vec![(Code::NoValue, "if d")];
+    let rows: Vec<SomeDbgRow<'_>> = vec![
+        (
+            "return loop with valueless if branch",
+            "",
+            "return loop { break if c { if d { 1 } } else { g() } }",
+            at_d(),
+        ),
+        (
+            "let loop with valueless if branch",
+            "",
+            "let _x = loop { break if c { if d { 1 } } else { g() } }",
+            at_d(),
+        ),
+        (
+            "let loop with second break valueless if branch",
+            "",
+            "let _x = loop { if c { break g() } else { break if c { if d { 1 } } else { g() } } }",
+            at_d(),
+        ),
+        (
+            "array loop first with valueless if branch",
+            "",
+            "let _x = [loop { break if c { if d { 1 } } else { g() } }, g()]",
+            at_d(),
+        ),
+        (
+            "array loop second with valueless if branch",
+            "",
+            "let _x = [g(), loop { break if c { if d { 1 } } else { g() } }]",
+            at_d(),
+        ),
+        (
+            "Some loop with valueless if branch",
+            "",
+            "let _x = Some(loop { break if c { if d { 1 } } else { g() } })",
+            at_d(),
+        ),
+        (
+            "generic id loop with valueless if branch",
+            "",
+            "let _x = id(loop { break if c { if d { 1 } } else { g() } })",
+            at_d(),
+        ),
+        (
+            "array bare break loop with valueless if branch",
+            "",
+            "let _x = [loop { if c { break if c { if d { 1 } } else { g() } }; break }, g()]",
+            at_d(),
+        ),
+        (
+            "Some deferred loop with unit if without else",
+            "",
+            "let _x = Some(loop { break if c { if d { g() } } else { g() } })",
+            at_d(),
+        ),
+        (
+            "Option.Some deferred loop with unit if without else",
+            "",
+            "let _x = Option.Some(loop { break if c { if d { g() } } else { g() } })",
+            at_d(),
+        ),
+        (
+            "Opt.Some deferred loop with unit if without else",
+            "",
+            "let _x = Opt.Some(loop { break if c { if d { g() } } else { g() } })",
+            at_d(),
+        ),
+        (
+            "Some dbg deferred loop with unit if without else",
+            "",
+            "let _x = Some(dbg(loop { break if c { if d { g() } } else { g() } }))",
+            at_d(),
+        ),
+        (
+            "Some nested deferred loop with unit if without else",
+            "",
+            "let _x = Some(loop { break loop { break if c { if d { g() } } else { g() } } })",
+            at_d(),
+        ),
+        (
+            "Some deferred loop first break with unit if without else",
+            "",
+            "let _x = Some(loop { if c { break if c { if d { g() } } else { g() } } else { break g() } })",
+            at_d(),
+        ),
+        (
+            "Some deferred loop second break with unit if without else",
+            "",
+            "let _x = Some(loop { if c { break g() } else { break if c { if d { g() } } else { g() } } })",
+            at_d(),
+        ),
+        (
+            "return print Some to_string deferred loop with unit if without else",
+            "",
+            "return print(Some(loop { break if c { if d { g() } } else { g() } }).to_string())",
+            at_d(),
+        ),
+    ];
+    some_dbg_rows(&rows);
+}
+
+#[test]
+fn settled_loop_break_controls_should_keep_existing_behavior() {
+    let rows: Vec<SomeDbgRow<'_>> = vec![
+        (
+            "return loop with unit if without else, unchanged",
+            "",
+            "return loop { break if c { if d { g() } } else { g() } }",
+            vec![],
+        ),
+        (
+            "dropped loop statement with valueless if branch, unchanged",
+            "",
+            "loop { break if c { if d { 1 } } else { g() } }",
+            vec![],
+        ),
+        (
+            "dropped join loop with valueless if branch, unchanged",
+            "",
+            "if c { loop { break if c { if d { 1 } } else { g() } } } else { g() }",
+            vec![],
+        ),
+        (
+            "let loop with unit if without else, unchanged",
+            "",
+            "let _x = loop { break if c { if d { g() } } else { g() } }",
+            vec![],
+        ),
+        (
+            "Some loop breaking unit array with if without else, unchanged",
+            "",
+            "let _x = Some(loop { break [if d { g() }] })",
+            vec![],
+        ),
+    ];
+    some_dbg_rows(&rows);
+}

@@ -1,7 +1,7 @@
 //! Array expressions: literals and their element join, `[v; n]`, indexing and methods.
 
 use super::branch::branch_expectation;
-use super::expr::{branch_free, no_member_suggested, path, read_jump, typed};
+use super::expr::{array_branches, no_member_suggested, path, read_jump, typed};
 use super::generic::{mismatch_poison, mismatched};
 use super::infer::Kind;
 use super::join::{Heading, JoinForm};
@@ -105,10 +105,9 @@ impl Checker<'_> {
             Ok(element) => {
                 let rejected = checked.iter().any(mismatched);
                 let array = self.array(span, element, checked, rejected);
-                if let Ok(e) = &array
-                    && branch_free(e, &self.body.branch_free)
-                {
-                    self.body.branch_free.insert(span);
+                if let Ok(e) = &array {
+                    let status = array_branches(e, &self.table, &self.body.array_branches);
+                    self.body.array_branches.insert(span, status);
                 }
                 array
             }
@@ -292,10 +291,9 @@ impl Checker<'_> {
                     let (value, len) = pair(operands);
                     tir::ExprKind::ArrayFill { value, len }
                 });
-                // As for an array literal: the walk of `without_value` does not enter it again.
-                if branch_free(&fill, &self.body.branch_free) {
-                    self.body.branch_free.insert(span);
-                }
+                // As for an array literal: `without_value` skips `Clean` and `Open` arrays.
+                let status = array_branches(&fill, &self.table, &self.body.array_branches);
+                self.body.array_branches.insert(span, status);
                 Ok(fill)
             }
             (checked, len, ty) => {

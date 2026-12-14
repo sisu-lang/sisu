@@ -1,4 +1,4 @@
-error[E0037]: this function returns no value
+error[E0037]: this function returns `unit`
  --> E0037.sisu:2:12
   |
 1 | fn show() {

@@ -46,7 +46,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0034](E0034.md) | error | name defined twice |
 | [E0035](E0035.md) | error | `for` over something that is not an array or a range |
 | [E0036](E0036.md) | error | `return` without a value |
-| [E0037](E0037.md) | error | `return` with a value in a function that returns none |
+| [E0037](E0037.md) | error | `return` with a non-`unit` value in a `unit` function |
 | [E0038](E0038.md) | error | `break` or `continue` outside a loop |
 | [E0039](E0039.md) | error | parameter name used twice |
 | [E0040](E0040.md) | error | integer literal too large for `u8` |

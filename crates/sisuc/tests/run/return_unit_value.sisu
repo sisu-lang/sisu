@@ -1,0 +1,59 @@
+// GIVEN functions that return `unit` with `return` of `unit` values across effects, branches and generics
+// WHEN the program runs
+// THEN each `return` runs its effects, stores `mut` changes, frees owned values and prints each line
+fn log(s: string) {
+    print(s)
+}
+
+fn f() {
+    return log("f")
+}
+
+fn h() -> unit {
+    return log("h")
+}
+
+fn k(c: bool) {
+    return if c { log("k") }
+}
+
+fn m(mut x: i64, early: bool) {
+    let owned = ["{x}"]
+    x = 7
+    if early {
+        return log("owned")
+    }
+    print(owned[0])
+}
+
+interface Has<U> {
+    type Item: Display
+}
+
+struct Boxed: Has<i64?> {
+    type Item = string
+}
+
+fn show<T: Has<U>, U>(_a: T, _b: U, c: T.Item) {
+    print(c)
+}
+
+fn held(early: bool) {
+    let n = None
+    if early {
+        return show(Boxed(), n, "held")
+    }
+    let _: i64? = n
+}
+
+fn main() {
+    let mut v = 1
+    f()                 // f
+    h()                 // h
+    k(true)             // k
+    k(false)
+    m(mut v, true)      // owned
+    print(v)            // 7
+    held(true)          // held
+    return log("end")   // end
+}

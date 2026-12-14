@@ -418,9 +418,6 @@ impl Checker<'_> {
         let mut by_span: Option<FxHashMap<Span, usize>> = None;
         for record in records {
             let resolved = table.default_open(record.owner.ty);
-            if resolved.holds_infer() {
-                continue;
-            }
             let Some(ty_str) = self.whole_type_name(resolved) else {
                 continue;
             };
