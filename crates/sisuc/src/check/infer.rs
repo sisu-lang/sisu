@@ -63,7 +63,7 @@ thread_local! {
     pub(super) static UNIFY_ASSOC_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The waiter edges inserted or inspected by deferred `Assoc` wakeups.
     pub(super) static UNIFY_WAKE_STEPS: Cell<usize> = const { Cell::new(0) };
-    /// The distinct types walked by `flush_pending_literal_origins`.
+    /// The radix-sort element passes and distinct types walked by `flush_pending_literal_origins`.
     pub(super) static LITERAL_ORIGIN_FLUSH_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -1901,7 +1901,7 @@ impl Table {
                 .or_insert(origin);
         }
         let mut work: Vec<(Type, LiteralOrigin)> = earliest.into_iter().collect();
-        work.sort_by_key(|&(_, origin)| origin.span.start());
+        sort_work_by_origin_start(&mut work);
         let mut visited: FxHashSet<Type> = FxHashSet::default();
         let mut stack: Vec<Type> = Vec::new();
         for (ty, origin) in work {
@@ -1917,33 +1917,15 @@ impl Table {
                     self.record(Undo::PendingLiteralOrigin { local: true });
                     continue;
                 }
-                match cur.kind() {
-                    TypeKind::Infer(id) => {
-                        let root = self.find(id.0);
-                        if self.set_literal_origin(root, origin)
-                            && let Some(bound) = self.sets.root(root).bound
-                        {
-                            stack.push(bound);
-                        }
+                if let TypeKind::Infer(id) = cur.kind() {
+                    let root = self.find(id.0);
+                    if self.set_literal_origin(root, origin)
+                        && let Some(bound) = self.sets.root(root).bound
+                    {
+                        stack.push(bound);
                     }
-                    TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
-                    TypeKind::Class(_, args)
-                    | TypeKind::Struct(_, args)
-                    | TypeKind::Enum(_, args)
-                    | TypeKind::Any(_, args) => stack.extend(args.get()),
-                    TypeKind::Assoc(base, _, args, _) => {
-                        stack.push(base);
-                        stack.extend(args.get());
-                    }
-                    TypeKind::I64
-                    | TypeKind::U8
-                    | TypeKind::F64
-                    | TypeKind::Bool
-                    | TypeKind::Char
-                    | TypeKind::String
-                    | TypeKind::Unit
-                    | TypeKind::Never
-                    | TypeKind::Param(..) => {}
+                } else {
+                    for_each_open_child(cur, |child| stack.push(child));
                 }
             }
         }
@@ -3704,6 +3686,35 @@ pub(super) fn dedup_unsettled(unsettled: &mut Vec<Unsettled>) {
     }
     unsettled.sort_by_key(|u| (u.origin.start(), u.origin.end()));
     unsettled.dedup_by_key(|u| u.origin);
+}
+
+/// Sorts `work` in ascending `origin.span.start()` order in linear time with a 4-pass
+/// byte radix sort so `flush_pending_literal_origins` stays O(n).
+fn sort_work_by_origin_start(work: &mut Vec<(Type, LiteralOrigin)>) {
+    if work.len() <= 1 {
+        return;
+    }
+    let mut scratch = vec![work[0]; work.len()];
+    for pass in 0..4 {
+        let mut counts = [0usize; 256];
+        for &(_, origin) in work.iter() {
+            counts[usize::from(origin.span.start().to_le_bytes()[pass])] += 1;
+            #[cfg(test)]
+            LITERAL_ORIGIN_FLUSH_STEPS.set(LITERAL_ORIGIN_FLUSH_STEPS.get() + 1);
+        }
+        let mut sum = 0usize;
+        for count in &mut counts {
+            let c = *count;
+            *count = sum;
+            sum += c;
+        }
+        for &item in work.iter() {
+            let bucket = usize::from(item.1.span.start().to_le_bytes()[pass]);
+            scratch[counts[bucket]] = item;
+            counts[bucket] += 1;
+        }
+        std::mem::swap(work, &mut scratch);
+    }
 }
 
 /// A checked result whose types the write-back puts in place: each open `Int` is `i64`, and each
@@ -9176,6 +9187,111 @@ mod tests {
                 assert!(steps >= n);
                 steps
             },
+        );
+
+        // 6. Distinct pending origins in independent blocks stay linear in `n`.
+        let measure_distinct = |n: usize| {
+            let mut src = String::from("fn main() {\n");
+            for _ in 0..n {
+                src.push_str("    let _ = { let mut a = []; a.push(None) }\n");
+            }
+            src.push_str("}\n");
+            let steps = measure(&src, n);
+            assert!(steps >= n);
+            steps
+        };
+        crate::mir::tests::assert_near_linear_for_at(
+            "distinct pending origins: ",
+            32,
+            measure_distinct,
+        );
+        let s32 = measure_distinct(32);
+        let s256 = measure_distinct(256);
+        assert!(
+            s256 <= 9 * s32,
+            "8x more distinct pending origins took {s256} steps vs {s32}, over 9x"
+        );
+    }
+
+    #[test]
+    fn sort_work_by_origin_start_should_order_all_u32_bytes_in_linear_time() {
+        let entry = |id: u32, start: u32, literal: Literal| {
+            (
+                Type::intern(TypeKind::Infer(InferId(id))),
+                LiteralOrigin {
+                    span: Span::new(start as usize, start as usize),
+                    literal,
+                },
+            )
+        };
+
+        // Empty and single-entry vectors skip sorting with zero ticks.
+        LITERAL_ORIGIN_FLUSH_STEPS.set(0);
+        let mut empty: Vec<(Type, LiteralOrigin)> = Vec::new();
+        sort_work_by_origin_start(&mut empty);
+        assert_eq!(empty, []);
+        assert_eq!(LITERAL_ORIGIN_FLUSH_STEPS.get(), 0);
+
+        let single_item = entry(0, 42, Literal::EmptyArray);
+        let mut single = vec![single_item];
+        sort_work_by_origin_start(&mut single);
+        assert_eq!(single, [single_item]);
+        assert_eq!(LITERAL_ORIGIN_FLUSH_STEPS.get(), 0);
+
+        // Pairs differing in each u32 byte, cross-byte inversions, and a sign-bit crossing pair.
+        let mut pairs = vec![
+            entry(1, 0x0000_0002, Literal::EmptyArray),
+            entry(2, 0x0000_0001, Literal::None),
+            entry(3, 0x0000_0200, Literal::EmptyArray),
+            entry(4, 0x0000_0100, Literal::None),
+            entry(5, 0x0002_0000, Literal::EmptyArray),
+            entry(6, 0x0001_0000, Literal::None),
+            entry(7, 0x0200_0000, Literal::EmptyArray),
+            entry(8, 0x0100_0000, Literal::None),
+            entry(9, 0x0000_0201, Literal::EmptyArray),
+            entry(10, 0x0000_0102, Literal::None),
+            entry(11, 0x0201_0000, Literal::EmptyArray),
+            entry(12, 0x0102_0000, Literal::None),
+            entry(13, 0xC000_0000, Literal::EmptyArray),
+            entry(14, 0x7FFF_FFFF, Literal::None),
+            // Equal-key entries keep their original order with distinct types.
+            entry(15, 0x0001_0000, Literal::EmptyArray),
+            entry(16, 0x0001_0000, Literal::None),
+        ];
+        let mut expected_pairs = pairs.clone();
+        expected_pairs.sort_by_key(|&(_, o)| o.span.start());
+        sort_work_by_origin_start(&mut pairs);
+        assert_eq!(pairs, expected_pairs);
+
+        // Bit-reversed offsets exercise all four bytes and stay linear in `n`.
+        let measure_sort = |n: usize| {
+            let mut work: Vec<(Type, LiteralOrigin)> = (0..n)
+                .map(|i| {
+                    let id = u32::try_from(i).expect("small test index should fit in u32");
+                    let start = id.reverse_bits() >> 1;
+                    let lit = if i % 2 == 0 {
+                        Literal::EmptyArray
+                    } else {
+                        Literal::None
+                    };
+                    entry(id, start, lit)
+                })
+                .collect();
+            let mut expected = work.clone();
+            expected.sort_by_key(|&(_, o)| o.span.start());
+            LITERAL_ORIGIN_FLUSH_STEPS.set(0);
+            sort_work_by_origin_start(&mut work);
+            assert_eq!(work, expected);
+            let steps = LITERAL_ORIGIN_FLUSH_STEPS.get();
+            assert!(steps >= n);
+            steps
+        };
+        crate::mir::tests::assert_near_linear_for_at("radix sort work: ", 32, measure_sort);
+        let s32 = measure_sort(32);
+        let s1024 = measure_sort(1024);
+        assert!(
+            s1024 <= 35 * s32,
+            "32x larger work list took {s1024} steps vs {s32}, over 35x"
         );
     }
 }
