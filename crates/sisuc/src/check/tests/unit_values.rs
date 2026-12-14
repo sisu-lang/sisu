@@ -1758,7 +1758,7 @@ fn unit_elements_should_bind_an_open_optional_element_type() {
 /// and `used` inside `main`.
 fn with_some_and_dbg(items: &str, used: &str) -> String {
     format!(
-        "type UOpt = unit?\ntype Opt<T> = T?\nenum E {{\n    A\n    B\n}}\nenum GBox<T> {{\n    V(T)\n}}\nstruct S {{\n    x: unit?\n}}\nfn g() {{}}\nfn id<T>(x: T) -> T {{ x }}\nfn pick<T>(a: T, b: T) -> T {{ a }}\n{items}\nfn main() {{\n    let b = true\n    let c = true\n    let d = true\n    let n = 1\n    let o: unit? = None\n    let e = E.A\n    {used}\n}}"
+        "type UOpt = unit?\ntype Opt<T> = T?\ntype Opt2<T> = Opt<T>\nenum E {{\n    A\n    B\n}}\nenum GBox<T> {{\n    V(T)\n}}\nstruct S {{\n    x: unit?\n}}\nfn g() {{}}\nfn id<T>(x: T) -> T {{ x }}\nfn pick<T>(a: T, b: T) -> T {{ a }}\nfn pair_opt<T>(a: T?, b: T) -> T? {{ a }}\nfn pair_opt_rev<T>(a: T, b: T?) -> T? {{ b }}\nfn pair_opt_two<T>(a: T??, b: T) -> T?? {{ a }}\nfn pair_opt_two_rev<T>(a: T, b: T??) -> T?? {{ b }}\n{items}\nfn main() {{\n    let b = true\n    let c = true\n    let d = true\n    let n = 1\n    let o: unit? = None\n    let e = E.A\n    {used}\n}}"
     )
 }
 
@@ -2101,6 +2101,66 @@ fn some_of_an_if_without_else_should_report_no_value() {
             "",
             "let _a = Some(Some(if c { g() }))",
             at_c(),
+        ),
+        (
+            "generic pair_opt with Option.Some",
+            "",
+            "let _a = pair_opt(Option.Some(if c { if d { g() } } else { g() }), g())",
+            at_d(),
+        ),
+        (
+            "generic pair_opt_rev with Option.Some",
+            "",
+            "let _a = pair_opt_rev(g(), Option.Some(if c { if d { g() } } else { g() }))",
+            at_d(),
+        ),
+        (
+            "generic pair_opt with generic alias Some",
+            "",
+            "let _a = pair_opt(Opt.Some(if c { if d { g() } } else { g() }), g())",
+            at_d(),
+        ),
+        (
+            "generic pair_opt_rev with generic alias Some",
+            "",
+            "let _a = pair_opt_rev(g(), Opt.Some(if c { if d { g() } } else { g() }))",
+            at_d(),
+        ),
+        (
+            "generic pair_opt with chained alias Some",
+            "",
+            "let _a = pair_opt(Opt2.Some(if c { if d { g() } } else { g() }), g())",
+            at_d(),
+        ),
+        (
+            "generic pair_opt with Option.Some of dbg",
+            "",
+            "let _a = pair_opt(Option.Some(dbg(if c { if d { g() } } else { g() })), g())",
+            at_d(),
+        ),
+        (
+            "generic pair_opt_two with Some of Option.Some",
+            "",
+            "let _a = pair_opt_two(Some(Option.Some(if c { if d { g() } } else { g() })), g())",
+            at_d(),
+        ),
+        (
+            "generic pair_opt_two_rev with Some of Option.Some",
+            "",
+            "let _a = pair_opt_two_rev(g(), Some(Option.Some(if c { if d { g() } } else { g() })))",
+            at_d(),
+        ),
+        (
+            "generic pair_opt_two with Option.Some of Some",
+            "",
+            "let _a = pair_opt_two(Option.Some(Some(if c { if d { g() } } else { g() })), g())",
+            at_d(),
+        ),
+        (
+            "generic pair_opt_two with Some of dbg of Option.Some",
+            "",
+            "let _a = pair_opt_two(Some(dbg(Option.Some(if c { if d { g() } } else { g() }))), g())",
+            at_d(),
         ),
     ];
     some_dbg_rows(&rows);

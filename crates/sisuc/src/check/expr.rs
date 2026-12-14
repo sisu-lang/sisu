@@ -1399,6 +1399,8 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
 /// `without_value` walks, whatever their types are. An array literal or array fill in `known`
 /// holds none, so the walk of a nested array reads each layer once.
 pub(super) fn branch_free(e: &tir::Expr, known: &FxHashSet<Span>) -> bool {
+    #[cfg(test)]
+    super::BRANCH_FREE_STEPS.set(super::BRANCH_FREE_STEPS.get() + 1);
     match &e.kind {
         tir::ExprKind::ArrayLit(elements) => {
             known.contains(&e.span) || elements.iter().all(|element| branch_free(element, known))

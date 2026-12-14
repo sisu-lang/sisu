@@ -1277,22 +1277,23 @@ fn nested_array_literal_should_cost_linear_value_walk_steps() {
 }
 
 /// The expressions that `without_value` visits when `src` is checked cleanly.
-fn value_walk_steps(row: &str, n: usize, src: &str) -> usize {
+fn value_walk_steps(row: &str, n: usize, src: &str) -> (usize, usize) {
     VALUE_WALK_STEPS.set(0);
+    BRANCH_FREE_STEPS.set(0);
     let (_, ds) = checked_with(PRELUDE_SOURCE, src);
     assert!(errors(src, &ds).is_empty(), "row `{row}` at depth {n}");
-    VALUE_WALK_STEPS.get()
+    (VALUE_WALK_STEPS.get(), BRANCH_FREE_STEPS.get())
 }
 
 #[test]
 fn nested_some_and_dbg_should_cost_linear_value_walk_steps() {
     type DepthSource = fn(usize) -> String;
-    let rows: [(&str, DepthSource); 6] = [
-        ("nested Some", |n| {
+    let rows: [(&str, bool, DepthSource); 10] = [
+        ("nested Some", false, |n| {
             let expr = format!("{}g(){}", "Some(".repeat(n), ")".repeat(n));
             format!("fn g() {{}}\nfn main() {{\n    let _a = {expr}\n}}\n")
         }),
-        ("member join nested Some", |n| {
+        ("member join nested Some", true, |n| {
             let expr = format!(
                 "{}if c {{ g() }} else {{ g() }}{}",
                 "Some(".repeat(n),
@@ -1302,27 +1303,77 @@ fn nested_some_and_dbg_should_cost_linear_value_walk_steps() {
                 "fn g() {{}}\nfn main() {{\n    let c = true\n    let _a = [{expr}, None]\n}}\n"
             )
         }),
-        ("plain dbg", |n| {
+        ("plain dbg", false, |n| {
             let expr = format!("{}g(){}", "dbg(".repeat(n), ")".repeat(n));
             format!("fn g() {{}}\nfn main() {{\n    let _a = {expr}\n}}\n")
         }),
-        ("alternating dbg and block", |n| {
+        ("alternating dbg and block", false, |n| {
             let expr = format!("{}g(){}", "dbg({ ".repeat(n), " })".repeat(n));
             format!("fn g() {{}}\nfn main() {{\n    let _a = {expr}\n}}\n")
         }),
-        ("lifted dbg", |n| {
+        ("lifted dbg", false, |n| {
             let expr = format!("{}g(){}", "dbg(".repeat(n), ")".repeat(n));
             format!("fn g() {{}}\nfn main() {{\n    let _y: unit? = {expr}\n}}\n")
         }),
-        ("nested array of dbg", |n| {
+        ("nested array of dbg", true, |n| {
             let expr = format!("{}dbg(g()){}", "[".repeat(n), "]".repeat(n));
             format!("fn g() {{}}\nfn main() {{\n    let _a = {expr}\n}}\n")
         }),
+        ("nested array of dbg with no-else if", true, |n| {
+            let expr = format!("{}dbg(if c {{ g() }}){}", "[".repeat(n), "]".repeat(n));
+            format!("fn g() {{}}\nfn main() {{\n    let c = true\n    let _a = {expr}\n}}\n")
+        }),
+        ("nested array fill of dbg with no-else if", true, |n| {
+            let expr = format!("{}dbg(if c {{ g() }}){}", "[".repeat(n), "; 2]".repeat(n));
+            format!("fn g() {{}}\nfn main() {{\n    let c = true\n    let _a = {expr}\n}}\n")
+        }),
+        ("nested array of open if-else", true, |n| {
+            let expr = format!(
+                "{}if c {{ g() }} else {{ g() }}{}",
+                "[".repeat(n),
+                "]".repeat(n)
+            );
+            format!("fn g() {{}}\nfn main() {{\n    let c = true\n    let _a = {expr}\n}}\n")
+        }),
+        ("nested array fill of open if-else", true, |n| {
+            let expr = format!(
+                "{}[[if c {{ g() }} else {{ g() }}]]{}",
+                "[".repeat(n),
+                "; 2]".repeat(n)
+            );
+            format!("fn g() {{}}\nfn main() {{\n    let c = true\n    let _a = {expr}\n}}\n")
+        }),
     ];
-    for (row, build) in rows {
+    let mut red = Vec::new();
+    let mut check = |label: String, counts: [usize; 3]| {
+        if let Err(err) = std::panic::catch_unwind(|| {
+            assert_near_linear_for(&label, counts[0], counts[1], counts[2]);
+        }) {
+            let msg = (err.downcast_ref::<String>().map(String::as_str))
+                .or_else(|| err.downcast_ref::<&str>().copied())
+                .unwrap_or("non-linear count");
+            red.push(msg.to_string());
+        }
+    };
+    for (row, has_array, build) in rows {
         let steps = [16, 32, 48].map(|n| value_walk_steps(row, n, &build(n)));
-        assert_near_linear_for(&format!("row `{row}`: "), steps[0], steps[1], steps[2]);
+        check(
+            format!("row `{row}` (VALUE_WALK_STEPS): "),
+            [steps[0].0, steps[1].0, steps[2].0],
+        );
+        if has_array {
+            check(
+                format!("row `{row}` (BRANCH_FREE_STEPS): "),
+                [steps[0].1, steps[1].1, steps[2].1],
+            );
+        }
     }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
 }
 
 /// The value positions that `converts_at` visits when `main` is checked, whose `let` takes `n`
