@@ -931,7 +931,7 @@ impl Checker<'_> {
                 let ty = match (site.form, site.heading.returns, site.hole) {
                     (JoinForm::Array, ..) => format!("[any {name}]"),
                     (JoinForm::Call { .. }, Some(returns), Some(hole)) => {
-                        self.type_name(fill(returns, hole, any))
+                        self.whole_type_name(fill(returns, hole, any))?
                     }
                     _ => format!("any {name}"),
                 };

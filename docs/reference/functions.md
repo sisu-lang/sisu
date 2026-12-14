@@ -421,7 +421,7 @@ fn main() {
 
 **The signature**
 
-- `main` takes no parameters, or one `[string]`. It has no return type. [E0029](../diagnostics/E0029.md)
+- `main` takes no parameters, or one `[string]`, and returns `unit`. [E0029](../diagnostics/E0029.md)
 - A `main` with a `[string]` parameter gets the arguments of the program, without the name of the program ([Input and output](io.md#program-arguments)).
 - A program without `main` is an error. [E0028](../diagnostics/E0028.md)
 

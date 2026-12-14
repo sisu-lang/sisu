@@ -18,7 +18,7 @@ use super::use_kind::Use;
 use super::{
     Binding, BindingKind, BreakNode, BreakSlot, Checked, CheckedBlock, Checker, Declared,
     Expectation, LoopContext, LoopFrame, LoopKind, Origin, Poisoned, SelfType, block_expr,
-    built_in_type, known_type, starts_in, tail, type_of,
+    built_in_type, starts_in, tail, type_of,
 };
 use crate::ast::{self, StmtKind};
 use crate::conformance::ensure_stack;
@@ -1146,18 +1146,36 @@ impl Checker<'_> {
                 _ => None,
             },
             Some(value) if self.body.ret == Some(Type::UNIT) => {
+                let close_mark = self.table.enter_close();
                 let checked = self.value_in(value, Expectation::None, true);
-                let reported = match known_type(&checked) {
-                    Ok(ty) => {
-                        let function = self.no_return(ty);
-                        self.error(DiagnosticKind::UnexpectedReturnValue {
+                self.table.close_held(close_mark);
+                match checked {
+                    Ok(mut expr) if self.unify_unit_return(expr.ty, value.span) => {
+                        expr.ty = Type::UNIT;
+                        Some(Box::new(expr))
+                    }
+                    Ok(expr) => {
+                        let function = self.no_return(expr.ty);
+                        let reported = self.error(DiagnosticKind::UnexpectedReturnValue {
                             at: value.span,
                             function,
-                        })
+                        });
+                        return Err(never(reported));
                     }
-                    Err(reported) => reported,
-                };
-                return Err(never(reported));
+                    Err(failed) => {
+                        let reported = match failed.ty {
+                            Some(ty) if self.table.resolve(ty) != Type::UNIT => {
+                                let function = self.no_return(ty);
+                                self.error(DiagnosticKind::UnexpectedReturnValue {
+                                    at: value.span,
+                                    function,
+                                })
+                            }
+                            _ => failed.reported(),
+                        };
+                        return Err(never(reported));
+                    }
+                }
             }
             Some(value) => {
                 if let (Some(want), Some(text)) = (self.body.ret, self.body.ret_shown.clone()) {
@@ -1175,13 +1193,25 @@ impl Checker<'_> {
         Ok(tir::Expr::new(ExprKind::Return(value), Type::NEVER, span))
     }
 
+    /// Whether `ty` is `unit`, or an open inference variable that unifies with `unit` at `at`.
+    fn unify_unit_return(&mut self, ty: Type, at: Span) -> bool {
+        let ty = self.table.resolve(ty);
+        ty == Type::UNIT
+            || (self.table.is_open_var(ty) && self.unify_use(ty, Type::UNIT, at).is_ok())
+    }
+
     /// The function whose body returns a value of type `ty` though it returns `unit`: it declares
     /// no return type, or writes one that is `unit`. It has the offset of its `{`, so that a fix
     /// adds the type there, or the written type, which the fix replaces. `main` has none: a type
     /// there is wrong. A method for a requirement has none: the type makes it fail E0152. A type
-    /// whose name is cut has none: the fix would not parse. A `unit` has none: the function
-    /// returns `unit` already.
+    /// that `whole_type_name` rejects has none: the fix would not parse.
     fn no_return(&self, ty: Type) -> Option<NoReturn> {
+        let ty = self.table.default_open(ty);
+        debug_assert_ne!(
+            ty,
+            Type::UNIT,
+            "return of `unit` should not call `no_return`"
+        );
         let Some(Owner::Func(f)) = self.body.owner else {
             return None;
         };
@@ -1192,7 +1222,7 @@ impl Checker<'_> {
             Some(Declared::Poisoned(_)) => true,
             None => false,
         };
-        let free = !main && !self.named_for_requirement.contains(&f) && ty != Type::UNIT;
+        let free = !main && !self.named_for_requirement.contains(&f);
         Some(NoReturn {
             name: own_name(&sig.name).to_owned(),
             at: sig.span,

@@ -2615,3 +2615,70 @@ fn return_unit_value_should_be_accepted_and_settle_open_locals() {
         red.join("\n")
     );
 }
+
+#[test]
+fn return_unit_value_controls_should_keep_existing_diagnostics() {
+    with_prelude();
+    fix_rows(&[FixRow {
+        id: "settled i64 open local offers i64 fix, unchanged",
+        src: "fn f() { let a = None; let _: i64? = a; if let x = a { return x } }\nfn main() {}"
+            .to_owned(),
+        reports: vec![
+            Report::new(Code::UnexpectedReturnValue, ("return ", "x"))
+                .secondary(&[("fn ", "f")])
+                .fix(false, 1, ("f() {", "f() -> i64 {")),
+        ],
+    }]);
+    let mut red = Vec::new();
+    for (row, src, wanted) in [
+        (
+            "failed non-unit call keeps E0032 and E0037, unchanged",
+            "fn h(x: i64) -> i64 { x }\nfn f() {\n    return h(\"bad\")\n}\nfn main() {}",
+            vec![
+                (Code::UnexpectedReturnValue, (3, 12), vec![(2, 4)]),
+                (Code::Mismatch, (3, 14), vec![(1, 9)]),
+            ],
+        ),
+        (
+            "valueless if in return stays E0043, unchanged",
+            "fn f(c: bool) {\n    return if c { 1 }\n}\nfn main() { f(true) }",
+            vec![(Code::NoValue, (2, 12), vec![])],
+        ),
+        (
+            "return panic stays E0043, unchanged",
+            "fn f() {\n    return panic(\"stop\")\n}\nfn main() { f() }",
+            vec![(Code::NoValue, (2, 12), vec![])],
+        ),
+        (
+            "bare return in main with unit return, unchanged",
+            "fn main() -> unit {\n    return\n}",
+            vec![],
+        ),
+        (
+            "bare return in unit alias function, unchanged",
+            "type U = unit\nfn f() -> U {\n    return\n}\nfn main() { f() }",
+            vec![],
+        ),
+        (
+            "main with unit return, unchanged",
+            "fn main() -> unit {}",
+            vec![],
+        ),
+        (
+            "main with unit alias return, unchanged",
+            "type U = unit\nfn main() -> U {}",
+            vec![],
+        ),
+    ] {
+        let got = found(src);
+        if got != wanted {
+            red.push(format!("row `{row}`: found {got:?}, wanted {wanted:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}

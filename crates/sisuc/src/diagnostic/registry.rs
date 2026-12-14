@@ -5029,7 +5029,7 @@ impl From<DiagnosticKind> for Diagnostic {
             } => Diagnostic::coded(
                 code,
                 at,
-                "`main` takes no parameters, or one `[string]`, and returns no value",
+                "`main` takes no parameters, or one `[string]`, and returns `unit`",
             ),
             DiagnosticKind::MainSignature {
                 at,
@@ -5415,7 +5415,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 Diagnostic::coded(code, at, format!("`return` needs a value of type `{want}`"))
             }
             DiagnosticKind::UnexpectedReturnValue { at, function } => {
-                let d = Diagnostic::coded(code, at, "this function returns no value");
+                let d = Diagnostic::coded(code, at, "this function returns `unit`");
                 match function {
                     Some(NoReturn {
                         name,

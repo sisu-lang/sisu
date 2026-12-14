@@ -2982,6 +2982,61 @@ fn unexpected_return_value_fix_should_omit_open_and_over_depth_types_and_default
 }
 
 #[test]
+fn unexpected_return_value_fix_should_keep_short_associated_types() {
+    fix_rows(&[FixRow {
+        id: "two-step associated type, unchanged",
+        src: "interface I {\n    type A: I\n    fn next(self) -> A\n}\nfn f<T: I>(x0: T) {\n    let x1 = x0.next()\n    let x2 = x1.next()\n    return x2\n}\nfn main() {}"
+            .to_owned(),
+        reports: vec![
+            Report::new(Code::UnexpectedReturnValue, ("return ", "x2"))
+                .secondary(&[("fn ", "f")])
+                .fix(false, 1, ("(x0: T) {", "(x0: T) -> T.A.A {"))
+                .after(After::Clean),
+        ],
+    }]);
+}
+
+#[test]
+fn whole_type_name_should_reject_open_hole_never_cut_and_over_limit_types() {
+    joins::with_params("interface I {\n    type A: I\n}\n", "x: i64", |c, _| {
+        let iface = (0..c.interfaces.len())
+            .find(|&i| c.interfaces[i].name.name == Symbol::intern("I"))
+            .map(tir::InterfaceId)
+            .expect("the test interface `I` should be declared");
+        let open = c.table.fresh(infer::Kind::Any, Span::new(0, 0));
+        let hole = Type::intern(TypeKind::Param(
+            Symbol::intern("_"),
+            crate::types::HOLE_INDEX,
+        ));
+        let cut = (0..140).fold(Type::I64, |inner, _| Type::array(inner));
+        let assoc_chain = |steps: usize| {
+            let mut ty = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+            for _ in 0..steps {
+                ty = Type::intern(TypeKind::Assoc(ty, iface, TypeArgs::NONE, 0));
+            }
+            ty
+        };
+        // 128 `.A` steps give length `1 + 256 = 257 > NAME_LIMIT` without cutting.
+        let over_limit = assoc_chain(128);
+        // 127 `.A` steps give length `1 + 254 = 255 <= NAME_LIMIT`.
+        let within_limit = assoc_chain(127);
+
+        assert_eq!(c.whole_type_name(open), None);
+        assert_eq!(c.whole_type_name(Type::optional(open)), None);
+        assert_eq!(c.whole_type_name(hole), None);
+        assert_eq!(c.whole_type_name(Type::NEVER), None);
+        assert_eq!(c.whole_type_name(cut), None);
+        assert_eq!(c.whole_type_name(over_limit), None);
+        assert!(c.whole_type_name(within_limit).is_some());
+        assert_eq!(c.whole_type_name(Type::I64).as_deref(), Some("i64"));
+        assert_eq!(
+            c.whole_type_name(Type::array(Type::STRING)).as_deref(),
+            Some("[string]")
+        );
+    });
+}
+
+#[test]
 fn unknown_type_in_signature() {
     diagnostic(
         "fn f(a: str) {}\nfn main() {}",

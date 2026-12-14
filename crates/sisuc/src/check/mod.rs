@@ -3366,12 +3366,15 @@ impl Checker<'_> {
         Some((sig.ret_span?, shown))
     }
 
-    /// The name of `ty` as a program writes it, or `None` when `type_name` cut it with `...`:
-    /// text for a fix must parse.
+    /// The name of `ty` as a program writes it, or `None` when a fix cannot write `ty`.
+    /// Returns `None` for open or hole types, `never`, cut names, and names over `NAME_LIMIT`.
     fn whole_type_name(&self, ty: Type) -> Option<String> {
+        if ty.holds_infer() || ty.holds_hole() || ty == Type::NEVER {
+            return None;
+        }
         let mut name = String::new();
         let cut = write_type(&mut name, ty, |head| self.head(head));
-        (!cut).then_some(name)
+        (!cut && name.len() <= crate::types::NAME_LIMIT).then_some(name)
     }
 
     /// The declared name of a class or an enum.
