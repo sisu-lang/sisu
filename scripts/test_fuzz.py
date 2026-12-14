@@ -713,7 +713,7 @@ class GapsCheck(unittest.TestCase):
         )
         for path, text in updates:
             with self.subTest(path=path):
-                (self.work / "log").unlink()
+                (self.work / "log").unlink(missing_ok=True)
                 self.put(path, text)
                 run = self.gaps()
                 self.assertEqual(run.code, 0, run.stdout + run.stderr)
@@ -741,6 +741,17 @@ class GapsCheck(unittest.TestCase):
         recheck = self.gaps()
         self.assertEqual(recheck.code, 1, recheck.stdout + recheck.stderr)
         self.assertIn(NEW_GAP_KEY, recheck.stdout.splitlines())
+
+    def test_gaps_cache_save_failure_should_keep_existing_cache_and_remove_temp_file(self) -> None:
+        first = self.gaps()
+        self.assertEqual(first.code, 0, first.stdout + first.stderr)
+        cache_dir = self.repo / "target" / "fuzz-gaps"
+        initial_files = sorted(p.name for p in cache_dir.iterdir())
+        self.assertEqual(len(initial_files), 2, initial_files)
+        write_executable(self.bin, "mv", "#!/usr/bin/env bash\nexit 1\n")
+        failed = self.gaps(no_cache=True)
+        self.assertNotEqual(failed.code, 0, failed.stdout + failed.stderr)
+        self.assertEqual(sorted(p.name for p in cache_dir.iterdir()), initial_files)
 
 
 # The fake cargo of --against. In an export under target/against, `cargo fuzz run` exits with
