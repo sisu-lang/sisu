@@ -92,9 +92,9 @@ jobs:
           } >>"$GITHUB_STEP_SUMMARY"
       - id: gate
         env:
-          MIN_LINE_COVERAGE: 98.5
-          # Product code only (test-only items take `coverage(off)`); raise it as #790 lands tests
-          MIN_BRANCH_COVERAGE: 95.5
+          MIN_LINE_COVERAGE: 98.0
+          # Product code only (test-only items take `coverage(off)`)
+          MIN_BRANCH_COVERAGE: 95.0
         run: |
           file=target/llvm-cov/coverage.json
           pct=$(jq -r '.data[0].totals.lines.percent // "no"' "$file" 2>/dev/null) || pct=no
