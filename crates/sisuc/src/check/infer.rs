@@ -1569,8 +1569,11 @@ impl Table {
         self.settled.contains(&at)
     }
 
-    /// The open call that the call node `e` is, if it has an open form.
+    /// The open call that the call node `e` is, if it has an open form and has not settled.
     pub(super) fn open_call(&self, e: &tir::Expr) -> Option<OpenCall> {
+        if self.settled.contains(&e.span) {
+            return None;
+        }
         let call = matches!(
             e.kind,
             ExprKind::Call { .. }
@@ -4325,6 +4328,125 @@ impl WriteBack for Result<tir::Expr, Poisoned> {
 }
 
 impl Checker<'_> {
+    /// Normalizes concrete associated types in `place` whose paired positions in `ty` hold no
+    /// open associated type, leaving positions paired with open associated types un-normalized.
+    pub(super) fn normalize_place_against(&self, place: Type, ty: Type) -> Type {
+        if !place.has_assoc() {
+            return place;
+        }
+        let ty = self.table.resolve(ty);
+        if !ty.has_assoc() || !ty.holds_infer() {
+            return self.normalize_open(place).unwrap_or(place);
+        }
+        self.normalize_place_pair(place, ty, &mut FxHashMap::default())
+    }
+
+    fn normalize_place_pair(
+        &self,
+        place: Type,
+        ty: Type,
+        memo: &mut FxHashMap<(Type, Type), Type>,
+    ) -> Type {
+        if !place.has_assoc() {
+            return place;
+        }
+        let ty = self.table.resolve(ty);
+        if !ty.has_assoc() || !ty.holds_infer() {
+            return self.normalize_open(place).unwrap_or(place);
+        }
+        if let Some(&done) = memo.get(&(place, ty)) {
+            return done;
+        }
+        let out = ensure_stack(|| {
+            let pair_args =
+                |p_args: TypeArgs, t_args: TypeArgs, memo: &mut FxHashMap<(Type, Type), Type>| {
+                    let mapped: Vec<Type> = p_args
+                        .get()
+                        .iter()
+                        .zip(t_args.get())
+                        .map(|(&p, &t)| self.normalize_place_pair(p, t, memo))
+                        .collect();
+                    TypeArgs::intern(&mapped)
+                };
+            match place.kind() {
+                TypeKind::Assoc(..) => {
+                    if super::assoc::open_assoc_to_watch(&self.table, ty).is_none() {
+                        self.normalize_open(place).unwrap_or(place)
+                    } else {
+                        place
+                    }
+                }
+                TypeKind::Optional(p) => {
+                    let t = if let TypeKind::Optional(inner) = ty.kind() {
+                        inner
+                    } else {
+                        ty
+                    };
+                    Type::optional(self.normalize_place_pair(p, t, memo))
+                }
+                TypeKind::Array(p) => {
+                    if let TypeKind::Array(t) = ty.kind() {
+                        Type::array(self.normalize_place_pair(p, t, memo))
+                    } else {
+                        place
+                    }
+                }
+                TypeKind::Class(id, p_args) => {
+                    if let TypeKind::Class(t_id, t_args) = ty.kind()
+                        && id == t_id
+                        && p_args.get().len() == t_args.get().len()
+                    {
+                        Type::intern(TypeKind::Class(id, pair_args(p_args, t_args, memo)))
+                    } else {
+                        place
+                    }
+                }
+                TypeKind::Struct(id, p_args) => {
+                    if let TypeKind::Struct(t_id, t_args) = ty.kind()
+                        && id == t_id
+                        && p_args.get().len() == t_args.get().len()
+                    {
+                        Type::intern(TypeKind::Struct(id, pair_args(p_args, t_args, memo)))
+                    } else {
+                        place
+                    }
+                }
+                TypeKind::Enum(id, p_args) => {
+                    if let TypeKind::Enum(t_id, t_args) = ty.kind()
+                        && id == t_id
+                        && p_args.get().len() == t_args.get().len()
+                    {
+                        Type::intern(TypeKind::Enum(id, pair_args(p_args, t_args, memo)))
+                    } else {
+                        place
+                    }
+                }
+                TypeKind::Any(id, p_args) => {
+                    if let TypeKind::Any(t_id, t_args) = ty.kind()
+                        && id == t_id
+                        && p_args.get().len() == t_args.get().len()
+                    {
+                        Type::intern(TypeKind::Any(id, pair_args(p_args, t_args, memo)))
+                    } else {
+                        place
+                    }
+                }
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..)
+                | TypeKind::Infer(_) => place,
+            }
+        });
+        memo.insert((place, ty), out);
+        out
+    }
+
     /// Reports the check that was waiting, which `ty` has answered. It is a literal that does not
     /// fit (E0040, E0042 or E0104, as `integer` reports it for a literal whose type is known). Or
     /// it is a bound of a call's decided type parameter that `ty` does not meet.

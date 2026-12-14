@@ -1377,9 +1377,7 @@ impl Checker<'_> {
     /// Drops the held conflict of each call at a value position of `e` that one of `candidates`
     /// opens. Each test runs under a snapshot, which it rolls back.
     fn drop_opened(&mut self, e: &mut tir::Expr, candidates: &[Type]) {
-        if let Some(call) = self.table.open_call(e)
-            && !self.table.settled(e.span)
-        {
+        if let Some(call) = self.table.open_call(e) {
             self.drop_held_if_opened(call, e, candidates);
         }
         // An element converts to the element type of a candidate, not to the candidate.
@@ -1402,7 +1400,6 @@ impl Checker<'_> {
     /// poisons its type. It gives the first report.
     pub(super) fn held_conflict_in(&mut self, e: &mut tir::Expr) -> Option<Reported> {
         if let Some(call) = self.table.open_call(e)
-            && !self.table.settled(e.span)
             && let Some(reported) = self.report_held(call)
         {
             self.table.poison(e.ty);

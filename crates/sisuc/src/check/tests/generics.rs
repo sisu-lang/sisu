@@ -13448,6 +13448,36 @@ fn openable_call_controls_should_stay_unchanged() {
              }\n",
             vec![(Code::Mismatch, (6, 11))],
         ),
+        (
+            "unchanged_nested_two_int_preserved, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64? }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item>) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, Two(a: true, b: 1)), b]\n\
+             }\n",
+            vec![],
+        ),
+        (
+            "unchanged_nested_two_some_none_preserved, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64? }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             struct Box<U> { v: U }\n\
+             fn make<T: Has<U>, U, V>(_a: T, u: U, _item: Two<V, T.Item?>) -> Box<U> { Box(v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(v: None)\n\
+                 let _xs = [make(A(), x, Two(a: true, b: Some(None))), b]\n\
+             }\n",
+            vec![],
+        ),
     ] {
         let (program, ds) = checked(src);
         let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
@@ -14576,6 +14606,61 @@ fn paired_place_normalization_should_guide_concrete_assoc_beside_open_assoc() {
         }
         if program.is_none() {
             red.push(format!("row `{row}`: clean check should produce TIR"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn paired_place_normalization_controls_should_stay_unchanged() {
+    let mut red = Vec::new();
+    for (row, src, expected) in [
+        (
+            "paired_place_optional_else_ty_branch, unchanged",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = string }\n\
+             struct B: Has { type Item = string }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn get_item_nonopt<T: Has>(_a: T?) -> T.Item { panic(\"unused\") }\n\
+             fn take<T: Has, V>(_a: T, _t: Two<V, T.Item?>) {}\n\
+             fn main() {\n\
+                 let b = None\n\
+                 take(A(), Two(a: true, b: get_item_nonopt(b)))\n\
+                 let _k: B? = b\n\
+             }\n",
+            vec![],
+        ),
+        (
+            "paired_place_constructor_mismatch_clean, unchanged",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64? }\n\
+             struct B: Has { type Item = string }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn take<T: Has, V>(_a: T, _t: [Two<V, T.Item>]) {}\n\
+             fn main() {\n\
+                 let b = None\n\
+                 take(A(), Two(a: get_item(b), b: 1))\n\
+                 let _k: B? = b\n\
+             }\n",
+            vec![(Code::Mismatch, (9, 1))],
+        ),
+    ] {
+        let (program, ds) = checked(src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        if found != expected {
+            red.push(format!("row `{row}`: found {found:?}, wanted {expected:?}"));
+        }
+        let failed = expected
+            .iter()
+            .any(|(c, _)| c.severity() == Severity::Error);
+        if program.is_none() != failed {
+            red.push(format!("row `{row}`: program.is_none() != {failed}"));
         }
     }
     assert!(

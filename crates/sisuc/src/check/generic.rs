@@ -2692,13 +2692,13 @@ impl Checker<'_> {
                 let place = param.subst(&scratch);
                 let place = if place.has_assoc() {
                     tied.push(i);
-                    let place = if !nested_join(&args[i].value)
-                        && !type_of(value).is_some_and(|ty| {
-                            super::assoc::open_assoc_to_watch(&self.table, ty).is_some()
-                        }) {
-                        self.normalize_open(place).unwrap_or(place)
-                    } else {
+                    let place = if nested_join(&args[i].value) {
                         place
+                    } else {
+                        match type_of(value) {
+                            Some(ty) => self.normalize_place_against(place, ty),
+                            None => self.normalize_open(place).unwrap_or(place),
+                        }
                     };
                     self.assoc_open(place, argument)
                 } else {
@@ -3118,6 +3118,7 @@ impl Checker<'_> {
         }
         if failed.is_none() && call.failed.is_none() && call.rejected.is_none() && !tied.is_empty()
         {
+            tied.sort_unstable();
             tied.dedup();
             let listed = listed_all(&call);
             for i in tied {
@@ -3495,17 +3496,18 @@ impl Checker<'_> {
                     return false;
                 };
                 let ty = self.table.resolve(expr.ty);
-                if !ty.holds_infer() && !ends_in_optional(ty) {
+                if !ty.holds_infer() && !ends_in_optional(ty) && !self.can_open_or_enter(expr) {
                     return true;
                 }
                 if let tir::ExprKind::Wrap(inner) = &expr.kind
                     && self.is_explicit_some(&args[i].value)
                     && !self.table.holds_open_any(ty)
                     && !ends_in_optional(self.table.resolve(inner.ty))
+                    && !self.can_open_or_enter(inner)
                 {
                     return true;
                 }
-                if !ty.holds_infer() && ends_in_optional(ty) {
+                if !ty.holds_infer() {
                     marked_exact.push(i);
                     return true;
                 }
@@ -3518,11 +3520,7 @@ impl Checker<'_> {
             }
             keep
         });
-        for (_, _, of) in &openable {
-            for &i in of {
-                exact_dep[i] = false;
-            }
-        }
+        openable.retain(|(_, _, of)| !of.iter().any(|&i| exact_dep[i]));
         if !openable.is_empty()
             && let Some(ret) = sig.ret
             && !call.has_failed_slot()
@@ -4650,6 +4648,77 @@ impl Checker<'_> {
             Some(DeferredCheck::MutArg(_)) => self.report_mut_arg(id),
             Some(DeferredCheck::TiedArg(_)) => self.report_tied_arg(id),
             Some(DeferredCheck::Bound(_)) | None => {}
+        }
+    }
+
+    /// Whether `e` is an openable call or a compound expression that `Checker::enter` descends
+    /// into during conversion.
+    fn can_open_or_enter(&self, e: &tir::Expr) -> bool {
+        if self.table.open_at_span(e.span).is_some() {
+            return true;
+        }
+        match &e.kind {
+            tir::ExprKind::If {
+                else_block: Some(_),
+                ..
+            }
+            | tir::ExprKind::IfSome {
+                else_block: Some(_),
+                ..
+            }
+            | tir::ExprKind::Block(_)
+            | tir::ExprKind::Loop { .. }
+            | tir::ExprKind::Dbg { .. }
+            | tir::ExprKind::ArrayLit(_)
+            | tir::ExprKind::ArrayFill { .. }
+            | tir::ExprKind::Wrap(_) => true,
+            tir::ExprKind::Match { arms, .. } => !arms.iter().any(|arm| arm.made),
+            tir::ExprKind::If {
+                else_block: None, ..
+            }
+            | tir::ExprKind::IfSome {
+                else_block: None, ..
+            }
+            | tir::ExprKind::Int(_)
+            | tir::ExprKind::Float(_)
+            | tir::ExprKind::Bool(_)
+            | tir::ExprKind::Char(_)
+            | tir::ExprKind::Str(_)
+            | tir::ExprKind::None
+            | tir::ExprKind::Unit
+            | tir::ExprKind::Local(_)
+            | tir::ExprKind::Call { .. }
+            | tir::ExprKind::InterfaceCall { .. }
+            | tir::ExprKind::New { .. }
+            | tir::ExprKind::Variant { .. }
+            | tir::ExprKind::Field { .. }
+            | tir::ExprKind::Struct { .. }
+            | tir::ExprKind::StructField { .. }
+            | tir::ExprKind::ToAny(_)
+            | tir::ExprKind::DynCall { .. }
+            | tir::ExprKind::Convert(_)
+            | tir::ExprKind::Print { .. }
+            | tir::ExprKind::Panic(_)
+            | tir::ExprKind::ReadLine
+            | tir::ExprKind::Index { .. }
+            | tir::ExprKind::Slice { .. }
+            | tir::ExprKind::Len(_)
+            | tir::ExprKind::Chars(_)
+            | tir::ExprKind::Bytes(_)
+            | tir::ExprKind::Words(_)
+            | tir::ExprKind::FromChars(_)
+            | tir::ExprKind::Math { .. }
+            | tir::ExprKind::Unary { .. }
+            | tir::ExprKind::Binary { .. }
+            | tir::ExprKind::Interpolate { .. }
+            | tir::ExprKind::Concat { .. }
+            | tir::ExprKind::Compare { .. }
+            | tir::ExprKind::Equal { .. }
+            | tir::ExprKind::Is { .. }
+            | tir::ExprKind::Break { .. }
+            | tir::ExprKind::Continue { .. }
+            | tir::ExprKind::Return(_)
+            | tir::ExprKind::MutCall { .. } => false,
         }
     }
 

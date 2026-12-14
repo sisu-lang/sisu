@@ -117,6 +117,10 @@ fn take_concrete_tied<T: Has, V>(_a: T, t: Two<V, T.Item>) -> Two<V, T.Item> {
     t
 }
 
+fn get_item_opt<T: Has>(_a: T?) -> T.Item? {
+    None
+}
+
 fn take_late_item<T: Has, V, W>(_a: T?, t: Two<V, Two<W, T.Item>>?) -> T.Item? {
     if let Some(outer) = t {
         let _first = outer.a
@@ -208,4 +212,10 @@ fn main() {
     let ys8 = [b8, make_box(SameOptItem(), x8, z8)] // 0
     print(xs8[0].v ?? 0) // 1
     print(ys8[1].v ?? 0) // 1
+
+    let b9 = None
+    let paired = take_concrete_tied(AIntOpt(), Two(a: get_item_opt(b9), b: 1))
+    let _k9: AStr? = b9
+    print(paired.a ?? "none") // none
+    print(paired.b ?? 0) // 1
 }
