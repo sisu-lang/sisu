@@ -436,7 +436,7 @@ class GapsCheck(unittest.TestCase):
         summary: str | None = None,
         old_profiles: bool = False,
         corpus: bool = False,
-        no_cache: bool = False,
+        no_cache: bool | str = False,
     ) -> GapsRun:
         """Runs fuzz.sh with `args`. The fake llvm-cov prints `seeds` for the program target and
         `valid` for front_end, which both default to the three anchors.
@@ -464,8 +464,10 @@ class GapsCheck(unittest.TestCase):
             FAKE_SEEDS_JSON=str(fixtures["seeds"]),
             FAKE_VALID_JSON=str(fixtures["valid"]),
         )
-        if no_cache:
+        if no_cache is True:
             env["SISU_FUZZ_GAPS_NO_CACHE"] = "1"
+        elif isinstance(no_cache, str):
+            env["SISU_FUZZ_GAPS_NO_CACHE"] = no_cache
         run = subprocess.run(
             ["bash", "scripts/fuzz.sh", *args],
             cwd=self.repo,
@@ -684,10 +686,61 @@ class GapsCheck(unittest.TestCase):
         first = self.gaps()
         self.assertEqual(first.code, 0, first.stdout + first.stderr)
         (self.work / "log").unlink()
-        second = self.gaps(no_cache=True)
-        self.assertEqual(second.code, 0, second.stdout + second.stderr)
-        self.assertEqual(len(second.calls("program")), 1)
-        self.assertEqual(len(second.calls("front_end")), 1)
+        zero = self.gaps(no_cache="0")
+        self.assertEqual(zero.code, 0, zero.stdout + zero.stderr)
+        self.assertEqual(zero.calls("program"), [])
+        self.assertEqual(zero.calls("front_end"), [])
+        one = self.gaps(no_cache="1")
+        self.assertEqual(one.code, 0, one.stdout + one.stderr)
+        self.assertEqual(len(one.calls("program")), 1)
+        self.assertEqual(len(one.calls("front_end")), 1)
+
+    def test_gaps_should_invalidate_both_caches_when_build_or_script_inputs_change(self) -> None:
+        self.put("crates/sisuc/Cargo.toml", "[package]\nname = 'sisuc'\n")
+        self.put("crates/sisuc/build.rs", "fn main() {}\n")
+        self.put("docs/diagnostics/E0001.md", "# E0001\n")
+        first = self.gaps()
+        self.assertEqual(first.code, 0, first.stdout + first.stderr)
+        updates = (
+            ("crates/sisuc/Cargo.toml", "[package]\nname = 'sisuc'\nversion = '0.1.0'\n"),
+            ("crates/sisuc/build.rs", 'fn main() { println!("cargo:rerun-if-changed=a"); }\n'),
+            ("docs/diagnostics/E0001.md", "# E0001 updated\n"),
+            (
+                "scripts/fuzz.sh",
+                (self.repo / "scripts" / "fuzz.sh").read_text(encoding="utf-8")
+                + "# cache key check\n",
+            ),
+        )
+        for path, text in updates:
+            with self.subTest(path=path):
+                (self.work / "log").unlink()
+                self.put(path, text)
+                run = self.gaps()
+                self.assertEqual(run.code, 0, run.stdout + run.stderr)
+                self.assertEqual(len(run.calls("program")), 1)
+                self.assertEqual(len(run.calls("front_end")), 1)
+
+    def test_gaps_cache_refresh_should_replace_same_hash_cleanly_and_drop_older_hashes(
+        self,
+    ) -> None:
+        first = self.gaps()
+        self.assertEqual(first.code, 0, first.stdout + first.stderr)
+        cache_dir = self.repo / "target" / "fuzz-gaps"
+        initial_files = sorted(p.name for p in cache_dir.iterdir())
+        self.assertEqual(len(initial_files), 2, initial_files)
+        self.put("target/fuzz-gaps/seeds-oldhash.json", "{}")
+        self.put("target/fuzz-gaps/valid-oldhash.json", "{}")
+        (self.work / "log").unlink()
+        refreshed = self.gaps(
+            valid=export(*ANCHORS, NEW_GAP),
+            known=f"## a reason\n{NEW_GAP_KEY}\n",
+            no_cache=True,
+        )
+        self.assertEqual(refreshed.code, 0, refreshed.stdout + refreshed.stderr)
+        self.assertEqual(sorted(p.name for p in cache_dir.iterdir()), initial_files)
+        recheck = self.gaps()
+        self.assertEqual(recheck.code, 1, recheck.stdout + recheck.stderr)
+        self.assertIn(NEW_GAP_KEY, recheck.stdout.splitlines())
 
 
 # The fake cargo of --against. In an export under target/against, `cargo fuzz run` exits with

@@ -1051,12 +1051,13 @@ class Mutants(unittest.TestCase):
         self.assertEqual(self.log.read_text(encoding="utf-8"), "first run\n")
 
     def test_log_flag_without_value_should_fail(self) -> None:
-        for bad in (("--log",), ("--log=",), ("HEAD~1", "--log")):
+        for bad in (("--log",), ("--log=",), ("HEAD~1", "--log"), ("--log", "--pass1-only")):
             with self.subTest(bad=bad):
                 run = self.run_raw(*bad)
                 self.assertEqual(run.returncode, 1)
                 self.assertIn("mutation-test: FAIL: --log needs a file path", run.stdout)
                 self.assertFalse(self.seen("seen"))
+                self.assertFalse(self.seen("--pass1-only"))
 
     def test_pass1_only_should_skip_pass2_when_pass1_misses(self) -> None:
         self.rust_commit()
@@ -1065,20 +1066,35 @@ class Mutants(unittest.TestCase):
         self.assertFalse(self.seen("args2"))
         self.assertFalse(self.seen("args_lib"))
         self.assertNotIn("--pass1-only", (self.repo / "args").read_text(encoding="utf-8"))
+        self.assertIn("--pass1-only; pass 2 skipped", self.log_text())
+        self.assertNotIn("pass 2 tests only what pass 1 does not catch", self.log_text())
         self.assertIn(
             "mutation-test: pass 1 (unit tests) missed 1 and timed out on 1; skipping pass 2 (--pass1-only)",
             self.log_text(),
         )
         self.assertEqual(
             self.last_line(),
-            f"mutation-test: FAIL: 2 caught, 0 unviable, 1 missed, 1 timeouts (HEAD {self.head()})",
+            "mutation-test: FAIL: 2 caught, 0 unviable, 1 missed, 1 timeouts "
+            f"(pass 2 skipped (--pass1-only)) (HEAD {self.head()})",
         )
+
+    def test_pass1_only_should_fail_when_pass1_times_out(self) -> None:
+        self.rust_commit()
+        run = self.mutate("--pass1-only", caught=2, missed=0, timeout=1, exit=3)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertFalse(self.seen("args2"))
+        last = self.last_line()
+        self.assertTrue(last.startswith("mutation-test: FAIL:"), last)
+        self.assertIn("pass 2 skipped (--pass1-only)", last)
+        self.assertTrue(last.endswith(f"(HEAD {self.head()})"), last)
 
     def test_pass1_only_should_pass_when_pass1_catches_all_mutants(self) -> None:
         self.rust_commit()
         run = self.mutate("--pass1-only", caught=3)
         self.assertEqual(run.returncode, 0)
         self.assertFalse(self.seen("args2"))
+        self.assertIn("--pass1-only; pass 2 skipped", self.log_text())
+        self.assertNotIn("pass 2 tests only what pass 1 does not catch", self.log_text())
         self.assertEqual(
             self.last_line(),
             f"mutation-test: PASS: 3 caught, 0 unviable, 0 missed, 0 timeouts (HEAD {self.head()})",
@@ -1102,7 +1118,8 @@ class Mutants(unittest.TestCase):
         self.assertIn("skipping pass 2 (--pass1-only)", self.log_text())
         self.assertEqual(
             self.last_line(),
-            f"mutation-test: FAIL: 1 caught, 0 unviable, 1 missed, 0 timeouts (HEAD {self.head()})",
+            "mutation-test: FAIL: 1 caught, 0 unviable, 1 missed, 0 timeouts "
+            f"(pass 2 skipped (--pass1-only)) (HEAD {self.head()})",
         )
 
 

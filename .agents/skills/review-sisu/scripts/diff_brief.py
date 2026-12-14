@@ -282,7 +282,7 @@ def coverage_gaps(path: Path) -> list[str]:
             in_section = True
         elif not stripped:
             in_section = False
-        elif in_section and stripped != "(none)" and (match := re.match(r"^([^:\s]+:\d+):", line)):
+        elif in_section and (match := re.match(r"^([^:\s]+:\d+):", line)):
             gaps[match[1]] = None
     return list(gaps)
 

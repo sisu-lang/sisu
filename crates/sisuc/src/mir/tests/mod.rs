@@ -360,7 +360,7 @@ pub(crate) fn assert_near_linear_for_at(
     mut measure: impl FnMut(usize) -> usize,
 ) {
     assert!(
-        n > 0 && n.is_power_of_two(),
+        n.is_power_of_two(),
         "{row}base size {n} should be a power of two so O(n log n) crosses a log2 boundary between 2n and 3n"
     );
     assert_near_linear_for(row, measure(n), measure(2 * n), measure(3 * n));
@@ -889,4 +889,10 @@ fn assert_near_linear_at_should_fail_on_smooth_n_log_n_growth() {
 #[should_panic(expected = "should be a power of two")]
 fn assert_near_linear_at_should_reject_non_power_of_two_base() {
     assert_near_linear_at(20, |k| k);
+}
+
+#[test]
+#[should_panic(expected = "row x: base size 0 should be a power of two")]
+fn assert_near_linear_for_at_should_prefix_row_and_reject_zero_base() {
+    assert_near_linear_for_at("row x: ", 0, |k| k);
 }

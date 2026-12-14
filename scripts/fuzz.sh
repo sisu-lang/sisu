@@ -237,14 +237,20 @@ print(h.hexdigest())
 PY
 }
 
-# Atomically save coverage JSON at $2 into $1/kind-$3.json, replacing older files of $kind.
+# Atomically save coverage JSON at $2 into $1/$3-$4.json, replacing older $3 files.
 save_gaps_cache() {
-    local cache_dir=$1 src=$2 kind=$3 hash=$4 tmp
+    local cache_dir=$1 src=$2 kind=$3 hash=$4 target_file old
     mkdir -p "$cache_dir"
-    tmp=$(mktemp "$cache_dir/$kind.XXXXXX")
-    cat "$src" >"$tmp"
-    rm -f "$cache_dir/$kind-"*.json
-    mv -f "$tmp" "$cache_dir/$kind-$hash.json"
+    cache_tmp=$(mktemp "$cache_dir/$kind.XXXXXX")
+    cat "$src" >"$cache_tmp"
+    target_file=$cache_dir/$kind-$hash.json
+    mv -f "$cache_tmp" "$target_file"
+    cache_tmp=
+    for old in "$cache_dir/$kind-"*.json; do
+        if [[ -e $old && $old != "$target_file" ]]; then
+            rm -f "$old"
+        fi
+    done
 }
 
 # The generator gaps (scripts/fuzz_gaps.py): the functions that a valid program reaches and no
@@ -265,24 +271,26 @@ gaps() {
     local cache_dir=target/fuzz-gaps seeds_hash valid_hash seeds_cache valid_cache
     local seeds_json valid_json seeds_hit=false valid_hit=false
     seeds_hash=$(gaps_cache_key \
-        scripts/fuzz_seeds.py Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml \
+        scripts/fuzz_seeds.py scripts/fuzz.sh Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml \
         fuzz/Cargo.toml fuzz/Cargo.lock fuzz/common fuzz/fuzz_targets/program.rs \
-        crates/sisuc/src crates/runtime crates/runtime-mimalloc)
+        crates/sisuc/Cargo.toml crates/sisuc/build.rs crates/sisuc/src docs/diagnostics \
+        crates/runtime crates/runtime-mimalloc)
     valid_hash=$(gaps_cache_key \
-        Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml \
+        scripts/fuzz.sh Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml \
         fuzz/Cargo.toml fuzz/Cargo.lock fuzz/common fuzz/fuzz_targets/front_end.rs \
-        crates/sisuc/src crates/sisuc/tests/run crates/sisuc/tests/run-fail)
+        crates/sisuc/Cargo.toml crates/sisuc/build.rs crates/sisuc/src docs/diagnostics \
+        crates/sisuc/tests/run crates/sisuc/tests/run-fail)
     seeds_cache=$cache_dir/seeds-$seeds_hash.json
     valid_cache=$cache_dir/valid-$valid_hash.json
     gaps_dir=$(mktemp -d)
-    if [[ -z ${SISU_FUZZ_GAPS_NO_CACHE:-} && -s $valid_cache ]]; then
+    if [[ ${SISU_FUZZ_GAPS_NO_CACHE:-} != 1 && -s $valid_cache ]]; then
         valid_json=$valid_cache
         valid_hit=true
     else
         mkdir "$gaps_dir/programs"
         copy_programs "$gaps_dir/programs" crates/sisuc/tests/run crates/sisuc/tests/run-fail
     fi
-    if [[ -z ${SISU_FUZZ_GAPS_NO_CACHE:-} && -s $seeds_cache ]]; then
+    if [[ ${SISU_FUZZ_GAPS_NO_CACHE:-} != 1 && -s $seeds_cache ]]; then
         seeds_json=$seeds_cache
         seeds_hit=true
     else
@@ -374,7 +382,8 @@ marker=$(mktemp)
 replay_out=$(mktemp)
 gaps_dir=
 coverage_log=
-trap 'rm -rf "$seeds" "$marker" "$replay_out" "$gaps_dir" "$coverage_log"' EXIT
+cache_tmp=
+trap 'rm -rf "$seeds" "$marker" "$replay_out" "$gaps_dir" "$coverage_log" "$cache_tmp"' EXIT
 if [[ $target == program ]]; then
     python3 scripts/fuzz_seeds.py "$seeds"
 else

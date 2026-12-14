@@ -122,7 +122,7 @@ while (($# > 0)); do
       break
       ;;
     --log)
-      if (($# < 2)) || [[ -z $2 ]]; then
+      if (($# < 2)) || [[ -z $2 || $2 == -* ]]; then
         echo "mutation-test: FAIL: --log needs a file path"
         exit 1
       fi
@@ -285,7 +285,11 @@ if [[ -n $not_run || -n $test_args ]]; then
   pass "$@"
 else
   record_progress "pass 1 (unit tests)" "$total"
-  echo "mutation-test: pass 1 (unit tests): $total mutants; pass 2 tests only what pass 1 does not catch, so its time is known when pass 1 ends"
+  if [[ -n $pass1_only ]]; then
+    echo "mutation-test: pass 1 (unit tests): $total mutants (--pass1-only; pass 2 skipped)"
+  else
+    echo "mutation-test: pass 1 (unit tests): $total mutants; pass 2 tests only what pass 1 does not catch, so its time is known when pass 1 ends"
+  fi
   pass "$@" -- --lib
 fi
 if [[ -n $not_run ]]; then
@@ -380,6 +384,7 @@ stop_if_rust_changed() {
 if [[ -z $test_args && -n $tested ]] && ((status == 2 || status == 3)) && ((missed + timeouts > 0)); then
   if [[ -n $pass1_only ]]; then
     echo "mutation-test: pass 1 (unit tests) missed $missed and timed out on $timeouts; skipping pass 2 (--pass1-only)"
+    notes+="${notes:+, }pass 2 skipped (--pass1-only)"
   else
     pass1="pass 1 tested $((caught + unviable + missed + timeouts)): $missed missed"
     ((timeouts == 0)) || pass1+=", $timeouts timed out"
