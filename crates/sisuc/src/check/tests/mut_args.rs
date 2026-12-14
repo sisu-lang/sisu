@@ -2920,11 +2920,11 @@ fn deferred_mut_arg_should_report_mismatches_and_accept_valid_open_assoc_places(
             "generic pair mut param unsettled open assoc",
             "interface Has { type Item }\n\
              struct Pair<X, Y> { x: X; _y: Y }\n\
-             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn make_pair<T: Has>(_a: T?) -> Pair<T.Item?, T.Item?> { Pair(x: None, _y: None) }\n\
              fn id_pair<W>(mut x: Pair<W, i64?>) -> W { x = x; x.x }\n\
              fn main() {\n\
                  let a = None\n\
-                 let mut p = Pair(x: get_item(a), _y: get_item(a))\n\
+                 let mut p = make_pair(a)\n\
                  let _r = id_pair(mut p)\n\
              }",
             &[(E50, "None")],

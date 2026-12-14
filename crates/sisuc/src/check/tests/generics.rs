@@ -12281,3 +12281,108 @@ fn unify_wake_steps_should_scale_linearly_on_phase_two_waves_with_concrete_multi
     assert_near_linear(measure(16, true), measure(32, true), measure(48, true));
     assert_near_linear(measure(16, false), measure(32, false), measure(48, false));
 }
+
+#[test]
+fn settle_final_held_should_scale_linearly_on_reverse_mut_chain_and_mixed_held_workload() {
+    use std::fmt::Write;
+
+    use crate::check::join::HELD_FINAL_STEPS;
+    use crate::check::mut_args::DEFERRED_CHECK_STEPS;
+
+    // 1. Reverse N-call `mut` chain (`Int`-to-`Int` producer before consumer).
+    let measure_reverse_chain = |n: usize| {
+        let mut src = String::from(
+            "interface Has<U> { type Item }\n\
+             struct Step: Has<i64> { type Item = i64 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n",
+        );
+        for i in 0..=n {
+            let _ = writeln!(src, "    let mut v{i} = 1");
+        }
+        for i in (0..n).rev() {
+            let _ = writeln!(src, "    bump(Step(), v{i}, mut v{})", i + 1);
+        }
+        let _ = writeln!(src, "    let _u = v{n}\n}}");
+        DEFERRED_CHECK_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "reverse chain n={n}: {ds:?}"
+        );
+        DEFERRED_CHECK_STEPS.get()
+    };
+    assert_near_linear_for(
+        "reverse mut chain DEFERRED_CHECK_STEPS: ",
+        measure_reverse_chain(16),
+        measure_reverse_chain(32),
+        measure_reverse_chain(48),
+    );
+
+    // 2. Mixed N defaultable `bump` calls + N waiting held `take` calls.
+    let measure_mixed = |n: usize| {
+        let mut src = String::from(
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has<u8> { type Item = i64 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\n\
+             fn main() {\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(src, "    let n{i} = 1");
+            let _ = writeln!(src, "    let mut m{i} = 2");
+            let _ = writeln!(src, "    take(B(), m{i}, 3)");
+            let _ = writeln!(src, "    bump(A(), n{i}, mut m{i})");
+        }
+        src.push_str("}\n");
+        DEFERRED_CHECK_STEPS.set(0);
+        HELD_FINAL_STEPS.set(0);
+        PUT_BACK_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "mixed n={n}: {ds:?}"
+        );
+        (
+            DEFERRED_CHECK_STEPS.get(),
+            HELD_FINAL_STEPS.get(),
+            PUT_BACK_STEPS.get(),
+        )
+    };
+    let (m16, m32, m48) = (measure_mixed(16), measure_mixed(32), measure_mixed(48));
+    assert_near_linear_for("mixed DEFERRED_CHECK_STEPS: ", m16.0, m32.0, m48.0);
+    assert_near_linear_for("mixed HELD_FINAL_STEPS: ", m16.1, m32.1, m48.1);
+    assert_near_linear_for("mixed PUT_BACK_STEPS: ", m16.2, m32.2, m48.2);
+
+    // 3. Disjoint mutual 2-cycles (`m / 2` pairs) broken by the `BinaryHeap`.
+    let measure_cycles = |m: usize| {
+        let mut src = String::from(
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = string }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n",
+        );
+        for i in 0..(m / 2) {
+            let _ = writeln!(src, "    let mut a{i} = 1");
+            let _ = writeln!(src, "    let mut b{i} = 2");
+            let _ = writeln!(src, "    bump(A(), a{i}, mut b{i})");
+            let _ = writeln!(src, "    bump(A(), b{i}, mut a{i})");
+        }
+        src.push_str("}\n");
+        DEFERRED_CHECK_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        let errs = ds
+            .iter()
+            .filter(|d| d.code() == Code::MutArgumentType)
+            .count();
+        assert_eq!(errs, m, "cycles m={m}: {ds:?}");
+        DEFERRED_CHECK_STEPS.get()
+    };
+    assert_near_linear_for(
+        "mutual 2-cycles DEFERRED_CHECK_STEPS: ",
+        measure_cycles(16),
+        measure_cycles(32),
+        measure_cycles(48),
+    );
+}

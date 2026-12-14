@@ -827,12 +827,12 @@ enum Unbound {
 /// rejected: `found[i]` is `REJECTED`, which no argument replaces. The rest of the call meets
 /// such a parameter as one that is unbound and that nothing binds.
 pub(super) struct Bindings {
-    found: Vec<Option<Type>>,
+    pub(super) found: Vec<Option<Type>>,
     /// The parameters the last `unify` or `constrain` bound: the only ones whose types need
     /// checking.
-    fresh: Vec<usize>,
+    pub(super) fresh: Vec<usize>,
     /// How many parameters `bind` has bound and kept: a change shows a new binding.
-    kept: usize,
+    pub(super) kept: usize,
     /// What the walk in progress of `bind` has met: for a pair of a pattern and a
     /// value, its answer. A walk begins with `clear`.
     walked: WalkMemo<(Type, Type), bool>,
@@ -1398,6 +1398,12 @@ fn listed_all(call: &Inference<'_>) -> Vec<Type> {
     call.bindings.found.iter().map(|&ty| listed(ty)).collect()
 }
 
+/// A deferred check queued in `TableState::obligations` and watched through `Table::obligation`.
+pub(super) enum DeferredCheck {
+    Bound(BoundObligation),
+    MutArg(super::mut_args::DeferredMutArg),
+}
+
 /// A bound of a decided type parameter of a call, which waits for the parameter's type and then
 /// for the bound's arguments (see `Table::obligation`): where it is reported, the bound, the
 /// parameter's type, and the call's type arguments as a bound sees them (see `listed`). `call`
@@ -1634,7 +1640,7 @@ pub(super) struct Inference<'s> {
     /// the E0050 of that parameter (see `Bindings::first_unbound_not_rejected`).
     rejected: Option<Reported>,
     /// Where each parameter was bound: the argument, or the type argument written for it.
-    origin: Origins,
+    pub(super) origin: Origins,
     /// The bounds that the call checks as soon as a parameter is bound; none when the callee has
     /// no bound and no parameter type writes an associated type.
     early: Option<Early<'s>>,
@@ -1663,7 +1669,8 @@ mod origins {
     /// Where each parameter of a call was bound (see `Inference::origin`), and the place of the
     /// argument that the call checked then. The list is private, so each read goes through `get`
     /// or `arg`.
-    pub(super) struct Origins(Vec<Option<(Span, Option<usize>)>>);
+    #[derive(Clone)]
+    pub(in crate::check) struct Origins(Vec<Option<(Span, Option<usize>)>>);
 
     impl Origins {
         /// No place yet for each of `count` parameters.
@@ -3389,8 +3396,10 @@ impl Checker<'_> {
                 .map(|(_, b, _)| (b.at, b.interface))
                 .collect();
             for obligation in &mut self.table_state.obligations[first_obligation..] {
-                if again.contains(&(obligation.bound.at, obligation.bound.interface)) {
-                    obligation.call = Some(span);
+                if let DeferredCheck::Bound(ob) = obligation
+                    && again.contains(&(ob.bound.at, ob.bound.interface))
+                {
+                    ob.call = Some(span);
                 }
             }
             let entry = OpenEntry {
@@ -4299,15 +4308,17 @@ impl Checker<'_> {
                     .unwrap_or(on)
             };
             let id = ObligationId(self.table_state.obligations.len());
-            self.table_state.obligations.push(BoundObligation {
-                at: wait.at,
-                bound: wait.bound,
-                on,
-                with: resolved,
-                call: None,
-                need_method: None,
-                implied: wait.implied,
-            });
+            self.table_state
+                .obligations
+                .push(DeferredCheck::Bound(BoundObligation {
+                    at: wait.at,
+                    bound: wait.bound,
+                    on,
+                    with: resolved,
+                    call: None,
+                    need_method: None,
+                    implied: wait.implied,
+                }));
             let snapshot = self.table.snapshot();
             self.table.obligation(wait_on, id);
             self.keep_snapshot(snapshot);
@@ -4813,15 +4824,17 @@ impl Checker<'_> {
                     continue;
                 }
                 let id = ObligationId(self.table_state.obligations.len());
-                self.table_state.obligations.push(BoundObligation {
-                    at,
-                    bound,
-                    on: var,
-                    with: with.clone(),
-                    call: None,
-                    need_method: None,
-                    implied: None,
-                });
+                self.table_state
+                    .obligations
+                    .push(DeferredCheck::Bound(BoundObligation {
+                        at,
+                        bound,
+                        on: var,
+                        with: with.clone(),
+                        call: None,
+                        need_method: None,
+                        implied: None,
+                    }));
                 let snapshot = self.table.snapshot();
                 self.table.obligation(var, id);
                 self.keep_snapshot(snapshot);
@@ -5325,6 +5338,10 @@ impl Checker<'_> {
     /// have the type of its parameter then gets E0170, and the other arguments meet the types that
     /// `want` gave. Nothing changes when a place failed already, or when `want` does not decide the
     /// type of each place. `named` is the count of the type arguments that the call writes.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "context check, open-assoc deferral, and binding update stay together"
+    )]
     fn mut_against_context(
         &mut self,
         call: &mut Inference<'_>,
@@ -5391,6 +5408,8 @@ impl Checker<'_> {
         if !meets && first != then {
             self.table.rollback(snapshot_first);
             meets = self.unify(ret, then);
+        } else {
+            self.keep_snapshot(snapshot_first);
         }
         let wants: Vec<Option<Type>> = (call.mut_shapes.iter())
             .map(|&(i, _)| {
@@ -5409,11 +5428,24 @@ impl Checker<'_> {
             return;
         }
         let mut misfit = false;
+        let mut apply_decided = false;
         for ((i, shape), fit) in std::mem::take(&mut call.mut_shapes).into_iter().zip(wants) {
             let (Some(pattern), Some(fit)) = (sig.params[i], fit) else {
                 continue;
             };
             let write = self.table.resolve(shape.write);
+            if !shape.has_chain()
+                && let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, write, fit)
+            {
+                if !(self.table.reported_open(watch)
+                    || self.table.reported_open(write)
+                    || self.table.reported_open(fit))
+                {
+                    apply_decided = true;
+                }
+                call.mut_shapes.push((i, shape));
+                continue;
+            }
             if shape.writes(fit)
                 || (!shape.has_chain()
                     && (write == fit
@@ -5429,8 +5461,8 @@ impl Checker<'_> {
             call.failed.get_or_insert(reported);
             call.slots[i] = Some(Err(mismatch_poison(reported)));
         }
-        // The call failed at its places: it checks no bound of these types.
-        if misfit {
+        // The call failed at its places or deferred an open `Assoc` place to `mut_final`.
+        if misfit || apply_decided {
             // The context binds these parameters, not the `mut` argument: no label names it.
             for (t, ty) in decided.into_iter().enumerate() {
                 if ty.is_some() {
@@ -5520,25 +5552,63 @@ impl Checker<'_> {
         list: Option<TypeArgs>,
     ) {
         let Some(site) = sig.mut_site else { return };
-        for (i, shape) in std::mem::take(&mut call.mut_shapes) {
+        for (i, mut shape) in std::mem::take(&mut call.mut_shapes) {
             let pattern = sig.params[i].expect("a `mut` argument should have a parameter type");
+            let chain = shape.has_chain();
+            if !chain && list.is_none() {
+                continue;
+            }
             let want = match list {
                 Some(list) => self
-                    .subst(pattern, list.get())
-                    .and_then(|ty| self.normalize(ty)),
+                    .subst_open(pattern, list.get())
+                    .and_then(|ty| self.normalize_for_deferred(ty)),
                 None => Some(self.printed(&call.bindings, pattern)),
             };
             let Some(want) = want else { continue };
-            let chain = shape.has_chain();
-            let write = self.table.resolve(shape.write);
+            let Some(write) = self.normalize_for_deferred(shape.write) else {
+                continue;
+            };
+            if !chain
+                && let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, want, write)
+            {
+                if !(self.table.reported_open(watch)
+                    || self.table.reported_open(want)
+                    || self.table.reported_open(write))
+                {
+                    let entry = super::mut_args::DeferredMutArg::from_site(
+                        args[i].value.span,
+                        (write, shape.read, shape.raw_ty),
+                        (want, pattern),
+                        (site, i),
+                    );
+                    self.defer_mut_arg(watch, entry);
+                }
+                continue;
+            }
             if !chain
                 && (list.is_none()
                     || shape.writes(want)
                     || write == want
-                    || (write.holds_infer()
+                    || ((write.holds_infer() || want.holds_infer())
                         && self.unify_use(write, want, args[i].value.span).is_ok()))
             {
                 continue;
+            }
+            if !chain
+                && let Some(reported) = self.try_report_use_conflict(
+                    args[i].value.span,
+                    shape.raw_ty,
+                    None,
+                    write,
+                    want,
+                )
+            {
+                call.slots[i] = Some(Err(mismatch_poison(reported)));
+                continue;
+            }
+            if !chain {
+                shape.write = write;
+                shape.read = write;
             }
             let reported = self.report_mut_type(&args[i].value, &shape, (site, i), (want, pattern));
             if !chain {
@@ -5634,15 +5704,17 @@ impl Checker<'_> {
                         .expect("open bound args should hold an infer variable")
                 };
                 let id = ObligationId(self.table_state.obligations.len());
-                self.table_state.obligations.push(BoundObligation {
-                    at: origin.get(i).unwrap_or(at),
-                    bound,
-                    on: ty,
-                    with: with.clone(),
-                    call: None,
-                    need_method: None,
-                    implied: None,
-                });
+                self.table_state
+                    .obligations
+                    .push(DeferredCheck::Bound(BoundObligation {
+                        at: origin.get(i).unwrap_or(at),
+                        bound,
+                        on: ty,
+                        with: with.clone(),
+                        call: None,
+                        need_method: None,
+                        implied: None,
+                    }));
                 let snapshot = self.table.snapshot();
                 self.table.obligation(wait_on, id);
                 self.keep_snapshot(snapshot);
@@ -5730,8 +5802,11 @@ impl Checker<'_> {
                     .any(|ty| ty.is_some_and(Type::holds_infer)))
         {
             let mut named = vec![false; call.bindings.found.len()];
-            let mut seen = WalkMemo::default();
-            mark_params(pattern, &mut named, &mut seen);
+            for i in params_named(pattern, Reach::OutsideAssoc) {
+                if i < named.len() {
+                    named[i] = true;
+                }
+            }
             let mut opened = Vec::new();
             let with: Vec<Type> = call
                 .bindings
@@ -5750,7 +5825,7 @@ impl Checker<'_> {
                     }
                 })
                 .collect();
-            let filled = pattern.subst(&with);
+            let filled = self.assoc_open(pattern, at).subst(&with);
             if self.unify_use(filled, value, at).is_ok() {
                 for slot in &mut call.bindings.found {
                     if let Some(ty) = slot

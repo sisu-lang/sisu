@@ -22,7 +22,7 @@ struct Wrap<W> {
 }
 
 struct Pair<X, Y> {
-    x: X
+    _x: X
     y: Y
 }
 
@@ -82,6 +82,10 @@ fn take_box<W>(mut v: Box<W>?) {
     v = v
 }
 
+fn take_box_set(mut v: Box<i64>?) {
+    v = Some(Box(x: 5))
+}
+
 fn bump_pair<T: HasU<U>, U>(_a: T, _b: U, mut v: Pair<i64?, T.Item>) {
     v = v
 }
@@ -109,6 +113,7 @@ fn main() {
     let mut v3 = get_item(a3)
     takes_i64(mut v3)
     let _k3: IntHas? = a3
+    let _i3 = IntHas()
     print(v3 ?? 0) // 10
 
     let a4 = None
@@ -121,10 +126,12 @@ fn main() {
     let mut v5 = get_item(a5)
     take_box(mut v5)
     let _k5: BoxHas? = a5
-    print(v5?.x ?? 5) // 5
+    let _b5 = BoxHas()
+    take_box_set(mut v5)
+    print(v5?.x ?? 0) // 5
 
     let n6 = None
-    let mut p6 = Pair(x: n6, y: 6)
+    let mut p6 = Pair(_x: n6, y: 6)
     bump_pair(A(), n6, mut p6)
     print(p6.y) // 6
 

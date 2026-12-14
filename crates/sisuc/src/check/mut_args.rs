@@ -27,6 +27,8 @@ thread_local! {
     /// How many steps of a `mut` place's path the overlap check has hashed or compared on this
     /// thread: the work of `twice`.
     pub(super) static MUT_KEY_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many deferred `mut` argument checks and `Int`-fallback steps have run on this thread.
+    pub(super) static DEFERRED_CHECK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Counts one step that `twice` hashes or compares.
@@ -87,8 +89,53 @@ pub(super) struct PlaceShape {
     /// The type that the place stores.
     pub(super) write: Type,
     /// The type that the place reads as: a `?.` of its root field makes it an optional.
-    read: Type,
+    pub(super) read: Type,
     chain: Option<Chain>,
+    /// The pre-resolution type of the place, used for `UsesDisagree` conflict reporting.
+    pub(super) raw_ty: Option<Type>,
+}
+
+/// A deferred `mut` argument check waiting on an open associated type.
+#[derive(Clone)]
+pub(super) struct DeferredMutArg {
+    pub(super) arg_span: Span,
+    pub(super) param_name: Option<String>,
+    pub(super) param_declared: Option<Span>,
+    pub(super) position: usize,
+    pub(super) callee: String,
+    pub(super) write: Type,
+    pub(super) read: Type,
+    pub(super) want: Type,
+    pub(super) declared_as: Type,
+    pub(super) raw_ty: Option<Type>,
+}
+
+impl DeferredMutArg {
+    pub(super) fn from_site(
+        arg_span: Span,
+        (write, read, raw_ty): (Type, Type, Option<Type>),
+        (want, declared_as): (Type, Type),
+        (site, at): (&MutSite<'_>, usize),
+    ) -> Self {
+        let param_name = site.names.get(at).map(|n| n.name.to_string());
+        let param_declared = site
+            .names
+            .get(at)
+            .map(|n| n.span)
+            .filter(|span| !span.in_prelude());
+        Self {
+            arg_span,
+            param_name,
+            param_declared,
+            position: at + 1,
+            callee: site.callee.to_string(),
+            write,
+            read,
+            want,
+            declared_as,
+            raw_ty,
+        }
+    }
 }
 
 /// The `mut` arguments of a call that checked.
@@ -315,6 +362,7 @@ impl CheckedPlace {
             write,
             read: self.value_ty().unwrap_or(write),
             chain: self.chain.take(),
+            raw_ty: self.raw_ty,
         }
     }
 }
@@ -683,6 +731,91 @@ impl Checker<'_> {
         local(temp, ty, span)
     }
 
+    /// Queues a deferred `mut` argument check watching `watch`.
+    pub(super) fn defer_mut_arg(&mut self, watch: Type, entry: DeferredMutArg) {
+        let id = super::infer::ObligationId(self.table_state.obligations.len());
+        self.table_state
+            .obligations
+            .push(super::generic::DeferredCheck::MutArg(entry));
+        let snapshot = self.table.snapshot();
+        self.table.obligation(watch, id);
+        self.keep_snapshot(snapshot);
+    }
+
+    /// Re-checks a deferred `mut` argument once its watched open associated type settles.
+    pub(super) fn report_mut_arg(&mut self, id: super::infer::ObligationId) {
+        #[cfg(test)]
+        DEFERRED_CHECK_STEPS.set(DEFERRED_CHECK_STEPS.get() + 1);
+        let entry = match self.table_state.obligations.get(id.0) {
+            Some(super::generic::DeferredCheck::MutArg(entry)) => entry.clone(),
+            Some(super::generic::DeferredCheck::Bound(_)) | None => return,
+        };
+        let Some(want) = self.normalize_for_deferred(entry.want) else {
+            return;
+        };
+        let Some(write) = self.normalize_for_deferred(entry.write) else {
+            return;
+        };
+        if let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, want, write) {
+            if self.table.reported_open(watch)
+                || self.table.reported_open(want)
+                || self.table.reported_open(write)
+            {
+                return;
+            }
+            if let Some(super::generic::DeferredCheck::MutArg(stored)) =
+                self.table_state.obligations.get_mut(id.0)
+            {
+                stored.want = want;
+                stored.write = write;
+                stored.read = write;
+            }
+            let snapshot = self.table.snapshot();
+            self.table.obligation(watch, id);
+            self.keep_snapshot(snapshot);
+            return;
+        }
+        if write == want
+            || ((write.holds_infer() || want.holds_infer())
+                && self.unify_use(write, want, entry.arg_span).is_ok())
+        {
+            return;
+        }
+        if self
+            .try_report_use_conflict(entry.arg_span, entry.raw_ty, None, write, want)
+            .is_some()
+        {
+            return;
+        }
+        let read = self.normalize_for_deferred(entry.read).unwrap_or(write);
+        if write.holds_infer() {
+            self.table.poison(write);
+        }
+        if want.holds_infer() {
+            self.table.poison(want);
+        }
+        let found = self.table.default_open(read);
+        let want = self.table.default_open(want);
+        let declared_as = self.table.default_open(entry.declared_as);
+        let promotes = !matches!(found.kind(), TypeKind::Optional(_))
+            && matches!(want.kind(), TypeKind::Optional(_))
+            && want.without_optionals() == found;
+        let d = DiagnosticKind::MutArgumentType {
+            at: entry.arg_span,
+            arg: self.source.text(entry.arg_span).to_string(),
+            name: entry.param_name,
+            position: entry.position,
+            callee: entry.callee,
+            found: self.type_name(found),
+            want: self.type_name(want),
+            declared: entry.param_declared,
+            declared_as: self.type_name(declared_as),
+            promotes,
+            chain: None,
+        };
+        let _reported = self.error(d);
+    }
+
     /// The `mut` argument `arg` at place `at` of a call that `site` describes, whose parameter
     /// has type `want`: its place, with exactly that type. Reports E0169 or E0170 when it fails.
     pub(super) fn mut_arg(
@@ -697,6 +830,33 @@ impl Checker<'_> {
             .map_err(Poisoned::untyped)?;
         let (want, have) =
             (self.mut_arg_types(want, &place, arg.value.span)).map_err(Poisoned::untyped)?;
+        let (want, have) = if place.chain.is_none() {
+            let Some(want) = self.normalize_for_deferred(want) else {
+                return Ok(self.mut_slot(arg, place, parts));
+            };
+            let Some(have) = self.normalize_for_deferred(have) else {
+                return Ok(self.mut_slot(arg, place, parts));
+            };
+            if let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, want, have) {
+                if !(self.table.reported_open(watch)
+                    || self.table.reported_open(want)
+                    || self.table.reported_open(have))
+                {
+                    let read = place.value_ty().unwrap_or(have);
+                    let entry = DeferredMutArg::from_site(
+                        arg.value.span,
+                        (have, read, place.raw_ty),
+                        (want, want),
+                        (site, at),
+                    );
+                    self.defer_mut_arg(watch, entry);
+                }
+                return Ok(self.mut_slot(arg, place, parts));
+            }
+            (want, have)
+        } else {
+            (want, have)
+        };
         if place.chain.is_some()
             || (want != have && self.unify_use(have, want, arg.value.span).is_err())
         {
@@ -747,6 +907,36 @@ impl Checker<'_> {
             return mark((Err(Poisoned::untyped(reported)), true));
         }
         if !self.bind_param(call, pattern, have, arg.value.span) {
+            if super::assoc::open_assoc_to_watch(&self.table, have).is_some() {
+                let snapshot = self.table.snapshot();
+                let saved_found = call.bindings.found.clone();
+                let saved_fresh = call.bindings.fresh.len();
+                let saved_kept = call.bindings.kept;
+                let saved_origin = call.origin.clone();
+                let resolved_have = self.table.resolve(have);
+                let mut opened = Vec::new();
+                let opened_have =
+                    self.table
+                        .open_open_assocs(resolved_have, arg.value.span, &mut opened);
+                if self.bind_param(call, pattern, opened_have, arg.value.span) {
+                    for (fresh_var, original_assoc) in opened {
+                        if self.table.is_open_any(fresh_var) {
+                            let _ = self.unify_use(fresh_var, original_assoc, arg.value.span);
+                        }
+                    }
+                    for ty in call.bindings.found.iter_mut().flatten() {
+                        *ty = self.table.resolve(*ty);
+                    }
+                    self.keep_snapshot(snapshot);
+                    call.mut_shapes.push((at, shape));
+                    return Ok(self.mut_slot(arg, place, parts));
+                }
+                call.bindings.found = saved_found;
+                call.bindings.fresh.truncate(saved_fresh);
+                call.bindings.kept = saved_kept;
+                call.origin = saved_origin;
+                self.table.rollback(snapshot);
+            }
             let want = self.printed(&call.bindings, pattern);
             if let Some(reported) =
                 self.report_occurs_conflict(arg.value.span, want, place.raw_ty.unwrap_or(have))
