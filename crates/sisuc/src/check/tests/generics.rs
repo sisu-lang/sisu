@@ -13445,3 +13445,92 @@ fn tied_arg_final_kahn_should_order_producers_before_consumers() {
         red.join("\n")
     );
 }
+
+#[test]
+fn tied_loop_should_scale_linearly_on_wide_generic_call() {
+    use std::fmt::Write;
+
+    use crate::check::generic::TIED_BIND_COPIES;
+
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = string }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn wide<T: Has<U>, U",
+        );
+        for i in 0..n {
+            let _ = write!(src, ", V{i}");
+        }
+        src.push_str(">(_a: T, _u: U");
+        for i in 0..n {
+            let _ = write!(src, ", _t{i}: Two<V{i}, T.Item>");
+        }
+        src.push_str(") {}\nfn main() {\n    let n = None\n    wide(A(), n");
+        for i in 0..n {
+            if i + 1 == n {
+                src.push_str(", Two(a: true, b: false)");
+            } else {
+                src.push_str(", Two(a: true, b: \"ok\")");
+            }
+        }
+        src.push_str(")\n    let _k: i64? = n\n}\n");
+        TIED_BIND_COPIES.set(0);
+        let (_, ds) = checked(&src);
+        let found: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+        assert_eq!(
+            found,
+            vec![Code::Mismatch],
+            "wide tied call n={n} should report last-argument mismatch"
+        );
+        TIED_BIND_COPIES.get()
+    };
+
+    assert_near_linear_for(
+        "wide tied call TIED_BIND_COPIES: ",
+        measure(16),
+        measure(32),
+        measure(48),
+    );
+}
+
+#[test]
+fn deferred_tied_chain_should_scale_linearly_in_final_settlement() {
+    use std::fmt::Write;
+
+    use crate::check::mut_args::DEFERRED_CHECK_STEPS;
+
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has<U> { type Item }\n\
+             struct Seed: Has<i64> { type Item = u8 }\n\
+             struct Step: Has<u8> { type Item = u8 }\n\
+             struct Two<X, Y> { a: X; b: Y }\n\
+             fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}\n\
+             fn main() {\n\
+                 let v0 = 1\n",
+        );
+        for i in 1..=n {
+            let _ = writeln!(src, "    let v{i} = 1");
+        }
+        for i in (2..=n).rev() {
+            let prev = i - 1;
+            let _ = writeln!(src, "    take(Step(), v{prev}, Two(a: true, b: v{i}))");
+        }
+        src.push_str("    take(Seed(), v0, Two(a: true, b: v1))\n}\n");
+        DEFERRED_CHECK_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "reverse tied chain n={n}: {ds:?}"
+        );
+        DEFERRED_CHECK_STEPS.get()
+    };
+
+    assert_near_linear_for(
+        "deferred tied chain DEFERRED_CHECK_STEPS: ",
+        measure(16),
+        measure(32),
+        measure(48),
+    );
+}

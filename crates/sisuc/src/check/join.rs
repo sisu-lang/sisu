@@ -892,7 +892,7 @@ impl Checker<'_> {
         }
     }
 
-    /// Syncs a live deferred `mut` obligation into `kahn`, optionally re-promoting it.
+    /// Syncs a live deferred value obligation into `kahn`, optionally re-promoting it.
     fn sync_final_check(
         &self,
         id: super::infer::ObligationId,
@@ -900,13 +900,16 @@ impl Checker<'_> {
         repromote: bool,
         kahn: &mut FinalKahn,
     ) {
-        let Some(super::generic::DeferredCheck::MutArg(entry)) =
-            self.table_state.obligations.get(id.0)
+        let Some((arg_span, entry_want, entry_write)) = self
+            .table_state
+            .obligations
+            .get(id.0)
+            .and_then(super::generic::DeferredCheck::deferred_pair)
         else {
             return;
         };
-        let resolved_want = self.table.resolve(entry.want);
-        let resolved_write = self.table.resolve(entry.write);
+        let resolved_want = self.table.resolve(entry_want);
+        let resolved_write = self.table.resolve(entry_write);
         let (inside, outside) = self
             .table
             .assoc_and_outside_roots(&[resolved_want, resolved_write]);
@@ -919,7 +922,7 @@ impl Checker<'_> {
                 FallbackId::Check(id),
                 check_watch,
                 inside,
-                entry.arg_span,
+                arg_span,
                 &self.table,
             );
         } else {
@@ -927,7 +930,7 @@ impl Checker<'_> {
                 FallbackId::Check(id),
                 check_watch,
                 inside,
-                entry.arg_span,
+                arg_span,
                 &self.table,
             );
         }
@@ -949,10 +952,13 @@ impl Checker<'_> {
             let Some((id, watch, done)) = self.table.obligation_info(ob_idx) else {
                 continue;
             };
-            if !matches!(
-                self.table_state.obligations.get(id.0),
-                Some(super::generic::DeferredCheck::MutArg(_))
-            ) {
+            if self
+                .table_state
+                .obligations
+                .get(id.0)
+                .and_then(super::generic::DeferredCheck::deferred_pair)
+                .is_none()
+            {
                 continue;
             }
             kahn.set_live_ob(id, ob_idx);
@@ -1081,19 +1087,22 @@ impl Checker<'_> {
             }
         }
 
-        // Seed unified Kahn producer counts from every live waiting `MutArg` and `Held` entry
-        // (including `Any`-watching items) before promoting `Int`-only items.
+        // Seed unified Kahn producer counts from every live waiting deferred check and `Held`
+        // entry (including `Any`-watching items) before promoting `Int`-only items.
         let mut initial_checks: Vec<(super::infer::ObligationId, Type, Vec<u32>, Span)> =
             Vec::new();
         for (ob_idx, id, watch) in self.table.active_obligations() {
-            let Some(super::generic::DeferredCheck::MutArg(entry)) =
-                self.table_state.obligations.get(id.0)
+            let Some((arg_span, entry_want, entry_write)) = self
+                .table_state
+                .obligations
+                .get(id.0)
+                .and_then(super::generic::DeferredCheck::deferred_pair)
             else {
                 continue;
             };
             kahn.set_live_ob(id, ob_idx);
-            let resolved_want = self.table.resolve(entry.want);
-            let resolved_write = self.table.resolve(entry.write);
+            let resolved_want = self.table.resolve(entry_want);
+            let resolved_write = self.table.resolve(entry_write);
             let (inside, outside) = self
                 .table
                 .assoc_and_outside_roots(&[resolved_want, resolved_write]);
@@ -1101,7 +1110,7 @@ impl Checker<'_> {
             let check_watch =
                 super::assoc::pick_open_assoc_pair(&self.table, resolved_want, resolved_write)
                     .unwrap_or(watch);
-            initial_checks.push((id, check_watch, inside, entry.arg_span));
+            initial_checks.push((id, check_watch, inside, arg_span));
         }
         let mut held_watched_map: Vec<Option<Vec<u32>>> = vec![None; held_slots.len()];
         for (idx, slot) in held_slots.iter().enumerate() {
@@ -1157,16 +1166,11 @@ impl Checker<'_> {
                         kahn.retire(FallbackId::Check(id), &self.table);
                         continue;
                     }
-                    let Some((entry_want, entry_write)) = self
+                    let Some((_, entry_want, entry_write)) = self
                         .table_state
                         .obligations
                         .get(id.0)
-                        .and_then(|check| match check {
-                            super::generic::DeferredCheck::MutArg(entry) => {
-                                Some((entry.want, entry.write))
-                            }
-                            super::generic::DeferredCheck::Bound(_) => None,
-                        })
+                        .and_then(super::generic::DeferredCheck::deferred_pair)
                     else {
                         kahn.retire(FallbackId::Check(id), &self.table);
                         continue;
@@ -1185,11 +1189,11 @@ impl Checker<'_> {
                         let _bound = self.commit_default_ints(next_watch);
                         if !self.table.obligation_info(ob_idx).is_none_or(|(_, _, d)| d) {
                             self.table.mark_obligation_done(ob_idx);
-                            self.report_mut_arg(id);
+                            self.report_deferred_check(id);
                         }
                     } else {
                         self.table.mark_obligation_done(ob_idx);
-                        self.report_mut_arg(id);
+                        self.report_deferred_check(id);
                     }
                     self.drain_final_events(
                         &mut held_slots,

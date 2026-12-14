@@ -1172,6 +1172,8 @@ thread_local! {
     /// How many entries of the substitution lists of early bound checks have been written on this
     /// thread.
     pub(super) static LISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many binding entries `listed_all` has copied on this thread.
+    pub(super) static TIED_BIND_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many due bounds `check_early` has looked at on this thread.
     pub(super) static EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many lookups of `body.ahead` have found an entry on this thread.
@@ -1395,13 +1397,52 @@ type Lone = (usize, Span, Type, Option<Type>);
 
 /// The type arguments of `call` so far, each one that is not known `NO_BINDING`.
 fn listed_all(call: &Inference<'_>) -> Vec<Type> {
+    #[cfg(test)]
+    TIED_BIND_COPIES.set(TIED_BIND_COPIES.get() + call.bindings.found.len());
     call.bindings.found.iter().map(|&ty| listed(ty)).collect()
+}
+
+/// Whether `ty`, after peeling array layers, is an optional type.
+fn ends_in_optional(mut ty: Type) -> bool {
+    while let TypeKind::Array(inner) = ty.kind() {
+        ty = inner;
+    }
+    matches!(ty.kind(), TypeKind::Optional(_))
+}
+
+/// How a late argument matched its expected type.
+enum LateMatch {
+    Whole,
+    Payload,
+}
+
+/// A deferred check of a tied or late argument whose parameter or argument type holds an open
+/// associated type.
+pub(super) struct TiedArgCheck {
+    pub(super) at: Span,
+    pub(super) arg_ty: Type,
+    pub(super) want: Type,
+    pub(super) origin: Origin,
+    pub(super) wrapped: bool,
 }
 
 /// A deferred check queued in `TableState::obligations` and watched through `Table::obligation`.
 pub(super) enum DeferredCheck {
     Bound(BoundObligation),
     MutArg(super::mut_args::DeferredMutArg),
+    TiedArg(TiedArgCheck),
+}
+
+impl DeferredCheck {
+    /// Returns the span and expected/actual type pair for deferred value checks handled by
+    /// `FinalKahn` and `report_left_waiting`.
+    pub(super) fn deferred_pair(&self) -> Option<(Span, Type, Type)> {
+        match self {
+            Self::MutArg(entry) => Some((entry.arg_span, entry.want, entry.write)),
+            Self::TiedArg(entry) => Some((entry.at, entry.want, entry.arg_ty)),
+            Self::Bound(_) => None,
+        }
+    }
 }
 
 /// A bound of a decided type parameter of a call, which waits for the parameter's type and then
@@ -2262,6 +2303,15 @@ impl Checker<'_> {
         // type names, and for each parameter, the arguments whose type names it. A join then looks
         // only at its own members.
         let index = CallIndex::new(sig, &decided);
+        let mut dependents_of = vec![Vec::new(); sig.declared.len()];
+        for (i, params) in index.everywhere.iter().enumerate() {
+            for &t in params {
+                dependents_of[t].push(i);
+            }
+        }
+        let mut held_arg = vec![false; args.len()];
+        let mut deferred_tied = vec![false; args.len()];
+        let mut late_wrapped = vec![false; args.len()];
         let joins = |i: usize| index.decided_at(i).next().is_some();
         let mut in_ret = vec![false; sig.declared.len()];
         if let Some(ret) = sig.ret {
@@ -2616,7 +2666,6 @@ impl Checker<'_> {
                 let place = param.subst(&scratch);
                 let place = if place.has_assoc() {
                     tied.push(i);
-                    let place = self.normalize(place).unwrap_or(place);
                     self.assoc_open(place, argument)
                 } else {
                     place
@@ -2817,7 +2866,11 @@ impl Checker<'_> {
                 let waits = expected == Expectation::Member
                     && ret_t.is_some()
                     && open.is_empty()
-                    && failed.is_none();
+                    && failed.is_none()
+                    && of.len() == dependents_of[t].len()
+                    && !of
+                        .iter()
+                        .any(|&i| sig.params[i].is_some_and(Type::has_assoc));
                 let (result, waiting) = self.join_form_holding(
                     form,
                     (heading, returns),
@@ -3029,30 +3082,81 @@ impl Checker<'_> {
                 call.slots[i] = Some(Err(Poisoned::untyped(reported)));
             }
         }
-        if failed.is_none() {
+        if failed.is_none() && call.failed.is_none() && call.rejected.is_none() && !tied.is_empty()
+        {
             tied.dedup();
+            let listed = listed_all(&call);
             for i in tied {
                 let (Some(ty), Some(param)) =
                     (call.slots[i].as_ref().and_then(type_of), sig.params[i])
                 else {
                     continue;
                 };
-                let mut want = self.known_in(&call, param);
-                // A bound whose argument is an open `Int` finds no conformance, so its associated
-                // type shows the `Int` as `i64`, as the bound takes it. This check binds nothing.
-                let defaulted = want.is_none();
-                if defaulted {
-                    for &(t, var) in &decided {
-                        call.bindings.found[t] = Some(self.table.default_open(var));
+                let (want, ty) = match self.known_in(&call, param) {
+                    None => {
+                        if call.bindings.unknown_param(param).is_some() {
+                            continue;
+                        }
+                        let Some(want) = self
+                            .subst_open(param, &listed)
+                            .and_then(|ty| self.normalize_for_deferred(ty))
+                        else {
+                            continue;
+                        };
+                        let Some(ty) = self.normalize_for_deferred(ty) else {
+                            continue;
+                        };
+                        if let Some(watch) =
+                            super::assoc::pick_open_assoc_pair(&self.table, want, ty)
+                        {
+                            if !(self.table.reported_open(watch)
+                                || self.table.reported_open(want)
+                                || self.table.reported_open(ty))
+                            {
+                                self.defer_tied_arg(
+                                    watch,
+                                    TiedArgCheck {
+                                        at: args[i].value.span,
+                                        arg_ty: ty,
+                                        want,
+                                        origin: call.declarer.origin(i),
+                                        wrapped: false,
+                                    },
+                                );
+                                deferred_tied[i] = true;
+                            }
+                            continue;
+                        }
+                        (want, ty)
                     }
-                    want = self.known_in(&call, param);
-                    for &(t, var) in &decided {
-                        call.bindings.found[t] = Some(self.table.resolve(var));
+                    Some(want) => {
+                        let want = self.table.resolve(want);
+                        let Some(ty) = self.normalize_for_deferred(ty) else {
+                            continue;
+                        };
+                        if let Some(watch) = super::assoc::open_assoc_to_watch(&self.table, ty) {
+                            if !(self.table.reported_open(watch)
+                                || self.table.reported_open(want)
+                                || self.table.reported_open(ty))
+                            {
+                                self.defer_tied_arg(
+                                    watch,
+                                    TiedArgCheck {
+                                        at: args[i].value.span,
+                                        arg_ty: ty,
+                                        want,
+                                        origin: call.declarer.origin(i),
+                                        wrapped: false,
+                                    },
+                                );
+                                deferred_tied[i] = true;
+                            }
+                            continue;
+                        }
+                        (want, ty)
                     }
-                }
-                let Some(want) = want else { continue };
-                let want = self.table.resolve(want);
-                if nested_join(&args[i].value) && !defaulted {
+                };
+                if nested_join(&args[i].value) {
                     let at = args[i].value.span;
                     // `[x; n]` is the one nested join with no form of its own: its value is
                     // an element.
@@ -3084,15 +3188,11 @@ impl Checker<'_> {
                     }
                     continue;
                 }
-                let snapshot = self.table.snapshot();
-                let fits = self.unify(want, ty);
-                if defaulted {
-                    self.table.rollback(snapshot);
-                }
-                if !fits {
+                if !self.unify(want, ty) {
                     let origin = call.declarer.origin(i);
-                    let found = self.shown_against(ty, want);
-                    let d = self.mismatch(args[i].value.span, None, want, found, origin);
+                    let shown_want = self.table.default_open(want);
+                    let found = self.shown_against(ty, shown_want);
+                    let d = self.mismatch(args[i].value.span, None, shown_want, found, origin);
                     failed.get_or_insert_with(|| self.diagnostics.error(d));
                 }
             }
@@ -3160,7 +3260,13 @@ impl Checker<'_> {
             if joins(i) {
                 let closed = self.body.closed_place;
                 self.body.closed_place |= index.decided_at(i).nth(1).is_some();
-                let checked = self.late_argument(&call, i, &arg.value, (param, expected));
+                let checked = self.late_argument(
+                    &call,
+                    i,
+                    &arg.value,
+                    (param, expected),
+                    (&mut deferred_tied[i], &mut late_wrapped[i]),
+                );
                 self.body.closed_place = closed;
                 // A poisoned argument decides nothing, and its report is the call's. A parameter
                 // that it leaves open is poisoned, so a later argument there reports only its own
@@ -3204,6 +3310,7 @@ impl Checker<'_> {
                         let value = self.value(&arg.value, Expectation::Member);
                         let exits = value.as_ref().is_ok_and(tir::Expr::exits);
                         self.table.hold(at, want, value);
+                        held_arg[i] = true;
                         held_ranges.push(range_start..self.table.held_len());
                         Ok(tir::Expr::placeholder(want, at, exits))
                     } else {
@@ -3365,6 +3472,29 @@ impl Checker<'_> {
                 ..Poisoned::new(ty, reported)
             });
         }
+        openable.retain(|(t, _, of)| {
+            dependents_of[*t].iter().all(|&i| {
+                if deferred_tied[i] {
+                    return false;
+                }
+                if of.contains(&i) {
+                    return true;
+                }
+                if is_mut(i) || held_arg[i] || late_wrapped[i] {
+                    return false;
+                }
+                let Some(Ok(expr)) = &call.slots[i] else {
+                    return false;
+                };
+                let ty = self.table.resolve(expr.ty);
+                if !ty.holds_infer() && !ends_in_optional(ty) {
+                    return true;
+                }
+                matches!(expr.kind, tir::ExprKind::Wrap(_))
+                    && self.is_explicit_some(&args[i].value)
+                    && !self.table.holds_open_any(ty)
+            })
+        });
         if !openable.is_empty()
             && let Some(ret) = sig.ret
             && !call.has_failed_slot()
@@ -3373,10 +3503,17 @@ impl Checker<'_> {
             for &(t, name, _) in &openable {
                 types[t] = Type::intern(TypeKind::Param(name, MARK_INDEX));
             }
-            let members = (openable.iter())
-                .flat_map(|(_, _, of)| of.iter())
-                .filter_map(|&i| Some((args[i].value.span, sig.params[i]?)))
-                .collect();
+            let mut seen_member = vec![false; args.len()];
+            let mut members = Vec::new();
+            for &(t, _, _) in &openable {
+                for &i in &dependents_of[t] {
+                    if !std::mem::replace(&mut seen_member[i], true)
+                        && let Some(param) = sig.params[i]
+                    {
+                        members.push((args[i].value.span, param));
+                    }
+                }
+            }
             let mut opened = vec![false; sig.declared.len()];
             for &(t, ..) in &openable {
                 opened[t] = true;
@@ -3950,14 +4087,16 @@ impl Checker<'_> {
         i: usize,
         e: &ast::Expr,
         (param, expected): (Type, Expectation),
+        (deferred, late_wrapped): (&mut bool, &mut bool),
     ) -> Checked {
         let with: Vec<Type> = (call.bindings.found.iter())
             .map(|&ty| ty.unwrap_or(NO_BINDING))
             .collect();
         let filled = self.table.resolve(param.subst(&with));
-        let filled = self.normalize(filled).unwrap_or(filled);
+        let filled = self.normalize_open(filled).unwrap_or(filled);
         let closed = self.table.default_open(filled);
-        if !closed.holds_infer() {
+        if !closed.holds_infer() && super::assoc::open_assoc_to_watch(&self.table, filled).is_none()
+        {
             let target = self.table.default_non_local(filled);
             if target != filled {
                 let _ = self.unify(filled, target);
@@ -4036,31 +4175,30 @@ impl Checker<'_> {
         let checked = mark(self.operand(e, context));
         let checked = self.refuse_valueless(read_jump(checked));
         match type_of(&checked) {
-            Some(ty) if !self.meets_late(filled, ty, e.span) => {
-                let origin = call.declarer.origin(i);
-                let want = self.table.resolve(filled);
-                let want = self
-                    .table
-                    .default_open(self.normalize(want).unwrap_or(want));
-                let got = self.shown_against(ty, want);
-                let d = self.mismatch(e.span, None, want, got, origin);
-                Err(mismatch_poison(self.diagnostics.error(d)))
-            }
-            // A value that met an optional as its payload takes the wrap.
             Some(ty) => {
-                let want = self.table.resolve(filled);
-                let want = self.normalize(want).unwrap_or(want);
-                match checked {
-                    Ok(value)
-                        if matches!(want.kind(), TypeKind::Optional(_))
-                            && self.table.resolve(ty) != want =>
-                    {
-                        self.lift(value, want)
+                match self.meets_late(filled, ty, (e.span, call.declarer.origin(i)), deferred) {
+                    None => {
+                        let origin = call.declarer.origin(i);
+                        let resolved = self.table.default_open(self.table.resolve(filled));
+                        let want = self.normalize_open(resolved).unwrap_or(resolved);
+                        let got = self.shown_against(ty, want);
+                        let d = self.mismatch(e.span, None, want, got, origin);
+                        Err(mismatch_poison(self.diagnostics.error(d)))
                     }
-                    checked => checked,
+                    Some(LateMatch::Whole) => checked,
+                    // A value that met an optional as its payload takes the wrap.
+                    Some(LateMatch::Payload) => {
+                        let want = self.table.resolve(filled);
+                        let want = self.normalize_open(want).unwrap_or(want);
+                        *late_wrapped = true;
+                        match checked {
+                            Ok(value) => self.lift(value, want),
+                            checked => checked,
+                        }
+                    }
                 }
             }
-            _ => checked,
+            None => checked,
         }
     }
 
@@ -4403,36 +4541,171 @@ impl Checker<'_> {
         !on.holds_infer() && !args.holds_infer() && !self.conforms(on, bound.interface, args)
     }
 
+    /// Queues a deferred tied-argument check watching `watch`.
+    pub(super) fn defer_tied_arg(&mut self, watch: Type, entry: TiedArgCheck) {
+        let id = ObligationId(self.table_state.obligations.len());
+        self.table_state
+            .obligations
+            .push(DeferredCheck::TiedArg(entry));
+        let snapshot = self.table.snapshot();
+        self.table.obligation(watch, id);
+        self.keep_snapshot(snapshot);
+    }
+
+    /// Re-checks a deferred tied or late argument once its watched open associated type settles.
+    pub(super) fn report_tied_arg(&mut self, id: ObligationId) {
+        #[cfg(test)]
+        super::mut_args::DEFERRED_CHECK_STEPS.set(super::mut_args::DEFERRED_CHECK_STEPS.get() + 1);
+        let (at, entry_want, entry_arg_ty, origin, wrapped) =
+            match self.table_state.obligations.get(id.0) {
+                Some(DeferredCheck::TiedArg(entry)) => (
+                    entry.at,
+                    entry.want,
+                    entry.arg_ty,
+                    entry.origin,
+                    entry.wrapped,
+                ),
+                Some(DeferredCheck::Bound(_) | DeferredCheck::MutArg(_)) | None => return,
+            };
+        let Some(want) = self.normalize_for_deferred(entry_want) else {
+            return;
+        };
+        let Some(arg_ty) = self.normalize_for_deferred(entry_arg_ty) else {
+            return;
+        };
+        if let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, want, arg_ty) {
+            if self.table.reported_open(watch)
+                || self.table.reported_open(want)
+                || self.table.reported_open(arg_ty)
+            {
+                return;
+            }
+            if let Some(DeferredCheck::TiedArg(stored)) = self.table_state.obligations.get_mut(id.0)
+            {
+                stored.want = want;
+                stored.arg_ty = arg_ty;
+            }
+            let snapshot = self.table.snapshot();
+            self.table.obligation(watch, id);
+            self.keep_snapshot(snapshot);
+            return;
+        }
+        if self.unify_use(want, arg_ty, at).is_ok() {
+            return;
+        }
+        let shown_want = self
+            .table
+            .default_open(if wrapped { Type::optional(want) } else { want });
+        let found = self.shown_against(arg_ty, shown_want);
+        if arg_ty.holds_infer() {
+            self.table.poison(arg_ty);
+        }
+        if want.holds_infer() {
+            self.table.poison(want);
+        }
+        let d = self.mismatch(at, None, shown_want, found, origin);
+        self.diagnostics.error(d);
+    }
+
+    /// Dispatches a deferred value check (`MutArg` or `TiedArg`) for `FinalKahn`.
+    pub(super) fn report_deferred_check(&mut self, id: ObligationId) {
+        match self.table_state.obligations.get(id.0) {
+            Some(DeferredCheck::MutArg(_)) => self.report_mut_arg(id),
+            Some(DeferredCheck::TiedArg(_)) => self.report_tied_arg(id),
+            Some(DeferredCheck::Bound(_)) | None => {}
+        }
+    }
+
+    /// Whether `e` writes an explicit `Some(...)`, `Option.Some(...)`, or `Option<...>.Some(...)`.
+    fn is_explicit_some(&mut self, e: &ast::Expr) -> bool {
+        match &e.kind {
+            ast::ExprKind::Call { callee, .. } => callee.name == Symbol::SOME,
+            ast::ExprKind::MethodCall {
+                receiver,
+                method,
+                safe: false,
+                ..
+            } => {
+                method.name == Symbol::SOME
+                    && (option_written(receiver).is_some()
+                        || matches!(receiver.kind, ast::ExprKind::Name(n) if self.names_option(n)))
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the type `ty` of a late argument meets `filled`. An associated type of an open
     /// parameter meets the argument once the argument decides that parameter. One that the
     /// decided type cannot give meets it too: the parameter's bound reports.
-    fn meets_late(&mut self, filled: Type, ty: Type, at: Span) -> bool {
+    fn meets_late(
+        &mut self,
+        filled: Type,
+        ty: Type,
+        (at, origin): (Span, Origin),
+        deferred: &mut bool,
+    ) -> Option<LateMatch> {
         // Unify before wrap: a value that does not meet an optional meets its payload, and the
         // wrap comes after (`late_argument`).
         let snapshot = self.table.snapshot();
-        if self.meets_whole(filled, ty, at) {
+        if self.meets_whole(filled, ty, (at, origin, false), deferred) {
             self.keep_snapshot(snapshot);
-            return true;
+            return Some(LateMatch::Whole);
         }
         self.table.rollback(snapshot);
-        let TypeKind::Optional(inner) = filled.kind() else {
-            return false;
+        let TypeKind::Optional(inner) = self.table.resolve(filled).kind() else {
+            return None;
         };
-        self.meets_whole(inner, ty, at)
+        let snapshot = self.table.snapshot();
+        if self.meets_whole(inner, ty, (at, origin, true), deferred) {
+            self.keep_snapshot(snapshot);
+            return Some(LateMatch::Payload);
+        }
+        self.table.rollback(snapshot);
+        None
     }
 
     /// `meets_late` for `filled` as a whole, with no wrap.
-    fn meets_whole(&mut self, filled: Type, ty: Type, at: Span) -> bool {
-        if !filled.has_assoc() {
+    fn meets_whole(
+        &mut self,
+        filled: Type,
+        ty: Type,
+        (at, origin, wrapped): (Span, Origin, bool),
+        deferred: &mut bool,
+    ) -> bool {
+        if !filled.has_assoc() && !ty.has_assoc() {
             return self.unify(filled, ty);
         }
-        let open = self.assoc_open(filled, at);
-        if !self.unify(open, ty) {
+        let open_filled = self.assoc_open(filled, at);
+        let open_ty = self.assoc_open(ty, at);
+        if !self.unify(open_filled, open_ty) {
             return false;
         }
-        let filled = self.table.resolve(filled);
-        self.normalize(filled)
-            .is_none_or(|filled| self.unify(filled, ty))
+        let Some(filled) = self.normalize_for_deferred(filled) else {
+            return true;
+        };
+        let Some(ty) = self.normalize_for_deferred(ty) else {
+            return true;
+        };
+        if let Some(watch) = super::assoc::pick_open_assoc_pair(&self.table, filled, ty) {
+            if !(self.table.reported_open(watch)
+                || self.table.reported_open(filled)
+                || self.table.reported_open(ty))
+            {
+                self.defer_tied_arg(
+                    watch,
+                    TiedArgCheck {
+                        at,
+                        arg_ty: ty,
+                        want: filled,
+                        origin,
+                        wrapped,
+                    },
+                );
+                *deferred = true;
+            }
+            return true;
+        }
+        self.unify(filled, ty)
     }
 
     /// The expectation that `e` takes as a member of a call's join, or `None` when it waits. It is

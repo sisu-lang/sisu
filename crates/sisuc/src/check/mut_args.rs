@@ -770,7 +770,11 @@ impl Checker<'_> {
                     entry.declared_as,
                     entry.raw_ty,
                 ),
-                Some(super::generic::DeferredCheck::Bound(_)) | None => return,
+                Some(
+                    super::generic::DeferredCheck::Bound(_)
+                    | super::generic::DeferredCheck::TiedArg(_),
+                )
+                | None => return,
             };
         let Some(want) = self.normalize_for_deferred(entry_want) else {
             return;
@@ -827,7 +831,11 @@ impl Checker<'_> {
                     entry.position,
                     entry.callee.to_string(),
                 ),
-                Some(super::generic::DeferredCheck::Bound(_)) | None => return,
+                Some(
+                    super::generic::DeferredCheck::Bound(_)
+                    | super::generic::DeferredCheck::TiedArg(_),
+                )
+                | None => return,
             };
         let _reported = self.mut_argument_type_diag(
             arg_span,

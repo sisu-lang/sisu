@@ -4397,6 +4397,10 @@ impl Checker<'_> {
                 self.report_mut_arg(id);
                 return;
             }
+            super::generic::DeferredCheck::TiedArg(_) => {
+                self.report_tied_arg(id);
+                return;
+            }
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return;
@@ -4439,10 +4443,12 @@ impl Checker<'_> {
             };
             let obligation = match entry {
                 super::generic::DeferredCheck::Bound(obligation) => obligation,
-                super::generic::DeferredCheck::MutArg(deferred) => {
-                    let (want, write) = (deferred.want, deferred.write);
-                    self.table.poison_non_local(want);
-                    self.table.poison_non_local(write);
+                super::generic::DeferredCheck::MutArg(_)
+                | super::generic::DeferredCheck::TiedArg(_) => {
+                    if let Some((_, want, arg_ty)) = entry.deferred_pair() {
+                        self.table.poison_non_local(want);
+                        self.table.poison_non_local(arg_ty);
+                    }
                     continue;
                 }
             };
@@ -4597,7 +4603,8 @@ impl Checker<'_> {
         };
         let obligation = match entry {
             super::generic::DeferredCheck::Bound(obligation) => obligation,
-            super::generic::DeferredCheck::MutArg(_) => return false,
+            super::generic::DeferredCheck::MutArg(_)
+            | super::generic::DeferredCheck::TiedArg(_) => return false,
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return false;
