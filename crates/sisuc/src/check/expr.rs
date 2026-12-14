@@ -1200,30 +1200,10 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `e` holds a join of branches whose leaves the join around it settles. That is an
-    /// `if` or an `if let` with an `else`, a `match`, or a loop that a `break` leaves. It is `e`,
-    /// or the value of a block, a `dbg`, or a `Some`.
-    pub(super) fn branch_join(&self, e: &ast::Expr) -> bool {
-        ensure_stack(|| {
-            if let Some(arg) = self.wrapped_arg(e) {
-                return self.branch_join(arg);
-            }
-            match &e.kind {
-                ExprKind::If { else_block, .. } | ExprKind::IfLet { else_block, .. } => {
-                    else_block.is_some()
-                }
-                ExprKind::Match { .. } | ExprKind::Loop { breaks: true, .. } => true,
-                ExprKind::Block(block) => {
-                    super::tail(block).is_some_and(|tail| self.branch_join(tail))
-                }
-                _ => false,
-            }
-        })
-    }
-
-    /// Whether `e` holds a join whose leaves the join around it settles: a join of branches (see
-    /// `branch_join`) or an array with elements, as `e` or as the value of a block, a `dbg`, or a
-    /// `Some`. Its type can leave open what its leaves decide, as `[None, Some(1)]` does.
+    /// Whether `e` holds a join whose leaves the join around it settles. That is an `if` or an
+    /// `if let` with an `else`, a `match`, a loop with `break`, or a non-empty array. It can be
+    /// `e`, or the value of a block, a `dbg`, or a `Some`. Its type can leave open what its leaves
+    /// decide, as `[None, Some(1)]` does.
     pub(super) fn nested_join(&self, e: &ast::Expr) -> bool {
         ensure_stack(|| {
             if let Some(arg) = self.wrapped_arg(e) {
@@ -1231,11 +1211,16 @@ impl Checker<'_> {
             }
             match &e.kind {
                 ExprKind::ArrayLit(elements) => !elements.is_empty(),
-                ExprKind::ArrayFill { .. } => true,
+                ExprKind::ArrayFill { .. }
+                | ExprKind::Match { .. }
+                | ExprKind::Loop { breaks: true, .. } => true,
+                ExprKind::If { else_block, .. } | ExprKind::IfLet { else_block, .. } => {
+                    else_block.is_some()
+                }
                 ExprKind::Block(block) => {
                     super::tail(block).is_some_and(|tail| self.nested_join(tail))
                 }
-                _ => self.branch_join(e),
+                _ => false,
             }
         })
     }
