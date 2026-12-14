@@ -430,6 +430,7 @@ const GAP_POINTS: &[&str] = &[
     "Checker::emit_unused",
     "finish_deferred_formats",
     "finish_deferred_ops",
+    "unify_unit_return",
 ];
 
 /// The joins that `Gen::gap_forms` writes in both orders of their members, each with how to find
@@ -7869,6 +7870,16 @@ fn main() {
         (
             "typed array format spec and string plus do not defer",
             "fn main() {\n    let mut a: [string] = []\n    if false { print(\"{a[0]:5}\"); print(a[0] + a[0]) }\n    a.push(\"a\")\n}",
+            &[],
+        ),
+        (
+            "unit function returning a unit value calls unify_unit_return",
+            "fn g() {}\nfn f() {\n    return g()\n}\nfn main() {\n    f()\n}",
+            &["unify_unit_return"],
+        ),
+        (
+            "bare return in a unit function does not call unify_unit_return",
+            "fn f() {\n    return\n}\nfn main() {\n    f()\n}",
             &[],
         ),
     ];

@@ -1193,6 +1193,8 @@ impl Checker<'_> {
 
     /// Whether `ty` is `unit`, or an open inference variable that unifies with `unit` at `at`.
     fn unify_unit_return(&mut self, ty: Type, at: Span) -> bool {
+        #[cfg(test)]
+        super::reached("unify_unit_return");
         let ty = self.table.resolve(ty);
         ty == Type::UNIT
             || (self.table.is_open_var(ty) && self.unify_use(ty, Type::UNIT, at).is_ok())
