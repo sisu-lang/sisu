@@ -107,4 +107,8 @@ fn parenthesized_none_nested_match() {
     }
 }
 
+fn conditional_parenthesized_empty_array() {
+    take_opt((if true { ([]) } else { ([]) })[0])
+}
+
 fn main() {}

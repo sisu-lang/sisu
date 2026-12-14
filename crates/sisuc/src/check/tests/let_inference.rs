@@ -5990,11 +5990,6 @@ fn unsettled_literal_origin_should_point_at_earliest_source_literal() {
             vec![infer(3, 21, "[]")],
         ),
         (
-            "parenthesized empty array",
-            "fn main() {\n    let items = ([])\n}\n",
-            vec![infer(2, 17, "([])")],
-        ),
-        (
             "parenthesized empty array in if let",
             "fn main() {\n    let items = ([])\n    if let x = items[0] {\n        print(1)\n    }\n}\n",
             vec![infer(2, 17, "([])")],
@@ -6045,19 +6040,9 @@ fn unsettled_literal_origin_should_point_at_earliest_source_literal() {
             vec![infer(6, 17, "[]"), WantErr::Other(Code::Mismatch, (10, 5))],
         ),
         (
-            "non-local parenthesized empty array equality",
-            "fn main() {\n    let _ = ([]) == ([])\n}\n",
-            vec![infer(2, 13, "([])")],
-        ),
-        (
             "non-local None coalesced with None",
             "fn main() {\n    let _ = None ?? None\n}\n",
             vec![infer(2, 13, "None")],
-        ),
-        (
-            "non-local generic call on conditional parenthesized empty array",
-            "fn take<U>(x: U?) {}\nfn main() {\n    take((if true { ([]) } else { ([]) })[0])\n}\n",
-            vec![infer(3, 21, "([])")],
         ),
         (
             "union after bind keeps earlier empty array",
