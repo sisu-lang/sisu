@@ -1961,7 +1961,7 @@ impl Panic {
 }
 
 /// A literal that takes its type from its position.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Literal {
     None,
     EmptyArray,

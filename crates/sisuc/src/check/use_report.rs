@@ -398,11 +398,14 @@ impl Checker<'_> {
             }
             return reported;
         }
-        let literal = self.table.open_literal_hint(ty, self.source.text(at));
+        let help = self
+            .table
+            .open_literal_hint(ty)
+            .map(CannotInferUseHelp::Value);
         self.error(DiagnosticKind::CannotInferAtUse {
             expr,
             local: None,
-            help: Some(CannotInferUseHelp::Value(literal)),
+            help,
             fix: None,
             at,
         })

@@ -63,6 +63,8 @@ thread_local! {
     pub(super) static UNIFY_ASSOC_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The waiter edges inserted or inspected by deferred `Assoc` wakeups.
     pub(super) static UNIFY_WAKE_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The distinct types walked by `flush_pending_literal_origins`.
+    pub(super) static LITERAL_ORIGIN_FLUSH_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a variable stands for.
@@ -358,10 +360,18 @@ pub(super) enum Waiting {
     Obligation { id: ObligationId, ty: Type },
 }
 
+/// Source literal (`[]` or `None`) that introduced an open `Any` variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LiteralOrigin {
+    pub(super) span: Span,
+    pub(super) literal: Literal,
+}
+
 /// An `Any` variable that no type reached, and that no failed use took: E0050 at `origin`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Unsettled {
     pub(super) origin: Span,
+    pub(super) literal: Option<Literal>,
 }
 
 /// The conflict when a settling use at `at` disagrees with the type of an inference variable.
@@ -387,6 +397,8 @@ struct Slot {
     /// The next variable of the set, in a circle: two sets join by swapping one `next` of each.
     next: u32,
     origin: Span,
+    /// Earliest source literal (`[]` or `None`) that reached this root, if any.
+    literal_origin: Option<LiteralOrigin>,
     /// Earliest local declaration holding this root, if any.
     owner: Option<LocalOwner>,
     /// First use that turned an open `Any` root into an `Int` or `Integer`.
@@ -520,6 +532,13 @@ enum Undo {
     },
     /// Appends one entry to `Table::pending_owners`.
     PendingOwner,
+    /// `root` changed its earliest literal origin.
+    LiteralOrigin {
+        root: u32,
+        was: Option<LiteralOrigin>,
+    },
+    /// Appends one entry to `Table::pending_literal_origins`.
+    PendingLiteralOrigin,
 }
 
 /// A mark in the undo log and in the queue of ready checks.
@@ -563,6 +582,9 @@ pub(super) struct Table {
     local_marked: FxHashMap<Type, LocalMark>,
     /// Deferred `(ty, owner)` propagations skipped when `local_marked` already held `Owned`.
     pending_owners: Vec<(Type, LocalOwner)>,
+    /// Deferred `(ty, origin)` propagations recorded when a literal-backed root binds to a type
+    /// that holds inference variables.
+    pending_literal_origins: Vec<(Type, LiteralOrigin)>,
     /// Roots touched in active close segments, truncated by `close_held` or carried by `break`.
     touched: Vec<u32>,
     /// The types that `rebuild` made, one memo for each `Open`. Thus a walk at each level of a
@@ -1178,6 +1200,7 @@ impl Table {
         self.slots.push(Slot {
             next: id,
             origin,
+            literal_origin: None,
             owner: None,
             int_use: None,
             bound_use: None,
@@ -1186,6 +1209,19 @@ impl Table {
         });
         self.touch(id);
         Type::intern(TypeKind::Infer(InferId(id)))
+    }
+
+    /// A new `Any` variable from a source literal (`[]` or `None`) at `origin`.
+    pub(super) fn fresh_literal(&mut self, literal: Literal, origin: Span) -> Type {
+        let ty = self.fresh(Kind::Any, origin);
+        let TypeKind::Infer(id) = ty.kind() else {
+            unreachable!("`Table::fresh` should return `TypeKind::Infer`");
+        };
+        self.slots[id.0 as usize].literal_origin = Some(LiteralOrigin {
+            span: origin,
+            literal,
+        });
+        ty
     }
 
     /// Keeps `check` for the `Int` variable `var`, which has no type yet: it reports when the
@@ -1515,6 +1551,12 @@ impl Table {
                 Undo::PendingOwner => {
                     self.pending_owners.pop();
                 }
+                Undo::LiteralOrigin { root, was } => {
+                    self.slots[root as usize].literal_origin = was;
+                }
+                Undo::PendingLiteralOrigin => {
+                    self.pending_literal_origins.pop();
+                }
             }
         }
         self.ready.truncate(to.ready);
@@ -1632,13 +1674,12 @@ impl Table {
                 && !known.poisoned
                 && !known.reported
             {
-                found.push(Unsettled {
-                    origin: self.first_origin(root),
-                });
+                found.push(self.unsettled_entry(root));
                 self.poison_root(root);
             }
         }
-        found.sort_by_key(|unsettled| unsettled.origin.start());
+        found.sort_by_key(|u| (u.origin.start(), u.origin.end()));
+        found.dedup_by_key(|u| u.origin);
         found
     }
 
@@ -1648,14 +1689,28 @@ impl Table {
             let known = self.sets.root(root);
             let skip = skip_local && known.of_local;
             if known.kind == Kind::Any && !known.poisoned && !known.reported && !skip {
-                found.push(Unsettled {
-                    origin: self.first_origin(root),
-                });
+                found.push(self.unsettled_entry(root));
                 self.poison_root(root);
             }
         }
-        found.sort_by_key(|unsettled| unsettled.origin.start());
+        found.sort_by_key(|u| (u.origin.start(), u.origin.end()));
+        found.dedup_by_key(|u| u.origin);
         found
+    }
+
+    /// Builds the `Unsettled` entry for `root`, preferring its earliest source literal origin.
+    fn unsettled_entry(&mut self, root: u32) -> Unsettled {
+        if let Some(lit) = self.literal_origin(root) {
+            Unsettled {
+                origin: lit.span,
+                literal: Some(lit.literal),
+            }
+        } else {
+            Unsettled {
+                origin: self.first_origin(root),
+                literal: None,
+            }
+        }
     }
 
     /// The roots of the open non-local variables in `ty`, each once, in walk order.
@@ -1790,6 +1845,91 @@ impl Table {
         }
     }
 
+    /// Updates `root`'s earliest literal origin when `origin` starts earlier in the source.
+    fn set_literal_origin(&mut self, root: u32, origin: LiteralOrigin) {
+        let slot = &mut self.slots[root as usize];
+        if slot
+            .literal_origin
+            .is_some_and(|existing| existing.span.start() <= origin.span.start())
+        {
+            return;
+        }
+        let was = slot.literal_origin;
+        slot.literal_origin = Some(origin);
+        self.record(Undo::LiteralOrigin { root, was });
+    }
+
+    /// Propagates deferred `(ty, origin)` pairs in ascending source order so every reachable root
+    /// holds the earliest literal origin while visiting each type at most once.
+    fn flush_pending_literal_origins(&mut self) {
+        if self.pending_literal_origins.is_empty() {
+            return;
+        }
+        let pending = if self.open.get() == 0 {
+            std::mem::take(&mut self.pending_literal_origins)
+        } else {
+            self.pending_literal_origins.clone()
+        };
+        let mut earliest: FxHashMap<Type, LiteralOrigin> = FxHashMap::default();
+        for (ty, origin) in pending {
+            earliest
+                .entry(ty)
+                .and_modify(|prev| {
+                    if origin.span.start() < prev.span.start() {
+                        *prev = origin;
+                    }
+                })
+                .or_insert(origin);
+        }
+        let mut work: Vec<(Type, LiteralOrigin)> = earliest.into_iter().collect();
+        work.sort_by_key(|&(_, origin)| origin.span.start());
+        let mut visited: FxHashSet<Type> = FxHashSet::default();
+        let mut stack: Vec<Type> = Vec::new();
+        for (ty, origin) in work {
+            stack.push(ty);
+            while let Some(cur) = stack.pop() {
+                if !cur.holds_infer() || !visited.insert(cur) {
+                    continue;
+                }
+                #[cfg(test)]
+                LITERAL_ORIGIN_FLUSH_STEPS.set(LITERAL_ORIGIN_FLUSH_STEPS.get() + 1);
+                match cur.kind() {
+                    TypeKind::Infer(id) => {
+                        let root = self.find(id.0);
+                        self.set_literal_origin(root, origin);
+                        if let Some(bound) = self.sets.root(root).bound {
+                            stack.push(bound);
+                        }
+                    }
+                    TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
+                    TypeKind::Class(_, args)
+                    | TypeKind::Struct(_, args)
+                    | TypeKind::Enum(_, args)
+                    | TypeKind::Any(_, args) => stack.extend(args.get()),
+                    TypeKind::Assoc(base, _, args, _) => {
+                        stack.push(base);
+                        stack.extend(args.get());
+                    }
+                    TypeKind::I64
+                    | TypeKind::U8
+                    | TypeKind::F64
+                    | TypeKind::Bool
+                    | TypeKind::Char
+                    | TypeKind::String
+                    | TypeKind::Unit
+                    | TypeKind::Never
+                    | TypeKind::Param(..) => {}
+                }
+            }
+        }
+    }
+
+    /// The earliest literal origin of `root`, if any.
+    pub(super) fn literal_origin(&mut self, root: u32) -> Option<LiteralOrigin> {
+        self.flush_pending_literal_origins();
+        self.slots[self.find(root) as usize].literal_origin
+    }
+
     /// Whether the set of `root` is already poisoned.
     pub(super) fn is_root_poisoned(&self, root: u32) -> bool {
         self.sets.root(self.find(root)).poisoned
@@ -1818,11 +1958,11 @@ impl Table {
         }
     }
 
-    /// Literal hint (`[]` or `None`) inferred from an open type's outer shape.
-    pub(super) fn open_literal_hint(&self, ty: Type, source_text: &str) -> Literal {
+    /// Literal hint (`[]` or `None`) from an open type's outer shape or tracked literal origin.
+    pub(super) fn open_literal_hint(&mut self, ty: Type) -> Option<Literal> {
         match self.shallow(ty).kind() {
-            TypeKind::Array(_) => Literal::EmptyArray,
-            TypeKind::Optional(_) => Literal::None,
+            TypeKind::Array(_) => Some(Literal::EmptyArray),
+            TypeKind::Optional(_) => Some(Literal::None),
             TypeKind::Infer(_)
             | TypeKind::I64
             | TypeKind::U8
@@ -1838,11 +1978,12 @@ impl Table {
             | TypeKind::Any(..)
             | TypeKind::Param(..)
             | TypeKind::Assoc(..) => {
-                if source_text.starts_with('[') {
-                    Literal::EmptyArray
-                } else {
-                    Literal::None
-                }
+                self.flush_pending_literal_origins();
+                self.open_roots(ty)
+                    .into_iter()
+                    .filter_map(|root| self.slots[root as usize].literal_origin)
+                    .min_by_key(|origin| origin.span.start())
+                    .map(|origin| origin.literal)
             }
         }
     }
@@ -2349,7 +2490,9 @@ impl Table {
                 | Undo::BoundUse { .. }
                 | Undo::Conflict { .. }
                 | Undo::EarliestLiteral { .. }
-                | Undo::PendingOwner => {}
+                | Undo::PendingOwner
+                | Undo::LiteralOrigin { .. }
+                | Undo::PendingLiteralOrigin => {}
             }
         }
         let mut ready_keys = FxHashSet::default();
@@ -2681,6 +2824,9 @@ impl Table {
         if let Some(owner) = self.slots[small as usize].owner {
             self.set_owner(big, owner);
         }
+        if let Some(origin) = self.slots[small as usize].literal_origin {
+            self.set_literal_origin(big, origin);
+        }
         if let Some(existing) = self.slots[small as usize].int_use {
             let current = self.slots[big as usize].int_use;
             if current.is_none_or(|c| existing.start() < c.start()) {
@@ -2717,6 +2863,12 @@ impl Table {
             Kind::Int | Kind::Integer | Kind::Any => {}
         }
         self.bind_raw(root, ty);
+        if ty.holds_infer()
+            && let Some(origin) = self.slots[root as usize].literal_origin
+        {
+            self.pending_literal_origins.push((ty, origin));
+            self.record(Undo::PendingLiteralOrigin);
+        }
         self.set_bound_use(root, at);
         if known.of_local {
             let owner = self.slots[root as usize].owner;
@@ -3487,9 +3639,7 @@ impl Written {
                         },
                     );
                     if !known.poisoned && !known.reported {
-                        self.unsettled.push(Unsettled {
-                            origin: table.first_origin(root),
-                        });
+                        self.unsettled.push(table.unsettled_entry(root));
                     }
                 }
             }
@@ -3512,7 +3662,8 @@ impl Written {
         walk(&mut |ty| written.put(table, ty));
         written
             .unsettled
-            .sort_by_key(|unsettled| unsettled.origin.start());
+            .sort_by_key(|u| (u.origin.start(), u.origin.end()));
+        written.unsettled.dedup_by_key(|u| u.origin);
         written
     }
 }
@@ -3897,12 +4048,16 @@ impl Checker<'_> {
 
     /// Reports E0050 at the origin of an `Any` variable that no type reached.
     pub(super) fn report_unsettled(&mut self, unsettled: Unsettled) -> Reported {
-        let literal = if self.source.text(unsettled.origin).starts_with('[') {
-            Literal::EmptyArray
-        } else {
-            Literal::None
-        };
-        self.report_uninferred(literal, unsettled.origin)
+        match unsettled.literal {
+            Some(literal) => self.report_uninferred(literal, unsettled.origin),
+            None => self.error(DiagnosticKind::CannotInferAtUse {
+                expr: self.source.quote(unsettled.origin),
+                local: None,
+                help: None,
+                fix: None,
+                at: unsettled.origin,
+            }),
+        }
     }
 }
 
@@ -4034,9 +4189,15 @@ mod tests {
         assert_eq!(
             unsettled,
             [
-                vec![Unsettled { origin: at(5) }],
+                vec![Unsettled {
+                    origin: at(5),
+                    literal: None,
+                }],
                 vec![],
-                vec![Unsettled { origin: at(20) }],
+                vec![Unsettled {
+                    origin: at(20),
+                    literal: None,
+                }],
                 vec![]
             ]
         );
@@ -4055,7 +4216,16 @@ mod tests {
         // Each set is named at its first origin, in source order; an `Int` is not named.
         assert_eq!(
             table.unsettled(ty),
-            [Unsettled { origin: at(5) }, Unsettled { origin: at(20) }]
+            [
+                Unsettled {
+                    origin: at(5),
+                    literal: None,
+                },
+                Unsettled {
+                    origin: at(20),
+                    literal: None,
+                },
+            ]
         );
         // Both sets were poisoned: each is named once, and `write_back` reports none.
         assert_eq!(table.unsettled(earlier), []);
@@ -4463,7 +4633,16 @@ mod tests {
         let written = expr.write_back_all(&mut table);
         assert_eq!(
             written.unsettled,
-            [Unsettled { origin: at(3) }, Unsettled { origin: at(8) }]
+            [
+                Unsettled {
+                    origin: at(3),
+                    literal: None,
+                },
+                Unsettled {
+                    origin: at(8),
+                    literal: None,
+                },
+            ]
         );
     }
 
@@ -8268,5 +8447,409 @@ mod tests {
                 .unify_use_normalizing(left, right, at(63), |_| None)
                 .is_err()
         );
+    }
+
+    fn root_of(table: &Table, ty: Type) -> u32 {
+        let TypeKind::Infer(id) = table.shallow(ty).kind() else {
+            panic!("expected an open inference variable");
+        };
+        table.find(id.0)
+    }
+
+    #[test]
+    fn fresh_literal_should_preserve_origin_across_union_and_rollback() {
+        let mut table = Table::default();
+        let synth = table.fresh(Kind::Any, at(1));
+        let lit = table.fresh_literal(Literal::EmptyArray, at(10));
+        assert_eq!(table.literal_origin(root_of(&table, synth)), None);
+        assert_eq!(
+            table.literal_origin(root_of(&table, lit)),
+            Some(LiteralOrigin {
+                span: at(10),
+                literal: Literal::EmptyArray,
+            })
+        );
+
+        // Union prefers a real literal over an earlier synthetic span, even when `size(synth) >
+        // size(lit)`, in both argument orders.
+        for swap in [false, true] {
+            let mut t = Table::default();
+            let s1 = t.fresh(Kind::Any, at(1));
+            let s2 = t.fresh(Kind::Any, at(2));
+            let s3 = t.fresh(Kind::Any, at(3));
+            assert!(t.unify(s1, s2).is_some());
+            assert!(t.unify(s1, s3).is_some());
+            let arr = t.fresh_literal(Literal::EmptyArray, at(20));
+            let snap = t.snapshot();
+            if swap {
+                assert!(t.unify(arr, s1).is_some());
+            } else {
+                assert!(t.unify(s1, arr).is_some());
+            }
+            assert_eq!(
+                t.literal_origin(root_of(&t, s1)),
+                Some(LiteralOrigin {
+                    span: at(20),
+                    literal: Literal::EmptyArray,
+                })
+            );
+            // Rollback restores `None` on the larger synthetic set.
+            t.rollback(snap);
+            assert_eq!(t.literal_origin(root_of(&t, s1)), None);
+            assert_eq!(
+                t.literal_origin(root_of(&t, arr)),
+                Some(LiteralOrigin {
+                    span: at(20),
+                    literal: Literal::EmptyArray,
+                })
+            );
+        }
+
+        // Union of two literals keeps the earliest source span in both orders, and rollback
+        // restores `Some(later)`.
+        for swap in [false, true] {
+            let mut t = Table::default();
+            let earlier = t.fresh_literal(Literal::EmptyArray, at(5));
+            let later = t.fresh_literal(Literal::None, at(15));
+            let snap = t.snapshot();
+            if swap {
+                assert!(t.unify(later, earlier).is_some());
+            } else {
+                assert!(t.unify(earlier, later).is_some());
+            }
+            assert_eq!(
+                t.literal_origin(root_of(&t, later)),
+                Some(LiteralOrigin {
+                    span: at(5),
+                    literal: Literal::EmptyArray,
+                })
+            );
+            t.rollback(snap);
+            assert_eq!(
+                t.literal_origin(root_of(&t, later)),
+                Some(LiteralOrigin {
+                    span: at(15),
+                    literal: Literal::None,
+                })
+            );
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers each propagation, deduplication, and snapshot rollback path"
+    )]
+    fn bind_should_propagate_literal_origin_across_hops_unions_and_snapshots() {
+        let pair_id = tir::EnumId(0);
+        let pair = |x, y| Type::intern(TypeKind::Enum(pair_id, TypeArgs::intern(&[x, y])));
+        let iface = tir::InterfaceId(0);
+        let assoc =
+            |base, arg| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::intern(&[arg]), 0));
+
+        // 1. Single-hop and multi-hop bind (`?0 := ?1?`, `?1 := ?2?`).
+        let mut table = Table::default();
+        let first = table.fresh_literal(Literal::EmptyArray, at(10));
+        let second = table.fresh(Kind::Any, at(2));
+        let third = table.fresh(Kind::Any, at(1));
+        assert!(table.unify(first, Type::optional(second)).is_some());
+        assert!(table.unify(second, Type::optional(third)).is_some());
+        assert_eq!(
+            table.literal_origin(root_of(&table, third)),
+            Some(LiteralOrigin {
+                span: at(10),
+                literal: Literal::EmptyArray,
+            })
+        );
+
+        // 2. Bind-after-flush while `open == 0`.
+        let fourth = table.fresh(Kind::Any, at(0));
+        assert!(table.unify(third, Type::optional(fourth)).is_some());
+        assert_eq!(
+            table.literal_origin(root_of(&table, fourth)),
+            Some(LiteralOrigin {
+                span: at(10),
+                literal: Literal::EmptyArray,
+            })
+        );
+
+        // 3. Union-after-bind before flush.
+        let mut t = Table::default();
+        let arr = t.fresh_literal(Literal::EmptyArray, at(10));
+        let none = t.fresh_literal(Literal::None, at(20));
+        let inner = t.fresh(Kind::Any, at(3));
+        assert!(t.unify(arr, Type::optional(inner)).is_some());
+        assert!(t.unify(inner, Type::optional(none)).is_some());
+        assert_eq!(
+            t.literal_origin(root_of(&t, none)),
+            Some(LiteralOrigin {
+                span: at(10),
+                literal: Literal::EmptyArray,
+            })
+        );
+
+        // 4. Worklist ascending sort and `earliest.and_modify`: push later `Pair<?shared, ?other>`
+        // before earlier `?shared`, plus duplicate `Pair<?shared, ?other>` with earlier origin.
+        let mut t = Table::default();
+        let shared = t.fresh(Kind::Any, at(1));
+        let other = t.fresh(Kind::Any, at(2));
+        let shared_pair = pair(shared, other);
+        let late_outer = t.fresh_literal(Literal::None, at(30));
+        let mid_outer = t.fresh_literal(Literal::EmptyArray, at(20));
+        let early_shared = t.fresh_literal(Literal::None, at(5));
+        assert!(t.unify(late_outer, shared_pair).is_some());
+        assert!(t.unify(mid_outer, shared_pair).is_some());
+        assert!(t.unify(early_shared, shared).is_some());
+        assert_eq!(
+            t.literal_origin(root_of(&t, shared)),
+            Some(LiteralOrigin {
+                span: at(5),
+                literal: Literal::None,
+            })
+        );
+        assert_eq!(
+            t.literal_origin(root_of(&t, other)),
+            Some(LiteralOrigin {
+                span: at(20),
+                literal: Literal::EmptyArray,
+            })
+        );
+
+        // 5. `TypeKind::Assoc` propagation reaches open variables in both `base` and `args`.
+        let mut t = Table::default();
+        let src = t.fresh_literal(Literal::EmptyArray, at(12));
+        let base = t.fresh(Kind::Any, at(1));
+        let arg = t.fresh(Kind::Any, at(2));
+        assert!(t.unify(src, assoc(base, arg)).is_some());
+        let expected = Some(LiteralOrigin {
+            span: at(12),
+            literal: Literal::EmptyArray,
+        });
+        assert_eq!(t.literal_origin(root_of(&t, base)), expected);
+        assert_eq!(t.literal_origin(root_of(&t, arg)), expected);
+
+        // 6. `Pair<?1, ?2>` fan-out deduplicates in `Written::walk_types`,
+        // `drain_unsettled_locals`, and `collect_unsettled`.
+        let mut t = Table::default();
+        let arr = t.fresh_literal(Literal::EmptyArray, at(10));
+        let p1 = t.fresh(Kind::Any, at(2));
+        let p2 = t.fresh(Kind::Any, at(3));
+        assert!(t.unify(arr, pair(p1, p2)).is_some());
+        let mut expr = tir::Expr::new(ExprKind::Unit, pair(p1, p2), at(0));
+        let written = expr.write_back_all(&mut t);
+        assert_eq!(
+            written.unsettled,
+            [Unsettled {
+                origin: at(10),
+                literal: Some(Literal::EmptyArray),
+            }]
+        );
+
+        let mut t = Table::default();
+        let arr = t.fresh_literal(Literal::EmptyArray, at(10));
+        t.mark_local(arr);
+        let p1 = t.fresh(Kind::Any, at(2));
+        let p2 = t.fresh(Kind::Any, at(3));
+        assert!(t.unify(arr, pair(p1, p2)).is_some());
+        assert_eq!(
+            t.drain_unsettled_locals(),
+            [Unsettled {
+                origin: at(10),
+                literal: Some(Literal::EmptyArray),
+            }]
+        );
+
+        let mut t = Table::default();
+        let arr = t.fresh_literal(Literal::EmptyArray, at(10));
+        let p1 = t.fresh(Kind::Any, at(2));
+        let p2 = t.fresh(Kind::Any, at(3));
+        assert!(t.unify(arr, pair(p1, p2)).is_some());
+        assert_eq!(
+            t.unsettled(pair(p1, p2)),
+            [Unsettled {
+                origin: at(10),
+                literal: Some(Literal::EmptyArray),
+            }]
+        );
+
+        // 7. Rollback of `PendingLiteralOrigin` before flush leaves no stale propagation.
+        let mut t = Table::default();
+        let arr = t.fresh_literal(Literal::EmptyArray, at(10));
+        let target = t.fresh(Kind::Any, at(2));
+        let snap = t.snapshot();
+        assert!(t.unify(arr, Type::optional(target)).is_some());
+        t.rollback(snap);
+        assert_eq!(t.literal_origin(root_of(&t, target)), None);
+
+        // 8. Snapshot-open flush preserves pre-snapshot pending entries across rollback.
+        let mut t = Table::default();
+        let pre = t.fresh_literal(Literal::EmptyArray, at(10));
+        let pre_target = t.fresh(Kind::Any, at(2));
+        assert!(t.unify(pre, Type::optional(pre_target)).is_some());
+        let snap = t.snapshot();
+        let inside = t.fresh_literal(Literal::None, at(5));
+        let inside_target = t.fresh(Kind::Any, at(3));
+        assert!(t.unify(inside, Type::optional(inside_target)).is_some());
+        // Flush while snapshot is open: sees both entries, but must not drop pre-snapshot queue.
+        assert_eq!(
+            t.literal_origin(root_of(&t, inside_target)),
+            Some(LiteralOrigin {
+                span: at(5),
+                literal: Literal::None,
+            })
+        );
+        t.rollback(snap);
+        assert_eq!(t.literal_origin(root_of(&t, inside_target)), None);
+        assert_eq!(
+            t.literal_origin(root_of(&t, pre_target)),
+            Some(LiteralOrigin {
+                span: at(10),
+                literal: Literal::EmptyArray,
+            })
+        );
+    }
+
+    #[test]
+    fn report_unsettled_should_emit_cannot_infer_at_use_when_literal_origin_is_absent() {
+        let src = "fn main() {\n    let x = 1\n}\n";
+        let origin = nth(src, "x", 0);
+        with_checker(src, |c| {
+            let _ = c.report_unsettled(Unsettled {
+                origin,
+                literal: None,
+            });
+            let expected: Diagnostic = DiagnosticKind::CannotInferAtUse {
+                expr: Some("x".to_string()),
+                local: None,
+                help: None,
+                fix: None,
+                at: origin,
+            }
+            .into();
+            let got: Vec<&Diagnostic> = c.diagnostics.iter().collect();
+            assert_eq!(got, [&expected]);
+            assert_eq!(got[0].code(), Code::CannotInfer);
+            assert!(got[0].help().is_none());
+        });
+    }
+
+    #[test]
+    fn open_literal_hint_should_read_tracked_literal_origin_without_text_sniffing() {
+        let mut table = Table::default();
+        let synth = table.fresh(Kind::Any, at(1));
+        assert_eq!(
+            table.open_literal_hint(Type::array(synth)),
+            Some(Literal::EmptyArray)
+        );
+        assert_eq!(
+            table.open_literal_hint(Type::optional(synth)),
+            Some(Literal::None)
+        );
+        assert_eq!(table.open_literal_hint(synth), None);
+
+        let arr_elem = table.fresh_literal(Literal::EmptyArray, at(10));
+        assert_eq!(table.open_literal_hint(arr_elem), Some(Literal::EmptyArray));
+
+        let none_payload = table.fresh_literal(Literal::None, at(20));
+        assert_eq!(table.open_literal_hint(none_payload), Some(Literal::None));
+
+        // Propagated through a generic struct argument too.
+        let box_id = tir::StructId(0);
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let bound_var = table.fresh(Kind::Any, at(2));
+        assert!(table.unify(arr_elem, boxed(bound_var)).is_some());
+        assert_eq!(
+            table.open_literal_hint(boxed(bound_var)),
+            Some(Literal::EmptyArray)
+        );
+    }
+
+    #[test]
+    fn flush_pending_literal_origins_should_scale_linearly_and_skip_closed_programs() {
+        // Closed program: no unsettled variable, so flush never runs.
+        LITERAL_ORIGIN_FLUSH_STEPS.set(0);
+        let closed = "fn main() {\n    let a = []\n    if let x = a[0] {\n        let y: i64 = x\n        print(y)\n    }\n}\n";
+        let (_, ds) = crate::check::tests::checked(closed);
+        assert!(ds.is_empty(), "{ds:?}");
+        assert_eq!(LITERAL_ORIGIN_FLUSH_STEPS.get(), 0);
+
+        let pair_id = tir::StructId(0);
+        let pair = |x, y| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[x, y])));
+
+        // 1. Nesting depth `d`: linear steps when flushing a deep optional chain.
+        crate::mir::tests::assert_near_linear_for_at("literal origin depth: ", 32, |d| {
+            let mut table = Table::default();
+            let root = table.fresh_literal(Literal::EmptyArray, at(10));
+            let leaf = table.fresh(Kind::Any, at(1));
+            let mut nested = leaf;
+            for _ in 0..d {
+                nested = Type::optional(nested);
+            }
+            assert!(table.unify(root, nested).is_some());
+            LITERAL_ORIGIN_FLUSH_STEPS.set(0);
+            let origin = table.literal_origin(root_of(&table, leaf));
+            assert_eq!(
+                origin,
+                Some(LiteralOrigin {
+                    span: at(10),
+                    literal: Literal::EmptyArray,
+                })
+            );
+            let steps = LITERAL_ORIGIN_FLUSH_STEPS.get();
+            assert!(steps >= d);
+            steps
+        });
+
+        // 2. Shared DAG `Pair<T_{i-1}, T_{i-1}>` of depth `d` with `d` open locals binding into it.
+        crate::mir::tests::assert_near_linear_for_at("literal origin shared DAG: ", 32, |d| {
+            let mut table = Table::default();
+            let leaf = table.fresh(Kind::Any, at(1));
+            let mut layers = Vec::with_capacity(d + 1);
+            layers.push(leaf);
+            for i in 0..d {
+                let prev = layers[i];
+                layers.push(pair(prev, prev));
+            }
+            for (i, &layer) in layers.iter().enumerate() {
+                let lit = table.fresh_literal(Literal::EmptyArray, at(10 + i));
+                assert!(table.unify(lit, layer).is_some());
+            }
+            LITERAL_ORIGIN_FLUSH_STEPS.set(0);
+            let origin = table.literal_origin(root_of(&table, leaf));
+            assert_eq!(
+                origin,
+                Some(LiteralOrigin {
+                    span: at(10),
+                    literal: Literal::EmptyArray,
+                })
+            );
+            let steps = LITERAL_ORIGIN_FLUSH_STEPS.get();
+            assert!(steps >= d);
+            steps
+        });
+
+        // 3. Wide collection of `w` independent open elements.
+        crate::mir::tests::assert_near_linear_for_at("literal origin width: ", 32, |w| {
+            let mut table = Table::default();
+            let mut last = Type::I64;
+            for i in 0..w {
+                let lit = table.fresh_literal(Literal::EmptyArray, at(100 + i));
+                let target = table.fresh(Kind::Any, at(1));
+                assert!(table.unify(lit, Type::optional(target)).is_some());
+                last = target;
+            }
+            LITERAL_ORIGIN_FLUSH_STEPS.set(0);
+            let origin = table.literal_origin(root_of(&table, last));
+            assert_eq!(
+                origin,
+                Some(LiteralOrigin {
+                    span: at(100 + w - 1),
+                    literal: Literal::EmptyArray,
+                })
+            );
+            let steps = LITERAL_ORIGIN_FLUSH_STEPS.get();
+            assert!(steps >= w);
+            steps
+        });
     }
 }

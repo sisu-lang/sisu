@@ -3,7 +3,6 @@
 use super::branch::branch_expectation;
 use super::expr::{array_branches, no_member_suggested, path, read_jump, typed};
 use super::generic::{mismatch_poison, mismatched};
-use super::infer::Kind;
 use super::join::{Heading, JoinForm};
 use super::place::{Change, first_safe, is_struct};
 use super::reports::Reported;
@@ -166,11 +165,11 @@ impl Checker<'_> {
         let d = match expected {
             // A member's `[]` is an `[Any]`: the join gives its element.
             _ if open => {
-                let element = self.table.fresh(Kind::Any, span);
+                let element = self.table.fresh_literal(Literal::EmptyArray, span);
                 return self.array(span, element, Vec::new(), false);
             }
             Expectation::Member => {
-                let element = self.table.fresh(Kind::Any, span);
+                let element = self.table.fresh_literal(Literal::EmptyArray, span);
                 return self.array(span, element, Vec::new(), false);
             }
             Expectation::Poisoned => {
