@@ -51,6 +51,8 @@ thread_local! {
     pub(super) static PUT_BACK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many `held_watch` wakes and `classify_held` calls `settle_final_held` made.
     pub(super) static HELD_FINAL_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many fallback heap push and pop operations `FinalKahn` made on this thread.
+    pub(super) static FINAL_HEAP_OPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many candidates `FinalKahn` inspected in `pop_next` and retired checks.
     pub(super) static FINAL_POP_CANDIDATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -595,6 +597,8 @@ impl FinalKahn {
             FallbackId::Held(_) => 1,
         };
         if self.in_heap.insert(id) {
+            #[cfg(test)]
+            FINAL_HEAP_OPS.set(FINAL_HEAP_OPS.get() + 1);
             self.heap
                 .push(Reverse(((at.start(), at.end()), kind_tag, id)));
         }
@@ -725,6 +729,8 @@ impl FinalKahn {
                 continue;
             }
             while let Some(Reverse((_, _, id))) = self.heap.pop() {
+                #[cfg(test)]
+                FINAL_HEAP_OPS.set(FINAL_HEAP_OPS.get() + 1);
                 self.in_heap.remove(&id);
                 if !self.retired.contains(&id) && self.promoted.contains(&id) {
                     return Some(id);

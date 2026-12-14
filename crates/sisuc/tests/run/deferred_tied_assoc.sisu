@@ -117,6 +117,10 @@ fn take_concrete_tied<T: Has, V>(_a: T, t: Two<V, T.Item>) -> Two<V, T.Item> {
     t
 }
 
+fn take_concrete_tied_arr<T: Has, V>(_a: T, ts: [Two<V, T.Item>]) -> Two<V, T.Item> {
+    ts[0]
+}
+
 fn get_item_opt<T: Has>(_a: T?) -> T.Item? {
     None
 }
@@ -218,4 +222,31 @@ fn main() {
     let _k9: AStr? = b9
     print(paired.a ?? "none") // none
     print(paired.b ?? 0) // 1
+
+    let b10 = None
+    let paired_if = take_concrete_tied(
+        AIntOpt(),
+        if true {
+            Two(a: get_item_opt(b10), b: 1)
+        } else {
+            Two(a: None, b: 2)
+        }
+    )
+    let _k10: AStr? = b10
+    print(paired_if.a ?? "none") // none
+    print(paired_if.b ?? 0) // 1
+
+    let b11 = None
+    let paired_arr = take_concrete_tied_arr(AIntOpt(), [Two(a: get_item_opt(b11), b: 1)])
+    let _k11: AStr? = b11
+    print(paired_arr.a ?? "none") // none
+    print(paired_arr.b ?? 0) // 1
+
+    let x12: i64 = 1
+    let y12: i64 = 42
+    let b12: Box<i64?> = Box(v: None)
+    let xs12 = [make_box(WrapItem(), x12, { y12 }), b12] // 42
+    let ys12 = [make_box(WrapItem(), x12, match true { true => 7; false => 8 }), b12] // 7
+    print(xs12[0].v ?? 0) // 1
+    print(ys12[0].v ?? 0) // 1
 }

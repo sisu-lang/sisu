@@ -65,6 +65,10 @@ thread_local! {
     pub(super) static UNIFY_ASSOC_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The waiter edges inserted or inspected by deferred `Assoc` wakeups.
     pub(super) static UNIFY_WAKE_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The type visits made by `assoc_open` / `open_all_assocs`, memo hits included.
+    pub(super) static ASSOC_OPEN_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The type nodes visited by deferred `Assoc` watch scans.
+    pub(super) static DEFERRED_ASSOC_SCAN_NODES: Cell<usize> = const { Cell::new(0) };
     /// The walk entries made by `open_open_assocs_in`, memo hits included.
     pub(super) static OPEN_ASSOC_REWRITE_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The root hashes and comparisons made by `FinalKahn` root deduplication.
@@ -1053,6 +1057,8 @@ impl Table {
         seen: &mut FxHashSet<Type>,
         fallback_int: &mut Option<Type>,
     ) -> Option<Type> {
+        #[cfg(test)]
+        DEFERRED_ASSOC_SCAN_NODES.set(DEFERRED_ASSOC_SCAN_NODES.get() + 1);
         if !ty.has_assoc() || !ty.holds_infer() || !seen.insert(ty) {
             return None;
         }
@@ -9183,11 +9189,10 @@ mod tests {
             }
             OBLIGATION_ROOT_VISITS.get()
         };
-        crate::mir::tests::assert_near_linear_for(
+        crate::mir::tests::assert_near_linear_for_at(
             "obligation root visits on Any->Int transitions: ",
-            measure(16),
-            measure(32),
-            measure(48),
+            16,
+            measure,
         );
 
         // Snapshot/rollback control: cursors and `at` restore cleanly.

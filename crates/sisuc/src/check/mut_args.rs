@@ -931,6 +931,10 @@ impl Checker<'_> {
         }
         if !self.bind_param(call, pattern, have, arg.value.span) {
             if super::assoc::open_assoc_to_watch(&self.table, have).is_some() {
+                #[cfg(test)]
+                super::generic::BIND_PARAM_SLOTS_VISITED.set(
+                    super::generic::BIND_PARAM_SLOTS_VISITED.get() + call.bindings.found.len(),
+                );
                 let snapshot = self.table.snapshot();
                 let saved_found = call.bindings.found.clone();
                 let saved_fresh = call.bindings.fresh.len();

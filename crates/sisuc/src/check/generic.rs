@@ -1172,6 +1172,9 @@ thread_local! {
     /// How many entries of the substitution lists of early bound checks have been written on this
     /// thread.
     pub(super) static LISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many binding slots `bind_param` fallback or `infer_mut_arg` retry touched.
+    pub(super) static BIND_PARAM_SLOTS_VISITED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
     /// How many binding entries `listed_all` has copied on this thread.
     pub(super) static TIED_BIND_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many sorted member entries `member_index_at` has read in `openable.retain` on this
@@ -4067,6 +4070,8 @@ impl Checker<'_> {
     /// place of a join, which decides the parameters that the associated types are written
     /// through.
     fn assoc_open(&mut self, ty: Type, at: Span) -> Type {
+        #[cfg(test)]
+        super::infer::ASSOC_OPEN_STEPS.set(super::infer::ASSOC_OPEN_STEPS.get() + 1);
         if !ty.has_assoc() {
             return ty;
         }
@@ -6167,6 +6172,8 @@ impl Checker<'_> {
                 .iter()
                 .enumerate()
                 .map(|(i, ty)| {
+                    #[cfg(test)]
+                    BIND_PARAM_SLOTS_VISITED.set(BIND_PARAM_SLOTS_VISITED.get() + 1);
                     if let Some(ty) = ty {
                         self.table.resolve(*ty)
                     } else if named[i] {

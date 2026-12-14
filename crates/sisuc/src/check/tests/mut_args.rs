@@ -4536,3 +4536,126 @@ fn plain_mut_arg_with_conflicting_open_local_should_report_uses_disagree() {
         }\n";
     assert_eq!(error_texts(src), [(Code::Mismatch, "x")]);
 }
+
+/// GIVEN a generic `mut v: W?` or `mut v: W??` parameter called with a non-optional open `Assoc`
+/// WHEN the open base settles to an optional or non-optional associated type
+/// THEN matching optional types compile clean and a plain type reports E0170
+#[test]
+fn generic_mut_optional_param_should_defer_non_optional_open_assoc() {
+    let head = "interface Has { type Item }\n\
+        struct OptA: Has { type Item = i64? }\n\
+        struct PlainA: Has { type Item = i64 }\n\
+        fn get_raw<T: Has>(_a: T?) -> T.Item { panic(\"unused\") }\n\
+        fn get_opt<T: Has>(_a: T?) -> T.Item? { None }\n\
+        fn takes_opt<W>(mut v: W?) { v = v }\n\
+        fn takes_opt2<W>(mut v: W??) { v = v }\n";
+    let cases = [
+        (
+            "opt_param_defers_raw_open_assoc_valid",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let a = None\n\
+                 \x20   let mut v = get_raw(a)\n\
+                 \x20   takes_opt(mut v)\n\
+                 \x20   let _k: OptA? = a\n\
+                 \x20   let _u = v\n\
+                 }}\n"
+            ),
+            vec![],
+        ),
+        (
+            "double_opt_param_defers_opt_open_assoc_valid",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let a = None\n\
+                 \x20   let mut v = get_opt(a)\n\
+                 \x20   takes_opt2(mut v)\n\
+                 \x20   let _k: OptA? = a\n\
+                 \x20   let _u = v\n\
+                 }}\n"
+            ),
+            vec![],
+        ),
+        (
+            "opt_param_rejects_plain_settled_assoc, unchanged",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let a = None\n\
+                 \x20   let mut v = get_raw(a)\n\
+                 \x20   takes_opt(mut v)\n\
+                 \x20   let _k: PlainA? = a\n\
+                 \x20   let _u = v\n\
+                 }}\n"
+            ),
+            vec![(Code::MutArgumentType, "v")],
+        ),
+    ];
+    for (row, src, expected) in cases {
+        assert_eq!(error_texts(&src), expected, "row `{row}`");
+    }
+}
+
+/// GIVEN `same_pair<W>(mut p: Pair<W, W>) -> W` called with two open-`Assoc` fields
+/// WHEN both bases settle to matching, mismatching, or partially unsettled types
+/// THEN matching compiles unannotated, mismatching reports E0170, and unsettled avoids E0050 on `W`
+#[test]
+fn same_pair_mut_arg_should_reattach_open_assoc_for_unbound_param() {
+    let head = "interface Has { type Item }\n\
+        struct A: Has { type Item = i64 }\n\
+        struct B: Has { type Item = string }\n\
+        struct Pair<X, Y> { _x: X; _y: Y }\n\
+        fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+        fn same_pair<W>(mut p: Pair<W, W>) -> W { p = p; p._x }\n";
+    let cases = [
+        (
+            "matching_bases_infer_w_without_annotation",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let a = None\n\
+                 \x20   let b = None\n\
+                 \x20   let mut p = Pair(_x: get_item(a), _y: get_item(b))\n\
+                 \x20   let r = same_pair(mut p)\n\
+                 \x20   let _ka: A? = a\n\
+                 \x20   let _kb: A? = b\n\
+                 \x20   let _ur = r\n\
+                 \x20   let _up = p\n\
+                 }}\n"
+            ),
+            vec![],
+        ),
+        (
+            "mismatching_bases_report_e0170",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let a = None\n\
+                 \x20   let b = None\n\
+                 \x20   let mut p = Pair(_x: get_item(a), _y: get_item(b))\n\
+                 \x20   let r = same_pair(mut p)\n\
+                 \x20   let _ka: A? = a\n\
+                 \x20   let _kb: B? = b\n\
+                 \x20   let _ur = r\n\
+                 \x20   let _up = p\n\
+                 }}\n"
+            ),
+            vec![(Code::MutArgumentType, "p")],
+        ),
+        (
+            "unsettled_first_base_reports_only_pair_e0050",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let a = None\n\
+                 \x20   let b = None\n\
+                 \x20   let mut p = Pair(_x: get_item(a), _y: get_item(b))\n\
+                 \x20   let r = same_pair(mut p)\n\
+                 \x20   let _kb: A? = b\n\
+                 \x20   let _ur = r\n\
+                 \x20   let _up = p\n\
+                 }}\n"
+            ),
+            vec![(Code::CannotInfer, "Pair")],
+        ),
+    ];
+    for (row, src, expected) in cases {
+        assert_eq!(error_texts(&src), expected, "row `{row}`");
+    }
+}

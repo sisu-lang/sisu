@@ -12312,11 +12312,10 @@ fn settle_final_held_should_scale_linearly_on_reverse_mut_chain_and_mixed_held_w
         );
         DEFERRED_CHECK_STEPS.get()
     };
-    assert_near_linear_for(
+    assert_near_linear_for_at(
         "reverse mut chain DEFERRED_CHECK_STEPS: ",
-        measure_reverse_chain(16),
-        measure_reverse_chain(32),
-        measure_reverse_chain(48),
+        16,
+        measure_reverse_chain,
     );
 
     // 2. Mixed N defaultable `bump` calls + N waiting held `take` calls.
@@ -12423,12 +12422,7 @@ fn open_open_assocs_should_scale_linearly_on_shared_dag() {
         OPEN_ASSOC_REWRITE_STEPS.get()
     };
 
-    assert_near_linear_for(
-        "open_open_assocs shared DAG steps: ",
-        measure(6),
-        measure(12),
-        measure(18),
-    );
+    assert_near_linear_for_at("open_open_assocs shared DAG steps: ", 8, measure);
     let steps_30 = measure(30);
     assert!(
         steps_30 < 500,
@@ -12464,11 +12458,10 @@ fn settle_final_held_should_scale_linearly_on_concrete_held_and_wide_roots() {
         );
         HELD_FINAL_STEPS.get()
     };
-    assert_near_linear_for(
+    assert_near_linear_for_at(
         "concrete-ready held HELD_FINAL_STEPS: ",
-        measure_concrete_held(16),
-        measure_concrete_held(32),
-        measure_concrete_held(48),
+        16,
+        measure_concrete_held,
     );
 
     // 2. Wide argument with `k` distinct open output roots should deduplicate in O(k).
@@ -12516,11 +12509,10 @@ fn settle_final_held_should_scale_linearly_on_concrete_held_and_wide_roots() {
         );
         KAHN_ROOT_STEPS.get()
     };
-    assert_near_linear_for(
+    assert_near_linear_for_at(
         "wide output roots KAHN_ROOT_STEPS: ",
-        measure_wide_roots(16),
-        measure_wide_roots(32),
-        measure_wide_roots(48),
+        16,
+        measure_wide_roots,
     );
 }
 
@@ -12588,11 +12580,10 @@ fn settle_final_held_should_scale_linearly_on_shared_root_reblock_fanout() {
         FINAL_POP_CANDIDATES.get()
     };
 
-    assert_near_linear_for(
+    assert_near_linear_for_at(
         "shared-root reblock fanout FINAL_POP_CANDIDATES: ",
-        measure(16),
-        measure(32),
-        measure(48),
+        16,
+        measure,
     );
 }
 
@@ -13688,12 +13679,7 @@ fn tied_loop_should_scale_linearly_on_wide_generic_call() {
         TIED_BIND_COPIES.get()
     };
 
-    assert_near_linear_for(
-        "wide tied call TIED_BIND_COPIES: ",
-        measure(16),
-        measure(32),
-        measure(48),
-    );
+    assert_near_linear_for_at("wide tied call TIED_BIND_COPIES: ", 16, measure);
 }
 
 #[test]
@@ -13729,12 +13715,7 @@ fn deferred_tied_chain_should_scale_linearly_in_final_settlement() {
         DEFERRED_CHECK_STEPS.get()
     };
 
-    assert_near_linear_for(
-        "deferred tied chain DEFERRED_CHECK_STEPS: ",
-        measure(16),
-        measure(32),
-        measure(48),
-    );
+    assert_near_linear_for_at("deferred tied chain DEFERRED_CHECK_STEPS: ", 16, measure);
 }
 
 #[test]
@@ -14230,12 +14211,7 @@ fn openable_retain_should_scale_linearly_on_wide_join_call() {
         OPENABLE_MEMBER_CHECKS.get()
     };
 
-    assert_near_linear_for(
-        "wide openable call OPENABLE_MEMBER_CHECKS: ",
-        measure(16),
-        measure(32),
-        measure(48),
-    );
+    assert_near_linear_for_at("wide openable call OPENABLE_MEMBER_CHECKS: ", 16, measure);
 }
 
 #[test]
@@ -14856,25 +14832,58 @@ fn tied_loop_should_skip_param_with_unknown_type_param() {
     assert_eq!(DEFERRED_CHECK_STEPS.get(), 0);
 }
 
-/// GIVEN a `match` expression at a `T.Item` parameter whose arms are integer literals
+/// GIVEN a `match` expression whose arms hold wrapped values at an optional `T.Item` parameter
 /// WHEN the surrounding array tries to widen the call from `Box<i64>` to `Box<i64?>`
-/// THEN `can_open_or_enter` refuses widening and reports E0032
+/// THEN `holds_open_or_wrap` refuses double wrapping and reports E0032
 #[test]
 fn tied_match_should_reject_optional_widening() {
-    let src = "interface Has<U> { type Item }\n\
-        struct A: Has<i64> { type Item = i64 }\n\
-        extend A: Has<i64?> { type Item = i64? }\n\
-        struct Box<U> { _v: U }\n\
-        fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }\n\
-        fn main() {\n\
-            let x: i64 = 1\n\
-            let b: Box<i64?> = Box(_v: None)\n\
-            let _xs = [make(A(), x, match true { true => 1; false => 2 }), b]\n\
-        }\n";
-    let (program, ds) = checked(src);
-    let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
-    assert_eq!(found, vec![(Code::Mismatch, (9, 11))]);
-    assert!(program.is_none());
+    let mut red = Vec::new();
+    for (row, src, expected) in [
+        (
+            "match_some_double_wrap_rejected",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             extend A: Has<i64?> { type Item = i64?? }\n\
+             struct Box<U> { _v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(_v: None)\n\
+                 let _xs = [make(A(), x, match true { true => Some(1); false => Some(2) }), b]\n\
+             }\n",
+            vec![(Code::Mismatch, (9, 11))],
+        ),
+        (
+            "match_two_with_inner_wrap_rejected",
+            "interface Has<U> { type Item }\n\
+             struct Two<X, Y> { _a: X; _b: Y }\n\
+             struct A: Has<i64> { type Item = Two<bool, i64?> }\n\
+             extend A: Has<i64?> { type Item = Two<bool, i64??> }\n\
+             struct Box<U> { _v: U }\n\
+             fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }\n\
+             fn main() {\n\
+                 let x: i64 = 1\n\
+                 let b: Box<i64?> = Box(_v: None)\n\
+                 let _xs = [make(A(), x, match true { true => Two(_a: true, _b: 1); false => Two(_a: false, _b: 2) }), b]\n\
+             }\n",
+            vec![(Code::Mismatch, (10, 11))],
+        ),
+    ] {
+        let (program, ds) = checked(src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+        if found != expected {
+            red.push(format!("row `{row}`: found {found:?}, wanted {expected:?}"));
+        }
+        if program.is_some() {
+            red.push(format!("row `{row}`: expected error to withhold TIR"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
 }
 
 /// GIVEN a method named `Some` on a user struct at an optional `T.Item` parameter
@@ -15032,4 +15041,623 @@ fn late_argument_with_open_assoc_should_check_against_plain_expected_type() {
         red.len(),
         red.join("\n")
     );
+}
+
+/// GIVEN plain compound expressions at `T.Item` with no open call or inner wrap
+/// WHEN a surrounding array widens `U` from `i64` to `i64?`
+/// THEN `holds_open_or_wrap` allows the single wrap in every case
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of single-wrap compound dependent promotions"
+)]
+fn openable_call_should_allow_single_wrap_for_plain_compound_dependents() {
+    let scalar_head = "interface Has<U> { type Item }\n\
+        struct A: Has<i64> { type Item = i64 }\n\
+        extend A: Has<i64?> { type Item = i64? }\n\
+        struct Box<U> { _v: U }\n\
+        fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }\n";
+    let array_head = "interface Has<U> { type Item }\n\
+        struct A: Has<i64> { type Item = [i64] }\n\
+        extend A: Has<i64?> { type Item = [i64?] }\n\
+        struct Box<U> { _v: U }\n\
+        fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }\n";
+    let opt_head = "interface Has<U> { type Item }\n\
+        struct A: Has<i64> { type Item = i64? }\n\
+        extend A: Has<i64?> { type Item = i64?? }\n\
+        struct Box<U> { _v: U }\n\
+        fn make<T: Has<U>, U>(_a: T, u: U, _x: T.Item) -> Box<U> { Box(_v: u) }\n";
+    let mut red = Vec::new();
+    for (row, src) in [
+        (
+            "block_forward",
+            format!(
+                "{scalar_head}fn main() {{\n\
+                 \x20   let x: i64 = 1\n\
+                 \x20   let y: i64 = 2\n\
+                 \x20   let b: Box<i64?> = Box(_v: None)\n\
+                 \x20   let _xs = [make(A(), x, {{ y }}), b]\n\
+                 }}\n"
+            ),
+        ),
+        (
+            "block_reverse",
+            format!(
+                "{scalar_head}fn main() {{\n\
+                 \x20   let x: i64 = 1\n\
+                 \x20   let y: i64 = 2\n\
+                 \x20   let b: Box<i64?> = Box(_v: None)\n\
+                 \x20   let _xs = [b, make(A(), x, {{ y }})]\n\
+                 }}\n"
+            ),
+        ),
+        (
+            "match_int_literals",
+            format!(
+                "{scalar_head}fn main() {{\n\
+                 \x20   let x: i64 = 1\n\
+                 \x20   let b: Box<i64?> = Box(_v: None)\n\
+                 \x20   let _xs = [make(A(), x, match true {{ true => 1; false => 2 }}), b]\n\
+                 }}\n"
+            ),
+        ),
+        (
+            "if_else_int_literals",
+            format!(
+                "{scalar_head}fn main() {{\n\
+                 \x20   let x: i64 = 1\n\
+                 \x20   let b: Box<i64?> = Box(_v: None)\n\
+                 \x20   let _xs = [make(A(), x, if true {{ 1 }} else {{ 2 }}), b]\n\
+                 }}\n"
+            ),
+        ),
+        (
+            "dbg_plain_local",
+            format!(
+                "{scalar_head}fn main() {{\n\
+                 \x20   let x: i64 = 1\n\
+                 \x20   let y: i64 = 2\n\
+                 \x20   let b: Box<i64?> = Box(_v: None)\n\
+                 \x20   let _xs = [make(A(), x, dbg(y)), b]\n\
+                 }}\n"
+            ),
+        ),
+        (
+            "loop_break_plain_local",
+            format!(
+                "{scalar_head}fn main() {{\n\
+                 \x20   let x: i64 = 1\n\
+                 \x20   let y: i64 = 2\n\
+                 \x20   let b: Box<i64?> = Box(_v: None)\n\
+                 \x20   let _xs = [make(A(), x, loop {{ break y }}), b]\n\
+                 }}\n"
+            ),
+        ),
+        (
+            "array_forward",
+            format!(
+                "{array_head}fn main() {{\n\
+                 \x20   let x: i64 = 1\n\
+                 \x20   let y: i64 = 2\n\
+                 \x20   let b: Box<i64?> = Box(_v: None)\n\
+                 \x20   let _xs = [make(A(), x, [y]), b]\n\
+                 }}\n"
+            ),
+        ),
+        (
+            "array_reverse",
+            format!(
+                "{array_head}fn main() {{\n\
+                 \x20   let x: i64 = 1\n\
+                 \x20   let y: i64 = 2\n\
+                 \x20   let b: Box<i64?> = Box(_v: None)\n\
+                 \x20   let _xs = [b, make(A(), x, [y])]\n\
+                 }}\n"
+            ),
+        ),
+        (
+            "explicit_some_of_plain_block",
+            format!(
+                "{opt_head}fn main() {{\n\
+                 \x20   let x: i64 = 1\n\
+                 \x20   let y: i64 = 2\n\
+                 \x20   let b: Box<i64?> = Box(_v: None)\n\
+                 \x20   let _xs = [make(A(), x, Some({{ y }})), b]\n\
+                 }}\n"
+            ),
+        ),
+    ] {
+        let (program, ds) = checked(&src);
+        let errs: Vec<_> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(|d| (d.code(), at(&src, d.span())))
+            .collect();
+        if !errs.is_empty() || program.is_none() {
+            red.push(format!("row `{row}`: errors {errs:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+/// GIVEN nested-join tied arguments that pair concrete `T.Item` with literals beside open `Assoc`
+/// WHEN `normalize_place_for_expr` inspects every value-position leaf
+/// THEN concrete slots normalize cleanly and open `Assoc` slots stay deferred
+#[test]
+fn nested_join_tied_assoc_should_normalize_concrete_slots_beside_open_assoc() {
+    let head = "interface Has { type Item }\n\
+        struct AStr: Has { type Item = string }\n\
+        struct AIntOpt: Has { type Item = i64? }\n\
+        struct Two<X, Y> { _a: X; _b: Y }\n\
+        fn get_item_opt<T: Has>(_a: T?) -> T.Item? { None }\n\
+        fn take_two<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}\n\
+        fn take_arr<T: Has, V>(_a: T, _ts: [Two<V, T.Item>]) {}\n";
+    let mut red = Vec::new();
+    for (row, src) in [
+        (
+            "if_else_concrete_item_beside_open_assoc",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let b = None\n\
+                 \x20   take_two(AIntOpt(), if true {{ Two(_a: get_item_opt(b), _b: 1) }} else {{ Two(_a: None, _b: 2) }})\n\
+                 \x20   let _k: AStr? = b\n\
+                 }}\n"
+            ),
+        ),
+        (
+            "array_lit_concrete_item_beside_open_assoc",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let b = None\n\
+                 \x20   take_arr(AIntOpt(), [Two(_a: get_item_opt(b), _b: 1)])\n\
+                 \x20   let _k: AStr? = b\n\
+                 }}\n"
+            ),
+        ),
+        (
+            "if_of_array_concrete_item_beside_open_assoc",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let b = None\n\
+                 \x20   take_arr(AIntOpt(), if true {{ [Two(_a: get_item_opt(b), _b: 1)] }} else {{ [Two(_a: None, _b: 2)] }})\n\
+                 \x20   let _k: AStr? = b\n\
+                 }}\n"
+            ),
+        ),
+        (
+            "mixed_open_assoc_and_none_stays_deferred, unchanged",
+            format!(
+                "{head}fn take_two_opt<T: Has, V>(_a: T, _t: Two<V, T.Item?>) {{}}\n\
+                 fn main() {{\n\
+                 \x20   let a = None\n\
+                 \x20   take_two_opt(AStr(), if true {{ Two(_a: true, _b: get_item_opt(a)) }} else {{ Two(_a: false, _b: None) }})\n\
+                 \x20   let _k: AStr? = a\n\
+                 }}\n"
+            ),
+        ),
+    ] {
+        let (program, ds) = checked(&src);
+        let errs: Vec<_> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(|d| (d.code(), at(&src, d.span())))
+            .collect();
+        if !errs.is_empty() || program.is_none() {
+            red.push(format!("row `{row}`: errors {errs:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+/// GIVEN a shared DAG of `D0..Dn` aliases repeating `T.Item` on both sides
+/// WHEN `assoc_open` opens associated types during a generic `mut` call
+/// THEN `ASSOC_OPEN_STEPS` scales linearly and stays below 500 at depth 24
+#[test]
+fn assoc_open_should_scale_linearly_on_shared_dag() {
+    use std::fmt::Write;
+
+    use crate::check::infer::ASSOC_OPEN_STEPS;
+
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             struct Pair<X, Y> { _x: X; _y: Y }\n\
+             type D0<X> = Pair<X, X>\n",
+        );
+        for i in 1..=n {
+            let prev = i - 1;
+            let _ = writeln!(src, "type D{i}<X> = Pair<D{prev}<X>, D{prev}<X>>");
+        }
+        let _ = writeln!(
+            src,
+            "fn take<T: Has>(_a: T, mut v: D{n}<T.Item>?) {{ v = v }}\n\
+             fn main() {{\n\
+             \x20   let mut v = None\n\
+             \x20   take(A(), mut v)\n\
+             \x20   let _u = v\n\
+             }}"
+        );
+        ASSOC_OPEN_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "assoc_open shared DAG n={n}: {ds:?}"
+        );
+        ASSOC_OPEN_STEPS.get()
+    };
+
+    assert_near_linear_for_at("assoc_open shared DAG steps: ", 4, measure);
+    let steps_24 = measure(24);
+    assert!(
+        steps_24 < 500,
+        "assoc_open shared DAG at n=24 should stay linear: {steps_24}"
+    );
+}
+
+/// GIVEN a wide struct whose `n` fields hold independently settling open associated types
+/// WHEN `report_mut_arg` wakes once per settling field
+/// THEN `DEFERRED_ASSOC_SCAN_NODES` scales linearly with `n`
+#[test]
+fn deferred_mut_arg_should_scale_linearly_on_wide_struct() {
+    use std::fmt::Write;
+
+    use crate::check::infer::DEFERRED_ASSOC_SCAN_NODES;
+
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             fn get<T: Has>(_a: T?) -> T.Item? { None }\n\
+             struct Wide<",
+        );
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            let _ = write!(src, "W{i}");
+        }
+        src.push_str("> { ");
+        for i in 0..n {
+            if i > 0 {
+                src.push_str("; ");
+            }
+            let _ = write!(src, "_f{i}: W{i}");
+        }
+        src.push_str(" }\nfn take(mut w: Wide<");
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            src.push_str("i64?");
+        }
+        src.push_str(">) { w = w }\nfn main() {\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let a{i} = None");
+        }
+        src.push_str("    let mut w = Wide(");
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            let _ = write!(src, "_f{i}: get(a{i})");
+        }
+        src.push_str(")\n    take(mut w)\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let _k{i}: A? = a{i}");
+        }
+        src.push_str("    let _uw = w\n}\n");
+        DEFERRED_ASSOC_SCAN_NODES.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "wide deferred mut n={n}: {ds:?}"
+        );
+        DEFERRED_ASSOC_SCAN_NODES.get()
+    };
+
+    assert_near_linear_for_at("wide deferred mut DEFERRED_ASSOC_SCAN_NODES: ", 16, measure);
+}
+
+/// GIVEN a wide tied struct argument whose `n` fields hold independently settling open `Assoc`s
+/// WHEN `report_tied_arg` wakes once per settling field
+/// THEN `DEFERRED_ASSOC_SCAN_NODES` scales linearly with `n`
+#[test]
+fn deferred_tied_arg_should_scale_linearly_on_wide_struct() {
+    use std::fmt::Write;
+
+    use crate::check::infer::DEFERRED_ASSOC_SCAN_NODES;
+
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             fn get<T: Has>(_a: T?) -> T.Item? { None }\n\
+             struct Wide<V, X",
+        );
+        for i in 0..n {
+            let _ = write!(src, ", W{i}");
+        }
+        src.push_str("> { _v: V; _x: X");
+        for i in 0..n {
+            let _ = write!(src, "; _f{i}: W{i}");
+        }
+        src.push_str(" }\nfn take<T: Has, V>(_a: T?, _w: Wide<V, T.Item, ");
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            src.push_str("i64?");
+        }
+        src.push_str(">) {}\nfn main() {\n    let base = None\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let a{i} = None");
+        }
+        src.push_str("    take(base, Wide(_v: true, _x: 1");
+        for i in 0..n {
+            let _ = write!(src, ", _f{i}: get(a{i})");
+        }
+        src.push_str("))\n    let _kb: A? = base\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let _k{i}: A? = a{i}");
+        }
+        src.push_str("}\n");
+        DEFERRED_ASSOC_SCAN_NODES.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "wide deferred tied n={n}: {ds:?}"
+        );
+        DEFERRED_ASSOC_SCAN_NODES.get()
+    };
+
+    assert_near_linear_for_at(
+        "wide deferred tied DEFERRED_ASSOC_SCAN_NODES: ",
+        16,
+        measure,
+    );
+}
+
+/// GIVEN a wide generic call with `n` type params and `n` concrete `mut` open-`Assoc` retries
+/// WHEN `infer_mut_arg` and `bind_param` process every `mut` argument
+/// THEN `BIND_PARAM_SLOTS_VISITED` scales linearly with `n`
+#[test]
+fn generic_mut_retry_should_scale_linearly_on_wide_concrete_call() {
+    use std::fmt::Write;
+
+    use crate::check::generic::BIND_PARAM_SLOTS_VISITED;
+
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             fn get<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn take<",
+        );
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            let _ = write!(src, "W{i}");
+        }
+        src.push_str(">(");
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            let _ = write!(src, "_x{i}: W{i}");
+        }
+        for i in 0..n {
+            let _ = write!(src, ", mut v{i}: i64?");
+        }
+        src.push_str(") { ");
+        for i in 0..n {
+            if i > 0 {
+                src.push_str("; ");
+            }
+            let _ = write!(src, "v{i} = v{i}");
+        }
+        src.push_str(" }\nfn main() {\n    let a = None\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let mut v{i} = get(a)");
+        }
+        src.push_str("    take(");
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            let _ = write!(src, "{i}");
+        }
+        for i in 0..n {
+            let _ = write!(src, ", mut v{i}");
+        }
+        src.push_str(")\n    let _k: A? = a\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let _u{i} = v{i}");
+        }
+        src.push_str("}\n");
+        BIND_PARAM_SLOTS_VISITED.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "wide concrete mut retry n={n}: {ds:?}"
+        );
+        BIND_PARAM_SLOTS_VISITED.get()
+    };
+
+    assert_near_linear_for_at(
+        "wide concrete mut retry BIND_PARAM_SLOTS_VISITED: ",
+        16,
+        measure,
+    );
+}
+
+/// GIVEN a wide generic call with `n` generic `mut v_i: Box<W_i>?` open-`Assoc` retries
+/// WHEN `infer_mut_arg` and `bind_param` retry each `mut` argument
+/// THEN `BIND_PARAM_SLOTS_VISITED` scales linearly with `n`
+#[test]
+fn generic_mut_retry_should_scale_linearly_on_wide_generic_call() {
+    use std::fmt::Write;
+
+    use crate::check::generic::BIND_PARAM_SLOTS_VISITED;
+
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has { type Item }\n\
+             struct Box<T> { _v: T }\n\
+             struct A: Has { type Item = Box<i64> }\n\
+             fn get<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn take<",
+        );
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            let _ = write!(src, "W{i}");
+        }
+        src.push_str(">(");
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            let _ = write!(src, "mut v{i}: Box<W{i}>?");
+        }
+        src.push_str(") { ");
+        for i in 0..n {
+            if i > 0 {
+                src.push_str("; ");
+            }
+            let _ = write!(src, "v{i} = v{i}");
+        }
+        src.push_str(" }\nfn main() {\n    let a = None\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let mut v{i} = get(a)");
+        }
+        src.push_str("    take(");
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            let _ = write!(src, "mut v{i}");
+        }
+        src.push_str(")\n    let _k: A? = a\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let _u{i} = v{i}");
+        }
+        src.push_str("}\n");
+        BIND_PARAM_SLOTS_VISITED.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "wide generic mut retry n={n}: {ds:?}"
+        );
+        BIND_PARAM_SLOTS_VISITED.get()
+    };
+
+    assert_near_linear_for_at(
+        "wide generic mut retry BIND_PARAM_SLOTS_VISITED: ",
+        16,
+        measure,
+    );
+}
+
+/// GIVEN an acyclic mixed final-settlement workload and a cyclic workload
+/// WHEN `FinalKahn` runs final settlement
+/// THEN the acyclic workload makes zero fallback heap ops and the cyclic workload breaks cycles
+#[test]
+fn settle_final_held_should_avoid_heap_ops_on_acyclic_mixed_workload() {
+    use std::fmt::Write;
+
+    use crate::check::join::FINAL_HEAP_OPS;
+
+    for n in [16usize, 32, 48, 64] {
+        let mut src = String::from(
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has<u8> { type Item = i64 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\n\
+             fn main() {\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(src, "    let n{i} = 1");
+            let _ = writeln!(src, "    let mut m{i} = 2");
+            let _ = writeln!(src, "    take(B(), m{i}, 3)");
+            let _ = writeln!(src, "    bump(A(), n{i}, mut m{i})");
+        }
+        src.push_str("}\n");
+        FINAL_HEAP_OPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "acyclic mixed n={n}: {ds:?}"
+        );
+        assert_eq!(
+            FINAL_HEAP_OPS.get(),
+            0,
+            "acyclic mixed n={n} should make zero fallback heap ops"
+        );
+    }
+
+    let mut cyc = String::from(
+        "interface Has<U> { type Item }\n\
+         struct A: Has<i64> { type Item = string }\n\
+         fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+         fn main() {\n",
+    );
+    for i in 0..8 {
+        let _ = writeln!(cyc, "    let mut a{i} = 1");
+        let _ = writeln!(cyc, "    let mut b{i} = 2");
+        let _ = writeln!(cyc, "    bump(A(), a{i}, mut b{i})");
+        let _ = writeln!(cyc, "    bump(A(), b{i}, mut a{i})");
+    }
+    cyc.push_str("}\n");
+    FINAL_HEAP_OPS.set(0);
+    let (_, ds) = checked(&cyc);
+    let errs = ds
+        .iter()
+        .filter(|d| d.code() == Code::MutArgumentType)
+        .count();
+    assert_eq!(errs, 16, "cycles should report 16 E0170 errors: {ds:?}");
+    assert!(
+        FINAL_HEAP_OPS.get() > 0,
+        "cyclic workload should use fallback heap"
+    );
+}
+
+/// GIVEN a deferred `TiedArg` check whose open `Int` base receives a late-bound `Assoc`
+/// WHEN `FinalKahn` defaults the late-bound base and calls `report_deferred_check`
+/// THEN `report_tied_arg` runs and reports E0032 at the mismatched argument
+#[test]
+fn final_kahn_tied_arg_should_dispatch_report_deferred_check() {
+    let src = "interface Has<U> { type Item }\n\
+        struct A: Has<i64> { type Item = string }\n\
+        extend A: Has<u8> { type Item = bool }\n\
+        struct B: Has<i64> { type Item = i64 }\n\
+        extend B: Has<u8> { type Item = bool }\n\
+        struct Two<X, Y> { _a: X; _b: Y }\n\
+        fn get_item<T: Has<U>, U>(_a: T, _u: U) -> T.Item? { None }\n\
+        fn take<T: Has<U>, U, V>(_a: T, _u: U, _t: Two<V, T.Item>) {}\n\
+        fn main() {\n\
+            let m = 1\n\
+            let k = 2\n\
+            let mut w = None\n\
+            take(B(), m, Two(_a: w, _b: \"bad\"))\n\
+            w = get_item(A(), k)\n\
+            let _uw = w\n\
+        }\n";
+    let (program, ds) = checked(src);
+    let found: Vec<_> = ds.iter().map(|d| (d.code(), at(src, d.span()))).collect();
+    assert_eq!(found, vec![(Code::Mismatch, (13, 14))]);
+    assert!(program.is_none());
 }
