@@ -550,8 +550,20 @@ impl Checker<'_> {
                 return self.call_of_rejected_method(method, args, reported);
             }
             let prelude = self.prelude_method_names(ty);
+            debug_assert!(
+                !prelude.contains(&name),
+                "prelude methods on `ty` should be handled before `array_method` rejects a missing name"
+            );
             let targets = self.prelude_targets(method.name);
-            let d = if !prelude.contains(&name) && !targets.is_empty() {
+            let d = if targets.is_empty() {
+                let names = METHODS.iter().map(|&(m, _)| m).chain(prelude);
+                let (d, suggested) =
+                    no_member_suggested(Definition::Method, self.type_name(ty), method, names);
+                if let Some(suggested) = suggested {
+                    self.stamp_mutating_method(ty, receiver_expr, suggested);
+                }
+                d
+            } else {
                 DiagnosticKind::SumNeedsNumbers {
                     method: name.to_string(),
                     ty: self.type_name(ty),
@@ -560,14 +572,6 @@ impl Checker<'_> {
                     function: false,
                 }
                 .into()
-            } else {
-                let names = METHODS.iter().map(|&(m, _)| m).chain(prelude);
-                let (d, suggested) =
-                    no_member_suggested(Definition::Method, self.type_name(ty), method, names);
-                if let Some(suggested) = suggested {
-                    self.stamp_mutating_method(ty, receiver_expr, suggested);
-                }
-                d
             };
             return self.rejected_lookup(d, method, args);
         };

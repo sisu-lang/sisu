@@ -9,9 +9,7 @@ use super::reports::Reported;
 use super::{Checker, Choices, Declared, Definition, DiagnosticKind, Holder, SelfType, Symbol};
 use crate::ast;
 use crate::conformance::{bind, overlap};
-use crate::diagnostic::{
-    BlockBound, BlockNeed, BoundLabel, CannotExtendForm, Earlier, Owner as MethodOwner,
-};
+use crate::diagnostic::{BlockBound, BlockNeed, BoundLabel, CannotExtendForm, Earlier};
 use crate::lexer::{TokenKind, lex};
 use crate::source::{Span, removal_end};
 use crate::tir::{self, Type, TypeKind};
@@ -137,7 +135,6 @@ impl<'a> Checker<'_> {
                         remove: mut_self_removal(self.source.comments, mut_self),
                         annotation: mut_self.annotation,
                         safe: mut_self.annotation.is_none(),
-                        owner: MethodOwner::Class,
                     });
                 }
                 // A struct or an enum takes `mut self` with no type: the `:` is E0011, as the

@@ -1157,39 +1157,27 @@ pub(super) fn if_some(
     )
 }
 
-/// Whether `e` holds a join of branches whose leaves the join around it settles. That is an `if`
-/// or an `if let` with an `else`, a `match`, or a loop that a `break` leaves. It is `e`, or the
-/// value of a block, a `dbg` or a `Some`.
-pub(super) fn branch_join(e: &ast::Expr) -> bool {
+/// Whether `e` holds a join whose leaves the join around it settles.
+///
+/// This covers an `if` or `if let` with an `else`, a `match`, a loop that a `break` leaves, or an
+/// array with elements. It also checks the value of a block, a `dbg`, or a `Some`. Its type can
+/// leave open what its leaves decide, as `[None, Some(1)]` does.
+pub(super) fn nested_join(e: &ast::Expr) -> bool {
     ensure_stack(|| match &e.kind {
         ExprKind::If { else_block, .. } | ExprKind::IfLet { else_block, .. } => {
             else_block.is_some()
         }
-        ExprKind::Match { .. } | ExprKind::Loop { breaks: true, .. } => true,
-        ExprKind::Block(block) => super::tail(block).is_some_and(branch_join),
-        ExprKind::Call { callee, args, .. }
-            if callee.name.as_str() == "dbg" || callee.name == Symbol::SOME =>
-        {
-            matches!(args.as_slice(), [arg] if branch_join(&arg.value))
-        }
-        _ => false,
-    })
-}
-
-/// Whether `e` holds a join whose leaves the join around it settles: a join of branches (see
-/// `branch_join`) or an array with elements, as `e` or as the value of a block, a `dbg` or a
-/// `Some`. Its type can leave open what its leaves decide, as `[None, Some(1)]` does.
-pub(super) fn nested_join(e: &ast::Expr) -> bool {
-    ensure_stack(|| match &e.kind {
+        ExprKind::Match { .. }
+        | ExprKind::Loop { breaks: true, .. }
+        | ExprKind::ArrayFill { .. } => true,
         ExprKind::ArrayLit(elements) => !elements.is_empty(),
-        ExprKind::ArrayFill { .. } => true,
         ExprKind::Block(block) => super::tail(block).is_some_and(nested_join),
         ExprKind::Call { callee, args, .. }
             if callee.name.as_str() == "dbg" || callee.name == Symbol::SOME =>
         {
             matches!(args.as_slice(), [arg] if nested_join(&arg.value))
         }
-        _ => branch_join(e),
+        _ => false,
     })
 }
 

@@ -19,7 +19,7 @@ use crate::ast::{
 use crate::diagnostic::{
     self, AnyFormKind, BuiltIn, ClashForm, ColonBound, Diagnostic, DiagnosticKind, ElseOf,
     ForeignPattern, ForeignRange, InterfaceBodyForm, Join, LetField, MatchIdiomForm, NestingForm,
-    Owner, PowerFix, SpecForm, SpecLimit,
+    PowerFix, SpecForm, SpecLimit,
 };
 use crate::lexer::{Lexed, MIN_MAGNITUDE, Token, TokenKind, literal_too_large};
 use crate::source::{Source, Span, removal_end};
@@ -585,16 +585,25 @@ struct Signature {
     ret: Option<TypeExpr>,
 }
 
+/// What owns a method in the parser.
+#[derive(Clone, Copy)]
+enum Owner {
+    Class,
+    Enum,
+    Interface,
+    Struct,
+}
+
 /// What a function's first parameter may be: where the function stands.
 #[derive(Clone, Copy)]
-enum Receiver<'o> {
+enum Receiver {
     /// A function outside a class, an enum, an interface and an `extend` block: no `self`.
     Free,
     /// A method of a class, a struct, an enum or an interface. `mut self` is an error at once in
     /// a class.
-    Of(&'o Owner),
-    /// A method of an `extend` block. The target may be a class or an enum, which the parser
-    /// cannot tell, so it records `mut self` for the checker to report.
+    Of(Owner),
+    /// A method of an `extend` block. The target may be a class, a struct or an enum, which the
+    /// parser cannot tell, so it records `mut self` for the checker to report.
     Extension,
 }
 
@@ -1760,7 +1769,7 @@ impl<'a> Parser<'a> {
         };
         let outer = mem::replace(&mut self.checked_self, matches!(owner, Owner::Struct));
         let broken_methods = self.member_lines(errors, methods, |p, end| {
-            match p.checked(end, |p| p.class_line(chooses, &owner))? {
+            match p.checked(end, |p| p.class_line(chooses, owner))? {
                 ClassLine::Member(member) => members.push(member),
                 ClassLine::Assoc(choice) => assoc.push(choice),
             }
@@ -1782,7 +1791,7 @@ impl<'a> Parser<'a> {
 
     /// A member of a class or a struct, whose methods `owner` owns, and the end of its line. When
     /// `chooses`, it can also be the choice of an associated type.
-    fn class_line(&mut self, chooses: bool, owner: &Owner) -> Result<ClassLine, Diagnostic> {
+    fn class_line(&mut self, chooses: bool, owner: Owner) -> Result<ClassLine, Diagnostic> {
         if chooses && self.at(&TokenKind::Type) {
             let choice = self.assoc_choice()?;
             self.line_end()?;
@@ -1822,7 +1831,7 @@ impl<'a> Parser<'a> {
     }
 
     /// A member whose methods `owner` owns, and the end of its line.
-    fn member_line(&mut self, owner: &Owner) -> Result<Member, Diagnostic> {
+    fn member_line(&mut self, owner: Owner) -> Result<Member, Diagnostic> {
         let member = self.member(owner)?;
         if matches!(member, Member::Field(_)) && self.at(&TokenKind::Comma) {
             self.recover_comma(diagnostic::Member::Field);
@@ -1863,7 +1872,7 @@ impl<'a> Parser<'a> {
         .into()
     }
 
-    fn member(&mut self, owner: &Owner) -> Result<Member, Diagnostic> {
+    fn member(&mut self, owner: Owner) -> Result<Member, Diagnostic> {
         match self.peek().kind {
             TokenKind::Ident(_) | TokenKind::Underscore | TokenKind::Mut => {
                 let word = self.eat(&TokenKind::Mut).map(|token| token.span);
@@ -1905,7 +1914,7 @@ impl<'a> Parser<'a> {
     }
 
     /// A method of `receiver`, which must take `self`.
-    fn method(&mut self, receiver: Receiver<'_>) -> Result<Function, Diagnostic> {
+    fn method(&mut self, receiver: Receiver) -> Result<Function, Diagnostic> {
         let method = self.function(receiver)?;
         if method.self_param.is_none() {
             return Err(DiagnosticKind::MethodNeedsSelf {
@@ -1946,7 +1955,7 @@ impl<'a> Parser<'a> {
         let name = self.name("an enum name")?;
         let type_params = self.type_params()?;
         let conforms = self.interface_list()?;
-        let owner = Owner::Enum(name.name.to_string());
+        let owner = Owner::Enum;
         self.expect(&TokenKind::LBrace)?;
         let mut variants = Vec::new();
         let mut assoc = Vec::new();
@@ -1960,7 +1969,7 @@ impl<'a> Parser<'a> {
             if first_method.is_none() && p.at(&TokenKind::Fn) {
                 first_method = Some(p.peek().span);
             }
-            match p.checked(end, |p| p.enum_line(&owner, first_method, chooses))? {
+            match p.checked(end, |p| p.enum_line(owner, first_method, chooses))? {
                 EnumMember::Variant(variant) => variants.push(variant),
                 EnumMember::Method(method) => fns.push(method),
                 EnumMember::Assoc(choice) => assoc.push(choice),
@@ -1985,7 +1994,7 @@ impl<'a> Parser<'a> {
     /// the end of its line. `first_method` is the `fn` of the first method before this line.
     fn enum_line(
         &mut self,
-        owner: &Owner,
+        owner: Owner,
         first_method: Option<Span>,
         chooses: bool,
     ) -> Result<EnumMember, Diagnostic> {
@@ -2164,7 +2173,7 @@ impl<'a> Parser<'a> {
 
     /// `receiver` says where the function stands, and so whether `self` may be its first
     /// parameter.
-    fn function(&mut self, receiver: Receiver<'_>) -> Result<Function, Diagnostic> {
+    fn function(&mut self, receiver: Receiver) -> Result<Function, Diagnostic> {
         let Signature {
             fn_span,
             name,
@@ -2191,7 +2200,7 @@ impl<'a> Parser<'a> {
     }
 
     /// A function's signature, from its `fn` through its return type.
-    fn signature(&mut self, kind: Receiver<'_>) -> Result<Signature, Diagnostic> {
+    fn signature(&mut self, kind: Receiver) -> Result<Signature, Diagnostic> {
         let fn_token = self.expect(&TokenKind::Fn)?;
         let name = self.name("a function name")?;
         let open = self.peek().span;
@@ -2213,10 +2222,8 @@ impl<'a> Parser<'a> {
                 if self.at(&TokenKind::Mut) {
                     // `mut` is never `Eof`, so the token after it exists.
                     match (&self.tokens[self.pos + 1].kind, receiver) {
-                        (TokenKind::SelfKw, Receiver::Of(owner))
-                            if matches!(owner, Owner::Class) =>
-                        {
-                            return Err(self.mut_self_error(owner.clone()));
+                        (TokenKind::SelfKw, Receiver::Of(Owner::Class)) => {
+                            return Err(self.mut_self_error());
                         }
                         (TokenKind::SelfKw, Receiver::Of(_) | Receiver::Extension) => {
                             mut_self = Some(MutSelf {
@@ -2333,7 +2340,7 @@ impl<'a> Parser<'a> {
                 // A field that is itself wrong gets its own error.
                 let start = self.peek().span;
                 // Its token is no `fn`, so no method takes the owner.
-                self.member(&Owner::Class)?;
+                self.member(Owner::Class)?;
                 return Err(DiagnosticKind::InterfaceBody {
                     at: start.to(self.last_span()),
                     form: InterfaceBodyForm::Field,
@@ -2348,7 +2355,7 @@ impl<'a> Parser<'a> {
 
     /// A method signature of an interface, which must take `self` and has no body.
     fn requirement(&mut self) -> Result<Requirement, Diagnostic> {
-        let signature = self.signature(Receiver::Of(&Owner::Interface))?;
+        let signature = self.signature(Receiver::Of(Owner::Interface))?;
         let Some(self_param) = signature.self_param else {
             return Err(DiagnosticKind::MethodNeedsSelf {
                 at: signature.name.span,
@@ -3675,8 +3682,8 @@ impl<'a> Parser<'a> {
             .map_or(end, |d| d.span().start())
     }
 
-    /// The E0018 for the `mut self` at the next token, in a method of `owner`.
-    fn mut_self_error(&mut self, owner: Owner) -> Diagnostic {
+    /// The E0018 for the `mut self` at the next token in a class method.
+    fn mut_self_error(&mut self) -> Diagnostic {
         // `self` is not `Eof`, so the token after it exists.
         let after = &self.tokens[self.pos + 2].kind;
         let keyword = self.peek().span;
@@ -3696,7 +3703,6 @@ impl<'a> Parser<'a> {
             remove,
             annotation,
             safe,
-            owner,
         }
         .into()
     }

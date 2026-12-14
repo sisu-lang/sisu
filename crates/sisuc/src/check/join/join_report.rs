@@ -26,10 +26,8 @@ use crate::tir::InterfaceId;
 enum Units {
     /// Each leaf never finishes.
     Skipped,
-    /// No leaf is `unit`.
-    Free,
-    /// Some leaves are `unit`, and some are not.
-    Mixed,
+    /// At least one leaf is not `unit`.
+    Other,
     /// Each leaf is `unit`.
     Only,
 }
@@ -76,19 +74,6 @@ fn fits(ty: Type, value: i64) -> bool {
     }
 }
 
-/// `text` with the name of each open variable (`infer#3`) as `_`.
-fn without_variables(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find("infer#") {
-        out.push_str(&rest[..at]);
-        out.push('_');
-        rest = rest[at + "infer#".len()..].trim_start_matches(|c: char| c.is_ascii_digit());
-    }
-    out.push_str(rest);
-    out
-}
-
 impl Checker<'_> {
     /// Reports the join `site` that has no candidate and no required type: E0043 at each `unit`
     /// leaf when `unit` is one group beside another; else one E0032.
@@ -106,8 +91,11 @@ impl Checker<'_> {
         let types = (conflict.groups.iter().map(|group| group.ty))
             .chain(conflict.parts.iter().map(|&(_, ty)| ty));
         let (units, others): (Vec<Type>, Vec<Type>) = types.partition(|&ty| ty == Type::UNIT);
-        let (unit, beside) = (!units.is_empty(), !others.is_empty());
-        if unit && beside {
+        if !units.is_empty() {
+            debug_assert!(
+                !others.is_empty(),
+                "a conflict with unit should have another type"
+            );
             // A `unit` leaf should give the one type of the other groups, and at a `T?` an
             // optional (see `unit_cause`).
             let optional = |ty: Type| matches!(ty.kind(), TypeKind::Optional(_));
@@ -641,25 +629,25 @@ impl Checker<'_> {
             }
             TypeKind::Optional(payload) => format!("{}?", self.open_name(payload)),
             TypeKind::Array(element) => format!("[{}]", self.open_name(element)),
-            _ => without_variables(&self.type_name(ty)),
+            _ => self.type_name(ty),
         }
     }
 
-    /// The `unit` leaves of `member`, pushed to `out`, and what its leaves are.
+    /// Pushes the `unit` leaves of `member` to `out`.
     fn member_units(
         &self,
         member: &mut JoinMember<'_>,
         want: Option<Type>,
         out: &mut Vec<(Span, NoValueCause)>,
-    ) -> Units {
+    ) {
         match &mut *member.value {
-            Ok(e) => self.units(e, want, out),
+            Ok(e) => {
+                self.units(e, want, out);
+            }
             Err(poisoned) if poisoned.ty == Some(Type::UNIT) => {
                 out.push((member.label, NoValueCause::Plain));
-                Units::Only
             }
-            Err(poisoned) if poisoned.ty == Some(Type::NEVER) => Units::Skipped,
-            Err(_) => Units::Free,
+            Err(_) => {}
         }
     }
 
@@ -675,29 +663,27 @@ impl Checker<'_> {
             return Units::Skipped;
         }
         let start = out.len();
-        // How many children are free, mixed and only `unit`.
-        let mut seen = [0_usize; 3];
+        let mut other = 0_usize;
+        let mut only = 0_usize;
         let mut inner = false;
         ensure_stack(|| {
             value_positions(e, &mut |child| {
                 inner = true;
                 match self.units(child, want, out) {
                     Units::Skipped => {}
-                    Units::Free => seen[0] += 1,
-                    Units::Mixed => seen[1] += 1,
-                    Units::Only => seen[2] += 1,
+                    Units::Other => other += 1,
+                    Units::Only => only += 1,
                 }
             });
         });
         if !inner {
             if e.ty != Type::UNIT {
-                return Units::Free;
+                return Units::Other;
             }
             out.push((e.span, self.unit_cause(e, want)));
             return Units::Only;
         }
-        let [free, mixed, only] = seen;
-        if free == 0 && mixed == 0 {
+        if other == 0 {
             if only == 0 {
                 return Units::Skipped;
             }
@@ -713,11 +699,7 @@ impl Checker<'_> {
             }
             return Units::Only;
         }
-        if only == 0 && mixed == 0 {
-            Units::Free
-        } else {
-            Units::Mixed
-        }
+        Units::Other
     }
 
     /// Why the `unit` value `e` has no value. `no_value_cause` (`expr.rs`) states the same rule on
@@ -1041,7 +1023,7 @@ mod tests {
         array, at, eye, heading, if_else, if_without_else, int, local, none, orders,
     };
     use super::super::*;
-    use super::{Units, without_variables};
+    use super::Units;
     use crate::check::expectation::Origin;
     use crate::check::infer::Kind;
     use crate::check::tests::joins::with_params;
@@ -2149,14 +2131,6 @@ mod tests {
     }
 
     #[test]
-    fn without_variables_should_write_each_open_variable_as_a_hole() {
-        // GIVEN a text that names two open variables, after other text
-        // THEN each name, with its digits, is one `_`
-        assert_eq!(without_variables("Box<infer#3, [infer#12]>"), "Box<_, [_]>");
-        assert_eq!(without_variables("Box<string>"), "Box<string>");
-    }
-
-    #[test]
     fn open_name_should_write_an_open_payload_of_an_optional_as_its_value() {
         with_params("", "", |c, _| {
             let hole = c.table.fresh(Kind::Any, at(1));
@@ -2172,14 +2146,14 @@ mod tests {
 
     #[test]
     fn poisoned_member_should_add_a_unit_leaf_only_when_its_type_is_unit() {
-        // Each row: the type of the poison, what the member is, and whether it adds its label.
+        // Each row: the type of the poison and whether it adds its label.
         let rows = [
-            (Some(Type::UNIT), Units::Only, true),
-            (Some(Type::NEVER), Units::Skipped, false),
-            (Some(Type::I64), Units::Free, false),
-            (None, Units::Free, false),
+            (Some(Type::UNIT), true),
+            (Some(Type::NEVER), false),
+            (Some(Type::I64), false),
+            (None, false),
         ];
-        for (ty, wanted, adds) in rows {
+        for (ty, adds) in rows {
             with_params("", "", |c, _| {
                 // GIVEN a failed member of the type `ty`
                 let proof = c.proof(at(7));
@@ -2194,9 +2168,8 @@ mod tests {
                 };
                 // WHEN its `unit` leaves are made
                 let mut out = Vec::new();
-                let units = c.member_units(&mut member, None, &mut out);
+                c.member_units(&mut member, None, &mut out);
                 // THEN a `unit` poison is one leaf at its label, and no other poison is a leaf
-                assert!(units == wanted, "the member of the type {ty:?}");
                 let leaves = (out.iter())
                     .map(|(span, cause)| (*span, matches!(cause, NoValueCause::Plain)))
                     .collect::<Vec<_>>();
@@ -2223,28 +2196,27 @@ mod tests {
         };
         // GIVEN `if c { 1 } else { 2 }`, THEN no leaf is `unit`
         let (units, leaves) = run(|c| if_else(int(c, 1, 1), int(c, 2, 2), Type::I64, 3));
-        assert!(units == Units::Free && leaves.is_empty());
+        assert!(units == Units::Other && leaves.is_empty());
         // GIVEN `if c { u() } else { u() }`, THEN each leaf is `unit`: one leaf at the `if`
         let (units, leaves) =
             run(|c| if_else(unit_call(c, "u", 1), unit_call(c, "u", 2), Type::UNIT, 3));
         assert!(units == Units::Only && leaves == vec![at(3)]);
-        // GIVEN `if c { u() } else { 1 }`, THEN the leaves are mixed
+        // GIVEN `if c { u() } else { 1 }`, THEN at least one leaf is not `unit`
         let (units, leaves) = run(|c| if_else(unit_call(c, "u", 1), int(c, 2, 2), Type::I64, 3));
-        assert!(units == Units::Mixed && leaves == vec![at(1)]);
-        // GIVEN an `if` whose branches are each mixed, THEN it is mixed
+        assert!(units == Units::Other && leaves == vec![at(1)]);
+        // GIVEN an `if` whose branches each mix `unit` and `i64`, THEN it is not only `unit`
         let (units, leaves) = run(|c| {
             let left = if_else(unit_call(c, "u", 1), int(c, 2, 2), Type::I64, 3);
             let right = if_else(unit_call(c, "u", 4), int(c, 5, 5), Type::I64, 6);
             if_else(left, right, Type::I64, 7)
         });
-        assert!(units == Units::Mixed && leaves == vec![at(1), at(4)]);
-        // GIVEN `if c { if c { u() } else { 1 } } else { u() }`, THEN the leaves are mixed, and
-        //       each `u()` is its own leaf: the `if` is no one leaf
+        assert!(units == Units::Other && leaves == vec![at(1), at(4)]);
+        // GIVEN `if c { if c { u() } else { 1 } } else { u() }`, THEN each `u()` is its own leaf
         let (units, leaves) = run(|c| {
             let inner = if_else(unit_call(c, "u", 1), int(c, 2, 2), Type::I64, 3);
             if_else(inner, unit_call(c, "u", 4), Type::I64, 5)
         });
-        assert!(units == Units::Mixed && leaves == vec![at(1), at(4)]);
+        assert!(units == Units::Other && leaves == vec![at(1), at(4)]);
     }
 
     #[test]

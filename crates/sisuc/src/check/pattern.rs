@@ -686,20 +686,17 @@ impl Checker<'_> {
             } => {
                 let snapshot = open_at.map(|_| self.table.snapshot());
                 let mut checked = self.pattern_in_scope(pattern, ty, raw_ty, word, arm, mutable);
-                if let (Some(keyword), Some(ty), Some(at), Ok(_)) = (keyword, ty, open_at, &checked)
+                if let (Some(keyword), Some(ty), Some(at), Some(snapshot), Ok(_)) =
+                    (keyword, ty, open_at, snapshot, &checked)
                 {
                     let resolved = self.table.default_open(ty);
                     if self.table.is_open_any(resolved) {
-                        if let Some(snapshot) = snapshot {
-                            self.table.rollback(snapshot);
-                        }
+                        self.table.rollback(snapshot);
                         let reported = self.report_open_use(at, ty);
                         checked = Err(Some(reported));
                     } else if !matches!(resolved.kind(), TypeKind::Optional(_) | TypeKind::Enum(..))
                     {
-                        if let Some(snapshot) = snapshot {
-                            self.table.rollback(snapshot);
-                        }
+                        self.table.rollback(snapshot);
                         self.table.poison(ty);
                         let compare = matches!(
                             &pattern.kind,
@@ -713,7 +710,7 @@ impl Checker<'_> {
                             compare,
                         });
                         checked = Err(Some(reported));
-                    } else if let Some(snapshot) = snapshot {
+                    } else {
                         self.keep_snapshot(snapshot);
                     }
                 } else if let Some(snapshot) = snapshot {
@@ -905,18 +902,8 @@ impl Checker<'_> {
             ast::PatternKind::None => {
                 if self.table.is_open_any(ty) {
                     let opt = Type::optional(self.table.fresh(super::infer::Kind::Any, p.span));
-                    if self.unify_use(ty, opt, bound.use_span).is_ok() {
-                        return Ok(pattern(tir::PatternKind::None));
-                    }
-                    if let Some(reported) = self.try_report_use_conflict(
-                        bound.use_span,
-                        None,
-                        raw_ty.or(Some(ty)),
-                        opt,
-                        ty,
-                    ) {
-                        return Err(reported);
-                    }
+                    self.unify_open_pattern(ty, opt, raw_ty, &[], keyword, bound)?;
+                    return Ok(pattern(tir::PatternKind::None));
                 }
                 let shown = self.table.default_open(ty);
                 if ty.holds_infer() {
@@ -939,138 +926,67 @@ impl Checker<'_> {
                     if qualifier.is_none() && name.name == Symbol::SOME {
                         let payload = self.table.fresh(super::infer::Kind::Any, p.span);
                         let opt = Type::optional(payload);
-                        if self.unify_use(ty, opt, bound.use_span).is_ok() {
-                            return self.optional_pattern(
-                                p,
-                                opt,
-                                payload,
-                                raw_ty.or(Some(ty)),
-                                keyword,
-                                bound,
-                            );
-                        }
-                        if let Some(reported) = self.try_report_use_conflict(
-                            bound.use_span,
-                            None,
-                            raw_ty.or(Some(ty)),
+                        self.unify_open_pattern(ty, opt, raw_ty, fields, keyword, bound)?;
+                        return self.optional_pattern(
+                            p,
                             opt,
-                            ty,
-                        ) {
-                            for field in fields {
-                                self.poison(field, keyword, bound);
-                            }
-                            return Err(reported);
-                        }
+                            payload,
+                            raw_ty.or(Some(ty)),
+                            keyword,
+                            bound,
+                        );
                     }
-                    if qualifier.is_none() {
+                    let Some(q) = qualifier else {
                         let reported = self.report_open_use(name.span, ty);
                         for field in fields {
                             self.poison(field, keyword, bound);
                         }
                         return Err(reported);
-                    }
-                    if let Some(q) = qualifier {
-                        if let Some(Declared::Known(id)) = self.names.enum_id(q.name) {
-                            let count = self.enums[id.0].type_params.len();
-                            let args: Vec<Type> = (0..count)
-                                .map(|_| self.table.fresh(super::infer::Kind::Any, p.span))
-                                .collect();
-                            let enum_ty = Type::intern(TypeKind::Enum(id, TypeArgs::intern(&args)));
-                            if self.unify_use(ty, enum_ty, bound.use_span).is_ok() {
-                                let _ = self.check_applied(enum_ty, vec![p.span; count]);
-                                ty = enum_ty;
-                            } else if let Some(reported) = self.try_report_use_conflict(
-                                bound.use_span,
-                                None,
+                    };
+                    if let Some(Declared::Known(id)) = self.names.enum_id(q.name) {
+                        let count = self.enums[id.0].type_params.len();
+                        let args: Vec<Type> = (0..count)
+                            .map(|_| self.table.fresh(super::infer::Kind::Any, p.span))
+                            .collect();
+                        let enum_ty = Type::intern(TypeKind::Enum(id, TypeArgs::intern(&args)));
+                        self.unify_open_pattern(ty, enum_ty, raw_ty, fields, keyword, bound)?;
+                        let _ = self.check_applied(enum_ty, vec![p.span; count]);
+                        ty = enum_ty;
+                    } else if let Via::To(through) = self.through(q.name) {
+                        let fresh: Vec<Type> = (0..through.params.len())
+                            .map(|_| self.table.fresh(super::infer::Kind::Any, p.span))
+                            .collect();
+                        let resolved = through.ty.subst(&fresh);
+                        if let TypeKind::Optional(payload) = resolved.kind() {
+                            self.unify_open_pattern(ty, resolved, raw_ty, fields, keyword, bound)?;
+                            let _ =
+                                self.use_checks(&through.checks, TypeArgs::intern(&fresh), p.span);
+                            return self.optional_pattern(
+                                p,
+                                resolved,
+                                payload,
                                 raw_ty.or(Some(ty)),
-                                enum_ty,
-                                ty,
-                            ) {
-                                for field in fields {
-                                    self.poison(field, keyword, bound);
-                                }
-                                return Err(reported);
-                            }
-                        } else if let Via::To(through) = self.through(q.name) {
-                            let fresh: Vec<Type> = (0..through.params.len())
-                                .map(|_| self.table.fresh(super::infer::Kind::Any, p.span))
-                                .collect();
-                            let resolved = through.ty.subst(&fresh);
-                            if let TypeKind::Optional(payload) = resolved.kind() {
-                                if self.unify_use(ty, resolved, bound.use_span).is_ok() {
-                                    let _ = self.use_checks(
-                                        &through.checks,
-                                        TypeArgs::intern(&fresh),
-                                        p.span,
-                                    );
-                                    return self.optional_pattern(
-                                        p,
-                                        resolved,
-                                        payload,
-                                        raw_ty.or(Some(ty)),
-                                        keyword,
-                                        bound,
-                                    );
-                                }
-                                if let Some(reported) = self.try_report_use_conflict(
-                                    bound.use_span,
-                                    None,
-                                    raw_ty.or(Some(ty)),
-                                    resolved,
-                                    ty,
-                                ) {
-                                    for field in fields {
-                                        self.poison(field, keyword, bound);
-                                    }
-                                    return Err(reported);
-                                }
-                            } else if matches!(resolved.kind(), TypeKind::Enum(..)) {
-                                if self.unify_use(ty, resolved, bound.use_span).is_ok() {
-                                    let _ = self.use_checks(
-                                        &through.checks,
-                                        TypeArgs::intern(&fresh),
-                                        p.span,
-                                    );
-                                    ty = resolved;
-                                } else if let Some(reported) = self.try_report_use_conflict(
-                                    bound.use_span,
-                                    None,
-                                    raw_ty.or(Some(ty)),
-                                    resolved,
-                                    ty,
-                                ) {
-                                    for field in fields {
-                                        self.poison(field, keyword, bound);
-                                    }
-                                    return Err(reported);
-                                }
-                            }
-                        } else if q.name == Symbol::OPTION {
-                            let payload = self.table.fresh(super::infer::Kind::Any, p.span);
-                            let opt = Type::optional(payload);
-                            if self.unify_use(ty, opt, bound.use_span).is_ok() {
-                                return self.optional_pattern(
-                                    p,
-                                    opt,
-                                    payload,
-                                    raw_ty.or(Some(ty)),
-                                    keyword,
-                                    bound,
-                                );
-                            }
-                            if let Some(reported) = self.try_report_use_conflict(
-                                bound.use_span,
-                                None,
-                                raw_ty.or(Some(ty)),
-                                opt,
-                                ty,
-                            ) {
-                                for field in fields {
-                                    self.poison(field, keyword, bound);
-                                }
-                                return Err(reported);
-                            }
+                                keyword,
+                                bound,
+                            );
+                        } else if matches!(resolved.kind(), TypeKind::Enum(..)) {
+                            self.unify_open_pattern(ty, resolved, raw_ty, fields, keyword, bound)?;
+                            let _ =
+                                self.use_checks(&through.checks, TypeArgs::intern(&fresh), p.span);
+                            ty = resolved;
                         }
+                    } else if q.name == Symbol::OPTION {
+                        let payload = self.table.fresh(super::infer::Kind::Any, p.span);
+                        let opt = Type::optional(payload);
+                        self.unify_open_pattern(ty, opt, raw_ty, fields, keyword, bound)?;
+                        return self.optional_pattern(
+                            p,
+                            opt,
+                            payload,
+                            raw_ty.or(Some(ty)),
+                            keyword,
+                            bound,
+                        );
                     }
                 } else if open {
                     let shown = self.table.default_open(ty);
@@ -1139,6 +1055,29 @@ impl Checker<'_> {
                 }))
             }
         }
+    }
+
+    /// Unifies an open `Any` pattern scrutinee `ty` with a fresh `target`. On conflict, reports
+    /// the use conflict and poisons `fields`.
+    fn unify_open_pattern(
+        &mut self,
+        ty: Type,
+        target: Type,
+        raw_ty: Option<Type>,
+        fields: &[ast::Pattern],
+        keyword: &'static str,
+        bound: &mut Bound<'_>,
+    ) -> Result<(), Reported> {
+        if self.unify_use(ty, target, bound.use_span).is_ok() {
+            return Ok(());
+        }
+        let reported = self
+            .try_report_use_conflict(bound.use_span, None, raw_ty.or(Some(ty)), target, ty)
+            .unwrap_or_else(|| self.proof(bound.use_span));
+        for field in fields {
+            self.poison(field, keyword, bound);
+        }
+        Err(reported)
     }
 
     /// `p` at a position of the optional type `ty`, whose payload is `payload`. `Some(p)` and
@@ -1229,32 +1168,34 @@ impl Checker<'_> {
                     let reported = self.error(kind);
                     self.poison(p, keyword, bound);
                     Err(reported)
-                } else if let Some(q) = qualifier
-                    && name.name == Symbol::NONE
-                {
-                    let Some(parens) = parens else {
-                        return Ok(pattern(tir::PatternKind::None));
-                    };
-                    let reported = self.error(DiagnosticKind::VariantForm {
-                        path: written(Some(q), name),
-                        payload: false,
-                        held: !fields.is_empty() || self.comment_in(&[parens.range()]),
-                        at: *parens,
-                    });
-                    self.poison(p, keyword, bound);
-                    Err(reported)
-                } else if let Some(q) = qualifier {
-                    let variants = [("None", Definition::Variant), ("Some", Definition::Variant)];
-                    let reported = self.error(DiagnosticKind::UnknownVariant {
-                        enum_name: q.name.to_string(),
-                        name: name.name.to_string(),
-                        at: name.span,
-                        suggestion: suggestion(name.name.as_str(), variants),
-                    });
-                    self.poison(p, keyword, bound);
-                    Err(reported)
                 } else {
-                    unreachable!("an unqualified option pattern should be `Some`");
+                    let Some(q) = qualifier else {
+                        unreachable!("an unqualified option pattern should be `Some`");
+                    };
+                    if name.name == Symbol::NONE {
+                        let Some(parens) = parens else {
+                            return Ok(pattern(tir::PatternKind::None));
+                        };
+                        let reported = self.error(DiagnosticKind::VariantForm {
+                            path: written(Some(q), name),
+                            payload: false,
+                            held: !fields.is_empty() || self.comment_in(&[parens.range()]),
+                            at: *parens,
+                        });
+                        self.poison(p, keyword, bound);
+                        Err(reported)
+                    } else {
+                        let variants =
+                            [("None", Definition::Variant), ("Some", Definition::Variant)];
+                        let reported = self.error(DiagnosticKind::UnknownVariant {
+                            enum_name: q.name.to_string(),
+                            name: name.name.to_string(),
+                            at: name.span,
+                            suggestion: suggestion(name.name.as_str(), variants),
+                        });
+                        self.poison(p, keyword, bound);
+                        Err(reported)
+                    }
                 }
             }
             ast::PatternKind::Variant { .. }

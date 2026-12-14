@@ -7,7 +7,7 @@ use super::infer::Kind;
 use super::infer::LiteralCheck;
 use super::interface::Operation;
 use super::join::{Heading, JoinForm, JoinMember, Place};
-use super::reports::{Held, Reported};
+use super::reports::Reported;
 use super::{
     Checked, Checker, Expectation, Lowered, Origin, Poisoned, as_optional, beyond_one_layer,
     block_expr, known_type, payload, type_of,
@@ -292,19 +292,11 @@ impl Checker<'_> {
                 .find(|(ty, _)| **ty == Some(*target) && closed(ty))
                 .or_else(|| types.iter().zip(es).find(|(ty, _)| **ty == Some(*target)))
                 .map_or(head, |(_, e)| e.span);
-            for (ty, e) in types.iter().zip(es) {
-                let Some(ty) = *ty else {
-                    continue;
-                };
+            for &ty in types.iter().flatten() {
                 if ty == *target {
                     continue;
                 }
-                let at = if e.span == target_span {
-                    head
-                } else {
-                    target_span
-                };
-                let unified = self.unify_use(ty, *target, at).is_ok();
+                let unified = self.unify_use(ty, *target, target_span).is_ok();
                 debug_assert!(unified, "an `Int` should unify with a number or an `Int`");
             }
             return self.valued(values, self.table.resolve(*target));
@@ -542,7 +534,7 @@ impl Checker<'_> {
         };
         if want == Type::BOOL {
             let lhs = self.operand(lhs, Expectation::Required(want, Origin::None));
-            return self.arithmetic(span, (tir_op, op_span), want, lhs, rhs, Held::default());
+            return self.logical(span, tir_op, lhs, rhs);
         }
         let operator = if tir_op == tir::BinaryOp::Add {
             Operator::Plus { compound }
@@ -1215,29 +1207,16 @@ impl Checker<'_> {
         reported
     }
 
-    /// `lhs op rhs`, its `lhs` already checked against `want`, the type `op` takes; `op` comes
-    /// with its token's span. `held` are the diagnostics of `lhs`, reported once `rhs` is known to
-    /// be no `char`: a `char` is reported alone, at `op`.
-    pub(super) fn arithmetic(
+    /// `lhs && rhs` or `lhs || rhs`, its `lhs` already checked against `bool`.
+    fn logical(
         &mut self,
         span: Span,
-        (op, op_span): (tir::BinaryOp, Span),
-        want: Type,
+        op: tir::BinaryOp,
         (l, l_mismatched): (Checked, bool),
         rhs: &ast::Expr,
-        held: Held,
     ) -> Checked {
-        let expected = Expectation::or_poisoned(type_of(&l).and(Some(want)), Origin::None);
+        let expected = Expectation::or_poisoned(type_of(&l).and(Some(Type::BOOL)), Origin::None);
         let checked = self.value(rhs, expected);
-        // Only a compound assignment's number gets here with a `char` to its right.
-        if want != Type::BOOL && type_of(&checked) == Some(Type::CHAR) {
-            let reported = self.error(DiagnosticKind::ArithmeticOnChar { at: op_span });
-            // The `char` is reported alone and the result is a new poisoned value, so no value
-            // outlives the dropped reports.
-            drop(held);
-            return Err(Poisoned::untyped(reported));
-        }
-        self.diagnostics.restore(held);
         let (r, r_mismatched) = self.settled(rhs, checked, expected);
         let kind = l
             .and_then(|l| {
@@ -1248,7 +1227,7 @@ impl Checker<'_> {
                 })
             })
             .map_err(|failed| failed.reported());
-        typed(span, want, l_mismatched || r_mismatched, kind)
+        typed(span, Type::BOOL, l_mismatched || r_mismatched, kind)
     }
 
     /// "expected `takes`, found `got`" at `at`: the types an operator takes, `got` not among them.
@@ -1630,24 +1609,6 @@ impl Checker<'_> {
         r: Checked,
         kind: impl FnOnce(Box<tir::Expr>, Box<tir::Expr>) -> tir::ExprKind,
     ) -> Checked {
-        // A generic call that cannot meet its context is compared by the type it found, as a
-        // concrete call is by its type.
-        let shown = |c: &Self, side: &Checked| type_of(side).or_else(|| c.misfit_type(side));
-        if let (Some(lt), Some(rt)) = (shown(self, &l), shown(self, &r))
-            && (type_of(&l).is_none() || type_of(&r).is_none())
-            && !fits(lt, rt)
-            && !fits(rt, lt)
-        {
-            let kind = DiagnosticKind::CannotCompare {
-                left: self.open_name(lt),
-                right: self.open_name(rt),
-                at: span,
-            };
-            let reported = self.diagnostics.error(kind);
-            self.settle_misfit(&l);
-            self.settle_misfit(&r);
-            return Err(Poisoned::untyped(reported));
-        }
         let l_span = l.as_ref().ok().map_or(span, |e| e.span);
         let r_span = r.as_ref().ok().map_or(span, |e| e.span);
         let (l, r) = match (type_of(&l), type_of(&r)) {
