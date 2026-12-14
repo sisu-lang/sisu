@@ -2938,6 +2938,12 @@ fn settled_loop_break_should_report_no_value_in_valued_and_some_contexts() {
             at_d(),
         ),
         (
+            "Some deferred loop first break with unit if without else",
+            "",
+            "let _x = Some(loop { if c { break if c { if d { g() } } else { g() } } else { break g() } })",
+            at_d(),
+        ),
+        (
             "Some deferred loop second break with unit if without else",
             "",
             "let _x = Some(loop { if c { break g() } else { break if c { if d { g() } } else { g() } } })",
