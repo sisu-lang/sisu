@@ -3844,4 +3844,143 @@ mod tests {
             red.join("\n")
         );
     }
+
+    /// A 17-item chain whose 10th link references links 9 and 8, producing 98,303 instances.
+    fn chain_17_sub100k(kind: &str) -> String {
+        let mut src = String::new();
+        if kind == "enum" {
+            src.push_str("enum C1<T> {\n    A([T])\n    B(T?)\n}\n");
+            for k in 2..=17 {
+                let (left, right) = if k == 10 { (9, 8) } else { (k - 1, k - 1) };
+                writeln!(
+                    src,
+                    "enum C{k}<T> {{\n    A(C{left}<[T]>)\n    B(C{right}<T?>)\n}}"
+                )
+                .expect("writing to a `String` should succeed");
+            }
+        } else {
+            writeln!(src, "{kind} C1<T> {{\n    a: [T]\n    b: T?\n}}")
+                .expect("writing to a `String` should succeed");
+            for k in 2..=17 {
+                let (left, right) = if k == 10 { (9, 8) } else { (k - 1, k - 1) };
+                writeln!(
+                    src,
+                    "{kind} C{k}<T> {{\n    a: C{left}<[T]>\n    b: C{right}<T?>\n}}"
+                )
+                .expect("writing to a `String` should succeed");
+            }
+        }
+        src.push_str("fn main() {\n    let x: C17<i64>? = None\n    print(x == None)\n}\n");
+        src
+    }
+
+    #[test]
+    fn mono_should_reject_the_17_struct_repro_under_the_instance_limit() {
+        let src = chain_17_sub100k("struct");
+        let (program, diagnostics) = crate::front_end::checked(&src);
+        let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
+        let Err(found) = instantiate(program) else {
+            panic!("the 17-struct chain should stop with E0163 under the default limit");
+        };
+        let codes: Vec<_> = found.iter().map(Diagnostic::code).collect();
+        assert_eq!(codes, [crate::diagnostic::Code::TooManyInstances]);
+    }
+
+    #[test]
+    fn mono_should_reject_17_class_enum_and_result_chains_below_100k() {
+        let mut result_chain = String::from("type B1<T> = Result<[T], T?>\n");
+        for k in 2..=15 {
+            let prev = k - 1;
+            writeln!(
+                result_chain,
+                "type B{k}<T> = Result<B{prev}<[T]>, B{prev}<T?>>"
+            )
+            .expect("writing to a `String` should succeed");
+        }
+        result_chain.push_str(
+            "fn main() {\n    let a: B15<i64>? = None\n    let b: B15<bool>? = None\n    let c: B15<string>? = None\n    print(a == None && b == None && c == None)\n}\n",
+        );
+
+        let mut red = Vec::new();
+        for (row, src, check_user_span) in [
+            ("17-class chain", chain_17_sub100k("class"), false),
+            ("17-enum chain", chain_17_sub100k("enum"), false),
+            ("three 15-level Result aliases", result_chain, true),
+        ] {
+            let (program, diagnostics) = crate::front_end::checked(&src);
+            let program = program.unwrap_or_else(|| panic!("{row}: {diagnostics:?}"));
+            let Err(found) = instantiate(program) else {
+                red.push(format!("row `{row}`: instantiate returned Ok"));
+                continue;
+            };
+            let codes: Vec<_> = found.iter().map(Diagnostic::code).collect();
+            if codes != [crate::diagnostic::Code::TooManyInstances] {
+                red.push(format!("row `{row}`: codes={codes:?}"));
+                continue;
+            }
+            if check_user_span && found[0].span().in_prelude() {
+                red.push(format!(
+                    "row `{row}`: span pointed into prelude ({:?})",
+                    found[0].span()
+                ));
+            }
+        }
+        assert!(
+            red.is_empty(),
+            "{} red rows:\n{}",
+            red.len(),
+            red.join("\n")
+        );
+    }
+
+    #[test]
+    fn mono_should_stop_without_overshooting_when_locals_pass_the_instance_limit() {
+        let mut src = String::from("struct Pair<A, B> {\n    a: A\n    b: B\n}\n");
+        src.push_str("type B1<T> = Pair<[T], T?>\n");
+        for k in 2..=8 {
+            let prev = k - 1;
+            writeln!(src, "type B{k}<T> = Pair<B{prev}<[T]>, B{prev}<T?>>")
+                .expect("writing to a `String` should succeed");
+        }
+        src.push_str(
+            "fn main() {\n    let a: B8<i64>? = None\n    let b: B8<bool>? = None\n    let c: B8<f64>? = None\n    let d: B8<string>? = None\n    print(a == None && b == None && c == None && d == None)\n}\n",
+        );
+        let mut mono = mono_with_limit(&src, 10);
+        mono.expand();
+        assert!(
+            mono.instances <= 11,
+            "mono made {} instances after limit 10",
+            mono.instances
+        );
+        let Err(found) = mono_with_limit(&src, 10).run() else {
+            panic!("locals over the instance limit should return E0163");
+        };
+        let codes: Vec<_> = found.iter().map(Diagnostic::code).collect();
+        assert_eq!(codes, [crate::diagnostic::Code::TooManyInstances]);
+    }
+
+    #[test]
+    fn mono_should_bound_walk_visits_when_print_exceeds_the_instance_limit() {
+        let mut src = String::from("struct S1<T> {\n    a: [T]\n    b: T?\n}\n");
+        for k in 2..=10 {
+            let prev = k - 1;
+            writeln!(
+                src,
+                "struct S{k}<T> {{\n    a: S{prev}<[T]>\n    b: S{prev}<T?>\n}}"
+            )
+            .expect("writing to a `String` should succeed");
+        }
+        src.push_str("fn main() {\n    let x: S10<i64>? = None\n    print(x)\n}\n");
+        WALK_VISITS.set(0);
+        let Err(found) = mono_with_limit(&src, 50).run() else {
+            panic!("print over the instance limit should return E0163");
+        };
+        let visits = WALK_VISITS.get();
+        assert!(
+            visits <= 400,
+            "walk visited {visits} entries for instance limit 50"
+        );
+        let codes: Vec<_> = found.iter().map(Diagnostic::code).collect();
+        assert_eq!(codes, [crate::diagnostic::Code::TooManyInstances]);
+    }
 }
