@@ -63,7 +63,7 @@ check/infer.rs	<sisuc::check::infer::Table>::wake_dirty_assoc
 check/infer.rs	sisuc::check::infer::assoc_side_key
 ## Only a held associated-type argument that settles after its join reaches this helper. The generator's `gap_put` settles inside its join. `open_assoc_inference.sisu` and `held_assoc_optional_wrap.sisu` reach it.
 check/join.rs	sisuc::check::join::put_back_many
-## Only a deferred `mut` or tied associated-type check and producer-ordered final settlement reach these helpers. The generator does not emit deferred associated-type checks or `Int`-only producer-consumer chains. `deferred_mut_assoc.sisu` and `deferred_tied_assoc.sisu` reach them.
+## Only a deferred `mut` or tied associated-type check and producer-ordered final settlement reach these helpers. The generator does not emit deferred associated-type checks or `Int`-only producer-consumer chains. `deferred_mut_assoc.sisu`, `deferred_tied_assoc.sisu` and `final_held_default_settlement_should_run_chained_and_nested_values.sisu` reach them.
 check/assoc.rs	sisuc::check::assoc::pick_open_assoc_pair
 check/generic.rs	<sisuc::check::Checker>::advance_deferred_watches
 check/generic.rs	<sisuc::check::Checker>::defer_tied_arg
@@ -72,17 +72,25 @@ check/generic.rs	<sisuc::check::generic::Bindings>::bind_all
 check/generic.rs	<sisuc::check::generic::DeferredCheck>::pending_watches_mut
 check/generic.rs	<sisuc::check::generic::origins::Origins>::raw
 check/infer.rs	<sisuc::check::Checker>::collect_nested_leaf_types
+check/infer.rs	<sisuc::check::Checker>::commit_default_int_roots
 check/infer.rs	<sisuc::check::Checker>::commit_default_ints
 check/infer.rs	<sisuc::check::Checker>::normalize_place_against
 check/infer.rs	<sisuc::check::Checker>::normalize_place_against_all
 check/infer.rs	<sisuc::check::Checker>::normalize_place_against_all_memo
 check/infer.rs	<sisuc::check::Checker>::normalize_place_for_expr
 check/infer.rs	<sisuc::check::Checker>::normalize_place_pair
+check/infer.rs	<sisuc::check::infer::GenericPatTrie>::insert
+check/infer.rs	<sisuc::check::infer::GenericPatTrie>::query
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::cmp::PartialEq>::eq
 check/infer.rs	<sisuc::check::infer::PendingWatches>::advance_after_settled
 check/infer.rs	<sisuc::check::infer::Table>::assoc_and_outside_roots
 check/infer.rs	<sisuc::check::infer::Table>::collect_open_assocs_in
+check/infer.rs	<sisuc::check::infer::Table>::find_defaulting
 check/infer.rs	<sisuc::check::infer::Table>::find_root
+check/infer.rs	<sisuc::check::infer::Table>::held_watched_and_outside
+check/infer.rs	<sisuc::check::infer::Table>::match_defaulting_type
+check/infer.rs	<sisuc::check::infer::Table>::matches_defaulting
+check/infer.rs	<sisuc::check::infer::Table>::normalize_open_defaulting_with
 check/infer.rs	<sisuc::check::infer::Table>::obligation_info
 check/infer.rs	<sisuc::check::infer::Table>::open_all_assocs_in
 check/infer.rs	<sisuc::check::infer::Table>::open_assoc_walk
@@ -96,14 +104,19 @@ check/infer.rs	<sisuc::check::infer::Table>::take_final_unions
 check/infer.rs	<sisuc::check::infer::Table>::take_int_woken
 check/infer.rs	<sisuc::check::infer::Table>::walk_assoc_roots
 check/join.rs	<sisuc::check::Checker>::drain_final_events
+check/join.rs	<sisuc::check::Checker>::drain_final_unions
+check/join.rs	<sisuc::check::Checker>::register_held_producer
+check/join.rs	<sisuc::check::Checker>::settle_held_slot
 check/join.rs	<sisuc::check::Checker>::settle_one_held_final
 check/join.rs	<sisuc::check::Checker>::sync_final_check
 check/join.rs	<sisuc::check::join::FinalKahn>::decrement_producer_root
 check/join.rs	<sisuc::check::join::FinalKahn>::drain_ready_root
+check/join.rs	<sisuc::check::join::FinalKahn>::is_promoted
 check/join.rs	<sisuc::check::join::FinalKahn>::live_ob
 check/join.rs	<sisuc::check::join::FinalKahn>::mark_registered
 check/join.rs	<sisuc::check::join::FinalKahn>::merge_union
 check/join.rs	<sisuc::check::join::FinalKahn>::next_gen
+check/join.rs	<sisuc::check::join::FinalKahn>::promote
 check/join.rs	<sisuc::check::join::FinalKahn>::push_ready
 check/join.rs	<sisuc::check::join::FinalKahn>::reblock_if_produced
 check/join.rs	<sisuc::check::join::FinalKahn>::repromote
@@ -111,10 +124,12 @@ check/join.rs	<sisuc::check::join::FinalKahn>::retire
 check/join.rs	<sisuc::check::join::FinalKahn>::set_live_ob
 check/join.rs	<sisuc::check::join::FinalKahn>::suspend
 check/join.rs	<sisuc::check::join::RetiredSet>::insert
+check/join.rs	sisuc::check::join::pick_held_watch_root
 check/join.rs	sisuc::check::join::wrap_descent
 check/mut_args.rs	<sisuc::check::Checker>::defer_mut_arg
 check/mut_args.rs	<sisuc::check::Checker>::report_mut_arg
 check/mut_args.rs	<sisuc::check::mut_args::DeferredMutArg>::from_site
+conformance.rs	sisuc::conformance::normalize_with
 types.rs	<sisuc::types::Type>::assoc_wild
 ## Only an openable call with an explicit `Some` argument at a dependent associated-type parameter reaches this helper. The generator does not emit that shape. `deferred_tied_assoc.sisu` reaches it.
 check/generic.rs	<sisuc::check::Checker>::is_explicit_some

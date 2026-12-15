@@ -23,7 +23,7 @@ use crate::diagnostic::{DiagnosticKind, Literal};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeArgs, TypeKind};
-use crate::types::InferId;
+use crate::types::{Head, InferId};
 
 mod sets;
 
@@ -93,7 +93,7 @@ pub(super) enum Kind {
 }
 
 /// The nominal head of a `Struct`, `Enum`, `Class`, or `Any` type.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Nominal {
     Struct(tir::StructId),
     Enum(tir::EnumId),
@@ -130,6 +130,302 @@ fn nominal_of(ty: Type) -> (Nominal, TypeArgs) {
         unreachable!("nominal should decompose every nominal type matched by callers");
     };
     parts
+}
+
+fn push_outside_roots(
+    seen_out: &mut FxHashSet<KahnRootKey>,
+    candidate: &[u32],
+    outside: &mut Vec<u32>,
+) {
+    for &root in candidate {
+        if seen_out.insert(KahnRootKey(root)) {
+            outside.push(root);
+        }
+    }
+}
+
+/// Returns open roots in `candidate` that do not appear in `watched`, keeping first-seen order.
+pub(super) fn outside_roots(watched: &[u32], candidate: &[u32]) -> Vec<u32> {
+    let mut seen_out: FxHashSet<KahnRootKey> = watched.iter().map(|&r| KahnRootKey(r)).collect();
+    let mut outside = Vec::new();
+    push_outside_roots(&mut seen_out, candidate, &mut outside);
+    outside
+}
+
+/// Bottom-up DAG of open, unreported, unpoisoned `Any` roots for linear poison propagation.
+#[derive(Default)]
+pub(super) struct LiveAnyDag {
+    live_children: FxHashMap<Type, usize>,
+    root_parents: FxHashMap<u32, Vec<Type>>,
+    type_parents: FxHashMap<Type, Vec<Type>>,
+}
+
+impl LiveAnyDag {
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    fn tick() {
+        super::join::HELD_FINAL_STEPS.set(super::join::HELD_FINAL_STEPS.get() + 1);
+        WALKED.set(WALKED.get() + 1);
+    }
+
+    /// Registers `ty` in the DAG and returns whether it reaches any live `Any` root.
+    pub(super) fn register(&mut self, table: &Table, ty: Type) -> bool {
+        if let Some(&count) = self.live_children.get(&ty) {
+            return count > 0;
+        }
+        let live = match ty.kind() {
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..) => return false,
+            TypeKind::Infer(id) => {
+                #[cfg(test)]
+                Self::tick();
+                let root = table.find(id.0);
+                let known = table.sets.root(root);
+                debug_assert!(
+                    known.bound.is_none(),
+                    "LiveAnyDag expects resolved types without bound inference variables"
+                );
+                if known.kind == Kind::Any && !known.poisoned && !known.reported {
+                    self.root_parents.entry(root).or_default().push(ty);
+                    1
+                } else {
+                    0
+                }
+            }
+            TypeKind::Array(_)
+            | TypeKind::Optional(_)
+            | TypeKind::Struct(..)
+            | TypeKind::Enum(..)
+            | TypeKind::Class(..)
+            | TypeKind::Any(..)
+            | TypeKind::Assoc(..)
+                if !ty.holds_infer() =>
+            {
+                return false;
+            }
+            TypeKind::Array(inner) | TypeKind::Optional(inner) => {
+                #[cfg(test)]
+                Self::tick();
+                ensure_stack(|| usize::from(self.register_child(table, ty, inner)))
+            }
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+                #[cfg(test)]
+                Self::tick();
+                let (_, args) = nominal_of(ty);
+                ensure_stack(|| self.register_children(table, ty, args.get().iter().copied()))
+            }
+            TypeKind::Assoc(base, _, args, _) => {
+                #[cfg(test)]
+                Self::tick();
+                ensure_stack(|| {
+                    self.register_children(
+                        table,
+                        ty,
+                        std::iter::once(base).chain(args.get().iter().copied()),
+                    )
+                })
+            }
+        };
+        self.live_children.insert(ty, live);
+        live > 0
+    }
+
+    fn register_child(&mut self, table: &Table, parent: Type, child: Type) -> bool {
+        if self.register(table, child) {
+            self.type_parents.entry(child).or_default().push(parent);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn register_children(
+        &mut self,
+        table: &Table,
+        parent: Type,
+        children: impl IntoIterator<Item = Type>,
+    ) -> usize {
+        let mut seen = FxHashSet::default();
+        let mut live = 0usize;
+        for child in children {
+            if seen.insert(child) && self.register_child(table, parent, child) {
+                live += 1;
+            }
+        }
+        live
+    }
+
+    /// Enqueues every registered `Infer` leaf for `root` once `root` is poisoned.
+    pub(super) fn poison_root(&mut self, root: u32, dead_types: &mut VecDeque<Type>) {
+        if let Some(nodes) = self.root_parents.remove(&root) {
+            dead_types.extend(nodes);
+        }
+    }
+
+    /// Decrements live child counts of parents of `dead`, enqueuing any that reach zero.
+    pub(super) fn propagate_dead(&mut self, dead: Type, dead_types: &mut VecDeque<Type>) {
+        let Some(parents) = self.type_parents.remove(&dead) else {
+            return;
+        };
+        for parent in parents {
+            #[cfg(test)]
+            super::join::HELD_FINAL_STEPS.set(super::join::HELD_FINAL_STEPS.get() + 1);
+            let rem = self
+                .live_children
+                .get_mut(&parent)
+                .expect("parent of live child should have a live count");
+            *rem -= 1;
+            if *rem == 0 {
+                dead_types.push_back(parent);
+            }
+        }
+    }
+}
+
+/// Cap on expanded parametric pattern nodes per generic conformance in `GenericPatTrie`.
+const MAX_PAT_TRIE_NODES: usize = 64;
+
+/// Per-settlement cache of generic conformance pattern tries and selected defaulting matches.
+#[derive(Default)]
+pub(super) struct DefaultingCache {
+    tries: FxHashMap<(tir::InterfaceId, Head), GenericPatTrie>,
+    selected: FxHashMap<(tir::InterfaceId, Type, TypeArgs), Option<usize>>,
+}
+
+/// Preorder pattern trie over `[c.target, c.args...]` for generic conformance defaulting lookup.
+#[derive(Default)]
+struct GenericPatTrie {
+    exact: FxHashMap<Type, Box<Self>>,
+    wild: Option<Box<Self>>,
+    array: Option<Box<Self>>,
+    optional: Option<Box<Self>>,
+    nominal: FxHashMap<(Nominal, usize), Box<Self>>,
+    leaves: Vec<usize>,
+}
+
+impl GenericPatTrie {
+    fn insert(&mut self, pat_target: Type, pat_args: TypeArgs, k: usize) {
+        let mut pending: Vec<Type> = Vec::with_capacity(1 + pat_args.get().len());
+        pending.extend(pat_args.get().iter().rev().copied());
+        pending.push(pat_target);
+        let mut node = self;
+        let mut budget = MAX_PAT_TRIE_NODES;
+        while let Some(pat) = pending.pop() {
+            #[cfg(test)]
+            super::join::HELD_FINAL_STEPS.set(super::join::HELD_FINAL_STEPS.get() + 1);
+            if !pat.has_param() {
+                node = node.exact.entry(pat).or_default();
+                continue;
+            }
+            if budget == 0 {
+                node = node.wild.get_or_insert_with(Box::default);
+                continue;
+            }
+            match pat.kind() {
+                TypeKind::Param(..) => {
+                    node = node.wild.get_or_insert_with(Box::default);
+                }
+                TypeKind::Array(inner) => {
+                    budget -= 1;
+                    pending.push(inner);
+                    node = node.array.get_or_insert_with(Box::default);
+                }
+                TypeKind::Optional(inner) => {
+                    budget -= 1;
+                    pending.push(inner);
+                    node = node.optional.get_or_insert_with(Box::default);
+                }
+                TypeKind::Struct(..)
+                | TypeKind::Enum(..)
+                | TypeKind::Class(..)
+                | TypeKind::Any(..) => {
+                    budget -= 1;
+                    let (head, args) = nominal_of(pat);
+                    pending.extend(args.get().iter().rev().copied());
+                    node = node.nominal.entry((head, args.get().len())).or_default();
+                }
+                TypeKind::Assoc(..)
+                | TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Infer(_) => {
+                    node = node.exact.entry(pat).or_default();
+                }
+            }
+        }
+        node.leaves.push(k);
+    }
+
+    fn query(&self, pending: &mut Vec<Type>, visit: &mut impl FnMut(usize)) {
+        #[cfg(test)]
+        super::join::HELD_FINAL_STEPS.set(super::join::HELD_FINAL_STEPS.get() + 1);
+        let Some(got) = pending.pop() else {
+            for &k in &self.leaves {
+                visit(k);
+            }
+            return;
+        };
+        ensure_stack(|| {
+            if let Some(child) = self.exact.get(&got) {
+                child.query(pending, visit);
+            }
+            if let Some(child) = &self.wild {
+                child.query(pending, visit);
+            }
+            match got.kind() {
+                TypeKind::Array(inner) => {
+                    if let Some(child) = &self.array {
+                        pending.push(inner);
+                        child.query(pending, visit);
+                        pending.pop();
+                    }
+                }
+                TypeKind::Optional(inner) => {
+                    if let Some(child) = &self.optional {
+                        pending.push(inner);
+                        child.query(pending, visit);
+                        pending.pop();
+                    }
+                }
+                TypeKind::Struct(..)
+                | TypeKind::Enum(..)
+                | TypeKind::Class(..)
+                | TypeKind::Any(..) => {
+                    let (head, args) = nominal_of(got);
+                    if let Some(child) = self.nominal.get(&(head, args.get().len())) {
+                        let saved = pending.len();
+                        pending.extend(args.get().iter().rev().copied());
+                        child.query(pending, visit);
+                        pending.truncate(saved);
+                    }
+                }
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..)
+                | TypeKind::Infer(_)
+                | TypeKind::Assoc(..) => {}
+            }
+        });
+        pending.push(got);
+    }
 }
 
 /// Partitioned queue of open `Assoc` watch subterms for a deferred value check.
@@ -450,6 +746,13 @@ pub(super) struct LiteralCheck {
     pub(super) value: u64,
     /// The `-` and its operand when the literal is negated: E0042 goes here.
     pub(super) negated: Option<Span>,
+}
+
+struct DefaultMatchState {
+    slots: Vec<Option<Type>>,
+    used: Vec<u32>,
+    seen_pat: FxHashSet<(Type, Type)>,
+    seen_eq: FxHashSet<(Type, Type)>,
 }
 
 /// A place in the list of obligations that `generic.rs` and `conform.rs` own. The table holds it
@@ -1144,6 +1447,8 @@ impl Table {
             if !cur.holds_infer() || !seen.insert(cur) {
                 continue;
             }
+            #[cfg(test)]
+            WALKED.set(WALKED.get() + 1);
             match cur.kind() {
                 TypeKind::Infer(id) => {
                     let root = self.find(id.0);
@@ -1545,11 +1850,7 @@ impl Table {
             if !resolved.holds_infer() {
                 continue;
             }
-            for root in self.open_roots(resolved) {
-                if seen_out.insert(KahnRootKey(root)) {
-                    outside.push(root);
-                }
-            }
+            push_outside_roots(&mut seen_out, &self.open_roots(resolved), &mut outside);
         }
         (watched, outside)
     }
@@ -2529,13 +2830,328 @@ impl Table {
         }
     }
 
-    /// Each open `Any` variable in `ty` reports nothing more.
-    pub(super) fn poison_any(&mut self, ty: Type) {
-        for root in self.open_roots(ty) {
-            if self.sets.root(root).kind == Kind::Any {
+    /// Marks each open `Any` variable in `ty` as poisoned, skipping types in `seen`.
+    /// Calls `on_poisoned` for each previously unreported and unpoisoned `Any` root.
+    pub(super) fn poison_any_in(
+        &mut self,
+        ty: Type,
+        seen: &mut FxHashSet<Type>,
+        mut on_poisoned: impl FnMut(u32),
+    ) {
+        for root in self.open_roots_in(ty, seen) {
+            let known = self.sets.root(root);
+            if known.kind == Kind::Any {
+                let was_live = !known.poisoned && !known.reported;
                 self.poison_root(root);
+                if was_live {
+                    on_poisoned(root);
+                }
             }
         }
+    }
+
+    /// Each open `Any` variable in `ty` reports nothing more.
+    pub(super) fn poison_any(&mut self, ty: Type) {
+        self.poison_any_in(ty, &mut FxHashSet::default(), |_| {});
+    }
+
+    /// Normalizes `ty` by defaulting only the open integer roots that matching conformances need.
+    /// Returns the normalized type and the open integer roots that must bind to `i64`.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    pub(super) fn normalize_open_defaulting(
+        &self,
+        conformances: &tir::Conformances,
+        loops: &RefCell<super::StuckChoices>,
+        ty: Type,
+    ) -> Option<(Type, Vec<u32>)> {
+        self.normalize_open_defaulting_with(
+            conformances,
+            loops,
+            ty,
+            &mut DefaultingCache::default(),
+        )
+    }
+
+    /// Normalizes `ty` with a shared `DefaultingCache` across a final-settlement pass.
+    pub(super) fn normalize_open_defaulting_with(
+        &self,
+        conformances: &tir::Conformances,
+        loops: &RefCell<super::StuckChoices>,
+        ty: Type,
+        cache: &mut DefaultingCache,
+    ) -> Option<(Type, Vec<u32>)> {
+        let mut used_default_roots = Vec::new();
+        let mut stuck = Vec::new();
+        let done = crate::conformance::normalize_with(
+            conformances,
+            ty,
+            false,
+            &mut |iface, target, args| {
+                self.find_defaulting(
+                    conformances,
+                    iface,
+                    target,
+                    args,
+                    &mut used_default_roots,
+                    cache,
+                )
+            },
+            &mut stuck,
+        );
+        super::assoc::record_stuck_in(loops, stuck);
+        let done = done?;
+        if self.open_assoc_to_watch(done).is_some() {
+            return None;
+        }
+        Some((done, used_default_roots))
+    }
+
+    fn find_defaulting(
+        &self,
+        conformances: &tir::Conformances,
+        iface: tir::InterfaceId,
+        target: Type,
+        args: TypeArgs,
+        used_default_roots: &mut Vec<u32>,
+        cache: &mut DefaultingCache,
+    ) -> Option<(usize, TypeArgs)> {
+        let head = tir::head_of(target)?;
+        let defaulted_target = self.default_open(target);
+        let defaulted_args = if args.holds_infer() {
+            let list: Vec<Type> = args.get().iter().map(|&a| self.default_open(a)).collect();
+            TypeArgs::intern(&list)
+        } else {
+            args
+        };
+        if !defaulted_target.holds_infer()
+            && !defaulted_args.holds_infer()
+            && let &[k, ..] = conformances.exact(iface, defaulted_target, defaulted_args)
+        {
+            let mut seen = FxHashSet::default();
+            for ty in std::iter::once(target).chain(args.get().iter().copied()) {
+                for root in self.open_roots_in(ty, &mut seen) {
+                    debug_assert!(
+                        self.is_open_int(root),
+                        "defaulted target and args hold no open variables, so every open root should be an int"
+                    );
+                    used_default_roots.push(root);
+                }
+            }
+            return Some((k, TypeArgs::NONE));
+        }
+        let generic = conformances.generic(iface, head);
+        if generic.is_empty() {
+            return None;
+        }
+        let cache_key = (iface, defaulted_target, defaulted_args);
+        if let Some(&cached) = cache.selected.get(&cache_key) {
+            let k = cached?;
+            let c = conformances.get(iface, k);
+            let (bound, local_used) = self
+                .matches_defaulting(c.target, c.args, c.type_params, target, args)
+                .expect("cached defaulting conformance should match query");
+            used_default_roots.extend(local_used);
+            return Some((k, bound));
+        }
+        let trie = cache.tries.entry((iface, head)).or_insert_with(|| {
+            let mut built = GenericPatTrie::default();
+            for &k in generic {
+                let c = conformances.get(iface, k);
+                built.insert(c.target, c.args, k);
+            }
+            built
+        });
+        let mut pending: Vec<Type> = Vec::with_capacity(1 + defaulted_args.get().len());
+        pending.extend(defaulted_args.get().iter().rev().copied());
+        pending.push(defaulted_target);
+        let mut best: Option<(usize, TypeArgs, Vec<u32>)> = None;
+        trie.query(&mut pending, &mut |k| {
+            if best.as_ref().is_some_and(|&(best_k, ..)| k >= best_k) {
+                return;
+            }
+            let c = conformances.get(iface, k);
+            if let Some((bound, local_used)) =
+                self.matches_defaulting(c.target, c.args, c.type_params, target, args)
+            {
+                best = Some((k, bound, local_used));
+            }
+        });
+        cache
+            .selected
+            .insert(cache_key, best.as_ref().map(|&(k, ..)| k));
+        let (k, bound, local_used) = best?;
+        used_default_roots.extend(local_used);
+        Some((k, bound))
+    }
+
+    fn matches_defaulting(
+        &self,
+        pat_target: Type,
+        pat_args: TypeArgs,
+        type_params: usize,
+        got_target: Type,
+        got_args: TypeArgs,
+    ) -> Option<(TypeArgs, Vec<u32>)> {
+        if pat_args.get().len() != got_args.get().len() {
+            return None;
+        }
+        let mut state = DefaultMatchState {
+            slots: vec![None; type_params],
+            used: Vec::new(),
+            seen_pat: FxHashSet::default(),
+            seen_eq: FxHashSet::default(),
+        };
+        if !self.match_defaulting_type(pat_target, got_target, &mut state) {
+            return None;
+        }
+        for (&p, &g) in pat_args.get().iter().zip(got_args.get()) {
+            if !self.match_defaulting_type(p, g, &mut state) {
+                return None;
+            }
+        }
+        let bound: Option<Vec<Type>> = state.slots.into_iter().collect();
+        Some((TypeArgs::intern(&bound?), state.used))
+    }
+
+    fn match_defaulting_type(&self, pat: Type, got: Type, state: &mut DefaultMatchState) -> bool {
+        #[cfg(test)]
+        super::join::HELD_FINAL_STEPS.set(super::join::HELD_FINAL_STEPS.get() + 1);
+        let got = self.shallow(got);
+        if !pat.has_param() {
+            if pat == got {
+                return true;
+            }
+            if !got.holds_infer() {
+                return false;
+            }
+        }
+        if !state.seen_pat.insert((pat, got)) {
+            return true;
+        }
+        ensure_stack(|| {
+            if let TypeKind::Param(_, index) = pat.kind() {
+                let slot = &mut state.slots[index as usize];
+                return match *slot {
+                    None => {
+                        *slot = Some(got);
+                        true
+                    }
+                    Some(bound) => self.types_match_defaulting(bound, got, state),
+                };
+            }
+            if let TypeKind::Infer(id) = got.kind() {
+                if pat == Type::I64 && self.is_open_int(id.0) {
+                    state.used.push(self.find(id.0));
+                    return true;
+                }
+                return false;
+            }
+            match pat.kind() {
+                TypeKind::Array(p) => {
+                    matches!(got.kind(), TypeKind::Array(g) if self.match_defaulting_type(p, g, state))
+                }
+                TypeKind::Optional(p) => {
+                    matches!(got.kind(), TypeKind::Optional(g) if self.match_defaulting_type(p, g, state))
+                }
+                TypeKind::Class(..)
+                | TypeKind::Struct(..)
+                | TypeKind::Enum(..)
+                | TypeKind::Any(..) => {
+                    let (p_head, p_args) = nominal_of(pat);
+                    let Some((g_head, g_args)) = nominal(got) else {
+                        return false;
+                    };
+                    p_head == g_head
+                        && p_args.get().len() == g_args.get().len()
+                        && (p_args.get().iter().zip(g_args.get()))
+                            .all(|(&p, &g)| self.match_defaulting_type(p, g, state))
+                }
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Assoc(..)
+                | TypeKind::Param(..)
+                | TypeKind::Infer(_) => pat == got,
+            }
+        })
+    }
+
+    fn types_match_defaulting(&self, a: Type, b: Type, state: &mut DefaultMatchState) -> bool {
+        #[cfg(test)]
+        super::join::HELD_FINAL_STEPS.set(super::join::HELD_FINAL_STEPS.get() + 1);
+        let a = self.shallow(a);
+        let b = self.shallow(b);
+        if a == b {
+            return true;
+        }
+        if !a.holds_infer() && !b.holds_infer() {
+            return false;
+        }
+        if !state.seen_eq.insert((a, b)) {
+            return true;
+        }
+        ensure_stack(|| match (a.kind(), b.kind()) {
+            (TypeKind::Infer(id), TypeKind::I64) | (TypeKind::I64, TypeKind::Infer(id))
+                if self.is_open_int(id.0) =>
+            {
+                state.used.push(self.find(id.0));
+                true
+            }
+            (TypeKind::Infer(id_a), TypeKind::Infer(id_b))
+                if self.is_open_int(id_a.0) && self.is_open_int(id_b.0) =>
+            {
+                state.used.push(self.find(id_a.0));
+                state.used.push(self.find(id_b.0));
+                true
+            }
+            (TypeKind::Array(pa), TypeKind::Array(pb))
+            | (TypeKind::Optional(pa), TypeKind::Optional(pb)) => {
+                self.types_match_defaulting(pa, pb, state)
+            }
+            (
+                TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..),
+                _,
+            ) => {
+                let (ha, aa) = nominal_of(a);
+                let Some((hb, ab)) = nominal(b) else {
+                    return false;
+                };
+                ha == hb
+                    && aa.get().len() == ab.get().len()
+                    && (aa.get().iter().zip(ab.get()))
+                        .all(|(&x, &y)| self.types_match_defaulting(x, y, state))
+            }
+            (TypeKind::Assoc(base_a, ia, aa, ka), TypeKind::Assoc(base_b, ib, ab, kb)) => {
+                ia == ib
+                    && ka == kb
+                    && aa.get().len() == ab.get().len()
+                    && self.types_match_defaulting(base_a, base_b, state)
+                    && (aa.get().iter().zip(ab.get()))
+                        .all(|(&x, &y)| self.types_match_defaulting(x, y, state))
+            }
+            (
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..)
+                | TypeKind::Infer(_)
+                | TypeKind::Array(_)
+                | TypeKind::Optional(_)
+                | TypeKind::Assoc(..),
+                _,
+            ) => false,
+        })
     }
 
     /// Each non-local variable in `ty` reports nothing more.
@@ -5399,9 +6015,15 @@ impl Checker<'_> {
 
     /// Commits each open `Kind::Int` or `Kind::Integer` root in `ty` to `i64`.
     pub(super) fn commit_default_ints(&mut self, ty: Type) -> bool {
-        let mut bound = false;
         let resolved = self.table.resolve(ty);
-        for root in self.table.open_roots(resolved) {
+        let roots = self.table.open_roots(resolved);
+        self.commit_default_int_roots(&roots)
+    }
+
+    /// Commits each listed open `Kind::Int` or `Kind::Integer` root to `i64`.
+    pub(super) fn commit_default_int_roots(&mut self, roots: &[u32]) -> bool {
+        let mut bound = false;
+        for &root in roots {
             if self.table.is_open_int(root) {
                 let var = Type::intern(TypeKind::Infer(InferId(root)));
                 if self.unify(var, Type::I64) {
@@ -11692,5 +12314,1192 @@ mod tests {
             table.closed_int_literal(lit_v).map(|c| c.span),
             Some(at(20))
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers defaulting, DAG memoization, and poison_any_in"
+    )]
+    fn normalize_open_defaulting_and_poison_any_in_should_preserve_params_and_scale() {
+        let mut table = Table::default();
+        let mut all = tir::Conformances::default();
+        let loops = RefCell::new(FxHashMap::default());
+        let iface_exact = tir::InterfaceId(0);
+        let iface_wrap = tir::InterfaceId(1);
+        let iface_pair = tir::InterfaceId(2);
+        let iface_param_open = tir::InterfaceId(3);
+        let s_box = tir::StructId(0);
+        let s_wrap = tir::StructId(1);
+        let s_pair = tir::StructId(2);
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let box_of = |t| Type::intern(TypeKind::Struct(s_box, TypeArgs::intern(&[t])));
+        let wrap_of = |a, b| Type::intern(TypeKind::Struct(s_wrap, TypeArgs::intern(&[a, b])));
+        let pair_of = |a, b| Type::intern(TypeKind::Struct(s_pair, TypeArgs::intern(&[a, b])));
+
+        // Exact conformance records open integer roots from both target and interface arguments.
+        all.add(
+            iface_exact,
+            tir::Conformance {
+                type_params: 0,
+                target: box_of(Type::I64),
+                args: TypeArgs::intern(&[Type::I64]),
+                methods: Vec::new(),
+                assoc: vec![Some(Type::U8)],
+                bounds: Vec::new(),
+            },
+        );
+        let t_root = table.fresh(Kind::Int, at(1));
+        let a_root = table.fresh(Kind::Int, at(2));
+        let exact_assoc = Type::intern(TypeKind::Assoc(
+            box_of(t_root),
+            iface_exact,
+            TypeArgs::intern(&[a_root]),
+            0,
+        ));
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, exact_assoc)
+            .expect("exact defaulting should match");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(
+            used,
+            vec![table.open_roots(t_root)[0], table.open_roots(a_root)[0]]
+        );
+
+        // Generic `Wrap<i64, B>` defaults only the concrete `i64` slot and keeps `B` open.
+        all.add(
+            iface_wrap,
+            tir::Conformance {
+                type_params: 1,
+                target: wrap_of(Type::I64, p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        let k = table.fresh(Kind::Int, at(3));
+        let y = table.fresh(Kind::Int, at(4));
+        let wrap_assoc = Type::intern(TypeKind::Assoc(
+            wrap_of(k, y),
+            iface_wrap,
+            TypeArgs::NONE,
+            0,
+        ));
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, wrap_assoc)
+            .expect("generic wrap defaulting should match");
+        assert_eq!(norm, y);
+        assert_eq!(used, vec![table.open_roots(k)[0]]);
+
+        // `Pair<T, T>` keeps equal roots open, defaults distinct roots, and rejects `u8`.
+        all.add(
+            iface_pair,
+            tir::Conformance {
+                type_params: 1,
+                target: pair_of(p0, p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        let a = table.fresh(Kind::Int, at(5));
+        let b = table.fresh(Kind::Int, at(6));
+        let same_assoc = Type::intern(TypeKind::Assoc(
+            pair_of(a, a),
+            iface_pair,
+            TypeArgs::NONE,
+            0,
+        ));
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, same_assoc)
+            .expect("identical roots should match without defaulting");
+        assert_eq!(norm, a);
+        assert_eq!(used, Vec::<u32>::new());
+
+        let diff_assoc = Type::intern(TypeKind::Assoc(
+            pair_of(a, b),
+            iface_pair,
+            TypeArgs::NONE,
+            0,
+        ));
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, diff_assoc)
+            .expect("distinct open ints should default both roots");
+        assert_eq!(norm, a);
+        assert_eq!(used, vec![table.open_roots(a)[0], table.open_roots(b)[0]]);
+
+        let bad_assoc = Type::intern(TypeKind::Assoc(
+            pair_of(a, Type::U8),
+            iface_pair,
+            TypeArgs::NONE,
+            0,
+        ));
+        assert!(
+            table
+                .normalize_open_defaulting(&all, &loops, bad_assoc)
+                .is_none()
+        );
+
+        // Depth-26 shared DAG stays linear via `seen_eq`.
+        let mut dag_a = a;
+        let mut dag_b = b;
+        for _ in 0..26 {
+            dag_a = pair_of(dag_a, dag_a);
+            dag_b = pair_of(dag_b, dag_b);
+        }
+        let dag_assoc = Type::intern(TypeKind::Assoc(
+            pair_of(dag_a, dag_b),
+            iface_pair,
+            TypeArgs::NONE,
+            0,
+        ));
+        crate::check::join::HELD_FINAL_STEPS.set(0);
+        assert!(
+            table
+                .normalize_open_defaulting(&all, &loops, dag_assoc)
+                .is_some()
+        );
+        assert!(
+            crate::check::join::HELD_FINAL_STEPS.get() < 200,
+            "depth-26 shared DAG should stay linear: {}",
+            crate::check::join::HELD_FINAL_STEPS.get()
+        );
+
+        // `open_assoc_to_watch` rejects a `Param`-bearing assoc that still holds an open variable.
+        all.add(
+            iface_param_open,
+            tir::Conformance {
+                type_params: 1,
+                target: pair_of(p0, Type::U8),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(Type::I64)],
+                bounds: Vec::new(),
+            },
+        );
+        let open_param_assoc = Type::intern(TypeKind::Assoc(
+            pair_of(p0, a),
+            iface_param_open,
+            TypeArgs::NONE,
+            0,
+        ));
+        assert!(
+            table
+                .normalize_open_defaulting(&all, &loops, open_param_assoc)
+                .is_none()
+        );
+
+        // `poison_any_in` skips visited DAG subtrees and reports newly poisoned live `Any` roots.
+        let any1 = table.fresh(Kind::Any, at(7));
+        let any2 = table.fresh(Kind::Any, at(8));
+        let int1 = table.fresh(Kind::Int, at(9));
+        let r_any1 = table.open_roots(any1)[0];
+        let r_any2 = table.open_roots(any2)[0];
+        let shared = pair_of(any1, int1);
+        let outer = pair_of(shared, any2);
+        let mut seen = FxHashSet::default();
+        let mut newly = Vec::new();
+        table.poison_any_in(shared, &mut seen, |r| newly.push(r));
+        assert_eq!(newly, vec![r_any1]);
+        assert!(table.reported_open(any1));
+        assert!(!table.reported_open(int1));
+
+        newly.clear();
+        table.poison_any_in(outer, &mut seen, |r| newly.push(r));
+        assert_eq!(newly, vec![r_any2]);
+        assert!(table.reported_open(any2));
+    }
+
+    #[test]
+    fn holds_open_any_and_live_any_dag_should_distinguish_live_poisoned_and_reported_roots() {
+        let mut table = Table::default();
+        let live = table.fresh(Kind::Any, at(1));
+        let poisoned = table.fresh(Kind::Any, at(2));
+        let reported = table.fresh(Kind::Any, at(3));
+        let int_var = table.fresh(Kind::Int, at(4));
+
+        table.poison_any(poisoned);
+        table.mark_reported(reported);
+
+        let mut dag = LiveAnyDag::default();
+        assert!(table.holds_open_any(live));
+        assert!(dag.register(&table, live));
+
+        assert!(table.holds_open_any(poisoned));
+        assert!(!dag.register(&table, poisoned));
+
+        assert!(table.holds_open_any(reported));
+        assert!(!dag.register(&table, reported));
+
+        assert!(!table.holds_open_any(int_var));
+        assert!(!dag.register(&table, int_var));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks every defaulting pattern branch in one table setup"
+    )]
+    fn normalize_open_defaulting_should_match_and_reject_conformance_patterns() {
+        let mut table = Table::default();
+        let mut all = tir::Conformances::default();
+        let loops = RefCell::new(FxHashMap::default());
+        let s_box = tir::StructId(0);
+        let s_wrap = tir::StructId(1);
+        let s_pair = tir::StructId(2);
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let box_of = |t| Type::intern(TypeKind::Struct(s_box, TypeArgs::intern(&[t])));
+        let box_two = |a, b| Type::intern(TypeKind::Struct(s_box, TypeArgs::intern(&[a, b])));
+        let wrap_of = |a, b| Type::intern(TypeKind::Struct(s_wrap, TypeArgs::intern(&[a, b])));
+        let pair_of = |a, b| Type::intern(TypeKind::Struct(s_pair, TypeArgs::intern(&[a, b])));
+        let assoc = |base, iface, args| Type::intern(TypeKind::Assoc(base, iface, args, 0));
+
+        let int_a = table.fresh(Kind::Int, at(1));
+        let int_b = table.fresh(Kind::Int, at(2));
+        let any_a = table.fresh(Kind::Any, at(3));
+        let r_int_a = table.open_roots(int_a)[0];
+
+        // Non-nominal target returns None from `find_defaulting`.
+        let iface_exact = tir::InterfaceId(0);
+        let mut used = Vec::new();
+        let mut cache = DefaultingCache::default();
+        assert_eq!(
+            table.find_defaulting(
+                &all,
+                iface_exact,
+                Type::I64,
+                TypeArgs::NONE,
+                &mut used,
+                &mut cache,
+            ),
+            None
+        );
+        assert_eq!(used, Vec::<u32>::new());
+
+        // Exact conformance skips open `Any` in either target or interface arguments.
+        all.add(
+            iface_exact,
+            tir::Conformance {
+                type_params: 0,
+                target: box_of(Type::I64),
+                args: TypeArgs::intern(&[Type::I64]),
+                methods: Vec::new(),
+                assoc: vec![Some(Type::U8)],
+                bounds: Vec::new(),
+            },
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(box_of(any_a), iface_exact, TypeArgs::intern(&[int_a]))
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(box_of(int_a), iface_exact, TypeArgs::intern(&[any_a]))
+            ),
+            None
+        );
+
+        // Generic conformance checks interface argument count, argument elements, and bound params.
+        let iface_args = tir::InterfaceId(1);
+        all.add(
+            iface_args,
+            tir::Conformance {
+                type_params: 1,
+                target: box_of(p0),
+                args: TypeArgs::intern(&[Type::I64]),
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(box_of(int_a), iface_args, TypeArgs::NONE)
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(box_of(int_a), iface_args, TypeArgs::intern(&[Type::U8]))
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(box_of(int_a), iface_args, TypeArgs::intern(&[any_a]))
+            ),
+            None
+        );
+
+        let iface_unused = tir::InterfaceId(2);
+        all.add(
+            iface_unused,
+            tir::Conformance {
+                type_params: 2,
+                target: box_of(p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(box_of(int_a), iface_unused, TypeArgs::NONE)
+            ),
+            None
+        );
+
+        // Array and optional patterns match open ints and reject mismatched kinds or elements.
+        let iface_arr = tir::InterfaceId(3);
+        all.add(
+            iface_arr,
+            tir::Conformance {
+                type_params: 1,
+                target: wrap_of(Type::array(Type::I64), p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        let (norm, used) = table
+            .normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::array(int_a), Type::U8),
+                    iface_arr,
+                    TypeArgs::NONE,
+                ),
+            )
+            .expect("array pattern should match open int element");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_int_a]);
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::optional(int_a), Type::U8),
+                    iface_arr,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::array(any_a), Type::U8),
+                    iface_arr,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+
+        let iface_opt = tir::InterfaceId(4);
+        all.add(
+            iface_opt,
+            tir::Conformance {
+                type_params: 1,
+                target: wrap_of(Type::optional(Type::I64), p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        let (norm, used) = table
+            .normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::optional(int_a), Type::U8),
+                    iface_opt,
+                    TypeArgs::NONE,
+                ),
+            )
+            .expect("optional pattern should match open int payload");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_int_a]);
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::optional(any_a), Type::U8),
+                    iface_opt,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::array(int_a), Type::U8),
+                    iface_opt,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+
+        // Nominal patterns reject non-nominal, wrong-head, and wrong-arity arguments.
+        let iface_nom = tir::InterfaceId(5);
+        all.add(
+            iface_nom,
+            tir::Conformance {
+                type_params: 1,
+                target: wrap_of(box_of(Type::I64), p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::array(int_a), Type::U8),
+                    iface_nom,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(pair_of(int_a, int_b), Type::U8),
+                    iface_nom,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(box_two(int_a, int_b), Type::U8),
+                    iface_nom,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+
+        // Scalar patterns reject open `Any`, open `Int` on non-`i64`, and nominal types holding
+        // open variables.
+        let iface_i64 = tir::InterfaceId(6);
+        all.add(
+            iface_i64,
+            tir::Conformance {
+                type_params: 1,
+                target: wrap_of(Type::I64, p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(wrap_of(any_a, Type::U8), iface_i64, TypeArgs::NONE)
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(wrap_of(box_of(int_a), Type::U8), iface_i64, TypeArgs::NONE)
+            ),
+            None
+        );
+
+        let iface_u8 = tir::InterfaceId(7);
+        all.add(
+            iface_u8,
+            tir::Conformance {
+                type_params: 1,
+                target: wrap_of(Type::U8, p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(wrap_of(int_a, Type::U8), iface_u8, TypeArgs::NONE)
+            ),
+            None
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks every repeated-parameter matching branch on Pair<T, T>"
+    )]
+    fn normalize_open_defaulting_should_match_and_reject_repeated_type_params() {
+        let mut table = Table::default();
+        let mut all = tir::Conformances::default();
+        let loops = RefCell::new(FxHashMap::default());
+        let iface_pair = tir::InterfaceId(0);
+        let iface_a = tir::InterfaceId(1);
+        let iface_b = tir::InterfaceId(2);
+        let s_box = tir::StructId(0);
+        let s_other = tir::StructId(1);
+        let s_pair = tir::StructId(2);
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let box_of = |t| Type::intern(TypeKind::Struct(s_box, TypeArgs::intern(&[t])));
+        let box_two = |a, b| Type::intern(TypeKind::Struct(s_box, TypeArgs::intern(&[a, b])));
+        let other_of = |t| Type::intern(TypeKind::Struct(s_other, TypeArgs::intern(&[t])));
+        let pair_of = |a, b| Type::intern(TypeKind::Struct(s_pair, TypeArgs::intern(&[a, b])));
+        let pair_item = |a, b| {
+            Type::intern(TypeKind::Assoc(
+                pair_of(a, b),
+                iface_pair,
+                TypeArgs::NONE,
+                0,
+            ))
+        };
+
+        all.add(
+            iface_pair,
+            tir::Conformance {
+                type_params: 1,
+                target: pair_of(p0, p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(Type::U8)],
+                bounds: Vec::new(),
+            },
+        );
+
+        let int_a = table.fresh(Kind::Int, at(1));
+        let int_b = table.fresh(Kind::Int, at(2));
+        let any_a = table.fresh(Kind::Any, at(3));
+        let r_a = table.open_roots(int_a)[0];
+        let r_b = table.open_roots(int_b)[0];
+
+        // Nested equal child (`a == b`) matches while sibling open ints default.
+        let (norm, used) = table
+            .normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(pair_of(Type::I64, int_a), pair_of(Type::I64, int_b)),
+            )
+            .expect("nested equal children should match");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_a, r_b]);
+
+        // Concrete child mismatch (`!a.holds_infer() && !b.holds_infer()`) rejects.
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(pair_of(Type::U8, int_a), pair_of(Type::BOOL, int_b)),
+            ),
+            None
+        );
+
+        // `(Infer(int), i64)` and `(i64, Infer(int))` default the int root; `Any` rejects.
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, pair_item(int_a, Type::I64))
+            .expect("open int should match i64");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_a]);
+
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, pair_item(Type::I64, int_b))
+            .expect("i64 should match open int");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_b]);
+
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(any_a, Type::I64)),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(int_a, any_a)),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(any_a, int_a)),
+            None
+        );
+
+        // Array and optional wrappers recurse through `types_match_defaulting`.
+        let (norm, used) = table
+            .normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(Type::array(int_a), Type::array(Type::I64)),
+            )
+            .expect("matching arrays should default open int");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_a]);
+
+        let (norm, used) = table
+            .normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(Type::optional(int_a), Type::optional(Type::I64)),
+            )
+            .expect("matching optionals should default open int");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_a]);
+
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(Type::array(int_a), Type::optional(Type::I64)),
+            ),
+            None
+        );
+
+        // Nominal mismatches reject non-nominal, wrong-head, and wrong-arity peers.
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(box_of(int_a), Type::I64)),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(box_of(int_a), other_of(int_a)),
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(box_of(int_a), box_two(int_a, int_b)),
+            ),
+            None
+        );
+
+        // Param-rooted `Assoc` pairs match when interface, slot, base, and args match.
+        let assoc_ty = |base, iface, args, k| Type::intern(TypeKind::Assoc(base, iface, args, k));
+        let base_open = pair_of(p0, int_a);
+        let base_i64 = pair_of(p0, Type::I64);
+        let base_u8 = pair_of(p0, Type::U8);
+        let a_open = assoc_ty(base_open, iface_a, TypeArgs::intern(&[int_b]), 0);
+        let a_i64 = assoc_ty(base_i64, iface_a, TypeArgs::intern(&[Type::I64]), 0);
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, pair_item(a_open, a_i64))
+            .expect("matching assoc types should default base and arg ints");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_a, r_b]);
+
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(
+                    a_open,
+                    assoc_ty(base_i64, iface_b, TypeArgs::intern(&[Type::I64]), 0)
+                ),
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(
+                    a_open,
+                    assoc_ty(base_i64, iface_a, TypeArgs::intern(&[Type::I64]), 1)
+                ),
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(a_open, assoc_ty(base_i64, iface_a, TypeArgs::NONE, 0)),
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(
+                    a_open,
+                    assoc_ty(base_u8, iface_a, TypeArgs::intern(&[Type::I64]), 0)
+                ),
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(
+                    a_open,
+                    assoc_ty(base_i64, iface_a, TypeArgs::intern(&[Type::U8]), 0)
+                ),
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn poison_any_in_should_record_only_unpoisoned_unreported_roots() {
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(1));
+        let b = table.fresh(Kind::Any, at(2));
+        let c = table.fresh(Kind::Any, at(3));
+        let root_a = table.open_roots(a)[0];
+        let root_b = table.open_roots(b)[0];
+        let root_c = table.open_roots(c)[0];
+
+        table.poison_any(b);
+        table.mark_reported(c);
+
+        let mut newly_a = Vec::new();
+        table.poison_any_in(a, &mut FxHashSet::default(), |r| newly_a.push(r));
+        assert_eq!(newly_a, vec![root_a]);
+        assert!(table.is_root_poisoned(root_a));
+
+        let mut newly_b = Vec::new();
+        table.poison_any_in(b, &mut FxHashSet::default(), |r| newly_b.push(r));
+        assert_eq!(newly_b, Vec::<u32>::new());
+        assert!(table.is_root_poisoned(root_b));
+
+        let mut newly_c = Vec::new();
+        table.poison_any_in(c, &mut FxHashSet::default(), |r| newly_c.push(r));
+        assert_eq!(newly_c, Vec::<u32>::new());
+        assert!(table.is_root_poisoned(root_c));
+    }
+
+    #[test]
+    fn outside_roots_should_exclude_watched_and_preserve_order() {
+        assert_eq!(outside_roots(&[2, 5], &[5, 3, 2, 7, 3, 1]), vec![3, 7, 1]);
+        assert_eq!(outside_roots(&[], &[4, 4, 2]), vec![4, 2]);
+    }
+
+    #[test]
+    fn live_any_dag_should_deduplicate_children_and_propagate_multi_hop_poison() {
+        let mut table = Table::default();
+        let s_pair = tir::StructId(0);
+        let e_box = tir::EnumId(0);
+        let c_box = tir::ClassId(0);
+        let iface = tir::InterfaceId(0);
+        let a = table.fresh(Kind::Any, at(1));
+        let b = table.fresh(Kind::Any, at(2));
+        let dead = table.fresh(Kind::Any, at(3));
+        let int_v = table.fresh(Kind::Int, at(4));
+        table.poison_any(dead);
+        let root_a = table.open_roots(a)[0];
+        let root_b = table.open_roots(b)[0];
+        let root_dead = table.open_roots(dead)[0];
+
+        let dup_pair = Type::intern(TypeKind::Struct(s_pair, TypeArgs::intern(&[a, a])));
+        let arr_a = Type::array(a);
+        let opt_dead = Type::optional(dead);
+        let enum_b = Type::intern(TypeKind::Enum(e_box, TypeArgs::intern(&[b, Type::I64])));
+        let class_node = Type::intern(TypeKind::Class(
+            c_box,
+            TypeArgs::intern(&[dup_pair, enum_b]),
+        ));
+        let any_node = Type::intern(TypeKind::Any(iface, TypeArgs::intern(&[arr_a, int_v])));
+        let assoc_node = Type::intern(TypeKind::Assoc(
+            a,
+            iface,
+            TypeArgs::intern(&[a, opt_dead]),
+            0,
+        ));
+        let top = Type::intern(TypeKind::Struct(
+            s_pair,
+            TypeArgs::intern(&[class_node, assoc_node]),
+        ));
+
+        let mut dag = LiveAnyDag::default();
+        assert!(!dag.register(&table, Type::I64));
+        assert!(!dag.register(&table, Type::array(Type::I64)));
+        let closed_compound = Type::array(Type::optional(Type::I64));
+        crate::check::join::HELD_FINAL_STEPS.set(0);
+        WALKED.set(0);
+        assert!(!dag.register(&table, closed_compound));
+        assert_eq!(crate::check::join::HELD_FINAL_STEPS.get(), 0);
+        assert_eq!(WALKED.get(), 0);
+        assert!(!dag.register(&table, opt_dead));
+        // Second call hits cached zero count.
+        assert!(!dag.register(&table, opt_dead));
+        assert!(dag.register(&table, any_node));
+        assert!(dag.register(&table, top));
+        // Second call hits cached non-zero count.
+        assert!(dag.register(&table, top));
+
+        // Poisoning an unregistered root is a no-op.
+        let mut dead_types = VecDeque::new();
+        dag.poison_root(root_dead, &mut dead_types);
+        assert!(dead_types.is_empty());
+
+        // Poisoning `a` kills `dup_pair`, `arr_a`, `any_node`, and `assoc_node`,
+        // while `class_node` and `top` stay live because `enum_b` (`b`) is still live.
+        dag.poison_root(root_a, &mut dead_types);
+        let mut killed = Vec::new();
+        while let Some(ty) = dead_types.pop_front() {
+            killed.push(ty);
+            dag.propagate_dead(ty, &mut dead_types);
+        }
+        assert!(killed.contains(&a));
+        assert!(killed.contains(&dup_pair));
+        assert!(killed.contains(&arr_a));
+        assert!(killed.contains(&any_node));
+        assert!(killed.contains(&assoc_node));
+        assert!(!killed.contains(&class_node));
+        assert!(!killed.contains(&top));
+
+        // Poisoning `b` now kills `enum_b`, `class_node`, and `top`.
+        dag.poison_root(root_b, &mut dead_types);
+        killed.clear();
+        while let Some(ty) = dead_types.pop_front() {
+            killed.push(ty);
+            dag.propagate_dead(ty, &mut dead_types);
+        }
+        assert!(killed.contains(&b));
+        assert!(killed.contains(&enum_b));
+        assert!(killed.contains(&class_node));
+        assert!(killed.contains(&top));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers every GenericPatTrie branch, cache hit, min-k clash, and budget cap"
+    )]
+    fn generic_pat_trie_should_index_all_pattern_kinds_and_preserve_first_match_order() {
+        let mut table = Table::default();
+        let mut all = tir::Conformances::default();
+        let loops = RefCell::new(FxHashMap::default());
+        let mut cache = DefaultingCache::default();
+        let s_pair = tir::StructId(0);
+        let s_box = tir::StructId(1);
+        let e_wrap = tir::EnumId(0);
+        let c_wrap = tir::ClassId(0);
+        let iface_tag = tir::InterfaceId(1);
+        let iface = tir::InterfaceId(0);
+        let iface_clash = tir::InterfaceId(2);
+        let iface_budget = tir::InterfaceId(3);
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let pair_of = |a, b| Type::intern(TypeKind::Struct(s_pair, TypeArgs::intern(&[a, b])));
+        let box_of = |t| Type::intern(TypeKind::Struct(s_box, TypeArgs::intern(&[t])));
+        let enum_of = |t| Type::intern(TypeKind::Enum(e_wrap, TypeArgs::intern(&[t])));
+        let class_of = |t| Type::intern(TypeKind::Class(c_wrap, TypeArgs::intern(&[t])));
+        let any_of = |t| Type::intern(TypeKind::Any(iface_tag, TypeArgs::intern(&[t])));
+        let param_assoc = Type::intern(TypeKind::Assoc(p0, iface_tag, TypeArgs::NONE, 0));
+        let assoc = |base, id, args| Type::intern(TypeKind::Assoc(base, id, args, 0));
+
+        // Cover array, optional, enum, class, any, parametric Assoc arg, and args-length mismatch.
+        for (target, args, out) in [
+            (
+                pair_of(Type::array(p0), Type::I64),
+                TypeArgs::NONE,
+                Type::U8,
+            ),
+            (
+                pair_of(Type::optional(p0), Type::I64),
+                TypeArgs::NONE,
+                Type::BOOL,
+            ),
+            (pair_of(enum_of(p0), Type::I64), TypeArgs::NONE, Type::CHAR),
+            (
+                pair_of(class_of(p0), Type::I64),
+                TypeArgs::NONE,
+                Type::STRING,
+            ),
+            (pair_of(any_of(p0), Type::I64), TypeArgs::NONE, Type::F64),
+            (
+                pair_of(p0, Type::BOOL),
+                TypeArgs::intern(&[param_assoc]),
+                Type::I64,
+            ),
+            (pair_of(p0, p0), TypeArgs::intern(&[Type::U8]), Type::UNIT),
+        ] {
+            all.add(
+                iface,
+                tir::Conformance {
+                    type_params: 1,
+                    target,
+                    args,
+                    methods: Vec::new(),
+                    assoc: vec![Some(out)],
+                    bounds: Vec::new(),
+                },
+            );
+        }
+
+        let x1 = table.fresh(Kind::Int, at(1));
+        let x2 = table.fresh(Kind::Int, at(2));
+        let x3 = table.fresh(Kind::Int, at(3));
+        let x4 = table.fresh(Kind::Int, at(4));
+        let x5 = table.fresh(Kind::Int, at(5));
+        let x6 = table.fresh(Kind::Int, at(6));
+        let x7 = table.fresh(Kind::Int, at(7));
+        let r1 = table.open_roots(x1)[0];
+        let r2 = table.open_roots(x2)[0];
+
+        // Array, optional, enum, class, any queries.
+        assert_eq!(
+            table.normalize_open_defaulting_with(
+                &all,
+                &loops,
+                assoc(pair_of(Type::array(Type::U8), x1), iface, TypeArgs::NONE),
+                &mut cache,
+            ),
+            Some((Type::U8, vec![r1]))
+        );
+        // Same defaulted query hits `cache.selected` (`Some(k)`).
+        assert_eq!(
+            table.normalize_open_defaulting_with(
+                &all,
+                &loops,
+                assoc(pair_of(Type::array(Type::U8), x2), iface, TypeArgs::NONE),
+                &mut cache,
+            ),
+            Some((Type::U8, vec![r2]))
+        );
+        assert_eq!(
+            table.normalize_open_defaulting_with(
+                &all,
+                &loops,
+                assoc(pair_of(Type::optional(Type::U8), x3), iface, TypeArgs::NONE),
+                &mut cache,
+            ),
+            Some((Type::BOOL, vec![table.open_roots(x3)[0]]))
+        );
+        assert_eq!(
+            table.normalize_open_defaulting_with(
+                &all,
+                &loops,
+                assoc(pair_of(enum_of(Type::U8), x4), iface, TypeArgs::NONE),
+                &mut cache,
+            ),
+            Some((Type::CHAR, vec![table.open_roots(x4)[0]]))
+        );
+        assert_eq!(
+            table.normalize_open_defaulting_with(
+                &all,
+                &loops,
+                assoc(pair_of(class_of(Type::U8), x5), iface, TypeArgs::NONE),
+                &mut cache,
+            ),
+            Some((Type::STRING, vec![table.open_roots(x5)[0]]))
+        );
+        assert_eq!(
+            table.normalize_open_defaulting_with(
+                &all,
+                &loops,
+                assoc(pair_of(any_of(Type::U8), x6), iface, TypeArgs::NONE),
+                &mut cache,
+            ),
+            Some((Type::F64, vec![table.open_roots(x6)[0]]))
+        );
+        // Parametric `Assoc` in `c.args` routes through `exact` and matches identical `T.Item`.
+        assert_eq!(
+            table.normalize_open_defaulting_with(
+                &all,
+                &loops,
+                assoc(
+                    pair_of(x7, Type::BOOL),
+                    iface,
+                    TypeArgs::intern(&[param_assoc]),
+                ),
+                &mut cache,
+            ),
+            Some((Type::I64, Vec::new()))
+        );
+        // Repeated param (`Pair<T, T>`) matches with matching args; wrong args length returns None.
+        let x8 = table.fresh(Kind::Int, at(8));
+        let x9 = table.fresh(Kind::Int, at(9));
+        assert_eq!(
+            table.normalize_open_defaulting_with(
+                &all,
+                &loops,
+                assoc(pair_of(x8, x9), iface, TypeArgs::intern(&[Type::U8])),
+                &mut cache,
+            ),
+            Some((
+                Type::UNIT,
+                vec![table.open_roots(x8)[0], table.open_roots(x9)[0]]
+            ))
+        );
+        // Miss caches `None`, and second identical query hits cached `None`.
+        let miss_ty = assoc(pair_of(Type::BOOL, Type::STRING), iface, TypeArgs::NONE);
+        assert_eq!(
+            table.normalize_open_defaulting_with(&all, &loops, miss_ty, &mut cache),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting_with(&all, &loops, miss_ty, &mut cache),
+            None
+        );
+        // Querying missing array / optional / nominal children exercises None structural lookups.
+        let miss_struct = assoc(
+            pair_of(Type::array(Type::I64), Type::STRING),
+            iface,
+            TypeArgs::NONE,
+        );
+        assert_eq!(
+            table.normalize_open_defaulting_with(&all, &loops, miss_struct, &mut cache),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting_with(
+                &all,
+                &loops,
+                assoc(
+                    pair_of(Type::optional(Type::I64), Type::STRING),
+                    iface,
+                    TypeArgs::NONE
+                ),
+                &mut cache,
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting_with(
+                &all,
+                &loops,
+                assoc(pair_of(box_of(Type::I64), Type::I64), iface, TypeArgs::NONE),
+                &mut cache,
+            ),
+            None
+        );
+
+        // Clashing conformances preserve minimum `k` even when `exact` runs before `wild`.
+        // `k = 0` uses `wild` at slot 0; `k = 1` uses `exact[i64]` at slot 0.
+        // `query` visits `exact` (`k = 1`), then `wild` (`k = 0`), then `k = 2` (`k >= best_k`).
+        for (pat, out) in [
+            (pair_of(p0, Type::I64), Type::U8),
+            (pair_of(Type::I64, p0), Type::BOOL),
+            (pair_of(p0, p0), Type::CHAR),
+        ] {
+            all.add(
+                iface_clash,
+                tir::Conformance {
+                    type_params: 1,
+                    target: pat,
+                    args: TypeArgs::NONE,
+                    methods: Vec::new(),
+                    assoc: vec![Some(out)],
+                    bounds: Vec::new(),
+                },
+            );
+        }
+        let c1 = table.fresh(Kind::Int, at(10));
+        let c2 = table.fresh(Kind::Int, at(11));
+        assert_eq!(
+            table.normalize_open_defaulting_with(
+                &all,
+                &loops,
+                assoc(pair_of(c1, c2), iface_clash, TypeArgs::NONE),
+                &mut cache,
+            ),
+            Some((Type::U8, vec![table.open_roots(c2)[0]]))
+        );
+
+        // Deep parametric target exceeds `MAX_PAT_TRIE_NODES` and falls back to `wild` cleanly.
+        let mut deep_pat = p0;
+        let mut deep_got = table.fresh(Kind::Int, at(12));
+        for _ in 0..=MAX_PAT_TRIE_NODES {
+            deep_pat = box_of(deep_pat);
+            deep_got = box_of(deep_got);
+        }
+        all.add(
+            iface_budget,
+            tir::Conformance {
+                type_params: 1,
+                target: deep_pat,
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(Type::U8)],
+                bounds: Vec::new(),
+            },
+        );
+        assert_eq!(
+            table.normalize_open_defaulting_with(
+                &all,
+                &loops,
+                assoc(deep_got, iface_budget, TypeArgs::NONE),
+                &mut cache,
+            ),
+            Some((Type::U8, Vec::new()))
+        );
+    }
+
+    #[test]
+    fn generic_pat_trie_should_cap_expansion_budget_for_array_optional_and_nominal() {
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let mut arr = p0;
+        let mut opt = p0;
+        let mut nom = p0;
+        for _ in 0..70 {
+            arr = Type::array(arr);
+            opt = Type::optional(opt);
+            nom = Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::intern(&[nom])));
+        }
+        for ty in [arr, opt, nom] {
+            let mut trie = GenericPatTrie::default();
+            crate::check::join::HELD_FINAL_STEPS.set(0);
+            trie.insert(ty, TypeArgs::NONE, 0);
+            assert_eq!(
+                crate::check::join::HELD_FINAL_STEPS.get(),
+                MAX_PAT_TRIE_NODES + 1
+            );
+        }
+    }
+
+    #[test]
+    fn held_watched_and_outside_should_split_want_and_value_roots() {
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Int, at(1));
+        let b = table.fresh(Kind::Int, at(2));
+        let (watched, outside) = table.held_watched_and_outside(a, &[a, b]);
+        assert_eq!(watched, vec![table.find_root(0)]);
+        assert_eq!(outside, vec![table.find_root(1)]);
+        assert_ne!(watched, outside);
     }
 }
