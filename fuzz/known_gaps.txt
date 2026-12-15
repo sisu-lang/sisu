@@ -63,7 +63,7 @@ check/infer.rs	<sisuc::check::infer::Table>::wake_dirty_assoc
 check/infer.rs	sisuc::check::infer::assoc_side_key
 ## Only a held associated-type argument that settles after its join reaches this helper. The generator's `gap_put` settles inside its join. `open_assoc_inference.sisu` and `held_assoc_optional_wrap.sisu` reach it.
 check/join.rs	sisuc::check::join::put_back_many
-## Only a deferred `mut` or tied associated-type check and producer-ordered final settlement reach these helpers. The generator does not emit deferred associated-type checks or `Int`-only producer-consumer chains. `deferred_mut_assoc.sisu`, `deferred_tied_assoc.sisu` and `final_held_settlement_should_run_chained_and_nested_values.sisu` reach them.
+## Only a deferred `mut` or tied associated-type check and producer-ordered final settlement reach these helpers. The generator does not emit deferred associated-type checks or `Int`-only producer-consumer chains. `deferred_mut_assoc.sisu`, `deferred_tied_assoc.sisu` and `final_held_default_settlement_should_run_chained_and_nested_values.sisu` reach them.
 check/assoc.rs	sisuc::check::assoc::pick_open_assoc_pair
 check/generic.rs	<sisuc::check::Checker>::advance_deferred_watches
 check/generic.rs	<sisuc::check::Checker>::defer_tied_arg

@@ -409,6 +409,7 @@ impl Checker<'_> {
 }
 
 /// Final-settlement classification for one held argument's resolved target type.
+#[derive(Clone, Copy)]
 enum FinalClass {
     /// Concrete target (`!holds_infer()`): settle before any defaulting.
     Concrete(Type),
@@ -477,16 +478,25 @@ fn pick_held_watch_root(table: &Table, ty: Type) -> Option<u32> {
     pick_watch_root_from(table, &roots)
 }
 
+fn ensure_cached_open_roots(
+    table: &Table,
+    cache: &mut FxHashMap<Type, Vec<u32>>,
+    ty: Type,
+) -> Type {
+    let resolved = table.resolve(ty);
+    cache
+        .entry(resolved)
+        .or_insert_with(|| table.open_roots(resolved));
+    resolved
+}
+
 fn cached_open_roots<'a>(
     table: &Table,
     cache: &'a mut FxHashMap<Type, Vec<u32>>,
     ty: Type,
 ) -> &'a [u32] {
-    let resolved = table.resolve(ty);
-    cache
-        .entry(resolved)
-        .or_insert_with(|| table.open_roots(resolved))
-        .as_slice()
+    let resolved = ensure_cached_open_roots(table, cache, ty);
+    cache[&resolved].as_slice()
 }
 
 impl FinalKahn {
@@ -942,6 +952,13 @@ impl Checker<'_> {
         kahn.retire(FallbackId::Held(idx), &self.table);
     }
 
+    /// Merges pending table unions into `kahn` before reading or decrementing producer roots.
+    fn drain_final_unions(&mut self, kahn: &mut FinalKahn) {
+        for (small, big) in self.table.take_final_unions() {
+            kahn.merge_union(small, big, &self.table);
+        }
+    }
+
     /// Settles one live held slot and retires it from `kahn`.
     fn settle_held_slot(
         &mut self,
@@ -955,6 +972,7 @@ impl Checker<'_> {
             .take()
             .expect("slot should hold a live held argument");
         self.settle_one_held_final(held, ok, placed);
+        self.drain_final_unions(kahn);
         kahn.retire(FallbackId::Held(idx), &self.table);
     }
 
@@ -1022,9 +1040,7 @@ impl Checker<'_> {
         non_assoc_ready: &mut VecDeque<HeldIdx>,
         kahn: &mut FinalKahn,
     ) {
-        for (small, big) in self.table.take_final_unions() {
-            kahn.merge_union(small, big, &self.table);
-        }
+        self.drain_final_unions(kahn);
         for ob_idx in self.table.take_final_added() {
             let Some((id, watch, done)) = self.table.obligation_info(ob_idx) else {
                 continue;
@@ -1115,30 +1131,32 @@ impl Checker<'_> {
         &mut self,
         held_slots: &mut [Option<super::infer::HeldArgument>],
     ) -> Vec<super::infer::HeldArgument> {
-        let mut any_waiters: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
-        let mut first_any_cache: FxHashMap<Type, Option<u32>> = FxHashMap::default();
+        let mut target_waiters: FxHashMap<Type, Vec<usize>> = FxHashMap::default();
         let mut drop_queue: VecDeque<usize> = VecDeque::new();
         for (idx, slot) in held_slots.iter().enumerate() {
             let Some(held) = slot else { continue };
             let resolved = self.table.resolve(held.want);
             #[cfg(test)]
             HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
-            if !self.table.holds_open_any(resolved) {
-                drop_queue.push_back(idx);
-                continue;
+            target_waiters.entry(resolved).or_default().push(idx);
+        }
+
+        let mut live_dag = super::infer::LiveAnyDag::default();
+        let mut dead_targets: Vec<Type> = Vec::new();
+        for &target in target_waiters.keys() {
+            if !live_dag.register(&self.table, target) {
+                dead_targets.push(target);
             }
-            let live_any = *first_any_cache
-                .entry(resolved)
-                .or_insert_with(|| self.table.first_unreported_any(resolved));
-            if let Some(root) = live_any {
-                any_waiters.entry(root).or_default().push(idx);
-            } else {
-                drop_queue.push_back(idx);
-            }
+        }
+        for target in dead_targets {
+            let waiters = target_waiters
+                .remove(&target)
+                .expect("dead target should exist in target_waiters");
+            drop_queue.extend(waiters);
         }
 
         let mut poison_seen: FxHashSet<Type> = FxHashSet::default();
-        let mut newly_poisoned: Vec<u32> = Vec::new();
+        let mut dead_types: VecDeque<Type> = VecDeque::new();
         while let Some(idx) = drop_queue.pop_front() {
             let held = held_slots[idx]
                 .take()
@@ -1147,24 +1165,14 @@ impl Checker<'_> {
             HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
             self.record_dropped_held(held.at);
             if let Ok(e) = &held.value {
-                self.table
-                    .poison_any_in(e.ty, &mut poison_seen, &mut newly_poisoned);
-                while let Some(root) = newly_poisoned.pop() {
-                    if let Some(waiters) = any_waiters.remove(&root) {
-                        for waiter_idx in waiters {
-                            let waiter = held_slots[waiter_idx]
-                                .as_ref()
-                                .expect("waiting slot in drop_failed should be live");
-                            #[cfg(test)]
-                            HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
-                            let resolved = self.table.resolve(waiter.want);
-                            if let Some(next_root) = self.table.first_unreported_any(resolved) {
-                                any_waiters.entry(next_root).or_default().push(waiter_idx);
-                            } else {
-                                drop_queue.push_back(waiter_idx);
-                            }
-                        }
+                self.table.poison_any_in(e.ty, &mut poison_seen, |root| {
+                    live_dag.poison_root(root, &mut dead_types);
+                });
+                while let Some(dead) = dead_types.pop_front() {
+                    if let Some(waiters) = target_waiters.remove(&dead) {
+                        drop_queue.extend(waiters);
                     }
+                    live_dag.propagate_dead(dead, &mut dead_types);
                 }
             }
         }
@@ -1191,14 +1199,26 @@ impl Checker<'_> {
         let mut initial_held: Vec<(usize, Type, Span)> = Vec::new();
         let mut kahn = FinalKahn::default();
         let mut roots_cache: FxHashMap<Type, Vec<u32>> = FxHashMap::default();
+        let mut class_cache: FxHashMap<Type, (FinalClass, bool)> = FxHashMap::default();
+        let mut defaulting_cache = super::infer::DefaultingCache::default();
 
         for (idx, slot) in held_slots.iter_mut().enumerate() {
             let Some(held) = slot.as_mut() else { continue };
             let resolved = self.table.resolve(held.want);
             #[cfg(test)]
             HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
-            match Self::classify_held_final(&self.conformances, &self.loops, &self.table, resolved)
-            {
+            let (class, has_open_any) = *class_cache.entry(resolved).or_insert_with(|| {
+                let class = Self::classify_held_final(
+                    &self.conformances,
+                    &self.loops,
+                    &self.table,
+                    resolved,
+                );
+                let has_open_any =
+                    matches!(class, FinalClass::Wait) && self.table.holds_open_any(resolved);
+                (class, has_open_any)
+            });
+            match class {
                 FinalClass::Concrete(want) => {
                     held.want = want;
                     concrete_ready.push_back(HeldIdx(idx));
@@ -1219,10 +1239,13 @@ impl Checker<'_> {
                     let root = pick_watch_root_from(&self.table, roots)
                         .expect("waiting held target should have an open root");
                     held_watch.entry(root).or_default().push(idx);
-                    initial_held.push((idx, held.want, held.at));
+                    if !has_open_any {
+                        initial_held.push((idx, resolved, held.at));
+                    }
                 }
             }
         }
+        drop(class_cache);
 
         // Seed unified Kahn producer counts from every live waiting deferred check and `Held`
         // entry (including `Any`-watching items) before promoting `Int`-only items.
@@ -1250,29 +1273,19 @@ impl Checker<'_> {
         for (idx, slot) in held_slots.iter().enumerate() {
             let Some(held) = slot else { continue };
             let Ok(e) = &held.value else { continue };
-            let val_roots = cached_open_roots(&self.table, &mut roots_cache, e.ty);
-            if val_roots.is_empty() {
+            let val_key = ensure_cached_open_roots(&self.table, &mut roots_cache, e.ty);
+            if roots_cache[&val_key].is_empty() {
                 continue;
             }
-            let val_roots = val_roots.to_vec();
-            let want_roots = cached_open_roots(&self.table, &mut roots_cache, held.want);
-            let mut seen_out: FxHashSet<u32> = want_roots.iter().copied().collect();
-            let mut outside = Vec::new();
-            for root in val_roots {
-                if seen_out.insert(root) {
-                    outside.push(root);
-                }
-            }
+            let want_key = ensure_cached_open_roots(&self.table, &mut roots_cache, held.want);
+            let outside =
+                super::infer::outside_roots(&roots_cache[&want_key], &roots_cache[&val_key]);
             kahn.register_or_update_producer(FallbackId::Held(idx), outside, &self.table);
         }
         for (id, check_watch, inside, at) in initial_checks {
             kahn.promote(FallbackId::Check(id), check_watch, inside, at, &self.table);
         }
-        for (idx, want, at) in initial_held {
-            let resolved = self.table.resolve(want);
-            if self.table.holds_open_any(resolved) {
-                continue;
-            }
+        for (idx, resolved, at) in initial_held {
             let watched = cached_open_roots(&self.table, &mut roots_cache, resolved).to_vec();
             kahn.promote(FallbackId::Held(idx), resolved, watched, at, &self.table);
         }
@@ -1280,11 +1293,10 @@ impl Checker<'_> {
 
         loop {
             while let Some(HeldIdx(idx)) = concrete_ready.pop_front() {
-                let Some(held) = held_slots[idx].take() else {
+                if held_slots[idx].is_none() {
                     continue;
-                };
-                self.settle_one_held_final(held, ok, placed);
-                kahn.retire(FallbackId::Held(idx), &self.table);
+                }
+                self.settle_held_slot(idx, &mut held_slots, ok, placed, &mut kahn);
                 self.drain_final_events(
                     &mut held_slots,
                     &mut held_watch,
@@ -1298,6 +1310,7 @@ impl Checker<'_> {
                     let current = self.table.resolve(held.want);
                     let resolved = self.resolve_held_want(held.at, current, &held.value);
                     held.want = resolved;
+                    self.drain_final_unions(&mut kahn);
                     if resolved.holds_infer() {
                         debug_assert!(
                             !self.table.holds_open_any(resolved),
@@ -1397,9 +1410,13 @@ impl Checker<'_> {
                             &mut non_assoc_ready,
                             &mut kahn,
                         );
-                    } else if let Some((normalized, used_default_roots)) = self
-                        .table
-                        .normalize_open_defaulting(&self.conformances, &self.loops, resolved)
+                    } else if let Some((normalized, used_default_roots)) =
+                        self.table.normalize_open_defaulting_with(
+                            &self.conformances,
+                            &self.loops,
+                            resolved,
+                            &mut defaulting_cache,
+                        )
                     {
                         if held.value.is_err() {
                             held.want = normalized;
@@ -1413,7 +1430,9 @@ impl Checker<'_> {
                             );
                             continue;
                         }
-                        let _ = self.commit_default_int_roots(&used_default_roots);
+                        let bound_any = self.commit_default_int_roots(&used_default_roots);
+                        let _ = bound_any;
+                        self.drain_final_unions(&mut kahn);
                         let after = self.table.resolve(held.want);
                         debug_assert!(
                             after.has_assoc(),
@@ -1425,20 +1444,41 @@ impl Checker<'_> {
                             after,
                         );
                         match normal {
-                            Some(want) if self.table.open_assoc_to_watch(want).is_none() => {
+                            Some(want) if !want.holds_infer() => {
                                 held.want = want;
                                 self.settle_held_slot(idx, &mut held_slots, ok, placed, &mut kahn);
+                            }
+                            Some(want) if self.table.open_assoc_to_watch(want).is_none() => {
+                                debug_assert!(
+                                    !self.table.holds_open_any(want),
+                                    "Int-only defaulting should not produce an open Any target"
+                                );
+                                held.want = want;
+                                non_assoc_ready.push_back(HeldIdx(idx));
                             }
                             None if !after.holds_infer() => {
                                 self.drop_held_slot(idx, &mut held_slots, &mut kahn);
                             }
                             other => {
                                 let want = other.unwrap_or(after);
+                                debug_assert!(
+                                    bound_any
+                                        && want.holds_infer()
+                                        && !self.table.holds_open_any(want),
+                                    "shifted defaulting target should stay open Int-only after binding a root"
+                                );
                                 held.want = want;
-                                for root in self.table.open_roots(want) {
-                                    held_watch.entry(root).or_default().push(idx);
-                                }
-                                kahn.suspend(FallbackId::Held(idx), &self.table);
+                                let root = pick_held_watch_root(&self.table, want)
+                                    .expect("shifted open held target should have a watch root");
+                                held_watch.entry(root).or_default().push(idx);
+                                let watched = self.register_held_producer(idx, held, &mut kahn);
+                                kahn.repromote(
+                                    FallbackId::Held(idx),
+                                    want,
+                                    watched,
+                                    held.at,
+                                    &self.table,
+                                );
                             }
                         }
                         self.drain_final_events(
@@ -5260,7 +5300,7 @@ mod tests {
                 }
                 writeln!(
                     src,
-                    "extend P{depth}: Source {{ type Item = u8 }}\n\
+                    "extend P{depth}: Source {{ type Item = string }}\n\
                      extend Q{depth}: Source {{ type Item = u8 }}\n\
                      extend Hop<i64>: Feed {{ type Out = Q{prev} }}\n\
                      fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
@@ -5569,7 +5609,7 @@ mod tests {
             ));
 
             c.table.hold(at(10), pair_ab, Ok(local(out, 10)));
-            // `find_open_any` visits the second field first, so poisoning `b` advances to `a`.
+            // Poisoning `b` leaves `a` live in `LiveAnyDag`, so the waiter stays live.
             c.table.hold(at(20), target_only, Ok(local(b, 20)));
 
             let mut placed = FxHashMap::default();
@@ -6093,6 +6133,37 @@ fn main() {
             "merging unions before retiring should keep producer counts balanced: {ds:?}"
         );
         assert_eq!(errors, Vec::<Code>::new());
+
+        // `settle_held_slot` (used by `concrete_ready`) merges pending unions before retiring.
+        with_params("", "", |c, _| {
+            c.table.set_track_final(true);
+            let n1 = c.table.fresh(Kind::Int, at(1));
+            let n2 = c.table.fresh(Kind::Int, at(2));
+            let n2_alias = c.table.fresh(Kind::Int, at(3));
+            let v = c.table.fresh(Kind::Int, at(4));
+            assert!(c.table.unify(n2, n2_alias).is_some());
+            drop(c.table.take_final_unions());
+            let root_n1 = c.table.open_roots(n1)[0];
+            let root_n2 = c.table.open_roots(n2)[0];
+
+            let mut kahn = FinalKahn::default();
+            kahn.register_or_update_producer(FallbackId::Held(0), vec![root_n1], &c.table);
+            kahn.promote(FallbackId::Held(1), n2, vec![root_n2], at(20), &c.table);
+            assert!(c.table.unify(n1, n2).is_some());
+
+            let mut held_slots = vec![Some(crate::check::infer::HeldArgument {
+                at: at(10),
+                want: Type::I64,
+                value: Ok(local(v, 10)),
+            })];
+            let mut placed = FxHashMap::default();
+            c.settle_held_slot(0, &mut held_slots, true, &mut placed, &mut kahn);
+
+            assert_eq!(c.table.take_final_unions(), Vec::<(u32, u32)>::new());
+            assert!(kahn.producer_count.is_empty());
+            assert!(matches!(kahn.pop_next(&c.table), Some(FallbackId::Held(1))));
+            c.table.set_track_final(false);
+        });
     }
 
     #[test]
@@ -6169,5 +6240,154 @@ fn main() {
             "open any Boxed<T> target should let _q bind T to u8 before defaulting: {ds:?}"
         );
         assert_eq!(error_codes(&ds), Vec::<Code>::new());
+
+        // Control: when `u` has no later binder, `Pair<T, U>` still defaults `u` to `i64`.
+        let unbound_u_src = "\
+interface Source { type Item: Display }
+struct Pair<A, B> { a: A; b: B }
+struct Wrap<K, T, U> { k: K; t: T; u: U }
+extend<T, U> Wrap<i64, T, U>: Source { type Item = Pair<T, U> }
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let t = 2
+    let u = 3
+    let x: u8 = 4
+    let z = 5
+    let _p = [put(Pair(a: x, b: z)), Some(Wrap(k: k, t: t, u: u))]
+}
+";
+        let (program, ds) = checked(unbound_u_src);
+        assert!(
+            program.is_some(),
+            "unbound U after open Pair<T, U> routing should still default to i64: {ds:?}"
+        );
+        assert_eq!(error_codes(&ds), Vec::<Code>::new());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers Q20 DAG, compound trie shapes, and un-normalizable controls"
+    )]
+    fn generic_defaulting_trie_should_handle_deep_alias_dag_and_compound_patterns() {
+        use std::fmt::Write as _;
+
+        use crate::check::tests::checked;
+        use crate::diagnostic::Severity;
+
+        let error_codes = |ds: &[crate::diagnostic::Diagnostic]| -> Vec<Code> {
+            ds.iter()
+                .filter(|d| d.code().severity() == Severity::Error)
+                .map(crate::diagnostic::Diagnostic::code)
+                .collect()
+        };
+
+        // Deep parametric alias DAG `Q20<T>` stays bounded under `MAX_PAT_TRIE_NODES`.
+        let mut q20_src = String::from(
+            "interface Source { type Item }\n\
+             struct Pair<A, B> { a: A; b: B }\n\
+             type Q0<T> = T\n",
+        );
+        for i in 1..=20 {
+            writeln!(q20_src, "type Q{i}<T> = Pair<Q{}<T>, Q{}<T>>", i - 1, i - 1)
+                .expect("writing to a string should not fail");
+        }
+        q20_src.push_str(
+            "extend<T> Q20<T>: Source { type Item = T }\n\
+             fn put<S: Source>(_v: S.Item) -> S? { None }\n\
+             fn dup<T>(x: T) -> Pair<T, T> { Pair(a: x, b: x) }\n\
+             fn main() {\n    let x0 = 1\n",
+        );
+        for i in 1..=20 {
+            writeln!(q20_src, "    let x{i} = dup(x{})", i - 1)
+                .expect("writing to a string should not fail");
+        }
+        q20_src.push_str("    let _a = [put(42), Some(x20)]\n}\n");
+        let (program, ds) = checked(&q20_src);
+        assert!(
+            program.is_some(),
+            "Q20<T> generic defaulting conformance should stay bounded and check clean: {ds:?}"
+        );
+        assert_eq!(error_codes(&ds), Vec::<Code>::new());
+
+        // Valid generic trie shapes with distinct losing `type Item = string`.
+        let compound_src = "\
+interface Source<Arg> { type Item }
+struct Pair<A, B> { a: A; b: B }
+struct Box<T> { v: T }
+struct M0 {}
+extend<T> Pair<[M0], T>: Source<bool> { type Item = string }
+extend<T> Pair<[i64], T>: Source<bool> { type Item = i64 }
+extend<T> Pair<M0?, T>: Source<bool> { type Item = string }
+extend<T> Pair<i64?, T>: Source<bool> { type Item = i64 }
+extend<T> Pair<Box<M0>, T>: Source<bool> { type Item = string }
+extend<T> Pair<Box<i64>, T>: Source<bool> { type Item = i64 }
+struct IArg<T> { v: T }
+extend<T> IArg<T>: Source<M0> { type Item = string }
+extend<T> IArg<T>: Source<i64> { type Item = i64 }
+fn put<A, S: Source<A>>(_a: A, _v: S.Item) -> S? { None }
+fn main() {
+    let x1 = 1
+    let x2 = 2
+    let x3 = 3
+    let x4 = 4
+    let _a1 = [put(true, 10), Some(Pair(a: [x1], b: true))]
+    let _a2 = [put(true, 20), Some(Pair(a: Some(x2), b: true))]
+    let _a3 = [put(true, 30), Some(Pair(a: Box(v: x3), b: true))]
+    let _a4 = [put(x4, 40), Some(IArg(v: true))]
+}
+";
+        let (program, ds) = checked(compound_src);
+        assert!(
+            program.is_some(),
+            "array, optional, nested nominal, and interface-arg generic tries should pass: {ds:?}"
+        );
+        assert_eq!(error_codes(&ds), Vec::<Code>::new());
+
+        // Un-normalizable shifted targets drop cleanly with `NotConform` (no panic or loop).
+        let unnorm_open_src = "\
+interface Side { type Out }
+interface Source { type Item: Display }
+struct Box<T> { v: T }
+struct Other<T> { v: T }
+struct Triple<A, B, C> { a: A; b: B; c: C }
+extend Box<i64>: Side { type Out = u8 }
+extend<T> Triple<i64, i64, T>: Source { type Item = T }
+fn link<T: Side>(_x: T, mut _y: T.Out) {}
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let mut b = 2
+    let c = 3
+    let d = 4
+    let _p = [put(c), Some(Triple(a: a, b: b, c: Other(v: d)))]
+    link(Box(v: a), mut b)
+}
+";
+        let (program, ds) = checked(unnorm_open_src);
+        assert!(program.is_none());
+        assert_eq!(error_codes(&ds), vec![Code::NotConform]);
+
+        let unnorm_concrete_src = "\
+interface Side { type Out }
+interface Source { type Item: Display }
+struct Box<T> { v: T }
+struct Triple<A, B, C> { a: A; b: B; c: C }
+extend Box<i64>: Side { type Out = u8 }
+extend<T> Triple<i64, i64, T>: Source { type Item = T }
+fn link<T: Side>(_x: T, mut _y: T.Out) {}
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let mut b = 2
+    let c = 3
+    let _p = [put(c), Some(Triple(a: a, b: b, c: true))]
+    link(Box(v: a), mut b)
+}
+";
+        let (program, ds) = checked(unnorm_concrete_src);
+        assert!(program.is_none());
+        assert_eq!(error_codes(&ds), vec![Code::NotConform]);
     }
 }

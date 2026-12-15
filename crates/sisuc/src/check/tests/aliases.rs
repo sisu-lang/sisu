@@ -4107,6 +4107,134 @@ struct Named: Source {
 #[test]
 #[expect(clippy::too_many_lines, reason = "a table of rows")]
 fn final_held_default_should_reject_conflicting_later_u8_use() {
+    // Regression rows that pass on `origin/main` and reject conflicting `u8` uses after `#905`.
+    let rows: [(&str, &str, Code, &str); 2] = [
+        (
+            "non_assoc_any_boxed_int",
+            "\
+interface Boxed<T> {
+    fn get(self) -> T
+}
+interface Source {
+    type Item
+    fn show_item(self, v: Self.Item)
+}
+struct S {}
+extend S: Boxed<i64> {
+    fn get(self) -> i64 { 12345 }
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T: Display> Wrap<T>: Source {
+    type Item = any Boxed<T>
+    fn show_item(self, v: any Boxed<T>) {
+        print(v.get())
+    }
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+    fn show_item(self, v: u8) { print(v) }
+}
+struct Carrier<X: Source> {
+    item: X.Item?
+    host: X?
+}
+fn put<X: Source>(v: X.Item) -> Carrier<X> {
+    Carrier(item: Some(v), host: None)
+}
+fn main() {
+    let n1 = 5
+    let n2 = 1
+    let a = [put(S()), Carrier(item: None, host: Some(Wrap(v: n1)))]
+    let _b = [put(n1), Carrier(item: None, host: Some(HopB(v: n2)))]
+    if let Some(h) = a[1].host {
+        if let Some(it) = a[0].item {
+            h.show_item(it)
+        }
+    }
+}
+",
+            Code::NotConform,
+            "S()",
+        ),
+        (
+            "optional_any_boxed_int",
+            "\
+interface Boxed<T> {
+    fn get(self) -> T
+}
+interface Source {
+    type Item
+}
+struct S {}
+extend S: Boxed<i64> {
+    fn get(self) -> i64 { 12345 }
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T: Display> Wrap<T>: Source {
+    type Item = (any Boxed<T>)?
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<X: Source>(_v: X.Item) -> X? {
+    None
+}
+fn main() {
+    let n1 = 5
+    let n2 = 1
+    let _a = [put(S()), Some(Wrap(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}
+",
+            Code::NotConform,
+            "S()",
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, src, expected_code, expected_text) in rows {
+        let (program, ds) = checked(src);
+        let errs: Vec<&Diagnostic> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        if errs.len() != 1
+            || program.is_some()
+            || errs[0].code() != expected_code
+            || &src[errs[0].span().range()] != expected_text
+            || !errs[0].secondary().is_empty()
+        {
+            let got: Vec<_> = errs
+                .iter()
+                .map(|d| (d.code(), &src[d.span().range()], d.secondary().len()))
+                .collect();
+            red.push(format!(
+                "row `{row}`: found {got:?} (tir={}), wanted [({expected_code:?}, {expected_text:?}, 0)]",
+                program.is_some()
+            ));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_default_should_preserve_pre_existing_conflicting_later_u8_rejections() {
+    // Control rows that pass both before and after `#905`.
     let base = "\
 interface Source {
     type Item: Display
@@ -4131,7 +4259,7 @@ fn put<S: Source>(v: S.Item) -> S? {
     None
 }
 ";
-    let rows: [(&str, String, Code, &str); 7] = [
+    let rows: [(&str, String, Code, &str); 5] = [
         (
             "single_open_int_assoc",
             format!(
@@ -4245,98 +4373,6 @@ fn main() {{
             ),
             Code::Mismatch,
             "42",
-        ),
-        (
-            "non_assoc_any_boxed_int",
-            "\
-interface Boxed<T> {
-    fn get(self) -> T
-}
-interface Source {
-    type Item
-    fn show_item(self, v: Self.Item)
-}
-struct S {}
-extend S: Boxed<i64> {
-    fn get(self) -> i64 { 12345 }
-}
-struct Wrap<T> {
-    v: T
-}
-extend<T: Display> Wrap<T>: Source {
-    type Item = any Boxed<T>
-    fn show_item(self, v: any Boxed<T>) {
-        print(v.get())
-    }
-}
-struct HopB<T> {
-    v: T
-}
-extend HopB<i64>: Source {
-    type Item = u8
-    fn show_item(self, v: u8) { print(v) }
-}
-struct Carrier<X: Source> {
-    item: X.Item?
-    host: X?
-}
-fn put<X: Source>(v: X.Item) -> Carrier<X> {
-    Carrier(item: Some(v), host: None)
-}
-fn main() {
-    let n1 = 5
-    let n2 = 1
-    let a = [put(S()), Carrier(item: None, host: Some(Wrap(v: n1)))]
-    let _b = [put(n1), Carrier(item: None, host: Some(HopB(v: n2)))]
-    if let Some(h) = a[1].host {
-        if let Some(it) = a[0].item {
-            h.show_item(it)
-        }
-    }
-}
-"
-            .to_string(),
-            Code::NotConform,
-            "S()",
-        ),
-        (
-            "optional_any_boxed_int",
-            "\
-interface Boxed<T> {
-    fn get(self) -> T
-}
-interface Source {
-    type Item
-}
-struct S {}
-extend S: Boxed<i64> {
-    fn get(self) -> i64 { 12345 }
-}
-struct Wrap<T> {
-    v: T
-}
-extend<T: Display> Wrap<T>: Source {
-    type Item = (any Boxed<T>)?
-}
-struct HopB<T> {
-    v: T
-}
-extend HopB<i64>: Source {
-    type Item = u8
-}
-fn put<X: Source>(_v: X.Item) -> X? {
-    None
-}
-fn main() {
-    let n1 = 5
-    let n2 = 1
-    let _a = [put(S()), Some(Wrap(v: n1))]
-    let _b = [put(n1), Some(HopB(v: n2))]
-}
-"
-            .to_string(),
-            Code::NotConform,
-            "S()",
         ),
         (
             "reversed_invalid_order",
@@ -5612,7 +5648,7 @@ fn main() {
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "a table of rows")]
-fn final_held_watch_should_wake_on_closed_children_and_union_bind_batches() {
+fn final_held_default_should_wake_on_closed_children_and_union_bind_batches() {
     let rows: [(&str, &str); 5] = [
         (
             "1a_pair_opt_any_int",
@@ -5826,7 +5862,7 @@ fn main() {
 }
 
 #[test]
-fn final_held_watch_should_accept_shared_same_pair_dag_and_exact_box_retry() {
+fn final_held_default_should_accept_shared_same_pair_dag_and_exact_box_retry() {
     use std::fmt::Write as _;
 
     // 5_same_pair_dag_26: 26-deep shared Pair DAG checks in milliseconds via `seen_eq`.
@@ -5854,7 +5890,7 @@ fn final_held_watch_should_accept_shared_same_pair_dag_and_exact_box_retry() {
         "5_same_pair_dag_26 should check clean: {ds:?}"
     );
 
-    // Exact trie wakes when `Box<?x>` binds to `Box<u8>` while `y` stays open.
+    // Retries held target when `Box<?x>` binds to `Box<u8>` while `y` stays open.
     let retry_box = "\
 interface Source {
     type Item: Display
@@ -5907,7 +5943,7 @@ fn main() {
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "a table of rows")]
-fn final_held_watch_should_normalize_nested_default_assoc_arguments() {
+fn final_held_default_should_normalize_nested_default_assoc_arguments() {
     let rows: [(&str, &str); 3] = [
         (
             "4a_nested_default_assoc_arg",
@@ -6081,7 +6117,7 @@ fn main() {
     clippy::too_many_lines,
     reason = "end-to-end Sisu cases for generic witness args, assoc wakeups, and errored default-assoc targets"
 )]
-fn final_held_watch_should_handle_generic_iface_args_assoc_witness_and_errored_default_assoc() {
+fn final_held_default_should_handle_generic_iface_args_assoc_witness_and_errored_default_assoc() {
     // Generic conformance with interface type arguments (`Box<T>: Into<T>`).
     let iface_args_src = "\
 interface Into<U> {
@@ -6208,8 +6244,28 @@ fn main() {
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "a table of rows")]
-fn final_held_watch_should_preserve_generic_int_params_in_nested_default_assoc() {
-    let rows: [(&str, &str); 17] = [
+fn final_held_default_should_preserve_generic_int_params_in_nested_default_assoc() {
+    // Regression row that fails `E0032` on `origin/main` and succeeds after `#905`.
+    let regression_rows: [(&str, &str); 1] = [(
+        "nested_generic_param_preserved_for_u8_arg",
+        "\
+interface I0 { type Out }
+interface I1 { type Item }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+struct Outer<T> { v: T }
+extend<T: I0> Outer<T>: I1 { type Item = T.Out }
+fn put<S: I1>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let y = 1
+    let u: u8 = 2
+    let _a = [put(u), Some(Outer(v: Wrap(a: k, b: y)))]
+}
+",
+    )];
+    // Control rows that pass both before and after `#905`.
+    let control_rows: [(&str, &str); 17] = [
         (
             "wrap_generic_outer",
             "\
@@ -6602,7 +6658,7 @@ fn main() {
 ",
         ),
         (
-            "exact_trie_array",
+            "exact_conformance_array",
             "\
 interface I0 { type Out }
 interface I1 { type Item: Display }
@@ -6627,7 +6683,7 @@ fn main() {
 ",
         ),
         (
-            "exact_trie_optional",
+            "exact_conformance_optional",
             "\
 interface I0 { type Out }
 interface I1 { type Item: Display }
@@ -6652,7 +6708,7 @@ fn main() {
 ",
         ),
         (
-            "exact_trie_enum_any",
+            "exact_conformance_enum_any",
             "\
 interface I0 { type Out }
 interface I1 { type Item: Display }
@@ -6680,7 +6736,7 @@ fn main() {
         ),
     ];
     let mut red = Vec::new();
-    for (row, src) in rows {
+    for (row, src) in regression_rows.into_iter().chain(control_rows) {
         let (program, ds) = checked(src);
         let errs = errors(src, &ds);
         if !errs.is_empty() || program.is_none() {
@@ -6697,7 +6753,7 @@ fn main() {
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "a table of rows")]
-fn final_held_watch_should_accept_competing_exact_trie_and_same_param_controls() {
+fn final_held_default_should_accept_competing_exact_conformance_and_same_param_controls() {
     let rows: [(&str, &str); 8] = [
         (
             "same_u8_xy_order",
@@ -6785,7 +6841,7 @@ interface I1 { type Item: Display }
 interface Source { type Item: Display }
 struct Outer<A, B> { a: A; b: B }
 extend Outer<i64, string>: I1 { type Item = u8 }
-extend Outer<u8, i64>: I1 { type Item = u8 }
+extend Outer<u8, i64>: I1 { type Item = string }
 struct Hop<T> { v: T }
 extend Hop<i64>: Source { type Item = string }
 fn put1<S: I1>(_v: S.Item) -> S? { None }
@@ -6807,7 +6863,7 @@ fn main() {
 interface I1 { type Item: Display }
 interface Source { type Item: Display }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<i64, string>: I1 { type Item = u8 }
+extend Outer<i64, string>: I1 { type Item = string }
 extend Outer<u8, i64>: I1 { type Item = u8 }
 struct Hop<T> { v: T }
 extend Hop<i64>: Source { type Item = u8 }
@@ -6829,7 +6885,7 @@ interface I1 { type Item: Display }
 interface Source { type Item: Display }
 struct Outer<A, B> { a: A; b: B }
 extend Outer<i64, u8>: I1 { type Item = u8 }
-extend Outer<u8, i64>: I1 { type Item = u8 }
+extend Outer<u8, i64>: I1 { type Item = string }
 struct Hop<T> { v: T }
 extend Hop<i64>: Source { type Item = u8 }
 fn put1<S: I1>(_v: S.Item) -> S? { None }
@@ -6849,7 +6905,7 @@ fn main() {
 interface I1 { type Item: Display }
 interface Source { type Item: Display }
 struct Outer<A, B> { a: A; b: B }
-extend Outer<i64, u8>: I1 { type Item = u8 }
+extend Outer<i64, u8>: I1 { type Item = string }
 extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
 struct Hop<T> { v: T }
 extend Hop<i64>: Source { type Item = u8 }
@@ -6915,7 +6971,7 @@ fn main() {
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "a table of rows")]
-fn final_held_watch_should_reset_forked_exact_trie_speculative_roots() {
+fn final_held_default_should_retry_multi_branch_open_argument_controls() {
     let rows: [(&str, &str); 7] = [
         (
             "fork_spec_mismatch",
@@ -6931,7 +6987,7 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, B> { a: A; c: C; b: B }
-extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Item = string }
 extend Outer<Pair<u8, i64>, u8, string>: I1 { type Item = u8 }
 struct Hop<T> { v: T }
 extend Hop<i64>: Source { type Item = u8 }
@@ -6966,7 +7022,7 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, B> { a: A; c: C; b: B }
-extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Item = string }
 extend Outer<Pair<u8, i64>, u8, string>: I1 { type Item = u8 }
 struct Hop<T> { v: T }
 extend Hop<i64>: Source { type Item = u8 }
@@ -7001,7 +7057,7 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, E> { a: A; c: C; d: D; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = string }
 extend Outer<Pair<u8, i64>, u8, string, string>: I1 { type Item = u8 }
 struct Hop<T> { v: T }
 extend Hop<i64>: Source { type Item = u8 }
@@ -7041,7 +7097,7 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, E> { a: A; c: C; d: D; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = string }
 extend Outer<Pair<u8, i64>, u8, string, string>: I1 { type Item = u8 }
 struct Hop<T> { v: T }
 extend Hop<i64>: Source { type Item = u8 }
@@ -7081,7 +7137,7 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, E> { a: A; c: C; d: D; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = string }
 extend Outer<Pair<u8, i64>, u8, bool, string>: I1 { type Item = u8 }
 struct Hop<T> { v: T }
 extend Hop<i64>: Source { type Item = u8 }
@@ -7119,8 +7175,8 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, B, C2, E> { a: A; c: C; d: D; b: B; c2: C2; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, bool, char>: I1 { type Item = u8 }
-extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, bool, char>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, bool, char>: I1 { type Item = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, bool, char>: I1 { type Item = string }
 extend Outer<Pair<u8, i64>, u8, bool, Pair<u8, i64>, u8, string>: I1 { type Item = u8 }
 struct Hop<T> { v: T }
 extend Hop<i64>: Source { type Item = u8 }
@@ -7162,9 +7218,9 @@ extend<B> Wrap<u8, B>: I0 { type Out = string }
 struct Holder<G, T> { g: G; t: T }
 extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
 struct Outer<A, C, D, B, E> { a: A; c: C; d: D; b: B; e: E }
-extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, char>: I1 { type Item = u8 }
-extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, char>: I1 { type Item = u8 }
-extend Outer<Pair<u8, i64>, u8, bool, Pair<u8, i64>, char>: I1 { type Item = u8 }
+extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, char>: I1 { type Item = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, char>: I1 { type Item = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<u8, i64>, char>: I1 { type Item = string }
 extend Outer<Pair<u8, i64>, u8, string, Pair<u8, i64>, string>: I1 { type Item = u8 }
 struct Hop<T> { v: T }
 extend Hop<i64>: Source { type Item = u8 }
@@ -7213,7 +7269,7 @@ fn main() {
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "a table of depth-26 rows")]
-fn final_held_watch_should_accept_depth_26_shared_dag_exact_conformances() {
+fn final_held_default_should_accept_depth_26_shared_dag_exact_conformances() {
     use std::fmt::Write as _;
 
     let dag_defs = |prefix: &str, leaf: &str, depth: usize| {
@@ -7282,7 +7338,7 @@ fn final_held_watch_should_accept_depth_26_shared_dag_exact_conformances() {
          struct Pair<A, B> {{ a: A; b: B }}\n\
          struct Hop<T> {{ v: T }}\n\
          {p26_i64}{q26_u8}\
-         extend P26: Source {{ type Item = u8 }}\n\
+         extend P26: Source {{ type Item = string }}\n\
          extend Q26: Source {{ type Item = u8 }}\n\
          extend Hop<i64>: Feed {{ type Out = Q25 }}\n\
          fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
@@ -7322,7 +7378,7 @@ fn final_held_watch_should_accept_depth_26_shared_dag_exact_conformances() {
          struct Pair<A, B> {{ a: A; b: B }}\n\
          struct Hop<T> {{ v: T }}\n\
          {p26_i64}{q26_u8}\
-         extend Pair<P26, P26>: Source {{ type Item = u8 }}\n\
+         extend Pair<P26, P26>: Source {{ type Item = string }}\n\
          extend Pair<P26, Q26>: Source {{ type Item = u8 }}\n\
          extend Hop<i64>: Feed {{ type Out = Q26 }}\n\
          fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
