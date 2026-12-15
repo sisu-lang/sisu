@@ -1840,11 +1840,14 @@ impl<'src> Checker<'src> {
         let deferred_ops = std::mem::take(&mut self.table_state.deferred_ops);
         if !table.is_empty() {
             let written = result.write_back_all(&mut table);
-            for unsettled in written.unsettled {
-                let _reported = self.report_unsettled(unsettled);
+            let mut unsettled = written.unsettled;
+            let drained = table.drain_unsettled_locals();
+            if !drained.is_empty() {
+                unsettled.extend(drained);
+                infer::dedup_unsettled(&mut unsettled);
             }
-            for unsettled in table.drain_unsettled_locals() {
-                let _reported = self.report_unsettled(unsettled);
+            for item in unsettled {
+                let _reported = self.report_unsettled(item);
             }
             self.normalize_table_outputs(&mut table, &mut result, written.has_assoc, shown_from);
             self.flush_open_uses(&table);

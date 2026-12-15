@@ -1,0 +1,114 @@
+// GIVEN functions whose open `[]` or `None` binds through a pattern, call, or method
+// WHEN `sisu check` runs on the file
+// THEN each E0050 points at the earliest source literal with matching help text
+// AND a two-parameter enum with both parameters open reports one E0050
+enum Node<U> {
+    Leaf(U)
+    Empty
+}
+
+enum Pair<U, V> {
+    One(U)
+    Two(V)
+}
+
+fn take_opt<U>(x: U?) {}
+fn id_drop<U>(x: U) {}
+
+fn if_let_empty_array() {
+    let a = []
+    if let x = a[0] {
+        print(1)
+    }
+}
+
+fn while_let_empty_array() {
+    let a = []
+    while let x = a[0] {
+        print(1)
+    }
+}
+
+fn let_else_empty_array() {
+    let a = []
+    let x = a[0] else {
+        return
+    }
+    print(1)
+}
+
+fn pattern_enum_empty_array() {
+    let items = []
+    if let Node.Leaf(u) = items[0] {
+        print(1)
+    }
+}
+
+fn pattern_pair_both_open() {
+    let items = []
+    if let Pair.One(u) = items[0] {
+        print(1)
+    }
+}
+
+fn generic_opt_empty_array() {
+    let items = []
+    take_opt(items[0])
+}
+
+fn generic_earlier_span_union() {
+    id_drop({
+        let items = []
+        items[0]
+    })
+}
+
+fn parenthesized_empty_array() {
+    let items = ([])
+}
+
+fn nested_none_match() {
+    let found = None
+    match found {
+        Some(Some(inner)) => print(1)
+        _ => print(2)
+    }
+}
+
+fn push_none_into_empty_array() {
+    let mut items = []
+    items.push(None)
+}
+
+fn non_local_parenthesized_empty_array() {
+    let _ = ([]) == ([])
+}
+
+fn parenthesized_empty_array_if_let() {
+    let items = ([])
+    if let x = items[0] {
+        print(1)
+    }
+}
+
+fn option_none_nested_match() {
+    let found = Option.None
+    match found {
+        Some(Some(inner)) => print(1)
+        _ => print(2)
+    }
+}
+
+fn parenthesized_none_nested_match() {
+    let found = (None)
+    match found {
+        Some(Some(inner)) => print(1)
+        _ => print(2)
+    }
+}
+
+fn conditional_parenthesized_empty_array() {
+    take_opt((if true { ([]) } else { ([]) })[0])
+}
+
+fn main() {}

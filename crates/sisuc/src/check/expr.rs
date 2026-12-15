@@ -984,11 +984,11 @@ impl Checker<'_> {
             // A member's `None` or an untyped `let`'s `None` is an `Any?`: a join or later use
             // gives its payload.
             Expectation::Member => {
-                let ty = Type::optional(self.table.fresh(Kind::Any, span));
+                let ty = Type::optional(self.table.fresh_literal(Literal::None, span));
                 return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
             }
             Expectation::None if self.open_let_value(span) => {
-                let ty = Type::optional(self.table.fresh(Kind::Any, span));
+                let ty = Type::optional(self.table.fresh_literal(Literal::None, span));
                 return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
             }
             Expectation::Poisoned => return Err(Poisoned::untyped(self.poisoned_context(span))),
@@ -996,7 +996,7 @@ impl Checker<'_> {
                 return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
             }
             Expectation::Required(ty, _) if self.table.is_open_any(ty) => {
-                let ty = Type::optional(self.table.fresh(Kind::Any, span));
+                let ty = Type::optional(self.table.fresh_literal(Literal::None, span));
                 return Ok(tir::Expr::new(tir::ExprKind::None, ty, span));
             }
             Expectation::Required(ty, _) => DiagnosticKind::Mismatch {
