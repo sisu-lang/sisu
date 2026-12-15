@@ -16591,5 +16591,46 @@ struct Bad {}
             .default_applied_bound(applied)
             .expect("closed mixed projections should default to Some");
         assert_eq!(c.resolve_applied_args(defaulted), expected);
+        assert_eq!(c.bound_watch_or_closed(Type::I64, applied), (Type::I64, 2));
     });
+}
+
+#[test]
+fn closed_bound_check_should_allow_conforming_optional_context() {
+    let src = "\
+fn mk<T: Eq>() -> T {
+    panic(\"unused\")
+}
+fn main() {
+    let _x: i64? = mk()
+}
+";
+    let (program, ds) = checked(src);
+    assert!(
+        ds.is_empty(),
+        "conforming `i64?` should unify instead of wrapping: {ds:?}"
+    );
+    let program = program.expect("clean program should lower to TIR");
+    let main = program
+        .functions
+        .iter()
+        .find(|f| f.name == "main")
+        .expect("program should contain main");
+    let has_wrap = main.body.stmts.iter().any(|stmt| {
+        matches!(
+            stmt,
+            tir::Stmt::Let {
+                init: tir::Expr {
+                    kind: tir::ExprKind::Wrap(_),
+                    ..
+                },
+                ..
+            }
+        )
+    });
+    assert!(
+        !has_wrap,
+        "conforming `i64?` should instantiate `mk<i64?>` without wrapping: {:?}",
+        main.body.stmts
+    );
 }
