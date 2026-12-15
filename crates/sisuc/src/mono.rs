@@ -865,9 +865,12 @@ impl Mono {
             .chain(enums)
             .chain(structs)
             .chain(functions)
-            .filter(|&(_, _, n)| n > 0)
             .max_by_key(|&(_, _, n)| n)
             .expect("a program over a generic limit should have an item with a nonzero count");
+        debug_assert!(
+            count > 0,
+            "a program over a generic limit should have an item with a nonzero count"
+        );
         (name.to_string(), at, count)
     }
 
@@ -983,10 +986,10 @@ impl Mono {
         if self.over_limit() {
             return Type::I64;
         }
-        let substituted = if args != TypeArgs::NONE && ty.has_param() {
+        let substituted = if ty.has_param() {
             debug_assert!(
-                self.current_decl.is_some(),
-                "generic substitution should have an active generic declaration"
+                args != TypeArgs::NONE && self.current_decl.is_some(),
+                "generic substitution should have type arguments and an active generic declaration"
             );
             let remaining = self.expansion_limit.saturating_sub(self.expansion);
             let Some((substituted, used)) =
@@ -1028,11 +1031,9 @@ impl Mono {
             return TypeArgs::NONE;
         }
         let slice = list.get();
-        if self.current_decl.is_some() && !slice.is_empty() {
-            self.charge_expansion(slice.len());
-            if self.over_limit() {
-                return TypeArgs::NONE;
-            }
+        self.charge_expansion(slice.len());
+        if self.over_limit() {
+            return TypeArgs::NONE;
         }
         let mut out = Vec::with_capacity(slice.len());
         for &ty in slice {
@@ -1340,11 +1341,9 @@ impl Mono {
     /// Reaches each of the concrete checked types `args`, before the instance that takes them
     /// gets its id, so that the instances inside them get lower ids.
     fn reach(&mut self, args: &[Type]) {
-        if self.current_decl.is_some() && !args.is_empty() {
-            self.charge_expansion(args.len());
-            if self.over_limit() {
-                return;
-            }
+        self.charge_expansion(args.len());
+        if self.over_limit() {
+            return;
         }
         for &ty in args {
             if self.over_limit() {
@@ -5036,6 +5035,30 @@ mod tests {
                 21,
             ),
             (
+                "labeled generic enum",
+                "enum Labeled<T> {\n    One(value: T)\n}\nfn main() {\n    let c: Labeled<i64> = Labeled.One(value: 1)\n    print(c)\n}\n"
+                    .to_string(),
+                "Labeled",
+                12,
+            ),
+            (
+                "long labeled generic enum",
+                format!(
+                    "enum LongLabeled<T> {{\n    One(v{}: T)\n}}\nfn main() {{\n    let c: LongLabeled<i64> = LongLabeled.One(v{}: 1)\n    print(c)\n}}\n",
+                    "a".repeat(255),
+                    "a".repeat(255),
+                ),
+                "LongLabeled",
+                16,
+            ),
+            (
+                "generic conformance method",
+                "interface Showable {\n    fn show_it(self) -> i64\n}\nclass Box<T> {}\nextend<T> Box<T>: Showable {\n    fn show_it(self) -> i64 {\n        let a = 1\n        a + 2\n    }\n}\nfn main() {\n    print(Box<i64>().show_it())\n}\n"
+                    .to_string(),
+                "Box<T>.show_it",
+                13,
+            ),
+            (
                 "generic interpolation",
                 "fn show<T: Display>(x: T) -> string {\n    \"{x} {x}\"\n}\nfn main() {\n    print(show(1))\n}\n"
                     .to_string(),
@@ -6215,5 +6238,68 @@ mod tests {
             red.len(),
             red.join("\n")
         );
+    }
+
+    #[test]
+    fn mono_should_attribute_walk_arrays_only_to_generic_nominal_types() {
+        let zero_arrays = Limits {
+            instances: INSTANCE_LIMIT,
+            arrays: 0,
+            expansion: EXPANSION_LIMIT,
+        };
+        // Non-generic nominal types walked by `dbg` must stay exempt from generic array limits.
+        for (row, src) in [
+            (
+                "non-generic class",
+                "class PlainClass {\n    a: [i64]\n}\nfn main() {\n    let x = PlainClass(a: [1])\n    dbg(x)\n}\n",
+            ),
+            (
+                "non-generic enum",
+                "enum PlainEnum {\n    A([i64])\n}\nfn main() {\n    let x = PlainEnum.A([1])\n    dbg(x)\n}\n",
+            ),
+            (
+                "non-generic struct",
+                "struct PlainStruct {\n    a: [i64]\n}\nfn main() {\n    let x = PlainStruct(a: [1])\n    dbg(x)\n}\n",
+            ),
+        ] {
+            let mut mono = mono_with_limits(src, zero_arrays);
+            mono.expand();
+            assert_eq!(mono.array_types, 0, "{row}");
+            assert_eq!(mono.limit_hit(), None, "{row}");
+            assert!(mono_with_limits(src, zero_arrays).run().is_ok(), "{row}");
+        }
+
+        // Each inner generic sits inside an outer generic of a different nominal kind.
+        // Removing any arm's `args != TypeArgs::NONE` guard shifts blame to the outer item.
+        for (row, src, expected_owner) in [
+            (
+                "generic class inside generic enum",
+                "class GenClass<T> {\n    a: [T]\n}\nenum OuterForClass<T> {\n    Wrap(GenClass<T>)\n}\nfn main() {\n    let x: OuterForClass<i64>? = None\n    dbg(x)\n}\n",
+                "GenClass",
+            ),
+            (
+                "generic struct inside generic enum",
+                "struct GenStruct<T> {\n    a: [T]\n}\nenum OuterForStruct<T> {\n    Wrap(GenStruct<T>)\n}\nfn main() {\n    let x: OuterForStruct<i64>? = None\n    dbg(x)\n}\n",
+                "GenStruct",
+            ),
+            (
+                "generic enum inside generic class",
+                "enum GenEnum<T> {\n    Wrap([T])\n}\nclass OuterForEnum<T> {\n    inner: GenEnum<T>\n}\nfn main() {\n    let x: OuterForEnum<i64>? = None\n    dbg(x)\n}\n",
+                "GenEnum",
+            ),
+        ] {
+            let mut mono = mono_with_limits(src, zero_arrays);
+            mono.expand();
+            assert_eq!(mono.limit_hit(), Some(InstanceLimit::ArrayTypes), "{row}");
+            assert_eq!(mono.busiest_arrays().0, expected_owner, "{row}");
+            let Err(found) = mono_with_limits(src, zero_arrays).run() else {
+                panic!("{row}: should fail under array limit 0");
+            };
+            assert_eq!(
+                found.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+                [crate::diagnostic::Code::TooManyInstances],
+                "{row}"
+            );
+        }
     }
 }
