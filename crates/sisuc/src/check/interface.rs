@@ -290,14 +290,8 @@ pub(super) struct AppliedBound {
 }
 
 impl AppliedBound {
-    pub(super) fn arg_len(self) -> usize {
+    fn arg_len(self) -> usize {
         self.args.get().len()
-    }
-
-    #[cfg(test)]
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub(super) fn holds_infer(self) -> bool {
-        self.args.holds_infer()
     }
 }
 
@@ -3055,11 +3049,15 @@ impl Checker<'_> {
 
     fn resolve_applied_arg(&self, arg: Type) -> Type {
         let arg = self.table.resolve(arg);
-        if arg.has_assoc() {
-            self.normalize_for_deferred(arg).unwrap_or(arg)
-        } else {
-            arg
+        if !arg.has_assoc() {
+            return arg;
         }
+        let normalized = if arg.holds_infer() {
+            self.normalize_open(arg)
+        } else {
+            self.normalize(arg)
+        };
+        normalized.unwrap_or(arg)
     }
 
     fn resolve_applied_type_args(&self, args: TypeArgs) -> TypeArgs {
@@ -3206,7 +3204,7 @@ impl Checker<'_> {
     ) -> bool {
         #[cfg(test)]
         BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + 1);
-        let on = self.normalize_concrete(self.table.resolve(on));
+        let on = self.resolved(on);
         if on.holds_infer() || self.first_open_applied_arg(bound, arg_cursor).is_some() {
             return false;
         }

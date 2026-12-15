@@ -4346,10 +4346,6 @@ impl Checker<'_> {
     ) -> bool {
         let on = self.resolve_open_wait_type(on);
         let applied = self.apply_bound(bound, bound_with);
-        #[cfg(test)]
-        if applied.holds_infer() {
-            OPEN_WAIT_STEPS.set(OPEN_WAIT_STEPS.get() + applied.arg_len());
-        }
         if on.holds_infer() || self.applied_bound_has_local_arg(applied) {
             waits.push(OpenWait {
                 on,

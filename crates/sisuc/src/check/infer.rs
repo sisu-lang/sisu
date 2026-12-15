@@ -5941,7 +5941,7 @@ impl Checker<'_> {
             self.keep_snapshot(snapshot);
             return;
         }
-        let ty = self.normalize_concrete(self.table.resolve(on));
+        let ty = self.resolved(on);
         let need = need_method.map(|method| self.block_need(method.as_str(), ty));
         // A bound that fails is reported here; the call keeps its type.
         let _ = self.check_applied_bound(at, ty, bound, need, implied);

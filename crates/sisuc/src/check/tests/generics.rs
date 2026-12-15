@@ -16177,6 +16177,10 @@ fn lines_indexed(k: usize, f: impl Fn(usize) -> String) -> String {
     out
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per deferred bound scaling shape"
+)]
 fn deferred_open_bounds_src(shape: &str, k: usize) -> String {
     match shape {
         "make_settled" => {
@@ -16274,12 +16278,26 @@ fn deferred_open_bounds_src(shape: &str, k: usize) -> String {
                  fn main() {{\n    let one: i64 = 1\n{lets}    require(A(), {args})\n{settles}}}\n"
             )
         }
+        "check_early_mut_places" => {
+            let tbounds = join_indexed(k, |i| format!("T{i}: Has<i64>"));
+            let params = join_indexed(k, |i| format!("mut x{i}: T{i}?"));
+            let resets = lines_indexed(k, |i| format!("    x{i} = None"));
+            let lets = lines_indexed(k, |i| format!("    let mut a{i} = None"));
+            let args = join_indexed(k, |i| format!("mut a{i}"));
+            let settles = lines_indexed(k, |i| format!("    let _k{i}: A? = a{i}"));
+            format!(
+                "interface Has<X> {{}}\nstruct A: Has<i64> {{}}\n\
+                 fn need<{tbounds}>({params}) {{\n{resets}}}\n\
+                 fn main() {{\n{lets}    need({args})\n{settles}}}\n"
+            )
+        }
         other => panic!("unknown deferred open bounds shape: {other}"),
     }
 }
 
 #[test]
 fn deferred_open_bounds_should_scale_linearly() {
+    use crate::check::generic::EXAMINED;
     use crate::check::infer::VISITS;
     use crate::check::interface::BOUND_OBLIGATION_STEPS;
 
@@ -16290,6 +16308,7 @@ fn deferred_open_bounds_should_scale_linearly() {
         "extend_touch",
         "cross_param",
         "wide_single_bound",
+        "check_early_mut_places",
     ] {
         let mut visits = Vec::new();
         let mut open_waits = Vec::new();
@@ -16298,10 +16317,18 @@ fn deferred_open_bounds_should_scale_linearly() {
             BOUND_OBLIGATION_STEPS.set(0);
             VISITS.set(0);
             OPEN_WAIT_STEPS.set(0);
+            EXAMINED.set(0);
             let (_, ds) = checked(&src);
             assert!(ds.is_empty(), "{shape} k={k}: {ds:?}");
             let steps = BOUND_OBLIGATION_STEPS.get();
             assert!(steps > 0, "{shape} k={k}: expected positive steps");
+            if shape == "check_early_mut_places" {
+                assert!(
+                    EXAMINED.get() >= k,
+                    "{shape} k={k}: expected check_early to examine at least {k} bounds, got {}",
+                    EXAMINED.get()
+                );
+            }
             if matches!(k, 16 | 32 | 48) {
                 visits.push(VISITS.get());
                 open_waits.push(OPEN_WAIT_STEPS.get());
@@ -16331,7 +16358,7 @@ fn deferred_open_bounds_should_scale_linearly() {
     reason = "one row per deferred bound semantic case"
 )]
 fn applied_bound_should_preserve_semantics_across_deferred_paths() {
-    let rows: [AssocNeedleRow; 26] = [
+    let rows: [AssocNeedleRow; 27] = [
         (
             "outer type parameter passed into deferred bound conforms",
             "interface Has<X> {}\nfn require<T: Has<X>, X>(_t: T?, _x: X) {}\nstruct Wrap<U>: Has<U> {}\nfn make<U>(x: U) {\n    let t = None\n    require(t, x)\n    let _k: Wrap<U>? = t\n}\nfn main() {\n    make(1)\n}",
@@ -16408,14 +16435,22 @@ fn applied_bound_should_preserve_semantics_across_deferred_paths() {
             &[(Code::NotConform, "TwoItem(a: t, b: None)")],
         ),
         (
-            "rejected early binding skips dependent bound without panicking",
-            "interface Base {}\ninterface Needs<X> {}\nstruct Bad {}\nstruct A {}\nfn f<T: Base, U: Needs<T>>(_t: T, _u: U) {}\nfn main() {\n    f(Bad(), A())\n}",
-            &[(Code::NotConform, "Bad()")],
+            "rejected early binding on mut places skips dependent bound without panicking",
+            "interface Has<X> {}\ninterface Dep<X> {}\nstruct Bad {}\nstruct A {}\nfn need<T: Has<i64>, U: Dep<T>>(mut t: T?, mut u: U?) {\n    t = None\n    u = None\n}\nfn main() {\n    let mut t = Some(Bad())\n    let mut u = Some(A())\n    need(mut t, mut u)\n}",
+            &[(Code::NotConform, "t, mut u")],
         ),
         (
-            "failed generic call defaults open Int before applying bound",
-            "interface Has<X> {}\nstruct Bad {}\nfn f<T: Has<N>, N>(_t: T, _n: N, _s: string) {}\nfn main() {\n    let n = 1\n    f(Bad(), n, 99)\n}",
-            &[(Code::NotConform, "Bad()"), (Code::Mismatch, "99")],
+            "failed generic call defaults open Int to i64 and reports E0154 against Has<u8>",
+            "interface Has<X> {}\nstruct A: Has<u8> {}\nfn f<T: Has<N>, N, P>(_t: T, _n: N, _p: P, _q: P) {}\nfn main() {\n    let n = 1\n    f(A(), n, true, \"z\")\n    let _later: u8 = n\n}",
+            &[
+                (Code::Mismatch, "f(A(), n, true, \"z\")"),
+                (Code::NotConform, "A()"),
+            ],
+        ),
+        (
+            "failed generic call defaults open Int to i64 and satisfies Has<i64> control",
+            "interface Has<X> {}\nstruct A: Has<i64> {}\nfn f<T: Has<N>, N, P>(_t: T, _n: N, _p: P, _q: P) {}\nfn main() {\n    let n = 1\n    f(A(), n, true, \"z\")\n    let _later: u8 = n\n}",
+            &[(Code::Mismatch, "f(A(), n, true, \"z\")")],
         ),
         (
             "obsolete closed-form bound obligation is skipped after open form settles",
@@ -16428,9 +16463,9 @@ fn applied_bound_should_preserve_semantics_across_deferred_paths() {
             &[(Code::Mismatch, "[ep()")],
         ),
         (
-            "open_wrap_if_needed rejects candidate with broken parameterized candidate bound",
-            "interface Has<X> {}\nstruct A: Has<i64> {}\nstruct P2<X, Y> { a: X; b: Y }\nfn f3<T: Has<U>, U>(t: T, u: U) -> P2<[T], [U]> { P2(a: [t], b: [u]) }\nfn ep<X, Y>() -> P2<[X?], [Y?]> { P2(a: [], b: []) }\nfn main() {\n    let _w = [Some(ep()), Some(f3(A(), 3)), Some(P2<[A?], [u8?]>(a: [], b: []))]\n}",
-            &[(Code::Mismatch, "[Some(ep())")],
+            "open_wrap_if_needed rejects candidate with broken open-wait candidate bound",
+            "interface Tag {}\nstruct Good: Tag {}\ninterface Iface<T: Tag> { fn ping(self) -> i64 }\nstruct P2<X, Y> { a: X; b: Y }\ntype OptAny<T> = P2<[T], [any Iface<T>]>?\nfn ep<X, Y>() -> P2<[X?], [Y]>? { None }\nfn main() {\n    let _w = [ep(), OptAny.Some(P2(a: [Good()], b: [])), Some(P2(a: [Some(Good())], b: []))]\n}",
+            &[(Code::Mismatch, "[ep()")],
         ),
         (
             "wide bound with closed subject settles args in forward order and conforms",
