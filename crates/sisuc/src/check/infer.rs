@@ -2620,9 +2620,11 @@ impl Table {
             let mut seen = FxHashSet::default();
             for ty in std::iter::once(target).chain(args.get().iter().copied()) {
                 for root in self.open_roots_in(ty, &mut seen) {
-                    if self.is_open_int(root) {
-                        used_default_roots.push(root);
-                    }
+                    debug_assert!(
+                        self.is_open_int(root),
+                        "defaulted target and args hold no open variables, so every open root should be an int"
+                    );
+                    used_default_roots.push(root);
                 }
             }
             return Some((k, TypeArgs::NONE));
@@ -2721,17 +2723,6 @@ impl Table {
                         && (p_args.get().iter().zip(g_args.get()))
                             .all(|(&p, &g)| self.match_defaulting_type(p, g, state))
                 }
-                TypeKind::Assoc(p_base, p_iface, p_args, p_k) => {
-                    let TypeKind::Assoc(g_base, g_iface, g_args, g_k) = got.kind() else {
-                        return false;
-                    };
-                    p_iface == g_iface
-                        && p_k == g_k
-                        && p_args.get().len() == g_args.get().len()
-                        && self.match_defaulting_type(p_base, g_base, state)
-                        && (p_args.get().iter().zip(g_args.get()))
-                            .all(|(&p, &g)| self.match_defaulting_type(p, g, state))
-                }
                 TypeKind::I64
                 | TypeKind::U8
                 | TypeKind::F64
@@ -2740,6 +2731,7 @@ impl Table {
                 | TypeKind::String
                 | TypeKind::Unit
                 | TypeKind::Never
+                | TypeKind::Assoc(..)
                 | TypeKind::Param(..)
                 | TypeKind::Infer(_) => pat == got,
             }
@@ -12069,5 +12061,568 @@ mod tests {
         table.poison_any_in(outer, &mut seen, &mut newly);
         assert_eq!(newly, vec![r_any2]);
         assert!(table.reported_open(any2));
+    }
+
+    #[test]
+    fn find_open_any_should_distinguish_live_poisoned_and_reported_roots() {
+        let mut table = Table::default();
+        let live = table.fresh(Kind::Any, at(1));
+        let poisoned = table.fresh(Kind::Any, at(2));
+        let reported = table.fresh(Kind::Any, at(3));
+        let int_var = table.fresh(Kind::Int, at(4));
+        let live_root = table.open_roots(live)[0];
+
+        table.poison_any(poisoned);
+        table.mark_reported(reported);
+
+        assert!(table.holds_open_any(live));
+        assert_eq!(table.first_unreported_any(live), Some(live_root));
+
+        assert!(table.holds_open_any(poisoned));
+        assert_eq!(table.first_unreported_any(poisoned), None);
+
+        assert!(table.holds_open_any(reported));
+        assert_eq!(table.first_unreported_any(reported), None);
+
+        assert!(!table.holds_open_any(int_var));
+        assert_eq!(table.first_unreported_any(int_var), None);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks every defaulting pattern branch in one table setup"
+    )]
+    fn normalize_open_defaulting_should_match_and_reject_conformance_patterns() {
+        let mut table = Table::default();
+        let mut all = tir::Conformances::default();
+        let loops = RefCell::new(FxHashMap::default());
+        let s_box = tir::StructId(0);
+        let s_wrap = tir::StructId(1);
+        let s_pair = tir::StructId(2);
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let box_of = |t| Type::intern(TypeKind::Struct(s_box, TypeArgs::intern(&[t])));
+        let box_two = |a, b| Type::intern(TypeKind::Struct(s_box, TypeArgs::intern(&[a, b])));
+        let wrap_of = |a, b| Type::intern(TypeKind::Struct(s_wrap, TypeArgs::intern(&[a, b])));
+        let pair_of = |a, b| Type::intern(TypeKind::Struct(s_pair, TypeArgs::intern(&[a, b])));
+        let assoc = |base, iface, args| Type::intern(TypeKind::Assoc(base, iface, args, 0));
+
+        let int_a = table.fresh(Kind::Int, at(1));
+        let int_b = table.fresh(Kind::Int, at(2));
+        let any_a = table.fresh(Kind::Any, at(3));
+        let r_int_a = table.open_roots(int_a)[0];
+
+        // Non-nominal target returns None from `find_defaulting`.
+        let iface_exact = tir::InterfaceId(0);
+        let mut used = Vec::new();
+        assert_eq!(
+            table.find_defaulting(&all, iface_exact, Type::I64, TypeArgs::NONE, &mut used),
+            None
+        );
+        assert_eq!(used, Vec::<u32>::new());
+
+        // Exact conformance skips open `Any` in either target or interface arguments.
+        all.add(
+            iface_exact,
+            tir::Conformance {
+                type_params: 0,
+                target: box_of(Type::I64),
+                args: TypeArgs::intern(&[Type::I64]),
+                methods: Vec::new(),
+                assoc: vec![Some(Type::U8)],
+                bounds: Vec::new(),
+            },
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(box_of(any_a), iface_exact, TypeArgs::intern(&[int_a]))
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(box_of(int_a), iface_exact, TypeArgs::intern(&[any_a]))
+            ),
+            None
+        );
+
+        // Generic conformance checks interface argument count, argument elements, and bound params.
+        let iface_args = tir::InterfaceId(1);
+        all.add(
+            iface_args,
+            tir::Conformance {
+                type_params: 1,
+                target: box_of(p0),
+                args: TypeArgs::intern(&[Type::I64]),
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(box_of(int_a), iface_args, TypeArgs::NONE)
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(box_of(int_a), iface_args, TypeArgs::intern(&[Type::U8]))
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(box_of(int_a), iface_args, TypeArgs::intern(&[any_a]))
+            ),
+            None
+        );
+
+        let iface_unused = tir::InterfaceId(2);
+        all.add(
+            iface_unused,
+            tir::Conformance {
+                type_params: 2,
+                target: box_of(p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(box_of(int_a), iface_unused, TypeArgs::NONE)
+            ),
+            None
+        );
+
+        // Array and optional patterns match open ints and reject mismatched kinds or elements.
+        let iface_arr = tir::InterfaceId(3);
+        all.add(
+            iface_arr,
+            tir::Conformance {
+                type_params: 1,
+                target: wrap_of(Type::array(Type::I64), p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        let (norm, used) = table
+            .normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::array(int_a), Type::U8),
+                    iface_arr,
+                    TypeArgs::NONE,
+                ),
+            )
+            .expect("array pattern should match open int element");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_int_a]);
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::optional(int_a), Type::U8),
+                    iface_arr,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::array(any_a), Type::U8),
+                    iface_arr,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+
+        let iface_opt = tir::InterfaceId(4);
+        all.add(
+            iface_opt,
+            tir::Conformance {
+                type_params: 1,
+                target: wrap_of(Type::optional(Type::I64), p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        let (norm, used) = table
+            .normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::optional(int_a), Type::U8),
+                    iface_opt,
+                    TypeArgs::NONE,
+                ),
+            )
+            .expect("optional pattern should match open int payload");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_int_a]);
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::optional(any_a), Type::U8),
+                    iface_opt,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::array(int_a), Type::U8),
+                    iface_opt,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+
+        // Nominal patterns reject non-nominal, wrong-head, and wrong-arity arguments.
+        let iface_nom = tir::InterfaceId(5);
+        all.add(
+            iface_nom,
+            tir::Conformance {
+                type_params: 1,
+                target: wrap_of(box_of(Type::I64), p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(Type::array(int_a), Type::U8),
+                    iface_nom,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(pair_of(int_a, int_b), Type::U8),
+                    iface_nom,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(
+                    wrap_of(box_two(int_a, int_b), Type::U8),
+                    iface_nom,
+                    TypeArgs::NONE
+                )
+            ),
+            None
+        );
+
+        // Scalar patterns reject open `Any`, open `Int` on non-`i64`, and nominal types holding
+        // open variables.
+        let iface_i64 = tir::InterfaceId(6);
+        all.add(
+            iface_i64,
+            tir::Conformance {
+                type_params: 1,
+                target: wrap_of(Type::I64, p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(wrap_of(any_a, Type::U8), iface_i64, TypeArgs::NONE)
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(wrap_of(box_of(int_a), Type::U8), iface_i64, TypeArgs::NONE)
+            ),
+            None
+        );
+
+        let iface_u8 = tir::InterfaceId(7);
+        all.add(
+            iface_u8,
+            tir::Conformance {
+                type_params: 1,
+                target: wrap_of(Type::U8, p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(wrap_of(int_a, Type::U8), iface_u8, TypeArgs::NONE)
+            ),
+            None
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks every repeated-parameter matching branch on Pair<T, T>"
+    )]
+    fn normalize_open_defaulting_should_match_and_reject_repeated_type_params() {
+        let mut table = Table::default();
+        let mut all = tir::Conformances::default();
+        let loops = RefCell::new(FxHashMap::default());
+        let iface_pair = tir::InterfaceId(0);
+        let iface_a = tir::InterfaceId(1);
+        let iface_b = tir::InterfaceId(2);
+        let s_box = tir::StructId(0);
+        let s_other = tir::StructId(1);
+        let s_pair = tir::StructId(2);
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let box_of = |t| Type::intern(TypeKind::Struct(s_box, TypeArgs::intern(&[t])));
+        let box_two = |a, b| Type::intern(TypeKind::Struct(s_box, TypeArgs::intern(&[a, b])));
+        let other_of = |t| Type::intern(TypeKind::Struct(s_other, TypeArgs::intern(&[t])));
+        let pair_of = |a, b| Type::intern(TypeKind::Struct(s_pair, TypeArgs::intern(&[a, b])));
+        let pair_item = |a, b| {
+            Type::intern(TypeKind::Assoc(
+                pair_of(a, b),
+                iface_pair,
+                TypeArgs::NONE,
+                0,
+            ))
+        };
+
+        all.add(
+            iface_pair,
+            tir::Conformance {
+                type_params: 1,
+                target: pair_of(p0, p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(Type::U8)],
+                bounds: Vec::new(),
+            },
+        );
+
+        let int_a = table.fresh(Kind::Int, at(1));
+        let int_b = table.fresh(Kind::Int, at(2));
+        let any_a = table.fresh(Kind::Any, at(3));
+        let r_a = table.open_roots(int_a)[0];
+        let r_b = table.open_roots(int_b)[0];
+
+        // Nested equal child (`a == b`) matches while sibling open ints default.
+        let (norm, used) = table
+            .normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(pair_of(Type::I64, int_a), pair_of(Type::I64, int_b)),
+            )
+            .expect("nested equal children should match");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_a, r_b]);
+
+        // Concrete child mismatch (`!a.holds_infer() && !b.holds_infer()`) rejects.
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(pair_of(Type::U8, int_a), pair_of(Type::BOOL, int_b)),
+            ),
+            None
+        );
+
+        // `(Infer(int), i64)` and `(i64, Infer(int))` default the int root; `Any` rejects.
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, pair_item(int_a, Type::I64))
+            .expect("open int should match i64");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_a]);
+
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, pair_item(Type::I64, int_b))
+            .expect("i64 should match open int");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_b]);
+
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(any_a, Type::I64)),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(int_a, any_a)),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(any_a, int_a)),
+            None
+        );
+
+        // Array and optional wrappers recurse through `types_match_defaulting`.
+        let (norm, used) = table
+            .normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(Type::array(int_a), Type::array(Type::I64)),
+            )
+            .expect("matching arrays should default open int");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_a]);
+
+        let (norm, used) = table
+            .normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(Type::optional(int_a), Type::optional(Type::I64)),
+            )
+            .expect("matching optionals should default open int");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_a]);
+
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(Type::array(int_a), Type::optional(Type::I64)),
+            ),
+            None
+        );
+
+        // Nominal mismatches reject non-nominal, wrong-head, and wrong-arity peers.
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_item(box_of(int_a), Type::I64)),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(box_of(int_a), other_of(int_a)),
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(box_of(int_a), box_two(int_a, int_b)),
+            ),
+            None
+        );
+
+        // Param-rooted `Assoc` pairs match when interface, slot, base, and args match.
+        let assoc_ty = |base, iface, args, k| Type::intern(TypeKind::Assoc(base, iface, args, k));
+        let base_open = pair_of(p0, int_a);
+        let base_i64 = pair_of(p0, Type::I64);
+        let base_u8 = pair_of(p0, Type::U8);
+        let a_open = assoc_ty(base_open, iface_a, TypeArgs::intern(&[int_b]), 0);
+        let a_i64 = assoc_ty(base_i64, iface_a, TypeArgs::intern(&[Type::I64]), 0);
+        let (norm, used) = table
+            .normalize_open_defaulting(&all, &loops, pair_item(a_open, a_i64))
+            .expect("matching assoc types should default base and arg ints");
+        assert_eq!(norm, Type::U8);
+        assert_eq!(used, vec![r_a, r_b]);
+
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(
+                    a_open,
+                    assoc_ty(base_i64, iface_b, TypeArgs::intern(&[Type::I64]), 0)
+                ),
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(
+                    a_open,
+                    assoc_ty(base_i64, iface_a, TypeArgs::intern(&[Type::I64]), 1)
+                ),
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(a_open, assoc_ty(base_i64, iface_a, TypeArgs::NONE, 0)),
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(
+                    a_open,
+                    assoc_ty(base_u8, iface_a, TypeArgs::intern(&[Type::I64]), 0)
+                ),
+            ),
+            None
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_item(
+                    a_open,
+                    assoc_ty(base_i64, iface_a, TypeArgs::intern(&[Type::U8]), 0)
+                ),
+            ),
+            None
+        );
     }
 }

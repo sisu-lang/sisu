@@ -1140,9 +1140,9 @@ impl Checker<'_> {
         let mut poison_seen: FxHashSet<Type> = FxHashSet::default();
         let mut newly_poisoned: Vec<u32> = Vec::new();
         while let Some(idx) = drop_queue.pop_front() {
-            let Some(held) = held_slots[idx].take() else {
-                continue;
-            };
+            let held = held_slots[idx]
+                .take()
+                .expect("queued drop slot should be live");
             #[cfg(test)]
             HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
             self.record_dropped_held(held.at);
@@ -1152,9 +1152,9 @@ impl Checker<'_> {
                 while let Some(root) = newly_poisoned.pop() {
                     if let Some(waiters) = any_waiters.remove(&root) {
                         for waiter_idx in waiters {
-                            let Some(waiter) = held_slots[waiter_idx].as_ref() else {
-                                continue;
-                            };
+                            let waiter = held_slots[waiter_idx]
+                                .as_ref()
+                                .expect("waiting slot in drop_failed should be live");
                             #[cfg(test)]
                             HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
                             let resolved = self.table.resolve(waiter.want);
@@ -1216,9 +1216,9 @@ impl Checker<'_> {
                 }
                 FinalClass::Wait => {
                     let roots = cached_open_roots(&self.table, &mut roots_cache, resolved);
-                    if let Some(root) = pick_watch_root_from(&self.table, roots) {
-                        held_watch.entry(root).or_default().push(idx);
-                    }
+                    let root = pick_watch_root_from(&self.table, roots)
+                        .expect("waiting held target should have an open root");
+                    held_watch.entry(root).or_default().push(idx);
                     initial_held.push((idx, held.want, held.at));
                 }
             }
@@ -1299,19 +1299,21 @@ impl Checker<'_> {
                     let resolved = self.resolve_held_want(held.at, current, &held.value);
                     held.want = resolved;
                     if resolved.holds_infer() {
-                        if let Some(root) = pick_held_watch_root(&self.table, resolved) {
-                            held_watch.entry(root).or_default().push(idx);
-                        }
-                        if !self.table.holds_open_any(resolved) {
-                            let watched = self.register_held_producer(idx, held, &mut kahn);
-                            kahn.repromote(
-                                FallbackId::Held(idx),
-                                resolved,
-                                watched,
-                                held.at,
-                                &self.table,
-                            );
-                        }
+                        debug_assert!(
+                            !self.table.holds_open_any(resolved),
+                            "non-assoc ready held target should never gain an open Any root"
+                        );
+                        let root = pick_held_watch_root(&self.table, resolved)
+                            .expect("open held target should have a watch root");
+                        held_watch.entry(root).or_default().push(idx);
+                        let watched = self.register_held_producer(idx, held, &mut kahn);
+                        kahn.repromote(
+                            FallbackId::Held(idx),
+                            resolved,
+                            watched,
+                            held.at,
+                            &self.table,
+                        );
                     } else {
                         self.settle_held_slot(idx, &mut held_slots, ok, placed, &mut kahn);
                     }
@@ -1411,49 +1413,32 @@ impl Checker<'_> {
                             );
                             continue;
                         }
-                        let bound = self.commit_default_int_roots(&used_default_roots);
+                        let _ = self.commit_default_int_roots(&used_default_roots);
                         let after = self.table.resolve(held.want);
-                        let normal = if after.has_assoc() {
-                            super::assoc::normalize_unify_with(
-                                &self.conformances,
-                                &self.loops,
-                                after,
-                            )
-                        } else {
-                            Some(after)
-                        };
+                        debug_assert!(
+                            after.has_assoc(),
+                            "defaulting roots cannot remove an associated type before normalization"
+                        );
+                        let normal = super::assoc::normalize_unify_with(
+                            &self.conformances,
+                            &self.loops,
+                            after,
+                        );
                         match normal {
-                            None if !after.holds_infer() => {
-                                self.drop_held_slot(idx, &mut held_slots, &mut kahn);
-                            }
                             Some(want) if self.table.open_assoc_to_watch(want).is_none() => {
                                 held.want = want;
                                 self.settle_held_slot(idx, &mut held_slots, ok, placed, &mut kahn);
                             }
+                            None if !after.holds_infer() => {
+                                self.drop_held_slot(idx, &mut held_slots, &mut kahn);
+                            }
                             other => {
                                 let want = other.unwrap_or(after);
                                 held.want = want;
-                                if !bound && want == resolved {
-                                    for root in self.table.open_roots(want) {
-                                        held_watch.entry(root).or_default().push(idx);
-                                    }
-                                    kahn.suspend(FallbackId::Held(idx), &self.table);
-                                } else {
-                                    if let Some(root) = pick_held_watch_root(&self.table, want) {
-                                        held_watch.entry(root).or_default().push(idx);
-                                    }
-                                    if !self.table.holds_open_any(want) {
-                                        let watched =
-                                            self.register_held_producer(idx, held, &mut kahn);
-                                        kahn.repromote(
-                                            FallbackId::Held(idx),
-                                            want,
-                                            watched,
-                                            held.at,
-                                            &self.table,
-                                        );
-                                    }
+                                for root in self.table.open_roots(want) {
+                                    held_watch.entry(root).or_default().push(idx);
                                 }
+                                kahn.suspend(FallbackId::Held(idx), &self.table);
                             }
                         }
                         self.drain_final_events(
@@ -5422,5 +5407,301 @@ mod tests {
             4,
             Box::new(|d| measure_src(&exact_conformance_shared_dag_src(d, true))),
         );
+    }
+
+    #[test]
+    fn drop_failed_held_final_should_advance_waiter_across_multiple_open_any_roots() {
+        // One poisoned root advances the waiter to its second open `Any` root and keeps it live.
+        with_params("fn dup() {}\nfn dup() {}\n", "", |c, _| {
+            let s_pair = StructId(0);
+            let s_only = StructId(1);
+            let iface = InterfaceId(10);
+            let a = c.table.fresh(Kind::Any, at(1));
+            let b = c.table.fresh(Kind::Any, at(2));
+            let out = c.table.fresh(Kind::Any, at(3));
+            let x = c.table.fresh(Kind::Int, at(4));
+            let pair_ab = Type::intern(TypeKind::Struct(s_pair, TypeArgs::intern(&[a, b])));
+            let target_only = Type::intern(TypeKind::Assoc(
+                Type::intern(TypeKind::Struct(s_only, TypeArgs::intern(&[x]))),
+                iface,
+                TypeArgs::NONE,
+                0,
+            ));
+
+            c.table.hold(at(10), pair_ab, Ok(local(out, 10)));
+            // `find_open_any` visits the second field first, so poisoning `b` advances to `a`.
+            c.table.hold(at(20), target_only, Ok(local(b, 20)));
+
+            let mut placed = FxHashMap::default();
+            c.settle_final_held_in(false, &mut placed);
+
+            assert_eq!(c.table.held_len(), 1);
+            assert!(!c.table.reported_open(a));
+            assert!(c.table.reported_open(b));
+            assert!(!c.table.reported_open(out));
+            drop(c.table.drain_held());
+        });
+
+        // Poisoning both open `Any` roots drops the waiter and poisons its carried value.
+        with_params("fn dup() {}\nfn dup() {}\n", "", |c, _| {
+            let s_pair = StructId(0);
+            let s_only = StructId(1);
+            let iface = InterfaceId(10);
+            let a = c.table.fresh(Kind::Any, at(1));
+            let b = c.table.fresh(Kind::Any, at(2));
+            let out = c.table.fresh(Kind::Any, at(3));
+            let x = c.table.fresh(Kind::Int, at(4));
+            let pair_ab = Type::intern(TypeKind::Struct(s_pair, TypeArgs::intern(&[a, b])));
+            let target_only = Type::intern(TypeKind::Assoc(
+                Type::intern(TypeKind::Struct(s_only, TypeArgs::intern(&[x]))),
+                iface,
+                TypeArgs::NONE,
+                0,
+            ));
+
+            c.table.hold(at(10), pair_ab, Ok(local(out, 10)));
+            c.table.hold(at(20), target_only, Ok(local(b, 20)));
+            c.table.hold(at(30), target_only, Ok(local(a, 30)));
+
+            let mut placed = FxHashMap::default();
+            c.settle_final_held_in(false, &mut placed);
+
+            assert!(c.table.held_empty());
+            assert!(c.table.reported_open(a));
+            assert!(c.table.reported_open(b));
+            assert!(c.table.reported_open(out));
+        });
+    }
+
+    #[test]
+    fn drop_held_slot_should_drop_err_value_when_target_becomes_unnormalizable() {
+        with_params("fn dup() {}\nfn dup() {}\n", "", |c, _| {
+            let s_box = StructId(0);
+            let iface = InterfaceId(10);
+            let x = c.table.fresh(Kind::Any, at(1));
+            let target_assoc = Type::intern(TypeKind::Assoc(
+                Type::intern(TypeKind::Struct(s_box, TypeArgs::intern(&[x]))),
+                iface,
+                TypeArgs::NONE,
+                0,
+            ));
+
+            let poisoned = Poisoned::untyped(c.proof(at(20)));
+            c.table.hold(at(10), Type::U8, Ok(local(x, 10)));
+            c.table.hold(at(20), target_assoc, Err(poisoned));
+
+            let mut placed = FxHashMap::default();
+            c.settle_final_held_in(true, &mut placed);
+
+            assert_eq!(c.table.resolve(x), Type::U8);
+            assert_eq!(
+                placed.get(&at(10)).map(|e| c.table.resolve(e.ty)),
+                Some(Type::U8)
+            );
+            assert!(!placed.contains_key(&at(20)));
+            assert!(c.table.held_empty());
+        });
+    }
+
+    #[test]
+    fn non_assoc_ready_should_skip_slot_already_settled_on_earlier_wakeup() {
+        with_params("", "", |c, _| {
+            let s_pair = StructId(0);
+            let s_wrap = StructId(1);
+            let iface = InterfaceId(10);
+            let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+            let pair_of = |a, b| Type::intern(TypeKind::Struct(s_pair, TypeArgs::intern(&[a, b])));
+            let wrap_of = |t| Type::intern(TypeKind::Struct(s_wrap, TypeArgs::intern(&[t])));
+
+            c.conformances.add(
+                iface,
+                tir::Conformance {
+                    type_params: 1,
+                    target: pair_of(p0, Type::U8),
+                    args: TypeArgs::NONE,
+                    methods: Vec::new(),
+                    assoc: vec![Some(p0)],
+                    bounds: Vec::new(),
+                },
+            );
+            c.conformances.add(
+                iface,
+                tir::Conformance {
+                    type_params: 0,
+                    target: wrap_of(Type::I64),
+                    args: TypeArgs::NONE,
+                    methods: Vec::new(),
+                    assoc: vec![Some(Type::U8)],
+                    bounds: Vec::new(),
+                },
+            );
+
+            let a = c.table.fresh(Kind::Int, at(1));
+            let b = c.table.fresh(Kind::Int, at(2));
+            let v = c.table.fresh(Kind::Int, at(3));
+            let pair_assoc = Type::intern(TypeKind::Assoc(pair_of(a, b), iface, TypeArgs::NONE, 0));
+            let wrap_assoc = Type::intern(TypeKind::Assoc(wrap_of(v), iface, TypeArgs::NONE, 0));
+
+            // Cyclic producers force slot 0 to fail defaulting first and register `b` twice.
+            c.table.hold(at(10), pair_assoc, Ok(local(v, 10)));
+            c.table.hold(at(20), wrap_assoc, Ok(local(b, 20)));
+
+            let mut placed = FxHashMap::default();
+            c.settle_final_held_in(true, &mut placed);
+
+            assert_eq!(c.table.resolve(a), Type::I64);
+            assert_eq!(c.table.resolve(b), Type::U8);
+            assert_eq!(c.table.resolve(v), Type::I64);
+            assert_eq!(
+                placed.get(&at(10)).map(|e| c.table.resolve(e.ty)),
+                Some(Type::I64)
+            );
+            assert_eq!(
+                placed.get(&at(20)).map(|e| c.table.resolve(e.ty)),
+                Some(Type::U8)
+            );
+            assert!(c.table.held_empty());
+        });
+    }
+
+    #[test]
+    fn drain_final_events_should_keep_waiting_with_open_any_and_promote_when_int_only() {
+        with_params("", "", |c, _| {
+            let s_triple = StructId(0);
+            let iface = InterfaceId(10);
+            let triple_of =
+                |a, b, n| Type::intern(TypeKind::Struct(s_triple, TypeArgs::intern(&[a, b, n])));
+            c.conformances.add(
+                iface,
+                tir::Conformance {
+                    type_params: 0,
+                    target: triple_of(Type::I64, Type::I64, Type::I64),
+                    args: TypeArgs::NONE,
+                    methods: Vec::new(),
+                    assoc: vec![Some(Type::U8)],
+                    bounds: Vec::new(),
+                },
+            );
+
+            let a = c.table.fresh(Kind::Any, at(1));
+            let b = c.table.fresh(Kind::Any, at(2));
+            let n = c.table.fresh(Kind::Int, at(3));
+            let triple_assoc = Type::intern(TypeKind::Assoc(
+                triple_of(a, b, n),
+                iface,
+                TypeArgs::NONE,
+                0,
+            ));
+
+            // `open_roots` watches `b` first, so settling `b` keeps slot 1 waiting on `a`.
+            c.table.hold(at(10), Type::I64, Ok(local(b, 10)));
+            c.table.hold(at(20), triple_assoc, Ok(local(Type::U8, 20)));
+            c.table.hold(at(30), Type::I64, Ok(local(a, 30)));
+
+            let mut placed = FxHashMap::default();
+            c.settle_final_held_in(true, &mut placed);
+
+            assert_eq!(c.table.resolve(a), Type::I64);
+            assert_eq!(c.table.resolve(b), Type::I64);
+            assert_eq!(c.table.resolve(n), Type::I64);
+            assert_eq!(placed.get(&at(20)).map(|e| e.ty), Some(Type::U8));
+            assert!(c.table.held_empty());
+        });
+    }
+
+    #[test]
+    fn defaulting_held_slot_should_drop_or_suspend_when_side_effect_binds_sibling_root() {
+        use crate::check::tests::checked;
+        use crate::diagnostic::Severity;
+
+        let error_codes = |ds: &[crate::diagnostic::Diagnostic]| -> Vec<Code> {
+            ds.iter()
+                .filter(|d| d.code().severity() == Severity::Error)
+                .map(crate::diagnostic::Diagnostic::code)
+                .collect()
+        };
+
+        let drop_src = "\
+interface Side { type Out }
+interface Source { type Item }
+struct Box<T> { v: T }
+struct Wrap<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+extend Box<i64>: Side { type Out = u8 }
+extend Pair<i64, i64>: Source { type Item = u8 }
+extend Wrap<i64>: Source { type Item = i64 }
+fn link<T: Side>(_x: T, mut _y: T.Out) {}
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let mut b = 2
+    let c = 3
+    let _p = [put(c), Some(Pair(a: b, b: a))]
+    link(Box(v: a), mut b)
+    let _w = [put(a), Some(Wrap(v: c))]
+}
+";
+        let (program, ds) = checked(drop_src);
+        assert!(program.is_none());
+        assert_eq!(error_codes(&ds), vec![Code::NotConform]);
+
+        let suspend_src = "\
+interface Side { type Out }
+interface Source { type Item }
+struct Box<T> { v: T }
+struct Wrap<T> { v: T }
+struct Triple<A, B, C> { a: A; b: B; c: C }
+extend Box<i64>: Side { type Out = u8 }
+extend<T> Triple<i64, i64, T>: Source { type Item = T }
+extend Wrap<i64>: Source { type Item = i64 }
+fn link<T: Side>(_x: T, mut _y: T.Out) {}
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let mut b = 2
+    let c = 3
+    let d = 4
+    let _p = [put(c), Some(Triple(a: a, b: b, c: d))]
+    link(Box(v: a), mut b)
+    let _w = [put(a), Some(Wrap(v: c))]
+}
+";
+        let (program, ds) = checked(suspend_src);
+        assert!(program.is_none());
+        assert_eq!(error_codes(&ds), vec![Code::NotConform]);
+
+        let partial_normalize_src = "\
+interface Side { type Out }
+interface Source { type Item }
+struct Box<T> { v: T }
+struct Tail<T> { v: T }
+struct Wrap<T> { v: T }
+struct Other<T> { v: T }
+struct Triple<A, B, C> { a: A; b: B; c: C }
+extend Box<i64>: Side { type Out = u8 }
+extend Tail<i64>: Side { type Out = u8 }
+extend<T> Triple<i64, i64, T>: Source { type Item = T }
+extend<T: Source> Triple<i64, u8, T>: Source { type Item = T.Item }
+extend Other<u8>: Source { type Item = i64 }
+extend Wrap<i64>: Source { type Item = i64 }
+fn link<T: Side>(_x: T, mut _y: T.Out) {}
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let mut b = 2
+    let c = 3
+    let mut d = 4
+    let _p = [put(c), Some(Triple(a: a, b: b, c: Other(v: d)))]
+    link(Box(v: a), mut b)
+    let _w = [put(a), Some(Wrap(v: c))]
+    link(Tail(v: c), mut d)
+}
+";
+        let (program, ds) = checked(partial_normalize_src);
+        assert!(
+            program.is_some(),
+            "partial normalization to Other<d>.Item should settle once d binds to u8: {ds:?}"
+        );
+        assert_eq!(error_codes(&ds), Vec::<Code>::new());
     }
 }
