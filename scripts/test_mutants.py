@@ -1123,5 +1123,101 @@ class Mutants(unittest.TestCase):
         )
 
 
+class TestMutantsStatus(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.repo = self.root / "repo"
+        self.other = self.root / "other"
+        self.git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C"]
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True, env=ENV)
+        subprocess.run(
+            [*self.git, str(self.repo), "commit", "-q", "--allow-empty", "-m", "base"],
+            check=True,
+            env=ENV,
+        )
+        subprocess.run(
+            [*self.git, str(self.repo), "worktree", "add", "-q", "-b", "other", str(self.other)],
+            check=True,
+            env=ENV,
+        )
+        scripts = self.repo / "scripts"
+        scripts.mkdir()
+        shutil.copy(SCRIPT, scripts)
+        shutil.copy(SCRIPT.parent / "heavy-run.sh", scripts)
+
+    def run_status(self) -> str:
+        return subprocess.run(
+            ["bash", "scripts/mutants.sh", "--status"],
+            cwd=self.repo,
+            env=ENV,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+    def seed_remote_progress(self) -> None:
+        target = self.other / "target"
+        target.mkdir(exist_ok=True)
+        start = int(time.time()) - 600
+        (target / "mutation-test.status").write_text(
+            f"pass 1 (unit tests)\t30\t{start}\t2\t0\n", encoding="utf-8"
+        )
+        out = self.other / "mutants.out"
+        out.mkdir(exist_ok=True)
+        (out / "lock.json").touch()
+        written = time.time() + 10
+        os.utime(out / "lock.json", (written, written))
+        (out / "caught.txt").write_text("m\n" * 8, encoding="utf-8")
+        (out / "missed.txt").write_text("m\n", encoding="utf-8")
+        (out / "timeout.txt").write_text("m\n", encoding="utf-8")
+
+    def test_status_should_report_remote_lock_holder_progress(self) -> None:
+        self.seed_remote_progress()
+        with (
+            (self.repo / ".git" / "sisu-mutants.lock").open("w", encoding="utf-8") as clone_lock,
+            (self.other / "target" / "mutation-test.lock").open("w", encoding="utf-8") as wt_lock,
+        ):
+            clone_lock.write(f"make mutation-test in {self.other} (pid 123)\n")
+            clone_lock.flush()
+            fcntl.flock(clone_lock, fcntl.LOCK_EX)
+            fcntl.flock(wt_lock, fcntl.LOCK_EX)
+
+            idle_out = self.run_status()
+            self.assertEqual(
+                idle_out,
+                f"mutation-test: in {self.other}: pass 1 (unit tests): 10 of 30 done, "
+                "10 min so far, about 20 min left; pass 2 gets 2 so far\n",
+            )
+
+            # Waiting locally (local lock held, no local pass started) also reports the remote run.
+            (self.repo / "target").mkdir(exist_ok=True)
+            with (self.repo / "target" / "mutation-test.lock").open("w", encoding="utf-8") as local:
+                fcntl.flock(local, fcntl.LOCK_EX)
+                waiting_out = self.run_status()
+            self.assertEqual(waiting_out, idle_out)
+
+    def test_status_should_ignore_stale_status_when_non_mutation_holds_lock(self) -> None:
+        self.seed_remote_progress()
+        (self.other / "target" / "mutation-test.lock").touch()
+        with (self.repo / ".git" / "sisu-mutants.lock").open("w", encoding="utf-8") as clone_lock:
+            clone_lock.write(f"make fuzz in {self.other} (pid 456)\n")
+            clone_lock.flush()
+            fcntl.flock(clone_lock, fcntl.LOCK_EX)
+            out = self.run_status()
+        self.assertEqual(out, f"held: make fuzz in {self.other} (pid 456)\n")
+        self.assertNotIn("pass 1", out)
+
+    def test_status_should_report_same_worktree_non_mutation_lock_holder(self) -> None:
+        resolved = self.repo.resolve()
+        with (self.repo / ".git" / "sisu-mutants.lock").open("w", encoding="utf-8") as clone_lock:
+            clone_lock.write(f"make fuzz in {resolved} (pid 456)\n")
+            clone_lock.flush()
+            fcntl.flock(clone_lock, fcntl.LOCK_EX)
+            out = self.run_status()
+        self.assertEqual(out, f"held: make fuzz in {resolved} (pid 456)\n")
+
+
 if __name__ == "__main__":
     unittest.main()

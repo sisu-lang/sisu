@@ -28,9 +28,11 @@ short name (such as `neon`) in `agy`.
   `Model: "inherit"`, and `Workspace: "inherit"`. Prompt: `Read RUN/brief.md and
   follow it. Your scratch directory is RUN/opus-scratch. Do not edit or write any
   file in <repository root>. Start your report with Model: <model> on line 1. Write
-  your report to RUN/<stem>.md; your final reply is that exact report.` Use
-  `brief-<round>.md` and `<stem>-<round>.md` in a later round. Stop background work
-  with `manage_task` in place of `TaskStop`.
+  your report to RUN/<stem>.md; your final reply is that exact report. Use
+  WaitMsBeforeAsync: 10000 for targeted nextest runs and end the turn to wait for
+  wakeup instead of polling manage_task(status).` Use `brief-<round>.md` and
+  `<stem>-<round>.md` in a later round. Stop background work with `manage_task`
+  in place of `TaskStop`.
 
 ## agy
 

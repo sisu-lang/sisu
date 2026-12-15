@@ -304,6 +304,80 @@ class TestWording(unittest.TestCase):
             run_hook("check-test-wording.sh", text, "crates/sisuc/src/check/tests/other.rs")[0], 1
         )
 
+    def test_diagnostic_kind_construction_in_test_module_should_fail(self) -> None:
+        bad_text = (
+            HEADERS[0] + "    let d: Diagnostic = DiagnosticKind::TodoLeft { at }.into();\n}\n"
+        )
+        code, out = run_hook("check-test-wording.sh", bad_text)
+        self.assertEqual(code, 1)
+        self.assertIn("f.rs:3: a unit test uses DiagnosticKind::", out)
+
+        before_test_mod = (
+            STEPS
+            + "fn helper(at: Span) -> Diagnostic { DiagnosticKind::TodoLeft { at }.into() }\n"
+            + HEADERS[0]
+            + "    let ds: Vec<Diagnostic> = checked(src).1;\n"
+            + "    let d: Diagnostic = checked(src).0;\n}\n"
+        )
+        self.assertEqual(run_hook("check-test-wording.sh", before_test_mod), (0, ""))
+
+    def test_construction_exempt_files_should_allow_diagnostic_kind_but_reject_wording(
+        self,
+    ) -> None:
+        ok_text = (
+            HEADERS[0] + "    let d: Diagnostic = DiagnosticKind::TodoLeft { at }.into();\n}\n"
+        )
+        wording_text = HEADERS[0] + "    let _ = d.message();\n}\n"
+        for path in (
+            "crates/sisuc/src/diagnostic/registry.rs",
+            "crates/sisuc/src/check/tests/reports.rs",
+        ):
+            for relative in (False, True):
+                with self.subTest(path=path, relative=relative):
+                    self.assertEqual(
+                        run_hook("check-test-wording.sh", ok_text, path, relative=relative),
+                        (0, ""),
+                    )
+                    code, out = run_hook(
+                        "check-test-wording.sh", wording_text, path, relative=relative
+                    )
+                    self.assertEqual(code, 1)
+                    self.assertIn("a unit test reads diagnostic wording", out)
+
+    def test_diagnostic_kind_baseline_should_fail_on_growth_or_shrink(self) -> None:
+        path = "crates/sisuc/src/check/tests/joins.rs"
+        exact = "fn t() {\n    let _ = DiagnosticKind::NegatedU8 { at };\n}\n"
+        grown = (
+            "fn t() {\n"
+            "    let _ = DiagnosticKind::NegatedU8 { at };\n"
+            "    let _ = DiagnosticKind::TodoLeft { at };\n"
+            "}\n"
+        )
+        shrunk = "fn t() {}\n"
+        for relative in (False, True):
+            with self.subTest(relative=relative):
+                self.assertEqual(
+                    run_hook("check-test-wording.sh", exact, path, relative=relative), (0, "")
+                )
+                code_grow, out_grow = run_hook(
+                    "check-test-wording.sh", grown, path, relative=relative
+                )
+                self.assertEqual(code_grow, 1)
+                self.assertIn(
+                    f"{path}:3: a unit test uses DiagnosticKind:: (2 site(s), baseline says 1)",
+                    out_grow,
+                )
+                self.assertNotIn(f"{path}:2:", out_grow)
+
+                code_shrink, out_shrink = run_hook(
+                    "check-test-wording.sh", shrunk, path, relative=relative
+                )
+                self.assertEqual(code_shrink, 1)
+                self.assertIn(
+                    f"{path}:1: has 0 DiagnosticKind:: site(s), baseline says 1: lower or remove its row in scripts/check-test-wording.sh",
+                    out_shrink,
+                )
+
 
 class SessionUrl(unittest.TestCase):
     def test_a_session_line_or_url_should_fail_at_its_line(self) -> None:
