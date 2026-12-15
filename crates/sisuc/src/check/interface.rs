@@ -3328,15 +3328,17 @@ impl Checker<'_> {
         let id = super::infer::ObligationId(self.table_state.obligations.len());
         self.table_state
             .obligations
-            .push(super::generic::BoundObligation {
-                at,
-                bound,
-                on,
-                with: with_resolved,
-                call,
-                need_method: None,
-                implied,
-            });
+            .push(super::generic::DeferredCheck::Bound(
+                super::generic::BoundObligation {
+                    at,
+                    bound,
+                    on,
+                    with: with_resolved,
+                    call,
+                    need_method: None,
+                    implied,
+                },
+            ));
         let snapshot = self.table.snapshot();
         self.table.obligation(wait_on, id);
         self.keep_snapshot(snapshot);

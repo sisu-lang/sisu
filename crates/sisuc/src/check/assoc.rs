@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
+use super::infer::Table;
 use super::interface::Bound;
 use super::{Checker, Definition, DiagnosticKind, Holder, Symbol, built_in_type};
 use crate::ast;
@@ -96,6 +97,17 @@ impl Checker<'_> {
         let normal = normalize_open_noting(&self.conformances, ty, &mut stuck);
         self.record_stuck(stuck);
         normal
+    }
+
+    /// Resolves `ty` and normalizes it for a deferred check, keeping open `Assoc` nodes when open
+    /// variables remain and normalizing strictly once closed.
+    pub(super) fn normalize_for_deferred(&self, ty: Type) -> Option<Type> {
+        let ty = self.table.resolve(ty);
+        if ty.holds_infer() {
+            self.normalize_open(ty)
+        } else {
+            self.normalize(ty)
+        }
     }
 
     /// Normalizes `ty` when it holds an associated type and no inference variable, else keeps `ty`.
@@ -647,6 +659,30 @@ pub(super) fn assoc_may_normalize_open(
         || args.has_assoc()
         || crate::tir::head_of(base)
             .is_none_or(|head| !conformances.generic(interface, head).is_empty())
+}
+
+/// Returns the best open `Assoc` (or open interface-argument) subterm of `ty` to watch,
+/// preferring one that holds an open `Kind::Any` variable before an `Int`-only subterm.
+pub(super) fn open_assoc_to_watch(table: &Table, ty: Type) -> Option<Type> {
+    table.open_assoc_to_watch(ty)
+}
+
+/// Picks the best open `Assoc` watch target from `a` and `b`, preferring whichever holds an open
+/// `Kind::Any` variable.
+pub(super) fn pick_open_assoc_pair(table: &Table, a: Type, b: Type) -> Option<Type> {
+    let first = open_assoc_to_watch(table, a);
+    if let Some(watch) = first
+        && table.holds_open_any(watch)
+    {
+        return Some(watch);
+    }
+    let second = open_assoc_to_watch(table, b);
+    if let Some(watch) = second
+        && table.holds_open_any(watch)
+    {
+        return Some(watch);
+    }
+    first.or(second)
 }
 
 fn record_stuck_in(loops: &std::cell::RefCell<super::StuckChoices>, stuck: Vec<Stuck>) {

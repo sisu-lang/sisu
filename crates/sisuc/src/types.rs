@@ -87,6 +87,10 @@ pub(crate) const REJECTED_INDEX: u32 = u32::MAX - 1;
 /// declaration has a parameter at this index.
 pub(crate) const MARK_INDEX: u32 = u32::MAX - 2;
 
+/// The index of an associated-type wildcard marker used during structural matching before deferral.
+/// It matches any type without binding inference variables and never enters TIR.
+pub(crate) const ASSOC_WILD_INDEX: u32 = u32::MAX - 3;
+
 /// What a type names, anywhere inside it. Each interned type and list holds its own, so a read
 /// does not walk the type.
 #[derive(Clone, Copy, Debug, Default)]
@@ -101,6 +105,8 @@ struct Names {
     open: bool,
     /// `REJECTED_INDEX`.
     rejected: bool,
+    /// `ASSOC_WILD_INDEX`.
+    assoc_wild: bool,
     /// An associated type.
     assoc: bool,
     /// An `any` type.
@@ -131,6 +137,7 @@ impl Names {
             param: self.param || other.param,
             open: self.open || other.open,
             rejected: self.rejected || other.rejected,
+            assoc_wild: self.assoc_wild || other.assoc_wild,
             assoc: self.assoc || other.assoc,
             any: self.any || other.any,
             infer: self.infer || other.infer,
@@ -170,6 +177,7 @@ impl TypeKind {
                 param: true,
                 open: i == HOLE_INDEX,
                 rejected: i == REJECTED_INDEX,
+                assoc_wild: i == ASSOC_WILD_INDEX,
                 ..Names::default()
             },
             TypeKind::Array(ty) => ty.names().deeper(),
@@ -754,6 +762,23 @@ impl Type {
     pub(crate) fn holds_hole(self) -> bool {
         let names = self.names();
         names.open || names.rejected
+    }
+
+    /// Returns the non-binding associated-type wildcard marker.
+    pub(crate) fn assoc_wild() -> Type {
+        static ASSOC_WILD: LazyLock<Type> =
+            LazyLock::new(|| Type::intern(TypeKind::Param(Symbol::intern("_"), ASSOC_WILD_INDEX)));
+        *ASSOC_WILD
+    }
+
+    /// Whether the type is the associated-type wildcard marker itself.
+    pub(crate) fn is_assoc_wild(self) -> bool {
+        matches!(self.kind(), TypeKind::Param(_, ASSOC_WILD_INDEX))
+    }
+
+    /// Whether the type holds the associated-type wildcard marker, anywhere inside it.
+    pub(crate) fn holds_assoc_wild(self) -> bool {
+        self.names().assoc_wild
     }
 
     /// Whether the type holds an associated type, anywhere inside it.
