@@ -5980,33 +5980,188 @@ mod tests {
     }
 
     #[test]
-    fn mono_should_reject_deeply_nested_generic_optional_chain() {
-        let opt180 = "?".repeat(180);
-        let mut src = format!("struct C1<T> {{\n    a: T{opt180}\n}}\n");
-        for k in 2..=12 {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "builds and checks all seven long instance-name chains in one table"
+    )]
+    fn mono_should_reject_long_conformance_and_type_arg_instance_names() {
+        let big = "a".repeat(131_072);
+        let fn_links = |src: &mut String| {
+            for k in 2..=9 {
+                let prev = k - 1;
+                writeln!(
+                    src,
+                    "fn g{k}<T>(x: i64) -> i64 {{\n    g{prev}<[T]>(x) + g{prev}<T?>(x)\n}}"
+                )
+                .expect("writing to a `String` should succeed");
+            }
+        };
+
+        let mut conf_iface = format!(
+            "interface I{big} {{\n    fn f(self) -> i64\n}}\nstruct Box<T> {{\n    v: T?\n}}\nextend<T> Box<T>: I{big} {{\n    fn f(self) -> i64 {{ 1 }}\n}}\nfn g1<T>(x: i64) -> i64 {{\n    let b: Box<T> = Box(v: None)\n    b.f() + x\n}}\n"
+        );
+        fn_links(&mut conf_iface);
+        conf_iface.push_str("fn main() {\n    print(g9<i64>(0))\n}\n");
+
+        let mut fn_struct_arg =
+            format!("struct N{big} {{}}\nfn g1<T>(x: i64) -> i64 {{ x + 1 }}\n");
+        fn_links(&mut fn_struct_arg);
+        writeln!(fn_struct_arg, "fn main() {{\n    print(g9<N{big}>(0))\n}}")
+            .expect("writing to a `String` should succeed");
+
+        let mut struct_struct_arg = format!("struct N{big} {{}}\nstruct C1<T> {{\n    a: T?\n}}\n");
+        for k in 2..=9 {
             let prev = k - 1;
             writeln!(
-                src,
+                struct_struct_arg,
                 "struct C{k}<T> {{\n    a: C{prev}<[T]>\n    b: C{prev}<T?>\n}}"
             )
             .expect("writing to a `String` should succeed");
         }
-        src.push_str("fn main() {\n    let x: C12<i64>? = None\n    print(x == None)\n}\n");
+        writeln!(
+            struct_struct_arg,
+            "fn main() {{\n    let x: C9<N{big}>? = None\n    print(x == None)\n}}"
+        )
+        .expect("writing to a `String` should succeed");
 
-        let mut mono = mono_with_limits(&src, Limits::DEFAULT);
-        mono.expand();
-        assert_eq!(
-            mono.limit_hit(),
-            Some(InstanceLimit::Expansion),
-            "180-deep optional chain should fail under expansion limit (got {})",
-            mono.expansion
+        let mut fn_any_arg = format!(
+            "interface I{big} {{\n    fn f(self) -> i64\n}}\nfn g1<T>(x: i64) -> i64 {{ x + 1 }}\n"
         );
-        let Err(found) = mono_with_limits(&src, Limits::DEFAULT).run() else {
-            panic!("180-deep optional chain should fail with E0163");
-        };
-        assert_eq!(
-            found.iter().map(Diagnostic::code).collect::<Vec<_>>(),
-            [crate::diagnostic::Code::TooManyInstances]
+        fn_links(&mut fn_any_arg);
+        writeln!(fn_any_arg, "fn main() {{\n    print(g9<any I{big}>(0))\n}}")
+            .expect("writing to a `String` should succeed");
+
+        let mut class_class_arg = format!("class Cls{big} {{}}\nclass K1<T> {{\n    a: T?\n}}\n");
+        for k in 2..=9 {
+            let prev = k - 1;
+            writeln!(
+                class_class_arg,
+                "class K{k}<T> {{\n    a: K{prev}<[T]>?\n    b: K{prev}<T?>?\n}}"
+            )
+            .expect("writing to a `String` should succeed");
+        }
+        writeln!(
+            class_class_arg,
+            "fn main() {{\n    let x: K9<Cls{big}>? = None\n    print(x == None)\n}}"
+        )
+        .expect("writing to a `String` should succeed");
+
+        let mut enum_enum_arg =
+            format!("enum En{big} {{\n    A\n}}\nenum E1<T> {{\n    V(T?)\n}}\n");
+        for k in 2..=9 {
+            let prev = k - 1;
+            writeln!(
+                enum_enum_arg,
+                "enum E{k}<T> {{\n    A(E{prev}<[T]>)\n    B(E{prev}<T?>)\n}}"
+            )
+            .expect("writing to a `String` should succeed");
+        }
+        writeln!(
+            enum_enum_arg,
+            "fn main() {{\n    let x: E9<En{big}>? = None\n    print(x == None)\n}}"
+        )
+        .expect("writing to a `String` should succeed");
+
+        let mut conf_type_arg = format!(
+            "struct N{big} {{}}\ninterface I<U> {{\n    fn f(self) -> i64\n}}\nstruct Box<T> {{\n    v: T?\n}}\nextend<T> Box<T>: I<N{big}> {{\n    fn f(self) -> i64 {{ 1 }}\n}}\nfn g1<T>(x: i64) -> i64 {{\n    let b: Box<T> = Box(v: None)\n    b.f() + x\n}}\n"
+        );
+        fn_links(&mut conf_type_arg);
+        conf_type_arg.push_str("fn main() {\n    print(g9<i64>(0))\n}\n");
+
+        let mut red = Vec::new();
+        for (row, src) in [
+            ("131KB conformance interface chain", conf_iface),
+            ("131KB struct type arg to generic fn chain", fn_struct_arg),
+            (
+                "131KB struct type arg to generic struct chain",
+                struct_struct_arg,
+            ),
+            (
+                "131KB any interface type arg to generic fn chain",
+                fn_any_arg,
+            ),
+            (
+                "131KB class type arg to generic class chain",
+                class_class_arg,
+            ),
+            ("131KB enum type arg to generic enum chain", enum_enum_arg),
+            ("131KB conformance type arg chain", conf_type_arg),
+        ] {
+            let mut mono = mono_with_limits(&src, Limits::DEFAULT);
+            mono.expand();
+            if mono.limit_hit() != Some(InstanceLimit::Expansion) {
+                red.push(format!(
+                    "row `{row}`: limit_hit={:?}, expansion={}",
+                    mono.limit_hit(),
+                    mono.expansion
+                ));
+                continue;
+            }
+            let Err(found) = mono_with_limits(&src, Limits::DEFAULT).run() else {
+                red.push(format!("row `{row}`: run returned Ok"));
+                continue;
+            };
+            if found.iter().map(Diagnostic::code).collect::<Vec<_>>()
+                != [crate::diagnostic::Code::TooManyInstances]
+            {
+                red.push(format!("row `{row}`: diagnostics={found:?}"));
+            }
+        }
+        assert!(
+            red.is_empty(),
+            "{} red rows:\n{}",
+            red.len(),
+            red.join("\n")
+        );
+    }
+
+    #[test]
+    fn mono_should_reject_deeply_nested_generic_optional_chain() {
+        let mut red = Vec::new();
+        for (levels, depth) in [(12, 180), (10, 240), (11, 180), (11, 150)] {
+            let opt = "?".repeat(depth);
+            let mut src = format!("struct C1<T> {{\n    a: T{opt}\n}}\n");
+            for k in 2..=levels {
+                let prev = k - 1;
+                writeln!(
+                    src,
+                    "struct C{k}<T> {{\n    a: C{prev}<[T]>\n    b: C{prev}<T?>\n}}"
+                )
+                .expect("writing to a `String` should succeed");
+            }
+            writeln!(
+                src,
+                "fn main() {{\n    let x: C{levels}<i64>? = None\n    print(x == None)\n}}"
+            )
+            .expect("writing to a `String` should succeed");
+
+            let mut mono = mono_with_limits(&src, Limits::DEFAULT);
+            mono.expand();
+            if mono.limit_hit() != Some(InstanceLimit::Expansion) {
+                red.push(format!(
+                    "row `L={levels}, depth={depth}`: limit_hit={:?}, expansion={}",
+                    mono.limit_hit(),
+                    mono.expansion
+                ));
+                continue;
+            }
+            let Err(found) = mono_with_limits(&src, Limits::DEFAULT).run() else {
+                red.push(format!("row `L={levels}, depth={depth}`: run returned Ok"));
+                continue;
+            };
+            if found.iter().map(Diagnostic::code).collect::<Vec<_>>()
+                != [crate::diagnostic::Code::TooManyInstances]
+            {
+                red.push(format!(
+                    "row `L={levels}, depth={depth}`: diagnostics={found:?}"
+                ));
+            }
+        }
+        assert!(
+            red.is_empty(),
+            "{} red rows:\n{}",
+            red.len(),
+            red.join("\n")
         );
     }
 }
