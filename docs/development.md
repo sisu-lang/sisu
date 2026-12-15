@@ -165,7 +165,7 @@ The top comment of a `diagnostics/` case can name a position, such as `at 7:9`
 or `(6:10)`. Each one must be where a primary or a secondary span of the
 case's JSON output starts.
 The in-process tests in `crates/sisuc/src/diagnostic/explanations.rs` also read these fixtures.
-They also run each program again with multi-byte comments put in (except the slow E0162 and E0163 programs),
+They also run each program again with multi-byte comments put in (except the slow E0162 program),
 and check that no span splits a character.
 A new diagnostic with a fix needs a program in `diagnostics/` that shows the fix.
 Use the shape that is most likely to go wrong, such as a typed `let` or a `(` before the token.

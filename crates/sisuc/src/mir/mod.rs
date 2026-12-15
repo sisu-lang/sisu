@@ -55,6 +55,8 @@
 //! may free when it came through a field or an element, and one that is written when it is an
 //! array or a string, which copy-on-write must still copy.
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 
 use crate::conformance::Written;
@@ -308,7 +310,7 @@ pub(crate) enum Rvalue {
     /// Adds a reference to the block the place holds.
     Copy(Place),
     /// A string literal's global, with a reference added.
-    CopyStr(String),
+    CopyStr(Arc<str>),
     /// A read of a place in place, with no count: a `match` binding's, or a copy that pair
     /// removal turned into one.
     Borrow(Place),

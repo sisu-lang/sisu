@@ -1,0 +1,10 @@
+error[E0163]: the generic items of this program make more than 16,000 array types
+ --> E0163-arrays.sisu:4:8
+  |
+4 | struct C1<T> {
+  |        ^^ `C1` makes the most so far: 14,978 array types
+  |
+  = help: use fewer different type arguments, or move shared work into a non-generic item
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0163

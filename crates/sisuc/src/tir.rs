@@ -2,6 +2,7 @@
 //! `--emit tir` and the checker tests.
 
 use std::fmt;
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
@@ -707,8 +708,8 @@ pub(crate) enum ExprKind {
     Bool(bool),
     /// A `char` literal.
     Char(char),
-    /// A string literal, decoded.
-    Str(String),
+    /// A string literal, decoded and shared across instantiations.
+    Str(Arc<str>),
     None,
     /// The value of type `unit` of a block with no tail, and of a `loop` that a bare `break` ends,
     /// where its value is used.

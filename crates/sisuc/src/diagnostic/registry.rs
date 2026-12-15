@@ -591,14 +591,15 @@ pub(crate) enum DiagnosticKind {
         reason: NotAny,
         at: Span,
     },
-    /// `mono` has made more than `limit` instances of the generic items of the program. `name` is
-    /// the generic item with the most instances when `mono` stops, `count` of them. `at` is the
-    /// name of that item when it is the user's, and else the user code that `mono` was lowering.
+    /// `mono` has passed a generic bound (`kind`) at `limit`. `name` is the generic item with
+    /// the most so far when `mono` stops, `count` of them. `at` is the name of that item when
+    /// it is the user's, and else the user code that `mono` was lowering.
     TooManyInstances {
         name: String,
         at: Span,
         count: usize,
         limit: usize,
+        kind: InstanceLimit,
     },
     /// The argument `arg`, at `at`, of an inherited interface of `interface`, which is built from
     /// a type parameter.
@@ -2093,9 +2094,29 @@ fn thousands(n: usize) -> String {
     out
 }
 
+/// Which monomorphization bound E0163 reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InstanceLimit {
+    Instances,
+    ArrayTypes,
+    Expansion,
+}
+
 /// `n` instances, with the singular for 1: `1 instance`, `2 instances`.
 fn instances(n: usize) -> String {
     let noun = if n == 1 { "instance" } else { "instances" };
+    format!("{} {noun}", thousands(n))
+}
+
+/// `n` array types, with the singular for 1: `1 array type`, `2 array types`.
+fn array_types(n: usize) -> String {
+    let noun = if n == 1 { "array type" } else { "array types" };
+    format!("{} {noun}", thousands(n))
+}
+
+/// `n` units, with the singular for 1: `1 unit`, `2 units`.
+fn units(n: usize) -> String {
+    let noun = if n == 1 { "unit" } else { "units" };
     format!("{} {noun}", thousands(n))
 }
 
@@ -4835,22 +4856,37 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 count,
                 limit,
-            } => Diagnostic::coded(
-                code,
-                at,
-                format!(
-                    "the generic items of this program have more than {} instances",
-                    thousands(limit)
-                ),
-            )
-            .with_label(format!(
-                "`{name}` has the most so far: {}",
-                instances(count)
-            ))
-            .with_help(format!(
-                "use fewer different type arguments, or put a non-generic item between `{name}` \
-                 and the generic items that use it with different type arguments"
-            )),
+                kind,
+            } => {
+                let (message, label) = match kind {
+                    InstanceLimit::Instances => (
+                        format!(
+                            "the generic items of this program have more than {} instances",
+                            thousands(limit)
+                        ),
+                        format!("`{name}` has the most so far: {}", instances(count)),
+                    ),
+                    InstanceLimit::ArrayTypes => (
+                        format!(
+                            "the generic items of this program make more than {} array types",
+                            thousands(limit)
+                        ),
+                        format!("`{name}` makes the most so far: {}", array_types(count)),
+                    ),
+                    InstanceLimit::Expansion => (
+                        format!(
+                            "the generic items of this program pass the expansion limit of {} units",
+                            thousands(limit)
+                        ),
+                        format!("`{name}` uses the most so far: {}", units(count)),
+                    ),
+                };
+                Diagnostic::coded(code, at, message)
+                    .with_label(label)
+                    .with_help(
+                        "use fewer different type arguments, or move shared work into a non-generic item",
+                    )
+            }
             DiagnosticKind::InheritedArgument {
                 arg,
                 interface,
@@ -7920,6 +7956,12 @@ mod tests {
         assert_eq!(instances(0), "0 instances");
         assert_eq!(instances(1), "1 instance");
         assert_eq!(instances(34_466), "34,466 instances");
+        assert_eq!(array_types(0), "0 array types");
+        assert_eq!(array_types(1), "1 array type");
+        assert_eq!(array_types(14_978), "14,978 array types");
+        assert_eq!(units(0), "0 units");
+        assert_eq!(units(1), "1 unit");
+        assert_eq!(units(457_248), "457,248 units");
     }
 
     #[test]

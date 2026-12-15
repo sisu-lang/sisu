@@ -3,6 +3,8 @@
 //! `f64` folds with Rust's `f64`, whose operators give the IEEE 754 results that LLVM's do, so
 //! folding never fails on one.
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 
 use super::names::ConstantId;
@@ -22,7 +24,7 @@ enum Constant {
     F64(f64),
     Bool(bool),
     Char(char),
-    Str(String),
+    Str(Arc<str>),
 }
 
 impl Constant {
@@ -58,7 +60,7 @@ impl Constant {
             Constant::F64(x) => tir::ExprKind::Float(*x),
             Constant::Bool(b) => tir::ExprKind::Bool(*b),
             Constant::Char(c) => tir::ExprKind::Char(*c),
-            Constant::Str(s) => tir::ExprKind::Str(s.clone()),
+            Constant::Str(s) => tir::ExprKind::Str(Arc::clone(s)),
         };
         tir::Expr::new(kind, self.ty(), span)
     }
@@ -102,7 +104,7 @@ impl Constant {
         }
     }
 
-    fn str(self) -> String {
+    fn str(&self) -> &str {
         match self {
             Constant::Str(s) => s,
             Constant::Int(_)
@@ -397,10 +399,12 @@ fn evaluate(
         tir::ExprKind::Float(x) => Constant::F64(*x),
         tir::ExprKind::Bool(b) => Constant::Bool(*b),
         tir::ExprKind::Char(c) => Constant::Char(*c),
-        tir::ExprKind::Str(s) => Constant::Str(s.clone()),
-        tir::ExprKind::Concat { lhs, rhs } => {
-            Constant::Str(evaluate(lhs, locals)?.str() + &evaluate(rhs, locals)?.str())
-        }
+        tir::ExprKind::Str(s) => Constant::Str(Arc::clone(s)),
+        tir::ExprKind::Concat { lhs, rhs } => Constant::Str(Arc::from(format!(
+            "{}{}",
+            evaluate(lhs, locals)?.str(),
+            evaluate(rhs, locals)?.str()
+        ))),
         tir::ExprKind::Block(block) => evaluate_block(block, locals)?,
         tir::ExprKind::Local(local) => locals
             .get(local)

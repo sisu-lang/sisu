@@ -110,8 +110,8 @@ before milestone 9.
   bounds, and the operators that `Eq` and `Ord` give it. A `==` or `<` on a
   `T` with no such bound is an error (`E0139`). `never` is not a type
   argument (`E0138`). A use that would need copies without end is an error
-  (`E0140`). So is a program whose generic items make more than 100,000
-  instantiations, in `sisu build` (`E0163`)
+  (`E0140`). So is a program whose generic items pass 16,000 instantiations,
+  16,000 distinct array types or 500,000 expansion units in `sisu build` (`E0163`)
 - interfaces: `interface Shape { fn area(self) -> f64 }` lists method
   signatures with no body, associated types (`type Item`), type parameters
   and inherited interfaces (`interface Solid: Named`), and `Self` is the

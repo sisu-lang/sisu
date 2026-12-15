@@ -1,10 +1,10 @@
-error[E0163]: the generic items of this program have more than 100,000 instances
- --> E0163.sisu:1:4
-  |
-1 | fn g1<T>(x: i64) -> i64 {
-  |    ^^ `g1` has the most so far: 34,466 instances
-  |
-  = help: use fewer different type arguments, or put a non-generic item between `g1` and the generic items that use it with different type arguments
+error[E0163]: the generic items of this program have more than 16,000 instances
+  --> E0163.sisu:13:4
+   |
+13 | fn g4<T>(x: i64) -> i64 {
+   |    ^^ `g4` has the most so far: 7,810 instances
+   |
+   = help: use fewer different type arguments, or move shared work into a non-generic item
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0163

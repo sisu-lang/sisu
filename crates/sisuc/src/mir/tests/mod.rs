@@ -286,7 +286,7 @@ pub(super) fn fresh(dest: LocalId) -> Statement {
 
 /// `dest = copy "x"`.
 pub(super) fn literal(dest: LocalId) -> Statement {
-    assign(dest, Rvalue::CopyStr("x".to_owned()))
+    assign(dest, Rvalue::CopyStr("x".into()))
 }
 
 pub(super) fn goto(block: usize) -> Terminator {
@@ -524,7 +524,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
         ("copy", assign(counted, Rvalue::Copy(whole(counted))), false),
         (
             "copy_str",
-            assign(counted, Rvalue::CopyStr("x".to_owned())),
+            assign(counted, Rvalue::CopyStr("x".into())),
             false,
         ),
         (

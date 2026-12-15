@@ -1,0 +1,39 @@
+// GIVEN a chain of 11 generic structs whose leaf `C1` at 4:8 holds 20 nested array fields
+// WHEN `sisu build` runs on it
+// THEN it reports E0163 at 4:8 for passing the 16,000 generic array type limit
+struct C1<T> {
+    a0: [T]
+    a1: [[T]]
+    a2: [[[T]]]
+    a3: [[[[T]]]]
+    a4: [[[[[T]]]]]
+    a5: [[[[[[T]]]]]]
+    a6: [[[[[[[T]]]]]]]
+    a7: [[[[[[[[T]]]]]]]]
+    a8: [[[[[[[[[T]]]]]]]]]
+    a9: [[[[[[[[[[T]]]]]]]]]]
+    a10: [[[[[[[[[[[T]]]]]]]]]]]
+    a11: [[[[[[[[[[[[T]]]]]]]]]]]]
+    a12: [[[[[[[[[[[[[T]]]]]]]]]]]]]
+    a13: [[[[[[[[[[[[[[T]]]]]]]]]]]]]]
+    a14: [[[[[[[[[[[[[[[T]]]]]]]]]]]]]]]
+    a15: [[[[[[[[[[[[[[[[T]]]]]]]]]]]]]]]]
+    a16: [[[[[[[[[[[[[[[[[T]]]]]]]]]]]]]]]]]
+    a17: [[[[[[[[[[[[[[[[[[T]]]]]]]]]]]]]]]]]]
+    a18: [[[[[[[[[[[[[[[[[[[T]]]]]]]]]]]]]]]]]]]
+    a19: [[[[[[[[[[[[[[[[[[[[T]]]]]]]]]]]]]]]]]]]]
+}
+struct C2<T> { a: C1<[T]>; b: C1<T?> }
+struct C3<T> { a: C2<[T]>; b: C2<T?> }
+struct C4<T> { a: C3<[T]>; b: C3<T?> }
+struct C5<T> { a: C4<[T]>; b: C4<T?> }
+struct C6<T> { a: C5<[T]>; b: C5<T?> }
+struct C7<T> { a: C6<[T]>; b: C6<T?> }
+struct C8<T> { a: C7<[T]>; b: C7<T?> }
+struct C9<T> { a: C8<[T]>; b: C8<T?> }
+struct C10<T> { a: C9<[T]>; b: C9<T?> }
+struct C11<T> { a: C10<[T]>; b: C10<T?> }
+fn main() {
+    let x: C11<i64>? = None
+    print(x == None)
+}

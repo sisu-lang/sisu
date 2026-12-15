@@ -413,9 +413,9 @@ fn open_brackets(text: &str) -> Vec<usize> {
 #[test]
 fn spans_should_lie_on_char_bounds_after_a_multibyte_comment() {
     for (path, stem) in all_fixtures() {
-        // shortcut: the limit programs of E0162 and E0163 take 2 to 7 s each to check, 15 s of
-        // the test's 25; drop this when they check fast.
-        if stem.starts_with("E0162") || stem.starts_with("E0163") {
+        // shortcut: the limit program of E0162 takes several seconds to check; drop this when it
+        // checks fast.
+        if stem.starts_with("E0162") {
             continue;
         }
         let Some(source) = fixture_text(&path) else {

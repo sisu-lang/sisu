@@ -2572,7 +2572,7 @@ fn print_after_move() -> mir::Function {
     let s = b.local("s", Type::STRING);
     b.block(
         vec![
-            assign(Some(s), Rvalue::CopyStr("hi".to_owned())),
+            assign(Some(s), Rvalue::CopyStr("hi".into())),
             assign(
                 None,
                 Rvalue::Call {
