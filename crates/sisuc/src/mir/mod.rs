@@ -282,7 +282,7 @@ pub(crate) enum Const {
         counted: bool,
     },
     /// A string pattern's literal, which a test compares with in place.
-    Str(String),
+    Str(Arc<str>),
     /// The one `unit` value, `()`.
     Unit,
 }
@@ -469,7 +469,7 @@ pub(crate) enum Rvalue {
     /// to standard error. It reads the operand in place and has no result.
     Dbg {
         at: Span,
-        text: String,
+        text: Arc<str>,
         operand: Operand,
         /// Whether the `dbg` helper for the operand's type may call a written `to_string`. The
         /// helper also shows the fields of a class (`conformance::calls_written` in `dbg` mode).

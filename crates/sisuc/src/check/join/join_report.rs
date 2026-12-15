@@ -1952,7 +1952,7 @@ mod tests {
             ));
             let kind = ExprKind::Dbg {
                 at: at(1),
-                text: String::new(),
+                text: "".into(),
                 operand,
             };
             tir::Expr::new(kind, Type::UNIT, at(1))

@@ -787,7 +787,7 @@ pub(crate) enum ExprKind {
     /// is the operand's span.
     Dbg {
         at: Span,
-        text: String,
+        text: Arc<str>,
         operand: Box<Expr>,
     },
     /// `panic(message)`, of type `never`; its span starts where the panic reports.
@@ -964,7 +964,7 @@ pub(crate) enum PatternKind {
     /// is the range of one value.
     Range { lo: i64, hi: i64 },
     /// The `string` literal.
-    Str(String),
+    Str(Arc<str>),
     /// Any of the alternatives, tried in order; none of them is an `Or`.
     Or(Vec<Pattern>),
     /// A value of the optional at its position, the pattern against the value inside.
@@ -1628,11 +1628,18 @@ fn assert_block_exit_flags(block: &Block) {
     }
 }
 
+/// One TIR node yielded by `Block::visit_nodes`.
+pub(crate) enum Node<'a> {
+    Stmt,
+    Expr(&'a Expr),
+    Pattern(&'a Pattern),
+}
+
 impl Expr {
-    /// `self` and every expression inside it, outermost first.
-    fn exprs<'a>(&'a self, out: &mut Vec<&'a Expr>) {
+    /// Visits `self` and every nested statement, expression and pattern, outermost first.
+    fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
         use ExprKind as K;
-        out.push(self);
+        f(Node::Expr(self));
         match &self.kind {
             K::Int(_)
             | K::Float(_)
@@ -1655,7 +1662,7 @@ impl Expr {
             | K::ArrayLit(args)
             | K::Math { operands: args, .. }
             | K::Interpolate { parts: args, .. }
-            | K::Compare { operands: args, .. } => args.iter().for_each(|a| a.exprs(out)),
+            | K::Compare { operands: args, .. } => args.iter().for_each(|a| a.visit_nodes(f)),
             K::Field { base: e, .. }
             | K::StructField { base: e, .. }
             | K::Wrap(e)
@@ -1671,15 +1678,15 @@ impl Expr {
             | K::FromChars(e)
             | K::Unary { operand: e, .. }
             | K::Break { value: Some(e), .. }
-            | K::Return(Some(e)) => e.exprs(out),
+            | K::Return(Some(e)) => e.visit_nodes(f),
             K::ArrayFill { value: a, len: b }
             | K::Index { base: a, index: b }
             | K::Binary { lhs: a, rhs: b, .. }
             | K::Concat { lhs: a, rhs: b }
             | K::Equal { lhs: a, rhs: b, .. }
             | K::Is { lhs: a, rhs: b } => {
-                a.exprs(out);
-                b.exprs(out);
+                a.visit_nodes(f);
+                b.visit_nodes(f);
             }
             K::If {
                 cond: first,
@@ -1692,78 +1699,113 @@ impl Expr {
                 else_block,
                 ..
             } => {
-                first.exprs(out);
-                then_block.exprs(out);
+                first.visit_nodes(f);
+                then_block.visit_nodes(f);
                 if let Some(b) = else_block {
-                    b.exprs(out);
+                    b.visit_nodes(f);
                 }
             }
             K::Match {
                 scrutinee, arms, ..
             } => {
-                scrutinee.exprs(out);
+                scrutinee.visit_nodes(f);
                 for arm in arms {
-                    arm.guard.iter().for_each(|g| g.exprs(out));
-                    arm.body.exprs(out);
+                    arm.pattern.visit_nodes(f);
+                    arm.guard.iter().for_each(|g| g.visit_nodes(f));
+                    arm.body.visit_nodes(f);
                 }
             }
             K::Slice {
                 base, start, end, ..
             } => {
-                base.exprs(out);
+                base.visit_nodes(f);
                 for bound in start.iter().chain(end) {
-                    bound.exprs(out);
+                    bound.visit_nodes(f);
                 }
             }
-            K::Loop { body: block, .. } | K::Block(block) => block.exprs(out),
+            K::Loop { body: block, .. } | K::Block(block) => block.visit_nodes(f),
             K::MutCall { call, muts, back } => {
                 for m in muts {
-                    m.keep.iter().for_each(|(_, object)| object.exprs(out));
-                    m.read.exprs(out);
+                    m.keep.iter().for_each(|(_, object)| object.visit_nodes(f));
+                    m.read.visit_nodes(f);
                 }
-                call.exprs(out);
-                back.exprs(out);
+                call.visit_nodes(f);
+                back.visit_nodes(f);
             }
         }
     }
 }
 
 impl Block {
-    /// Every expression in the block, each before those inside it, in order.
-    pub(crate) fn exprs<'a>(&'a self, out: &mut Vec<&'a Expr>) {
+    /// Visits every statement, expression and pattern in the block, outermost first, in order.
+    pub(crate) fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
         for stmt in &self.stmts {
+            f(Node::Stmt);
             match stmt {
-                Stmt::Let { init: e, .. } | Stmt::Expr(e) => e.exprs(out),
+                Stmt::Let { init: e, .. } | Stmt::Expr(e) => e.visit_nodes(f),
                 Stmt::Assign { place, value }
                 | Stmt::Append { place, value }
                 | Stmt::Push { place, value, .. } => {
-                    place.exprs(out);
-                    value.exprs(out);
+                    place.visit_nodes(f);
+                    value.visit_nodes(f);
                 }
                 Stmt::LetElse {
                     scrutinee,
+                    test,
                     else_block,
-                    ..
                 } => {
-                    scrutinee.exprs(out);
-                    else_block.exprs(out);
+                    scrutinee.visit_nodes(f);
+                    match test {
+                        LetElseTest::Some { .. } => {}
+                        LetElseTest::Match { pattern, .. } => pattern.visit_nodes(f),
+                    }
+                    else_block.visit_nodes(f);
                 }
             }
         }
-        self.value.iter().for_each(|v| v.exprs(out));
+        self.value.iter().for_each(|v| v.visit_nodes(f));
+    }
+
+    /// Every expression in the block, each before those inside it, in order.
+    pub(crate) fn exprs<'a>(&'a self, out: &mut Vec<&'a Expr>) {
+        self.visit_nodes(&mut |node| {
+            if let Node::Expr(e) = node {
+                out.push(e);
+            }
+        });
     }
 }
 
 impl Place {
-    fn exprs<'a>(&'a self, out: &mut Vec<&'a Expr>) {
+    fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
         match self {
             Place::Local(_) => {}
-            Place::Field { base, .. } => base.exprs(out),
+            Place::Field { base, .. } => base.visit_nodes(f),
             Place::Index { base, index } => {
-                base.exprs(out);
-                index.exprs(out);
+                base.visit_nodes(f);
+                index.visit_nodes(f);
             }
-            Place::Some(base) | Place::StructField { base, .. } => base.exprs(out),
+            Place::Some(base) | Place::StructField { base, .. } => base.visit_nodes(f),
+        }
+    }
+}
+
+impl Pattern {
+    fn visit_nodes<'a>(&'a self, f: &mut impl FnMut(Node<'a>)) {
+        f(Node::Pattern(self));
+        match &self.kind {
+            PatternKind::Wild
+            | PatternKind::Bind(_)
+            | PatternKind::Bool(_)
+            | PatternKind::Range { .. }
+            | PatternKind::Str(_)
+            | PatternKind::None => {}
+            PatternKind::Variant { fields, .. } | PatternKind::Or(fields) => {
+                for p in fields {
+                    p.visit_nodes(f);
+                }
+            }
+            PatternKind::Some(inner) => inner.visit_nodes(f),
         }
     }
 }
@@ -3955,7 +3997,7 @@ mod tests {
             (
                 ExprKind::Dbg {
                     at: Span::new(0, 0),
-                    text: "x".to_string(),
+                    text: "x".into(),
                     operand: n(1),
                 },
                 1,

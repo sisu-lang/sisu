@@ -100,7 +100,7 @@ impl Checker<'_> {
         // `dbg<T>(x: T) -> T` has the type of its argument.
         let kind = unlabeled(checked, labeled).map(|operand| tir::ExprKind::Dbg {
             at: arg.value.span,
-            text: self.source.text(arg.value.span).to_string(),
+            text: Arc::from(self.source.text(arg.value.span)),
             operand: Box::new(operand),
         });
         if outer_waits && labeled.is_some() {

@@ -453,6 +453,11 @@ Compiling a generic definition once for each instantiation the program
 reaches, so that generic code runs as fast as a copy written by hand for
 each type.
 
+**Expansion unit**:
+The compiler's size unit for generic instantiation during monomorphization. It
+counts generic bodies, fields, variants, patterns, text payloads, type
+substitutions and interface tables against the E0163 limit.
+
 **Interface**:
 A named set of method signatures and associated types, declared with
 `interface`. An interface is used as a bound, or after `any` as the type of

@@ -480,7 +480,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             "dbg that calls written to_string",
             assign_none(Rvalue::Dbg {
                 at: span,
-                text: "1".to_owned(),
+                text: "1".into(),
                 operand: one(),
                 calls: true,
             }),
@@ -490,7 +490,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             "dbg without written to_string",
             assign_none(Rvalue::Dbg {
                 at: span,
-                text: "1".to_owned(),
+                text: "1".into(),
                 operand: one(),
                 calls: false,
             }),

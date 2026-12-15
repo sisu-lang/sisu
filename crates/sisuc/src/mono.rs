@@ -23,8 +23,9 @@ use crate::payload_limit;
 use crate::source::Span;
 use crate::tir::{
     Align, AnyLayout, AnyTable, Arm, Block, ChoicePlace, Class, ClassId, CompareOp, Conformance,
-    Conformances, Enum, EnumId, Expr, ExprKind, Field, FuncId, Function, InterfaceId, Local, Place,
-    Program, Stmt, Struct, StructId, Type, TypeArgs, TypeKind, head_of, layout_types,
+    Conformances, Enum, EnumId, Expr, ExprKind, Field, FuncId, Function, InterfaceId, Local, Node,
+    PatternKind, Place, Program, Stmt, Struct, StructId, Type, TypeArgs, TypeKind, head_of,
+    layout_types,
 };
 use crate::types::{Head, SharedMemo, write_args_with, write_method_with, write_type};
 
@@ -330,8 +331,6 @@ struct Mono {
     decl_arrays: DeclCounts,
     /// Expansion units attributed to each declaration.
     decl_expansion: DeclCounts,
-    /// Distinct concrete array types reached from generic code.
-    generic_arrays: FxHashSet<Type>,
     /// Checked types already scanned by `note_generic_arrays`.
     generic_seen: FxHashSet<Type>,
     /// Shared substitution cache bounding work across generic type substitutions.
@@ -423,7 +422,6 @@ impl Mono {
             current_decl: None,
             decl_arrays: DeclCounts::new(num_classes, num_enums, num_structs, num_funcs),
             decl_expansion: DeclCounts::new(num_classes, num_enums, num_structs, num_funcs),
-            generic_arrays: FxHashSet::default(),
             generic_seen: FxHashSet::default(),
             subst_memo: FxHashMap::default(),
             func_costs: vec![None; num_funcs],
@@ -627,12 +625,16 @@ impl Mono {
             Work::Class { id, decl, args } => {
                 self.current_decl = Some(GenericDecl::Class(decl));
                 self.note_item(self.out.classes[id.0].span);
-                let field_count = self.class_decls[decl.0]
-                    .as_ref()
-                    .expect("an instantiated class should be generic")
-                    .fields
-                    .len();
-                self.charge_expansion(FIELD_WEIGHT.saturating_mul(field_count));
+                let cost = {
+                    let c = self.class_decls[decl.0]
+                        .as_ref()
+                        .expect("an instantiated class should be generic");
+                    c.fields.iter().fold(0usize, |acc, field| {
+                        acc.saturating_add(FIELD_WEIGHT)
+                            .saturating_add(field.name.len() / STR_BYTES_PER_UNIT)
+                    })
+                };
+                self.charge_expansion(cost);
                 if self.failed() {
                     self.current_decl = None;
                     return;
@@ -665,10 +667,16 @@ impl Mono {
                     let e = self.enum_decls[decl.0]
                         .as_ref()
                         .expect("an instantiated enum should be generic");
-                    let payload_fields: usize = e.variants.iter().map(|v| v.fields.len()).sum();
-                    e.variants
-                        .len()
-                        .saturating_add(FIELD_WEIGHT.saturating_mul(payload_fields))
+                    e.variants.iter().fold(0usize, |acc, v| {
+                        let payloads = v.fields.iter().fold(0usize, |p_acc, p| {
+                            p_acc.saturating_add(FIELD_WEIGHT).saturating_add(
+                                p.label.as_ref().map_or(0, |l| l.len() / STR_BYTES_PER_UNIT),
+                            )
+                        });
+                        acc.saturating_add(1)
+                            .saturating_add(v.name.len() / STR_BYTES_PER_UNIT)
+                            .saturating_add(payloads)
+                    })
                 };
                 self.charge_expansion(cost);
                 if self.failed() {
@@ -693,12 +701,17 @@ impl Mono {
             Work::Struct { id, decl, args } => {
                 self.current_decl = Some(GenericDecl::Struct(decl));
                 self.note_item(self.out.structs[id.0].span);
-                let field_count = self.struct_decls[decl.0]
-                    .as_ref()
-                    .expect("an instantiated struct should be generic")
-                    .fields
-                    .len();
-                self.charge_expansion(FIELD_WEIGHT.saturating_mul(field_count));
+                let cost = {
+                    let s = self.struct_decls[decl.0]
+                        .as_ref()
+                        .expect("an instantiated struct should be generic");
+                    s.fields.iter().fold(0usize, |acc, p| {
+                        acc.saturating_add(FIELD_WEIGHT).saturating_add(
+                            p.label.as_ref().map_or(0, |l| l.len() / STR_BYTES_PER_UNIT),
+                        )
+                    })
+                };
+                self.charge_expansion(cost);
                 if self.failed() {
                     self.current_decl = None;
                     return;
@@ -778,12 +791,10 @@ impl Mono {
         cost
     }
 
-    /// Records every concrete array type inside `ty` that generic code reaches for the first time.
-    fn note_generic_arrays(&mut self, ty: Type) {
-        let Some(decl) = self.current_decl else {
-            return;
-        };
-        if self.over_limit() {
+    /// Records every concrete array type, optional layer and type argument slot inside `ty` that
+    /// generic code reaches for the first time.
+    fn note_generic_arrays(&mut self, decl: GenericDecl, ty: Type) {
+        if self.generic_seen.contains(&ty) {
             return;
         }
         let mut stack = vec![ty];
@@ -793,20 +804,33 @@ impl Mono {
             }
             match t.kind() {
                 TypeKind::Array(elem) => {
-                    if self.generic_arrays.insert(t) {
-                        self.array_types += 1;
-                        self.decl_arrays.add(decl, 1);
-                        if self.over_limit() {
-                            return;
-                        }
+                    self.array_types += 1;
+                    self.decl_arrays.add(decl, 1);
+                    if self.over_limit() {
+                        return;
                     }
                     stack.push(elem);
                 }
-                TypeKind::Optional(inner) => stack.push(inner),
+                TypeKind::Optional(inner) => {
+                    self.charge_expansion(1);
+                    if self.over_limit() {
+                        return;
+                    }
+                    stack.push(inner);
+                }
                 TypeKind::Class(_, args)
                 | TypeKind::Enum(_, args)
                 | TypeKind::Struct(_, args)
-                | TypeKind::Any(_, args) => stack.extend(args.get()),
+                | TypeKind::Any(_, args) => {
+                    let slice = args.get();
+                    if !slice.is_empty() {
+                        self.charge_expansion(slice.len());
+                        if self.over_limit() {
+                            return;
+                        }
+                        stack.extend(slice);
+                    }
+                }
                 TypeKind::Infer(_) => {
                     unreachable!("the checker's write_back should leave no inference variable")
                 }
@@ -864,7 +888,12 @@ impl Mono {
             counts.structs[decl.0] += 1;
         }
         for &(decl, _) in self.function_ids.keys() {
-            counts.functions[decl.0] += 1;
+            if self.decls[decl.0]
+                .as_ref()
+                .is_some_and(|f| !f.type_params.is_empty())
+            {
+                counts.functions[decl.0] += 1;
+            }
         }
         self.busiest_in(&counts)
     }
@@ -952,23 +981,19 @@ impl Mono {
             return Type::I64;
         }
         let substituted = if args != TypeArgs::NONE && ty.has_param() {
-            if self.current_decl.is_some() {
-                let before = self.subst_memo.len();
-                let remaining = self.expansion_limit.saturating_sub(self.expansion);
-                let Some(substituted) =
-                    ty.subst_shared(args, &mut self.subst_memo, before.saturating_add(remaining))
-                else {
-                    self.charge_expansion(remaining.saturating_add(1));
-                    return Type::I64;
-                };
-                self.charge_expansion(self.subst_memo.len() - before);
-                if self.over_limit() {
-                    return Type::I64;
-                }
-                substituted
-            } else {
-                ty.subst(args.get())
-            }
+            debug_assert!(
+                self.current_decl.is_some(),
+                "generic substitution should have an active generic declaration"
+            );
+            let remaining = self.expansion_limit.saturating_sub(self.expansion);
+            let Some((substituted, used)) =
+                ty.subst_shared_budgeted(args, &mut self.subst_memo, remaining)
+            else {
+                self.charge_expansion(remaining.saturating_add(1));
+                return Type::I64;
+            };
+            self.charge_expansion(used);
+            substituted
         } else {
             ty
         };
@@ -1000,6 +1025,12 @@ impl Mono {
             return TypeArgs::NONE;
         }
         let slice = list.get();
+        if self.current_decl.is_some() && !slice.is_empty() {
+            self.charge_expansion(slice.len());
+            if self.over_limit() {
+                return TypeArgs::NONE;
+            }
+        }
         let mut out = Vec::with_capacity(slice.len());
         for &ty in slice {
             if self.over_limit() {
@@ -1021,8 +1052,8 @@ impl Mono {
         if self.over_limit() {
             return Type::I64;
         }
-        if self.current_decl.is_some() {
-            self.note_generic_arrays(ty);
+        if let Some(decl) = self.current_decl {
+            self.note_generic_arrays(decl, ty);
             if self.over_limit() {
                 return Type::I64;
             }
@@ -1136,7 +1167,10 @@ impl Mono {
             closure.push((display, TypeArgs::NONE));
         }
         if self.current_decl.is_some() {
-            self.charge_expansion(closure.len());
+            let cost = closure.iter().fold(0usize, |acc, &(_, a)| {
+                acc.saturating_add(1).saturating_add(a.get().len())
+            });
+            self.charge_expansion(cost);
             if self.failed() {
                 return Rc::from([]);
             }
@@ -1303,6 +1337,12 @@ impl Mono {
     /// Reaches each of the concrete checked types `args`, before the instance that takes them
     /// gets its id, so that the instances inside them get lower ids.
     fn reach(&mut self, args: &[Type]) {
+        if self.current_decl.is_some() && !args.is_empty() {
+            self.charge_expansion(args.len());
+            if self.over_limit() {
+                return;
+            }
+        }
         for &ty in args {
             if self.over_limit() {
                 return;
@@ -1465,14 +1505,19 @@ impl Mono {
             return ClassId(0);
         }
         let prev = self.current_decl;
-        if prev.is_none()
-            && self.class_decls[id.0]
-                .as_ref()
-                .is_some_and(|d| !d.type_params.is_empty())
-        {
+        if prev.is_none() {
             self.current_decl = Some(GenericDecl::Class(id));
         }
-        self.reach(args.get());
+        let name_cost = self.class_decls[id.0]
+            .as_ref()
+            .expect("a class reached with arguments should be generic")
+            .name
+            .len()
+            / STR_BYTES_PER_UNIT;
+        self.charge_expansion(name_cost);
+        if !self.over_limit() {
+            self.reach(args.get());
+        }
         self.current_decl = prev;
         if self.over_limit() {
             return ClassId(0);
@@ -1523,14 +1568,19 @@ impl Mono {
             return EnumId(0);
         }
         let prev = self.current_decl;
-        if prev.is_none()
-            && self.enum_decls[id.0]
-                .as_ref()
-                .is_some_and(|d| !d.type_params.is_empty())
-        {
+        if prev.is_none() {
             self.current_decl = Some(GenericDecl::Enum(id));
         }
-        self.reach(args.get());
+        let name_cost = self.enum_decls[id.0]
+            .as_ref()
+            .expect("an enum reached with arguments should be generic")
+            .name
+            .len()
+            / STR_BYTES_PER_UNIT;
+        self.charge_expansion(name_cost);
+        if !self.over_limit() {
+            self.reach(args.get());
+        }
         self.current_decl = prev;
         if self.over_limit() {
             return EnumId(0);
@@ -1573,14 +1623,19 @@ impl Mono {
             return StructId(0);
         }
         let prev = self.current_decl;
-        if prev.is_none()
-            && self.struct_decls[id.0]
-                .as_ref()
-                .is_some_and(|d| !d.type_params.is_empty())
-        {
+        if prev.is_none() {
             self.current_decl = Some(GenericDecl::Struct(id));
         }
-        self.reach(args.get());
+        let name_cost = self.struct_decls[id.0]
+            .as_ref()
+            .expect("a struct reached with arguments should be generic")
+            .name
+            .len()
+            / STR_BYTES_PER_UNIT;
+        self.charge_expansion(name_cost);
+        if !self.over_limit() {
+            self.reach(args.get());
+        }
         self.current_decl = prev;
         if self.over_limit() {
             return StructId(0);
@@ -1623,17 +1678,32 @@ impl Mono {
         if self.over_limit() {
             return FuncId(0);
         }
-        let (owner, conformance, generic) = {
+        let (owner, conformance, generic, name_cost) = {
             let decl = self.decls[id.0]
                 .as_ref()
                 .expect("a function reached with arguments should be generic or the prelude's");
-            (decl.owner, decl.conformance, !decl.type_params.is_empty())
+            let name_cost = (decl.name.len() / STR_BYTES_PER_UNIT).saturating_add(
+                decl.method
+                    .as_ref()
+                    .map_or(0, |m| m.len() / STR_BYTES_PER_UNIT),
+            );
+            (
+                decl.owner,
+                decl.conformance,
+                !decl.type_params.is_empty(),
+                name_cost,
+            )
         };
         let prev = self.current_decl;
         if prev.is_none() && generic {
             self.current_decl = Some(GenericDecl::Func(id));
         }
-        self.reach(args.get());
+        if generic {
+            self.charge_expansion(name_cost);
+        }
+        if !self.over_limit() {
+            self.reach(args.get());
+        }
         let (owner, conformance) = if self.over_limit() {
             (None, None)
         } else {
@@ -1650,7 +1720,9 @@ impl Mono {
         let name = self.instance_name(decl, owner, conformance, args, done.0);
         self.first_mut.push(first_mut(decl));
         self.functions.push(None);
-        self.instances += 1;
+        if generic {
+            self.instances += 1;
+        }
         self.function_ids.insert((id, args), done);
         self.work.push_back((
             self.user_at,
@@ -2416,166 +2488,33 @@ impl Mono {
 
 /// Static expansion cost of one generic function declaration.
 fn static_function_cost(f: &Function) -> usize {
-    let mut cost = f.locals.len();
-    block_cost(&f.body, &mut cost);
+    let mut cost = f.locals.iter().fold(0usize, |acc, local| {
+        acc.saturating_add(1).saturating_add(
+            local
+                .name
+                .as_ref()
+                .map_or(0, |n| n.len() / STR_BYTES_PER_UNIT),
+        )
+    });
+    f.body.visit_nodes(&mut |node| {
+        cost = cost.saturating_add(1);
+        match node {
+            Node::Stmt => {}
+            Node::Expr(e) => {
+                if let ExprKind::Str(text) | ExprKind::Dbg { text, .. } = &e.kind {
+                    cost = cost.saturating_add(text.len() / STR_BYTES_PER_UNIT);
+                } else if let ExprKind::Interpolate { parts, .. } = &e.kind {
+                    cost = cost.saturating_add(INTERPOLATE_PART_EXTRA.saturating_mul(parts.len()));
+                }
+            }
+            Node::Pattern(p) => {
+                if let PatternKind::Str(text) = &p.kind {
+                    cost = cost.saturating_add(text.len() / STR_BYTES_PER_UNIT);
+                }
+            }
+        }
+    });
     cost
-}
-
-fn block_cost(block: &Block, cost: &mut usize) {
-    for stmt in &block.stmts {
-        *cost = cost.saturating_add(1);
-        match stmt {
-            Stmt::Let { init: e, .. } | Stmt::Expr(e) => expr_cost(e, cost),
-            Stmt::Assign { place, value }
-            | Stmt::Append { place, value }
-            | Stmt::Push { place, value, .. } => {
-                place_cost(place, cost);
-                expr_cost(value, cost);
-            }
-            Stmt::LetElse {
-                scrutinee,
-                else_block,
-                ..
-            } => {
-                expr_cost(scrutinee, cost);
-                block_cost(else_block, cost);
-            }
-        }
-    }
-    if let Some(value) = &block.value {
-        expr_cost(value, cost);
-    }
-}
-
-fn place_cost(place: &Place, cost: &mut usize) {
-    match place {
-        Place::Local(_) => {}
-        Place::Field { base, .. } => expr_cost(base, cost),
-        Place::Index { base, index } => {
-            place_cost(base, cost);
-            expr_cost(index, cost);
-        }
-        Place::Some(base) | Place::StructField { base, .. } => place_cost(base, cost),
-    }
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one arm per TIR expression kind, matching the lowering walk"
-)]
-fn expr_cost(e: &Expr, cost: &mut usize) {
-    use ExprKind as K;
-    *cost = cost.saturating_add(1);
-    match &e.kind {
-        K::Str(text) => {
-            *cost = cost.saturating_add(text.len() / STR_BYTES_PER_UNIT);
-        }
-        K::Int(_)
-        | K::Float(_)
-        | K::Bool(_)
-        | K::Char(_)
-        | K::None
-        | K::Unit
-        | K::Local(_)
-        | K::ReadLine
-        | K::Break { value: None, .. }
-        | K::Continue { .. }
-        | K::Return(None) => {}
-        K::Interpolate { parts, .. } => {
-            *cost = cost.saturating_add(INTERPOLATE_PART_EXTRA.saturating_mul(parts.len()));
-            for part in parts {
-                expr_cost(part, cost);
-            }
-        }
-        K::Call { args, .. }
-        | K::InterfaceCall { args, .. }
-        | K::DynCall { args, .. }
-        | K::New { args, .. }
-        | K::Variant { args, .. }
-        | K::Struct { args, .. }
-        | K::ArrayLit(args)
-        | K::Math { operands: args, .. }
-        | K::Compare { operands: args, .. } => {
-            for arg in args {
-                expr_cost(arg, cost);
-            }
-        }
-        K::Field { base: operand, .. }
-        | K::StructField { base: operand, .. }
-        | K::ToAny(operand)
-        | K::Wrap(operand)
-        | K::Convert(operand)
-        | K::Print { operand, .. }
-        | K::Dbg { operand, .. }
-        | K::Panic(operand)
-        | K::Len(operand)
-        | K::Chars(operand)
-        | K::Bytes(operand)
-        | K::Words(operand)
-        | K::FromChars(operand)
-        | K::Unary { operand, .. }
-        | K::Break {
-            value: Some(operand),
-            ..
-        }
-        | K::Return(Some(operand)) => expr_cost(operand, cost),
-        K::ArrayFill { value: a, len: b }
-        | K::Index { base: a, index: b }
-        | K::Binary { lhs: a, rhs: b, .. }
-        | K::Concat { lhs: a, rhs: b }
-        | K::Equal { lhs: a, rhs: b, .. }
-        | K::Is { lhs: a, rhs: b } => {
-            expr_cost(a, cost);
-            expr_cost(b, cost);
-        }
-        K::Slice {
-            base, start, end, ..
-        } => {
-            expr_cost(base, cost);
-            for bound in start.iter().chain(end) {
-                expr_cost(bound, cost);
-            }
-        }
-        K::If {
-            cond: first,
-            then_block,
-            else_block,
-        }
-        | K::IfSome {
-            scrutinee: first,
-            then_block,
-            else_block,
-            ..
-        } => {
-            expr_cost(first, cost);
-            block_cost(then_block, cost);
-            if let Some(block) = else_block {
-                block_cost(block, cost);
-            }
-        }
-        K::Match {
-            scrutinee, arms, ..
-        } => {
-            expr_cost(scrutinee, cost);
-            for arm in arms {
-                if let Some(guard) = &arm.guard {
-                    expr_cost(guard, cost);
-                }
-                block_cost(&arm.body, cost);
-            }
-        }
-        K::Loop { body: block, .. } | K::Block(block) => block_cost(block, cost),
-        K::MutCall { call, muts, back } => {
-            for m in muts {
-                for (_, object) in &m.keep {
-                    expr_cost(object, cost);
-                }
-                expr_cost(&m.read, cost);
-            }
-            expr_cost(call, cost);
-            block_cost(back, cost);
-        }
-    }
 }
 
 /// Whether the first parameter of `f` is `mut`: for a method, whether it takes `mut self`.
@@ -4794,11 +4733,35 @@ mod tests {
         );
 
         let mut red = Vec::new();
-        for (row, src, check_user_span) in [
-            ("17-class chain", chain_17_sub100k("class"), false),
-            ("17-enum chain", chain_17_sub100k("enum"), false),
-            ("three 15-level Result aliases", result_chain, true),
+        for (row, src, want_kind, check_user_span) in [
+            (
+                "17-class chain",
+                chain_17_sub100k("class"),
+                InstanceLimit::Instances,
+                false,
+            ),
+            (
+                "17-enum chain",
+                chain_17_sub100k("enum"),
+                InstanceLimit::Instances,
+                false,
+            ),
+            (
+                "three 15-level Result aliases",
+                result_chain,
+                InstanceLimit::ArrayTypes,
+                true,
+            ),
         ] {
+            let mut mono = mono_with_limits(&src, Limits::DEFAULT);
+            mono.expand();
+            if mono.limit_hit() != Some(want_kind) {
+                red.push(format!(
+                    "row `{row}`: limit_hit={:?}, wanted {want_kind:?}",
+                    mono.limit_hit()
+                ));
+                continue;
+            }
             let (program, diagnostics) = crate::front_end::checked(&src);
             let program = program.unwrap_or_else(|| panic!("{row}: {diagnostics:?}"));
             let Err(found) = instantiate(program) else {
@@ -4981,7 +4944,7 @@ mod tests {
     #[test]
     #[expect(
         clippy::too_many_lines,
-        reason = "table test covering each generic item kind and shared string check"
+        reason = "table test covering every generic item kind and exact expansion weight"
     )]
     fn mono_should_bound_expansion_units_for_each_generic_item_kind() {
         let cases = [
@@ -4990,42 +4953,42 @@ mod tests {
                 "fn f<T>(x: T) -> i64 {\n    let a = 1\n    a + 2\n}\nfn main() {\n    print(f(1))\n}\n"
                     .to_string(),
                 "f",
+                9usize,
             ),
             (
                 "generic method",
                 "struct Box {\n    fn read<T>(self, x: T) -> T {\n        let a = x\n        a\n    }\n}\nfn main() {\n    print(Box().read(1))\n}\n"
                     .to_string(),
                 "Box.read",
+                8,
             ),
             (
                 "generic class",
                 "class Pair<T> {\n    a: T\n    b: T\n}\nfn main() {\n    let p = Pair(a: 1, b: 2)\n    print(p.a)\n}\n"
                     .to_string(),
                 "Pair",
+                18,
             ),
             (
                 "generic struct",
                 "struct Pair<T> {\n    a: T\n    b: T\n}\nfn main() {\n    let p = Pair(a: 1, b: 2)\n    print(p.a)\n}\n"
                     .to_string(),
                 "Pair",
+                18,
             ),
             (
                 "generic enum",
                 "enum Choice<T> {\n    First\n    Second(T, T)\n}\nfn main() {\n    let c: Choice<i64> = Choice.First\n    print(c)\n}\n"
                     .to_string(),
                 "Choice",
+                21,
             ),
             (
                 "generic interpolation",
                 "fn show<T: Display>(x: T) -> string {\n    \"{x} {x}\"\n}\nfn main() {\n    print(show(1))\n}\n"
                     .to_string(),
                 "show",
-            ),
-            (
-                "chained comparison temporaries",
-                "fn ordered<T: Ord>(a: T, b: T, c: T) -> bool {\n    a < b < c\n}\nfn main() {\n    print(ordered(\"a\", \"b\", \"c\"))\n}\n"
-                    .to_string(),
-                "ordered",
+                16,
             ),
             (
                 "large string literal",
@@ -5034,14 +4997,31 @@ mod tests {
                     "a".repeat(256)
                 ),
                 "big",
+                18,
+            ),
+            (
+                "generic let-else string pattern",
+                format!(
+                    "fn pick<T>(x: T, s: string?) -> T {{\n    let Some(\"{}\") = s else {{\n        return x\n    }}\n    x\n}}\nfn main() {{\n    print(pick(1, None))\n}}\n",
+                    "a".repeat(256)
+                ),
+                "pick",
+                18,
+            ),
+            (
+                "generic let-else enum pattern",
+                "enum Tag {\n    Yes\n    No\n}\nfn pick<T>(x: T, t: Tag) -> T {\n    let Tag.Yes = t else {\n        return x\n    }\n    x\n}\nfn main() {\n    print(pick(1, Tag.Yes))\n}\n"
+                    .to_string(),
+                "pick",
+                12,
             ),
         ];
 
-        for (row, src, expected_owner) in &cases {
+        for (row, src, expected_owner, exact) in &cases {
+            let exact = *exact;
             let mut probe = mono_with_limits(src, Limits::DEFAULT);
             probe.expand();
-            let exact = probe.expansion;
-            assert!(exact > 0, "{row}: expected positive expansion cost");
+            assert_eq!(probe.expansion, exact, "{row}: unexpected expansion cost");
             assert_eq!(probe.busiest_expansion().0, *expected_owner, "{row}");
 
             let at_limit = mono_with_limits(
@@ -5083,64 +5063,113 @@ mod tests {
                 "{row}"
             );
         }
+    }
 
-        // Chained `string` comparison adds temporary locals beyond the static cost of `ordered`.
+    #[test]
+    fn mono_should_charge_comparison_chain_temporaries_in_generic_functions() {
         let cmp_i64 = "fn ordered<T: Ord>(a: T, b: T, c: T) -> bool {\n    a < b < c\n}\nfn main() {\n    print(ordered(1, 2, 3))\n}\n";
         let cmp_str = "fn ordered<T: Ord>(a: T, b: T, c: T) -> bool {\n    a < b < c\n}\nfn main() {\n    print(ordered(\"a\", \"b\", \"c\"))\n}\n";
-        let mut mono_i64 = mono_with_limits(cmp_i64, Limits::DEFAULT);
-        mono_i64.expand();
-        let mut mono_str = mono_with_limits(cmp_str, Limits::DEFAULT);
-        mono_str.expand();
-        assert!(
-            mono_str.expansion > mono_i64.expansion,
-            "string chain ({}) should charge temporary locals beyond i64 chain ({})",
-            mono_str.expansion,
-            mono_i64.expansion
-        );
+        for (row, src, exact) in [
+            ("i64 chain", cmp_i64, 9usize),
+            ("string chain", cmp_str, 12),
+        ] {
+            let mut probe = mono_with_limits(src, Limits::DEFAULT);
+            probe.expand();
+            assert_eq!(probe.expansion, exact, "{row}");
+            assert!(
+                mono_with_limits(
+                    src,
+                    Limits {
+                        instances: INSTANCE_LIMIT,
+                        arrays: ARRAY_TYPE_LIMIT,
+                        expansion: exact,
+                    },
+                )
+                .run()
+                .is_ok(),
+                "{row}: exact limit {exact} should pass"
+            );
+            let mut over = mono_with_limits(
+                src,
+                Limits {
+                    instances: INSTANCE_LIMIT,
+                    arrays: ARRAY_TYPE_LIMIT,
+                    expansion: exact - 1,
+                },
+            );
+            over.expand();
+            assert_eq!(over.limit_hit(), Some(InstanceLimit::Expansion), "{row}");
+        }
+    }
 
-        // Large string literals share one `Arc<str>` across instantiations in TIR and MIR.
+    #[test]
+    fn mono_should_share_string_literal_bytes_across_generic_instances() {
         let shared_src = format!(
-            "fn big<T>(_x: T) -> i64 {{\n    \"{}\".len()\n}}\nfn main() {{\n    print(big(1) + big(true))\n}}\n",
-            "a".repeat(256)
+            "fn big<T>(_x: T, s: string) -> i64 {{\n    let a = \"{}\".len()\n    let b = match s {{\n        \"{}\" => 1\n        _ => 0\n    }}\n    dbg(a + b)\n}}\nfn main() {{\n    print(big(1, \"x\") + big(true, \"x\"))\n}}\n",
+            "a".repeat(256),
+            "b".repeat(256),
         );
         let tir_prog = instantiated(&shared_src);
-        let mut tir_strs = Vec::new();
+        let (mut tir_strs, mut tir_pats, mut tir_dbgs) = (Vec::new(), Vec::new(), Vec::new());
         for f in &tir_prog.functions {
             if f.name.starts_with("big<") {
-                let mut exprs = Vec::new();
-                f.body.exprs(&mut exprs);
-                for e in exprs {
-                    if let ExprKind::Str(text) = &e.kind {
-                        tir_strs.push(std::sync::Arc::clone(text));
+                f.body.visit_nodes(&mut |node| match node {
+                    Node::Stmt => {}
+                    Node::Expr(e) => match &e.kind {
+                        ExprKind::Str(text) => tir_strs.push(std::sync::Arc::clone(text)),
+                        ExprKind::Dbg { text, .. } => tir_dbgs.push(std::sync::Arc::clone(text)),
+                        _ => {}
+                    },
+                    Node::Pattern(p) => {
+                        if let PatternKind::Str(text) = &p.kind {
+                            tir_pats.push(std::sync::Arc::clone(text));
+                        }
                     }
-                }
+                });
             }
         }
         assert_eq!(tir_strs.len(), 2);
-        assert!(
-            std::sync::Arc::ptr_eq(&tir_strs[0], &tir_strs[1]),
-            "TIR string literals should share one Arc across instantiations"
-        );
+        assert!(std::sync::Arc::ptr_eq(&tir_strs[0], &tir_strs[1]));
+        assert_eq!(tir_pats.len(), 2);
+        assert!(std::sync::Arc::ptr_eq(&tir_pats[0], &tir_pats[1]));
+        assert_eq!(tir_dbgs.len(), 2);
+        assert!(std::sync::Arc::ptr_eq(&tir_dbgs[0], &tir_dbgs[1]));
+
         let mir_prog = crate::mir::build(&tir_prog);
-        let mut mir_strs = Vec::new();
+        let (mut mir_strs, mut mir_pats, mut mir_dbgs) = (Vec::new(), Vec::new(), Vec::new());
         for f in &mir_prog.functions {
+            if !f.name.starts_with("big<") {
+                continue;
+            }
             for block in &f.blocks {
                 for stmt in &block.stmts {
-                    if let crate::mir::Statement::Assign {
-                        value: crate::mir::Rvalue::CopyStr(text),
-                        ..
-                    } = stmt
-                    {
-                        mir_strs.push(std::sync::Arc::clone(text));
+                    if let crate::mir::Statement::Assign { value, .. } = stmt {
+                        match value {
+                            crate::mir::Rvalue::CopyStr(text) => {
+                                mir_strs.push(std::sync::Arc::clone(text));
+                            }
+                            crate::mir::Rvalue::Dbg { text, .. } => {
+                                mir_dbgs.push(std::sync::Arc::clone(text));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if let crate::mir::Terminator::SwitchValue { arms, .. } = &block.term {
+                    for (constant, _) in arms {
+                        if let crate::mir::Const::Str(text) = constant {
+                            mir_pats.push(std::sync::Arc::clone(text));
+                        }
                     }
                 }
             }
         }
         assert_eq!(mir_strs.len(), 2);
-        assert!(
-            std::sync::Arc::ptr_eq(&mir_strs[0], &mir_strs[1]),
-            "MIR CopyStr values should share one Arc across instantiations"
-        );
+        assert!(std::sync::Arc::ptr_eq(&mir_strs[0], &mir_strs[1]));
+        assert_eq!(mir_pats.len(), 2);
+        assert!(std::sync::Arc::ptr_eq(&mir_pats[0], &mir_pats[1]));
+        assert_eq!(mir_dbgs.len(), 2);
+        assert!(std::sync::Arc::ptr_eq(&mir_dbgs[0], &mir_dbgs[1]));
     }
 
     #[test]
@@ -5266,19 +5295,78 @@ mod tests {
             found.iter().map(Diagnostic::code).collect::<Vec<_>>(),
             [crate::diagnostic::Code::TooManyInstances]
         );
+
+        // Layout-only chain with zero `ToAny` conversions pins `Mono::layout`'s expansion charge.
+        let mut layout_only = String::from("interface I0<T> {\n    fn f(self) -> T\n}\n");
+        for i in 1..20 {
+            writeln!(layout_only, "interface I{i}<T>: I{}<T> {{}}", i - 1)
+                .expect("writing to a `String` should succeed");
+        }
+        layout_only.push_str(
+            "fn g<T>() -> i64 {\n    let x: (any I19<T>)? = None\n    if x == None { 1 } else { 0 }\n}\nfn main() {\n    print(g<i64>())\n}\n",
+        );
+        let exact_layout = mono_with_limits(
+            &layout_only,
+            Limits {
+                instances: INSTANCE_LIMIT,
+                arrays: ARRAY_TYPE_LIMIT,
+                expansion: 59,
+            },
+        )
+        .run()
+        .unwrap_or_else(|found| panic!("layout-only chain should pass at 59: {found:?}"));
+        assert_eq!(exact_layout.any_tables.len(), 0);
+        assert_eq!(exact_layout.any_layouts.len(), 1);
+        let mut layout_over = mono_with_limits(
+            &layout_only,
+            Limits {
+                instances: INSTANCE_LIMIT,
+                arrays: ARRAY_TYPE_LIMIT,
+                expansion: 58,
+            },
+        );
+        layout_over.expand();
+        assert_eq!(layout_over.limit_hit(), Some(InstanceLimit::Expansion));
     }
 
     #[test]
     fn mono_should_bound_nested_type_argument_substitutions() {
-        let mut src = String::from(
+        let mut aliases = String::from(
             "interface I<A, B> {\n    fn f(self) -> i64\n}\ninterface J<T> {\n    fn g(self) -> i64\n}\n",
         );
-        src.push_str("type B1<T> = any I<T?, any J<T>>\n");
+        aliases.push_str("type B1<T> = any I<T?, any J<T>>\n");
         for k in 2..=9 {
             let prev = k - 1;
-            writeln!(src, "type B{k}<T> = any I<B{prev}<T?>, B{prev}<any J<T>>>")
-                .expect("writing to a `String` should succeed");
+            writeln!(
+                aliases,
+                "type B{k}<T> = any I<B{prev}<T?>, B{prev}<any J<T>>>"
+            )
+            .expect("writing to a `String` should succeed");
         }
+
+        // Single-function tight budget proves `subst_shared_budgeted` bounds substitution work.
+        let single = format!(
+            "{aliases}fn g<T>() -> i64 {{\n    let x: B9<T>? = None\n    if x == None {{ 1 }} else {{ 0 }}\n}}\nfn main() {{\n    print(g<i64>())\n}}\n"
+        );
+        let mut tight = mono_with_limits(
+            &single,
+            Limits {
+                instances: INSTANCE_LIMIT,
+                arrays: ARRAY_TYPE_LIMIT,
+                expansion: 100,
+            },
+        );
+        crate::types::start_substituting(200);
+        tight.expand();
+        let substituted = crate::types::substituted();
+        crate::types::start_substituting(usize::MAX);
+        assert_eq!(tight.limit_hit(), Some(InstanceLimit::Expansion));
+        assert!(
+            substituted <= 200,
+            "substitution ran {substituted} types for budget 200"
+        );
+
+        let mut src = aliases;
         src.push_str(
             "fn g1<T>() -> i64 {\n    let x: B9<T>? = None\n    if x == None { 1 } else { 0 }\n}\n",
         );
@@ -5337,22 +5425,27 @@ mod tests {
 
     #[test]
     fn mono_should_not_panic_in_mut_call_when_limit_fires_during_copy_in() {
-        let mut src = String::new();
+        let mut src = String::from(
+            "class Inner {\n    mut x: i64\n}\nclass Outer<T> {\n    items: [Inner]\n}\n",
+        );
         for i in 0..10 {
             writeln!(src, "fn unused{i}<T>(x: T) -> T {{ x }}")
                 .expect("writing to a `String` should succeed");
         }
         src.push_str(
-            "fn change(mut x: i64) {\n    x = x + 1\n}\nfn idx<T>() -> i64 {\n    0\n}\nfn g<T>() {\n    let mut xs = [1, 2]\n    change(mut xs[idx<[T]>()])\n}\nfn main() {\n    g<i64>()\n}\n",
+            "fn change(mut x: i64) {\n    x = x + 1\n}\nfn g<T>(o: Outer<T>?) {\n    if let o = o {\n        change(mut o.items[0].x)\n    }\n}\nfn main() {\n    g<i64>(None)\n}\n",
         );
-        // Limit 1 fails when lowering `m.keep` (`idx<[i64]>`), before `change` is rewritten.
+        // `o.items` (`[Inner]`) triggers `arrays: 0` inside `m.keep`, before `change` is rewritten.
         let limits = Limits {
-            instances: 1,
-            arrays: usize::MAX,
-            expansion: usize::MAX,
+            instances: INSTANCE_LIMIT,
+            arrays: 0,
+            expansion: EXPANSION_LIMIT,
         };
+        let mut mono = mono_with_limits(&src, limits);
+        mono.expand();
+        assert_eq!(mono.limit_hit(), Some(InstanceLimit::ArrayTypes));
         let Err(found) = mono_with_limits(&src, limits).run() else {
-            panic!("copy-in over instance limit 1 should return E0163");
+            panic!("copy-in over array limit 0 should return E0163");
         };
         assert_eq!(
             found.iter().map(Diagnostic::code).collect::<Vec<_>>(),

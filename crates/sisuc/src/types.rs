@@ -295,11 +295,21 @@ impl TypeArgs {
         if !self.names().param {
             return self;
         }
-        let list: Vec<Type> = self
-            .get()
-            .iter()
-            .map(|ty| ty.subst_in(with, memo))
-            .collect();
+        let slice = self.get();
+        memo.charge(slice.len());
+        if memo.over() {
+            return TypeArgs::NONE;
+        }
+        let mut list = Vec::with_capacity(slice.len());
+        for &ty in slice {
+            if memo.over() {
+                return TypeArgs::NONE;
+            }
+            list.push(ty.subst_in(with, memo));
+        }
+        if memo.over() {
+            return TypeArgs::NONE;
+        }
         TypeArgs::intern(&list)
     }
 }
@@ -366,6 +376,8 @@ trait Memo {
     fn over(&self) -> bool {
         false
     }
+    /// Charges `n` work units against the walk's budget.
+    fn charge(&mut self, _n: usize) {}
 }
 
 impl Memo for FxHashMap<Type, Type> {
@@ -401,6 +413,32 @@ impl Memo for Shared<'_> {
 
     fn over(&self) -> bool {
         self.memo.len() > self.limit
+    }
+}
+
+/// A `SharedMemo` for `with` that tracks substitution work against `budget`.
+struct Budgeted<'m> {
+    with: TypeArgs,
+    memo: &'m mut SharedMemo,
+    used: usize,
+    budget: usize,
+}
+
+impl Memo for Budgeted<'_> {
+    fn get(&self, ty: Type) -> Option<Type> {
+        self.memo.get(&(ty, self.with)).copied()
+    }
+
+    fn put(&mut self, ty: Type, done: Type) {
+        self.memo.insert((ty, self.with), done);
+    }
+
+    fn over(&self) -> bool {
+        self.used > self.budget
+    }
+
+    fn charge(&mut self, n: usize) {
+        self.used = self.used.saturating_add(n);
     }
 }
 
@@ -904,6 +942,27 @@ impl Type {
         (!shared.over()).then_some(done)
     }
 
+    /// `subst` for the list `with`, through `memo`, charging each substituted type and each
+    /// argument slot against `budget`. Returns `(type, used)`, or `None` when `used > budget`.
+    pub(crate) fn subst_shared_budgeted(
+        self,
+        with: TypeArgs,
+        memo: &mut SharedMemo,
+        budget: usize,
+    ) -> Option<(Type, usize)> {
+        if !self.has_param() {
+            return Some((self, 0));
+        }
+        let mut budgeted = Budgeted {
+            with,
+            memo,
+            used: 0,
+            budget,
+        };
+        let done = self.subst_walk(with.get(), &mut budgeted);
+        (!budgeted.over()).then_some((done, budgeted.used))
+    }
+
     /// How many levels of types nest in the type: 0 for one with no part, such as `i64` and
     /// `Node`, and one more than its deepest part for another. A read of one entry.
     pub(crate) fn depth(self) -> u32 {
@@ -939,6 +998,10 @@ impl Type {
         }
         if let Some(done) = memo.get(self) {
             return done;
+        }
+        memo.charge(1);
+        if memo.over() {
+            return self;
         }
         #[cfg(test)]
         {
@@ -1768,5 +1831,38 @@ mod tests {
         READS.set(0);
         assert_eq!(wrapped.anys(), [InterfaceId(3)]);
         assert_eq!(READS.get(), 4, "[(any I)?^1000]");
+    }
+
+    #[test]
+    fn subst_shared_budgeted_should_charge_wide_type_args_and_reuse_memo() {
+        let param = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let wide_args = TypeArgs::intern(&[param; 16]);
+        let wide_any = Type::intern(TypeKind::Any(InterfaceId(0), wide_args));
+        let with = TypeArgs::intern(&[Type::I64]);
+        let expected = Type::intern(TypeKind::Any(
+            InterfaceId(0),
+            TypeArgs::intern(&[Type::I64; 16]),
+        ));
+
+        let mut memo = SharedMemo::default();
+        assert_eq!(
+            Type::I64.subst_shared_budgeted(with, &mut memo, 0),
+            Some((Type::I64, 0))
+        );
+
+        // 1 outer `Any` + 16 argument slots + 1 first `T` = 18 units.
+        let mut tight = SharedMemo::default();
+        assert_eq!(wide_any.subst_shared_budgeted(with, &mut tight, 17), None);
+
+        let mut exact = SharedMemo::default();
+        assert_eq!(
+            wide_any.subst_shared_budgeted(with, &mut exact, 18),
+            Some((expected, 18))
+        );
+        // Memo hit charges zero additional units.
+        assert_eq!(
+            wide_any.subst_shared_budgeted(with, &mut exact, 0),
+            Some((expected, 0))
+        );
     }
 }

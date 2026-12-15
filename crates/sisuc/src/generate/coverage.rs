@@ -126,6 +126,18 @@ const EXCLUDED: &[(&str, &str)] = &[
         "types::TypeKind::Infer",
         "an inference variable never leaves the checker: `write_back` replaces it",
     ),
+    (
+        "tir::Node::Stmt",
+        "a visitor event of `tir::Block::visit_nodes`, not an IR node variant",
+    ),
+    (
+        "tir::Node::Expr",
+        "a visitor event of `tir::Block::visit_nodes`, not an IR node variant",
+    ),
+    (
+        "tir::Node::Pattern",
+        "a visitor event of `tir::Block::visit_nodes`, not an IR node variant",
+    ),
 ];
 
 /// The receivers of the built-in methods `check/number.rs` does not list, by their typed

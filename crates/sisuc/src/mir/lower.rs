@@ -1056,7 +1056,7 @@ impl<'a> Lowering<'a> {
                     None,
                     Rvalue::Dbg {
                         at: *at,
-                        text: text.clone(),
+                        text: Arc::clone(text),
                         operand: Operand::Read(whole(value)),
                         calls,
                     },
