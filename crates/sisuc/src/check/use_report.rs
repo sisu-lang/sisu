@@ -398,11 +398,14 @@ impl Checker<'_> {
             }
             return reported;
         }
-        let literal = self.table.open_literal_hint(ty, self.source.text(at));
+        let help = self
+            .table
+            .open_literal_hint(ty)
+            .map(CannotInferUseHelp::Value);
         self.error(DiagnosticKind::CannotInferAtUse {
             expr,
             local: None,
-            help: Some(CannotInferUseHelp::Value(literal)),
+            help,
             fix: None,
             at,
         })
@@ -421,28 +424,13 @@ impl Checker<'_> {
             let Some(ty_str) = self.whole_type_name(resolved) else {
                 continue;
             };
-            let idx = if self
-                .diagnostics
-                .get(record.diag_idx)
-                .is_some_and(|d| d.code() == Code::CannotInfer && d.span() == record.at)
-            {
-                Some(record.diag_idx)
-            } else {
-                let map = by_span.get_or_insert_with(|| {
-                    let mut map = FxHashMap::default();
-                    for (i, d) in self.diagnostics.iter().enumerate() {
-                        if d.code() == Code::CannotInfer {
-                            map.insert(d.span(), i);
-                        }
-                    }
-                    map
-                });
-                map.get(&record.at).copied().filter(|&i| {
-                    self.diagnostics
-                        .get(i)
-                        .is_some_and(|d| d.code() == Code::CannotInfer && d.span() == record.at)
-                })
-            };
+            let idx = self.find_diagnostic_index(
+                Code::CannotInfer,
+                record.diag_idx,
+                record.at,
+                &mut by_span,
+                || {},
+            );
             if let Some(idx) = idx {
                 self.diagnostics.rewrite(
                     idx,
@@ -525,36 +513,51 @@ impl Checker<'_> {
             if record.others.len() <= record.emitted_others {
                 continue;
             }
-            let idx = if self
-                .diagnostics
-                .get(record.diag_idx)
-                .is_some_and(|d| d.code() == Code::Mismatch && d.span() == record.at)
-            {
-                Some(record.diag_idx)
-            } else {
-                let map = by_span.get_or_insert_with(|| {
-                    let mut map = FxHashMap::default();
-                    for (i, d) in self.diagnostics.iter().enumerate() {
-                        #[cfg(test)]
-                        CONFLICT_FLUSH_STEPS.set(CONFLICT_FLUSH_STEPS.get() + 1);
-                        if d.code() == Code::Mismatch {
-                            map.insert(d.span(), i);
-                        }
-                    }
-                    map
-                });
-                #[cfg(test)]
-                CONFLICT_FLUSH_STEPS.set(CONFLICT_FLUSH_STEPS.get() + 1);
-                map.get(&record.at).copied().filter(|&i| {
-                    self.diagnostics
-                        .get(i)
-                        .is_some_and(|d| d.code() == Code::Mismatch && d.span() == record.at)
-                })
-            };
+            let idx = self.find_diagnostic_index(
+                Code::Mismatch,
+                record.diag_idx,
+                record.at,
+                &mut by_span,
+                || {
+                    #[cfg(test)]
+                    CONFLICT_FLUSH_STEPS.set(CONFLICT_FLUSH_STEPS.get() + 1);
+                },
+            );
             if let Some(idx) = idx {
                 self.diagnostics.rewrite(idx, record.into_diagnostic());
             }
         }
+    }
+
+    /// Returns the index of the diagnostic with `code` and span `at`, checking `diag_idx` first
+    /// and falling back to a lazy span index in `by_span`.
+    fn find_diagnostic_index(
+        &self,
+        code: Code,
+        diag_idx: usize,
+        at: Span,
+        by_span: &mut Option<FxHashMap<Span, usize>>,
+        on_step: impl Fn(),
+    ) -> Option<usize> {
+        if self
+            .diagnostics
+            .get(diag_idx)
+            .is_some_and(|d| d.code() == code && d.span() == at)
+        {
+            return Some(diag_idx);
+        }
+        let map = by_span.get_or_insert_with(|| {
+            let mut map = FxHashMap::default();
+            for (i, d) in self.diagnostics.iter().enumerate() {
+                on_step();
+                if d.code() == code {
+                    map.insert(d.span(), i);
+                }
+            }
+            map
+        });
+        on_step();
+        map.get(&at).copied()
     }
 
     /// Earlier settling uses of open locals named by `members` that occur before `whole` and do
@@ -614,11 +617,7 @@ impl Checker<'_> {
     fn decimal_float_fix(&self, check: LiteralCheck) -> Option<(Span, String)> {
         let lit = self.source.text(check.literal);
         let digits = lit.strip_prefix('-').unwrap_or(lit);
-        if digits.is_empty()
-            || digits.starts_with('_')
-            || digits.ends_with('_')
-            || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'_')
-        {
+        if !digits.bytes().all(|b| b.is_ascii_digit() || b == b'_') {
             return None;
         }
         if let Some(neg) = check.negated

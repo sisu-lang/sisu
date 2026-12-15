@@ -1,0 +1,16 @@
+// GIVEN a struct `S` with a method taking `mut x: i64` and an optional `o: Box?`
+// WHEN `sisu check` runs on `S?.bump(o.x)`
+// THEN it reports E0062 on `o.x` with no safe-navigation fix
+struct Box {
+    x: i64
+}
+struct S {
+    v: i64
+    fn bump(self, mut x: i64) {
+        x += self.v
+    }
+}
+fn f(o: Box?) {
+    S?.bump(o.x)
+}
+fn main() {}

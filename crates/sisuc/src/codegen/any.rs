@@ -546,9 +546,10 @@ impl<'ctx> Codegen<'ctx, '_> {
             return Some(self.in_memory(slot, ty));
         }
         let result = call.try_as_basic_value().basic()?;
-        if let Some(ret) = ret {
-            self.assume_len(ret, result);
-        }
+        self.assume_len(
+            ret.expect("a call with a basic return value should have a return type"),
+            result,
+        );
         Some(result)
     }
 

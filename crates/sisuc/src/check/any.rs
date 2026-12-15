@@ -554,9 +554,10 @@ impl Checker<'_> {
     pub(super) fn converted_to_any(&mut self, at: Span, got: Type, target: Type) {
         // A conversion makes a table, which only `mono` reaches.
         self.instantiates = true;
-        if let TypeKind::Any(interface, _) = target.kind() {
-            self.record(Used::Interface(interface), at);
-        }
+        let TypeKind::Any(interface, _) = target.kind() else {
+            unreachable!("the target of `converted_to_any` should be an `any` type");
+        };
+        self.record(Used::Interface(interface), at);
         self.record_shown_any(got, target);
     }
 

@@ -1252,24 +1252,10 @@ fn matches(pattern: Type, ty: Type, slots: &mut [Option<Type>]) -> Option<()> {
         }
         (TypeKind::Array(p), TypeKind::Array(t))
         | (TypeKind::Optional(p), TypeKind::Optional(t)) => matches(p, t, slots),
-        (TypeKind::Class(a, p), TypeKind::Class(b, t))
-            if a == b && p.get().len() == t.get().len() =>
-        {
-            matches_all(p, t, slots)
-        }
-        (TypeKind::Struct(a, p), TypeKind::Struct(b, t))
-            if a == b && p.get().len() == t.get().len() =>
-        {
-            matches_all(p, t, slots)
-        }
-        (TypeKind::Enum(a, p), TypeKind::Enum(b, t))
-            if a == b && p.get().len() == t.get().len() =>
-        {
-            matches_all(p, t, slots)
-        }
-        (TypeKind::Any(a, p), TypeKind::Any(b, t)) if a == b && p.get().len() == t.get().len() => {
-            matches_all(p, t, slots)
-        }
+        (TypeKind::Class(a, p), TypeKind::Class(b, t)) if a == b => matches_all(p, t, slots),
+        (TypeKind::Struct(a, p), TypeKind::Struct(b, t)) if a == b => matches_all(p, t, slots),
+        (TypeKind::Enum(a, p), TypeKind::Enum(b, t)) if a == b => matches_all(p, t, slots),
+        (TypeKind::Any(a, p), TypeKind::Any(b, t)) if a == b => matches_all(p, t, slots),
         (
             TypeKind::I64
             | TypeKind::U8
@@ -1293,8 +1279,24 @@ fn matches(pattern: Type, ty: Type, slots: &mut [Option<Type>]) -> Option<()> {
 }
 
 fn matches_all(patterns: TypeArgs, types: TypeArgs, slots: &mut [Option<Type>]) -> Option<()> {
+    debug_assert_eq!(
+        patterns.get().len(),
+        types.get().len(),
+        "the same nominal type should have equal type argument counts"
+    );
     (patterns.get().iter().zip(types.get()))
         .try_for_each(|(&pattern, &ty)| matches(pattern, ty, slots))
+}
+
+/// The type argument lists of `left` and `right` when both name the same nominal type.
+fn same_nominal_args(left: Type, right: Type) -> Option<(TypeArgs, TypeArgs)> {
+    match (left.kind(), right.kind()) {
+        (TypeKind::Class(a, l), TypeKind::Class(b, r)) if a == b => Some((l, r)),
+        (TypeKind::Struct(a, l), TypeKind::Struct(b, r)) if a == b => Some((l, r)),
+        (TypeKind::Enum(a, l), TypeKind::Enum(b, r)) if a == b => Some((l, r)),
+        (TypeKind::Any(a, l), TypeKind::Any(b, r)) if a == b => Some((l, r)),
+        _ => None,
+    }
 }
 
 /// The types that two conformances cover together, if they do: `a` is the target and then the
@@ -1502,24 +1504,13 @@ impl Unifier {
             | (TypeKind::Optional(l), TypeKind::Optional(r)) => {
                 self.join(left, right) || self.unify(l, r)
             }
-            (TypeKind::Class(from, l), TypeKind::Class(to, r))
-                if from == to && l.get().len() == r.get().len() =>
-            {
-                self.join(left, right) || self.unify_all(l, r)
-            }
-            (TypeKind::Struct(from, l), TypeKind::Struct(to, r))
-                if from == to && l.get().len() == r.get().len() =>
-            {
-                self.join(left, right) || self.unify_all(l, r)
-            }
-            (TypeKind::Enum(from, l), TypeKind::Enum(to, r))
-                if from == to && l.get().len() == r.get().len() =>
-            {
-                self.join(left, right) || self.unify_all(l, r)
-            }
-            (TypeKind::Any(from, l), TypeKind::Any(to, r))
-                if from == to && l.get().len() == r.get().len() =>
-            {
+            (TypeKind::Class(..), TypeKind::Class(..))
+            | (TypeKind::Struct(..), TypeKind::Struct(..))
+            | (TypeKind::Enum(..), TypeKind::Enum(..))
+            | (TypeKind::Any(..), TypeKind::Any(..)) => {
+                let Some((l, r)) = same_nominal_args(left, right) else {
+                    return false;
+                };
                 self.join(left, right) || self.unify_all(l, r)
             }
             (
@@ -1545,7 +1536,8 @@ impl Unifier {
     }
 
     fn unify_all(&mut self, left: TypeArgs, right: TypeArgs) -> bool {
-        (left.get().iter().zip(right.get())).all(|(&l, &r)| self.unify(l, r))
+        left.get().len() == right.get().len()
+            && (left.get().iter().zip(right.get())).all(|(&l, &r)| self.unify(l, r))
     }
 }
 
@@ -3180,5 +3172,95 @@ mod tests {
         // THEN it keeps the nominal base and returns `None` for the built-in base
         assert_eq!(normalize(&all, with_param), Some(with_param));
         assert_eq!(normalize(&all, builtin_with_param), None);
+    }
+
+    #[test]
+    fn overlap_should_handle_shared_structural_pairs_and_normalizer_failed_fallback() {
+        // GIVEN two generic patterns that unify the same structural array and struct pairs twice
+        let t = param(0);
+        let u = param(0);
+        let arr_t = Type::array(t);
+        let arr_u = Type::array(u);
+        let box_t = structure(1, &[t]);
+        let box_u = structure(1, &[u]);
+        let pair_arr_l = structure(0, &[arr_t, arr_t]);
+        let pair_arr_r = structure(0, &[arr_u, arr_u]);
+        let pair_box_l = structure(0, &[box_t, box_t]);
+        let pair_box_r = structure(0, &[box_u, box_u]);
+
+        // WHEN `overlap` unifies them
+        // THEN each shared structural pair merges once and produces a unified overlap
+        assert!(overlap(&[pair_arr_l], 1, &[pair_arr_r], 1).is_some());
+        assert!(overlap(&[pair_box_l], 1, &[pair_box_r], 1).is_some());
+
+        // AND `normalize_failing` substitutes `failed` only when the stuck assoc holds no hole
+        let all = Conformances::default();
+        let closed_assoc = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            InterfaceId(0),
+            TypeArgs::NONE,
+            0,
+        ));
+        let hole = Type::intern(TypeKind::Param(
+            Symbol::intern("_"),
+            crate::types::HOLE_INDEX,
+        ));
+        let hole_assoc = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            InterfaceId(0),
+            TypeArgs::intern(&[hole]),
+            0,
+        ));
+        let mut stuck = Vec::new();
+        assert_eq!(normalize(&all, Type::I64), Some(Type::I64));
+        assert_eq!(
+            normalize_failing(&all, closed_assoc, Some(Type::UNIT), &mut stuck),
+            Some(Type::UNIT)
+        );
+        assert_eq!(
+            normalize_failing(&all, hole_assoc, Some(Type::UNIT), &mut stuck),
+            None
+        );
+        assert_eq!(
+            normalize_open_noting(&all, Type::I64, &mut stuck),
+            Some(Type::I64)
+        );
+
+        // AND `interface_closure` stops once it reaches `limit`
+        let closure = interface_closure(
+            |id| match id.0 {
+                0 => vec![(InterfaceId(1), TypeArgs::NONE)],
+                _ => vec![],
+            },
+            (InterfaceId(0), TypeArgs::NONE),
+            Type::I64,
+            1,
+            || {},
+        );
+        assert_eq!(closure.len(), 1);
+
+        // AND `find` skips an exact conformance whose type arguments differ
+        let concrete_s = structure(0, &[]);
+        let mut with_exact = Conformances::default();
+        with_exact.add(
+            InterfaceId(0),
+            Conformance {
+                type_params: 0,
+                target: concrete_s,
+                args: TypeArgs::intern(&[Type::I64]),
+                methods: Vec::new(),
+                assoc: Vec::new(),
+                bounds: Vec::new(),
+            },
+        );
+        assert!(
+            find(
+                &with_exact,
+                InterfaceId(0),
+                concrete_s,
+                TypeArgs::intern(&[Type::STRING]),
+            )
+            .is_none()
+        );
     }
 }

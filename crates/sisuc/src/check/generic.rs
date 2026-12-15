@@ -885,7 +885,11 @@ impl Bindings {
     /// visited once for each value, however many paths lead to it.
     fn bind(&mut self, pattern: Type, value: Type) -> bool {
         type_step();
-        if !pattern.has_param() && !value.holds_hole() {
+        debug_assert!(
+            !value.holds_hole(),
+            "Bindings::bind should not receive HOLE or REJECTED values"
+        );
+        if !pattern.has_param() {
             return pattern == value;
         }
         let kind = pattern.kind();
@@ -903,47 +907,14 @@ impl Bindings {
     /// `bind`, by the kinds of `pattern` and `value`.
     fn bind_kinds(&mut self, pattern: TypeKind, value: Type) -> bool {
         match (pattern, value.kind()) {
-            _ if value == *HOLE => true,
             (TypeKind::Param(_, i), _) => {
-                if value.holds_hole() && value != *REJECTED {
-                    return true;
-                }
                 let i = i as usize;
                 if let Some(bound) = self.found[i] {
-                    return bound == value || bound == *REJECTED || value == *REJECTED;
+                    return bound == value || bound == *REJECTED;
                 }
                 self.found[i] = Some(value);
                 self.fresh.push(i);
                 self.kept += 1;
-                true
-            }
-            // The pattern is not a parameter: each parameter in it is rejected, as it is where
-            // the pattern is a parameter.
-            _ if value == *REJECTED => {
-                match pattern {
-                    TypeKind::Array(p) | TypeKind::Optional(p) => {
-                        self.bind(p, value);
-                    }
-                    TypeKind::Class(_, args)
-                    | TypeKind::Struct(_, args)
-                    | TypeKind::Enum(_, args)
-                    | TypeKind::Any(_, args) => {
-                        for &p in args.get() {
-                            self.bind(p, value);
-                        }
-                    }
-                    TypeKind::I64
-                    | TypeKind::U8
-                    | TypeKind::F64
-                    | TypeKind::Bool
-                    | TypeKind::Char
-                    | TypeKind::String
-                    | TypeKind::Unit
-                    | TypeKind::Never
-                    | TypeKind::Infer(_)
-                    | TypeKind::Param(..)
-                    | TypeKind::Assoc(..) => {}
-                }
                 true
             }
             (TypeKind::Array(p), TypeKind::Array(v))
@@ -1056,11 +1027,9 @@ impl Bindings {
             .expect("a hole should stand for each unbound parameter")
     }
 
-    /// The walk of `known`, `partial` and `printed`: `unbound` says what an unbound parameter
-    /// becomes. A rejected parameter, which `found` binds to `REJECTED`, is unbound here, but
-    /// `partial` keeps `REJECTED` for it. An associated type whose base is rejected is rejected.
-    /// `seen` holds the answer for each type with a parameter that the walk has finished, so each
-    /// distinct type is visited once.
+    /// The walk of `known` and `printed`: `unbound` says what an unbound or rejected parameter
+    /// becomes. `seen` holds the answer for each type with a parameter that the walk has finished,
+    /// so each distinct type is visited once.
     fn resolve(
         &self,
         ty: Type,
@@ -1116,10 +1085,13 @@ impl Bindings {
             }
             TypeKind::Assoc(base, interface, args, k) => {
                 let base = self.resolve(base, unbound, seen)?;
-                // A hole stands for the whole type, which its base fixes. A rejected base
-                // rejects it.
+                // A hole stands for the whole type, which its base fixes.
                 if base.holds_hole() {
-                    return Some(if base == *REJECTED { base } else { *HOLE });
+                    debug_assert_ne!(
+                        base, *REJECTED,
+                        "resolve should replace rejected parameters with a hole"
+                    );
+                    return Some(*HOLE);
                 }
                 let args = self.resolve_all(args, unbound, seen)?;
                 Type::intern(TypeKind::Assoc(base, interface, args, k))
@@ -1712,12 +1684,6 @@ pub(super) struct Inference<'s> {
     /// The proof of the report, when a parameter was bound to a type that no parameter takes, or
     /// its bound failed: the call reported it.
     failed: Option<Reported>,
-    /// Whether the context rejected a parameter (see `REJECTED`), with the proof. The call fails,
-    /// but the outer call reported the bound, so this one reports nothing for that parameter. It
-    /// still reports a parameter that the context leaves unbound. The field stays false for a
-    /// parameter whose hint holds a rejected part only: `infer_call` does not set it, and it skips
-    /// the E0050 of that parameter (see `Bindings::first_unbound_not_rejected`).
-    rejected: Option<Reported>,
     /// Where each parameter was bound: the argument, or the type argument written for it.
     pub(super) origin: Origins,
     /// The bounds that the call checks as soon as a parameter is bound; none when the callee has
@@ -1824,19 +1790,6 @@ fn inferred_origin(call: &Inference<'_>, pattern: Type) -> Option<Origin> {
         param,
         ty: call.bindings.found[j]?,
     })
-}
-
-/// The proof of the first failed part of `call`: a failed bound, a rejected context, or a failed
-/// argument.
-fn failure(call: &Inference<'_>) -> Option<Reported> {
-    call.failed
-        .or(call.rejected)
-        .or_else(|| first_failed(&call.slots))
-}
-
-/// The proof of the first of `slots` that failed.
-fn first_failed(slots: &[Option<Checked>]) -> Option<Reported> {
-    (slots.iter().flatten()).find_map(|checked| checked.as_ref().err().map(Poisoned::reported))
 }
 
 /// Whether an argument at a non-associated place of parameter `t` failed with no type, as a
@@ -2288,7 +2241,6 @@ impl Checker<'_> {
             bindings: Bindings::new(sig.declared.len(), sig.owner),
             slots: args.iter().map(|_| None).collect(),
             failed: None,
-            rejected: None,
             origin: Origins::new(sig.declared.len()),
             early: Early::of(sig),
             mut_shapes: Vec::new(),
@@ -3137,7 +3089,7 @@ impl Checker<'_> {
                 call.slots[i] = Some(Err(Poisoned::untyped(reported)));
             }
         }
-        if failed.or(call.failed).or(call.rejected).is_none() && !tied.is_empty() {
+        if failed.or(call.failed).is_none() && !tied.is_empty() {
             tied.sort_unstable();
             tied.dedup();
             let listed = listed_all(&call);
@@ -3401,7 +3353,7 @@ impl Checker<'_> {
             }
             decided.retain(|&(t, _)| !poisoned(t));
         }
-        let mut failed = failed.or(call.failed).or(call.rejected);
+        let mut failed = failed.or(call.failed);
         // A broken parameter fails the call, but another one that nothing decides is still E0050.
         if failed.is_none() {
             match self.close_call(
@@ -6243,9 +6195,8 @@ impl Checker<'_> {
             .map(|&t| self.table.default_open(listed(t)))
             .collect();
         for (k, bounds) in all.iter().enumerate() {
-            let Some(ty) = context.found[owned + k].filter(|&t| t != *REJECTED) else {
-                continue;
-            };
+            let ty = context.found[owned + k]
+                .expect("a bounded fixed result should bind every own parameter");
             let ty = self.table.default_open(ty);
             if ty.holds_infer() {
                 continue;
@@ -6349,19 +6300,7 @@ impl Checker<'_> {
             VISITS.set(VISITS.get() + 1);
             call.origin.set_first(i, at, call.arg);
             let ty = call.bindings.found[i].expect("a fresh parameter should be bound");
-            // The context rejected it, and the outer call reported why.
-            if ty == *REJECTED {
-                if call.rejected.is_none() {
-                    call.rejected = Some(
-                        failure(call).unwrap_or_else(|| self.proof(at)), // proof: quiet reader
-                    );
-                }
-            } else if ty == Type::NEVER {
-                call.failed = Some(self.error(DiagnosticKind::TypeArgument {
-                    ty: self.type_name(ty),
-                    at,
-                }));
-            }
+            debug_assert_ne!(ty, Type::NEVER, "a mut place should not have type never");
         }
         if call.early.is_some() {
             // `check_early` leaves `fresh` as it is.

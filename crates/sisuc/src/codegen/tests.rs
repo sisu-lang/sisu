@@ -1362,6 +1362,39 @@ fn eq_helper_of_a_deep_array_should_not_be_inlined() {
     }
 }
 
+/// Optional wrappers between array layers still count toward the 8-layer `noinline` cap.
+#[test]
+fn eq_helper_of_a_deep_array_with_optional_layer_should_not_be_inlined() {
+    let src = "\
+fn main() {
+    let a: [[[[[[[[i64]]]?]]]]] = []
+    let b: [[[[[[[[i64]]]?]]]]] = []
+    print(a == b)
+    let c: [[[[[[[i64]]]?]]]] = []
+    let d: [[[[[[[i64]]]?]]]] = []
+    print(c == d)
+}
+";
+    let context = Context::create();
+    let module = compiled(&context, src);
+    let noinline = Attribute::get_named_enum_kind_id("noinline");
+    for (symbol, expected) in [
+        ("sisu_rc.eq.[[[[[[[[i64]]]?]]]]]", true),
+        ("sisu_rc.eq.[[[[[[[i64]]]?]]]]", false),
+    ] {
+        let function = module
+            .get_function(symbol)
+            .unwrap_or_else(|| panic!("{symbol} is not in the module"));
+        assert_eq!(
+            function
+                .get_enum_attribute(AttributeLoc::Function, noinline)
+                .is_some(),
+            expected,
+            "noinline on {symbol}"
+        );
+    }
+}
+
 /// At `-O2`, the helpers of the layers below 8 go into the helper of layer 8. Each helper from
 /// layer 8 up stays a function of its own
 #[test]

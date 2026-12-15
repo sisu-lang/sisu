@@ -3,7 +3,6 @@
 use super::branch::branch_expectation;
 use super::expr::{array_branches, no_member_suggested, path, read_jump, typed};
 use super::generic::{mismatch_poison, mismatched};
-use super::infer::Kind;
 use super::join::{Heading, JoinForm};
 use super::place::{Change, first_safe, is_struct};
 use super::reports::Reported;
@@ -166,11 +165,11 @@ impl Checker<'_> {
         let d = match expected {
             // A member's `[]` is an `[Any]`: the join gives its element.
             _ if open => {
-                let element = self.table.fresh(Kind::Any, span);
+                let element = self.table.fresh_literal(Literal::EmptyArray, span);
                 return self.array(span, element, Vec::new(), false);
             }
             Expectation::Member => {
-                let element = self.table.fresh(Kind::Any, span);
+                let element = self.table.fresh_literal(Literal::EmptyArray, span);
                 return self.array(span, element, Vec::new(), false);
             }
             Expectation::Poisoned => {
@@ -548,8 +547,20 @@ impl Checker<'_> {
                 return self.call_of_rejected_method(method, args, reported);
             }
             let prelude = self.prelude_method_names(ty);
+            debug_assert!(
+                !prelude.contains(&name),
+                "prelude methods on `ty` should be handled before `array_method` rejects a missing name"
+            );
             let targets = self.prelude_targets(method.name);
-            let d = if !prelude.contains(&name) && !targets.is_empty() {
+            let d = if targets.is_empty() {
+                let names = METHODS.iter().map(|&(m, _)| m).chain(prelude);
+                let (d, suggested) =
+                    no_member_suggested(Definition::Method, self.type_name(ty), method, names);
+                if let Some(suggested) = suggested {
+                    self.stamp_mutating_method(ty, receiver_expr, suggested);
+                }
+                d
+            } else {
                 DiagnosticKind::SumNeedsNumbers {
                     method: name.to_string(),
                     ty: self.type_name(ty),
@@ -558,14 +569,6 @@ impl Checker<'_> {
                     function: false,
                 }
                 .into()
-            } else {
-                let names = METHODS.iter().map(|&(m, _)| m).chain(prelude);
-                let (d, suggested) =
-                    no_member_suggested(Definition::Method, self.type_name(ty), method, names);
-                if let Some(suggested) = suggested {
-                    self.stamp_mutating_method(ty, receiver_expr, suggested);
-                }
-                d
             };
             return self.rejected_lookup(d, method, args);
         };

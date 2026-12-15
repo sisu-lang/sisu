@@ -447,16 +447,14 @@ pub(crate) enum DiagnosticKind {
     FieldLet { at: Span, rest: LetField },
     /// A method named at `at` with no `self`.
     MethodNeedsSelf { at: Span },
-    /// A `mut` at `keyword` in front of the `self`, in a method of `owner`; the fix removes
-    /// `remove`, from the `mut` to the `self` or to a comment before it. In a class or an
-    /// interface, removing it is `safe` when `self` is the whole parameter; in an enum it never
-    /// is. `annotation` is the `: Type` after `self`, when the fix can remove it too.
+    /// A `mut` at `keyword` in front of `self` in a class method. The fix removes `remove`, from
+    /// `mut` to `self` or to a comment before it. Removing it is `safe` when `self` is the whole
+    /// parameter. `annotation` is the `: Type` after `self` when the fix can remove it too.
     MutSelf {
         keyword: Span,
         remove: Span,
         annotation: Option<Span>,
         safe: bool,
-        owner: Owner,
     },
     /// A body or a field at `at` in an interface, which holds signatures only.
     InterfaceBody { at: Span, form: InterfaceBodyForm },
@@ -1961,7 +1959,7 @@ impl Panic {
 }
 
 /// A literal that takes its type from its position.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Literal {
     None,
     EmptyArray,
@@ -3077,15 +3075,6 @@ pub(crate) enum NeverReassignedForm {
     SelfParam { remove: Span, safe: bool },
 }
 
-/// What owns a method.
-#[derive(Clone)]
-pub(crate) enum Owner {
-    Class,
-    Enum(String),
-    Interface,
-    Struct,
-}
-
 /// What is wrong with a conformance.
 #[derive(Clone)]
 pub(crate) enum ConformanceForm {
@@ -3930,65 +3919,31 @@ impl From<DiagnosticKind> for Diagnostic {
                 remove,
                 annotation,
                 safe,
-                owner,
             } => {
-                // The fix removes the `mut`, and the type of a typed receiver with it: `self`
-                // takes no type, so the source would still not parse.
-                let drop_mut = |d: Diagnostic, safe: bool, message: &str| {
-                    let message = if annotation.is_some() {
-                        "remove the `mut` and the type"
-                    } else {
-                        message
-                    };
-                    d.with_fix(Fix {
-                        message: message.to_string(),
-                        safe,
-                        edits: std::iter::once(remove)
-                            .chain(annotation)
-                            .map(|span| Edit {
-                                span,
-                                replacement: String::new(),
-                            })
-                            .collect(),
-                    })
-                };
-                // The fix of a class method: safe when only `,` or `)` follows `self`.
-                let message = if safe {
+                let message = if annotation.is_some() {
+                    "remove the `mut` and the type"
+                } else if safe {
                     "remove the `mut`"
                 } else {
                     "try removing the `mut`; the receiver may need another change"
                 };
-                match owner {
-                    // A requirement may take `mut self`, so no interface comes here.
-                    Owner::Class | Owner::Interface => drop_mut(
-                        Diagnostic::coded(
-                            code,
-                            keyword,
-                            "a class method takes `self`, not `mut self`",
-                        )
-                        .with_help("an object is shared: `self` can already write every `mut` field"),
-                        safe,
-                        message,
-                    ),
-                    // The body may still assign `self`, so the fix is never safe.
-                    Owner::Enum(name) => drop_mut(
-                        Diagnostic::coded(
-                            code,
-                            keyword,
-                            format!("`{name}` is an enum, and enum values never change"),
-                        )
-                        .with_help(format!("return a new `{name}`")),
-                        false,
-                        "remove the `mut`",
-                    ),
-                    // The body may still write through `self`, so no fix is exact.
-                    Owner::Struct => Diagnostic::coded(
-                        code,
-                        keyword,
-                        "a struct method cannot take `mut self` yet",
-                    )
-                    .with_help("take `self` and return the changed copy"),
-                }
+                Diagnostic::coded(
+                    code,
+                    keyword,
+                    "a class method takes `self`, not `mut self`",
+                )
+                .with_help("an object is shared: `self` can already write every `mut` field")
+                .with_fix(Fix {
+                    message: message.to_string(),
+                    safe,
+                    edits: std::iter::once(remove)
+                        .chain(annotation)
+                        .map(|span| Edit {
+                            span,
+                            replacement: String::new(),
+                        })
+                        .collect(),
+                })
             }
             DiagnosticKind::InterfaceBody { at, form } => {
                 let d = Diagnostic::coded(
