@@ -99,15 +99,20 @@ impl Checker<'_> {
         normal
     }
 
-    /// Resolves `ty` and normalizes it for a deferred check, keeping open `Assoc` nodes when open
-    /// variables remain and normalizing strictly once closed.
-    pub(super) fn normalize_for_deferred(&self, ty: Type) -> Option<Type> {
-        let ty = self.table.resolve(ty);
+    /// Normalizes an already-resolved `ty` for a deferred check, keeping open `Assoc` nodes when
+    /// open variables remain and normalizing strictly once closed.
+    pub(super) fn normalize_resolved_for_deferred(&self, ty: Type) -> Option<Type> {
         if ty.holds_infer() {
             self.normalize_open(ty)
         } else {
             self.normalize(ty)
         }
+    }
+
+    /// Resolves `ty` and normalizes it for a deferred check, keeping open `Assoc` nodes when open
+    /// variables remain and normalizing strictly once closed.
+    pub(super) fn normalize_for_deferred(&self, ty: Type) -> Option<Type> {
+        self.normalize_resolved_for_deferred(self.table.resolve(ty))
     }
 
     /// Normalizes `ty` when it holds an associated type and no inference variable, else keeps `ty`.

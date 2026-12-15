@@ -289,12 +289,6 @@ pub(super) struct AppliedBound {
     pub(super) at: Span,
 }
 
-impl AppliedBound {
-    fn arg_len(self) -> usize {
-        self.args.get().len()
-    }
-}
-
 /// The bounds of one type parameter or associated type, as the checker stores them.
 #[derive(Clone, Default)]
 pub(super) struct Bounds {
@@ -3049,26 +3043,26 @@ impl Checker<'_> {
 
     fn resolve_applied_arg(&self, arg: Type) -> Type {
         let arg = self.table.resolve(arg);
-        if !arg.has_assoc() {
-            return arg;
-        }
-        let normalized = if arg.holds_infer() {
-            self.normalize_open(arg)
-        } else {
-            self.normalize(arg)
-        };
-        normalized.unwrap_or(arg)
+        self.normalize_resolved_for_deferred(arg).unwrap_or(arg)
     }
 
     fn resolve_applied_type_args(&self, args: TypeArgs) -> TypeArgs {
         let slice = args.get();
         #[cfg(test)]
         BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + slice.len());
-        let resolved: Vec<Type> = slice
-            .iter()
-            .map(|&arg| self.resolve_applied_arg(arg))
-            .collect();
-        TypeArgs::intern(&resolved)
+        let mut resolved: Option<Vec<Type>> = None;
+        for (idx, &arg) in slice.iter().enumerate() {
+            let next = self.resolve_applied_arg(arg);
+            if let Some(out) = &mut resolved {
+                out.push(next);
+            } else if next != arg {
+                let mut out = Vec::with_capacity(slice.len());
+                out.extend_from_slice(&slice[..idx]);
+                out.push(next);
+                resolved = Some(out);
+            }
+        }
+        resolved.map_or(args, |out| TypeArgs::intern(&out))
     }
 
     /// Substitutes `bound.args` once with `with` and resolves or normalizes each argument.
@@ -3168,10 +3162,11 @@ impl Checker<'_> {
             .map(|(idx, arg)| (arg, idx))
     }
 
-    /// Returns the open watch target, or `(on, bound.arg_len())` when `on` and `bound` are closed.
+    /// Returns the open watch target, or `(on, bound.args.get().len())` when `on` and `bound` are
+    /// closed.
     pub(super) fn bound_watch_or_closed(&self, on: Type, bound: AppliedBound) -> (Type, usize) {
         self.open_bound_watch(on, bound)
-            .unwrap_or_else(|| (on, bound.arg_len()))
+            .unwrap_or_else(|| (on, bound.args.get().len()))
     }
 
     /// Registers `obligation` on `wait_on` inside a kept snapshot.

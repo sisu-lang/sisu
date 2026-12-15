@@ -16358,7 +16358,7 @@ fn deferred_open_bounds_should_scale_linearly() {
     reason = "one row per deferred bound semantic case"
 )]
 fn applied_bound_should_preserve_semantics_across_deferred_paths() {
-    let rows: [AssocNeedleRow; 27] = [
+    let rows: [AssocNeedleRow; 28] = [
         (
             "outer type parameter passed into deferred bound conforms",
             "interface Has<X> {}\nfn require<T: Has<X>, X>(_t: T?, _x: X) {}\nstruct Wrap<U>: Has<U> {}\nfn make<U>(x: U) {\n    let t = None\n    require(t, x)\n    let _k: Wrap<U>? = t\n}\nfn main() {\n    make(1)\n}",
@@ -16497,6 +16497,11 @@ fn applied_bound_should_preserve_semantics_across_deferred_paths() {
             "interface Has<X> {}\nstruct A: Has<i64> {}\nstruct Bad {}\nstruct Pair<T, U> { _a: T; _b: U? }\nextend<T: Has<i64>, U: Has<i64>> Pair<T, U> {\n    fn touch(self) {}\n}\nfn main() {\n    let u = None\n    let p = Pair(_a: A(), _b: u)\n    p.touch()\n    let _k: Bad? = u\n}",
             &[(Code::NotConform, "p.touch()")],
         ),
+        (
+            "deferred early bound on open mut argument reports E0154 after non-conforming settlement",
+            "interface Has<X> {}\nstruct Bad {}\nfn need<T: Has<i64>>(mut x: T?) { x = None }\nfn main() {\n    let mut a = None\n    need(mut a)\n    let _k: Bad? = a\n}",
+            &[(Code::NotConform, "a)\n")],
+        ),
     ];
     for (row, src, expected) in rows {
         let want: Vec<Wanted> = expected
@@ -16592,6 +16597,42 @@ struct Bad {}
             .expect("closed mixed projections should default to Some");
         assert_eq!(c.resolve_applied_args(defaulted), expected);
         assert_eq!(c.bound_watch_or_closed(Type::I64, applied), (Type::I64, 2));
+    });
+}
+
+#[test]
+fn resolve_applied_args_should_preserve_unchanged_list_and_copy_on_change() {
+    let decls = "interface Has<X, Y, Z> {}\n";
+    joins::with_params(decls, "", |c, _| {
+        let Some(Declared::Known(has)) = c.names.interface(Symbol::intern("Has")) else {
+            panic!("`Has` should be declared as a known interface");
+        };
+        let v0 = c.table.fresh(infer::Kind::Any, Span::new(0, 0));
+        let v1 = c.table.fresh(infer::Kind::Any, Span::new(0, 0));
+        let v2 = c.table.fresh(infer::Kind::Any, Span::new(0, 0));
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("X"), 0));
+        let p1 = Type::intern(TypeKind::Param(Symbol::intern("Y"), 1));
+        let p2 = Type::intern(TypeKind::Param(Symbol::intern("Z"), 2));
+        let bound = interface::Bound {
+            interface: has,
+            args: TypeArgs::intern(&[p0, p1, p2]),
+            at: Span::new(0, 0),
+        };
+        let applied = c.apply_bound(bound, &[v0, v1, v2]);
+        assert_eq!(
+            c.resolve_applied_args(applied),
+            TypeArgs::intern(&[v0, v1, v2])
+        );
+        assert!(c.unify(v1, Type::I64));
+        assert_eq!(
+            c.resolve_applied_args(applied),
+            TypeArgs::intern(&[v0, Type::I64, v2])
+        );
+        assert!(c.unify(v0, Type::BOOL));
+        assert_eq!(
+            c.resolve_applied_args(applied),
+            TypeArgs::intern(&[Type::BOOL, Type::I64, v2])
+        );
     });
 }
 
