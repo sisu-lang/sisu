@@ -1,0 +1,17 @@
+error[E0142]: loop label `Box` has the same name as the struct `Box`
+  --> E0142-struct.sisu:11:15
+   |
+10 |     Box: loop {
+   |     --- loop label declared here
+11 |         break Box
+   |               ^^^
+   |
+  ::: E0142-struct.sisu:4:8
+   |
+ 4 | struct Box {
+   |        --- the struct is declared here
+   |
+   = help: rename the loop label
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0142

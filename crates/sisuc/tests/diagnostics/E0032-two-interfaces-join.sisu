@@ -1,0 +1,21 @@
+// GIVEN two types `X` and `Y` that conform to both `A` and `B`, placed in one array
+// WHEN `sisu check` runs on it
+// THEN it reports E0032 and names both `any A` and `any B` in the help
+interface A {
+    fn a(self) -> i64
+}
+interface B {
+    fn b(self) -> i64
+}
+struct X: A, B {
+    fn a(self) -> i64 { 1 }
+    fn b(self) -> i64 { 2 }
+}
+struct Y: A, B {
+    fn a(self) -> i64 { 3 }
+    fn b(self) -> i64 { 4 }
+}
+fn main() {
+    let xs = [X(), Y()]
+    print(xs.len())
+}

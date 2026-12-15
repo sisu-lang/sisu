@@ -1,0 +1,117 @@
+// GIVEN open locals used in `+`, `<`, `is`, format specs, `mut` generic calls, and deferred bounds
+// WHEN later pushes settle each open local and the program runs
+// THEN each deferred operation lowers to its settled type and prints the expected value
+class Cell<T> {
+    val: T
+}
+
+interface Match<U> {
+    fn ok(self, u: U) -> bool
+}
+
+struct Tag {
+    v: i64
+}
+
+extend Tag: Match<i64> {
+    fn ok(self, u: i64) -> bool {
+        self.v == u
+    }
+}
+
+struct Pair<T, U> {
+    first: T
+    second: U
+}
+
+extend<T: Match<U>, U> Pair<T, U> {
+    fn check(self) -> bool {
+        self.first.ok(self.second)
+    }
+}
+
+struct Key<T: Ord>: Ord {
+    v: T
+    fn eq(self, other: Self) -> bool {
+        self.v == other.v
+    }
+    fn less(self, other: Self) -> bool {
+        self.v < other.v
+    }
+}
+
+fn replace<T>(mut slot: T, next: T) {
+    slot = next
+}
+
+fn unit_fn() {}
+
+fn main() {
+    let mut strs = []
+    for step in 0..2 {
+        if step == 1 {
+            print(strs[0] + strs[1]) // hi!
+        } else {
+            strs.push("hi")
+            strs.push("!")
+        }
+    }
+
+    let k1 = Key(v: 1)
+    let k2 = Key(v: 2)
+    print(k1 < k2) // true
+
+    let concrete = Cell(val: 10)
+    print(concrete.val) // 10
+    let mut left = []
+    let mut right = []
+    for step in 0..2 {
+        if step == 1 {
+            let opt_l = Some(Cell(val: left[0]))
+            print(opt_l is concrete) // false
+            let opt_r = Some(Cell(val: right[0]))
+            print(concrete is opt_r) // false
+        } else {
+            left.push(1)
+            right.push(2)
+        }
+    }
+
+    let mut nums = []
+    for step in 0..2 {
+        if step == 1 {
+            let p = Pair(first: Tag(v: 5), second: nums[0])
+            print(p.check()) // true
+        } else {
+            nums.push(5)
+        }
+    }
+
+    let mut fmt = []
+    for step in 0..2 {
+        if step == 1 {
+            print("[{fmt[0]:<4}][{fmt[0]:4}]") // [7   ][   7]
+        } else {
+            fmt.push(7)
+        }
+    }
+
+    let mut items = []
+    for step in 0..2 {
+        if step == 1 {
+            replace(mut items[0], 99)
+            print(items[0]) // 99
+        } else {
+            items.push(1)
+        }
+    }
+
+    let mut units = []
+    for step in 0..2 {
+        if step == 1 {
+            print(unit_fn() < units[0]) // false
+        } else {
+            units.push(unit_fn())
+        }
+    }
+}

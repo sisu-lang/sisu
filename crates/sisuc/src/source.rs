@@ -542,4 +542,12 @@ mod tests {
         assert_eq!(index.line_start(2), Some(2));
         assert_eq!(index.line_start(3), None);
     }
+
+    #[test]
+    fn line_text_should_drop_trailing_multiline_whitespace_and_comments() {
+        let ws = Source::new("a\n   ", 0);
+        assert_eq!(ws.line_text(Span::new(0, 5), &[], &[]), "a");
+        let comment = Source::new("a\n// tail", 0);
+        assert_eq!(comment.line_text(Span::new(0, 9), &[2], &[]), "a");
+    }
 }

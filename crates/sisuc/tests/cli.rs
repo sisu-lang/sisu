@@ -4397,3 +4397,37 @@ fn timings_should_report_other_and_total_when_the_build_fails_before_the_compile
     assert!(stderr.contains("does not exist"), "{stderr}");
     assert_eq!(timing_names(&stderr), with_tail(&[]), "{stderr}");
 }
+
+/// GIVEN `--help`, `--emit llvm-raw` on broken code, and `build` on a missing input file
+/// WHEN `sisu` runs each command
+/// THEN `--help` succeeds on stdout and the two failing builds exit with code 1
+#[test]
+fn cli_should_handle_help_missing_build_input_and_failed_raw_ir_emit() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let help = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .arg("--help")
+        .output()
+        .expect("sisu starts");
+    assert!(help.status.success());
+    assert_ne!(help.stdout, b"");
+
+    fs::write(dir.join("broken_raw_ir.sisu"), "fn main() { missing }\n").expect("writes");
+    let raw_err = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .current_dir(dir)
+        .args(["build", "--emit", "ir-raw", "broken_raw_ir.sisu"])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(raw_err.status.code(), Some(1));
+
+    let missing = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .current_dir(dir)
+        .args([
+            "build",
+            "does_not_exist_cli_test.sisu",
+            "-o",
+            "missing_input_out",
+        ])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(missing.status.code(), Some(1));
+}

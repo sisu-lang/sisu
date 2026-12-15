@@ -1357,13 +1357,15 @@ impl Mono {
                             Box::new(rhs),
                             e.span,
                         )
-                    } else if *interface == lang.ord {
+                    } else {
+                        debug_assert_eq!(
+                            *interface, lang.ord,
+                            "only `eq` and `less` should lower from a generated conformance"
+                        );
                         K::Compare {
                             operands: vec![lhs, rhs],
                             ops: vec![CompareOp::Lt],
                         }
-                    } else {
-                        panic!("only `eq` and `less` are lowered from a generated conformance")
                     };
                     return self.expr(e, args);
                 };
