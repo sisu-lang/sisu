@@ -1030,6 +1030,31 @@ pub(crate) fn normalize_open_noting(
         start: None,
         failed: None,
         keep_infer: true,
+        select: None,
+        stuck,
+    }
+    .walk(ty)
+}
+
+/// `normalize_noting`, choosing `keep_infer` and selecting each conformance with `select`.
+pub(crate) fn normalize_with(
+    conformances: &Conformances,
+    ty: Type,
+    keep_infer: bool,
+    select: ConformanceSelector<'_>,
+    stuck: &mut Vec<Stuck>,
+) -> Option<Type> {
+    if !ty.has_assoc() {
+        return Some(ty);
+    }
+    Normalizer {
+        conformances,
+        memo: FxHashMap::default(),
+        active: FxHashMap::default(),
+        start: None,
+        failed: None,
+        keep_infer,
+        select: Some(select),
         stuck,
     }
     .walk(ty)
@@ -1053,10 +1078,14 @@ pub(crate) fn normalize_failing(
         start: None,
         failed,
         keep_infer: false,
+        select: None,
         stuck,
     }
     .walk(ty)
 }
+
+type ConformanceSelector<'a> =
+    &'a mut dyn FnMut(InterfaceId, Type, TypeArgs) -> Option<(usize, TypeArgs)>;
 
 /// The state of one `normalize`.
 struct Normalizer<'a> {
@@ -1072,6 +1101,8 @@ struct Normalizer<'a> {
     /// Whether an `Assoc` whose base or arguments hold an open `Infer` variable stays unnormalized
     /// instead of returning `None`.
     keep_infer: bool,
+    /// Optional selector that replaces [`find`] when choosing a conformance.
+    select: Option<ConformanceSelector<'a>>,
     stuck: &'a mut Vec<Stuck>,
 }
 
@@ -1154,7 +1185,11 @@ impl Normalizer<'_> {
             });
             return None;
         }
-        let (index, stands) = find(self.conformances, interface, base, args)?;
+        let (index, stands) = if let Some(select) = self.select.as_deref_mut() {
+            select(interface, base, args)?
+        } else {
+            find(self.conformances, interface, base, args)?
+        };
         let chosen = (*self
             .conformances
             .get(interface, index)
@@ -3261,6 +3296,51 @@ mod tests {
                 TypeArgs::intern(&[Type::STRING]),
             )
             .is_none()
+        );
+    }
+
+    #[test]
+    fn normalize_with_should_use_custom_conformance_selector() {
+        let mut all = Conformances::default();
+        let iface = InterfaceId(0);
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let wrap = |a, b| structure(0, &[a, b]);
+        let c_idx = all.add(
+            iface,
+            Conformance {
+                type_params: 1,
+                target: wrap(Type::I64, p0),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(p0)],
+                bounds: Vec::new(),
+            },
+        );
+        let k = crate::check::test_infer_type(1);
+        let y = crate::check::test_infer_type(2);
+        let assoc = Type::intern(TypeKind::Assoc(wrap(k, y), iface, TypeArgs::NONE, 0));
+        let mut stuck = Vec::new();
+        assert_eq!(
+            normalize_with(&all, Type::U8, false, &mut |_, _, _| None, &mut stuck),
+            Some(Type::U8)
+        );
+        assert_eq!(
+            normalize_with(&all, assoc, true, &mut |_, _, _| None, &mut stuck),
+            Some(assoc)
+        );
+        assert_eq!(
+            normalize_with(&all, assoc, false, &mut |_, _, _| None, &mut stuck),
+            None
+        );
+        assert_eq!(
+            normalize_with(
+                &all,
+                assoc,
+                false,
+                &mut |_, _, _| Some((c_idx, TypeArgs::intern(&[y]))),
+                &mut stuck
+            ),
+            Some(y)
         );
     }
 }

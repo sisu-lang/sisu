@@ -4103,3 +4103,3316 @@ struct Named: Source {
         assert_eq!(got, expected, "row `{row}`");
     }
 }
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_default_should_reject_conflicting_later_u8_use() {
+    // Regression rows that pass on `origin/main` and reject conflicting `u8` uses after `#905`.
+    let rows: [(&str, &str, Code, &str); 2] = [
+        (
+            "non_assoc_any_boxed_int",
+            "\
+interface Boxed<T> {
+    fn get(self) -> T
+}
+interface Source {
+    type Item
+    fn show_item(self, v: Self.Item)
+}
+struct S {}
+extend S: Boxed<i64> {
+    fn get(self) -> i64 { 12345 }
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T: Display> Wrap<T>: Source {
+    type Item = any Boxed<T>
+    fn show_item(self, v: any Boxed<T>) {
+        print(v.get())
+    }
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+    fn show_item(self, v: u8) { print(v) }
+}
+struct Carrier<X: Source> {
+    item: X.Item?
+    host: X?
+}
+fn put<X: Source>(v: X.Item) -> Carrier<X> {
+    Carrier(item: Some(v), host: None)
+}
+fn main() {
+    let n1 = 5
+    let n2 = 1
+    let a = [put(S()), Carrier(item: None, host: Some(Wrap(v: n1)))]
+    let _b = [put(n1), Carrier(item: None, host: Some(HopB(v: n2)))]
+    if let Some(h) = a[1].host {
+        if let Some(it) = a[0].item {
+            h.show_item(it)
+        }
+    }
+}
+",
+            Code::NotConform,
+            "S()",
+        ),
+        (
+            "optional_any_boxed_int",
+            "\
+interface Boxed<T> {
+    fn get(self) -> T
+}
+interface Source {
+    type Item
+}
+struct S {}
+extend S: Boxed<i64> {
+    fn get(self) -> i64 { 12345 }
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T: Display> Wrap<T>: Source {
+    type Item = (any Boxed<T>)?
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<X: Source>(_v: X.Item) -> X? {
+    None
+}
+fn main() {
+    let n1 = 5
+    let n2 = 1
+    let _a = [put(S()), Some(Wrap(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}
+",
+            Code::NotConform,
+            "S()",
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, src, expected_code, expected_text) in rows {
+        let (program, ds) = checked(src);
+        let errs: Vec<&Diagnostic> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        if errs.len() != 1
+            || program.is_some()
+            || errs[0].code() != expected_code
+            || &src[errs[0].span().range()] != expected_text
+            || !errs[0].secondary().is_empty()
+        {
+            let got: Vec<_> = errs
+                .iter()
+                .map(|d| (d.code(), &src[d.span().range()], d.secondary().len()))
+                .collect();
+            red.push(format!(
+                "row `{row}`: found {got:?} (tir={}), wanted [({expected_code:?}, {expected_text:?}, 0)]",
+                program.is_some()
+            ));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_default_should_preserve_pre_existing_conflicting_later_u8_rejections() {
+    // Control rows that pass both before and after `#905`.
+    let base = "\
+interface Source {
+    type Item: Display
+}
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = i64
+}
+extend Clash<u8>: Source {
+    type Item = string
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+";
+    let rows: [(&str, String, Code, &str); 5] = [
+        (
+            "single_open_int_assoc",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 5
+    let n2 = 1
+    let _a = [put(42), Some(Clash(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}}
+"
+            ),
+            Code::Mismatch,
+            "42",
+        ),
+        (
+            "two_open_int_assoc",
+            "\
+interface Source {
+    type Item: Display
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend Pair<i64, i64>: Source {
+    type Item = i64
+}
+extend Pair<i64, u8>: Source {
+    type Item = string
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+fn main() {
+    let n1 = 5
+    let n2 = 6
+    let n3 = 1
+    let _a = [put(42), Some(Pair(a: n1, b: n2))]
+    let _b = [put(n2), Some(HopB(v: n3))]
+}
+"
+            .to_string(),
+            Code::Mismatch,
+            "42",
+        ),
+        (
+            "nested_open_int_assoc",
+            "\
+interface Inner {
+    type Out: Display
+}
+interface Source {
+    type Item: Display
+}
+struct Box1<T> {
+    v: T
+}
+extend Box1<i64>: Inner {
+    type Out = i64
+}
+extend Box1<u8>: Inner {
+    type Out = string
+}
+struct Outer<T> {
+    v: T
+}
+extend<T: Inner> Outer<T>: Source {
+    type Item = T.Out
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+fn main() {
+    let n1 = 5
+    let n2 = 1
+    let _a = [put(42), Some(Outer(v: Box1(v: n1)))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}
+"
+            .to_string(),
+            Code::Mismatch,
+            "42",
+        ),
+        (
+            "closed_integer_assoc",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 5
+    let _ = n1 % 2
+    let n2 = 1
+    let _a = [put(42), Some(Clash(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}}
+"
+            ),
+            Code::Mismatch,
+            "42",
+        ),
+        (
+            "reversed_invalid_order",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 5
+    let n2 = 1
+    let _b = [put(n1), Some(HopB(v: n2))]
+    let _a = [put(42), Some(Clash(v: n1))]
+}}
+"
+            ),
+            Code::Mismatch,
+            "42",
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, src, expected_code, expected_text) in rows {
+        let (program, ds) = checked(&src);
+        let errs: Vec<&Diagnostic> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        if errs.len() != 1
+            || program.is_some()
+            || errs[0].code() != expected_code
+            || &src[errs[0].span().range()] != expected_text
+            || !errs[0].secondary().is_empty()
+        {
+            let got: Vec<_> = errs
+                .iter()
+                .map(|d| (d.code(), &src[d.span().range()], d.secondary().len()))
+                .collect();
+            red.push(format!(
+                "row `{row}`: found {got:?} (tir={}), wanted [({expected_code:?}, {expected_text:?}, 0)]",
+                program.is_some()
+            ));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_default_should_accept_chained_and_ordered_settlement() {
+    let base = "\
+interface Source {
+    type Item: Display
+}
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = i64
+}
+extend Clash<u8>: Source {
+    type Item = string
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+";
+    let clean_rows: [(&str, String); 10] = [
+        (
+            "reversed_valid_order",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 5
+    let n2 = 1
+    let _b = [put(n1), Some(HopB(v: n2))]
+    let _a = [put(\"hi\"), Some(Clash(v: n1))]
+}}
+"
+            ),
+        ),
+        (
+            "three_entry_cascade",
+            format!(
+                "{base}\
+struct OnlyU8<T> {{
+    v: T
+}}
+extend OnlyU8<u8>: Source {{
+    type Item = u8
+}}
+fn main() {{
+    let n1 = 5
+    let n2 = 1
+    let n3 = 7
+    let _a = [put(n3), Some(OnlyU8(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+    let _c = [put(\"hi\"), Some(Clash(v: n3))]
+}}
+"
+            ),
+        ),
+        (
+            "reversed_any_boxed_u8",
+            "\
+interface Boxed<T> {
+    fn get(self) -> T
+}
+interface Source {
+    type Item
+    fn show_item(self, v: Self.Item)
+}
+struct S {}
+extend S: Boxed<u8> {
+    fn get(self) -> u8 { 77 }
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T: Display> Wrap<T>: Source {
+    type Item = any Boxed<T>
+    fn show_item(self, v: any Boxed<T>) {
+        print(v.get())
+    }
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+    fn show_item(self, v: u8) { print(v) }
+}
+struct Carrier<X: Source> {
+    item: X.Item?
+    host: X?
+}
+fn put<X: Source>(v: X.Item) -> Carrier<X> {
+    Carrier(item: Some(v), host: None)
+}
+fn main() {
+    let n1 = 5
+    let n2 = 1
+    let _b = [put(n1), Carrier(item: None, host: Some(HopB(v: n2)))]
+    let a = [put(S()), Carrier(item: None, host: Some(Wrap(v: n1)))]
+    if let Some(h) = a[1].host {
+        if let Some(it) = a[0].item {
+            h.show_item(it)
+        }
+    }
+}
+"
+            .to_string(),
+        ),
+        (
+            "failed_default_retry_priority",
+            format!(
+                "{base}\
+struct Pair<A, B> {{
+    a: A
+    b: B
+}}
+extend Pair<u8, i64>: Source {{
+    type Item = u8
+}}
+fn main() {{
+    let x = 1
+    let y = 2
+    let z = 3
+    let w = 4
+    let _a = [put(z), Some(Pair(a: x, b: y))]
+    let _b = [put(x), Some(HopB(v: w))]
+    let _c = [put(\"ok\"), Some(Clash(v: z))]
+    print(z)
+}}
+"
+            ),
+        ),
+        (
+            "bound_mediated_retry_priority",
+            format!(
+                "{base}\
+interface Inner {{
+    type Out: Display
+}}
+struct Box1<A, B> {{
+    a: A
+    b: B
+}}
+extend Box1<u8, i64>: Inner {{
+    type Out = u8
+}}
+struct Outer<T> {{
+    v: T
+}}
+extend<T: Inner> Outer<T>: Source {{
+    type Item = T.Out
+}}
+fn main() {{
+    let x = 1
+    let y = 2
+    let z = 3
+    let w = 4
+    let _a = [put(z), Some(Outer(v: Box1(a: x, b: y)))]
+    let _b = [put(x), Some(HopB(v: w))]
+    let _c = [put(\"ok\"), Some(Clash(v: z))]
+    print(z)
+}}
+"
+            ),
+        ),
+        (
+            "repeated_param_retry_priority",
+            format!(
+                "{base}\
+struct Pair<A, B> {{
+    a: A
+    b: B
+}}
+extend<T: Display> Pair<T, T>: Source {{
+    type Item = T
+}}
+fn main() {{
+    let x: u8 = 1
+    let y = 2
+    let z = 3
+    let w = 4
+    let _a = [put(z), Some(Pair(a: x, b: y))]
+    let _b = [put(y), Some(HopB(v: w))]
+    let _c = [put(\"ok\"), Some(Clash(v: z))]
+    print(z)
+}}
+"
+            ),
+        ),
+        (
+            "generic_interface_arg_retry_priority",
+            "\
+interface Source<T> {
+    type Item: Display
+}
+struct Tag {}
+extend Tag: Source<u8> {
+    type Item = u8
+}
+struct Hop<T> {
+    v: T
+}
+extend Hop<i64>: Source<i64> {
+    type Item = u8
+}
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source<i64> {
+    type Item = i64
+}
+extend Clash<u8>: Source<i64> {
+    type Item = string
+}
+fn put<T, S: Source<T>>(_t: T, _v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let x = 1
+    let z = 3
+    let w = 4
+    let _a = [put(x, z), Some(Tag())]
+    let _b = [put(w, x), Some(Hop(v: w))]
+    let _c = [put(w, \"ok\"), Some(Clash(v: z))]
+    print(z)
+}
+"
+            .to_string(),
+        ),
+        (
+            "nested_held_inner_before_outer",
+            format!(
+                "{base}\
+fn text<T>(_x: T) -> string {{
+    \"ok\"
+}}
+fn main() {{
+    let x = 1
+    let y = 2
+    let _a = [put(text([put(x), Some(HopB(v: y))])), Some(Clash(v: x))]
+}}
+"
+            ),
+        ),
+        (
+            "reversed_non_assoc_literal",
+            format!(
+                "{base}\
+struct Wrap<T> {{
+    v: T
+}}
+extend<T: Display> Wrap<T>: Source {{
+    type Item = T
+}}
+fn main() {{
+    let n1 = 5
+    let n2 = 1
+    let _b = [put(n1), Some(HopB(v: n2))]
+    let _a = [put(42), Some(Wrap(v: n1))]
+}}
+"
+            ),
+        ),
+        (
+            "non_assoc_literal_beside_final_concrete_u8",
+            "\
+interface Source {
+    type Item: Display
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T: Display> Wrap<T>: Source {
+    type Item = T
+}
+struct ConstU8<T> {
+    v: T
+}
+extend ConstU8<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+fn main() {
+    let n1 = 5
+    let opt = None
+    let _a = [put(42), Some(Wrap(v: n1))]
+    let _b = [put(n1), opt]
+    let z: i64 = 0
+    let _c = [opt, Some(ConstU8(v: z))]
+}
+"
+            .to_string(),
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, src) in clean_rows {
+        let (program, ds) = checked(&src);
+        let errs = errors(&src, &ds);
+        if !errs.is_empty() || program.is_none() {
+            red.push(format!("row `{row}`: found errors {errs:?}"));
+        }
+    }
+    let waiting_rows: [(&str, String, Code, &str, &str); 2] = [
+        (
+            "waiting_literal_overflow_without_false_assoc_mismatch",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 300
+    let n2 = 1
+    let _b = [put(n1), Some(HopB(v: n2))]
+    let _a = [put(\"hi\"), Some(Clash(v: n1))]
+}}
+"
+            ),
+            Code::IntegerDoesNotFit,
+            "300",
+            "n1",
+        ),
+        (
+            "waiting_negation_without_false_assoc_mismatch",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 5
+    let _ = -n1
+    let n2 = 1
+    let _b = [put(n1), Some(HopB(v: n2))]
+    let _a = [put(\"hi\"), Some(Clash(v: n1))]
+}}
+"
+            ),
+            Code::NegatedU8,
+            "-n1",
+            "n1",
+        ),
+    ];
+    for (row, src, expected_code, primary_text, secondary_text) in waiting_rows {
+        let (_, ds) = checked(&src);
+        let errs: Vec<&Diagnostic> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        let secondary_texts: Vec<&str> = errs
+            .first()
+            .map(|d| d.secondary().iter().map(|(s, _)| &src[s.range()]).collect())
+            .unwrap_or_default();
+        if errs.len() != 1
+            || errs[0].code() != expected_code
+            || &src[errs[0].span().range()] != primary_text
+            || secondary_texts != [secondary_text]
+        {
+            let got: Vec<_> = errs
+                .iter()
+                .map(|d| {
+                    let sec: Vec<_> = d.secondary().iter().map(|(s, _)| &src[s.range()]).collect();
+                    (d.code(), &src[d.span().range()], sec)
+                })
+                .collect();
+            red.push(format!(
+                "row `{row}`: found {got:?}, wanted [({expected_code:?}, {primary_text:?}, [{secondary_text:?}])]"
+            ));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_default_should_settle_unconstrained_roots_before_constrained() {
+    let base = "\
+interface Source {
+    type Item: Display
+}
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = i64
+}
+extend Clash<u8>: Source {
+    type Item = string
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+fn text<T>(_x: T) -> string {
+    \"ok\"
+}
+";
+    let clean_rows: [(&str, String); 5] = [
+        (
+            "3a_astra2_order1",
+            "\
+interface Source {
+    type Item: Display
+}
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = string
+}
+extend Clash<u8>: Source {
+    type Item = string
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+fn text<T>(_x: T) -> string {
+    \"ok\"
+}
+fn main() {
+    let n1 = 5
+    let n2 = 1
+    let _a = [
+        text([put(\"hi\"), Some(Clash(v: n1))]),
+        text([put(n1), Some(HopB(v: n2))])
+    ]
+}
+"
+            .to_string(),
+        ),
+        (
+            "3b_astra2_order2",
+            "\
+interface Source {
+    type Item: Display
+}
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = string
+}
+extend Clash<u8>: Source {
+    type Item = string
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+fn text<T>(_x: T) -> string {
+    \"ok\"
+}
+fn main() {
+    let n1 = 5
+    let n2 = 1
+    let _a = [
+        text([put(n1), Some(HopB(v: n2))]),
+        text([put(\"hi\"), Some(Clash(v: n1))])
+    ]
+}
+"
+            .to_string(),
+        ),
+        (
+            "3c_swapped_clash_array_order1",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 5
+    let n2 = 1
+    let _a = [
+        text([put(\"hi\"), Some(Clash(v: n1))]),
+        text([put(n1), Some(HopB(v: n2))])
+    ]
+}}
+"
+            ),
+        ),
+        (
+            "3d_swapped_clash_array_order2",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 5
+    let n2 = 1
+    let _a = [
+        text([put(n1), Some(HopB(v: n2))]),
+        text([put(\"hi\"), Some(Clash(v: n1))])
+    ]
+}}
+"
+            ),
+        ),
+        (
+            "3j_retry_swapped",
+            format!(
+                "{base}\
+struct Pair<A, B> {{
+    a: A
+    b: B
+}}
+extend Pair<u8, i64>: Source {{
+    type Item = u8
+}}
+fn main() {{
+    let x = 1
+    let y = 2
+    let z = 3
+    let w = 4
+    let _c = [put(\"ok\"), Some(Clash(v: z))]
+    let _a = [put(z), Some(Pair(a: x, b: y))]
+    let _b = [put(x), Some(HopB(v: w))]
+    print(z)
+}}
+"
+            ),
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, src) in clean_rows {
+        let (program, ds) = checked(&src);
+        let errs = errors(&src, &ds);
+        if !errs.is_empty() || program.is_none() {
+            red.push(format!("row `{row}`: found errors {errs:?}"));
+        }
+    }
+    let waiting_rows: [(&str, String, Code, &str, &str); 2] = [
+        (
+            "3k_waiting_lit_300_swapped",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 300
+    let n2 = 1
+    let _a = [put(\"hi\"), Some(Clash(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}}
+"
+            ),
+            Code::IntegerDoesNotFit,
+            "300",
+            "n1",
+        ),
+        (
+            "3l_waiting_neg_swapped",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 5
+    let _ = -n1
+    let n2 = 1
+    let _a = [put(\"hi\"), Some(Clash(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}}
+"
+            ),
+            Code::NegatedU8,
+            "-n1",
+            "n1",
+        ),
+    ];
+    for (row, src, expected_code, primary_text, secondary_text) in waiting_rows {
+        let (_, ds) = checked(&src);
+        let errs: Vec<&Diagnostic> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        let secondary_texts: Vec<&str> = errs
+            .first()
+            .map(|d| d.secondary().iter().map(|(s, _)| &src[s.range()]).collect())
+            .unwrap_or_default();
+        if errs.len() != 1
+            || errs[0].code() != expected_code
+            || &src[errs[0].span().range()] != primary_text
+            || secondary_texts != [secondary_text]
+        {
+            let got: Vec<_> = errs
+                .iter()
+                .map(|d| {
+                    let sec: Vec<_> = d.secondary().iter().map(|(s, _)| &src[s.range()]).collect();
+                    (d.code(), &src[d.span().range()], sec)
+                })
+                .collect();
+            red.push(format!(
+                "row `{row}`: found {got:?}, wanted [({expected_code:?}, {primary_text:?}, [{secondary_text:?}])]"
+            ));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+    let reject_controls: [(&str, String, Code, &str); 2] = [
+        (
+            "3g_mutual_cycle",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 5
+    let n2 = 1
+    let _a = [put(n2), Some(Clash(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}}
+"
+            ),
+            Code::Mismatch,
+            "n1",
+        ),
+        (
+            "3i_any_boxed_order2",
+            "\
+interface Boxed<T> {
+    fn get(self) -> T
+}
+interface Source {
+    type Item
+}
+struct S {}
+extend S: Boxed<i64> {
+    fn get(self) -> i64 { 12345 }
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T: Display> Wrap<T>: Source {
+    type Item = any Boxed<T>
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<X: Source>(_v: X.Item) -> X? {
+    None
+}
+fn main() {
+    let n1 = 5
+    let n2 = 1
+    let _b = [put(n1), Some(HopB(v: n2))]
+    let _a = [put(S()), Some(Wrap(v: n1))]
+}
+"
+            .to_string(),
+            Code::NotConform,
+            "S()",
+        ),
+    ];
+    for (row, src, expected_code, expected_text) in reject_controls {
+        let (program, ds) = checked(&src);
+        let errs: Vec<&Diagnostic> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        assert_eq!(errs.len(), 1, "row `{row}`: {errs:?}");
+        assert!(program.is_none(), "row `{row}` should reject");
+        assert_eq!(errs[0].code(), expected_code, "row `{row}`");
+        assert_eq!(&src[errs[0].span().range()], expected_text, "row `{row}`");
+        assert!(errs[0].secondary().is_empty(), "row `{row}`");
+    }
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_kahn_should_order_and_bind_with_deferred_mut_checks() {
+    let any_boxed_base = "\
+interface Boxed<T> {
+    fn get(self) -> T
+}
+interface Has<U> {
+    type Item
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T: Display> Wrap<T>: Has<i64> {
+    type Item = any Boxed<T>
+}
+struct GiveU8 {}
+extend GiveU8: Has<i64> {
+    type Item = u8
+}
+fn put<X: Has<i64>>(_v: X.Item) -> X? {
+    None
+}
+fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) {
+    c = c
+}
+";
+    // `any Boxed<?n1>` waits for the deferred `mut` check to bind `n1` to `u8`.
+    let valid_any_boxed = format!(
+        "{any_boxed_base}\
+struct S {{}}
+extend S: Boxed<u8> {{
+    fn get(self) -> u8 {{ 77 }}
+}}
+fn main() {{
+    let mut n1 = 5
+    let n2 = 1
+    let _a = [put(S()), Some(Wrap(v: n1))]
+    bump(GiveU8(), n2, mut n1)
+}}
+"
+    );
+    let (program, ds) = checked(&valid_any_boxed);
+    assert!(
+        errors(&valid_any_boxed, &ds).is_empty() && program.is_some(),
+        "valid_any_boxed_with_deferred_mut should check clean: {ds:?}"
+    );
+
+    let reject_rows: [(&str, String, Code, &str); 2] = [
+        (
+            "unsound_any_boxed_i64_with_deferred_mut_u8",
+            format!(
+                "{any_boxed_base}\
+struct S {{}}
+extend S: Boxed<i64> {{
+    fn get(self) -> i64 {{ 12345 }}
+}}
+fn main() {{
+    let mut n1 = 5
+    let n2 = 1
+    let _a = [put(S()), Some(Wrap(v: n1))]
+    bump(GiveU8(), n2, mut n1)
+}}
+"
+            ),
+            Code::NotConform,
+            "S()",
+        ),
+        (
+            "cycle_clash_default_i64_before_deferred_mut_u8",
+            "\
+interface Source {
+    type Item: Display
+}
+interface Has<U> {
+    type Item
+}
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = i64
+}
+extend Clash<u8>: Source {
+    type Item = string
+}
+struct GiveU8 {}
+extend GiveU8: Has<i64> {
+    type Item = u8
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) {
+    c = c
+}
+fn main() {
+    let mut n1 = 5
+    let n2 = 1
+    let _a = [put(n2), Some(Clash(v: n1))]
+    bump(GiveU8(), n2, mut n1)
+}
+"
+            .to_string(),
+            Code::MutArgumentType,
+            "n1",
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, src, expected_code, expected_text) in reject_rows {
+        let (program, ds) = checked(&src);
+        let errs: Vec<&Diagnostic> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .collect();
+        if errs.len() != 1
+            || program.is_some()
+            || errs[0].code() != expected_code
+            || &src[errs[0].span().range()] != expected_text
+        {
+            let got: Vec<_> = errs
+                .iter()
+                .map(|d| (d.code(), &src[d.span().range()]))
+                .collect();
+            red.push(format!(
+                "row `{row}`: found {got:?} (tir={}), wanted [({expected_code:?}, {expected_text:?})]",
+                program.is_some()
+            ));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn final_held_default_should_preserve_generic_param_and_bind_self_referential_int() {
+    // Generic conformance `Wrap<i64, B>` defaults `k` to `i64` while keeping `y` open for `u8`.
+    let generic_param_src = "\
+interface I0 {
+    type Out
+}
+struct Wrap<A, B> {
+    a: A
+    b: B
+}
+extend<B> Wrap<i64, B>: I0 {
+    type Out = B
+}
+fn put<T: I0>(_v: T.Out) -> T? {
+    None
+}
+fn main() {
+    let k = 1
+    let y = 1
+    let u: u8 = 2
+    let _e1 = [put(u), Some(Wrap(a: k, b: y))]
+}
+";
+    let (program, ds) = checked(generic_param_src);
+    assert!(
+        errors(generic_param_src, &ds).is_empty() && program.is_some(),
+        "generic_param_preserved_on_default should check clean: {ds:?}"
+    );
+
+    // Self-referential `Clash<?n1>.Item` binds `n1 = i64`, so passing `n1` to `Item = u8` fails.
+    let self_ref_src = "\
+interface Source {
+    type Item: Display
+}
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = u8
+}
+extend Clash<u8>: Source {
+    type Item = string
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let n1 = 5
+    let _a = [put(n1), Some(Clash(v: n1))]
+}
+";
+    let (program, ds) = checked(self_ref_src);
+    let errs: Vec<&Diagnostic> = ds
+        .iter()
+        .filter(|d| d.code().severity() == Severity::Error)
+        .collect();
+    assert_eq!(errs.len(), 1, "self_referential_clash: {errs:?}");
+    assert!(program.is_none(), "self_referential_clash should reject");
+    assert_eq!(errs[0].code(), Code::Mismatch);
+    assert_eq!(&self_ref_src[errs[0].span().range()], "n1");
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_default_should_preserve_existing_valid_and_waiting_cases() {
+    let base = "\
+interface Source {
+    type Item: Display
+}
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = i64
+}
+extend Clash<u8>: Source {
+    type Item = string
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+";
+    let rows: [(&str, String, Vec<Code>); 12] = [
+        (
+            "wait_only_u8_then_hop_b, unchanged",
+            format!(
+                "{base}\
+struct OnlyU8<T> {{
+    v: T
+}}
+extend OnlyU8<u8>: Source {{
+    type Item = string
+}}
+fn main() {{
+    let n1 = 5
+    let n2 = 1
+    let _a = [put(\"hi\"), Some(OnlyU8(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}}
+"
+            ),
+            vec![],
+        ),
+        (
+            "concrete_u8_after_clash, unchanged",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 5
+    let _a = [put(\"hi\"), Some(Clash(v: n1))]
+    let x: u8 = n1
+    print(x)
+}}
+"
+            ),
+            vec![],
+        ),
+        (
+            "partial_phase1b_two_field_pair, unchanged",
+            "\
+interface Source {
+    type Item
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+struct Gate<K, V> {
+    k: K
+    v: V
+}
+extend<V> Gate<u8, V>: Source {
+    type Item = V
+}
+struct Hop<T> {
+    v: T
+}
+extend Hop<i64>: Source {
+    type Item = u8
+}
+struct OnlyU8<T> {
+    v: T
+}
+extend OnlyU8<u8>: Source {
+    type Item = string
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let k = 1
+    let x = 2
+    let y = 3
+    let z = 4
+    let w = 5
+    let b: u8 = 2
+    let _a = [put(Pair(a: b, b: z)), Some(Gate(k: k, v: Pair(a: x, b: y)))]
+    let _b = [put(k), Some(Hop(v: w))]
+    let _c = [put(\"ok\"), Some(OnlyU8(v: x))]
+    print(x)
+}
+"
+            .to_string(),
+            vec![],
+        ),
+        (
+            "waiting_bound_on_defaulted_int, unchanged",
+            format!(
+                "{base}\
+interface OnlyU8 {{}}
+struct Tag<T> {{
+    v: T
+}}
+extend Tag<u8>: OnlyU8 {{}}
+fn need_u8<T: OnlyU8>(_x: T) {{}}
+fn main() {{
+    let n1 = 5
+    need_u8(Tag(v: n1))
+    let _a = [put(42), Some(Clash(v: n1))]
+}}
+"
+            ),
+            vec![Code::NotConform],
+        ),
+        (
+            "errored_held_arg_on_assoc_skips_default_bind, unchanged",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 5
+    let n2 = 1
+    let _a = [put(unknown_var), Some(Clash(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}}
+"
+            ),
+            vec![Code::BindingNotFound],
+        ),
+        (
+            "errored_held_arg_on_non_assoc_skips_default_bind, unchanged",
+            format!(
+                "{base}\
+struct Wrap<T> {{
+    v: T
+}}
+extend<T: Display> Wrap<T>: Source {{
+    type Item = T
+}}
+fn main() {{
+    let n1 = 5
+    let n2 = 1
+    let _a = [put(unknown_var), Some(Wrap(v: n1))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}}
+"
+            ),
+            vec![Code::BindingNotFound],
+        ),
+        (
+            "concrete_unnormalizable_after_default_drops_cleanly, unchanged",
+            format!(
+                "{base}\
+struct OnlyU8<T> {{
+    v: T
+}}
+extend OnlyU8<u8>: Source {{
+    type Item = string
+}}
+fn main() {{
+    let n1 = 5
+    let _a = [put(42), Some(Clash(v: n1))]
+    let _b = [put(\"hi\"), Some(OnlyU8(v: n1))]
+}}
+"
+            ),
+            vec![Code::NotConform],
+        ),
+        (
+            "conflicted_int_before_final_reports_once, unchanged",
+            format!(
+                "{base}\
+fn main() {{
+    let n1 = 5
+    let _: u8 = n1
+    let _: f64 = n1
+    let _a = [put(42), Some(Clash(v: n1))]
+}}
+"
+            ),
+            vec![Code::Mismatch],
+        ),
+        (
+            "concrete_conflict_during_final_drops_dependent_held_cleanly, unchanged",
+            "\
+interface Source {
+    type Item
+}
+struct ConstU8 {}
+extend ConstU8: Source {
+    type Item = u8
+}
+struct ConstF64 {}
+extend ConstF64: Source {
+    type Item = f64
+}
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = i64?
+}
+extend Clash<u8>: Source {
+    type Item = string?
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let n1 = 5
+    let opt1 = None
+    let opt2 = None
+    let opt3 = None
+    let _a = [put(n1), opt1]
+    let _b = [put(n1), opt2]
+    let _c = [put(opt3), Some(Clash(v: n1))]
+    let _d1 = [opt1, Some(ConstU8())]
+    let _d2 = [opt2, Some(ConstF64())]
+}
+"
+            .to_string(),
+            vec![Code::Mismatch],
+        ),
+        (
+            "non_assoc_u8_in_final_binds_clash_int, unchanged",
+            format!(
+                "{base}\
+struct Wrap<T> {{
+    v: T
+}}
+extend<T: Display> Wrap<T>: Source {{
+    type Item = T
+}}
+fn main() {{
+    let n1 = 5
+    let v: u8 = 7
+    let opt = None
+    let _a = [put(v), opt]
+    let _b = [put(\"hi\"), Some(Clash(v: n1))]
+    let _c = [opt, Some(Wrap(v: n1))]
+}}
+"
+            ),
+            vec![],
+        ),
+        (
+            "pair_any_and_int_unlocked_by_concrete_any, unchanged",
+            "\
+interface Source {
+    type Item: Display
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend Pair<i64?, i64>: Source {
+    type Item = string
+}
+struct ConstOpt {}
+extend ConstOpt: Source {
+    type Item = i64?
+}
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+fn main() {
+    let opt = None
+    let opt2 = None
+    let n1 = 5
+    let _a = [put(\"ok\"), Some(Pair(a: opt, b: n1))]
+    let _b = [put(opt), opt2]
+    let _c = [opt2, Some(ConstOpt())]
+}
+"
+            .to_string(),
+            vec![],
+        ),
+        (
+            "pair_int_and_any_open_conformance_wakes_on_u8, unchanged",
+            "\
+interface Source {
+    type Item: Display
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend<T> Pair<u8, T>: Source {
+    type Item = i64?
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+fn main() {
+    let n1 = 5
+    let n2 = 1
+    let opt = None
+    let _a = [put(opt), Some(Pair(a: n1, b: opt))]
+    let _b = [put(n1), Some(HopB(v: n2))]
+}
+"
+            .to_string(),
+            vec![],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let (_, ds) = checked(&src);
+        let got: Vec<Code> = errors(&src, &ds).into_iter().map(|(c, _)| c).collect();
+        assert_eq!(got, expected, "row `{row}`");
+    }
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_default_should_wake_on_closed_children_and_union_bind_batches() {
+    let rows: [(&str, &str); 5] = [
+        (
+            "1a_pair_opt_any_int",
+            "\
+interface Source {
+    type Item
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> Pair<A, B>: Source {
+    type Item = Pair<A, B>
+}
+struct ConstOpt {}
+extend ConstOpt: Source {
+    type Item = i64?
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let opt = None
+    let opt2 = None
+    let n1 = 5
+    let _a = [put(Pair(a: Some(1), b: 3)), Some(Pair(a: opt, b: n1))]
+    let _b = [put(opt), opt2]
+    let _c = [opt2, Some(ConstOpt())]
+}
+",
+        ),
+        (
+            "1b_pair_arr_any_int",
+            "\
+interface Source {
+    type Item
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> Pair<A, B>: Source {
+    type Item = Pair<A, B>
+}
+struct ConstArr {}
+extend ConstArr: Source {
+    type Item = [i64]
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let xs = []
+    let opt2 = None
+    let n1 = 5
+    let _a = [put(Pair(a: [1], b: 3)), Some(Pair(a: xs, b: n1))]
+    let _b = [put(xs), opt2]
+    let _c = [opt2, Some(ConstArr())]
+}
+",
+        ),
+        (
+            "1c_pair_nested_any_int",
+            "\
+interface Source {
+    type Item
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend<A, B> Pair<A, B>: Source {
+    type Item = Pair<A, B>
+}
+struct ConstNested {}
+extend ConstNested: Source {
+    type Item = [[i64]?]
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let xs = [None]
+    let opt2 = None
+    let n1 = 5
+    let _a = [put(Pair(a: [Some([1])], b: 3)), Some(Pair(a: xs, b: n1))]
+    let _b = [put(xs), opt2]
+    let _c = [opt2, Some(ConstNested())]
+}
+",
+        ),
+        (
+            "1d_pair_exact_no_i64_assoc_and_int",
+            "\
+interface Inner {
+    type Out
+}
+interface Source {
+    type Item
+}
+struct Box<T> {
+    v: T
+}
+struct Outer<T> {
+    v: T
+}
+extend Outer<Box<u8>>: Inner {
+    type Out = string
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend<T: Inner, N> Pair<T, N>: Source {
+    type Item = Pair<T.Out, N>
+}
+struct Hop<T> {
+    v: T
+}
+extend Hop<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let a = 1
+    let n = 2
+    let w = 3
+    let _e1 = [put(Pair(a: \"ok\", b: 3)), Some(Pair(a: Outer(v: Box(v: a)), b: n))]
+    let _e2 = [put(a), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "2_union_then_bind_batch",
+            "\
+interface Plain {
+    type Item
+}
+struct Box<T> {
+    v: T
+}
+struct Pair<X, Y> {
+    x: X
+    y: Y
+}
+struct Two<S, F> {
+    s: S
+    f: F
+}
+struct BoxWrap<T> {
+    v: T
+}
+extend<T> BoxWrap<T>: Plain {
+    type Item = Box<T>
+}
+struct GiveTwo<G, N, M> {
+    g: G
+    n: N
+    m: M
+}
+extend<N, M> GiveTwo<u8, N, M>: Plain {
+    type Item = Two<Pair<N, M>, N>
+}
+struct Hop<T> {
+    v: T
+}
+extend Hop<i64>: Plain {
+    type Item = u8
+}
+fn put<S: Plain>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let b = None
+    let b1 = None
+    let b2 = None
+    let _u = [b, b1, b2]
+    let a = None
+    let n1 = 1
+    let m = 1
+    let g = 1
+    let w = 1
+    if let Some(bv) = b {
+        if let Some(av) = a {
+            let _q = [put(Box(v: Pair(x: 1, y: 1))), Some(BoxWrap(v: Pair(x: bv, y: m)))]
+            let _p = [put(Box(v: Pair(x: 1, y: 1))), Some(BoxWrap(v: av))]
+            let _k = [put(Two(s: av, f: bv)), Some(GiveTwo(g: g, n: n1, m: m))]
+            let _gate = [put(g), Some(Hop(v: w))]
+        }
+    }
+}
+",
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, src) in rows {
+        let (program, ds) = checked(src);
+        let errs = errors(src, &ds);
+        if !errs.is_empty() || program.is_none() {
+            red.push(format!("row `{row}`: found errors {errs:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn final_held_default_should_accept_shared_same_pair_dag_and_exact_box_retry() {
+    use std::fmt::Write as _;
+
+    // 5_same_pair_dag_26: 26-deep shared Pair DAG checks in milliseconds via `seen_eq`.
+    let mut dag = String::from(
+        "interface Source {\n    type Item\n}\n\
+         struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
+         extend<T> Pair<T, T>: Source {\n    type Item = i64\n}\n\
+         fn put<S: Source>(_v: S.Item) -> S? {\n    None\n}\n\
+         fn dup<T>(x: T) -> Pair<T, T> {\n    Pair(a: x, b: x)\n}\n\
+         fn main() {\n    let a0 = 1\n    let b0 = 2\n",
+    );
+    for i in 1..26 {
+        writeln!(
+            dag,
+            "    let a{i} = dup(a{})\n    let b{i} = dup(b{})",
+            i - 1,
+            i - 1
+        )
+        .expect("writing to a string should not fail");
+    }
+    dag.push_str("    let _x = [put(42), Some(Pair(a: a25, b: b25))]\n}\n");
+    let (program, ds) = checked(&dag);
+    assert!(
+        errors(&dag, &ds).is_empty() && program.is_some(),
+        "5_same_pair_dag_26 should check clean: {ds:?}"
+    );
+
+    // Retries held target when `Box<?x>` binds to `Box<u8>` while `y` stays open.
+    let retry_box = "\
+interface Source {
+    type Item: Display
+}
+struct Box<T> {
+    v: T
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend Pair<Box<u8>, i64>: Source {
+    type Item = u8
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = i64
+}
+extend Clash<u8>: Source {
+    type Item = string
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let x = 1
+    let y = 2
+    let z = 3
+    let w = 4
+    let _a = [put(z), Some(Pair(a: Box(v: x), b: y))]
+    let _b = [put(x), Some(HopB(v: w))]
+    let _c = [put(\"ok\"), Some(Clash(v: z))]
+    print(z)
+}
+";
+    let (program, ds) = checked(retry_box);
+    assert!(
+        errors(retry_box, &ds).is_empty() && program.is_some(),
+        "6a_pair_box_u8_i64_retry should check clean: {ds:?}"
+    );
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_default_should_normalize_nested_default_assoc_arguments() {
+    let rows: [(&str, &str); 3] = [
+        (
+            "4a_nested_default_assoc_arg",
+            "\
+interface I0 {
+    type Out
+}
+interface I1 {
+    type Item: Display
+}
+interface Source {
+    type Item: Display
+}
+struct Box2<A, B> {
+    a: A
+    b: B
+}
+extend Box2<u8, i64>: I0 {
+    type Out = u8
+}
+struct Box1<A, B> {
+    a: A
+    b: B
+}
+extend Box1<u8, u8>: I1 {
+    type Item = u8
+}
+struct Hop<T> {
+    v: T
+}
+extend Hop<i64>: Source {
+    type Item = u8
+}
+fn mk_box1<T: I0, Z>(_t: T, _z: Z) -> Box1<T.Out, Z>? {
+    None
+}
+fn put1<S: I1>(_v: S.Item) -> S? {
+    None
+}
+fn puts<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let c: u8 = 1
+    let d = 1
+    let z = 1
+    let w2 = 1
+    let _e1 = [put1(1), mk_box1(Box2(a: c, b: d), z)]
+    let _e3 = [puts(z), Some(Hop(v: w2))]
+}
+",
+        ),
+        (
+            "4b_nested_default_iface_arg",
+            "\
+interface I0 {
+    type Out
+}
+interface I1<A, B> {
+    type Item: Display
+}
+interface Source {
+    type Item: Display
+}
+struct Box2<A, B> {
+    a: A
+    b: B
+}
+extend Box2<u8, i64>: I0 {
+    type Out = u8
+}
+struct Tag {}
+extend Tag: I1<u8, u8> {
+    type Item = u8
+}
+struct Hop<T> {
+    v: T
+}
+extend Hop<i64>: Source {
+    type Item = u8
+}
+fn put1<T: I0, Z, S: I1<T.Out, Z>>(_t: T, _z: Z, _v: S.Item) -> S? {
+    None
+}
+fn puts<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let c: u8 = 1
+    let d = 1
+    let z = 1
+    let w2 = 1
+    let _e1 = [put1(Box2(a: c, b: d), z, 1), Some(Tag())]
+    let _e3 = [puts(z), Some(Hop(v: w2))]
+}
+",
+        ),
+        (
+            "4c_nested_default_assoc_compound_sibling",
+            "\
+interface I0 {
+    type Out
+}
+interface I1 {
+    type Item: Display
+}
+interface Source {
+    type Item: Display
+}
+struct Box<T> {
+    v: T
+}
+struct Box2<A, B> {
+    a: A
+    b: B
+}
+extend Box2<u8, i64>: I0 {
+    type Out = u8
+}
+struct Box1<A, B> {
+    a: A
+    b: B
+}
+extend Box1<u8, Box<u8>>: I1 {
+    type Item = u8
+}
+struct Hop<T> {
+    v: T
+}
+extend Hop<i64>: Source {
+    type Item = u8
+}
+fn mk_box1<T: I0, Z>(_t: T, _z: Z) -> Box1<T.Out, Box<Z>>? {
+    None
+}
+fn put1<S: I1>(_v: S.Item) -> S? {
+    None
+}
+fn puts<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let c: u8 = 1
+    let d = 1
+    let z = 1
+    let w2 = 1
+    let _e1 = [put1(1), mk_box1(Box2(a: c, b: d), z)]
+    let _e3 = [puts(z), Some(Hop(v: w2))]
+}
+",
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, src) in rows {
+        let (program, ds) = checked(src);
+        let errs = errors(src, &ds);
+        if !errs.is_empty() || program.is_none() {
+            red.push(format!("row `{row}`: found errors {errs:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Sisu cases for generic witness args, assoc wakeups, and errored default-assoc targets"
+)]
+fn final_held_default_should_handle_generic_iface_args_assoc_witness_and_errored_default_assoc() {
+    // Generic conformance with interface type arguments (`Box<T>: Into<T>`).
+    let iface_args_src = "\
+interface Into<U> {
+    type Out
+}
+interface Source {
+    type Item
+}
+struct Box<T> {
+    v: T
+}
+extend<T> Box<T>: Into<T> {
+    type Out = string
+}
+struct Hop<T> {
+    v: T
+}
+extend Hop<i64>: Source {
+    type Item = u8
+}
+fn put_into<U, S: Into<U>>(_u: U, _v: S.Out) -> S? {
+    None
+}
+fn puts<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let x = 1
+    let y = 2
+    let w = 3
+    let _a = [put_into(y, \"ok\"), Some(Box(v: x))]
+    let _b = [puts(x), Some(Hop(v: w))]
+    let _c = [puts(y), Some(Hop(v: w))]
+}
+";
+    let (program, ds) = checked(iface_args_src);
+    assert!(
+        errors(iface_args_src, &ds).is_empty() && program.is_some(),
+        "generic interface-argument witness should check clean: {ds:?}"
+    );
+
+    // Outer generic conformance matches a non-param pattern against a nested unresolved assoc.
+    let nested_witness_src = "\
+interface Inner {
+    type Out
+}
+interface Outer {
+    type Item
+}
+interface Source {
+    type Item
+}
+struct InnerBox<A, B> {
+    a: A
+    b: B
+}
+extend InnerBox<u8, u8?>: Inner {
+    type Out = i64
+}
+struct OuterBox<A, B> {
+    a: A
+    b: B
+}
+extend<U> OuterBox<i64, U>: Outer {
+    type Item = u8
+}
+struct Hop<T> {
+    v: T
+}
+extend Hop<i64>: Source {
+    type Item = u8?
+}
+fn mk_outer<T: Inner, Z>(_t: T, _z: Z) -> OuterBox<T.Out, Z>? {
+    None
+}
+fn put_outer<S: Outer>(_v: S.Item) -> S? {
+    None
+}
+fn puts<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let c: u8 = 1
+    let d = None
+    let z = 1
+    let w = 1
+    let _a = [put_outer(z), mk_outer(InnerBox(a: c, b: d), z)]
+    let _b = [puts(d), Some(Hop(v: w))]
+}
+";
+    let (program, ds) = checked(nested_witness_src);
+    assert!(
+        errors(nested_witness_src, &ds).is_empty() && program.is_some(),
+        "nested assoc witness wakeup should check clean: {ds:?}"
+    );
+
+    // Poisoned held argument with a `DefaultAssoc` target reports only the argument error.
+    let errored_default_assoc_src = "\
+interface Source {
+    type Item
+}
+struct Hop<T> {
+    v: T
+}
+extend Hop<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(_v: S.Item) -> S? {
+    None
+}
+fn main() {
+    let n = 1
+    let _a = [put(missing), Some(Hop(v: n))]
+}
+";
+    let (program, ds) = checked(errored_default_assoc_src);
+    assert!(program.is_none());
+    let codes: Vec<Code> = errors(errored_default_assoc_src, &ds)
+        .into_iter()
+        .map(|(code, _)| code)
+        .collect();
+    assert_eq!(codes, vec![Code::BindingNotFound]);
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_default_should_preserve_generic_int_params_in_nested_default_assoc() {
+    // Regression row that fails `E0032` on `origin/main` and succeeds after `#905`.
+    let regression_rows: [(&str, &str); 1] = [(
+        "nested_generic_param_preserved_for_u8_arg",
+        "\
+interface I0 { type Out }
+interface I1 { type Item }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+struct Outer<T> { v: T }
+extend<T: I0> Outer<T>: I1 { type Item = T.Out }
+fn put<S: I1>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let y = 1
+    let u: u8 = 2
+    let _a = [put(u), Some(Outer(v: Wrap(a: k, b: y)))]
+}
+",
+    )];
+    // Control rows that pass both before and after `#905`.
+    let control_rows: [(&str, &str); 17] = [
+        (
+            "wrap_generic_outer",
+            "\
+interface I0 { type Out }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+struct Outer<A, B> { a: A; b: B }
+extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let y = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), mk_outer(Wrap(a: k, b: y), z)]
+    let _e2 = [puts(y), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "wrap_exact_outer",
+            "\
+interface I0 { type Out }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<u8, i64>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let y = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), mk_outer(Wrap(a: k, b: y), z)]
+    let _e2 = [puts(y), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "box_wrap_exact_outer",
+            "\
+interface I0 { type Out }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+struct Box<T> { v: T }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<Box<u8>, i64>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<Box<T.Out>, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let y = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), mk_outer(Wrap(a: k, b: y), z)]
+    let _e2 = [puts(y), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "holder_default_generic_outer",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = i64 }
+extend<B> Wrap<u8, B>: I0 { type Out = u8 }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, B> { a: A; b: B }
+extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let g = 1
+    let k = 1
+    let y = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), mk_outer(Holder(g: g, t: Wrap(a: k, b: y)), z)]
+    let _e2 = [puts(k), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "holder_default_exact_outer",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = i64 }
+extend<B> Wrap<u8, B>: I0 { type Out = u8 }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<u8, i64>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let g = 1
+    let k = 1
+    let y = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), mk_outer(Holder(g: g, t: Wrap(a: k, b: y)), z)]
+    let _e2 = [puts(k), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "speculative_wait_generic",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+extend<B> Wrap<u8, B>: I0 { type Out = string }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, B> { a: A; b: B }
+extend<Z> Outer<string, Z>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let g = 1
+    let k = 1
+    let y = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), mk_outer(Holder(g: g, t: Wrap(a: k, b: y)), z)]
+    let _e2 = [puts(k), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "speculative_wait_exact",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+extend<B> Wrap<u8, B>: I0 { type Out = string }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<string, i64>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let g = 1
+    let k = 1
+    let y = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), mk_outer(Holder(g: g, t: Wrap(a: k, b: y)), z)]
+    let _e2 = [puts(k), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "exact_no_i64_wrap",
+            "\
+interface I0 { type Out }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<u8, string>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: I0>(_t: T) -> Outer<T.Out, string>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let y = 1
+    let w = 1
+    let _e1 = [put1(1), mk_outer(Wrap(a: k, b: y))]
+    let _e2 = [puts(y), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "exact_iface_arg_i64",
+            "\
+interface I0 { type Out }
+interface I1<Arg> { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+struct Tag<T> { v: T }
+extend Tag<u8>: I1<i64> { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_tag<T: I0>(_t: T) -> Tag<T.Out>? { None }
+fn put1<A, S: I1<A>>(_v: S.Item, _a: A) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let y = 1
+    let a = 1
+    let w = 1
+    let _e1 = [put1(1, a), mk_tag(Wrap(a: k, b: y))]
+    let _e2 = [puts(y), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "same3_i64_xy",
+            "\
+interface I0 { type Out }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Same3<K, A, B> { k: K; a: A; b: B }
+extend<T> Same3<i64, T, T>: I0 { type Out = T }
+struct Outer<A, B> { a: A; b: B }
+extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let x = 1
+    let y = 1
+    let z = 1
+    let w1 = 1
+    let w2 = 1
+    let _e1 = [put1(1), mk_outer(Same3(k: k, a: x, b: y), z)]
+    let _e2 = [puts(x), Some(Hop(v: w1))]
+    let _e3 = [puts(y), Some(Hop(v: w2))]
+}
+",
+        ),
+        (
+            "same3_i64_yx",
+            "\
+interface I0 { type Out }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Same3<K, A, B> { k: K; a: A; b: B }
+extend<T> Same3<i64, T, T>: I0 { type Out = T }
+struct Outer<A, B> { a: A; b: B }
+extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let x = 1
+    let y = 1
+    let z = 1
+    let w1 = 1
+    let w2 = 1
+    let _e1 = [put1(1), mk_outer(Same3(k: k, a: x, b: y), z)]
+    let _e2 = [puts(y), Some(Hop(v: w1))]
+    let _e3 = [puts(x), Some(Hop(v: w2))]
+}
+",
+        ),
+        (
+            "param_target_and_iface_arg",
+            "\
+interface I0<Arg> { type Out }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Box2<K, T> { k: K; v: T }
+extend<T> Box2<i64, T>: I0<T> { type Out = T }
+struct Outer<A, B> { a: A; b: B }
+extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<A, T: I0<A>, Z>(_t: T, _a: A, _z: Z) -> Outer<T.Out, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let x = 1
+    let y = 1
+    let z = 1
+    let w1 = 1
+    let w2 = 1
+    let _e1 = [put1(1), mk_outer(Box2(k: k, v: x), y, z)]
+    let _e2 = [puts(x), Some(Hop(v: w1))]
+    let _e3 = [puts(y), Some(Hop(v: w2))]
+}
+",
+        ),
+        (
+            "multi_speculative_root_reset",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend Wrap<i64, i64>: I0 { type Out = string }
+extend<B> Wrap<u8, B>: I0 { type Out = u8 }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<u8, i64>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let g = 1
+    let k = 1
+    let y = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), mk_outer(Holder(g: g, t: Wrap(a: k, b: y)), z)]
+    let _e2 = [puts(k), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "multi_speculative_root_bind_y_then_k",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend Wrap<i64, i64>: I0 { type Out = string }
+extend<B> Wrap<u8, B>: I0 { type Out = u8 }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<u8, i64>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let g = 1
+    let k = 1
+    let y = 1
+    let z = 1
+    let w1 = 1
+    let w2 = 1
+    let _e1 = [put1(1), mk_outer(Holder(g: g, t: Wrap(a: k, b: y)), z)]
+    let _e2 = [puts(y), Some(Hop(v: w1))]
+    let _e3 = [puts(k), Some(Hop(v: w2))]
+}
+",
+        ),
+        (
+            "exact_conformance_array",
+            "\
+interface I0 { type Out }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<[u8], i64>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<[T.Out], Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let y = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), mk_outer(Wrap(a: k, b: y), z)]
+    let _e2 = [puts(y), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "exact_conformance_optional",
+            "\
+interface I0 { type Out }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<u8?, i64>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out?, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let y = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), mk_outer(Wrap(a: k, b: y), z)]
+    let _e2 = [puts(y), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "exact_conformance_enum_any",
+            "\
+interface I0 { type Out }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+interface Tag<T> {}
+enum BoxE<T> { One(T) }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<BoxE<any Tag<u8>>, i64>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<BoxE<any Tag<T.Out>>, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let y = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), mk_outer(Wrap(a: k, b: y), z)]
+    let _e2 = [puts(y), Some(Hop(v: w))]
+}
+",
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, src) in regression_rows.into_iter().chain(control_rows) {
+        let (program, ds) = checked(src);
+        let errs = errors(src, &ds);
+        if !errs.is_empty() || program.is_none() {
+            red.push(format!("row `{row}`: found errors {errs:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_default_should_accept_competing_exact_conformance_and_same_param_controls() {
+    let rows: [(&str, &str); 8] = [
+        (
+            "same_u8_xy_order",
+            "\
+interface I0 { type Out }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Same<A, B> { a: A; b: B }
+extend<T> Same<T, T>: I0 { type Out = T }
+struct Outer<A, B> { a: A; b: B }
+extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let x = 1
+    let y = 1
+    let z = 1
+    let w1 = 1
+    let w2 = 1
+    let _e1 = [put1(1), mk_outer(Same(a: x, b: y), z)]
+    let _e2 = [puts(x), Some(Hop(v: w1))]
+    let _e3 = [puts(y), Some(Hop(v: w2))]
+}
+",
+        ),
+        (
+            "same_u8_yx_order",
+            "\
+interface I0 { type Out }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Same<A, B> { a: A; b: B }
+extend<T> Same<T, T>: I0 { type Out = T }
+struct Outer<A, B> { a: A; b: B }
+extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let x = 1
+    let y = 1
+    let z = 1
+    let w1 = 1
+    let w2 = 1
+    let _e1 = [put1(1), mk_outer(Same(a: x, b: y), z)]
+    let _e2 = [puts(y), Some(Hop(v: w1))]
+    let _e3 = [puts(x), Some(Hop(v: w2))]
+}
+",
+        ),
+        (
+            "same_i64_z_u8",
+            "\
+interface I0 { type Out }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Same<A, B> { a: A; b: B }
+extend<T> Same<T, T>: I0 { type Out = T }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<i64, u8>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: I0, Z>(_t: T, _z: Z) -> Outer<T.Out, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let x = 1
+    let y = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), mk_outer(Same(a: x, b: y), z)]
+    let _e2 = [puts(z), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "competing_exact_z_string",
+            "\
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<i64, string>: I1 { type Item = u8 }
+extend Outer<u8, i64>: I1 { type Item = string }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = string }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let x = 1
+    let z = None
+    let w = 1
+    if let Some(zv) = z {
+        let _e1 = [put1(1), Some(Outer(a: x, b: zv))]
+        let _e2 = [puts(zv), Some(Hop(v: w))]
+    }
+}
+",
+        ),
+        (
+            "competing_exact_x_u8",
+            "\
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<i64, string>: I1 { type Item = string }
+extend Outer<u8, i64>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let x = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), Some(Outer(a: x, b: z))]
+    let _e2 = [puts(x), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "competing_exact_z_u8_both_int",
+            "\
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<i64, u8>: I1 { type Item = u8 }
+extend Outer<u8, i64>: I1 { type Item = string }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let x = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), Some(Outer(a: x, b: z))]
+    let _e2 = [puts(z), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "default_exact_vs_generic",
+            "\
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Outer<A, B> { a: A; b: B }
+extend Outer<i64, u8>: I1 { type Item = string }
+extend<Z> Outer<u8, Z>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let x = 1
+    let z = 1
+    let w = 1
+    let _e1 = [put1(1), Some(Outer(a: x, b: z))]
+    let _e2 = [puts(x), Some(Hop(v: w))]
+}
+",
+        ),
+        (
+            "speculative_root_unioned_then_bound",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+extend<B> Wrap<u8, B>: I0 { type Out = string }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, B> { a: A; b: B }
+extend<Z> Outer<string, Z>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<T: IMid, Z>(_t: T, _z: Z) -> Outer<T.Mid, Z>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let g = 1
+    let k1 = 1
+    let k2 = 1
+    let y = 1
+    let z = 1
+    let w = 1
+    let _u = [k1, k2]
+    let _e1 = [put1(1), mk_outer(Holder(g: g, t: Wrap(a: k1, b: y)), z)]
+    let _e2 = [puts(k2), Some(Hop(v: w))]
+}
+",
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, src) in rows {
+        let (program, ds) = checked(src);
+        let errs = errors(src, &ds);
+        if !errs.is_empty() || program.is_none() {
+            red.push(format!("row `{row}`: found errors {errs:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn final_held_default_should_retry_multi_branch_open_argument_controls() {
+    let rows: [(&str, &str); 7] = [
+        (
+            "fork_spec_mismatch",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Pair<A, B> { a: A; b: B }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = bool }
+extend<B> Wrap<u8, B>: I0 { type Out = string }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, C, B> { a: A; c: C; b: B }
+extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Item = string }
+extend Outer<Pair<u8, i64>, u8, string>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<A, X, T: IMid>(_p: Pair<A, X>, _c: u8, _t: T) -> Outer<Pair<A, X>, u8, T.Mid>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let x = 1
+    let g = 1
+    let k = 1
+    let y = 1
+    let w1 = 1
+    let w2 = 1
+    let _e1 = [put1(1), mk_outer(Pair(a: a, b: x), 1, Holder(g: g, t: Wrap(a: k, b: y)))]
+    let _e2 = [puts(a), Some(Hop(v: w1))]
+    let _e3 = [puts(k), Some(Hop(v: w2))]
+}
+",
+        ),
+        (
+            "fork_spec_wait",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Pair<A, B> { a: A; b: B }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = B }
+extend<B> Wrap<u8, B>: I0 { type Out = string }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, C, B> { a: A; c: C; b: B }
+extend Outer<Pair<i64, i64>, bool, i64>: I1 { type Item = string }
+extend Outer<Pair<u8, i64>, u8, string>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<A, X, T: IMid>(_p: Pair<A, X>, _c: u8, _t: T) -> Outer<Pair<A, X>, u8, T.Mid>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let x = 1
+    let g = 1
+    let k = 1
+    let y = 1
+    let w1 = 1
+    let w2 = 1
+    let _e1 = [put1(1), mk_outer(Pair(a: a, b: x), 1, Holder(g: g, t: Wrap(a: k, b: y)))]
+    let _e2 = [puts(a), Some(Hop(v: w1))]
+    let _e3 = [puts(k), Some(Hop(v: w2))]
+}
+",
+        ),
+        (
+            "fork_multi_spec_anyroot_k2_then_k1",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Pair<A, B> { a: A; b: B }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = bool }
+extend<B> Wrap<u8, B>: I0 { type Out = string }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, C, D, E> { a: A; c: C; d: D; e: E }
+extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = string }
+extend Outer<Pair<u8, i64>, u8, string, string>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<A, X, T1: IMid, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, T2.Mid>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let x = 1
+    let g1 = 1
+    let k1 = 1
+    let y1 = 1
+    let g2 = 1
+    let k2 = 1
+    let y2 = 1
+    let w1 = 1
+    let w2 = 1
+    let w3 = 1
+    let _e1 = [put1(1), mk_outer(Pair(a: a, b: x), 1, Holder(g: g1, t: Wrap(a: k1, b: y1)), Holder(g: g2, t: Wrap(a: k2, b: y2)))]
+    let _e2 = [puts(a), Some(Hop(v: w1))]
+    let _e3 = [puts(k2), Some(Hop(v: w2))]
+    let _e4 = [puts(k1), Some(Hop(v: w3))]
+}
+",
+        ),
+        (
+            "fork_multi_spec_anyroot_k1_then_k2",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Pair<A, B> { a: A; b: B }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = bool }
+extend<B> Wrap<u8, B>: I0 { type Out = string }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, C, D, E> { a: A; c: C; d: D; e: E }
+extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = string }
+extend Outer<Pair<u8, i64>, u8, string, string>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<A, X, T1: IMid, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, T2.Mid>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let x = 1
+    let g1 = 1
+    let k1 = 1
+    let y1 = 1
+    let g2 = 1
+    let k2 = 1
+    let y2 = 1
+    let w1 = 1
+    let w2 = 1
+    let w3 = 1
+    let _e1 = [put1(1), mk_outer(Pair(a: a, b: x), 1, Holder(g: g1, t: Wrap(a: k1, b: y1)), Holder(g: g2, t: Wrap(a: k2, b: y2)))]
+    let _e2 = [puts(a), Some(Hop(v: w1))]
+    let _e3 = [puts(k1), Some(Hop(v: w2))]
+    let _e4 = [puts(k2), Some(Hop(v: w3))]
+}
+",
+        ),
+        (
+            "fork_multi_spec_second_mismatch",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Pair<A, B> { a: A; b: B }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = bool }
+extend<B> Wrap<u8, B>: I0 { type Out = string }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, C, D, E> { a: A; c: C; d: D; e: E }
+extend Outer<Pair<i64, i64>, bool, bool, bool>: I1 { type Item = string }
+extend Outer<Pair<u8, i64>, u8, bool, string>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<A, X, T1: IMid, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, T2.Mid>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let x = 1
+    let g1 = 1
+    let k1 = 1
+    let y1 = 1
+    let g2 = 1
+    let k2 = 1
+    let y2 = 1
+    let w1 = 1
+    let w2 = 1
+    let _e1 = [put1(1), mk_outer(Pair(a: a, b: x), 1, Holder(g: g1, t: Wrap(a: k1, b: y1)), Holder(g: g2, t: Wrap(a: k2, b: y2)))]
+    let _e2 = [puts(a), Some(Hop(v: w1))]
+    let _e3 = [puts(k2), Some(Hop(v: w2))]
+}
+",
+        ),
+        (
+            "nested_fork_spec_local_reset",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Pair<A, B> { a: A; b: B }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = bool }
+extend<B> Wrap<u8, B>: I0 { type Out = string }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, C, D, B, C2, E> { a: A; c: C; d: D; b: B; c2: C2; e: E }
+extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, bool, char>: I1 { type Item = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, bool, char>: I1 { type Item = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<u8, i64>, u8, string>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<A, X, T1: IMid, B, Y, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _q: Pair<B, Y>, _c2: u8, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, Pair<B, Y>, u8, T2.Mid>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let x = 1
+    let g1 = 1
+    let k1 = 1
+    let y1 = 1
+    let b = 1
+    let x2 = 1
+    let g2 = 1
+    let k2 = 1
+    let y2 = 1
+    let w1 = 1
+    let w2 = 1
+    let w3 = 1
+    let _e1 = [put1(1), mk_outer(Pair(a: a, b: x), 1, Holder(g: g1, t: Wrap(a: k1, b: y1)), Pair(a: b, b: x2), 1, Holder(g: g2, t: Wrap(a: k2, b: y2)))]
+    let _e2 = [puts(a), Some(Hop(v: w1))]
+    let _e3 = [puts(b), Some(Hop(v: w2))]
+    let _e4 = [puts(k2), Some(Hop(v: w3))]
+}
+",
+        ),
+        (
+            "nested_fork_inherited_invalidation",
+            "\
+interface I0 { type Out }
+interface IMid { type Mid }
+interface I1 { type Item: Display }
+interface Source { type Item: Display }
+struct Pair<A, B> { a: A; b: B }
+struct Wrap<A, B> { a: A; b: B }
+extend<B> Wrap<i64, B>: I0 { type Out = bool }
+extend<B> Wrap<u8, B>: I0 { type Out = string }
+struct Holder<G, T> { g: G; t: T }
+extend<T: I0> Holder<i64, T>: IMid { type Mid = T.Out }
+struct Outer<A, C, D, B, E> { a: A; c: C; d: D; b: B; e: E }
+extend Outer<Pair<i64, i64>, bool, bool, Pair<i64, i64>, char>: I1 { type Item = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<i64, i64>, char>: I1 { type Item = string }
+extend Outer<Pair<u8, i64>, u8, bool, Pair<u8, i64>, char>: I1 { type Item = string }
+extend Outer<Pair<u8, i64>, u8, string, Pair<u8, i64>, string>: I1 { type Item = u8 }
+struct Hop<T> { v: T }
+extend Hop<i64>: Source { type Item = u8 }
+fn mk_outer<A, X, T1: IMid, B, Y, T2: IMid>(_p: Pair<A, X>, _c: u8, _t1: T1, _q: Pair<B, Y>, _t2: T2) -> Outer<Pair<A, X>, u8, T1.Mid, Pair<B, Y>, T2.Mid>? { None }
+fn put1<S: I1>(_v: S.Item) -> S? { None }
+fn puts<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let x = 1
+    let g1 = 1
+    let k1 = 1
+    let y1 = 1
+    let b = 1
+    let x2 = 1
+    let g2 = 1
+    let k2 = 1
+    let y2 = 1
+    let w1 = 1
+    let w2 = 1
+    let w3 = 1
+    let w4 = 1
+    let _e1 = [put1(1), mk_outer(Pair(a: a, b: x), 1, Holder(g: g1, t: Wrap(a: k1, b: y1)), Pair(a: b, b: x2), Holder(g: g2, t: Wrap(a: k2, b: y2)))]
+    let _e2 = [puts(a), Some(Hop(v: w1))]
+    let _e3 = [puts(k1), Some(Hop(v: w2))]
+    let _e4 = [puts(b), Some(Hop(v: w3))]
+    let _e5 = [puts(k2), Some(Hop(v: w4))]
+}
+",
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, src) in rows {
+        let (program, ds) = checked(src);
+        let errs = errors(src, &ds);
+        if !errs.is_empty() || program.is_none() {
+            red.push(format!("row `{row}`: found errors {errs:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of depth-26 rows")]
+fn final_held_default_should_accept_depth_26_shared_dag_exact_conformances() {
+    use std::fmt::Write as _;
+
+    let dag_defs = |prefix: &str, leaf: &str, depth: usize| {
+        let mut s = format!("type {prefix}0 = {leaf}\n");
+        for i in 1..=depth {
+            writeln!(
+                s,
+                "type {prefix}{i} = Pair<{prefix}{}, {prefix}{}>",
+                i - 1,
+                i - 1
+            )
+            .expect("writing to a string should not fail");
+        }
+        s
+    };
+
+    let p26_i64 = dag_defs("P", "i64", 26);
+    let p26_u8 = dag_defs("P", "u8", 26);
+    let q26_u8 = dag_defs("Q", "u8", 26);
+
+    let dag_exact_valid_26 = format!(
+        "interface Source {{ type Item: Display }}\n\
+         interface Feed {{ type Out }}\n\
+         struct Pair<A, B> {{ a: A; b: B }}\n\
+         struct Hop<T> {{ v: T }}\n\
+         {p26_i64}\
+         extend P26: Source {{ type Item = u8 }}\n\
+         extend Hop<i64>: Feed {{ type Out = P25 }}\n\
+         fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
+         fn feed<F: Feed>(_v: F.Out) -> F? {{ None }}\n\
+         fn mk<T>(_x: T) -> Pair<P25, T>? {{ None }}\n\
+         fn main() {{\n\
+             let opt = None\n\
+             let w = 1\n\
+             if let Some(v) = opt {{\n\
+                 let _a = [put(1), mk(v)]\n\
+                 let _b = [feed(v), Some(Hop(v: w))]\n\
+             }}\n\
+         }}\n"
+    );
+
+    let dag_exact_u8_26 = format!(
+        "interface Source {{ type Item: Display }}\n\
+         interface Feed {{ type Out }}\n\
+         struct Pair<A, B> {{ a: A; b: B }}\n\
+         struct Hop<T> {{ v: T }}\n\
+         {p26_u8}\
+         extend P26: Source {{ type Item = u8 }}\n\
+         extend Hop<i64>: Feed {{ type Out = P25 }}\n\
+         fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
+         fn feed<F: Feed>(_v: F.Out) -> F? {{ None }}\n\
+         fn mk<T>(_x: T) -> Pair<P25, T>? {{ None }}\n\
+         fn main() {{\n\
+             let opt = None\n\
+             let w = 1\n\
+             if let Some(v) = opt {{\n\
+                 let _a = [put(1), mk(v)]\n\
+                 let _b = [feed(v), Some(Hop(v: w))]\n\
+             }}\n\
+         }}\n"
+    );
+
+    let dag_exact_competing_26 = format!(
+        "interface Source {{ type Item: Display }}\n\
+         interface Feed {{ type Out }}\n\
+         struct Pair<A, B> {{ a: A; b: B }}\n\
+         struct Hop<T> {{ v: T }}\n\
+         {p26_i64}{q26_u8}\
+         extend P26: Source {{ type Item = string }}\n\
+         extend Q26: Source {{ type Item = u8 }}\n\
+         extend Hop<i64>: Feed {{ type Out = Q25 }}\n\
+         fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
+         fn feed<F: Feed>(_v: F.Out) -> F? {{ None }}\n\
+         fn mk<T>(_x: T) -> Pair<Q25, T>? {{ None }}\n\
+         fn main() {{\n\
+             let opt = None\n\
+             let w = 1\n\
+             if let Some(v) = opt {{\n\
+                 let _a = [put(1), mk(v)]\n\
+                 let _b = [feed(v), Some(Hop(v: w))]\n\
+             }}\n\
+         }}\n"
+    );
+
+    let mut dup_chain = String::from("    let g0 = 1\n");
+    for i in 1..=26 {
+        writeln!(dup_chain, "    let g{i} = dup(g{})", i - 1)
+            .expect("writing to a string should not fail");
+    }
+    let dag_exact_open_got_26 = format!(
+        "interface Source {{ type Item: Display }}\n\
+         struct Pair<A, B> {{ a: A; b: B }}\n\
+         {p26_i64}\
+         extend P26: Source {{ type Item = u8 }}\n\
+         fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
+         fn dup<T>(x: T) -> Pair<T, T> {{ Pair(a: x, b: x) }}\n\
+         fn main() {{\n\
+         {dup_chain}\
+             let _a = [put(1), Some(g26)]\n\
+         }}\n"
+    );
+
+    let dag_exact_right_diff_26 = format!(
+        "interface Source {{ type Item: Display }}\n\
+         interface Feed {{ type Out }}\n\
+         struct Pair<A, B> {{ a: A; b: B }}\n\
+         struct Hop<T> {{ v: T }}\n\
+         {p26_i64}{q26_u8}\
+         extend Pair<P26, P26>: Source {{ type Item = string }}\n\
+         extend Pair<P26, Q26>: Source {{ type Item = u8 }}\n\
+         extend Hop<i64>: Feed {{ type Out = Q26 }}\n\
+         fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
+         fn feed<F: Feed>(_v: F.Out) -> F? {{ None }}\n\
+         fn mk<T>(_x: T) -> Pair<P26, T>? {{ None }}\n\
+         fn main() {{\n\
+             let opt = None\n\
+             let w = 1\n\
+             if let Some(v) = opt {{\n\
+                 let _a = [put(1), mk(v)]\n\
+                 let _b = [feed(v), Some(Hop(v: w))]\n\
+             }}\n\
+         }}\n"
+    );
+
+    let rows = [
+        ("dag_exact_valid_26", dag_exact_valid_26),
+        ("dag_exact_u8_26", dag_exact_u8_26),
+        ("dag_exact_competing_26", dag_exact_competing_26),
+        ("dag_exact_open_got_26", dag_exact_open_got_26),
+        ("dag_exact_right_diff_26", dag_exact_right_diff_26),
+    ];
+    let mut red = Vec::new();
+    for (row, src) in rows {
+        let (program, ds) = checked(&src);
+        let errs = errors(&src, &ds);
+        if !errs.is_empty() || program.is_none() {
+            red.push(format!("row `{row}`: found errors {errs:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
