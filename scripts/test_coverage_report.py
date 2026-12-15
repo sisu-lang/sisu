@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -10,10 +11,13 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import coverage_report as cr
 
 SCRIPT = Path(__file__).resolve().parent / "coverage_report.py"
+# A pre-commit hook sets GIT_DIR and other GIT_ variables to the outer repository.
+ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 ROOT = "/r"
 TOTALS = {"lines": {"percent": 87.34}, "regions": {"percent": 85.06}}
@@ -526,7 +530,11 @@ class Main(unittest.TestCase):
 
     def run_main(self, paths: list[str]) -> tuple[int, str]:
         err = io.StringIO()
-        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.dict(os.environ, ENV, clear=True),
+            contextlib.redirect_stderr(err),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             code = cr.main(paths)
         return code, err.getvalue()
 
@@ -652,7 +660,7 @@ class TestGapsReport(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as d:
             repo = Path(d)
-            subprocess.run(["git", "-C", d, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", d, "init", "-q"], check=True, env=ENV)
             root = str(repo.resolve())
             (repo / "crates/sisuc/src").mkdir(parents=True)
             for rel, src_lines in files.items():
@@ -661,30 +669,63 @@ class TestGapsReport(unittest.TestCase):
             (repo / "l.info").write_text(
                 lcov_text.replace(f"{ROOT}/", f"{root}/"), encoding="utf-8"
             )
-            (repo / "wf.yml").write_text(workflow, encoding="utf-8")
+            wf_dir = repo / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "coverage.yml").write_text(workflow, encoding="utf-8")
             run = subprocess.run(
-                [sys.executable, str(SCRIPT), "--gaps", "c.json", "l.info", "--workflow", "wf.yml"],
+                [sys.executable, str(SCRIPT), "--gaps", "c.json", "l.info"],
                 cwd=d,
                 capture_output=True,
                 text=True,
+                env=ENV,
                 check=False,
             )
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertEqual(run.stdout.strip(), out)
 
+            override = "env:\n  MIN_LINE_COVERAGE: 99.0\n  MIN_BRANCH_COVERAGE: 95.0\n"
+            (repo / "wf.yml").write_text(override, encoding="utf-8")
+            run_override = subprocess.run(
+                [sys.executable, str(SCRIPT), "--gaps", "c.json", "l.info", "--workflow", "wf.yml"],
+                cwd=d,
+                capture_output=True,
+                text=True,
+                env=ENV,
+                check=False,
+            )
+            self.assertEqual(run_override.returncode, 0, run_override.stderr)
+            self.assertEqual(
+                run_override.stdout.splitlines()[0],
+                "Lines: 98.1234% (gate 99.0000%, BELOW GATE, -0.8766%)",
+            )
+
     def test_gaps_should_fail_when_branch_data_is_missing(self) -> None:
+        cases = (
+            (
+                branch_export(count=0, percent=0.0),
+                branch_lcov("a.rs", n1=[1, 1]),
+                "branch coverage is missing",
+            ),
+            (
+                branch_export(count=2, percent=50.0),
+                "SF:/r/a.rs\nDA:1,1\nend_of_record\n",
+                "no BRDA record",
+            ),
+        )
         with tempfile.TemporaryDirectory() as d:
             cov = Path(d, "c.json")
-            lcov = Path(d, "l.info")
+            lcov_file = Path(d, "l.info")
             wf = Path(d, "wf.yml")
-            cov.write_text(json.dumps(branch_export(count=0, percent=0.0)), encoding="utf-8")
-            lcov.write_text("SF:/r/a.rs\nDA:1,1\nend_of_record\n", encoding="utf-8")
             wf.write_text("MIN_LINE_COVERAGE: 98.0\nMIN_BRANCH_COVERAGE: 95.0\n", encoding="utf-8")
-            err = io.StringIO()
-            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-                code = cr.main(["--gaps", str(cov), str(lcov), "--workflow", str(wf)])
-            self.assertEqual(code, 1)
-            self.assertRegex(err.getvalue(), r"^coverage_report: [^\n]+\n$")
+            for exp_data, lcov_data, expected in cases:
+                cov.write_text(json.dumps(exp_data), encoding="utf-8")
+                lcov_file.write_text(lcov_data, encoding="utf-8")
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                    code = cr.main(["--gaps", str(cov), str(lcov_file), "--workflow", str(wf)])
+                self.assertEqual(code, 1)
+                self.assertRegex(err.getvalue(), r"^coverage_report: [^\n]+\n$")
+                self.assertIn(expected, err.getvalue())
 
 
 if __name__ == "__main__":

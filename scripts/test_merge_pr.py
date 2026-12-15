@@ -4,8 +4,6 @@ Each test runs the script with a fake `gh` on PATH that answers from a table and
 on a small repository with one worktree.
 """
 
-import contextlib
-import io
 import json
 import os
 import shutil
@@ -460,18 +458,59 @@ class TestSyncCodegraph(unittest.TestCase):
         ) -> subprocess.CompletedProcess[str]:
             if cmd[:2] == ["codegraph", "sync"]:
                 raise subprocess.TimeoutExpired(cmd, 30)
-            return real_run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            return real_run(cmd, capture_output=True, text=True, timeout=30, check=False, env=ENV)
 
         with (
             mock.patch.object(mp.shutil, "which", return_value="/usr/bin/codegraph"),
             mock.patch.object(mp.subprocess, "run", side_effect=timeout_on_codegraph),
         ):
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                status = mp.sync_codegraph(str(repo_ok))
+            status = mp.sync_codegraph(str(repo_ok))
             self.assertIsNotNone(status)
             assert status is not None
             self.assertIn("codegraph sync warning:", status)
+
+    def test_merge_should_skip_fast_forward_when_dirty_or_off_main(self) -> None:
+        cg_log = self.dir / "cg.log"
+        self.write_codegraph(f"#!/usr/bin/env bash\necho \"$PWD|$*\" >> '{cg_log}'\n")
+
+        # 1. Dirty tracked edit on main skips fast-forward while codegraph sync still runs.
+        repo_dirty, _, sha_dirty = self.make_repo("dirty", with_origin=True)
+        (repo_dirty / ".codegraph").mkdir()
+        base_head = subprocess.run(
+            ["git", "-C", str(repo_dirty), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=ENV,
+        ).stdout.strip()
+        (repo_dirty / "a.txt").write_text("dirty\n", encoding="utf-8")
+        res = self.run_merge(repo_dirty, sha_dirty)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("codegraph synced", res.stdout)
+        self.assertEqual((repo_dirty / "a.txt").read_text(encoding="utf-8"), "dirty\n")
+        dirty_head = subprocess.run(
+            ["git", "-C", str(repo_dirty), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=ENV,
+        ).stdout.strip()
+        self.assertEqual(dirty_head, base_head)
+        self.assertIn(f"{repo_dirty.resolve()}|sync -q", cg_log.read_text(encoding="utf-8"))
+
+        # 2. Non-main checkout skips fast-forward while codegraph sync still runs.
+        repo_feat, _, sha_feat = self.make_repo("feature", with_origin=True)
+        (repo_feat / ".codegraph").mkdir()
+        subprocess.run(
+            ["git", "-C", str(repo_feat), "checkout", "-q", "-b", "feature"],
+            check=True,
+            env=ENV,
+        )
+        res = self.run_merge(repo_feat, sha_feat)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("codegraph synced", res.stdout)
+        self.assertEqual((repo_feat / "a.txt").read_text(encoding="utf-8"), "base\n")
+        self.assertIn(f"{repo_feat.resolve()}|sync -q", cg_log.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
