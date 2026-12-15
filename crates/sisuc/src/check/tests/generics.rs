@@ -16163,3 +16163,141 @@ fn infer_mut_arg_wide_optional_assoc_should_scale_linearly() {
     };
     assert_near_linear_for_at("wide mut opt-assoc VISITS: ", 16, measure);
 }
+
+fn join_indexed(k: usize, f: impl Fn(usize) -> String) -> String {
+    (0..k).map(f).collect::<Vec<_>>().join(", ")
+}
+
+fn lines_indexed(k: usize, f: impl Fn(usize) -> String) -> String {
+    let mut out = String::new();
+    for i in 0..k {
+        out.push_str(&f(i));
+        out.push('\n');
+    }
+    out
+}
+
+fn deferred_open_bounds_src(shape: &str, k: usize) -> String {
+    match shape {
+        "make_settled" => {
+            let tbounds = join_indexed(k, |i| format!("T{i}: Has<i64>"));
+            let tnames = join_indexed(k, |i| format!("T{i}"));
+            let fields = lines_indexed(k, |i| format!("    _a{i}: T{i}?"));
+            let params = join_indexed(k, |i| format!("_a{i}: T{i}?"));
+            let inits = join_indexed(k, |i| format!("_a{i}: _a{i}"));
+            let lets = lines_indexed(k, |i| format!("    let a{i} = None"));
+            let args = join_indexed(k, |i| format!("a{i}"));
+            let settles = lines_indexed(k, |i| format!("    let _k{i}: A? = a{i}"));
+            format!(
+                "interface Has<X> {{}}\nstruct A: Has<i64> {{}}\n\
+                 struct Guard<{tbounds}> {{\n{fields}}}\n\
+                 fn make<{tbounds}>({params}) -> Guard<{tnames}> {{\n    Guard({inits})\n}}\n\
+                 fn main() {{\n{lets}    let _g = make({args})\n{settles}}}\n"
+            )
+        }
+        "open_wait_join" => {
+            let tbounds = join_indexed(k, |i| format!("T{i}: Has<i64>"));
+            let tnames = join_indexed(k, |i| format!("T{i}"));
+            let fields = lines_indexed(k, |i| format!("    _a{i}: T{i}?"));
+            let lets = lines_indexed(k, |i| format!("    let t{i} = None"));
+            let inits = join_indexed(k, |i| format!("_a{i}: t{i}"));
+            let settles = lines_indexed(k, |i| format!("    let _k{i}: A? = t{i}"));
+            format!(
+                "interface Has<X> {{}}\nstruct A: Has<i64> {{}}\n\
+                 struct Guard<{tbounds}, U> {{\n{fields}    _u: U\n}}\n\
+                 type G<{tnames}, U> = Guard<{tnames}, U>\n\
+                 fn main() {{\n{lets}    let _g = if true {{\n        G({inits}, _u: 1)\n    \
+                 }} else {{\n        G({inits}, _u: Some(2))\n    }}\n{settles}}}\n"
+            )
+        }
+        "left_waiting_int" => {
+            let tbounds = join_indexed(k, |i| format!("T{i}: Has<i64>"));
+            let tnames = join_indexed(k, |i| format!("T{i}"));
+            let fields = lines_indexed(k, |i| format!("    _a{i}: T{i}"));
+            let params = join_indexed(k, |i| format!("_a{i}: T{i}"));
+            let inits = join_indexed(k, |i| format!("_a{i}: _a{i}"));
+            let lets = lines_indexed(k, |i| format!("    let n{i} = 1"));
+            let args = join_indexed(k, |i| format!("Num(_n: n{i})"));
+            format!(
+                "interface Has<X> {{}}\nstruct Num<N> {{\n    _n: N\n}}\n\
+                 extend Num<i64>: Has<i64> {{}}\n\
+                 struct Guard<{tbounds}> {{\n{fields}}}\n\
+                 fn make<{tbounds}>({params}) -> Guard<{tnames}> {{\n    Guard({inits})\n}}\n\
+                 fn main() {{\n{lets}    let _g = make({args})\n}}\n"
+            )
+        }
+        "extend_touch" => {
+            let tnames = join_indexed(k, |i| format!("T{i}"));
+            let tbounds = join_indexed(k, |i| format!("T{i}: Has<i64>"));
+            let fields = lines_indexed(k, |i| format!("    _a{i}: T{i}?"));
+            let lets = lines_indexed(k, |i| format!("    let a{i} = None"));
+            let inits = join_indexed(k, |i| format!("_a{i}: a{i}"));
+            let settles = lines_indexed(k, |i| format!("    let _k{i}: A? = a{i}"));
+            format!(
+                "interface Has<X> {{}}\nstruct A: Has<i64> {{}}\n\
+                 struct Guard<{tnames}> {{\n{fields}}}\n\
+                 extend<{tbounds}> Guard<{tnames}> {{\n    fn touch(self) {{}}\n}}\n\
+                 fn main() {{\n{lets}    let g = Guard({inits})\n    g.touch()\n{settles}}}\n"
+            )
+        }
+        "cross_param" => {
+            let tbounds = join_indexed(k, |i| format!("T{i}: Has<U{i}>, U{i}"));
+            let tnames = join_indexed(k, |i| format!("T{i}, U{i}"));
+            let fields = lines_indexed(k, |i| format!("    _a{i}: T{i}?\n    _u{i}: U{i}?"));
+            let params = join_indexed(k, |i| format!("_a{i}: T{i}?, _u{i}: U{i}?"));
+            let inits = join_indexed(k, |i| format!("_a{i}: _a{i}, _u{i}: _u{i}"));
+            let lets = lines_indexed(k, |i| format!("    let a{i} = None\n    let u{i} = None"));
+            let args = join_indexed(k, |i| format!("a{i}, u{i}"));
+            let settles = lines_indexed(k, |i| {
+                format!("    let _k{i}: A? = a{i}\n    let _v{i}: i64? = u{i}")
+            });
+            format!(
+                "interface Has<X> {{}}\nstruct A: Has<i64> {{}}\n\
+                 struct Guard<{tbounds}> {{\n{fields}}}\n\
+                 fn make<{tbounds}>({params}) -> Guard<{tnames}> {{\n    Guard({inits})\n}}\n\
+                 fn main() {{\n{lets}    let _g = make({args})\n{settles}}}\n"
+            )
+        }
+        "wide_single_bound" => {
+            let xnames = join_indexed(k, |i| format!("X{i}"));
+            let opt_ints = join_indexed(k, |_| String::from("i64?"));
+            let unames = join_indexed(k, |i| format!("U{i}"));
+            let params = join_indexed(k, |i| format!("_x{i}: U{i}"));
+            let lets = lines_indexed(k, |i| format!("    let x{i} = None"));
+            let args = join_indexed(k, |i| format!("x{i}"));
+            let settles = lines_indexed(k, |i| {
+                format!("    let _r{i} = if true {{ x{i} }} else {{ Some(one) }}")
+            });
+            format!(
+                "interface Has<{xnames}> {{}}\nstruct A: Has<{opt_ints}> {{}}\n\
+                 fn require<T: Has<{unames}>, {unames}>(_t: T, {params}) {{}}\n\
+                 fn main() {{\n    let one: i64 = 1\n{lets}    require(A(), {args})\n{settles}}}\n"
+            )
+        }
+        other => panic!("unknown deferred open bounds shape: {other}"),
+    }
+}
+
+#[test]
+fn deferred_open_bounds_should_scale_linearly() {
+    use crate::check::infer::VISITS;
+
+    for shape in [
+        "make_settled",
+        "open_wait_join",
+        "left_waiting_int",
+        "extend_touch",
+        "cross_param",
+        "wide_single_bound",
+    ] {
+        assert_near_linear_for_at(&format!("{shape} VISITS: "), 16, |k| {
+            let src = deferred_open_bounds_src(shape, k);
+            VISITS.set(0);
+            let (_, ds) = checked(&src);
+            assert!(ds.is_empty(), "{shape} k={k}: {ds:?}");
+            let visits = VISITS.get();
+            assert!(visits > 0, "{shape} k={k}: expected positive VISITS");
+            visits
+        });
+    }
+}
