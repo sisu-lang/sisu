@@ -33,6 +33,8 @@ use sets::{Root, Sets};
 thread_local! {
     /// The obligations that a bind has looked at.
     static OBLIGATION_VISITS: Cell<usize> = const { Cell::new(0) };
+    /// The root entries inspected by obligation watch cursors.
+    pub(super) static OBLIGATION_ROOT_VISITS: Cell<usize> = const { Cell::new(0) };
     /// The types that `open_roots_in` has walked: the ones that its `seen` set did not hold.
     pub(super) static WALKED: Cell<usize> = const { Cell::new(0) };
     /// The types that `rebuild_in` has rebuilt: the ones that its memo did not hold.
@@ -63,6 +65,16 @@ thread_local! {
     pub(super) static UNIFY_ASSOC_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The waiter edges inserted or inspected by deferred `Assoc` wakeups.
     pub(super) static UNIFY_WAKE_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The type visits made by `assoc_open` / `open_all_assocs`, memo hits included.
+    pub(super) static ASSOC_OPEN_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The recursive calls made by `normalize_place_against_all`, memo hits included.
+    pub(super) static NORMALIZE_PLACE_ALL_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The type nodes visited by deferred `Assoc` watch scans.
+    pub(super) static DEFERRED_ASSOC_SCAN_NODES: Cell<usize> = const { Cell::new(0) };
+    /// The walk entries made by `open_open_assocs_in`, memo hits included.
+    pub(super) static OPEN_ASSOC_REWRITE_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The root hashes and comparisons made by `FinalKahn` root deduplication.
+    pub(super) static KAHN_ROOT_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The radix-sort element passes and distinct types walked by `flush_pending_literal_origins`.
     pub(super) static LITERAL_ORIGIN_FLUSH_STEPS: Cell<usize> = const { Cell::new(0) };
 }
@@ -110,6 +122,123 @@ pub(super) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
     }
 }
 
+/// Extracts the nominal head and type arguments of a matched nominal type.
+fn nominal_of(ty: Type) -> (Nominal, TypeArgs) {
+    let Some(parts) = nominal(ty) else {
+        unreachable!("nominal should decompose every nominal type matched by callers");
+    };
+    parts
+}
+
+/// Partitioned queue of open `Assoc` watch subterms for a deferred value check.
+#[derive(Default)]
+pub(super) struct PendingWatches {
+    any: Vec<Type>,
+    any_cursor: usize,
+    ints: Vec<Type>,
+    int_cursor: usize,
+    watching: Option<Type>,
+}
+
+impl PendingWatches {
+    /// Pops and records the next unsettled watch target, preferring `Kind::Any` before `Int`.
+    pub(super) fn take_next(&mut self, table: &Table) -> Option<Type> {
+        while self.any_cursor < self.any.len() {
+            let sub = table.resolve(self.any[self.any_cursor]);
+            self.any_cursor += 1;
+            if !sub.holds_infer() {
+                continue;
+            }
+            if table.holds_open_any(sub) {
+                self.watching = Some(sub);
+                return Some(sub);
+            }
+            self.ints.push(sub);
+        }
+        while self.int_cursor < self.ints.len() {
+            let sub = table.resolve(self.ints[self.int_cursor]);
+            self.int_cursor += 1;
+            if !sub.holds_infer() {
+                continue;
+            }
+            self.watching = Some(sub);
+            return Some(sub);
+        }
+        self.watching = None;
+        None
+    }
+
+    /// Advances to the next unsettled watch only if the previously watched subterm has settled.
+    pub(super) fn advance_after_settled(&mut self, table: &Table) -> Option<Type> {
+        if let Some(current) = self.watching
+            && table.resolve(current).holds_infer()
+        {
+            return None;
+        }
+        self.take_next(table)
+    }
+}
+
+/// Substitutes only the parameter indices in `bindings`, memoized by `Type`.
+pub(super) fn subst_sparse(ty: Type, bindings: &FxHashMap<usize, Type>) -> Type {
+    if !ty.has_param() || bindings.is_empty() {
+        return ty;
+    }
+    let mut memo = FxHashMap::default();
+    subst_sparse_in(ty, bindings, &mut memo)
+}
+
+fn subst_sparse_in(
+    ty: Type,
+    bindings: &FxHashMap<usize, Type>,
+    memo: &mut FxHashMap<Type, Type>,
+) -> Type {
+    if !ty.has_param() {
+        return ty;
+    }
+    if let Some(&cached) = memo.get(&ty) {
+        return cached;
+    }
+    let out = ensure_stack(|| match ty.kind() {
+        TypeKind::Param(_, idx) => bindings.get(&(idx as usize)).copied().unwrap_or(ty),
+        TypeKind::Array(element) => Type::array(subst_sparse_in(element, bindings, memo)),
+        TypeKind::Optional(payload) => Type::optional(subst_sparse_in(payload, bindings, memo)),
+        TypeKind::Assoc(base, interface, args, k) => {
+            let mapped: Vec<Type> = args
+                .get()
+                .iter()
+                .map(|&arg| subst_sparse_in(arg, bindings, memo))
+                .collect();
+            Type::intern(TypeKind::Assoc(
+                subst_sparse_in(base, bindings, memo),
+                interface,
+                TypeArgs::intern(&mapped),
+                k,
+            ))
+        }
+        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+            let (head, args) = nominal_of(ty);
+            let mapped: Vec<Type> = args
+                .get()
+                .iter()
+                .map(|&arg| subst_sparse_in(arg, bindings, memo))
+                .collect();
+            intern_nominal(head, TypeArgs::intern(&mapped))
+        }
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Infer(_) => ty,
+    });
+    memo.insert(ty, out);
+    out
+}
+
 /// Interns a nominal type from its head and type arguments.
 pub(super) fn intern_nominal(head: Nominal, args: TypeArgs) -> Type {
     match head {
@@ -147,9 +276,7 @@ pub(super) fn strip_optionals(
             ))
         }
         TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
-            let Some((head, args)) = nominal(ty) else {
-                unreachable!("nominal should match Struct, Enum, Class, and Any");
-            };
+            let (head, args) = nominal_of(ty);
             let args: Vec<_> = args
                 .get()
                 .iter()
@@ -195,9 +322,7 @@ pub(super) fn open_infer_mask(ty: Type, hole: Type, memo: &mut FxHashMap<Type, T
             ))
         }
         TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
-            let Some((head, args)) = nominal(ty) else {
-                unreachable!("nominal should match Struct, Enum, Class, and Any");
-            };
+            let (head, args) = nominal_of(ty);
             let args: Vec<_> = args
                 .get()
                 .iter()
@@ -327,7 +452,26 @@ pub(super) struct LiteralCheck {
 
 /// A place in the list of obligations that `generic.rs` and `conform.rs` own. The table holds it
 /// and does not read it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Eq)]
+struct KahnRootKey(u32);
+
+impl PartialEq for KahnRootKey {
+    fn eq(&self, other: &Self) -> bool {
+        #[cfg(test)]
+        KAHN_ROOT_STEPS.set(KAHN_ROOT_STEPS.get() + 1);
+        self.0 == other.0
+    }
+}
+
+impl std::hash::Hash for KahnRootKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        #[cfg(test)]
+        KAHN_ROOT_STEPS.set(KAHN_ROOT_STEPS.get() + 1);
+        self.0.hash(state);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) struct ObligationId(pub(super) usize);
 
 /// An entry waiting on an `Int` variable: either a real integer literal or unary `-` on a
@@ -418,6 +562,14 @@ struct Obligation {
     done: bool,
     /// The variable whose `waiting` list holds this obligation now.
     at: u32,
+    /// Cached open roots of `ty`, scanned once by `any_cursor` and once by `int_cursor`.
+    roots: Vec<u32>,
+    /// Next index in `roots` to scan for an unbound `Kind::Any` root.
+    any_cursor: usize,
+    /// Next index in `roots` to scan for an unbound `Kind::Int`/`Kind::Integer` root.
+    int_cursor: usize,
+    /// Whether a root bound to an open type since `roots` was built, requiring one refill.
+    dirty_any: bool,
 }
 
 /// What `mark_local_in` has already propagated through a cached type.
@@ -466,6 +618,24 @@ enum Undo {
         obligation: usize,
         from: u32,
         to: u32,
+        was_any: usize,
+        was_int: usize,
+        was_dirty: bool,
+    },
+    /// The obligation's watch cursors advanced without moving `at`.
+    Cursors {
+        obligation: usize,
+        was_any: usize,
+        was_int: usize,
+        was_dirty: bool,
+    },
+    /// The obligation refilled its cached `roots` list.
+    Refill {
+        obligation: usize,
+        was_roots: Vec<u32>,
+        was_any: usize,
+        was_int: usize,
+        was_dirty: bool,
     },
     /// The open form of the call at `at` settled.
     Settled {
@@ -550,6 +720,11 @@ pub(super) struct Snapshot {
     ready: usize,
     memo: usize,
     local_memo: usize,
+    final_bound: usize,
+    int_woken: usize,
+    final_done: usize,
+    final_added: usize,
+    final_unions: usize,
 }
 
 /// Paired mark for `Table` and `body.candidate_bounds`.
@@ -599,6 +774,18 @@ pub(super) struct Table {
     rebuilt: RefCell<Memo>,
     /// Stamped memo for `holds_local`, keeping each walk linear in the types the source writes.
     local_holds: RefCell<LocalMemo>,
+    /// Whether `settle_final_held` is tracking binds, unions, and obligation transitions.
+    track_final: bool,
+    /// Nodes whose root bound or transitioned `Any -> Int` while `track_final` is true.
+    final_bound: Vec<u32>,
+    /// Obligation indices that became `Int`-watching while `track_final` is true.
+    int_woken: Vec<usize>,
+    /// Obligation indices that finished (`done = true`) while `track_final` is true.
+    final_done: Vec<usize>,
+    /// Obligation indices added while `track_final` is true.
+    final_added: Vec<usize>,
+    /// `(small, big)` root merges recorded while `track_final` is true.
+    final_unions: Vec<(u32, u32)>,
 }
 
 /// The memo of `Table::rebuilt`, and the entries that it held before each write inside a snapshot,
@@ -944,6 +1131,555 @@ impl Table {
         )
     }
 
+    /// Whether `ty` reaches any unbound `Kind::Any` root, regardless of `poisoned` or `reported`.
+    pub(super) fn holds_open_any(&self, ty: Type) -> bool {
+        if !ty.holds_infer() {
+            return false;
+        }
+        let mut seen = FxHashSet::default();
+        let mut stack = vec![ty];
+        while let Some(cur) = stack.pop() {
+            if !cur.holds_infer() || !seen.insert(cur) {
+                continue;
+            }
+            match cur.kind() {
+                TypeKind::Infer(id) => {
+                    let root = self.find(id.0);
+                    let known = self.sets.root(root);
+                    if let Some(bound) = known.bound {
+                        stack.push(bound);
+                    } else if known.kind == Kind::Any {
+                        return true;
+                    }
+                }
+                TypeKind::Array(inner) | TypeKind::Optional(inner) => stack.push(inner),
+                TypeKind::Struct(..)
+                | TypeKind::Enum(..)
+                | TypeKind::Class(..)
+                | TypeKind::Any(..) => {
+                    let (_, args) = nominal_of(cur);
+                    stack.extend(args.get());
+                }
+                TypeKind::Assoc(base, _, args, _) => {
+                    stack.push(base);
+                    stack.extend(args.get());
+                }
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..) => {}
+            }
+        }
+        false
+    }
+
+    /// Returns the best open `Assoc` (or open interface-argument) subterm of `ty` to watch,
+    /// preferring one that holds an open `Kind::Any` variable before an `Int`-only subterm.
+    pub(super) fn open_assoc_to_watch(&self, ty: Type) -> Option<Type> {
+        let ty = self.resolve(ty);
+        if !ty.has_assoc() || !ty.holds_infer() {
+            return None;
+        }
+        let mut seen = FxHashSet::default();
+        let mut fallback_int = None;
+        self.open_assoc_walk(ty, &mut seen, &mut fallback_int)
+            .or(fallback_int)
+    }
+
+    fn open_assoc_walk(
+        &self,
+        ty: Type,
+        seen: &mut FxHashSet<Type>,
+        fallback_int: &mut Option<Type>,
+    ) -> Option<Type> {
+        #[cfg(test)]
+        DEFERRED_ASSOC_SCAN_NODES.set(DEFERRED_ASSOC_SCAN_NODES.get() + 1);
+        if !ty.has_assoc() || !ty.holds_infer() || !seen.insert(ty) {
+            return None;
+        }
+        ensure_stack(|| match ty.kind() {
+            TypeKind::Assoc(base, _, args, _) => {
+                if args.holds_infer() && !base.has_assoc() && !self.is_open_var(base) {
+                    if let Some(&arg) = args
+                        .get()
+                        .iter()
+                        .find(|&&arg| arg.holds_infer() && self.holds_open_any(arg))
+                    {
+                        return Some(arg);
+                    }
+                    if let Some(&arg) = args.get().iter().find(|&&arg| arg.holds_infer()) {
+                        fallback_int.get_or_insert(arg);
+                    }
+                    return None;
+                }
+                if base.has_assoc()
+                    && base.holds_infer()
+                    && let Some(found) = self.open_assoc_walk(base, seen, fallback_int)
+                {
+                    return Some(found);
+                }
+                if self.holds_open_any(ty) {
+                    return Some(ty);
+                }
+                fallback_int.get_or_insert(ty);
+                None
+            }
+            TypeKind::Array(inner) | TypeKind::Optional(inner) => {
+                self.open_assoc_walk(inner, seen, fallback_int)
+            }
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+                let (_, args) = nominal_of(ty);
+                for &arg in args.get() {
+                    if let Some(found) = self.open_assoc_walk(arg, seen, fallback_int) {
+                        return Some(found);
+                    }
+                }
+                None
+            }
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..)
+            | TypeKind::Infer(_) => None,
+        })
+    }
+
+    /// Collects all open `Assoc` watch subterms in `(a, b)` in one linear DAG pass, partitioned
+    /// into `Kind::Any`-holding subterms and `Int`-only subterms.
+    pub(super) fn open_assocs_to_watch(&self, a: Type, b: Type) -> PendingWatches {
+        let mut pending = PendingWatches::default();
+        let mut seen = FxHashSet::default();
+        let mut seen_watches = FxHashSet::default();
+        for ty in [self.resolve(a), self.resolve(b)] {
+            if ty.has_assoc() && ty.holds_infer() {
+                self.collect_open_assocs_in(ty, &mut seen, &mut seen_watches, &mut pending);
+            }
+        }
+        pending
+    }
+
+    fn collect_open_assocs_in(
+        &self,
+        ty: Type,
+        seen: &mut FxHashSet<Type>,
+        seen_watches: &mut FxHashSet<Type>,
+        pending: &mut PendingWatches,
+    ) {
+        #[cfg(test)]
+        DEFERRED_ASSOC_SCAN_NODES.set(DEFERRED_ASSOC_SCAN_NODES.get() + 1);
+        if !ty.has_assoc() || !ty.holds_infer() || !seen.insert(ty) {
+            return;
+        }
+        let push_watch =
+            |watch: Type, seen_watches: &mut FxHashSet<Type>, pending: &mut PendingWatches| {
+                if !seen_watches.insert(watch) {
+                    return;
+                }
+                if self.holds_open_any(watch) {
+                    pending.any.push(watch);
+                } else {
+                    pending.ints.push(watch);
+                }
+            };
+        ensure_stack(|| match ty.kind() {
+            TypeKind::Assoc(base, _, args, _) => {
+                if args.holds_infer() && !base.has_assoc() && !self.is_open_var(base) {
+                    for &arg in args.get() {
+                        if arg.holds_infer() {
+                            push_watch(arg, seen_watches, pending);
+                        }
+                    }
+                    return;
+                }
+                if base.has_assoc() && base.holds_infer() {
+                    let before = pending.any.len() + pending.ints.len();
+                    self.collect_open_assocs_in(base, seen, seen_watches, pending);
+                    if pending.any.len() + pending.ints.len() > before {
+                        return;
+                    }
+                }
+                push_watch(ty, seen_watches, pending);
+            }
+            TypeKind::Array(inner) | TypeKind::Optional(inner) => {
+                self.collect_open_assocs_in(inner, seen, seen_watches, pending);
+            }
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+                let (_, args) = nominal_of(ty);
+                for &arg in args.get() {
+                    self.collect_open_assocs_in(arg, seen, seen_watches, pending);
+                }
+            }
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..)
+            | TypeKind::Infer(_) => {}
+        });
+    }
+
+    /// Replaces each `Assoc` subterm of `ty` with the non-binding wildcard marker, memoized by
+    /// `Type`.
+    pub(super) fn open_all_assocs(ty: Type) -> Type {
+        if !ty.has_assoc() {
+            return ty;
+        }
+        let mut memo = FxHashMap::default();
+        Self::open_all_assocs_in(ty, &mut memo)
+    }
+
+    fn open_all_assocs_in(ty: Type, memo: &mut FxHashMap<Type, Type>) -> Type {
+        #[cfg(test)]
+        ASSOC_OPEN_STEPS.set(ASSOC_OPEN_STEPS.get() + 1);
+        if !ty.has_assoc() {
+            return ty;
+        }
+        if let Some(&cached) = memo.get(&ty) {
+            return cached;
+        }
+        let out = ensure_stack(|| match ty.kind() {
+            TypeKind::Assoc(..) => Type::assoc_wild(),
+            TypeKind::Array(element) => Type::array(Self::open_all_assocs_in(element, memo)),
+            TypeKind::Optional(payload) => Type::optional(Self::open_all_assocs_in(payload, memo)),
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+                let (head, args) = nominal_of(ty);
+                let opened: Vec<Type> = args
+                    .get()
+                    .iter()
+                    .map(|&arg| Self::open_all_assocs_in(arg, memo))
+                    .collect();
+                intern_nominal(head, TypeArgs::intern(&opened))
+            }
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..)
+            | TypeKind::Infer(_) => ty,
+        });
+        memo.insert(ty, out);
+        out
+    }
+
+    /// Replaces each `ASSOC_WILD` subterm in `part` with the aligned subterm of `closed`, lifting
+    /// `closed` across unmatched outer `Optional` layers of `part`. Returns `None` on mismatch.
+    pub(super) fn fill_assoc_wild(part: Type, closed: Type) -> Option<Type> {
+        if !part.holds_assoc_wild() {
+            return Some(part);
+        }
+        Self::fill_assoc_wild_in(part, closed, &mut FxHashMap::default())
+    }
+
+    fn fill_assoc_wild_in(
+        part: Type,
+        closed: Type,
+        memo: &mut FxHashMap<(Type, Type), Option<Type>>,
+    ) -> Option<Type> {
+        if !part.holds_assoc_wild() {
+            return Some(part);
+        }
+        if part.is_assoc_wild() {
+            return Some(closed);
+        }
+        if let Some(&cached) = memo.get(&(part, closed)) {
+            return cached;
+        }
+        let out = ensure_stack(|| {
+            if let TypeKind::Optional(p) = part.kind() {
+                let inner = if let TypeKind::Optional(c) = closed.kind() {
+                    Self::fill_assoc_wild_in(p, c, memo)?
+                } else {
+                    Self::fill_assoc_wild_in(p, closed, memo)?
+                };
+                return Some(Type::optional(inner));
+            }
+            if let TypeKind::Array(p) = part.kind() {
+                let TypeKind::Array(c) = closed.kind() else {
+                    return None;
+                };
+                return Some(Type::array(Self::fill_assoc_wild_in(p, c, memo)?));
+            }
+            if let Some((p_head, p_args)) = nominal(part) {
+                let (c_head, c_args) = nominal(closed)?;
+                if p_head != c_head || p_args.get().len() != c_args.get().len() {
+                    return None;
+                }
+                let mapped: Vec<Type> = p_args
+                    .get()
+                    .iter()
+                    .zip(c_args.get())
+                    .map(|(&p, &c)| Self::fill_assoc_wild_in(p, c, memo))
+                    .collect::<Option<Vec<_>>>()?;
+                return Some(intern_nominal(p_head, TypeArgs::intern(&mapped)));
+            }
+            None
+        });
+        memo.insert((part, closed), out);
+        out
+    }
+
+    /// Replaces each open `Assoc` subterm of `ty` with a fresh `Kind::Any` variable, recording
+    /// `(fresh_var, original_assoc)` pairs for post-unification re-attachment.
+    pub(super) fn open_open_assocs(
+        &mut self,
+        ty: Type,
+        at: Span,
+        opened: &mut Vec<(Type, Type)>,
+    ) -> Type {
+        let mut memo = FxHashMap::default();
+        self.open_open_assocs_in(ty, at, opened, &mut memo)
+    }
+
+    fn open_open_assocs_in(
+        &mut self,
+        ty: Type,
+        at: Span,
+        opened: &mut Vec<(Type, Type)>,
+        memo: &mut FxHashMap<Type, Type>,
+    ) -> Type {
+        #[cfg(test)]
+        OPEN_ASSOC_REWRITE_STEPS.set(OPEN_ASSOC_REWRITE_STEPS.get() + 1);
+        if !ty.has_assoc() || !ty.holds_infer() {
+            return ty;
+        }
+        if let Some(&cached) = memo.get(&ty) {
+            return cached;
+        }
+        let rewritten = ensure_stack(|| match ty.kind() {
+            TypeKind::Assoc(..) => {
+                let var = self.fresh(Kind::Any, at);
+                opened.push((var, ty));
+                var
+            }
+            TypeKind::Array(inner) => {
+                Type::array(self.open_open_assocs_in(inner, at, opened, memo))
+            }
+            TypeKind::Optional(inner) => {
+                Type::optional(self.open_open_assocs_in(inner, at, opened, memo))
+            }
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+                let (head, args) = nominal_of(ty);
+                let mapped: Vec<Type> = args
+                    .get()
+                    .iter()
+                    .map(|&arg| self.open_open_assocs_in(arg, at, opened, memo))
+                    .collect();
+                intern_nominal(head, TypeArgs::intern(&mapped))
+            }
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..)
+            | TypeKind::Infer(_) => ty,
+        });
+        memo.insert(ty, rewritten);
+        rewritten
+    }
+
+    /// Splits open roots of `types` into deduplicated roots inside open `Assoc` subterms and
+    /// deduplicated roots outside open `Assoc` subterms.
+    pub(super) fn assoc_and_outside_roots(&self, types: &[Type]) -> (Vec<u32>, Vec<u32>) {
+        let mut seen: FxHashSet<(Type, bool)> = FxHashSet::default();
+        let mut inside: FxHashSet<KahnRootKey> = FxHashSet::default();
+        let mut outside_raw: Vec<KahnRootKey> = Vec::new();
+        for &ty in types {
+            let resolved = self.resolve(ty);
+            if resolved.holds_infer() {
+                self.walk_assoc_roots(resolved, false, &mut seen, &mut inside, &mut outside_raw);
+            }
+        }
+        let mut seen_out: FxHashSet<KahnRootKey> = FxHashSet::default();
+        let mut outside: Vec<u32> = Vec::new();
+        for root in outside_raw {
+            if !inside.contains(&root) && seen_out.insert(root) {
+                outside.push(root.0);
+            }
+        }
+        let inside_vec: Vec<u32> = inside.into_iter().map(|r| r.0).collect();
+        (inside_vec, outside)
+    }
+
+    /// Splits open roots of a held argument into watched roots from `want` and produced roots from
+    /// `other` outside `want`.
+    pub(super) fn held_watched_and_outside(
+        &self,
+        want: Type,
+        other: &[Type],
+    ) -> (Vec<u32>, Vec<u32>) {
+        let resolved_want = self.resolve(want);
+        let watched = if resolved_want.holds_infer() {
+            self.open_roots(resolved_want)
+        } else {
+            Vec::new()
+        };
+        let mut seen_out: FxHashSet<KahnRootKey> =
+            watched.iter().map(|&r| KahnRootKey(r)).collect();
+        let mut outside: Vec<u32> = Vec::new();
+        for &ty in other {
+            let resolved = self.resolve(ty);
+            if !resolved.holds_infer() {
+                continue;
+            }
+            for root in self.open_roots(resolved) {
+                if seen_out.insert(KahnRootKey(root)) {
+                    outside.push(root);
+                }
+            }
+        }
+        (watched, outside)
+    }
+
+    fn walk_assoc_roots(
+        &self,
+        ty: Type,
+        in_assoc: bool,
+        seen: &mut FxHashSet<(Type, bool)>,
+        inside: &mut FxHashSet<KahnRootKey>,
+        outside: &mut Vec<KahnRootKey>,
+    ) {
+        #[cfg(test)]
+        DEFERRED_ASSOC_SCAN_NODES.set(DEFERRED_ASSOC_SCAN_NODES.get() + 1);
+        if !ty.holds_infer() || !seen.insert((ty, in_assoc)) {
+            return;
+        }
+        ensure_stack(|| match ty.kind() {
+            TypeKind::Infer(id) => {
+                let root = KahnRootKey(self.find(id.0));
+                if in_assoc {
+                    inside.insert(root);
+                } else {
+                    outside.push(root);
+                }
+            }
+            TypeKind::Assoc(base, _, args, _) => {
+                self.walk_assoc_roots(base, true, seen, inside, outside);
+                for &arg in args.get() {
+                    self.walk_assoc_roots(arg, true, seen, inside, outside);
+                }
+            }
+            TypeKind::Array(inner) | TypeKind::Optional(inner) => {
+                self.walk_assoc_roots(inner, in_assoc, seen, inside, outside);
+            }
+            TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
+                let (_, args) = nominal_of(ty);
+                for &arg in args.get() {
+                    self.walk_assoc_roots(arg, in_assoc, seen, inside, outside);
+                }
+            }
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..) => {}
+        });
+    }
+
+    /// Whether `root` resolves to an unbound `Kind::Int` or `Kind::Integer` root.
+    pub(super) fn is_open_int(&self, root: u32) -> bool {
+        let root = self.find(root);
+        let known = self.sets.root(root);
+        known.bound.is_none() && matches!(known.kind, Kind::Int | Kind::Integer)
+    }
+
+    /// Returns the union-find root of `id`.
+    pub(super) fn find_root(&self, id: u32) -> u32 {
+        self.find(id)
+    }
+
+    /// Enables or disables final-settlement event tracking, clearing buffers when disabled.
+    pub(super) fn set_track_final(&mut self, on: bool) {
+        self.track_final = on;
+        if !on {
+            self.final_bound.clear();
+            self.int_woken.clear();
+            self.final_done.clear();
+            self.final_added.clear();
+            self.final_unions.clear();
+        }
+    }
+
+    pub(super) fn take_final_bound(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.final_bound)
+    }
+
+    pub(super) fn take_int_woken(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.int_woken)
+    }
+
+    pub(super) fn take_final_done(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.final_done)
+    }
+
+    pub(super) fn take_final_added(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.final_added)
+    }
+
+    pub(super) fn take_final_unions(&mut self) -> Vec<(u32, u32)> {
+        std::mem::take(&mut self.final_unions)
+    }
+
+    pub(super) fn drain_held(&mut self) -> Vec<HeldArgument> {
+        std::mem::take(&mut self.held)
+    }
+
+    pub(super) fn restore_held(&mut self, held: Vec<HeldArgument>) {
+        self.held.extend(held);
+    }
+
+    pub(super) fn active_obligations(&self) -> Vec<(usize, ObligationId, Type)> {
+        self.obligations
+            .iter()
+            .enumerate()
+            .filter(|(_, ob)| !ob.done)
+            .map(|(idx, ob)| (idx, ob.id, ob.ty))
+            .collect()
+    }
+
+    pub(super) fn obligation_info(&self, ob_idx: usize) -> Option<(ObligationId, Type, bool)> {
+        self.obligations
+            .get(ob_idx)
+            .map(|ob| (ob.id, ob.ty, ob.done))
+    }
+
+    pub(super) fn mark_obligation_done(&mut self, ob_idx: usize) {
+        if let Some(ob) = self.obligations.get_mut(ob_idx)
+            && !ob.done
+        {
+            ob.done = true;
+            self.record(Undo::Done { obligation: ob_idx });
+            if self.track_final {
+                self.final_done.push(ob_idx);
+            }
+        }
+    }
+
     /// How many variables this table has allocated so far.
     pub(super) fn var_count(&self) -> usize {
         self.slots.len()
@@ -1157,8 +1893,11 @@ impl Table {
         self.settled.contains(&at)
     }
 
-    /// The open call that the call node `e` is, if it has an open form.
+    /// The open call that the call node `e` is, if it has an open form and has not settled.
     pub(super) fn open_call(&self, e: &tir::Expr) -> Option<OpenCall> {
+        if self.settled.contains(&e.span) {
+            return None;
+        }
         let call = matches!(
             e.kind,
             ExprKind::Call { .. }
@@ -1294,19 +2033,145 @@ impl Table {
     /// Keeps the obligation `id`, which needs `ty` to hold no open variable: it is ready when the
     /// last one gets its type, or now when `ty` holds none.
     pub(super) fn obligation(&mut self, ty: Type, id: ObligationId) {
-        let Some(&at) = self.open_roots(ty).first() else {
-            let ty = self.resolve(ty);
-            self.ready.push(Waiting::Obligation { id, ty });
+        let resolved = self.resolve(ty);
+        let roots = self.open_roots(resolved);
+        if roots.is_empty() {
+            self.ready.push(Waiting::Obligation { id, ty: resolved });
             return;
-        };
-        self.slots[at as usize].waiting.push(self.obligations.len());
+        }
+        let ob_idx = self.obligations.len();
         self.obligations.push(Obligation {
             ty,
             id,
             done: false,
-            at,
+            at: 0,
+            roots,
+            any_cursor: 0,
+            int_cursor: 0,
+            dirty_any: false,
         });
+        // `roots` came fresh from `open_roots(resolved)`, so every entry is unbound and no refill
+        // or cursor undo entry is recorded.
+        let (at, _) = self.next_watch_root(ob_idx, false);
+        let at = at.expect("non-empty open roots should yield a watch root");
+        self.obligations[ob_idx].at = at;
+        self.slots[at as usize].waiting.push(ob_idx);
         self.record(Undo::Obligation { at });
+        if self.track_final {
+            self.final_added.push(ob_idx);
+        }
+    }
+
+    fn inspect_obligation_root(&self, candidate: u32) -> (u32, Root) {
+        #[cfg(test)]
+        OBLIGATION_ROOT_VISITS.set(OBLIGATION_ROOT_VISITS.get() + 1);
+        let root = self.find(candidate);
+        (root, self.sets.root(root))
+    }
+
+    fn refill_obligation_roots(
+        &mut self,
+        ob_idx: usize,
+        (was_any, was_int, was_dirty): (usize, usize, bool),
+    ) {
+        let ty = self.obligations[ob_idx].ty;
+        let resolved = self.resolve(ty);
+        let new_roots = self.open_roots(resolved);
+        let ob = &mut self.obligations[ob_idx];
+        let was_roots = std::mem::replace(&mut ob.roots, new_roots);
+        ob.any_cursor = 0;
+        ob.int_cursor = 0;
+        ob.dirty_any = false;
+        self.record(Undo::Refill {
+            obligation: ob_idx,
+            was_roots,
+            was_any,
+            was_int,
+            was_dirty,
+        });
+    }
+
+    /// Scans `any_cursor` for an unbound `Kind::Any` root, refilling once if `dirty_any` is set.
+    fn scan_any_cursor(
+        &mut self,
+        ob_idx: usize,
+        saved: &mut (usize, usize, bool),
+        refilled: &mut bool,
+    ) -> Option<u32> {
+        loop {
+            while self.obligations[ob_idx].any_cursor < self.obligations[ob_idx].roots.len() {
+                let idx = self.obligations[ob_idx].any_cursor;
+                self.obligations[ob_idx].any_cursor = idx + 1;
+                let candidate = self.obligations[ob_idx].roots[idx];
+                let (root, known) = self.inspect_obligation_root(candidate);
+                if known.bound.is_none() {
+                    if known.kind == Kind::Any {
+                        return Some(root);
+                    }
+                } else if known.bound.is_some_and(Type::holds_infer) {
+                    self.obligations[ob_idx].dirty_any = true;
+                }
+            }
+            if !*refilled && self.obligations[ob_idx].dirty_any {
+                self.refill_obligation_roots(ob_idx, *saved);
+                *saved = (0, 0, false);
+                *refilled = true;
+                continue;
+            }
+            return None;
+        }
+    }
+
+    /// Advances only `any_cursor` on `ob_idx` looking for an unbound `Kind::Any` root.
+    fn advance_any_cursor(&mut self, ob_idx: usize) -> (Option<u32>, (usize, usize, bool)) {
+        let mut saved = {
+            let ob = &self.obligations[ob_idx];
+            (ob.any_cursor, ob.int_cursor, ob.dirty_any)
+        };
+        let mut refilled = false;
+        let found = self.scan_any_cursor(ob_idx, &mut saved, &mut refilled);
+        (found, saved)
+    }
+
+    /// Advances watch cursors on `ob_idx`, preferring unbound `Kind::Any` roots before `Int` roots.
+    fn next_watch_root(
+        &mut self,
+        ob_idx: usize,
+        introduced_open: bool,
+    ) -> (Option<u32>, (usize, usize, bool)) {
+        let mut saved = {
+            let ob = &self.obligations[ob_idx];
+            (ob.any_cursor, ob.int_cursor, ob.dirty_any)
+        };
+        if introduced_open {
+            self.obligations[ob_idx].dirty_any = true;
+        }
+        let mut refilled = false;
+        loop {
+            if let Some(root) = self.scan_any_cursor(ob_idx, &mut saved, &mut refilled) {
+                return (Some(root), saved);
+            }
+            while self.obligations[ob_idx].int_cursor < self.obligations[ob_idx].roots.len() {
+                let idx = self.obligations[ob_idx].int_cursor;
+                self.obligations[ob_idx].int_cursor = idx + 1;
+                let candidate = self.obligations[ob_idx].roots[idx];
+                let (root, known) = self.inspect_obligation_root(candidate);
+                if known.bound.is_none() {
+                    return (Some(root), saved);
+                }
+                debug_assert!(
+                    !known.bound.is_some_and(Type::holds_infer),
+                    "any_cursor should already have refilled any open-bound root"
+                );
+            }
+            if !refilled {
+                self.refill_obligation_roots(ob_idx, saved);
+                saved = (0, 0, false);
+                refilled = true;
+                continue;
+            }
+            return (None, saved);
+        }
     }
 
     /// The obligations that still wait for a variable, in the order that they were made.
@@ -1385,8 +2250,14 @@ impl Table {
         normalize: impl Fn(Type) -> Option<Type>,
         can_normalize_open: impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
     ) -> Result<Vec<Waiting>, Option<UseConflict>> {
-        // Two concrete types with no `Assoc` unify only when they are one type: no snapshot needed.
-        if !a.holds_infer() && !b.holds_infer() && !a.has_assoc() && !b.has_assoc() {
+        // Two concrete types with no `Assoc` or wildcard unify only when equal: no snapshot needed.
+        if !a.holds_infer()
+            && !b.holds_infer()
+            && !a.has_assoc()
+            && !b.has_assoc()
+            && !a.holds_assoc_wild()
+            && !b.holds_assoc_wild()
+        {
             return if a == b { Ok(Vec::new()) } else { Err(None) };
         }
         let snapshot = self.snapshot();
@@ -1418,6 +2289,11 @@ impl Table {
             ready: self.ready.len(),
             memo: self.rebuilt.borrow().log.len(),
             local_memo: self.local_holds.borrow().log.len(),
+            final_bound: self.final_bound.len(),
+            int_woken: self.int_woken.len(),
+            final_done: self.final_done.len(),
+            final_added: self.final_added.len(),
+            final_unions: self.final_unions.len(),
         }
     }
 
@@ -1479,9 +2355,40 @@ impl Table {
                     obligation,
                     from,
                     to,
+                    was_any,
+                    was_int,
+                    was_dirty,
                 } => {
                     self.slots[to as usize].waiting.pop();
-                    self.obligations[obligation].at = from;
+                    let ob = &mut self.obligations[obligation];
+                    ob.at = from;
+                    ob.any_cursor = was_any;
+                    ob.int_cursor = was_int;
+                    ob.dirty_any = was_dirty;
+                }
+                Undo::Cursors {
+                    obligation,
+                    was_any,
+                    was_int,
+                    was_dirty,
+                } => {
+                    let ob = &mut self.obligations[obligation];
+                    ob.any_cursor = was_any;
+                    ob.int_cursor = was_int;
+                    ob.dirty_any = was_dirty;
+                }
+                Undo::Refill {
+                    obligation,
+                    was_roots,
+                    was_any,
+                    was_int,
+                    was_dirty,
+                } => {
+                    let ob = &mut self.obligations[obligation];
+                    ob.roots = was_roots;
+                    ob.any_cursor = was_any;
+                    ob.int_cursor = was_int;
+                    ob.dirty_any = was_dirty;
                 }
                 Undo::Settled { at } => {
                     self.settled.remove(&at);
@@ -1569,6 +2476,11 @@ impl Table {
             }
         }
         self.ready.truncate(to.ready);
+        self.final_bound.truncate(to.final_bound);
+        self.int_woken.truncate(to.int_woken);
+        self.final_done.truncate(to.final_done);
+        self.final_added.truncate(to.final_added);
+        self.final_unions.truncate(to.final_unions);
         let memo = &mut *self.rebuilt.borrow_mut();
         for (open, ty, was) in memo.log.drain(to.memo..).rev() {
             match was {
@@ -1750,6 +2662,11 @@ impl Table {
             all_poisoned &= known.poisoned;
         }
         if has_any { all_any_done } else { all_poisoned }
+    }
+
+    /// Whether either type holds an open variable that already reported an error.
+    pub(super) fn pair_reported_open(&self, a: Type, b: Type) -> bool {
+        self.reported_open(a) || self.reported_open(b)
     }
 
     /// Marks each open `Any` variable in `ty` as reported without poisoning it against later
@@ -2485,6 +3402,8 @@ impl Table {
                 | Undo::Literal { .. }
                 | Undo::Obligation { .. }
                 | Undo::Move { .. }
+                | Undo::Cursors { .. }
+                | Undo::Refill { .. }
                 | Undo::Settled { .. }
                 | Undo::Held { .. }
                 | Undo::Open { .. }
@@ -2643,11 +3562,17 @@ impl Table {
     ) -> Result<(), Option<ConflictHint>> {
         let left = self.normalize_assoc_side(self.shallow(raw_left), normalize);
         let right = self.normalize_assoc_side(self.shallow(raw_right), normalize);
-        if left == right {
+        if left == right || left.is_assoc_wild() || right.is_assoc_wild() {
             return Ok(());
         }
-        // A type with no variable and no `Assoc` equals another only when it is one type.
-        if !left.holds_infer() && !right.holds_infer() && !left.has_assoc() && !right.has_assoc() {
+        // A type with no variable, `Assoc`, or wildcard equals another only when it is one type.
+        if !left.holds_infer()
+            && !right.holds_infer()
+            && !left.has_assoc()
+            && !right.has_assoc()
+            && !left.holds_assoc_wild()
+            && !right.holds_assoc_wild()
+        {
             let local = self.conflict_pair(raw_left, raw_right, left, right);
             return Err(self.pick_conflict(outer, local));
         }
@@ -2663,7 +3588,7 @@ impl Table {
                 self.union(x.0, y.0, at);
             }
             (TypeKind::Infer(var), _) => {
-                if !self.bind(var.0, right, at) {
+                if !self.bind_work_var(var.0, right, at) {
                     if matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer() {
                         self.defer_assoc((left, right, outer), slot, can_normalize_open, state);
                     } else {
@@ -2673,7 +3598,7 @@ impl Table {
                 }
             }
             (_, TypeKind::Infer(var)) => {
-                if !self.bind(var.0, left, at) {
+                if !self.bind_work_var(var.0, left, at) {
                     if matches!(left.kind(), TypeKind::Assoc(..)) && left.holds_infer() {
                         self.defer_assoc((left, right, outer), slot, can_normalize_open, state);
                     } else {
@@ -2805,6 +3730,13 @@ impl Table {
                 earliest_literal: earlier_literal(was.earliest_literal, other.earliest_literal),
             },
         );
+        if self.track_final {
+            self.final_unions.push((small, big));
+        }
+        if (was.kind == Kind::Any) != (other.kind == Kind::Any) {
+            let any_start = if was.kind == Kind::Any { big } else { small };
+            self.rewatch_any_to_int(any_start);
+        }
         self.swap_next(big, small);
         self.record(Undo::Union {
             child: small,
@@ -2836,9 +3768,72 @@ impl Table {
         self.touch(big);
     }
 
+    /// Walks the `Any`-side circular `next` list on an `Any -> Int` union to move obligations to
+    /// remaining `Any` roots or notify final settlement.
+    fn rewatch_any_to_int(&mut self, any_start: u32) {
+        let mut node = any_start;
+        loop {
+            if self.track_final {
+                self.final_bound.push(node);
+            }
+            for entry in 0..self.slots[node as usize].waiting.len() {
+                let ob_idx = self.slots[node as usize].waiting[entry];
+                if self.obligations[ob_idx].done || self.obligations[ob_idx].at != node {
+                    continue;
+                }
+                let (next, (was_any, was_int, was_dirty)) = self.advance_any_cursor(ob_idx);
+                if let Some(next) = next {
+                    self.obligations[ob_idx].at = next;
+                    self.slots[next as usize].waiting.push(ob_idx);
+                    self.record(Undo::Move {
+                        obligation: ob_idx,
+                        from: node,
+                        to: next,
+                        was_any,
+                        was_int,
+                        was_dirty,
+                    });
+                } else {
+                    let ob = &self.obligations[ob_idx];
+                    if (ob.any_cursor, ob.int_cursor, ob.dirty_any) != (was_any, was_int, was_dirty)
+                    {
+                        self.record(Undo::Cursors {
+                            obligation: ob_idx,
+                            was_any,
+                            was_int,
+                            was_dirty,
+                        });
+                    }
+                    if self.track_final {
+                        self.int_woken.push(ob_idx);
+                    }
+                }
+            }
+            node = self.slots[node as usize].next;
+            if node == any_start {
+                break;
+            }
+        }
+    }
+
+    /// Binds `root` to `other`, or verifies compatibility without binding when `other` holds
+    /// `ASSOC_WILD`.
+    fn bind_work_var(&mut self, root: u32, other: Type, at: Span) -> bool {
+        if other.holds_assoc_wild() {
+            let known = self.sets.root(root);
+            known.conflict.is_none() && known.kind == Kind::Any && !self.occurs(root, other)
+        } else {
+            self.bind(root, other, at)
+        }
+    }
+
     /// Gives the open root `root` the type `ty`, which is no open variable. It fails when the kind
     /// of the root does not take `ty`, or `ty` holds the root. The checks that wait are ready then.
     fn bind(&mut self, root: u32, ty: Type, at: Span) -> bool {
+        debug_assert!(
+            !ty.holds_assoc_wild(),
+            "ASSOC_WILD should never be bound into the table"
+        );
         let known = self.sets.root(root);
         if known.conflict.is_some() {
             return false;
@@ -2874,10 +3869,14 @@ impl Table {
             self.mark_reported(ty);
         }
         let use_at = (known.of_local && at != Span::new(0, 0)).then_some(at);
+        let introduced_open = ty.holds_infer();
         let mut at_node = root;
         loop {
             #[cfg(test)]
             BIND_CIRCLE_STEPS.set(BIND_CIRCLE_STEPS.get() + 1);
+            if self.track_final {
+                self.final_bound.push(at_node);
+            }
             if !known.poisoned {
                 for &entry in &self.slots[at_node as usize].literals {
                     match entry {
@@ -2899,7 +3898,7 @@ impl Table {
                     }
                 }
             }
-            self.wake(at_node);
+            self.wake(at_node, introduced_open);
             at_node = self.slots[at_node as usize].next;
             if at_node == root {
                 break;
@@ -2910,7 +3909,7 @@ impl Table {
 
     /// Looks at each obligation that waits at the variable `at`, whose root just got a type: it is
     /// ready when its type holds no open variable, and else it waits at the next one.
-    fn wake(&mut self, at: u32) {
+    fn wake(&mut self, at: u32, introduced_open: bool) {
         for entry in 0..self.slots[at as usize].waiting.len() {
             let obligation = self.slots[at as usize].waiting[entry];
             if self.obligations[obligation].done || self.obligations[obligation].at != at {
@@ -2918,24 +3917,37 @@ impl Table {
             }
             #[cfg(test)]
             OBLIGATION_VISITS.set(OBLIGATION_VISITS.get() + 1);
-            // shortcut: each wake resolves the whole type, O(k²) over the k variables of one
-            // obligation; keep a cursor into its open roots if a type with many shows in a profile.
-            let resolved = self.resolve(self.obligations[obligation].ty);
-            if let Some(&next) = self.open_roots(resolved).first() {
+            let (next, (was_any, was_int, was_dirty)) =
+                self.next_watch_root(obligation, introduced_open);
+            if let Some(next) = next {
                 self.obligations[obligation].at = next;
                 self.slots[next as usize].waiting.push(obligation);
                 self.record(Undo::Move {
                     obligation,
                     from: at,
                     to: next,
+                    was_any,
+                    was_int,
+                    was_dirty,
                 });
+                if self.track_final && self.is_open_int(next) {
+                    self.int_woken.push(obligation);
+                }
             } else {
+                let ob = &self.obligations[obligation];
+                debug_assert_eq!(
+                    (ob.any_cursor, ob.int_cursor, ob.dirty_any),
+                    (was_any, was_int, was_dirty),
+                    "next_watch_root should return None only with reset cursors"
+                );
+                let ty = self.resolve(ob.ty);
+                let id = ob.id;
                 self.obligations[obligation].done = true;
                 self.record(Undo::Done { obligation });
-                self.ready.push(Waiting::Obligation {
-                    id: self.obligations[obligation].id,
-                    ty: resolved,
-                });
+                self.ready.push(Waiting::Obligation { id, ty });
+                if self.track_final {
+                    self.final_done.push(obligation);
+                }
             }
         }
     }
@@ -3807,6 +4819,394 @@ impl WriteBack for Result<tir::Expr, Poisoned> {
 }
 
 impl Checker<'_> {
+    /// Normalizes concrete associated types in `place` whose paired positions across `expr`'s
+    /// value leaves hold no open associated type.
+    pub(super) fn normalize_place_for_expr(
+        &self,
+        place: Type,
+        expr: &mut tir::Expr,
+        is_nested: bool,
+    ) -> Type {
+        if !place.has_assoc() {
+            return place;
+        }
+        if !is_nested {
+            return self.normalize_place_against(place, expr.ty);
+        }
+        let mut leaves = Vec::new();
+        let mut seen = FxHashSet::default();
+        self.collect_nested_leaf_types(expr, &mut leaves, &mut seen);
+        if leaves.is_empty() {
+            return place;
+        }
+        self.normalize_place_against_all(place, &leaves)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive ExprKind match without a wildcard arm"
+    )]
+    fn collect_nested_leaf_types(
+        &self,
+        expr: &mut tir::Expr,
+        out: &mut Vec<Type>,
+        seen: &mut FxHashSet<Type>,
+    ) {
+        ensure_stack(|| match &mut expr.kind {
+            ExprKind::If {
+                then_block,
+                else_block: Some(else_block),
+                ..
+            }
+            | ExprKind::IfSome {
+                then_block,
+                else_block: Some(else_block),
+                ..
+            } => {
+                if let Some(val) = then_block.value.as_deref_mut() {
+                    self.collect_nested_leaf_types(val, out, seen);
+                }
+                if let Some(val) = else_block.value.as_deref_mut() {
+                    self.collect_nested_leaf_types(val, out, seen);
+                }
+            }
+            ExprKind::Match { arms, .. } if !arms.iter().any(|arm| arm.made) => {
+                for arm in arms {
+                    if let Some(val) = arm.body.value.as_deref_mut() {
+                        self.collect_nested_leaf_types(val, out, seen);
+                    }
+                }
+            }
+            ExprKind::Block(block) => {
+                if let Some(val) = block.value.as_deref_mut() {
+                    self.collect_nested_leaf_types(val, out, seen);
+                }
+            }
+            ExprKind::Loop { body, crossed } => {
+                super::join::loop_break_values(body, *crossed, &mut |val| {
+                    self.collect_nested_leaf_types(val, out, seen);
+                });
+            }
+            ExprKind::Dbg { operand, .. } => self.collect_nested_leaf_types(operand, out, seen),
+            ExprKind::Wrap(inner) => {
+                let mut inner_leaves = Vec::new();
+                let mut inner_seen = FxHashSet::default();
+                self.collect_nested_leaf_types(inner, &mut inner_leaves, &mut inner_seen);
+                for ty in inner_leaves {
+                    let wrapped = Type::optional(ty);
+                    if seen.insert(wrapped) {
+                        out.push(wrapped);
+                    }
+                }
+            }
+            ExprKind::ArrayLit(elems) => {
+                if elems.is_empty() {
+                    let resolved = self.table.resolve(expr.ty);
+                    if seen.insert(resolved) {
+                        out.push(resolved);
+                    }
+                    return;
+                }
+                let mut elem_leaves = Vec::new();
+                let mut elem_seen = FxHashSet::default();
+                for el in elems {
+                    self.collect_nested_leaf_types(el, &mut elem_leaves, &mut elem_seen);
+                }
+                for ty in elem_leaves {
+                    let arr = Type::array(ty);
+                    if seen.insert(arr) {
+                        out.push(arr);
+                    }
+                }
+            }
+            ExprKind::ArrayFill { value, .. } => {
+                let mut elem_leaves = Vec::new();
+                let mut elem_seen = FxHashSet::default();
+                self.collect_nested_leaf_types(value, &mut elem_leaves, &mut elem_seen);
+                for ty in elem_leaves {
+                    let arr = Type::array(ty);
+                    if seen.insert(arr) {
+                        out.push(arr);
+                    }
+                }
+            }
+            ExprKind::If {
+                else_block: None, ..
+            }
+            | ExprKind::IfSome {
+                else_block: None, ..
+            }
+            | ExprKind::Match { .. }
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::None
+            | ExprKind::Unit
+            | ExprKind::Local(_)
+            | ExprKind::Call { .. }
+            | ExprKind::InterfaceCall { .. }
+            | ExprKind::New { .. }
+            | ExprKind::Variant { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Struct { .. }
+            | ExprKind::StructField { .. }
+            | ExprKind::ToAny(_)
+            | ExprKind::DynCall { .. }
+            | ExprKind::Convert(_)
+            | ExprKind::Print { .. }
+            | ExprKind::Panic(_)
+            | ExprKind::ReadLine
+            | ExprKind::Index { .. }
+            | ExprKind::Slice { .. }
+            | ExprKind::Len(_)
+            | ExprKind::Chars(_)
+            | ExprKind::Bytes(_)
+            | ExprKind::Words(_)
+            | ExprKind::FromChars(_)
+            | ExprKind::Math { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::Interpolate { .. }
+            | ExprKind::Concat { .. }
+            | ExprKind::Compare { .. }
+            | ExprKind::Equal { .. }
+            | ExprKind::Is { .. }
+            | ExprKind::Break { .. }
+            | ExprKind::Continue { .. }
+            | ExprKind::Return(_)
+            | ExprKind::MutCall { .. } => {
+                let resolved = self.table.resolve(expr.ty);
+                if seen.insert(resolved) {
+                    out.push(resolved);
+                }
+            }
+        });
+    }
+
+    fn normalize_place_against_all(&self, place: Type, tys: &[Type]) -> Type {
+        if !place.has_assoc() || tys.is_empty() {
+            return place;
+        }
+        if let &[single] = tys {
+            return self.normalize_place_against(place, single);
+        }
+        self.normalize_place_against_all_memo(place, tys, &mut FxHashMap::default())
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive TypeKind match without a wildcard arm"
+    )]
+    fn normalize_place_against_all_memo(
+        &self,
+        place: Type,
+        tys: &[Type],
+        memo: &mut FxHashMap<(Type, Box<[Type]>), Type>,
+    ) -> Type {
+        #[cfg(test)]
+        NORMALIZE_PLACE_ALL_STEPS.set(NORMALIZE_PLACE_ALL_STEPS.get() + 1);
+        if !place.has_assoc() || tys.is_empty() {
+            return place;
+        }
+        let mut resolved = Vec::with_capacity(tys.len());
+        let mut seen = FxHashSet::default();
+        let mut any_open_assoc = false;
+        for &ty in tys {
+            let r = self.table.resolve(ty);
+            if r.has_assoc() && r.holds_infer() {
+                any_open_assoc = true;
+            }
+            if seen.insert(r) {
+                resolved.push(r);
+            }
+        }
+        if !any_open_assoc {
+            return self.normalize_open(place).unwrap_or(place);
+        }
+        let key = (place, resolved.into_boxed_slice());
+        if let Some(&cached) = memo.get(&key) {
+            return cached;
+        }
+        let out = ensure_stack(|| match place.kind() {
+            TypeKind::Assoc(..) => {
+                if key
+                    .1
+                    .iter()
+                    .all(|&ty| super::assoc::open_assoc_to_watch(&self.table, ty).is_none())
+                {
+                    self.normalize_open(place).unwrap_or(place)
+                } else {
+                    place
+                }
+            }
+            TypeKind::Optional(p) => {
+                let inner_tys: Vec<Type> = key
+                    .1
+                    .iter()
+                    .map(|&ty| {
+                        if let TypeKind::Optional(inner) = ty.kind() {
+                            inner
+                        } else {
+                            ty
+                        }
+                    })
+                    .collect();
+                Type::optional(self.normalize_place_against_all_memo(p, &inner_tys, memo))
+            }
+            TypeKind::Array(p) => {
+                let mut elem_tys = Vec::new();
+                for &ty in &key.1 {
+                    if let TypeKind::Array(t) = ty.kind() {
+                        elem_tys.push(t);
+                    } else if super::assoc::open_assoc_to_watch(&self.table, ty).is_some() {
+                        return place;
+                    }
+                }
+                if elem_tys.is_empty() {
+                    place
+                } else {
+                    Type::array(self.normalize_place_against_all_memo(p, &elem_tys, memo))
+                }
+            }
+            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                let (p_head, p_args) = nominal_of(place);
+                let arity = p_args.get().len();
+                let mut per_arg: Vec<Vec<Type>> = vec![Vec::new(); arity];
+                let mut matched = false;
+                for &ty in &key.1 {
+                    if let Some((t_head, t_args)) = nominal(ty)
+                        && t_head == p_head
+                        && t_args.get().len() == arity
+                    {
+                        matched = true;
+                        for (slot, &arg) in per_arg.iter_mut().zip(t_args.get()) {
+                            slot.push(arg);
+                        }
+                    } else if super::assoc::open_assoc_to_watch(&self.table, ty).is_some() {
+                        return place;
+                    }
+                }
+                if !matched {
+                    return place;
+                }
+                let mapped: Vec<Type> = p_args
+                    .get()
+                    .iter()
+                    .zip(&per_arg)
+                    .map(|(&p, arg_tys)| self.normalize_place_against_all_memo(p, arg_tys, memo))
+                    .collect();
+                intern_nominal(p_head, TypeArgs::intern(&mapped))
+            }
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..)
+            | TypeKind::Infer(_) => place,
+        });
+        memo.insert(key, out);
+        out
+    }
+
+    /// Normalizes concrete associated types in `place` whose paired positions in `ty` hold no
+    /// open associated type, leaving positions paired with open associated types un-normalized.
+    pub(super) fn normalize_place_against(&self, place: Type, ty: Type) -> Type {
+        if !place.has_assoc() {
+            return place;
+        }
+        let ty = self.table.resolve(ty);
+        if !ty.has_assoc() || !ty.holds_infer() {
+            return self.normalize_open(place).unwrap_or(place);
+        }
+        self.normalize_place_pair(place, ty, &mut FxHashMap::default())
+    }
+
+    fn normalize_place_pair(
+        &self,
+        place: Type,
+        ty: Type,
+        memo: &mut FxHashMap<(Type, Type), Type>,
+    ) -> Type {
+        if !place.has_assoc() {
+            return place;
+        }
+        let ty = self.table.resolve(ty);
+        if !ty.has_assoc() || !ty.holds_infer() {
+            return self.normalize_open(place).unwrap_or(place);
+        }
+        if let Some(&done) = memo.get(&(place, ty)) {
+            return done;
+        }
+        let out = ensure_stack(|| {
+            let pair_args =
+                |p_args: TypeArgs, t_args: TypeArgs, memo: &mut FxHashMap<(Type, Type), Type>| {
+                    let mapped: Vec<Type> = p_args
+                        .get()
+                        .iter()
+                        .zip(t_args.get())
+                        .map(|(&p, &t)| self.normalize_place_pair(p, t, memo))
+                        .collect();
+                    TypeArgs::intern(&mapped)
+                };
+            match place.kind() {
+                TypeKind::Assoc(..) => {
+                    if super::assoc::open_assoc_to_watch(&self.table, ty).is_none() {
+                        self.normalize_open(place).unwrap_or(place)
+                    } else {
+                        place
+                    }
+                }
+                TypeKind::Optional(p) => {
+                    let t = if let TypeKind::Optional(inner) = ty.kind() {
+                        inner
+                    } else {
+                        ty
+                    };
+                    Type::optional(self.normalize_place_pair(p, t, memo))
+                }
+                TypeKind::Array(p) => {
+                    if let TypeKind::Array(t) = ty.kind() {
+                        Type::array(self.normalize_place_pair(p, t, memo))
+                    } else {
+                        place
+                    }
+                }
+                TypeKind::Class(..)
+                | TypeKind::Struct(..)
+                | TypeKind::Enum(..)
+                | TypeKind::Any(..) => {
+                    let (p_head, p_args) = nominal_of(place);
+                    if let Some((t_head, t_args)) = nominal(ty)
+                        && p_head == t_head
+                        && p_args.get().len() == t_args.get().len()
+                    {
+                        intern_nominal(p_head, pair_args(p_args, t_args, memo))
+                    } else {
+                        place
+                    }
+                }
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..)
+                | TypeKind::Infer(_) => place,
+            }
+        });
+        memo.insert((place, ty), out);
+        out
+    }
+
     /// Reports the check that was waiting, which `ty` has answered. It is a literal that does not
     /// fit (E0040, E0042 or E0104, as `integer` reports it for a literal whose type is known). Or
     /// it is a bound of a call's decided type parameter that `ty` does not meet.
@@ -3868,11 +5268,21 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks the bound of the obligation `id`, whose parameter's type is closed now. A bound whose
-    /// arguments still hold an open variable waits for it: a join can close it after the call.
+    /// Checks the deferred obligation `id` once its watched type has settled.
     fn report_obligation(&mut self, id: ObligationId) {
-        let Some(obligation) = self.table_state.obligations.get(id.0) else {
+        let Some(entry) = self.table_state.obligations.get(id.0) else {
             return;
+        };
+        let obligation = match entry {
+            super::generic::DeferredCheck::Bound(obligation) => obligation,
+            super::generic::DeferredCheck::MutArg(_) => {
+                self.report_mut_arg(id);
+                return;
+            }
+            super::generic::DeferredCheck::TiedArg(_) => {
+                self.report_tied_arg(id);
+                return;
+            }
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return;
@@ -3910,8 +5320,19 @@ impl Checker<'_> {
     /// at its call (see `broken_member`), and an open `Any` reports E0050.
     pub(super) fn report_left_waiting(&mut self) {
         for id in self.table.left_waiting() {
-            let Some(obligation) = self.table_state.obligations.get(id.0) else {
+            let Some(entry) = self.table_state.obligations.get(id.0) else {
                 continue;
+            };
+            let obligation = match entry {
+                super::generic::DeferredCheck::Bound(obligation) => obligation,
+                super::generic::DeferredCheck::MutArg(_)
+                | super::generic::DeferredCheck::TiedArg(_) => {
+                    if let Some((_, want, arg_ty)) = entry.deferred_pair() {
+                        self.table.poison_non_local(want);
+                        self.table.poison_non_local(arg_ty);
+                    }
+                    continue;
+                }
             };
             let (at, bound, need_method, implied) = (
                 obligation.at,
@@ -3940,6 +5361,38 @@ impl Checker<'_> {
         }
     }
 
+    /// Drains ready waiting checks iteratively so long deferred chains keep O(1) stack depth.
+    pub(super) fn drain_waiting(&mut self, ready: Vec<Waiting>) {
+        if ready.is_empty() {
+            return;
+        }
+        if self.table_state.draining_waiting {
+            self.table_state.pending_waiting.extend(ready);
+            return;
+        }
+        self.table_state.draining_waiting = true;
+        self.table_state.pending_waiting.extend(ready);
+        while let Some(waiting) = self.table_state.pending_waiting.pop_front() {
+            self.report_waiting(waiting);
+        }
+        self.table_state.draining_waiting = false;
+    }
+
+    /// Commits each open `Kind::Int` or `Kind::Integer` root in `ty` to `i64`.
+    pub(super) fn commit_default_ints(&mut self, ty: Type) -> bool {
+        let mut bound = false;
+        let resolved = self.table.resolve(ty);
+        for root in self.table.open_roots(resolved) {
+            if self.table.is_open_int(root) {
+                let var = Type::intern(TypeKind::Infer(InferId(root)));
+                if self.unify(var, Type::I64) {
+                    bound = true;
+                }
+            }
+        }
+        bound
+    }
+
     /// Makes `a` and `b` one type, if the table lets it, and reports each check that was waiting
     /// for a type that this gave. With `keep`, the only place that reads the checks that the
     /// table gives back.
@@ -3964,9 +5417,7 @@ impl Checker<'_> {
                 super::assoc::assoc_may_normalize_open(&self.conformances, base, iface, args)
             },
         )?;
-        for waiting in ready {
-            self.report_waiting(waiting);
-        }
+        self.drain_waiting(ready);
         Ok(())
     }
 
@@ -4029,8 +5480,13 @@ impl Checker<'_> {
     /// Whether the bound of the obligation `id` is known to fail now, as `report_obligation` would
     /// report it. A bound of a call whose open form settled is stale: it holds.
     fn obligation_breaks(&mut self, id: ObligationId) -> bool {
-        let Some(obligation) = self.table_state.obligations.get(id.0) else {
+        let Some(entry) = self.table_state.obligations.get(id.0) else {
             return false;
+        };
+        let obligation = match entry {
+            super::generic::DeferredCheck::Bound(obligation) => obligation,
+            super::generic::DeferredCheck::MutArg(_)
+            | super::generic::DeferredCheck::TiedArg(_) => return false,
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return false;
@@ -4051,9 +5507,8 @@ impl Checker<'_> {
     /// Ends the snapshot `to`, keeps what happened since, and reports each check that became ready
     /// if no outer snapshot is open.
     pub(super) fn keep_snapshot(&mut self, to: Snapshot) {
-        for waiting in self.table.keep(to) {
-            self.report_waiting(waiting);
-        }
+        let ready = self.table.keep(to);
+        self.drain_waiting(ready);
     }
 
     /// Reports E0050 at the origin of an `Any` variable that no type reached.
@@ -6849,6 +8304,24 @@ mod tests {
     }
 
     #[test]
+    fn pair_reported_open_should_check_both_sides() {
+        let mut table = Table::default();
+        let left = table.fresh(Kind::Any, at(0));
+        let right = table.fresh(Kind::Any, at(1));
+        table.register_local(Type::optional(left), Symbol::intern("a"), at(0));
+        table.register_local(Type::optional(right), Symbol::intern("b"), at(1));
+        assert!(!table.pair_reported_open(left, right));
+
+        let snap = table.snapshot();
+        table.mark_reported(left);
+        assert!(table.pair_reported_open(left, right));
+        table.rollback(snap);
+
+        table.mark_reported(right);
+        assert!(table.pair_reported_open(left, right));
+    }
+
+    #[test]
     fn rollback_should_undo_earliest_literal() {
         let mut table = Table::default();
         let mark = table.enter_close();
@@ -8457,6 +9930,314 @@ mod tests {
                 .unify_use_normalizing(left, right, at(63), |_| None)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn obligation_root_cursor_should_scale_linearly_on_any_to_int_transitions_and_restore_on_rollback()
+     {
+        let i0 = tir::InterfaceId(0);
+        let box_id = tir::StructId(0);
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+
+        let measure = |n: usize| {
+            let mut table = Table::default();
+            let args: Vec<Type> = (0..n).map(|i| table.fresh(Kind::Any, at(i))).collect();
+            let assoc = Type::intern(TypeKind::Assoc(Type::I64, i0, TypeArgs::intern(&args), 0));
+            OBLIGATION_ROOT_VISITS.set(0);
+            let snap = table.snapshot();
+            table.obligation(assoc, ObligationId(0));
+            drop(table.keep(snap));
+            for (i, &arg) in args.iter().rev().enumerate() {
+                let prev_at = table.obligations[0].at;
+                let int_var = table.fresh(Kind::Int, at(1000 + i));
+                assert!(table.unify(arg, int_var).is_some());
+                if i + 1 < n {
+                    assert_ne!(
+                        table.obligations[0].at, prev_at,
+                        "step {i} should move the watched root"
+                    );
+                }
+            }
+            OBLIGATION_ROOT_VISITS.get()
+        };
+        crate::mir::tests::assert_near_linear_for_at(
+            "obligation root visits on Any->Int transitions: ",
+            16,
+            measure,
+        );
+
+        // Snapshot/rollback control: cursors and `at` restore cleanly.
+        let mut table = Table::default();
+        let a0 = table.fresh(Kind::Any, at(0));
+        let a1 = table.fresh(Kind::Any, at(1));
+        let int_arg = table.fresh(Kind::Int, at(2));
+        let assoc = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            i0,
+            TypeArgs::intern(&[a0, a1, int_arg]),
+            0,
+        ));
+        let snap0 = table.snapshot();
+        table.obligation(assoc, ObligationId(0));
+        drop(table.keep(snap0));
+        let before_at = table.obligations[0].at;
+        let before_any = table.obligations[0].any_cursor;
+        let before_int = table.obligations[0].int_cursor;
+        let before_dirty = table.obligations[0].dirty_any;
+        let before_roots = table.obligations[0].roots.clone();
+
+        let snap = table.snapshot();
+        let int0 = table.fresh(Kind::Int, at(10));
+        assert!(table.unify(a0, int0).is_some());
+        let nested_b = table.fresh(Kind::Any, at(11));
+        assert!(table.unify(a1, boxed(nested_b)).is_some());
+        table.rollback(snap);
+
+        assert_eq!(table.obligations[0].at, before_at);
+        assert_eq!(table.obligations[0].any_cursor, before_any);
+        assert_eq!(table.obligations[0].int_cursor, before_int);
+        assert_eq!(table.obligations[0].dirty_any, before_dirty);
+        assert_eq!(table.obligations[0].roots, before_roots);
+
+        // `dirty_any` refill: binding a watched `Any` to `Box<?b?>` refills and watches `?b?`
+        // before falling back to `int_arg`.
+        let inner_b = table.fresh(Kind::Any, at(20));
+        let TypeKind::Infer(inner_id) = inner_b.kind() else {
+            unreachable!("fresh should return Infer");
+        };
+        assert!(table.unify(a0, boxed(inner_b)).is_some());
+        assert!(table.unify(a1, Type::I64).is_some());
+        assert_eq!(table.obligations[0].at, table.find(inner_id.0));
+        assert!(!table.is_open_int(table.obligations[0].at));
+    }
+
+    #[test]
+    fn held_watch_should_wake_when_watched_root_unions_as_smaller_set_and_rolls_back() {
+        let mut table = Table::default();
+        // Build a larger `Int` set (`size == 2`) and a smaller `Any` watched root (`size == 1`).
+        let big_int1 = table.fresh(Kind::Int, at(0));
+        let big_int2 = table.fresh(Kind::Int, at(1));
+        assert!(table.unify(big_int1, big_int2).is_some());
+        let watched_any = table.fresh(Kind::Any, at(2));
+        let TypeKind::Infer(watched_id) = watched_any.kind() else {
+            unreachable!("fresh should return Infer");
+        };
+        let snap0 = table.snapshot();
+        table.obligation(watched_any, ObligationId(0));
+        drop(table.keep(snap0));
+
+        table.set_track_final(true);
+        assert!(table.unify(big_int1, watched_any).is_some());
+        let bound = table.take_final_bound();
+        let woken = table.take_int_woken();
+        assert!(
+            bound.contains(&watched_id.0),
+            "smaller watched Any root should appear in final_bound: {bound:?}"
+        );
+        assert!(
+            woken.contains(&0),
+            "obligation at smaller watched Any root should appear in int_woken: {woken:?}"
+        );
+        drop(table.take_final_unions());
+
+        // Rolled-back union, bind, and obligation must leave all final-tracking vectors empty.
+        let other_any = table.fresh(Kind::Any, at(3));
+        let other_int = table.fresh(Kind::Int, at(4));
+        let snap = table.snapshot();
+        table.obligation(other_any, ObligationId(1));
+        assert!(table.unify(other_any, other_int).is_some());
+        assert!(table.unify(other_int, Type::I64).is_some());
+        assert_ne!(table.final_bound, Vec::<u32>::new());
+        assert_ne!(table.int_woken, Vec::<usize>::new());
+        assert_ne!(table.final_done, Vec::<usize>::new());
+        assert_ne!(table.final_added, Vec::<usize>::new());
+        table.rollback(snap);
+        assert_eq!(table.final_bound, Vec::<u32>::new());
+        assert_eq!(table.int_woken, Vec::<usize>::new());
+        assert_eq!(table.final_done, Vec::<usize>::new());
+        assert_eq!(table.final_added, Vec::<usize>::new());
+        assert_eq!(table.final_unions, Vec::<(u32, u32)>::new());
+        table.set_track_final(false);
+    }
+
+    #[test]
+    fn obligation_rewatch_and_wake_should_handle_any_move_dirty_refill_cursors_rollback_and_int_woken()
+     {
+        let i0 = tir::InterfaceId(0);
+        let box_id = tir::StructId(0);
+        let pair_id = tir::StructId(1);
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let pair = |x, y| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[x, y])));
+        let root_of = |ty: Type| match ty.kind() {
+            TypeKind::Infer(id) => id.0,
+            _ => unreachable!("fresh should return Infer"),
+        };
+
+        // 1. `rewatch_any_to_int` moves obligation from `?a` to `?b` (`Undo::Move`) and rolls back.
+        // `open_roots` pops args LIFO, so `[b, a]` visits `a` before `b`.
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(0));
+        let b = table.fresh(Kind::Any, at(1));
+        let m = table.fresh(Kind::Int, at(2));
+        let assoc = Type::intern(TypeKind::Assoc(Type::I64, i0, TypeArgs::intern(&[b, a]), 0));
+        let snap0 = table.snapshot();
+        table.obligation(assoc, ObligationId(0));
+        drop(table.keep(snap0));
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert_eq!(table.obligations[0].any_cursor, 1);
+
+        let snap = table.snapshot();
+        assert!(table.unify(a, m).is_some());
+        assert_eq!(table.obligations[0].at, root_of(b));
+        assert_eq!(table.obligations[0].any_cursor, 2);
+        table.rollback(snap);
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert_eq!(table.obligations[0].any_cursor, 1);
+
+        // 2. `advance_any_cursor` sets `dirty_any` and refills when a non-watched root `?x` bound
+        // to `Box<?inner>` before `?a` unioned with `?m: Int`.
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(10));
+        let x = table.fresh(Kind::Any, at(11));
+        let inner = table.fresh(Kind::Any, at(12));
+        let m = table.fresh(Kind::Int, at(13));
+        let assoc = Type::intern(TypeKind::Assoc(Type::I64, i0, TypeArgs::intern(&[x, a]), 0));
+        let snap0 = table.snapshot();
+        table.obligation(assoc, ObligationId(0));
+        drop(table.keep(snap0));
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert!(table.unify(x, boxed(inner)).is_some());
+        assert!(!table.obligations[0].dirty_any);
+
+        let snap = table.snapshot();
+        assert!(table.unify(a, m).is_some());
+        assert_eq!(table.obligations[0].at, table.find(root_of(inner)));
+        assert!(!table.is_open_int(table.obligations[0].at));
+        table.rollback(snap);
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert_eq!(table.obligations[0].any_cursor, 1);
+        assert!(!table.obligations[0].dirty_any);
+
+        // 3. `Undo::Cursors` rollback when `rewatch_any_to_int` advances `any_cursor` while
+        // staying on `?a`.
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(20));
+        let int_arg = table.fresh(Kind::Int, at(21));
+        let m = table.fresh(Kind::Int, at(22));
+        let assoc = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            i0,
+            TypeArgs::intern(&[int_arg, a]),
+            0,
+        ));
+        let snap0 = table.snapshot();
+        table.obligation(assoc, ObligationId(0));
+        drop(table.keep(snap0));
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert_eq!(table.obligations[0].any_cursor, 1);
+
+        let snap = table.snapshot();
+        assert!(table.unify(a, m).is_some());
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert_eq!(table.obligations[0].any_cursor, 2);
+        table.rollback(snap);
+        assert_eq!(table.obligations[0].at, root_of(a));
+        assert_eq!(table.obligations[0].any_cursor, 1);
+
+        // 4. `Table::wake` with `track_final = true` moves `Pair<?m, ?a>` to `?m` and pushes to
+        // `int_woken`.
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(30));
+        let m = table.fresh(Kind::Int, at(31));
+        let snap0 = table.snapshot();
+        table.obligation(pair(m, a), ObligationId(0));
+        drop(table.keep(snap0));
+        assert_eq!(table.obligations[0].at, root_of(a));
+        table.set_track_final(true);
+        assert!(table.unify(a, Type::I64).is_some());
+        assert_eq!(table.obligations[0].at, root_of(m));
+        assert_eq!(table.take_int_woken(), vec![0]);
+        table.set_track_final(false);
+    }
+
+    #[test]
+    fn open_assocs_to_watch_should_collect_nested_base_and_interface_args() {
+        let pair_id = tir::StructId(0);
+        let box_id = tir::StructId(1);
+        let concrete = Type::intern(TypeKind::Struct(tir::StructId(2), TypeArgs::NONE));
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let pair = |x, y| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[x, y])));
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let assoc = |base, iface, args: &[Type]| {
+            Type::intern(TypeKind::Assoc(base, iface, TypeArgs::intern(args), 0))
+        };
+
+        // 1. Concrete base with open interface args watches only open args, not closed ones.
+        let mut table = Table::default();
+        let u = table.fresh(Kind::Any, at(0));
+        let concrete_open_args = assoc(concrete, i0, &[Type::I64, u]);
+        let pending = table.open_assocs_to_watch(concrete_open_args, Type::I64);
+        assert_eq!(pending.any, vec![u]);
+        assert_eq!(pending.ints, Vec::new());
+
+        // 2. Non-var compound base `Box<?v>` with empty args watches the `Assoc` itself.
+        let v = table.fresh(Kind::Any, at(1));
+        let boxed_base_assoc = assoc(boxed(v), i0, &[]);
+        let pending = table.open_assocs_to_watch(boxed_base_assoc, Type::I64);
+        assert_eq!(pending.any, vec![boxed_base_assoc]);
+        assert_eq!(pending.ints, Vec::new());
+
+        // 3. Open var base with open interface arg watches the outer `Assoc`, not the arg alone.
+        let base_var = table.fresh(Kind::Any, at(2));
+        let open_base_and_arg = assoc(base_var, i0, &[u]);
+        let pending = table.open_assocs_to_watch(open_base_and_arg, Type::I64);
+        assert_eq!(pending.any, vec![open_base_and_arg]);
+        assert_eq!(pending.ints, Vec::new());
+
+        // 4. Closed `Assoc` sibling beside an open `Assoc` does not enter `pending`.
+        let closed_assoc = assoc(concrete, i0, &[]);
+        let open_assoc = assoc(v, i0, &[]);
+        let pending = table.open_assocs_to_watch(pair(closed_assoc, open_assoc), Type::I64);
+        assert_eq!(pending.any, vec![open_assoc]);
+        assert_eq!(pending.ints, Vec::new());
+
+        // 5. Closed `Assoc` base with open interface arg does not recurse into the closed base.
+        let outer_closed_base = assoc(closed_assoc, i1, &[u]);
+        DEFERRED_ASSOC_SCAN_NODES.set(0);
+        let pending = table.open_assocs_to_watch(outer_closed_base, Type::I64);
+        assert_eq!(DEFERRED_ASSOC_SCAN_NODES.get(), 1);
+        assert_eq!(pending.any, vec![outer_closed_base]);
+        assert_eq!(pending.ints, Vec::new());
+
+        // 6. Nested open `Assoc` base pushes only the inner watch when it adds a new `ints` entry.
+        // It falls back to the outer watch when the inner base was already seen.
+        let m1 = table.fresh(Kind::Int, at(3));
+        let m2 = table.fresh(Kind::Int, at(4));
+        let inner_seen = assoc(m1, i0, &[]);
+        let inner_new = assoc(m2, i0, &[]);
+        let outer_new = assoc(inner_new, i1, &[]);
+        let outer_seen = assoc(inner_seen, i1, &[]);
+        let pending =
+            table.open_assocs_to_watch(pair(open_assoc, inner_seen), pair(outer_new, outer_seen));
+        assert_eq!(pending.any, vec![open_assoc]);
+        assert_eq!(pending.ints, vec![inner_seen, inner_new, outer_seen]);
+
+        // 7. Shared DAG containing an open `Assoc` visits each node once (linear scaling).
+        let measure = |depth: usize| {
+            let mut t = Table::default();
+            let leaf_var = t.fresh(Kind::Any, at(10));
+            let mut cur = assoc(leaf_var, i0, &[]);
+            for _ in 0..depth {
+                cur = pair(cur, cur);
+            }
+            DEFERRED_ASSOC_SCAN_NODES.set(0);
+            let p = t.open_assocs_to_watch(cur, Type::I64);
+            assert_eq!(p.any.len(), 1);
+            DEFERRED_ASSOC_SCAN_NODES.get()
+        };
+        assert!(measure(24) < 500);
+        crate::mir::tests::assert_near_linear_for_at("open_assocs_to_watch shared DAG", 4, measure);
     }
 
     fn root_of(table: &Table, ty: Type) -> u32 {

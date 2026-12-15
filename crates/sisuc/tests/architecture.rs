@@ -1808,7 +1808,6 @@ const ALLOWED_TYPE_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("check/generic.rs", "Bindings::resolve_kind", 1),
     ("check/generic.rs", "Bindings::unknown_in", 1),
     ("check/generic.rs", "Checker::answered_by_several", 1),
-    ("check/generic.rs", "Checker::assoc_open", 1),
     ("check/generic.rs", "Checker::blamed_part", 2),
     ("check/generic.rs", "Checker::generic_method", 2),
     ("check/generic.rs", "Checker::infer_call", 3),

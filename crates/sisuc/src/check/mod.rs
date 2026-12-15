@@ -43,7 +43,7 @@ mod use_report;
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::iter::Peekable;
 use std::ops::Range;
 use std::rc::Rc;
@@ -984,9 +984,13 @@ struct Checker<'src> {
 /// Per-table checker state swapped in `with_table` and snapshotted in `sibling_waits`.
 #[derive(Default)]
 struct TableState {
-    /// The bounds of the decided type parameters of the calls of `table`'s function, by
-    /// `ObligationId`, each waiting for the types that it names (see `Table::obligation`).
-    obligations: Vec<generic::BoundObligation>,
+    /// Deferred bound and `mut` argument checks of `table`'s function, by `ObligationId`, each
+    /// waiting for the types that it names (see `Table::obligation`).
+    obligations: Vec<generic::DeferredCheck>,
+    /// FIFO queue of ready waiting checks drained iteratively to keep O(1) stack depth.
+    pending_waiting: VecDeque<infer::Waiting>,
+    /// Whether `Checker::drain_waiting` is actively draining `pending_waiting`.
+    draining_waiting: bool,
     /// The E0050 of each generic call of `table`'s function whose result cannot meet its context
     /// (see `Misfit`). A report that uses the result takes its entry. `with_table` reports each
     /// entry left, for the table of a function or of a constant, when its code ends.
@@ -1904,21 +1908,14 @@ impl<'src> Checker<'src> {
         result
     }
 
-    /// Settles remaining held arguments for `HeldPass::Final` and puts them back in one pass.
+    /// Settles remaining held arguments at the end of a body and puts them back in one pass.
     fn settle_final_held(
         &mut self,
         ok: bool,
         put_all: impl FnOnce(&mut FxHashMap<Span, tir::Expr>),
     ) {
         let mut placed: FxHashMap<Span, tir::Expr> = FxHashMap::default();
-        self.settle_held(join::HeldPass::Final, &mut |at, value| {
-            let expr = value
-                .take()
-                .expect("`settle_held` should pass `Some` to `put`");
-            if ok {
-                placed.insert(at, expr);
-            }
-        });
+        self.settle_final_held_in(ok, &mut placed);
         if !placed.is_empty() {
             put_all(&mut placed);
             for at in placed.keys().copied() {
@@ -1934,7 +1931,7 @@ impl<'src> Checker<'src> {
     }
 
     /// Records `at` as a dropped held-argument span, keeping `dropped_held` disjoint and maximal.
-    fn record_dropped_held(&mut self, at: Span) {
+    pub(super) fn record_dropped_held(&mut self, at: Span) {
         if self.is_dropped_held(at) {
             return;
         }

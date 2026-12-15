@@ -3,7 +3,7 @@ use crate::check::join::VALUE_STEPS;
 use crate::diagnostic::explanations::apply;
 use crate::diagnostic::{Code, Fix};
 use crate::front_end::{PRELUDE_SOURCE, checked_with, prelude_program};
-use crate::mir::tests::{assert_near_linear, assert_near_linear_for};
+use crate::mir::tests::{assert_near_linear, assert_near_linear_for, assert_near_linear_for_at};
 use crate::parser::parse_ok;
 use crate::source::line_col;
 use crate::tir::EXIT_STEPS;

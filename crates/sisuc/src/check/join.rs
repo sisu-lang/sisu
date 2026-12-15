@@ -6,6 +6,7 @@
 //! member, through `conversion` and `apply`.
 
 use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -48,6 +49,12 @@ thread_local! {
     pub(super) static MERGE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many nodes `put_back` and `put_back_many` have visited, on this thread.
     pub(super) static PUT_BACK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many `held_watch` wakes and `classify_held` calls `settle_final_held` made.
+    pub(super) static HELD_FINAL_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many fallback heap push and pop operations `FinalKahn` made on this thread.
+    pub(super) static FINAL_HEAP_OPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many candidates `FinalKahn` inspected in `pop_next` and retired checks.
+    pub(super) static FINAL_POP_CANDIDATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The candidate of a join that took the fewest wraps so far, with that number.
@@ -298,7 +305,7 @@ impl Checker<'_> {
                         let at = bringer.unwrap_or_else(|| member_value_span(member));
                         self.settle_member(member, target, fixed == Some(i), at);
                     }
-                    self.settle_held(HeldPass::Join(site.heading.whole), &mut |at, value| {
+                    self.settle_held(site.heading.whole, &mut |at, value| {
                         for member in members.iter_mut() {
                             if let Ok(e) = &mut *member.value
                                 && put_back(e, at, value)
@@ -401,16 +408,7 @@ impl Checker<'_> {
     }
 }
 
-/// Whether `settle_held` runs after a join or at the end of a function or constant body.
-#[derive(Clone, Copy)]
-pub(super) enum HeldPass {
-    /// Inside one join, keeping `Kind::Int` variables open until a later use or `Final`.
-    Join(Span),
-    /// At the end of a body, defaulting remaining `Kind::Int` variables so no placeholder stays.
-    Final,
-}
-
-/// Which phase `settle_held` runs in during `HeldPass::Final`.
+/// Which phase final held-argument settlement runs in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FinalPhase {
     /// Settle concrete targets and non-associated defaultable targets; drop concrete failures.
@@ -421,18 +419,347 @@ enum FinalPhase {
     DropFailed,
 }
 
-impl Checker<'_> {
-    /// Resolves a held argument's open `Kind::Int` type against `value`, returning `None` when
-    /// `Join` should keep it waiting for a later use or `Final`.
-    fn settle_held_want(
+#[derive(Clone, Copy)]
+struct HeldIdx(usize);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum FallbackId {
+    Check(super::infer::ObligationId),
+    Held(usize),
+}
+
+#[derive(Default)]
+struct RetiredSet(FxHashSet<FallbackId>);
+
+impl RetiredSet {
+    fn insert(&mut self, id: FallbackId) -> bool {
+        self.0.insert(id)
+    }
+}
+
+type FallbackHeapKey = Reverse<((usize, usize), u8, FallbackId)>;
+
+/// Producer-ordered Kahn scheduler for `Int`-only deferred `mut` checks and held arguments.
+#[derive(Default)]
+struct FinalKahn {
+    live_ob: FxHashMap<super::infer::ObligationId, usize>,
+    registered_checks: FxHashSet<super::infer::ObligationId>,
+    produced: FxHashMap<FallbackId, Vec<u32>>,
+    producer_count: FxHashMap<u32, usize>,
+    waiting_on_root: FxHashMap<u32, Vec<(FallbackId, u32)>>,
+    blocked_roots: FxHashMap<FallbackId, usize>,
+    watched_roots: FxHashMap<FallbackId, Vec<u32>>,
+    promote_gen: FxHashMap<FallbackId, u32>,
+    promote_epoch: FxHashMap<FallbackId, u32>,
+    promoted: FxHashMap<FallbackId, ((usize, usize), u8)>,
+    in_heap: FxHashSet<FallbackId>,
+    unheaped: Vec<FallbackId>,
+    retired: RetiredSet,
+    union_epoch: u32,
+    ready_checks: VecDeque<(super::infer::ObligationId, u32)>,
+    ready_held: VecDeque<(usize, u32)>,
+    ready_roots: VecDeque<u32>,
+    heap: BinaryHeap<FallbackHeapKey>,
+}
+
+fn pick_held_watch_root(table: &Table, ty: Type) -> Option<u32> {
+    let resolved = table.resolve(ty);
+    let roots = table.open_roots(resolved);
+    roots
+        .iter()
+        .copied()
+        .find(|&root| !table.is_open_int(root))
+        .or_else(|| roots.first().copied())
+}
+
+impl FinalKahn {
+    fn set_live_ob(&mut self, id: super::infer::ObligationId, ob_idx: usize) {
+        self.live_ob.insert(id, ob_idx);
+    }
+
+    fn live_ob(&self, id: super::infer::ObligationId) -> Option<usize> {
+        self.live_ob.get(&id).copied()
+    }
+
+    fn mark_registered(&mut self, id: super::infer::ObligationId) -> bool {
+        self.registered_checks.insert(id)
+    }
+
+    fn next_gen(&mut self, id: FallbackId) -> u32 {
+        let ver = self.promote_gen.entry(id).or_insert(0);
+        *ver = ver.wrapping_add(1);
+        *ver
+    }
+
+    fn push_ready(&mut self, id: FallbackId, ver: u32) {
+        match id {
+            FallbackId::Check(ob_id) => self.ready_checks.push_back((ob_id, ver)),
+            FallbackId::Held(idx) => self.ready_held.push_back((idx, ver)),
+        }
+    }
+
+    fn register_or_update_producer(
         &mut self,
-        pass: HeldPass,
+        id: FallbackId,
+        new_produced: Vec<u32>,
+        table: &Table,
+    ) {
+        if self.retired.0.contains(&id) {
+            return;
+        }
+        let old_produced = self.produced.remove(&id);
+        for &root in &new_produced {
+            let count = self.producer_count.entry(root).or_insert(0);
+            if *count == 0 {
+                self.union_epoch = self.union_epoch.wrapping_add(1);
+            }
+            *count += 1;
+        }
+        if !new_produced.is_empty() {
+            self.produced.insert(id, new_produced);
+        }
+        if let Some(old) = old_produced {
+            for raw_root in old {
+                self.decrement_producer_root(raw_root, table);
+            }
+        }
+    }
+
+    fn merge_union(&mut self, small: u32, big: u32, table: &Table) {
+        let target = table.find_root(big);
+        debug_assert_ne!(
+            small, target,
+            "Table::union should merge only distinct roots"
+        );
+        if let Some(count) = self.producer_count.remove(&small) {
+            *self.producer_count.entry(target).or_insert(0) += count;
+        }
+        if self.producer_count.get(&target).copied().unwrap_or(0) > 0 {
+            self.union_epoch = self.union_epoch.wrapping_add(1);
+        }
+        if let Some(mut waiters) = self.waiting_on_root.remove(&small) {
+            self.waiting_on_root
+                .entry(target)
+                .or_default()
+                .append(&mut waiters);
+        }
+    }
+
+    fn repromote(
+        &mut self,
+        id: FallbackId,
+        watch_gate: Type,
+        watched: Vec<u32>,
         at: Span,
-        want: Type,
-        value: &Checked,
-    ) -> Option<Type> {
+        table: &Table,
+    ) {
+        if self.retired.0.contains(&id) {
+            return;
+        }
+        self.promoted.remove(&id);
+        let _ = self.next_gen(id);
+        self.promote(id, watch_gate, watched, at, table);
+    }
+
+    fn promote(
+        &mut self,
+        id: FallbackId,
+        watch_gate: Type,
+        watched: Vec<u32>,
+        at: Span,
+        table: &Table,
+    ) {
+        if self.retired.0.contains(&id) || self.promoted.contains_key(&id) {
+            return;
+        }
+        let resolved_gate = table.resolve(watch_gate);
+        if table.holds_open_any(resolved_gate) {
+            return;
+        }
+        let kind_tag = match id {
+            FallbackId::Check(_) => 0,
+            FallbackId::Held(_) => 1,
+        };
+        self.promoted.insert(id, ((at.start(), at.end()), kind_tag));
+        let ver = self.next_gen(id);
+        let mut blocked = 0usize;
+        for &root in &watched {
+            let root = table.find_root(root);
+            if self.producer_count.get(&root).copied().unwrap_or(0) > 0 {
+                blocked += 1;
+                self.waiting_on_root
+                    .entry(root)
+                    .or_default()
+                    .push((id, ver));
+            }
+        }
+        self.watched_roots.insert(id, watched);
+        self.blocked_roots.insert(id, blocked);
+        self.promote_epoch.insert(id, self.union_epoch);
+        if !self.in_heap.contains(&id) {
+            self.unheaped.push(id);
+        }
+        if blocked == 0 {
+            self.push_ready(id, ver);
+        }
+    }
+
+    fn decrement_producer_root(&mut self, raw_root: u32, table: &Table) {
+        let root = table.find_root(raw_root);
+        let zero = match self.producer_count.get_mut(&root) {
+            Some(count) => {
+                *count -= 1;
+                *count == 0
+            }
+            None => false,
+        };
+        if zero {
+            self.producer_count.remove(&root);
+            if self.waiting_on_root.contains_key(&root) {
+                self.ready_roots.push_back(root);
+            }
+        }
+    }
+
+    fn suspend(&mut self, id: FallbackId, table: &Table) {
+        self.promoted.remove(&id);
+        self.watched_roots.remove(&id);
+        self.blocked_roots.remove(&id);
+        self.promote_epoch.remove(&id);
+        let _ = self.next_gen(id);
+        if let Some(roots) = self.produced.remove(&id) {
+            for raw_root in roots {
+                self.decrement_producer_root(raw_root, table);
+            }
+        }
+    }
+
+    fn retire(&mut self, id: FallbackId, table: &Table) {
+        if !self.retired.insert(id) {
+            return;
+        }
+        if let FallbackId::Check(ob_id) = id {
+            self.live_ob.remove(&ob_id);
+            self.registered_checks.remove(&ob_id);
+        }
+        self.suspend(id, table);
+    }
+
+    fn reblock_if_produced(&mut self, id: FallbackId, table: &Table) -> bool {
+        let Some(watched) = self.watched_roots.get(&id) else {
+            return false;
+        };
+        let mut blocked_set: FxHashSet<u32> = FxHashSet::default();
+        for &raw_root in watched {
+            let root = table.find_root(raw_root);
+            if self.producer_count.get(&root).copied().unwrap_or(0) > 0 {
+                blocked_set.insert(root);
+            }
+        }
+        if blocked_set.is_empty() {
+            return false;
+        }
+        let next_ver = self.next_gen(id);
+        self.blocked_roots.insert(id, blocked_set.len());
+        self.promote_epoch.insert(id, self.union_epoch);
+        for root in blocked_set {
+            self.waiting_on_root
+                .entry(root)
+                .or_default()
+                .push((id, next_ver));
+        }
+        true
+    }
+
+    fn drain_ready_root(&mut self, raw_root: u32, table: &Table) {
+        let root = table.find_root(raw_root);
+        if self.producer_count.get(&root).copied().unwrap_or(0) > 0 {
+            return;
+        }
+        let Some(waiters) = self.waiting_on_root.remove(&root) else {
+            return;
+        };
+        for (consumer, ver) in waiters {
+            if self.promote_gen.get(&consumer).copied() != Some(ver) {
+                continue;
+            }
+            if let Some(rem) = self.blocked_roots.get_mut(&consumer) {
+                *rem = rem.saturating_sub(1);
+                if *rem == 0 {
+                    self.push_ready(consumer, ver);
+                }
+            }
+        }
+    }
+
+    fn pop_next(&mut self, table: &Table) -> Option<FallbackId> {
+        loop {
+            while let Some((ob_id, ver)) = self.ready_checks.pop_front() {
+                let id = FallbackId::Check(ob_id);
+                #[cfg(test)]
+                FINAL_POP_CANDIDATES.set(FINAL_POP_CANDIDATES.get() + 1);
+                if self.promote_gen.get(&id).copied() != Some(ver) {
+                    continue;
+                }
+                if self.promote_epoch.get(&id).copied() != Some(self.union_epoch)
+                    && self.reblock_if_produced(id, table)
+                {
+                    continue;
+                }
+                return Some(id);
+            }
+            while let Some((idx, ver)) = self.ready_held.pop_front() {
+                let id = FallbackId::Held(idx);
+                #[cfg(test)]
+                FINAL_POP_CANDIDATES.set(FINAL_POP_CANDIDATES.get() + 1);
+                if self.promote_gen.get(&id).copied() != Some(ver) {
+                    continue;
+                }
+                if self.promote_epoch.get(&id).copied() != Some(self.union_epoch)
+                    && self.reblock_if_produced(id, table)
+                {
+                    continue;
+                }
+                return Some(id);
+            }
+            if let Some(raw_root) = self.ready_roots.pop_front() {
+                self.drain_ready_root(raw_root, table);
+                continue;
+            }
+            if self.promoted.is_empty() {
+                return None;
+            }
+            for id in self.unheaped.drain(..) {
+                if !self.retired.0.contains(&id)
+                    && let Some(&key) = self.promoted.get(&id)
+                    && self.in_heap.insert(id)
+                {
+                    #[cfg(test)]
+                    FINAL_HEAP_OPS.set(FINAL_HEAP_OPS.get() + 1);
+                    self.heap.push(Reverse((key.0, key.1, id)));
+                }
+            }
+            while let Some(Reverse((_, _, id))) = self.heap.pop() {
+                #[cfg(test)]
+                FINAL_HEAP_OPS.set(FINAL_HEAP_OPS.get() + 1);
+                #[cfg(test)]
+                FINAL_POP_CANDIDATES.set(FINAL_POP_CANDIDATES.get() + 1);
+                self.in_heap.remove(&id);
+                if self.promoted.contains_key(&id) {
+                    return Some(id);
+                }
+            }
+            return None;
+        }
+    }
+}
+
+impl Checker<'_> {
+    /// Tries to unify a held argument's open `Kind::Int` target `want` against `value`, returning
+    /// the resolved target type.
+    fn resolve_held_want(&mut self, at: Span, want: Type, value: &Checked) -> Type {
         if !want.holds_infer() {
-            return Some(want);
+            return want;
         }
         if let Ok(e) = value {
             let snap = self.table.snapshot();
@@ -442,21 +769,37 @@ impl Checker<'_> {
                 self.table.rollback(snap);
             }
         }
-        let resolved = self.table.resolve(want);
-        if resolved.holds_infer() {
-            if matches!(pass, HeldPass::Join(_)) {
-                return None;
-            }
-            Some(self.table.default_open(resolved))
-        } else {
-            Some(resolved)
-        }
+        self.table.resolve(want)
     }
 
-    /// Classifies one held argument's resolved target type for `take_held_ready`.
+    /// Joins one held argument `value` against its settled target `want`.
+    fn join_held_member(&mut self, at: Span, want: Type, mut value: Checked) -> Option<tir::Expr> {
+        let heading = Heading {
+            head: at,
+            whole: at,
+            returns: None,
+        };
+        let mut member = [JoinMember {
+            value: &mut value,
+            at: Place::Whole,
+            label: at,
+        }];
+        let required = Expectation::Required(want, super::Origin::None);
+        // A value that does not take `want` reports here, and its call keeps the `None`.
+        // One member under a required type has no conflict, so the form names nothing:
+        // each form gives the same report, and `Loop` is one with no fields.
+        if self
+            .join_form(JoinForm::Loop, heading, &mut member, required, None)
+            .is_err()
+        {
+            return None;
+        }
+        value.ok()
+    }
+
+    /// Classifies one held argument's resolved target type for join or final settlement.
     fn classify_held(
-        pass: HeldPass,
-        phase: FinalPhase,
+        final_phase: Option<FinalPhase>,
         conformances: &tir::Conformances,
         loops: &std::cell::RefCell<super::StuckChoices>,
         table: &Table,
@@ -476,10 +819,7 @@ impl Checker<'_> {
         }
         let defaulted = table.default_open(normal);
         if defaulted.holds_infer() {
-            return if matches!(pass, HeldPass::Final)
-                && phase == FinalPhase::DropFailed
-                && table.reported_open(normal)
-            {
+            return if final_phase == Some(FinalPhase::DropFailed) && table.reported_open(normal) {
                 HeldReady::Drop
             } else {
                 HeldReady::Wait
@@ -487,9 +827,9 @@ impl Checker<'_> {
         }
         if !normal.has_assoc() {
             // Keep defaultable `Kind::Int` open so a `u8`/`f64` held value binds it before
-            // `close_held` or `Final` falls back to `i64`.
+            // `close_held` or final settlement falls back to `i64`.
             HeldReady::Ready(normal)
-        } else if matches!(pass, HeldPass::Final) {
+        } else if let Some(phase) = final_phase {
             match phase {
                 FinalPhase::Concrete => HeldReady::Wait,
                 FinalPhase::DefaultAssoc => {
@@ -503,85 +843,41 @@ impl Checker<'_> {
         }
     }
 
-    /// Settles held arguments whose targets are ready and passes each value to `put`.
-    /// `HeldPass::Join(within)` checks only entries inside `within` and re-holds any unplaced
-    /// value. `HeldPass::Final` runs concrete targets, then normalizable defaults, then drops
-    /// unnormalizable targets.
+    /// Settles held arguments inside `within` after a join, passing each settled value to `put`
+    /// and re-holding any value that stays open or unplaced.
     pub(super) fn settle_held(
         &mut self,
-        pass: HeldPass,
+        within: Span,
         put: &mut dyn FnMut(Span, &mut Option<tir::Expr>),
     ) {
-        let within = match pass {
-            HeldPass::Join(span) => Some(span),
-            HeldPass::Final => None,
-        };
         let mut unplaced_join: Vec<(Span, Type, Checked)> = Vec::new();
-        let mut phase = FinalPhase::Concrete;
         loop {
             let conformances = &self.conformances;
             let loops = &self.loops;
-            let (batch, dropped) = self.table.take_held_ready(within, |table, resolved| {
-                Self::classify_held(pass, phase, conformances, loops, table, resolved)
+            let (batch, dropped) = self.table.take_held_ready(Some(within), |table, resolved| {
+                Self::classify_held(None, conformances, loops, table, resolved)
             });
             if batch.is_empty() && dropped.is_empty() {
-                if matches!(pass, HeldPass::Final) {
-                    phase = match phase {
-                        FinalPhase::Concrete => FinalPhase::DefaultAssoc,
-                        FinalPhase::DefaultAssoc => FinalPhase::DropFailed,
-                        FinalPhase::DropFailed => break,
-                    };
-                    continue;
-                }
                 break;
             }
-            phase = FinalPhase::Concrete;
             for held in dropped {
                 self.record_dropped_held(held.at);
                 if let Ok(e) = &held.value {
                     self.table.poison_any(e.ty);
                 }
             }
-            for super::infer::HeldArgument {
-                at,
-                want,
-                mut value,
-            } in batch
-            {
-                let Some(want) = self.settle_held_want(pass, at, want, &value) else {
-                    unplaced_join.push((at, self.table.resolve(want), value));
-                    continue;
-                };
-                let heading = Heading {
-                    head: at,
-                    whole: at,
-                    returns: None,
-                };
-                let mut member = [JoinMember {
-                    value: &mut value,
-                    at: Place::Whole,
-                    label: at,
-                }];
-                let required = Expectation::Required(want, super::Origin::None);
-                // A value that does not take `want` reports here, and its call keeps the `None`.
-                // One member under a required type has no conflict, so the form names nothing:
-                // each form gives the same report, and `Loop` is one with no fields.
-                if self
-                    .join_form(JoinForm::Loop, heading, &mut member, required, None)
-                    .is_err()
-                {
+            for super::infer::HeldArgument { at, want, value } in batch {
+                let want = self.resolve_held_want(at, want, &value);
+                if want.holds_infer() {
+                    unplaced_join.push((at, want, value));
                     continue;
                 }
-                let Ok(value) = value else {
+                let Some(value) = self.join_held_member(at, want, value) else {
                     continue;
                 };
                 let mut value = Some(value);
                 put(at, &mut value);
                 if let Some(value) = value {
-                    debug_assert!(
-                        matches!(pass, HeldPass::Join(_)),
-                        "`HeldPass::Final` should always take the settled held argument"
-                    );
                     unplaced_join.push((at, want, Ok(value)));
                 }
             }
@@ -589,6 +885,402 @@ impl Checker<'_> {
         for (at, want, value) in unplaced_join {
             self.table.hold(at, want, value);
         }
+    }
+
+    /// Settles one held argument during final settlement and records the result in `placed`.
+    fn settle_one_held_final(
+        &mut self,
+        held: super::infer::HeldArgument,
+        ok: bool,
+        placed: &mut FxHashMap<Span, tir::Expr>,
+    ) {
+        let super::infer::HeldArgument { at, want, value } = held;
+        let resolved = self.resolve_held_want(at, want, &value);
+        let want = if resolved.holds_infer() {
+            self.table.default_open(resolved)
+        } else {
+            resolved
+        };
+        let Some(value) = self.join_held_member(at, want, value) else {
+            return;
+        };
+        if ok {
+            placed.insert(at, value);
+        }
+    }
+
+    /// Syncs a live deferred value obligation into `kahn`, optionally re-promoting it.
+    fn sync_final_check(
+        &self,
+        id: super::infer::ObligationId,
+        watch: Type,
+        repromote: bool,
+        kahn: &mut FinalKahn,
+    ) {
+        let Some((arg_span, entry_want, entry_write)) = self
+            .table_state
+            .obligations
+            .get(id.0)
+            .and_then(super::generic::DeferredCheck::deferred_pair)
+        else {
+            return;
+        };
+        let watched = if kahn.mark_registered(id) {
+            let resolved_want = self.table.resolve(entry_want);
+            let resolved_write = self.table.resolve(entry_write);
+            let (inside, outside) = self
+                .table
+                .assoc_and_outside_roots(&[resolved_want, resolved_write]);
+            kahn.register_or_update_producer(FallbackId::Check(id), outside, &self.table);
+            inside
+        } else {
+            self.table.open_roots(watch)
+        };
+        if repromote {
+            kahn.repromote(FallbackId::Check(id), watch, watched, arg_span, &self.table);
+        } else {
+            kahn.promote(FallbackId::Check(id), watch, watched, arg_span, &self.table);
+        }
+    }
+
+    /// Drains table unions, added and completed obligations, bound nodes, and newly `Int`-watching
+    /// obligations recorded during `settle_final_held_in`.
+    fn drain_final_events(
+        &mut self,
+        held_slots: &mut [Option<super::infer::HeldArgument>],
+        held_watch: &mut FxHashMap<u32, Vec<usize>>,
+        concrete_ready: &mut VecDeque<HeldIdx>,
+        kahn: &mut FinalKahn,
+    ) {
+        for (small, big) in self.table.take_final_unions() {
+            kahn.merge_union(small, big, &self.table);
+        }
+        for ob_idx in self.table.take_final_added() {
+            let Some((id, watch, done)) = self.table.obligation_info(ob_idx) else {
+                continue;
+            };
+            if self
+                .table_state
+                .obligations
+                .get(id.0)
+                .and_then(super::generic::DeferredCheck::deferred_pair)
+                .is_none()
+            {
+                continue;
+            }
+            kahn.set_live_ob(id, ob_idx);
+            if !done {
+                self.sync_final_check(id, watch, true, kahn);
+            }
+        }
+        for ob_idx in self.table.take_final_done() {
+            let Some((id, _, _)) = self.table.obligation_info(ob_idx) else {
+                continue;
+            };
+            if kahn.live_ob(id) == Some(ob_idx) {
+                kahn.retire(FallbackId::Check(id), &self.table);
+            }
+        }
+        for node in self.table.take_final_bound() {
+            let Some(indices) = held_watch.remove(&node) else {
+                continue;
+            };
+            for idx in indices {
+                #[cfg(test)]
+                HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
+                let Some(held) = held_slots[idx].as_mut() else {
+                    continue;
+                };
+                let resolved = self.table.resolve(held.want);
+                #[cfg(test)]
+                HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
+                match Self::classify_held(
+                    Some(FinalPhase::Concrete),
+                    &self.conformances,
+                    &self.loops,
+                    &self.table,
+                    resolved,
+                ) {
+                    HeldReady::Ready(want) => {
+                        held.want = want;
+                        concrete_ready.push_back(HeldIdx(idx));
+                    }
+                    HeldReady::Drop => {
+                        let held = held_slots[idx]
+                            .take()
+                            .expect("slot should hold a live held argument");
+                        self.record_dropped_held(held.at);
+                        if let Ok(e) = &held.value {
+                            self.table.poison_any(e.ty);
+                        }
+                        kahn.retire(FallbackId::Held(idx), &self.table);
+                    }
+                    HeldReady::Wait => {
+                        if let Some(root) = pick_held_watch_root(&self.table, resolved) {
+                            held_watch.entry(root).or_default().push(idx);
+                        }
+                        if !self.table.holds_open_any(resolved) {
+                            let watched = self.table.open_roots(resolved);
+                            kahn.promote(
+                                FallbackId::Held(idx),
+                                resolved,
+                                watched,
+                                held.at,
+                                &self.table,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for ob_idx in self.table.take_int_woken() {
+            let Some((id, watch, _)) = self.table.obligation_info(ob_idx) else {
+                continue;
+            };
+            if kahn.live_ob(id) != Some(ob_idx) {
+                continue;
+            }
+            self.sync_final_check(id, watch, false, kahn);
+        }
+    }
+
+    /// Linear, producer-ordered final settlement for held arguments and deferred value checks.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "three-step final settlement coordinates concrete held, Kahn fallback, and drop"
+    )]
+    pub(super) fn settle_final_held_in(
+        &mut self,
+        ok: bool,
+        placed: &mut FxHashMap<Span, tir::Expr>,
+    ) {
+        self.table.set_track_final(true);
+        let mut held_slots: Vec<Option<super::infer::HeldArgument>> =
+            self.table.drain_held().into_iter().map(Some).collect();
+        let mut held_watch: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
+        let mut concrete_ready: VecDeque<HeldIdx> = VecDeque::new();
+        let mut initial_held: Vec<(usize, Type, Span)> = Vec::new();
+        let mut kahn = FinalKahn::default();
+
+        for (idx, slot) in held_slots.iter_mut().enumerate() {
+            let Some(held) = slot.as_mut() else { continue };
+            let resolved = self.table.resolve(held.want);
+            #[cfg(test)]
+            HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
+            match Self::classify_held(
+                Some(FinalPhase::Concrete),
+                &self.conformances,
+                &self.loops,
+                &self.table,
+                resolved,
+            ) {
+                HeldReady::Ready(want) => {
+                    held.want = want;
+                    concrete_ready.push_back(HeldIdx(idx));
+                }
+                HeldReady::Drop => {
+                    let held = slot.take().expect("slot should hold a live held argument");
+                    self.record_dropped_held(held.at);
+                    if let Ok(e) = &held.value {
+                        self.table.poison_any(e.ty);
+                    }
+                }
+                HeldReady::Wait => {
+                    if let Some(root) = pick_held_watch_root(&self.table, resolved) {
+                        held_watch.entry(root).or_default().push(idx);
+                    }
+                    initial_held.push((idx, held.want, held.at));
+                }
+            }
+        }
+
+        // Seed unified Kahn producer counts from every live waiting deferred check and `Held`
+        // entry (including `Any`-watching items) before promoting `Int`-only items.
+        let mut initial_checks: Vec<(super::infer::ObligationId, Type, Vec<u32>, Span)> =
+            Vec::new();
+        for (ob_idx, id, watch) in self.table.active_obligations() {
+            let Some((arg_span, entry_want, entry_write)) = self
+                .table_state
+                .obligations
+                .get(id.0)
+                .and_then(super::generic::DeferredCheck::deferred_pair)
+            else {
+                continue;
+            };
+            kahn.set_live_ob(id, ob_idx);
+            kahn.mark_registered(id);
+            let resolved_want = self.table.resolve(entry_want);
+            let resolved_write = self.table.resolve(entry_write);
+            let (inside, outside) = self
+                .table
+                .assoc_and_outside_roots(&[resolved_want, resolved_write]);
+            kahn.register_or_update_producer(FallbackId::Check(id), outside, &self.table);
+            initial_checks.push((id, watch, inside, arg_span));
+        }
+        let mut held_watched_map: Vec<Option<Vec<u32>>> = vec![None; held_slots.len()];
+        for (idx, slot) in held_slots.iter().enumerate() {
+            let Some(held) = slot else { continue };
+            let one;
+            let other: &[Type] = match &held.value {
+                Ok(e) => {
+                    one = [e.ty];
+                    &one
+                }
+                Err(_) => &[],
+            };
+            let (watched, outside) = self.table.held_watched_and_outside(held.want, other);
+            kahn.register_or_update_producer(FallbackId::Held(idx), outside, &self.table);
+            held_watched_map[idx] = Some(watched);
+        }
+        for (id, check_watch, inside, at) in initial_checks {
+            kahn.promote(FallbackId::Check(id), check_watch, inside, at, &self.table);
+        }
+        for (idx, want, at) in initial_held {
+            let watched = held_watched_map[idx].take().unwrap_or_default();
+            kahn.promote(FallbackId::Held(idx), want, watched, at, &self.table);
+        }
+
+        loop {
+            while let Some(HeldIdx(idx)) = concrete_ready.pop_front() {
+                let Some(held) = held_slots[idx].take() else {
+                    continue;
+                };
+                self.settle_one_held_final(held, ok, placed);
+                kahn.retire(FallbackId::Held(idx), &self.table);
+                self.drain_final_events(
+                    &mut held_slots,
+                    &mut held_watch,
+                    &mut concrete_ready,
+                    &mut kahn,
+                );
+            }
+            let Some(next) = kahn.pop_next(&self.table) else {
+                break;
+            };
+            match next {
+                FallbackId::Check(id) => {
+                    let Some(ob_idx) = kahn.live_ob(id) else {
+                        kahn.retire(FallbackId::Check(id), &self.table);
+                        continue;
+                    };
+                    let Some((_, watch, done)) = self.table.obligation_info(ob_idx) else {
+                        kahn.retire(FallbackId::Check(id), &self.table);
+                        continue;
+                    };
+                    if done {
+                        kahn.retire(FallbackId::Check(id), &self.table);
+                        continue;
+                    }
+                    if self
+                        .table_state
+                        .obligations
+                        .get(id.0)
+                        .and_then(super::generic::DeferredCheck::deferred_pair)
+                        .is_none()
+                    {
+                        kahn.retire(FallbackId::Check(id), &self.table);
+                        continue;
+                    }
+                    #[cfg(test)]
+                    super::mut_args::DEFERRED_CHECK_STEPS
+                        .set(super::mut_args::DEFERRED_CHECK_STEPS.get() + 1);
+                    let resolved_watch = self.table.resolve(watch);
+                    if self.table.holds_open_any(resolved_watch) {
+                        self.table.mark_obligation_done(ob_idx);
+                        self.report_deferred_check(id);
+                    } else {
+                        let _bound = self.commit_default_ints(resolved_watch);
+                        if !self.table.obligation_info(ob_idx).is_none_or(|(_, _, d)| d) {
+                            self.table.mark_obligation_done(ob_idx);
+                            self.report_deferred_check(id);
+                        }
+                    }
+                    self.drain_final_events(
+                        &mut held_slots,
+                        &mut held_watch,
+                        &mut concrete_ready,
+                        &mut kahn,
+                    );
+                }
+                FallbackId::Held(idx) => {
+                    let Some(held) = held_slots[idx].as_mut() else {
+                        kahn.retire(FallbackId::Held(idx), &self.table);
+                        continue;
+                    };
+                    let resolved = self.table.resolve(held.want);
+                    debug_assert!(
+                        !self.table.holds_open_any(resolved),
+                        "FinalKahn should promote only Int-only held arguments"
+                    );
+                    #[cfg(test)]
+                    HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
+                    match Self::classify_held(
+                        Some(FinalPhase::DefaultAssoc),
+                        &self.conformances,
+                        &self.loops,
+                        &self.table,
+                        resolved,
+                    ) {
+                        HeldReady::Ready(want) => {
+                            held.want = want;
+                            let held = held_slots[idx]
+                                .take()
+                                .expect("slot should hold a live held argument");
+                            self.settle_one_held_final(held, ok, placed);
+                            kahn.retire(FallbackId::Held(idx), &self.table);
+                            self.drain_final_events(
+                                &mut held_slots,
+                                &mut held_watch,
+                                &mut concrete_ready,
+                                &mut kahn,
+                            );
+                        }
+                        HeldReady::Drop => {
+                            let held = held_slots[idx]
+                                .take()
+                                .expect("slot should hold a live held argument");
+                            self.record_dropped_held(held.at);
+                            if let Ok(e) = &held.value {
+                                self.table.poison_any(e.ty);
+                            }
+                            kahn.retire(FallbackId::Held(idx), &self.table);
+                        }
+                        HeldReady::Wait => {
+                            for root in self.table.open_roots(resolved) {
+                                held_watch.entry(root).or_default().push(idx);
+                            }
+                            kahn.suspend(FallbackId::Held(idx), &self.table);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Step 3: drop failed defaults and return any still-waiting held entries to `self.table`.
+        let mut remaining = Vec::new();
+        for slot in held_slots {
+            let Some(held) = slot else { continue };
+            let resolved = self.table.resolve(held.want);
+            #[cfg(test)]
+            HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
+            match Self::classify_held(
+                Some(FinalPhase::DropFailed),
+                &self.conformances,
+                &self.loops,
+                &self.table,
+                resolved,
+            ) {
+                HeldReady::Drop => {
+                    self.record_dropped_held(held.at);
+                    if let Ok(e) = &held.value {
+                        self.table.poison_any(e.ty);
+                    }
+                }
+                HeldReady::Ready(_) | HeldReady::Wait => remaining.push(held),
+            }
+        }
+        self.table.restore_held(remaining);
+        self.table.set_track_final(false);
     }
 
     /// The type that the join of `members` takes, with no report and no bind: `None` when it has
@@ -685,9 +1377,7 @@ impl Checker<'_> {
     /// Drops the held conflict of each call at a value position of `e` that one of `candidates`
     /// opens. Each test runs under a snapshot, which it rolls back.
     fn drop_opened(&mut self, e: &mut tir::Expr, candidates: &[Type]) {
-        if let Some(call) = self.table.open_call(e)
-            && !self.table.settled(e.span)
-        {
+        if let Some(call) = self.table.open_call(e) {
             self.drop_held_if_opened(call, e, candidates);
         }
         // An element converts to the element type of a candidate, not to the candidate.
@@ -710,7 +1400,6 @@ impl Checker<'_> {
     /// poisons its type. It gives the first report.
     pub(super) fn held_conflict_in(&mut self, e: &mut tir::Expr) -> Option<Reported> {
         if let Some(call) = self.table.open_call(e)
-            && !self.table.settled(e.span)
             && let Some(reported) = self.report_held(call)
         {
             self.table.poison(e.ty);
@@ -1422,14 +2111,18 @@ impl Checker<'_> {
     /// has value positions converts at each of them. It unifies what `settle_at` unifies, in the
     /// same order, so that `settle_at` takes the steps that this counts.
     pub(super) fn converts_at(&mut self, e: &mut tir::Expr, target: Type) -> Option<usize> {
+        self.converts_at_ty(e, target).map(|(wraps, _)| wraps)
+    }
+
+    fn converts_at_ty(&mut self, e: &mut tir::Expr, target: Type) -> Option<(usize, Type)> {
         #[cfg(test)]
         CONVERTS_STEPS.set(CONVERTS_STEPS.get() + 1);
         if e.ty == Type::NEVER || self.settled_as(e, target) || self.settled_join(e, target) {
-            return Some(0);
+            return Some((0, self.table.resolve(e.ty)));
         }
         self.open_target(e, target);
         ensure_stack(|| match self.enter(e, target) {
-            Some((part, wrapped, _)) => {
+            Some((part, wrapped, descent)) => {
                 let own = if wrapped { Type::array(part) } else { target };
                 let opened = if matches!(e.kind, ExprKind::Wrap(_))
                     && !self.closed_wrap_converts(e, part, own)
@@ -1440,13 +2133,38 @@ impl Checker<'_> {
                     false
                 };
                 let mut wraps = Some(usize::from(wrapped));
+                let mut first_child: Option<Type> = None;
                 value_positions(e, &mut |child| {
-                    wraps = wraps.and_then(|n| Some(n + self.converts_at(child, part)?));
+                    let Some(n) = wraps else {
+                        return;
+                    };
+                    let Some((w, child_ty)) = self.converts_at_ty(child, part) else {
+                        wraps = None;
+                        return;
+                    };
+                    if part.holds_assoc_wild() && child_ty != Type::NEVER {
+                        if let Some(prev) = first_child {
+                            if !self.unify(prev, child_ty) {
+                                wraps = None;
+                                return;
+                            }
+                        } else {
+                            first_child = Some(child_ty);
+                        }
+                    }
+                    wraps = Some(n + w);
                 });
-                if wraps.is_some() && !opened {
-                    self.unify(e.ty, own);
+                let wraps = wraps?;
+                let own_ty = self.resolve_own_ty(own, e.ty, first_child, descent);
+                if !opened {
+                    self.unify(e.ty, own_ty);
                 }
-                wraps
+                let result_ty = if wrapped {
+                    Type::optional(own_ty)
+                } else {
+                    own_ty
+                };
+                Some((wraps, result_ty))
             }
             None => match self.table.open_call(e) {
                 // An open call converts as its closed form when it can, else at the candidate.
@@ -1457,13 +2175,17 @@ impl Checker<'_> {
                         let snapshot = self.table.snapshot();
                         if let Some(steps) = self.conversion(e.ty, target) {
                             self.keep_snapshot(snapshot);
-                            return Some(steps.len());
+                            let ty = applied_type(self.table.resolve(e.ty), &steps);
+                            return Some((steps.len(), ty));
                         }
                         self.table.rollback(snapshot);
                     }
-                    self.open_at(call, e, target)
+                    self.open_at_ty(call, e, target)
                 }
-                None => self.conversion(e.ty, target).map(|steps| steps.len()),
+                None => self.conversion(e.ty, target).map(|steps| {
+                    let ty = applied_type(self.table.resolve(e.ty), &steps);
+                    (steps.len(), ty)
+                }),
             },
         })
     }
@@ -1551,7 +2273,12 @@ impl Checker<'_> {
             }
             Ok(e) => {
                 if let Err(reported) = self.settle_at_span(e, target, at) {
-                    *value = Err(Poisoned::typed(self.table.resolve(target), reported));
+                    let resolved = self.table.resolve(target);
+                    *value = Err(if resolved.holds_assoc_wild() {
+                        Poisoned::untyped(reported)
+                    } else {
+                        Poisoned::typed(resolved, reported)
+                    });
                 }
             }
             Err(poisoned) => {
@@ -1563,7 +2290,9 @@ impl Checker<'_> {
                     } else {
                         self.conversion_at(ty, target, at);
                     }
-                    poisoned.ty = Some(target);
+                    if !target.holds_assoc_wild() {
+                        poisoned.ty = Some(target);
+                    }
                 }
             }
         }
@@ -1601,6 +2330,22 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn resolve_own_ty(
+        &self,
+        own: Type,
+        e_ty: Type,
+        first_child: Option<Type>,
+        descent: Descent,
+    ) -> Type {
+        if !own.holds_assoc_wild() {
+            return own;
+        }
+        first_child.map_or_else(
+            || self.table.resolve(e_ty),
+            |ty| wrap_descent(self.table.resolve(ty), descent),
+        )
+    }
+
     fn settle_at_span_in(
         &mut self,
         e: &mut tir::Expr,
@@ -1635,10 +2380,18 @@ impl Checker<'_> {
                 };
                 let is_loop = matches!(e.kind, ExprKind::Loop { .. });
                 let mut loop_unlifted = None;
+                let mut first_child: Option<Type> = None;
                 let mut failed = Ok(());
                 value_positions(e, &mut |child| {
                     let settled = self.settle_at_span_in(child, part, at, child_in_some);
                     failed = failed.and(settled);
+                    if part.holds_assoc_wild() && child.ty != Type::NEVER {
+                        if let Some(prev) = first_child {
+                            let _ = self.unify_use(prev, child.ty, at);
+                        } else {
+                            first_child = Some(child.ty);
+                        }
+                    }
                     if is_loop && failed.is_ok() {
                         if !self.body.dropped_join
                             && let Some((val_at, if_let)) = self.valueless(child)
@@ -1649,10 +2402,15 @@ impl Checker<'_> {
                         }
                     }
                 });
+                let own_ty = self.resolve_own_ty(own, e.ty, first_child, descent);
                 if !opened {
-                    let _ = self.unify_use(e.ty, own, at);
+                    let _ = self.unify_use(e.ty, own_ty, at);
                 }
-                e.ty = own;
+                debug_assert!(
+                    !own_ty.holds_assoc_wild(),
+                    "ASSOC_WILD should never leak into TIR"
+                );
+                e.ty = own_ty;
                 failed?;
                 if let Some(found) = loop_unlifted {
                     self.body.loop_unlifted.entry(e.span).or_insert(found);
@@ -1723,7 +2481,7 @@ impl Checker<'_> {
     /// routes any remaining open waits to `candidate_bounds` or `obligations`.
     fn open_wrap_if_needed(&mut self, e: &tir::Expr, own: Type, mode: WrapWaitMode) -> Option<()> {
         let call = self.table.open_at_span(e.span)?;
-        let (_, waits) = self.open_types(call, e.span, own)?;
+        let (_, waits) = self.open_types(call, e.ty, e.span, own)?;
         self.table.settle(e.span);
         match mode {
             WrapWaitMode::Candidate => {
@@ -2255,6 +3013,58 @@ fn block_positions(block: &mut tir::Block, span: Span, f: &mut impl FnMut(&mut t
     }
 }
 
+/// Calls `f` on each `break` value in `body` that exits the enclosing loop, without recording
+/// `VALUE_STEPS` or synthesizing `unit` nodes for bare `break`s.
+pub(super) fn loop_break_values(
+    body: &mut tir::Block,
+    crossed: bool,
+    f: &mut impl FnMut(&mut tir::Expr),
+) {
+    body.each_expr_mut(&mut |child| loop_breaks_walk(child, 0, crossed, f));
+}
+
+fn applied_type(mut ty: Type, steps: &[Conversion]) -> Type {
+    for &step in steps {
+        ty = match step {
+            Conversion::Wrap => Type::optional(ty),
+            Conversion::ToAny(target) => target,
+        };
+    }
+    ty
+}
+
+fn wrap_descent(ty: Type, descent: Descent) -> Type {
+    match descent {
+        Descent::WrapPayload => Type::optional(ty),
+        Descent::ArrayElement => Type::array(ty),
+        Descent::Forward => ty,
+    }
+}
+
+fn loop_breaks_walk(
+    e: &mut tir::Expr,
+    depth: usize,
+    crossed: bool,
+    f: &mut impl FnMut(&mut tir::Expr),
+) {
+    let nested = matches!(e.kind, ExprKind::Loop { .. });
+    if nested && !crossed {
+        return;
+    }
+    let next_depth = depth + usize::from(nested);
+    ensure_stack(|| {
+        e.each_child_mut(&mut |child| loop_breaks_walk(child, next_depth, crossed, f));
+    });
+    if let ExprKind::Break {
+        depth: target,
+        value: Some(val),
+    } = &mut e.kind
+        && *target == depth
+    {
+        f(val);
+    }
+}
+
 /// Calls `f` on each `break` value in `e` that ends the loop `depth` loops out from `e`. A bare
 /// `break` gives `f` a `unit`, which the `break` keeps only when `f` changes it, as a block with
 /// no value does (see `block_positions`). It enters nested loops only when `crossed`: when a
@@ -2519,7 +3329,7 @@ fn any_seed_key_memo(mut ty: Type, memo: &mut FxHashMap<Type, Type>) -> Type {
 mod tests {
     use super::*;
     use crate::check::expectation::Origin;
-    use crate::check::infer::{Kind, LiteralCheck};
+    use crate::check::infer::{Kind, LiteralCheck, ObligationId};
     use crate::check::tests::joins::with_params;
     use crate::diagnostic::Code;
     use crate::mir::tests::assert_near_linear;
@@ -3778,5 +4588,246 @@ mod tests {
             panic!("expected wrap around replaced placeholder");
         };
         assert!(matches!(inner.kind, ExprKind::Int(7)));
+    }
+
+    /// GIVEN an open type that holds both an integer variable and a general variable
+    /// WHEN `pick_held_watch_root` selects a watch root
+    /// THEN it picks the non-integer root, falls back to the integer root, and returns `None` for
+    ///   concrete types
+    #[test]
+    fn pick_held_watch_root_should_prefer_non_int_root() {
+        let mut table = Table::default();
+        let int_ty = table.fresh(Kind::Int, at(0));
+        let any_ty = table.fresh(Kind::Any, at(1));
+        let int_root = table.open_roots(int_ty)[0];
+        let any_root = table.open_roots(any_ty)[0];
+        let pair = Type::intern(TypeKind::Struct(
+            StructId(0),
+            TypeArgs::intern(&[int_ty, any_ty]),
+        ));
+
+        assert_eq!(pick_held_watch_root(&table, pair), Some(any_root));
+        assert_eq!(pick_held_watch_root(&table, int_ty), Some(int_root));
+        assert_eq!(pick_held_watch_root(&table, Type::I64), None);
+    }
+
+    /// GIVEN two producers on one root and an earlier-span consumer watching that root
+    /// WHEN producers retire one by one or clear their produced roots
+    /// THEN the consumer wakes only after the last producer leaves the root
+    #[test]
+    fn final_kahn_should_order_consumer_after_multiple_producers() {
+        let mut table = Table::default();
+        let t1 = table.fresh(Kind::Int, at(0));
+        let r1 = table.open_roots(t1)[0];
+        let p1 = FallbackId::Held(0);
+        let p2 = FallbackId::Held(1);
+        let consumer = FallbackId::Check(ObligationId(0));
+
+        let t_other = table.fresh(Kind::Int, at(1));
+        let r_other = table.open_roots(t_other)[0];
+        let p_other = FallbackId::Held(9);
+        let earlier_blocked = FallbackId::Check(ObligationId(9));
+
+        let mut kahn = FinalKahn::default();
+        let epoch_before = kahn.union_epoch;
+        kahn.register_or_update_producer(p1, vec![r1], &table);
+        let epoch_after_first = kahn.union_epoch;
+        assert_ne!(epoch_after_first, epoch_before);
+        kahn.register_or_update_producer(p2, vec![r1], &table);
+        assert_eq!(kahn.union_epoch, epoch_after_first);
+        kahn.register_or_update_producer(p_other, vec![r_other], &table);
+        kahn.promote(p1, Type::I64, Vec::new(), at(10), &table);
+        kahn.promote(p2, Type::I64, Vec::new(), at(20), &table);
+        kahn.promote(earlier_blocked, t_other, vec![r_other], at(0), &table);
+        kahn.promote(consumer, t1, vec![r1], at(5), &table);
+
+        assert!(kahn.pop_next(&table) == Some(p1));
+        kahn.retire(p1, &table);
+        assert_eq!(kahn.producer_count.get(&r1), Some(&1));
+        assert!(kahn.pop_next(&table) == Some(p2));
+
+        kahn.retire(p2, &table);
+        assert_eq!(kahn.producer_count.get(&r1), None);
+        assert!(kahn.pop_next(&table) == Some(consumer));
+        kahn.retire(consumer, &table);
+        kahn.retire(earlier_blocked, &table);
+        kahn.retire(p_other, &table);
+        assert!(kahn.pop_next(&table).is_none());
+
+        let t2 = table.fresh(Kind::Int, at(30));
+        let r2 = table.open_roots(t2)[0];
+        let p3 = FallbackId::Held(2);
+        let c2 = FallbackId::Check(ObligationId(1));
+        kahn.register_or_update_producer(p3, vec![r2], &table);
+        kahn.promote(c2, t2, vec![r2], at(31), &table);
+        kahn.register_or_update_producer(p3, Vec::new(), &table);
+        assert!(!kahn.produced.contains_key(&p3));
+        assert!(kahn.pop_next(&table) == Some(c2));
+    }
+
+    /// GIVEN ready check and held entries whose watched roots later merge into a produced root
+    /// WHEN `merge_union` records the merge and `pop_next` runs
+    /// THEN a zero-producer merge keeps `union_epoch` steady, and a produced merge reblocks both
+    ///   consumers behind the producer
+    #[test]
+    fn final_kahn_should_reblock_ready_check_and_held_after_union() {
+        let mut table = Table::default();
+        table.set_track_final(true);
+        let mut kahn = FinalKahn::default();
+
+        let z1 = table.fresh(Kind::Int, at(0));
+        let z2 = table.fresh(Kind::Int, at(1));
+        let epoch_before = kahn.union_epoch;
+        assert!(table.unify(z1, z2).is_some());
+        for (small, big) in table.take_final_unions() {
+            kahn.merge_union(small, big, &table);
+        }
+        assert_eq!(kahn.union_epoch, epoch_before);
+
+        let t1 = table.fresh(Kind::Int, at(10));
+        let t2 = table.fresh(Kind::Int, at(11));
+        let t3 = table.fresh(Kind::Int, at(12));
+        let r1 = table.open_roots(t1)[0];
+        let r2 = table.open_roots(t2)[0];
+        let r3 = table.open_roots(t3)[0];
+        let chk = FallbackId::Check(ObligationId(0));
+        let held = FallbackId::Held(0);
+        let prod = FallbackId::Held(1);
+
+        kahn.promote(chk, t1, vec![r1], at(10), &table);
+        kahn.promote(held, t2, vec![r2], at(11), &table);
+        kahn.register_or_update_producer(prod, vec![r3], &table);
+        kahn.promote(prod, Type::I64, Vec::new(), at(12), &table);
+
+        let epoch_before_merge = kahn.union_epoch;
+        assert!(table.unify(t1, t3).is_some());
+        assert!(table.unify(t2, t3).is_some());
+        for (small, big) in table.take_final_unions() {
+            kahn.merge_union(small, big, &table);
+        }
+        assert_ne!(kahn.union_epoch, epoch_before_merge);
+
+        assert!(kahn.pop_next(&table) == Some(prod));
+        kahn.retire(prod, &table);
+        assert!(kahn.pop_next(&table) == Some(chk));
+        assert!(kahn.pop_next(&table) == Some(held));
+    }
+
+    /// GIVEN retired, suspended, repromoted, and newly re-produced entries in `FinalKahn`
+    /// WHEN `retire`, `promote`, `drain_ready_root`, and `pop_next` run
+    /// THEN each method ignores duplicate, retired, suspended, and stale-generation entries
+    #[test]
+    fn final_kahn_should_skip_retired_suspended_and_stale_generation_entries() {
+        let mut table = Table::default();
+        let mut kahn = FinalKahn::default();
+
+        // Double `retire` and `promote` on retired or already-promoted entries do nothing.
+        let p_dup = FallbackId::Held(10);
+        kahn.promote(p_dup, Type::I64, Vec::new(), at(10), &table);
+        kahn.retire(p_dup, &table);
+        let gen_after_first = kahn.promote_gen.get(&p_dup).copied();
+        kahn.retire(p_dup, &table);
+        assert_eq!(kahn.promote_gen.get(&p_dup).copied(), gen_after_first);
+        kahn.promote(p_dup, Type::I64, Vec::new(), at(10), &table);
+        assert!(!kahn.promoted.contains_key(&p_dup));
+
+        let c_once = FallbackId::Check(ObligationId(20));
+        kahn.promote(c_once, Type::I64, Vec::new(), at(20), &table);
+        let gen_once = kahn.promote_gen.get(&c_once).copied();
+        let ready_before = kahn.ready_checks.len();
+        kahn.promote(c_once, Type::I64, Vec::new(), at(20), &table);
+        assert_eq!(kahn.promote_gen.get(&c_once).copied(), gen_once);
+        assert_eq!(kahn.ready_checks.len(), ready_before);
+        kahn.retire(c_once, &table);
+
+        // `drain_ready_root` returns early when new producers register before the drain runs.
+        let t_reprod = table.fresh(Kind::Int, at(21));
+        let r_reprod = table.open_roots(t_reprod)[0];
+        let p_reprod1 = FallbackId::Held(21);
+        let p_reprod2 = FallbackId::Held(22);
+        let p_reprod3 = FallbackId::Held(23);
+        let w_reprod = FallbackId::Check(ObligationId(21));
+        kahn.register_or_update_producer(p_reprod1, vec![r_reprod], &table);
+        kahn.promote(w_reprod, t_reprod, vec![r_reprod], at(21), &table);
+        kahn.retire(p_reprod1, &table);
+        kahn.register_or_update_producer(p_reprod2, vec![r_reprod], &table);
+        kahn.register_or_update_producer(p_reprod3, vec![r_reprod], &table);
+        kahn.drain_ready_root(r_reprod, &table);
+        assert!(kahn.waiting_on_root.contains_key(&r_reprod));
+        kahn.retire(p_reprod2, &table);
+        kahn.retire(p_reprod3, &table);
+        kahn.retire(w_reprod, &table);
+
+        // `drain_ready_root` skips retired, suspended, and stale-generation waiters.
+        let t_a = table.fresh(Kind::Int, at(30));
+        let t_b = table.fresh(Kind::Int, at(31));
+        let r_a = table.open_roots(t_a)[0];
+        let r_b = table.open_roots(t_b)[0];
+        let p_a = FallbackId::Held(30);
+        let p_b = FallbackId::Held(31);
+        let w_ret = FallbackId::Check(ObligationId(30));
+        let w_susp = FallbackId::Check(ObligationId(31));
+        let w_stale = FallbackId::Check(ObligationId(32));
+        kahn.register_or_update_producer(p_a, vec![r_a], &table);
+        kahn.register_or_update_producer(p_b, vec![r_b], &table);
+        kahn.promote(w_ret, t_a, vec![r_a], at(30), &table);
+        kahn.promote(w_susp, t_a, vec![r_a], at(31), &table);
+        kahn.promote(w_stale, t_a, vec![r_a, r_b], at(32), &table);
+        kahn.retire(w_ret, &table);
+        kahn.suspend(w_susp, &table);
+        kahn.repromote(w_stale, t_a, vec![r_a, r_b], at(32), &table);
+        kahn.repromote(w_stale, t_a, vec![r_a, r_b], at(32), &table);
+        kahn.retire(p_a, &table);
+        kahn.drain_ready_root(r_a, &table);
+        assert_eq!(kahn.blocked_roots.get(&w_stale), Some(&1));
+        assert!(
+            !kahn
+                .ready_checks
+                .iter()
+                .any(|&(id, _)| { matches!(id, ObligationId(30..=32)) })
+        );
+
+        // `pop_next` skips retired, suspended, and stale entries in every queue and the heap.
+        let mut kahn2 = FinalKahn::default();
+        let t_blk = table.fresh(Kind::Int, at(40));
+        let r_blk = table.open_roots(t_blk)[0];
+        kahn2.register_or_update_producer(FallbackId::Held(99), vec![r_blk], &table);
+
+        let c_ret = FallbackId::Check(ObligationId(40));
+        let c_susp = FallbackId::Check(ObligationId(41));
+        let c_stale = FallbackId::Check(ObligationId(42));
+        let c_ok = FallbackId::Check(ObligationId(43));
+        kahn2.promote(c_ret, Type::I64, Vec::new(), at(40), &table);
+        kahn2.promote(c_susp, Type::I64, Vec::new(), at(41), &table);
+        kahn2.promote(c_stale, Type::I64, Vec::new(), at(50), &table);
+        kahn2.promote(c_ok, Type::I64, Vec::new(), at(55), &table);
+        kahn2.retire(c_ret, &table);
+        kahn2.suspend(c_susp, &table);
+        kahn2.repromote(c_stale, t_blk, vec![r_blk], at(50), &table);
+
+        let h_ret = FallbackId::Held(40);
+        let h_susp = FallbackId::Held(41);
+        let h_stale = FallbackId::Held(42);
+        let h_ok = FallbackId::Held(43);
+        kahn2.promote(h_ret, Type::I64, Vec::new(), at(44), &table);
+        kahn2.promote(h_susp, Type::I64, Vec::new(), at(45), &table);
+        kahn2.promote(h_stale, Type::I64, Vec::new(), at(51), &table);
+        kahn2.promote(h_ok, Type::I64, Vec::new(), at(56), &table);
+        kahn2.retire(h_ret, &table);
+        kahn2.suspend(h_susp, &table);
+        kahn2.repromote(h_stale, t_blk, vec![r_blk], at(51), &table);
+
+        let f_ret = FallbackId::Held(44);
+        let f_susp = FallbackId::Held(45);
+        let f_ok = FallbackId::Held(46);
+        kahn2.promote(f_ret, t_blk, vec![r_blk], at(1), &table);
+        kahn2.promote(f_susp, t_blk, vec![r_blk], at(2), &table);
+        kahn2.promote(f_ok, t_blk, vec![r_blk], at(3), &table);
+        kahn2.retire(f_ret, &table);
+        kahn2.suspend(f_susp, &table);
+
+        assert!(kahn2.pop_next(&table) == Some(c_ok));
+        assert!(kahn2.pop_next(&table) == Some(h_ok));
+        assert!(kahn2.pop_next(&table) == Some(f_ok));
     }
 }

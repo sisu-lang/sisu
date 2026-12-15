@@ -1,0 +1,243 @@
+// GIVEN valid deferred `mut` arguments across direct, generic, context, and chained calls
+// WHEN the compiled program runs
+// THEN it prints each expected value
+interface Has {
+    type Item
+}
+
+struct IntHas: Has {
+    type Item = i64
+}
+
+struct Box<W> {
+    x: W
+}
+
+struct BoxHas: Has {
+    type Item = Box<i64>
+}
+
+struct Wrap<W> {
+    x: W
+}
+
+struct Pair<X, Y> {
+    _x: X
+    y: Y
+}
+
+interface HasU<U> {
+    type Item
+}
+
+struct A: HasU<i64?> {
+    type Item = i64
+}
+
+class Holder {
+    mut c: i64
+}
+
+struct IntToU8: HasU<i64> {
+    type Item = u8
+}
+
+struct U8ToBool: HasU<u8> {
+    type Item = bool
+}
+
+struct IntToOptU8: HasU<i64> {
+    type Item = u8?
+}
+
+struct OptU8ToU8: HasU<u8?> {
+    type Item = u8
+}
+
+extend<X> Wrap<X>: HasU<i64?> {
+    type Item = X
+}
+
+extend<X> Wrap<X>: HasU<i64> {
+    type Item = X?
+}
+
+interface Has2<U, V> {
+    type Item
+}
+
+struct TwoToU8: Has2<i64, i64> {
+    type Item = u8
+}
+
+struct U8OrInt: HasU<u8> {
+    type Item = bool
+}
+
+extend U8OrInt: HasU<i64> {
+    type Item = string
+}
+
+struct OptU8ToBool: HasU<u8?> {
+    type Item = bool
+}
+
+fn get_item<T: Has>(_a: T?) -> T.Item? {
+    None
+}
+
+fn bump<T: HasU<U>, U>(_a: T, _b: U, mut c: T.Item) {
+    c = c
+}
+
+fn bump_set(mut c: i64) {
+    c = c + 1
+}
+
+fn takes_i64(mut x: i64?) {
+    x = Some(10)
+}
+
+fn takes_i64_gen<W>(_w: W, mut x: i64?) {
+    x = Some(20)
+}
+
+fn take_box<W>(mut v: Box<W>?) {
+    v = v
+}
+
+fn take_box_set(mut v: Box<i64>?) {
+    v = Some(Box(x: 5))
+}
+
+fn bump_pair<T: HasU<U>, U>(_a: T, _b: U, mut v: Pair<i64?, T.Item>) {
+    v = v
+}
+
+fn box_mut<W>(mut x: W) -> Wrap<W> {
+    x = x
+    Wrap(x: x)
+}
+
+fn bump2<T: Has2<U, V>, U, V>(_a: T, _b: U, _c: V, mut d: T.Item) {
+    d = d
+}
+
+fn take_u<T: HasU<U>, U>(_a: T, _b: U, _c: T.Item) {}
+
+fn main() {
+    let n1 = None
+    let mut v1 = 1
+    bump(A(), n1, mut v1)
+    let _k1: i64? = n1
+    print(v1) // 1
+
+    let n2 = None
+    let h = Holder(c: 2)
+    bump(A(), n2, mut h.c)
+    let _k2: i64? = n2
+    bump_set(mut h.c)
+    print(h.c) // 3
+
+    let a3 = None
+    let mut v3 = get_item(a3)
+    takes_i64(mut v3)
+    let _k3: IntHas? = a3
+    let _i3 = IntHas()
+    print(v3 ?? 0) // 10
+
+    let a4 = None
+    let mut v4 = get_item(a4)
+    takes_i64_gen(1, mut v4)
+    let _k4: IntHas? = a4
+    print(v4 ?? 0) // 20
+
+    let a5 = None
+    let mut v5 = get_item(a5)
+    take_box(mut v5)
+    let _k5: BoxHas? = a5
+    let _b5 = BoxHas()
+    take_box_set(mut v5)
+    print(v5?.x ?? 0) // 5
+
+    let n6 = None
+    let mut p6 = Pair(_x: n6, y: 6)
+    bump_pair(A(), n6, mut p6)
+    print(p6.y) // 6
+
+    let a7 = None
+    let mut v7 = get_item(a7)
+    let r7: Wrap<i64?> = box_mut(mut v7)
+    let _k7: IntHas? = a7
+    print(r7.x ?? 7) // 7
+
+    let n8 = 1
+    let mut m8 = 8
+    let mut w8 = true
+    bump(U8ToBool(), m8, mut w8)
+    bump(IntToU8(), n8, mut m8)
+    print(m8) // 8
+    print(w8) // true
+
+    let n9 = 1
+    let mut m9 = 9
+    let mut w9 = false
+    bump(IntToU8(), n9, mut m9)
+    bump(U8ToBool(), m9, mut w9)
+    print(m9) // 9
+    print(w9) // false
+
+    let n10 = 1
+    let mut opt10 = None
+    let mut m10 = 10
+    let mut w10 = true
+    bump(U8ToBool(), m10, mut w10)
+    bump(OptU8ToU8(), opt10, mut m10)
+    bump(IntToOptU8(), n10, mut opt10)
+    print(m10) // 10
+    print(w10) // true
+
+    let n11 = None
+    let x11 = 11
+    let mut v11: u8 = 12
+    bump(Wrap(x: x11), n11, mut v11)
+    let _k11: i64? = n11
+    print(x11) // 11
+    print(v11) // 12
+
+    let x12 = 1
+    let y12 = 2
+    let mut z12 = 3
+    let mut w12 = true
+    bump(U8OrInt(), z12, mut w12)
+    bump2(TwoToU8(), x12, y12, mut z12)
+    print(w12) // true
+
+    let x13 = 1
+    let y13 = 2
+    let mut z13 = 3
+    let mut w13 = true
+    bump2(TwoToU8(), x13, y13, mut z13)
+    bump(U8ToBool(), z13, mut w13)
+    print(w13) // true
+
+    let n14a = 1
+    let n14b = 2
+    let m14 = 3
+    let mut v14 = None
+    let mut w14 = true
+    bump(OptU8ToBool(), v14, mut w14)
+    bump(Wrap(x: m14), n14a, mut v14)
+    take_u(IntToOptU8(), n14b, v14)
+    print(w14) // true
+
+    let n15a = 1
+    let n15b = 2
+    let m15 = 3
+    let mut v15 = None
+    let mut w15 = true
+    bump(Wrap(x: m15), n15a, mut v15)
+    bump(U8ToBool(), m15, mut w15)
+    take_u(IntToOptU8(), n15b, v15)
+    print(w15) // true
+}

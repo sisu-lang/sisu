@@ -1,0 +1,54 @@
+// GIVEN deferred `mut` arguments whose associated types settle to wrong types
+// WHEN `sisu check` runs on the file
+// THEN it reports E0170 with each settled concrete type instead of `_.Item`
+interface Has {
+    type Item
+}
+
+struct StrHas: Has {
+    type Item = string
+}
+
+fn get_item<T: Has>(_a: T?) -> T.Item? {
+    None
+}
+
+fn takes_i64(mut x: i64?) {
+    x = x
+}
+
+interface HasU<U> {
+    type Item
+}
+
+struct A: HasU<i64?> {
+    type Item = i64
+}
+
+struct OptHas: HasU<i64?> {
+    type Item = i64?
+}
+
+fn bump<T: HasU<U>, U>(_a: T, _b: U, mut c: T.Item) {
+    c = c
+}
+
+fn main() {
+    let a = None
+    let mut u = get_item(a)
+    takes_i64(mut u)
+    let _ka: StrHas? = a
+    let _uu = u
+
+    let n = None
+    let mut v = "wrong"
+    bump(A(), n, mut v)
+    let _kn: i64? = n
+    let _uv = v
+
+    let n2 = None
+    let mut w: i64 = 1
+    bump(OptHas(), n2, mut w)
+    let _kn2: i64? = n2
+    let _uw = w
+}

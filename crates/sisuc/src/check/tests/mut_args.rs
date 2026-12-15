@@ -2710,3 +2710,1952 @@ fn a_mut_argument_that_is_a_field_with_no_type_should_report_only_the_declaratio
         fn main() {\n    let c = C(f: 1)\n    set(mut c.f)\n}";
     codes(src, &[(E30, (2, 12))]);
 }
+
+type DeferredMutRow = (&'static str, &'static str, &'static [(Code, &'static str)]);
+
+/// GIVEN deferred `mut` arguments with open associated types across direct, generic, context, and
+///   final-settlement paths
+/// WHEN each program is checked
+/// THEN every mismatch reports its expected error and every valid program checks clean
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every deferred `mut` argument path and ordering"
+)]
+fn deferred_mut_arg_should_report_mismatches_and_accept_valid_open_assoc_places() {
+    const E40: Code = Code::IntegerDoesNotFit;
+    const E50: Code = Code::CannotInfer;
+
+    let rows: &[DeferredMutRow] = &[
+        (
+            "generic bump binding mismatch",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = i64 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = \"wrong\"\n\
+                 bump(A(), n, mut v)\n\
+                 let _k: i64? = n\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "generic bump index mismatch",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = i64 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut xs = [\"wrong\"]\n\
+                 bump(A(), n, mut xs[0])\n\
+                 let _k: i64? = n\n\
+                 let _u = xs\n\
+             }",
+            &[(E170, "xs[0]")],
+        ),
+        (
+            "generic method receiver open assoc mismatch",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = i64 }\n\
+             struct Boxed<T: Has<U>, U> { _a: T; _b: U }\n\
+             extend<T: Has<U>, U> Boxed<T, U> {\n\
+                 fn bump(self, mut c: T.Item) { c = c }\n\
+             }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let b = Boxed(_a: A(), _b: n)\n\
+                 let mut v = \"wrong\"\n\
+                 b.bump(mut v)\n\
+                 let _k: i64? = n\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "generic bump use conflict on optional local",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = string? }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = None\n\
+                 let _k1: i64? = v\n\
+                 bump(A(), n, mut v)\n\
+                 let _k2: i64? = n\n\
+             }",
+            &[(E32, "v")],
+        ),
+        (
+            "generic bump concrete mismatch on optional local",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = string }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = None\n\
+                 let _k1: i64? = v\n\
+                 bump(A(), n, mut v)\n\
+                 let _k2: i64? = n\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "generic bump u8 literal overflow on deferred mut",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = u8 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = 300\n\
+                 bump(A(), n, mut v)\n\
+                 let _k: i64? = n\n\
+                 let _u = v\n\
+             }",
+            &[(E40, "300")],
+        ),
+        (
+            "non-generic mut arg valid open assoc",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn takes_i64(mut x: i64?) { x = x }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 takes_i64(mut v)\n\
+                 let _k: A? = a\n\
+                 let _u = v\n\
+             }",
+            &[],
+        ),
+        (
+            "non-generic mut arg unsettled open assoc",
+            "interface Has { type Item }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn takes_i64(mut x: i64?) { x = x }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 takes_i64(mut v)\n\
+                 let _u = v\n\
+             }",
+            &[(E50, "None")],
+        ),
+        (
+            "generic concrete mut param valid open assoc",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn takes_i64_gen<W>(_w: W, mut x: i64?) { x = x }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 takes_i64_gen(1, mut v)\n\
+                 let _k: A? = a\n\
+                 let _u = v\n\
+             }",
+            &[],
+        ),
+        (
+            "generic concrete mut param unsettled open assoc",
+            "interface Has { type Item }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn takes_i64_gen<W>(_w: W, mut x: i64?) { x = x }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 takes_i64_gen(1, mut v)\n\
+                 let _u = v\n\
+             }",
+            &[(E50, "None")],
+        ),
+        (
+            "generic structural mut param valid open assoc",
+            "interface Has { type Item }\n\
+             struct Box<W> { _x: W }\n\
+             struct A: Has { type Item = Box<i64> }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn take<W>(mut v: Box<W>?) { v = v }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 take(mut v)\n\
+                 let _k: A? = a\n\
+                 let _u = v\n\
+             }",
+            &[],
+        ),
+        (
+            "generic structural mut param unsettled open assoc",
+            "interface Has { type Item }\n\
+             struct Box<W> { _x: W }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn take<W>(mut v: Box<W>?) { v = v }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 take(mut v)\n\
+                 let _u = v\n\
+             }",
+            &[(E50, "None")],
+        ),
+        (
+            "generic pair mut param valid open assoc",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             struct Pair<X, Y> { x: X; _y: Y }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn id_pair<W>(mut x: Pair<W, i64?>) -> W { x = x; x.x }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut p = Pair(x: get_item(a), _y: get_item(a))\n\
+                 let _r = id_pair(mut p)\n\
+                 let _k: A? = a\n\
+             }",
+            &[],
+        ),
+        (
+            "generic pair mut param unsettled open assoc",
+            "interface Has { type Item }\n\
+             struct Pair<X, Y> { x: X; _y: Y }\n\
+             fn make_pair<T: Has>(_a: T?) -> Pair<T.Item?, T.Item?> { Pair(x: None, _y: None) }\n\
+             fn id_pair<W>(mut x: Pair<W, i64?>) -> W { x = x; x.x }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut p = make_pair(a)\n\
+                 let _r = id_pair(mut p)\n\
+             }",
+            &[(E50, "None")],
+        ),
+        (
+            "bind_param pair with assoc valid",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = i64 }\n\
+             struct Pair<X, Y> { _x: X; _y: Y }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut v: Pair<i64?, T.Item>) { v = v }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = Pair(_x: n, _y: 1)\n\
+                 bump(A(), n, mut v)\n\
+                 let _u = v\n\
+             }",
+            &[],
+        ),
+        (
+            "bind_param pair with assoc mismatch",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = i64 }\n\
+             struct Pair<X, Y> { _x: X; _y: Y }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut v: Pair<i64?, T.Item>) { v = v }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = Pair(_x: n, _y: true)\n\
+                 bump(A(), n, mut v)\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "bind_param leaves assoc-only param open for join",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = i64 }\n\
+             struct Pair<X, Y> { _x: X; _y: Y }\n\
+             fn bump<T: Has<U>, U>(_a: T, _u1: U, _u2: U, mut v: Pair<i64?, T.Item>) { v = v }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = Pair(_x: n, _y: 1)\n\
+                 bump(A(), 1, Some(2), mut v)\n\
+                 let _u = v\n\
+             }",
+            &[],
+        ),
+        (
+            "mut against context valid open assoc",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             struct Wrap<W> { _x: W }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn box_mut<W>(mut x: W) -> Wrap<W> { x = x; Wrap(_x: x) }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 let _r: Wrap<i64?> = box_mut(mut v)\n\
+                 let _k: A? = a\n\
+             }",
+            &[],
+        ),
+        (
+            "mut against context unsettled open assoc",
+            "interface Has { type Item }\n\
+             struct Wrap<W> { _x: W }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn box_mut<W>(mut x: W) -> Wrap<W> { x = x; Wrap(_x: x) }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 let _r: Wrap<i64?> = box_mut(mut v)\n\
+             }",
+            &[(E50, "None")],
+        ),
+        (
+            "mut against context optional-wrapped valid open assoc",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             struct Wrap<W> { _x: W }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn box_mut<W>(mut x: W) -> Wrap<W> { x = x; Wrap(_x: x) }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 let _r: Wrap<i64?>? = box_mut(mut v)\n\
+                 let _k: A? = a\n\
+             }",
+            &[],
+        ),
+        (
+            "mut against context bounded param valid open assoc",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             struct Wrap<W> { _x: W }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn box_mut<W: Eq>(mut x: W) -> Wrap<W> { x = x; Wrap(_x: x) }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 let _r: Wrap<i64?> = box_mut(mut v)\n\
+                 let _k: A? = a\n\
+             }",
+            &[],
+        ),
+        (
+            "mut against context two-arg single mismatch",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             struct Pair<X, Y> { _x: X; _y: Y }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn pair_mut<W, Z>(mut x: W, mut y: Z) -> Pair<W, Z> { x = x; y = y; Pair(_x: x, _y: y) }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 let mut s = \"wrong\"\n\
+                 let _r: Pair<i64?, i64> = pair_mut(mut v, mut s)\n\
+                 let _k: A? = a\n\
+             }",
+            &[(E170, "s")],
+        ),
+        (
+            "mut against context does not leak snapshot depth",
+            "struct Wrap<W> { _x: W }\n\
+             fn box_mut<W>(mut x: W) -> Wrap<W> { x = x; Wrap(_x: x) }\n\
+             fn main() {\n\
+                 let mut s = \"wrong\"\n\
+                 let _r: Wrap<i64> = box_mut(mut s)\n\
+                 let big = 300\n\
+                 let _u: u8 = big\n\
+             }",
+            &[(E170, "s"), (E40, "300")],
+        ),
+        (
+            "outer closed assoc mismatch against deferred assoc",
+            "interface OuterHas { type Item }\n\
+             interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = i64 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn outer<T: OuterHas>(mut v: T.Item) {\n\
+                 let n = None\n\
+                 bump(A(), n, mut v)\n\
+                 let _k: i64? = n\n\
+             }\n\
+             fn main() {}",
+            &[(E170, "v")],
+        ),
+        (
+            "generic wrapper assoc settles u8 overflow",
+            "interface Has<U> { type Item }\n\
+             struct Wrap<X> { _v: X }\n\
+             extend<X> Wrap<X>: Has<i64?> { type Item = X }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let x = 300\n\
+                 let mut v: u8 = 1\n\
+                 bump(Wrap(_v: x), n, mut v)\n\
+                 let _k: i64? = n\n\
+                 let _u = v\n\
+             }",
+            &[(E40, "300")],
+        ),
+        (
+            "generic wrapper assoc settles use conflict",
+            "interface Has<U> { type Item }\n\
+             struct Wrap<X> { _v: X }\n\
+             extend<X> Wrap<X>: Has<i64?> { type Item = X }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let x = 1\n\
+                 let mut v: u8 = 1\n\
+                 bump(Wrap(_v: x), n, mut v)\n\
+                 let _k: i64? = n\n\
+                 let _bad: i64 = x\n\
+                 let _u = v\n\
+             }",
+            &[(E32, "x")],
+        ),
+        (
+            "generic wrapper assoc reports concrete mismatch",
+            "interface Has<U> { type Item }\n\
+             struct Wrap<X> { _v: X }\n\
+             extend<X> Wrap<X>: Has<i64?> { type Item = X }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let x: i64 = 1\n\
+                 let mut v = \"wrong\"\n\
+                 bump(Wrap(_v: x), n, mut v)\n\
+                 let _k: i64? = n\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "pair of two open assocs mismatch on any side",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64 }\n\
+             struct B: Has<i64?> { type Item = string }\n\
+             struct Pair<X, Y> { _x: X; _y: Y }\n\
+             fn bump<T1: Has<U1>, U1, T2: Has<U2>, U2>(_a: T1, _u1: U1, _b: T2, _u2: U2, mut p: Pair<T1.Item, T2.Item>) { p = p }\n\
+             fn main() {\n\
+                 let m = 1\n\
+                 let v = None\n\
+                 let mut p = Pair(_x: 1, _y: true)\n\
+                 bump(A(), m, B(), v, mut p)\n\
+                 let _k: i64? = v\n\
+                 let _u = p\n\
+             }",
+            &[(E170, "p")],
+        ),
+        (
+            "pair of two open assocs mismatch on int side",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64 }\n\
+             struct B: Has<i64?> { type Item = string }\n\
+             struct Pair<X, Y> { _x: X; _y: Y }\n\
+             fn bump<T1: Has<U1>, U1, T2: Has<U2>, U2>(_a: T1, _u1: U1, _b: T2, _u2: U2, mut p: Pair<T1.Item, T2.Item>) { p = p }\n\
+             fn main() {\n\
+                 let m = 1\n\
+                 let v = None\n\
+                 let mut p = Pair(_x: true, _y: \"ok\")\n\
+                 bump(A(), m, B(), v, mut p)\n\
+                 let _k: i64? = v\n\
+                 let _u = p\n\
+             }",
+            &[(E170, "p")],
+        ),
+        (
+            "two-arg assoc any before int consumer before producer",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             struct B: Has2<i64?, i64> { type Item = i64 }\n\
+             fn bump1<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump2<T: Has2<U, V>, U, V>(_a: T, _b: U, _c: V, mut d: T.Item) { d = d }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let m = 2\n\
+                 let mut v = None\n\
+                 let mut w = true\n\
+                 bump2(B(), v, m, mut w)\n\
+                 bump1(A(), n, mut v)\n\
+                 let _u = w\n\
+             }",
+            &[(E170, "w")],
+        ),
+        (
+            "two-arg assoc any before int producer before consumer",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             struct B: Has2<i64?, i64> { type Item = i64 }\n\
+             fn bump1<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump2<T: Has2<U, V>, U, V>(_a: T, _b: U, _c: V, mut d: T.Item) { d = d }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let m = 2\n\
+                 let mut v = None\n\
+                 let mut w = true\n\
+                 bump1(A(), n, mut v)\n\
+                 bump2(B(), v, m, mut w)\n\
+                 let _u = w\n\
+             }",
+            &[(E170, "w")],
+        ),
+        (
+            "two-arg assoc int before any consumer before producer",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             struct B: Has2<i64, i64?> { type Item = i64 }\n\
+             fn bump1<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump2<T: Has2<U, V>, U, V>(_a: T, _b: U, _c: V, mut d: T.Item) { d = d }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let m = 2\n\
+                 let mut v = None\n\
+                 let mut w = true\n\
+                 bump2(B(), m, v, mut w)\n\
+                 bump1(A(), n, mut v)\n\
+                 let _u = w\n\
+             }",
+            &[(E170, "w")],
+        ),
+        (
+            "two-arg assoc int before any producer before consumer",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct A: Has<i64> { type Item = i64? }\n\
+             struct B: Has2<i64, i64?> { type Item = i64 }\n\
+             fn bump1<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump2<T: Has2<U, V>, U, V>(_a: T, _b: U, _c: V, mut d: T.Item) { d = d }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let m = 2\n\
+                 let mut v = None\n\
+                 let mut w = true\n\
+                 bump1(A(), n, mut v)\n\
+                 bump2(B(), m, v, mut w)\n\
+                 let _u = w\n\
+             }",
+            &[(E170, "w")],
+        ),
+        (
+            "chained deferred mut settles u8 valid consumer before producer",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8? }\n\
+             struct B: Has<u8?> { type Item = u8 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut v = None\n\
+                 let mut w = 2\n\
+                 bump(B(), v, mut w)\n\
+                 bump(A(), n, mut v)\n\
+                 let _u = w\n\
+             }",
+            &[],
+        ),
+        (
+            "chained deferred mut settles u8 valid producer before consumer",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8? }\n\
+             struct B: Has<u8?> { type Item = u8 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut v = None\n\
+                 let mut w = 2\n\
+                 bump(A(), n, mut v)\n\
+                 bump(B(), v, mut w)\n\
+                 let _u = w\n\
+             }",
+            &[],
+        ),
+        (
+            "chained deferred mut settles u8 overflow consumer before producer",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8? }\n\
+             struct B: Has<u8?> { type Item = u8 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut v = None\n\
+                 let mut w = 300\n\
+                 bump(B(), v, mut w)\n\
+                 bump(A(), n, mut v)\n\
+                 let _u = w\n\
+             }",
+            &[(E40, "300")],
+        ),
+        (
+            "chained deferred mut settles u8 overflow producer before consumer",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8? }\n\
+             struct B: Has<u8?> { type Item = u8 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut v = None\n\
+                 let mut w = 300\n\
+                 bump(A(), n, mut v)\n\
+                 bump(B(), v, mut w)\n\
+                 let _u = w\n\
+             }",
+            &[(E40, "300")],
+        ),
+        (
+            "int-to-int producer before consumer reversed order",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has<u8> { type Item = bool }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut v = 2\n\
+                 let mut w = true\n\
+                 bump(B(), v, mut w)\n\
+                 bump(A(), n, mut v)\n\
+                 let _u = w\n\
+             }",
+            &[],
+        ),
+        (
+            "int-to-int producer before consumer forward order",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has<u8> { type Item = bool }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut v = 2\n\
+                 let mut w = true\n\
+                 bump(A(), n, mut v)\n\
+                 bump(B(), v, mut w)\n\
+                 let _u = w\n\
+             }",
+            &[],
+        ),
+        (
+            "int-any-int three-call chain reversed order",
+            "interface Has<U> { type Item }\n\
+             struct C: Has<i64> { type Item = u8? }\n\
+             struct A: Has<u8?> { type Item = u8 }\n\
+             struct B: Has<u8> { type Item = bool }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut a = None\n\
+                 let mut v = 2\n\
+                 let mut w = true\n\
+                 bump(B(), v, mut w)\n\
+                 bump(A(), a, mut v)\n\
+                 bump(C(), n, mut a)\n\
+                 let _u = w\n\
+             }",
+            &[],
+        ),
+        (
+            "int-any-int three-call chain forward order",
+            "interface Has<U> { type Item }\n\
+             struct C: Has<i64> { type Item = u8? }\n\
+             struct A: Has<u8?> { type Item = u8 }\n\
+             struct B: Has<u8> { type Item = bool }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut a = None\n\
+                 let mut v = 2\n\
+                 let mut w = true\n\
+                 bump(C(), n, mut a)\n\
+                 bump(A(), a, mut v)\n\
+                 bump(B(), v, mut w)\n\
+                 let _u = w\n\
+             }",
+            &[],
+        ),
+        (
+            "any-to-int union wakes deferred mut",
+            "interface Has<U> { type Item }\n\
+             struct B: Has<i64?> { type Item = i64 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let v = None\n\
+                 let mut w = \"wrong\"\n\
+                 bump(B(), v, mut w)\n\
+                 let m = 1\n\
+                 let _eq = (v == m)\n\
+                 let _u = w\n\
+             }",
+            &[(E170, "w")],
+        ),
+        (
+            "during-final any-to-int union wakes held argument",
+            "interface Has<U> { type Item }\n\
+             struct B: Has<i64?> { type Item = i64 }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend<X> Wrap<X>: Has<i64> { type Item = X? }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let m = 2\n\
+                 let mut v = None\n\
+                 take(B(), v, true)\n\
+                 bump(Wrap(_x: m), n, mut v)\n\
+             }",
+            &[(E32, "true")],
+        ),
+        (
+            "during-final any-to-int union wakes deferred mut",
+            "interface Has<U> { type Item }\n\
+             struct B: Has<i64?> { type Item = i64 }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend<X> Wrap<X>: Has<i64> { type Item = X? }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let m = 2\n\
+                 let mut v = None\n\
+                 let mut w = true\n\
+                 bump(B(), v, mut w)\n\
+                 bump(Wrap(_x: m), n, mut v)\n\
+                 let _u = w\n\
+             }",
+            &[(E170, "w")],
+        ),
+        (
+            "during-final any-to-int union respects third producer",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has<u8?> { type Item = bool }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend<X> Wrap<X>: Has<i64> { type Item = X? }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n1 = 1\n\
+                 let n2 = 2\n\
+                 let mut m = 3\n\
+                 let mut v = None\n\
+                 let mut w = true\n\
+                 bump(B(), v, mut w)\n\
+                 bump(Wrap(_x: m), n1, mut v)\n\
+                 bump(A(), n2, mut m)\n\
+                 let _u = w\n\
+             }",
+            &[],
+        ),
+        (
+            "mutual two-cycle breaks cleanly and reports both mismatches",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = string }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let mut a = 1\n\
+                 let mut b = 2\n\
+                 bump(A(), a, mut b)\n\
+                 bump(A(), b, mut a)\n\
+                 let _ua = a\n\
+                 let _ub = b\n\
+             }",
+            &[(E170, "b"), (E170, "a")],
+        ),
+        (
+            "failed producer retires and unblocks consumer",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = string }\n\
+             struct B: Has<i64> { type Item = bool }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut v = 2\n\
+                 let mut w = \"wrong\"\n\
+                 bump(B(), v, mut w)\n\
+                 bump(A(), n, mut v)\n\
+                 let _uv = v\n\
+                 let _uw = w\n\
+             }",
+            &[(E170, "w"), (E170, "v")],
+        ),
+    ];
+
+    for &(row, src, expected) in rows {
+        assert_eq!(error_texts(src), expected, "row `{row}`");
+    }
+}
+
+/// GIVEN deferred `mut` control cases that already pass or report correctly before the fix
+/// WHEN each control program is checked
+/// THEN every row keeps its unchanged diagnostics
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table holds every unchanged control row for deferred `mut` checks"
+)]
+fn deferred_mut_arg_controls_should_stay_unchanged() {
+    const E50: Code = Code::CannotInfer;
+    const E154: Code = Code::NotConform;
+
+    let rows: &[DeferredMutRow] = &[
+        (
+            "generic bump valid binding, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = i64 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = 1\n\
+                 bump(A(), n, mut v)\n\
+                 let _k: i64? = n\n\
+                 let _u = v\n\
+             }",
+            &[],
+        ),
+        (
+            "generic bump valid field place, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = i64 }\n\
+             class Boxed { mut c: i64 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let b = Boxed(c: 1)\n\
+                 bump(A(), n, mut b.c)\n\
+                 let _k: i64? = n\n\
+                 let _u = b.c\n\
+             }",
+            &[],
+        ),
+        (
+            "generic bump unsettled open local reports only E0050, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = i64 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = \"wrong\"\n\
+                 bump(A(), n, mut v)\n\
+                 let _u = v\n\
+             }",
+            &[(E50, "None")],
+        ),
+        (
+            "non-generic mut arg string mismatch, unchanged",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = string }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn takes_i64(mut x: i64?) { x = x }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 takes_i64(mut v)\n\
+                 let _k: A? = a\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "generic concrete mut param string mismatch, unchanged",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = string }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn takes_i64_gen<W>(_w: W, mut x: i64?) { x = x }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 takes_i64_gen(1, mut v)\n\
+                 let _k: A? = a\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "generic structural mut param string mismatch, unchanged",
+            "interface Has { type Item }\n\
+             struct Box<W> { _x: W }\n\
+             struct A: Has { type Item = string }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn take<W>(mut v: Box<W>?) { v = v }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 take(mut v)\n\
+                 let _k: A? = a\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "mut against context string mismatch, unchanged",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = string }\n\
+             struct Wrap<W> { _x: W }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn box_mut<W>(mut x: W) -> Wrap<W> { x = x; Wrap(_x: x) }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = get_item(a)\n\
+                 let _r: Wrap<i64?> = box_mut(mut v)\n\
+                 let _k: A? = a\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "pair of two open assocs valid, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64 }\n\
+             struct B: Has<i64?> { type Item = string }\n\
+             struct Pair<X, Y> { _x: X; _y: Y }\n\
+             fn bump<T1: Has<U1>, U1, T2: Has<U2>, U2>(_a: T1, _u1: U1, _b: T2, _u2: U2, mut p: Pair<T1.Item, T2.Item>) { p = p }\n\
+             fn main() {\n\
+                 let m = 1\n\
+                 let v = None\n\
+                 let mut p = Pair(_x: 1, _y: \"ok\")\n\
+                 bump(A(), m, B(), v, mut p)\n\
+                 let _k: i64? = v\n\
+                 let _u = p\n\
+             }",
+            &[],
+        ),
+        (
+            "pre-final held any-to-int union, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct B: Has<i64?> { type Item = i64 }\n\
+             fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\n\
+             fn main() {\n\
+                 let v = None\n\
+                 take(B(), v, true)\n\
+                 let m = 1\n\
+                 let _eq = (v == m)\n\
+             }",
+            &[(E32, "true")],
+        ),
+        (
+            "failed infer_mut_arg retry on array vs box, unchanged",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             struct Box<W> { _x: W }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn take<W>(mut v: Box<W>) { v = v }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let mut v = [get_item(a)]\n\
+                 take(mut v)\n\
+                 let _k: A? = a\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "mut_arg optional chain place rejected immediately, unchanged",
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64 }\n\
+             class Boxed<T> { mut f: T }\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+             fn takes_i64(mut x: i64?) { x = x }\n\
+             fn main() {\n\
+                 let a = None\n\
+                 let b = Some(Boxed(f: get_item(a)))\n\
+                 takes_i64(mut b?.f)\n\
+                 let _k: A? = a\n\
+             }",
+            &[(E170, "b?.f")],
+        ),
+        (
+            "non-conforming base reports only E0154, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A {}\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = \"wrong\"\n\
+                 bump(A(), n, mut v)\n\
+                 let _k: i64? = n\n\
+                 let _u = v\n\
+             }",
+            &[(E154, "A()")],
+        ),
+        (
+            "cyclic associated choice reports only E0030, unchanged",
+            "interface I { type A: I }\n\
+             struct Leaf: I { type A = W<Leaf> }\n\
+             struct W<T> { _x: T }\n\
+             extend<T: I> W<T>: I { type A = T.A.A }\n\
+             fn take<T: I>(_x: T, mut y: T.A) { y = y }\n\
+             fn main() {\n\
+                 let mut v = 1\n\
+                 take(W(_x: Leaf()), mut v)\n\
+                 let _u = v\n\
+             }",
+            &[(E30, "T.A.A")],
+        ),
+        (
+            "late-bound two-param box valid match, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct Box2<X, Y> { _x: X; _y: Y }\n\
+             struct A: Has<i64> { type Item = i64 }\n\
+             extend A: Has<u8> { type Item = bool }\n\
+             struct B: Has<i64> { type Item = Box2<i64, i64> }\n\
+             extend B: Has<u8> { type Item = Box2<bool, bool> }\n\
+             fn get_item<T: Has<U>, U>(_a: T, _u: U) -> T.Item? { None }\n\
+             fn take_box2<X, Y>(mut y1: X?, mut y2: Y?, mut x: Box2<X, Y>?) {\n\
+                 y1 = y1\n\
+                 y2 = y2\n\
+                 x = x\n\
+             }\n\
+             fn main() {\n\
+                 let m = 1\n\
+                 let k1 = 2\n\
+                 let k2 = 3\n\
+                 let mut v = get_item(B(), m)\n\
+                 let mut w1 = None\n\
+                 let mut w2 = None\n\
+                 take_box2(mut w1, mut w2, mut v)\n\
+                 w1 = get_item(A(), k1)\n\
+                 w2 = get_item(A(), k2)\n\
+                 let _uv = v\n\
+                 let _u1 = w1\n\
+                 let _u2 = w2\n\
+             }",
+            &[],
+        ),
+        (
+            "single late-bound one-arg assoc mismatch, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct Box<X> { _x: X }\n\
+             struct A: Has<i64> { type Item = string }\n\
+             extend A: Has<u8> { type Item = bool }\n\
+             struct B: Has<i64> { type Item = Box<i64> }\n\
+             extend B: Has<u8> { type Item = Box<bool> }\n\
+             fn get_item<T: Has<U>, U>(_a: T, _u: U) -> T.Item? { None }\n\
+             fn take_box<X>(mut y: X?, mut x: Box<X>?) { y = y; x = x }\n\
+             fn main() {\n\
+                 let m = 1\n\
+                 let k = 2\n\
+                 let mut v = get_item(B(), m)\n\
+                 let mut w = None\n\
+                 take_box(mut w, mut v)\n\
+                 w = get_item(A(), k)\n\
+                 let _uv = v\n\
+                 let _uw = w\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "two-arg assoc producer before consumer forward order, unchanged",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has2<u8, i64> { type Item = bool }\n\
+             fn bump1<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump2<T: Has2<U, V>, U, V>(_a: T, _b: U, _c: V, mut d: T.Item) { d = d }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut m = 2\n\
+                 let mut w = true\n\
+                 bump1(A(), n, mut m)\n\
+                 bump2(B(), m, n, mut w)\n\
+                 let _uw = w\n\
+                 let _um = m\n\
+             }",
+            &[],
+        ),
+        (
+            "two assocs producer before consumer forward order, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<u8> { type Item = bool }\n\
+             struct B: Has<i64> { type Item = string }\n\
+             struct C: Has<i64> { type Item = u8 }\n\
+             struct Pair<X, Y> { _x: X; _y: Y }\n\
+             fn bump1<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump_pair<T1: Has<U1>, U1, T2: Has<U2>, U2>(\n\
+                 _a: T1, _u1: U1, _b: T2, _u2: U2, mut p: Pair<T1.Item, T2.Item>\n\
+             ) { p = p }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut m = 2\n\
+                 let mut p = Pair(_x: true, _y: \"ok\")\n\
+                 bump1(C(), n, mut m)\n\
+                 bump_pair(A(), m, B(), n, mut p)\n\
+                 let _up = p\n\
+                 let _um = m\n\
+             }",
+            &[],
+        ),
+        (
+            "concrete-head wrap base forward order, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend Wrap<i64>: Has<u8> { type Item = bool }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let x = 1\n\
+                 let mut m = 2\n\
+                 let mut w = true\n\
+                 bump(A(), x, mut m)\n\
+                 bump(Wrap(_x: x), m, mut w)\n\
+                 let _uw = w\n\
+                 let _um = m\n\
+             }",
+            &[],
+        ),
+        (
+            "late-bound assoc producer before consumer forward order, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct Box<X> { _x: X }\n\
+             struct A: Has<u8> { type Item = bool }\n\
+             extend A: Has<i64> { type Item = string }\n\
+             struct B: Has<i64> { type Item = Box<bool> }\n\
+             struct MakeU8: Has<i64> { type Item = u8 }\n\
+             fn get_item<T: Has<U>, U>(_a: T, _u: U) -> T.Item? { None }\n\
+             fn take_box<X>(mut y: X?, mut x: Box<X>?) { y = y; x = x }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let m = 2\n\
+                 let mut k = 3\n\
+                 let mut v = get_item(B(), m)\n\
+                 let mut w = None\n\
+                 bump(MakeU8(), n, mut k)\n\
+                 take_box(mut w, mut v)\n\
+                 w = get_item(A(), k)\n\
+                 let _uv = v\n\
+                 let _uw = w\n\
+                 let _uk = k\n\
+             }",
+            &[],
+        ),
+        (
+            "wrap with open optional payload settled by mut target, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend<X> Wrap<X>: Has<i64> { type Item = X }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let x = None\n\
+                 let m = 1\n\
+                 let mut w: u8? = None\n\
+                 bump(Wrap(_x: x), m, mut w)\n\
+                 let _uw = w\n\
+             }",
+            &[],
+        ),
+        (
+            "wrap with open optional payload mismatches string target, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend<X> Wrap<X>: Has<i64> { type Item = X }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let x = None\n\
+                 let m = 1\n\
+                 let mut w: string = \"bad\"\n\
+                 bump(Wrap(_x: x), m, mut w)\n\
+                 let _uw = w\n\
+             }",
+            &[(E170, "w")],
+        ),
+        (
+            "three-root re-promotion with mixed mut and held producers, unchanged",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<u8> { type Item = bool }\n\
+             struct B: Has<u8> { type Item = string }\n\
+             struct C: Has<u8> { type Item = i64 }\n\
+             struct MakeU8: Has<i64> { type Item = u8 }\n\
+             struct Tri<X, Y, Z> { _x: X; _y: Y; _z: Z }\n\
+             fn bump1<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn take1<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\n\
+             fn bump_tri<T1: Has<U1>, U1, T2: Has<U2>, U2, T3: Has<U3>, U3>(\n\
+                 _a: T1, _u1: U1, _b: T2, _u2: U2, _c: T3, _u3: U3,\n\
+                 mut t: Tri<T1.Item, T2.Item, T3.Item>\n\
+             ) { t = t }\n\
+             fn main() {\n\
+                 let n1 = 1\n\
+                 let n2 = 2\n\
+                 let n3 = 3\n\
+                 let mut m1 = 4\n\
+                 let mut m2 = 5\n\
+                 let m3 = 6\n\
+                 let mut t = Tri(_x: true, _y: \"ok\", _z: 0)\n\
+                 bump_tri(A(), m1, B(), m2, C(), m3, mut t)\n\
+                 bump1(MakeU8(), n1, mut m1)\n\
+                 bump1(MakeU8(), n2, mut m2)\n\
+                 take1(MakeU8(), n3, m3)\n\
+                 let _ut = t\n\
+                 let _u1 = m1\n\
+                 let _u2 = m2\n\
+                 let _u3 = m3\n\
+             }",
+            &[],
+        ),
+        (
+            "held two-arg assoc cycle with producer first, unchanged",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has2<u8, i64> { type Item = i64 }\n\
+             fn take2<T: Has2<U, V>, U, V>(_a: T, _u: U, _v: V, _c: T.Item) {}\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let mut m = 1\n\
+                 let n = 2\n\
+                 let v = 3\n\
+                 bump(A(), v, mut m)\n\
+                 take2(B(), m, n, v)\n\
+                 let _um = m\n\
+             }",
+            &[],
+        ),
+    ];
+
+    for &(row, src, expected) in rows {
+        assert_eq!(error_texts(src), expected, "row `{row}`");
+    }
+}
+
+/// GIVEN a 600-link reverse chain of deferred `mut` calls ending in a type mismatch
+/// WHEN checked on a thread with a 512 KiB stack
+/// THEN iterative waiting drains without stack overflow and reports only E0170 at `last`
+#[test]
+fn deferred_mut_reverse_chain_should_not_overflow_small_stack() {
+    use std::fmt::Write;
+
+    let n = 600usize;
+    let mut src = String::from(
+        "interface Has<U> { type Item }\n\
+         struct Step: Has<i64?> { type Item = i64? }\n\
+         struct End: Has<i64?> { type Item = i64 }\n\
+         fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+         fn main() {\n",
+    );
+    for i in 0..=n {
+        let _ = writeln!(src, "    let mut v{i} = None");
+    }
+    src.push_str("    let mut last = \"wrong\"\n");
+    let _ = writeln!(src, "    bump(End(), v{n}, mut last)");
+    for i in (0..n).rev() {
+        let _ = writeln!(src, "    bump(Step(), v{i}, mut v{})", i + 1);
+    }
+    src.push_str("    let _k: i64? = v0\n    let _u = last\n}\n");
+
+    let handle = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || error_texts(&src) == vec![(E170, "last")])
+        .expect("a 512 KiB test thread should spawn");
+    let ok = handle
+        .join()
+        .expect("the 512 KiB thread should not overflow");
+    assert!(ok, "expected only E0170 at `last`");
+}
+
+/// GIVEN deferred `mut` edge shapes (nested associated bases, open `Int` bases, final root
+///   unions, dropped held arguments, optional-promotion mismatches, and pre-failed checks)
+/// WHEN each program is checked
+/// THEN each edge shape reports its expected diagnostics cleanly
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers the six targeted deferred `mut` edge cases"
+)]
+fn deferred_mut_arg_edge_cases_should_handle_nested_bases_unions_drops_and_promotions() {
+    const E154: Code = Code::NotConform;
+
+    let rows: &[DeferredMutRow] = &[
+        (
+            "nested assoc base in deferred mut",
+            "interface Out { type Final }\n\
+             interface Mid<U> { type Next: Out }\n\
+             struct Leaf: Out { type Final = i64 }\n\
+             struct A: Mid<i64?> { type Next = Leaf }\n\
+             fn bump<T: Mid<U>, U>(_a: T, _b: U, mut c: T.Next.Final) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = \"wrong\"\n\
+                 bump(A(), n, mut v)\n\
+                 let _k: i64? = n\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "open int in assoc base without interface args in deferred mut",
+            "interface Has { type Item }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend Wrap<i64>: Has { type Item = string }\n\
+             fn bump<T: Has>(_a: T, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut v = true\n\
+                 bump(Wrap(_x: n), mut v)\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "final union merges active producer count and consumer waiters",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has<u8> { type Item = bool }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend<X> Wrap<X>: Has<i64> { type Item = X }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n1 = 1\n\
+                 let n2 = 2\n\
+                 let m1 = 3\n\
+                 let m1b = 4\n\
+                 let _eq = (m1 == m1b)\n\
+                 let mut m2 = 5\n\
+                 let mut w = true\n\
+                 bump(B(), m2, mut w)\n\
+                 bump(Wrap(_x: m1), n1, mut m2)\n\
+                 bump(A(), n2, mut m2)\n\
+                 let _u = w\n\
+             }",
+            &[],
+        ),
+        (
+            "held argument drops when deferred mut binds non-conforming base",
+            "interface Has<U> { type Item }\n\
+             struct Bad {}\n\
+             struct Maker: Has<i64> { type Item = Bad? }\n\
+             interface Want { type Out }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn take<T: Want>(_a: T?, _c: T.Out) {}\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut b = None\n\
+                 take(b, 1)\n\
+                 bump(Maker(), n, mut b)\n\
+             }",
+            &[(E154, "take(b, 1)")],
+        ),
+        (
+            "deferred mut reports optional promotion mismatch",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64?> { type Item = i64? }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = None\n\
+                 let mut v = 1\n\
+                 bump(A(), n, mut v)\n\
+                 let _k: i64? = n\n\
+                 let _u = v\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "step two check delegates directly when other operand fails normalization",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64 }\n\
+             struct MakeU8: Has<i64> { type Item = u8 }\n\
+             interface Want { type Out }\n\
+             struct Box<X> { _x: X }\n\
+             extend Box<i64>: Want { type Out = i64 }\n\
+             fn get_out<T: Want>(_a: T) -> T.Out? { None }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump_opt<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item?) { c = c }\n\
+             fn main() {\n\
+                 let n1 = 1\n\
+                 let n2 = 2\n\
+                 let mut b = 3\n\
+                 let mut v = get_out(Box(_x: b))\n\
+                 bump(MakeU8(), n2, mut b)\n\
+                 bump_opt(A(), n1, mut v)\n\
+                 let _u = v\n\
+             }",
+            &[(E154, "get_out(Box(_x: b))")],
+        ),
+    ];
+
+    for &(row, src, expected) in rows {
+        assert_eq!(error_texts(src), expected, "row `{row}`");
+    }
+}
+
+/// GIVEN deferred `mut` arguments with late-bound associated types and multi-root producers
+/// WHEN final settlement orders producers, unions, and re-watches
+/// THEN mismatches report E0170 and valid programs pass without error
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers all final-scheduler producer and late-watch regressions"
+)]
+fn deferred_mut_final_scheduler_should_keep_producers_and_late_watches() {
+    let rows: &[DeferredMutRow] = &[
+        (
+            "late-bound two-param box reports mismatch instead of orphaning",
+            "interface Has<U> { type Item }\n\
+             struct Box2<X, Y> { _x: X; _y: Y }\n\
+             struct A: Has<i64> { type Item = string }\n\
+             extend A: Has<u8> { type Item = bool }\n\
+             struct B: Has<i64> { type Item = Box2<i64, i64> }\n\
+             extend B: Has<u8> { type Item = Box2<bool, bool> }\n\
+             fn get_item<T: Has<U>, U>(_a: T, _u: U) -> T.Item? { None }\n\
+             fn take_box2<X, Y>(mut y1: X?, mut y2: Y?, mut x: Box2<X, Y>?) {\n\
+                 y1 = y1\n\
+                 y2 = y2\n\
+                 x = x\n\
+             }\n\
+             fn main() {\n\
+                 let m = 1\n\
+                 let k1 = 2\n\
+                 let k2 = 3\n\
+                 let mut v = get_item(B(), m)\n\
+                 let mut w1 = None\n\
+                 let mut w2 = None\n\
+                 take_box2(mut w1, mut w2, mut v)\n\
+                 w1 = get_item(A(), k1)\n\
+                 w2 = get_item(A(), k2)\n\
+                 let _uv = v\n\
+                 let _u1 = w1\n\
+                 let _u2 = w2\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "single late-bound two-arg assoc reports mismatch instead of orphaning",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct Box<X> { _x: X }\n\
+             struct A: Has2<i64, i64> { type Item = string }\n\
+             extend A: Has2<u8, u8> { type Item = bool }\n\
+             struct B: Has<i64> { type Item = Box<i64> }\n\
+             extend B: Has<u8> { type Item = Box<bool> }\n\
+             fn get_item<T: Has<U>, U>(_a: T, _u: U) -> T.Item? { None }\n\
+             fn get_item2<T: Has2<U, V>, U, V>(_a: T, _u: U, _v: V) -> T.Item? { None }\n\
+             fn take_box<X>(mut y: X?, mut x: Box<X>?) { y = y; x = x }\n\
+             fn main() {\n\
+                 let m = 1\n\
+                 let k1 = 2\n\
+                 let k2 = 3\n\
+                 let mut v = get_item(B(), m)\n\
+                 let mut w = None\n\
+                 take_box(mut w, mut v)\n\
+                 w = get_item2(A(), k1, k2)\n\
+                 let _uv = v\n\
+                 let _uw = w\n\
+             }",
+            &[(E170, "v")],
+        ),
+        (
+            "two-input producer retains ownership across second watch consumer first",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct B: Has2<i64, i64> { type Item = u8 }\n\
+             struct D: Has<u8> { type Item = bool }\n\
+             extend D: Has<i64> { type Item = string }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump2<T: Has2<U, V>, U, V>(_a: T, _b: U, _c: V, mut d: T.Item) { d = d }\n\
+             fn main() {\n\
+                 let x = 1\n\
+                 let y = 2\n\
+                 let mut z = 3\n\
+                 let mut w = true\n\
+                 bump(D(), z, mut w)\n\
+                 bump2(B(), x, y, mut z)\n\
+                 let _uw = w\n\
+             }",
+            &[],
+        ),
+        (
+            "two-input producer retains ownership across second watch producer first",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct B: Has2<i64, i64> { type Item = u8 }\n\
+             struct D: Has<u8> { type Item = bool }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump2<T: Has2<U, V>, U, V>(_a: T, _b: U, _c: V, mut d: T.Item) { d = d }\n\
+             fn main() {\n\
+                 let x = 1\n\
+                 let y = 2\n\
+                 let mut z = 3\n\
+                 let mut w = true\n\
+                 bump2(B(), x, y, mut z)\n\
+                 bump(D(), z, mut w)\n\
+                 let _uw = w\n\
+             }",
+            &[],
+        ),
+        (
+            "three-input producer retains ownership across two re-watches",
+            "interface Has<U> { type Item }\n\
+             interface Has3<U, V, W> { type Item }\n\
+             struct B: Has3<i64, i64, i64> { type Item = u8 }\n\
+             struct D: Has<u8> { type Item = bool }\n\
+             extend D: Has<i64> { type Item = string }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump3<T: Has3<U, V, W>, U, V, W>(_a: T, _b: U, _c: V, _d: W, mut e: T.Item) { e = e }\n\
+             fn main() {\n\
+                 let x = 1\n\
+                 let y = 2\n\
+                 let k = 3\n\
+                 let mut z = 4\n\
+                 let mut w = true\n\
+                 bump(D(), z, mut w)\n\
+                 bump3(B(), x, y, k, mut z)\n\
+                 let _uw = w\n\
+             }",
+            &[],
+        ),
+        (
+            "any output producer transfers count when unioning with integer root",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8? }\n\
+             struct B: Has<u8?> { type Item = bool }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend<X> Wrap<X>: Has<i64> { type Item = X? }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\n\
+             fn main() {\n\
+                 let n1 = 1\n\
+                 let n2 = 2\n\
+                 let m = 3\n\
+                 let mut v = None\n\
+                 let mut w = true\n\
+                 bump(B(), v, mut w)\n\
+                 bump(Wrap(_x: m), n1, mut v)\n\
+                 take(A(), n2, v)\n\
+                 let _uw = w\n\
+             }",
+            &[],
+        ),
+        (
+            "merge union re-blocks already ready check when held producer arrives",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = u8? }\n\
+             struct B: Has<u8> { type Item = bool }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend<X> Wrap<X>: Has<i64> { type Item = X? }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\n\
+             fn main() {\n\
+                 let n1 = 1\n\
+                 let n2 = 2\n\
+                 let m = 3\n\
+                 let mut v = None\n\
+                 let mut w = true\n\
+                 bump(Wrap(_x: m), n1, mut v)\n\
+                 bump(B(), m, mut w)\n\
+                 take(A(), n2, v)\n\
+                 let _uw = w\n\
+             }",
+            &[],
+        ),
+        (
+            "two-arg assoc reversed order blocks on unwatched second arg",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has2<u8, i64> { type Item = bool }\n\
+             fn bump1<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump2<T: Has2<U, V>, U, V>(_a: T, _b: U, _c: V, mut d: T.Item) { d = d }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut m = 2\n\
+                 let mut w = true\n\
+                 bump2(B(), m, n, mut w)\n\
+                 bump1(A(), n, mut m)\n\
+                 let _uw = w\n\
+                 let _um = m\n\
+             }",
+            &[],
+        ),
+        (
+            "two assocs reversed order blocks on unwatched second assoc",
+            "interface Has<U> { type Item }\n\
+             struct A: Has<u8> { type Item = bool }\n\
+             struct B: Has<i64> { type Item = string }\n\
+             struct C: Has<i64> { type Item = u8 }\n\
+             struct Pair<X, Y> { _x: X; _y: Y }\n\
+             fn bump1<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump_pair<T1: Has<U1>, U1, T2: Has<U2>, U2>(\n\
+                 _a: T1, _u1: U1, _b: T2, _u2: U2, mut p: Pair<T1.Item, T2.Item>\n\
+             ) { p = p }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let mut m = 2\n\
+                 let mut p = Pair(_x: true, _y: \"ok\")\n\
+                 bump_pair(A(), m, B(), n, mut p)\n\
+                 bump1(C(), n, mut m)\n\
+                 let _up = p\n\
+                 let _um = m\n\
+             }",
+            &[],
+        ),
+        (
+            "concrete-head wrap base reversed order does not misclassify input",
+            "interface Has<U> { type Item }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend Wrap<i64>: Has<u8> { type Item = bool }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let x = 1\n\
+                 let mut m = 2\n\
+                 let mut w = true\n\
+                 bump(Wrap(_x: x), m, mut w)\n\
+                 bump(A(), x, mut m)\n\
+                 let _uw = w\n\
+                 let _um = m\n\
+             }",
+            &[],
+        ),
+        (
+            "late-bound assoc reversed order waits for its integer producer",
+            "interface Has<U> { type Item }\n\
+             struct Box<X> { _x: X }\n\
+             struct A: Has<u8> { type Item = bool }\n\
+             extend A: Has<i64> { type Item = string }\n\
+             struct B: Has<i64> { type Item = Box<bool> }\n\
+             struct MakeU8: Has<i64> { type Item = u8 }\n\
+             fn get_item<T: Has<U>, U>(_a: T, _u: U) -> T.Item? { None }\n\
+             fn take_box<X>(mut y: X?, mut x: Box<X>?) { y = y; x = x }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let n = 1\n\
+                 let m = 2\n\
+                 let mut k = 3\n\
+                 let mut v = get_item(B(), m)\n\
+                 let mut w = None\n\
+                 take_box(mut w, mut v)\n\
+                 w = get_item(A(), k)\n\
+                 bump(MakeU8(), n, mut k)\n\
+                 let _uv = v\n\
+                 let _uw = w\n\
+                 let _uk = k\n\
+             }",
+            &[],
+        ),
+        (
+            "held two-arg assoc cycle suspends instead of retiring permanently",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct A: Has<i64> { type Item = u8 }\n\
+             struct B: Has2<u8, i64> { type Item = i64 }\n\
+             fn take2<T: Has2<U, V>, U, V>(_a: T, _u: U, _v: V, _c: T.Item) {}\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn main() {\n\
+                 let mut m = 1\n\
+                 let n = 2\n\
+                 let v = 3\n\
+                 take2(B(), m, n, v)\n\
+                 bump(A(), v, mut m)\n\
+                 let _um = m\n\
+             }",
+            &[],
+        ),
+        (
+            "multi-root check re-blocks after union on unblocked root before first producer retires",
+            "interface Has<U> { type Item }\n\
+             interface Has2<U, V> { type Item }\n\
+             struct Wrap<X> { _x: X }\n\
+             extend<X> Wrap<X>: Has<i64> { type Item = X? }\n\
+             struct MakeU8Opt: Has<i64> { type Item = u8? }\n\
+             struct MakeI64: Has<i64> { type Item = i64 }\n\
+             struct C: Has2<u8, i64> { type Item = bool }\n\
+             extend C: Has2<i64, i64> { type Item = string }\n\
+             fn bump<T: Has<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n\
+             fn bump2<T: Has2<U, V>, U, V>(_a: T, _b: U, _c: V, mut d: T.Item) { d = d }\n\
+             fn take<T: Has<U>, U>(_a: T, _b: U, _c: T.Item) {}\n\
+             fn main() {\n\
+                 let n0 = 1\n\
+                 let n1 = 2\n\
+                 let n2 = 3\n\
+                 let mut r1 = 5\n\
+                 let r2 = 6\n\
+                 let mut v = None\n\
+                 let mut w = true\n\
+                 bump2(C(), r2, r1, mut w)\n\
+                 bump(Wrap(_x: r2), n1, mut v)\n\
+                 bump(MakeI64(), n0, mut r1)\n\
+                 take(MakeU8Opt(), n2, v)\n\
+                 let _uw = w\n\
+                 let _ur1 = r1\n\
+             }",
+            &[],
+        ),
+    ];
+
+    for &(row, src, expected) in rows {
+        assert_eq!(error_texts(src), expected, "row `{row}`");
+    }
+}
+
+/// GIVEN `?.` chain `mut` arguments in generic calls with failed bounds, conflicting open locals,
+///   or a non-first parameter position
+/// WHEN `mut_final` finishes checking the call
+/// THEN it reports E0170 with the chain's read type, parameter position, and `ChainLabel`
+#[test]
+fn chain_mut_arg_should_report_mut_type_in_generic_calls() {
+    use crate::diagnostic::{ChainForm, ChainLabel, DiagnosticKind};
+
+    let failed_bound = "interface Has { type Item }\n\
+        struct Box { v: i64 }\n\
+        fn take_mut<T: Has>(mut x: T) { x = x }\n\
+        fn main() {\n\
+            let mut b: Box? = Some(Box(v: 1))\n\
+            take_mut(mut b?.v)\n\
+            let _ub = b\n\
+        }\n";
+    assert_eq!(
+        error_texts(failed_bound),
+        [(Code::NotConform, "b?.v"), (Code::MutArgumentType, "b?.v"),],
+        "failed bound should still report E0170 on chain"
+    );
+
+    let open_conflict = "interface Has { type Item }\n\
+        struct A: Has { type Item = string }\n\
+        struct Box<X> { v: X }\n\
+        fn take_mut<T: Has>(_a: T, mut x: T.Item) { x = x }\n\
+        fn main() {\n\
+            let x = None\n\
+            let mut b = Some(Box(v: x))\n\
+            let _k: i64? = x\n\
+            take_mut(A(), mut b?.v)\n\
+            let _ub = b\n\
+        }\n";
+    assert_eq!(
+        error_texts(open_conflict),
+        [(Code::MutArgumentType, "b?.v")],
+        "chain should report E0170 rather than use-conflict E0032"
+    );
+
+    let positioned = "struct Box { v: i64 }\n\
+        fn take_mut<T>(_a: i64, _b: i64, mut x: T) { x = x }\n\
+        fn main() {\n\
+            let mut b: Box? = Some(Box(v: 1))\n\
+            take_mut(1, 2, mut b?.v)\n\
+            let _ub = b\n\
+        }\n";
+    let d = only(positioned, Code::MutArgumentType);
+    let arg_at = positioned
+        .find("b?.v")
+        .expect("test source should hold b?.v");
+    let decl_at = positioned
+        .find("x: T")
+        .expect("test source should hold x: T");
+    let expected: Diagnostic = DiagnosticKind::MutArgumentType {
+        at: Span::new(arg_at, arg_at + 4),
+        arg: String::from("b?.v"),
+        name: Some(String::from("x")),
+        position: 3,
+        callee: String::from("take_mut"),
+        found: String::from("i64?"),
+        want: String::from("i64"),
+        declared: Some(Span::new(decl_at, decl_at + 1)),
+        declared_as: String::from("T"),
+        promotes: false,
+        chain: Some(ChainForm {
+            shown: Some(String::from("b?.v")),
+            label: ChainLabel::WriteType,
+            help: None,
+        }),
+    }
+    .into();
+    assert_eq!(d, expected);
+}
+
+/// GIVEN deferred `mut` arguments at parameter 3 whose settled types mismatch in four forms
+/// WHEN `report_mut_arg` emits E0170
+/// THEN it preserves the 1-based position, declared span, and `promotes` flag for each form
+#[test]
+fn deferred_mut_arg_should_report_position_declared_span_and_promotion() {
+    use crate::diagnostic::DiagnosticKind;
+
+    let prelude = "interface HasU<U> { type Item }\n\
+        struct PlainHas: HasU<i64?> { type Item = i64 }\n\
+        struct OptHas: HasU<i64?> { type Item = i64? }\n\
+        fn bump<T: HasU<U>, U>(_a: T, _b: U, mut c: T.Item) { c = c }\n";
+    let cases = [
+        (
+            "promotes_i64_to_opt_i64",
+            "OptHas",
+            "let mut v: i64 = 1",
+            "i64",
+            "i64?",
+            true,
+        ),
+        (
+            "non_opt_string_to_opt_i64_does_not_promote",
+            "OptHas",
+            "let mut v = \"wrong\"",
+            "string",
+            "i64?",
+            false,
+        ),
+        (
+            "non_opt_string_to_plain_i64_does_not_promote",
+            "PlainHas",
+            "let mut v = \"wrong\"",
+            "string",
+            "i64",
+            false,
+        ),
+        (
+            "opt_string_to_opt_i64_does_not_promote",
+            "OptHas",
+            "let mut v: string? = None",
+            "string?",
+            "i64?",
+            false,
+        ),
+    ];
+
+    for (row, host, init, found, want, promotes) in cases {
+        let src = format!(
+            "{prelude}fn main() {{\n    let n = None\n    {init}\n    bump({host}(), n, mut v)\n    let _kn: i64? = n\n    let _uv = v\n}}\n"
+        );
+        let d = only(&src, Code::MutArgumentType);
+        let arg_at = src.find("mut v)").expect("test source should hold mut v") + 4;
+        let decl_at = src
+            .find("c: T.Item")
+            .expect("test source should hold c: T.Item");
+        let expected: Diagnostic = DiagnosticKind::MutArgumentType {
+            at: Span::new(arg_at, arg_at + 1),
+            arg: String::from("v"),
+            name: Some(String::from("c")),
+            position: 3,
+            callee: String::from("bump"),
+            found: String::from(found),
+            want: String::from(want),
+            declared: Some(Span::new(decl_at, decl_at + 1)),
+            declared_as: String::from("T.Item"),
+            promotes,
+            chain: None,
+        }
+        .into();
+        assert_eq!(d, expected, "row `{row}`");
+    }
+}
+
+/// GIVEN a plain `mut` local whose open type was settled to `i64?` by an earlier use
+/// WHEN a generic call passes it to a `T.Item` parameter that resolves to `string?`
+/// THEN `mut_final` reports a use-conflict E0032 rather than E0170
+#[test]
+fn plain_mut_arg_with_conflicting_open_local_should_report_uses_disagree() {
+    let src = "interface Has { type Item }\n\
+        struct A: Has { type Item = string? }\n\
+        fn take_mut<T: Has>(_a: T, mut x: T.Item) { x = x }\n\
+        fn main() {\n\
+            let mut x = None\n\
+            let _a: i64? = x\n\
+            take_mut(A(), mut x)\n\
+            let _ux = x\n\
+        }\n";
+    assert_eq!(error_texts(src), [(Code::Mismatch, "x")]);
+}
+
+/// GIVEN a generic `mut v: W?` or `mut v: W??` parameter called with a non-optional open `Assoc`
+/// WHEN the open base settles to an optional or non-optional associated type
+/// THEN matching optional types compile clean and a plain type reports E0170
+#[test]
+fn generic_mut_optional_param_should_defer_non_optional_open_assoc() {
+    let head = "interface Has { type Item }\n\
+        struct OptA: Has { type Item = i64? }\n\
+        struct PlainA: Has { type Item = i64 }\n\
+        fn get_raw<T: Has>(_a: T?) -> T.Item { panic(\"unused\") }\n\
+        fn get_opt<T: Has>(_a: T?) -> T.Item? { None }\n\
+        fn takes_opt<W>(mut v: W?) { v = v }\n\
+        fn takes_opt2<W>(mut v: W??) { v = v }\n";
+    let cases = [
+        (
+            "opt_param_defers_raw_open_assoc_valid",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let a = None\n\
+                 \x20   let mut v = get_raw(a)\n\
+                 \x20   takes_opt(mut v)\n\
+                 \x20   let _k: OptA? = a\n\
+                 \x20   let _u = v\n\
+                 }}\n"
+            ),
+            vec![],
+        ),
+        (
+            "double_opt_param_defers_opt_open_assoc_valid",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let a = None\n\
+                 \x20   let mut v = get_opt(a)\n\
+                 \x20   takes_opt2(mut v)\n\
+                 \x20   let _k: OptA? = a\n\
+                 \x20   let _u = v\n\
+                 }}\n"
+            ),
+            vec![],
+        ),
+        (
+            "opt_param_rejects_plain_settled_assoc, unchanged",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let a = None\n\
+                 \x20   let mut v = get_raw(a)\n\
+                 \x20   takes_opt(mut v)\n\
+                 \x20   let _k: PlainA? = a\n\
+                 \x20   let _u = v\n\
+                 }}\n"
+            ),
+            vec![(Code::MutArgumentType, "v")],
+        ),
+    ];
+    for (row, src, expected) in cases {
+        assert_eq!(error_texts(&src), expected, "row `{row}`");
+    }
+}
+
+/// GIVEN `same_pair<W>(mut p: Pair<W, W>) -> W` called with two open-`Assoc` fields
+/// WHEN both bases settle to matching, mismatching, or partially unsettled types
+/// THEN matching compiles unannotated, mismatching reports E0170, and unsettled avoids E0050 on `W`
+#[test]
+fn same_pair_mut_arg_should_reattach_open_assoc_for_unbound_param() {
+    let head = "interface Has { type Item }\n\
+        struct A: Has { type Item = i64 }\n\
+        struct B: Has { type Item = string }\n\
+        struct Pair<X, Y> { _x: X; _y: Y }\n\
+        fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+        fn same_pair<W>(mut p: Pair<W, W>) -> W { p = p; p._x }\n";
+    let cases = [
+        (
+            "matching_bases_infer_w_without_annotation",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let a = None\n\
+                 \x20   let b = None\n\
+                 \x20   let mut p = Pair(_x: get_item(a), _y: get_item(b))\n\
+                 \x20   let r = same_pair(mut p)\n\
+                 \x20   let _ka: A? = a\n\
+                 \x20   let _kb: A? = b\n\
+                 \x20   let _ur = r\n\
+                 \x20   let _up = p\n\
+                 }}\n"
+            ),
+            vec![],
+        ),
+        (
+            "mismatching_bases_report_e0170",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let a = None\n\
+                 \x20   let b = None\n\
+                 \x20   let mut p = Pair(_x: get_item(a), _y: get_item(b))\n\
+                 \x20   let r = same_pair(mut p)\n\
+                 \x20   let _ka: A? = a\n\
+                 \x20   let _kb: B? = b\n\
+                 \x20   let _ur = r\n\
+                 \x20   let _up = p\n\
+                 }}\n"
+            ),
+            vec![(Code::MutArgumentType, "p")],
+        ),
+        (
+            "unsettled_first_base_reports_only_pair_e0050",
+            format!(
+                "{head}fn main() {{\n\
+                 \x20   let a = None\n\
+                 \x20   let b = None\n\
+                 \x20   let mut p = Pair(_x: get_item(a), _y: get_item(b))\n\
+                 \x20   let r = same_pair(mut p)\n\
+                 \x20   let _kb: A? = b\n\
+                 \x20   let _ur = r\n\
+                 \x20   let _up = p\n\
+                 }}\n"
+            ),
+            vec![(Code::CannotInfer, "Pair")],
+        ),
+    ];
+    for (row, src, expected) in cases {
+        assert_eq!(error_texts(&src), expected, "row `{row}`");
+    }
+}

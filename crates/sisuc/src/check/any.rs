@@ -505,6 +505,9 @@ impl Checker<'_> {
             }
             _ => (to, false),
         };
+        if target.holds_assoc_wild() {
+            return None;
+        }
         let TypeKind::Any(interface, args) = target.kind() else {
             return None;
         };
