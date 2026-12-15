@@ -79,8 +79,9 @@ check/infer.rs	<sisuc::check::Checker>::normalize_place_against_all
 check/infer.rs	<sisuc::check::Checker>::normalize_place_against_all_memo
 check/infer.rs	<sisuc::check::Checker>::normalize_place_for_expr
 check/infer.rs	<sisuc::check::Checker>::normalize_place_pair
+check/infer.rs	<sisuc::check::infer::GenericPatTrie>::insert
+check/infer.rs	<sisuc::check::infer::GenericPatTrie>::query
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::cmp::PartialEq>::eq
-check/infer.rs	<sisuc::check::infer::KahnRootKey as core::hash::Hash>::hash
 check/infer.rs	<sisuc::check::infer::PendingWatches>::advance_after_settled
 check/infer.rs	<sisuc::check::infer::Table>::assoc_and_outside_roots
 check/infer.rs	<sisuc::check::infer::Table>::collect_open_assocs_in
@@ -89,7 +90,7 @@ check/infer.rs	<sisuc::check::infer::Table>::find_root
 check/infer.rs	<sisuc::check::infer::Table>::held_watched_and_outside
 check/infer.rs	<sisuc::check::infer::Table>::match_defaulting_type
 check/infer.rs	<sisuc::check::infer::Table>::matches_defaulting
-check/infer.rs	<sisuc::check::infer::Table>::normalize_open_defaulting
+check/infer.rs	<sisuc::check::infer::Table>::normalize_open_defaulting_with
 check/infer.rs	<sisuc::check::infer::Table>::obligation_info
 check/infer.rs	<sisuc::check::infer::Table>::open_all_assocs_in
 check/infer.rs	<sisuc::check::infer::Table>::open_assoc_walk
@@ -103,6 +104,7 @@ check/infer.rs	<sisuc::check::infer::Table>::take_final_unions
 check/infer.rs	<sisuc::check::infer::Table>::take_int_woken
 check/infer.rs	<sisuc::check::infer::Table>::walk_assoc_roots
 check/join.rs	<sisuc::check::Checker>::drain_final_events
+check/join.rs	<sisuc::check::Checker>::drain_final_unions
 check/join.rs	<sisuc::check::Checker>::register_held_producer
 check/join.rs	<sisuc::check::Checker>::settle_held_slot
 check/join.rs	<sisuc::check::Checker>::settle_one_held_final
