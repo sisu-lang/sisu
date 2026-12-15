@@ -1,9 +1,10 @@
-"""Report the uncovered regions and missed branches that a change touches.
+"""Report uncovered regions and missed branches for a diff or the whole codebase.
 
-The script turns a cargo-llvm-cov export, its LCOV file and a git diff into the report.
-The branch list appears only when the export holds branch data (a `--branch` run).
+The script turns a cargo-llvm-cov export and its LCOV file into a diff report or a `--gaps`
+branch ranking against workflow gates. The diff branch list appears only for a `--branch` run.
 
-Usage: python3 coverage_report.py COVERAGE.json LCOV.info CHANGES.diff
+Diff mode: `python3 coverage_report.py COVERAGE.json LCOV.info CHANGES.diff`.
+Gaps mode: `python3 coverage_report.py --gaps COVERAGE.json LCOV.info [--workflow PATH]`.
 Exits 0 for any valid report, however low the coverage, and 1 when an input is unusable.
 """
 
@@ -21,8 +22,10 @@ TEST_DIR = re.compile(r"^crates/[^/]+/(?:tests/|src/(?:.+/)?tests(?:\.rs$|/))")
 INVARIANT = re.compile(r"\b(?:unreachable|panic)!\(")
 # An assert's message arguments run only when it fails, so on a line that ran they stay at zero.
 ASSERT = re.compile(r"\b(?:debug_)?assert(?:_eq|_ne)?!\(")
-# What `unmeasured` walks back over: the longest statement it follows, in lines.
+# Continuation walk limit for `unmeasured`, in lines.
 CONTINUATION = 30
+# Maximum missed lines shown per file in `--gaps`.
+TOP_MISSED_LINES = 10
 # What `code_of` strips: a raw string, a string, a one-char literal (a lifetime has no closing
 # quote), a `/* */` comment and a `//` comment. A string or a `/* */` comment that runs over
 # several lines is not handled.
@@ -135,8 +138,8 @@ def line_hits(lcov: str, root: str) -> dict[str, dict[int, int]]:
     return result
 
 
-def branch_misses(lcov: str, root: str) -> dict[str, dict[int, tuple[int, int]]]:
-    """Return (missed, total) branch outcomes per line with a missed one, per file under `root`.
+def all_branches(lcov: str, root: str) -> dict[str, dict[int, tuple[int, int]]]:
+    """Return (missed, total) branch outcomes per line, per file under `root`.
 
     A `BRDA:<line>,<block>,<branch>,<taken>` record is one outcome; it is missed when `taken`
     is `-` (the branch was never reached) or 0.
@@ -146,14 +149,20 @@ def branch_misses(lcov: str, root: str) -> dict[str, dict[int, tuple[int, int]]]
     for text in lcov.splitlines():
         if text.startswith("SF:"):
             path = relative(text[3:], root)
-            seen = {}
-            if path:
-                result[path] = seen
+            seen = result.setdefault(path, {}) if path else {}
         elif text.startswith("BRDA:"):
             number, _block, _branch, taken = text[5:].split(",")
             missed, total = seen.get(int(number), (0, 0))
             seen[int(number)] = (missed + (taken in ("-", "0")), total + 1)
-    return {path: {n: mt for n, mt in lines.items() if mt[0] > 0} for path, lines in result.items()}
+    return result
+
+
+def branch_misses(lcov: str, root: str) -> dict[str, dict[int, tuple[int, int]]]:
+    """Return (missed, total) branch outcomes per line with a missed one, per file under `root`."""
+    return {
+        path: {n: mt for n, mt in lines.items() if mt[0] > 0}
+        for path, lines in all_branches(lcov, root).items()
+    }
 
 
 def report(
@@ -312,8 +321,135 @@ def missed_branches(
     return result
 
 
+def workflow_gates(text: str) -> tuple[float, float]:
+    """Return `(MIN_LINE_COVERAGE, MIN_BRANCH_COVERAGE)` from workflow YAML text."""
+    gates: dict[str, float] = {}
+    for key in ("MIN_LINE_COVERAGE", "MIN_BRANCH_COVERAGE"):
+        match = re.search(
+            rf"^\s*{key}:\s*['\"]?([0-9]+(?:\.[0-9]+)?)['\"]?\s*(?:#.*)?$",
+            text,
+            re.MULTILINE,
+        )
+        if match is None:
+            raise ValueError(f"missing {key} in workflow")
+        gates[key] = float(match.group(1))
+    return gates["MIN_LINE_COVERAGE"], gates["MIN_BRANCH_COVERAGE"]
+
+
+def format_gate(label: str, pct: float, gate: float) -> str:
+    """Format one exact 4-decimal coverage percentage against its workflow gate."""
+    status = "PASS" if pct >= gate else "BELOW GATE"
+    return f"{label}: {pct:.4f}% (gate {gate:.4f}%, {status}, {pct - gate:+.4f}%)"
+
+
+def file_branch_gaps(
+    path: str, lines: dict[int, tuple[int, int]], read_line: Callable[[str, int], str]
+) -> tuple[int, int, list[tuple[int, int, int, str]]]:
+    """Return `(missed, total, missed_lines)` for product branches of one file."""
+    in_tests = test_module_lines(path, max(lines), read_line)
+    file_missed = 0
+    file_total = 0
+    missed_lines: list[tuple[int, int, int, str]] = []
+    for number, (missed, total) in sorted(lines.items()):
+        if number in in_tests or unmeasured(path, number, read_line):
+            continue
+        file_missed += missed
+        file_total += total
+        if missed > 0:
+            source = read_line(path, number).strip()[:80]
+            missed_lines.append((missed, number, total, source))
+    missed_lines.sort(key=lambda item: (-item[0], item[1]))
+    return file_missed, file_total, missed_lines
+
+
+def gaps_report(
+    export: dict[str, Any],
+    lcov: str,
+    workflow: str,
+    root: str,
+    read_line: Callable[[str, int], str],
+) -> str:
+    """Rank product files by missed LCOV branches and compare totals against workflow gates."""
+    totals = export["data"][0]["totals"]
+    min_line, min_branch = workflow_gates(workflow)
+    header = [
+        format_gate("Lines", float(totals["lines"]["percent"]), min_line),
+        format_gate("Branches", float(totals["branches"]["percent"]), min_branch),
+    ]
+    ranked: list[tuple[int, int, str, list[tuple[int, int, int, str]]]] = []
+    total_missed = 0
+    total_branches = 0
+    for path, lines in all_branches(lcov, root).items():
+        if TEST_DIR.match(path) or not lines:
+            continue
+        file_missed, file_total, missed_lines = file_branch_gaps(path, lines, read_line)
+        total_missed += file_missed
+        total_branches += file_total
+        if file_missed > 0:
+            ranked.append((file_missed, file_total, path, missed_lines))
+    ranked.sort(key=lambda item: (-item[0], item[2]))
+    body = [f"Missed branches by file ({total_missed} missed / {total_branches} total):"]
+    if not ranked:
+        body.append("(none)")
+    for file_missed, file_total, path, missed_lines in ranked:
+        body.append(f"{path}: {file_missed} / {file_total} missed")
+        for missed, number, total, source in missed_lines[:TOP_MISSED_LINES]:
+            body.append(f"  {path}:{number}: missed {missed} of {total}: {source}")
+        if len(missed_lines) > TOP_MISSED_LINES:
+            body.append(f"  ... and {len(missed_lines) - TOP_MISSED_LINES} more")
+    return "\n".join([*header, "", *body])
+
+
+def parse_gaps_args(argv: list[str]) -> tuple[list[str], str | None]:
+    """Parse `--gaps` arguments and return `(paths, workflow)`."""
+    paths: list[str] = []
+    workflow: str | None = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--gaps":
+            i += 1
+        elif arg == "--workflow":
+            if i + 1 >= len(argv):
+                raise ValueError("missing value for --workflow")
+            workflow = argv[i + 1]
+            i += 2
+        elif arg.startswith("--workflow="):
+            workflow = arg.split("=", 1)[1]
+            i += 1
+        elif arg.startswith("-"):
+            raise ValueError(f"unknown option: {arg}")
+        else:
+            paths.append(arg)
+            i += 1
+    if len(paths) != 2:  # noqa: PLR2004  COVERAGE.json and LCOV.info
+        raise ValueError(
+            "usage: coverage_report.py --gaps COVERAGE.json LCOV.info [--workflow PATH]"
+        )
+    return paths, workflow
+
+
+def parse_args(argv: list[str]) -> tuple[bool, list[str], str | None]:
+    """Parse diff-mode or `--gaps` arguments and return `(is_gaps, paths, workflow)`."""
+    if "--gaps" in argv:
+        paths, workflow = parse_gaps_args(argv)
+        return True, paths, workflow
+    if len(argv) != 3 or any(  # noqa: PLR2004  the three paths of the usage line
+        arg == "--workflow" or arg.startswith("--workflow=") for arg in argv
+    ):
+        raise ValueError("usage: coverage_report.py COVERAGE.json LCOV.info CHANGES.diff")
+    return False, argv, None
+
+
+def validate_percent(totals: dict[str, Any], kind: str) -> None:
+    """Ensure `totals[kind].percent` is a number."""
+    val = totals[kind]["percent"]
+    if not isinstance(val, (int, float)) or isinstance(val, bool):
+        raise ValueError(f"totals.{kind}.percent is not a number")  # noqa: TRY004  main prints ValueError uniformly
+
+
 def main(argv: list[str]) -> int:
-    """Print the report for the three files in `argv`, and return the exit code."""
+    """Print the report for `argv`, and return the exit code."""
     cache: dict[str, list[str]] = {}
 
     def read_line(path: str, number: int) -> str:
@@ -326,30 +462,46 @@ def main(argv: list[str]) -> int:
         return lines[number - 1] if 0 < number <= len(lines) else ""
 
     try:
-        if len(argv) != 3:  # noqa: PLR2004  the three paths of the usage line
-            raise ValueError(  # noqa: TRY301  the handler below prints the message and returns 1
-                "usage: coverage_report.py COVERAGE.json LCOV.info CHANGES.diff"
-            )
-        texts = [Path(path).read_text(errors="replace") for path in argv]
+        is_gaps, paths, workflow = parse_args(argv)
+        texts = [Path(path).read_text(errors="replace") for path in paths]
         export = json.loads(texts[0])
         data = export["data"][0]
-        for kind in ("lines", "regions"):
-            if not isinstance(data["totals"][kind]["percent"], (int, float)):
-                raise ValueError(  # noqa: TRY004, TRY301  the handler of this `try` prints the message, and TypeError would change the type name that it prints
-                    f"totals.{kind}.percent is not a number"
+        totals = data["totals"]
+        validate_percent(totals, "lines")
+        if is_gaps:
+            branches = totals.get("branches", {})
+            count = branches.get("count", 0)
+            if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+                raise ValueError("branch coverage is missing (branches.count == 0)")  # noqa: TRY301  main catches ValueError and formats it
+            validate_percent(totals, "branches")
+            if not re.search(r"^BRDA:", texts[1], re.MULTILINE):
+                raise ValueError(  # noqa: TRY301  main catches ValueError and formats it
+                    "the JSON measured branches, but the LCOV file has no BRDA record"
                 )
-        if not isinstance(data["functions"], list):
-            raise ValueError("functions is not a list")  # noqa: TRY004, TRY301  as for `percent`: the handler prints the message, and TypeError would change the type name
-        if data["totals"].get("branches", {}).get("count", 0) > 0 and not re.search(
-            r"^BRDA:", texts[1], re.MULTILINE
-        ):
-            raise ValueError(  # noqa: TRY301  as for `percent`: the handler prints the message
-                "the JSON measured branches, but the LCOV file has no BRDA record"
+            root = subprocess.run(
+                ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
+            ).stdout.strip()
+            wf_path = (
+                Path(workflow)
+                if workflow is not None
+                else Path(root) / ".github" / "workflows" / "coverage.yml"
             )
-        root = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
-        ).stdout.strip()
-        text = report(export, texts[1], texts[2], root, read_line)
+            wf_text = wf_path.read_text(errors="replace")
+            text = gaps_report(export, texts[1], wf_text, root, read_line)
+        else:
+            validate_percent(totals, "regions")
+            if not isinstance(data["functions"], list):
+                raise ValueError("functions is not a list")  # noqa: TRY301  as for `percent`: the handler prints the message, and TypeError would change the type name
+            if totals.get("branches", {}).get("count", 0) > 0 and not re.search(
+                r"^BRDA:", texts[1], re.MULTILINE
+            ):
+                raise ValueError(  # noqa: TRY301  as for `percent`: the handler prints the message
+                    "the JSON measured branches, but the LCOV file has no BRDA record"
+                )
+            root = subprocess.run(
+                ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
+            ).stdout.strip()
+            text = report(export, texts[1], texts[2], root, read_line)
     except (
         OSError,
         ValueError,
