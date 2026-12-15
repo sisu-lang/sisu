@@ -685,7 +685,7 @@ pub(super) fn pick_open_assoc_pair(table: &Table, a: Type, b: Type) -> Option<Ty
     first.or(second)
 }
 
-fn record_stuck_in(loops: &std::cell::RefCell<super::StuckChoices>, stuck: Vec<Stuck>) {
+pub(super) fn record_stuck_in(loops: &std::cell::RefCell<super::StuckChoices>, stuck: Vec<Stuck>) {
     if !stuck.is_empty() {
         let mut known = loops.borrow_mut();
         for Stuck {

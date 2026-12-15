@@ -408,15 +408,16 @@ impl Checker<'_> {
     }
 }
 
-/// Which phase final held-argument settlement runs in.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FinalPhase {
-    /// Settle concrete targets and non-associated defaultable targets; drop concrete failures.
-    Concrete,
-    /// Default open associated-type targets only when normalization succeeds.
-    DefaultAssoc,
-    /// Drop remaining defaulted-unnormalizable and already-reported held targets.
-    DropFailed,
+/// Final-settlement classification for one held argument's resolved target type.
+enum FinalClass {
+    /// Concrete target (`!holds_infer()`): settle before any defaulting.
+    Concrete(Type),
+    /// Non-associated target with only open integer roots: probe value before Kahn.
+    NonAssoc(Type),
+    /// Concrete unnormalizable target: drop and poison.
+    Drop,
+    /// Target waiting on open `Any` or an open associated type.
+    Wait,
 }
 
 #[derive(Clone, Copy)]
@@ -462,9 +463,7 @@ struct FinalKahn {
     heap: BinaryHeap<FallbackHeapKey>,
 }
 
-fn pick_held_watch_root(table: &Table, ty: Type) -> Option<u32> {
-    let resolved = table.resolve(ty);
-    let roots = table.open_roots(resolved);
+fn pick_watch_root_from(table: &Table, roots: &[u32]) -> Option<u32> {
     roots
         .iter()
         .copied()
@@ -472,7 +471,29 @@ fn pick_held_watch_root(table: &Table, ty: Type) -> Option<u32> {
         .or_else(|| roots.first().copied())
 }
 
+fn pick_held_watch_root(table: &Table, ty: Type) -> Option<u32> {
+    let resolved = table.resolve(ty);
+    let roots = table.open_roots(resolved);
+    pick_watch_root_from(table, &roots)
+}
+
+fn cached_open_roots<'a>(
+    table: &Table,
+    cache: &'a mut FxHashMap<Type, Vec<u32>>,
+    ty: Type,
+) -> &'a [u32] {
+    let resolved = table.resolve(ty);
+    cache
+        .entry(resolved)
+        .or_insert_with(|| table.open_roots(resolved))
+        .as_slice()
+}
+
 impl FinalKahn {
+    fn is_promoted(&self, id: FallbackId) -> bool {
+        self.promoted.contains_key(&id)
+    }
+
     fn set_live_ob(&mut self, id: super::infer::ObligationId, ob_idx: usize) {
         self.live_ob.insert(id, ob_idx);
     }
@@ -798,48 +819,32 @@ impl Checker<'_> {
     }
 
     /// Classifies one held argument's resolved target type for join or final settlement.
-    fn classify_held(
-        final_phase: Option<FinalPhase>,
+    fn classify_held_final(
         conformances: &tir::Conformances,
         loops: &std::cell::RefCell<super::StuckChoices>,
         table: &Table,
         resolved: Type,
-    ) -> HeldReady {
+    ) -> FinalClass {
         let normal = if resolved.has_assoc() {
             match super::assoc::normalize_unify_with(conformances, loops, resolved) {
                 Some(done) => done,
-                None if !resolved.holds_infer() => return HeldReady::Drop,
+                None if !resolved.holds_infer() => return FinalClass::Drop,
                 None => resolved,
             }
         } else {
             resolved
         };
         if !normal.holds_infer() {
-            return HeldReady::Ready(normal);
+            return FinalClass::Concrete(normal);
         }
-        let defaulted = table.default_open(normal);
-        if defaulted.holds_infer() {
-            return if final_phase == Some(FinalPhase::DropFailed) && table.reported_open(normal) {
-                HeldReady::Drop
-            } else {
-                HeldReady::Wait
-            };
+        if table.holds_open_any(normal) {
+            return FinalClass::Wait;
         }
-        if !normal.has_assoc() {
-            // Keep defaultable `Kind::Int` open so a `u8`/`f64` held value binds it before
-            // `close_held` or final settlement falls back to `i64`.
-            HeldReady::Ready(normal)
-        } else if let Some(phase) = final_phase {
-            match phase {
-                FinalPhase::Concrete => HeldReady::Wait,
-                FinalPhase::DefaultAssoc => {
-                    super::assoc::normalize_unify_with(conformances, loops, defaulted)
-                        .map_or(HeldReady::Wait, HeldReady::Ready)
-                }
-                FinalPhase::DropFailed => HeldReady::Drop,
-            }
+        if table.open_assoc_to_watch(normal).is_none() {
+            // Keep defaultable open integer roots open so a concrete held value binds them first.
+            FinalClass::NonAssoc(normal)
         } else {
-            HeldReady::Wait
+            FinalClass::Wait
         }
     }
 
@@ -855,7 +860,13 @@ impl Checker<'_> {
             let conformances = &self.conformances;
             let loops = &self.loops;
             let (batch, dropped) = self.table.take_held_ready(Some(within), |table, resolved| {
-                Self::classify_held(None, conformances, loops, table, resolved)
+                match Self::classify_held_final(conformances, loops, table, resolved) {
+                    FinalClass::Concrete(want) | FinalClass::NonAssoc(want) => {
+                        HeldReady::Ready(want)
+                    }
+                    FinalClass::Drop => HeldReady::Drop,
+                    FinalClass::Wait => HeldReady::Wait,
+                }
             });
             if batch.is_empty() && dropped.is_empty() {
                 break;
@@ -897,7 +908,12 @@ impl Checker<'_> {
         let super::infer::HeldArgument { at, want, value } = held;
         let resolved = self.resolve_held_want(at, want, &value);
         let want = if resolved.holds_infer() {
-            self.table.default_open(resolved)
+            if value.is_ok() {
+                let _ = self.commit_default_ints(resolved);
+                self.table.resolve(resolved)
+            } else {
+                self.table.default_open(resolved)
+            }
         } else {
             resolved
         };
@@ -907,6 +923,59 @@ impl Checker<'_> {
         if ok {
             placed.insert(at, value);
         }
+    }
+
+    /// Drops one live held slot, poisons its value's `Any` roots, and retires it from `kahn`.
+    fn drop_held_slot(
+        &mut self,
+        idx: usize,
+        held_slots: &mut [Option<super::infer::HeldArgument>],
+        kahn: &mut FinalKahn,
+    ) {
+        let held = held_slots[idx]
+            .take()
+            .expect("slot should hold a live held argument");
+        self.record_dropped_held(held.at);
+        if let Ok(e) = &held.value {
+            self.table.poison_any(e.ty);
+        }
+        kahn.retire(FallbackId::Held(idx), &self.table);
+    }
+
+    /// Settles one live held slot and retires it from `kahn`.
+    fn settle_held_slot(
+        &mut self,
+        idx: usize,
+        held_slots: &mut [Option<super::infer::HeldArgument>],
+        ok: bool,
+        placed: &mut FxHashMap<Span, tir::Expr>,
+        kahn: &mut FinalKahn,
+    ) {
+        let held = held_slots[idx]
+            .take()
+            .expect("slot should hold a live held argument");
+        self.settle_one_held_final(held, ok, placed);
+        kahn.retire(FallbackId::Held(idx), &self.table);
+    }
+
+    /// Registers or updates the outside producer roots for `held` in `kahn`, returning `watched`.
+    fn register_held_producer(
+        &self,
+        idx: usize,
+        held: &super::infer::HeldArgument,
+        kahn: &mut FinalKahn,
+    ) -> Vec<u32> {
+        let one;
+        let other: &[Type] = match &held.value {
+            Ok(e) => {
+                one = [e.ty];
+                &one
+            }
+            Err(_) => &[],
+        };
+        let (watched, outside) = self.table.held_watched_and_outside(held.want, other);
+        kahn.register_or_update_producer(FallbackId::Held(idx), outside, &self.table);
+        watched
     }
 
     /// Syncs a live deferred value obligation into `kahn`, optionally re-promoting it.
@@ -950,6 +1019,7 @@ impl Checker<'_> {
         held_slots: &mut [Option<super::infer::HeldArgument>],
         held_watch: &mut FxHashMap<u32, Vec<usize>>,
         concrete_ready: &mut VecDeque<HeldIdx>,
+        non_assoc_ready: &mut VecDeque<HeldIdx>,
         kahn: &mut FinalKahn,
     ) {
         for (small, big) in self.table.take_final_unions() {
@@ -994,33 +1064,29 @@ impl Checker<'_> {
                 let resolved = self.table.resolve(held.want);
                 #[cfg(test)]
                 HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
-                match Self::classify_held(
-                    Some(FinalPhase::Concrete),
+                match Self::classify_held_final(
                     &self.conformances,
                     &self.loops,
                     &self.table,
                     resolved,
                 ) {
-                    HeldReady::Ready(want) => {
+                    FinalClass::Concrete(want) => {
                         held.want = want;
                         concrete_ready.push_back(HeldIdx(idx));
                     }
-                    HeldReady::Drop => {
-                        let held = held_slots[idx]
-                            .take()
-                            .expect("slot should hold a live held argument");
-                        self.record_dropped_held(held.at);
-                        if let Ok(e) = &held.value {
-                            self.table.poison_any(e.ty);
-                        }
-                        kahn.retire(FallbackId::Held(idx), &self.table);
+                    FinalClass::NonAssoc(want) => {
+                        held.want = want;
+                        non_assoc_ready.push_back(HeldIdx(idx));
                     }
-                    HeldReady::Wait => {
+                    FinalClass::Drop => self.drop_held_slot(idx, held_slots, kahn),
+                    FinalClass::Wait => {
                         if let Some(root) = pick_held_watch_root(&self.table, resolved) {
                             held_watch.entry(root).or_default().push(idx);
                         }
-                        if !self.table.holds_open_any(resolved) {
-                            let watched = self.table.open_roots(resolved);
+                        if !self.table.holds_open_any(resolved)
+                            && !kahn.is_promoted(FallbackId::Held(idx))
+                        {
+                            let watched = self.register_held_producer(idx, held, kahn);
                             kahn.promote(
                                 FallbackId::Held(idx),
                                 resolved,
@@ -1044,6 +1110,68 @@ impl Checker<'_> {
         }
     }
 
+    /// Drops failed defaults and cascades poison across remaining held slots in linear time.
+    fn drop_failed_held_final(
+        &mut self,
+        held_slots: &mut [Option<super::infer::HeldArgument>],
+    ) -> Vec<super::infer::HeldArgument> {
+        let mut any_waiters: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
+        let mut first_any_cache: FxHashMap<Type, Option<u32>> = FxHashMap::default();
+        let mut drop_queue: VecDeque<usize> = VecDeque::new();
+        for (idx, slot) in held_slots.iter().enumerate() {
+            let Some(held) = slot else { continue };
+            let resolved = self.table.resolve(held.want);
+            #[cfg(test)]
+            HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
+            if !self.table.holds_open_any(resolved) {
+                drop_queue.push_back(idx);
+                continue;
+            }
+            let live_any = *first_any_cache
+                .entry(resolved)
+                .or_insert_with(|| self.table.first_unreported_any(resolved));
+            if let Some(root) = live_any {
+                any_waiters.entry(root).or_default().push(idx);
+            } else {
+                drop_queue.push_back(idx);
+            }
+        }
+
+        let mut poison_seen: FxHashSet<Type> = FxHashSet::default();
+        let mut newly_poisoned: Vec<u32> = Vec::new();
+        while let Some(idx) = drop_queue.pop_front() {
+            let Some(held) = held_slots[idx].take() else {
+                continue;
+            };
+            #[cfg(test)]
+            HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
+            self.record_dropped_held(held.at);
+            if let Ok(e) = &held.value {
+                self.table
+                    .poison_any_in(e.ty, &mut poison_seen, &mut newly_poisoned);
+                while let Some(root) = newly_poisoned.pop() {
+                    if let Some(waiters) = any_waiters.remove(&root) {
+                        for waiter_idx in waiters {
+                            let Some(waiter) = held_slots[waiter_idx].as_ref() else {
+                                continue;
+                            };
+                            #[cfg(test)]
+                            HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
+                            let resolved = self.table.resolve(waiter.want);
+                            if let Some(next_root) = self.table.first_unreported_any(resolved) {
+                                any_waiters.entry(next_root).or_default().push(waiter_idx);
+                            } else {
+                                drop_queue.push_back(waiter_idx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        held_slots.iter_mut().filter_map(Option::take).collect()
+    }
+
     /// Linear, producer-ordered final settlement for held arguments and deferred value checks.
     #[expect(
         clippy::too_many_lines,
@@ -1059,34 +1187,36 @@ impl Checker<'_> {
             self.table.drain_held().into_iter().map(Some).collect();
         let mut held_watch: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
         let mut concrete_ready: VecDeque<HeldIdx> = VecDeque::new();
+        let mut non_assoc_ready: VecDeque<HeldIdx> = VecDeque::new();
         let mut initial_held: Vec<(usize, Type, Span)> = Vec::new();
         let mut kahn = FinalKahn::default();
+        let mut roots_cache: FxHashMap<Type, Vec<u32>> = FxHashMap::default();
 
         for (idx, slot) in held_slots.iter_mut().enumerate() {
             let Some(held) = slot.as_mut() else { continue };
             let resolved = self.table.resolve(held.want);
             #[cfg(test)]
             HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
-            match Self::classify_held(
-                Some(FinalPhase::Concrete),
-                &self.conformances,
-                &self.loops,
-                &self.table,
-                resolved,
-            ) {
-                HeldReady::Ready(want) => {
+            match Self::classify_held_final(&self.conformances, &self.loops, &self.table, resolved)
+            {
+                FinalClass::Concrete(want) => {
                     held.want = want;
                     concrete_ready.push_back(HeldIdx(idx));
                 }
-                HeldReady::Drop => {
+                FinalClass::NonAssoc(want) => {
+                    held.want = want;
+                    non_assoc_ready.push_back(HeldIdx(idx));
+                }
+                FinalClass::Drop => {
                     let held = slot.take().expect("slot should hold a live held argument");
                     self.record_dropped_held(held.at);
                     if let Ok(e) = &held.value {
                         self.table.poison_any(e.ty);
                     }
                 }
-                HeldReady::Wait => {
-                    if let Some(root) = pick_held_watch_root(&self.table, resolved) {
+                FinalClass::Wait => {
+                    let roots = cached_open_roots(&self.table, &mut roots_cache, resolved);
+                    if let Some(root) = pick_watch_root_from(&self.table, roots) {
                         held_watch.entry(root).or_default().push(idx);
                     }
                     initial_held.push((idx, held.want, held.at));
@@ -1117,28 +1247,36 @@ impl Checker<'_> {
             kahn.register_or_update_producer(FallbackId::Check(id), outside, &self.table);
             initial_checks.push((id, watch, inside, arg_span));
         }
-        let mut held_watched_map: Vec<Option<Vec<u32>>> = vec![None; held_slots.len()];
         for (idx, slot) in held_slots.iter().enumerate() {
             let Some(held) = slot else { continue };
-            let one;
-            let other: &[Type] = match &held.value {
-                Ok(e) => {
-                    one = [e.ty];
-                    &one
+            let Ok(e) = &held.value else { continue };
+            let val_roots = cached_open_roots(&self.table, &mut roots_cache, e.ty);
+            if val_roots.is_empty() {
+                continue;
+            }
+            let val_roots = val_roots.to_vec();
+            let want_roots = cached_open_roots(&self.table, &mut roots_cache, held.want);
+            let mut seen_out: FxHashSet<u32> = want_roots.iter().copied().collect();
+            let mut outside = Vec::new();
+            for root in val_roots {
+                if seen_out.insert(root) {
+                    outside.push(root);
                 }
-                Err(_) => &[],
-            };
-            let (watched, outside) = self.table.held_watched_and_outside(held.want, other);
+            }
             kahn.register_or_update_producer(FallbackId::Held(idx), outside, &self.table);
-            held_watched_map[idx] = Some(watched);
         }
         for (id, check_watch, inside, at) in initial_checks {
             kahn.promote(FallbackId::Check(id), check_watch, inside, at, &self.table);
         }
         for (idx, want, at) in initial_held {
-            let watched = held_watched_map[idx].take().unwrap_or_default();
-            kahn.promote(FallbackId::Held(idx), want, watched, at, &self.table);
+            let resolved = self.table.resolve(want);
+            if self.table.holds_open_any(resolved) {
+                continue;
+            }
+            let watched = cached_open_roots(&self.table, &mut roots_cache, resolved).to_vec();
+            kahn.promote(FallbackId::Held(idx), resolved, watched, at, &self.table);
         }
+        drop(roots_cache);
 
         loop {
             while let Some(HeldIdx(idx)) = concrete_ready.pop_front() {
@@ -1151,8 +1289,41 @@ impl Checker<'_> {
                     &mut held_slots,
                     &mut held_watch,
                     &mut concrete_ready,
+                    &mut non_assoc_ready,
                     &mut kahn,
                 );
+            }
+            if let Some(HeldIdx(idx)) = non_assoc_ready.pop_front() {
+                if let Some(held) = held_slots[idx].as_mut() {
+                    let current = self.table.resolve(held.want);
+                    let resolved = self.resolve_held_want(held.at, current, &held.value);
+                    held.want = resolved;
+                    if resolved.holds_infer() {
+                        if let Some(root) = pick_held_watch_root(&self.table, resolved) {
+                            held_watch.entry(root).or_default().push(idx);
+                        }
+                        if !self.table.holds_open_any(resolved) {
+                            let watched = self.register_held_producer(idx, held, &mut kahn);
+                            kahn.repromote(
+                                FallbackId::Held(idx),
+                                resolved,
+                                watched,
+                                held.at,
+                                &self.table,
+                            );
+                        }
+                    } else {
+                        self.settle_held_slot(idx, &mut held_slots, ok, placed, &mut kahn);
+                    }
+                    self.drain_final_events(
+                        &mut held_slots,
+                        &mut held_watch,
+                        &mut concrete_ready,
+                        &mut non_assoc_ready,
+                        &mut kahn,
+                    );
+                }
+                continue;
             }
             let Some(next) = kahn.pop_next(&self.table) else {
                 break;
@@ -1199,6 +1370,7 @@ impl Checker<'_> {
                         &mut held_slots,
                         &mut held_watch,
                         &mut concrete_ready,
+                        &mut non_assoc_ready,
                         &mut kahn,
                     );
                 }
@@ -1214,71 +1386,94 @@ impl Checker<'_> {
                     );
                     #[cfg(test)]
                     HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
-                    match Self::classify_held(
-                        Some(FinalPhase::DefaultAssoc),
-                        &self.conformances,
-                        &self.loops,
-                        &self.table,
-                        resolved,
-                    ) {
-                        HeldReady::Ready(want) => {
-                            held.want = want;
-                            let held = held_slots[idx]
-                                .take()
-                                .expect("slot should hold a live held argument");
-                            self.settle_one_held_final(held, ok, placed);
-                            kahn.retire(FallbackId::Held(idx), &self.table);
+                    if self.table.open_assoc_to_watch(resolved).is_none() {
+                        self.settle_held_slot(idx, &mut held_slots, ok, placed, &mut kahn);
+                        self.drain_final_events(
+                            &mut held_slots,
+                            &mut held_watch,
+                            &mut concrete_ready,
+                            &mut non_assoc_ready,
+                            &mut kahn,
+                        );
+                    } else if let Some((normalized, used_default_roots)) = self
+                        .table
+                        .normalize_open_defaulting(&self.conformances, &self.loops, resolved)
+                    {
+                        if held.value.is_err() {
+                            held.want = normalized;
+                            self.settle_held_slot(idx, &mut held_slots, ok, placed, &mut kahn);
                             self.drain_final_events(
                                 &mut held_slots,
                                 &mut held_watch,
                                 &mut concrete_ready,
+                                &mut non_assoc_ready,
                                 &mut kahn,
                             );
+                            continue;
                         }
-                        HeldReady::Drop => {
-                            let held = held_slots[idx]
-                                .take()
-                                .expect("slot should hold a live held argument");
-                            self.record_dropped_held(held.at);
-                            if let Ok(e) = &held.value {
-                                self.table.poison_any(e.ty);
+                        let bound = self.commit_default_int_roots(&used_default_roots);
+                        let after = self.table.resolve(held.want);
+                        let normal = if after.has_assoc() {
+                            super::assoc::normalize_unify_with(
+                                &self.conformances,
+                                &self.loops,
+                                after,
+                            )
+                        } else {
+                            Some(after)
+                        };
+                        match normal {
+                            None if !after.holds_infer() => {
+                                self.drop_held_slot(idx, &mut held_slots, &mut kahn);
                             }
-                            kahn.retire(FallbackId::Held(idx), &self.table);
-                        }
-                        HeldReady::Wait => {
-                            for root in self.table.open_roots(resolved) {
-                                held_watch.entry(root).or_default().push(idx);
+                            Some(want) if self.table.open_assoc_to_watch(want).is_none() => {
+                                held.want = want;
+                                self.settle_held_slot(idx, &mut held_slots, ok, placed, &mut kahn);
                             }
-                            kahn.suspend(FallbackId::Held(idx), &self.table);
+                            other => {
+                                let want = other.unwrap_or(after);
+                                held.want = want;
+                                if !bound && want == resolved {
+                                    for root in self.table.open_roots(want) {
+                                        held_watch.entry(root).or_default().push(idx);
+                                    }
+                                    kahn.suspend(FallbackId::Held(idx), &self.table);
+                                } else {
+                                    if let Some(root) = pick_held_watch_root(&self.table, want) {
+                                        held_watch.entry(root).or_default().push(idx);
+                                    }
+                                    if !self.table.holds_open_any(want) {
+                                        let watched =
+                                            self.register_held_producer(idx, held, &mut kahn);
+                                        kahn.repromote(
+                                            FallbackId::Held(idx),
+                                            want,
+                                            watched,
+                                            held.at,
+                                            &self.table,
+                                        );
+                                    }
+                                }
+                            }
                         }
+                        self.drain_final_events(
+                            &mut held_slots,
+                            &mut held_watch,
+                            &mut concrete_ready,
+                            &mut non_assoc_ready,
+                            &mut kahn,
+                        );
+                    } else {
+                        for root in self.table.open_roots(resolved) {
+                            held_watch.entry(root).or_default().push(idx);
+                        }
+                        kahn.suspend(FallbackId::Held(idx), &self.table);
                     }
                 }
             }
         }
 
-        // Step 3: drop failed defaults and return any still-waiting held entries to `self.table`.
-        let mut remaining = Vec::new();
-        for slot in held_slots {
-            let Some(held) = slot else { continue };
-            let resolved = self.table.resolve(held.want);
-            #[cfg(test)]
-            HELD_FINAL_STEPS.set(HELD_FINAL_STEPS.get() + 1);
-            match Self::classify_held(
-                Some(FinalPhase::DropFailed),
-                &self.conformances,
-                &self.loops,
-                &self.table,
-                resolved,
-            ) {
-                HeldReady::Drop => {
-                    self.record_dropped_held(held.at);
-                    if let Ok(e) = &held.value {
-                        self.table.poison_any(e.ty);
-                    }
-                }
-                HeldReady::Ready(_) | HeldReady::Wait => remaining.push(held),
-            }
-        }
+        let remaining = self.drop_failed_held_final(&mut held_slots);
         self.table.restore_held(remaining);
         self.table.set_track_final(false);
     }
@@ -4829,5 +5024,403 @@ mod tests {
         assert!(kahn2.pop_next(&table) == Some(c_ok));
         assert!(kahn2.pop_next(&table) == Some(h_ok));
         assert!(kahn2.pop_next(&table) == Some(f_ok));
+    }
+
+    #[test]
+    fn drop_failed_held_final_should_cascade_poison_in_reverse_order() {
+        with_params("fn dup() {}\nfn dup() {}\n", "", |c, _| {
+            let s_only = StructId(0);
+            let iface = InterfaceId(10);
+            let a = c.table.fresh(Kind::Any, at(1));
+            let b = c.table.fresh(Kind::Any, at(2));
+            let x = c.table.fresh(Kind::Int, at(3));
+            let target_only = Type::intern(TypeKind::Assoc(
+                Type::intern(TypeKind::Struct(s_only, TypeArgs::intern(&[x]))),
+                iface,
+                TypeArgs::NONE,
+                0,
+            ));
+
+            // Earlier slot watches `a` and carries `b`; later failed slot poisons `a`.
+            c.table.hold(at(10), a, Ok(local(b, 10)));
+            c.table.hold(at(20), target_only, Ok(local(a, 20)));
+
+            let mut placed = FxHashMap::default();
+            c.settle_final_held_in(false, &mut placed);
+
+            assert!(
+                c.table.held_empty(),
+                "reverse poison cascade should drop both slots"
+            );
+            assert!(
+                c.table.reported_open(a),
+                "dropped failed slot should poison `a`"
+            );
+            assert!(
+                c.table.reported_open(b),
+                "cascaded drop of earlier slot should poison `b`"
+            );
+        });
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers linear scaling across final held shapes"
+    )]
+    fn final_held_settlement_should_scale_linearly() {
+        use std::fmt::Write as _;
+
+        use crate::check::infer::WALKED;
+        use crate::check::tests::checked;
+        use crate::diagnostic::Severity;
+        use crate::mir::tests::assert_near_linear_for_at;
+
+        let measure_src = |src: &str| -> (usize, usize) {
+            HELD_FINAL_STEPS.set(0);
+            WALKED.set(0);
+            let (program, ds) = checked(src);
+            assert!(
+                program.is_some() && ds.iter().all(|d| d.code().severity() != Severity::Error),
+                "scaling input should check clean: {ds:?}"
+            );
+            (HELD_FINAL_STEPS.get(), WALKED.get())
+        };
+
+        let assert_shape_at =
+            |name: &str, base: usize, mut f: Box<dyn FnMut(usize) -> (usize, usize)>| {
+                let mut steps = Vec::with_capacity(3);
+                let mut walked = Vec::with_capacity(3);
+                for size in [base, base * 2, base * 3] {
+                    let (s, w) = f(size);
+                    steps.push(s);
+                    walked.push(w);
+                }
+                let mut step_it = steps.iter().copied();
+                assert_near_linear_for_at(&format!("{name} (HELD_FINAL_STEPS): "), base, |_| {
+                    step_it
+                        .next()
+                        .expect("three sizes should give three step counts")
+                });
+                if walked != [0, 0, 0] {
+                    let mut walk_it = walked.iter().copied();
+                    assert_near_linear_for_at(&format!("{name} (WALKED): "), base, |_| {
+                        walk_it
+                            .next()
+                            .expect("three sizes should give three walked counts")
+                    });
+                }
+            };
+
+        let independent_default_assoc_src = |n: usize| {
+            let mut src = String::from(
+                "interface Source { type Item: Display }\n\
+                 struct Clash<T> { v: T }\n\
+                 extend Clash<i64>: Source { type Item = i64 }\n\
+                 extend Clash<u8>: Source { type Item = string }\n\
+                 fn put<S: Source>(_v: S.Item) -> S? { None }\n\
+                 fn main() {\n",
+            );
+            for i in 0..n {
+                writeln!(
+                    src,
+                    "    let x{i} = 1\n    let _a{i} = [put(42), Some(Clash(v: x{i}))]"
+                )
+                .expect("writing to a string should not fail");
+            }
+            src.push_str("}\n");
+            src
+        };
+
+        let reverse_chain_held_src = |n: usize| {
+            let mut src = String::from(
+                "interface Source { type Item: Display }\n\
+                 struct Step<T> { v: T }\n\
+                 extend Step<u8>: Source { type Item = u8 }\n\
+                 struct Hop<T> { v: T }\n\
+                 extend Hop<i64>: Source { type Item = u8 }\n\
+                 fn put<S: Source>(_v: S.Item) -> S? { None }\n\
+                 fn main() {\n",
+            );
+            for i in 0..=n {
+                writeln!(src, "    let x{i} = 1").expect("writing to a string should not fail");
+            }
+            for i in 0..n {
+                writeln!(
+                    src,
+                    "    let _s{i} = [put(x{i}), Some(Step(v: x{}))]",
+                    i + 1
+                )
+                .expect("writing to a string should not fail");
+            }
+            writeln!(
+                src,
+                "    let w = 1\n    let _end = [put(x{n}), Some(Hop(v: w))]\n}}"
+            )
+            .expect("writing to a string should not fail");
+            src
+        };
+
+        let wide_non_assoc_src = |n: usize| {
+            let mut src = String::from(
+                "interface Source { type Item: Display }\n\
+                 struct Wrap<T> { v: T }\n\
+                 extend<T: Display> Wrap<T>: Source { type Item = T }\n\
+                 fn put<S: Source>(_v: S.Item) -> S? { None }\n\
+                 fn main() {\n",
+            );
+            for i in 0..n {
+                writeln!(
+                    src,
+                    "    let x{i} = 1\n    let _a{i} = [put(42), Some(Wrap(v: x{i}))]"
+                )
+                .expect("writing to a string should not fail");
+            }
+            src.push_str("}\n");
+            src
+        };
+
+        let independent_wait_beside_default_assoc_src = |n: usize| {
+            let mut src = String::from(
+                "interface Source { type Item: Display }\n\
+                 struct OnlyU8<T> { v: T }\n\
+                 extend OnlyU8<u8>: Source { type Item = u8 }\n\
+                 struct Hop<T> { v: T }\n\
+                 extend Hop<i64>: Source { type Item = u8 }\n\
+                 fn put<S: Source>(_v: S.Item) -> S? { None }\n\
+                 fn main() {\n",
+            );
+            for i in 0..n {
+                writeln!(
+                    src,
+                    "    let w{i} = 1\n    let _u{i} = [put(1), Some(OnlyU8(v: w{i}))]"
+                )
+                .expect("writing to a string should not fail");
+            }
+            for i in 0..n {
+                writeln!(
+                    src,
+                    "    let d{i} = 1\n    let _h{i} = [put(w{i}), Some(Hop(v: d{i}))]"
+                )
+                .expect("writing to a string should not fail");
+            }
+            src.push_str("}\n");
+            src
+        };
+
+        let same_pair_shared_dag_src = |n: usize| {
+            let mut src = String::from(
+                "interface Source { type Item }\n\
+                 struct Pair<A, B> { a: A\n b: B }\n\
+                 extend<T> Pair<T, T>: Source { type Item = i64 }\n\
+                 fn put<S: Source>(_v: S.Item) -> S? { None }\n\
+                 fn dup<T>(x: T) -> Pair<T, T> { Pair(a: x, b: x) }\n\
+                 fn main() {\n    let a0 = 1\n    let b0 = 2\n",
+            );
+            for i in 1..=n {
+                writeln!(
+                    src,
+                    "    let a{i} = dup(a{})\n    let b{i} = dup(b{})",
+                    i - 1,
+                    i - 1
+                )
+                .expect("writing to a string should not fail");
+            }
+            writeln!(
+                src,
+                "    let _x = [put(42), Some(Pair(a: a{n}, b: b{n}))]\n}}"
+            )
+            .expect("writing to a string should not fail");
+            src
+        };
+
+        let exact_conformance_wide_holder_src = |n: usize| {
+            let mut src = String::from(
+                "interface Source { type Item }\n\
+                 struct Holder<T> { v: T }\n\
+                 extend Holder<i64>: Source { type Item = i64 }\n\
+                 fn put<S: Source>(_v: S.Item) -> S? { None }\n",
+            );
+            for i in 0..n {
+                writeln!(
+                    src,
+                    "struct A{i} {{}}\nextend Holder<A{i}>: Source {{ type Item = i64 }}"
+                )
+                .expect("writing to a string should not fail");
+            }
+            src.push_str("fn main() {\n");
+            for i in 0..n {
+                writeln!(
+                    src,
+                    "    let x{i} = 1\n    let _a{i} = [put(42), Some(Holder(v: x{i}))]"
+                )
+                .expect("writing to a string should not fail");
+            }
+            src.push_str("}\n");
+            src
+        };
+
+        let exact_conformance_shared_dag_src = |depth: usize, competing: bool| {
+            let mut src = String::from(
+                "interface Source { type Item: Display }\n\
+                 interface Feed { type Out }\n\
+                 struct Pair<A, B> { a: A; b: B }\n\
+                 struct Hop<T> { v: T }\n\
+                 type P0 = i64\n",
+            );
+            for i in 1..=depth {
+                writeln!(src, "type P{i} = Pair<P{}, P{}>", i - 1, i - 1)
+                    .expect("writing to a string should not fail");
+            }
+            let prev = depth - 1;
+            if competing {
+                src.push_str("type Q0 = u8\n");
+                for i in 1..=depth {
+                    writeln!(src, "type Q{i} = Pair<Q{}, Q{}>", i - 1, i - 1)
+                        .expect("writing to a string should not fail");
+                }
+                writeln!(
+                    src,
+                    "extend P{depth}: Source {{ type Item = u8 }}\n\
+                     extend Q{depth}: Source {{ type Item = u8 }}\n\
+                     extend Hop<i64>: Feed {{ type Out = Q{prev} }}\n\
+                     fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
+                     fn feed<F: Feed>(_v: F.Out) -> F? {{ None }}\n\
+                     fn mk<T>(_x: T) -> Pair<Q{prev}, T>? {{ None }}\n\
+                     fn main() {{\n\
+                     \x20   let opt = None\n\
+                     \x20   let w = 1\n\
+                     \x20   if let Some(v) = opt {{\n\
+                     \x20       let _a = [put(1), mk(v)]\n\
+                     \x20       let _b = [feed(v), Some(Hop(v: w))]\n\
+                     \x20   }}\n\
+                     }}"
+                )
+                .expect("writing to a string should not fail");
+            } else {
+                writeln!(
+                    src,
+                    "extend P{depth}: Source {{ type Item = u8 }}\n\
+                     extend Hop<i64>: Feed {{ type Out = P{prev} }}\n\
+                     fn put<S: Source>(_v: S.Item) -> S? {{ None }}\n\
+                     fn feed<F: Feed>(_v: F.Out) -> F? {{ None }}\n\
+                     fn mk<T>(_x: T) -> Pair<P{prev}, T>? {{ None }}\n\
+                     fn main() {{\n\
+                     \x20   let opt = None\n\
+                     \x20   let w = 1\n\
+                     \x20   if let Some(v) = opt {{\n\
+                     \x20       let _a = [put(1), mk(v)]\n\
+                     \x20       let _b = [feed(v), Some(Hop(v: w))]\n\
+                     \x20   }}\n\
+                     }}"
+                )
+                .expect("writing to a string should not fail");
+            }
+            src
+        };
+
+        let measure_shared_target_drop_failed = |n: usize| -> (usize, usize) {
+            with_params("", "", |c, _| {
+                let pair_id = StructId(0);
+                let mut target = Type::I64;
+                for i in 0..n {
+                    let v = c.table.fresh(Kind::Any, at(i + 1));
+                    target =
+                        Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[v, target])));
+                }
+                for i in 0..n {
+                    let span = Span::new(1000 + i * 2, 1000 + i * 2 + 1);
+                    c.table
+                        .hold(span, target, Ok(local(Type::I64, 1000 + i * 2)));
+                }
+                HELD_FINAL_STEPS.set(0);
+                WALKED.set(0);
+                let mut placed = FxHashMap::default();
+                c.settle_final_held_in(false, &mut placed);
+                assert_eq!(c.table.held_len(), n);
+                drop(c.table.drain_held());
+                (HELD_FINAL_STEPS.get(), WALKED.get())
+            })
+        };
+
+        let measure_shared_dropped_values_drop_failed = |n: usize| -> (usize, usize) {
+            with_params("fn dup() {}\nfn dup() {}\n", "", |c, _| {
+                let only_id = StructId(0);
+                let iface = InterfaceId(10);
+                let mut val_dag = c.table.fresh(Kind::Any, at(1));
+                for _ in 0..n {
+                    val_dag = Type::optional(val_dag);
+                }
+                let open_wait = Type::optional(c.table.fresh(Kind::Int, at(2)));
+                let target_open = Type::intern(TypeKind::Assoc(
+                    Type::intern(TypeKind::Struct(only_id, TypeArgs::intern(&[open_wait]))),
+                    iface,
+                    TypeArgs::NONE,
+                    0,
+                ));
+                for i in 0..n {
+                    let span = Span::new(1000 + i * 2, 1000 + i * 2 + 1);
+                    c.table
+                        .hold(span, target_open, Ok(local(val_dag, 1000 + i * 2)));
+                }
+                HELD_FINAL_STEPS.set(0);
+                WALKED.set(0);
+                let mut placed = FxHashMap::default();
+                c.settle_final_held_in(false, &mut placed);
+                assert!(c.table.held_empty());
+                (HELD_FINAL_STEPS.get(), WALKED.get())
+            })
+        };
+
+        assert_shape_at(
+            "independent_default_assoc",
+            32,
+            Box::new(|n| measure_src(&independent_default_assoc_src(n))),
+        );
+        assert_shape_at(
+            "reverse_chain_held",
+            32,
+            Box::new(|n| measure_src(&reverse_chain_held_src(n))),
+        );
+        assert_shape_at(
+            "wide_non_assoc",
+            32,
+            Box::new(|n| measure_src(&wide_non_assoc_src(n))),
+        );
+        assert_shape_at(
+            "independent_wait_beside_default_assoc",
+            32,
+            Box::new(|n| measure_src(&independent_wait_beside_default_assoc_src(n))),
+        );
+        assert_shape_at(
+            "same_pair_shared_dag",
+            16,
+            Box::new(|n| measure_src(&same_pair_shared_dag_src(n))),
+        );
+        assert_shape_at(
+            "exact_conformance_wide_holder",
+            32,
+            Box::new(|n| measure_src(&exact_conformance_wide_holder_src(n))),
+        );
+        assert_shape_at(
+            "shared_target_drop_failed",
+            32,
+            Box::new(measure_shared_target_drop_failed),
+        );
+        assert_shape_at(
+            "shared_dropped_values_drop_failed",
+            32,
+            Box::new(measure_shared_dropped_values_drop_failed),
+        );
+        assert_shape_at(
+            "exact_conformance_shared_dag_single",
+            4,
+            Box::new(|d| measure_src(&exact_conformance_shared_dag_src(d, false))),
+        );
+        assert_shape_at(
+            "exact_conformance_shared_dag_competing",
+            4,
+            Box::new(|d| measure_src(&exact_conformance_shared_dag_src(d, true))),
+        );
     }
 }
