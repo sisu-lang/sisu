@@ -2708,9 +2708,7 @@ impl Checker<'_> {
         match mode {
             WrapWaitMode::Candidate => {
                 for wait in waits {
-                    self.body
-                        .candidate_bounds
-                        .push((wait.on, wait.bound, wait.with));
+                    self.body.candidate_bounds.push((wait.on, wait.bound));
                 }
             }
             WrapWaitMode::Settle => self.record_open_waits(waits),

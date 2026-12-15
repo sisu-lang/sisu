@@ -1450,34 +1450,20 @@ impl Checker<'_> {
             for (i, param_bounds) in ext_bounds.iter().enumerate() {
                 for &b in &param_bounds.list {
                     let on = self.table.resolve(with[i]);
-                    let bound_args = self.subst_args(b.args, &with);
-                    if on.holds_infer() || bound_args.holds_infer() {
-                        let id = super::infer::ObligationId(self.table_state.obligations.len());
-                        self.table_state
-                            .obligations
-                            .push(super::generic::DeferredCheck::Bound(
-                                super::generic::BoundObligation {
-                                    at: span,
-                                    bound: b,
-                                    on,
-                                    with: with.clone(),
-                                    call: None,
-                                    need_method: Some(site.name.name),
-                                    implied: None,
-                                },
-                            ));
-                        let wait_on = if on.holds_infer() {
-                            on
-                        } else {
-                            *bound_args
-                                .get()
-                                .iter()
-                                .find(|t| t.holds_infer())
-                                .expect("open bound args should hold an infer variable")
-                        };
-                        let snapshot = self.table.snapshot();
-                        self.table.obligation(wait_on, id);
-                        self.keep_snapshot(snapshot);
+                    let applied = self.apply_bound(b, &with);
+                    if let Some((wait_on, arg_cursor)) = self.open_bound_watch(on, applied) {
+                        self.record_bound_obligation(
+                            super::generic::BoundObligation {
+                                at: span,
+                                bound: applied,
+                                on,
+                                arg_cursor: std::cell::Cell::new(arg_cursor),
+                                call: None,
+                                need_method: Some(site.name.name),
+                                implied: None,
+                            },
+                            wait_on,
+                        );
                     }
                 }
             }

@@ -1,6 +1,7 @@
 //! Interface declarations: their parameters, requirements and inheritance, the bounds that name
 //! them, and the closure of the interfaces a bound inherits.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -271,6 +272,33 @@ pub(super) struct Bound {
     pub(super) args: TypeArgs,
     /// Where the bound is written.
     pub(super) at: Span,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static BOUND_OBLIGATION_STEPS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A bound whose interface arguments are already substituted into the caller's scope.
+/// Private `args` prevents callers from passing this bound through `subst_args` again.
+#[derive(Clone, Copy)]
+pub(super) struct AppliedBound {
+    pub(super) interface: InterfaceId,
+    args: TypeArgs,
+    /// Where the bound is written.
+    pub(super) at: Span,
+}
+
+impl AppliedBound {
+    pub(super) fn arg_len(self) -> usize {
+        self.args.get().len()
+    }
+
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    pub(super) fn holds_infer(self) -> bool {
+        self.args.holds_infer()
+    }
 }
 
 /// The bounds of one type parameter or associated type, as the checker stores them.
@@ -3025,32 +3053,178 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks that `ty` meets `bound`, whose arguments name the parameters that `with` gives
-    /// types to. Reports it at `at` when not, and gives the token of the report.
-    pub(super) fn check_bound(
-        &mut self,
-        at: Span,
-        ty: Type,
-        bound: Bound,
-        with: &[Type],
-    ) -> Result<(), Reported> {
-        self.check_bound_of(at, ty, bound, with, None, None)
+    fn resolve_applied_arg(&self, arg: Type) -> Type {
+        let arg = self.table.resolve(arg);
+        if arg.has_assoc() {
+            self.normalize_for_deferred(arg).unwrap_or(arg)
+        } else {
+            arg
+        }
     }
 
-    /// `check_bound` for a bound of a block, where the call is of the method that `need` names:
-    /// the label of a bound of the prelude says that the method needs it. `implied` is the type
-    /// written at the span, when no one writes the bound: it is an associated type of that type.
-    /// The proof of the report, when `ty` does not meet `bound`.
-    pub(super) fn check_bound_of(
+    fn resolve_applied_type_args(&self, args: TypeArgs) -> TypeArgs {
+        let slice = args.get();
+        #[cfg(test)]
+        BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + slice.len());
+        let resolved: Vec<Type> = slice
+            .iter()
+            .map(|&arg| self.resolve_applied_arg(arg))
+            .collect();
+        TypeArgs::intern(&resolved)
+    }
+
+    /// Substitutes `bound.args` once with `with` and resolves or normalizes each argument.
+    pub(super) fn apply_bound(&self, bound: Bound, with: &[Type]) -> AppliedBound {
+        #[cfg(test)]
+        BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + 1);
+        let substituted = bound.args.subst(with);
+        let args = if substituted.holds_infer() || substituted.has_assoc() {
+            self.resolve_applied_type_args(substituted)
+        } else {
+            substituted
+        };
+        AppliedBound {
+            interface: bound.interface,
+            args,
+            at: bound.at,
+        }
+    }
+
+    /// Resolves and normalizes open arguments on `bound`, reusing closed arguments directly.
+    pub(super) fn resolve_applied_args(&self, bound: AppliedBound) -> TypeArgs {
+        #[cfg(test)]
+        BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + 1);
+        if !bound.args.holds_infer() {
+            return bound.args;
+        }
+        self.resolve_applied_type_args(bound.args)
+    }
+
+    /// Defaults open `Int` arguments on `bound` at the end of a body.
+    /// Returns `None` if an open argument remains.
+    pub(super) fn default_applied_bound(&self, bound: AppliedBound) -> Option<AppliedBound> {
+        #[cfg(test)]
+        BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + 1);
+        if !bound.args.holds_infer() {
+            return Some(bound);
+        }
+        let slice = bound.args.get();
+        #[cfg(test)]
+        BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + slice.len());
+        let mut out = Vec::with_capacity(slice.len());
+        for &arg in slice {
+            let arg = self.normalize_concrete(self.table.default_open(arg));
+            if arg.holds_infer() {
+                return None;
+            }
+            out.push(arg);
+        }
+        Some(AppliedBound {
+            args: TypeArgs::intern(&out),
+            ..bound
+        })
+    }
+
+    /// Finds the first argument in `bound.args[from..]` that still holds an open variable.
+    pub(super) fn first_open_applied_arg(
+        &self,
+        bound: AppliedBound,
+        from: usize,
+    ) -> Option<(usize, Type)> {
+        if !bound.args.holds_infer() {
+            return None;
+        }
+        let slice = bound.args.get();
+        for (offset, &arg) in slice[from..].iter().enumerate() {
+            #[cfg(test)]
+            BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + 1);
+            let resolved = self.resolve_applied_arg(arg);
+            if resolved.holds_infer() {
+                return Some((from + offset, resolved));
+            }
+        }
+        None
+    }
+
+    /// Returns whether any argument of `bound` holds a local inference variable.
+    pub(super) fn applied_bound_has_local_arg(&self, bound: AppliedBound) -> bool {
+        if !bound.args.holds_infer() {
+            return false;
+        }
+        for &arg in bound.args.get() {
+            #[cfg(test)]
+            BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + 1);
+            if self.table.holds_local(arg) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Returns the first open subject or argument to watch and its starting argument cursor.
+    pub(super) fn open_bound_watch(&self, on: Type, bound: AppliedBound) -> Option<(Type, usize)> {
+        if on.holds_infer() {
+            return Some((on, 0));
+        }
+        self.first_open_applied_arg(bound, 0)
+            .map(|(idx, arg)| (arg, idx))
+    }
+
+    /// Returns the open watch target, or `(on, bound.arg_len())` when `on` and `bound` are closed.
+    pub(super) fn bound_watch_or_closed(&self, on: Type, bound: AppliedBound) -> (Type, usize) {
+        self.open_bound_watch(on, bound)
+            .unwrap_or_else(|| (on, bound.arg_len()))
+    }
+
+    /// Registers `obligation` on `wait_on` inside a kept snapshot.
+    pub(super) fn record_bound_obligation(
+        &mut self,
+        obligation: super::generic::BoundObligation,
+        wait_on: Type,
+    ) {
+        let id = super::infer::ObligationId(self.table_state.obligations.len());
+        self.table_state
+            .obligations
+            .push(super::generic::DeferredCheck::Bound(obligation));
+        let snapshot = self.table.snapshot();
+        self.table.obligation(wait_on, id);
+        self.keep_snapshot(snapshot);
+    }
+
+    /// Returns whether `ty` conforms to the pre-substituted `bound`.
+    pub(super) fn conforms_applied(&mut self, ty: Type, bound: AppliedBound) -> bool {
+        let args = self.resolve_applied_args(bound);
+        self.conforms(ty, bound.interface, args)
+    }
+
+    /// Returns whether `bound` on `on` is closed and fails conformance without reporting.
+    pub(super) fn bound_breaks_applied(
+        &mut self,
+        on: Type,
+        bound: AppliedBound,
+        arg_cursor: usize,
+    ) -> bool {
+        #[cfg(test)]
+        BOUND_OBLIGATION_STEPS.set(BOUND_OBLIGATION_STEPS.get() + 1);
+        let on = self.normalize_concrete(self.table.resolve(on));
+        if on.holds_infer() || self.first_open_applied_arg(bound, arg_cursor).is_some() {
+            return false;
+        }
+        let args = self.resolve_applied_args(bound);
+        !self.conforms(on, bound.interface, args)
+    }
+
+    /// Checks that `ty` meets `bound`, whose arguments are already substituted.
+    /// Reports it at `at` when not, and gives the token of the report.
+    pub(super) fn check_applied_bound(
         &mut self,
         at: Span,
         ty: Type,
-        bound: Bound,
-        with: &[Type],
+        bound: AppliedBound,
         need: Option<BlockNeed>,
         implied: Option<Span>,
     ) -> Result<(), Reported> {
-        let args = self.subst_args(bound.args, with);
+        let args = self.resolve_applied_args(bound);
         if self.conforms(ty, bound.interface, args) {
             self.probe_associated(ty, bound.interface, args);
             self.record_shown(ty, bound.interface);
@@ -3082,6 +3256,35 @@ impl Checker<'_> {
                 needs,
             },
         }))
+    }
+
+    /// Checks that `ty` meets `bound`, whose arguments name the parameters that `with` gives
+    /// types to. Reports it at `at` when not, and gives the token of the report.
+    pub(super) fn check_bound(
+        &mut self,
+        at: Span,
+        ty: Type,
+        bound: Bound,
+        with: &[Type],
+    ) -> Result<(), Reported> {
+        self.check_bound_of(at, ty, bound, with, None, None)
+    }
+
+    /// `check_bound` for a bound of a block, where the call is of the method that `need` names:
+    /// the label of a bound of the prelude says that the method needs it. `implied` is the type
+    /// written at the span, when no one writes the bound: it is an associated type of that type.
+    /// The proof of the report, when `ty` does not meet `bound`.
+    pub(super) fn check_bound_of(
+        &mut self,
+        at: Span,
+        ty: Type,
+        bound: Bound,
+        with: &[Type],
+        need: Option<BlockNeed>,
+        implied: Option<Span>,
+    ) -> Result<(), Reported> {
+        let applied = self.apply_bound(bound, with);
+        self.check_applied_bound(at, ty, applied, need, implied)
     }
 
     /// The help to make `part` conform to `interface` with `args`: a class or an enum with no
@@ -3303,9 +3506,8 @@ impl Checker<'_> {
         self.check_now(&check, call)
     }
 
-    /// Queues a `BoundObligation` when `on` or `bound.args` (substituted with `with`) still holds
-    /// an open inference variable. Returns `true` if deferred.
-    fn defer_open_bound(
+    /// Checks `bound` on `on` immediately when closed, or queues a deferred `BoundObligation`.
+    fn check_or_defer_bound(
         &mut self,
         at: Span,
         on: Type,
@@ -3313,36 +3515,25 @@ impl Checker<'_> {
         with: &[Type],
         call: Option<Span>,
         implied: Option<Span>,
-    ) -> bool {
+    ) -> Result<(), Reported> {
         let on = self.table.resolve(on);
-        let with_resolved: Vec<Type> = with.iter().map(|&t| self.table.resolve(t)).collect();
-        let bound_args = self.subst_args(bound.args, &with_resolved);
-        let wait_on = if on.holds_infer() {
-            Some(on)
-        } else {
-            bound_args.get().iter().copied().find(|t| t.holds_infer())
-        };
-        let Some(wait_on) = wait_on else {
-            return false;
-        };
-        let id = super::infer::ObligationId(self.table_state.obligations.len());
-        self.table_state
-            .obligations
-            .push(super::generic::DeferredCheck::Bound(
+        let applied = self.apply_bound(bound, with);
+        if let Some((wait_on, arg_cursor)) = self.open_bound_watch(on, applied) {
+            self.record_bound_obligation(
                 super::generic::BoundObligation {
                     at,
-                    bound,
+                    bound: applied,
                     on,
-                    with: with_resolved,
+                    arg_cursor: Cell::new(arg_cursor),
                     call,
                     need_method: None,
                     implied,
                 },
-            ));
-        let snapshot = self.table.snapshot();
-        self.table.obligation(wait_on, id);
-        self.keep_snapshot(snapshot);
-        true
+                wait_on,
+            );
+            return Ok(());
+        }
+        self.check_applied_bound(at, on, applied, None, implied)
     }
 
     /// Runs `check`. `Ok` when it holds, else the token of a report: a failed check of arguments
@@ -3357,9 +3548,8 @@ impl Checker<'_> {
                 with.extend_from_slice(bound.args.get());
                 for (k, bounds) in bounds.iter().enumerate().skip(1) {
                     for &b in &bounds.list {
-                        if !self.defer_open_bound(ats[k - 1], with[k], b, &with, call, None) {
-                            let _ = self.check_bound(ats[k - 1], with[k], b, &with);
-                        }
+                        let _ =
+                            self.check_or_defer_bound(ats[k - 1], with[k], b, &with, call, None);
                     }
                 }
                 Ok(())
@@ -3369,13 +3559,7 @@ impl Checker<'_> {
                 bound,
                 at,
                 base,
-            } => {
-                if self.defer_open_bound(*at, *ty, *bound, &[], call, Some(*base)) {
-                    Ok(())
-                } else {
-                    self.check_bound_of(*at, *ty, *bound, &[], None, Some(*base))
-                }
-            }
+            } => self.check_or_defer_bound(*at, *ty, *bound, &[], call, Some(*base)),
             Check::Any { bound } => match self.why_not_any(bound.interface) {
                 None => Ok(()),
                 Some(reason) => Err(self.cannot_be_any(*bound, reason)),
@@ -3436,10 +3620,8 @@ impl Checker<'_> {
             ty,
             AppliedScope::NominalOnly,
             |this, k, on, bound, bound_with| {
-                if !this.defer_open_bound(ats[k], on, bound, bound_with, call, None) {
-                    let held = this.check_bound(ats[k], on, bound, bound_with);
-                    holds = holds.and(held);
-                }
+                let held = this.check_or_defer_bound(ats[k], on, bound, bound_with, call, None);
+                holds = holds.and(held);
                 true
             },
         );
