@@ -1227,22 +1227,21 @@ struct UseContext<'a> {
 
 impl UseContext<'_> {
     fn resolve_enum_in_prefix(&self, prefix: &[String], ident: &str) -> Option<EnumOrigin> {
+        let is_target_name = ident == self.target.enum_name();
+        let fallback_target = (!self.target.requires_explicit_import() && is_target_name)
+            .then_some(EnumOrigin::Target);
         if prefix.is_empty() {
-            return match self.scope.enums.get(ident).copied() {
-                Some(origin) => Some(origin),
-                None if !self.target.requires_explicit_import() => Some(EnumOrigin::Target),
-                None => None,
-            };
+            return self.scope.enums.get(ident).copied().or(fallback_target);
         }
         let ModOrigin::Crate(m) =
             resolve_module_path(prefix, self.mod_path, self.scope, self.mod_exports)?
         else {
-            return (!self.target.requires_explicit_import()).then_some(EnumOrigin::Target);
+            return fallback_target;
         };
         if let Some(&origin) = self.mod_exports.get(&m).and_then(|e| e.enums.get(ident)) {
             return Some(origin);
         }
-        if ident == self.target.enum_name() {
+        if is_target_name {
             if m == [self.target.home_module()] {
                 return Some(EnumOrigin::Target);
             }
@@ -1250,7 +1249,7 @@ impl UseContext<'_> {
                 return Some(EnumOrigin::Other);
             }
         }
-        (!self.target.requires_explicit_import()).then_some(EnumOrigin::Target)
+        fallback_target
     }
 
     fn record_unresolved(&mut self, path: String) {
@@ -1288,8 +1287,8 @@ impl UseContext<'_> {
         }
     }
 
-    fn handle_variant_import(&mut self, enum_parent: &[String]) {
-        let origin = self.resolve_enum_in_prefix(enum_parent, self.target.enum_name());
+    fn handle_variant_import(&mut self, enum_parent: &[String], enum_ident: &str) {
+        let origin = self.resolve_enum_in_prefix(enum_parent, enum_ident);
         match origin {
             Some(EnumOrigin::Target) => {
                 if let Some(flag) = self.saw_unqualified.as_deref_mut() {
@@ -1300,9 +1299,9 @@ impl UseContext<'_> {
             Some(EnumOrigin::Unresolved) | None => {
                 if self.target.requires_explicit_import() {
                     let display = if enum_parent.is_empty() {
-                        self.target.enum_name().to_owned()
+                        enum_ident.to_owned()
                     } else {
-                        format!("{}::{}", enum_parent.join("::"), self.target.enum_name())
+                        format!("{}::{enum_ident}", enum_parent.join("::"))
                     };
                     self.record_unresolved(display);
                 } else if let Some(flag) = self.saw_unqualified.as_deref_mut() {
@@ -1354,62 +1353,67 @@ impl UseContext<'_> {
         }
     }
 
-    fn apply_use_tree(&mut self, prefix: &mut Vec<String>, tree: &syn::UseTree) {
-        let enum_name = self.target.enum_name();
+    fn prefix_enum<'p>(&self, prefix: &'p [String]) -> Option<(&'p [String], &'p str)> {
+        let (last, parent) = prefix.split_last()?;
+        if last == self.target.enum_name()
+            || self.resolve_enum_in_prefix(parent, last) == Some(EnumOrigin::Target)
+        {
+            Some((parent, last))
+        } else {
+            None
+        }
+    }
+
+    fn apply_use_leaf(&mut self, prefix: &[String], ident: &str, alias: Option<&str>) {
+        if ident == "self" {
+            if let Some((parent, last)) = self.prefix_enum(prefix) {
+                self.handle_enum_import(parent, last, alias.unwrap_or(last));
+            } else if let Some(bound_name) = alias.or_else(|| prefix.last().map(String::as_str))
+                && let Some(ModOrigin::Crate(m)) =
+                    resolve_module_path(prefix, self.mod_path, self.scope, self.mod_exports)
+            {
+                self.scope
+                    .mods
+                    .insert(bound_name.to_owned(), ModOrigin::Crate(m));
+            }
+        } else if let Some((parent, last)) = self.prefix_enum(prefix) {
+            self.handle_variant_import(parent, last);
+        } else {
+            let bound = alias.unwrap_or(ident);
+            if ident == self.target.enum_name() {
+                self.handle_enum_import(prefix, ident, bound);
+            } else {
+                self.handle_other_name(prefix, ident, bound);
+            }
+        }
+    }
+
+    fn apply_use_tree(&mut self, prefix: &mut Vec<String>, tree: &syn::UseTree, pass: UsePass) {
         match tree {
             syn::UseTree::Path(path) => {
                 prefix.push(path.ident.to_string());
-                self.apply_use_tree(prefix, &path.tree);
+                self.apply_use_tree(prefix, &path.tree, pass);
                 prefix.pop();
             }
             syn::UseTree::Group(group) => {
                 for item in &group.items {
-                    self.apply_use_tree(prefix, item);
+                    self.apply_use_tree(prefix, item, pass);
                 }
             }
-            syn::UseTree::Name(name) => {
-                let ident = name.ident.to_string();
-                if ident == "self" {
-                    if prefix.last().is_some_and(|last| last == enum_name) {
-                        self.handle_enum_import(&prefix[..prefix.len() - 1], enum_name, enum_name);
-                    } else if let Some(last) = prefix.last()
-                        && let Some(ModOrigin::Crate(m)) =
-                            resolve_module_path(prefix, self.mod_path, self.scope, self.mod_exports)
-                    {
-                        self.scope.mods.insert(last.clone(), ModOrigin::Crate(m));
-                    }
-                } else if prefix.last().is_some_and(|last| last == enum_name) {
-                    self.handle_variant_import(&prefix[..prefix.len() - 1]);
-                } else if ident == enum_name {
-                    self.handle_enum_import(prefix, &ident, &ident);
-                } else {
-                    self.handle_other_name(prefix, &ident, &ident);
-                }
+            syn::UseTree::Name(name) if pass == UsePass::Explicit => {
+                self.apply_use_leaf(prefix, &name.ident.to_string(), None);
             }
-            syn::UseTree::Rename(rename) => {
-                let ident = rename.ident.to_string();
-                let alias = rename.rename.to_string();
-                if ident == "self" {
-                    if prefix.last().is_some_and(|last| last == enum_name) {
-                        self.handle_enum_import(&prefix[..prefix.len() - 1], enum_name, &alias);
-                    } else if let Some(ModOrigin::Crate(m)) =
+            syn::UseTree::Rename(rename) if pass == UsePass::Explicit => {
+                self.apply_use_leaf(
+                    prefix,
+                    &rename.ident.to_string(),
+                    Some(&rename.rename.to_string()),
+                );
+            }
+            syn::UseTree::Glob(_) if pass == UsePass::ModuleGlobs => {
+                if self.prefix_enum(prefix).is_none()
+                    && let Some(ModOrigin::Crate(m)) =
                         resolve_module_path(prefix, self.mod_path, self.scope, self.mod_exports)
-                    {
-                        self.scope.mods.insert(alias, ModOrigin::Crate(m));
-                    }
-                } else if prefix.last().is_some_and(|last| last == enum_name) {
-                    self.handle_variant_import(&prefix[..prefix.len() - 1]);
-                } else if ident == enum_name {
-                    self.handle_enum_import(prefix, &ident, &alias);
-                } else {
-                    self.handle_other_name(prefix, &ident, &alias);
-                }
-            }
-            syn::UseTree::Glob(_) => {
-                if prefix.last().is_some_and(|last| last == enum_name) {
-                    self.handle_variant_import(&prefix[..prefix.len() - 1]);
-                } else if let Some(ModOrigin::Crate(m)) =
-                    resolve_module_path(prefix, self.mod_path, self.scope, self.mod_exports)
                     && let Some(exports) = self.mod_exports.get(&m)
                 {
                     for (k, v) in &exports.enums {
@@ -1420,8 +1424,21 @@ impl UseContext<'_> {
                     }
                 }
             }
+            syn::UseTree::Glob(_) if pass == UsePass::VariantGlobs => {
+                if let Some((parent, last)) = self.prefix_enum(prefix) {
+                    self.handle_variant_import(parent, last);
+                }
+            }
+            syn::UseTree::Name(_) | syn::UseTree::Rename(_) | syn::UseTree::Glob(_) => {}
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UsePass {
+    ModuleGlobs,
+    Explicit,
+    VariantGlobs,
 }
 
 fn resolve_type_enum_origin(
@@ -1509,9 +1526,15 @@ fn apply_scope_items<'a>(
         saw_unqualified,
         unresolved,
     };
-    for item in items.clone() {
-        if let syn::Item::Use(item_use) = item {
-            use_ctx.apply_use_tree(&mut Vec::new(), &item_use.tree);
+    for pass in [
+        UsePass::ModuleGlobs,
+        UsePass::Explicit,
+        UsePass::VariantGlobs,
+    ] {
+        for item in items.clone() {
+            if let syn::Item::Use(item_use) = item {
+                use_ctx.apply_use_tree(&mut Vec::new(), &item_use.tree, pass);
+            }
         }
     }
     for item in items {
@@ -1532,6 +1555,31 @@ fn apply_scope_items<'a>(
                 }
                 None => {}
             }
+        }
+    }
+}
+
+fn converge_scope_items<'a>(
+    target: WildcardTarget,
+    mod_path: &[String],
+    items: &(impl Iterator<Item = &'a syn::Item> + Clone),
+    mod_exports: &ModExports,
+    scope: &mut ScopeBindings,
+) {
+    let max_passes = items.clone().count() + 2;
+    for _ in 0..max_passes {
+        let before = scope.clone();
+        apply_scope_items(
+            target,
+            mod_path,
+            items.clone(),
+            mod_exports,
+            scope,
+            None,
+            None,
+        );
+        if *scope == before {
+            break;
         }
     }
 }
@@ -1567,14 +1615,12 @@ fn build_mod_exports(target: WildcardTarget, files: &[(&str, &syn::File)]) -> Mo
         let snapshot = exports.clone();
         for (mod_path, items) in &mod_items {
             let mut scope = initial_module_scope(target, mod_path);
-            apply_scope_items(
+            converge_scope_items(
                 target,
                 mod_path,
-                items.iter().copied(),
+                &items.iter().copied(),
                 &snapshot,
                 &mut scope,
-                None,
-                None,
             );
             if exports.get(mod_path) != Some(&scope) {
                 exports.insert(mod_path.clone(), scope);
@@ -2027,6 +2073,7 @@ fn type_name(ty: &syn::Type) -> String {
     buf
 }
 
+// `TypeKind` keeps `precollect_scope_aliases` to match `InferMatches` and scan `check/` alone.
 struct WildcardVisitor<'a> {
     target: WildcardTarget,
     aliases: Vec<String>,
@@ -2112,25 +2159,22 @@ impl<'a> WildcardVisitor<'a> {
             exports.clone()
         } else {
             let mut scope = initial_module_scope(self.target, &self.mod_path);
-            apply_scope_items(
+            converge_scope_items(
                 self.target,
                 &self.mod_path,
-                items.clone(),
+                &items,
                 self.mod_exports,
                 &mut scope,
-                None,
-                None,
             );
             scope
         };
-        let mut ignored = ScopeBindings::default();
-        ignored.clone_from(&self.scope);
+        let mut check_scope = self.scope.clone();
         apply_scope_items(
             self.target,
             &self.mod_path,
             items,
             self.mod_exports,
-            &mut ignored,
+            &mut check_scope,
             Some(&mut self.saw_unqualified),
             Some(&mut self.unresolved),
         );
@@ -2148,22 +2192,13 @@ impl<'a> WildcardVisitor<'a> {
         if items.is_empty() {
             return;
         }
-        let max_passes = items.len() + 2;
-        for _ in 0..max_passes {
-            let before = self.scope.clone();
-            apply_scope_items(
-                self.target,
-                &self.mod_path,
-                items.iter().copied(),
-                self.mod_exports,
-                &mut self.scope,
-                None,
-                None,
-            );
-            if self.scope == before {
-                break;
-            }
-        }
+        converge_scope_items(
+            self.target,
+            &self.mod_path,
+            &items.iter().copied(),
+            self.mod_exports,
+            &mut self.scope,
+        );
         let mut check_scope = self.scope.clone();
         apply_scope_items(
             self.target,
@@ -2873,69 +2908,119 @@ fn ir_wildcard_ratchets_should_reject_growth_shrink_and_unqualified_imports() {
     }
 }
 
-/// GIVEN probes mixing `ast::ExprKind` and `tir::ExprKind`, inner shadowing, `super::` imports,
-/// and an unresolved `ExprKind` import
+const EXPR_KIND_SHADOWING_PROBE: &str = "
+    use crate::tir::ExprKind;
+    fn both_arms(a: ast::ExprKind, b: ExprKind) -> bool {
+        let _ = match a { ast::ExprKind::Name(_) => true, _ => false };
+        match b { ExprKind::Int(_) => true, _ => false }
+    }
+    fn shadow_tir_with_ast(a: ast::ExprKind, b: ExprKind) -> bool {
+        use crate::tir::ExprKind as K;
+        let outer_before = match b { K::Int(_) => true, _ => false };
+        let inner = {
+            use crate::ast::ExprKind as K;
+            match a { K::Name(_) => true, _ => false }
+        };
+        let outer_after = match b { K::Int(_) => true, _ => false };
+        outer_before && inner && outer_after
+    }
+    fn shadow_ast_with_tir(a: ast::ExprKind, b: ExprKind) -> bool {
+        use crate::ast::ExprKind as K;
+        let outer_before = match a { K::Name(_) => true, _ => false };
+        let inner = {
+            use crate::tir::ExprKind as K;
+            match b { K::Int(_) => true, _ => false }
+        };
+        let outer_after = match a { K::Name(_) => true, _ => false };
+        outer_before && inner && outer_after
+    }
+    mod child {
+        use super::ExprKind;
+        fn in_child(b: ExprKind) -> bool {
+            match b { ExprKind::Int(_) => true, _ => false }
+        }
+    }
+    mod forward_use {
+        use t::ExprKind;
+        use crate::tir as t;
+        fn in_forward_use(b: ExprKind) -> bool {
+            match b { ExprKind::Int(_) => true, _ => false }
+        }
+    }
+    mod forward_type {
+        use crate::tir::ExprKind;
+        type A = B;
+        type B = ExprKind;
+        fn in_forward_type(b: A) -> bool {
+            match b { A::Int(_) => true, _ => false }
+        }
+    }
+    mod glob_tir {
+        use crate::tir::*;
+        fn in_glob_tir(b: ExprKind) -> bool {
+            match b { ExprKind::Int(_) => true, _ => false }
+        }
+    }
+    mod glob_super {
+        use super::*;
+        fn in_glob_super(b: ExprKind) -> bool {
+            match b { ExprKind::Int(_) => true, _ => false }
+        }
+    }
+    mod super_alias {
+        use super::ExprKind as K;
+        fn in_super_alias(b: K) -> bool {
+            match b { K::Int(_) => true, _ => false }
+        }
+    }
+    mod explicit_tir_before_glob_ast {
+        use crate::tir::ExprKind;
+        use crate::ast::*;
+        fn keeps_tir(b: ExprKind) -> bool {
+            match b { ExprKind::Int(_) => true, _ => false }
+        }
+    }
+    mod explicit_ast_before_glob_super {
+        use crate::ast::ExprKind;
+        use super::*;
+        fn keeps_ast(a: ExprKind) -> bool {
+            match a { ExprKind::Name(_) => true, _ => false }
+        }
+    }
+";
+
+const EXPR_KIND_TIR_PROBE: &str = "
+    impl ExprKind {
+        fn is_zero(&self) -> bool {
+            match self { Self::Int(0) => true, _ => false }
+        }
+    }
+    fn shadowed_in_tir(a: ast::ExprKind, b: ExprKind) -> bool {
+        {
+            use crate::ast::ExprKind;
+            let _ = match a { ExprKind::Name(_) => true, _ => false };
+        }
+        match b { ExprKind::Int(_) => true, _ => false }
+    }
+";
+
+const EXPR_KIND_FILE_CHILD: &str = "
+    use super::ExprKind;
+    fn in_file_child(b: ExprKind) -> bool {
+        match b { ExprKind::Int(_) => true, _ => false }
+    }
+";
+
+/// GIVEN probes mixing `ast::ExprKind` and `tir::ExprKind`, forward items, globs, and aliases
 /// WHEN the `tir::ExprKind` wildcard visitor checks each probe
-/// THEN it counts only `tir::ExprKind` wildcards, follows inner shadowing and `super::` imports,
-/// and rejects the unresolved import
+/// THEN it counts only `tir::ExprKind` wildcards and flags unresolved and aliased-glob imports
 #[test]
 fn tir_expr_kind_wildcards_should_ignore_ast_expr_kind_and_respect_shadowing() {
-    const PROBE: &str = "
-        use crate::tir::ExprKind;
-        fn both_arms(a: ast::ExprKind, b: ExprKind) -> bool {
-            let _ = match a { ast::ExprKind::Name(_) => true, _ => false };
-            match b { ExprKind::Int(_) => true, _ => false }
-        }
-        fn shadow_tir_with_ast(a: ast::ExprKind, b: ExprKind) -> bool {
-            use crate::tir::ExprKind as K;
-            let outer_before = match b { K::Int(_) => true, _ => false };
-            let inner = {
-                use crate::ast::ExprKind as K;
-                match a { K::Name(_) => true, _ => false }
-            };
-            let outer_after = match b { K::Int(_) => true, _ => false };
-            outer_before && inner && outer_after
-        }
-        fn shadow_ast_with_tir(a: ast::ExprKind, b: ExprKind) -> bool {
-            use crate::ast::ExprKind as K;
-            let outer_before = match a { K::Name(_) => true, _ => false };
-            let inner = {
-                use crate::tir::ExprKind as K;
-                match b { K::Int(_) => true, _ => false }
-            };
-            let outer_after = match a { K::Name(_) => true, _ => false };
-            outer_before && inner && outer_after
-        }
-        mod child {
-            use super::ExprKind;
-            fn in_child(b: ExprKind) -> bool {
-                match b { ExprKind::Int(_) => true, _ => false }
-            }
-        }
-    ";
-    const TIR_PROBE: &str = "
-        impl ExprKind {
-            fn is_zero(&self) -> bool {
-                match self { Self::Int(0) => true, _ => false }
-            }
-        }
-        fn shadowed_in_tir(a: ast::ExprKind, b: ExprKind) -> bool {
-            {
-                use crate::ast::ExprKind;
-                let _ = match a { ExprKind::Name(_) => true, _ => false };
-            }
-            match b { ExprKind::Int(_) => true, _ => false }
-        }
-    ";
-    const FILE_CHILD: &str = "
-        use super::ExprKind;
-        fn in_file_child(b: ExprKind) -> bool {
-            match b { ExprKind::Int(_) => true, _ => false }
-        }
-    ";
-    let probe = syn::parse_file(PROBE).expect("the shadowing probe should parse");
-    let tir_probe = syn::parse_file(TIR_PROBE).expect("the tir probe should parse");
-    let file_child = syn::parse_file(FILE_CHILD).expect("the child file probe should parse");
+    let probe =
+        syn::parse_file(EXPR_KIND_SHADOWING_PROBE).expect("the shadowing probe should parse");
+    let tir_probe = syn::parse_file(EXPR_KIND_TIR_PROBE).expect("the tir probe should parse");
+    let file_child =
+        syn::parse_file(EXPR_KIND_FILE_CHILD).expect("the child file probe should parse");
     let report = collect_wildcards(
         WildcardTarget::TirExprKind,
         &[
@@ -2953,8 +3038,17 @@ fn tir_expr_kind_wildcards_should_ignore_ast_expr_kind_and_respect_shadowing() {
     let want: BTreeMap<(String, String), usize> = [
         (("check/parent.rs", "both_arms"), 1),
         (("check/parent.rs", "child::in_child"), 1),
+        (
+            ("check/parent.rs", "explicit_tir_before_glob_ast::keeps_tir"),
+            1,
+        ),
+        (("check/parent.rs", "forward_type::in_forward_type"), 1),
+        (("check/parent.rs", "forward_use::in_forward_use"), 1),
+        (("check/parent.rs", "glob_super::in_glob_super"), 1),
+        (("check/parent.rs", "glob_tir::in_glob_tir"), 1),
         (("check/parent.rs", "shadow_ast_with_tir"), 1),
         (("check/parent.rs", "shadow_tir_with_ast"), 2),
+        (("check/parent.rs", "super_alias::in_super_alias"), 1),
         (("check/parent/leaf.rs", "in_file_child"), 1),
         (("tir.rs", "ExprKind::is_zero"), 1),
         (("tir.rs", "shadowed_in_tir"), 1),
@@ -2979,6 +3073,30 @@ fn tir_expr_kind_wildcards_should_ignore_ast_expr_kind_and_respect_shadowing() {
         bad_errors.iter().any(|e| e.contains("unresolved")),
         "unresolved ExprKind import should fail: {bad_errors:?}"
     );
+
+    for (kind, bad_src) in [
+        (
+            "alias glob",
+            "use crate::tir::ExprKind as K; use K::*;
+             fn f(e: K) -> bool { match e { Int(_) => true, _ => false } }",
+        ),
+        (
+            "alias variant",
+            "use crate::tir::ExprKind as K; use K::Int;
+             fn f(e: K) -> bool { match e { Int(_) => true, _ => false } }",
+        ),
+    ] {
+        let parsed = syn::parse_file(bad_src).expect("the alias import probe should parse");
+        let alias_report = collect_wildcards(
+            WildcardTarget::TirExprKind,
+            &[("check/alias_bad.rs", &parsed)],
+        );
+        assert_eq!(
+            alias_report.globs,
+            vec!["check/alias_bad.rs".to_owned()],
+            "{kind} import should set globs"
+        );
+    }
 }
 
 const INFER_EDGE_PROBES: &[(&str, &str, usize)] = &[

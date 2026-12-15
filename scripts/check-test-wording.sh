@@ -7,7 +7,9 @@
 # So may crates/sisuc/src/check/tests/parity.rs, which holds only `parity_found`: it compares the
 # output of a generic call with that of its concrete twin and pins no text.
 # Unit tests also cannot use `DiagnosticKind::` outside two construction-exempt files
-# (`registry.rs` and `reports.rs`) and six shrink-only baseline rows.
+# (`registry.rs` and `reports.rs`) and the shrink-only baseline rows.
+# shortcut: the check does not track aliased `DiagnosticKind as K` or glob
+# `DiagnosticKind::*` imports.
 # Test code is files under tests/, tests.rs, and an inline
 # `#[cfg(test)] mod name { ... }`, which clippy's items_after_test_module keeps
 # at the end of its file. A `#[cfg(test)]` step counter is production code.
@@ -172,7 +174,7 @@ perl -0777 -ne '
       }
       $bad = 1;
     } elsif ($count < $limit) {
-      print "$ARGV:1: has $count DiagnosticKind:: site(s), baseline says $limit: lower or remove its row\n";
+      print "$ARGV:1: has $count DiagnosticKind:: site(s), baseline says $limit: lower or remove its row in scripts/check-test-wording.sh\n";
       $bad = 1;
     }
   }

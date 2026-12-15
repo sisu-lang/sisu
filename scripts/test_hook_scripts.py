@@ -374,7 +374,7 @@ class TestWording(unittest.TestCase):
                 )
                 self.assertEqual(code_shrink, 1)
                 self.assertIn(
-                    f"{path}:1: has 0 DiagnosticKind:: site(s), baseline says 1: lower or remove its row",
+                    f"{path}:1: has 0 DiagnosticKind:: site(s), baseline says 1: lower or remove its row in scripts/check-test-wording.sh",
                     out_shrink,
                 )
 
