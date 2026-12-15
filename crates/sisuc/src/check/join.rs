@@ -5610,6 +5610,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "four inline Sisu programs cover each post-defaulting match arm"
+    )]
     fn defaulting_held_slot_should_drop_or_suspend_when_side_effect_binds_sibling_root() {
         use crate::check::tests::checked;
         use crate::diagnostic::Severity;
@@ -5703,5 +5707,117 @@ fn main() {
             "partial normalization to Other<d>.Item should settle once d binds to u8: {ds:?}"
         );
         assert_eq!(error_codes(&ds), Vec::<Code>::new());
+
+        let suspend_then_settle_src = "\
+interface Side { type Out }
+interface Source { type Item }
+struct Box<T> { v: T }
+struct Tail<T> { v: T }
+struct Wrap<T> { v: T }
+struct Triple<A, B, C> { a: A; b: B; c: C }
+extend Box<i64>: Side { type Out = u8 }
+extend Tail<i64>: Side { type Out = u8 }
+extend<T> Triple<i64, i64, T>: Source { type Item = T }
+extend Triple<i64, u8, u8>: Source { type Item = i64 }
+extend Wrap<i64>: Source { type Item = i64 }
+fn link<T: Side>(_x: T, mut _y: T.Out) {}
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let mut b = 2
+    let c = 3
+    let mut d = 4
+    let _p = [put(c), Some(Triple(a: a, b: b, c: d))]
+    link(Box(v: a), mut b)
+    let _w = [put(a), Some(Wrap(v: c))]
+    link(Tail(v: c), mut d)
+}
+";
+        let (program, ds) = checked(suspend_then_settle_src);
+        assert!(
+            program.is_some(),
+            "suspended held slot should settle once d binds to u8: {ds:?}"
+        );
+        assert_eq!(error_codes(&ds), Vec::<Code>::new());
+        let printed = program
+            .expect("clean program should produce TIR")
+            .to_string();
+        assert!(
+            printed.contains("(call put<Triple<i64, u8, u8>> c#"),
+            "settled held slot should place c back into its put call:\n{printed}"
+        );
+    }
+
+    #[test]
+    fn final_kahn_is_promoted_should_track_promote_suspend_and_retire() {
+        let mut table = Table::default();
+        let n = table.fresh(Kind::Int, at(1));
+        let root_n = table.open_roots(n)[0];
+        let mut kahn = FinalKahn::default();
+        let id = FallbackId::Held(0);
+
+        assert!(!kahn.is_promoted(id));
+        kahn.promote(id, n, vec![root_n], Span::new(1, 2), &table);
+        assert!(kahn.is_promoted(id));
+
+        kahn.suspend(id, &table);
+        assert!(!kahn.is_promoted(id));
+
+        kahn.promote(id, n, vec![root_n], Span::new(1, 2), &table);
+        assert!(kahn.is_promoted(id));
+
+        kahn.retire(id, &table);
+        assert!(!kahn.is_promoted(id));
+    }
+
+    #[test]
+    fn non_assoc_held_should_wait_for_later_held_producer() {
+        use crate::check::tests::checked;
+        use crate::diagnostic::Severity;
+
+        // Three dummy open integers push `n1` past roots 0 and 1.
+        // The third held call keeps the second blocked so a broken `watched` list pops `_c1` early.
+        let src = "\
+interface Id { type Item }
+interface Source { type Item }
+struct Identity<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+struct Wrap<T> { v: T }
+extend<T> Identity<T>: Id { type Item = T }
+extend Pair<i64, i64>: Source { type Item = u8 }
+extend Wrap<i64>: Source { type Item = i64 }
+fn take_id<S: Id>(_x: S.Item) -> S? { None }
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let _d0 = 1
+    let _d1 = 2
+    let _d2 = 3
+    let n1 = 4
+    let n2 = 5
+    let n3 = 6
+    let n4 = 7
+    let _c1 = [take_id(n1), Some(Identity(v: n1))]
+    let _c2 = [put(n1), Some(Pair(a: n2, b: n4))]
+    let _c3 = [put(n2), Some(Wrap(v: n3))]
+}
+";
+        let (program, ds) = checked(src);
+        let errors: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(crate::diagnostic::Diagnostic::code)
+            .collect();
+        assert!(
+            program.is_some(),
+            "non-assoc held argument should wait for its later held producer: {ds:?}"
+        );
+        assert_eq!(errors, Vec::<Code>::new());
+        let printed = program
+            .expect("clean program should produce TIR")
+            .to_string();
+        assert!(
+            printed.contains("(call take_id<Identity<u8>> n1#"),
+            "held argument should settle to u8 after producer binds n1:\n{printed}"
+        );
     }
 }

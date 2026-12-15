@@ -12625,4 +12625,33 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn poison_any_in_should_record_only_unpoisoned_unreported_roots() {
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Any, at(1));
+        let b = table.fresh(Kind::Any, at(2));
+        let c = table.fresh(Kind::Any, at(3));
+        let root_a = table.open_roots(a)[0];
+        let root_b = table.open_roots(b)[0];
+        let root_c = table.open_roots(c)[0];
+
+        table.poison_any(b);
+        table.mark_reported(c);
+
+        let mut newly_a = Vec::new();
+        table.poison_any_in(a, &mut FxHashSet::default(), &mut newly_a);
+        assert_eq!(newly_a, vec![root_a]);
+        assert!(table.is_root_poisoned(root_a));
+
+        let mut newly_b = Vec::new();
+        table.poison_any_in(b, &mut FxHashSet::default(), &mut newly_b);
+        assert_eq!(newly_b, Vec::<u32>::new());
+        assert!(table.is_root_poisoned(root_b));
+
+        let mut newly_c = Vec::new();
+        table.poison_any_in(c, &mut FxHashSet::default(), &mut newly_c);
+        assert_eq!(newly_c, Vec::<u32>::new());
+        assert!(table.is_root_poisoned(root_c));
+    }
 }
