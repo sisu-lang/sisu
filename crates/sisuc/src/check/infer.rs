@@ -1305,16 +1305,17 @@ impl Table {
         });
     }
 
-    /// Replaces each `Assoc` subterm of `ty` with a fresh `Kind::Any` variable, memoized by `Type`.
-    pub(super) fn open_all_assocs(&mut self, ty: Type, at: Span) -> Type {
+    /// Replaces each `Assoc` subterm of `ty` with the non-binding wildcard marker, memoized by
+    /// `Type`.
+    pub(super) fn open_all_assocs(ty: Type) -> Type {
         if !ty.has_assoc() {
             return ty;
         }
         let mut memo = FxHashMap::default();
-        self.open_all_assocs_in(ty, at, &mut memo)
+        Self::open_all_assocs_in(ty, &mut memo)
     }
 
-    fn open_all_assocs_in(&mut self, ty: Type, at: Span, memo: &mut FxHashMap<Type, Type>) -> Type {
+    fn open_all_assocs_in(ty: Type, memo: &mut FxHashMap<Type, Type>) -> Type {
         #[cfg(test)]
         ASSOC_OPEN_STEPS.set(ASSOC_OPEN_STEPS.get() + 1);
         if !ty.has_assoc() {
@@ -1324,17 +1325,15 @@ impl Table {
             return cached;
         }
         let out = ensure_stack(|| match ty.kind() {
-            TypeKind::Assoc(..) => self.fresh(Kind::Any, at),
-            TypeKind::Array(element) => Type::array(self.open_all_assocs_in(element, at, memo)),
-            TypeKind::Optional(payload) => {
-                Type::optional(self.open_all_assocs_in(payload, at, memo))
-            }
+            TypeKind::Assoc(..) => Type::assoc_wild(),
+            TypeKind::Array(element) => Type::array(Self::open_all_assocs_in(element, memo)),
+            TypeKind::Optional(payload) => Type::optional(Self::open_all_assocs_in(payload, memo)),
             TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
                 let (head, args) = nominal_of(ty);
                 let opened: Vec<Type> = args
                     .get()
                     .iter()
-                    .map(|&arg| self.open_all_assocs_in(arg, at, memo))
+                    .map(|&arg| Self::open_all_assocs_in(arg, memo))
                     .collect();
                 intern_nominal(head, TypeArgs::intern(&opened))
             }
@@ -1350,6 +1349,63 @@ impl Table {
             | TypeKind::Infer(_) => ty,
         });
         memo.insert(ty, out);
+        out
+    }
+
+    /// Replaces each `ASSOC_WILD` subterm in `part` with the aligned subterm of `closed`, lifting
+    /// `closed` across unmatched outer `Optional` layers of `part`. Returns `None` on mismatch.
+    pub(super) fn fill_assoc_wild(part: Type, closed: Type) -> Option<Type> {
+        if !part.holds_assoc_wild() {
+            return Some(part);
+        }
+        Self::fill_assoc_wild_in(part, closed, &mut FxHashMap::default())
+    }
+
+    fn fill_assoc_wild_in(
+        part: Type,
+        closed: Type,
+        memo: &mut FxHashMap<(Type, Type), Option<Type>>,
+    ) -> Option<Type> {
+        if !part.holds_assoc_wild() {
+            return Some(part);
+        }
+        if part.is_assoc_wild() {
+            return Some(closed);
+        }
+        if let Some(&cached) = memo.get(&(part, closed)) {
+            return cached;
+        }
+        let out = ensure_stack(|| {
+            if let TypeKind::Optional(p) = part.kind() {
+                let inner = if let TypeKind::Optional(c) = closed.kind() {
+                    Self::fill_assoc_wild_in(p, c, memo)?
+                } else {
+                    Self::fill_assoc_wild_in(p, closed, memo)?
+                };
+                return Some(Type::optional(inner));
+            }
+            if let TypeKind::Array(p) = part.kind() {
+                let TypeKind::Array(c) = closed.kind() else {
+                    return None;
+                };
+                return Some(Type::array(Self::fill_assoc_wild_in(p, c, memo)?));
+            }
+            if let Some((p_head, p_args)) = nominal(part) {
+                let (c_head, c_args) = nominal(closed)?;
+                if p_head != c_head || p_args.get().len() != c_args.get().len() {
+                    return None;
+                }
+                let mapped: Vec<Type> = p_args
+                    .get()
+                    .iter()
+                    .zip(c_args.get())
+                    .map(|(&p, &c)| Self::fill_assoc_wild_in(p, c, memo))
+                    .collect::<Option<Vec<_>>>()?;
+                return Some(intern_nominal(p_head, TypeArgs::intern(&mapped)));
+            }
+            None
+        });
+        memo.insert((part, closed), out);
         out
     }
 
@@ -2153,8 +2209,14 @@ impl Table {
         normalize: impl Fn(Type) -> Option<Type>,
         can_normalize_open: impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
     ) -> Result<Vec<Waiting>, Option<UseConflict>> {
-        // Two concrete types with no `Assoc` unify only when they are one type: no snapshot needed.
-        if !a.holds_infer() && !b.holds_infer() && !a.has_assoc() && !b.has_assoc() {
+        // Two concrete types with no `Assoc` or wildcard unify only when equal: no snapshot needed.
+        if !a.holds_infer()
+            && !b.holds_infer()
+            && !a.has_assoc()
+            && !b.has_assoc()
+            && !a.holds_assoc_wild()
+            && !b.holds_assoc_wild()
+        {
             return if a == b { Ok(Vec::new()) } else { Err(None) };
         }
         let snapshot = self.snapshot();
@@ -3348,11 +3410,17 @@ impl Table {
     ) -> Result<(), Option<ConflictHint>> {
         let left = self.normalize_assoc_side(self.shallow(raw_left), normalize);
         let right = self.normalize_assoc_side(self.shallow(raw_right), normalize);
-        if left == right {
+        if left == right || left.is_assoc_wild() || right.is_assoc_wild() {
             return Ok(());
         }
-        // A type with no variable and no `Assoc` equals another only when it is one type.
-        if !left.holds_infer() && !right.holds_infer() && !left.has_assoc() && !right.has_assoc() {
+        // A type with no variable, `Assoc`, or wildcard equals another only when it is one type.
+        if !left.holds_infer()
+            && !right.holds_infer()
+            && !left.has_assoc()
+            && !right.has_assoc()
+            && !left.holds_assoc_wild()
+            && !right.holds_assoc_wild()
+        {
             let local = self.conflict_pair(raw_left, raw_right, left, right);
             return Err(self.pick_conflict(outer, local));
         }
@@ -3368,7 +3436,7 @@ impl Table {
                 self.union(x.0, y.0, at);
             }
             (TypeKind::Infer(var), _) => {
-                if !self.bind(var.0, right, at) {
+                if !self.bind_work_var(var.0, right, at) {
                     if matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer() {
                         self.defer_assoc((left, right, outer), slot, can_normalize_open, state);
                     } else {
@@ -3378,7 +3446,7 @@ impl Table {
                 }
             }
             (_, TypeKind::Infer(var)) => {
-                if !self.bind(var.0, left, at) {
+                if !self.bind_work_var(var.0, left, at) {
                     if matches!(left.kind(), TypeKind::Assoc(..)) && left.holds_infer() {
                         self.defer_assoc((left, right, outer), slot, can_normalize_open, state);
                     } else {
@@ -3611,9 +3679,24 @@ impl Table {
         }
     }
 
+    /// Binds `root` to `other`, or verifies compatibility without binding when `other` holds
+    /// `ASSOC_WILD`.
+    fn bind_work_var(&mut self, root: u32, other: Type, at: Span) -> bool {
+        if other.holds_assoc_wild() {
+            let known = self.sets.root(root);
+            known.conflict.is_none() && known.kind == Kind::Any && !self.occurs(root, other)
+        } else {
+            self.bind(root, other, at)
+        }
+    }
+
     /// Gives the open root `root` the type `ty`, which is no open variable. It fails when the kind
     /// of the root does not take `ty`, or `ty` holds the root. The checks that wait are ready then.
     fn bind(&mut self, root: u32, ty: Type, at: Span) -> bool {
+        debug_assert!(
+            !ty.holds_assoc_wild(),
+            "ASSOC_WILD should never be bound into the table"
+        );
         let known = self.sets.root(root);
         if known.conflict.is_some() {
             return false;
@@ -4741,15 +4824,30 @@ impl Checker<'_> {
         });
     }
 
-    #[expect(clippy::too_many_lines, reason = "counter hook before memo split")]
     fn normalize_place_against_all(&self, place: Type, tys: &[Type]) -> Type {
-        #[cfg(test)]
-        NORMALIZE_PLACE_ALL_STEPS.set(NORMALIZE_PLACE_ALL_STEPS.get() + 1);
         if !place.has_assoc() || tys.is_empty() {
             return place;
         }
         if let &[single] = tys {
             return self.normalize_place_against(place, single);
+        }
+        self.normalize_place_against_all_memo(place, tys, &mut FxHashMap::default())
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive TypeKind match without a wildcard arm"
+    )]
+    fn normalize_place_against_all_memo(
+        &self,
+        place: Type,
+        tys: &[Type],
+        memo: &mut FxHashMap<(Type, Box<[Type]>), Type>,
+    ) -> Type {
+        #[cfg(test)]
+        NORMALIZE_PLACE_ALL_STEPS.set(NORMALIZE_PLACE_ALL_STEPS.get() + 1);
+        if !place.has_assoc() || tys.is_empty() {
+            return place;
         }
         let mut resolved = Vec::with_capacity(tys.len());
         let mut seen = FxHashSet::default();
@@ -4766,9 +4864,14 @@ impl Checker<'_> {
         if !any_open_assoc {
             return self.normalize_open(place).unwrap_or(place);
         }
-        ensure_stack(|| match place.kind() {
+        let key = (place, resolved.into_boxed_slice());
+        if let Some(&cached) = memo.get(&key) {
+            return cached;
+        }
+        let out = ensure_stack(|| match place.kind() {
             TypeKind::Assoc(..) => {
-                if resolved
+                if key
+                    .1
                     .iter()
                     .all(|&ty| super::assoc::open_assoc_to_watch(&self.table, ty).is_none())
                 {
@@ -4778,7 +4881,8 @@ impl Checker<'_> {
                 }
             }
             TypeKind::Optional(p) => {
-                let inner_tys: Vec<Type> = resolved
+                let inner_tys: Vec<Type> = key
+                    .1
                     .iter()
                     .map(|&ty| {
                         if let TypeKind::Optional(inner) = ty.kind() {
@@ -4788,11 +4892,11 @@ impl Checker<'_> {
                         }
                     })
                     .collect();
-                Type::optional(self.normalize_place_against_all(p, &inner_tys))
+                Type::optional(self.normalize_place_against_all_memo(p, &inner_tys, memo))
             }
             TypeKind::Array(p) => {
                 let mut elem_tys = Vec::new();
-                for &ty in &resolved {
+                for &ty in &key.1 {
                     if let TypeKind::Array(t) = ty.kind() {
                         elem_tys.push(t);
                     } else if super::assoc::open_assoc_to_watch(&self.table, ty).is_some() {
@@ -4802,7 +4906,7 @@ impl Checker<'_> {
                 if elem_tys.is_empty() {
                     place
                 } else {
-                    Type::array(self.normalize_place_against_all(p, &elem_tys))
+                    Type::array(self.normalize_place_against_all_memo(p, &elem_tys, memo))
                 }
             }
             TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
@@ -4810,7 +4914,7 @@ impl Checker<'_> {
                 let arity = p_args.get().len();
                 let mut per_arg: Vec<Vec<Type>> = vec![Vec::new(); arity];
                 let mut matched = false;
-                for &ty in &resolved {
+                for &ty in &key.1 {
                     if let Some((t_head, t_args)) = nominal(ty)
                         && t_head == p_head
                         && t_args.get().len() == arity
@@ -4830,7 +4934,7 @@ impl Checker<'_> {
                     .get()
                     .iter()
                     .zip(&per_arg)
-                    .map(|(&p, arg_tys)| self.normalize_place_against_all(p, arg_tys))
+                    .map(|(&p, arg_tys)| self.normalize_place_against_all_memo(p, arg_tys, memo))
                     .collect();
                 intern_nominal(p_head, TypeArgs::intern(&mapped))
             }
@@ -4844,7 +4948,9 @@ impl Checker<'_> {
             | TypeKind::Never
             | TypeKind::Param(..)
             | TypeKind::Infer(_) => place,
-        })
+        });
+        memo.insert(key, out);
+        out
     }
 
     /// Normalizes concrete associated types in `place` whose paired positions in `ty` hold no

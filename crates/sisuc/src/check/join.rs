@@ -443,6 +443,7 @@ type FallbackHeapKey = Reverse<((usize, usize), u8, FallbackId)>;
 #[derive(Default)]
 struct FinalKahn {
     live_ob: FxHashMap<super::infer::ObligationId, usize>,
+    registered_checks: FxHashSet<super::infer::ObligationId>,
     produced: FxHashMap<FallbackId, Vec<u32>>,
     producer_count: FxHashMap<u32, usize>,
     waiting_on_root: FxHashMap<u32, Vec<(FallbackId, u32)>>,
@@ -478,6 +479,10 @@ impl FinalKahn {
 
     fn live_ob(&self, id: super::infer::ObligationId) -> Option<usize> {
         self.live_ob.get(&id).copied()
+    }
+
+    fn mark_registered(&mut self, id: super::infer::ObligationId) -> bool {
+        self.registered_checks.insert(id)
     }
 
     fn next_gen(&mut self, id: FallbackId) -> u32 {
@@ -635,6 +640,7 @@ impl FinalKahn {
         }
         if let FallbackId::Check(ob_id) = id {
             self.live_ob.remove(&ob_id);
+            self.registered_checks.remove(&ob_id);
         }
         self.suspend(id, table);
     }
@@ -919,31 +925,21 @@ impl Checker<'_> {
         else {
             return;
         };
-        let resolved_want = self.table.resolve(entry_want);
-        let resolved_write = self.table.resolve(entry_write);
-        let (inside, outside) = self
-            .table
-            .assoc_and_outside_roots(&[resolved_want, resolved_write]);
-        kahn.register_or_update_producer(FallbackId::Check(id), outside, &self.table);
-        let check_watch =
-            super::assoc::pick_open_assoc_pair(&self.table, resolved_want, resolved_write)
-                .unwrap_or(watch);
-        if repromote {
-            kahn.repromote(
-                FallbackId::Check(id),
-                check_watch,
-                inside,
-                arg_span,
-                &self.table,
-            );
+        let watched = if kahn.mark_registered(id) {
+            let resolved_want = self.table.resolve(entry_want);
+            let resolved_write = self.table.resolve(entry_write);
+            let (inside, outside) = self
+                .table
+                .assoc_and_outside_roots(&[resolved_want, resolved_write]);
+            kahn.register_or_update_producer(FallbackId::Check(id), outside, &self.table);
+            inside
         } else {
-            kahn.promote(
-                FallbackId::Check(id),
-                check_watch,
-                inside,
-                arg_span,
-                &self.table,
-            );
+            self.table.open_roots(watch)
+        };
+        if repromote {
+            kahn.repromote(FallbackId::Check(id), watch, watched, arg_span, &self.table);
+        } else {
+            kahn.promote(FallbackId::Check(id), watch, watched, arg_span, &self.table);
         }
     }
 
@@ -1112,16 +1108,14 @@ impl Checker<'_> {
                 continue;
             };
             kahn.set_live_ob(id, ob_idx);
+            kahn.mark_registered(id);
             let resolved_want = self.table.resolve(entry_want);
             let resolved_write = self.table.resolve(entry_write);
             let (inside, outside) = self
                 .table
                 .assoc_and_outside_roots(&[resolved_want, resolved_write]);
             kahn.register_or_update_producer(FallbackId::Check(id), outside, &self.table);
-            let check_watch =
-                super::assoc::pick_open_assoc_pair(&self.table, resolved_want, resolved_write)
-                    .unwrap_or(watch);
-            initial_checks.push((id, check_watch, inside, arg_span));
+            initial_checks.push((id, watch, inside, arg_span));
         }
         let mut held_watched_map: Vec<Option<Vec<u32>>> = vec![None; held_slots.len()];
         for (idx, slot) in held_slots.iter().enumerate() {
@@ -1169,7 +1163,7 @@ impl Checker<'_> {
                         kahn.retire(FallbackId::Check(id), &self.table);
                         continue;
                     };
-                    let Some((_, _, done)) = self.table.obligation_info(ob_idx) else {
+                    let Some((_, watch, done)) = self.table.obligation_info(ob_idx) else {
                         kahn.retire(FallbackId::Check(id), &self.table);
                         continue;
                     };
@@ -1177,34 +1171,29 @@ impl Checker<'_> {
                         kahn.retire(FallbackId::Check(id), &self.table);
                         continue;
                     }
-                    let Some((_, entry_want, entry_write)) = self
+                    if self
                         .table_state
                         .obligations
                         .get(id.0)
                         .and_then(super::generic::DeferredCheck::deferred_pair)
-                    else {
+                        .is_none()
+                    {
                         kahn.retire(FallbackId::Check(id), &self.table);
                         continue;
-                    };
+                    }
                     #[cfg(test)]
                     super::mut_args::DEFERRED_CHECK_STEPS
                         .set(super::mut_args::DEFERRED_CHECK_STEPS.get() + 1);
-                    let next_int_watch = self
-                        .normalize_for_deferred(entry_want)
-                        .zip(self.normalize_for_deferred(entry_write))
-                        .and_then(|(want, write)| {
-                            super::assoc::pick_open_assoc_pair(&self.table, want, write)
-                        })
-                        .filter(|&next_watch| !self.table.holds_open_any(next_watch));
-                    if let Some(next_watch) = next_int_watch {
-                        let _bound = self.commit_default_ints(next_watch);
+                    let resolved_watch = self.table.resolve(watch);
+                    if self.table.holds_open_any(resolved_watch) {
+                        self.table.mark_obligation_done(ob_idx);
+                        self.report_deferred_check(id);
+                    } else {
+                        let _bound = self.commit_default_ints(resolved_watch);
                         if !self.table.obligation_info(ob_idx).is_none_or(|(_, _, d)| d) {
                             self.table.mark_obligation_done(ob_idx);
                             self.report_deferred_check(id);
                         }
-                    } else {
-                        self.table.mark_obligation_done(ob_idx);
-                        self.report_deferred_check(id);
                     }
                     self.drain_final_events(
                         &mut held_slots,
@@ -2122,14 +2111,18 @@ impl Checker<'_> {
     /// has value positions converts at each of them. It unifies what `settle_at` unifies, in the
     /// same order, so that `settle_at` takes the steps that this counts.
     pub(super) fn converts_at(&mut self, e: &mut tir::Expr, target: Type) -> Option<usize> {
+        self.converts_at_ty(e, target).map(|(wraps, _)| wraps)
+    }
+
+    fn converts_at_ty(&mut self, e: &mut tir::Expr, target: Type) -> Option<(usize, Type)> {
         #[cfg(test)]
         CONVERTS_STEPS.set(CONVERTS_STEPS.get() + 1);
         if e.ty == Type::NEVER || self.settled_as(e, target) || self.settled_join(e, target) {
-            return Some(0);
+            return Some((0, self.table.resolve(e.ty)));
         }
         self.open_target(e, target);
         ensure_stack(|| match self.enter(e, target) {
-            Some((part, wrapped, _)) => {
+            Some((part, wrapped, descent)) => {
                 let own = if wrapped { Type::array(part) } else { target };
                 let opened = if matches!(e.kind, ExprKind::Wrap(_))
                     && !self.closed_wrap_converts(e, part, own)
@@ -2140,13 +2133,38 @@ impl Checker<'_> {
                     false
                 };
                 let mut wraps = Some(usize::from(wrapped));
+                let mut first_child: Option<Type> = None;
                 value_positions(e, &mut |child| {
-                    wraps = wraps.and_then(|n| Some(n + self.converts_at(child, part)?));
+                    let Some(n) = wraps else {
+                        return;
+                    };
+                    let Some((w, child_ty)) = self.converts_at_ty(child, part) else {
+                        wraps = None;
+                        return;
+                    };
+                    if part.holds_assoc_wild() && child_ty != Type::NEVER {
+                        if let Some(prev) = first_child {
+                            if !self.unify(prev, child_ty) {
+                                wraps = None;
+                                return;
+                            }
+                        } else {
+                            first_child = Some(child_ty);
+                        }
+                    }
+                    wraps = Some(n + w);
                 });
-                if wraps.is_some() && !opened {
-                    self.unify(e.ty, own);
+                let wraps = wraps?;
+                let own_ty = self.resolve_own_ty(own, e.ty, first_child, descent);
+                if !opened {
+                    self.unify(e.ty, own_ty);
                 }
-                wraps
+                let result_ty = if wrapped {
+                    Type::optional(own_ty)
+                } else {
+                    own_ty
+                };
+                Some((wraps, result_ty))
             }
             None => match self.table.open_call(e) {
                 // An open call converts as its closed form when it can, else at the candidate.
@@ -2157,13 +2175,17 @@ impl Checker<'_> {
                         let snapshot = self.table.snapshot();
                         if let Some(steps) = self.conversion(e.ty, target) {
                             self.keep_snapshot(snapshot);
-                            return Some(steps.len());
+                            let ty = applied_type(self.table.resolve(e.ty), &steps);
+                            return Some((steps.len(), ty));
                         }
                         self.table.rollback(snapshot);
                     }
-                    self.open_at(call, e, target)
+                    self.open_at_ty(call, e, target)
                 }
-                None => self.conversion(e.ty, target).map(|steps| steps.len()),
+                None => self.conversion(e.ty, target).map(|steps| {
+                    let ty = applied_type(self.table.resolve(e.ty), &steps);
+                    (steps.len(), ty)
+                }),
             },
         })
     }
@@ -2251,7 +2273,12 @@ impl Checker<'_> {
             }
             Ok(e) => {
                 if let Err(reported) = self.settle_at_span(e, target, at) {
-                    *value = Err(Poisoned::typed(self.table.resolve(target), reported));
+                    let resolved = self.table.resolve(target);
+                    *value = Err(if resolved.holds_assoc_wild() {
+                        Poisoned::untyped(reported)
+                    } else {
+                        Poisoned::typed(resolved, reported)
+                    });
                 }
             }
             Err(poisoned) => {
@@ -2263,7 +2290,9 @@ impl Checker<'_> {
                     } else {
                         self.conversion_at(ty, target, at);
                     }
-                    poisoned.ty = Some(target);
+                    if !target.holds_assoc_wild() {
+                        poisoned.ty = Some(target);
+                    }
                 }
             }
         }
@@ -2301,6 +2330,22 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn resolve_own_ty(
+        &self,
+        own: Type,
+        e_ty: Type,
+        first_child: Option<Type>,
+        descent: Descent,
+    ) -> Type {
+        if !own.holds_assoc_wild() {
+            return own;
+        }
+        first_child.map_or_else(
+            || self.table.resolve(e_ty),
+            |ty| wrap_descent(self.table.resolve(ty), descent),
+        )
+    }
+
     fn settle_at_span_in(
         &mut self,
         e: &mut tir::Expr,
@@ -2335,10 +2380,18 @@ impl Checker<'_> {
                 };
                 let is_loop = matches!(e.kind, ExprKind::Loop { .. });
                 let mut loop_unlifted = None;
+                let mut first_child: Option<Type> = None;
                 let mut failed = Ok(());
                 value_positions(e, &mut |child| {
                     let settled = self.settle_at_span_in(child, part, at, child_in_some);
                     failed = failed.and(settled);
+                    if part.holds_assoc_wild() && child.ty != Type::NEVER {
+                        if let Some(prev) = first_child {
+                            let _ = self.unify_use(prev, child.ty, at);
+                        } else {
+                            first_child = Some(child.ty);
+                        }
+                    }
                     if is_loop && failed.is_ok() {
                         if !self.body.dropped_join
                             && let Some((val_at, if_let)) = self.valueless(child)
@@ -2349,10 +2402,15 @@ impl Checker<'_> {
                         }
                     }
                 });
+                let own_ty = self.resolve_own_ty(own, e.ty, first_child, descent);
                 if !opened {
-                    let _ = self.unify_use(e.ty, own, at);
+                    let _ = self.unify_use(e.ty, own_ty, at);
                 }
-                e.ty = own;
+                debug_assert!(
+                    !own_ty.holds_assoc_wild(),
+                    "ASSOC_WILD should never leak into TIR"
+                );
+                e.ty = own_ty;
                 failed?;
                 if let Some(found) = loop_unlifted {
                     self.body.loop_unlifted.entry(e.span).or_insert(found);
@@ -2423,7 +2481,7 @@ impl Checker<'_> {
     /// routes any remaining open waits to `candidate_bounds` or `obligations`.
     fn open_wrap_if_needed(&mut self, e: &tir::Expr, own: Type, mode: WrapWaitMode) -> Option<()> {
         let call = self.table.open_at_span(e.span)?;
-        let (_, waits) = self.open_types(call, e.span, own)?;
+        let (_, waits) = self.open_types(call, e.ty, e.span, own)?;
         self.table.settle(e.span);
         match mode {
             WrapWaitMode::Candidate => {
@@ -2965,6 +3023,24 @@ pub(super) fn loop_break_values(
     body.each_expr_mut(&mut |child| loop_breaks_walk(child, 0, crossed, f));
 }
 
+fn applied_type(mut ty: Type, steps: &[Conversion]) -> Type {
+    for &step in steps {
+        ty = match step {
+            Conversion::Wrap => Type::optional(ty),
+            Conversion::ToAny(target) => target,
+        };
+    }
+    ty
+}
+
+fn wrap_descent(ty: Type, descent: Descent) -> Type {
+    match descent {
+        Descent::WrapPayload => Type::optional(ty),
+        Descent::ArrayElement => Type::array(ty),
+        Descent::Forward => ty,
+    }
+}
+
 fn loop_breaks_walk(
     e: &mut tir::Expr,
     depth: usize,
@@ -2975,20 +3051,18 @@ fn loop_breaks_walk(
     if nested && !crossed {
         return;
     }
+    let next_depth = depth + usize::from(nested);
+    ensure_stack(|| {
+        e.each_child_mut(&mut |child| loop_breaks_walk(child, next_depth, crossed, f));
+    });
     if let ExprKind::Break {
         depth: target,
-        value,
+        value: Some(val),
     } = &mut e.kind
+        && *target == depth
     {
-        if *target == depth
-            && let Some(val) = value.as_mut()
-        {
-            f(val);
-        }
-        return;
+        f(val);
     }
-    let next_depth = depth + usize::from(nested);
-    e.each_child_mut(&mut |child| loop_breaks_walk(child, next_depth, crossed, f));
 }
 
 /// Calls `f` on each `break` value in `e` that ends the loop `depth` loops out from `e`. A bare

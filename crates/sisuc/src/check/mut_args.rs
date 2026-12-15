@@ -949,6 +949,7 @@ impl Checker<'_> {
             && matches!(opt_h.kind(), TypeKind::Assoc(..))
             && super::assoc::open_assoc_to_watch(&self.table, opt_h).is_some()
         {
+            call.bindings.fresh.clear();
             for i in super::generic::params_named(pattern, super::generic::Reach::OutsideAssoc) {
                 if let Some(slot) = call.bindings.found.get_mut(i)
                     && slot.is_none()
