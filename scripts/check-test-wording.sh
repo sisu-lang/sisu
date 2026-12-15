@@ -78,10 +78,12 @@ perl -0777 -ne '
     %dk_baseline = (
       "crates/sisuc/src/check/infer.rs" => 2,
       "crates/sisuc/src/check/join/join_report.rs" => 8,
+      "crates/sisuc/src/check/mut_args.rs" => 1,
       "crates/sisuc/src/check/tests/conformances.rs" => 2,
       "crates/sisuc/src/check/tests/interfaces.rs" => 2,
       "crates/sisuc/src/check/tests/joins.rs" => 1,
       "crates/sisuc/src/check/tests/let_inference.rs" => 37,
+      "crates/sisuc/src/check/tests/mut_args.rs" => 2,
     );
   }
   $start = $ARGV =~ m{/tests/|/tests\.rs$} ? 0 : /^#\[cfg\(test\)\]\n(?:#\[(?:[^][]|\[[^]]*\])*\]\n|\/\/[^\n]*\n|\n)*(?:pub(?:\([^)\n]*\))? )?mod \w+ \{/m ? $-[0] : length;
