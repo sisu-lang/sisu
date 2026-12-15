@@ -67,6 +67,8 @@ thread_local! {
     pub(super) static UNIFY_WAKE_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The type visits made by `assoc_open` / `open_all_assocs`, memo hits included.
     pub(super) static ASSOC_OPEN_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The recursive calls made by `normalize_place_against_all`, memo hits included.
+    pub(super) static NORMALIZE_PLACE_ALL_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The type nodes visited by deferred `Assoc` watch scans.
     pub(super) static DEFERRED_ASSOC_SCAN_NODES: Cell<usize> = const { Cell::new(0) };
     /// The walk entries made by `open_open_assocs_in`, memo hits included.
@@ -1475,6 +1477,8 @@ impl Table {
         inside: &mut FxHashSet<KahnRootKey>,
         outside: &mut Vec<KahnRootKey>,
     ) {
+        #[cfg(test)]
+        DEFERRED_ASSOC_SCAN_NODES.set(DEFERRED_ASSOC_SCAN_NODES.get() + 1);
         if !ty.holds_infer() || !seen.insert((ty, in_assoc)) {
             return;
         }
@@ -4737,7 +4741,10 @@ impl Checker<'_> {
         });
     }
 
+    #[expect(clippy::too_many_lines, reason = "counter hook before memo split")]
     fn normalize_place_against_all(&self, place: Type, tys: &[Type]) -> Type {
+        #[cfg(test)]
+        NORMALIZE_PLACE_ALL_STEPS.set(NORMALIZE_PLACE_ALL_STEPS.get() + 1);
         if !place.has_assoc() || tys.is_empty() {
             return place;
         }

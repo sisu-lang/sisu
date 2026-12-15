@@ -15782,3 +15782,384 @@ fn final_kahn_tied_arg_should_dispatch_report_deferred_check() {
     assert_eq!(found, vec![(Code::Mismatch, (13, 14))]);
     assert!(program.is_none());
 }
+
+/// GIVEN a loop whose `break` value holds an inner `break` with an open `Two` call
+/// WHEN an enclosing array tries to widen `U` from `i64` to `i64?`
+/// THEN `holds_open_or_wrap` visits the nested `break` and reports E0032
+#[test]
+fn openable_loop_break_in_break_should_reject_widening() {
+    let head = "interface Has<U> { type Item }\n\
+        struct Box<U> { _v: U }\n\
+        struct Two<X, Y> { _a: X; _b: Y }\n\
+        struct A: Has<i64> { type Item = i64? }\n\
+        extend A: Has<i64?> { type Item = i64?? }\n\
+        fn make<T: Has<U>, U, V>(_a: T, u: U, _x: Two<V, T.Item>) -> Box<U> { Box(_v: u) }\n";
+    let mut red = Vec::new();
+    for (row, loop_expr) in [
+        (
+            "same_loop_break_in_break",
+            "loop { break (break Two(_a: true, _b: None)) }",
+        ),
+        (
+            "crossed_nested_loop_break_in_break",
+            "{ outer: loop { let _u = inner: loop { if false { break inner 0 }; break inner { break outer Two(_a: true, _b: None) } }; break outer panic(\"x\") } }",
+        ),
+    ] {
+        let src = format!(
+            "{head}fn main() {{\n\
+             \x20   let x: i64 = 1\n\
+             \x20   let b: Box<i64?> = Box(_v: None)\n\
+             \x20   let _xs = [make(A(), x, {loop_expr}), b]\n\
+             }}\n"
+        );
+        let (program, ds) = checked(&src);
+        let found: Vec<_> = ds.iter().map(|d| (d.code(), at(&src, d.span()))).collect();
+        let expected = vec![(Code::Mismatch, (10, 15))];
+        if found != expected {
+            red.push(format!("row `{row}`: found {found:?}, wanted {expected:?}"));
+        }
+        if program.is_some() {
+            red.push(format!("row `{row}`: expected error to withhold TIR"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+/// GIVEN a crossed loop where an outer `break` sits inside an inner `break` value
+/// WHEN `collect_nested_leaf_types` inspects the loop beside an open `Assoc`
+/// THEN the `T.Item` slot stays deferred and compiles cleanly once the base settles
+#[test]
+fn tied_loop_break_in_inner_break_should_defer_assoc() {
+    let src = "interface Has { type Item }\n\
+        struct A: Has { type Item = string? }\n\
+        struct B: Has { type Item = string }\n\
+        struct Two<X, Y> { _a: X; _b: Y }\n\
+        fn get_item<T: Has>(_a: T?) -> T.Item? { None }\n\
+        fn take<T: Has, V>(_a: T, _t: Two<V, T.Item>) {}\n\
+        fn main() {\n\
+            let a = None\n\
+            take(A(), {\n\
+                outer: loop {\n\
+                    if false { break outer Two(_a: false, _b: None) }\n\
+                    let _u = inner: loop {\n\
+                        if false { break inner 0 }\n\
+                        break inner { break outer Two(_a: true, _b: get_item(a)) }\n\
+                    }\n\
+                    break outer panic(\"x\")\n\
+                }\n\
+            })\n\
+            let _k: B? = a\n\
+        }\n";
+    let (program, ds) = checked(src);
+    let errs: Vec<_> = ds
+        .iter()
+        .filter(|d| d.code().severity() == Severity::Error)
+        .map(|d| (d.code(), at(src, d.span())))
+        .collect();
+    assert_eq!(errs, Vec::new());
+    assert!(program.is_some());
+}
+
+/// GIVEN a tied parameter repeating `T.Item?` beside a joined type parameter `V`
+/// WHEN one slot holds an open `Assoc` and the other holds a concrete `i64?`
+/// THEN the repeated `T.Item?` slots stay independent and the call compiles cleanly
+#[test]
+fn tied_join_should_keep_repeated_assoc_slots_independent_with_concrete_slot() {
+    let src = "interface Has { type Item }\n\
+        struct A: Has { type Item = i64 }\n\
+        struct B: Has { type Item = i64 }\n\
+        struct Triple<X, Y, Z> { _x: X; _y: Y; _z: Z }\n\
+        fn get<T: Has>(_a: T?) -> T.Item? { None }\n\
+        fn take<T: Has, V>(_a: T?, _v: V, _t: Triple<V, T.Item?, T.Item?>) {}\n\
+        fn main() {\n\
+            let a = None\n\
+            let b = None\n\
+            let x: i64 = 1\n\
+            let y: i64? = Some(2)\n\
+            take(a, x, Triple(_x: y, _y: get(b), _z: Some(3)))\n\
+            let _ka: A? = a\n\
+            let _kb: B? = b\n\
+        }\n";
+    let (program, ds) = checked(src);
+    let errs: Vec<_> = ds
+        .iter()
+        .filter(|d| d.code().severity() == Severity::Error)
+        .map(|d| (d.code(), at(src, d.span())))
+        .collect();
+    assert_eq!(errs, Vec::new());
+    assert!(program.is_some());
+}
+
+/// GIVEN a tied parameter repeating `T.Item?` beside an open `None` member for `V`
+/// WHEN the two `T.Item?` slots hold distinct open `Assoc` values
+/// THEN the join infers `V` from the sibling member and compiles cleanly
+#[test]
+fn tied_join_should_keep_repeated_assoc_slots_independent_with_open_assocs() {
+    let src = "interface Has { type Item }\n\
+        struct A: Has { type Item = i64 }\n\
+        struct B: Has { type Item = i64 }\n\
+        struct Triple<X, Y, Z> { _x: X; _y: Y; _z: Z }\n\
+        fn get<T: Has>(_a: T?) -> T.Item? { None }\n\
+        fn take<T: Has, V>(_a: T?, _v: V, _t: Triple<V, T.Item?, T.Item?>) {}\n\
+        fn main() {\n\
+            let a = None\n\
+            let b = None\n\
+            let c = None\n\
+            let x: i64? = Some(1)\n\
+            take(a, None, Triple(_x: x, _y: get(b), _z: get(c)))\n\
+            let _ka: A? = a\n\
+            let _kb: A? = b\n\
+            let _kc: B? = c\n\
+        }\n";
+    let (program, ds) = checked(src);
+    let errs: Vec<_> = ds
+        .iter()
+        .filter(|d| d.code().severity() == Severity::Error)
+        .map(|d| (d.code(), at(src, d.span())))
+        .collect();
+    assert_eq!(errs, Vec::new());
+    assert!(program.is_some());
+}
+
+/// GIVEN block and `if` arguments with repeated `T.Item?` slots under wildcard matching
+/// WHEN branches agree or disagree on slot types
+/// THEN matching branches compile cleanly and mismatched branches report E0032
+#[test]
+fn tied_join_block_with_repeated_assoc_slots_should_not_leak_wildcard() {
+    let head = "interface Has { type Item }\n\
+        struct A: Has { type Item = i64 }\n\
+        struct B: Has { type Item = i64 }\n\
+        struct Bad: Has { type Item = string }\n\
+        struct Triple<X, Y, Z> { _x: X; _y: Y; _z: Z }\n\
+        fn get<T: Has>(_a: T?) -> T.Item? { None }\n\
+        fn take<T: Has, V>(_a: T?, _v: V, _t: Triple<V, T.Item?, T.Item?>) {}\n";
+    let mut red = Vec::new();
+    for (row, arg, c_ty, want_err) in [
+        (
+            "block_wrapped_two_open_assocs",
+            "{ Triple(_x: x, _y: get(b), _z: get(c)) }",
+            "B?",
+            false,
+        ),
+        (
+            "if_wrapped_consistent_open_assocs",
+            "if true { Triple(_x: x, _y: get(b), _z: get(c)) } else { Triple(_x: x, _y: get(b), _z: get(c)) }",
+            "B?",
+            false,
+        ),
+        (
+            "block_wrapped_bad_second_assoc",
+            "{ Triple(_x: x, _y: get(b), _z: get(c)) }",
+            "Bad?",
+            true,
+        ),
+        (
+            "if_mismatched_concrete_second_branch",
+            "if true { Triple(_x: x, _y: Some(1), _z: Some(1)) } else { Triple(_x: x, _y: Some(\"bad\"), _z: Some(\"bad\")) }",
+            "B?",
+            true,
+        ),
+        (
+            "if_mismatched_open_assoc_second_branch",
+            "if true { Triple(_x: x, _y: get(b), _z: get(b)) } else { Triple(_x: x, _y: get(c), _z: get(c)) }",
+            "Bad?",
+            true,
+        ),
+    ] {
+        let src = format!(
+            "{head}fn main() {{\n\
+             \x20   let a = None\n\
+             \x20   let b = None\n\
+             \x20   let c = None\n\
+             \x20   let x: i64? = Some(1)\n\
+             \x20   take(a, None, {arg})\n\
+             \x20   let _ka: A? = a\n\
+             \x20   let _kb: A? = b\n\
+             \x20   let _kc: {c_ty} = c\n\
+             }}\n"
+        );
+        let (program, ds) = checked(&src);
+        let errs: Vec<_> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(|d| (d.code(), at(&src, d.span())))
+            .collect();
+        if want_err {
+            let has_mismatch = errs.iter().any(|&(code, _)| code == Code::Mismatch);
+            if !has_mismatch || program.is_some() {
+                red.push(format!(
+                    "row `{row}`: expected E0032 and no TIR, got {errs:?}"
+                ));
+            }
+        } else if !errs.is_empty() || program.is_none() {
+            red.push(format!("row `{row}`: expected clean build, got {errs:?}"));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+/// GIVEN a shared alias DAG `D0..Dn` paired with a two-branch `if` holding an open `Assoc`
+/// WHEN `normalize_place_against_all` normalizes the concrete `T.Item` slots
+/// THEN `NORMALIZE_PLACE_ALL_STEPS` scales linearly and stays below 500 at depth 20
+#[test]
+fn normalize_place_against_all_should_scale_linearly_on_shared_dag() {
+    use std::fmt::Write;
+
+    use crate::check::infer::NORMALIZE_PLACE_ALL_STEPS;
+
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has { type Item }\n\
+             struct A: Has { type Item = i64? }\n\
+             struct AStr: Has { type Item = string }\n\
+             struct Pair<X, Y> { _x: X; _y: Y }\n\
+             type D0<X, Y> = Pair<Pair<X, Y>, Pair<X, Y>>\n",
+        );
+        for i in 1..=n {
+            let prev = i - 1;
+            let _ = writeln!(src, "type D{i}<X, Y> = Pair<D{prev}<X, Y>, D{prev}<X, Y>>");
+        }
+        let _ = writeln!(
+            src,
+            "fn get<T: Has>(_a: T?) -> T.Item? {{ None }}\n\
+             fn mk_d<X, Y>(_x: X, _y: Y) -> D{n}<X, Y> {{ panic(\"x\") }}\n\
+             fn take<T: Has, V>(_a: T, _d: D{n}<V, T.Item>) {{}}\n\
+             fn main() {{\n\
+                 let a = None\n\
+                 take(A(), if true {{ mk_d(get(a), 1) }} else {{ mk_d(None, 2) }})\n\
+                 let _ka: AStr? = a\n\
+             }}"
+        );
+        NORMALIZE_PLACE_ALL_STEPS.set(0);
+        let (program, ds) = checked(&src);
+        assert!(program.is_some(), "n={n}: expected clean program: {ds:?}");
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "n={n}: unexpected errors: {ds:?}"
+        );
+        NORMALIZE_PLACE_ALL_STEPS.get()
+    };
+    assert_near_linear_for_at("normalize_place_against_all shared DAG steps: ", 4, measure);
+    let steps_20 = measure(20);
+    assert!(
+        steps_20 < 500,
+        "shared DAG at depth 20 should stay under 500 steps, got {steps_20}"
+    );
+}
+
+/// GIVEN a wide struct whose `n` fields hold `Int`-only open `Assoc` values
+/// WHEN `FinalKahn` defaults each integer root and settles the deferred `mut` check
+/// THEN `DEFERRED_ASSOC_SCAN_NODES` scales linearly with `n`
+#[test]
+fn final_kahn_wide_int_mut_arg_should_scale_linearly() {
+    use std::fmt::Write;
+
+    use crate::check::infer::DEFERRED_ASSOC_SCAN_NODES;
+
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has<U> { type Item }\n\
+             struct A: Has<i64> { type Item = i64 }\n\
+             extend A: Has<u8> { type Item = string }\n\
+             fn get<T: Has<U>, U>(_a: T, _u: U) -> T.Item? { None }\n",
+        );
+        let params = (0..n)
+            .map(|i| format!("W{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let fields = (0..n)
+            .map(|i| format!("_f{i}: W{i}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        let want_args = vec!["i64?"; n].join(", ");
+        let _ = writeln!(src, "struct Wide<{params}> {{ {fields} }}");
+        let _ = writeln!(src, "fn take(mut w: Wide<{want_args}>) {{ w = w }}");
+        src.push_str("fn main() {\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let n{i} = 1");
+        }
+        let init_fields = (0..n)
+            .map(|i| format!("_f{i}: get(A(), n{i})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(src, "    let mut w = Wide({init_fields})");
+        src.push_str("    take(mut w)\n    let _uw = w\n}\n");
+        DEFERRED_ASSOC_SCAN_NODES.set(0);
+        let (program, ds) = checked(&src);
+        assert!(program.is_some(), "n={n}: expected clean program: {ds:?}");
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "n={n}: unexpected errors: {ds:?}"
+        );
+        DEFERRED_ASSOC_SCAN_NODES.get()
+    };
+    assert_near_linear_for_at(
+        "wide Int-only FinalKahn DEFERRED_ASSOC_SCAN_NODES: ",
+        16,
+        measure,
+    );
+}
+
+/// GIVEN a wide generic call with `n` optional `mut` parameters receiving open `Assoc` locals
+/// WHEN `infer_mut_arg` peels the optional layer and reports fresh bindings
+/// THEN `VISITS` scales linearly with `n`
+#[test]
+fn infer_mut_arg_wide_optional_assoc_should_scale_linearly() {
+    use std::fmt::Write;
+
+    use crate::check::generic::VISITS;
+
+    let measure = |n: usize| {
+        let mut src = String::from(
+            "interface Has { type Item }\n\
+             struct OptA: Has { type Item = i64? }\n\
+             fn get_raw<T: Has>(_a: T?) -> T.Item { panic(\"unused\") }\n",
+        );
+        let tparams = (0..n)
+            .map(|i| format!("W{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let params = (0..n)
+            .map(|i| format!("mut v{i}: W{i}?"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let assigns = (0..n)
+            .map(|i| format!("v{i} = v{i}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        let _ = writeln!(src, "fn take<{tparams}>({params}) {{ {assigns} }}");
+        src.push_str("fn main() {\n    let a = None\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let mut v{i} = get_raw(a)");
+        }
+        let call_args = (0..n)
+            .map(|i| format!("mut v{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(src, "    take({call_args})");
+        src.push_str("    let _k: OptA? = a\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let _u{i} = v{i}");
+        }
+        src.push_str("}\n");
+        VISITS.set(0);
+        let (program, ds) = checked(&src);
+        assert!(program.is_some(), "n={n}: expected clean program: {ds:?}");
+        assert!(
+            ds.iter().all(|d| d.code().severity() != Severity::Error),
+            "n={n}: unexpected errors: {ds:?}"
+        );
+        VISITS.get()
+    };
+    assert_near_linear_for_at("wide mut opt-assoc VISITS: ", 16, measure);
+}
