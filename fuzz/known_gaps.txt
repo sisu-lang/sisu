@@ -44,6 +44,9 @@ check/place.rs	sisuc::check::place::spilled_index
 ## Only a bounded generic type alias that opens in a join reaches these helpers. The generator does not emit bounded generic type aliases. `generic_join_any_and_bounded_alias_should_run.sisu` reaches them.
 check/generic.rs	<sisuc::check::Checker>::check_open_wait
 check/generic.rs	<sisuc::check::Checker>::resolve_open_wait_type
+check/interface.rs	<sisuc::check::Checker>::applied_bound_has_local_arg
+check/interface.rs	<sisuc::check::Checker>::conforms_applied
+check/interface.rs	<sisuc::check::interface::AppliedBound>::arg_len
 check/join.rs	<sisuc::check::Checker>::open_wrap_if_needed
 ## Only a multi-depth optional join with nested `any` type arguments reaches this helper. The generator does not emit nested `any` type arguments in multi-depth optional joins. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/join.rs	<sisuc::check::Checker>::fill_clash_args
