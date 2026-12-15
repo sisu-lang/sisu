@@ -400,6 +400,26 @@ fn evaluate_block(
     evaluate(value, locals)
 }
 
+/// Flattens a `string` `+` chain left to right into one owned `String`.
+fn evaluate_concat(
+    lhs: &tir::Expr,
+    rhs: &tir::Expr,
+    locals: &mut FxHashMap<tir::LocalId, Constant>,
+) -> Result<Constant, Diagnostic> {
+    let mut stack = vec![rhs, lhs];
+    let mut out = String::new();
+    while let Some(part) = stack.pop() {
+        if let tir::ExprKind::Concat { lhs, rhs } = &part.kind {
+            stack.push(rhs);
+            stack.push(lhs);
+        } else {
+            let value = evaluate(part, locals)?;
+            out.push_str(value.str());
+        }
+    }
+    Ok(Constant::Str(Arc::from(out)))
+}
+
 /// Runs a checked initializer as run time would: operands in order, `&&` and `||` and a
 /// comparison chain stopping where run time stops, and a panic as the error at its node.
 /// `locals` holds the values of the locals that a `string` chain binds.
@@ -422,11 +442,7 @@ fn evaluate(
         tir::ExprKind::Bool(b) => Constant::Bool(*b),
         tir::ExprKind::Char(c) => Constant::Char(*c),
         tir::ExprKind::Str(s) => Constant::Str(Arc::clone(s)),
-        tir::ExprKind::Concat { lhs, rhs } => Constant::Str(Arc::from(format!(
-            "{}{}",
-            evaluate(lhs, locals)?.str(),
-            evaluate(rhs, locals)?.str()
-        ))),
+        tir::ExprKind::Concat { lhs, rhs } => evaluate_concat(lhs, rhs, locals)?,
         tir::ExprKind::Block(block) => evaluate_block(block, locals)?,
         tir::ExprKind::Local(local) => locals
             .get(local)
