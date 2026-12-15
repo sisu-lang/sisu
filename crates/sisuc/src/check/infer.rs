@@ -13157,6 +13157,12 @@ mod tests {
         let mut dag = LiveAnyDag::default();
         assert!(!dag.register(&table, Type::I64));
         assert!(!dag.register(&table, Type::array(Type::I64)));
+        let closed_compound = Type::array(Type::optional(Type::I64));
+        crate::check::join::HELD_FINAL_STEPS.set(0);
+        WALKED.set(0);
+        assert!(!dag.register(&table, closed_compound));
+        assert_eq!(crate::check::join::HELD_FINAL_STEPS.get(), 0);
+        assert_eq!(WALKED.get(), 0);
         assert!(!dag.register(&table, opt_dead));
         // Second call hits cached zero count.
         assert!(!dag.register(&table, opt_dead));
@@ -13462,5 +13468,38 @@ mod tests {
             ),
             Some((Type::U8, Vec::new()))
         );
+    }
+
+    #[test]
+    fn generic_pat_trie_should_cap_expansion_budget_for_array_optional_and_nominal() {
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let mut arr = p0;
+        let mut opt = p0;
+        let mut nom = p0;
+        for _ in 0..70 {
+            arr = Type::array(arr);
+            opt = Type::optional(opt);
+            nom = Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::intern(&[nom])));
+        }
+        for ty in [arr, opt, nom] {
+            let mut trie = GenericPatTrie::default();
+            crate::check::join::HELD_FINAL_STEPS.set(0);
+            trie.insert(ty, TypeArgs::NONE, 0);
+            assert_eq!(
+                crate::check::join::HELD_FINAL_STEPS.get(),
+                MAX_PAT_TRIE_NODES + 1
+            );
+        }
+    }
+
+    #[test]
+    fn held_watched_and_outside_should_split_want_and_value_roots() {
+        let mut table = Table::default();
+        let a = table.fresh(Kind::Int, at(1));
+        let b = table.fresh(Kind::Int, at(2));
+        let (watched, outside) = table.held_watched_and_outside(a, &[a, b]);
+        assert_eq!(watched, vec![table.find_root(0)]);
+        assert_eq!(outside, vec![table.find_root(1)]);
+        assert_ne!(watched, outside);
     }
 }

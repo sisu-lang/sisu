@@ -6002,6 +6002,10 @@ fn main() {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers shifted generic, exact, and optional-wrap open-assoc repromotion"
+    )]
     fn defaulting_side_effect_should_repromote_shifted_defaultable_assoc() {
         use crate::check::tests::checked;
         use crate::diagnostic::Severity;
@@ -6089,6 +6093,46 @@ fn main() {
             printed.contains("(call put<Triple<i64, u8, Other<i64>>> c#"),
             "repromoted held argument should place c back into put:\n{printed}"
         );
+
+        // Shifted open assoc `Other<?d>.Item` must repromote instead of entering `non_assoc_ready`;
+        // running `resolve_held_want` early binds `e` (`Kind::Any`) to `Other<?d>.Item` (`i64?`),
+        // which then conflicts when `_g` binds `e` to `i64` instead of letting `put` wrap `e`.
+        let shifted_optional_src = "\
+interface Side { type Out }
+interface Source { type Item }
+struct Box<T> { v: T }
+struct Wrap<T> { v: T }
+struct Other<T> { v: T }
+struct Gate<A, F> { a: A; f: F }
+struct Pair<A, B> { a: A; b: B }
+struct Triple<A, B, C> { a: A; b: B; c: C }
+extend Box<i64>: Side { type Out = u8 }
+extend Gate<u8, i64>: Source { type Item = Pair<i64, i64> }
+extend<T> Triple<i64, i64, T>: Source { type Item = T }
+extend<T: Source> Triple<i64, u8, T>: Source { type Item = T.Item }
+extend Other<i64>: Source { type Item = i64? }
+extend Wrap<i64>: Source { type Item = i64 }
+fn link<T: Side>(_x: T, mut _y: T.Out) {}
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn fresh<T>() -> T { loop {} }
+fn main() {
+    let a = 1
+    let mut b = 2
+    let d = 4
+    let f = 5
+    let e = fresh()
+    let _p = [put(e), Some(Triple(a: a, b: b, c: Other(v: d)))]
+    link(Box(v: a), mut b)
+    let _w = [put(a), Some(Wrap(v: e))]
+    let _g = [put(Pair(a: d, b: e)), Some(Gate(a: b, f: f))]
+}
+";
+        let (program, ds) = checked(shifted_optional_src);
+        assert!(
+            program.is_some(),
+            "shifted open assoc should wait for _g to bind d and e before wrapping e to i64?: {ds:?}"
+        );
+        assert_eq!(error_codes(&ds), Vec::<Code>::new());
     }
 
     #[test]
