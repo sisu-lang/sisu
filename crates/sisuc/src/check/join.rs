@@ -6310,6 +6310,39 @@ fn main() {
     }
 
     #[test]
+    fn concrete_defaulted_assoc_should_settle_before_woken_any_display_sibling() {
+        use crate::check::tests::checked;
+        use crate::diagnostic::Severity;
+
+        let src = "\
+interface Source { type Item }
+struct Pair<A, B> { a: A; b: B }
+struct Gate<T> { v: T }
+extend<T> Pair<i64, T>: Source { type Item = u8 }
+extend Gate<i64>: Source { type Item = any Display }
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let b = 2
+    let x = 3
+    let _p = [put(x), Some(Pair(a: a, b: b))]
+    let _q = [put(x), Some(Gate(v: a))]
+}
+";
+        let (program, ds) = checked(src);
+        let errors: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(crate::diagnostic::Diagnostic::code)
+            .collect();
+        assert!(
+            program.is_some(),
+            "concrete u8 target should settle x before woken any Display sibling: {ds:?}"
+        );
+        assert_eq!(errors, Vec::<Code>::new());
+    }
+
+    #[test]
     #[expect(
         clippy::too_many_lines,
         reason = "covers Q20 DAG, compound trie shapes, and un-normalizable controls"
