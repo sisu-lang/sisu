@@ -145,6 +145,9 @@ const EXPANSION_LIMIT: usize = 500_000;
 /// Expansion units charged for each field of an instantiated generic class, struct or enum.
 const FIELD_WEIGHT: usize = 8;
 
+/// Extra expansion units charged per distinct generic optional layer alongside substitution's 1.
+const OPTIONAL_EXTRA: usize = FIELD_WEIGHT - 1;
+
 /// Extra expansion units charged for each part of a string interpolation in a generic function.
 const INTERPOLATE_PART_EXTRA: usize = 3;
 
@@ -812,7 +815,7 @@ impl Mono {
                     stack.push(elem);
                 }
                 TypeKind::Optional(inner) => {
-                    self.charge_expansion(1);
+                    self.charge_expansion(OPTIONAL_EXTRA);
                     if self.over_limit() {
                         return;
                     }
@@ -1518,17 +1521,28 @@ impl Mono {
         if !self.over_limit() {
             self.reach(args.get());
         }
+        if self.over_limit() {
+            self.current_decl = prev;
+            return ClassId(0);
+        }
+        let done = ClassId(self.out.classes.len());
+        let (name, span) = {
+            let decl = self.class_decls[id.0]
+                .as_ref()
+                .expect("a class reached with arguments should be generic");
+            (
+                self.type_instance_name(&decl.name, args.get(), done.0),
+                decl.span,
+            )
+        };
+        self.charge_expansion((name.len() / STR_BYTES_PER_UNIT).saturating_sub(name_cost));
         self.current_decl = prev;
         if self.over_limit() {
             return ClassId(0);
         }
-        let done = ClassId(self.out.classes.len());
-        let decl = self.class_decls[id.0]
-            .as_ref()
-            .expect("a class reached with arguments should be generic");
         let class = Class {
-            name: self.type_instance_name(&decl.name, args.get(), done.0),
-            span: decl.span,
+            name,
+            span,
             type_params: Vec::new(),
             fields: Vec::new(),
         };
@@ -1581,17 +1595,28 @@ impl Mono {
         if !self.over_limit() {
             self.reach(args.get());
         }
+        if self.over_limit() {
+            self.current_decl = prev;
+            return EnumId(0);
+        }
+        let done = EnumId(self.out.enums.len());
+        let (name, span) = {
+            let decl = self.enum_decls[id.0]
+                .as_ref()
+                .expect("an enum reached with arguments should be generic");
+            (
+                self.type_instance_name(&decl.name, args.get(), done.0),
+                decl.span,
+            )
+        };
+        self.charge_expansion((name.len() / STR_BYTES_PER_UNIT).saturating_sub(name_cost));
         self.current_decl = prev;
         if self.over_limit() {
             return EnumId(0);
         }
-        let done = EnumId(self.out.enums.len());
-        let decl = self.enum_decls[id.0]
-            .as_ref()
-            .expect("an enum reached with arguments should be generic");
         let e = Enum {
-            name: self.type_instance_name(&decl.name, args.get(), done.0),
-            span: decl.span,
+            name,
+            span,
             instance: true,
             type_params: Vec::new(),
             variants: Vec::new(),
@@ -1636,17 +1661,28 @@ impl Mono {
         if !self.over_limit() {
             self.reach(args.get());
         }
+        if self.over_limit() {
+            self.current_decl = prev;
+            return StructId(0);
+        }
+        let done = StructId(self.out.structs.len());
+        let (name, span) = {
+            let decl = self.struct_decls[id.0]
+                .as_ref()
+                .expect("a struct reached with arguments should be generic");
+            (
+                self.type_instance_name(&decl.name, args.get(), done.0),
+                decl.span,
+            )
+        };
+        self.charge_expansion((name.len() / STR_BYTES_PER_UNIT).saturating_sub(name_cost));
         self.current_decl = prev;
         if self.over_limit() {
             return StructId(0);
         }
-        let done = StructId(self.out.structs.len());
-        let decl = self.struct_decls[id.0]
-            .as_ref()
-            .expect("a struct reached with arguments should be generic");
         let s = Struct {
-            name: self.type_instance_name(&decl.name, args.get(), done.0),
-            span: decl.span,
+            name,
+            span,
             instance: true,
             type_params: Vec::new(),
             fields: Vec::new(),
@@ -1682,11 +1718,15 @@ impl Mono {
             let decl = self.decls[id.0]
                 .as_ref()
                 .expect("a function reached with arguments should be generic or the prelude's");
-            let name_cost = (decl.name.len() / STR_BYTES_PER_UNIT).saturating_add(
-                decl.method
-                    .as_ref()
-                    .map_or(0, |m| m.len() / STR_BYTES_PER_UNIT),
-            );
+            let name_cost = (decl.name.len() / STR_BYTES_PER_UNIT)
+                .saturating_add(
+                    decl.method
+                        .as_ref()
+                        .map_or(0, |m| m.len() / STR_BYTES_PER_UNIT),
+                )
+                .saturating_add(decl.conformance.map_or(0, |(interface, _)| {
+                    self.out.interfaces[interface.0].name.len() / STR_BYTES_PER_UNIT
+                }));
             (
                 decl.owner,
                 decl.conformance,
@@ -1709,16 +1749,28 @@ impl Mono {
         } else {
             self.reach_method_types(owner, conformance, args)
         };
+        if self.over_limit() {
+            self.current_decl = prev;
+            return FuncId(0);
+        }
+        let done = FuncId(self.functions.len());
+        let (name, mut_first) = {
+            let decl = self.decls[id.0]
+                .as_ref()
+                .expect("a function reached with arguments should be generic or the prelude's");
+            (
+                self.instance_name(decl, owner, conformance, args, done.0),
+                first_mut(decl),
+            )
+        };
+        if generic {
+            self.charge_expansion((name.len() / STR_BYTES_PER_UNIT).saturating_sub(name_cost));
+        }
         self.current_decl = prev;
         if self.over_limit() {
             return FuncId(0);
         }
-        let done = FuncId(self.functions.len());
-        let decl = self.decls[id.0]
-            .as_ref()
-            .expect("a function reached with arguments should be generic or the prelude's");
-        let name = self.instance_name(decl, owner, conformance, args, done.0);
-        self.first_mut.push(first_mut(decl));
+        self.first_mut.push(mut_first);
         self.functions.push(None);
         if generic {
             self.instances += 1;
@@ -5006,7 +5058,7 @@ mod tests {
                     "a".repeat(256)
                 ),
                 "pick",
-                18,
+                24,
             ),
             (
                 "generic let-else enum pattern",
@@ -5310,11 +5362,11 @@ mod tests {
             Limits {
                 instances: INSTANCE_LIMIT,
                 arrays: ARRAY_TYPE_LIMIT,
-                expansion: 59,
+                expansion: 65,
             },
         )
         .run()
-        .unwrap_or_else(|found| panic!("layout-only chain should pass at 59: {found:?}"));
+        .unwrap_or_else(|found| panic!("layout-only chain should pass at 65: {found:?}"));
         assert_eq!(exact_layout.any_tables.len(), 0);
         assert_eq!(exact_layout.any_layouts.len(), 1);
         let mut layout_over = mono_with_limits(
@@ -5322,7 +5374,7 @@ mod tests {
             Limits {
                 instances: INSTANCE_LIMIT,
                 arrays: ARRAY_TYPE_LIMIT,
-                expansion: 58,
+                expansion: 64,
             },
         );
         layout_over.expand();

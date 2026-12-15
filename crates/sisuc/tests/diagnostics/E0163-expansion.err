@@ -2,7 +2,7 @@ error[E0163]: the generic items of this program pass the expansion limit of 500,
  --> E0163-expansion.sisu:4:8
   |
 4 | struct Node<U> {
-  |        ^^^^ `Node` uses the most so far: 442,761 units
+  |        ^^^^ `Node` uses the most so far: 430,466 units
   |
   = help: use fewer different type arguments, or move shared work into a non-generic item
 
