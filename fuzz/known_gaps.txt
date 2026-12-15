@@ -61,7 +61,6 @@ check/infer.rs	<sisuc::check::infer::Table>::mark_phase2
 check/infer.rs	<sisuc::check::infer::Table>::register_open_type
 check/infer.rs	<sisuc::check::infer::Table>::wake_dirty_assoc
 check/infer.rs	sisuc::check::infer::assoc_side_key
-check/infer.rs	sisuc::check::infer::for_each_open_child
 ## Only a held associated-type argument that settles after its join reaches this helper. The generator's `gap_put` settles inside its join. `open_assoc_inference.sisu` and `held_assoc_optional_wrap.sisu` reach it.
 check/join.rs	sisuc::check::join::put_back_many
 ## Only a deferred `mut` or tied associated-type check and producer-ordered final settlement reach these helpers. The generator does not emit deferred associated-type checks or `Int`-only producer-consumer chains. `deferred_mut_assoc.sisu` and `deferred_tied_assoc.sisu` reach them.
@@ -76,6 +75,7 @@ check/infer.rs	<sisuc::check::Checker>::collect_nested_leaf_types
 check/infer.rs	<sisuc::check::Checker>::commit_default_ints
 check/infer.rs	<sisuc::check::Checker>::normalize_place_against
 check/infer.rs	<sisuc::check::Checker>::normalize_place_against_all
+check/infer.rs	<sisuc::check::Checker>::normalize_place_against_all_memo
 check/infer.rs	<sisuc::check::Checker>::normalize_place_for_expr
 check/infer.rs	<sisuc::check::Checker>::normalize_place_pair
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::cmp::PartialEq>::eq
@@ -101,6 +101,7 @@ check/join.rs	<sisuc::check::Checker>::sync_final_check
 check/join.rs	<sisuc::check::join::FinalKahn>::decrement_producer_root
 check/join.rs	<sisuc::check::join::FinalKahn>::drain_ready_root
 check/join.rs	<sisuc::check::join::FinalKahn>::live_ob
+check/join.rs	<sisuc::check::join::FinalKahn>::mark_registered
 check/join.rs	<sisuc::check::join::FinalKahn>::merge_union
 check/join.rs	<sisuc::check::join::FinalKahn>::next_gen
 check/join.rs	<sisuc::check::join::FinalKahn>::push_ready
@@ -110,9 +111,11 @@ check/join.rs	<sisuc::check::join::FinalKahn>::retire
 check/join.rs	<sisuc::check::join::FinalKahn>::set_live_ob
 check/join.rs	<sisuc::check::join::FinalKahn>::suspend
 check/join.rs	<sisuc::check::join::RetiredSet>::insert
+check/join.rs	sisuc::check::join::wrap_descent
 check/mut_args.rs	<sisuc::check::Checker>::defer_mut_arg
 check/mut_args.rs	<sisuc::check::Checker>::report_mut_arg
 check/mut_args.rs	<sisuc::check::mut_args::DeferredMutArg>::from_site
+types.rs	<sisuc::types::Type>::assoc_wild
 ## Only an openable call with an explicit `Some` argument at a dependent associated-type parameter reaches this helper. The generator does not emit that shape. `deferred_tied_assoc.sisu` reaches it.
 check/generic.rs	<sisuc::check::Checker>::is_explicit_some
 ## Only a deferred bound obligation attached to an openable call reaches `Table::settled`. The generator does not emit deferred bound obligations on openable calls. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
