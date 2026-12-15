@@ -4,8 +4,8 @@
 //! checks each field count that `docs/register.md` gives for a struct. It checks that the compiler
 //! turns on no feature in a package that the runtime archives link. It also checks that the codegen
 //! tests optimize a module only at the level that built it. It also caps `TypeKind::Infer`
-//! matches outside `check/infer` and wildcard arms in `match` expressions over `TypeKind` inside
-//! `check/`.
+//! matches outside `check/infer`. Wildcard ratchets also cap `match` wildcard arms over
+//! `TypeKind`, `tir::ExprKind`, `mir::Projection`, and `mir::Terminator`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -2926,6 +2926,14 @@ fn ir_wildcard_ratchets_should_reject_growth_shrink_and_unqualified_imports() {
                 "{kind} import should be rejected for {}",
                 target.qualified_name()
             );
+            let bad_errors = check_wildcards(target, &bad_report, &[]);
+            assert!(
+                bad_errors
+                    .iter()
+                    .any(|e| e.contains("imports") && e.contains(file)),
+                "{kind} import should fail check_wildcards for {}: {bad_errors:?}",
+                target.qualified_name()
+            );
         }
     }
 }
@@ -3065,6 +3073,10 @@ const EXPR_KIND_FILE_CHILD: &str = "
 /// WHEN the `tir::ExprKind` wildcard visitor checks each probe
 /// THEN it counts only `tir::ExprKind` wildcards and flags unresolved and aliased-glob imports
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "probe checks shadowing, glob, and alias import cases together"
+)]
 fn tir_expr_kind_wildcards_should_ignore_ast_expr_kind_and_respect_shadowing() {
     let probe =
         syn::parse_file(EXPR_KIND_SHADOWING_PROBE).expect("the shadowing probe should parse");
@@ -3164,6 +3176,13 @@ fn tir_expr_kind_wildcards_should_ignore_ast_expr_kind_and_respect_shadowing() {
             alias_report.globs,
             vec!["check/alias_bad.rs".to_owned()],
             "{kind} import should set globs"
+        );
+        let alias_errors = check_wildcards(WildcardTarget::TirExprKind, &alias_report, &[]);
+        assert!(
+            alias_errors
+                .iter()
+                .any(|e| e.contains("imports") && e.contains("check/alias_bad.rs")),
+            "{kind} import should fail check_wildcards: {alias_errors:?}"
         );
     }
 }

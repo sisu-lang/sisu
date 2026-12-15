@@ -5,6 +5,8 @@ Usage: python3 scripts/merge_pr.py [--cleanup] PR [REPO_ROOT]
 Run it only after the user says to merge. It stops, with no merge, when a check fails or the head
 does not contain main. It waits for running checks, merges at the head it checked, waits for each
 `Closes #N` issue to close, and removes a clean local worktree whose branch is at the merged head.
+After merging, it fast-forwards a clean `main` checkout and runs best-effort `codegraph sync` when
+`.codegraph/` exists.
 With `--cleanup`, it merges nothing. It is for a pull request that was merged in the GitHub UI.
 It removes the same worktree and branch, under the same rules.
 It calls `gh api` (REST), so it needs the network: run it with the sandbox off.

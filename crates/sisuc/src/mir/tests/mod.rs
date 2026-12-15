@@ -349,7 +349,8 @@ pub(crate) fn assert_near_linear_for(row: &str, one: usize, two: usize, three: u
 
 /// Asserts that `measure` grows near-linearly across `n`, `2n`, `3n`, `8n` and `16n`.
 /// `n` must be a power of two so `O(n log n)` crosses a `log2` boundary between `2n` and `3n`.
-/// Checking `8n..16n` also catches diluted `O(n log n)` growth.
+/// Checking `8n..16n` also catches real `O(n log n)` sorts and lightly diluted `O(n log n)`
+/// growth.
 pub(crate) fn assert_near_linear_at(n: usize, measure: impl FnMut(usize) -> usize) {
     assert_near_linear_for_at("", n, measure);
 }

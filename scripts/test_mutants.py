@@ -1209,6 +1209,15 @@ class TestMutantsStatus(unittest.TestCase):
         self.assertEqual(out, f"held: make fuzz in {self.other} (pid 456)\n")
         self.assertNotIn("pass 1", out)
 
+    def test_status_should_report_same_worktree_non_mutation_lock_holder(self) -> None:
+        resolved = self.repo.resolve()
+        with (self.repo / ".git" / "sisu-mutants.lock").open("w", encoding="utf-8") as clone_lock:
+            clone_lock.write(f"make fuzz in {resolved} (pid 456)\n")
+            clone_lock.flush()
+            fcntl.flock(clone_lock, fcntl.LOCK_EX)
+            out = self.run_status()
+        self.assertEqual(out, f"held: make fuzz in {resolved} (pid 456)\n")
+
 
 if __name__ == "__main__":
     unittest.main()

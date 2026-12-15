@@ -121,7 +121,7 @@ worktree_status() {
   echo "$label: $progress, $((elapsed / 60)) min so far, $left$extra"
 }
 
-# Inspects .git/sisu-mutants.lock for a holder in another worktree.
+# Inspects .git/sisu-mutants.lock for a holder in another worktree, or another job here.
 remote_status() {
   local holder holder_dir status
   holder=$(SISU_HEAVY_LOCK_NAME=sisu-mutants.lock heavy_status)
@@ -137,6 +137,9 @@ remote_status() {
       else
         echo "$holder"
       fi
+      return 0
+    elif ! lock_held "."; then
+      echo "$holder"
       return 0
     fi
   fi

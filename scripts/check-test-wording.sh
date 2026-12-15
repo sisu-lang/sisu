@@ -8,8 +8,8 @@
 # output of a generic call with that of its concrete twin and pins no text.
 # Unit tests also cannot use `DiagnosticKind::` outside two construction-exempt files
 # (`registry.rs` and `reports.rs`) and the shrink-only baseline rows.
-# shortcut: the check does not track aliased `DiagnosticKind as K` or glob
-# `DiagnosticKind::*` imports.
+# shortcut: the check does not track aliased `DiagnosticKind as K` or glob `DiagnosticKind::*`
+# imports, extend it when a unit test uses them.
 # Test code is files under tests/, tests.rs, and an inline
 # `#[cfg(test)] mod name { ... }`, which clippy's items_after_test_module keeps
 # at the end of its file. A `#[cfg(test)]` step counter is production code.
