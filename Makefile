@@ -74,7 +74,7 @@ coverage: ## Coverage of the changes since BASE
 mutation-test: ## Mutation-test the changes since BASE; LOG=<file> writes the log, ARGS=--pass1-only skips pass 2
 	LOG="$(LOG)" scripts/mutants.sh "$(BASE)" $(ARGS)
 
-mutation-status: ## The pass, the progress and the time left of the make mutation-test in this worktree
+mutation-status: ## The pass, progress and time left of make mutation-test in this worktree or another lock holder
 	@scripts/mutants.sh --status
 
 fuzz: ## Fuzz TARGET (front_end by default, or program) for SECS seconds (1800 by default)

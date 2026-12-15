@@ -19,7 +19,7 @@ SCRIPT = Path(__file__).absolute().parent / "coverage.sh"
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if not k.startswith("GIT_") and k not in {"NEXTEST_PROFILE", "RUSTC"}
+    if not k.startswith("GIT_") and k not in {"NEXTEST_PROFILE", "RUSTC", "FILTER", "NO_CLEAN"}
 }
 # The fake cargo does nothing, except that `nextest` writes its NEXTEST_PROFILE to PROFILE_LOG
 # and runs the action that the test names in FAKE_ACTION: it edits the tracked file or it makes
@@ -196,6 +196,41 @@ class CoverageSh(unittest.TestCase):
     def test_a_pinned_nightly_without_llvm_tools_should_warn_and_measure_lines_only(self) -> None:
         self.llvm_cov.unlink()
         self.assert_lines_only_with_warning(self.run_script())
+
+    def test_filter_and_no_clean_should_skip_measured_stamp(self) -> None:
+        base_filter = "not (package(sisu-runtime) & test(=tests::print_panics_when_standard_output_cannot_be_duplicated))"
+        run = self.run_script(extra={"FILTER": "package(sisuc)"})
+        self.assertEqual(
+            run.stdout.splitlines()[0], "coverage: partial (FILTER/NO_CLEAN; not for review)"
+        )
+        self.assertNotIn("coverage: measured", run.stdout)
+        calls = self.cargo_log.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(any(c.startswith("llvm-cov clean ") for c in calls))
+        nextest = next(c for c in calls if c.split()[1] == "nextest")
+        self.assertIn(f"-E (package(sisuc)) & {base_filter}", nextest)
+
+        for value in ("1", "yes"):
+            self.cargo_log.unlink()
+            run = self.run_script(extra={"NO_CLEAN": value})
+            self.assertEqual(
+                run.stdout.splitlines()[0], "coverage: partial (FILTER/NO_CLEAN; not for review)"
+            )
+            self.assertNotIn("coverage: measured", run.stdout)
+            calls = self.cargo_log.read_text(encoding="utf-8").splitlines()
+            self.assertFalse(any(c.startswith("llvm-cov clean ") for c in calls))
+            nextest = next(c for c in calls if c.split()[1] == "nextest")
+            self.assertIn(f"-E {base_filter}", nextest)
+
+        self.cargo_log.unlink()
+        run = self.run_script(extra={"FILTER": "test(foo)", "NO_CLEAN": "1"})
+        self.assertEqual(
+            run.stdout.splitlines()[0], "coverage: partial (FILTER/NO_CLEAN; not for review)"
+        )
+        self.assertNotIn("coverage: measured", run.stdout)
+        calls = self.cargo_log.read_text(encoding="utf-8").splitlines()
+        self.assertFalse(any(c.startswith("llvm-cov clean ") for c in calls))
+        nextest = next(c for c in calls if c.split()[1] == "nextest")
+        self.assertIn(f"-E (test(foo)) & {base_filter}", nextest)
 
 
 if __name__ == "__main__":

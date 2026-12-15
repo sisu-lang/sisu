@@ -3,13 +3,21 @@
 import contextlib
 import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import coverage_report as cr
+
+SCRIPT = Path(__file__).resolve().parent / "coverage_report.py"
+# A pre-commit hook sets GIT_DIR and other GIT_ variables to the outer repository.
+ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 ROOT = "/r"
 TOTALS = {"lines": {"percent": 87.34}, "regions": {"percent": 85.06}}
@@ -522,7 +530,11 @@ class Main(unittest.TestCase):
 
     def run_main(self, paths: list[str]) -> tuple[int, str]:
         err = io.StringIO()
-        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.dict(os.environ, ENV, clear=True),
+            contextlib.redirect_stderr(err),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             code = cr.main(paths)
         return code, err.getvalue()
 
@@ -569,6 +581,152 @@ class Main(unittest.TestCase):
     def test_a_valid_export_exits_0(self) -> None:
         code, _ = self.call(json.dumps(export()))
         self.assertEqual(code, 0)
+
+
+class TestGapsReport(unittest.TestCase):
+    def test_gaps_should_rank_real_lcov_branches_and_compare_exact_gates(self) -> None:
+        workflow = "env:\n  MIN_LINE_COVERAGE: 98.0\n  MIN_BRANCH_COVERAGE: 95.0\n"
+        exp = {
+            "data": [
+                {
+                    "totals": {
+                        "lines": {"percent": 98.1234},
+                        "branches": {"count": 100, "percent": 94.5678},
+                    }
+                }
+            ]
+        }
+        a_lines = [
+            "fn a(x: bool, y: bool) -> i32 {",
+            "    if x { return 1; }",
+            "    if y { return 2; }",
+            '    assert!(x, "msg");',
+            '    unreachable!("no");',
+            "    0",
+            "}",
+            "#[cfg(test)]",
+            "mod tests {",
+            "    fn t(b: bool) { if b {} }",
+            "}",
+        ]
+        b_lines = [
+            "fn b(p: bool, q: bool) -> i32 {",
+            "    if p && q { 1 } else { 2 }",
+            "}",
+        ]
+        c_lines = ["fn c(x: bool) -> i32 { if x { 1 } else { 2 } }"]
+        files = {
+            "crates/sisuc/src/a.rs": a_lines,
+            "crates/sisuc/src/b.rs": b_lines,
+            "crates/sisuc/src/c.rs": c_lines,
+        }
+        lcov_text = (
+            f"SF:{ROOT}/crates/sisuc/tests/ignored.rs\n"
+            "BRDA:1,0,0,0\nBRDA:1,0,1,0\nend_of_record\n"
+            f"SF:{ROOT}/crates/sisuc/src/a.rs\n"
+            "BRDA:2,0,0,1\nBRDA:2,0,1,0\n"
+            "BRDA:3,0,0,1\nBRDA:3,0,1,1\n"
+            "BRDA:4,0,0,1\nBRDA:4,0,1,0\n"
+            "BRDA:5,0,0,0\nBRDA:5,0,1,0\n"
+            "BRDA:10,0,0,1\nBRDA:10,0,1,0\n"
+            "end_of_record\n"
+            f"SF:{ROOT}/crates/sisuc/src/b.rs\n"
+            "BRDA:2,0,0,1\nBRDA:2,0,1,0\nBRDA:2,0,2,0\nBRDA:2,0,3,0\n"
+            "end_of_record\n"
+            f"SF:{ROOT}/crates/sisuc/src/c.rs\n"
+            "BRDA:1,0,0,1\nBRDA:1,0,1,1\n"
+            "end_of_record\n"
+        )
+
+        def read(path: str, number: int) -> str:
+            lines = files.get(path, [])
+            return lines[number - 1] if 0 < number <= len(lines) else ""
+
+        out = cr.gaps_report(exp, lcov_text, workflow, ROOT, read)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "Lines: 98.1234% (gate 98.0000%, PASS, +0.1234%)")
+        self.assertEqual(lines[1], "Branches: 94.5678% (gate 95.0000%, BELOW GATE, -0.4322%)")
+        self.assertIn("Missed branches by file (4 missed / 10 total):", out)
+        b_pos = out.index("crates/sisuc/src/b.rs: 3 / 4 missed")
+        a_pos = out.index("crates/sisuc/src/a.rs: 1 / 4 missed")
+        self.assertLess(b_pos, a_pos)
+        self.assertIn("crates/sisuc/src/b.rs:2: missed 3 of 4: if p && q { 1 } else { 2 }", out)
+        self.assertIn("crates/sisuc/src/a.rs:2: missed 1 of 2: if x { return 1; }", out)
+        self.assertNotIn("crates/sisuc/tests/ignored.rs", out)
+        self.assertNotIn("crates/sisuc/src/a.rs:4:", out)
+        self.assertNotIn("crates/sisuc/src/a.rs:5:", out)
+        self.assertNotIn("crates/sisuc/src/a.rs:10:", out)
+        self.assertNotIn("crates/sisuc/src/c.rs:", out)
+
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            subprocess.run(["git", "-C", d, "init", "-q"], check=True, env=ENV)
+            root = str(repo.resolve())
+            (repo / "crates/sisuc/src").mkdir(parents=True)
+            for rel, src_lines in files.items():
+                (repo / rel).write_text("\n".join(src_lines) + "\n", encoding="utf-8")
+            (repo / "c.json").write_text(json.dumps(exp), encoding="utf-8")
+            (repo / "l.info").write_text(
+                lcov_text.replace(f"{ROOT}/", f"{root}/"), encoding="utf-8"
+            )
+            wf_dir = repo / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "coverage.yml").write_text(workflow, encoding="utf-8")
+            run = subprocess.run(
+                [sys.executable, str(SCRIPT), "--gaps", "c.json", "l.info"],
+                cwd=d,
+                capture_output=True,
+                text=True,
+                env=ENV,
+                check=False,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stdout.strip(), out)
+
+            override = "env:\n  MIN_LINE_COVERAGE: 99.0\n  MIN_BRANCH_COVERAGE: 95.0\n"
+            (repo / "wf.yml").write_text(override, encoding="utf-8")
+            run_override = subprocess.run(
+                [sys.executable, str(SCRIPT), "--gaps", "c.json", "l.info", "--workflow", "wf.yml"],
+                cwd=d,
+                capture_output=True,
+                text=True,
+                env=ENV,
+                check=False,
+            )
+            self.assertEqual(run_override.returncode, 0, run_override.stderr)
+            self.assertEqual(
+                run_override.stdout.splitlines()[0],
+                "Lines: 98.1234% (gate 99.0000%, BELOW GATE, -0.8766%)",
+            )
+
+    def test_gaps_should_fail_when_branch_data_is_missing(self) -> None:
+        cases = (
+            (
+                branch_export(count=0, percent=0.0),
+                branch_lcov("a.rs", n1=[1, 1]),
+                "branch coverage is missing",
+            ),
+            (
+                branch_export(count=2, percent=50.0),
+                "SF:/r/a.rs\nDA:1,1\nend_of_record\n",
+                "no BRDA record",
+            ),
+        )
+        with tempfile.TemporaryDirectory() as d:
+            cov = Path(d, "c.json")
+            lcov_file = Path(d, "l.info")
+            wf = Path(d, "wf.yml")
+            wf.write_text("MIN_LINE_COVERAGE: 98.0\nMIN_BRANCH_COVERAGE: 95.0\n", encoding="utf-8")
+            for exp_data, lcov_data, expected in cases:
+                with self.subTest(expected=expected):
+                    cov.write_text(json.dumps(exp_data), encoding="utf-8")
+                    lcov_file.write_text(lcov_data, encoding="utf-8")
+                    err = io.StringIO()
+                    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                        code = cr.main(["--gaps", str(cov), str(lcov_file), "--workflow", str(wf)])
+                    self.assertEqual(code, 1)
+                    self.assertRegex(err.getvalue(), r"^coverage_report: [^\n]+\n$")
+                    self.assertIn(expected, err.getvalue())
 
 
 if __name__ == "__main__":

@@ -532,6 +532,14 @@ It writes the totals to the job summary. Its gates are in the text on branches
 above. A pull request gets no coverage comment; `make coverage` gives the
 coverage of a branch's changes.
 
+Run `python3 scripts/coverage_report.py --gaps target/llvm-cov/coverage.json target/llvm-cov/lcov.info`
+to compare `coverage.json` line and branch totals to `.github/workflows/coverage.yml` gates.
+It also ranks per-file missed branches from `lcov.info` `BRDA` records, not monomorphized
+`coverage.json` branches. For fast inner-loop checks, run
+`FILTER=... NO_CLEAN=1 make coverage`. That mode prints
+`coverage: partial (FILTER/NO_CLEAN; not for review)` and is not valid for
+review.
+
 CodSpeed measures Sisu against itself in simulation mode. The benchmarks are
 in `codspeed.yml`:
 

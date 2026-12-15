@@ -2346,6 +2346,8 @@ impl Checker<'_> {
         )
     }
 
+    /// Walks the same join and wrapper forms as `generic::member_walk` and
+    /// `expr::{nested_join, without_value}`.
     fn settle_at_span_in(
         &mut self,
         e: &mut tir::Expr,
@@ -2910,6 +2912,8 @@ pub(super) fn put_back_many(e: &mut tir::Expr, pending: &mut FxHashMap<Span, tir
 /// `dbg`. In a loop, they are each `break` value that ends that loop. A block with no value gives
 /// `f` a `unit` at the span of `e`, which the block keeps only when `f` changes it. A `match`
 /// with the made arm of an `if let` without an `else` has no value, so it has no value position.
+/// Walks the same join and wrapper forms as `generic::member_walk` and
+/// `expr::{nested_join, without_value}`.
 fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
     #[cfg(test)]
     VALUE_STEPS.set(VALUE_STEPS.get() + 1);

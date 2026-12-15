@@ -4,8 +4,8 @@
 //! checks each field count that `docs/register.md` gives for a struct. It checks that the compiler
 //! turns on no feature in a package that the runtime archives link. It also checks that the codegen
 //! tests optimize a module only at the level that built it. It also caps `TypeKind::Infer`
-//! matches outside `check/infer` and wildcard arms in `match` expressions over `TypeKind` inside
-//! `check/`.
+//! matches outside `check/infer`. Wildcard ratchets also cap `match` wildcard arms over
+//! `TypeKind`, `tir::ExprKind`, `mir::Projection`, and `mir::Terminator`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -1037,6 +1037,626 @@ fn infer_matches_should_not_grow() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Which IR enum a wildcard-match ratchet scans.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WildcardTarget {
+    TypeKind,
+    TirExprKind,
+    MirProjection,
+    MirTerminator,
+}
+
+impl WildcardTarget {
+    fn enum_name(self) -> &'static str {
+        match self {
+            Self::TypeKind => "TypeKind",
+            Self::TirExprKind => "ExprKind",
+            Self::MirProjection => "Projection",
+            Self::MirTerminator => "Terminator",
+        }
+    }
+
+    fn home_module(self) -> &'static str {
+        match self {
+            Self::TypeKind | Self::TirExprKind => "tir",
+            Self::MirProjection | Self::MirTerminator => "mir",
+        }
+    }
+
+    fn other_module(self) -> Option<&'static str> {
+        match self {
+            Self::TypeKind | Self::TirExprKind => Some("ast"),
+            Self::MirProjection | Self::MirTerminator => None,
+        }
+    }
+
+    fn requires_explicit_import(self) -> bool {
+        matches!(self, Self::TirExprKind)
+    }
+
+    fn qualified_name(self) -> &'static str {
+        match self {
+            Self::TypeKind => "TypeKind",
+            Self::TirExprKind => "tir::ExprKind",
+            Self::MirProjection => "mir::Projection",
+            Self::MirTerminator => "mir::Terminator",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EnumOrigin {
+    Target,
+    Other,
+    Unresolved,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum ModOrigin {
+    Crate(Vec<String>),
+    External,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct ScopeBindings {
+    enums: BTreeMap<String, EnumOrigin>,
+    mods: BTreeMap<String, ModOrigin>,
+}
+
+type ModExports = BTreeMap<Vec<String>, ScopeBindings>;
+
+fn file_module_path(rel_path: &str) -> Vec<String> {
+    let trimmed = rel_path.strip_suffix(".rs").unwrap_or(rel_path);
+    let mut parts: Vec<String> = trimmed.split('/').map(str::to_owned).collect();
+    if matches!(
+        parts.last().map(String::as_str),
+        Some("lib" | "main" | "mod")
+    ) {
+        parts.pop();
+    }
+    parts
+}
+
+fn initial_module_scope(target: WildcardTarget, mod_path: &[String]) -> ScopeBindings {
+    let mut scope = ScopeBindings::default();
+    if mod_path.first().map(String::as_str) == Some(target.home_module()) {
+        scope
+            .enums
+            .insert(target.enum_name().to_owned(), EnumOrigin::Target);
+    } else if target
+        .other_module()
+        .is_some_and(|other| mod_path.first().map(String::as_str) == Some(other))
+    {
+        scope
+            .enums
+            .insert(target.enum_name().to_owned(), EnumOrigin::Other);
+    }
+    scope
+}
+
+fn collect_module_items<'a>(
+    mod_path: &[String],
+    items: &'a [syn::Item],
+    out: &mut BTreeMap<Vec<String>, Vec<&'a syn::Item>>,
+) {
+    let mut here = Vec::new();
+    let mut children = Vec::new();
+    for item in items {
+        if item_attrs(item).is_some_and(is_test) {
+            continue;
+        }
+        here.push(item);
+        if let syn::Item::Mod(m) = item
+            && let Some((_, inner)) = &m.content
+        {
+            let mut child = mod_path.to_vec();
+            child.push(m.ident.to_string());
+            children.push((child, inner.as_slice()));
+        }
+    }
+    out.entry(mod_path.to_vec()).or_default().extend(here);
+    for (child, inner) in children {
+        collect_module_items(&child, inner, out);
+    }
+}
+
+fn resolve_module_path(
+    segs: &[String],
+    mod_path: &[String],
+    scope: &ScopeBindings,
+    mod_exports: &ModExports,
+) -> Option<ModOrigin> {
+    let Some((first, tail)) = segs.split_first() else {
+        return Some(ModOrigin::Crate(mod_path.to_vec()));
+    };
+    let (mut at, rest) = match first.as_str() {
+        "crate" => (Vec::new(), tail),
+        "self" => (mod_path.to_vec(), tail),
+        "super" => {
+            let mut at = mod_path.to_vec();
+            let mut rest = segs;
+            while rest.first().is_some_and(|s| s == "super") {
+                at.pop()?;
+                rest = &rest[1..];
+            }
+            (at, rest)
+        }
+        _ => match scope.mods.get(first) {
+            Some(ModOrigin::Crate(m)) => (m.clone(), tail),
+            Some(ModOrigin::External) => return Some(ModOrigin::External),
+            None => {
+                let mut child = mod_path.to_vec();
+                child.push(first.clone());
+                if mod_exports.contains_key(&child) {
+                    (child, tail)
+                } else {
+                    return Some(ModOrigin::External);
+                }
+            }
+        },
+    };
+    for seg in rest {
+        match seg.as_str() {
+            "self" => {}
+            "super" => {
+                at.pop()?;
+            }
+            _ => {
+                if let Some(bound) = mod_exports.get(&at).and_then(|e| e.mods.get(seg)) {
+                    match bound {
+                        ModOrigin::Crate(m) => at = m.clone(),
+                        ModOrigin::External => return Some(ModOrigin::External),
+                    }
+                } else {
+                    at.push(seg.clone());
+                }
+            }
+        }
+    }
+    Some(ModOrigin::Crate(at))
+}
+
+struct UseContext<'a> {
+    target: WildcardTarget,
+    mod_path: &'a [String],
+    mod_exports: &'a ModExports,
+    read_scope: &'a ScopeBindings,
+    write_scope: &'a mut ScopeBindings,
+    saw_unqualified: Option<&'a mut bool>,
+    unresolved: Option<&'a mut Vec<String>>,
+}
+
+impl UseContext<'_> {
+    fn resolve_enum_in_prefix(&self, prefix: &[String], ident: &str) -> Option<EnumOrigin> {
+        let is_target_name = ident == self.target.enum_name();
+        let fallback_target = (!self.target.requires_explicit_import() && is_target_name)
+            .then_some(EnumOrigin::Target);
+        if prefix.is_empty() {
+            return self
+                .read_scope
+                .enums
+                .get(ident)
+                .copied()
+                .or(fallback_target);
+        }
+        let ModOrigin::Crate(m) =
+            resolve_module_path(prefix, self.mod_path, self.read_scope, self.mod_exports)?
+        else {
+            return fallback_target;
+        };
+        if let Some(&origin) = self.mod_exports.get(&m).and_then(|e| e.enums.get(ident)) {
+            return Some(origin);
+        }
+        if is_target_name {
+            if m == [self.target.home_module()] {
+                return Some(EnumOrigin::Target);
+            }
+            if self.target.other_module().is_some_and(|other| m == [other]) {
+                return Some(EnumOrigin::Other);
+            }
+        }
+        fallback_target
+    }
+
+    fn record_unresolved(&mut self, path: String) {
+        if let Some(unresolved) = self.unresolved.as_deref_mut()
+            && !unresolved.contains(&path)
+        {
+            unresolved.push(path);
+        }
+    }
+
+    fn handle_enum_import(&mut self, prefix: &[String], ident: &str, alias: &str) {
+        let origin = self.resolve_enum_in_prefix(prefix, ident);
+        match origin {
+            Some(EnumOrigin::Target) => {
+                self.write_scope
+                    .enums
+                    .insert(alias.to_owned(), EnumOrigin::Target);
+            }
+            Some(EnumOrigin::Other) => {
+                self.write_scope
+                    .enums
+                    .insert(alias.to_owned(), EnumOrigin::Other);
+            }
+            Some(EnumOrigin::Unresolved) | None => {
+                self.write_scope
+                    .enums
+                    .insert(alias.to_owned(), EnumOrigin::Unresolved);
+                if self.target.requires_explicit_import() {
+                    let display = if prefix.is_empty() {
+                        ident.to_owned()
+                    } else {
+                        format!("{}::{ident}", prefix.join("::"))
+                    };
+                    self.record_unresolved(display);
+                }
+            }
+        }
+    }
+
+    fn handle_variant_import(&mut self, enum_parent: &[String], enum_ident: &str) {
+        let origin = self.resolve_enum_in_prefix(enum_parent, enum_ident);
+        match origin {
+            Some(EnumOrigin::Target) => {
+                if let Some(flag) = self.saw_unqualified.as_deref_mut() {
+                    *flag = true;
+                }
+            }
+            Some(EnumOrigin::Other) => {}
+            Some(EnumOrigin::Unresolved) | None => {
+                if self.target.requires_explicit_import() {
+                    let display = if enum_parent.is_empty() {
+                        enum_ident.to_owned()
+                    } else {
+                        format!("{}::{enum_ident}", enum_parent.join("::"))
+                    };
+                    self.record_unresolved(display);
+                } else if let Some(flag) = self.saw_unqualified.as_deref_mut() {
+                    *flag = true;
+                }
+            }
+        }
+    }
+
+    fn handle_other_name(&mut self, prefix: &[String], ident: &str, alias: &str) {
+        if prefix.is_empty() {
+            if let Some(&origin) = self.read_scope.enums.get(ident) {
+                self.write_scope.enums.insert(alias.to_owned(), origin);
+            } else if let Some(m) = self.read_scope.mods.get(ident).cloned() {
+                self.write_scope.mods.insert(alias.to_owned(), m);
+            } else if let Some(ModOrigin::Crate(m)) = resolve_module_path(
+                &[ident.to_owned()],
+                self.mod_path,
+                self.read_scope,
+                self.mod_exports,
+            ) {
+                self.write_scope
+                    .mods
+                    .insert(alias.to_owned(), ModOrigin::Crate(m));
+            }
+            return;
+        }
+        let Some(ModOrigin::Crate(m)) =
+            resolve_module_path(prefix, self.mod_path, self.read_scope, self.mod_exports)
+        else {
+            return;
+        };
+        if let Some(exports) = self.mod_exports.get(&m) {
+            if let Some(&origin) = exports.enums.get(ident) {
+                self.write_scope.enums.insert(alias.to_owned(), origin);
+                return;
+            }
+            if let Some(sub_m) = exports.mods.get(ident) {
+                self.write_scope
+                    .mods
+                    .insert(alias.to_owned(), sub_m.clone());
+                return;
+            }
+        }
+        let mut sub = m;
+        sub.push(ident.to_owned());
+        if self.mod_exports.contains_key(&sub) {
+            self.write_scope
+                .mods
+                .insert(alias.to_owned(), ModOrigin::Crate(sub));
+        }
+    }
+
+    fn prefix_enum<'p>(&self, prefix: &'p [String]) -> Option<(&'p [String], &'p str)> {
+        let (last, parent) = prefix.split_last()?;
+        if last == self.target.enum_name()
+            || self.resolve_enum_in_prefix(parent, last) == Some(EnumOrigin::Target)
+        {
+            Some((parent, last))
+        } else {
+            None
+        }
+    }
+
+    fn apply_use_leaf(&mut self, prefix: &[String], ident: &str, alias: Option<&str>) {
+        if ident == "self" {
+            if let Some((parent, last)) = self.prefix_enum(prefix) {
+                self.handle_enum_import(parent, last, alias.unwrap_or(last));
+            } else if let Some(bound_name) = alias.or_else(|| prefix.last().map(String::as_str))
+                && let Some(ModOrigin::Crate(m)) =
+                    resolve_module_path(prefix, self.mod_path, self.read_scope, self.mod_exports)
+            {
+                self.write_scope
+                    .mods
+                    .insert(bound_name.to_owned(), ModOrigin::Crate(m));
+            }
+        } else if let Some((parent, last)) = self.prefix_enum(prefix) {
+            self.handle_variant_import(parent, last);
+        } else {
+            let bound = alias.unwrap_or(ident);
+            if ident == self.target.enum_name() {
+                self.handle_enum_import(prefix, ident, bound);
+            } else {
+                self.handle_other_name(prefix, ident, bound);
+            }
+        }
+    }
+
+    fn apply_use_tree(&mut self, prefix: &mut Vec<String>, tree: &syn::UseTree, pass: UsePass) {
+        match tree {
+            syn::UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.apply_use_tree(prefix, &path.tree, pass);
+                prefix.pop();
+            }
+            syn::UseTree::Group(group) => {
+                for item in &group.items {
+                    self.apply_use_tree(prefix, item, pass);
+                }
+            }
+            syn::UseTree::Name(name) if pass == UsePass::Explicit => {
+                self.apply_use_leaf(prefix, &name.ident.to_string(), None);
+            }
+            syn::UseTree::Rename(rename) if pass == UsePass::Explicit => {
+                self.apply_use_leaf(
+                    prefix,
+                    &rename.ident.to_string(),
+                    Some(&rename.rename.to_string()),
+                );
+            }
+            syn::UseTree::Glob(_) if pass == UsePass::ModuleGlobs => {
+                if self.prefix_enum(prefix).is_none()
+                    && let Some(ModOrigin::Crate(m)) = resolve_module_path(
+                        prefix,
+                        self.mod_path,
+                        self.read_scope,
+                        self.mod_exports,
+                    )
+                    && let Some(exports) = self.mod_exports.get(&m)
+                {
+                    for (k, v) in &exports.enums {
+                        self.write_scope.enums.insert(k.clone(), *v);
+                    }
+                    for (k, v) in &exports.mods {
+                        self.write_scope.mods.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            syn::UseTree::Glob(_) if pass == UsePass::VariantGlobs => {
+                if let Some((parent, last)) = self.prefix_enum(prefix) {
+                    self.handle_variant_import(parent, last);
+                }
+            }
+            syn::UseTree::Name(_) | syn::UseTree::Rename(_) | syn::UseTree::Glob(_) => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UsePass {
+    ModuleGlobs,
+    Explicit,
+    VariantGlobs,
+}
+
+fn resolve_type_enum_origin(
+    target: WildcardTarget,
+    segs: &[String],
+    mod_path: &[String],
+    scope: &ScopeBindings,
+    mod_exports: &ModExports,
+) -> Option<EnumOrigin> {
+    let (mod_segs, enum_ident) = match segs {
+        [] => return None,
+        [ident] => {
+            return match scope.enums.get(ident).copied() {
+                Some(origin) => Some(origin),
+                None if !target.requires_explicit_import() && ident == target.enum_name() => {
+                    Some(EnumOrigin::Target)
+                }
+                _ => None,
+            };
+        }
+        [rest @ .., ident] => (rest, ident),
+    };
+    if let Some(ModOrigin::Crate(m)) = resolve_module_path(mod_segs, mod_path, scope, mod_exports) {
+        if let Some(&origin) = mod_exports.get(&m).and_then(|e| e.enums.get(enum_ident)) {
+            return Some(origin);
+        }
+        if enum_ident == target.enum_name() {
+            if m == [target.home_module()] {
+                return Some(EnumOrigin::Target);
+            }
+            if target.other_module().is_some_and(|other| m == [other]) {
+                return Some(EnumOrigin::Other);
+            }
+        }
+    }
+    if enum_ident == target.enum_name()
+        && ((mod_segs.len() == 1
+            && mod_segs[0] == target.home_module()
+            && !scope.mods.contains_key(target.home_module()))
+            || (mod_segs.len() == 2
+                && mod_segs[0] == "crate"
+                && mod_segs[1] == target.home_module()))
+    {
+        return Some(EnumOrigin::Target);
+    }
+    None
+}
+
+fn resolve_syn_type_origin(
+    target: WildcardTarget,
+    ty: &syn::Type,
+    mod_path: &[String],
+    scope: &ScopeBindings,
+    mod_exports: &ModExports,
+) -> Option<EnumOrigin> {
+    let syn::Type::Path(tp) = ty else {
+        return None;
+    };
+    if tp.qself.is_some() {
+        return None;
+    }
+    let segs: Vec<String> = tp
+        .path
+        .segments
+        .iter()
+        .map(|seg| seg.ident.to_string())
+        .collect();
+    resolve_type_enum_origin(target, &segs, mod_path, scope, mod_exports)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "splitting read_scope from write_scope keeps each pass pure; grouping into a context struct adds boilerplate for one helper"
+)]
+fn apply_scope_items<'a>(
+    target: WildcardTarget,
+    mod_path: &[String],
+    items: impl Iterator<Item = &'a syn::Item> + Clone,
+    mod_exports: &ModExports,
+    read_scope: &ScopeBindings,
+    write_scope: &mut ScopeBindings,
+    saw_unqualified: Option<&mut bool>,
+    unresolved: Option<&mut Vec<String>>,
+) {
+    let mut use_ctx = UseContext {
+        target,
+        mod_path,
+        mod_exports,
+        read_scope,
+        write_scope,
+        saw_unqualified,
+        unresolved,
+    };
+    for pass in [
+        UsePass::ModuleGlobs,
+        UsePass::Explicit,
+        UsePass::VariantGlobs,
+    ] {
+        for item in items.clone() {
+            if let syn::Item::Use(item_use) = item {
+                use_ctx.apply_use_tree(&mut Vec::new(), &item_use.tree, pass);
+            }
+        }
+    }
+    for item in items {
+        if let syn::Item::Type(item_type) = item {
+            let name = item_type.ident.to_string();
+            match resolve_syn_type_origin(
+                target,
+                &item_type.ty,
+                mod_path,
+                use_ctx.read_scope,
+                mod_exports,
+            ) {
+                Some(origin) => {
+                    use_ctx.write_scope.enums.insert(name, origin);
+                }
+                None if use_ctx.write_scope.enums.contains_key(&name) => {
+                    use_ctx.write_scope.enums.insert(name, EnumOrigin::Other);
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+fn converge_scope_items<'a>(
+    target: WildcardTarget,
+    mod_path: &[String],
+    items: &(impl Iterator<Item = &'a syn::Item> + Clone),
+    mod_exports: &ModExports,
+    scope: &mut ScopeBindings,
+) {
+    let base = scope.clone();
+    let max_passes = items.clone().count() + 2;
+    for _ in 0..max_passes {
+        let mut next = base.clone();
+        apply_scope_items(
+            target,
+            mod_path,
+            items.clone(),
+            mod_exports,
+            &*scope,
+            &mut next,
+            None,
+            None,
+        );
+        if next == *scope {
+            break;
+        }
+        *scope = next;
+    }
+}
+
+fn build_mod_exports(target: WildcardTarget, files: &[(&str, &syn::File)]) -> ModExports {
+    let mut mod_items: BTreeMap<Vec<String>, Vec<&syn::Item>> = BTreeMap::new();
+    for &(file, parsed) in files {
+        let mod_path = file_module_path(file);
+        collect_module_items(&mod_path, &parsed.items, &mut mod_items);
+    }
+    let mut exports = ModExports::new();
+    let home = vec![target.home_module().to_owned()];
+    exports
+        .entry(home)
+        .or_default()
+        .enums
+        .insert(target.enum_name().to_owned(), EnumOrigin::Target);
+    if let Some(other) = target.other_module() {
+        exports
+            .entry(vec![other.to_owned()])
+            .or_default()
+            .enums
+            .insert(target.enum_name().to_owned(), EnumOrigin::Other);
+    }
+    for mod_path in mod_items.keys() {
+        exports
+            .entry(mod_path.clone())
+            .or_insert_with(|| initial_module_scope(target, mod_path));
+    }
+    let max_passes = mod_items.len() + 4;
+    for _ in 0..max_passes {
+        let mut changed = false;
+        let snapshot = exports.clone();
+        for (mod_path, items) in &mod_items {
+            let mut scope = initial_module_scope(target, mod_path);
+            converge_scope_items(
+                target,
+                mod_path,
+                &items.iter().copied(),
+                &snapshot,
+                &mut scope,
+            );
+            if exports.get(mod_path) != Some(&scope) {
+                exports.insert(mod_path.clone(), scope);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    exports
+}
+
 /// Whether `pat` names a `tir::TypeKind` variant (including through a local `TypeKind` alias),
 /// ignoring `ast::TypeKind`.
 fn pat_mentions_type_kind(pat: &syn::Pat, aliases: &[String]) -> bool {
@@ -1476,17 +2096,38 @@ fn type_name(ty: &syn::Type) -> String {
     buf
 }
 
-#[derive(Default)]
-struct TypeKindWildcards {
+// `TypeKind` keeps `precollect_scope_aliases` to match `InferMatches` and scan `check/` alone.
+struct WildcardVisitor<'a> {
+    target: WildcardTarget,
     aliases: Vec<String>,
+    mod_exports: &'a ModExports,
+    mod_path: Vec<String>,
+    scope: ScopeBindings,
     saw_unqualified: bool,
+    unresolved: Vec<String>,
     mod_stack: Vec<String>,
     impl_stack: Vec<String>,
     fn_stack: Vec<String>,
     counts: BTreeMap<String, usize>,
 }
 
-impl TypeKindWildcards {
+impl<'a> WildcardVisitor<'a> {
+    fn new(target: WildcardTarget, mod_exports: &'a ModExports, mod_path: Vec<String>) -> Self {
+        Self {
+            target,
+            aliases: Vec::new(),
+            mod_exports,
+            mod_path,
+            scope: ScopeBindings::default(),
+            saw_unqualified: false,
+            unresolved: Vec::new(),
+            mod_stack: Vec::new(),
+            impl_stack: Vec::new(),
+            fn_stack: Vec::new(),
+            counts: BTreeMap::new(),
+        }
+    }
+
     fn scoped_prefix(&self) -> Option<String> {
         if let Some(parent) = self.fn_stack.last() {
             Some(parent.clone())
@@ -1496,21 +2137,125 @@ impl TypeKindWildcards {
             Some(self.mod_stack.join("::"))
         }
     }
+
+    fn pat_mentions_target(&self, pat: &syn::Pat) -> bool {
+        struct Finder<'a> {
+            visitor: &'a WildcardVisitor<'a>,
+            found: bool,
+        }
+        impl<'ast> Visit<'ast> for Finder<'_> {
+            fn visit_path(&mut self, path: &'ast syn::Path) {
+                if path.segments.len() >= 2 {
+                    let segs: Vec<String> = path
+                        .segments
+                        .iter()
+                        .take(path.segments.len() - 1)
+                        .map(|seg| seg.ident.to_string())
+                        .collect();
+                    if resolve_type_enum_origin(
+                        self.visitor.target,
+                        &segs,
+                        &self.visitor.mod_path,
+                        &self.visitor.scope,
+                        self.visitor.mod_exports,
+                    ) == Some(EnumOrigin::Target)
+                    {
+                        self.found = true;
+                    }
+                }
+                visit::visit_path(self, path);
+            }
+        }
+        if self.target == WildcardTarget::TypeKind {
+            return pat_mentions_type_kind(pat, &self.aliases);
+        }
+        let mut finder = Finder {
+            visitor: self,
+            found: false,
+        };
+        finder.visit_pat(pat);
+        finder.found
+    }
+
+    fn enter_module_scope<'i>(&mut self, items: impl Iterator<Item = &'i syn::Item> + Clone) {
+        self.scope = if let Some(exports) = self.mod_exports.get(&self.mod_path) {
+            exports.clone()
+        } else {
+            let mut scope = initial_module_scope(self.target, &self.mod_path);
+            converge_scope_items(
+                self.target,
+                &self.mod_path,
+                &items,
+                self.mod_exports,
+                &mut scope,
+            );
+            scope
+        };
+        apply_scope_items(
+            self.target,
+            &self.mod_path,
+            items,
+            self.mod_exports,
+            &self.scope,
+            &mut ScopeBindings::default(),
+            Some(&mut self.saw_unqualified),
+            Some(&mut self.unresolved),
+        );
+    }
+
+    fn enter_block_scope(&mut self, block: &syn::Block) {
+        let items: Vec<&syn::Item> = block
+            .stmts
+            .iter()
+            .filter_map(|stmt| match stmt {
+                syn::Stmt::Item(item) if !item_attrs(item).is_some_and(is_test) => Some(item),
+                _ => None,
+            })
+            .collect();
+        if items.is_empty() {
+            return;
+        }
+        converge_scope_items(
+            self.target,
+            &self.mod_path,
+            &items.iter().copied(),
+            self.mod_exports,
+            &mut self.scope,
+        );
+        apply_scope_items(
+            self.target,
+            &self.mod_path,
+            items.into_iter(),
+            self.mod_exports,
+            &self.scope,
+            &mut ScopeBindings::default(),
+            Some(&mut self.saw_unqualified),
+            Some(&mut self.unresolved),
+        );
+    }
 }
 
-impl<'ast> Visit<'ast> for TypeKindWildcards {
+impl<'ast> Visit<'ast> for WildcardVisitor<'_> {
     fn visit_file(&mut self, file: &'ast syn::File) {
-        let saved = self.aliases.len();
-        precollect_scope_aliases(
-            file.items
-                .iter()
-                .filter(|item| !item_attrs(item).is_some_and(is_test)),
-            &mut self.aliases,
-            None,
-            Some(&mut self.saw_unqualified),
-        );
+        let saved_aliases = self.aliases.len();
+        let saved_scope = self.scope.clone();
+        let items = file
+            .items
+            .iter()
+            .filter(|item| !item_attrs(item).is_some_and(is_test));
+        if self.target == WildcardTarget::TypeKind {
+            precollect_scope_aliases(
+                items,
+                &mut self.aliases,
+                None,
+                Some(&mut self.saw_unqualified),
+            );
+        } else {
+            self.enter_module_scope(items);
+        }
         visit::visit_file(self, file);
-        self.aliases.truncate(saved);
+        self.aliases.truncate(saved_aliases);
+        self.scope = saved_scope;
     }
 
     fn visit_item(&mut self, item: &'ast syn::Item) {
@@ -1550,25 +2295,36 @@ impl<'ast> Visit<'ast> for TypeKindWildcards {
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        let saved = self.aliases.len();
-        self.mod_stack.push(item.ident.to_string());
+        let saved_aliases = self.aliases.len();
+        let saved_scope = self.scope.clone();
+        let name = item.ident.to_string();
+        self.mod_stack.push(name.clone());
+        self.mod_path.push(name);
         if let Some((_, items)) = &item.content {
-            precollect_scope_aliases(
-                items
-                    .iter()
-                    .filter(|item| !item_attrs(item).is_some_and(is_test)),
-                &mut self.aliases,
-                None,
-                Some(&mut self.saw_unqualified),
-            );
+            let non_test = items
+                .iter()
+                .filter(|item| !item_attrs(item).is_some_and(is_test));
+            if self.target == WildcardTarget::TypeKind {
+                precollect_scope_aliases(
+                    non_test,
+                    &mut self.aliases,
+                    None,
+                    Some(&mut self.saw_unqualified),
+                );
+            } else {
+                self.enter_module_scope(non_test);
+            }
         }
         visit::visit_item_mod(self, item);
+        self.mod_path.pop();
         self.mod_stack.pop();
-        self.aliases.truncate(saved);
+        self.aliases.truncate(saved_aliases);
+        self.scope = saved_scope;
     }
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-        let saved = self.aliases.len();
+        let saved_aliases = self.aliases.len();
+        let saved_scope = self.scope.clone();
         let name = item.sig.ident.to_string();
         let key = match self.scoped_prefix() {
             Some(prefix) => format!("{prefix}::{name}"),
@@ -1577,11 +2333,28 @@ impl<'ast> Visit<'ast> for TypeKindWildcards {
         self.fn_stack.push(key);
         visit::visit_item_fn(self, item);
         self.fn_stack.pop();
-        self.aliases.truncate(saved);
+        self.aliases.truncate(saved_aliases);
+        self.scope = saved_scope;
     }
 
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
-        let saved = self.aliases.len();
+        let saved_aliases = self.aliases.len();
+        let saved_scope = self.scope.clone();
+        if self.target != WildcardTarget::TypeKind {
+            let self_origin = if resolve_syn_type_origin(
+                self.target,
+                &item.self_ty,
+                &self.mod_path,
+                &self.scope,
+                self.mod_exports,
+            ) == Some(EnumOrigin::Target)
+            {
+                EnumOrigin::Target
+            } else {
+                EnumOrigin::Other
+            };
+            self.scope.enums.insert("Self".to_owned(), self_origin);
+        }
         let self_name = type_name(&item.self_ty);
         let owner = match &item.trait_ {
             Some((trait_path, _)) => format!("<{self_name} as {}>", path_name(trait_path)),
@@ -1594,11 +2367,13 @@ impl<'ast> Visit<'ast> for TypeKindWildcards {
         self.impl_stack.push(key);
         visit::visit_item_impl(self, item);
         self.impl_stack.pop();
-        self.aliases.truncate(saved);
+        self.aliases.truncate(saved_aliases);
+        self.scope = saved_scope;
     }
 
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
-        let saved = self.aliases.len();
+        let saved_aliases = self.aliases.len();
+        let saved_scope = self.scope.clone();
         let owner = self
             .impl_stack
             .last()
@@ -1606,11 +2381,18 @@ impl<'ast> Visit<'ast> for TypeKindWildcards {
         self.fn_stack.push(format!("{owner}::{}", item.sig.ident));
         visit::visit_impl_item_fn(self, item);
         self.fn_stack.pop();
-        self.aliases.truncate(saved);
+        self.aliases.truncate(saved_aliases);
+        self.scope = saved_scope;
     }
 
     fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
-        let saved = self.aliases.len();
+        let saved_aliases = self.aliases.len();
+        let saved_scope = self.scope.clone();
+        if self.target != WildcardTarget::TypeKind {
+            self.scope
+                .enums
+                .insert("Self".to_owned(), EnumOrigin::Other);
+        }
         let name = item.ident.to_string();
         let key = match self.scoped_prefix() {
             Some(prefix) => format!("{prefix}::{name}"),
@@ -1619,11 +2401,13 @@ impl<'ast> Visit<'ast> for TypeKindWildcards {
         self.impl_stack.push(key);
         visit::visit_item_trait(self, item);
         self.impl_stack.pop();
-        self.aliases.truncate(saved);
+        self.aliases.truncate(saved_aliases);
+        self.scope = saved_scope;
     }
 
     fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
-        let saved = self.aliases.len();
+        let saved_aliases = self.aliases.len();
+        let saved_scope = self.scope.clone();
         let owner = self
             .impl_stack
             .last()
@@ -1631,32 +2415,39 @@ impl<'ast> Visit<'ast> for TypeKindWildcards {
         self.fn_stack.push(format!("{owner}::{}", item.sig.ident));
         visit::visit_trait_item_fn(self, item);
         self.fn_stack.pop();
-        self.aliases.truncate(saved);
+        self.aliases.truncate(saved_aliases);
+        self.scope = saved_scope;
     }
 
     fn visit_block(&mut self, block: &'ast syn::Block) {
-        let saved = self.aliases.len();
-        precollect_scope_aliases(
-            block.stmts.iter().filter_map(|stmt| match stmt {
-                syn::Stmt::Item(item) if !item_attrs(item).is_some_and(is_test) => Some(item),
-                _ => None,
-            }),
-            &mut self.aliases,
-            None,
-            Some(&mut self.saw_unqualified),
-        );
+        let saved_aliases = self.aliases.len();
+        let saved_scope = self.scope.clone();
+        if self.target == WildcardTarget::TypeKind {
+            precollect_scope_aliases(
+                block.stmts.iter().filter_map(|stmt| match stmt {
+                    syn::Stmt::Item(item) if !item_attrs(item).is_some_and(is_test) => Some(item),
+                    _ => None,
+                }),
+                &mut self.aliases,
+                None,
+                Some(&mut self.saw_unqualified),
+            );
+        } else {
+            self.enter_block_scope(block);
+        }
         visit::visit_block(self, block);
-        self.aliases.truncate(saved);
+        self.aliases.truncate(saved_aliases);
+        self.scope = saved_scope;
     }
 
     fn visit_item_use(&mut self, _: &'ast syn::ItemUse) {}
 
     fn visit_expr_match(&mut self, expr: &'ast syn::ExprMatch) {
-        let matches_type_kind = expr
+        let matches_target = expr
             .arms
             .iter()
-            .any(|arm| !is_test(&arm.attrs) && pat_mentions_type_kind(&arm.pat, &self.aliases));
-        if matches_type_kind {
+            .any(|arm| !is_test(&arm.attrs) && self.pat_mentions_target(&arm.pat));
+        if matches_target {
             let n = expr
                 .arms
                 .iter()
@@ -1675,10 +2466,115 @@ impl<'ast> Visit<'ast> for TypeKindWildcards {
     }
 }
 
+struct WildcardReport {
+    counts: BTreeMap<(String, String), usize>,
+    globs: Vec<String>,
+    unresolved: Vec<(String, String)>,
+}
+
+fn collect_wildcards(target: WildcardTarget, files: &[(&str, &syn::File)]) -> WildcardReport {
+    let mod_exports = if target == WildcardTarget::TypeKind {
+        ModExports::new()
+    } else {
+        build_mod_exports(target, files)
+    };
+    let mut counts = BTreeMap::new();
+    let mut globs = Vec::new();
+    let mut unresolved = Vec::new();
+    for &(file, parsed) in files {
+        let mut visitor = WildcardVisitor::new(target, &mod_exports, file_module_path(file));
+        visitor.visit_file(parsed);
+        if visitor.saw_unqualified {
+            globs.push(file.to_owned());
+        }
+        for path in visitor.unresolved {
+            unresolved.push((file.to_owned(), path));
+        }
+        for (fn_key, count) in visitor.counts {
+            counts.insert((file.to_owned(), fn_key), count);
+        }
+    }
+    WildcardReport {
+        counts,
+        globs,
+        unresolved,
+    }
+}
+
+fn check_wildcards(
+    target: WildcardTarget,
+    report: &WildcardReport,
+    allowed: &[(&str, &str, usize)],
+) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let label = target.qualified_name();
+    let short = target.enum_name();
+    for (file, path) in &report.unresolved {
+        wrong.push(format!(
+            "`{file}` has an unresolved `{short}` import (`{path}`): import it from `tir` or \
+             `ast`"
+        ));
+    }
+    for file in &report.globs {
+        if target == WildcardTarget::TypeKind {
+            wrong.push(format!(
+                "`{file}` imports `TypeKind::*`: import `TypeKind` instead so wildcard matches \
+                 stay checked"
+            ));
+        } else {
+            wrong.push(format!(
+                "`{file}` imports `{label}::*` or a variant directly: import `{short}` instead \
+                 so wildcard matches stay checked"
+            ));
+        }
+    }
+    let found_view: BTreeMap<(&str, &str), usize> = report
+        .counts
+        .iter()
+        .map(|((file, fn_key), &count)| ((file.as_str(), fn_key.as_str()), count))
+        .collect();
+    let mut keys: Vec<(&str, &str)> = found_view.keys().copied().collect();
+    keys.extend(allowed.iter().map(|&(file, fn_key, _)| (file, fn_key)));
+    keys.sort_unstable();
+    keys.dedup();
+    for (file, fn_key) in keys {
+        let limit = allowed
+            .iter()
+            .find_map(|&(f, k, n)| (f == file && k == fn_key).then_some(n))
+            .unwrap_or(0);
+        let now = found_view.get(&(file, fn_key)).copied().unwrap_or(0);
+        if now > limit {
+            if target == WildcardTarget::TypeKind {
+                wrong.push(format!(
+                    "`{file}` (`{fn_key}`) has {now} wildcard `TypeKind` match arm(s), the row \
+                     says {limit}: list each `TypeKind` variant explicitly or use \
+                     `check::infer::nominal` (CODING_STANDARDS.md)"
+                ));
+            } else {
+                wrong.push(format!(
+                    "`{file}` (`{fn_key}`) has {now} wildcard `{label}` match arm(s), the row \
+                     says {limit}: list each `{short}` variant explicitly (CODING_STANDARDS.md)"
+                ));
+            }
+        } else if now == 0 {
+            wrong.push(format!(
+                "`{file}` (`{fn_key}`) has no wildcard `{label}` match arm: remove its row"
+            ));
+        } else if now < limit {
+            wrong.push(format!(
+                "`{file}` (`{fn_key}`) has {now} wildcard `{label}` match arm(s), the row says \
+                 {limit}: lower the row"
+            ));
+        }
+    }
+    wrong
+}
+
 /// Counts catch-all wildcard arms in `match` expressions over `TypeKind` per function in `file`,
 /// and reports whether `file` imports `TypeKind` variants directly or via a glob.
 fn count_type_kind_wildcards(file: &syn::File) -> (BTreeMap<String, usize>, bool) {
-    let mut visitor = TypeKindWildcards::default();
+    let empty = ModExports::new();
+    let mut visitor = WildcardVisitor::new(WildcardTarget::TypeKind, &empty, Vec::new());
     visitor.visit_file(file);
     (visitor.counts, visitor.saw_unqualified)
 }
@@ -1686,18 +2582,8 @@ fn count_type_kind_wildcards(file: &syn::File) -> (BTreeMap<String, usize>, bool
 fn collect_type_kind_wildcards(
     files: &[(&str, &syn::File)],
 ) -> (BTreeMap<(String, String), usize>, Vec<String>) {
-    let mut found = BTreeMap::new();
-    let mut globs = Vec::new();
-    for &(file, parsed) in files {
-        let (counts, saw_glob) = count_type_kind_wildcards(parsed);
-        if saw_glob {
-            globs.push(file.to_owned());
-        }
-        for (fn_key, count) in counts {
-            found.insert((file.to_owned(), fn_key), count);
-        }
-    }
-    (found, globs)
+    let report = collect_wildcards(WildcardTarget::TypeKind, files);
+    (report.counts, report.globs)
 }
 
 /// Wildcard arm counts in `match` expressions over `TypeKind` for each non-test function in
@@ -1717,45 +2603,29 @@ fn check_type_kind_wildcards(
     globs: &[String],
     allowed: &[(&str, &str, usize)],
 ) -> Vec<String> {
-    let mut wrong = Vec::new();
-    for file in globs {
-        wrong.push(format!(
-            "`{file}` imports `TypeKind::*`: import `TypeKind` instead so wildcard matches stay \
-             checked"
-        ));
-    }
-    let found_view: BTreeMap<(&str, &str), usize> = found
-        .iter()
-        .map(|((file, fn_key), &count)| ((file.as_str(), fn_key.as_str()), count))
-        .collect();
-    let mut keys: Vec<(&str, &str)> = found_view.keys().copied().collect();
-    keys.extend(allowed.iter().map(|&(file, fn_key, _)| (file, fn_key)));
-    keys.sort_unstable();
-    keys.dedup();
-    for (file, fn_key) in keys {
-        let limit = allowed
-            .iter()
-            .find_map(|&(f, k, n)| (f == file && k == fn_key).then_some(n))
-            .unwrap_or(0);
-        let now = found_view.get(&(file, fn_key)).copied().unwrap_or(0);
-        if now > limit {
-            wrong.push(format!(
-                "`{file}` (`{fn_key}`) has {now} wildcard `TypeKind` match arm(s), the row says \
-                 {limit}: list each `TypeKind` variant explicitly or use `check::infer::nominal` \
-                 (CODING_STANDARDS.md)"
-            ));
-        } else if now == 0 {
-            wrong.push(format!(
-                "`{file}` (`{fn_key}`) has no wildcard `TypeKind` match arm: remove its row"
-            ));
-        } else if now < limit {
-            wrong.push(format!(
-                "`{file}` (`{fn_key}`) has {now} wildcard `TypeKind` match arm(s), the row says \
-                 {limit}: lower the row"
-            ));
+    let report = WildcardReport {
+        counts: found.clone(),
+        globs: globs.to_vec(),
+        unresolved: Vec::new(),
+    };
+    check_wildcards(WildcardTarget::TypeKind, &report, allowed)
+}
+
+fn ir_wildcards(target: WildcardTarget) -> WildcardReport {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let seeds = match target {
+        WildcardTarget::TypeKind => vec![root.join("check/mod.rs")],
+        WildcardTarget::TirExprKind => vec![lib(), root.join("main.rs")],
+        WildcardTarget::MirProjection | WildcardTarget::MirTerminator => {
+            vec![root.join("mir/mod.rs"), root.join("codegen/mod.rs")]
         }
-    }
-    wrong
+    };
+    let parsed = non_test_files(&root, &seeds);
+    let inputs: Vec<(&str, &syn::File)> = parsed
+        .iter()
+        .map(|(file, ast)| (file.as_str(), ast))
+        .collect();
+    collect_wildcards(target, &inputs)
 }
 
 const ALLOWED_TYPE_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
@@ -1887,6 +2757,434 @@ fn type_kind_wildcards_should_not_grow() {
     let (found, globs) = type_kind_wildcards();
     let wrong = check_type_kind_wildcards(&found, &globs, ALLOWED_TYPE_KIND_WILDCARDS);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+const ALLOWED_TIR_EXPR_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
+    ("check/branch.rs", "Checker::join_blocks", 1),
+    ("check/constant.rs", "evaluate", 1),
+    ("check/cycle.rs", "Checker::instantiation_graph", 1),
+    ("check/cycle.rs", "Checker::operator_edges", 1),
+    ("check/expr.rs", "Checker::expr_kind", 1),
+    ("check/expr.rs", "Checker::no_value_cause", 1),
+    ("check/expr.rs", "callee", 1),
+    ("check/expr.rs", "without_value", 1),
+    ("check/generic.rs", "Checker::infer_call", 1),
+    ("check/join.rs", "Checker::open_target_at", 1),
+    ("check/join.rs", "Checker::wraps_text", 1),
+    ("check/join.rs", "Leaf::of", 1),
+    ("check/join.rs", "given", 1),
+    ("check/join.rs", "nested_leaves", 1),
+    ("check/join/join_report.rs", "Checker::unit_cause", 1),
+    ("check/mut_args.rs", "Checker::bind_base", 1),
+    ("check/mut_args.rs", "Checker::hide", 1),
+    ("check/mut_args.rs", "Checker::index_step", 1),
+    ("check/mut_args.rs", "Checker::read_key", 1),
+    ("check/number.rs", "Checker::nan_comparison", 1),
+    ("check/operator.rs", "Checker::integers", 1),
+    ("check/place.rs", "Checker::read_pushed", 1),
+    ("check/place.rs", "Checker::write", 1),
+    ("check/place.rs", "is_path", 1),
+    ("check/place.rs", "same_index", 1),
+    ("check/place.rs", "same_place", 1),
+    ("check/place.rs", "same_read", 1),
+    ("check/place.rs", "spilled_index", 1),
+    ("check/place.rs", "try_unread", 1),
+    ("check/stmt.rs", "Checker::collect", 1),
+    ("check/stmt.rs", "Checker::fixed_place", 1),
+    ("check/stmt.rs", "Checker::read_locals", 1),
+    ("check/stmt.rs", "reread", 1),
+    ("mir/lower.rs", "Lowering::path", 1),
+    ("mir/lower/pattern.rs", "Lowering::borrowed_place", 1),
+    ("mono.rs", "Mono::expr_kind", 1),
+    ("mono.rs", "assert_concrete", 1),
+];
+
+const ALLOWED_MIR_PROJECTION_WILDCARDS: &[(&str, &str, usize)] = &[
+    ("mir/certify.rs", "overlaps", 1),
+    ("mir/certify.rs", "same_projections", 1),
+    ("mir/mod.rs", "Projection::projected", 1),
+];
+
+const ALLOWED_MIR_TERMINATOR_WILDCARDS: &[(&str, &str, usize)] = &[
+    ("codegen/mod.rs", "empty_goto_ends", 1),
+    ("codegen/mod.rs", "tail_return", 1),
+];
+
+/// GIVEN the count of catch-all wildcard arms in `match` expressions over `tir::ExprKind` in
+/// each non-test function of `src/`
+/// WHEN the functions are counted again
+/// THEN no file has unresolved or unqualified `ExprKind` imports, and every function matches its
+/// row
+#[test]
+fn tir_expr_kind_wildcards_should_not_grow() {
+    let report = ir_wildcards(WildcardTarget::TirExprKind);
+    let wrong = check_wildcards(
+        WildcardTarget::TirExprKind,
+        &report,
+        ALLOWED_TIR_EXPR_KIND_WILDCARDS,
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// GIVEN the count of catch-all wildcard arms in `match` expressions over `mir::Projection` in
+/// each non-test function of `src/mir/` and `src/codegen/`
+/// WHEN the functions are counted again
+/// THEN no file has unqualified `Projection` imports, and every function matches its row
+#[test]
+fn mir_projection_wildcards_should_not_grow() {
+    let report = ir_wildcards(WildcardTarget::MirProjection);
+    let wrong = check_wildcards(
+        WildcardTarget::MirProjection,
+        &report,
+        ALLOWED_MIR_PROJECTION_WILDCARDS,
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// GIVEN the count of catch-all wildcard arms in `match` expressions over `mir::Terminator` in
+/// each non-test function of `src/mir/` and `src/codegen/`
+/// WHEN the functions are counted again
+/// THEN no file has unqualified `Terminator` imports, and every function matches its row
+#[test]
+fn mir_terminator_wildcards_should_not_grow() {
+    let report = ir_wildcards(WildcardTarget::MirTerminator);
+    let wrong = check_wildcards(
+        WildcardTarget::MirTerminator,
+        &report,
+        ALLOWED_MIR_TERMINATOR_WILDCARDS,
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// GIVEN synthetic probes for `tir::ExprKind`, `mir::Projection`, and `mir::Terminator`
+/// WHEN wildcards grow, shrink, or disappear, or when files use glob or variant imports
+/// THEN the ratchet rejects every mismatch and every unqualified import
+#[test]
+fn ir_wildcard_ratchets_should_reject_growth_shrink_and_unqualified_imports() {
+    let cases = [
+        (
+            WildcardTarget::TirExprKind,
+            "tir/probe.rs",
+            "fn shrunk(e: tir::ExprKind) -> bool { match e { tir::ExprKind::Int(_) => true, _ => false } }
+             fn grown(e: tir::ExprKind) -> bool { match e { tir::ExprKind::Int(_) => true, _ => false } }",
+            "use crate::tir::ExprKind::*;
+             fn f(e: ExprKind) -> bool { match e { Int(_) => true, _ => false } }",
+            "use crate::tir::ExprKind::{Int};
+             fn f(e: ExprKind) -> bool { match e { Int(_) => true, _ => false } }",
+        ),
+        (
+            WildcardTarget::MirProjection,
+            "mir/probe.rs",
+            "fn shrunk(p: mir::Projection) -> bool { match p { mir::Projection::Field { .. } => true, _ => false } }
+             fn grown(p: mir::Projection) -> bool { match p { mir::Projection::Field { .. } => true, _ => false } }",
+            "use crate::mir::Projection::*;
+             fn f(p: Projection) -> bool { match p { Field { .. } => true, _ => false } }",
+            "use crate::mir::Projection::{Field};
+             fn f(p: Projection) -> bool { match p { Field { .. } => true, _ => false } }",
+        ),
+        (
+            WildcardTarget::MirTerminator,
+            "codegen/probe.rs",
+            "fn shrunk(t: mir::Terminator) -> bool { match t { mir::Terminator::Goto(_) => true, _ => false } }
+             fn grown(t: mir::Terminator) -> bool { match t { mir::Terminator::Goto(_) => true, _ => false } }",
+            "use crate::mir::Terminator::*;
+             fn f(t: Terminator) -> bool { match t { Goto(_) => true, _ => false } }",
+            "use crate::mir::Terminator::{Goto};
+             fn f(t: Terminator) -> bool { match t { Goto(_) => true, _ => false } }",
+        ),
+    ];
+    for (target, file, match_src, glob_src, variant_src) in cases {
+        let parsed = syn::parse_file(match_src).expect("the IR match probe should parse");
+        let report = collect_wildcards(target, &[(file, &parsed)]);
+        assert!(
+            report.globs.is_empty() && report.unresolved.is_empty(),
+            "match probe should have no import error for {}",
+            target.qualified_name()
+        );
+        let allowed = [(file, "shrunk", 2), (file, "gone", 1)];
+        let errors = check_wildcards(target, &report, &allowed);
+        for (fn_name, needle) in [
+            ("shrunk", "lower the row"),
+            ("gone", "remove its row"),
+            ("grown", "wildcard"),
+        ] {
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.contains(fn_name) && e.contains(needle)),
+                "missing `{needle}` for `{fn_name}` in {}: {errors:?}",
+                target.qualified_name()
+            );
+        }
+
+        for (kind, bad_src) in [("glob", glob_src), ("variant", variant_src)] {
+            let bad = syn::parse_file(bad_src).expect("the import probe should parse");
+            let bad_report = collect_wildcards(target, &[(file, &bad)]);
+            assert_eq!(
+                bad_report.globs,
+                vec![file.to_owned()],
+                "{kind} import should be rejected for {}",
+                target.qualified_name()
+            );
+            let bad_errors = check_wildcards(target, &bad_report, &[]);
+            assert!(
+                bad_errors
+                    .iter()
+                    .any(|e| e.contains("imports") && e.contains(file)),
+                "{kind} import should fail check_wildcards for {}: {bad_errors:?}",
+                target.qualified_name()
+            );
+        }
+    }
+}
+
+const EXPR_KIND_SHADOWING_PROBE: &str = "
+    use crate::tir::ExprKind;
+    fn both_arms(a: ast::ExprKind, b: ExprKind) -> bool {
+        let _ = match a { ast::ExprKind::Name(_) => true, _ => false };
+        match b { ExprKind::Int(_) => true, _ => false }
+    }
+    fn shadow_tir_with_ast(a: ast::ExprKind, b: ExprKind) -> bool {
+        use crate::tir::ExprKind as K;
+        let outer_before = match b { K::Int(_) => true, _ => false };
+        let inner = {
+            use crate::ast::ExprKind as K;
+            match a { K::Name(_) => true, _ => false }
+        };
+        let outer_after = match b { K::Int(_) => true, _ => false };
+        outer_before && inner && outer_after
+    }
+    fn shadow_ast_with_tir(a: ast::ExprKind, b: ExprKind) -> bool {
+        use crate::ast::ExprKind as K;
+        let outer_before = match a { K::Name(_) => true, _ => false };
+        let inner = {
+            use crate::tir::ExprKind as K;
+            match b { K::Int(_) => true, _ => false }
+        };
+        let outer_after = match a { K::Name(_) => true, _ => false };
+        outer_before && inner && outer_after
+    }
+    mod child {
+        use super::ExprKind;
+        fn in_child(b: ExprKind) -> bool {
+            match b { ExprKind::Int(_) => true, _ => false }
+        }
+    }
+    mod forward_use {
+        use t::ExprKind;
+        use crate::tir as t;
+        fn in_forward_use(b: ExprKind) -> bool {
+            match b { ExprKind::Int(_) => true, _ => false }
+        }
+    }
+    mod forward_type {
+        use crate::tir::ExprKind;
+        type A = B;
+        type B = ExprKind;
+        fn in_forward_type(b: A) -> bool {
+            match b { A::Int(_) => true, _ => false }
+        }
+    }
+    mod glob_tir {
+        use crate::tir::*;
+        fn in_glob_tir(b: ExprKind) -> bool {
+            match b { ExprKind::Int(_) => true, _ => false }
+        }
+    }
+    mod glob_super {
+        use super::*;
+        fn in_glob_super(b: ExprKind) -> bool {
+            match b { ExprKind::Int(_) => true, _ => false }
+        }
+    }
+    mod super_alias {
+        use super::ExprKind as K;
+        fn in_super_alias(b: K) -> bool {
+            match b { K::Int(_) => true, _ => false }
+        }
+    }
+    mod explicit_tir_before_glob_ast {
+        use crate::tir::ExprKind;
+        use crate::ast::*;
+        fn keeps_tir(b: ExprKind) -> bool {
+            match b { ExprKind::Int(_) => true, _ => false }
+        }
+    }
+    mod explicit_ast_before_glob_super {
+        use crate::ast::ExprKind;
+        use super::*;
+        fn keeps_ast(a: ExprKind) -> bool {
+            match a { ExprKind::Name(_) => true, _ => false }
+        }
+    }
+    mod variant_ast_before_glob_super {
+        use ExprKind::Name;
+        use crate::ast::ExprKind;
+        use super::*;
+        fn ignores_ast(a: ExprKind) -> bool {
+            match a { ExprKind::Name(_) => true, _ => false }
+        }
+    }
+    mod glob_shadow_parent {
+        use crate::ast as t;
+        type B = crate::ast::ExprKind;
+        mod forward_use_over_glob {
+            use t::ExprKind;
+            use crate::tir as t;
+            use super::*;
+            fn in_forward_use(b: ExprKind) -> bool {
+                match b { ExprKind::Int(_) => true, _ => false }
+            }
+        }
+        mod forward_type_over_glob {
+            type A = B;
+            type B = crate::tir::ExprKind;
+            use super::*;
+            fn in_forward_type(b: A) -> bool {
+                match b { A::Int(_) => true, _ => false }
+            }
+        }
+    }
+";
+
+const EXPR_KIND_TIR_PROBE: &str = "
+    impl ExprKind {
+        fn is_zero(&self) -> bool {
+            match self { Self::Int(0) => true, _ => false }
+        }
+    }
+    fn shadowed_in_tir(a: ast::ExprKind, b: ExprKind) -> bool {
+        {
+            use crate::ast::ExprKind;
+            let _ = match a { ExprKind::Name(_) => true, _ => false };
+        }
+        match b { ExprKind::Int(_) => true, _ => false }
+    }
+";
+
+const EXPR_KIND_FILE_CHILD: &str = "
+    use super::ExprKind;
+    fn in_file_child(b: ExprKind) -> bool {
+        match b { ExprKind::Int(_) => true, _ => false }
+    }
+";
+
+/// GIVEN probes mixing `ast::ExprKind` and `tir::ExprKind`, forward items, globs, and aliases
+/// WHEN the `tir::ExprKind` wildcard visitor checks each probe
+/// THEN it counts only `tir::ExprKind` wildcards and flags unresolved and aliased-glob imports
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "probe checks shadowing, glob, and alias import cases together"
+)]
+fn tir_expr_kind_wildcards_should_ignore_ast_expr_kind_and_respect_shadowing() {
+    let probe =
+        syn::parse_file(EXPR_KIND_SHADOWING_PROBE).expect("the shadowing probe should parse");
+    let tir_probe = syn::parse_file(EXPR_KIND_TIR_PROBE).expect("the tir probe should parse");
+    let file_child =
+        syn::parse_file(EXPR_KIND_FILE_CHILD).expect("the child file probe should parse");
+    let report = collect_wildcards(
+        WildcardTarget::TirExprKind,
+        &[
+            ("check/parent.rs", &probe),
+            ("check/parent/leaf.rs", &file_child),
+            ("tir.rs", &tir_probe),
+        ],
+    );
+    assert!(
+        report.globs.is_empty() && report.unresolved.is_empty(),
+        "valid shadowing probe should have no import error: globs={:?}, unresolved={:?}",
+        report.globs,
+        report.unresolved
+    );
+    let want: BTreeMap<(String, String), usize> = [
+        (("check/parent.rs", "both_arms"), 1),
+        (("check/parent.rs", "child::in_child"), 1),
+        (
+            ("check/parent.rs", "explicit_tir_before_glob_ast::keeps_tir"),
+            1,
+        ),
+        (("check/parent.rs", "forward_type::in_forward_type"), 1),
+        (("check/parent.rs", "forward_use::in_forward_use"), 1),
+        (
+            (
+                "check/parent.rs",
+                "glob_shadow_parent::forward_type_over_glob::in_forward_type",
+            ),
+            1,
+        ),
+        (
+            (
+                "check/parent.rs",
+                "glob_shadow_parent::forward_use_over_glob::in_forward_use",
+            ),
+            1,
+        ),
+        (("check/parent.rs", "glob_super::in_glob_super"), 1),
+        (("check/parent.rs", "glob_tir::in_glob_tir"), 1),
+        (("check/parent.rs", "shadow_ast_with_tir"), 1),
+        (("check/parent.rs", "shadow_tir_with_ast"), 2),
+        (("check/parent.rs", "super_alias::in_super_alias"), 1),
+        (("check/parent/leaf.rs", "in_file_child"), 1),
+        (("tir.rs", "ExprKind::is_zero"), 1),
+        (("tir.rs", "shadowed_in_tir"), 1),
+    ]
+    .into_iter()
+    .map(|((f, k), v)| ((f.to_owned(), k.to_owned()), v))
+    .collect();
+    assert_eq!(
+        report.counts, want,
+        "only tir::ExprKind wildcards should count across shadowing and super:: imports"
+    );
+
+    let unresolved_src = "use crate::missing::ExprKind;\n\
+                          fn f(e: ExprKind) -> bool { match e { ExprKind::Int(_) => true, _ => false } }";
+    let unresolved = syn::parse_file(unresolved_src).expect("the unresolved probe should parse");
+    let bad_report = collect_wildcards(
+        WildcardTarget::TirExprKind,
+        &[("check/bad.rs", &unresolved)],
+    );
+    let bad_errors = check_wildcards(WildcardTarget::TirExprKind, &bad_report, &[]);
+    assert!(
+        bad_errors.iter().any(|e| e.contains("unresolved")),
+        "unresolved ExprKind import should fail: {bad_errors:?}"
+    );
+
+    for (kind, bad_src) in [
+        (
+            "alias glob",
+            "use crate::tir::ExprKind as K; use K::*;
+             fn f(e: K) -> bool { match e { Int(_) => true, _ => false } }",
+        ),
+        (
+            "alias variant",
+            "use crate::tir::ExprKind as K; use K::Int;
+             fn f(e: K) -> bool { match e { Int(_) => true, _ => false } }",
+        ),
+        (
+            "variant before explicit and glob",
+            "use ExprKind::Int; use crate::tir::ExprKind; use crate::ast::*;
+             fn f(e: ExprKind) -> bool { match e { Int(_) => true, _ => false } }",
+        ),
+    ] {
+        let parsed = syn::parse_file(bad_src).expect("the alias import probe should parse");
+        let alias_report = collect_wildcards(
+            WildcardTarget::TirExprKind,
+            &[("check/alias_bad.rs", &parsed)],
+        );
+        assert_eq!(
+            alias_report.globs,
+            vec!["check/alias_bad.rs".to_owned()],
+            "{kind} import should set globs"
+        );
+        let alias_errors = check_wildcards(WildcardTarget::TirExprKind, &alias_report, &[]);
+        assert!(
+            alias_errors
+                .iter()
+                .any(|e| e.contains("imports") && e.contains("check/alias_bad.rs")),
+            "{kind} import should fail check_wildcards: {alias_errors:?}"
+        );
+    }
 }
 
 const INFER_EDGE_PROBES: &[(&str, &str, usize)] = &[

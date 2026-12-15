@@ -1205,6 +1205,8 @@ impl Checker<'_> {
     /// `if let` with an `else`, a `match`, a loop with `break`, or a non-empty array. It can be
     /// `e`, or the value of a block, a `dbg`, or a `Some`. Its type can leave open what its leaves
     /// decide, as `[None, Some(1)]` does.
+    /// Walks the same join and wrapper forms as `generic::member_walk` and
+    /// `join::{settle_at_span_in, value_positions}`.
     pub(super) fn nested_join(&self, e: &ast::Expr) -> bool {
         ensure_stack(|| {
             if let Some(arg) = self.wrapped_arg(e) {
@@ -1300,6 +1302,8 @@ impl Checker<'_> {
 /// The walk of `valueless`; under `ValueWalk::Lifted`, an `if` without an `else` has no value by
 /// itself. The table of `checker` gives the type of an inference variable, and its body caches the
 /// branch status of each array (see `array_branches`).
+/// Walks the same join and wrapper forms as `generic::member_walk` and
+/// `join::{settle_at_span_in, value_positions}`.
 #[expect(
     clippy::too_many_lines,
     reason = "exhaustive match over TIR expression kinds in one walk"

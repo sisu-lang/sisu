@@ -52,8 +52,8 @@
 # With LOG=<file> or --log <file>, all output goes there, opened after taking the lock.
 # A shell redirect would truncate a running log before a second run could refuse.
 # --pass1-only (or MUTANTS_PASS1_ONLY=1) stops after pass 1 and skips pass 2.
-# --status prints the pass, the progress and the time left of the run in this worktree. Quote
-# that line for the time of a run: the rate of pass 1 says nothing about pass 2.
+# --status prints the pass, progress and time left of this worktree's run or another worktree's
+# lock holder. Quote that line for the time of a run: pass 1's rate says nothing about pass 2.
 #   [LOG=<file>] scripts/mutants.sh [--log <file>] [--pass1-only] [base] [cargo-mutants args...]
 #   scripts/mutants.sh --status
 set -euo pipefail
@@ -63,28 +63,43 @@ set -euo pipefail
 # whole suite does the same work as then (2 output builds and 4 memory builds of a case are 6).
 WHOLE_SUITE_SECONDS=155
 
-count() { if [[ -f mutants.out/$1.txt ]]; then wc -l <"mutants.out/$1.txt"; else echo 0; fi; }
+count() {
+  local dir=${2:-.}
+  if [[ -f $dir/mutants.out/$1.txt ]]; then wc -l <"$dir/mutants.out/$1.txt"; else echo 0; fi
+}
 
-# Prints one line about the run that holds the lock of this worktree.
-status_report() {
-  local lock=target/mutation-test.lock file=target/mutation-test.status
-  local fd label n start jobs later finished=0 stuck=0 kind elapsed left progress extra=
-  if [[ ! -e $lock ]] || { exec {fd}<"$lock" && flock -n "$fd"; }; then
-    echo "mutation-test: no run in this worktree"
-    return 0
+# Returns 0 when <dir>/target/mutation-test.lock is held by another process.
+lock_held() {
+  local lock=$1/target/mutation-test.lock fd
+  [[ -e $lock ]] || return 1
+  exec {fd}<"$lock" || return 1
+  if flock -n "$fd"; then
+    exec {fd}<&-
+    return 1
   fi
+  exec {fd}<&-
+  return 0
+}
+
+# Formats one worktree's mutation progress line, or returns 1 when no pass has started.
+worktree_status() {
+  local dir=$1 file=$1/target/mutation-test.status out=$1/mutants.out
+  local label='' n=0 start=0 jobs=1 later=0 finished=0 stuck=0 kind elapsed left progress extra=''
   [[ ! -e $file ]] || IFS=$'\t' read -r label n start jobs later <"$file" || true
   # record_progress empties the file just before it writes the line.
-  if [[ -z ${label:-} ]]; then
-    echo "mutation-test: a run holds the lock; no pass has started"
-    return 0
-  fi
+  [[ -n ${label:-} ]] || return 1
+  n=${n:-0}
+  start=${start:-0}
+  jobs=${jobs:-1}
+  later=${later:-0}
   ((jobs > 0)) || jobs=1
   # cargo mutants replaces mutants.out only after it finds the mutants. Until then the lists are
   # those of the pass before.
-  if [[ mutants.out/lock.json -nt $file ]]; then
-    for kind in caught missed unviable timeout; do finished=$((finished + $(count "$kind"))); done
-    stuck=$(($(count missed) + $(count timeout)))
+  if [[ $out/lock.json -nt $file ]]; then
+    for kind in caught missed unviable timeout; do
+      finished=$((finished + $(count "$kind" "$dir")))
+    done
+    stuck=$(($(count missed "$dir") + $(count timeout "$dir")))
   fi
   # shortcut: a group also runs each "delete field" mutant (see run_group), so its lists can pass
   # n and the group can look done early; separate the names if a group's time matters more.
@@ -103,10 +118,57 @@ status_report() {
   fi
   [[ $label != "pass 1"* ]] || extra="; pass 2 gets $stuck so far"
   ((later > 0)) && extra="; then the whole-suite group: $later mutants, about $((later * WHOLE_SUITE_SECONDS / jobs / 60)) min"
-  echo "mutation-test: $label: $progress, $((elapsed / 60)) min so far, $left$extra"
+  echo "$label: $progress, $((elapsed / 60)) min so far, $left$extra"
+}
+
+# Inspects .git/sisu-mutants.lock for a holder in another worktree, or another job here.
+remote_status() {
+  local holder holder_dir status
+  holder=$(SISU_HEAVY_LOCK_NAME=sisu-mutants.lock heavy_status)
+  if [[ $holder =~ ^held:\ .*\ in\ (.+)\ \(pid\ [0-9]+\)$ ]]; then
+    holder_dir=${BASH_REMATCH[1]}
+    if [[ $holder_dir != "$PWD" ]]; then
+      if lock_held "$holder_dir"; then
+        if status=$(worktree_status "$holder_dir"); then
+          echo "mutation-test: in $holder_dir: $status"
+        else
+          echo "mutation-test: in $holder_dir: a run holds the lock; no pass has started"
+        fi
+      else
+        echo "$holder"
+      fi
+      return 0
+    elif ! lock_held "."; then
+      echo "$holder"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+# Prints one line about the active run in this worktree or another worktree's lock holder.
+status_report() {
+  local status
+  if lock_held "."; then
+    if status=$(worktree_status "."); then
+      echo "mutation-test: $status"
+      return 0
+    fi
+    if remote_status; then
+      return 0
+    fi
+    echo "mutation-test: a run holds the lock; no pass has started"
+    return 0
+  fi
+  if remote_status; then
+    return 0
+  fi
+  echo "mutation-test: no run in this worktree"
 }
 
 cd "$(git rev-parse --show-toplevel)"
+# shellcheck source=scripts/heavy-run.sh
+source scripts/heavy-run.sh
 mkdir -p target
 if [[ ${1:-} == --status ]]; then
   status_report
@@ -156,8 +218,6 @@ fi
 rm -f target/mutation-test.status
 # Then a clone-wide mutation lock (scripts/heavy-run.sh), separate from sisu-heavy-run.lock so
 # long mutation runs do not block fast targets. A second run in this worktree still fails above.
-# shellcheck source=scripts/heavy-run.sh
-source scripts/heavy-run.sh
 SISU_HEAVY_LOCK_NAME=sisu-mutants.lock heavy_lock make mutation-test
 [[ -z ${LOG:-} ]] || exec >"$LOG" 2>&1
 

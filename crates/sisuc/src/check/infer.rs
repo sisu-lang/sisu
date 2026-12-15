@@ -77,6 +77,8 @@ thread_local! {
     pub(super) static KAHN_ROOT_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The radix-sort element passes and distinct types walked by `flush_pending_literal_origins`.
     pub(super) static LITERAL_ORIGIN_FLUSH_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The radix-sort element passes walked by `dedup_unsettled`.
+    static DEDUP_UNSETTLED_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a variable stands for.
@@ -4652,28 +4654,21 @@ impl Written {
     }
 }
 
-/// Sorts unsettled entries in source order and keeps one entry per span.
-pub(super) fn dedup_unsettled(unsettled: &mut Vec<Unsettled>) {
-    if unsettled.len() <= 1 {
-        return;
-    }
-    unsettled.sort_by_key(|u| (u.origin.start(), u.origin.end()));
-    unsettled.dedup_by_key(|u| u.origin);
+fn span_u32(offset: usize) -> u32 {
+    u32::try_from(offset).expect("a span offset is stored as u32, so it should fit in u32")
 }
 
-/// Sorts `work` in ascending `origin.span.start()` order in linear time with a 4-pass
-/// byte radix sort so `flush_pending_literal_origins` stays O(n).
-fn sort_work_by_origin_start(work: &mut Vec<(Type, LiteralOrigin)>) {
-    if work.len() <= 1 {
+/// Sorts `items` stably in ascending `key` order in linear time with a 4-pass byte radix sort.
+fn radix_sort_u32<T: Copy>(items: &mut Vec<T>, key: impl Fn(T) -> u32, mut on_step: impl FnMut()) {
+    if items.len() <= 1 {
         return;
     }
-    let mut scratch = vec![work[0]; work.len()];
+    let mut scratch = vec![items[0]; items.len()];
     for pass in 0..4 {
         let mut counts = [0usize; 256];
-        for &(_, origin) in work.iter() {
-            counts[usize::from(origin.span.start().to_le_bytes()[pass])] += 1;
-            #[cfg(test)]
-            LITERAL_ORIGIN_FLUSH_STEPS.set(LITERAL_ORIGIN_FLUSH_STEPS.get() + 1);
+        for &item in items.iter() {
+            counts[usize::from(key(item).to_le_bytes()[pass])] += 1;
+            on_step();
         }
         let mut sum = 0usize;
         for count in &mut counts {
@@ -4681,13 +4676,37 @@ fn sort_work_by_origin_start(work: &mut Vec<(Type, LiteralOrigin)>) {
             *count = sum;
             sum += c;
         }
-        for &item in work.iter() {
-            let bucket = usize::from(item.1.span.start().to_le_bytes()[pass]);
+        for &item in items.iter() {
+            let bucket = usize::from(key(item).to_le_bytes()[pass]);
             scratch[counts[bucket]] = item;
             counts[bucket] += 1;
         }
-        std::mem::swap(work, &mut scratch);
+        std::mem::swap(items, &mut scratch);
     }
+}
+
+/// Sorts unsettled entries in source order and keeps one entry per span.
+pub(super) fn dedup_unsettled(unsettled: &mut Vec<Unsettled>) {
+    let mut tick = || {
+        #[cfg(test)]
+        DEDUP_UNSETTLED_STEPS.set(DEDUP_UNSETTLED_STEPS.get() + 1);
+    };
+    radix_sort_u32(unsettled, |u| span_u32(u.origin.end()), &mut tick);
+    radix_sort_u32(unsettled, |u| span_u32(u.origin.start()), &mut tick);
+    unsettled.dedup_by_key(|u| u.origin);
+}
+
+/// Sorts `work` in ascending `origin.span.start()` order in linear time with a 4-pass
+/// byte radix sort so `flush_pending_literal_origins` stays O(n).
+fn sort_work_by_origin_start(work: &mut Vec<(Type, LiteralOrigin)>) {
+    radix_sort_u32(
+        work,
+        |(_, origin)| span_u32(origin.span.start()),
+        || {
+            #[cfg(test)]
+            LITERAL_ORIGIN_FLUSH_STEPS.set(LITERAL_ORIGIN_FLUSH_STEPS.get() + 1);
+        },
+    );
 }
 
 /// A checked result whose types the write-back puts in place: each open `Int` is `i64`, and each
@@ -11035,6 +11054,94 @@ mod tests {
             s1024 <= 35 * s32,
             "32x larger work list took {s1024} steps vs {s32}, over 35x"
         );
+    }
+
+    #[test]
+    fn dedup_unsettled_should_sort_by_span_and_keep_first_per_origin() {
+        let entry = |start: u32, end: u32, literal: Option<Literal>| Unsettled {
+            origin: Span::new(start as usize, end as usize),
+            literal,
+        };
+
+        DEDUP_UNSETTLED_STEPS.set(0);
+        let mut empty = Vec::new();
+        dedup_unsettled(&mut empty);
+        assert_eq!(empty, []);
+        assert_eq!(DEDUP_UNSETTLED_STEPS.get(), 0);
+
+        let single_item = entry(42, 50, Some(Literal::EmptyArray));
+        let mut single = vec![single_item];
+        dedup_unsettled(&mut single);
+        assert_eq!(single, [single_item]);
+        assert_eq!(DEDUP_UNSETTLED_STEPS.get(), 0);
+
+        // Multi-byte spans cross all four bytes, including equal starts with distinct ends.
+        // Duplicate origins appear in both payload orders so keeping the first entry is pinned.
+        let mut items = vec![
+            entry(0x0000_0002, 0x0000_0003, None),
+            entry(0x0000_0001, 0x0000_0002, Some(Literal::EmptyArray)),
+            entry(0x0000_0001, 0x0000_0002, None),
+            entry(0x0000_0200, 0x0000_0201, None),
+            entry(0x0000_0100, 0x0000_0101, None),
+            entry(0x0002_0000, 0x0002_0001, None),
+            entry(0x0001_0000, 0x0200_0000, None),
+            entry(0x0001_0000, 0x0001_0200, None),
+            entry(0x0001_0000, 0x0001_0002, None),
+            entry(0x0001_0000, 0x0001_0001, Some(Literal::None)),
+            entry(0x0001_0000, 0x0100_0000, Some(Literal::EmptyArray)),
+            entry(0x0200_0000, 0x0200_0001, None),
+            entry(0x0100_0000, 0x0100_0001, None),
+            entry(0xC000_0000, 0xC000_0001, None),
+            entry(0x7FFF_FFFF, 0x8000_0000, None),
+            entry(0x7FFF_FFFF, 0x8000_0000, Some(Literal::EmptyArray)),
+        ];
+        let expected = vec![
+            entry(0x0000_0001, 0x0000_0002, Some(Literal::EmptyArray)),
+            entry(0x0000_0002, 0x0000_0003, None),
+            entry(0x0000_0100, 0x0000_0101, None),
+            entry(0x0000_0200, 0x0000_0201, None),
+            entry(0x0001_0000, 0x0001_0001, Some(Literal::None)),
+            entry(0x0001_0000, 0x0001_0002, None),
+            entry(0x0001_0000, 0x0001_0200, None),
+            entry(0x0001_0000, 0x0100_0000, Some(Literal::EmptyArray)),
+            entry(0x0001_0000, 0x0200_0000, None),
+            entry(0x0002_0000, 0x0002_0001, None),
+            entry(0x0100_0000, 0x0100_0001, None),
+            entry(0x0200_0000, 0x0200_0001, None),
+            entry(0x7FFF_FFFF, 0x8000_0000, None),
+            entry(0xC000_0000, 0xC000_0001, None),
+        ];
+        DEDUP_UNSETTLED_STEPS.set(0);
+        dedup_unsettled(&mut items);
+        assert_eq!(items, expected);
+        assert!(DEDUP_UNSETTLED_STEPS.get() > 0);
+    }
+
+    #[test]
+    fn dedup_unsettled_should_scale_linearly() {
+        crate::mir::tests::assert_near_linear_at(32, |n| {
+            let mut items: Vec<Unsettled> = (0..n)
+                .map(|i| {
+                    let id = u32::try_from(i).expect("small test index should fit in u32");
+                    let start = id.reverse_bits() >> 1;
+                    let end = start + (id % 5) + 1;
+                    let literal = (i % 2 == 0).then_some(Literal::EmptyArray);
+                    Unsettled {
+                        origin: Span::new(start as usize, end as usize),
+                        literal,
+                    }
+                })
+                .collect();
+            let mut expected = items.clone();
+            expected.sort_by_key(|u| (u.origin.start(), u.origin.end()));
+            expected.dedup_by_key(|u| u.origin);
+            DEDUP_UNSETTLED_STEPS.set(0);
+            dedup_unsettled(&mut items);
+            assert_eq!(items, expected);
+            let steps = DEDUP_UNSETTLED_STEPS.get();
+            assert!(steps >= n);
+            steps
+        });
     }
 
     #[test]

@@ -4917,6 +4917,9 @@ impl Checker<'_> {
     }
 
     /// `takes_member` for `e`, found by a walk of it.
+    /// Walks the same join and wrapper forms as
+    /// `expr::{wrapped_arg, nested_join, without_value}` and
+    /// `join::{settle_at_span_in, value_positions}`.
     fn member_walk(&mut self, e: &ast::Expr, closed: bool) -> Option<Expectation> {
         use ast::ExprKind as K;
         match &e.kind {

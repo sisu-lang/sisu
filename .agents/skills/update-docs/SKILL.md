@@ -104,6 +104,9 @@ gitignored, and the docs do not link to it.
 
 - If the `clarity` skill is available, use it in rewrite mode on each
   paragraph you add or rewrite.
+- If `~/.agents/skills/technical-writing/SKILL.md` exists, read it before you
+  write. When it disagrees with Sisu's rules or surrounding style (such as
+  spaces for indentation and `clarity`), Sisu's rules apply.
 - Match the surrounding text: short sentences, present tense, the same line
   width.
 - Describe what the code does now. Status words such as "in progress" or

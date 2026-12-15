@@ -5,6 +5,8 @@ Usage: python3 scripts/merge_pr.py [--cleanup] PR [REPO_ROOT]
 Run it only after the user says to merge. It stops, with no merge, when a check fails or the head
 does not contain main. It waits for running checks, merges at the head it checked, waits for each
 `Closes #N` issue to close, and removes a clean local worktree whose branch is at the merged head.
+After merging, it fast-forwards a clean `main` checkout and runs best-effort `codegraph sync` when
+`.codegraph/` exists.
 With `--cleanup`, it merges nothing. It is for a pull request that was merged in the GitHub UI.
 It removes the same worktree and branch, under the same rules.
 It calls `gh api` (REST), so it needs the network: run it with the sandbox off.
@@ -14,9 +16,11 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 REPO = "repos/sisu-lang/sisu"
@@ -126,6 +130,68 @@ def remove_worktree(root: str, branch: str, sha: str) -> str:
     return f"removed {path} and branch {branch}"
 
 
+def _ff_main_if_clean(root: str) -> None:
+    """Fast-forward `main` in `root` when it is checked out and clean of tracked edits."""
+    try:
+        branch = subprocess.run(
+            ["git", "-C", root, "symbolic-ref", "--short", "-q", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if branch.returncode != 0 or branch.stdout.strip() != "main":
+            return
+        status = subprocess.run(
+            ["git", "-C", root, "status", "--porcelain", "--untracked-files=no"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if status.returncode != 0 or status.stdout.strip():
+            return
+        fetch = subprocess.run(
+            ["git", "-C", root, "fetch", "origin", "main"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        if fetch.returncode == 0:
+            subprocess.run(
+                ["git", "-C", root, "merge", "--ff-only", "origin/main"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+    except (subprocess.TimeoutExpired, OSError):
+        return
+
+
+def sync_codegraph(root: str) -> str | None:
+    """Best-effort sync of `.codegraph` in `root`, returning status text or None."""
+    if not (Path(root) / ".codegraph").is_dir() or shutil.which("codegraph") is None:
+        return None
+    _ff_main_if_clean(root)
+    try:
+        done = subprocess.run(
+            ["codegraph", "sync", "-q"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return f"codegraph sync warning: {e}"
+    if done.returncode != 0:
+        detail = done.stderr.strip() or f"exit {done.returncode}"
+        return f"codegraph sync warning: {detail}"
+    return "codegraph synced"
+
+
 def merge(number: str, root: str) -> None:
     """Squash-merge the pull request `number` when it is safe, then remove its worktree."""
     pr = gh(f"{REPO}/pulls/{number}")
@@ -164,6 +230,9 @@ def merge(number: str, root: str) -> None:
     if issues:
         print("issues: " + ", ".join(wait_for_issues(issues)))
     print(remove_worktree(root, pr["head"]["ref"], sha))
+    synced = sync_codegraph(root)
+    if synced is not None:
+        print(synced)
 
 
 def cleanup(number: str, root: str) -> None:
