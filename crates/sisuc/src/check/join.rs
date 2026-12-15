@@ -435,12 +435,6 @@ impl RetiredSet {
     fn insert(&mut self, id: FallbackId) -> bool {
         self.0.insert(id)
     }
-
-    fn contains(&self, id: &FallbackId) -> bool {
-        #[cfg(test)]
-        FINAL_POP_CANDIDATES.set(FINAL_POP_CANDIDATES.get() + 1);
-        self.0.contains(id)
-    }
 }
 
 type FallbackHeapKey = Reverse<((usize, usize), u8, FallbackId)>;
@@ -742,8 +736,10 @@ impl FinalKahn {
             while let Some(Reverse((_, _, id))) = self.heap.pop() {
                 #[cfg(test)]
                 FINAL_HEAP_OPS.set(FINAL_HEAP_OPS.get() + 1);
+                #[cfg(test)]
+                FINAL_POP_CANDIDATES.set(FINAL_POP_CANDIDATES.get() + 1);
                 self.in_heap.remove(&id);
-                if !self.retired.contains(&id) && self.promoted.contains_key(&id) {
+                if self.promoted.contains_key(&id) {
                     return Some(id);
                 }
             }
@@ -2979,8 +2975,12 @@ fn loop_breaks_walk(
     if nested && !crossed {
         return;
     }
-    if let ExprKind::Break { value, .. } = &mut e.kind {
-        if depth == 0
+    if let ExprKind::Break {
+        depth: target,
+        value,
+    } = &mut e.kind
+    {
+        if *target == depth
             && let Some(val) = value.as_mut()
         {
             f(val);

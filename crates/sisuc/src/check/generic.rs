@@ -2711,11 +2711,10 @@ impl Checker<'_> {
                     let is_nested = self.nested_join(&args[i].value);
                     let place = match value {
                         Ok(expr) => self.normalize_place_for_expr(place, expr, is_nested),
-                        Err(poisoned) => match poisoned.ty {
-                            Some(ty) if !is_nested => self.normalize_place_against(place, ty),
-                            Some(_) => place,
-                            None => self.normalize_open(place).unwrap_or(place),
-                        },
+                        Err(poisoned) => poisoned.ty.map_or_else(
+                            || self.normalize_open(place).unwrap_or(place),
+                            |ty| self.normalize_place_against(place, ty),
+                        ),
                     };
                     self.assoc_open(place, argument)
                 } else {
@@ -4720,9 +4719,7 @@ impl Checker<'_> {
             tir::ExprKind::Loop { body, crossed } => {
                 let mut found = false;
                 super::join::loop_break_values(body, *crossed, &mut |val| {
-                    if !found && self.holds_open_or_wrap(val) {
-                        found = true;
-                    }
+                    found |= self.holds_open_or_wrap(val);
                 });
                 found
             }
@@ -7918,5 +7915,25 @@ mod tests {
                 assert_eq!(wraps, Some(1));
             },
         );
+    }
+
+    #[test]
+    fn origins_should_save_and_restore_raw_entry() {
+        // GIVEN an `Origins` table with a recorded origin entry
+        let mut origins = Origins::new(2);
+        let original = Span::new(1, 2);
+        origins.set_first(0, original, Some(3));
+        let saved = origins.raw(0);
+        assert_eq!(saved, Some((original, Some(3))));
+
+        // WHEN the slot is overwritten and then restored from the saved entry
+        origins.set(0, Some(Span::new(4, 5)));
+        assert_eq!(origins.raw(0), Some((Span::new(4, 5), None)));
+        origins.restore(0, saved);
+
+        // THEN `raw`, `get`, and `arg` match the saved origin
+        assert_eq!(origins.raw(0), saved);
+        assert_eq!(origins.get(0), Some(original));
+        assert_eq!(origins.arg(0), Some(3));
     }
 }

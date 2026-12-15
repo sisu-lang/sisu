@@ -9857,4 +9857,84 @@ mod tests {
         assert_eq!(table.take_int_woken(), vec![0]);
         table.set_track_final(false);
     }
+
+    #[test]
+    fn open_assocs_to_watch_should_collect_nested_base_and_interface_args() {
+        let pair_id = tir::StructId(0);
+        let box_id = tir::StructId(1);
+        let concrete = Type::intern(TypeKind::Struct(tir::StructId(2), TypeArgs::NONE));
+        let i0 = tir::InterfaceId(0);
+        let i1 = tir::InterfaceId(1);
+        let pair = |x, y| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[x, y])));
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let assoc = |base, iface, args: &[Type]| {
+            Type::intern(TypeKind::Assoc(base, iface, TypeArgs::intern(args), 0))
+        };
+
+        // 1. Concrete base with open interface args watches only open args, not closed ones.
+        let mut table = Table::default();
+        let u = table.fresh(Kind::Any, at(0));
+        let concrete_open_args = assoc(concrete, i0, &[Type::I64, u]);
+        let pending = table.open_assocs_to_watch(concrete_open_args, Type::I64);
+        assert_eq!(pending.any, vec![u]);
+        assert_eq!(pending.ints, Vec::new());
+
+        // 2. Non-var compound base `Box<?v>` with empty args watches the `Assoc` itself.
+        let v = table.fresh(Kind::Any, at(1));
+        let boxed_base_assoc = assoc(boxed(v), i0, &[]);
+        let pending = table.open_assocs_to_watch(boxed_base_assoc, Type::I64);
+        assert_eq!(pending.any, vec![boxed_base_assoc]);
+        assert_eq!(pending.ints, Vec::new());
+
+        // 3. Open var base with open interface arg watches the outer `Assoc`, not the arg alone.
+        let base_var = table.fresh(Kind::Any, at(2));
+        let open_base_and_arg = assoc(base_var, i0, &[u]);
+        let pending = table.open_assocs_to_watch(open_base_and_arg, Type::I64);
+        assert_eq!(pending.any, vec![open_base_and_arg]);
+        assert_eq!(pending.ints, Vec::new());
+
+        // 4. Closed `Assoc` sibling beside an open `Assoc` does not enter `pending`.
+        let closed_assoc = assoc(concrete, i0, &[]);
+        let open_assoc = assoc(v, i0, &[]);
+        let pending = table.open_assocs_to_watch(pair(closed_assoc, open_assoc), Type::I64);
+        assert_eq!(pending.any, vec![open_assoc]);
+        assert_eq!(pending.ints, Vec::new());
+
+        // 5. Closed `Assoc` base with open interface arg does not recurse into the closed base.
+        let outer_closed_base = assoc(closed_assoc, i1, &[u]);
+        DEFERRED_ASSOC_SCAN_NODES.set(0);
+        let pending = table.open_assocs_to_watch(outer_closed_base, Type::I64);
+        assert_eq!(DEFERRED_ASSOC_SCAN_NODES.get(), 1);
+        assert_eq!(pending.any, vec![outer_closed_base]);
+        assert_eq!(pending.ints, Vec::new());
+
+        // 6. Nested open `Assoc` base pushes only the inner watch when it adds a new `ints` entry.
+        // It falls back to the outer watch when the inner base was already seen.
+        let m1 = table.fresh(Kind::Int, at(3));
+        let m2 = table.fresh(Kind::Int, at(4));
+        let inner_seen = assoc(m1, i0, &[]);
+        let inner_new = assoc(m2, i0, &[]);
+        let outer_new = assoc(inner_new, i1, &[]);
+        let outer_seen = assoc(inner_seen, i1, &[]);
+        let pending =
+            table.open_assocs_to_watch(pair(open_assoc, inner_seen), pair(outer_new, outer_seen));
+        assert_eq!(pending.any, vec![open_assoc]);
+        assert_eq!(pending.ints, vec![inner_seen, inner_new, outer_seen]);
+
+        // 7. Shared DAG containing an open `Assoc` visits each node once (linear scaling).
+        let measure = |depth: usize| {
+            let mut t = Table::default();
+            let leaf_var = t.fresh(Kind::Any, at(10));
+            let mut cur = assoc(leaf_var, i0, &[]);
+            for _ in 0..depth {
+                cur = pair(cur, cur);
+            }
+            DEFERRED_ASSOC_SCAN_NODES.set(0);
+            let p = t.open_assocs_to_watch(cur, Type::I64);
+            assert_eq!(p.any.len(), 1);
+            DEFERRED_ASSOC_SCAN_NODES.get()
+        };
+        assert!(measure(24) < 500);
+        crate::mir::tests::assert_near_linear_for_at("open_assocs_to_watch shared DAG", 4, measure);
+    }
 }
