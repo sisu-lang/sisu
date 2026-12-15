@@ -1,0 +1,379 @@
+// GIVEN held generic arguments whose targets default in evaluation order, cascade, retry, nest, or dispatch through `any`
+// WHEN `main` compiles and runs each final held settlement scenario
+// THEN it prints the expected values for every settled argument and vtable dispatch
+// AND `-O2` keeps the indirect vtable dispatch inside `dispatch_any_boxed`
+// o2-indirect-calls: dispatch_any_boxed 1
+interface Source {
+    type Item: Display
+}
+
+interface Inner {
+    type Out: Display
+}
+
+interface ParamSource<T> {
+    type Item: Display
+}
+
+interface Boxed<T> {
+    fn get(self) -> T
+}
+
+interface AnySource {
+    type Item
+    fn take_item(self, v: Self.Item) -> Self.Item
+}
+
+interface PlainSource {
+    type Item
+}
+
+struct Clash<T> {
+    v: T
+}
+
+extend Clash<i64>: Source {
+    type Item = i64
+}
+
+extend Clash<u8>: Source {
+    type Item = string
+}
+
+extend Clash<i64>: ParamSource<i64> {
+    type Item = i64
+}
+
+extend Clash<u8>: ParamSource<i64> {
+    type Item = string
+}
+
+struct ClashStr<T> {
+    v: T
+}
+
+extend ClashStr<i64>: Source {
+    type Item = string
+}
+
+extend ClashStr<u8>: Source {
+    type Item = string
+}
+
+struct HopB<T> {
+    v: T
+}
+
+extend HopB<i64>: Source {
+    type Item = u8
+}
+
+extend HopB<i64>: ParamSource<i64> {
+    type Item = u8
+}
+
+extend HopB<i64>: AnySource {
+    type Item = u8
+    fn take_item(self, v: u8) -> u8 {
+        v
+    }
+}
+
+struct OnlyU8<T> {
+    v: T
+}
+
+extend OnlyU8<u8>: Source {
+    type Item = u8
+}
+
+struct OnlyU8Str<T> {
+    v: T
+}
+
+extend OnlyU8Str<u8>: Source {
+    type Item = string
+}
+
+struct Wrap<T> {
+    v: T
+}
+
+extend<T: Display> Wrap<T>: Source {
+    type Item = T
+}
+
+struct AnyWrap<T> {
+    v: T
+}
+
+extend<T: Display> AnyWrap<T>: AnySource {
+    type Item = any Boxed<T>
+    fn take_item(self, v: any Boxed<T>) -> any Boxed<T> {
+        v
+    }
+}
+
+struct S {}
+
+extend S: Boxed<u8> {
+    fn get(self) -> u8 {
+        77
+    }
+}
+
+struct Carrier<X: AnySource> {
+    item: X.Item?
+    host: X?
+}
+
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+
+extend Pair<u8, i64>: Source {
+    type Item = u8
+}
+
+struct SamePair<A, B> {
+    a: A
+    b: B
+}
+
+extend<T: Display> SamePair<T, T>: Source {
+    type Item = T
+}
+
+struct Gate<K, V> {
+    k: K
+    v: V
+}
+
+extend<V> Gate<u8, V>: PlainSource {
+    type Item = V
+}
+
+struct Box1<A, B> {
+    a: A
+    b: B
+}
+
+extend Box1<u8, i64>: Inner {
+    type Out = u8
+}
+
+extend Box1<u8, u8>: Source {
+    type Item = u8
+}
+
+fn mk_box1<T: Inner, Z>(_t: T, _z: Z) -> Box1<T.Out, Z>? {
+    None
+}
+
+struct Outer<T> {
+    v: T
+}
+
+extend<T: Inner> Outer<T>: Source {
+    type Item = T.Out
+}
+
+struct Tag {}
+
+extend Tag: ParamSource<u8> {
+    type Item = u8
+}
+
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+
+fn put_quiet<S: Source>(_v: S.Item) -> S? {
+    None
+}
+
+fn put_param<T, S: ParamSource<T>>(_t: T, _v: S.Item) -> S? {
+    None
+}
+
+fn put_any<X: AnySource>(v: X.Item) -> Carrier<X> {
+    Carrier(item: Some(v), host: None)
+}
+
+fn put_plain<S: PlainSource>(_v: S.Item) -> S? {
+    None
+}
+
+fn text<T>(_x: T) -> string {
+    "ok"
+}
+
+fn run_reversed_valid() {
+    let n1 = 5
+    let n2 = 1
+    let _b = [put(n1), Some(HopB(v: n2))]        // 5
+    let _a = [put("hi"), Some(Clash(v: n1))]     // hi
+}
+
+fn run_three_entry_cascade() {
+    let n1 = 5
+    let n2 = 1
+    let n3 = 7
+    let _a = [put(n3), Some(OnlyU8(v: n1))]      // 7
+    let _b = [put(n1), Some(HopB(v: n2))]        // 5
+    let _c = [put("hi"), Some(Clash(v: n3))]     // hi
+}
+
+fn dispatch_any_boxed(v: any Boxed<u8>, depth: i64) {
+    if depth > 0 {
+        dispatch_any_boxed(v, depth - 1)
+    }
+    print(v.get())
+}
+
+fn run_reversed_any_boxed_u8() {
+    let n1 = 5
+    let n2 = 1
+    let depth = (read_line() ?? "").len()
+    let _b = [put_any(n1), Carrier(item: None, host: Some(HopB(v: n2)))]
+    let a = [put_any(S()), Carrier(item: None, host: Some(AnyWrap(v: n1)))]
+    if let Some(h) = a[1].host {
+        if let Some(it) = a[0].item {
+            dispatch_any_boxed(h.take_item(it), depth) // 77
+        }
+    }
+}
+
+fn run_partial_phase1b() {
+    let k = 1
+    let x = 2
+    let y = 3
+    let z = 4
+    let w = 5
+    let b: u8 = 2
+    let _a = [put_plain(Pair(a: b, b: z)), Some(Gate(k: k, v: Pair(a: x, b: y)))]
+    let _b = [put_quiet(k), Some(HopB(v: w))]
+    let _c = [put_quiet("ok"), Some(OnlyU8Str(v: x))]
+    print(x)                                     // 2
+}
+
+fn run_failed_default_retry() {
+    let x = 1
+    let y = 2
+    let z = 3
+    let w = 4
+    let _a = [put_quiet(z), Some(Pair(a: x, b: y))]
+    let _b = [put_quiet(x), Some(HopB(v: w))]
+    let _c = [put_quiet("ok"), Some(Clash(v: z))]
+    print(z)                                     // 3
+}
+
+fn run_bound_mediated_retry() {
+    let x = 1
+    let y = 2
+    let z = 3
+    let w = 4
+    let _a = [put_quiet(z), Some(Outer(v: Box1(a: x, b: y)))]
+    let _b = [put_quiet(x), Some(HopB(v: w))]
+    let _c = [put_quiet("ok"), Some(Clash(v: z))]
+    print(z)                                     // 3
+}
+
+fn run_repeated_param_retry() {
+    let x: u8 = 1
+    let y = 2
+    let z = 3
+    let w = 4
+    let _a = [put_quiet(z), Some(SamePair(a: x, b: y))]
+    let _b = [put_quiet(y), Some(HopB(v: w))]
+    let _c = [put_quiet("ok"), Some(Clash(v: z))]
+    print(z)                                     // 3
+}
+
+fn run_generic_interface_arg_retry() {
+    let x = 1
+    let z = 3
+    let w = 4
+    let _a = [put_param(x, z), Some(Tag())]
+    let _b = [put_param(w, x), Some(HopB(v: w))]
+    let _c = [put_param(w, "ok"), Some(Clash(v: z))]
+    print(z)                                     // 3
+}
+
+fn run_nested_held_order() {
+    let x = 1
+    let y = 2
+    let _a = [put(text([put(x), Some(HopB(v: y))])), Some(Clash(v: x))] // 1, ok
+}
+
+fn run_reversed_non_assoc_literal() {
+    let n1 = 5
+    let n2 = 1
+    let _b = [put(n1), Some(HopB(v: n2))]        // 5
+    let _a = [put(42), Some(Wrap(v: n1))]        // 42
+}
+
+fn run_astra2_order1() {
+    let n1 = 5
+    let n2 = 1
+    let _a = [
+        text([put("hi"), Some(ClashStr(v: n1))]),
+        text([put(n1), Some(HopB(v: n2))])
+    ]                                            // hi, 5
+}
+
+fn run_astra2_order2() {
+    let n1 = 5
+    let n2 = 1
+    let _a = [
+        text([put(n1), Some(HopB(v: n2))]),
+        text([put("hi"), Some(ClashStr(v: n1))])
+    ]                                            // 5, hi
+}
+
+fn run_swapped_clash_array_order1() {
+    let n1 = 5
+    let n2 = 1
+    let _a = [
+        text([put("hi"), Some(Clash(v: n1))]),
+        text([put(n1), Some(HopB(v: n2))])
+    ]                                            // hi, 5
+}
+
+fn run_swapped_clash_array_order2() {
+    let n1 = 5
+    let n2 = 1
+    let _a = [
+        text([put(n1), Some(HopB(v: n2))]),
+        text([put("hi"), Some(Clash(v: n1))])
+    ]                                            // 5, hi
+}
+
+fn run_nested_default_assoc_arg() {
+    let c: u8 = 1
+    let d = 1
+    let z = 9
+    let w = 1
+    let _e1 = [put(1), mk_box1(Box1(a: c, b: d), z)] // 1
+    let _e2 = [put(z), Some(HopB(v: w))]             // 9
+}
+
+fn main() {
+    run_reversed_valid()
+    run_three_entry_cascade()
+    run_reversed_any_boxed_u8()
+    run_partial_phase1b()
+    run_failed_default_retry()
+    run_bound_mediated_retry()
+    run_repeated_param_retry()
+    run_generic_interface_arg_retry()
+    run_nested_held_order()
+    run_reversed_non_assoc_literal()
+    run_astra2_order1()
+    run_astra2_order2()
+    run_swapped_clash_array_order1()
+    run_swapped_clash_array_order2()
+    run_nested_default_assoc_arg()
+}
