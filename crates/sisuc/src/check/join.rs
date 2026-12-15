@@ -5078,25 +5078,15 @@ mod tests {
 
         let assert_shape_at =
             |name: &str, base: usize, mut f: Box<dyn FnMut(usize) -> (usize, usize)>| {
-                let mut steps = Vec::with_capacity(3);
-                let mut walked = Vec::with_capacity(3);
-                for size in [base, base * 2, base * 3] {
+                let mut walked_by_size: FxHashMap<usize, usize> = FxHashMap::default();
+                assert_near_linear_for_at(&format!("{name} (HELD_FINAL_STEPS): "), base, |size| {
                     let (s, w) = f(size);
-                    steps.push(s);
-                    walked.push(w);
-                }
-                let mut step_it = steps.iter().copied();
-                assert_near_linear_for_at(&format!("{name} (HELD_FINAL_STEPS): "), base, |_| {
-                    step_it
-                        .next()
-                        .expect("three sizes should give three step counts")
+                    walked_by_size.insert(size, w);
+                    s
                 });
-                if walked != [0, 0, 0] {
-                    let mut walk_it = walked.iter().copied();
-                    assert_near_linear_for_at(&format!("{name} (WALKED): "), base, |_| {
-                        walk_it
-                            .next()
-                            .expect("three sizes should give three walked counts")
+                if walked_by_size.values().any(|&w| w > 0) {
+                    assert_near_linear_for_at(&format!("{name} (WALKED): "), base, |size| {
+                        walked_by_size[&size]
                     });
                 }
             };
