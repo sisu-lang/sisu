@@ -718,14 +718,15 @@ class TestGapsReport(unittest.TestCase):
             wf = Path(d, "wf.yml")
             wf.write_text("MIN_LINE_COVERAGE: 98.0\nMIN_BRANCH_COVERAGE: 95.0\n", encoding="utf-8")
             for exp_data, lcov_data, expected in cases:
-                cov.write_text(json.dumps(exp_data), encoding="utf-8")
-                lcov_file.write_text(lcov_data, encoding="utf-8")
-                err = io.StringIO()
-                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-                    code = cr.main(["--gaps", str(cov), str(lcov_file), "--workflow", str(wf)])
-                self.assertEqual(code, 1)
-                self.assertRegex(err.getvalue(), r"^coverage_report: [^\n]+\n$")
-                self.assertIn(expected, err.getvalue())
+                with self.subTest(expected=expected):
+                    cov.write_text(json.dumps(exp_data), encoding="utf-8")
+                    lcov_file.write_text(lcov_data, encoding="utf-8")
+                    err = io.StringIO()
+                    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                        code = cr.main(["--gaps", str(cov), str(lcov_file), "--workflow", str(wf)])
+                    self.assertEqual(code, 1)
+                    self.assertRegex(err.getvalue(), r"^coverage_report: [^\n]+\n$")
+                    self.assertIn(expected, err.getvalue())
 
 
 if __name__ == "__main__":

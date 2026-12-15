@@ -342,7 +342,8 @@ class TestSyncCodegraph(unittest.TestCase):
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C"]
         subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True, env=ENV)
         (repo / "a.txt").write_text("base\n", encoding="utf-8")
-        subprocess.run([*git, str(repo), "add", "a.txt"], check=True, env=ENV)
+        (repo / "b.txt").write_text("keep\n", encoding="utf-8")
+        subprocess.run([*git, str(repo), "add", "a.txt", "b.txt"], check=True, env=ENV)
         subprocess.run([*git, str(repo), "commit", "-q", "-m", "one"], check=True, env=ENV)
         if with_origin:
             origin = self.dir / f"{name}_origin.git"
@@ -483,11 +484,12 @@ class TestSyncCodegraph(unittest.TestCase):
             check=True,
             env=ENV,
         ).stdout.strip()
-        (repo_dirty / "a.txt").write_text("dirty\n", encoding="utf-8")
+        (repo_dirty / "b.txt").write_text("dirty\n", encoding="utf-8")
         res = self.run_merge(repo_dirty, sha_dirty)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("codegraph synced", res.stdout)
-        self.assertEqual((repo_dirty / "a.txt").read_text(encoding="utf-8"), "dirty\n")
+        self.assertEqual((repo_dirty / "a.txt").read_text(encoding="utf-8"), "base\n")
+        self.assertEqual((repo_dirty / "b.txt").read_text(encoding="utf-8"), "dirty\n")
         dirty_head = subprocess.run(
             ["git", "-C", str(repo_dirty), "rev-parse", "HEAD"],
             capture_output=True,
