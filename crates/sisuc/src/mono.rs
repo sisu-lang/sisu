@@ -35,6 +35,8 @@ thread_local! {
     static FAST_PATHS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many `(type, interface)` pairs the record walk has entered on this thread.
     pub(crate) static WALK_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many field or payload parts `Mono::walk` has pushed on this thread.
+    pub(crate) static WALK_PART_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times `Mono::output` has been entered on this thread.
     pub(crate) static OUTPUT_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many tables `Mono::table` has expanded on this thread, each of an object type for an
@@ -2465,7 +2467,11 @@ impl Mono {
                     &self.conformances,
                     self.input_fields.as_slice(),
                     ty,
-                    |part| stack.push((part, false, child_owner)),
+                    |part| {
+                        #[cfg(test)]
+                        WALK_PART_VISITS.set(WALK_PART_VISITS.get() + 1);
+                        stack.push((part, false, child_owner));
+                    },
                 );
                 continue;
             }
@@ -2477,6 +2483,8 @@ impl Mono {
                 ),
                 ty,
                 |part| {
+                    #[cfg(test)]
+                    WALK_PART_VISITS.set(WALK_PART_VISITS.get() + 1);
                     stack.push((part, dbg, child_owner));
                 },
             );
@@ -6301,5 +6309,174 @@ mod tests {
                 "{row}"
             );
         }
+    }
+
+    #[test]
+    fn mono_should_count_walked_generic_arrays_regardless_of_non_generic_print_order() {
+        let decls =
+            "struct Plain {\n    a: [i64]\n}\nstruct Outer<T> {\n    a: Plain\n    b: T\n}\n";
+        let zero_arrays = Limits {
+            instances: INSTANCE_LIMIT,
+            arrays: 0,
+            expansion: EXPANSION_LIMIT,
+        };
+        for (row, body) in [
+            ("print generic first", "    print(x)\n    print(y)\n"),
+            ("print non-generic first", "    print(y)\n    print(x)\n"),
+            ("eq generic first", "    print(x == x)\n    print(y == y)\n"),
+            (
+                "eq non-generic first",
+                "    print(y == y)\n    print(x == x)\n",
+            ),
+            ("dbg generic first", "    dbg(x)\n    dbg(y)\n"),
+            ("dbg non-generic first", "    dbg(y)\n    dbg(x)\n"),
+        ] {
+            let src = format!(
+                "{decls}fn main() {{\n    let y = Plain(a: [1])\n    let x = Outer(a: y, b: 1)\n{body}}}\n"
+            );
+            let mut mono = mono_with_limits(&src, zero_arrays);
+            mono.expand();
+            assert_eq!(mono.limit_hit(), Some(InstanceLimit::ArrayTypes), "{row}");
+            assert_eq!(mono.busiest_arrays().0, "Outer", "{row}");
+            let Err(found) = mono_with_limits(&src, zero_arrays).run() else {
+                panic!("{row}: should fail under array limit 0");
+            };
+            assert_eq!(
+                found.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+                [crate::diagnostic::Code::TooManyInstances],
+                "{row}"
+            );
+        }
+
+        // A written Display conformance on `Plain` must record once in both print orders.
+        let written_decls = "struct Plain {\n    a: [i64]\n}\nextend Plain: Display {\n    fn to_string(self) -> string {\n        \"plain\"\n    }\n}\nstruct Outer<T> {\n    a: Plain\n    b: T\n}\n";
+        let generic_first = format!(
+            "{written_decls}fn main() {{\n    let y = Plain(a: [1])\n    let x = Outer(a: y, b: 1)\n    print(x)\n    print(y)\n}}\n"
+        );
+        let plain_first = format!(
+            "{written_decls}fn main() {{\n    let y = Plain(a: [1])\n    let x = Outer(a: y, b: 1)\n    print(y)\n    print(x)\n}}\n"
+        );
+        let mut mono_a = mono_with_limits(&generic_first, Limits::DEFAULT);
+        mono_a.expand();
+        let mut mono_b = mono_with_limits(&plain_first, Limits::DEFAULT);
+        mono_b.expand();
+        assert_eq!(mono_a.instances, mono_b.instances);
+        assert_eq!(mono_a.array_types, mono_b.array_types);
+        assert_eq!(mono_a.expansion, mono_b.expansion);
+        for (row, src) in [
+            ("written display generic first", &generic_first),
+            ("written display non-generic first", &plain_first),
+        ] {
+            let program = mono_with_limits(src, Limits::DEFAULT)
+                .run()
+                .unwrap_or_else(|found| panic!("{row}: should pass: {found:?}"));
+            let display_count = program
+                .conformances
+                .iter()
+                .filter(|(interface, _)| *interface == program.lang.display)
+                .count();
+            assert_eq!(
+                display_count, 1,
+                "{row}: Display conformance should not duplicate"
+            );
+        }
+    }
+
+    #[test]
+    fn mono_should_charge_eight_units_for_each_concrete_and_substituted_generic_optional() {
+        for (row, src, exact) in [
+            (
+                "concrete i64",
+                "fn f<T>() -> i64 {\n    1\n}\nfn main() {\n    print(f<i64>())\n}\n",
+                2usize,
+            ),
+            (
+                "concrete i64?",
+                "fn f<T>() -> i64 {\n    1\n}\nfn main() {\n    print(f<i64?>())\n}\n",
+                10,
+            ),
+            (
+                "concrete i64??",
+                "fn f<T>() -> i64 {\n    1\n}\nfn main() {\n    print(f<i64??>())\n}\n",
+                18,
+            ),
+            (
+                "substituted T",
+                "fn g<T>(_x: T) -> i64 {\n    1\n}\nfn main() {\n    print(g(1))\n}\n",
+                4,
+            ),
+            (
+                "substituted T?",
+                "fn g<T>(_x: T?) -> i64 {\n    1\n}\nfn main() {\n    print(g<i64>(None))\n}\n",
+                13,
+            ),
+        ] {
+            let mut probe = mono_with_limits(src, Limits::DEFAULT);
+            probe.expand();
+            assert_eq!(probe.expansion, exact, "{row}: unexpected expansion cost");
+            assert!(
+                mono_with_limits(
+                    src,
+                    Limits {
+                        instances: INSTANCE_LIMIT,
+                        arrays: ARRAY_TYPE_LIMIT,
+                        expansion: exact,
+                    },
+                )
+                .run()
+                .is_ok(),
+                "{row}: exact limit {exact} should pass"
+            );
+            let mut over = mono_with_limits(
+                src,
+                Limits {
+                    instances: INSTANCE_LIMIT,
+                    arrays: ARRAY_TYPE_LIMIT,
+                    expansion: exact - 1,
+                },
+            );
+            over.expand();
+            assert_eq!(over.limit_hit(), Some(InstanceLimit::Expansion), "{row}");
+        }
+    }
+
+    #[test]
+    fn mono_should_bound_walk_field_visits_for_wide_generic_structs() {
+        let mut src = String::from("struct C1<T> {\n");
+        for i in 0..64 {
+            writeln!(src, "    f{i}: T").expect("writing to a `String` should succeed");
+        }
+        src.push_str("}\n");
+        for k in 2..=6 {
+            let prev = k - 1;
+            writeln!(
+                src,
+                "struct C{k}<T> {{\n    a: C{prev}<[T]>\n    b: C{prev}<T?>\n}}"
+            )
+            .expect("writing to a `String` should succeed");
+        }
+        src.push_str("fn main() {\n    let x: C6<i64>? = None\n    print(x)\n}\n");
+
+        let limits = Limits {
+            instances: INSTANCE_LIMIT,
+            arrays: ARRAY_TYPE_LIMIT,
+            expansion: 1_500,
+        };
+        WALK_PART_VISITS.set(0);
+        let mut mono = mono_with_limits(&src, limits);
+        mono.expand();
+        let visits = WALK_PART_VISITS.get();
+        assert_eq!(mono.limit_hit(), Some(InstanceLimit::Expansion));
+        assert!(
+            visits <= 200,
+            "walk pushed {visits} field/payload parts for expansion limit 1,500"
+        );
+        let Err(found) = mono_with_limits(&src, limits).run() else {
+            panic!("wide struct chain should fail under expansion limit 1,500");
+        };
+        assert_eq!(
+            found.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+            [crate::diagnostic::Code::TooManyInstances]
+        );
     }
 }
