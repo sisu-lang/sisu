@@ -5351,6 +5351,132 @@ mod tests {
             })
         };
 
+        let measure_staggered_poison_shared_target_drop_failed = |n: usize| -> (usize, usize) {
+            with_params("fn dup() {}\nfn dup() {}\n", "", |c, _| {
+                let pair_id = StructId(0);
+                let only_id = StructId(1);
+                let iface = InterfaceId(10);
+                let mut target = Type::I64;
+                let mut roots = Vec::with_capacity(n);
+                for i in 0..n {
+                    let v = c.table.fresh(Kind::Any, at(i + 1));
+                    roots.push(v);
+                    target =
+                        Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[v, target])));
+                }
+                for i in 0..n {
+                    let span = Span::new(1000 + i * 2, 1000 + i * 2 + 1);
+                    c.table
+                        .hold(span, target, Ok(local(Type::I64, 1000 + i * 2)));
+                }
+                for (i, &root) in roots.iter().enumerate() {
+                    let k = c.table.fresh(Kind::Int, at(500 + i));
+                    let target_open = Type::intern(TypeKind::Assoc(
+                        Type::intern(TypeKind::Struct(only_id, TypeArgs::intern(&[k]))),
+                        iface,
+                        TypeArgs::NONE,
+                        0,
+                    ));
+                    let span = Span::new(4000 + i * 2, 4000 + i * 2 + 1);
+                    c.table
+                        .hold(span, target_open, Ok(local(root, 4000 + i * 2)));
+                }
+                HELD_FINAL_STEPS.set(0);
+                WALKED.set(0);
+                let mut placed = FxHashMap::default();
+                c.settle_final_held_in(false, &mut placed);
+                assert!(c.table.held_empty());
+                (HELD_FINAL_STEPS.get(), WALKED.get())
+            })
+        };
+
+        let wide_generic_defaulting_same_src = |n: usize| {
+            let mut src = String::from(
+                "interface Source { type Item }\n\
+                 struct Pair<A, B> { a: A; b: B }\n\
+                 fn put<S: Source>(_v: S.Item) -> S? { None }\n",
+            );
+            for i in 0..n {
+                writeln!(
+                    src,
+                    "struct M{i} {{}}\n\
+                     extend<T> Pair<M{i}, T>: Source {{ type Item = string }}"
+                )
+                .expect("writing to a string should not fail");
+            }
+            src.push_str(
+                "extend<T> Pair<i64, T>: Source { type Item = i64 }\n\
+                 fn main() {\n",
+            );
+            for i in 0..n {
+                writeln!(
+                    src,
+                    "    let x{i} = 1\n    let _a{i} = [put(42), Some(Pair(a: x{i}, b: true))]"
+                )
+                .expect("writing to a string should not fail");
+            }
+            src.push_str("}\n");
+            src
+        };
+
+        let wide_generic_defaulting_distinct_src = |n: usize| {
+            let mut src = String::from(
+                "interface Source { type Item }\n\
+                 struct Pair<A, B> { a: A; b: B }\n\
+                 fn put<S: Source>(_v: S.Item) -> S? { None }\n",
+            );
+            for i in 0..n {
+                writeln!(
+                    src,
+                    "struct M{i} {{}}\n\
+                     struct B{i} {{}}\n\
+                     extend<T> Pair<M{i}, T>: Source {{ type Item = string }}"
+                )
+                .expect("writing to a string should not fail");
+            }
+            src.push_str(
+                "extend<T> Pair<i64, T>: Source { type Item = i64 }\n\
+                 fn main() {\n",
+            );
+            for i in 0..n {
+                writeln!(
+                    src,
+                    "    let x{i} = 1\n    let _a{i} = [put(42), Some(Pair(a: x{i}, b: B{i}()))]"
+                )
+                .expect("writing to a string should not fail");
+            }
+            src.push_str("}\n");
+            src
+        };
+
+        let wide_generic_defaulting_wild_prefix_src = |n: usize| {
+            let mut src = String::from(
+                "interface Source { type Item }\n\
+                 struct Triple<A, B, C> { a: A; b: B; c: C }\n\
+                 fn put<S: Source>(_v: S.Item) -> S? { None }\n",
+            );
+            for i in 0..n {
+                writeln!(
+                    src,
+                    "struct M{i} {{}}\n\
+                     struct B{i} {{}}\n\
+                     extend<T> Triple<T, i64, M{i}>: Source {{ type Item = i64 }}"
+                )
+                .expect("writing to a string should not fail");
+            }
+            src.push_str("fn main() {\n");
+            for i in 0..n {
+                writeln!(
+                    src,
+                    "    let x{i} = 1\n    \
+                     let _a{i} = [put(42), Some(Triple(a: B{i}(), b: x{i}, c: M{i}()))]"
+                )
+                .expect("writing to a string should not fail");
+            }
+            src.push_str("}\n");
+            src
+        };
+
         assert_shape_at(
             "independent_default_assoc",
             32,
@@ -5400,6 +5526,26 @@ mod tests {
             "exact_conformance_shared_dag_competing",
             4,
             Box::new(|d| measure_src(&exact_conformance_shared_dag_src(d, true))),
+        );
+        assert_shape_at(
+            "staggered_poison_shared_target_drop_failed",
+            16,
+            Box::new(measure_staggered_poison_shared_target_drop_failed),
+        );
+        assert_shape_at(
+            "wide_generic_defaulting_same",
+            16,
+            Box::new(|n| measure_src(&wide_generic_defaulting_same_src(n))),
+        );
+        assert_shape_at(
+            "wide_generic_defaulting_distinct",
+            16,
+            Box::new(|n| measure_src(&wide_generic_defaulting_distinct_src(n))),
+        );
+        assert_shape_at(
+            "wide_generic_defaulting_wild_prefix",
+            16,
+            Box::new(|n| measure_src(&wide_generic_defaulting_wild_prefix_src(n))),
         );
     }
 
@@ -5813,5 +5959,215 @@ fn main() {
             printed.contains("(call take_id<Identity<u8>> n1#"),
             "held argument should settle to u8 after producer binds n1:\n{printed}"
         );
+    }
+
+    #[test]
+    fn defaulting_side_effect_should_repromote_shifted_defaultable_assoc() {
+        use crate::check::tests::checked;
+        use crate::diagnostic::Severity;
+
+        let error_codes = |ds: &[crate::diagnostic::Diagnostic]| -> Vec<Code> {
+            ds.iter()
+                .filter(|d| d.code().severity() == Severity::Error)
+                .map(crate::diagnostic::Diagnostic::code)
+                .collect()
+        };
+
+        // Shifted target normalizes to `Other<?d>.Item` (`other = Some(...)`).
+        let shifted_generic_src = "\
+interface Side { type Out }
+interface Source { type Item: Display }
+struct Box<T> { v: T }
+struct Wrap<T> { v: T }
+struct Other<T> { v: T }
+struct Triple<A, B, C> { a: A; b: B; c: C }
+extend Box<i64>: Side { type Out = u8 }
+extend<T> Triple<i64, i64, T>: Source { type Item = T }
+extend<T: Source> Triple<i64, u8, T>: Source { type Item = T.Item }
+extend Other<i64>: Source { type Item = i64 }
+extend Wrap<i64>: Source { type Item = i64 }
+fn link<T: Side>(_x: T, mut _y: T.Out) {}
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let mut b = 2
+    let c = 3
+    let d = 4
+    let _p = [put(c), Some(Triple(a: a, b: b, c: Other(v: d)))]
+    link(Box(v: a), mut b)
+    let _w = [put(a), Some(Wrap(v: c))]
+}
+";
+        let (program, ds) = checked(shifted_generic_src);
+        assert!(
+            program.is_some(),
+            "shifted open defaultable assoc should repromote and settle: {ds:?}"
+        );
+        assert_eq!(error_codes(&ds), Vec::<Code>::new());
+        let printed = program
+            .expect("clean program should produce TIR")
+            .to_string();
+        assert!(
+            printed.contains("(call put<Triple<i64, u8, Other<i64>>> c#"),
+            "repromoted held argument should place c back into put:\n{printed}"
+        );
+
+        // Shifted target has only an exact conformance on `Other<i64>` (`other = None`).
+        let shifted_exact_src = "\
+interface Side { type Out }
+interface Source { type Item: Display }
+struct Box<T> { v: T }
+struct Wrap<T> { v: T }
+struct Other<T> { v: T }
+struct Triple<A, B, C> { a: A; b: B; c: C }
+extend Box<i64>: Side { type Out = u8 }
+extend<T> Triple<i64, i64, T>: Source { type Item = T }
+extend Triple<i64, u8, Other<i64>>: Source { type Item = i64 }
+extend Wrap<i64>: Source { type Item = i64 }
+fn link<T: Side>(_x: T, mut _y: T.Out) {}
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let a = 1
+    let mut b = 2
+    let c = 3
+    let d = 4
+    let _p = [put(c), Some(Triple(a: a, b: b, c: Other(v: d)))]
+    link(Box(v: a), mut b)
+    let _w = [put(a), Some(Wrap(v: c))]
+}
+";
+        let (program, ds) = checked(shifted_exact_src);
+        assert!(
+            program.is_some(),
+            "shifted exact-conformance assoc should repromote and settle: {ds:?}"
+        );
+        assert_eq!(error_codes(&ds), Vec::<Code>::new());
+        let printed = program
+            .expect("clean program should produce TIR")
+            .to_string();
+        assert!(
+            printed.contains("(call put<Triple<i64, u8, Other<i64>>> c#"),
+            "repromoted held argument should place c back into put:\n{printed}"
+        );
+    }
+
+    #[test]
+    fn non_assoc_and_concrete_settlement_should_merge_unions_before_retiring() {
+        use crate::check::tests::checked;
+        use crate::diagnostic::Severity;
+
+        let src = "\
+interface GateIface { type Item }
+interface Source { type Item: Display }
+struct Gate<T, G> { v: T; g: G }
+struct Hop<T> { v: T }
+struct Clash<T> { v: T }
+extend<T> Gate<T, u8>: GateIface { type Item = T }
+extend Hop<i64>: Source { type Item = u8 }
+extend Clash<i64>: Source { type Item = i64 }
+extend Clash<u8>: Source { type Item = string }
+fn put_gate<S: GateIface>(_x: S.Item) -> S? { None }
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let n1 = 1
+    let n1_alias = 2
+    let _same = [n1, n1_alias]
+    let n2 = 3
+    let k = 4
+    let g = 5
+    let w = 6
+    let _very_early = [put(\"hi\"), Some(Clash(v: k))]
+    let _early = [put(k), Some(Hop(v: n2))]
+    let _a = [put_gate(n2), Some(Gate(v: n1, g: g))]
+    let _wake = [put(g), Some(Hop(v: w))]
+}
+";
+        let (program, ds) = checked(src);
+        let errors: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(crate::diagnostic::Diagnostic::code)
+            .collect();
+        assert!(
+            program.is_some(),
+            "merging unions before retiring should keep producer counts balanced: {ds:?}"
+        );
+        assert_eq!(errors, Vec::<Code>::new());
+    }
+
+    #[test]
+    fn defaulted_generic_assoc_should_route_open_non_assoc_through_non_assoc_ready() {
+        use crate::check::tests::checked;
+        use crate::diagnostic::Severity;
+
+        let error_codes = |ds: &[crate::diagnostic::Diagnostic]| -> Vec<Code> {
+            ds.iter()
+                .filter(|d| d.code().severity() == Severity::Error)
+                .map(crate::diagnostic::Diagnostic::code)
+                .collect()
+        };
+
+        let pair_src = "\
+interface Source { type Item: Display }
+struct Pair<A, B> { a: A; b: B }
+struct Wrap<K, T, U> { k: K; t: T; u: U }
+struct OnlyU8<T> { v: T }
+struct Clash<T> { v: T }
+extend<T, U> Wrap<i64, T, U>: Source { type Item = Pair<T, U> }
+extend OnlyU8<u8>: Source { type Item = u8 }
+extend Clash<i64>: Source { type Item = i64 }
+extend Clash<u8>: Source { type Item = string }
+fn put<S: Source>(_v: S.Item) -> S? { None }
+fn main() {
+    let k = 1
+    let t = 2
+    let u = 3
+    let x: u8 = 4
+    let z = 5
+    let _p = [put(Pair(a: x, b: z)), Some(Wrap(k: k, t: t, u: u))]
+    let _q = [put(u), Some(OnlyU8(v: t))]
+    let _r = [put(\"hi\"), Some(Clash(v: u))]
+}
+";
+        let (program, ds) = checked(pair_src);
+        assert!(
+            program.is_some(),
+            "open Pair<T, U> target should route through non_assoc_ready before defaulting U: {ds:?}"
+        );
+        assert_eq!(error_codes(&ds), Vec::<Code>::new());
+
+        let any_boxed_src = "\
+interface Boxed<T> { fn get(self) -> T }
+interface Side { type Out }
+interface Source { type Item }
+struct Carry<T> { v: T }
+extend<T> Carry<T>: Boxed<u8> { fn get(self) -> u8 { 7 } }
+struct Box<K> { k: K }
+struct Wrap<K, T> { k: K; t: T }
+struct Gate<M> { m: M }
+struct OnlyU8<T> { v: T }
+extend Box<i64>: Side { type Out = u8 }
+extend<T> Wrap<i64, T>: Source { type Item = any Boxed<T> }
+extend Gate<i64>: Source { type Item = i64 }
+extend OnlyU8<u8>: Source { type Item = u8 }
+fn link<S: Side>(_x: S, mut _y: S.Out) {}
+fn put<X: Source>(_v: X.Item) -> X? { None }
+fn main() {
+    let k = 1
+    let t = 2
+    let m = 3
+    let mut z = 4
+    let _p = [put(Carry(v: m)), Some(Wrap(k: k, t: t))]
+    let _q = [put(t), Some(OnlyU8(v: z))]
+    let _k_prod = [put(k), Some(Gate(m: m))]
+    link(Box(k: k), mut z)
+}
+";
+        let (program, ds) = checked(any_boxed_src);
+        assert!(
+            program.is_some(),
+            "open any Boxed<T> target should let _q bind T to u8 before defaulting: {ds:?}"
+        );
+        assert_eq!(error_codes(&ds), Vec::<Code>::new());
     }
 }
