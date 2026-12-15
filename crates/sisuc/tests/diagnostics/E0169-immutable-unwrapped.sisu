@@ -1,0 +1,12 @@
+// GIVEN a variable `x` bound by `if let` and a function taking `mut v: i64`
+// WHEN `sisu check` runs on `bump(mut x)`
+// THEN it reports E0169 noting that `if let` bound `x`
+fn bump(mut v: i64) {
+    v += 1
+}
+fn main() {
+    let opt: i64? = Some(1)
+    if let x = opt {
+        bump(mut x)
+    }
+}

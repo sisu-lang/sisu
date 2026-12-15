@@ -817,6 +817,17 @@ impl Checker<'_> {
         self.method_on(span, dot, receiver, receiver_expr, site, args)
     }
 
+    /// Finalizes a defaulted open receiver: unifies it when the call succeeded, or poisons it.
+    fn finish_defaulted(&mut self, defaulted: Option<(Type, Type)>, ok: bool, span: Span) {
+        if let Some((orig, closed)) = defaulted {
+            if ok {
+                let _ = self.unify_use(orig, closed, span);
+            } else {
+                self.table.poison(orig);
+            }
+        }
+    }
+
     /// `method_call`, whatever the receiver is.
     #[expect(
         clippy::too_many_lines,
@@ -870,9 +881,7 @@ impl Checker<'_> {
                 );
                 receiver = match op {
                     Ok(checked) => {
-                        if let Some((orig, closed)) = defaulted {
-                            let _ = self.unify_use(orig, closed, span);
-                        }
+                        self.finish_defaulted(defaulted, true, span);
                         return checked;
                     }
                     Err(receiver) => receiver,
@@ -923,17 +932,15 @@ impl Checker<'_> {
                             Ok(expr) => expr.ty = closed,
                             Err(failed) => failed.ty = Some(closed),
                         }
-                    } else if let Some((orig, closed)) = defaulted {
-                        let _ = self.unify_use(orig, closed, span);
+                    } else {
+                        self.finish_defaulted(defaulted, true, span);
                     }
                     return self.generated_display(span, receiver, site, args, false);
                 }
                 // A method of the prelude's `extend` of an array type or `i64` answers before the
                 // methods the compiler writes.
                 Some(ty) if let Some(func) = self.prelude_method(ty, method.name) => {
-                    if let Some((orig, closed)) = defaulted {
-                        let _ = self.unify_use(orig, closed, span);
-                    }
+                    self.finish_defaulted(defaulted, true, span);
                     self.read_parked(parked.take(), &receiver, receiver_expr);
                     return self.invoke(
                         span,
@@ -952,13 +959,7 @@ impl Checker<'_> {
                     self.refuse_builtin(receiver_expr, ty, method, args);
                     let result =
                         self.array_method(span, (receiver, receiver_expr), ty, method, args);
-                    if let Some((orig, closed)) = defaulted {
-                        if result.is_ok() {
-                            let _ = self.unify_use(orig, closed, span);
-                        } else {
-                            self.table.poison(orig);
-                        }
-                    }
+                    self.finish_defaulted(defaulted, result.is_ok(), span);
                     return result;
                 }
                 Some(Type::STRING) => {
@@ -968,13 +969,7 @@ impl Checker<'_> {
                 Some(ty @ (Type::I64 | Type::F64)) => {
                     self.refuse_builtin(receiver_expr, ty, method, args);
                     let result = self.number_method(span, receiver, ty, method, args);
-                    if let Some((orig, closed)) = defaulted {
-                        if result.is_ok() {
-                            let _ = self.unify_use(orig, closed, span);
-                        } else {
-                            self.table.poison(orig);
-                        }
-                    }
+                    self.finish_defaulted(defaulted, result.is_ok(), span);
                     return result;
                 }
                 Some(ty) if bound(ty) => {

@@ -556,3 +556,28 @@ fn while_should_not_warn_when_its_body_pushes_onto_what_its_condition_reads() {
         "fn f() {\n    let mut xs = [1]\n    while xs.len() < 3 { xs.push(1) }\n    print(xs)\n}",
     ));
 }
+
+#[test]
+fn while_should_warn_when_slice_condition_locals_do_not_change() {
+    warns(
+        &with_main("fn f(s: string, i: i64) {\n    while s[i..1] == \"a\" { print(1) }\n}"),
+        (2, 11, "s[i..1] == \"a\""),
+    );
+    warns(
+        &with_main("fn f(s: string, j: i64) {\n    while s[0..j] == \"a\" { print(1) }\n}"),
+        (2, 11, "s[0..j] == \"a\""),
+    );
+}
+
+#[test]
+fn while_should_not_warn_when_slice_condition_bound_changes() {
+    clean(&with_main(
+        "fn f(s: string) {\n    let mut i = 0\n    while s[i..1] == \"a\" { i += 1 }\n}",
+    ));
+    clean(&with_main(
+        "fn f(s: string) {\n    let mut j = 1\n    while s[0..j] == \"a\" { j -= 1 }\n}",
+    ));
+    clean(&with_main(
+        "fn get_str() -> string { \"abc\" }\nfn f(i: i64) {\n    while get_str()[i..1] == \"a\" { print(1) }\n}",
+    ));
+}

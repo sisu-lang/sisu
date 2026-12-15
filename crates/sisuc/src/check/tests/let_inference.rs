@@ -6216,3 +6216,2145 @@ fn unsettled_literal_origin_controls_should_keep_existing_behavior() {
         assert_eq!(local_type(src, "main", name), want, "row `{row}`");
     }
 }
+
+#[test]
+fn open_pattern_should_report_mismatch_or_open_use_when_incompatible() {
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "if let literal on open any local",
+            "fn main() {\n    let a = []\n    if let 1 = a[0] {\n        print(1)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::UnwrapNeedsOptional, (3, 16))],
+        ),
+        (
+            "open int local matched against string literal",
+            "fn main() {\n    let x = 1\n    match x {\n        \"a\" => print(1)\n        _ => print(2)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 9))],
+        ),
+        (
+            "open int local matched against char range",
+            "fn main() {\n    let x = 1\n    match x {\n        'a'..'z' => print(1)\n        _ => print(2)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 9))],
+        ),
+        (
+            "open int local matched against None",
+            "fn main() {\n    let x = 1\n    match x {\n        None => print(1)\n        _ => print(2)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 9))],
+        ),
+        (
+            "open any local matched against unqualified non-Some variant",
+            "fn main() {\n    let a = []\n    match a[0] {\n        Foo(x) => print(1)\n        _ => print(2)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::CannotInfer, (4, 9))],
+        ),
+        (
+            "open any local matched against wildcard only",
+            "fn main() {\n    let a = []\n    match a[0] {\n        _ => print(1)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::CannotInfer, (3, 11))],
+        ),
+        (
+            "settled i64 open local matched against bool literal",
+            "fn main() {\n    let a = []\n    let n: i64 = a[0]\n    print(n)\n    match a[0] {\n        true => print(1)\n        _ => print(2)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (6, 9))],
+        ),
+        (
+            "settled i64 open local matched against string literal",
+            "fn main() {\n    let a = []\n    let n: i64 = a[0]\n    print(n)\n    match a[0] {\n        \"hi\" => print(1)\n        _ => print(2)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (6, 9))],
+        ),
+        (
+            "settled i64 open local matched against char range",
+            "fn main() {\n    let a = []\n    let n: i64 = a[0]\n    print(n)\n    match a[0] {\n        'a'..'z' => print(1)\n        _ => print(2)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (6, 9))],
+        ),
+        (
+            "settled char open local matched against int range",
+            "fn main() {\n    let a = []\n    let c: char = a[0]\n    print(c)\n    match a[0] {\n        1..5 => print(1)\n        _ => print(2)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (6, 9))],
+        ),
+        (
+            "occurs-conflicted open local matched against optional patterns",
+            "fn main() {\n    let mut a = []\n    a.push(a)\n    match a[0] {\n        None => print(1)\n        Some(_) => print(2)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::CannotInfer, (2, 17)), (Code::Mismatch, (3, 12))],
+        ),
+        (
+            "open local matched against generic enum variant with wrong arity",
+            "enum Pair<T> {\n    Two(T, T)\n}\nfn main() {\n    let mut a = []\n    match a[0] {\n        Pair.Two(x) => print(x)\n        _ => print(0)\n    }\n    a.push(Pair.Two(1, 2))\n}\n"
+                .to_string(),
+            vec![(Code::SubpatternCount, (7, 9))],
+        ),
+        (
+            "open local matched against or-pattern with disagreeing bindings",
+            "enum E<T> {\n    A(T)\n    B(string)\n}\nfn main() {\n    let mut a = []\n    match a[0] {\n        E.A(x) | E.B(x) => print(x)\n    }\n    a.push(E.A(1))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (10, 16))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn deferred_operator_should_report_when_open_local_settles_to_invalid_type() {
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "unary negation settled to char",
+            "fn main() {\n    let mut a = []\n    let _b = -a[0]\n    a.push('a')\n}\n".to_string(),
+            vec![(Code::Mismatch, (3, 15))],
+        ),
+        (
+            "unary negation settled to optional i64",
+            "fn main() {\n    let mut a = []\n    let _b = -a[0]\n    a.push(Some(1))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (3, 15))],
+        ),
+        (
+            "unary negation settled to string",
+            "fn main() {\n    let mut a = []\n    let _b = -a[0]\n    a.push(\"hi\")\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (3, 15))],
+        ),
+        (
+            "unary negation left unsettled",
+            "fn main() {\n    let a = []\n    let _b = -a[0]\n}\n".to_string(),
+            vec![(Code::CannotInfer, (2, 13))],
+        ),
+        (
+            "unary negation on occurs-conflicted open local",
+            "fn main() {\n    let mut a = []\n    a.push(a)\n    let _b = -a[0]\n}\n".to_string(),
+            vec![(Code::Mismatch, (3, 12))],
+        ),
+        (
+            "addition settled to optional i64",
+            "fn main() {\n    let mut a = []\n    let _b = a[0] + a[1]\n    a.push(Some(1))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (3, 14))],
+        ),
+        (
+            "subtraction left unsettled",
+            "fn main() {\n    let a = []\n    let _b = a[0] - a[1]\n}\n".to_string(),
+            vec![(Code::CannotInfer, (2, 13))],
+        ),
+        (
+            "compound assignment with char right operand",
+            "fn main() {\n    let mut x = 1\n    x += 'a'\n    print(x)\n}\n".to_string(),
+            vec![(Code::ArithmeticOnChar, (3, 7))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn open_use_should_report_for_identity_equality_for_loop_convert_and_method() {
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "identity comparison on open any local",
+            "fn main() {\n    let a = []\n    print(a[0] is a[1])\n}\n".to_string(),
+            vec![(Code::CannotInfer, (3, 11))],
+        ),
+        (
+            "equality between open None local and None",
+            "fn main() {\n    let x = None\n    print(x == None)\n}\n".to_string(),
+            vec![(Code::CannotInfer, (3, 11))],
+        ),
+        (
+            "ordering on open any local rewritten after later push",
+            "fn main() {\n    let mut a = []\n    print(a[0] < a[1])\n    a.push(\"hi\")\n}\n"
+                .to_string(),
+            vec![(Code::CannotInfer, (3, 11))],
+        ),
+        (
+            "for loop over open None local",
+            "fn main() {\n    let x = None\n    for v in x {\n        print(1)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::MayBeNone, (3, 14))],
+        ),
+        (
+            "conversion of open any local",
+            "fn main() {\n    let a = []\n    let _y = i64(a[0])\n}\n".to_string(),
+            vec![(Code::CannotInfer, (3, 18))],
+        ),
+        (
+            "conversion of open int local to i64",
+            "fn main() {\n    let x = 1\n    let _y = i64(x)\n}\n".to_string(),
+            vec![(Code::AlreadyConverted, (3, 18))],
+        ),
+        (
+            "method call on open any local",
+            "fn main() {\n    let a = []\n    a[0].foo()\n}\n".to_string(),
+            vec![(Code::CannotInfer, (3, 5))],
+        ),
+        (
+            "deferred format spec on unsettled open local",
+            "fn main() {\n    let a = []\n    let _s = \"{a[0]:5}\"\n}\n".to_string(),
+            vec![(Code::CannotInfer, (2, 13))],
+        ),
+        (
+            "deferred extension bound fails when open bound argument settles",
+            "interface Match<U> {\n    fn ok(self, u: U) -> bool\n}\n\
+            struct Tag {\n    v: i64\n}\n\
+            extend Tag: Match<i64> {\n    fn ok(self, u: i64) -> bool { self.v == u }\n}\n\
+            struct Pair<T, U> {\n    first: T\n    second: U\n}\n\
+            extend<T: Match<U>, U> Pair<T, U> {\n    fn check(self) -> bool { self.first.ok(self.second) }\n}\n\
+            fn main() {\n    let mut a = []\n    let p = Pair(first: Tag(v: 1), second: a[0])\n    print(p.check())\n    a.push(\"bad\")\n}\n"
+                .to_string(),
+            vec![(Code::NotConform, (20, 11))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn open_use_conflict_should_report_across_joins_literals_classes_and_interfaces() {
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "join conflicts with Some, multi-element array, fill, and optional siblings",
+            "fn main() {\n    let mut a = []\n    a.push(1)\n    let _w = [Some(a[0]), Some(\"hi\")]\n    let _arr = [[a[0], a[0]], [\"hi\", \"lo\"]]\n    let _fill = [[a[0]; 2], [\"hi\"; 2]]\n    let _opt_sib = [a[0], Some(\"hi\")]\n    let _opt_sib2 = [Some(a[0]), \"hi\"]\n}\n"
+                .to_string(),
+            vec![
+                (Code::Mismatch, (4, 14)),
+                (Code::Mismatch, (5, 16)),
+                (Code::Mismatch, (6, 17)),
+                (Code::Mismatch, (7, 20)),
+                (Code::Mismatch, (8, 21)),
+            ],
+        ),
+        (
+            "hex and negated integer literals conflicting with f64",
+            "fn main() {\n    let h = 0x10\n    let _f1: f64 = h\n    let n = -5\n    let _f2: f64 = n\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (3, 20)), (Code::Mismatch, (5, 20))],
+        ),
+        (
+            "occurs check through generic class",
+            "class Node<T> {\n    next: T\n}\nfn main() {\n    let mut a = []\n    let n = Node(next: a[0])\n    a.push(n)\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (7, 12))],
+        ),
+        (
+            "use conflict through generic class and any interface",
+            "interface Holder<T> {\n    fn get(self) -> T\n}\n\
+            class Box<T>: Holder<T> {\n    val: T\n    fn get(self) -> T { self.val }\n}\n\
+            fn box_any<T>(x: Box<T>) -> any Holder<T> { x }\n\
+            fn main() {\n    let a = []\n    let b = Box(val: a[0])\n    let _c1: Box<i64> = b\n    let _c2: Box<string> = b\n    let d = []\n    let h = box_any(Box(val: d[0]))\n    let _h1: any Holder<i64> = h\n    let _h2: any Holder<string> = h\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (13, 28)), (Code::NotConform, (17, 35))],
+        ),
+        (
+            "aliased open local conflicting in reverse declaration order",
+            "fn main() {\n    let a = []\n    let b = a\n    let _x: [i64] = b\n    let _y: [string] = a\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (5, 24))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn open_local_should_work_with_associated_types_tail_conversions_and_warnings() {
+    let assoc_clash = "\
+interface HasItem {
+    type Item
+    fn item(self) -> Self.Item
+}
+fn f<T: HasItem>(x: T) {
+    let a = [Some(x.item()), None, Some(Some(x.item()))]
+    print(a.len())
+}
+fn main() {}
+";
+    assert_eq!(local_type(assoc_clash, "f", "a"), "[T.Item??]");
+
+    let tail_convert = "\
+interface Show {
+    fn show(self) -> string
+}
+struct S: Show {
+    v: i64
+    fn show(self) -> string { \"s\" }
+}
+fn as_any() -> any Show {
+    let mut a = []
+    a.push(S(v: 1))
+    a[0]
+}
+fn as_opt() -> i64? {
+    let mut a = []
+    let x = a[0]
+    a.push(1)
+    x
+}
+fn main() {
+    print(as_any().show())
+    print(as_opt() ?? 0)
+}
+";
+    assert_eq!(local_type(tail_convert, "as_any", "a"), "[S]");
+    assert_eq!(local_type(tail_convert, "as_opt", "a"), "[i64]");
+
+    let open_conv = "\
+fn main() {
+    let x = 1
+    let a = f64(x)
+    let b = u8(x)
+    print(a)
+    print(b)
+}
+";
+    assert_eq!(local_type(open_conv, "main", "x"), "i64");
+    assert_eq!(local_type(open_conv, "main", "a"), "f64");
+    assert_eq!(local_type(open_conv, "main", "b"), "u8?");
+
+    let warn_opt = "\
+fn main() {
+    let mut a = []
+    print(a[0])
+    a.push(Some(1))
+}
+";
+    let (_, ds) = checked(warn_opt);
+    let found: Vec<_> = ds
+        .iter()
+        .map(|d| (d.code(), at(warn_opt, d.span())))
+        .collect();
+    assert_eq!(found, vec![(Code::PrintsOptional, (3, 11))]);
+}
+
+#[test]
+fn third_conflicting_use_should_append_or_stay_quiet_across_patterns_and_operators() {
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "third conflicting uses in patterns append without cascading",
+            "enum E {\n    A\n    B\n}\n\
+            type MyBox = E\n\
+            type MyOpt<T> = T?\n\
+            fn main() {\n    let mut a = []\n    a.push(1)\n    a.push(\"hi\")\n    match a[0] {\n        None => print(1)\n        Some(_) => print(2)\n        E.A => print(3)\n        MyBox.B => print(4)\n        MyOpt.Some(_) => print(5)\n        Option.Some(_) => print(6)\n        'a' => print(7)\n        'a'..'z' => print(8)\n        _ => print(9)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (10, 12))],
+        ),
+        (
+            "deferred operators stay quiet after a conflict",
+            "fn main() {\n    let mut a = []\n    a.push(1)\n    a.push(\"hi\")\n    let _x = -a[0]\n    let _y = a[0] + a[1]\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (4, 12))],
+        ),
+        (
+            "deferred operators stay quiet after an open-use report",
+            "fn main() {\n    let a = []\n    a[0].foo()\n    let _x = -a[0]\n    let _y = a[0] + a[1]\n}\n"
+                .to_string(),
+            vec![(Code::CannotInfer, (3, 5))],
+        ),
+        (
+            "deferred operators reject non-negatable optional and bool",
+            "fn main() {\n    let mut a = []\n    let _x = -a[0]\n    a.push(Some(true))\n    let mut b = []\n    let _y = b[0] + b[1]\n    b.push(true)\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (3, 15)), (Code::Mismatch, (6, 14))],
+        ),
+        (
+            "concrete compound addition rejects char right operand",
+            "fn main() {\n    let mut x: i64 = 1\n    x += 'a'\n    print(x)\n}\n".to_string(),
+            vec![(Code::ArithmeticOnChar, (3, 7))],
+        ),
+        (
+            "non-literal range bounds on open local report open use and constant bounds",
+            "const LO: i64 = 1\nconst HI: i64 = 5\nfn main() {\n    let a = []\n    match a[0] {\n        LO..HI => print(1)\n        _ => print(2)\n    }\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (5, 11)),
+                (Code::ConstantInPattern, (6, 9)),
+                (Code::ConstantInPattern, (6, 13)),
+            ],
+        ),
+        (
+            "if let on open local reports subpattern count and non-optional bool",
+            "fn main() {\n    let a = []\n    if let Some(1, 2) = a[0] {\n        print(1)\n    }\n    let b = []\n    if let true = b[0] {\n        print(2)\n    }\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (2, 13)),
+                (Code::SubpatternCount, (3, 12)),
+                (Code::UnwrapNeedsOptional, (7, 19)),
+            ],
+        ),
+        (
+            "match on open local rejects non-enum alias qualifier",
+            "type Num = i64\nfn main() {\n    let a = []\n    match a[0] {\n        Num.A => print(1)\n        _ => print(2)\n    }\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (5, 9))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn join_conflict_should_inspect_open_member_siblings_and_literal_fixes() {
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "join conflicts with Member-checked open siblings",
+            "fn main() {\n    let mut a = []\n    a.push(\"hi\")\n    let _w = [Some(a[0]), Some(1)]\n    let _arr = [[a[0]], [1, 2]]\n    let _arr_mix = [[a[0]], [1, \"x\"]]\n    let _fill = [[a[0]], [1; 2]]\n    let _opt = [a[0], Some(1)]\n    let _bad = [a[0], 1, missing]\n}\n"
+                .to_string(),
+            vec![
+                (Code::Mismatch, (4, 14)),
+                (Code::Mismatch, (5, 16)),
+                (Code::Mismatch, (6, 20)),
+                (Code::Mismatch, (7, 17)),
+                (Code::Mismatch, (8, 16)),
+                (Code::Mismatch, (9, 16)),
+                (Code::BindingNotFound, (9, 26)),
+            ],
+        ),
+        (
+            "join conflicts with negated and hex integer literals beside f64",
+            "fn main() {\n    let x = -5\n    let _a = [x, 1.5]\n    let h = 0x10\n    let _b = [h, 1.5]\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (3, 14)), (Code::Mismatch, (5, 14))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn open_local_owner_and_occurs_checks_should_work_across_nominal_and_assoc_types() {
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "class, mixed-literal struct, and double-open struct owners report conflicts",
+            "class Box<T> {\n    val: T\n}\n\
+            struct Pair<A, B> {\n    first: A\n    second: B\n}\n\
+            fn main() {\n    let b = Box(val: None)\n    let _b1: Box<i64?> = b\n    let _b2: Box<string?> = b\n    let p = Pair(first: 1, second: None)\n    let _p1: Pair<i64, i64?> = p\n    let _p2: Pair<i64, string?> = p\n    let q = Pair(first: [], second: [])\n    let _q1: Pair<[i64], [i64]> = q\n    let _q2: Pair<[string], [i64]> = q\n}\n"
+                .to_string(),
+            vec![
+                (Code::Mismatch, (11, 29)),
+                (Code::Mismatch, (14, 35)),
+                (Code::Mismatch, (17, 38)),
+            ],
+        ),
+        (
+            "occurs check rejects self-containment through struct and enum",
+            "struct S<T> {\n    v: T\n}\n\
+            enum E<T> {\n    Wrap(T)\n}\n\
+            fn main() {\n    let mut a = []\n    a.push(S(v: a[0]))\n    let mut b = []\n    b.push(E.Wrap(b[0]))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (9, 12)), (Code::Mismatch, (11, 12))],
+        ),
+        (
+            "two-optional clash with associated types and open seeds reports mismatch",
+            "interface Show {\n    fn show(self) -> string\n}\n\
+            interface Has<K> {\n    type Item: Show\n    fn item(self) -> Self.Item\n}\n\
+            fn f<T: Has<i64>, U: Has<i64>>(t: T, u: U) {\n    let a = [Some(t.item()), Some(u.item())]\n    let mut c = []\n    let b = [Some(t.item()), Some(u.item()), Some(c[0])]\n    print(a.len() + b.len())\n    c.push(t.item())\n}\n\
+            fn main() {}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (9, 13)), (Code::Mismatch, (11, 13))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn generic_calls_should_handle_branch_joins_optional_lifting_and_mut_open_conflicts() {
+    let valid = "\
+fn id<T>(x: T) -> T { x }
+fn pair_opt<T>(a: T?, b: T) -> T? {
+    if let x = a { Some(x) } else { Some(b) }
+}
+fn main() {
+    let c = true
+    let a = id(dbg(if c { 1 } else { 2 }))
+    let b = id(Some(if c { 1 } else { 2 }))
+    let mut xs = []
+    let r = pair_opt(xs[0], 1)
+    xs.push(2)
+    print(a + (b ?? 0) + (r ?? 0))
+}
+";
+    assert_eq!(local_type(valid, "main", "a"), "i64");
+    assert_eq!(local_type(valid, "main", "b"), "i64?");
+    assert_eq!(local_type(valid, "main", "xs"), "[i64?]");
+
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "generic mut parameter reports conflict when open local disagrees",
+            "fn swap<T>(mut a: T, b: T) {\n    a = b\n}\nfn main() {\n    let mut xs = []\n    xs.push(1)\n    swap(mut xs[0], \"bad\")\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (7, 21))],
+        ),
+        (
+            "identity comparison rejects non-object generic call on either side",
+            "class C {\n    x: i64\n}\nfn id<T>(x: T) -> T { x }\nfn main() {\n    let c = C(x: 1)\n    print(id(1) is c)\n    print(c is id(1))\n}\n"
+                .to_string(),
+            vec![
+                (Code::IsNeedsObjects, (7, 11)),
+                (Code::IsNeedsObjects, (8, 16)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn generic_inference_should_handle_classes_never_safe_calls_late_args_and_mut_context() {
+    let valid_assoc = "\
+interface Has {
+    type Item
+    fn item(self) -> Self.Item
+}
+struct Num: Has {
+    type Item = i64
+    v: i64
+    fn item(self) -> i64 { self.v }
+}
+fn get_item<T: Has>(x: T) -> T.Item { x.item() }
+fn take_item<T: Has>(x: T, y: T.Item) -> T.Item { y }
+fn main() {
+    let mut a = []
+    let v = get_item(a[0])
+    let n = -v
+    let s = v + v
+    let d = dbg(v)
+    let t = take_item(a[0], 2)
+    a.push(Num(v: 3))
+    print(n + s + d + t)
+}
+";
+    assert_eq!(local_type(valid_assoc, "main", "a"), "[Num]");
+    assert_eq!(local_type(valid_assoc, "main", "s"), "i64");
+
+    let valid_generics = "\
+class Box<T> {
+    val: T
+}
+struct S {
+    fn m<U>(self, x: U) -> U { x }
+}
+fn id<T>(x: T) -> T { x }
+fn pair_box<T>(a: Box<T>, b: Box<T>) -> T { a.val }
+fn take_mut<T>(mut x: T, next: T) -> T {
+    x = next
+    x
+}
+fn nested<T>(x: [[T]], y: T) -> T { y }
+fn main() {
+    let b1: Box<i64?> = id(Box(val: None))
+    let v = pair_box(Box(val: None), Box(val: 1))
+    let mut a = []
+    let ok: i64 = take_mut(mut a[0], 2)
+    a.push(1)
+    let st = S()
+    let r = id(st.m<i64>(1))
+    let n1 = nested([[1]], 2)
+    let n2 = nested([[]], 2)
+    print((b1.val ?? 0) + (v ?? 0) + ok + r + n1 + n2)
+}
+";
+    assert_eq!(local_type(valid_generics, "main", "a"), "[i64]");
+    assert_eq!(local_type(valid_generics, "main", "r"), "i64");
+
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "generic class parameter rejects unrelated class",
+            "class Box<T> {\n    val: T\n}\nclass Other<T> {\n    val: T\n}\nfn unwrap_box<T>(b: Box<T>) -> T { b.val }\nfn main() {\n    let _bad = unwrap_box(Other(val: 1))\n}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (9, 27))],
+        ),
+        (
+            "never arguments report invalid type argument",
+            "fn id<T>(x: T) -> T { x }\nfn both<T>(a: T, b: T) -> T { a }\nfn f() -> i64 {\n    let _a = id(return 1)\n    let _b = both(return 1, return 2)\n    let _c: i64 = id(return 3)\n    let _d = [Some(return 4), Some(1)]\n    0\n}\nfn main() { print(f()) }\n"
+                .to_string(),
+            vec![
+                (Code::TypeArgument, (4, 17)),
+                (Code::TypeArgument, (5, 19)),
+                (Code::NoValue, (5, 29)),
+                (Code::TypeArgument, (6, 22)),
+                (Code::NoValue, (7, 20)),
+            ],
+        ),
+        (
+            "safe generic call in non-optional context and late argument clash",
+            "struct S {\n    fn id<T>(self, x: T) -> T { x }\n}\nstruct Two<A, B> {\n    a: A\n    b: B\n}\nfn take<T>(x: Two<T, bool>) { print(x.b) }\nfn f(o: S?) {\n    let _x: i64 = o?.id(1)\n    let _y: i64? = o?.id(None)\n    take(Two(a: None, b: \"bad\"))\n}\nfn main() {}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (10, 19)), (Code::Mismatch, (12, 26))],
+        ),
+        (
+            "mut argument type mismatch against context-bound generic parameter",
+            "type MyNum = i64\nfn id<T>(x: T) -> T { x }\nfn take_mut<T>(mut x: T, next: T) -> T {\n    x = next\n    x\n}\nfn main() {\n    let mut s = \"hi\"\n    let _bad: i64 = take_mut(mut s, 1)\n    let _p = id(MyNum.foo())\n}\n"
+                .to_string(),
+            vec![
+                (Code::MutArgumentType, (9, 34)),
+                (Code::TypeAsValue, (10, 17)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn operators_and_any_conversions_should_handle_misfits_chains_and_nested_optionals() {
+    let valid_any = "\
+interface I {
+    fn f(self) -> i64
+}
+struct S: I {
+    fn f(self) -> i64 { 1 }
+}
+fn to_opt(s: S) -> (any I)? { s }
+fn main() {
+    let x = to_opt(S())
+    if let Some(v) = x {
+        print(v.f())
+    }
+}
+";
+    assert_eq!(local_type(valid_any, "main", "x"), "(any I)?");
+
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "equality with unbounded param, mismatched optionals, misfit generic calls, and chained compare",
+            "fn mk<T>() -> [T] { [] }\n\
+            fn f<T>(x: T) {\n    let _e1 = x == missing\n    let _e2 = None == None\n    let _e3: i64? = Some(1)\n    let _e4: string? = Some(\"a\")\n    let _e5 = _e3 == _e4\n    let _e6 = mk() == 1\n    let _e7 = 1 == mk()\n    let _e8 = true < true < true\n}\n\
+            fn g() -> bool {\n    let x = None\n    let _a = None == x\n    let _b = (return false) < 1\n    let _c = (return false) < (return true)\n    false\n}\n\
+            fn main() {}\n"
+                .to_string(),
+            vec![
+                (Code::ParamLacks, (3, 15)),
+                (Code::BindingNotFound, (3, 20)),
+                (Code::CannotInfer, (4, 15)),
+                (Code::CannotCompare, (7, 15)),
+                (Code::CannotCompare, (8, 15)),
+                (Code::CannotCompare, (9, 15)),
+                (Code::NoOperator, (10, 15)),
+                (Code::CannotInfer, (14, 22)),
+                (Code::NoValue, (15, 14)),
+                (Code::NoValue, (16, 14)),
+                (Code::NoValue, (16, 31)),
+            ],
+        ),
+        (
+            "any conversion rejects failed block, wrong any, non-conforming, optional, and unit",
+            "interface I {\n    fn f(self) -> i64\n}\n\
+            interface J {\n    fn g(self) -> i64\n}\n\
+            struct S: I {\n    fn f(self) -> i64 { 1 }\n}\n\
+            struct Plain {}\n\
+            fn fail_block() -> any I { missing }\n\
+            fn wrong_any(j: any J, p: Plain, o: S?) {\n    let _a: any I = j\n    let _b: any I = p\n    let _c: any I = o\n    let _d: any I = main()\n}\n\
+            fn main() {}\n"
+                .to_string(),
+            vec![
+                (Code::BindingNotFound, (11, 28)),
+                (Code::NotConform, (13, 21)),
+                (Code::NotConform, (14, 21)),
+                (Code::Mismatch, (15, 21)),
+                (Code::NoValue, (16, 21)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn open_locals_should_handle_calls_loops_tail_returns_interface_bounds_and_join_uses() {
+    with_prelude();
+    let valid_num = "fn main() {\n    let x = 5\n    print(x.min(3))\n}\n";
+    let (program, ds) = checked_with(PRELUDE_SOURCE, valid_num);
+    assert!(errors(valid_num, &ds).is_empty(), "{ds:?}");
+    let program = program.expect("a program without errors should produce tir");
+    let main_fn = (program.functions.iter())
+        .find(|f| f.name == "main")
+        .expect("the program should define `main`");
+    let x = (main_fn.locals.iter())
+        .find(|l| l.name.as_deref() == Some("x"))
+        .expect("`main` should have local `x`");
+    assert_eq!(program.type_name(x.ty), "i64");
+
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "open tail return mismatch and failed body with open tail",
+            "fn tail_mismatch() -> string {\n    let x = 1\n    x\n}\n\
+            fn tail_failed() -> i64 {\n    let x = 1\n    let _ = missing\n    x\n}\n\
+            fn main() {}\n"
+                .to_string(),
+            vec![(Code::Mismatch, (3, 5)), (Code::BindingNotFound, (7, 13))],
+        ),
+        (
+            "non-enum alias member, shadowed enum alias, failed generic struct, unused open, and dbg unit",
+            "type N = i64\nenum E {\n    A\n}\ntype EA = E\nstruct Pair<A, B> {\n    first: A\n    second: B\n}\nfn unit_fn() {}\n\
+            fn main() {\n    let _m1 = N.foo\n    let EA = 1\n    let _m2 = EA.A\n    let _p = Pair(first: None, second: missing)\n    let a = []\n    a[0]\n    let _d1: i64 = dbg(unit_fn())\n    let _d2 = dbg()\n}\n"
+                .to_string(),
+            vec![
+                (Code::NoMember, (12, 17)),
+                (Code::EnumNamedLocal, (13, 9)),
+                (Code::BindingNotFound, (15, 40)),
+                (Code::CannotInfer, (16, 13)),
+                (Code::NoValue, (18, 20)),
+                (Code::PrintArgument, (19, 15)),
+            ],
+        ),
+        (
+            "already-reported open print, failed loop break with open break, spaced negation, and partial pair conflict",
+            "struct Pair<A, B> {\n    first: A\n    second: B\n}\n\
+            fn main() {\n    let mut b = []\n    b[0].foo()\n    print(b[0])\n    b.push(Some(1))\n    let c = true\n    let _l = loop {\n        if c {\n            break missing\n        } else {\n            break []\n        }\n    }\n    let _n = - 5\n    let _j = [_n, 1.5]\n    let p2 = Pair(first: None, second: None)\n    let _x1: Pair<i64?, i64?> = p2\n    let _x2: Pair<string?, i64?> = p2\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (7, 5)),
+                (Code::BindingNotFound, (13, 19)),
+                (Code::Mismatch, (19, 14)),
+                (Code::Mismatch, (22, 36)),
+            ],
+        ),
+        (
+            "applied any interface bound, unknown struct field, and recursive Eq struct",
+            "interface NeedEq<T: Eq> {\n    fn f(self, x: T) -> bool\n}\n\
+            class NonEq {\n    v: i64\n}\n\
+            struct BadField: Eq {\n    x: UnknownType\n}\n\
+            struct Rec: Eq {\n    next: Rec\n}\n\
+            fn bad_any(x: any NeedEq<NonEq>) { print(1) }\n\
+            fn main() {}\n"
+                .to_string(),
+            vec![
+                (Code::UnknownType, (8, 8)),
+                (Code::NeverConstructed, (10, 8)),
+                (Code::NotConform, (13, 26)),
+            ],
+        ),
+        (
+            "let pattern without else on open local",
+            "fn main() {\n    let a = []\n    let Some(x) = a[0]\n    print(x)\n}\n".to_string(),
+            vec![
+                (Code::CannotInfer, (2, 13)),
+                (Code::RefutablePattern, (3, 9)),
+            ],
+        ),
+        (
+            "join earlier uses, duplicate use spans, failed member with open int, and optional array write",
+            "fn main() {\n    let mut a = []\n    let _j = [a[0], \"hi\"]\n    a.push(1)\n    let mut b = []\n    b.push(1)\n    let _j2 = [b[0], b[0], \"hi\"]\n    let mut c = []\n    c.push(1)\n    let _j3 = [c[0], missing, 1.5]\n    let mut d = []\n    d[0] = Some([1])\n    let _w: [[string]?] = d\n}\n"
+                .to_string(),
+            vec![
+                (Code::Mismatch, (4, 12)),
+                (Code::Mismatch, (7, 15)),
+                (Code::Mismatch, (10, 15)),
+                (Code::BindingNotFound, (10, 22)),
+                (Code::Mismatch, (13, 27)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn string_array_range_and_number_edges_should_report_expected_diagnostics() {
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "deferred format specs stay quiet after open report or conflict",
+            "fn main() {\n    let a = []\n    a[0].foo()\n    let _s1 = \"{a[0]:5}\"\n    let mut b = []\n    b.push(1)\n    b.push(\"hi\")\n    let _s2 = \"{b[0]:5}\"\n}\n"
+                .to_string(),
+            vec![(Code::CannotInfer, (3, 5)), (Code::Mismatch, (7, 12))],
+        ),
+        (
+            "array fill with failed length standalone and inside array literal",
+            "fn main() {\n    let c = []\n    let _f1 = [c[0]; missing]\n    let _f2 = [[c[0]; missing], [1]]\n}\n"
+                .to_string(),
+            vec![
+                (Code::BindingNotFound, (3, 22)),
+                (Code::BindingNotFound, (4, 23)),
+            ],
+        ),
+        (
+            "non-numeric array sum, range get with extra arg, inclusive ranges, and local math",
+            "fn main() {\n    let _sum = [\"a\"].sum()\n    let xs = [1, 2, 3]\n    let _g = xs.get(0..1, 2)\n    let _r1 = xs[0..=]\n    let _r2 = 0..=9223372036854775807\n    let p = 1\n    let q = 2\n    let _r3 = 0..=(p + q)\n    let math = 1\n    print(math.foo())\n}\n"
+                .to_string(),
+            vec![
+                (Code::SumNeedsNumbers, (2, 22)),
+                (Code::ArgumentCount, (4, 14)),
+                (Code::Mismatch, (4, 21)),
+                (Code::RangeOutsideFor, (5, 18)),
+                (Code::RangeOutsideFor, (6, 15)),
+                (Code::RangeOutsideFor, (9, 15)),
+                (Code::NoMember, (11, 16)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn place_member_conform_assoc_and_enum_edges_should_report_expected_diagnostics() {
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "duplicate inherent extend method, self outside method, assoc on struct and enum, multiline optional, mixed variant args",
+            "struct S {\n    x: i64\n}\n\
+            extend S {\n    fn dup(self) -> i64 { 1 }\n    fn dup(self) -> i64 { 2 }\n}\n\
+            enum E {\n    V(i64, i64)\n}\n\
+            fn bump(mut v: i64) { v += 1 }\n\
+            fn take_self() {\n    bump(mut self)\n}\n\
+            fn bad_assoc(x: S.Item, y: E.Item) {}\n\
+            fn main() {\n    let o: S? = Some(S(x: 1))\n    let _m = o\n        .x\n    let _e = E.V(a: 1, 2)\n}\n"
+                .to_string(),
+            vec![
+                (Code::DefinedTwice, (6, 8)),
+                (Code::SelfOutsideMethod, (13, 14)),
+                (Code::UnknownType, (15, 17)),
+                (Code::UnknownType, (15, 28)),
+                (Code::MayBeNone, (18, 14)),
+                (Code::LabeledArgument, (20, 18)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn generic_and_operator_edges_should_report_mismatches_and_open_conflicts() {
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "generic hole fill, nested join misfits, no-return openable call, nested open id, and occurs in generic call",
+            "class Cell<T> {\n    val: T\n}\n\
+            fn id<T>(x: T) -> T { x }\n\
+            fn same<T>(a: T, b: T) -> T { a }\n\
+            fn pair<T>(a: T, b: [T]) -> T { a }\n\
+            fn store<T>(a: T, b: T) {}\n\
+            fn main() {\n    let mut b = []\n    b.push(id(Cell(val: None)))\n    let _s1 = same([1, 2], [\"hi\"])\n    let c = true\n    let _s2 = same(if c { 1 } else { 2 }, \"hi\")\n    store(None, None)\n    let _o1 = id(id(None))\n    let _o2: i64 = id(id(None))\n    let p = []\n    let _oc = pair(p[0], p)\n}\n"
+                .to_string(),
+            vec![
+                (Code::CannotInfer, (10, 12)),
+                (Code::Mismatch, (11, 15)),
+                (Code::Mismatch, (13, 15)),
+                (Code::CannotInfer, (14, 5)),
+                (Code::CannotInfer, (15, 15)),
+                (Code::Mismatch, (16, 26)),
+                (Code::CannotInfer, (18, 15)),
+            ],
+        ),
+        (
+            "failed operands in arithmetic and compare, conflicted multiply, mismatched optional is, unknown pattern qualifier, and misfit write",
+            "class Cell<T> {\n    val: T\n}\n\
+            fn mk<T>() -> [T] { [] }\n\
+            fn main() {\n    let _m1 = missing + 1 + 2.0\n    let _m2 = \"a\" < \"b\" < 1\n    let _m3 = missing * \"a\"\n    let _m4 = missing == 1\n    let mut conf = []\n    conf.push(1)\n    conf.push(\"hi\")\n    let _m5 = conf[0] * conf[1]\n    let _m6: bool = conf[0]\n    let cell = Cell(val: 1)\n    let opt = Some(Cell(val: \"hi\"))\n    print(cell is opt)\n    let u = []\n    match u[0] {\n        Unknown.A => print(1)\n        _ => print(2)\n    }\n    let mut w = []\n    w.push(1)\n    w[0] = mk()\n}\n"
+                .to_string(),
+            vec![
+                (Code::BindingNotFound, (6, 15)),
+                (Code::Mismatch, (7, 19)),
+                (Code::BindingNotFound, (8, 15)),
+                (Code::BindingNotFound, (9, 15)),
+                (Code::Mismatch, (12, 15)),
+                (Code::CannotCompare, (17, 11)),
+                (Code::CannotInfer, (19, 11)),
+                (Code::UnknownType, (20, 9)),
+                (Code::Mismatch, (25, 12)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn join_report_edges_should_handle_units_conflicts_wraps_and_clashed_open_seeds() {
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "unit beside non-unit under optional unit, required join open conflict, wrap misfit, int vs float, and multi-open clash",
+            "fn g() {}\n\
+            fn main() {\n    let c = true\n    let _u1: unit? = if c { g() } else { 1 }\n    let _u2 = [g(), g()]\n    let mut a = []\n    a.push(1)\n    let _j1: string = if c { a[0] } else { a[0] }\n    let _j2: [i64?] = [Some(\"hi\")]\n    let n: i64 = 1\n    let _j3 = [n, 1.5]\n    let x = []\n    let y = []\n    let _cl = [Some(x[0]), Some(y[0]), Some(1), Some(\"hi\")]\n}\n"
+                .to_string(),
+            vec![
+                (Code::Mismatch, (4, 42)),
+                (Code::Mismatch, (8, 23)),
+                (Code::Mismatch, (9, 29)),
+                (Code::Mismatch, (11, 15)),
+                (Code::CannotInfer, (12, 13)),
+                (Code::CannotInfer, (13, 13)),
+                (Code::Mismatch, (14, 15)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn generic_class_and_rejected_bound_inference_should_handle_holes_and_suppress_cascades() {
+    let valid = "class Box<T> {\n    val: T\n}\n\
+        class Holder<T> {\n    val: T\n    fn id<U>(self, x: U) -> U { x }\n}\n\
+        interface Seq {\n    type Item: Eq\n    fn head(self) -> Self.Item\n}\n\
+        struct IntSeq: Seq {\n    type Item = i64\n    v: i64\n    fn head(self) -> i64 { self.v }\n}\n\
+        fn take_box<T>(b: Box<T>) -> T { b.val }\n\
+        fn opt_only<T>(x: T?) -> T? { x }\n\
+        fn same<T>(a: T, b: T) -> T { a }\n\
+        fn check_head<T: Seq>(s: T, want: T.Item) -> bool { s.head() == want }\n\
+        fn swap_in<T>(mut x: T, y: T) -> T {\n    x = y\n    x\n}\n\
+        fn main() {\n\
+            let b = take_box(Box(val: 1))\n\
+            let o1 = opt_only(1)\n\
+            let o2 = opt_only(Some(2))\n\
+            let c = true\n\
+            let d1 = same(dbg(if c { 1 } else { 2 }), 3)\n\
+            let d2 = same(Some(if c { 1 } else { 2 }), None)\n\
+            let h: Holder<i64>? = Some(Holder(val: 1))\n\
+            let s1: i64? = h?.id(4)\n\
+            let mut seqs = []\n\
+            let ok = check_head(seqs[0], 1)\n\
+            seqs.push(IntSeq(v: 1))\n\
+            let mut xs = []\n\
+            let sw: i64 = swap_in(mut xs[0], xs[0])\n\
+            print(b)\n\
+            print(o1 ?? 0)\n\
+            print(o2 ?? 0)\n\
+            print(d1)\n\
+            print(d2 ?? 0)\n\
+            print(s1 ?? 0)\n\
+            print(ok)\n\
+            print(sw)\n\
+        }\n";
+    let (res, _) = checked(valid);
+    assert!(res.is_some(), "expected clean check, got {res:?}");
+    assert_eq!(local_type(valid, "main", "seqs"), "[IntSeq]");
+    assert_eq!(local_type(valid, "main", "xs"), "[i64]");
+
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "generic class mismatch, fill holes through class, and rejected bound cascades",
+        "interface Tag {\n    fn tag(self) -> i64\n}\n\
+            class Box<T> {\n    val: T\n}\n\
+            class Other<T> {\n    val: T\n}\n\
+            class Two<A, B> {\n    a: A\n    b: B\n}\n\
+            class Holder<T> {\n    val: T\n    fn id<U>(self, x: U) -> U { x }\n}\n\
+            fn take_box<T>(b: Box<T>) -> T { b.val }\n\
+            fn same_box<T>(a: Box<T>, b: Box<T>) -> T { a.val }\n\
+            fn mk_two<A, B>(a: A) -> Two<A, B> { panic(\"x\") }\n\
+            fn need<T: Tag>(x: T) -> T { x }\n\
+            fn need_box<T: Tag>(x: Box<T>) -> Box<T> { x }\n\
+            fn need_pair<T: Tag>(a: T, b: T) -> T { a }\n\
+            fn inner<U>(x: U) -> U { x }\n\
+            fn inner_box<U>(x: Box<U>) -> Box<U> { x }\n\
+            fn opt_only<T>(x: T?) -> T? { x }\n\
+            fn swap_in<T>(mut x: T, y: T) -> T { x = y; x }\n\
+            fn main() {\n\
+                let _e1 = take_box(Other(val: 1))\n\
+                let _e2 = same_box(Box(val: 1), Box(val: \"hi\"))\n\
+                let n: i64 = 1\n\
+                let _e3: Two<string, u8> = mk_two(n)\n\
+                let _e4 = need(inner(1))\n\
+                let _e5 = need_box(inner_box(Box(val: 1)))\n\
+                let _e6 = need(inner(None))\n\
+                let _e7 = need_pair(inner(1), inner(2))\n\
+                let _e8 = opt_only(Some(Some(1)))\n\
+                let h: Holder<i64>? = Some(Holder(val: 1))\n\
+                let _e9: i64 = h?.id(4)\n\
+                let mut xs = []\n\
+                let _e10: string = swap_in(mut xs[0], 1)\n\
+            }\n"
+        .to_string(),
+        vec![
+            (Code::Mismatch, (29, 20)),
+            (Code::Mismatch, (30, 11)),
+            (Code::Mismatch, (32, 35)),
+            (Code::NotConform, (33, 16)),
+            (Code::NotConform, (34, 20)),
+            (Code::CannotInfer, (35, 11)),
+            (Code::NotConform, (36, 21)),
+            (Code::Mismatch, (39, 16)),
+            (Code::Mismatch, (41, 20)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn open_local_methods_and_operators_should_handle_display_prelude_compound_and_deferred_edges() {
+    let valid = "interface Ping {\n    fn ping(self) -> i64\n}\n\
+        struct Box<T> {\n    val: T\n}\n\
+        extend<T> Box<T>: Ping {\n    fn ping(self) -> i64 { 1 }\n}\n\
+        fn main() {\n\
+            let a = [1]\n\
+            let _ = a.get(0)\n\
+            let b = [1]\n\
+            let _ = b[0].min(2)\n\
+            let c = Box(val: 1)\n\
+            print(c.ping())\n\
+            let mut xs = []\n\
+            let d = Box(val: xs[0])\n\
+            print(d.ping())\n\
+            xs.push(1)\n\
+        }\n";
+    let (res, diags) = checked_with(PRELUDE_SOURCE, valid);
+    assert!(res.is_some(), "expected clean check, got {diags:?}");
+
+    let prelude_err = "struct Plain {\n    x: i64\n}\n\
+        fn main() {\n\
+            let _ = sum([1, 2])\n\
+            let _ = [Plain(x: 1)].sort()\n\
+        }\n";
+    let (res, diags) = checked_with(PRELUDE_SOURCE, prelude_err);
+    assert!(res.is_none());
+    let codes: Vec<Code> = diags.iter().map(Diagnostic::code).collect();
+    assert_eq!(codes, vec![Code::MethodAsFunction, Code::NoMember]);
+
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "open to_string, open array and number method errors, char compound assign, misfit compare, and deferred ops",
+        "fn mk<T>() -> [T] { [] }\n\
+            fn main() {\n\
+                let a = []\n\
+                let _s = a.to_string()\n\
+                let b = [1]\n\
+                let _p = b.get(0, 1)\n\
+                let c = [1]\n\
+                let _n = c[0].sqrt()\n\
+                let mut num = 1\n\
+                num += 'a'\n\
+                let _cmp = mk() == 1\n\
+                let d = []\n\
+                d[0].foo()\n\
+                let _d1 = d[0] + d[0]\n\
+                let _d2 = -d[0]\n\
+                let mut e = []\n\
+                e.push(1)\n\
+                e.push(\"hi\")\n\
+                let _e1 = -e[0]\n\
+                let mut f = []\n\
+                let _f1 = f[0] + f[0]\n\
+                f.push(Some(1))\n\
+            }\n"
+        .to_string(),
+        vec![
+            (Code::CannotInfer, (4, 10)),
+            (Code::ArgumentCount, (6, 10)),
+            (Code::NoMember, (8, 15)),
+            (Code::ArithmeticOnChar, (10, 5)),
+            (Code::CannotCompare, (11, 12)),
+            (Code::CannotInfer, (13, 1)),
+            (Code::Mismatch, (18, 8)),
+            (Code::Mismatch, (21, 11)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn use_report_conflicts_and_float_fixes_should_handle_multiple_locals_optionals_and_negations() {
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "multiple open uses and conflicts, nested optional array write, negative literal vs float, and optional conflict siblings",
+        "fn main() {\n\
+                let a = []\n\
+                a[0].foo()\n\
+                let b = []\n\
+                b[0].bar()\n\
+                let mut c = []\n\
+                c.push(1)\n\
+                c.push(\"x\")\n\
+                let mut d = []\n\
+                d.push(1)\n\
+                d.push(\"y\")\n\
+                let mut e = []\n\
+                e[0] = Some([1])\n\
+                e[1] = Some([\"hi\"])\n\
+                let mut f1 = []\n\
+                f1.push(-1)\n\
+                f1.push(1.5)\n\
+                let mut f2 = []\n\
+                f2.push(-(1))\n\
+                f2.push(1.5)\n\
+                let mut f3 = []\n\
+                f3.push(0xff)\n\
+                f3.push(1.5)\n\
+                let mut g = []\n\
+                g.push(1)\n\
+                g.push(\"hi\")\n\
+                let _g1 = [g[0], Some(true)]\n\
+                let mut h = []\n\
+                h.push(Some(1))\n\
+                h.push(Some(\"hi\"))\n\
+                let _h1 = [h[0], true]\n\
+                let mut k = []\n\
+                k.push([1])\n\
+                k.push([\"hi\"])\n\
+                let _k1 = [k[0], [1, \"x\"]]\n\
+            }\n"
+        .to_string(),
+        vec![
+            (Code::CannotInfer, (3, 1)),
+            (Code::CannotInfer, (5, 1)),
+            (Code::Mismatch, (8, 8)),
+            (Code::Mismatch, (11, 8)),
+            (Code::Mismatch, (14, 8)),
+            (Code::Mismatch, (17, 9)),
+            (Code::Mismatch, (20, 9)),
+            (Code::Mismatch, (23, 9)),
+            (Code::Mismatch, (26, 8)),
+            (Code::Mismatch, (30, 8)),
+            (Code::Mismatch, (34, 8)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn pattern_aliases_variants_and_alternatives_should_report_expected_diagnostics() {
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "option and optional alias bad variants, alias use conflict, unit variant comment, bad generic variant arity, and open or-pattern conflicts",
+        "type MyOpt<T> = T?\n\
+            type IntOpt = i64?\n\
+            enum UnitE {\n    Unit\n}\n\
+            enum Box<T> {\n    Val(T)\n}\n\
+            enum Two<T> {\n    A(T)\n    B(string)\n}\n\
+            fn main() {\n\
+                let o: i64? = Some(1)\n\
+                match o {\n\
+                    Option.None() => print(1)\n\
+                    Option.Bogus => print(2)\n\
+                    _ => print(3)\n\
+                }\n\
+                match o {\n\
+                    MyOpt.None() => print(1)\n\
+                    MyOpt.Bogus => print(2)\n\
+                    _ => print(3)\n\
+                }\n\
+                let mut s = []\n\
+                s.push(Some(\"hi\"))\n\
+                match s[0] {\n\
+                    IntOpt.Some(v) => print(v)\n\
+                    _ => print(0)\n\
+                }\n\
+                let u = UnitE.Unit\n\
+                match u {\n\
+                    UnitE.Unit(\n// note\n) => print(1)\n\
+                }\n\
+                let mut bx = []\n\
+                bx.push(Box.Val(1))\n\
+                match bx[0] {\n\
+                    Box.Val(1, 2) => print(1)\n\
+                    Box.Val => print(2)\n\
+                    _ => print(3)\n\
+                }\n\
+                let mut t1 = []\n\
+                match t1[0] {\n\
+                    Two.A(x) | Two.B(x) => print(x)\n\
+                }\n\
+                t1.push(Two.A(1))\n\
+                let mut t2 = []\n\
+                match t2[0] {\n\
+                    Two.B(x) | Two.A(x) => print(x)\n\
+                }\n\
+                t2.push(Two.A(1))\n\
+            }\n"
+        .to_string(),
+        vec![
+            (Code::VariantForm, (16, 12)),
+            (Code::UnknownVariant, (17, 8)),
+            (Code::VariantForm, (21, 11)),
+            (Code::UnknownVariant, (22, 7)),
+            (Code::Mismatch, (28, 1)),
+            (Code::VariantForm, (33, 11)),
+            (Code::SubpatternCount, (40, 1)),
+            (Code::VariantForm, (41, 5)),
+            (Code::Mismatch, (48, 15)),
+            (Code::Mismatch, (53, 15)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn any_conversions_and_interface_conformance_edges_should_report_expected_diagnostics() {
+    let valid = "fn main() {\n\
+            let x = 1\n\
+            let a: any Display = x\n\
+            print(a.to_string())\n\
+        }\n";
+    let (res, diags) = checked(valid);
+    assert!(res.is_some(), "expected clean check, got {diags:?}");
+
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "any mismatches, failed parent interface bound, bad and cyclic struct eq, and never join leaves",
+        "interface I {\n    fn f(self) -> i64\n}\n\
+            interface J {\n    fn g(self) -> i64\n}\n\
+            interface Sub: Missing {}\n\
+            struct S {\n    v: i64\n}\n\
+            struct Bad {\n    x: UnknownType\n}\n\
+            struct Rec {\n    next: Rec\n}\n\
+            extend S: J {\n    fn g(self) -> i64 { self.v }\n}\n\
+            fn use_sub<T: Sub>(x: T) {}\n\
+            fn eq_bad(a: Bad, b: Bad) -> bool { a == b }\n\
+            fn eq_rec(a: Rec, b: Rec) -> bool { a == b }\n\
+            fn unit_fn() {}\n\
+            fn main() {\n\
+                let j: any J = S(v: 1)\n\
+                let _a1: any I = j\n\
+                let o: S? = Some(S(v: 1))\n\
+                let _a2: any I = o\n\
+                let _a3: any I = unit_fn()\n\
+                let c = true\n\
+                let _j1: string = if c { 1 } else { panic(\"x\") }\n\
+                let _j2 = [unit_fn(), 1, if c { panic(\"a\") } else { panic(\"b\") }]\n\
+            }\n"
+        .to_string(),
+        vec![
+            (Code::UnknownType, (7, 16)),
+            (Code::UnknownType, (12, 8)),
+            (Code::NeverConstructed, (14, 8)),
+            (Code::NotConform, (26, 18)),
+            (Code::Mismatch, (28, 18)),
+            (Code::NoValue, (29, 18)),
+            (Code::Mismatch, (31, 19)),
+            (Code::NoValue, (32, 12)),
+            (Code::NoValue, (32, 26)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn generic_context_holes_rejected_bounds_and_late_calls_should_report_expected_diagnostics() {
+    let valid = "interface Match<U> {\n    fn ok(self, u: U) -> bool\n}\n\
+        interface Seq {\n    type Item: Eq\n    fn head(self) -> Self.Item\n}\n\
+        class Box<T> {\n    val: T\n}\n\
+        class Pair<A, B> {\n    a: A\n    b: B\n}\n\
+        struct Key {\n    v: i64\n}\n\
+        struct IntSeq: Seq {\n    type Item = i64\n    v: i64\n    fn head(self) -> i64 { self.v }\n}\n\
+        extend Key: Match<Key> {\n    fn ok(self, u: Key) -> bool { self.v == u.v }\n}\n\
+        fn mk_box<T>() -> Box<T> { panic(\"x\") }\n\
+        fn mk_eq<T: Eq>() -> T { panic(\"x\") }\n\
+        fn mk_match<T: Match<U>, U>() -> Pair<T, U> { panic(\"x\") }\n\
+        fn take_seq_item<T: Seq>(s: T, x: T.Item) -> [T.Item] { [s.head(), x] }\n\
+        fn main() {\n\
+            let _b: Box<i64> = mk_box()\n\
+            let mut a = []\n\
+            a.push(mk_eq())\n\
+            a.push(1)\n\
+            let mut p = []\n\
+            p.push(mk_match())\n\
+            p.push(Pair(a: Key(v: 1), b: Key(v: 2)))\n\
+            let mut seqs = []\n\
+            let _items = take_seq_item(seqs[0], 1)\n\
+            seqs.push(IntSeq(v: 1))\n\
+        }\n";
+    let (res, diags) = checked(valid);
+    assert!(res.is_some(), "expected clean check, got {diags:?}");
+
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "class context mismatch, rejected bound propagation, holes, safe call on open array, and late arg mismatch",
+        "interface Tag {\n    fn tag(self) -> i64\n}\n\
+        interface Seq {\n    type Item: Eq\n    fn head(self) -> Self.Item\n}\n\
+        class Box<T> {\n    val: T\n}\n\
+        class Other<T> {\n    val: T\n}\n\
+        class Two<A, B> {\n    a: A\n    b: B\n}\n\
+        class Holder<T> {\n    val: T\n    fn id<U>(self, x: U) -> U { x }\n}\n\
+        fn mk_id<U>() -> U { panic(\"x\") }\n\
+        fn mk_box<U>() -> Box<U> { panic(\"x\") }\n\
+        fn mk_two<A, B>() -> Two<A, B> { panic(\"x\") }\n\
+        fn mk_two_bool<X>() -> Two<X, bool> { panic(\"x\") }\n\
+        fn need_pair<T: Tag>(a: T, b: T) -> T { a }\n\
+        fn need_pair_box<T: Tag>(a: Box<T>, b: Box<T>) -> Box<T> { a }\n\
+        fn need_assoc<T: Seq>(a: T, b: T.Item) -> T { a }\n\
+        fn mk_hole_pair<T, U>(a: T, b: Two<T, U>) -> Two<T, U> { b }\n\
+        fn take_late<A, B>(x: Two<A, B>, y: Two<A, string>) -> Two<A, B> { x }\n\
+        fn main() {\n\
+            let _c1: Other<i64> = mk_box()\n\
+            let _r1 = need_pair(1, mk_id())\n\
+            let _r2 = need_pair_box(Box(val: 1), mk_box())\n\
+            let _r3 = need_pair(1, mk_box())\n\
+            let _r4 = need_assoc(1, mk_id())\n\
+            let _h1 = mk_hole_pair(1, mk_two())\n\
+            let h: Holder<i64>? = Some(Holder(val: 1))\n\
+            let mut arr = [[]]\n\
+            arr[0] = h?.id(1)\n\
+            let _l1 = take_late(Two(a: None, b: 1), mk_two_bool())\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::Mismatch, (32, 23)),
+            (Code::NotConform, (33, 21)),
+            (Code::NotConform, (34, 25)),
+            (Code::NotConform, (35, 21)),
+            (Code::NotConform, (36, 22)),
+            (Code::CannotInfer, (37, 27)),
+            (Code::Mismatch, (40, 16)),
+            (Code::Mismatch, (41, 41)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn operator_is_misfits_generic_eq_and_join_any_clashes_should_handle_edge_cases() {
+    let valid = "struct Wrap<T> {\n    v: T\n}\n\
+        extend<T: Eq> Wrap<T>: Eq {\n    fn eq(self, other: Self) -> bool { self.v == other.v }\n}\n\
+        fn main() {\n\
+            let _ = Wrap(v: 1) == Wrap(v: 2)\n\
+        }\n";
+    let (res, diags) = checked(valid);
+    assert!(res.is_some(), "expected clean check, got {diags:?}");
+
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "is with misfit generic call, unbound type param equal, nested optional array write conflict, optional conflict sibling, and any join clash",
+        "interface I {\n    fn f(self) -> i64\n}\n\
+        struct S1: I {\n    fn f(self) -> i64 { 1 }\n}\n\
+        struct S2: I {\n    fn f(self) -> i64 { 2 }\n}\n\
+        struct Two<A, B> {\n    a: A\n    b: B\n}\n\
+        class C {}\n\
+        class Box<T> {\n    val: T\n}\n\
+        fn mk_box<T>() -> Box<T> { panic(\"x\") }\n\
+        fn cmp_unbound<T>(x: T) -> bool {\n\
+            let _ = x == missing\n\
+            x == (1 + \"hi\")\n\
+        }\n\
+        fn main() {\n\
+            let c = C()\n\
+            let _i1 = mk_box() is c\n\
+            let _i2 = c is mk_box()\n\
+            let mut e = []\n\
+            e[0] = Some([1])\n\
+            e[1] = Some([1, \"hi\"])\n\
+            let mut g = []\n\
+            g.push([1])\n\
+            g.push([\"hi\"])\n\
+            let _g1 = [g[0], Some([true])]\n\
+            let x: any I = S1()\n\
+            let y: (any I)? = Some(S2())\n\
+            let a = []\n\
+            let b = []\n\
+            let _cl = [Two(a: x, b: a[0]), Two(a: y, b: a[0]), Two(a: x, b: b[0]), Two(a: S1(), b: 1), Two(a: S2(), b: \"hi\")]\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::ParamLacks, (20, 9)),
+            (Code::BindingNotFound, (20, 14)),
+            (Code::ParamLacks, (21, 1)),
+            (Code::Mismatch, (21, 7)),
+            (Code::CannotInfer, (25, 11)),
+            (Code::CannotInfer, (26, 16)),
+            (Code::Mismatch, (29, 13)),
+            (Code::Mismatch, (32, 8)),
+            (Code::Mismatch, (38, 11)),
+            (Code::CannotInfer, (38, 12)),
+            (Code::CannotInfer, (38, 52)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn assoc_shadowing_generic_enum_classes_and_any_signatures_should_handle_edge_cases() {
+    let valid = "interface Conv<U> {\n    fn to(self) -> U\n}\n\
+        interface Seq {\n    type Item\n}\n\
+        interface Dup {\n    fn f(self, a: [i64], b: [i64]) -> i64\n}\n\
+        struct D: Dup {\n    fn f(self, a: [i64], b: [i64]) -> i64 { a.len() + b.len() }\n}\n\
+        fn use_conv<T: Seq, U: Conv<T.Item>>(u: U) -> T.Item { u.to() }\n\
+        fn take_dup(d: any Dup) -> i64 { d.f([1], [2]) }\n\
+        fn main() {\n\
+            let _ = take_dup(D())\n\
+        }\n";
+    let (res, diags) = checked(valid);
+    assert!(res.is_some(), "expected clean check, got {diags:?}");
+
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "assoc shadowing struct and enum, and generic enum wrapping class and unknown field",
+        "interface IS {\n    type S\n}\n\
+        struct S {\n    x: i64\n}\n\
+        extend S: IS {\n    type S = S\n}\n\
+        interface IE {\n    type E\n}\n\
+        enum E {\n    A\n}\n\
+        extend E: IE {\n    type E = E\n}\n\
+        class C {\n    v: i64\n}\n\
+        struct Hold<T> {\n    x: T\n}\n\
+        enum WrapE<T> {\n    One(Hold<T>)\n}\n\
+        fn use_wrap(a: WrapE<C>, b: WrapE<UnknownType>) {}\n\
+        fn main() {}\n"
+            .to_string(),
+        vec![
+            (Code::UnknownType, (8, 14)),
+            (Code::UnknownType, (17, 14)),
+            (Code::UnknownType, (28, 35)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn explicit_type_arg_rejection_mut_generic_class_and_optional_lift_should_handle_edge_cases() {
+    let valid = "class Box<T> {\n    val: T\n}\n\
+        fn take_mut_box<T>(mut b: Box<T>) { let _ = b }\n\
+        fn take_mut_ctx<T>(mut x: T) -> T { x }\n\
+        fn lift_back<T>(x: T?, y: i64) -> T? {\n    let _ = y\n    x\n}\n\
+        fn lift_other<T, U>(x: U?, y: T) -> T? {\n    let _ = x\n    Some(y)\n}\n\
+        fn main() {\n\
+            let mut b = Box(val: 1)\n\
+            take_mut_box(mut b)\n\
+            let mut a = []\n\
+            let _n: i64 = take_mut_ctx(mut a[0])\n\
+            let _l1 = lift_back(Some(1), 2)\n\
+            let _l2 = lift_other(Some(\"a\"), 3)\n\
+        }\n";
+    let (res, diags) = checked(valid);
+    assert!(res.is_some(), "expected clean check, got {diags:?}");
+
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "explicit bound rejection cascades, mut generic class mismatch, mut against context, and self in failed mut call",
+        "interface Tag {\n    fn tag(self) -> i64\n}\n\
+        interface Seq {\n    type Item: Eq\n    fn head(self) -> Self.Item\n}\n\
+        class Box<T> {\n    val: T\n}\n\
+        class Other<T> {\n    val: T\n}\n\
+        struct S {\n    v: i64\n    fn bad(mut self) {\n        need_mut<i64>(self)\n    }\n}\n\
+        fn mk_id<U>() -> U { panic(\"x\") }\n\
+        fn mk_box<U>() -> Box<U> { panic(\"x\") }\n\
+        fn need<T: Tag>(x: T) -> T { x }\n\
+        fn need_box<T: Tag>(x: Box<T>) -> Box<T> { x }\n\
+        fn need_pair<T: Tag>(a: T, b: T) -> T { a }\n\
+        fn need_assoc<T: Seq>(a: T, b: T.Item) -> T { a }\n\
+        fn need_mut<T: Tag>(mut x: T) { let _ = x }\n\
+        fn take_mut_box<T>(mut b: Box<T>) { let _ = b }\n\
+        fn take_mut_ctx<T>(mut x: T) -> T { x }\n\
+        fn main() {\n\
+            let _e1 = need<i64>(mk_id())\n\
+            let _e2 = need_box<i64>(mk_box())\n\
+            let _e3 = need_pair<i64>(1, mk_id())\n\
+            let _e4 = need_pair<i64>(mk_id(), mk_id())\n\
+            let _e5 = need_assoc<i64>(1, mk_id())\n\
+            let mut n = 1\n\
+            need_mut<i64>(mut n)\n\
+            let mut o = Other(val: 1)\n\
+            take_mut_box(mut o)\n\
+            let _m1: string = take_mut_ctx(mut n)\n\
+            let mut b = []\n\
+            b.push(1)\n\
+            let _m2: string = take_mut_ctx(mut b[0])\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::NotConform, (17, 18)),
+            (Code::MutMarkerMissing, (17, 23)),
+            (Code::NotConform, (30, 16)),
+            (Code::NotConform, (31, 20)),
+            (Code::NotConform, (32, 21)),
+            (Code::NotConform, (33, 21)),
+            (Code::NotConform, (34, 22)),
+            (Code::NotConform, (36, 10)),
+            (Code::MutArgumentType, (38, 18)),
+            (Code::MutArgumentType, (39, 36)),
+            (Code::MutArgumentType, (42, 36)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn deferred_ops_open_patterns_and_multi_open_conflicts_should_stay_quiet_or_report() {
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "deferred ops before open report and conflict, settled open enum bad arity, open wrapper or-patterns, let without else, multi-open conflict, negative join float, and never match arm",
+        "enum Box<T> {\n    Val(T)\n}\n\
+        enum TwoArr<T> {\n    A([T])\n    B(string)\n}\n\
+        class Pair<A, B> {\n    mut a: A\n    mut b: B\n}\n\
+        fn main() {\n\
+            let mut d = []\n\
+            let _d1 = d[0] + d[0]\n\
+            let _d2 = -d[0]\n\
+            d[0].foo()\n\
+            d.push(true)\n\
+            let mut e = []\n\
+            let _e1 = e[0] + e[0]\n\
+            let _e2 = -e[0]\n\
+            e.push(true)\n\
+            e.push(\"hi\")\n\
+            let mut bx = []\n\
+            bx.push(1)\n\
+            match bx[0] {\n\
+                Box.Val(1, 2) => print(1)\n\
+                Box.Val => print(2)\n\
+                _ => print(3)\n\
+            }\n\
+            let mut t1 = []\n\
+            match t1[0] {\n\
+                TwoArr.A(x) | TwoArr.B(x) => print(x)\n\
+            }\n\
+            let mut t2 = []\n\
+            match t2[0] {\n\
+                TwoArr.B(x) | TwoArr.A(x) => print(x)\n\
+            }\n\
+            let o1 = []\n\
+            let 1 = o1[0]\n\
+            let p = Pair(a: [], b: [])\n\
+            p.a.push(1)\n\
+            p.a.push(\"hi\")\n\
+            let mut w = []\n\
+            w.push(1)\n\
+            w.push(\"hi\")\n\
+            w[0] = true\n\
+            let mut f1 = []\n\
+            f1.push(-1)\n\
+            let _j1 = [f1[0], 1.5]\n\
+            let mut f2 = []\n\
+            f2.push(-(1))\n\
+            let _j2 = [f2[0], 1.5]\n\
+            let n = 0\n\
+            let _never_join: bool = match n {\n\
+                0 => 1\n\
+                1 => \"hi\"\n\
+                _ => panic(\"x\")\n\
+            }\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::Mismatch, (14, 11)),
+            (Code::Mismatch, (15, 12)),
+            (Code::CannotInfer, (16, 1)),
+            (Code::Mismatch, (22, 8)),
+            (Code::Mismatch, (26, 1)),
+            (Code::Mismatch, (27, 1)),
+            (Code::Mismatch, (32, 24)),
+            (Code::Mismatch, (36, 24)),
+            (Code::UnwrapNeedsOptional, (39, 9)),
+            (Code::CannotInfer, (40, 9)),
+            (Code::Mismatch, (42, 10)),
+            (Code::Mismatch, (45, 8)),
+            (Code::Mismatch, (49, 11)),
+            (Code::Mismatch, (52, 11)),
+            (Code::Mismatch, (55, 6)),
+            (Code::Mismatch, (56, 6)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn tail_conversions_broken_extends_parser_and_interface_edges_should_handle_edge_cases() {
+    let valid = "interface Seq {\n    type Item: Display\n    fn head(self) -> Self.Item\n}\n\
+        struct IntSeq: Seq {\n    type Item = i64\n    v: i64\n    fn head(self) -> i64 { self.v }\n}\n\
+        fn get_item<T: Seq>(s: T) -> T.Item { s.head() }\n\
+        fn show_head<T: Seq>(s: T) -> any Display { s.head() }\n\
+        fn open_any() -> any Display {\n    let x = 1\n    x\n}\n\
+        fn norm_open() {\n    let mut a = []\n    let s = IntSeq(v: 1)\n    a.push(get_item(s))\n}\n\
+        struct S {\n    v: i64\n}\n\
+        fn main() {\n\
+            let _ = show_head(IntSeq(v: 1))\n\
+            let _ = open_any()\n\
+            norm_open()\n\
+            let opt_s: S? = Some(S(v: 1))\n\
+            if let s = opt_s {\n                print(s.v)\n            }\n\
+        }\n";
+    let (res, diags) = checked(valid);
+    assert!(res.is_some(), "expected clean check, got {diags:?}");
+
+    let rows: Vec<ErrorRow<'_>> = vec![
+        (
+            "misfit tail return, broken parent interface bounds, generic open interface bound, multiline receiver error, broken extend method, and return in const",
+            "interface BadSub: Missing {}\n\
+            interface Get<U> {\n    fn get(self) -> U\n}\n\
+            class Box<T> {\n    val: T\n}\n\
+            struct S {\n    v: i64\n}\n\
+            extend S: Missing {\n    fn m(self) {}\n}\n\
+            extend<T: BadSub & AlsoMissing> Box<T> {\n    fn tag(self) -> i64 { 1 }\n}\n\
+            fn use_bad<T: BadSub & AlsoMissing>(x: T) {}\n\
+            fn mk_box<T>() -> Box<T> { panic(\"x\") }\n\
+            fn bad_ret() -> i64 { mk_box() }\n\
+            fn need_get<T: Get<U>, U>(x: T) -> U { x.get() }\n\
+            const BAD_CONST: i64 = {\n    return 1\n}\n\
+            fn main() {\n\
+                let _ml = (if true {\n                    1\n                } else {\n                    2\n                }).bad_method()\n\
+                let _be = S(v: 1).bad_method()\n\
+                let _ng = need_get(1)\n\
+                let mut x = 1\n\
+                x = if true { return } else { x }\n\
+            }\n"
+            .to_string(),
+            vec![
+                (Code::UnknownType, (1, 19)),
+                (Code::UnknownType, (11, 11)),
+                (Code::UnknownType, (14, 20)),
+                (Code::UnknownType, (17, 24)),
+                (Code::Mismatch, (19, 23)),
+                (Code::ConstantNotKnown, (21, 24)),
+                (Code::NoMember, (29, 20)),
+                (Code::CannotInfer, (31, 11)),
+            ],
+        ),
+        (
+            "label after let equals",
+            "fn main() {\n    let x = outer: if true { 1 } else { 2 }\n}\n".to_string(),
+            vec![(Code::LabelNotOnLoop, (2, 13))],
+        ),
+        (
+            "double colon typo",
+            "fn main() {\n    let _ = Foo::bar\n}\n".to_string(),
+            vec![(Code::MatchIdiom, (2, 16))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn string_format_conversion_and_parenthesized_edges_should_handle_open_and_join_cases() {
+    let valid = "type ArrOpt<T> = [T]?\n\
+        fn main() {\n\
+            let _a: ArrOpt<i64> = ArrOpt.Some([1])\n\
+            let _b = Some<i64>(1)\n\
+            let c = [1]\n\
+            let _d = [c[0]; 2]\n\
+        }\n";
+    let (res, diags) = checked(valid);
+    assert!(res.is_some(), "expected clean check, got {diags:?}");
+
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "deferred formats before open report and conflict, string on open int, precision on ident, concat with None and error, inclusive range bounds, and failed fills",
+        "fn main() {\n\
+            let mut a = []\n\
+            let _s1 = \"{a[0]:5}\"\n\
+            a[0].foo()\n\
+            a.push(1)\n\
+            let mut b = []\n\
+            let _s2 = \"{b[0]:5}\"\n\
+            b.push(1)\n\
+            b.push(\"hi\")\n\
+            let c = [1]\n\
+            let _c1 = string(c[0])\n\
+            let x = 1\n\
+            let _p = \"{x:.2}\"\n\
+            let _jn = (missing + \"a\") + None\n\
+            let xs = [1, 2]\n\
+            let n = 1\n\
+            let _r1 = xs[0..=n]\n\
+            let _r2 = xs[0..=9223372036854775807]\n\
+            let _r3 = xs.get(0..1, missing)\n\
+            for i in 0.. {\n                print(i)\n                break\n            }\n\
+            let _f1: [string] = [c[0]; 2]\n\
+            let _f2 = [missing; \"bad\"]\n\
+            let _f3 = [[missing; \"bad\"], [1]]\n\
+            let mut arr: [i64] = []\n\
+            arr[0] = Some(1)\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::CannotInfer, (4, 1)),
+            (Code::Mismatch, (9, 8)),
+            (Code::Mismatch, (11, 18)),
+            (Code::PrecisionNeedsF64, (13, 13)),
+            (Code::BindingNotFound, (14, 12)),
+            (Code::Mismatch, (14, 29)),
+            (Code::ArgumentCount, (19, 11)),
+            (Code::Mismatch, (19, 18)),
+            (Code::BindingNotFound, (19, 24)),
+            (Code::RangeOutsideFor, (20, 10)),
+            (Code::Mismatch, (24, 22)),
+            (Code::BindingNotFound, (25, 12)),
+            (Code::Mismatch, (25, 21)),
+            (Code::BindingNotFound, (26, 13)),
+            (Code::Mismatch, (26, 22)),
+            (Code::Mismatch, (28, 10)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn member_conform_operator_and_pattern_edges_should_report_expected_diagnostics() {
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "multiline field error, broken extend field, struct if-let write, class overlap, compare edges, empty match, literal mismatch, and late join uses",
+        "interface I {}\n\
+        class C {}\n\
+        extend C: I {}\n\
+        extend C: I {}\n\
+        struct S {\n    v: i64\n}\n\
+        extend S: Missing {}\n\
+        fn main() {\n\
+            let _mf = (if true {\n                1\n            } else {\n                2\n            }).bad_field\n\
+            let _bf = S(v: 1).bad_field\n\
+            let opt_s: S? = Some(S(v: 1))\n\
+            if let s = opt_s {\n                s.v = 2\n            }\n\
+            let _s1 = \"a\" < missing\n\
+            let _n1 = None == None\n\
+            let mut d = []\n\
+            let _d1 = d[0] + d[0]\n\
+            d.push(true)\n\
+            let v = 1\n\
+            match v {}\n\
+            match v {\n                \"a\" => print(1)\n                _ => print(2)\n            }\n\
+            let mut late = []\n\
+            let _j1 = [late[0], \"hi\"]\n\
+            late.push(1)\n\
+            let mut late2 = []\n\
+            let _j2 = [late2[0], missing, \"hi\"]\n\
+            late2.push(1)\n\
+            let mut f = []\n\
+            let _j3 = [f[0], 1.5]\n\
+            f.push(1)\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::ConformsTwice, (4, 11)),
+            (Code::UnknownType, (8, 11)),
+            (Code::NoMember, (14, 16)),
+            (Code::NoMember, (15, 19)),
+            (Code::AssignToImmutable, (18, 17)),
+            (Code::BindingNotFound, (20, 17)),
+            (Code::CannotInfer, (21, 11)),
+            (Code::Mismatch, (23, 11)),
+            (Code::NonExhaustive, (26, 1)),
+            (Code::Mismatch, (28, 17)),
+            (Code::Mismatch, (33, 11)),
+            (Code::BindingNotFound, (35, 22)),
+            (Code::Mismatch, (36, 12)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn generic_and_join_advanced_edges_should_handle_occurs_bounds_and_waits() {
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "split occurs, failed optional lift, late array lit, assoc bound fail, open wait, non-eq required, identical any open seeds, and nested occurs",
+        "interface I {\n    fn f(self) -> i64\n}\n\
+        interface Tag {\n    fn tag(self) -> i64\n}\n\
+        interface BoundedSeq {\n    type Item: Tag\n    fn head(self) -> Self.Item\n}\n\
+        struct S1: I {\n    fn f(self) -> i64 { 1 }\n}\n\
+        struct NoEq {\n    v: i64\n}\n\
+        struct BadSeq: BoundedSeq {\n    type Item = i64\n    fn head(self) -> i64 { 1 }\n}\n\
+        struct Two<A, B> {\n    a: A\n    b: B\n}\n\
+        fn id<T>(x: T) -> T { x }\n\
+        fn same<T>(a: T, b: T) -> T { a }\n\
+        fn take_two<T, U>(a: Two<T, U>, b: T, c: U) -> Two<T, U> { a }\n\
+        fn take_opt_same<T>(a: T, b: T?) -> T? { b }\n\
+        fn take_late_arr<T>(a: T, b: [T]) -> T { a }\n\
+        fn take_assoc_bound<T: BoundedSeq>(s: T, x: T.Item) -> T.Item { x }\n\
+        fn need_eq<T: Eq>(a: T, b: T) -> T { a }\n\
+        fn main() {\n\
+            let mut p = []\n\
+            let _sp = take_two(Two(a: p[0], b: p[0]), p, p)\n\
+            let mut q = []\n\
+            let _ol = take_opt_same(q[0], [q[0]])\n\
+            let _la1 = take_late_arr(1, [1, 2])\n\
+            let _la2 = take_late_arr(None, [None])\n\
+            let mut seqs = []\n\
+            let _ab = take_assoc_bound(seqs[0], 1)\n\
+            seqs.push(BadSeq())\n\
+            let mut a = []\n\
+            let _ow = [a[0], id(None)]\n\
+            let _ne: NoEq = need_eq(NoEq(v: 1), NoEq(v: 2))\n\
+            let x: any I = S1()\n\
+            let b = []\n\
+            let _cl = [Some(Two(a: x, b: b[0])), Some(Some(Two(a: x, b: b[0]))), Some(Two(a: x, b: 1)), Some(Two(a: x, b: \"hi\"))]\n\
+            let c = true\n\
+            let mut oc = []\n\
+            let _no1 = same(oc, [Some(oc)])\n\
+            let mut oc2 = []\n\
+            let _no2 = same(oc2, [if c { panic(\"x\") } else { oc2 }])\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::NotConform, (18, 17)),
+            (Code::Mismatch, (34, 20)),
+            (Code::Mismatch, (36, 25)),
+            (Code::CannotInfer, (38, 12)),
+            (Code::CannotInfer, (43, 18)),
+            (Code::Mismatch, (47, 11)),
+            (Code::CannotInfer, (47, 17)),
+            (Code::CannotInfer, (49, 14)),
+            (Code::Mismatch, (50, 12)),
+            (Code::CannotInfer, (51, 15)),
+            (Code::Mismatch, (52, 12)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn in_join_settle_nested_occurs_and_operator_edges_should_report_expected_diagnostics() {
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "in-join settle spans, failed member in float join, nested wrap and never occurs, compare with string and bare open, and dbg of unit",
+        "fn take_wrap<T>(a: T, b: T?) -> T { a }\n\
+        fn unit_fn() {}\n\
+        fn main() {\n\
+            let mut a = []\n\
+            let _j1 = [{ a.push(1); a[0] }, \"hi\"]\n\
+            let mut f = []\n\
+            let _j2 = [{ f.push(1); f[0] }, 1.5]\n\
+            let mut f2 = []\n\
+            f2.push(1)\n\
+            let _j3 = [missing, f2[0], 1.5]\n\
+            let mut x = []\n\
+            let _w1 = take_wrap(x[0], Some([x[0]]))\n\
+            let c = true\n\
+            let mut x2 = []\n\
+            let _w2 = take_wrap(x2[0], if c { panic(\"x\") } else { Some([x2[0]]) })\n\
+            let _c1 = \"a\" < 1\n\
+            let _c2 = panic(\"x\") < 1\n\
+            let o = []\n\
+            o[0].foo()\n\
+            let _e1 = o[0] == \"hi\"\n\
+            let _e2 = \"hi\" == o[0]\n\
+            let _u: i64 = dbg(unit_fn())\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::Mismatch, (5, 11)),
+            (Code::Mismatch, (7, 11)),
+            (Code::Mismatch, (10, 11)),
+            (Code::BindingNotFound, (10, 12)),
+            (Code::Mismatch, (12, 21)),
+            (Code::Mismatch, (15, 21)),
+            (Code::Mismatch, (16, 15)),
+            (Code::NoValue, (17, 11)),
+            (Code::CannotInfer, (19, 1)),
+            (Code::NoValue, (22, 15)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn generic_open_method_bounds_late_empty_array_and_required_join_should_handle_edge_cases() {
+    let valid = "interface Match<U> {\n    fn ok(self, u: U) -> bool\n}\n\
+        struct Key {\n    v: i64\n}\n\
+        extend Key: Match<Key> {\n    fn ok(self, u: Key) -> bool { self.v == u.v }\n}\n\
+        fn take_late_arr<T>(a: T, b: [T]) -> T { a }\n\
+        fn need_match<T: Match<U>, U>(a: T, b: U) -> T { a }\n\
+        fn main() {\n\
+            let _a = take_late_arr(1, [])\n\
+            let mut ks = []\n\
+            let mut us = []\n\
+            let _k: Key = need_match(ks[0], us[0])\n\
+            ks.push(Key(v: 1))\n\
+            us.push(Key(v: 2))\n\
+        }\n";
+    let (res, diags) = checked(valid);
+    assert!(res.is_some(), "expected clean check, got {diags:?}");
+
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "open owner generic method with bound failure, non-matching open generic interface, and reported open non-local call",
+        "interface Match<U> {\n    fn ok(self, u: U) -> bool\n}\n\
+        struct Box<T> {\n    val: T\n    fn pair<U: Match<T>>(self, u: U) -> U { u }\n}\n\
+        fn id<T>(x: T) -> T { x }\n\
+        fn main() {\n\
+            let a = []\n\
+            let b = Box(val: a[0])\n\
+            let _p = b.pair<i64>(missing)\n\
+            let mut x = []\n\
+            let _n = id(id(None))\n\
+            let _m: i64 = id(x[0])\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::CannotInfer, (11, 9)),
+            (Code::BindingNotFound, (12, 22)),
+            (Code::CannotInfer, (14, 10)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn mut_conflicts_generic_none_alias_ambiguous_open_methods_and_loop_edges_should_report() {
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "mut arg use conflict, chain mut hole, generic alias None, open method count and broken extend, non-enum alias, open bound args, any optional compare, break outside loop, and untyped loop break",
+        "type GenOpt<T> = T?\n\
+        type IntA = i64\n\
+        interface Match<U> {\n    fn ok(self, u: U) -> bool\n}\n\
+        interface A {\n    fn ping(self) -> i64\n}\n\
+        interface B {\n    fn ping(self) -> i64\n}\n\
+        class Hold {\n    mut x: i64\n}\n\
+        struct Box<T> {\n    val: T\n    fn pair<U: Match<T>>(self, u: U) -> U { u }\n}\n\
+        struct Both<T> {\n    val: T\n}\n\
+        extend<T> Both<T>: A {\n    fn ping(self) -> i64 { 1 }\n}\n\
+        extend<T> Both<T>: B {\n    fn ping(self) -> i64 { 2 }\n}\n\
+        struct Brk<T> {\n    val: T\n}\n\
+        extend<T> Brk<T>: Missing {\n    fn ping(self) -> i64 { 1 }\n}\n\
+        extend<T> Brk<T>: A {\n    fn ping(self) -> i64 { 1 }\n}\n\
+        fn take_str_mut(mut s: string) { let _ = s }\n\
+        fn mut_pair<T, U>(mut a: T, b: U) -> U { b }\n\
+        fn id<T>(x: T) -> T { x }\n\
+        fn main() {\n\
+            let mut a = []\n\
+            a.push(1)\n\
+            take_str_mut(mut a[0])\n\
+            let opt: Hold? = Some(Hold(x: 1))\n\
+            let _mp = mut_pair(mut opt?.x, missing)\n\
+            let _gn = GenOpt.None\n\
+            let _ie = IntA.Foo\n\
+            let mut oa = []\n\
+            let b = Box(val: oa[0])\n\
+            let _wc = b.pair<i64>()\n\
+            oa.push(1)\n\
+            let _amb = Both(val: 1).ping()\n\
+            let mut ob = []\n\
+            let _brk = Brk(val: ob[0]).ping()\n\
+            ob.push(1)\n\
+            let _rn = id([id(None)])\n\
+            let _arr_rn = [id(None), 1]\n\
+            let _blk = { id(None) }\n\
+            let disp: any Display = 1\n\
+            let oi: i64? = Some(1)\n\
+            let _cmp_any = disp == oi\n\
+            let _lp = loop {\n                break missing\n            }\n\
+            break 1\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::UnknownType, (31, 19)),
+            (Code::Mismatch, (43, 18)),
+            (Code::MutArgumentType, (45, 24)),
+            (Code::BindingNotFound, (45, 32)),
+            (Code::CannotInfer, (46, 11)),
+            (Code::NoMember, (47, 16)),
+            (Code::ArgumentCount, (50, 11)),
+            (Code::Ambiguous, (52, 25)),
+            (Code::CannotInfer, (56, 11)),
+            (Code::CannotInfer, (58, 14)),
+            (Code::CannotCompare, (61, 16)),
+            (Code::BindingNotFound, (63, 23)),
+            (Code::JumpOutsideLoop, (65, 1)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn member_display_fallbacks_duplicate_conformances_and_range_end_help_should_report() {
+    let valid = "interface Tag {\n    fn tag(self) -> i64\n}\n\
+        struct Box<T> {\n    val: T\n}\n\
+        extend<T: Tag> Box<T> {\n    fn to_string(self) -> string { \"box\" }\n}\n\
+        fn main() {\n\
+            let b: Box<i64> = Box(val: 1)\n\
+            let _s = b.to_string()\n\
+        }\n";
+    let (res, diags) = checked(valid);
+    assert!(res.is_some(), "expected clean check, got {diags:?}");
+
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "masked to_string with arg or type arg, to_string field shadowing, duplicate conformance method, inclusive range writes, and multiline trailing comment span",
+        "interface Tag {\n    fn tag(self) -> i64\n}\n\
+        interface Dup {\n    fn ping(self) -> i64\n}\n\
+        interface Fmt {\n    fn to_string<U>(self) -> string\n}\n\
+        struct Box<T> {\n    val: T\n}\n\
+        extend<T: Tag> Box<T> {\n    fn to_string(self) -> string { \"box\" }\n}\n\
+        struct GenBox<T> {\n    val: T\n}\n\
+        extend<T: Tag> GenBox<T>: Fmt {\n    fn to_string<U>(self) -> string { \"g\" }\n}\n\
+        struct Fielded {\n    to_string: i64\n}\n\
+        struct Two {}\n\
+        extend Two: Dup {\n    fn ping(self) -> i64 { 1 }\n}\n\
+        extend Two: Dup {\n    fn ping(self) -> i64 { 2 }\n}\n\
+        fn main() {\n\
+            let b: Box<i64> = Box(val: 1)\n\
+            let _a = b.to_string(\",\")\n\
+            let gb: GenBox<i64> = GenBox(val: 1)\n\
+            let _t = gb.to_string<i64>()\n\
+            let f = Fielded(to_string: 1)\n\
+            let _fs = f.to_string()\n\
+            let _dup = Two().ping()\n\
+            let mut s = \"abcd\"\n\
+            let n = 2\n\
+            s[0..=1] = \"x\"\n\
+            s[0..=9223372036854775807] = \"x\"\n\
+            s[0..=n] = \"x\"\n\
+            s[0..=n + 1] = \"x\"\n\
+            s[0..n\n// tail\n] = \"x\"\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::ConformsTwice, (29, 13)),
+            (Code::NotConform, (34, 10)),
+            (Code::NotConform, (36, 10)),
+            (Code::FieldNotMethod, (38, 13)),
+            (Code::AssignToExpression, (42, 1)),
+            (Code::AssignToExpression, (43, 1)),
+            (Code::AssignToExpression, (44, 1)),
+            (Code::AssignToExpression, (45, 1)),
+            (Code::AssignToExpression, (46, 1)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn pattern_loops_enums_and_operators_should_handle_open_unmatchable_and_label_reuse_cases() {
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "open unmatchable scrutinee with never arm, empty match on poisoned scrutinee, reused and unused labels on while and for, generic struct holds class and poison in while, mut enum args, non-number arithmetic with missing operand, and optional lifting failures",
+        "class Obj {\n    v: i64\n}\n\
+        struct Bad {\n    x: UnknownType\n}\n\
+        struct Hold<T> {\n    item: T\n    n: i64\n}\n\
+        enum Pos {\n    P(i64)\n}\n\
+        enum Lab {\n    L(a: i64)\n}\n\
+        fn take_opt_arr<T>(a: T, b: T?) -> T { a }\n\
+        fn unit_fn() {}\n\
+        fn make_bad() -> Hold<Bad> { panic(\"x\") }\n\
+        fn main() {\n\
+            let a = []\n\
+            match a {\n                _ => return\n            }\n\
+            match missing {}\n\
+            outer: while true {\n                outer: while true {\n                    break\n                }\n                break\n            }\n\
+            unused_w: while false {}\n\
+            outer_f: for i in 0..1 {\n                outer_f: for j in 0..1 {\n                    break\n                }\n            }\n\
+            unused_f: for k in 0..1 {}\n\
+            let h1 = Hold(item: Obj(v: 1), n: 1)\n\
+            while h1.n > 0 {\n                break\n            }\n\
+            let h2 = make_bad()\n\
+            while h2.n > 0 {\n                break\n            }\n\
+            let mut m = 1\n\
+            let _p = Pos.P(mut m)\n\
+            let _l = Lab.L(a: mut m)\n\
+            let _arith = missing + Obj(v: 1)\n\
+            let c = true\n\
+            let mut oa = []\n\
+            let _lift1 = take_opt_arr(1, oa)\n\
+            let _lift2 = take_opt_arr(1, if c { unit_fn() })\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::UnknownType, (5, 8)),
+            (Code::CannotInfer, (21, 9)),
+            (Code::CannotMatch, (22, 7)),
+            (Code::BindingNotFound, (25, 7)),
+            (Code::LabelReused, (27, 17)),
+            (Code::LabelReused, (34, 17)),
+            (Code::MutMarkerNotMut, (48, 16)),
+            (Code::MutMarkerNotMut, (49, 19)),
+            (Code::BindingNotFound, (50, 14)),
+            (Code::CannotInfer, (52, 14)),
+            (Code::Mismatch, (53, 14)),
+            (Code::NoValue, (54, 30)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn deferred_formats_blocks_joins_patterns_interfaces_and_calls_should_cover_edge_cases() {
+    let valid = "interface B {\n    type Out\n}\n\
+        interface A<T: B> {\n    type Item: B\n}\n\
+        fn fmt_param<T: Display>(v: T) {\n\
+            let mut a = []\n\
+            let _s = \"{a[0]:10}\"\n\
+            a.push(v)\n\
+        }\n\
+        fn main() {\n\
+            let mut a = []\n\
+            let _s1 = \"{a:10} {a:<10} {a:#}\"\n\
+            a.push(1)\n\
+            let mut nums = []\n\
+            let _s2 = \"{nums[0]:10} {nums[0]:#}\"\n\
+            nums.push(u8(1))\n\
+            let mut floats = []\n\
+            let _s3 = \"{floats[0]:.2}\"\n\
+            floats.push(1.5)\n\
+            fmt_param(1)\n\
+        }\n";
+    let (res, diags) = checked(valid);
+    assert!(res.is_some(), "expected clean check, got {diags:?}");
+
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "mutual interface bounds, block kept None in add, open wrap ord, never leaf in required join, non-open any join, literal mismatch in if let, same-line unreachable arm, wide assoc interface, fill_holes with open target, bool conversion call, generic alias conversion, and deferred precision on u8",
+        "interface I {\n    fn f(self) -> i64\n}\n\
+        interface Sub: Missing {}\n\
+        interface C<U: D<U>> {\n    type X: D<U>\n}\n\
+        interface D<V: C<V>> {\n    type Y\n}\n\
+        type Num<T> = i64\n\
+        struct Wrap<T> {\n    x: T\n}\n\
+        class Two<A, B> {\n    a: A\n    b: B\n}\n\
+        fn use_assoc<T: Sub>(x: T.Foo) {}\n\
+        fn mk_two<A, B>(a: A) -> Two<A, B> { panic(\"x\") }\n\
+        fn main() {\n\
+            let _k = { None } + 1\n\
+            let a = []\n\
+            let w = Wrap(x: a[0])\n\
+            let _ord = w < w\n\
+            let c = true\n\
+            let d = false\n\
+            let _s: string = if c { if d { return } else { 1 } } else { 2 }\n\
+            let _a: any I = if c { [1] } else { [2] }\n\
+            let n = 1\n\
+            if let \"a\" = n {}\n\
+            let _m = match n { _ => 1; 2 => 3 }\n\
+            let mut oa = []\n\
+            let _fh = [mk_two(1), oa[0]]\n\
+            let _bc = bool(1)\n\
+            let _ga = Num(1)\n\
+            let mut ints = []\n\
+            let _pz = \"{ints[0]:.2}\"\n\
+            ints.push(u8(1))\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::UnknownType, (4, 16)),
+            (Code::NotConform, (5, 18)),
+            (Code::NotConform, (6, 15)),
+            (Code::NotConform, (8, 18)),
+            (Code::Mismatch, (22, 12)),
+            (Code::CannotInfer, (25, 12)),
+            (Code::Mismatch, (28, 18)),
+            (Code::NotConform, (29, 17)),
+            (Code::UnwrapNeedsOptional, (31, 14)),
+            (Code::CannotInfer, (34, 12)),
+            (Code::TypeAsValue, (35, 11)),
+            (Code::AlreadyConverted, (36, 15)),
+            (Code::PrecisionNeedsF64, (38, 20)),
+        ],
+    )];
+    error_rows(&rows);
+}
+
+#[test]
+fn prelude_call_broken_display_multiline_write_dbg_empty_enum_and_holds_fold_should_report() {
+    let (_, prelude_diags) =
+        checked_with(PRELUDE_SOURCE, "fn main() {\n    let _ = sum([1, 2])\n}\n");
+    assert_eq!(
+        prelude_diags
+            .iter()
+            .map(Diagnostic::code)
+            .collect::<Vec<_>>(),
+        vec![Code::MethodAsFunction]
+    );
+
+    let rows: Vec<ErrorRow<'_>> = vec![(
+        "builtin type args on len, broken extend to_string, multiline optional struct write, neg None, zero-arg dbg, empty enum mut arg, two-param struct holds fold, wrapped array write mismatch, non-convertible any join, and self mut arg on wrong-arity call",
+        "class Obj {\n    v: i64\n}\n\
+        struct Bad {\n    x: UnknownType\n}\n\
+        struct Pair<A, B> {\n    a: A\n    b: B\n    n: i64\n}\n\
+        interface PairArg<T> {\n    fn pair(self, p: Pair<T, T>) -> i64\n}\n\
+        struct Broken {}\n\
+        extend Broken: Missing {}\n\
+        struct Count {\n    x: i64\n    fn inc(mut self) { self.x += 1 }\n    fn call_wrong(mut self) { take_two(self) }\n}\n\
+        enum Empty {\n    E\n}\n\
+        fn id<T>(x: T) -> T { x }\n\
+        fn unit_fn() {}\n\
+        fn take_two(mut a: Count, b: i64) { let _ = a\n let _ = b }\n\
+        fn make_bad_pair() -> Pair<Bad, i64> { panic(\"x\") }\n\
+        fn use_pair_arg(p: any PairArg<i64>) { let _ = p }\n\
+        fn main() {\n\
+            let a = [1]\n\
+            let _l = a.len<i64, i64>()\n\
+            let _bt = Broken().to_string()\n\
+            let mut oc: Count? = Some(Count(x: 1))\n\
+            (\n                oc\n            ).inc()\n\
+            let _neg = -id(None)\n\
+            let _d1: i64 = dbg()\n\
+            let _d2: i64 = dbg(unit_fn())\n\
+            let mut m = 1\n\
+            let _em = Empty.E(mut m)\n\
+            let p1 = Pair(a: Obj(v: 1), b: 2, n: 1)\n\
+            while p1.n > 0 {}\n\
+            let p2 = make_bad_pair()\n\
+            while p2.n > 0 {}\n\
+            let mut opt_arr: [i64]? = None\n\
+            opt_arr = [1, \"x\"]\n\
+            let c = true\n\
+            let _a1: any Display = if c { unit_fn() } else { 1 }\n\
+            let _a2: any Display = if c { Some(1) } else { 1 }\n\
+            let _a3: any Display = return\n\
+        }\n"
+        .to_string(),
+        vec![
+            (Code::UnknownType, (5, 8)),
+            (Code::UnknownType, (16, 16)),
+            (Code::ArgumentCount, (20, 31)),
+            (Code::TypeArguments, (33, 15)),
+            (Code::MayBeNone, (36, 1)),
+            (Code::CannotInfer, (39, 13)),
+            (Code::PrintArgument, (40, 16)),
+            (Code::NoValue, (41, 16)),
+            (Code::VariantForm, (43, 18)),
+            (Code::MutMarkerNotMut, (43, 19)),
+            (Code::Mismatch, (49, 15)),
+            (Code::NoValue, (51, 31)),
+            (Code::Mismatch, (52, 36)),
+            (Code::NoValue, (53, 24)),
+        ],
+    )];
+    error_rows(&rows);
+}

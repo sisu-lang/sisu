@@ -2697,33 +2697,15 @@ impl Table {
                     slot: None,
                 });
             }
-            (TypeKind::Class(from, ours), TypeKind::Class(to, theirs)) if from == to => {
+            (
+                TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..),
+                _,
+            ) if let (Some((from, ours)), Some((to, theirs))) = (nominal(left), nominal(right))
+                && from == to =>
+            {
                 let local = self.conflict_pair(raw_left, raw_right, left, right);
                 let next = self.pick_conflict(outer, local);
-                if !pair_args(&mut state.work, ours, theirs, next) {
-                    return Err(next);
-                }
-            }
-            (TypeKind::Struct(from, ours), TypeKind::Struct(to, theirs)) if from == to => {
-                let local = self.conflict_pair(raw_left, raw_right, left, right);
-                let next = self.pick_conflict(outer, local);
-                if !pair_args(&mut state.work, ours, theirs, next) {
-                    return Err(next);
-                }
-            }
-            (TypeKind::Enum(from, ours), TypeKind::Enum(to, theirs)) if from == to => {
-                let local = self.conflict_pair(raw_left, raw_right, left, right);
-                let next = self.pick_conflict(outer, local);
-                if !pair_args(&mut state.work, ours, theirs, next) {
-                    return Err(next);
-                }
-            }
-            (TypeKind::Any(from, ours), TypeKind::Any(to, theirs)) if from == to => {
-                let local = self.conflict_pair(raw_left, raw_right, left, right);
-                let next = self.pick_conflict(outer, local);
-                if !pair_args(&mut state.work, ours, theirs, next) {
-                    return Err(next);
-                }
+                pair_args(&mut state.work, ours, theirs, next);
             }
             _ => {
                 let local = self.conflict_pair(raw_left, raw_right, left, right);
@@ -3039,11 +3021,7 @@ impl Table {
         };
         let root = id.0;
         let known = self.sets.root(root);
-        if known.bound.is_some()
-            || known.kind != Kind::Integer
-            || !known.of_local
-            || self.root_first_use(root).is_some()
-        {
+        if known.kind != Kind::Integer || !known.of_local || self.root_first_use(root).is_some() {
             return None;
         }
         known.earliest_literal
@@ -3129,22 +3107,12 @@ impl Table {
             TypeKind::Optional(inner) => {
                 Type::optional(self.substitute_root_in(inner, replace, with, memo))
             }
-            TypeKind::Class(id, args) => Type::intern(TypeKind::Class(
-                id,
-                self.substitute_args(args, replace, with, memo),
-            )),
-            TypeKind::Struct(id, args) => Type::intern(TypeKind::Struct(
-                id,
-                self.substitute_args(args, replace, with, memo),
-            )),
-            TypeKind::Enum(id, args) => Type::intern(TypeKind::Enum(
-                id,
-                self.substitute_args(args, replace, with, memo),
-            )),
-            TypeKind::Any(id, args) => Type::intern(TypeKind::Any(
-                id,
-                self.substitute_args(args, replace, with, memo),
-            )),
+            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                let Some((head, args)) = nominal(ty) else {
+                    unreachable!("nominal should match Class, Struct, Enum, and Any");
+                };
+                intern_nominal(head, self.substitute_args(args, replace, with, memo))
+            }
             TypeKind::Assoc(base, iface, args, k) => Type::intern(TypeKind::Assoc(
                 self.substitute_root_in(base, replace, with, memo),
                 iface,
@@ -3320,22 +3288,18 @@ impl Table {
                     TypeKind::Optional(b) => self.find_mismatch_var_in(a, b, seen),
                     _ => None,
                 },
-                TypeKind::Class(x, xs) => match raw_b.kind() {
-                    TypeKind::Class(y, ys) if x == y => self.find_mismatch_args(xs, ys, seen),
-                    _ => None,
-                },
-                TypeKind::Struct(x, xs) => match raw_b.kind() {
-                    TypeKind::Struct(y, ys) if x == y => self.find_mismatch_args(xs, ys, seen),
-                    _ => None,
-                },
-                TypeKind::Enum(x, xs) => match raw_b.kind() {
-                    TypeKind::Enum(y, ys) if x == y => self.find_mismatch_args(xs, ys, seen),
-                    _ => None,
-                },
-                TypeKind::Any(x, xs) => match raw_b.kind() {
-                    TypeKind::Any(y, ys) if x == y => self.find_mismatch_args(xs, ys, seen),
-                    _ => None,
-                },
+                TypeKind::Class(..)
+                | TypeKind::Struct(..)
+                | TypeKind::Enum(..)
+                | TypeKind::Any(..) => {
+                    if let (Some((x, xs)), Some((y, ys))) = (nominal(raw_a), nominal(raw_b))
+                        && x == y
+                    {
+                        self.find_mismatch_args(xs, ys, seen)
+                    } else {
+                        None
+                    }
+                }
                 TypeKind::Assoc(base_a, iface_a, args_a, k_a) => match raw_b.kind() {
                     TypeKind::Assoc(base_b, iface_b, args_b, k_b)
                         if iface_a == iface_b && k_a == k_b =>
@@ -3446,22 +3410,15 @@ impl Table {
                 TypeKind::Optional(b_in) => self.find_occurs_var_in(a_in, b_in, seen),
                 _ => None,
             },
-            TypeKind::Class(x, xs) => match b.kind() {
-                TypeKind::Class(y, ys) if x == y => self.find_occurs_args(xs, ys, seen),
-                _ => None,
-            },
-            TypeKind::Struct(x, xs) => match b.kind() {
-                TypeKind::Struct(y, ys) if x == y => self.find_occurs_args(xs, ys, seen),
-                _ => None,
-            },
-            TypeKind::Enum(x, xs) => match b.kind() {
-                TypeKind::Enum(y, ys) if x == y => self.find_occurs_args(xs, ys, seen),
-                _ => None,
-            },
-            TypeKind::Any(x, xs) => match b.kind() {
-                TypeKind::Any(y, ys) if x == y => self.find_occurs_args(xs, ys, seen),
-                _ => None,
-            },
+            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                if let (Some((x, xs)), Some((y, ys))) = (nominal(a), nominal(b))
+                    && x == y
+                {
+                    self.find_occurs_args(xs, ys, seen)
+                } else {
+                    None
+                }
+            }
             TypeKind::Assoc(base_a, iface_a, args_a, k_a) => match b.kind() {
                 TypeKind::Assoc(base_b, iface_b, args_b, k_b)
                     if iface_a == iface_b && k_a == k_b =>
@@ -3593,14 +3550,19 @@ struct UnifyState {
     met: FxHashSet<(Type, Type)>,
 }
 
-/// Queues the pairs of the arguments `ours` and `theirs`; `false` when they differ in length.
+/// Queues the pairs of the arguments `ours` and `theirs`, which share one nominal type.
 fn pair_args(
     work: &mut Vec<WorkItem>,
     ours: TypeArgs,
     theirs: TypeArgs,
     outer: Option<ConflictHint>,
-) -> bool {
+) {
     let (ours, theirs) = (ours.get(), theirs.get());
+    debug_assert_eq!(
+        ours.len(),
+        theirs.len(),
+        "two uses of one nominal type should have the same number of type arguments"
+    );
     work.extend(
         ours.iter()
             .copied()
@@ -3610,7 +3572,6 @@ fn pair_args(
                 slot: None,
             }),
     );
-    ours.len() == theirs.len()
 }
 
 /// What a walk over types calls for each type that it visits.
@@ -9292,6 +9253,556 @@ mod tests {
         assert!(
             s1024 <= 35 * s32,
             "32x larger work list took {s1024} steps vs {s32}, over 35x"
+        );
+    }
+
+    #[test]
+    fn clash_helpers_should_handle_associated_types_arrays_and_nominal_mismatches() {
+        let mut table = Table::default();
+        let hole = Type::intern(TypeKind::Param(Symbol::intern("?"), 99));
+        let v = table.fresh(Kind::Any, at(1));
+        let iface0 = tir::InterfaceId(0);
+        let iface1 = tir::InterfaceId(1);
+        let assoc_opt = Type::intern(TypeKind::Assoc(
+            Type::optional(v),
+            iface0,
+            TypeArgs::intern(&[Type::optional(Type::I64)]),
+            0,
+        ));
+        let assoc_stripped = Type::intern(TypeKind::Assoc(
+            hole,
+            iface0,
+            TypeArgs::intern(&[Type::I64]),
+            0,
+        ));
+        let mut strip_memo = FxHashMap::default();
+        assert_eq!(
+            strip_optionals(assoc_opt, Some(hole), &mut strip_memo),
+            assoc_stripped
+        );
+
+        let mut mask_memo = FxHashMap::default();
+        assert_eq!(
+            open_infer_mask(assoc_opt, hole, &mut mask_memo),
+            Type::intern(TypeKind::Assoc(
+                hole,
+                iface0,
+                TypeArgs::intern(&[Type::UNIT]),
+                0,
+            ))
+        );
+
+        let mut fill_memo = FxHashMap::default();
+        let assoc_same = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            iface0,
+            TypeArgs::intern(&[Type::I64]),
+            0,
+        ));
+        let assoc_other_iface = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            iface1,
+            TypeArgs::intern(&[Type::I64]),
+            0,
+        ));
+        let assoc_other_index = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            iface0,
+            TypeArgs::intern(&[Type::I64]),
+            1,
+        ));
+        assert!(can_fill_clash(
+            &table,
+            assoc_opt,
+            assoc_same,
+            hole,
+            &mut fill_memo
+        ));
+        assert!(!can_fill_clash(
+            &table,
+            assoc_opt,
+            assoc_other_iface,
+            hole,
+            &mut fill_memo
+        ));
+        assert!(!can_fill_clash(
+            &table,
+            assoc_opt,
+            assoc_other_index,
+            hole,
+            &mut fill_memo
+        ));
+        assert!(!can_fill_clash(
+            &table,
+            assoc_opt,
+            Type::I64,
+            hole,
+            &mut fill_memo
+        ));
+        assert!(!can_fill_clash(
+            &table,
+            Type::array(Type::I64),
+            Type::I64,
+            hole,
+            &mut fill_memo
+        ));
+        let c0 = Type::intern(TypeKind::Class(tir::ClassId(0), TypeArgs::NONE));
+        let c1 = Type::intern(TypeKind::Class(tir::ClassId(1), TypeArgs::NONE));
+        assert!(!can_fill_clash(&table, c0, c1, hole, &mut fill_memo));
+    }
+
+    #[test]
+    fn occurs_and_mismatch_walks_should_recurse_through_associated_and_nominal_types() {
+        let mut table = Table::default();
+        let v = table.fresh(Kind::Any, at(1));
+        let v_root = match v.kind() {
+            TypeKind::Infer(id) => id.0,
+            _ => unreachable!("fresh should return an infer variable"),
+        };
+        let iface0 = tir::InterfaceId(0);
+        let iface1 = tir::InterfaceId(1);
+        let assoc_a = Type::intern(TypeKind::Assoc(
+            v,
+            iface0,
+            TypeArgs::intern(&[Type::I64]),
+            0,
+        ));
+        let assoc_b = Type::intern(TypeKind::Assoc(
+            Type::array(v),
+            iface0,
+            TypeArgs::intern(&[Type::I64]),
+            0,
+        ));
+        let assoc_arg_a = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            iface0,
+            TypeArgs::intern(&[v]),
+            0,
+        ));
+        let assoc_arg_b = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            iface0,
+            TypeArgs::intern(&[Type::array(v)]),
+            0,
+        ));
+        let assoc_other = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            iface1,
+            TypeArgs::intern(&[Type::I64]),
+            0,
+        ));
+        assert_eq!(table.find_occurs_var(assoc_a, assoc_b), Some(v_root));
+        assert_eq!(
+            table.find_occurs_var(assoc_arg_a, assoc_arg_b),
+            Some(v_root)
+        );
+        assert_eq!(table.find_occurs_var(assoc_a, assoc_other), None);
+        assert_eq!(table.find_occurs_var(assoc_a, Type::I64), None);
+
+        let any_a = Type::intern(TypeKind::Any(iface0, TypeArgs::intern(&[v])));
+        let any_b = Type::intern(TypeKind::Any(iface0, TypeArgs::intern(&[Type::array(v)])));
+        let any_other = Type::intern(TypeKind::Any(iface1, TypeArgs::intern(&[Type::I64])));
+        assert_eq!(table.find_occurs_var(any_a, any_b), Some(v_root));
+        assert_eq!(table.find_occurs_var(any_a, any_other), None);
+
+        let replaced = table.substitute_root(assoc_a, v_root, Type::STRING);
+        assert_eq!(
+            replaced,
+            Type::intern(TypeKind::Assoc(
+                Type::STRING,
+                iface0,
+                TypeArgs::intern(&[Type::I64]),
+                0,
+            ))
+        );
+        let param = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        assert_eq!(table.substitute_root(param, v_root, Type::STRING), param);
+        assert_eq!(table.default_open_as(Type::I64, Type::I64), Type::I64);
+    }
+
+    #[test]
+    fn table_queries_should_handle_concrete_poisoned_and_snapshot_states() {
+        let mut table = Table::default();
+        assert!(!table.closed_int(Type::I64));
+        assert_eq!(table.first_use_of(Type::I64), None);
+        assert_eq!(table.local_settled_uses(Type::I64), []);
+        assert_eq!(table.non_local_open_roots(Type::I64), Vec::<u32>::new());
+        assert!(!table.reported_open_non_local(Type::I64));
+        table.mark_reported(Type::I64);
+
+        let v = table.fresh(Kind::Any, at(1));
+        let int_v = table.fresh(Kind::Int, at(2));
+        let int_closed = table.fresh(Kind::Integer, at(3));
+        assert!(!table.closed_int(v));
+        assert!(table.closed_int(int_closed));
+        assert_eq!(table.closed_int_literal(int_v), None);
+        assert_eq!(table.closed_int_literal(int_closed), None);
+
+        table.mark_reported(v);
+        table.mark_reported(v);
+        table.mark_reported(int_v);
+        assert!(table.reported_open(v));
+        assert_ne!(table.non_local_open_roots(v), Vec::<u32>::new());
+        assert_eq!(table.unsettled_non_local_roots(v), Vec::<u32>::new());
+
+        let p = table.fresh(Kind::Any, at(4));
+        table.poison(p);
+        assert!(table.reported_open_non_local(p));
+
+        // Reversed occurs check (variable on right) and `Kind::Int` non-occurs.
+        let r = table.fresh(Kind::Any, at(5));
+        let r_root = match r.kind() {
+            TypeKind::Infer(id) => id.0,
+            _ => unreachable!("fresh should return an infer variable"),
+        };
+        assert_eq!(table.find_occurs_var(Type::array(r), r), Some(r_root));
+        assert_eq!(table.find_occurs_var(int_v, Type::array(int_v)), None);
+        assert_eq!(table.find_occurs_var(Type::array(int_v), int_v), None);
+        assert_eq!(table.find_occurs_var(Type::I64, Type::STRING), None);
+
+        // Associated type with same interface and different index does not match.
+        let iface0 = tir::InterfaceId(0);
+        let a0 = Type::intern(TypeKind::Assoc(r, iface0, TypeArgs::NONE, 0));
+        let a1 = Type::intern(TypeKind::Assoc(Type::array(r), iface0, TypeArgs::NONE, 1));
+        assert_eq!(table.find_occurs_var(a0, a1), None);
+        assert_eq!(table.find_mismatch_var(a0, a1), None);
+
+        // Pending owners flush keeps earliest declaration and works while a snapshot is open.
+        let shared = table.fresh(Kind::Any, at(10));
+        let late = LocalOwner {
+            name: Symbol::intern("late"),
+            ty: shared,
+            decl: at(20),
+        };
+        let early = LocalOwner {
+            name: Symbol::intern("early"),
+            ty: shared,
+            decl: at(10),
+        };
+        table.mark_local_in(shared, Some(late), None);
+        let snap = table.snapshot();
+        table.mark_local_in(shared, Some(early), None);
+        assert_eq!(
+            table.first_open_any_owner(shared).map(|(_, owner)| owner),
+            Some(early)
+        );
+        table.rollback(snap);
+
+        // `settle` is idempotent on repeat calls at the same span.
+        table.settle(at(30));
+        table.settle(at(30));
+        assert!(table.settled(at(30)));
+    }
+
+    #[test]
+    fn table_rollback_wake_and_write_back_should_handle_held_obligations_and_poisoned_misfits() {
+        let mut table = Table::default();
+        let v1 = table.fresh(Kind::Any, at(1));
+        let v2 = table.fresh(Kind::Any, at(2));
+        let int_v = table.fresh(Kind::Integer, at(3));
+
+        // Rollback removes a held argument recorded inside the snapshot.
+        let snap = table.snapshot();
+        let ok_expr = tir::Expr::new(ExprKind::Int(1), Type::I64, at(4));
+        table.hold(at(4), v1, Ok(ok_expr));
+        assert!(!table.held_empty());
+        table.rollback(snap);
+        assert!(table.held_empty());
+
+        // `open_literal_hint` reads tracked literal origins on bare infer variables, and
+        // `closed_int_literal` returns `None` once bound.
+        assert_eq!(table.open_literal_hint(v1), None);
+        let arr_lit = table.fresh_literal(Literal::EmptyArray, at(5));
+        let none_lit = table.fresh_literal(Literal::None, at(6));
+        assert_eq!(table.open_literal_hint(arr_lit), Some(Literal::EmptyArray));
+        assert_eq!(table.open_literal_hint(none_lit), Some(Literal::None));
+        assert!(table.unify(int_v, Type::I64).is_some());
+        assert_eq!(table.closed_int_literal(int_v), None);
+
+        // `unify` defers an open `Assoc` on the right when binding hits an occurs check, then fails
+        // once the deferred pair cannot make progress.
+        let iface = tir::InterfaceId(0);
+        let right_assoc = Type::intern(TypeKind::Assoc(v2, iface, TypeArgs::NONE, 0));
+        assert!(table.unify(v2, right_assoc).is_none());
+
+        // `wake` skips obligations that already moved to another variable or finished.
+        let wake_snap = table.snapshot();
+        let w1 = table.fresh(Kind::Any, at(10));
+        let w2 = table.fresh(Kind::Any, at(11));
+        let pair_ty = Type::intern(TypeKind::Struct(
+            tir::StructId(0),
+            TypeArgs::intern(&[w1, w2]),
+        ));
+        table.obligation(pair_ty, ObligationId(0));
+        // Binding `w1` moves the obligation to `w2`, leaving a stale slot on `w1`.
+        assert!(table.unify(w1, Type::I64).is_some());
+        // Binding `w2` finishes the obligation.
+        assert!(table.unify(w2, Type::I64).is_some());
+        assert_ne!(table.ready_since(wake_snap), []);
+
+        // `WriteBack` walks both `Ok(expr)` and `Err(Poisoned)` with `ty` and `found` misfit.
+        let a = table.fresh(Kind::Any, at(20));
+        let b = table.fresh(Kind::Any, at(21));
+        assert!(table.unify(a, Type::I64).is_some());
+        assert!(table.unify(b, Type::STRING).is_some());
+        let mut ok_res: Checked = Ok(tir::Expr::new(ExprKind::Int(1), a, at(22)));
+        let mut roots = 0;
+        ok_res.each_root_mut(&mut |_| roots += 1);
+        assert_eq!(roots, 1);
+        let mut types_seen = 0;
+        ok_res.each_type_mut(&mut |_| types_seen += 1);
+        assert_eq!(types_seen, 1);
+        drop(ok_res.write_back_all(&mut table));
+
+        let mut reports = super::super::reports::Diagnostics::default();
+        let reported = reports.error(DiagnosticKind::ArithmeticOnChar { at: at(23) });
+        let mut err_res: Checked = Err(Poisoned {
+            found: Some(super::super::Misfit { ty: b, entry: 0 }),
+            ..Poisoned::typed(a, reported)
+        });
+        err_res.each_root_mut(&mut |_| roots += 1);
+        assert_eq!(roots, 1);
+        let mut err_types = 0;
+        err_res.each_type_mut(&mut |_| err_types += 1);
+        assert_eq!(err_types, 2);
+        drop(err_res.write_back_all(&mut table));
+        if let Err(p) = &err_res {
+            assert_eq!(p.ty, Some(Type::I64));
+            assert_eq!(p.found.as_ref().map(|m| m.ty), Some(Type::STRING));
+        }
+    }
+
+    #[test]
+    fn table_filters_occurs_and_write_back_edges_should_handle_all_states() {
+        let mut table = Table::default();
+        let any_v = table.fresh(Kind::Any, at(1));
+        let int_v = table.fresh(Kind::Int, at(2));
+        let poisoned_v = table.fresh(Kind::Any, at(3));
+        let reported_v = table.fresh(Kind::Any, at(4));
+        let local_v = table.fresh(Kind::Any, at(5));
+        table.poison(poisoned_v);
+        table.mark_reported(reported_v);
+        table.mark_local_in(
+            local_v,
+            Some(LocalOwner {
+                name: Symbol::intern("loc"),
+                ty: local_v,
+                decl: at(5),
+            }),
+            None,
+        );
+
+        // `unsettled_non_local_roots` filters out Int, poisoned, reported, and local variables.
+        let mixed = Type::intern(TypeKind::Struct(
+            tir::StructId(0),
+            TypeArgs::intern(&[any_v, int_v, poisoned_v, reported_v, local_v]),
+        ));
+        assert_eq!(table.unsettled_non_local_roots(mixed).len(), 1);
+        assert!(!table.reported_open_non_local(any_v));
+
+        // `first_open_any_owner` ignores Int and poisoned variables.
+        assert_eq!(table.first_open_any_owner(int_v), None);
+        assert_eq!(table.first_open_any_owner(poisoned_v), None);
+
+        // `local_settled_uses` deduplicates distinct variables sharing one unified root.
+        let dup_a = table.fresh(Kind::Any, at(6));
+        let dup_b = table.fresh(Kind::Any, at(7));
+        table.mark_local_in(
+            dup_a,
+            Some(LocalOwner {
+                name: Symbol::intern("dup"),
+                ty: dup_a,
+                decl: at(6),
+            }),
+            None,
+        );
+        assert!(table.unify(dup_a, dup_b).is_some());
+        assert!(table.unify_use(dup_a, Type::I64, at(8)).is_ok());
+        let dup_pair = Type::intern(TypeKind::Struct(
+            tir::StructId(1),
+            TypeArgs::intern(&[dup_a, dup_b]),
+        ));
+        assert_eq!(table.local_settled_uses(dup_pair).len(), 1);
+
+        // `find_occurs_var` returns `None` for identical types and for already-conflicted roots.
+        let conf_v = table.fresh(Kind::Any, at(8));
+        let conf_root = match conf_v.kind() {
+            TypeKind::Infer(id) => id.0,
+            _ => unreachable!("fresh should return an infer variable"),
+        };
+        assert_eq!(table.find_occurs_var(conf_v, conf_v), None);
+        table.set_conflict(conf_root, 0);
+        assert_eq!(table.find_occurs_var(conf_v, Type::array(conf_v)), None);
+        assert_eq!(table.find_occurs_var(Type::array(conf_v), conf_v), None);
+
+        // `find_mismatch_var` returns `None` for a local root with no first use or differing Assoc
+        // interfaces.
+        assert_eq!(table.find_mismatch_var(local_v, Type::STRING), None);
+        let a0 = Type::intern(TypeKind::Assoc(
+            any_v,
+            tir::InterfaceId(0),
+            TypeArgs::NONE,
+            0,
+        ));
+        let a1 = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            tir::InterfaceId(1),
+            TypeArgs::NONE,
+            0,
+        ));
+        assert_eq!(table.find_mismatch_var(a0, a1), None);
+
+        // `WriteBack::each_type_mut` handles `None` and untyped `Err(Poisoned)` without panicking.
+        let mut none_expr: Option<tir::Expr> = None;
+        let mut seen = 0;
+        none_expr.each_type_mut(&mut |_| seen += 1);
+        let mut reports = super::super::reports::Diagnostics::default();
+        let reported = reports.error(DiagnosticKind::ArithmeticOnChar { at: at(9) });
+        let mut untyped_err: Checked = Err(Poisoned::untyped(reported));
+        untyped_err.each_type_mut(&mut |_| seen += 1);
+        assert_eq!(seen, 0);
+    }
+
+    #[test]
+    fn table_clash_rollback_pending_owners_and_literal_edges_should_handle_all_states() {
+        let mut table = Table::default();
+        let int_v = table.fresh(Kind::Int, at(2));
+        // `can_fill_clash` handles mismatched Assoc bases and nominal-vs-primitive skeletons.
+        let hole = Type::intern(TypeKind::Param(
+            Symbol::intern("_"),
+            crate::types::HOLE_INDEX,
+        ));
+        let assoc_i = Type::intern(TypeKind::Assoc(
+            Type::I64,
+            tir::InterfaceId(0),
+            TypeArgs::NONE,
+            0,
+        ));
+        let assoc_s = Type::intern(TypeKind::Assoc(
+            Type::STRING,
+            tir::InterfaceId(0),
+            TypeArgs::NONE,
+            0,
+        ));
+        let mut memo = FxHashMap::default();
+        assert!(!can_fill_clash(&table, assoc_i, assoc_s, hole, &mut memo));
+        let nominal_s = Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::NONE));
+        assert!(!can_fill_clash(
+            &table,
+            nominal_s,
+            Type::I64,
+            hole,
+            &mut memo
+        ));
+
+        // `unify_use` with empty `Span::new(0, 0)` does not record a bound use.
+        let zero_v = table.fresh(Kind::Any, at(10));
+        assert!(table.unify_use(zero_v, Type::I64, Span::new(0, 0)).is_ok());
+
+        // Rollback of `Undo::Held` when the held entry was already dropped before rollback.
+        let held_snap = table.snapshot();
+        let held_v = table.fresh(Kind::Any, at(11));
+        table.hold(
+            at(11),
+            held_v,
+            Ok(tir::Expr::new(ExprKind::Int(1), Type::I64, at(11))),
+        );
+        drop(table.drop_held_ranges(std::slice::from_ref(&(0..1))));
+        table.rollback(held_snap);
+        assert!(table.held_empty());
+
+        // Pending owners flush picks the earlier declaration when both arrive under a snapshot.
+        let pend_v = table.fresh(Kind::Any, at(12));
+        let late_owner = LocalOwner {
+            name: Symbol::intern("late2"),
+            ty: pend_v,
+            decl: at(30),
+        };
+        let early_owner = LocalOwner {
+            name: Symbol::intern("early2"),
+            ty: pend_v,
+            decl: at(15),
+        };
+        let pend_snap = table.snapshot();
+        table.mark_local_in(pend_v, Some(late_owner), None);
+        table.mark_local_in(pend_v, Some(early_owner), None);
+        assert_eq!(
+            table.first_open_any_owner(pend_v).map(|(_, owner)| owner),
+            Some(early_owner)
+        );
+        table.rollback(pend_snap);
+
+        // `reported_open_non_local` returns false for a non-local `Kind::Int` (no `Any` roots).
+        assert!(!table.reported_open_non_local(int_v));
+
+        // `unify` with a closed `Assoc` on the right fails without deferring.
+        let closed_int = table.fresh(Kind::Int, at(13));
+        assert!(table.unify(closed_int, assoc_i).is_none());
+    }
+
+    #[test]
+    fn table_mismatch_conflict_preference_and_literal_order_should_handle_edge_cases() {
+        let mut table = Table::default();
+        // `find_mismatch_var` returns `None` when a bound local root has no recorded `first_use`.
+        let unbound_use_v = table.fresh(Kind::Any, at(14));
+        table.mark_local_in(
+            unbound_use_v,
+            Some(LocalOwner {
+                name: Symbol::intern("nou"),
+                ty: unbound_use_v,
+                decl: at(14),
+            }),
+            None,
+        );
+        assert!(table.unify(unbound_use_v, Type::I64).is_some());
+        assert_eq!(table.find_mismatch_var(unbound_use_v, Type::STRING), None);
+
+        // `find_occurs_var` short-circuits via `seen` on repeated non-occurring pairs.
+        let w = table.fresh(Kind::Any, at(15));
+        let rep_l = Type::intern(TypeKind::Struct(
+            tir::StructId(2),
+            TypeArgs::intern(&[w, w]),
+        ));
+        let rep_r = Type::intern(TypeKind::Struct(
+            tir::StructId(2),
+            TypeArgs::intern(&[Type::I64, Type::I64]),
+        ));
+        assert_eq!(table.find_occurs_var(rep_l, rep_r), None);
+
+        // `pick_conflict` prefers a local conflict over a non-local one when unifying a pair.
+        let nl_v = table.fresh(Kind::Any, at(16));
+        let loc_v = table.fresh(Kind::Any, at(17));
+        table.mark_local_in(
+            loc_v,
+            Some(LocalOwner {
+                name: Symbol::intern("pref"),
+                ty: loc_v,
+                decl: at(17),
+            }),
+            None,
+        );
+        assert!(table.unify(nl_v, Type::I64).is_some());
+        assert!(table.unify_use(loc_v, Type::I64, at(18)).is_ok());
+        let p_l = Type::intern(TypeKind::Struct(
+            tir::StructId(3),
+            TypeArgs::intern(&[nl_v, loc_v]),
+        ));
+        let p_r = Type::intern(TypeKind::Struct(
+            tir::StructId(3),
+            TypeArgs::intern(&[Type::STRING, Type::BOOL]),
+        ));
+        assert!(table.unify_use(p_l, p_r, at(19)).is_err());
+
+        // `Table::literal` keeps the earlier literal span when a later literal joins the same var.
+        let lit_mark = table.enter_close();
+        let lit_v = table.fresh(Kind::Int, at(20));
+        table.register_local(lit_v, Symbol::intern("lv"), at(20));
+        table.close_held(lit_mark);
+        table.literal(lit_v, literal(at(20), 1));
+        table.literal(lit_v, literal(at(30), 2));
+        assert_eq!(
+            table.closed_int_literal(lit_v).map(|c| c.span),
+            Some(at(20))
         );
     }
 }

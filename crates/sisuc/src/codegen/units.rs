@@ -1213,4 +1213,36 @@ fn main() {
         let here = thread::current().id();
         assert_eq!(results, (0..5).map(|unit| (unit, here)).collect::<Vec<_>>());
     }
+
+    #[test]
+    fn helper_methods_should_pin_only_eq_display_and_any_table_methods() {
+        let src = "interface Tag {\n    fn tag(self) -> i64\n}\n\
+            struct S {\n    v: i64\n}\n\
+            extend S: Tag {\n    fn tag(self) -> i64 { self.v }\n}\n\
+            extend S: Eq {\n    fn eq(self, other: S) -> bool { self.v == other.v }\n}\n\
+            extend S: Display {\n    fn to_string(self) -> string { \"s\" }\n}\n\
+            fn main() {\n    let s = S(v: 1)\n    print(s.tag())\n    print(s == s)\n    print(s)\n}\n";
+        let ast = parse_ok(src);
+        let (program, diagnostics) =
+            crate::check::check(&ast, &prelude_program(PRELUDE_SOURCE), src, &[]);
+        let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
+        let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
+        let pinned = helper_methods(&program, program.functions.len());
+        let eq_methods = program
+            .conformances
+            .iter()
+            .filter(|&(iface, _)| iface == program.lang.eq || iface == program.lang.display)
+            .flat_map(|(_, c)| c.methods.iter().copied())
+            .collect::<Vec<_>>();
+        let tag_methods = program
+            .conformances
+            .iter()
+            .filter(|&(iface, _)| iface != program.lang.eq && iface != program.lang.display)
+            .flat_map(|(_, c)| c.methods.iter().copied())
+            .collect::<Vec<_>>();
+        assert_eq!(eq_methods.len(), 2);
+        assert_eq!(tag_methods.len(), 1);
+        assert!(eq_methods.iter().all(|id| pinned[id.0]));
+        assert!(tag_methods.iter().all(|id| !pinned[id.0]));
+    }
 }
