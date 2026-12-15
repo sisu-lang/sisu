@@ -15,6 +15,9 @@ import unittest
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, override
+from unittest import mock
+
+import merge_pr as mp
 
 SCRIPT = Path(__file__).resolve().parent / "merge_pr.py"
 # A pre-commit hook runs these tests with GIT_DIR and the other GIT_ variables set to the outer repository.
@@ -320,6 +323,196 @@ class MergePr(unittest.TestCase):
             env=ENV,
         ).stdout
         self.assertIn("fix/x", branches)
+
+
+class TestSyncCodegraph(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        gh = self.bin / "gh"
+        gh.write_text(FAKE_GH, encoding="utf-8")
+        gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
+
+    def make_repo(self, name: str, *, with_origin: bool = False) -> tuple[Path, Path, str]:
+        repo = self.dir / f"{name}_repo"
+        tree = self.dir / f"{name}_tree"
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C"]
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True, env=ENV)
+        (repo / "a.txt").write_text("base\n", encoding="utf-8")
+        (repo / "b.txt").write_text("keep\n", encoding="utf-8")
+        subprocess.run([*git, str(repo), "add", "a.txt", "b.txt"], check=True, env=ENV)
+        subprocess.run([*git, str(repo), "commit", "-q", "-m", "one"], check=True, env=ENV)
+        if with_origin:
+            origin = self.dir / f"{name}_origin.git"
+            subprocess.run(
+                ["git", "clone", "--bare", "-q", str(repo), str(origin)], check=True, env=ENV
+            )
+            subprocess.run(
+                [*git, str(repo), "remote", "add", "origin", str(origin)], check=True, env=ENV
+            )
+            work = self.dir / f"{name}_push"
+            subprocess.run(["git", "clone", "-q", str(origin), str(work)], check=True, env=ENV)
+            (work / "a.txt").write_text("remote\n", encoding="utf-8")
+            subprocess.run(
+                [*git, str(work), "commit", "-q", "-am", "upstream"], check=True, env=ENV
+            )
+            subprocess.run([*git, str(work), "push", "-q", "origin", "main"], check=True, env=ENV)
+        subprocess.run(
+            [*git, str(repo), "worktree", "add", "-q", "-b", "fix/x", str(tree)],
+            check=True,
+            env=ENV,
+        )
+        sha = subprocess.run(
+            ["git", "-C", str(tree), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=ENV,
+        ).stdout.strip()
+        return repo, tree, sha
+
+    def run_merge(self, repo: Path, sha: str) -> subprocess.CompletedProcess[str]:
+        r = "repos/sisu-lang/sisu"
+        table = {
+            f"{r}/pulls/7": {
+                "state": "open",
+                "title": "Fix x",
+                "body": "",
+                "head": {"sha": sha, "ref": "fix/x"},
+                "base": {"ref": "main"},
+            },
+            f"{r}/compare/main...{sha}": {"behind_by": 0},
+            f"{r}/commits/{sha}/check-runs": {
+                "total_count": 1,
+                "check_runs": [{"name": "Test", "status": "completed", "conclusion": "success"}],
+            },
+            f"{r}/pulls/7/merge": {"merged": True, "sha": "abcdef0123"},
+        }
+        table_path = self.dir / "table.json"
+        log_path = self.dir / "gh.log"
+        table_path.write_text(json.dumps(table), encoding="utf-8")
+        env = dict(
+            ENV,
+            PATH=f"{self.bin}:{ENV['PATH']}",
+            GH_LOG=str(log_path),
+            GH_TABLE=str(table_path),
+            MERGE_PR_POLL="0",
+        )
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "7", str(repo)],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+
+    def write_codegraph(self, body: str) -> Path:
+        cg = self.bin / "codegraph"
+        cg.write_text(body, encoding="utf-8")
+        cg.chmod(cg.stat().st_mode | stat.S_IXUSR)
+        return cg
+
+    def test_merge_should_sync_codegraph_best_effort_and_survive_errors(self) -> None:
+        cg_log = self.dir / "cg.log"
+        self.write_codegraph(f"#!/usr/bin/env bash\necho \"$PWD|$*\" >> '{cg_log}'\n")
+
+        # 1. Absent .codegraph skips codegraph completely.
+        repo_no_cg, _, sha_no_cg = self.make_repo("absent")
+        res = self.run_merge(repo_no_cg, sha_no_cg)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse(cg_log.exists())
+        self.assertNotIn("codegraph", res.stdout)
+
+        # 2. Present .codegraph fast-forwards clean main and runs `codegraph sync -q`.
+        repo_ok, _, sha_ok = self.make_repo("ok", with_origin=True)
+        (repo_ok / ".codegraph").mkdir()
+        res = self.run_merge(repo_ok, sha_ok)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("codegraph synced", res.stdout)
+        self.assertEqual((repo_ok / "a.txt").read_text(encoding="utf-8"), "remote\n")
+        self.assertIn(f"{repo_ok.resolve()}|sync -q", cg_log.read_text(encoding="utf-8"))
+
+        # 3. Non-zero exit warns and exits 0.
+        self.write_codegraph("#!/usr/bin/env bash\necho boom >&2\nexit 2\n")
+        repo_fail, _, sha_fail = self.make_repo("nonzero")
+        (repo_fail / ".codegraph").mkdir()
+        res = self.run_merge(repo_fail, sha_fail)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("codegraph sync warning: boom", res.stdout)
+
+        # 4. OSError (unusable executable) warns and exits 0.
+        self.write_codegraph("#!/nonexistent/interpreter\n")
+        repo_os, _, sha_os = self.make_repo("oserr")
+        (repo_os / ".codegraph").mkdir()
+        res = self.run_merge(repo_os, sha_os)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("codegraph sync warning:", res.stdout)
+
+        # 5. TimeoutExpired warns and returns cleanly without raising Stop.
+        real_run = mp.subprocess.run
+
+        def timeout_on_codegraph(
+            cmd: list[str], **_kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            if cmd[:2] == ["codegraph", "sync"]:
+                raise subprocess.TimeoutExpired(cmd, 30)
+            return real_run(cmd, capture_output=True, text=True, timeout=30, check=False, env=ENV)
+
+        with (
+            mock.patch.object(mp.shutil, "which", return_value="/usr/bin/codegraph"),
+            mock.patch.object(mp.subprocess, "run", side_effect=timeout_on_codegraph),
+        ):
+            status = mp.sync_codegraph(str(repo_ok))
+            self.assertIsNotNone(status)
+            assert status is not None
+            self.assertIn("codegraph sync warning:", status)
+
+    def test_merge_should_skip_fast_forward_when_dirty_or_off_main(self) -> None:
+        cg_log = self.dir / "cg.log"
+        self.write_codegraph(f"#!/usr/bin/env bash\necho \"$PWD|$*\" >> '{cg_log}'\n")
+
+        # 1. Dirty tracked edit on main skips fast-forward while codegraph sync still runs.
+        repo_dirty, _, sha_dirty = self.make_repo("dirty", with_origin=True)
+        (repo_dirty / ".codegraph").mkdir()
+        base_head = subprocess.run(
+            ["git", "-C", str(repo_dirty), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=ENV,
+        ).stdout.strip()
+        (repo_dirty / "b.txt").write_text("dirty\n", encoding="utf-8")
+        res = self.run_merge(repo_dirty, sha_dirty)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("codegraph synced", res.stdout)
+        self.assertEqual((repo_dirty / "a.txt").read_text(encoding="utf-8"), "base\n")
+        self.assertEqual((repo_dirty / "b.txt").read_text(encoding="utf-8"), "dirty\n")
+        dirty_head = subprocess.run(
+            ["git", "-C", str(repo_dirty), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=ENV,
+        ).stdout.strip()
+        self.assertEqual(dirty_head, base_head)
+        self.assertIn(f"{repo_dirty.resolve()}|sync -q", cg_log.read_text(encoding="utf-8"))
+
+        # 2. Non-main checkout skips fast-forward while codegraph sync still runs.
+        repo_feat, _, sha_feat = self.make_repo("feature", with_origin=True)
+        (repo_feat / ".codegraph").mkdir()
+        subprocess.run(
+            ["git", "-C", str(repo_feat), "checkout", "-q", "-b", "feature"],
+            check=True,
+            env=ENV,
+        )
+        res = self.run_merge(repo_feat, sha_feat)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("codegraph synced", res.stdout)
+        self.assertEqual((repo_feat / "a.txt").read_text(encoding="utf-8"), "base\n")
+        self.assertIn(f"{repo_feat.resolve()}|sync -q", cg_log.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

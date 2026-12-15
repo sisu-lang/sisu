@@ -23,7 +23,7 @@ For compile speed and scaling sweeps, use `make compile-speed` and `make scaling
 - Python: `ruff.toml` and `pyrefly.toml` hold the rules (`CODING_STANDARDS.md`, Python).
 - Write and review code against `CODING_STANDARDS.md`; its Performance section covers allocation and measurement.
 - Load `rust-best-practices` only when `CODING_STANDARDS.md` (Reviewing) requires it. When it disagrees with Sisu's rules, Sisu's rules apply.
-- When `.codegraph/` exists, call `codegraph_explore` (or `codegraph explore "<query>"`) before grepping to trace callers and readers; skip it when exact file paths are already named. Pass 1 to 2 specific symbols, `maxFiles: 2` on large `check/` files, and the worktree `projectPath` inside a worktree.
+- When `.codegraph/` exists, call `codegraph_explore` (or `codegraph explore "<query>"`) before grepping to trace callers and readers; skip it only when both file and line range are known. In large files (>1,000 lines such as `check/infer.rs`), query `codegraph_explore` for existing helpers before writing a new walk. Pass 1 to 2 specific symbols, `maxFiles: 2` on large `check/` files, and the worktree `projectPath` inside a worktree.
 
 ## Writing
 

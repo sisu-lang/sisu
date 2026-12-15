@@ -17,6 +17,8 @@
 # script (diff_brief.py --coverage) reads that line to check the commit.
 # It checks the tree at the start, and the tree and HEAD at the end: the suffix
 # also comes when HEAD changes during the run.
+# FILTER=<expr> narrows nextest (`-E`), and non-empty NO_CLEAN skips `cargo llvm-cov clean`.
+# Either prints `coverage: partial (FILTER/NO_CLEAN; not for review)` instead of `measured`.
 #   scripts/coverage.sh [base]
 set -euo pipefail
 
@@ -44,12 +46,17 @@ else
 		"--profile minimal --component llvm-tools-preview\` to measure it" >&2
 fi
 
-cargo llvm-cov clean --workspace
+partial=
+[[ -n ${FILTER:-} || -n ${NO_CLEAN:-} ]] && partial=yes
+
+[[ -n ${NO_CLEAN:-} ]] || cargo llvm-cov clean --workspace
+filter='not (package(sisu-runtime) & test(=tests::print_panics_when_standard_output_cannot_be_duplicated))'
+[[ -z ${FILTER:-} ]] || filter="(${FILTER}) & $filter"
 # This test exhausts file descriptors, so the profiler's "Too many open files"
 # line breaks its exact stderr check.
 cargo llvm-cov nextest --workspace --locked --no-report "${branch[@]}" \
 	--status-level fail \
-	-E 'not (package(sisu-runtime) & test(=tests::print_panics_when_standard_output_cannot_be_duplicated))'
+	-E "$filter"
 
 out=target/llvm-cov
 mkdir -p "$out"
@@ -57,11 +64,15 @@ cargo llvm-cov report "${branch[@]}" --json --output-path "$out/coverage.json"
 cargo llvm-cov report "${branch[@]}" --lcov --output-path "$out/lcov.info"
 git diff --no-color --no-ext-diff -U0 --src-prefix=a/ --dst-prefix=b/ "$base" >"$out/changes.diff"
 
-# A commit or an edit made during the run means the report does not describe $head.
-# shortcut: the end check sees only the final tree, so it does not see an edit made
-# and reverted during the run; measure an exported copy of HEAD if edits during a
-# run become common.
-[[ $(git rev-parse HEAD) == "$head" ]] || dirty=' with uncommitted changes'
-[[ -z $(git status --porcelain) ]] || dirty=' with uncommitted changes'
-echo "coverage: measured (HEAD $head$dirty)"
+if [[ -n $partial ]]; then
+	echo "coverage: partial (FILTER/NO_CLEAN; not for review)"
+else
+	# A commit or an edit made during the run means the report does not describe $head.
+	# shortcut: the end check sees only the final tree, so it does not see an edit made
+	# and reverted during the run; measure an exported copy of HEAD if edits during a
+	# run become common.
+	[[ $(git rev-parse HEAD) == "$head" ]] || dirty=' with uncommitted changes'
+	[[ -z $(git status --porcelain) ]] || dirty=' with uncommitted changes'
+	echo "coverage: measured (HEAD $head$dirty)"
+fi
 python3 scripts/coverage_report.py target/llvm-cov/coverage.json target/llvm-cov/lcov.info target/llvm-cov/changes.diff

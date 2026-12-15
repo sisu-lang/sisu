@@ -347,8 +347,10 @@ pub(crate) fn assert_near_linear_for(row: &str, one: usize, two: usize, three: u
     );
 }
 
-/// Asserts that `measure(n)`, `measure(2 * n)` and `measure(3 * n)` grow near-linearly.
+/// Asserts that `measure` grows near-linearly across `n`, `2n`, `3n`, `8n` and `16n`.
 /// `n` must be a power of two so `O(n log n)` crosses a `log2` boundary between `2n` and `3n`.
+/// Checking `8n..16n` also catches real `O(n log n)` sorts and lightly diluted `O(n log n)`
+/// growth.
 pub(crate) fn assert_near_linear_at(n: usize, measure: impl FnMut(usize) -> usize) {
     assert_near_linear_for_at("", n, measure);
 }
@@ -363,7 +365,22 @@ pub(crate) fn assert_near_linear_for_at(
         n.is_power_of_two(),
         "{row}base size {n} should be a power of two so O(n log n) crosses a log2 boundary between 2n and 3n"
     );
-    assert_near_linear_for(row, measure(n), measure(2 * n), measure(3 * n));
+    let m1 = measure(n);
+    let m2 = measure(2 * n);
+    let m3 = measure(3 * n);
+    assert_near_linear_for(row, m1, m2, m3);
+    let m8 = measure(8 * n);
+    let m16 = measure(16 * n);
+    assert!(
+        m16 >= m8,
+        "{row}{m8}, {m16} reads: count should not shrink from 8n to 16n"
+    );
+    let first = u128::try_from(m2 - m1).expect("step count should fit in u128");
+    let wide = u128::try_from(m16 - m8).expect("step count should fit in u128");
+    assert!(
+        wide <= 8 * first + (8 * first) / 10,
+        "{row}{m1}, {m2}, {m8}, {m16} reads: the wide step 8n..16n adds {wide}, against 8 * {first}"
+    );
 }
 
 /// An interface `Shape`, the class `Circle` that conforms to it, and `Tag`, a class-only
@@ -895,4 +912,49 @@ fn assert_near_linear_at_should_reject_non_power_of_two_base() {
 #[should_panic(expected = "row x: base size 0 should be a power of two")]
 fn assert_near_linear_for_at_should_prefix_row_and_reject_zero_base() {
     assert_near_linear_for_at("row x: ", 0, |k| k);
+}
+
+fn sort_comparisons(k: usize, unstable: bool) -> usize {
+    let mut state = 0x1234_5678u32;
+    let mut items: Vec<u32> = (0..k)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            state
+        })
+        .collect();
+    let mut cmp = 0usize;
+    let by = |a: &u32, b: &u32| {
+        cmp += 1;
+        a.cmp(b)
+    };
+    if unstable {
+        items.sort_unstable_by(by);
+    } else {
+        items.sort_by(by);
+    }
+    cmp
+}
+
+#[test]
+#[should_panic(expected = "the wide step")]
+fn assert_near_linear_at_should_fail_on_sort_by_comparisons() {
+    assert_near_linear_at(32, |k| sort_comparisons(k, false));
+}
+
+#[test]
+#[should_panic(expected = "the wide step")]
+fn assert_near_linear_at_should_fail_on_diluted_sort_by_comparisons() {
+    assert_near_linear_at(32, |k| sort_comparisons(k, false) + 4 * k);
+}
+
+#[test]
+#[should_panic(expected = "the wide step")]
+fn assert_near_linear_at_should_fail_on_sort_unstable_by_comparisons() {
+    assert_near_linear_at(32, |k| sort_comparisons(k, true));
+}
+
+#[test]
+#[should_panic(expected = "the wide step")]
+fn assert_near_linear_at_should_fail_on_diluted_sort_unstable_by_comparisons() {
+    assert_near_linear_at(32, |k| sort_comparisons(k, true) + 4 * k);
 }
