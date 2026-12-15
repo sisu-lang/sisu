@@ -5700,4 +5700,220 @@ mod tests {
             red.join("\n")
         );
     }
+
+    #[test]
+    fn mono_should_not_count_non_generic_prelude_calls_against_instance_limit() {
+        let mut src = String::from("fn g1<T>(x: i64) -> i64 {\n    x + 1\n}\n");
+        for k in 2..=6 {
+            let prev = k - 1;
+            writeln!(
+                src,
+                "fn g{k}<T>(x: i64) -> i64 {{\n    g{prev}<[T]>(x) + g{prev}<T?>(x)\n}}"
+            )
+            .expect("writing to a `String` should succeed");
+        }
+        src.push_str("fn main() {\n    print(g6<i64>(0) + [1].sum())\n}\n");
+
+        assert!(
+            mono_with_limit(&src, 63).run().is_ok(),
+            "63 generic instances plus non-generic `[1].sum()` should pass limit 63"
+        );
+        let mut over = mono_with_limit(&src, 62);
+        over.expand();
+        assert_eq!(over.limit_hit(), Some(InstanceLimit::Instances));
+        let Err(found) = mono_with_limit(&src, 62).run() else {
+            panic!("63 generic instances should fail at limit 62");
+        };
+        assert_eq!(
+            found.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+            [crate::diagnostic::Code::TooManyInstances]
+        );
+    }
+
+    #[test]
+    fn mono_should_bound_wide_type_argument_lists_under_expansion_limit() {
+        let width = 64;
+        let params = (0..width)
+            .map(|i| format!("A{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let t_args = vec!["T"; width].join(", ");
+        let mut src = format!("interface Wide<{params}> {{\n    fn tag(self) -> i64\n}}\n");
+        writeln!(
+            src,
+            "fn g1<T>() -> i64 {{\n    let x: (any Wide<{t_args}>)? = None\n    if x == None {{ 1 }} else {{ 0 }}\n}}"
+        )
+        .expect("writing to a `String` should succeed");
+        for k in 2..=6 {
+            let prev = k - 1;
+            writeln!(
+                src,
+                "fn g{k}<T>() -> i64 {{\n    g{prev}<[T]>() + g{prev}<T?>()\n}}"
+            )
+            .expect("writing to a `String` should succeed");
+        }
+        src.push_str("fn main() {\n    print(g6<i64>())\n}\n");
+
+        let limits = Limits {
+            instances: INSTANCE_LIMIT,
+            arrays: ARRAY_TYPE_LIMIT,
+            expansion: 1_000,
+        };
+        let mut mono = mono_with_limits(&src, limits);
+        mono.expand();
+        assert_eq!(
+            mono.limit_hit(),
+            Some(InstanceLimit::Expansion),
+            "63 instantiations of a 64-arg interface should exceed expansion 1,000 (got {})",
+            mono.expansion
+        );
+        let Err(found) = mono_with_limits(&src, limits).run() else {
+            panic!("wide type argument chain should fail under expansion 1,000");
+        };
+        assert_eq!(
+            found.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+            [crate::diagnostic::Code::TooManyInstances]
+        );
+    }
+
+    #[test]
+    fn mono_should_reject_large_string_pattern_or_pattern_dbg_text_and_long_local_chains() {
+        let big = "a".repeat(131_072);
+
+        let mut str_pat = format!(
+            "fn g1<T>(s: string) -> i64 {{\n    match s {{\n        \"{big}\" => 1\n        _ => 0\n    }}\n}}\n"
+        );
+        for k in 2..=9 {
+            let prev = k - 1;
+            writeln!(
+                str_pat,
+                "fn g{k}<T>(s: string) -> i64 {{\n    g{prev}<[T]>(s) + g{prev}<T?>(s)\n}}"
+            )
+            .expect("writing to a `String` should succeed");
+        }
+        str_pat.push_str("fn main() {\n    print(g9<i64>(\"x\"))\n}\n");
+
+        let branches = (0..300)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let mut or_pat = format!(
+            "fn g1<T>(x: i64) -> i64 {{\n    match x {{\n        {branches} => 1\n        _ => 0\n    }}\n}}\n"
+        );
+        for k in 2..=12 {
+            let prev = k - 1;
+            writeln!(
+                or_pat,
+                "fn g{k}<T>(x: i64) -> i64 {{\n    g{prev}<[T]>(x) + g{prev}<T?>(x)\n}}"
+            )
+            .expect("writing to a `String` should succeed");
+        }
+        or_pat.push_str("fn main() {\n    print(g12<i64>(0))\n}\n");
+
+        let mut dbg_text = format!("fn g1<T>(x: i64) -> i64 {{\n    dbg(x +\n// {big}\n0)\n}}\n");
+        for k in 2..=9 {
+            let prev = k - 1;
+            writeln!(
+                dbg_text,
+                "fn g{k}<T>(x: i64) -> i64 {{\n    g{prev}<[T]>(x) + g{prev}<T?>(x)\n}}"
+            )
+            .expect("writing to a `String` should succeed");
+        }
+        dbg_text.push_str("fn main() {\n    print(g9<i64>(0))\n}\n");
+
+        let mut long_local =
+            format!("fn g1<T>(x: i64) -> i64 {{\n    let v{big} = x\n    v{big}\n}}\n");
+        for k in 2..=9 {
+            let prev = k - 1;
+            writeln!(
+                long_local,
+                "fn g{k}<T>(x: i64) -> i64 {{\n    g{prev}<[T]>(x) + g{prev}<T?>(x)\n}}"
+            )
+            .expect("writing to a `String` should succeed");
+        }
+        long_local.push_str("fn main() {\n    print(g9<i64>(0))\n}\n");
+
+        let long_name = format!("N{big}");
+        let mut long_decl = format!("struct {long_name}<T> {{\n    a: [T]\n    b: T?\n}}\n");
+        writeln!(
+            long_decl,
+            "struct C2<T> {{\n    a: {long_name}<[T]>\n    b: {long_name}<T?>\n}}"
+        )
+        .expect("writing to a `String` should succeed");
+        for k in 3..=9 {
+            let prev = k - 1;
+            writeln!(
+                long_decl,
+                "struct C{k}<T> {{\n    a: C{prev}<[T]>\n    b: C{prev}<T?>\n}}"
+            )
+            .expect("writing to a `String` should succeed");
+        }
+        long_decl.push_str("fn main() {\n    let x: C9<i64>? = None\n    print(x == None)\n}\n");
+
+        let mut red = Vec::new();
+        for (row, src) in [
+            ("131KB string pattern chain", str_pat),
+            ("300-branch Or pattern chain", or_pat),
+            ("131KB dbg comment text chain", dbg_text),
+            ("131KB local identifier chain", long_local),
+            ("131KB struct declaration name chain", long_decl),
+        ] {
+            let mut mono = mono_with_limits(&src, Limits::DEFAULT);
+            mono.expand();
+            if mono.limit_hit() != Some(InstanceLimit::Expansion) {
+                red.push(format!(
+                    "row `{row}`: limit_hit={:?}, expansion={}",
+                    mono.limit_hit(),
+                    mono.expansion
+                ));
+                continue;
+            }
+            let Err(found) = mono_with_limits(&src, Limits::DEFAULT).run() else {
+                red.push(format!("row `{row}`: run returned Ok"));
+                continue;
+            };
+            if found.iter().map(Diagnostic::code).collect::<Vec<_>>()
+                != [crate::diagnostic::Code::TooManyInstances]
+            {
+                red.push(format!("row `{row}`: diagnostics={found:?}"));
+            }
+        }
+        assert!(
+            red.is_empty(),
+            "{} red rows:\n{}",
+            red.len(),
+            red.join("\n")
+        );
+    }
+
+    #[test]
+    fn mono_should_reject_deeply_nested_generic_optional_chain() {
+        let opt180 = "?".repeat(180);
+        let mut src = format!("struct C1<T> {{\n    a: T{opt180}\n}}\n");
+        for k in 2..=12 {
+            let prev = k - 1;
+            writeln!(
+                src,
+                "struct C{k}<T> {{\n    a: C{prev}<[T]>\n    b: C{prev}<T?>\n}}"
+            )
+            .expect("writing to a `String` should succeed");
+        }
+        src.push_str("fn main() {\n    let x: C12<i64>? = None\n    print(x == None)\n}\n");
+
+        let mut mono = mono_with_limits(&src, Limits::DEFAULT);
+        mono.expand();
+        assert_eq!(
+            mono.limit_hit(),
+            Some(InstanceLimit::Expansion),
+            "180-deep optional chain should fail under expansion limit (got {})",
+            mono.expansion
+        );
+        let Err(found) = mono_with_limits(&src, Limits::DEFAULT).run() else {
+            panic!("180-deep optional chain should fail with E0163");
+        };
+        assert_eq!(
+            found.iter().map(Diagnostic::code).collect::<Vec<_>>(),
+            [crate::diagnostic::Code::TooManyInstances]
+        );
+    }
 }
