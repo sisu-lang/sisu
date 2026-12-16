@@ -27,8 +27,8 @@ pub(in crate::check) fn with_checker<R>(src: &str, f: impl FnOnce(&mut Checker<'
         .0
 }
 
-/// Runs `f` inside `with_table`, in the body of `main` of `src` with `fn probe(<params>)` and
-/// `fn main()` added, on the types of the parameters of `probe`. The prelude is declared too.
+/// Runs `f` inside `with_body_table`, in the body of `main` of `src` with `fn probe(<params>)`
+/// and `fn main()` added, on the types of the parameters of `probe`. The prelude is declared too.
 pub(in crate::check) fn with_params<R>(
     src: &str,
     params: &str,

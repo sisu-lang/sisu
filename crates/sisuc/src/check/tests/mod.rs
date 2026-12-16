@@ -6201,7 +6201,7 @@ fn with_body_inside_active_table_should_panic() {
 }
 
 #[test]
-fn with_body_table_should_normalize_expr_assoc_without_walking_locals() {
+fn with_body_table_should_normalize_expr_assoc() {
     let src = "\
 interface Source {
     type Item
@@ -6232,13 +6232,7 @@ fn main() {}
     };
     let box_ty = Type::intern(TypeKind::Struct(box_id, TypeArgs::NONE));
     let assoc_ty = Type::intern(TypeKind::Assoc(box_ty, source, TypeArgs::NONE, 0));
-    let mut body = Body::default();
-    body.locals.push(tir::Local {
-        name: Some("untouched".into()),
-        ty: assoc_ty,
-        mutable: false,
-    });
-    let (expr, finished) = checker.with_body_table(body, |c| {
+    let (expr, _) = checker.with_body_table(Body::default(), |c| {
         let open = c.table.fresh(infer::Kind::Int, Span::new(0, 1));
         let pair_ty = Type::intern(TypeKind::Struct(
             pair_id,
@@ -6251,5 +6245,4 @@ fn main() {}
         TypeArgs::intern(&[Type::STRING, Type::I64]),
     ));
     assert_eq!(expr.ty, expected);
-    assert_eq!(finished.locals[0].ty, assoc_ty);
 }

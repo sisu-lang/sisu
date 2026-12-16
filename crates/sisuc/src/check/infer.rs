@@ -13659,15 +13659,15 @@ mod tests {
         let open_non_param = assoc(pair_of(p_t, guard_int), iface_other, &[]);
         for (row, ty) in [
             (
-                "param_assoc_with_any_arg",
+                "param_assoc_with_any_arg, unchanged",
                 assoc(p_t, iface_source, &[any_var]),
             ),
             (
-                "non_param_nominal_base_with_int_arg",
+                "non_param_nominal_base_with_int_arg, unchanged",
                 assoc(pair_of(p_t, Type::I64), iface_source, &[guard_x]),
             ),
             (
-                "closed_non_param_assoc_base_with_int_arg",
+                "closed_non_param_assoc_base_with_int_arg, unchanged",
                 assoc(
                     assoc(pair_of(p_t, Type::I64), iface_wrap, &[]),
                     iface_source,
@@ -13675,22 +13675,22 @@ mod tests {
                 ),
             ),
             (
-                "unresolved_open_assoc_arg",
+                "unresolved_open_assoc_arg, unchanged",
                 assoc(p_t, iface_source, &[open_non_param]),
             ),
             (
-                "unresolved_open_assoc_in_pair_arg",
+                "unresolved_open_assoc_in_pair_arg, unchanged",
                 assoc(p_t, iface_source, &[pair_of(open_non_param, guard_x)]),
             ),
             (
-                "unresolved_open_assoc_in_array_arg",
+                "unresolved_open_assoc_in_array_arg, unchanged",
                 assoc(p_t, iface_source, &[Type::array(open_non_param)]),
             ),
             (
-                "unresolved_open_assoc_in_optional_arg",
+                "unresolved_open_assoc_in_optional_arg, unchanged",
                 assoc(p_t, iface_source, &[Type::optional(open_non_param)]),
             ),
-            ("open_non_param_assoc_top", open_non_param),
+            ("open_non_param_assoc_top, unchanged", open_non_param),
         ] {
             assert_eq!(
                 table.normalize_open_defaulting(&all, &loops, ty),

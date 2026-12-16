@@ -986,7 +986,7 @@ struct Checker<'src> {
 /// Per-table checker state swapped in `with_table` and snapshotted in `sibling_waits`.
 #[derive(Default)]
 struct TableState {
-    /// Whether `with_table` is currently active (`with_body` must enclose it, not nest inside it).
+    /// Guard for `with_body`'s invariant that no table is active.
     active: bool,
     /// Deferred bound and `mut` argument checks of `table`'s function, by `ObligationId`, each
     /// waiting for the types that it names (see `Table::obligation`).
@@ -1005,17 +1005,19 @@ struct TableState {
     /// unsettled E0050 at end of function still names the binding.
     let_bindings: FxHashMap<Span, String>,
     /// Unused-value warning batches whose expression held an inference variable, deferred until
-    /// `write_back_all` settles the types.
+    /// `write_back_with_locals` settles the types.
     unused_values: Vec<Vec<stmt::Unused>>,
     /// `PrintsOptional` warnings for expressions whose payload still held an unsettled `Any`,
-    /// deferred until `write_back_all` settles or poisons them.
+    /// deferred until `write_back_with_locals` settles or poisons them.
     deferred_prints: Vec<(Type, Span, Option<String>)>,
     /// `SameObject` checks for non-`None` array fills whose element held an open `Any`, deferred
-    /// until `write_back_all` settles or poisons them.
+    /// until `write_back_with_locals` settles or poisons them.
     deferred_fills: Vec<(Type, Span)>,
-    /// Interpolation format specs on open locals deferred until `write_back_all` settles them.
+    /// Interpolation format specs on open locals deferred until `write_back_with_locals` settles
+    /// them.
     deferred_formats: Vec<string::DeferredFormat>,
-    /// Arithmetic operators on open `Any` locals deferred until `write_back_all` settles them.
+    /// Arithmetic operators on open `Any` locals deferred until `write_back_with_locals` settles
+    /// them.
     deferred_ops: Vec<operator::DeferredOp>,
     /// The E0050 of each generic call that kept a parameter open, by the call's span. Each entry
     /// holds the parameter's variable and its report data (see `OpenParam`). An outer call reports
@@ -1804,7 +1806,7 @@ impl<'src> Checker<'src> {
         (result, body)
     }
 
-    /// Checks inside `body` with a fresh inference table that closes before `body` exits.
+    /// Keeps `body` live across `with_table`'s end-of-table passes.
     fn with_body_table<R: WriteBack>(
         &mut self,
         body: Body,
@@ -1841,7 +1843,8 @@ impl<'src> Checker<'src> {
         self.report_held_conflicts();
         self.report_left_waiting();
         // Report one E0050 per waiting call whose local parameter never settled before
-        // `write_back_all`, outer call first then in source order, and poison its other parameters.
+        // `write_back_with_locals`, outer call first then in source order, and poison its other
+        // parameters.
         for waits in std::mem::take(&mut self.table_state.waits).into_values() {
             for (var, open) in &waits {
                 if self.table.holds_local_any(*var) {
