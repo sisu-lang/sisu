@@ -4485,7 +4485,7 @@ mod tests {
 
     #[test]
     fn part_at_and_optional_meets_open_any_should_jump_optional_prefixes() {
-        let (hole, param, _) = marks();
+        let (hole, param, other) = marks();
         let opt2 = Type::optional(Type::optional(param));
         let opt3 = Type::optional(opt2);
         let box_opt1 = Type::optional(NOMINALS[0](0, param));
@@ -4501,6 +4501,24 @@ mod tests {
                     Type::optional(Type::optional(Type::optional(Type::I64)))
                 ),
                 Some(Type::optional(Type::I64))
+            );
+            assert_eq!(
+                part_at(
+                    &c.table,
+                    Type::optional(param),
+                    hole,
+                    Type::optional(Type::optional(Type::I64))
+                ),
+                Some(Type::optional(Type::I64))
+            );
+            assert_eq!(
+                part_at(
+                    &c.table,
+                    Type::optional(other),
+                    hole,
+                    Type::optional(Type::optional(Type::I64))
+                ),
+                None
             );
             assert_eq!(part_at(&c.table, box_opt1, hole, box_opt2), None);
             assert_eq!(

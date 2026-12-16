@@ -17466,6 +17466,17 @@ fn broken_member_controls_should_keep_open_numeric_unification_unchanged() {
 }
 
 #[test]
+fn broken_member_controls_should_report_self_bound_before_cross_parameter_bound_unchanged() {
+    diagnostic_row(
+        "self_bound_reported_before_cross_parameter_bound, unchanged",
+        "interface Tag {}\ninterface Rel<U> {}\nstruct A {}\nfn f<T: Rel<U> & Tag, U>(_x: T, _u: U) -> i64 { 1 }\nfn main() { print(f(A(), \"s\")) }",
+        Code::NotConform,
+        (5, 21, "A()"),
+        &[(4, 18)],
+    );
+}
+
+#[test]
 fn broken_member_should_keep_assoc_one_wrap_and_no_closed_controls_unchanged() {
     const DECLS: &str = "\
 class NoEq {}
