@@ -2,6 +2,7 @@
 
 use std::collections::hash_map::Entry;
 use std::iter;
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -1423,7 +1424,9 @@ impl Checker<'_> {
                 })
             }
             (&ast::Literal::Bool(value), Type::BOOL) => Ok(tir::PatternKind::Bool(value)),
-            (ast::Literal::Str(text), Type::STRING) => Ok(tir::PatternKind::Str(text.clone())),
+            (ast::Literal::Str(text), Type::STRING) => {
+                Ok(tir::PatternKind::Str(Arc::from(text.as_str())))
+            }
             _ => {
                 let lit_ty = match literal {
                     ast::Literal::Int { .. } => Type::I64,

@@ -2,6 +2,8 @@
 //! `read_line` and `dbg`. No top-level function, class or constant takes one of their names.
 //! `todo`, a keyword that panics as `panic` does, is checked here too.
 
+use std::sync::Arc;
+
 use super::array::pair;
 use super::expr::{path, read_jump, typed, unlabeled};
 use super::mut_args::Callee;
@@ -98,7 +100,7 @@ impl Checker<'_> {
         // `dbg<T>(x: T) -> T` has the type of its argument.
         let kind = unlabeled(checked, labeled).map(|operand| tir::ExprKind::Dbg {
             at: arg.value.span,
-            text: self.source.text(arg.value.span).to_string(),
+            text: Arc::from(self.source.text(arg.value.span)),
             operand: Box::new(operand),
         });
         if outer_waits && labeled.is_some() {
@@ -253,9 +255,8 @@ impl Checker<'_> {
         self.body.todo = true;
         self.warn(DiagnosticKind::TodoLeft { at: keyword });
         let labeled = self.labels(args);
-        let text = |text: &str| {
-            tir::Expr::new(tir::ExprKind::Str(text.to_string()), Type::STRING, keyword)
-        };
+        let text =
+            |text: &str| tir::Expr::new(tir::ExprKind::Str(Arc::from(text)), Type::STRING, keyword);
         if args.len() == 1 {
             self.refuse_mut(args, Callee::Unnamed(&"todo"));
         }

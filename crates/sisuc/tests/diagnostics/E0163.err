@@ -1,10 +1,10 @@
-error[E0163]: the generic items of this program have more than 100,000 instances
- --> E0163.sisu:1:7
+error[E0163]: the generic items of this program have more than 16,000 instances
+ --> E0163.sisu:4:7
   |
-1 | class C1<T> { a: [T]; b: T? }
-  |       ^^ `C1` has the most so far: 34,466 instances
+4 | class C4<T> { a: C3<[T]>; b: C3<T?> }
+  |       ^^ `C4` has the most so far: 7,810 instances
   |
-  = help: use fewer different type arguments, or put a non-generic item between `C1` and the generic items that use it with different type arguments
+  = help: use fewer different type arguments, or move shared work into a non-generic item
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0163

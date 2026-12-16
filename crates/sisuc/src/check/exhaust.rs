@@ -248,7 +248,7 @@ enum Pat {
         hi: i64,
         char: bool,
     },
-    Str(String),
+    Str(std::sync::Arc<str>),
     /// An `|` written at `at`: each one is a pattern of its own.
     Or {
         at: Span,
@@ -608,7 +608,7 @@ impl Solver<'_> {
                 hi: *hi,
                 char: col == Col::Char,
             }),
-            tir::PatternKind::Str(text) => self.pat(Pat::Str(text.clone())),
+            tir::PatternKind::Str(text) => self.pat(Pat::Str(std::sync::Arc::clone(text))),
             tir::PatternKind::Or(alts) => {
                 let alts = alts.iter().map(|alt| self.intern(alt, col)).collect();
                 self.pat(Pat::Or { at: p.span, alts })

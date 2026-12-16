@@ -131,8 +131,8 @@ no instantiation, so it does not find such a chain. `mono` also reports E0160
 for a payload that can be 4 GiB or more (`payload_limit.rs`) when the checker
 cannot measure it: an enum that holds an instance of a generic enum, or is one.
 The checker finds the error for the other enums, so `sisu check` reports those.
-`mono` reports E0163 when the program reaches more than 100,000 instances, and
-`sisu check` does not report it.
+`mono` reports E0163 when generic code passes its instance, array type or
+expansion limits, and `sisu check` does not report it.
 
 **Checker** (`check/`, `tir.rs`). Resolves every name, types every expression
 and lowers sugar: `while`, `while let` and `for` become loops, `?.` and `??`
@@ -321,13 +321,12 @@ calls `Circle.eq`. It replaces an `InterfaceCall` on an `any`
 receiver with a `DynCall`, a call through the table of the value, and each
 `ToAny` makes it reach every method in the table of the converted type; a
 `ToAny` whose operand already has the target type is removed. It also
-replaces each associated type with the type its conformance chose. It reports E0030 for a chain of more than 128
-choices, or a loop, that the checker's probe did not follow, and then gives no
-program. It counts each instance it makes and stops with E0163 when the count
-passes 100,000 (`INSTANCE_LIMIT`), because a chain of generic items can double
-the instances at each step. A method of an `extend` block that names an
-interface has the interface between its type and its name,
-`Celsius.Convert<Fahrenheit>.convert`, so two conformances may each hold a
+replaces each associated type with the type its conformance chose. It reports E0030 for a loop or a chain of more than 128
+choices that the checker's probe did not follow. It then gives no program. It stops with E0163 when generic code passes 16,000 instances
+(`INSTANCE_LIMIT`), 16,000 distinct generic array types (`ARRAY_TYPE_LIMIT`) or
+500,000 expansion units (`EXPANSION_LIMIT`). A method of an `extend` block that names an
+interface puts the interface between its type and its name, as in
+`Celsius.Convert<Fahrenheit>.convert`. Two conformances can then each hold a
 method of one name. `mir` and codegen see only concrete types, and a program
 with no generic declaration passes through, apart from those method names.
 The first line of `--emit tir` says whether `mono` took this fast path.

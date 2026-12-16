@@ -1,0 +1,26 @@
+// GIVEN a chain of 12 generic structs whose leaf `Node` at 4:8 holds 31 fields
+// WHEN `sisu build` runs on it
+// THEN it reports E0163 at 4:8 for passing the 500,000 generic expansion unit limit
+struct Node<U> {
+    x: U?
+    f0: i64; f1: i64; f2: i64; f3: i64; f4: i64; f5: i64
+    f6: i64; f7: i64; f8: i64; f9: i64; f10: i64; f11: i64
+    f12: i64; f13: i64; f14: i64; f15: i64; f16: i64; f17: i64
+    f18: i64; f19: i64; f20: i64; f21: i64; f22: i64; f23: i64
+    f24: i64; f25: i64; f26: i64; f27: i64; f28: i64; f29: i64
+}
+struct C2<T> { a: Node<[T]>; b: Node<T?> }
+struct C3<T> { a: C2<[T]>; b: C2<T?> }
+struct C4<T> { a: C3<[T]>; b: C3<T?> }
+struct C5<T> { a: C4<[T]>; b: C4<T?> }
+struct C6<T> { a: C5<[T]>; b: C5<T?> }
+struct C7<T> { a: C6<[T]>; b: C6<T?> }
+struct C8<T> { a: C7<[T]>; b: C7<T?> }
+struct C9<T> { a: C8<[T]>; b: C8<T?> }
+struct C10<T> { a: C9<[T]>; b: C9<T?> }
+struct C11<T> { a: C10<[T]>; b: C10<T?> }
+struct C12<T> { a: C11<[T]>; b: C11<T?> }
+fn main() {
+    let x: C12<i64>? = None
+    print(x == None)
+}

@@ -85,7 +85,7 @@ fn debugging(op: Operand, calls: bool) -> Statement {
         dest: None,
         value: Rvalue::Dbg {
             at: Span::new(0, 0),
-            text: "s".to_string(),
+            text: "s".into(),
             operand: op,
             calls,
         },

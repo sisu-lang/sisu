@@ -55,6 +55,8 @@
 //! may free when it came through a field or an element, and one that is written when it is an
 //! array or a string, which copy-on-write must still copy.
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 
 use crate::conformance::Written;
@@ -280,7 +282,7 @@ pub(crate) enum Const {
         counted: bool,
     },
     /// A string pattern's literal, which a test compares with in place.
-    Str(String),
+    Str(Arc<str>),
     /// The one `unit` value, `()`.
     Unit,
 }
@@ -308,7 +310,7 @@ pub(crate) enum Rvalue {
     /// Adds a reference to the block the place holds.
     Copy(Place),
     /// A string literal's global, with a reference added.
-    CopyStr(String),
+    CopyStr(Arc<str>),
     /// A read of a place in place, with no count: a `match` binding's, or a copy that pair
     /// removal turned into one.
     Borrow(Place),
@@ -467,7 +469,7 @@ pub(crate) enum Rvalue {
     /// to standard error. It reads the operand in place and has no result.
     Dbg {
         at: Span,
-        text: String,
+        text: Arc<str>,
         operand: Operand,
         /// Whether the `dbg` helper for the operand's type may call a written `to_string`. The
         /// helper also shows the fields of a class (`conformance::calls_written` in `dbg` mode).

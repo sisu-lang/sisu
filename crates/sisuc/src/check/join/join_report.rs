@@ -1114,7 +1114,7 @@ mod tests {
     }
 
     fn string(n: usize) -> tir::Expr {
-        tir::Expr::new(ExprKind::Str("s".to_owned()), Type::STRING, at(n))
+        tir::Expr::new(ExprKind::Str("s".into()), Type::STRING, at(n))
     }
 
     #[test]
@@ -1952,7 +1952,7 @@ mod tests {
             ));
             let kind = ExprKind::Dbg {
                 at: at(1),
-                text: String::new(),
+                text: "".into(),
                 operand,
             };
             tir::Expr::new(kind, Type::UNIT, at(1))

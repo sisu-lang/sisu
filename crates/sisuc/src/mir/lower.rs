@@ -36,6 +36,7 @@ pub(crate) use pattern::COPIED_UNDER;
 
 use std::iter::once;
 use std::ptr;
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
@@ -954,7 +955,7 @@ impl<'a> Lowering<'a> {
                 self.leaf(e)
                     .expect("a constant or a local should be a leaf operand"),
             ),
-            ExprKind::Str(text) => Rvalue::CopyStr(text.clone()),
+            ExprKind::Str(text) => Rvalue::CopyStr(Arc::clone(text)),
             ExprKind::Call { func, args, .. } => Rvalue::Call {
                 func: *func,
                 args: self.operands(&args.iter().collect::<Vec<_>>())?,
@@ -1055,7 +1056,7 @@ impl<'a> Lowering<'a> {
                     None,
                     Rvalue::Dbg {
                         at: *at,
-                        text: text.clone(),
+                        text: Arc::clone(text),
                         operand: Operand::Read(whole(value)),
                         calls,
                     },

@@ -286,7 +286,7 @@ pub(super) fn fresh(dest: LocalId) -> Statement {
 
 /// `dest = copy "x"`.
 pub(super) fn literal(dest: LocalId) -> Statement {
-    assign(dest, Rvalue::CopyStr("x".to_owned()))
+    assign(dest, Rvalue::CopyStr("x".into()))
 }
 
 pub(super) fn goto(block: usize) -> Terminator {
@@ -497,7 +497,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             "dbg that calls written to_string",
             assign_none(Rvalue::Dbg {
                 at: span,
-                text: "1".to_owned(),
+                text: "1".into(),
                 operand: one(),
                 calls: true,
             }),
@@ -507,7 +507,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
             "dbg without written to_string",
             assign_none(Rvalue::Dbg {
                 at: span,
-                text: "1".to_owned(),
+                text: "1".into(),
                 operand: one(),
                 calls: false,
             }),
@@ -541,7 +541,7 @@ fn statement_clobbers_should_classify_each_statement_and_rvalue_kind() {
         ("copy", assign(counted, Rvalue::Copy(whole(counted))), false),
         (
             "copy_str",
-            assign(counted, Rvalue::CopyStr("x".to_owned())),
+            assign(counted, Rvalue::CopyStr("x".into())),
             false,
         ),
         (

@@ -3,6 +3,8 @@
 //! `f64` folds with Rust's `f64`, whose operators give the IEEE 754 results that LLVM's do, so
 //! folding never fails on one.
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 
 use super::names::ConstantId;
@@ -13,6 +15,24 @@ use crate::diagnostic::{Diagnostic, DiagnosticKind, Panic, RangePlace, TypedLite
 use crate::source::Span;
 use crate::tir::{self, BinaryOp, CompareOp, Type, UnaryOp};
 
+#[cfg(test)]
+thread_local! {
+    /// Total string bytes read through `Constant::str` on this thread.
+    static STR_BYTES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+fn reset_str_bytes_read() {
+    STR_BYTES_READ.set(0);
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+fn str_bytes_read() -> usize {
+    STR_BYTES_READ.get()
+}
+
 /// A folded constant's value; the variant fixes the type.
 #[derive(Clone, PartialEq)]
 enum Constant {
@@ -22,7 +42,7 @@ enum Constant {
     F64(f64),
     Bool(bool),
     Char(char),
-    Str(String),
+    Str(Arc<str>),
 }
 
 impl Constant {
@@ -58,7 +78,7 @@ impl Constant {
             Constant::F64(x) => tir::ExprKind::Float(*x),
             Constant::Bool(b) => tir::ExprKind::Bool(*b),
             Constant::Char(c) => tir::ExprKind::Char(*c),
-            Constant::Str(s) => tir::ExprKind::Str(s.clone()),
+            Constant::Str(s) => tir::ExprKind::Str(Arc::clone(s)),
         };
         tir::Expr::new(kind, self.ty(), span)
     }
@@ -102,9 +122,13 @@ impl Constant {
         }
     }
 
-    fn str(self) -> String {
+    fn str(&self) -> &str {
         match self {
-            Constant::Str(s) => s,
+            Constant::Str(s) => {
+                #[cfg(test)]
+                STR_BYTES_READ.set(STR_BYTES_READ.get() + s.len());
+                s
+            }
             Constant::Int(_)
             | Constant::U8(_)
             | Constant::F64(_)
@@ -376,6 +400,26 @@ fn evaluate_block(
     evaluate(value, locals)
 }
 
+/// Flattens a `string` `+` chain left to right into one owned `String`.
+fn evaluate_concat(
+    lhs: &tir::Expr,
+    rhs: &tir::Expr,
+    locals: &mut FxHashMap<tir::LocalId, Constant>,
+) -> Result<Constant, Diagnostic> {
+    let mut stack = vec![rhs, lhs];
+    let mut out = String::new();
+    while let Some(part) = stack.pop() {
+        if let tir::ExprKind::Concat { lhs, rhs } = &part.kind {
+            stack.push(rhs);
+            stack.push(lhs);
+        } else {
+            let value = evaluate(part, locals)?;
+            out.push_str(value.str());
+        }
+    }
+    Ok(Constant::Str(Arc::from(out)))
+}
+
 /// Runs a checked initializer as run time would: operands in order, `&&` and `||` and a
 /// comparison chain stopping where run time stops, and a panic as the error at its node.
 /// `locals` holds the values of the locals that a `string` chain binds.
@@ -397,10 +441,8 @@ fn evaluate(
         tir::ExprKind::Float(x) => Constant::F64(*x),
         tir::ExprKind::Bool(b) => Constant::Bool(*b),
         tir::ExprKind::Char(c) => Constant::Char(*c),
-        tir::ExprKind::Str(s) => Constant::Str(s.clone()),
-        tir::ExprKind::Concat { lhs, rhs } => {
-            Constant::Str(evaluate(lhs, locals)?.str() + &evaluate(rhs, locals)?.str())
-        }
+        tir::ExprKind::Str(s) => Constant::Str(Arc::clone(s)),
+        tir::ExprKind::Concat { lhs, rhs } => evaluate_concat(lhs, rhs, locals)?,
         tir::ExprKind::Block(block) => evaluate_block(block, locals)?,
         tir::ExprKind::Local(local) => locals
             .get(local)
@@ -522,4 +564,50 @@ fn whole(x: f64) -> Option<i64> {
         reason = "`x` is whole and in range, so the cast is exact"
     )]
     (x >= -bound && x < bound && x.fract() == 0.0).then_some(x as i64)
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use std::fmt::Write as _;
+
+    use super::{reset_str_bytes_read, str_bytes_read};
+
+    #[test]
+    fn constant_concat_should_read_string_bytes_in_linear_time() {
+        let prefix = "a".repeat(4096);
+        for n in [64usize, 128] {
+            let mut src = format!("const S: string = \"{prefix}\"");
+            for _ in 0..n {
+                src.push_str(" + \"b\"");
+            }
+            writeln!(src, "\nfn main() {{\n    print(S.len())\n}}")
+                .expect("writing to a `String` should succeed");
+
+            reset_str_bytes_read();
+            let (program, diagnostics) = crate::front_end::checked(&src);
+            assert!(diagnostics.is_empty(), "n={n}: {diagnostics:?}");
+            let program = program.expect("constant concat program should check");
+            assert_eq!(
+                str_bytes_read(),
+                4096 + n,
+                "n={n}: constant concat should read each operand byte once"
+            );
+
+            let expected = format!("{prefix}{}", "b".repeat(n));
+            let mut folded = None;
+            for f in &program.functions {
+                if f.name == "main" {
+                    f.body.visit_nodes(&mut |node| {
+                        if let crate::tir::Node::Expr(e) = node
+                            && let crate::tir::ExprKind::Str(s) = &e.kind
+                        {
+                            folded = Some(s.as_ref().to_string());
+                        }
+                    });
+                }
+            }
+            assert_eq!(folded.as_deref(), Some(expected.as_str()), "n={n}");
+        }
+    }
 }

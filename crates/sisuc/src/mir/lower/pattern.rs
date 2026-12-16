@@ -42,6 +42,7 @@
 //! `let mut` name takes no borrow: it can change, so it owns a copy.
 
 use std::mem;
+use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
 
@@ -871,7 +872,7 @@ impl Lowering<'_> {
                 fail
             }
             PatternKind::Str(text) => {
-                self.switch_value(place, Const::Str(text.clone()), fail);
+                self.switch_value(place, Const::Str(Arc::clone(text)), fail);
                 fail
             }
             PatternKind::Or(alternatives) => self.alternatives(alternatives, place, ty, fail),
