@@ -969,7 +969,6 @@ struct OpenIntWalk {
     has_int: bool,
     has_integer_only: bool,
     has_repeated_root: bool,
-    seen_roots: FxHashSet<u32>,
     memo: FxHashMap<Type, (Type, bool)>,
 }
 
@@ -981,7 +980,6 @@ pub(super) fn open_int_shape(table: &Table, ty: Type) -> OpenIntShape {
         has_int: false,
         has_integer_only: false,
         has_repeated_root: false,
-        seen_roots: FxHashSet::default(),
         memo: FxHashMap::default(),
     };
     let (skel, _) = open_int_shape_in(table, ty, &mut walk);
@@ -1011,9 +1009,6 @@ fn open_int_shape_in(table: &Table, ty: Type, walk: &mut OpenIntWalk) -> (Type, 
         }
         TypeKind::Infer(id) => {
             let root = table.find(id.0);
-            if !walk.seen_roots.insert(root) {
-                walk.has_repeated_root = true;
-            }
             match table.sets.root(root).kind {
                 Kind::Int => walk.has_int = true,
                 Kind::Integer => walk.has_integer_only = true,
@@ -13985,5 +13980,277 @@ mod tests {
         assert_eq!(watched, vec![table.find_root(0)]);
         assert_eq!(outside, vec![table.find_root(1)]);
         assert_ne!(watched, outside);
+    }
+
+    #[test]
+    fn closed_int_skel_should_erase_numeric_leaves_and_respect_keep_f64_with_memo() {
+        let hole = int_skel_hole();
+        let box_of =
+            |arg| Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::intern(&[arg])));
+        let pair_of = |a, b| {
+            Type::intern(TypeKind::Struct(
+                tir::StructId(1),
+                TypeArgs::intern(&[a, b]),
+            ))
+        };
+        let assoc_of = |base, arg| {
+            Type::intern(TypeKind::Assoc(
+                base,
+                tir::InterfaceId(0),
+                TypeArgs::intern(&[arg]),
+                0,
+            ))
+        };
+        let param = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+
+        let mut erase_all = FxHashMap::default();
+        assert_eq!(closed_int_skel(Type::I64, false, &mut erase_all), hole);
+        assert_eq!(closed_int_skel(Type::U8, false, &mut erase_all), hole);
+        assert_eq!(closed_int_skel(Type::F64, false, &mut erase_all), hole);
+        assert_eq!(
+            closed_int_skel(Type::STRING, false, &mut erase_all),
+            Type::STRING
+        );
+        assert_eq!(closed_int_skel(param, false, &mut erase_all), param);
+
+        let mut keep_f64 = FxHashMap::default();
+        assert_eq!(closed_int_skel(Type::I64, true, &mut keep_f64), hole);
+        assert_eq!(closed_int_skel(Type::U8, true, &mut keep_f64), hole);
+        assert_eq!(closed_int_skel(Type::F64, true, &mut keep_f64), Type::F64);
+
+        let compound = pair_of(
+            Type::array(Type::optional(Type::F64)),
+            assoc_of(box_of(Type::U8), Type::F64),
+        );
+        assert_eq!(
+            closed_int_skel(compound, true, &mut keep_f64),
+            pair_of(
+                Type::array(Type::optional(Type::F64)),
+                assoc_of(box_of(hole), Type::F64),
+            )
+        );
+        assert_eq!(
+            closed_int_skel(compound, false, &mut erase_all),
+            pair_of(
+                Type::array(Type::optional(hole)),
+                assoc_of(box_of(hole), hole),
+            )
+        );
+
+        let mut dag = box_of(Type::I64);
+        for _ in 0..16 {
+            dag = pair_of(dag, dag);
+        }
+        let mut dag_memo = FxHashMap::default();
+        BROKEN_MEMBER_STEPS.set(0);
+        let first = closed_int_skel(dag, false, &mut dag_memo);
+        let first_steps = BROKEN_MEMBER_STEPS.get();
+        let second = closed_int_skel(dag, false, &mut dag_memo);
+        assert_eq!(first, second);
+        assert!(
+            first_steps < 100,
+            "memoized closed_int_skel should stay linear on shared DAGs: {first_steps}"
+        );
+        assert_eq!(BROKEN_MEMBER_STEPS.get(), first_steps + 1);
+    }
+
+    #[test]
+    fn open_int_shape_should_classify_repeated_roots_any_vars_assoc_and_memo_hits() {
+        let hole = int_skel_hole();
+        let box_of =
+            |arg| Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::intern(&[arg])));
+        let pair_of = |a, b| {
+            Type::intern(TypeKind::Struct(
+                tir::StructId(1),
+                TypeArgs::intern(&[a, b]),
+            ))
+        };
+        let assoc_of = |base, arg| {
+            Type::intern(TypeKind::Assoc(
+                base,
+                tir::InterfaceId(0),
+                TypeArgs::intern(&[arg]),
+                0,
+            ))
+        };
+        let param = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+
+        let mut table = Table::default();
+        let int_a = table.fresh(Kind::Int, at(1));
+        let int_b = table.fresh(Kind::Int, at(2));
+        let integer_c = table.fresh(Kind::Integer, at(3));
+        let any_d = table.fresh(Kind::Any, at(4));
+
+        // Shared closed subtree hits memo with `holds_open == false` without flagging repetition.
+        let closed_box = box_of(Type::I64);
+        let shared_closed = pair_of(pair_of(closed_box, closed_box), int_a);
+        let shape = open_int_shape(&table, shared_closed);
+        assert_eq!(
+            shape.skel,
+            pair_of(pair_of(box_of(hole), box_of(hole)), hole)
+        );
+        assert!(shape.has_concrete_num);
+        assert!(shape.has_int);
+        assert!(!shape.has_integer_only);
+        assert!(!shape.has_repeated_root);
+
+        // Shared open subtree hits memo with `holds_open == true` and flags repeated root.
+        let open_box = box_of(int_a);
+        let shared_open = pair_of(open_box, open_box);
+        let shape = open_int_shape(&table, shared_open);
+        assert_eq!(shape.skel, pair_of(box_of(hole), box_of(hole)));
+        assert!(!shape.has_concrete_num);
+        assert!(shape.has_int);
+        assert!(shape.has_repeated_root);
+
+        // Two distinct InferIds unified to one root are still detected as repeated.
+        table.union(0, 1, at(5));
+        let unified_pair = pair_of(box_of(int_a), box_of(int_b));
+        let shape = open_int_shape(&table, unified_pair);
+        assert!(shape.has_repeated_root);
+
+        // `Kind::Any` forces fallback via `has_repeated_root`.
+        let any_shape = open_int_shape(&table, Type::array(any_d));
+        assert_eq!(any_shape.skel, Type::array(hole));
+        assert!(any_shape.has_repeated_root);
+
+        // `Assoc` walks both base and args, and `Param` stays intact without numeric flags.
+        let assoc_ty = pair_of(assoc_of(Type::optional(int_a), integer_c), param);
+        let assoc_shape = open_int_shape(&table, assoc_ty);
+        assert_eq!(
+            assoc_shape.skel,
+            pair_of(assoc_of(Type::optional(hole), hole), param)
+        );
+        assert!(!assoc_shape.has_concrete_num);
+        assert!(assoc_shape.has_int);
+        assert!(assoc_shape.has_integer_only);
+        assert!(!assoc_shape.has_repeated_root);
+    }
+
+    #[test]
+    fn alpha_int_key_should_canonicalize_open_roots_across_all_type_forms() {
+        let box_of =
+            |arg| Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::intern(&[arg])));
+        let pair_of = |a, b| {
+            Type::intern(TypeKind::Struct(
+                tir::StructId(1),
+                TypeArgs::intern(&[a, b]),
+            ))
+        };
+        let assoc_of = |base, arg| {
+            Type::intern(TypeKind::Assoc(
+                base,
+                tir::InterfaceId(0),
+                TypeArgs::intern(&[arg]),
+                0,
+            ))
+        };
+        let mut table = Table::default();
+        let int_a = table.fresh(Kind::Int, at(1));
+        let int_b = table.fresh(Kind::Int, at(2));
+        let integer_c = table.fresh(Kind::Integer, at(3));
+        let any_d = table.fresh(Kind::Any, at(4));
+        let bound_e = table.fresh(Kind::Int, at(5));
+        table.bind_raw(4, Type::I64);
+
+        // Closed types and bound Infer variables resolve to their closed type directly.
+        assert_eq!(alpha_int_key(&table, Type::STRING), Type::STRING);
+        assert_eq!(alpha_int_key(&table, bound_e), Type::I64);
+
+        // Repeated open subtrees hit memo and match alpha-equivalent shapes.
+        let same_a = pair_of(box_of(int_a), box_of(int_a));
+        let same_b = pair_of(box_of(int_b), box_of(int_b));
+        let diff_ab = pair_of(box_of(int_a), box_of(int_b));
+        assert_eq!(alpha_int_key(&table, same_a), alpha_int_key(&table, same_b));
+        assert_ne!(
+            alpha_int_key(&table, same_a),
+            alpha_int_key(&table, diff_ab)
+        );
+
+        // Distinct variable kinds produce distinct canonical tags across compound types.
+        let arr_int = alpha_int_key(&table, Type::array(Type::optional(int_a)));
+        let arr_integer = alpha_int_key(&table, Type::array(Type::optional(integer_c)));
+        let arr_any = alpha_int_key(&table, Type::array(Type::optional(any_d)));
+        assert_ne!(arr_int, arr_integer);
+        assert_ne!(arr_int, arr_any);
+        assert_ne!(arr_integer, arr_any);
+
+        let assoc_a = alpha_int_key(&table, assoc_of(int_a, integer_c));
+        let assoc_b = alpha_int_key(&table, assoc_of(int_b, integer_c));
+        assert_eq!(assoc_a, assoc_b);
+    }
+
+    #[test]
+    fn leaf_part_and_leaf_fits_should_handle_nested_arrays_params_and_nominals() {
+        let hole = Symbol::intern("T");
+        let param = Type::intern(TypeKind::Param(hole, MARK_INDEX));
+        let other = Type::intern(TypeKind::Param(Symbol::intern("U"), MARK_INDEX));
+        let assoc_t = Type::intern(TypeKind::Assoc(
+            param,
+            tir::InterfaceId(0),
+            TypeArgs::NONE,
+            0,
+        ));
+        let struct0 =
+            |arg| Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::intern(&[arg])));
+        let struct1 =
+            |arg| Type::intern(TypeKind::Struct(tir::StructId(1), TypeArgs::intern(&[arg])));
+
+        let mut table = Table::default();
+        let open = table.fresh(Kind::Any, at(1));
+
+        // `leaf_part` accepts `Optional(Param)` with `Array` and rejects other params or scalars.
+        assert_eq!(
+            leaf_part(
+                &table,
+                Type::optional(param),
+                hole,
+                Type::array(Type::I64),
+                1
+            ),
+            Some(Type::array(Type::I64))
+        );
+        assert_eq!(
+            leaf_part(
+                &table,
+                Type::optional(other),
+                hole,
+                Type::array(Type::I64),
+                1
+            ),
+            None
+        );
+        assert_eq!(
+            leaf_part(&table, Type::optional(param), hole, Type::I64, 1),
+            None
+        );
+
+        // `leaf_fits_exact` via `depth == 0` checks nested array shape and open `Infer` elements.
+        assert!(!leaf_fits(Type::array(Type::optional(param)), Type::I64, 0));
+        assert!(!leaf_fits(
+            Type::array(Type::optional(param)),
+            Type::array(Type::I64),
+            0
+        ));
+        assert!(leaf_fits(
+            Type::array(Type::optional(param)),
+            Type::array(Type::optional(Type::I64)),
+            0
+        ));
+        assert!(leaf_fits(
+            Type::optional(Type::array(param)),
+            Type::array(open),
+            0
+        ));
+
+        // `leaf_fits` at `depth > 0` covers concrete places, open leaves, params, and nominals.
+        assert!(leaf_fits(Type::I64, Type::STRING, 1));
+        assert!(leaf_fits(param, open, 1));
+        assert!(leaf_fits(param, Type::I64, 1));
+        assert!(leaf_fits(assoc_t, Type::I64, 1));
+        assert!(leaf_fits(Type::optional(param), Type::array(Type::I64), 1));
+        assert!(!leaf_fits(Type::optional(param), Type::I64, 1));
+        assert!(leaf_fits(struct0(param), struct0(Type::I64), 1));
+        assert!(!leaf_fits(struct0(param), struct1(Type::I64), 1));
     }
 }

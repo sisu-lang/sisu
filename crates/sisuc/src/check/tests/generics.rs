@@ -17140,3 +17140,43 @@ fn broken_member_should_scale_linearly_on_open_composite_and_distinct_closed_par
     );
     assert_near_linear_at(8, one_wrap_steps);
 }
+
+#[test]
+fn broken_member_should_handle_non_optional_misfits_integer_only_and_repeated_roots() {
+    let rows = [
+        (
+            "non_optional_array_param_fails_exact_unify_before_bound_check",
+            "class NoEq {}\nfn f_arr_opt<T: Eq>(_x: [T?], _y: T) -> i64 { 1 }\nfn main() { let a = NoEq(); print(f_arr_opt([1], a)) }",
+            "a",
+        ),
+        (
+            "pure_integer_open_part_rejects_f64_closed_part",
+            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Box<f64> = Box(v: 1.0); print(f_eq(Box(v: y), p)) }",
+            "Box(v: y)",
+        ),
+        (
+            "pure_integer_open_part_meets_u8_closed_part",
+            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Box<u8> = Box(v: 1); print(f_eq(Box(v: y), p)) }",
+            "p",
+        ),
+        (
+            "mixed_integer_and_int_open_part_meets_u8_f64_closed_part",
+            "class Pair<A, B> { a: A; b: B }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Pair<u8, f64> = Pair(a: 1, b: 1.0); print(f_eq(Pair(a: y, b: 1), p)) }",
+            "p",
+        ),
+        (
+            "two_repeated_root_open_parts_share_seen_open_cache",
+            "class Pair<A, B> { a: A; b: B }\nfn f_eq3<T: Eq>(_a: T, _b: T, _c: T) -> i64 { 1 }\nfn main() { let y1 = 1; let y2 = 1; let p: Pair<u8, u8> = Pair(a: 1, b: 1); print(f_eq3(Pair(a: y1, b: y1), Pair(a: y2, b: y2), p)) }",
+            "p",
+        ),
+    ];
+    for (row, src, span_text) in rows {
+        let (program, ds) = checked(src);
+        assert!(program.is_none(), "row `{row}` should withhold TIR");
+        let found: Vec<_> = ds
+            .iter()
+            .map(|d| (d.code(), &src[d.span().range()]))
+            .collect();
+        assert_eq!(found, vec![(Code::NotConform, span_text)], "row `{row}`");
+    }
+}
