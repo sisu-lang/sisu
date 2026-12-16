@@ -14,7 +14,8 @@ mod join_report;
 
 use super::any::Conversion;
 use super::infer::{
-    HeldReady, Table, can_fill_clash, intern_nominal, nominal, open_infer_mask, strip_optionals,
+    HeldReady, Table, can_fill_clash, has_multiple_hole_places, intern_nominal, leaf_fits,
+    leaf_part, nominal, open_infer_mask, strip_optionals,
 };
 use super::reports::{Held, Reported};
 use super::{Checked, Checker, Expectation, Poisoned, WaitKey, as_optional, is_failed_some};
@@ -383,9 +384,9 @@ impl Checker<'_> {
         let failed = members.iter().any(|member| {
             member.value.is_err()
                 || match member.at {
-                    Place::Part { place, .. } => site
-                        .hole
-                        .is_some_and(|hole| hole_places(self.table.resolve(place), hole) > 1),
+                    Place::Part { place, .. } => site.hole.is_some_and(|hole| {
+                        has_multiple_hole_places(self.table.resolve(place), hole)
+                    }),
                     _ => false,
                 }
         });
@@ -1775,7 +1776,7 @@ impl Checker<'_> {
             Place::Whole => member_type(member.value),
             Place::Part { place, .. } => {
                 let ty = self.table.resolve(member_type(member.value)?);
-                hole.and_then(|hole| part_at(self.table.resolve(place), hole, ty))
+                hole.and_then(|hole| part_at(&self.table, self.table.resolve(place), hole, ty))
             }
         }
     }
@@ -1855,7 +1856,7 @@ impl Checker<'_> {
                 Place::Whole => Some(ty),
                 Place::Part { place, .. } => {
                     let (place, ty) = (self.table.resolve(place), self.table.resolve(ty));
-                    hole.and_then(|hole| part_at(place, hole, ty))
+                    hole.and_then(|hole| part_at(&self.table, place, hole, ty))
                 }
                 Place::Split { part, .. } => Some(part),
             };
@@ -1864,10 +1865,12 @@ impl Checker<'_> {
                 // A nested member that is no optional at an optional place converts at its top, as
                 // a top does: its part is then its own type (`1` in `[1]` at `[T?]` gives `i64`).
                 let lenient = || match at {
-                    Place::Part { place, .. } if !is_top => hole.and_then(|hole| {
-                        let ty = self.table.resolve(leaf.around);
-                        leaf_part(self.table.resolve(place), hole, ty, leaf.depth)
-                    }),
+                    Place::Part { place, .. } if !is_top && leaf.depth > 0 => {
+                        hole.and_then(|hole| {
+                            let ty = self.table.resolve(leaf.around);
+                            leaf_part(&self.table, self.table.resolve(place), hole, ty, leaf.depth)
+                        })
+                    }
                     _ => None,
                 };
                 let Some(around) = part(at, leaf.around).or_else(lenient) else {
@@ -1905,7 +1908,7 @@ impl Checker<'_> {
                     Lifted::Ready(ty) | Lifted::At(Place::Whole, ty) => Some(ty),
                     Lifted::At(Place::Part { place, .. }, ty) => {
                         let (place, ty) = (self.table.resolve(place), self.table.resolve(ty));
-                        hole.and_then(|hole| part_at(place, hole, ty))
+                        hole.and_then(|hole| part_at(&self.table, place, hole, ty))
                     }
                     Lifted::At(Place::Split { part, .. }, _) => Some(part),
                 };
@@ -2941,11 +2944,16 @@ impl Checker<'_> {
                         // with no part at the hole that can fit the place, as `None` at
                         // `[Two<U, V>?]`, gives it no type. One that cannot, as `0` at `[T]`, does
                         // not fit.
-                        let part = (part_at(place, hole, ty))
-                            .or_else(|| leaf_part(place, hole, ty, leaf.depth));
+                        let part = part_at(&self.table, place, hole, ty).or_else(|| {
+                            (leaf.depth > 0)
+                                .then(|| leaf_part(&self.table, place, hole, ty, leaf.depth))
+                                .flatten()
+                        });
                         match part {
                             Some(part) => part,
-                            None if !top && leaf_fits(place, self.table.default_open(ty)) => {
+                            None if !top
+                                && leaf_fits(place, self.table.default_open(ty), leaf.depth) =>
+                            {
                                 continue;
                             }
                             None => {
@@ -3362,71 +3370,37 @@ fn fill_in(place: Type, hole: Symbol, with: Type, memo: &mut FxHashMap<Type, Typ
     done
 }
 
-/// The part of `ty`, an argument's type, at `hole` in its parameter's type `place`. The hole is
-/// the join's mark, as in `fill`. An argument
-/// that is not optional against a `place` of `T?` converts at its top, so its part is its own
-/// type. `None` when `ty` does not have the shape of `place`.
-pub(super) fn part_at(place: Type, hole: Symbol, ty: Type) -> Option<Type> {
+/// The part of `ty` at `hole` in `place` without peeling an optional layer from `place`.
+pub(super) fn exact_part_at(place: Type, hole: Symbol, ty: Type) -> Option<Type> {
     let mut misses = FxHashSet::default();
-    match (place.kind(), ty.kind()) {
-        (TypeKind::Optional(inner), kind) if !matches!(kind, TypeKind::Optional(_)) => {
-            part_in(inner, hole, ty, &mut misses)
-        }
-        _ => part_in(place, hole, ty, &mut misses),
-    }
+    part_in(place, hole, ty, &mut misses)
 }
 
-/// `part_at` for a leaf with `depth` elements and payloads of literals around it (`Leaf`): each of
-/// those, and the leaf, converts at its top, so an optional of `place` takes it as its payload.
-fn leaf_part(place: Type, hole: Symbol, ty: Type, depth: usize) -> Option<Type> {
-    if depth == 0 {
-        return part_at(place, hole, ty);
+/// Whether `ty` has an open `Any` payload inside fewer optional layers than `place`.
+fn optional_meets_open_any(table: &Table, mut place: Type, mut ty: Type) -> bool {
+    while let (TypeKind::Optional(p), TypeKind::Optional(t)) =
+        (table.shallow(place).kind(), table.shallow(ty).kind())
+    {
+        place = p;
+        ty = t;
     }
-    ensure_stack(|| match (place.kind(), ty.kind()) {
-        (TypeKind::Param(name, MARK_INDEX), _) if name == hole => Some(ty),
-        (TypeKind::Array(ours), TypeKind::Array(theirs))
-        | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
-            leaf_part(ours, hole, theirs, depth - 1)
-        }
-        (TypeKind::Optional(ours), _) => leaf_part(ours, hole, ty, depth),
-        _ => None,
-    })
+    matches!(table.shallow(place).kind(), TypeKind::Optional(_)) && table.is_open_any(ty)
 }
 
-/// Whether a leaf of type `ty` fits `place` for some type of the parameters of `place`, by its
-/// shape. An open variable fits each place: an integer literal is `i64` in `ty`, so it fits no
-/// array place and no place of another nominal type.
-fn leaf_fits(place: Type, ty: Type) -> bool {
-    if !place.has_param() {
-        return true;
+/// The part of `ty`, an argument's type, at `hole` in its parameter's type `place`. The hole is
+/// the join's mark, as in `fill`. An argument with one fewer `?` than `place` wraps once at its
+/// top. An open `Any` payload at a deeper optional place skips that peel.
+pub(super) fn part_at(table: &Table, place: Type, hole: Symbol, ty: Type) -> Option<Type> {
+    let mut misses = FxHashSet::default();
+    if let Some(found) = part_in(place, hole, ty, &mut misses) {
+        return Some(found);
     }
-    ensure_stack(|| match (place.kind(), ty.kind()) {
-        (TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..), _)
-        | (_, TypeKind::Infer(_)) => true,
-        (TypeKind::Array(ours), TypeKind::Array(theirs))
-        | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => leaf_fits(ours, theirs),
-        (TypeKind::Optional(ours), _) => leaf_fits(ours, ty),
-        (TypeKind::Class(ours, _), TypeKind::Class(theirs, _)) => ours == theirs,
-        (TypeKind::Struct(ours, _), TypeKind::Struct(theirs, _)) => ours == theirs,
-        (TypeKind::Enum(ours, _), TypeKind::Enum(theirs, _)) => ours == theirs,
-        _ => false,
-    })
-}
-
-/// How many places of `place` name the type parameter `hole`.
-fn hole_places(place: Type, hole: Symbol) -> usize {
-    if !place.has_param() {
-        return 0;
+    if let TypeKind::Optional(inner) = place.kind()
+        && !optional_meets_open_any(table, place, ty)
+    {
+        return part_in(inner, hole, ty, &mut misses);
     }
-    ensure_stack(|| match place.kind() {
-        TypeKind::Param(name, MARK_INDEX) if name == hole => 1,
-        TypeKind::Array(inner) | TypeKind::Optional(inner) => hole_places(inner, hole),
-        TypeKind::Class(_, args)
-        | TypeKind::Struct(_, args)
-        | TypeKind::Enum(_, args)
-        | TypeKind::Any(_, args) => (args.get().iter()).map(|&arg| hole_places(arg, hole)).sum(),
-        _ => 0,
-    })
+    None
 }
 
 /// `part_at` below the top. `misses` holds each pair of a place and a type that gave `None`. So a
@@ -4289,11 +4263,11 @@ mod tests {
             // GIVEN a place of a nominal type that names a parameter
             let place = nominal(0, param);
             // THEN a leaf of that nominal type fits, and one of another name does not
-            assert!(leaf_fits(place, nominal(0, Type::I64)));
-            assert!(!leaf_fits(place, nominal(1, Type::I64)));
+            assert!(leaf_fits(place, nominal(0, Type::I64), 0));
+            assert!(!leaf_fits(place, nominal(1, Type::I64), 0));
         }
         // GIVEN an optional place, THEN a leaf that is no optional fits it as its payload
-        assert!(leaf_fits(Type::optional(param), Type::I64));
+        assert!(leaf_fits(Type::optional(param), Type::I64, 0));
     }
 
     #[test]
@@ -4305,10 +4279,15 @@ mod tests {
             StructId(1),
             TypeArgs::intern(&[param, other]),
         ));
-        // THEN it has one place of `T`
-        assert_eq!(hole_places(place, hole), 1);
-        assert_eq!(hole_places(two, hole), 1);
-        assert_eq!(hole_places(other, hole), 0);
+        let dup = Type::intern(TypeKind::Struct(
+            StructId(1),
+            TypeArgs::intern(&[param, param]),
+        ));
+        // THEN single-place types return false and duplicate-place types return true
+        assert!(!has_multiple_hole_places(place, hole));
+        assert!(!has_multiple_hole_places(two, hole));
+        assert!(!has_multiple_hole_places(other, hole));
+        assert!(has_multiple_hole_places(dup, hole));
     }
 
     #[test]
@@ -4333,14 +4312,25 @@ mod tests {
     #[test]
     fn leaf_part_should_find_the_hole_only() {
         let (hole, param, other) = marks();
-        // GIVEN a leaf with one array around it
-        // THEN its part is the leaf at `T`, and a parameter that is not `T` has no part
-        assert_eq!(
-            leaf_part(Type::array(param), hole, Type::array(Type::I64), 1),
-            Some(Type::I64)
-        );
-        assert_eq!(leaf_part(param, hole, Type::I64, 1), Some(Type::I64));
-        assert_eq!(leaf_part(other, hole, Type::I64, 1), None);
+        with_params("", "", |c, _| {
+            // GIVEN a leaf with one array around it
+            // THEN its part is the leaf at `T`, and a parameter that is not `T` has no part
+            assert_eq!(
+                leaf_part(
+                    &c.table,
+                    Type::array(param),
+                    hole,
+                    Type::array(Type::I64),
+                    1
+                ),
+                Some(Type::I64)
+            );
+            assert_eq!(
+                leaf_part(&c.table, param, hole, Type::I64, 1),
+                Some(Type::I64)
+            );
+            assert_eq!(leaf_part(&c.table, other, hole, Type::I64, 1), None);
+        });
     }
 
     #[test]
@@ -4349,13 +4339,172 @@ mod tests {
         let any: fn(usize, Type) -> Type =
             |n, arg| Type::intern(TypeKind::Any(InterfaceId(n), TypeArgs::intern(&[arg])));
         let kinds = [NOMINALS[0], NOMINALS[1], NOMINALS[2], any];
-        for kind in kinds {
-            // GIVEN a place of a type that names `T`
-            // THEN the part at `T` of the type of one name is found, and not of another name
-            let place = kind(0, param);
-            assert_eq!(part_at(place, hole, kind(0, Type::I64)), Some(Type::I64));
-            assert_eq!(part_at(place, hole, kind(1, Type::I64)), None);
+        with_params("", "", |c, _| {
+            for kind in kinds {
+                // GIVEN a place of a type that names `T`
+                // THEN the part at `T` of the type of one name is found, and not of another name
+                let place = kind(0, param);
+                assert_eq!(
+                    part_at(&c.table, place, hole, kind(0, Type::I64)),
+                    Some(Type::I64)
+                );
+                assert_eq!(part_at(&c.table, place, hole, kind(1, Type::I64)), None);
+            }
+        });
+    }
+
+    #[test]
+    fn part_at_should_peel_at_most_one_optional_and_skip_open_any() {
+        let (hole, param, _) = marks();
+        let opt1 = Type::optional(param);
+        let opt2 = Type::optional(opt1);
+        let opt3 = Type::optional(opt2);
+        with_params("", "", |c, _| {
+            let open_any = c.table.fresh(Kind::Any, at(0));
+            let open_int = c.table.fresh(Kind::Int, at(0));
+            assert_eq!(
+                part_at(&c.table, opt2, hole, Type::optional(Type::I64)),
+                Some(Type::I64)
+            );
+            assert_eq!(
+                part_at(
+                    &c.table,
+                    opt3,
+                    hole,
+                    Type::optional(Type::optional(Type::I64))
+                ),
+                Some(Type::I64)
+            );
+            assert_eq!(part_at(&c.table, opt2, hole, Type::I64), None);
+            assert_eq!(
+                part_at(&c.table, opt3, hole, Type::optional(Type::I64)),
+                None
+            );
+            assert_eq!(
+                part_at(&c.table, opt2, hole, Type::optional(open_any)),
+                None
+            );
+            assert_eq!(
+                part_at(
+                    &c.table,
+                    opt3,
+                    hole,
+                    Type::optional(Type::optional(open_any))
+                ),
+                None
+            );
+            assert_eq!(
+                part_at(&c.table, opt2, hole, Type::optional(open_int)),
+                Some(open_int)
+            );
+        });
+    }
+
+    #[test]
+    fn exact_part_at_should_not_peel_optional_layers() {
+        let (hole, param, _) = marks();
+        let opt1 = Type::optional(param);
+        let opt2 = Type::optional(opt1);
+        assert_eq!(exact_part_at(opt1, hole, Type::I64), None);
+        assert_eq!(exact_part_at(opt2, hole, Type::optional(Type::I64)), None);
+        assert_eq!(
+            exact_part_at(opt2, hole, Type::optional(Type::optional(Type::I64))),
+            Some(Type::I64)
+        );
+    }
+
+    #[test]
+    fn leaf_part_should_cap_optional_peels_to_one_per_array_level() {
+        let (hole, param, _) = marks();
+        let arr_opt1 = Type::optional(Type::array(param));
+        let arr_opt2 = Type::optional(arr_opt1);
+        let arr_opt3 = Type::optional(arr_opt2);
+        let elem_opt_arr_opt = Type::optional(Type::array(Type::optional(param)));
+        with_params("", "", |c, _| {
+            assert_eq!(
+                leaf_part(&c.table, arr_opt1, hole, Type::array(Type::I64), 1),
+                Some(Type::I64)
+            );
+            assert_eq!(
+                leaf_part(&c.table, arr_opt2, hole, Type::array(Type::I64), 1),
+                None
+            );
+            assert_eq!(
+                leaf_part(
+                    &c.table,
+                    arr_opt3,
+                    hole,
+                    Type::optional(Type::array(Type::I64)),
+                    2
+                ),
+                None
+            );
+            assert_eq!(
+                leaf_part(&c.table, elem_opt_arr_opt, hole, Type::array(Type::I64), 1),
+                Some(Type::I64)
+            );
+        });
+    }
+
+    #[test]
+    fn leaf_fits_should_cap_optional_peels_to_one_per_conversion_point() {
+        let (_, param, _) = marks();
+        let opt2 = Type::optional(Type::optional(param));
+        let opt3 = Type::optional(opt2);
+        let arr_opt1 = Type::optional(Type::array(param));
+        let arr_opt2 = Type::optional(arr_opt1);
+        let arr_opt3 = Type::optional(arr_opt2);
+        assert!(!leaf_fits(opt2, Type::I64, 0));
+        assert!(leaf_fits(opt2, Type::optional(Type::I64), 0));
+        assert!(!leaf_fits(opt3, Type::optional(Type::I64), 1));
+        assert!(leaf_fits(arr_opt1, Type::array(Type::I64), 1));
+        assert!(!leaf_fits(arr_opt2, Type::array(Type::I64), 1));
+        assert!(!leaf_fits(
+            arr_opt3,
+            Type::optional(Type::array(Type::I64)),
+            2
+        ));
+    }
+
+    #[test]
+    fn has_multiple_hole_places_should_memoize_and_cap_at_two() {
+        let (hole, param, other) = marks();
+        let mut dag_other = Type::intern(TypeKind::Struct(
+            StructId(0),
+            TypeArgs::intern(&[other, other]),
+        ));
+        for _ in 0..24 {
+            dag_other = Type::intern(TypeKind::Struct(
+                StructId(0),
+                TypeArgs::intern(&[dag_other, dag_other]),
+            ));
         }
+        let place = Type::intern(TypeKind::Struct(
+            StructId(0),
+            TypeArgs::intern(&[dag_other, param]),
+        ));
+        crate::check::infer::HOLE_PLACES_STEPS.set(0);
+        assert!(!has_multiple_hole_places(place, hole));
+        let steps = crate::check::infer::HOLE_PLACES_STEPS.get();
+        assert!(steps < 100, "memoized DAG walk should stay linear: {steps}");
+
+        let mut dag_hole = Type::intern(TypeKind::Struct(
+            StructId(0),
+            TypeArgs::intern(&[param, param]),
+        ));
+        for _ in 0..24 {
+            dag_hole = Type::intern(TypeKind::Struct(
+                StructId(0),
+                TypeArgs::intern(&[dag_hole, dag_hole]),
+            ));
+        }
+        crate::check::infer::HOLE_PLACES_STEPS.set(0);
+        assert!(has_multiple_hole_places(dag_hole, hole));
+        let cap_steps = crate::check::infer::HOLE_PLACES_STEPS.get();
+        assert!(
+            cap_steps < 100,
+            "capped DAG walk should stop once count reaches 2: {cap_steps}"
+        );
     }
 
     #[test]

@@ -92,17 +92,13 @@ impl Checker<'_> {
             .chain(conflict.parts.iter().map(|&(_, ty)| ty));
         let (units, others): (Vec<Type>, Vec<Type>) = types.partition(|&ty| ty == Type::UNIT);
         if !units.is_empty() {
-            debug_assert!(
-                !others.is_empty(),
-                "a conflict with unit should have another type"
-            );
             // A `unit` leaf should give the one type of the other groups, and at a `T?` an
             // optional (see `unit_cause`).
             let optional = |ty: Type| matches!(ty.kind(), TypeKind::Optional(_));
             let mut known = (others.iter()).map(|&ty| self.table.default_open(ty));
             let first = known.next();
             let beside = first.filter(|&one| known.all(|ty| ty == one));
-            let mut units = Vec::new();
+            let mut unit_exprs = Vec::new();
             for member in members.iter_mut() {
                 let want = match member.at {
                     Place::Part { place, .. } => {
@@ -110,9 +106,11 @@ impl Checker<'_> {
                     }
                     _ => None,
                 };
-                self.member_units(member, want.or(beside), &mut units);
+                self.member_units(member, want.or(beside), &mut unit_exprs);
             }
-            return self.no_values(units, site.heading.head);
+            if !unit_exprs.is_empty() {
+                return self.no_values(unit_exprs, site.heading.head);
+            }
         }
         let kind = self.conflict_kind_with_uses(site, binding, members, conflict);
         self.error(kind)
@@ -280,7 +278,7 @@ impl Checker<'_> {
                 let own = self.table.resolve(ty);
                 (
                     argument,
-                    part_at(self.table.resolve(place), param, own).unwrap_or(own),
+                    part_at(&self.table, self.table.resolve(place), param, own).unwrap_or(own),
                 )
             }
             Place::Split { part, argument } => (argument, self.table.resolve(part)),
@@ -306,7 +304,7 @@ impl Checker<'_> {
             let (at, ty) = match member.at {
                 Place::Part { place, argument } => (
                     argument,
-                    part_at(self.table.resolve(place), param, own).unwrap_or(own),
+                    part_at(&self.table, self.table.resolve(place), param, own).unwrap_or(own),
                 ),
                 Place::Split { part, argument } => (argument, self.table.resolve(part)),
                 Place::Whole => (member.label, own),
@@ -512,7 +510,12 @@ impl Checker<'_> {
                 // The whole place, when it is known, as on `main`; else the part at `hole`.
                 let whole = self.table.default_open(self.table.resolve(target));
                 if whole.holds_infer() {
-                    let part = part_at(self.table.resolve(place), hole, self.table.resolve(got));
+                    let part = part_at(
+                        &self.table,
+                        self.table.resolve(place),
+                        hole,
+                        self.table.resolve(got),
+                    );
                     (required, part.unwrap_or(got))
                 } else {
                     (whole, got)

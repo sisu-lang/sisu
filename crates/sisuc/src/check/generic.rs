@@ -15,7 +15,7 @@ use super::array::innermost;
 use super::expr::{option_written, read_jump};
 use super::infer::{Kind, ObligationId, OpenCall};
 use super::interface::{AppliedBound, AppliedScope, Bound, Bounds, Required};
-use super::join::{Heading, JoinForm, JoinMember, Place, part_at, target};
+use super::join::{Heading, JoinForm, JoinMember, Place, exact_part_at, part_at, target};
 use super::member::FieldOwner;
 use super::mut_args::{MutParts, MutSite, PlaceShape, marked};
 use super::names::{self, ItemId, Resolved};
@@ -3635,18 +3635,15 @@ impl Checker<'_> {
         let wraps_top = matches!(want.kind(), TypeKind::Optional(_))
             && !members.is_empty()
             && (members.iter()).all(|m| self.closed_plain(m, name));
-        // An optional result never converts to a `want` that is not optional: no part of it
-        // opens the call, and the closed form reports at the call, as on `main`.
-        let unwrapped = matches!(shown.kind(), TypeKind::Optional(_))
-            && !matches!(want.kind(), TypeKind::Optional(_) | TypeKind::Infer(_));
-        let part = if wraps_top || unwrapped {
-            None
-        } else {
-            part_at(shown, name, want)
-        };
-        let Some(part) = part.or_else(|| match want.kind() {
-            TypeKind::Optional(inner) => part_at(shown, name, inner),
+        let exact = exact_part_at(shown, name, want);
+        let wrapped = match want.kind() {
+            TypeKind::Optional(inner) => exact_part_at(shown, name, inner),
             _ => None,
+        };
+        let Some(part) = (if wraps_top {
+            wrapped.or(exact)
+        } else {
+            exact.or(wrapped)
         }) else {
             return Expectation::Member;
         };
@@ -3747,7 +3744,7 @@ impl Checker<'_> {
             let ty = self.table.resolve(ty);
             let ty = match m.at {
                 Place::Part { place, .. } => {
-                    part_at(self.table.resolve(place), name, ty).unwrap_or(ty)
+                    part_at(&self.table, self.table.resolve(place), name, ty).unwrap_or(ty)
                 }
                 Place::Whole | Place::Split { .. } => ty,
             };
@@ -4231,9 +4228,9 @@ impl Checker<'_> {
         let candidate = self.table.resolve(candidate);
         let closed_ty = self.table.resolve(e_ty);
         for &(name, t) in &entry.params {
-            let part = part_at(entry.marked, name, candidate)?;
+            let part = exact_part_at(entry.marked, name, candidate)?;
             if part.holds_assoc_wild() {
-                let closed = part_at(entry.marked, name, closed_ty)?;
+                let closed = exact_part_at(entry.marked, name, closed_ty)?;
                 with[t] = super::infer::Table::fill_assoc_wild(part, closed)?;
             } else {
                 with[t] = part;
@@ -5116,6 +5113,18 @@ impl Checker<'_> {
                 (part, literal)
             });
             self.table.rollback(snapshot);
+            let part = part.or_else(|| {
+                let TypeKind::Optional(inner) = self.table.shallow(filled).kind() else {
+                    return None;
+                };
+                let snapshot = self.table.snapshot();
+                let found = self.unify(inner, ty).then(|| {
+                    let part = self.table.resolve(var);
+                    (!part.holds_infer()).then_some((part, false))
+                });
+                self.table.rollback(snapshot);
+                found.flatten()
+            });
             if let Some((part, literal)) = part {
                 let part = if literal {
                     self.table.fresh(Kind::Int, at)
@@ -5141,26 +5150,31 @@ impl Checker<'_> {
                     .any(|k| k != t)
             })
             .collect();
+        let mut closed_by_int_skel: Option<FxHashMap<Type, Vec<Type>>> = None;
+        let mut closed_by_integer_skel: Option<FxHashSet<Type>> = None;
+        let mut seen_open: FxHashMap<Type, bool> = FxHashMap::default();
         for &(part, at) in &parts {
-            // A part that is an open `Any` variable takes its type from the join, which checks the
-            // bound. A part that holds an `Int` inside, as `Boxed<Int>`, breaks the bound when it
-            // does with each `Int` as `i64`, as on `main`. A closed part of another member that
-            // meets it decides it first. A bare `Int`, as `5`, is `i64` only when no other part is
-            // closed. A closed part decides the join, and the join reports a literal that it does
-            // not take. No number type conforms to an interface that `i64` does not.
-            let bare = matches!(part.kind(), TypeKind::Infer(_));
-            if bare && self.table.default_open(part) == part {
+            // A part that still holds an open `Any` variable takes its type from the join, which
+            // checks the bound. A closed part of another member that meets an open numeric part
+            // decides it first.
+            if self.table.default_open(part).holds_infer() {
                 continue;
             }
-            if part.holds_infer()
-                && (closed.iter()).any(|&other| {
-                    let snapshot = self.table.snapshot();
-                    let meets = bare || self.unify(part, other);
-                    self.table.rollback(snapshot);
-                    meets
-                })
-            {
-                continue;
+            if part.holds_infer() {
+                let meets = if self.table.is_open_var(part) {
+                    !closed.is_empty()
+                } else {
+                    self.open_part_meets_closed(
+                        part,
+                        &closed,
+                        &mut closed_by_int_skel,
+                        &mut closed_by_integer_skel,
+                        &mut seen_open,
+                    )
+                };
+                if meets {
+                    continue;
+                }
             }
             let part = self.table.default_open(part);
             with[t] = part;
@@ -5189,6 +5203,46 @@ impl Checker<'_> {
             }
         }
         None
+    }
+
+    /// Whether an open numeric composite `part` unifies with any type in `closed`.
+    fn open_part_meets_closed(
+        &mut self,
+        part: Type,
+        closed: &[Type],
+        by_int: &mut Option<FxHashMap<Type, Vec<Type>>>,
+        by_integer: &mut Option<FxHashSet<Type>>,
+        seen_open: &mut FxHashMap<Type, bool>,
+    ) -> bool {
+        if closed.is_empty() {
+            return false;
+        }
+        let shape = super::infer::open_int_shape(&self.table, part);
+        if !shape.has_concrete_num && !shape.has_repeated_root && !shape.has_integer_only {
+            let index = by_int.get_or_insert_with(|| build_closed_int_index(closed));
+            return index.contains_key(&shape.skel);
+        }
+        if !shape.has_concrete_num && !shape.has_repeated_root && !shape.has_int {
+            let index = by_integer.get_or_insert_with(|| build_closed_integer_set(closed));
+            return index.contains(&shape.skel);
+        }
+        let key = super::infer::alpha_int_key(&self.table, part);
+        if let Some(&cached) = seen_open.get(&key) {
+            return cached;
+        }
+        let index = by_int.get_or_insert_with(|| build_closed_int_index(closed));
+        let meets = index.get(&shape.skel).is_some_and(|bucket| {
+            bucket.iter().any(|&other| {
+                #[cfg(test)]
+                super::infer::BROKEN_MEMBER_STEPS.set(super::infer::BROKEN_MEMBER_STEPS.get() + 1);
+                let snapshot = self.table.snapshot();
+                let ok = self.unify(part, other);
+                self.table.rollback(snapshot);
+                ok
+            })
+        });
+        seen_open.insert(key, meets);
+        meets
     }
 
     /// Checks each bound of a decided parameter of `call` whose type is closed, and gives the
@@ -7618,6 +7672,26 @@ impl Checker<'_> {
             form: ArgumentsForm::Variant { instead },
         })
     }
+}
+
+/// Groups `closed` types by their `i64`/`u8`/`f64`-erased skeleton for `broken_member`.
+fn build_closed_int_index(closed: &[Type]) -> FxHashMap<Type, Vec<Type>> {
+    let mut memo = FxHashMap::default();
+    let mut index: FxHashMap<Type, Vec<Type>> = FxHashMap::default();
+    for &ty in closed {
+        let skel = super::infer::closed_int_skel(ty, false, &mut memo);
+        index.entry(skel).or_default().push(ty);
+    }
+    index
+}
+
+/// Collects `i64`/`u8`-erased skeletons of `closed` types, keeping `f64` distinct.
+fn build_closed_integer_set(closed: &[Type]) -> FxHashSet<Type> {
+    let mut memo = FxHashMap::default();
+    closed
+        .iter()
+        .map(|&ty| super::infer::closed_int_skel(ty, true, &mut memo))
+        .collect()
 }
 
 /// The part of `ty` at the first place of each type parameter in `place`, as `part_at` finds it

@@ -16982,3 +16982,161 @@ fn part_at_should_scale_linearly_on_one_wrap_optional_alias_dag() {
     assert!(steps(2) > 0, "PART_STEPS should count part_in work");
     assert_near_linear_at(8, steps);
 }
+
+#[test]
+fn hole_places_should_scale_linearly_on_failing_optional_alias_dag() {
+    let dup_steps = |n: usize| {
+        let d_aliases: Vec<String> = (1..=n)
+            .map(|i| format!("type D{i}<T> = P<D{}<T>, D{}<T>>", i - 1, i - 1))
+            .collect();
+        let v_aliases: Vec<String> = (1..=n)
+            .map(|i| format!("type V{i} = P<V{}, V{}>", i - 1, i - 1))
+            .collect();
+        let src = format!(
+            "struct P<A, B> {{ a: A; b: B }}\n\
+             type D0<T> = P<T, T>\n\
+             {}\n\
+             type V0 = P<i64, string>\n\
+             {}\n\
+             fn f<T>(_x: [D{n}<T>??]) -> i64 {{ 1 }}\n\
+             fn main() {{\n\
+                 let o: V{n}? = None\n\
+                 print(f([o]))\n\
+             }}\n",
+            d_aliases.join("\n"),
+            v_aliases.join("\n"),
+        );
+        infer::HOLE_PLACES_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            !ds.is_empty(),
+            "failing optional alias DAG should report an error"
+        );
+        infer::HOLE_PLACES_STEPS.get()
+    };
+    assert!(
+        dup_steps(2) > 0,
+        "HOLE_PLACES_STEPS should count duplicate-hole walks"
+    );
+    assert_near_linear_at(8, dup_steps);
+
+    let miss_steps = |n: usize| {
+        let aliases: Vec<String> = (1..=n)
+            .map(|i| format!("type D{i}<U> = P<D{}<U>, D{}<U>>", i - 1, i - 1))
+            .collect();
+        let src = format!(
+            "struct P<A, B> {{ a: A; b: B }}\n\
+             type D0<U> = P<U, U>\n\
+             {}\n\
+             struct Host<U> {{\n\
+                 fn f<T>(self, _x: [P<D{n}<U>, T>??]) -> i64 {{ 1 }}\n\
+             }}\n\
+             fn run<U>(h: Host<U>, o: P<D{n}<U>, i64>?) -> i64 {{\n\
+                 h.f([o, 1])\n\
+             }}\n\
+             fn main() {{\n\
+                 let h = Host<i64>()\n\
+                 let o: P<D{n}<i64>, i64>? = None\n\
+                 print(run(h, o))\n\
+             }}\n",
+            aliases.join("\n"),
+        );
+        infer::HOLE_PLACES_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            !ds.is_empty(),
+            "failing mixed optional alias DAG should report an error"
+        );
+        infer::HOLE_PLACES_STEPS.get()
+    };
+    assert!(
+        miss_steps(2) > 0,
+        "HOLE_PLACES_STEPS should count memoized miss-branch walks"
+    );
+    assert_near_linear_at(8, miss_steps);
+}
+
+#[test]
+fn broken_member_should_scale_linearly_on_open_composite_and_distinct_closed_parts() {
+    let array_steps = |n: usize| {
+        let structs: Vec<String> = (0..n)
+            .map(|i| format!("struct S{i} {{ v: i64 }}\nextend S{i}: Tag {{}}"))
+            .collect();
+        let params: Vec<String> = (0..2 * n).map(|i| format!("_p{i}: T??")).collect();
+        let open_lets: Vec<String> = (0..n).map(|i| format!("    let a{i} = [1]")).collect();
+        let closed_lets: Vec<String> = (0..n)
+            .map(|i| format!("    let s{i}: S{i}?? = Some(Some(S{i}(v: 0)))"))
+            .collect();
+        let mut args: Vec<String> = (0..n).map(|i| format!("Some(Some(a{i}))")).collect();
+        args.extend((0..n).map(|i| format!("s{i}")));
+        let src = format!(
+            "interface Tag {{}}\n\
+             extend [i64]: Tag {{}}\n\
+             {}\n\
+             fn f<T: Tag>({}) -> i64 {{ 1 }}\n\
+             fn main() {{\n\
+             {}\n\
+             {}\n\
+                 print(f({}))\n\
+             }}\n",
+            structs.join("\n"),
+            params.join(", "),
+            open_lets.join("\n"),
+            closed_lets.join("\n"),
+            args.join(", "),
+        );
+        infer::BROKEN_MEMBER_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            !ds.is_empty(),
+            "conflicting bounded open-array call should report an error"
+        );
+        infer::BROKEN_MEMBER_STEPS.get()
+    };
+    assert!(
+        array_steps(2) > 0,
+        "BROKEN_MEMBER_STEPS should count open-array skeleton work"
+    );
+    assert_near_linear_at(8, array_steps);
+
+    let one_wrap_steps = |n: usize| {
+        let structs: Vec<String> = (0..n)
+            .map(|i| format!("struct S{i} {{ v: i64 }}\nextend S{i}: Tag {{}}"))
+            .collect();
+        let params: Vec<String> = (0..2 * n).map(|i| format!("_p{i}: T??")).collect();
+        let closed_lets: Vec<String> = (0..n)
+            .map(|i| format!("    let s{i}: S{i}? = Some(S{i}(v: 0))"))
+            .collect();
+        let mut args: Vec<String> = (0..n)
+            .map(|i| format!("Some(Some(Box(a: S{i}(v: 0), b: 1)))"))
+            .collect();
+        args.extend((0..n).map(|i| format!("s{i}")));
+        let src = format!(
+            "interface Tag {{}}\n\
+             struct Box<A, B> {{ a: A; b: B }}\n\
+             extend<A, B> Box<A, B>: Tag {{}}\n\
+             {}\n\
+             fn f<T: Tag>({}) -> i64 {{ 1 }}\n\
+             fn main() {{\n\
+             {}\n\
+                 print(f({}))\n\
+             }}\n",
+            structs.join("\n"),
+            params.join(", "),
+            closed_lets.join("\n"),
+            args.join(", "),
+        );
+        infer::BROKEN_MEMBER_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert!(
+            !ds.is_empty(),
+            "conflicting bounded one-wrap call should report an error"
+        );
+        infer::BROKEN_MEMBER_STEPS.get()
+    };
+    assert!(
+        one_wrap_steps(2) > 0,
+        "BROKEN_MEMBER_STEPS should count one-wrap skeleton work"
+    );
+    assert_near_linear_at(8, one_wrap_steps);
+}
