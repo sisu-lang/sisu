@@ -2900,11 +2900,154 @@ impl Table {
             &mut stuck,
         );
         super::assoc::record_stuck_in(loops, stuck);
-        let done = done?;
+        let mut done = done?;
+        if done.has_assoc() && done.holds_infer() {
+            done = self.default_symbolic_assoc_ints(done, &mut used_default_roots);
+        }
         if self.open_assoc_to_watch(done).is_some() {
             return None;
         }
         Some((done, used_default_roots))
+    }
+
+    /// Defaults open integer arguments inside param-rooted symbolic associated types.
+    fn default_symbolic_assoc_ints(&self, ty: Type, used_default_roots: &mut Vec<u32>) -> Type {
+        let mut memo = FxHashMap::default();
+        let mut seen_roots = FxHashSet::default();
+        self.default_symbolic_assoc_ints_in(ty, used_default_roots, &mut memo, &mut seen_roots)
+            .0
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one exhaustive TypeKind pass over symbolic Assoc nodes"
+    )]
+    fn default_symbolic_assoc_ints_in(
+        &self,
+        ty: Type,
+        used_default_roots: &mut Vec<u32>,
+        memo: &mut FxHashMap<Type, (Type, bool, bool)>,
+        seen_roots: &mut FxHashSet<Type>,
+    ) -> (Type, bool, bool) {
+        if matches!(ty.kind(), TypeKind::Param(..)) {
+            return (ty, true, false);
+        }
+        if !ty.has_assoc() {
+            return (ty, false, false);
+        }
+        if let Some(&cached) = memo.get(&ty) {
+            return cached;
+        }
+        #[cfg(test)]
+        super::join::HELD_FINAL_STEPS.set(super::join::HELD_FINAL_STEPS.get() + 1);
+        let result = ensure_stack(|| match ty.kind() {
+            TypeKind::Assoc(base, iface, args, k) => {
+                if !ty.holds_infer() {
+                    let (_, base_param_rooted, _) = self.default_symbolic_assoc_ints_in(
+                        base,
+                        used_default_roots,
+                        memo,
+                        seen_roots,
+                    );
+                    return (ty, base_param_rooted, false);
+                }
+                let (base_out, base_param_rooted, _) =
+                    self.default_symbolic_assoc_ints_in(base, used_default_roots, memo, seen_roots);
+                let mut changed = base_out != base;
+                let mut out_args = Vec::with_capacity(args.get().len());
+                for &arg in args.get() {
+                    let (mut arg_out, _, arg_open_assoc) = self.default_symbolic_assoc_ints_in(
+                        arg,
+                        used_default_roots,
+                        memo,
+                        seen_roots,
+                    );
+                    if base_param_rooted && !arg_open_assoc && arg_out.holds_infer() {
+                        for root in self.open_roots_in(arg_out, seen_roots) {
+                            if self.is_open_int(root) {
+                                used_default_roots.push(root);
+                            }
+                        }
+                        arg_out = self.default_open(arg_out);
+                    }
+                    if arg_out != arg {
+                        changed = true;
+                    }
+                    out_args.push(arg_out);
+                }
+                let out = if changed {
+                    Type::intern(TypeKind::Assoc(
+                        base_out,
+                        iface,
+                        TypeArgs::intern(&out_args),
+                        k,
+                    ))
+                } else {
+                    ty
+                };
+                let unresolved = out.holds_infer();
+                (out, base_param_rooted && !unresolved, unresolved)
+            }
+            TypeKind::Array(inner) | TypeKind::Optional(inner) => {
+                if !ty.holds_infer() {
+                    return (ty, false, false);
+                }
+                let (inner_out, _, inner_open_assoc) = self.default_symbolic_assoc_ints_in(
+                    inner,
+                    used_default_roots,
+                    memo,
+                    seen_roots,
+                );
+                let out = if inner_out == inner {
+                    ty
+                } else if matches!(ty.kind(), TypeKind::Array(_)) {
+                    Type::array(inner_out)
+                } else {
+                    Type::optional(inner_out)
+                };
+                (out, false, inner_open_assoc)
+            }
+            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                if !ty.holds_infer() {
+                    return (ty, false, false);
+                }
+                let (head, args) = nominal_of(ty);
+                let mut changed = false;
+                let mut any_open_assoc = false;
+                let mut out_args = Vec::with_capacity(args.get().len());
+                for &arg in args.get() {
+                    let (arg_out, _, arg_open_assoc) = self.default_symbolic_assoc_ints_in(
+                        arg,
+                        used_default_roots,
+                        memo,
+                        seen_roots,
+                    );
+                    if arg_out != arg {
+                        changed = true;
+                    }
+                    any_open_assoc |= arg_open_assoc;
+                    out_args.push(arg_out);
+                }
+                let out = if changed {
+                    intern_nominal(head, TypeArgs::intern(&out_args))
+                } else {
+                    ty
+                };
+                (out, false, any_open_assoc)
+            }
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..)
+            | TypeKind::Infer(_) => (ty, false, false),
+        });
+        memo.insert(ty, result);
+        result
     }
 
     fn find_defaulting(
@@ -5328,7 +5471,31 @@ fn sort_work_by_origin_start(work: &mut Vec<(Type, LiteralOrigin)>) {
 /// A checked result whose types the write-back puts in place: each open `Int` is `i64`, and each
 /// `Any` set that no type reached is E0050.
 pub(super) trait WriteBack {
-    fn write_back_all(&mut self, table: &mut Table) -> Written;
+    /// Whether this result owns locals in `Checker::body.locals` that write-back must walk.
+    fn walks_locals(&self) -> bool {
+        false
+    }
+
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    fn write_back_all(&mut self, table: &mut Table) -> Written {
+        self.write_back_with_locals(table, &mut [])
+    }
+
+    fn write_back_with_locals(&mut self, table: &mut Table, locals: &mut [tir::Local]) -> Written {
+        let walk_locals = self.walks_locals();
+        let written = Written::walk_types(table, &mut |each| {
+            if walk_locals {
+                for local in locals.iter_mut() {
+                    each(&mut local.ty);
+                }
+            }
+            self.each_type_mut(&mut |ty| each(ty));
+        });
+        self.each_root_mut(&mut float_literals);
+        written
+    }
+
     /// Calls `f` on each expression at the top of the result.
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr));
     /// Calls `f` on each type in the result.
@@ -5356,13 +5523,6 @@ fn float_literals(e: &mut tir::Expr) {
 }
 
 impl WriteBack for tir::Expr {
-    fn write_back_all(&mut self, table: &mut Table) -> Written {
-        let written =
-            Written::walk_types(table, &mut |each| self.each_type_mut(&mut |ty| each(ty)));
-        float_literals(self);
-        written
-    }
-
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
         f(self);
     }
@@ -5372,27 +5532,23 @@ impl WriteBack for tir::Expr {
     }
 }
 
-impl WriteBack for tir::Function {
-    fn write_back_all(&mut self, table: &mut Table) -> Written {
-        let written =
-            Written::walk_types(table, &mut |each| self.each_type_mut(&mut |ty| each(ty)));
-        self.body.each_expr_mut(&mut float_literals);
-        written
+impl WriteBack for tir::Block {
+    fn walks_locals(&self) -> bool {
+        true
     }
 
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
-        self.body.each_expr_mut(f);
+        self.each_expr_mut(f);
     }
 
     fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
-        tir::Function::each_type_mut(self, f);
+        tir::Block::each_type_mut(self, f);
     }
 }
 
 impl<T: WriteBack> WriteBack for Option<T> {
-    fn write_back_all(&mut self, table: &mut Table) -> Written {
-        self.as_mut()
-            .map_or_else(Written::default, |inner| inner.write_back_all(table))
+    fn walks_locals(&self) -> bool {
+        self.as_ref().is_some_and(WriteBack::walks_locals)
     }
 
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
@@ -5414,20 +5570,6 @@ impl<T: WriteBack> WriteBack for Option<T> {
 
 /// A failed value holds the types it kept, which can hold a variable too.
 impl WriteBack for Result<tir::Expr, Poisoned> {
-    fn write_back_all(&mut self, table: &mut Table) -> Written {
-        match self {
-            Ok(expr) => expr.write_back_all(table),
-            Err(poisoned) => Written::walk_types(table, &mut |each| {
-                if let Some(ty) = &mut poisoned.ty {
-                    each(ty);
-                }
-                if let Some(misfit) = &mut poisoned.found {
-                    each(&mut misfit.ty);
-                }
-            }),
-        }
-    }
-
     fn each_root_mut(&mut self, f: &mut impl FnMut(&mut tir::Expr)) {
         if let Ok(expr) = self {
             f(expr);
@@ -13741,5 +13883,39 @@ mod tests {
             assert_eq!(used, vec![root]);
             crate::check::join::HELD_FINAL_STEPS.get()
         });
+    }
+
+    #[test]
+    fn default_symbolic_assoc_ints_should_not_overflow_small_stack() {
+        const STACK: usize = 64 * 1024;
+        // Without `ensure_stack`, 1,500 levels abort with stack overflow on this 64 KiB stack.
+        let levels = 1_500;
+        let (done, want, count) = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(move || {
+                let mut table = Table::default();
+                let iface = tir::InterfaceId(0);
+                let p_t = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+                let mut ty = p_t;
+                let mut want = p_t;
+                for i in 0..levels {
+                    let x = table.fresh(Kind::Int, at(i));
+                    ty = Type::intern(TypeKind::Assoc(ty, iface, TypeArgs::intern(&[x]), 0));
+                    want = Type::intern(TypeKind::Assoc(
+                        want,
+                        iface,
+                        TypeArgs::intern(&[Type::I64]),
+                        0,
+                    ));
+                }
+                let mut used = Vec::new();
+                let done = table.default_symbolic_assoc_ints(ty, &mut used);
+                (done, want, used.len())
+            })
+            .expect("the thread should start")
+            .join()
+            .expect("the walk should not panic");
+        assert_eq!(done, want);
+        assert_eq!(count, levels);
     }
 }

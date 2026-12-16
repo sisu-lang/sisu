@@ -1557,18 +1557,25 @@ impl Block {
             }
         }
     }
+
+    /// Calls `f` on the type of this block and on each type inside its statements and value.
+    pub(crate) fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
+        self.each_block_type_mut(f);
+        self.each_expr_mut(&mut |expr| expr.each_type_mut(f));
+    }
 }
 
 impl Function {
     /// Calls `f` on each local's type, on the type of the body block, and on each type inside the
     /// body (`Expr::each_type_mut`). The declared return type is not walked: no inference variable
     /// stands in a signature.
+    #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub(crate) fn each_type_mut(&mut self, f: &mut impl FnMut(&mut Type)) {
         for local in &mut self.locals {
             f(&mut local.ty);
         }
-        self.body.each_block_type_mut(f);
-        self.body.each_expr_mut(&mut |expr| expr.each_type_mut(f));
+        self.body.each_type_mut(f);
     }
 }
 

@@ -6181,3 +6181,21 @@ fn with_body_should_restore_the_outer_body() {
     assert_eq!(finished.ret, Some(Type::BOOL));
     assert_eq!(checker.body.ret, Some(Type::I64));
 }
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "with_body must enclose with_table")]
+fn with_body_inside_active_table_should_panic() {
+    struct UnitWriteBack;
+    impl WriteBack for UnitWriteBack {
+        fn each_root_mut(&mut self, _f: &mut impl FnMut(&mut tir::Expr)) {}
+        fn each_type_mut(&mut self, _f: &mut impl FnMut(&mut Type)) {}
+    }
+    let src = "";
+    let program = parse_ok(src);
+    let mut checker = Checker::new(&program, src, "");
+    drop(checker.with_body_table(Body::default(), |c| {
+        drop(c.with_body(Body::default(), |_| {}));
+        UnitWriteBack
+    }));
+}

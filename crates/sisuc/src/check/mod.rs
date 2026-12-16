@@ -986,6 +986,8 @@ struct Checker<'src> {
 /// Per-table checker state swapped in `with_table` and snapshotted in `sibling_waits`.
 #[derive(Default)]
 struct TableState {
+    /// Whether `with_table` is currently active (`with_body` must enclose it, not nest inside it).
+    active: bool,
     /// Deferred bound and `mut` argument checks of `table`'s function, by `ObligationId`, each
     /// waiting for the types that it names (see `Table::obligation`).
     obligations: Vec<generic::DeferredCheck>,
@@ -1792,10 +1794,23 @@ impl<'src> Checker<'src> {
     /// Checks with `body` as the current body, then restores the one before it, and returns
     /// `f`'s result with the finished body (its `locals` become the function's).
     fn with_body<R>(&mut self, body: Body, f: impl FnOnce(&mut Self) -> R) -> (R, Body) {
+        debug_assert!(
+            !self.table_state.active,
+            "with_body must enclose with_table, not run inside an active table"
+        );
         let outer = std::mem::replace(&mut self.body, body);
         let result = f(self);
         let body = std::mem::replace(&mut self.body, outer);
         (result, body)
+    }
+
+    /// Checks inside `body` with a fresh inference table that closes before `body` exits.
+    fn with_body_table<R: WriteBack>(
+        &mut self,
+        body: Body,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> (R, Body) {
+        self.with_body(body, |c| c.with_table(f))
     }
 
     /// Checks with a fresh inference table, then puts the type of each variable in `result`
@@ -1807,6 +1822,7 @@ impl<'src> Checker<'src> {
     fn with_table<R: WriteBack>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::take(&mut self.table);
         let outer_state = std::mem::take(&mut self.table_state);
+        self.table_state.active = true;
         let shown_from = (self.dbg_shown.len(), self.read_shown.len());
         let errors = self.diagnostics.errors();
         let mut result = f(self);
@@ -1844,7 +1860,7 @@ impl<'src> Checker<'src> {
         let deferred_formats = std::mem::take(&mut self.table_state.deferred_formats);
         let deferred_ops = std::mem::take(&mut self.table_state.deferred_ops);
         if !table.is_empty() {
-            let written = result.write_back_all(&mut table);
+            let written = result.write_back_with_locals(&mut table, &mut self.body.locals);
             let mut unsettled = written.unsettled;
             let drained = table.drain_unsettled_locals();
             if !drained.is_empty() {
@@ -1917,6 +1933,11 @@ impl<'src> Checker<'src> {
     ) {
         let mut placed: FxHashMap<Span, tir::Expr> = FxHashMap::default();
         self.settle_final_held_in(ok, &mut placed);
+        // shortcut: `pick_watch_root_from` watches one root per slot, so pass 2 handles one pass-1
+        // unlock. Upgrade to multi-root watches in `join.rs` if deeper chains arise.
+        if !self.table.held_empty() {
+            self.settle_final_held_in(ok, &mut placed);
+        }
         if !placed.is_empty() {
             put_all(&mut placed);
             for at in placed.keys().copied() {
@@ -1982,6 +2003,16 @@ impl<'src> Checker<'src> {
             })
         };
         if written_has_assoc {
+            if result.walks_locals() {
+                for i in 0..self.body.locals.len() {
+                    let ty = self.body.locals[i].ty;
+                    if ty.has_assoc()
+                        && let Some(normal) = self.normalize(ty)
+                    {
+                        self.body.locals[i].ty = normal;
+                    }
+                }
+            }
             result.each_type_mut(&mut |ty| {
                 if ty.has_assoc()
                     && let Some(normal) = self.normalize(*ty)
@@ -2979,21 +3010,11 @@ impl Checker<'_> {
     /// is `Error` or its body failed; an `Error` parameter still yields one, and `check` drops
     /// it for the error behind it.
     /// A method, of the class or enum `owner`, gets `self` as its first local.
-    fn function(
-        &mut self,
-        f: &ast::Function,
-        id: tir::FuncId,
-        owner: Option<Type>,
-    ) -> Option<tir::Function> {
-        self.with_table(|c| c.function_in_table(f, id, owner))
-    }
-
-    /// `function`, with the inference table of the function in place.
     #[expect(
         clippy::too_many_lines,
         reason = "one pass over a function: its signature, locals, body and result"
     )]
-    fn function_in_table(
+    fn function(
         &mut self,
         f: &ast::Function,
         id: tir::FuncId,
@@ -3025,7 +3046,8 @@ impl Checker<'_> {
         bounds.resize(owner_params, Bounds::default());
         bounds.extend(sig.bounds.iter().cloned());
         fresh.set_type_scope(&sig.type_params, bounds);
-        let ((params, body, misfit), state) = self.with_body(fresh, |c| {
+        let mut params = Vec::new();
+        let (body, state) = self.with_body_table(fresh, |c| {
             // The signature's bounds name interfaces for this function. The bounds of a block's
             // parameters are named once, by the block (`record_block_bounds`).
             for place in owner_params..c.body.bounds.len() {
@@ -3048,7 +3070,7 @@ impl Checker<'_> {
                 });
                 tir::LocalId(0)
             });
-            let params = receiver
+            params = receiver
                 .into_iter()
                 .chain(f.params.iter().zip(param_types).map(|(p, ty)| {
                     if p.mutable {
@@ -3172,20 +3194,10 @@ impl Checker<'_> {
                 }
                 _ => {}
             }
-            // Settle remaining held arguments while `c.body.locals` is still live for diagnostics.
-            c.settle_final_held(body.is_ok(), |placed| {
-                if let Ok(done) = &mut body {
-                    done.each_expr_mut(&mut |e| {
-                        join::put_back_many(e, placed);
-                    });
-                }
-            });
-            (params, body, misfit)
+            let _ = misfit;
+            ret.and_then(|_| body.ok())
         });
-        let locals = state.locals;
-        self.body.shown = state.shown;
         let type_params = state.type_params.iter().map(Symbol::to_string).collect();
-        let _ = misfit;
         Some(tir::Function {
             name,
             span: f.name.span,
@@ -3197,8 +3209,8 @@ impl Checker<'_> {
             prelude,
             params,
             ret: ret?,
-            locals,
-            body: body.ok()?,
+            locals: state.locals,
+            body: body?,
         })
     }
 
