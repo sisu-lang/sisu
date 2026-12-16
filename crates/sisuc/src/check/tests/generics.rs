@@ -16677,148 +16677,146 @@ fn main() {
     );
 }
 
+/// One table row for `diagnostic_row`: name, source, primary `(line, col, text)`, and secondaries.
+type DiagRow<'a> = (
+    &'a str,
+    &'a str,
+    (usize, usize, &'a str),
+    &'a [(usize, usize)],
+);
+
 #[test]
 fn generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits() {
-    let rows = [
+    let rows: &[DiagRow<'_>] = &[
         (
             "array_arg_missing_two_optionals",
             "fn g<T>(_x: [T]??) -> i64 { 1 }\nfn main() { print(g([1])) }",
-            Code::Mismatch,
-            "[1]",
+            (2, 21, "[1]"),
+            &[],
         ),
         (
             "some_array_missing_two_optionals",
             "fn g3<T>(_x: [T]???) -> i64 { 1 }\nfn main() { print(g3(Some([1]))) }",
-            Code::Mismatch,
-            "[1]",
+            (2, 27, "[1]"),
+            &[],
         ),
         (
             "branch_mixing_double_optional_and_int",
             "fn f<T>(_x: T??) -> i64 { 1 }\nfn main() { let o2: i64?? = Some(Some(1)); print(f(if true { o2 } else { 1 })) }",
-            Code::Mismatch,
-            "f",
+            (2, 50, "f"),
+            &[(2, 62)],
         ),
         (
             "array_mixing_double_optional_and_int",
             "fn f_arr<T>(_x: [T??]) -> i64 { 1 }\nfn main() { let o2: i64?? = Some(Some(1)); print(f_arr([o2, 1])) }",
-            Code::Mismatch,
-            "f_arr",
+            (2, 50, "f_arr"),
+            &[(2, 57), (2, 61)],
         ),
         (
             "array_mixing_double_optional_and_string",
             "fn f_arr<T>(_x: [T??]) -> i64 { 1 }\nfn main() { let o2: i64?? = Some(Some(1)); print(f_arr([o2, \"bad\"])) }",
-            Code::Mismatch,
-            "f_arr",
+            (2, 50, "f_arr"),
+            &[(2, 57), (2, 61)],
         ),
         (
             "some_branch_mixing_double_optional_and_int",
             "fn f3<T>(_x: T???) -> i64 { 1 }\nfn main() { let o2: i64?? = Some(Some(1)); print(f3(Some(if true { o2 } else { 1 }))) }",
-            Code::Mismatch,
-            "f3",
+            (2, 50, "f3"),
+            &[(2, 68), (2, 80)],
         ),
         (
             "array_mixing_some_none_and_int",
             "fn f_arr<T>(_x: [T??]) -> i64 { 1 }\nfn main() { print(f_arr([Some(None), 1])) }",
-            Code::Mismatch,
-            "f_arr",
+            (2, 19, "f_arr"),
+            &[(2, 31), (2, 38)],
         ),
         (
             "branch_mixing_single_optional_and_int",
             "fn f<T>(_x: T??) -> i64 { 1 }\nfn main() { let o: i64? = Some(1); print(f(if true { o } else { 1 })) }",
-            Code::Mismatch,
-            "f",
+            (2, 42, "f"),
+            &[(2, 54)],
         ),
         (
             "array_mixing_single_optional_and_int_literal",
             "fn f_arr<T>(_x: [T??]) -> i64 { 1 }\nfn main() { let o: i64? = Some(1); print(f_arr([o, 1])) }",
-            Code::Mismatch,
-            "f_arr",
+            (2, 42, "f_arr"),
+            &[(2, 49), (2, 52)],
         ),
         (
             "array_mixing_single_optional_and_typed_int",
             "fn f_arr<T>(_x: [T??]) -> i64 { 1 }\nfn main() { let o: i64? = Some(1); let x: i64 = 1; print(f_arr([o, x])) }",
-            Code::Mismatch,
-            "f_arr",
+            (2, 58, "f_arr"),
+            &[(2, 65), (2, 68)],
         ),
         (
             "second_arg_missing_two_optionals",
             "fn f_two<T>(_x: T??, _y: T??) -> i64 { 1 }\nfn main() { let o: i64? = Some(1); print(f_two(o, 2)) }",
-            Code::Mismatch,
-            "2",
+            (2, 51, "2"),
+            &[(2, 48)],
         ),
         (
             "single_optional_target_from_double_optional_return",
             "fn f_id2<T>(x: T??) -> T?? { x }\nfn main() { let o: i64? = Some(1); let _v: i64? = f_id2(o) }",
-            Code::Mismatch,
-            "f_id2(o)",
+            (2, 51, "f_id2(o)"),
+            &[(2, 44)],
         ),
     ];
-    for (row, src, code, span_text) in rows {
-        let (program, ds) = checked(src);
-        assert!(program.is_none(), "row `{row}` should withhold TIR");
-        let found: Vec<_> = ds
-            .iter()
-            .map(|d| (d.code(), &src[d.span().range()]))
-            .collect();
-        assert_eq!(found, vec![(code, span_text)], "row `{row}`");
+    for &(row, src, pos, secondary) in rows {
+        diagnostic_row(row, src, Code::Mismatch, pos, secondary);
     }
 }
 
 #[test]
 fn generic_bounded_one_wrap_args_should_report_bound_failure_before_join_conflict() {
-    let rows = [
+    let rows: &[DiagRow<'_>] = &[
         (
             "one_optional_param_first",
             "class NoEq {}\nfn f_eq1<T: Eq>(_x: T?, _y: T) -> i64 { 1 }\nfn main() { let a = NoEq(); print(f_eq1(a, 1)) }",
-            "a",
+            (3, 41, "a"),
+            &[(2, 13)],
         ),
         (
             "one_optional_param_second",
             "class NoEq {}\nfn f_eq1_rev<T: Eq>(_y: T, _x: T?) -> i64 { 1 }\nfn main() { let a = NoEq(); print(f_eq1_rev(1, a)) }",
-            "a",
+            (3, 48, "a"),
+            &[(2, 17)],
         ),
         (
             "two_optional_param_first",
             "class NoEq {}\nfn f_eq2<T: Eq>(_x: T??, _y: T) -> i64 { 1 }\nfn main() { let oa: NoEq? = Some(NoEq()); print(f_eq2(oa, 1)) }",
-            "oa",
+            (3, 55, "oa"),
+            &[(2, 13)],
         ),
         (
             "two_optional_param_second",
             "class NoEq {}\nfn f_eq2_rev<T: Eq>(_y: T, _x: T??) -> i64 { 1 }\nfn main() { let oa: NoEq? = Some(NoEq()); print(f_eq2_rev(1, oa)) }",
-            "oa",
+            (3, 62, "oa"),
+            &[(2, 17)],
         ),
     ];
-    for (row, src, span_text) in rows {
-        let (program, ds) = checked(src);
-        assert!(program.is_none(), "row `{row}` should withhold TIR");
-        let found: Vec<_> = ds
-            .iter()
-            .map(|d| (d.code(), &src[d.span().range()]))
-            .collect();
-        assert_eq!(found, vec![(Code::NotConform, span_text)], "row `{row}`");
+    for &(row, src, pos, secondary) in rows {
+        diagnostic_row(row, src, Code::NotConform, pos, secondary);
     }
 }
 
 #[test]
 fn generic_all_unit_duplicate_param_conflicts_should_report_e0032_without_panicking() {
-    let rows = [
+    let rows: &[DiagRow<'_>] = &[
         (
             "single_unit_pair_element",
             "struct Two<A, B> { a: A; b: B }\nfn f<T>(_x: [Two<T, T>?]) -> i64 { 1 }\nfn main() { let o: Two<unit, string>? = None; print(f([o])) }",
+            (3, 53, "f"),
+            &[(3, 56)],
         ),
         (
             "two_unit_pair_elements",
             "struct Two<A, B> { a: A; b: B }\nfn f<T>(_x: [Two<T, T>?]) -> i64 { 1 }\nfn main() { let o1: Two<unit, string>? = None; let o2: Two<unit, bool>? = None; print(f([o1, o2])) }",
+            (3, 87, "f"),
+            &[(3, 90), (3, 94)],
         ),
     ];
-    for (row, src) in rows {
-        let (program, ds) = checked(src);
-        assert!(program.is_none(), "row `{row}` should withhold TIR");
-        let found: Vec<_> = ds
-            .iter()
-            .map(|d| (d.code(), &src[d.span().range()]))
-            .collect();
-        assert_eq!(found, vec![(Code::Mismatch, "f")], "row `{row}`");
+    for &(row, src, pos, secondary) in rows {
+        diagnostic_row(row, src, Code::Mismatch, pos, secondary);
     }
 }
 
@@ -16875,14 +16873,6 @@ fn generic_nested_optional_controls_should_keep_two_wrap_rejections_unchanged() 
         diagnostic_row(row, src, Code::Mismatch, pos, &[]);
     }
 }
-
-/// One table row for `diagnostic_row`: name, source, primary `(line, col, text)`, and secondaries.
-type DiagRow<'a> = (
-    &'a str,
-    &'a str,
-    (usize, usize, &'a str),
-    &'a [(usize, usize)],
-);
 
 #[test]
 fn generic_nested_optional_controls_should_keep_return_optional_mismatches_unchanged() {
@@ -17005,6 +16995,32 @@ fn part_at_should_scale_linearly_on_one_wrap_optional_alias_dag() {
         join::PART_STEPS.get()
     };
     assert!(steps(2) > 0, "PART_STEPS should count part_in work");
+    // Base 8 checks n = 8, 16, 24, 64, 128, well above exponential detection margins and below
+    // the 255-level nesting limit.
+    assert_near_linear_at(8, steps);
+}
+
+#[test]
+fn part_at_should_scale_linearly_on_repeated_deep_optional_calls() {
+    let steps = |n: usize| {
+        let q_param = "?".repeat(n);
+        let q_arg = "?".repeat(n - 1);
+        let calls: Vec<String> = (0..n).map(|_| "    print(f(o))".to_string()).collect();
+        let src = format!(
+            "fn f<T>(_x: T{q_param}) -> i64 {{ 1 }}\n\
+             fn main() {{\n\
+                 let o: i64{q_arg} = None\n\
+             {}\n\
+             }}\n",
+            calls.join("\n"),
+        );
+        join::PART_STEPS.set(0);
+        clean(&src);
+        join::PART_STEPS.get()
+    };
+    assert!(steps(2) > 0, "PART_STEPS should count deep optional calls");
+    // Base 8 checks n = 8, 16, 24, 64, 128, catching quadratic prefix walks while staying below
+    // the 255-level optional nesting limit.
     assert_near_linear_at(8, steps);
 }
 
@@ -17043,6 +17059,8 @@ fn hole_places_should_scale_linearly_on_failing_optional_alias_dag() {
         dup_steps(2) > 0,
         "HOLE_PLACES_STEPS should count duplicate-hole walks"
     );
+    // Base 8 checks n = 8, 16, 24, 64, 128, well above exponential detection margins and below
+    // the 255-level nesting limit.
     assert_near_linear_at(8, dup_steps);
 
     let miss_steps = |n: usize| {
@@ -17078,6 +17096,7 @@ fn hole_places_should_scale_linearly_on_failing_optional_alias_dag() {
         miss_steps(2) > 0,
         "HOLE_PLACES_STEPS should count memoized miss-branch walks"
     );
+    // Base 8 checks n = 8, 16, 24, 64, 128, exposing exponential unmemoized DAG walks cleanly.
     assert_near_linear_at(8, miss_steps);
 }
 
@@ -17099,6 +17118,8 @@ fn assert_broken_member_linear(row: &str, build: impl Fn(usize) -> String) {
     let (snaps2, steps2) = measure(2);
     assert!(snaps2 > 0, "row `{row}` should take inference snapshots");
     assert!(steps2 > 0, "row `{row}` should count BROKEN_MEMBER_STEPS");
+    // Base 8 checks n = 8, 16, 24, 64, 128, well above quadratic detection margins and below the
+    // 255-level nesting limit.
     assert_near_linear_for_at(&format!("{row} snapshots: "), 8, |n| measure(n).0);
     assert_near_linear_for_at(&format!("{row} steps: "), 8, |n| measure(n).1);
 }
@@ -17209,6 +17230,54 @@ fn bounded_collision_src(n: usize) -> String {
     )
 }
 
+fn bounds_times_distinct_closed_src(n: usize) -> String {
+    let ifaces: Vec<String> = (0..n).map(|i| format!("interface I{i} {{}}")).collect();
+    let structs: Vec<String> = (0..n).map(|i| format!("struct S{i} {{}}")).collect();
+    let extends: Vec<String> = (0..n)
+        .map(|i| format!("extend<A> Box<A>: I{i} {{}}"))
+        .collect();
+    let bounds: Vec<String> = (0..n).map(|i| format!("I{i}")).collect();
+    let params: Vec<String> = (0..n).map(|i| format!("_p{i}: T??")).collect();
+    let lets: Vec<String> = (0..n)
+        .map(|i| format!("    let b{i}: Box<S{i}>? = None"))
+        .collect();
+    let args: Vec<String> = (0..n).map(|i| format!("b{i}")).collect();
+    format!(
+        "{}\n{}\nstruct Box<A> {{ v: A }}\n{}\n\
+         fn f<T: {}>({}) -> i64 {{ 1 }}\n\
+         fn main() {{\n{}\n    print(f({}))\n}}\n",
+        ifaces.join("\n"),
+        structs.join("\n"),
+        extends.join("\n"),
+        bounds.join(" & "),
+        params.join(", "),
+        lets.join("\n"),
+        args.join(", "),
+    )
+}
+
+fn bounds_times_distinct_open_src(n: usize) -> String {
+    let ifaces: Vec<String> = (0..n).map(|i| format!("interface I{i} {{}}")).collect();
+    let structs: Vec<String> = (0..n).map(|i| format!("struct S{i} {{}}")).collect();
+    let extends: Vec<String> = (0..n)
+        .map(|i| format!("extend<A, B> Box<A, B>: I{i} {{}}"))
+        .collect();
+    let bounds: Vec<String> = (0..n).map(|i| format!("I{i}")).collect();
+    let params: Vec<String> = (0..n).map(|i| format!("_p{i}: T")).collect();
+    let args: Vec<String> = (0..n).map(|i| format!("Box(a: S{i}(), b: 1)")).collect();
+    format!(
+        "{}\n{}\nstruct Box<A, B> {{ a: A; b: B }}\n{}\n\
+         fn f<T: {}>({}) -> i64 {{ 1 }}\n\
+         fn main() {{\n    print(f({}))\n}}\n",
+        ifaces.join("\n"),
+        structs.join("\n"),
+        extends.join("\n"),
+        bounds.join(" & "),
+        params.join(", "),
+        args.join(", "),
+    )
+}
+
 #[test]
 fn broken_member_should_scale_linearly_on_open_composite_and_distinct_closed_parts() {
     assert_broken_member_linear("array_steps", |n| {
@@ -17269,11 +17338,17 @@ fn broken_member_should_scale_linearly_on_open_composite_and_distinct_closed_par
 
     assert_broken_member_linear("unconditional_collision_steps", unconditional_collision_src);
     assert_broken_member_linear("bounded_collision_steps", bounded_collision_src);
+    assert_broken_member_linear(
+        "bounds_times_distinct_closed",
+        bounds_times_distinct_closed_src,
+    );
+    assert_broken_member_linear("bounds_times_distinct_open", bounds_times_distinct_open_src);
 }
 
 #[test]
 fn broken_member_should_cache_defaulted_bounds_and_repeated_open_unifications() {
-    let steps = |n: usize| {
+    // 4 vs 32 gives an 8x spread when a cache is disabled while keeping test time under 50 ms.
+    let open_steps = |n: usize| {
         let params: Vec<String> = (0..=n).map(|i| format!("_p{i}: T")).collect();
         let mut args: Vec<&str> = vec!["x"; n];
         args.push("b_u8");
@@ -17294,57 +17369,99 @@ fn broken_member_should_cache_defaulted_bounds_and_repeated_open_unifications() 
         clean(&src);
         infer::BROKEN_MEMBER_STEPS.get()
     };
-    let at_4 = steps(4);
-    let at_32 = steps(32);
-    assert!(at_4 > 0, "BROKEN_MEMBER_STEPS should count cached work");
+    let open_4 = open_steps(4);
+    let open_32 = open_steps(32);
+    assert!(
+        open_4 > 0,
+        "BROKEN_MEMBER_STEPS should count open unifications"
+    );
     assert_eq!(
-        at_4, at_32,
-        "repeated open parts should hit checked and seen_open caches in constant steps"
+        open_4, open_32,
+        "repeated open parts should hit seen_open cache in constant steps"
+    );
+
+    let closed_steps = |n: usize| {
+        let params: Vec<String> = (0..n).map(|i| format!("_p{i}: T")).collect();
+        let args: Vec<&str> = vec!["b"; n];
+        let src = format!(
+            "interface Tag {{}}\n\
+             struct Box<A> {{ v: A }}\n\
+             extend Box<u8>: Tag {{}}\n\
+             fn f<T: Tag>({}) -> i64 {{ 1 }}\n\
+             fn main() {{\n\
+                 let b: Box<u8> = Box(v: 1)\n\
+                 print(f({}))\n\
+             }}\n",
+            params.join(", "),
+            args.join(", "),
+        );
+        infer::BROKEN_MEMBER_STEPS.set(0);
+        clean(&src);
+        infer::BROKEN_MEMBER_STEPS.get()
+    };
+    let closed_4 = closed_steps(4);
+    let closed_32 = closed_steps(32);
+    assert!(
+        closed_4 > 0,
+        "BROKEN_MEMBER_STEPS should count bound checks"
+    );
+    assert_eq!(
+        closed_4, closed_32,
+        "repeated defaulted types should hit checked cache in constant steps"
     );
 }
 
 #[test]
-fn broken_member_should_handle_non_optional_misfits_integer_only_and_repeated_roots() {
-    let rows = [
+fn broken_member_controls_should_keep_non_optional_fallback_unchanged() {
+    let rows: &[DiagRow<'_>] = &[
         (
-            "non_optional_struct_param_skips_one_wrap_fallback",
+            "non_optional_struct_param_skips_one_wrap_fallback, unchanged",
             "struct P<A, B> { a: A; b: B }\nclass NoEq {}\nfn f<T: Eq>(_x: P<T?, T>, _y: T) -> i64 { 1 }\nfn main() { let y = NoEq(); print(f(P(a: 1, b: 1), y)) }",
-            "y",
+            (4, 52, "y"),
+            &[(3, 9)],
         ),
         (
-            "non_optional_array_param_open_call_skips_one_wrap_fallback",
+            "non_optional_array_param_open_call_skips_one_wrap_fallback, unchanged",
             "class NoEq {}\nfn id<U>(x: U) -> U { x }\nfn f_arr_opt<T: Eq>(_x: [T?], _y: T) -> i64 { 1 }\nfn main() { let a = NoEq(); print(f_arr_opt(id([1]), a)) }",
-            "a",
-        ),
-        (
-            "pure_integer_open_part_rejects_f64_closed_part",
-            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Box<f64> = Box(v: 1.0); print(f_eq(Box(v: y), p)) }",
-            "Box(v: y)",
-        ),
-        (
-            "pure_integer_open_part_meets_u8_closed_part",
-            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Box<u8> = Box(v: 1); print(f_eq(Box(v: y), p)) }",
-            "p",
-        ),
-        (
-            "mixed_integer_and_int_open_part_meets_u8_f64_closed_part",
-            "class Pair<A, B> { a: A; b: B }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Pair<u8, f64> = Pair(a: 1, b: 1.0); print(f_eq(Pair(a: y, b: 1), p)) }",
-            "p",
-        ),
-        (
-            "repeated_root_open_parts_meet_closed_pair_for_bound_check",
-            "class Pair<A, B> { a: A; b: B }\nfn f_eq3<T: Eq>(_a: T, _b: T, _c: T) -> i64 { 1 }\nfn main() { let y1 = 1; let y2 = 1; let p: Pair<u8, u8> = Pair(a: 1, b: 1); print(f_eq3(Pair(a: y1, b: y1), Pair(a: y2, b: y2), p)) }",
-            "p",
+            (4, 54, "a"),
+            &[(3, 17)],
         ),
     ];
-    for (row, src, span_text) in rows {
-        let (program, ds) = checked(src);
-        assert!(program.is_none(), "row `{row}` should withhold TIR");
-        let found: Vec<_> = ds
-            .iter()
-            .map(|d| (d.code(), &src[d.span().range()]))
-            .collect();
-        assert_eq!(found, vec![(Code::NotConform, span_text)], "row `{row}`");
+    for &(row, src, pos, secondary) in rows {
+        diagnostic_row(row, src, Code::NotConform, pos, secondary);
+    }
+}
+
+#[test]
+fn broken_member_controls_should_keep_open_numeric_unification_unchanged() {
+    let rows: &[DiagRow<'_>] = &[
+        (
+            "pure_integer_open_part_rejects_f64_closed_part, unchanged",
+            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Box<f64> = Box(v: 1.0); print(f_eq(Box(v: y), p)) }",
+            (3, 66, "Box(v: y)"),
+            &[(2, 12)],
+        ),
+        (
+            "pure_integer_open_part_meets_u8_closed_part, unchanged",
+            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Box<u8> = Box(v: 1); print(f_eq(Box(v: y), p)) }",
+            (3, 74, "p"),
+            &[(2, 12)],
+        ),
+        (
+            "mixed_integer_and_int_open_part_meets_u8_f64_closed_part, unchanged",
+            "class Pair<A, B> { a: A; b: B }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Pair<u8, f64> = Pair(a: 1, b: 1.0); print(f_eq(Pair(a: y, b: 1), p)) }",
+            (3, 96, "p"),
+            &[(2, 12)],
+        ),
+        (
+            "repeated_root_open_parts_meet_closed_pair_for_bound_check, unchanged",
+            "class Pair<A, B> { a: A; b: B }\nfn f_eq3<T: Eq>(_a: T, _b: T, _c: T) -> i64 { 1 }\nfn main() { let y1 = 1; let y2 = 1; let p: Pair<u8, u8> = Pair(a: 1, b: 1); print(f_eq3(Pair(a: y1, b: y1), Pair(a: y2, b: y2), p)) }",
+            (3, 129, "p"),
+            &[(2, 13)],
+        ),
+    ];
+    for &(row, src, pos, secondary) in rows {
+        diagnostic_row(row, src, Code::NotConform, pos, secondary);
     }
 }
 
@@ -17402,82 +17519,60 @@ fn get_item<S: Source>(s: S) -> S.Item { s.get() }
 fn broken_member_should_keep_any_join_and_closed_cap_controls_unchanged() {
     clean_row(
         "any_join_three_closed_and_conforming_open_box, unchanged",
-        "interface Tag {}\n\
-         struct Box<A> { v: A }\n\
-         extend Box<i64>: Tag {}\n\
-         extend Box<u8>: Tag {}\n\
-         extend Box<f64>: Tag {}\n\
-         extend Box<bool>: Tag {}\n\
-         fn f<T: Tag>(a: T, _b: T, _c: T, _d: T) -> T { a }\n\
-         fn main() {\n\
-             let b1: Box<u8> = Box(v: 2)\n\
-             let b2: Box<f64> = Box(v: 2.0)\n\
-             let b3: Box<bool> = Box(v: true)\n\
-             let _r: any Tag = f(b1, b2, b3, Box(v: 1))\n\
-         }\n",
+        "interface Tag {}\nstruct Box<A> { v: A }\nextend Box<i64>: Tag {}\nextend Box<u8>: Tag {}\nextend Box<f64>: Tag {}\nextend Box<bool>: Tag {}\nfn f<T: Tag>(a: T, _b: T, _c: T, _d: T) -> T { a }\nfn main() {\n    let b1: Box<u8> = Box(v: 2)\n    let b2: Box<f64> = Box(v: 2.0)\n    let b3: Box<bool> = Box(v: true)\n    let _r: any Tag = f(b1, b2, b3, Box(v: 1))\n}\n",
     );
     let reject_rows: &[DiagRow<'_>] = &[
         (
             "any_join_three_closed_and_non_conforming_open_box, unchanged",
-            "interface Tag {}\n\
-             struct Box<A> { v: A }\n\
-             extend Box<u8>: Tag {}\n\
-             extend Box<f64>: Tag {}\n\
-             extend Box<bool>: Tag {}\n\
-             fn f<T: Tag>(a: T, _b: T, _c: T, _d: T) -> T { a }\n\
-             fn main() {\n\
-                 let b1: Box<u8> = Box(v: 2)\n\
-                 let b2: Box<f64> = Box(v: 2.0)\n\
-                 let b3: Box<bool> = Box(v: true)\n\
-                 let _r: any Tag = f(b1, b2, b3, Box(v: 1))\n\
-             }\n",
+            "interface Tag {}\nstruct Box<A> { v: A }\nextend Box<u8>: Tag {}\nextend Box<f64>: Tag {}\nextend Box<bool>: Tag {}\nfn f<T: Tag>(a: T, _b: T, _c: T, _d: T) -> T { a }\nfn main() {\nlet b1: Box<u8> = Box(v: 2)\nlet b2: Box<f64> = Box(v: 2.0)\nlet b3: Box<bool> = Box(v: true)\nlet _r: any Tag = f(b1, b2, b3, Box(v: 1))\n}\n",
             (11, 33, "Box(v: 1)"),
             &[(11, 21)],
         ),
         (
             "two_closed_non_meeting_open_composite, unchanged",
-            "interface Tag {}\n\
-             struct S1 {}\n\
-             struct S2 {}\n\
-             struct Box<A> { v: A }\n\
-             extend S1: Tag {}\n\
-             extend S2: Tag {}\n\
-             fn f_tag<T: Tag>(_a: T, _b: T, _c: T) -> i64 { 1 }\n\
-             fn main() { print(f_tag(S1(), S2(), Box(v: 1))) }\n",
+            "interface Tag {}\nstruct S1 {}\nstruct S2 {}\nstruct Box<A> { v: A }\nextend S1: Tag {}\nextend S2: Tag {}\nfn f_tag<T: Tag>(_a: T, _b: T, _c: T) -> i64 { 1 }\nfn main() { print(f_tag(S1(), S2(), Box(v: 1))) }\n",
             (8, 37, "Box(v: 1)"),
             &[(7, 13)],
         ),
         (
             "three_identical_closed_parts_with_non_conforming_open_composite, unchanged",
-            "interface Tag {}\n\
-             struct S1 {}\n\
-             struct Box<A> { v: A }\n\
-             extend S1: Tag {}\n\
-             fn f_tag<T: Tag>(_a: T, _b: T, _c: T, _d: T) -> i64 { 1 }\n\
-             fn main() { print(f_tag(S1(), S1(), S1(), Box(v: 1))) }\n",
+            "interface Tag {}\nstruct S1 {}\nstruct Box<A> { v: A }\nextend S1: Tag {}\nfn f_tag<T: Tag>(_a: T, _b: T, _c: T, _d: T) -> i64 { 1 }\nfn main() { print(f_tag(S1(), S1(), S1(), Box(v: 1))) }\n",
             (6, 43, "Box(v: 1)"),
             &[(5, 13)],
+        ),
+        (
+            "two_distinct_closed_repeated_first_with_non_conforming_open_composite, unchanged",
+            "interface Tag {}\nstruct S1 {}\nstruct S2 {}\nstruct Box<A> { v: A }\nextend S1: Tag {}\nextend S2: Tag {}\nfn f_tag<T: Tag>(_a: T, _b: T, _c: T, _d: T) -> i64 { 1 }\nfn main() { print(f_tag(S1(), S2(), S1(), Box(v: 1))) }\n",
+            (8, 43, "Box(v: 1)"),
+            &[(7, 13)],
+        ),
+        (
+            "two_distinct_closed_repeated_second_with_non_conforming_open_composite, unchanged",
+            "interface Tag {}\nstruct S1 {}\nstruct S2 {}\nstruct Box<A> { v: A }\nextend S1: Tag {}\nextend S2: Tag {}\nfn f_tag<T: Tag>(_a: T, _b: T, _c: T, _d: T) -> i64 { 1 }\nfn main() { print(f_tag(S1(), S2(), S2(), Box(v: 1))) }\n",
+            (8, 43, "Box(v: 1)"),
+            &[(7, 13)],
         ),
     ];
     for &(row, src, pos, secondary) in reject_rows {
         diagnostic_row(row, src, Code::NotConform, pos, secondary);
     }
-    diagnostic_row(
-        "three_distinct_closed_parts_with_non_conforming_open_composite",
-        "interface Tag {}\n\
-         struct S1 {}\n\
-         struct S2 {}\n\
-         struct S3 {}\n\
-         struct Box<A> { v: A }\n\
-         extend S1: Tag {}\n\
-         extend S2: Tag {}\n\
-         extend S3: Tag {}\n\
-         fn f_tag<T: Tag>(_a: T, _b: T, _c: T, _d: T) -> i64 { 1 }\n\
-         fn main() { print(f_tag(S1(), S2(), S3(), Box(v: 1))) }\n",
-        Code::Mismatch,
-        (10, 19, "f_tag"),
-        &[(10, 25), (10, 31), (10, 37), (10, 43)],
-    );
+    let mismatch_rows: &[DiagRow<'_>] = &[
+        (
+            "three_distinct_closed_parts_with_non_conforming_open_composite",
+            "interface Tag {}\nstruct S1 {}\nstruct S2 {}\nstruct S3 {}\nstruct Box<A> { v: A }\nextend S1: Tag {}\nextend S2: Tag {}\nextend S3: Tag {}\nfn f_tag<T: Tag>(_a: T, _b: T, _c: T, _d: T) -> i64 { 1 }\nfn main() { print(f_tag(S1(), S2(), S3(), Box(v: 1))) }\n",
+            (10, 19, "f_tag"),
+            &[(10, 25), (10, 31), (10, 37), (10, 43)],
+        ),
+        (
+            "open_first_before_three_distinct_closed_parts",
+            "interface Tag {}\nstruct S1 {}\nstruct S2 {}\nstruct S3 {}\nstruct Box<A> { v: A }\nextend S1: Tag {}\nextend S2: Tag {}\nextend S3: Tag {}\nfn f_tag<T: Tag>(_a: T, _b: T, _c: T, _d: T) -> i64 { 1 }\nfn main() { print(f_tag(Box(v: 1), S1(), S2(), S3())) }\n",
+            (10, 19, "f_tag"),
+            &[(10, 25), (10, 36), (10, 42), (10, 48)],
+        ),
+    ];
+    for &(row, src, pos, secondary) in mismatch_rows {
+        diagnostic_row(row, src, Code::Mismatch, pos, secondary);
+    }
 }
 
 #[test]

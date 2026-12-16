@@ -1860,8 +1860,7 @@ impl Checker<'_> {
                     Place::Part { place, .. } => hole.and_then(|hole| {
                         let (place, ty) =
                             (self.table.resolve(place), self.table.resolve(leaf.around));
-                        part_at(&self.table, place, hole, ty)
-                            .or_else(|| leaf_part(&self.table, place, hole, ty, leaf.depth))
+                        leaf_part(&self.table, place, hole, ty, leaf.depth)
                     }),
                     Place::Whole | Place::Split { .. } => Some(leaf.around),
                 }) else {
@@ -2935,8 +2934,7 @@ impl Checker<'_> {
                         // with no part at the hole that can fit the place, as `None` at
                         // `[Two<U, V>?]`, gives it no type. One that cannot, as `0` at `[T]`, does
                         // not fit.
-                        let part = part_at(&self.table, place, hole, ty)
-                            .or_else(|| leaf_part(&self.table, place, hole, ty, leaf.depth));
+                        let part = leaf_part(&self.table, place, hole, ty, leaf.depth);
                         match part {
                             Some(part) => part,
                             None if !top
@@ -3364,15 +3362,28 @@ pub(super) fn exact_part_at(place: Type, hole: Symbol, ty: Type) -> Option<Type>
     part_in(place, hole, ty, &mut misses)
 }
 
-/// Whether `ty` has an open `Any` payload inside fewer optional layers than `place`.
-fn optional_meets_open_any(table: &Table, mut place: Type, mut ty: Type) -> bool {
-    while let (TypeKind::Optional(p), TypeKind::Optional(t)) =
-        (table.shallow(place).kind(), table.shallow(ty).kind())
-    {
-        place = p;
-        ty = t;
+/// Counts leading optional layers around `ty`, stepping through bound inference variables.
+fn optional_prefix(table: &Table, mut ty: Type) -> (u32, Type) {
+    let mut wraps = 0;
+    loop {
+        let base = ty.without_optionals();
+        wraps += ty.depth() - base.depth();
+        let next = table.shallow(base);
+        if next == base {
+            return (wraps, base);
+        }
+        ty = next;
     }
-    matches!(table.shallow(place).kind(), TypeKind::Optional(_)) && table.is_open_any(ty)
+}
+
+/// Whether `ty` has an open `Any` payload inside fewer optional layers than `place`.
+fn optional_meets_open_any(table: &Table, place: Type, ty: Type) -> bool {
+    let (ty_wraps, ty_base) = optional_prefix(table, ty);
+    if !table.is_open_any(ty_base) {
+        return false;
+    }
+    let (place_wraps, _) = optional_prefix(table, place);
+    ty_wraps < place_wraps
 }
 
 /// The part of `ty`, an argument's type, at `hole` in its parameter's type `place`. The hole is
@@ -3407,9 +3418,27 @@ fn part_in(
     let found = ensure_stack(|| {
         let lists = match (place.kind(), ty.kind()) {
             (TypeKind::Param(name, MARK_INDEX), _) if name == hole => return Some(ty),
-            (TypeKind::Array(ours), TypeKind::Array(theirs))
-            | (TypeKind::Optional(ours), TypeKind::Optional(theirs)) => {
+            (TypeKind::Array(ours), TypeKind::Array(theirs)) => {
                 return part_in(ours, hole, theirs, misses);
+            }
+            (TypeKind::Optional(_), TypeKind::Optional(_)) => {
+                let p_base = place.without_optionals();
+                let t_base = ty.without_optionals();
+                let p_wraps = place.depth() - p_base.depth();
+                let t_wraps = ty.depth() - t_base.depth();
+                if p_wraps == t_wraps {
+                    return part_in(p_base, hole, t_base, misses);
+                }
+                if p_wraps < t_wraps
+                    && matches!(p_base.kind(), TypeKind::Param(name, MARK_INDEX) if name == hole)
+                {
+                    let mut out = t_base;
+                    for _ in 0..(t_wraps - p_wraps) {
+                        out = Type::optional(out);
+                    }
+                    return Some(out);
+                }
+                return None;
             }
             (TypeKind::Class(a, ours), TypeKind::Class(b, theirs)) if a == b => (ours, theirs),
             (TypeKind::Struct(a, ours), TypeKind::Struct(b, theirs)) if a == b => (ours, theirs),
@@ -4455,8 +4484,48 @@ mod tests {
     }
 
     #[test]
+    fn part_at_and_optional_meets_open_any_should_jump_optional_prefixes() {
+        let (hole, param, _) = marks();
+        let opt2 = Type::optional(Type::optional(param));
+        let opt3 = Type::optional(opt2);
+        let box_opt1 = Type::optional(NOMINALS[0](0, param));
+        let box_opt2 = Type::optional(Type::optional(NOMINALS[0](0, Type::I64)));
+        let arr_opt2 = Type::optional(Type::optional(Type::array(param)));
+        let nested_arr_opt2 = Type::optional(Type::optional(Type::array(Type::array(Type::I64))));
+        with_params("", "", |c, _| {
+            assert_eq!(
+                part_at(
+                    &c.table,
+                    opt2,
+                    hole,
+                    Type::optional(Type::optional(Type::optional(Type::I64)))
+                ),
+                Some(Type::optional(Type::I64))
+            );
+            assert_eq!(part_at(&c.table, box_opt1, hole, box_opt2), None);
+            assert_eq!(
+                part_at(&c.table, arr_opt2, hole, nested_arr_opt2),
+                Some(Type::array(Type::I64))
+            );
+
+            let v0 = c.table.fresh(Kind::Any, at(0));
+            let v1 = c.table.fresh(Kind::Any, at(1));
+            assert!(c.unify(v0, Type::optional(v1)));
+            assert!(!optional_meets_open_any(&c.table, opt2, Type::optional(v0)));
+            assert!(optional_meets_open_any(&c.table, opt3, Type::optional(v0)));
+            assert!(!optional_meets_open_any(
+                &c.table,
+                arr_opt2,
+                Type::optional(v0)
+            ));
+        });
+    }
+
+    #[test]
     fn has_multiple_hole_places_should_memoize_and_cap_at_two() {
         let (hole, param, other) = marks();
+        // Depth 24 creates 2^25 (> 33M) paths without memoization while staying under the
+        // nesting limit, so `< 100` steps proves memoization.
         let mut dag_other = Type::intern(TypeKind::Struct(
             StructId(0),
             TypeArgs::intern(&[other, other]),
@@ -4492,6 +4561,21 @@ mod tests {
         assert!(
             cap_steps < 100,
             "capped DAG walk should stop once count reaches 2: {cap_steps}"
+        );
+
+        // 32 distinct trailing args take 3 steps with early break vs 67 without, separating
+        // short-circuiting from memoization alone.
+        let mut wide_args = vec![param, param];
+        for id in 1..=32 {
+            wide_args.push(NOMINALS[0](id, other));
+        }
+        let wide = Type::intern(TypeKind::Struct(StructId(0), TypeArgs::intern(&wide_args)));
+        crate::check::infer::HOLE_PLACES_STEPS.set(0);
+        assert!(has_multiple_hole_places(wide, hole));
+        let wide_steps = crate::check::infer::HOLE_PLACES_STEPS.get();
+        assert!(
+            wide_steps < 10,
+            "early break at count 2 should skip trailing args: {wide_steps}"
         );
     }
 

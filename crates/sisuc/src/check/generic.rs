@@ -5134,17 +5134,17 @@ impl Checker<'_> {
                 parts.push((part, at));
             }
         }
-        // At most three distinct closed parts (`infer_call` already excludes `Type::NEVER` from
+        // At most two distinct closed parts (`infer_call` already excludes `Type::NEVER` from
         // `valued`): more than two cannot form a non-`any` join.
-        let mut closed = Vec::new();
+        let mut closed = SmallTypes::Empty;
+        let mut closed_many = false;
         for &(part, _) in &parts {
-            if !part.holds_infer() && !closed.contains(&part) {
-                closed.push(part);
-                if closed.len() > 2 {
-                    break;
-                }
+            if !part.holds_infer() && !closed.insert(part) {
+                closed_many = true;
+                break;
             }
         }
+        let closed = (!closed_many).then(|| closed.as_slice());
         // Whether each bound names a parameter other than `t`, found once for all the parts.
         let names_other: Vec<bool> = (bounds.list.iter())
             .map(|bound| {
@@ -5153,91 +5153,63 @@ impl Checker<'_> {
                     .any(|k| k != t)
             })
             .collect();
-        let mut checked: FxHashMap<Type, Option<bool>> = FxHashMap::default();
+        let mut checked = SmallTypes::Empty;
         let mut seen_open: FxHashSet<Type> = FxHashSet::default();
         for &(part, at) in &parts {
             let defaulted = self.table.default_open(part);
-            if defaulted.holds_infer() {
+            if defaulted.holds_infer() || checked.as_slice().contains(&defaulted) {
+                continue;
+            }
+            if part.holds_infer() && self.open_part_meets_closed(part, closed, &mut seen_open) {
                 continue;
             }
             with[t] = defaulted;
-            let failing = if let Some(&cached) = checked.get(&defaulted) {
-                cached
-            } else {
-                let found =
-                    self.first_broken_bound_group(defaulted, &bounds.list, &names_other, with);
-                checked.insert(defaulted, found);
-                found
-            };
-            let Some(others) = failing else {
-                continue;
-            };
-            if part.holds_infer() && self.open_part_meets_closed(part, &closed, &mut seen_open) {
-                continue;
-            }
-            let mut broken = None;
-            for (&bound, &named) in bounds.list.iter().zip(&names_other) {
-                if named != others {
-                    continue;
+            for others in [false, true] {
+                let mut broken = None;
+                for (&bound, &named) in bounds.list.iter().zip(&names_other) {
+                    if named != others {
+                        continue;
+                    }
+                    let args = self.subst_args(bound.args, with);
+                    if args.holds_infer() {
+                        continue;
+                    }
+                    #[cfg(test)]
+                    super::infer::BROKEN_MEMBER_STEPS
+                        .set(super::infer::BROKEN_MEMBER_STEPS.get() + 1);
+                    if !self.conforms(defaulted, bound.interface, args)
+                        && let Err(reported) =
+                            self.check_bound_of(at, defaulted, bound, with, None, None)
+                    {
+                        broken.get_or_insert(reported);
+                    }
                 }
-                let args = self.subst_args(bound.args, with);
-                if args.holds_infer() {
-                    continue;
-                }
-                if !self.conforms(defaulted, bound.interface, args)
-                    && let Err(reported) =
-                        self.check_bound_of(at, defaulted, bound, with, None, None)
-                {
-                    broken.get_or_insert(reported);
+                if broken.is_some() {
+                    return broken;
                 }
             }
-            if broken.is_some() {
-                return broken;
-            }
-        }
-        None
-    }
-
-    /// The first bound group (`false` for self-only, `true` for cross-parameter) broken by
-    /// `defaulted`, or `None` when every checkable bound holds.
-    fn first_broken_bound_group(
-        &mut self,
-        defaulted: Type,
-        bounds: &[Bound],
-        names_other: &[bool],
-        with: &[Type],
-    ) -> Option<bool> {
-        for others in [false, true] {
-            for (&bound, &named) in bounds.iter().zip(names_other) {
-                if named != others {
-                    continue;
-                }
-                let args = self.subst_args(bound.args, with);
-                if args.holds_infer() {
-                    continue;
-                }
-                #[cfg(test)]
-                super::infer::BROKEN_MEMBER_STEPS.set(super::infer::BROKEN_MEMBER_STEPS.get() + 1);
-                if !self.conforms(defaulted, bound.interface, args) {
-                    return Some(others);
-                }
+            if !checked.insert(defaulted) {
+                return None;
             }
         }
         None
     }
 
     /// Whether an open numeric `part` meets `closed`, or yields to a join with more than two
-    /// distinct closed types.
+    /// distinct closed types (`closed == None`).
     fn open_part_meets_closed(
         &mut self,
         part: Type,
-        closed: &[Type],
+        closed: Option<&[Type]>,
         seen_open: &mut FxHashSet<Type>,
     ) -> bool {
         if self.table.is_open_var(part) {
-            return !closed.is_empty();
+            return closed.is_none_or(|items| !items.is_empty());
         }
-        if closed.len() > 2 || seen_open.contains(&part) {
+        let Some(closed) = closed else {
+            return true;
+        };
+        if seen_open.contains(&part) {
             return true;
         }
         let meets = closed.iter().any(|&other| {
@@ -7680,6 +7652,41 @@ impl Checker<'_> {
             at: angles,
             form: ArgumentsForm::Variant { instead },
         })
+    }
+}
+
+/// Up to two distinct types stored inline without heap allocation.
+enum SmallTypes {
+    Empty,
+    One(Type),
+    Two([Type; 2]),
+}
+
+impl SmallTypes {
+    fn as_slice(&self) -> &[Type] {
+        match self {
+            Self::Empty => &[],
+            Self::One(ty) => std::slice::from_ref(ty),
+            Self::Two(pair) => pair.as_slice(),
+        }
+    }
+
+    /// Inserts `ty` when absent and fewer than two distinct types are stored.
+    /// Returns `false` when `ty` would be a third distinct type.
+    fn insert(&mut self, ty: Type) -> bool {
+        match *self {
+            Self::Empty => {
+                *self = Self::One(ty);
+                true
+            }
+            Self::One(first) => {
+                if first != ty {
+                    *self = Self::Two([first, ty]);
+                }
+                true
+            }
+            Self::Two([a, b]) => a == ty || b == ty,
+        }
     }
 }
 
