@@ -13656,6 +13656,7 @@ mod tests {
         let any_var = table.fresh(Kind::Any, at(1));
         let guard_int = table.fresh(Kind::Int, at(2));
         let guard_x = table.fresh(Kind::Int, at(3));
+        let guard_y = table.fresh(Kind::Int, at(4));
         let open_non_param = assoc(pair_of(p_t, guard_int), iface_other, &[]);
         for (row, ty) in [
             (
@@ -13670,6 +13671,18 @@ mod tests {
                 "closed_non_param_assoc_base_with_int_arg, unchanged",
                 assoc(
                     assoc(pair_of(p_t, Type::I64), iface_wrap, &[]),
+                    iface_source,
+                    &[guard_x],
+                ),
+            ),
+            (
+                "non_param_assoc_base_closed_by_symbolic_arg, unchanged",
+                assoc(
+                    assoc(
+                        pair_of(p_t, Type::I64),
+                        iface_wrap,
+                        &[assoc(p_t, iface_source, &[guard_y])],
+                    ),
                     iface_source,
                     &[guard_x],
                 ),
@@ -13723,6 +13736,20 @@ mod tests {
             Some((
                 nested_want,
                 vec![table.open_roots(y2)[0], table.open_roots(x2)[0]],
+            ))
+        );
+
+        // Chained symbolic `Assoc` with empty outer args re-interns when its base changes.
+        let y2b = table.fresh(Kind::Int, at(18));
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(assoc(p_w, iface_wrap, &[y2b]), iface_source, &[]),
+            ),
+            Some((
+                assoc(assoc(p_w, iface_wrap, &[Type::I64]), iface_source, &[]),
+                vec![table.open_roots(y2b)[0]],
             ))
         );
 
