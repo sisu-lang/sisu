@@ -70,7 +70,9 @@ use enums::{EnumInfo, HoldsTable, reserved_name};
 use expectation::{Expectation, Origin};
 use extend::Extension;
 use infer::{WriteBack, Written};
-use interface::{Bound, Bounds, InterfaceInfo, PendingBound, Required, Scope, Slot, Waiting};
+use interface::{
+    AppliedBound, Bounds, InterfaceInfo, PendingBound, Required, Scope, Slot, Waiting,
+};
 use names::{ConstantId, ItemId, NameMaps, Position, Resolved};
 use prelude::PRELUDE;
 use reports::{Diagnostics, Reported};
@@ -1264,10 +1266,9 @@ struct Body {
     /// of that place is still open. A result there that clashes with a known part is E0032, as on
     /// `main` (see `Checker::known_context`).
     late_argument: Option<Span>,
-    /// The bounds of the open forms that the join being tested took, whose subject still held
-    /// an open variable: the subject, the bound and the call's type arguments. The join tests
-    /// each one at the end of its candidate (see `Checker::candidate_bounds_hold`).
-    candidate_bounds: Vec<(Type, Bound, Vec<Type>)>,
+    /// Open-form bounds that the active join candidate collects for
+    /// `Checker::candidate_bounds_hold`.
+    candidate_bounds: Vec<(Type, AppliedBound)>,
     /// The span of the expression or block being checked whose value no code uses: a statement,
     /// the body of a loop or of a `unit` function, or a branch or arm of such a value. A join
     /// there wraps a branch with no value to lift, as nothing reads it (see `Checker::join`).

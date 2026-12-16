@@ -16163,3 +16163,515 @@ fn infer_mut_arg_wide_optional_assoc_should_scale_linearly() {
     };
     assert_near_linear_for_at("wide mut opt-assoc VISITS: ", 16, measure);
 }
+
+fn join_indexed(k: usize, f: impl Fn(usize) -> String) -> String {
+    (0..k).map(f).collect::<Vec<_>>().join(", ")
+}
+
+fn lines_indexed(k: usize, f: impl Fn(usize) -> String) -> String {
+    let mut out = String::new();
+    for i in 0..k {
+        out.push_str(&f(i));
+        out.push('\n');
+    }
+    out
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per deferred bound scaling shape"
+)]
+fn deferred_open_bounds_src(shape: &str, k: usize) -> String {
+    match shape {
+        "make_settled" => {
+            let tbounds = join_indexed(k, |i| format!("T{i}: Has<i64>"));
+            let tnames = join_indexed(k, |i| format!("T{i}"));
+            let fields = lines_indexed(k, |i| format!("    _a{i}: T{i}?"));
+            let params = join_indexed(k, |i| format!("_a{i}: T{i}?"));
+            let inits = join_indexed(k, |i| format!("_a{i}: _a{i}"));
+            let lets = lines_indexed(k, |i| format!("    let a{i} = None"));
+            let args = join_indexed(k, |i| format!("a{i}"));
+            let settles = lines_indexed(k, |i| format!("    let _k{i}: A? = a{i}"));
+            format!(
+                "interface Has<X> {{}}\nstruct A: Has<i64> {{}}\n\
+                 struct Guard<{tbounds}> {{\n{fields}}}\n\
+                 fn make<{tbounds}>({params}) -> Guard<{tnames}> {{\n    Guard({inits})\n}}\n\
+                 fn main() {{\n{lets}    let _g = make({args})\n{settles}}}\n"
+            )
+        }
+        "open_wait_join" => {
+            let tbounds = join_indexed(k, |i| format!("T{i}: Has<i64>"));
+            let tnames = join_indexed(k, |i| format!("T{i}"));
+            let fields = lines_indexed(k, |i| format!("    _a{i}: T{i}?"));
+            let lets = lines_indexed(k, |i| format!("    let t{i} = None"));
+            let inits = join_indexed(k, |i| format!("_a{i}: t{i}"));
+            let settles = lines_indexed(k, |i| format!("    let _k{i}: A? = t{i}"));
+            format!(
+                "interface Has<X> {{}}\nstruct A: Has<i64> {{}}\n\
+                 struct Guard<{tbounds}, U> {{\n{fields}    _u: U\n}}\n\
+                 type G<{tnames}, U> = Guard<{tnames}, U>\n\
+                 fn main() {{\n{lets}    let _g = if true {{\n        G({inits}, _u: 1)\n    \
+                 }} else {{\n        G({inits}, _u: Some(2))\n    }}\n{settles}}}\n"
+            )
+        }
+        "left_waiting_int" => {
+            let tbounds = join_indexed(k, |i| format!("T{i}: Has<i64>"));
+            let tnames = join_indexed(k, |i| format!("T{i}"));
+            let fields = lines_indexed(k, |i| format!("    _a{i}: T{i}"));
+            let params = join_indexed(k, |i| format!("_a{i}: T{i}"));
+            let inits = join_indexed(k, |i| format!("_a{i}: _a{i}"));
+            let lets = lines_indexed(k, |i| format!("    let n{i} = 1"));
+            let args = join_indexed(k, |i| format!("Num(_n: n{i})"));
+            format!(
+                "interface Has<X> {{}}\nstruct Num<N> {{\n    _n: N\n}}\n\
+                 extend Num<i64>: Has<i64> {{}}\n\
+                 struct Guard<{tbounds}> {{\n{fields}}}\n\
+                 fn make<{tbounds}>({params}) -> Guard<{tnames}> {{\n    Guard({inits})\n}}\n\
+                 fn main() {{\n{lets}    let _g = make({args})\n}}\n"
+            )
+        }
+        "extend_touch" => {
+            let tnames = join_indexed(k, |i| format!("T{i}"));
+            let tbounds = join_indexed(k, |i| format!("T{i}: Has<i64>"));
+            let fields = lines_indexed(k, |i| format!("    _a{i}: T{i}?"));
+            let lets = lines_indexed(k, |i| format!("    let a{i} = None"));
+            let inits = join_indexed(k, |i| format!("_a{i}: a{i}"));
+            let settles = lines_indexed(k, |i| format!("    let _k{i}: A? = a{i}"));
+            format!(
+                "interface Has<X> {{}}\nstruct A: Has<i64> {{}}\n\
+                 struct Guard<{tnames}> {{\n{fields}}}\n\
+                 extend<{tbounds}> Guard<{tnames}> {{\n    fn touch(self) {{}}\n}}\n\
+                 fn main() {{\n{lets}    let g = Guard({inits})\n    g.touch()\n{settles}}}\n"
+            )
+        }
+        "cross_param" => {
+            let tbounds = join_indexed(k, |i| format!("T{i}: Has<U{i}>, U{i}"));
+            let tnames = join_indexed(k, |i| format!("T{i}, U{i}"));
+            let fields = lines_indexed(k, |i| format!("    _a{i}: T{i}?\n    _u{i}: U{i}?"));
+            let params = join_indexed(k, |i| format!("_a{i}: T{i}?, _u{i}: U{i}?"));
+            let inits = join_indexed(k, |i| format!("_a{i}: _a{i}, _u{i}: _u{i}"));
+            let lets = lines_indexed(k, |i| format!("    let a{i} = None\n    let u{i} = None"));
+            let args = join_indexed(k, |i| format!("a{i}, u{i}"));
+            let settles = lines_indexed(k, |i| {
+                format!("    let _k{i}: A? = a{i}\n    let _v{i}: i64? = u{i}")
+            });
+            format!(
+                "interface Has<X> {{}}\nstruct A: Has<i64> {{}}\n\
+                 struct Guard<{tbounds}> {{\n{fields}}}\n\
+                 fn make<{tbounds}>({params}) -> Guard<{tnames}> {{\n    Guard({inits})\n}}\n\
+                 fn main() {{\n{lets}    let _g = make({args})\n{settles}}}\n"
+            )
+        }
+        "wide_single_bound" => {
+            let xnames = join_indexed(k, |i| format!("X{i}"));
+            let opt_ints = join_indexed(k, |_| String::from("i64?"));
+            let unames = join_indexed(k, |i| format!("U{i}"));
+            let params = join_indexed(k, |i| format!("_x{i}: U{i}"));
+            let lets = lines_indexed(k, |i| format!("    let x{i} = None"));
+            let args = join_indexed(k, |i| format!("x{i}"));
+            let settles = lines_indexed(k, |i| {
+                format!("    let _r{i} = if true {{ x{i} }} else {{ Some(one) }}")
+            });
+            format!(
+                "interface Has<{xnames}> {{}}\nstruct A: Has<{opt_ints}> {{}}\n\
+                 fn require<T: Has<{unames}>, {unames}>(_t: T, {params}) {{}}\n\
+                 fn main() {{\n    let one: i64 = 1\n{lets}    require(A(), {args})\n{settles}}}\n"
+            )
+        }
+        "check_early_mut_places" => {
+            let tbounds = join_indexed(k, |i| format!("T{i}: Has<i64>"));
+            let params = join_indexed(k, |i| format!("mut x{i}: T{i}?"));
+            let resets = lines_indexed(k, |i| format!("    x{i} = None"));
+            let lets = lines_indexed(k, |i| format!("    let mut a{i} = None"));
+            let args = join_indexed(k, |i| format!("mut a{i}"));
+            let settles = lines_indexed(k, |i| format!("    let _k{i}: A? = a{i}"));
+            format!(
+                "interface Has<X> {{}}\nstruct A: Has<i64> {{}}\n\
+                 fn need<{tbounds}>({params}) {{\n{resets}}}\n\
+                 fn main() {{\n{lets}    need({args})\n{settles}}}\n"
+            )
+        }
+        other => panic!("unknown deferred open bounds shape: {other}"),
+    }
+}
+
+#[test]
+fn deferred_open_bounds_should_scale_linearly() {
+    use crate::check::generic::EXAMINED;
+    use crate::check::infer::VISITS;
+    use crate::check::interface::BOUND_OBLIGATION_STEPS;
+
+    for shape in [
+        "make_settled",
+        "open_wait_join",
+        "left_waiting_int",
+        "extend_touch",
+        "cross_param",
+        "wide_single_bound",
+        "check_early_mut_places",
+    ] {
+        let mut visits = Vec::new();
+        let mut open_waits = Vec::new();
+        assert_near_linear_for_at(&format!("{shape} BOUND_OBLIGATION_STEPS: "), 16, |k| {
+            let src = deferred_open_bounds_src(shape, k);
+            BOUND_OBLIGATION_STEPS.set(0);
+            VISITS.set(0);
+            OPEN_WAIT_STEPS.set(0);
+            EXAMINED.set(0);
+            let (_, ds) = checked(&src);
+            assert!(ds.is_empty(), "{shape} k={k}: {ds:?}");
+            let steps = BOUND_OBLIGATION_STEPS.get();
+            assert!(steps > 0, "{shape} k={k}: expected positive steps");
+            if shape == "check_early_mut_places" {
+                assert!(
+                    EXAMINED.get() >= k,
+                    "{shape} k={k}: expected check_early to examine at least {k} bounds, got {}",
+                    EXAMINED.get()
+                );
+            }
+            if matches!(k, 16 | 32 | 48) {
+                visits.push(VISITS.get());
+                open_waits.push(OPEN_WAIT_STEPS.get());
+            }
+            steps
+        });
+        assert_near_linear_for(
+            &format!("{shape} VISITS: "),
+            visits[0],
+            visits[1],
+            visits[2],
+        );
+        if shape == "open_wait_join" {
+            assert_near_linear_for(
+                &format!("{shape} OPEN_WAIT_STEPS: "),
+                open_waits[0],
+                open_waits[1],
+                open_waits[2],
+            );
+        }
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one row per deferred bound semantic case"
+)]
+fn applied_bound_should_preserve_semantics_across_deferred_paths() {
+    let rows: [AssocNeedleRow; 28] = [
+        (
+            "outer type parameter passed into deferred bound conforms",
+            "interface Has<X> {}\nfn require<T: Has<X>, X>(_t: T?, _x: X) {}\nstruct Wrap<U>: Has<U> {}\nfn make<U>(x: U) {\n    let t = None\n    require(t, x)\n    let _k: Wrap<U>? = t\n}\nfn main() {\n    make(1)\n}",
+            &[],
+        ),
+        (
+            "outer type parameter passed into deferred bound reports E0154 when non-conforming",
+            "interface Has<X> {}\nfn require<T: Has<X>, X>(_t: T?, _x: X) {}\nstruct Bad {}\nfn make<U>(x: U) {\n    let t = None\n    require(t, x)\n    let _k: Bad? = t\n}\nfn main() {\n    make(1)\n}",
+            &[(Code::NotConform, "require(t, x)")],
+        ),
+        (
+            "deferred associated-type bound conforms after base settles",
+            "interface Elem { type Item }\ninterface Has<X> {}\nstruct S: Elem { type Item = i64 }\nstruct A: Has<i64> {}\nfn require<T: Elem, U: Has<T.Item>>(_t: T?, _u: U) {}\nfn main() {\n    let t = None\n    require(t, A())\n    let _k: S? = t\n}",
+            &[],
+        ),
+        (
+            "deferred associated-type bound reports E0154 when settled item does not conform",
+            "interface Elem { type Item }\ninterface Has<X> {}\nstruct S: Elem { type Item = string }\nstruct A: Has<i64> {}\nfn require<T: Elem, U: Has<T.Item>>(_t: T?, _u: U) {}\nfn main() {\n    let t = None\n    require(t, A())\n    let _k: S? = t\n}",
+            &[(Code::NotConform, "A()")],
+        ),
+        (
+            "mixed concrete and open associated-type bound conforms after open sibling settles",
+            "interface Elem { type Item }\ninterface PairHas<X, Y> {}\nstruct S1: Elem { type Item = string }\nstruct S2: Elem { type Item = i64 }\nstruct A: PairHas<string, i64> {}\nfn require<T: Elem, V: Elem, U: PairHas<T.Item, V.Item>>(_t: T, _v: V?, _u: U) {}\nfn main() {\n    let v = None\n    require(S1(), v, A())\n    let _k: S2? = v\n}",
+            &[],
+        ),
+        (
+            "mixed concrete and open associated-type bound reports E0154 when non-conforming",
+            "interface Elem { type Item }\ninterface PairHas<X, Y> {}\nstruct S1: Elem { type Item = string }\nstruct S2: Elem { type Item = bool }\nstruct A: PairHas<string, i64> {}\nfn require<T: Elem, V: Elem, U: PairHas<T.Item, V.Item>>(_t: T, _v: V?, _u: U) {}\nfn main() {\n    let v = None\n    require(S1(), v, A())\n    let _k: S2? = v\n}",
+            &[(Code::NotConform, "A()")],
+        ),
+        (
+            "left-waiting open Int inside associated-type bound defaults to i64 and conforms",
+            "interface Elem { type Item }\ninterface Has<X> {}\nstruct Clash<N> { _n: N }\nextend Clash<i64>: Elem { type Item = string }\nextend Clash<u8>: Elem { type Item = bool }\nstruct A: Has<string> {}\nfn require<S: Elem, U: Has<S.Item>>(_s: S, _u: U) {}\nfn main() {\n    let n = 1\n    require(Clash(_n: n), A())\n}",
+            &[],
+        ),
+        (
+            "left-waiting open Int inside associated-type bound defaults to i64 and reports E0154",
+            "interface Elem { type Item }\ninterface Has<X> {}\nstruct Clash<N> { _n: N }\nextend Clash<i64>: Elem { type Item = string }\nextend Clash<u8>: Elem { type Item = bool }\nstruct A: Has<bool> {}\nfn require<S: Elem, U: Has<S.Item>>(_s: S, _u: U) {}\nfn main() {\n    let n = 1\n    require(Clash(_n: n), A())\n}",
+            &[(Code::NotConform, "A()")],
+        ),
+        (
+            "left-waiting open Int bound argument without assoc defaults to i64 and conforms",
+            "interface Has<X> {}\nstruct A: Has<i64> {}\nfn require<T: Has<N>, N>(_t: T, _n: N) {}\nfn main() {\n    let n = 1\n    require(A(), n)\n}",
+            &[],
+        ),
+        (
+            "left-waiting open Int bound argument without assoc defaults to i64 and reports E0154",
+            "interface Has<X> {}\nstruct A: Has<u8> {}\nfn require<T: Has<N>, N>(_t: T, _n: N) {}\nfn main() {\n    let n = 1\n    require(A(), n)\n}",
+            &[(Code::NotConform, "A()")],
+        ),
+        (
+            "left-waiting open Any bound argument reports E0050 instead of E0154",
+            "interface Has<X> {}\nstruct A: Has<i64> {}\nfn require<T: Has<U>, U>(_t: T, _u: U?) {}\nfn main() {\n    let u = None\n    require(A(), u)\n}",
+            &[(Code::CannotInfer, "None")],
+        ),
+        (
+            "deferred interface argument check on applied any type conforms",
+            "interface Tag {}\nstruct Good: Tag {}\ninterface Iface<T: Tag> { fn ping(self) -> i64 }\nstruct Holder<A, B> { _a: A?; _b: B? }\ntype AnyHolder<T> = Holder<T, any Iface<T>>\nfn main() {\n    let t = None\n    let _h = AnyHolder(_a: t, _b: None)\n    let _k: Good? = t\n}",
+            &[],
+        ),
+        (
+            "deferred interface argument check on applied any type reports E0154",
+            "interface Tag {}\nstruct Bad {}\ninterface Iface<T: Tag> { fn ping(self) -> i64 }\nstruct Holder<A, B> { _a: A?; _b: B? }\ntype AnyHolder<T> = Holder<T, any Iface<T>>\nfn main() {\n    let t = None\n    let _h = AnyHolder(_a: t, _b: None)\n    let _k: Bad? = t\n}",
+            &[(Code::NotConform, "AnyHolder(_a: t, _b: None)")],
+        ),
+        (
+            "deferred implied alias bound conforms after open base settles",
+            "interface Elem { type Item }\nstruct Good: Elem { type Item = i64 }\nstruct Two<A, B> { a: A?; b: B? }\ntype TwoItem<T> = Two<T, T.Item>\nfn main() {\n    let t = None\n    let _x = TwoItem(a: t, b: None)\n    let _k: Good? = t\n}",
+            &[],
+        ),
+        (
+            "deferred implied alias bound reports E0154 after open base settles",
+            "interface Elem { type Item }\nstruct Bad {}\nstruct Two<A, B> { a: A?; b: B? }\ntype TwoItem<T> = Two<T, T.Item>\nfn main() {\n    let t = None\n    let _x = TwoItem(a: t, b: None)\n    let _k: Bad? = t\n}",
+            &[(Code::NotConform, "TwoItem(a: t, b: None)")],
+        ),
+        (
+            "rejected early binding on mut places skips dependent bound without panicking",
+            "interface Has<X> {}\ninterface Dep<X> {}\nstruct Bad {}\nstruct A {}\nfn need<T: Has<i64>, U: Dep<T>>(mut t: T?, mut u: U?) {\n    t = None\n    u = None\n}\nfn main() {\n    let mut t = Some(Bad())\n    let mut u = Some(A())\n    need(mut t, mut u)\n}",
+            &[(Code::NotConform, "t, mut u")],
+        ),
+        (
+            "failed generic call defaults open Int to i64 and reports E0154 against Has<u8>",
+            "interface Has<X> {}\nstruct A: Has<u8> {}\nfn f<T: Has<N>, N, P>(_t: T, _n: N, _p: P, _q: P) {}\nfn main() {\n    let n = 1\n    f(A(), n, true, \"z\")\n    let _later: u8 = n\n}",
+            &[
+                (Code::Mismatch, "f(A(), n, true, \"z\")"),
+                (Code::NotConform, "A()"),
+            ],
+        ),
+        (
+            "failed generic call defaults open Int to i64 and satisfies Has<i64> control",
+            "interface Has<X> {}\nstruct A: Has<i64> {}\nfn f<T: Has<N>, N, P>(_t: T, _n: N, _p: P, _q: P) {}\nfn main() {\n    let n = 1\n    f(A(), n, true, \"z\")\n    let _later: u8 = n\n}",
+            &[(Code::Mismatch, "f(A(), n, true, \"z\")")],
+        ),
+        (
+            "obsolete closed-form bound obligation is skipped after open form settles",
+            "interface Has<X> {}\nstruct A: Has<i64?> {}\nstruct Box<U> { _v: U }\nfn make<T: Has<U>, U>(_t: T, u: U) -> Box<U> { Box(_v: u) }\nfn main() {\n    let _w = if true {\n        make(A(), 1)\n    } else {\n        Box<i64?>(_v: Some(2))\n    }\n}",
+            &[],
+        ),
+        (
+            "open_at_ty rejects candidate with broken parameterized candidate bound",
+            "interface Has<X> {}\nstruct A: Has<i64> {}\nstruct P2<X, Y> { a: X; b: Y }\nfn f3<T: Has<U>, U>(t: T, u: U) -> P2<[T], [U]> { P2(a: [t], b: [u]) }\nfn ep<X, Y>() -> P2<[X?], [Y?]> { P2(a: [], b: []) }\nfn main() {\n    let _w = [ep(), f3(A(), 3), P2<[A?], [u8?]>(a: [], b: [])]\n}",
+            &[(Code::Mismatch, "[ep()")],
+        ),
+        (
+            "open_wrap_if_needed rejects candidate with broken open-wait candidate bound",
+            "interface Tag {}\nstruct Good: Tag {}\ninterface Iface<T: Tag> { fn ping(self) -> i64 }\nstruct P2<X, Y> { a: X; b: Y }\ntype OptAny<T> = P2<[T], [any Iface<T>]>?\nfn ep<X, Y>() -> P2<[X?], [Y]>? { None }\nfn main() {\n    let _w = [ep(), OptAny.Some(P2(a: [Good()], b: [])), Some(P2(a: [Some(Good())], b: []))]\n}",
+            &[(Code::Mismatch, "[ep()")],
+        ),
+        (
+            "wide bound with closed subject settles args in forward order and conforms",
+            "interface Has<X, Y, Z> {}\nstruct A: Has<i64?, string?, bool?> {}\nfn require<T: Has<U0, U1, U2>, U0, U1, U2>(_t: T, _x0: U0, _x1: U1, _x2: U2) {}\nfn main() {\n    let x0 = None\n    let x1 = None\n    let x2 = None\n    require(A(), x0, x1, x2)\n    let _k0: i64? = x0\n    let _k1: string? = x1\n    let _k2: bool? = x2\n}",
+            &[],
+        ),
+        (
+            "wide bound with closed subject settles args in reverse order and conforms",
+            "interface Has<X, Y, Z> {}\nstruct A: Has<i64?, string?, bool?> {}\nfn require<T: Has<U0, U1, U2>, U0, U1, U2>(_t: T, _x0: U0, _x1: U1, _x2: U2) {}\nfn main() {\n    let x0 = None\n    let x1 = None\n    let x2 = None\n    require(A(), x0, x1, x2)\n    let _k2: bool? = x2\n    let _k1: string? = x1\n    let _k0: i64? = x0\n}",
+            &[],
+        ),
+        (
+            "wide bound with closed subject settles args in reverse order and reports E0154",
+            "interface Has<X, Y, Z> {}\nstruct A: Has<i64?, string?, bool?> {}\nfn require<T: Has<U0, U1, U2>, U0, U1, U2>(_t: T, _x0: U0, _x1: U1, _x2: U2) {}\nfn main() {\n    let x0 = None\n    let x1 = None\n    let x2 = None\n    require(A(), x0, x1, x2)\n    let _k2: bool? = x2\n    let _k1: i64? = x1\n    let _k0: i64? = x0\n}",
+            &[(Code::NotConform, "A()")],
+        ),
+        (
+            "wide bound with open subject skips pre-settled first arg and conforms",
+            "interface Has<X, Y> {}\nstruct A: Has<i64?, bool?> {}\nfn require<T: Has<U0, U1>, U0, U1>(_t: T?, _x0: U0, _x1: U1) {}\nfn main() {\n    let t = None\n    let x0 = None\n    let x1 = None\n    require(t, x0, x1)\n    let _k0: i64? = x0\n    let _kt: A? = t\n    let _k1: bool? = x1\n}",
+            &[],
+        ),
+        (
+            "wide bound with open subject skips pre-settled first arg and reports E0154",
+            "interface Has<X, Y> {}\nstruct A: Has<i64?, bool?> {}\nfn require<T: Has<U0, U1>, U0, U1>(_t: T?, _x0: U0, _x1: U1) {}\nfn main() {\n    let t = None\n    let x0 = None\n    let x1 = None\n    require(t, x0, x1)\n    let _k0: i64? = x0\n    let _kt: A? = t\n    let _k1: string? = x1\n}",
+            &[(Code::NotConform, "require(t, x0, x1)")],
+        ),
+        (
+            "extension block with closed and open receiver params defers only open bound",
+            "interface Has<X> {}\nstruct A: Has<i64> {}\nstruct Bad {}\nstruct Pair<T, U> { _a: T; _b: U? }\nextend<T: Has<i64>, U: Has<i64>> Pair<T, U> {\n    fn touch(self) {}\n}\nfn main() {\n    let u = None\n    let p = Pair(_a: A(), _b: u)\n    p.touch()\n    let _k: Bad? = u\n}",
+            &[(Code::NotConform, "p.touch()")],
+        ),
+        (
+            "deferred early bound on open mut argument reports E0154 after non-conforming settlement",
+            "interface Has<X> {}\nstruct Bad {}\nfn need<T: Has<i64>>(mut x: T?) { x = None }\nfn main() {\n    let mut a = None\n    need(mut a)\n    let _k: Bad? = a\n}",
+            &[(Code::NotConform, "a)\n")],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let want: Vec<Wanted> = expected
+            .iter()
+            .map(|&(code, needle)| {
+                let off = src
+                    .rfind(needle)
+                    .expect("every test row should hold its span needle");
+                (code, line_col(src, off))
+            })
+            .collect();
+        codes_row(row, src, &want);
+    }
+}
+
+#[test]
+fn speculative_wrap_should_wrap_when_parameterized_deferred_bound_rejects() {
+    let rows = [
+        (
+            "open subject rejects optional unification and wraps local",
+            "interface Has<X> {}\nstruct A: Has<i64> {}\nfn make<T: Has<X>, X>(_x: X) -> T { panic(\"unused\") }\nfn main() {\n    let u: i64 = 1\n    let x = make(u)\n    let _r = if true { x } else { Some(A()) }\n}",
+        ),
+        (
+            "open bound argument rejects optional unification and wraps local",
+            "interface Has<X> {}\nstruct A: Has<i64> {}\nfn make<T: Has<U>, U>(_t: T) -> U { panic(\"unused\") }\nfn main() {\n    let x = make(A())\n    let n: i64 = 1\n    let _r = if true { x } else { Some(n) }\n}",
+        ),
+    ];
+    for (row, src) in rows {
+        let (program, ds) = checked(src);
+        assert!(ds.is_empty(), "{row}: unexpected diagnostics: {ds:?}");
+        let program = program.expect("clean program should lower to TIR");
+        let main = program
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .expect("program should contain main");
+        let then_wraps_local = main.body.stmts.iter().any(|stmt| {
+            let tir::Stmt::Let { init, .. } = stmt else {
+                return false;
+            };
+            let tir::ExprKind::If { then_block, .. } = &init.kind else {
+                return false;
+            };
+            let Some(then_val) = then_block.value.as_deref() else {
+                return false;
+            };
+            matches!(
+                &then_val.kind,
+                tir::ExprKind::Wrap(inner) if matches!(inner.kind, tir::ExprKind::Local(_))
+            )
+        });
+        assert!(
+            then_wraps_local,
+            "{row}: expected then branch to emit ExprKind::Wrap(Local(_))"
+        );
+    }
+}
+
+#[test]
+fn apply_bound_should_match_subst_args_on_mixed_associated_type_projections() {
+    let decls = "\
+interface Has {
+    type Item
+}
+struct Wrap<T> {
+    v: T
+}
+extend<T> Wrap<T>: Has {
+    type Item = T
+}
+struct Bad {}
+";
+    joins::with_params(decls, "_w: Wrap<i64>, _b: Bad", |c, params| {
+        let Some(Declared::Known(has)) = c.names.interface(Symbol::intern("Has")) else {
+            panic!("`Has` should be declared as a known interface");
+        };
+        let a = Type::intern(TypeKind::Param(Symbol::intern("A"), 0));
+        let b = Type::intern(TypeKind::Param(Symbol::intern("B"), 1));
+        let list = TypeArgs::intern(&[
+            Type::intern(TypeKind::Assoc(a, has, TypeArgs::NONE, 0)),
+            Type::intern(TypeKind::Assoc(b, has, TypeArgs::NONE, 0)),
+        ]);
+        let bound = interface::Bound {
+            interface: has,
+            args: list,
+            at: Span::new(0, 0),
+        };
+        let applied = c.apply_bound(bound, params);
+        let expected = c.subst_args(list, params);
+        assert_eq!(c.resolve_applied_args(applied), expected);
+        let defaulted = c
+            .default_applied_bound(applied)
+            .expect("closed mixed projections should default to Some");
+        assert_eq!(c.resolve_applied_args(defaulted), expected);
+        assert_eq!(c.bound_watch_or_closed(Type::I64, applied), (Type::I64, 2));
+    });
+}
+
+#[test]
+fn resolve_applied_args_should_preserve_unchanged_list_and_copy_on_change() {
+    let decls = "interface Has<X, Y, Z> {}\n";
+    joins::with_params(decls, "", |c, _| {
+        let Some(Declared::Known(has)) = c.names.interface(Symbol::intern("Has")) else {
+            panic!("`Has` should be declared as a known interface");
+        };
+        let v0 = c.table.fresh(infer::Kind::Any, Span::new(0, 0));
+        let v1 = c.table.fresh(infer::Kind::Any, Span::new(0, 0));
+        let v2 = c.table.fresh(infer::Kind::Any, Span::new(0, 0));
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("X"), 0));
+        let p1 = Type::intern(TypeKind::Param(Symbol::intern("Y"), 1));
+        let p2 = Type::intern(TypeKind::Param(Symbol::intern("Z"), 2));
+        let bound = interface::Bound {
+            interface: has,
+            args: TypeArgs::intern(&[p0, p1, p2]),
+            at: Span::new(0, 0),
+        };
+        let applied = c.apply_bound(bound, &[v0, v1, v2]);
+        assert_eq!(
+            c.resolve_applied_args(applied),
+            TypeArgs::intern(&[v0, v1, v2])
+        );
+        assert!(c.unify(v1, Type::I64));
+        assert_eq!(
+            c.resolve_applied_args(applied),
+            TypeArgs::intern(&[v0, Type::I64, v2])
+        );
+        assert!(c.unify(v0, Type::BOOL));
+        assert_eq!(
+            c.resolve_applied_args(applied),
+            TypeArgs::intern(&[Type::BOOL, Type::I64, v2])
+        );
+    });
+}
+
+#[test]
+fn closed_bound_check_should_allow_conforming_optional_context() {
+    let src = "\
+fn mk<T: Eq>() -> T {
+    panic(\"unused\")
+}
+fn main() {
+    let _x: i64? = mk()
+}
+";
+    let (program, ds) = checked(src);
+    assert!(
+        ds.is_empty(),
+        "conforming `i64?` should unify instead of wrapping: {ds:?}"
+    );
+    let program = program.expect("clean program should lower to TIR");
+    let main = program
+        .functions
+        .iter()
+        .find(|f| f.name == "main")
+        .expect("program should contain main");
+    let has_wrap = main.body.stmts.iter().any(|stmt| {
+        matches!(
+            stmt,
+            tir::Stmt::Let {
+                init: tir::Expr {
+                    kind: tir::ExprKind::Wrap(_),
+                    ..
+                },
+                ..
+            }
+        )
+    });
+    assert!(
+        !has_wrap,
+        "conforming `i64?` should instantiate `mk<i64?>` without wrapping: {:?}",
+        main.body.stmts
+    );
+}

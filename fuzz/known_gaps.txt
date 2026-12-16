@@ -45,6 +45,9 @@ check/place.rs	sisuc::check::place::spilled_index
 check/generic.rs	<sisuc::check::Checker>::check_open_wait
 check/generic.rs	<sisuc::check::Checker>::resolve_open_wait_type
 check/join.rs	<sisuc::check::Checker>::open_wrap_if_needed
+## Only a bounded generic call or bounded generic type alias that opens in a join or expected-type check reaches these helpers. The generator does not emit that shape. `generic_join_any_and_bounded_alias_should_run.sisu` reaches them.
+check/interface.rs	<sisuc::check::Checker>::applied_bound_has_local_arg
+check/interface.rs	<sisuc::check::Checker>::conforms_applied
 ## Only a multi-depth optional join with nested `any` type arguments reaches this helper. The generator does not emit nested `any` type arguments in multi-depth optional joins. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/join.rs	<sisuc::check::Checker>::fill_clash_args
 ## Only a generic class or struct type alias constructor inside a generic call reaches this helper. The generator does not emit generic type alias constructors. `generic_struct_alias_infer.sisu` reaches it.

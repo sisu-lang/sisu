@@ -14,7 +14,7 @@ use super::alias::{Through, UseCheck, Via};
 use super::array::innermost;
 use super::expr::{option_written, read_jump};
 use super::infer::{Kind, ObligationId, OpenCall};
-use super::interface::{AppliedScope, Bound, Bounds, Required};
+use super::interface::{AppliedBound, AppliedScope, Bound, Bounds, Required};
 use super::join::{Heading, JoinForm, JoinMember, Place, part_at, target};
 use super::member::FieldOwner;
 use super::mut_args::{MutParts, MutSite, PlaceShape, marked};
@@ -1455,16 +1455,14 @@ impl DeferredCheck {
     }
 }
 
-/// A bound of a decided type parameter of a call, which waits for the parameter's type and then
-/// for the bound's arguments (see `Table::obligation`): where it is reported, the bound, the
-/// parameter's type, and the call's type arguments as a bound sees them (see `listed`). `call`
-/// is the call node of a closed form whose open form checks the bound again: once that form
-/// settles, this check is stale (see `Table::settle`).
+/// A deferred bound check that waits for `on` and then each open argument of `bound`.
+/// `arg_cursor` tracks the first bound argument that may still hold an open variable.
+/// `call` marks a closed-form bound that becomes stale when its open form settles.
 pub(super) struct BoundObligation {
     pub(super) at: Span,
-    pub(super) bound: Bound,
+    pub(super) bound: AppliedBound,
     pub(super) on: Type,
-    pub(super) with: Vec<Type>,
+    pub(super) arg_cursor: std::cell::Cell<usize>,
     pub(super) call: Option<Span>,
     pub(super) need_method: Option<Symbol>,
     pub(super) implied: Option<Span>,
@@ -1505,12 +1503,10 @@ impl OpenEntry {
     }
 }
 
-/// A bound of an open form whose subject holds an open variable: the subject, the bound, the
-/// type arguments for the bound, the place it reports at, and any implied associated-type base.
+/// A bound of an open form whose subject or arguments hold an open variable.
 pub(super) struct OpenWait {
     pub(super) on: Type,
-    pub(super) bound: Bound,
-    pub(super) with: Vec<Type>,
+    pub(super) bound: AppliedBound,
     pub(super) at: Span,
     pub(super) implied: Option<Span>,
 }
@@ -4264,18 +4260,17 @@ impl Checker<'_> {
         let mut waits = Vec::new();
         for (t, bound, at) in bounds {
             let part = with[t];
-            let args = self.subst_args(bound.args, &with);
-            if part.holds_infer() || args.get().iter().any(|&a| self.table.holds_local(a)) {
+            let applied = self.apply_bound(bound, &with);
+            if part.holds_infer() || self.applied_bound_has_local_arg(applied) {
                 waits.push(OpenWait {
                     on: part,
-                    bound,
-                    with: with.clone(),
+                    bound: applied,
                     at,
                     implied: None,
                 });
                 continue;
             }
-            if !self.conforms(part, bound.interface, args) {
+            if !self.conforms_applied(part, applied) {
                 return None;
             }
         }
@@ -4350,41 +4345,17 @@ impl Checker<'_> {
         waits: &mut Vec<OpenWait>,
     ) -> bool {
         let on = self.resolve_open_wait_type(on);
-        if bound.args == TypeArgs::NONE {
-            if on.holds_infer() {
-                waits.push(OpenWait {
-                    on,
-                    bound,
-                    with: Vec::new(),
-                    at,
-                    implied,
-                });
-                return true;
-            }
-            return self.conforms(on, bound.interface, TypeArgs::NONE);
-        }
-        let raw_args = self.subst_args(bound.args, bound_with);
-        let args = if raw_args.holds_infer() {
-            let resolved: Vec<Type> = raw_args
-                .get()
-                .iter()
-                .map(|&a| self.resolve_open_wait_type(a))
-                .collect();
-            TypeArgs::intern(&resolved)
-        } else {
-            raw_args
-        };
-        if on.holds_infer() || args.get().iter().any(|&a| self.table.holds_local(a)) {
+        let applied = self.apply_bound(bound, bound_with);
+        if on.holds_infer() || self.applied_bound_has_local_arg(applied) {
             waits.push(OpenWait {
                 on,
-                bound,
-                with: bound_with.to_vec(),
+                bound: applied,
                 at,
                 implied,
             });
             return true;
         }
-        self.conforms(on, bound.interface, args)
+        self.conforms_applied(on, applied)
     }
 
     /// The wraps that the open form of `call`, the call node `e`, takes at `candidate`, or `None`.
@@ -4409,9 +4380,7 @@ impl Checker<'_> {
         let (with, waits) = self.open_types(call, e.ty, e.span, candidate)?;
         // A later member can close a bound that waits: the join tests it with the candidate.
         for wait in waits {
-            self.body
-                .candidate_bounds
-                .push((wait.on, wait.bound, wait.with));
+            self.body.candidate_bounds.push((wait.on, wait.bound));
         }
         let ret = self.table.open_entry(call).ret;
         let ret_ty = if candidate.holds_assoc_wild() {
@@ -4487,33 +4456,23 @@ impl Checker<'_> {
     /// Registers deferred `BoundObligation`s for each `OpenWait` returned by `open_types`.
     pub(super) fn record_open_waits(&mut self, waits: Vec<OpenWait>) {
         for wait in waits {
-            let resolved: Vec<Type> = wait.with.iter().map(|&ty| self.table.resolve(ty)).collect();
+            #[cfg(test)]
+            super::interface::BOUND_OBLIGATION_STEPS
+                .set(super::interface::BOUND_OBLIGATION_STEPS.get() + 1);
             let on = self.table.resolve(wait.on);
-            let wait_on = if on.holds_infer() {
-                on
-            } else {
-                self.subst_args(wait.bound.args, &resolved)
-                    .get()
-                    .iter()
-                    .copied()
-                    .find(|arg| arg.holds_infer())
-                    .unwrap_or(on)
-            };
-            let id = ObligationId(self.table_state.obligations.len());
-            self.table_state
-                .obligations
-                .push(DeferredCheck::Bound(BoundObligation {
+            let (wait_on, arg_cursor) = self.bound_watch_or_closed(on, wait.bound);
+            self.record_bound_obligation(
+                BoundObligation {
                     at: wait.at,
                     bound: wait.bound,
                     on,
-                    with: resolved,
+                    arg_cursor: std::cell::Cell::new(arg_cursor),
                     call: None,
                     need_method: None,
                     implied: wait.implied,
-                }));
-            let snapshot = self.table.snapshot();
-            self.table.obligation(wait_on, id);
-            self.keep_snapshot(snapshot);
+                },
+                wait_on,
+            );
         }
     }
 
@@ -4583,19 +4542,17 @@ impl Checker<'_> {
     /// closed form is an obligation, which reports on its own (E0154).
     pub(super) fn candidate_bounds_hold(&mut self, from: usize) -> bool {
         let bounds = self.body.candidate_bounds.split_off(from);
-        bounds.into_iter().all(|(on, bound, with)| {
-            let with: Vec<Type> = with.iter().map(|&t| self.table.resolve(t)).collect();
-            !self.bound_breaks(on, bound, &with)
-        })
+        bounds
+            .into_iter()
+            .all(|(on, bound)| !self.bound_breaks_applied(on, bound, 0))
     }
 
     /// Whether the bound `bound` on `on`, with the type arguments `with`, is known to fail: `on`
     /// and the bound's arguments hold no open variable, and `on` does not conform. It reports
     /// nothing.
     pub(super) fn bound_breaks(&mut self, on: Type, bound: Bound, with: &[Type]) -> bool {
-        let on = self.normalize_concrete(self.table.resolve(on));
-        let args = self.subst_args(bound.args, with);
-        !on.holds_infer() && !args.holds_infer() && !self.conforms(on, bound.interface, args)
+        let applied = self.apply_bound(bound, with);
+        self.bound_breaks_applied(on, applied, 0)
     }
 
     /// Queues a deferred tied-argument check watching `watch`.
@@ -5272,28 +5229,28 @@ impl Checker<'_> {
             });
             let ty = close(self, var);
             for &bound in &bounds.list {
+                let applied = self.apply_bound(bound, with);
                 // A bound on a closed type is checked at the call: a failed one poisons it.
                 if !ty.holds_infer() && !*open {
-                    if let Err(reported) = self.check_bound_of(at, ty, bound, with, None, None) {
+                    if let Err(reported) = self.check_applied_bound(at, ty, applied, None, None) {
                         broken.get_or_insert(reported);
                     }
                     continue;
                 }
-                let id = ObligationId(self.table_state.obligations.len());
-                self.table_state
-                    .obligations
-                    .push(DeferredCheck::Bound(BoundObligation {
+                let on = self.table.resolve(var);
+                let (wait_on, arg_cursor) = self.bound_watch_or_closed(on, applied);
+                self.record_bound_obligation(
+                    BoundObligation {
                         at,
-                        bound,
+                        bound: applied,
                         on: var,
-                        with: with.clone(),
+                        arg_cursor: std::cell::Cell::new(arg_cursor),
                         call: None,
                         need_method: None,
                         implied: None,
-                    }));
-                let snapshot = self.table.snapshot();
-                self.table.obligation(var, id);
-                self.keep_snapshot(snapshot);
+                    },
+                    wait_on,
+                );
             }
         }
         broken
@@ -6144,36 +6101,24 @@ impl Checker<'_> {
                     .map(|&t| self.table.resolve(listed(t)))
                     .collect()
             });
-            let bound_args = self.subst_args(bound.args, with);
-            if ty.holds_infer() || bound_args.holds_infer() {
-                let wait_on = if ty.holds_infer() {
-                    ty
-                } else {
-                    *bound_args
-                        .get()
-                        .iter()
-                        .find(|t| t.holds_infer())
-                        .expect("open bound args should hold an infer variable")
-                };
-                let id = ObligationId(self.table_state.obligations.len());
-                self.table_state
-                    .obligations
-                    .push(DeferredCheck::Bound(BoundObligation {
+            let applied = self.apply_bound(bound, with);
+            if let Some((wait_on, arg_cursor)) = self.open_bound_watch(ty, applied) {
+                self.record_bound_obligation(
+                    BoundObligation {
                         at: origin.get(i).unwrap_or(at),
-                        bound,
+                        bound: applied,
                         on: ty,
-                        with: with.clone(),
+                        arg_cursor: std::cell::Cell::new(arg_cursor),
                         call: None,
                         need_method: None,
                         implied: None,
-                    }));
-                let snapshot = self.table.snapshot();
-                self.table.obligation(wait_on, id);
-                self.keep_snapshot(snapshot);
+                    },
+                    wait_on,
+                );
                 continue;
             }
             if let Err(reported) =
-                self.check_bound_of(origin.get(i).unwrap_or(at), ty, bound, with, None, None)
+                self.check_applied_bound(origin.get(i).unwrap_or(at), ty, applied, None, None)
             {
                 *failed = Some(reported);
                 rejected.push(i);

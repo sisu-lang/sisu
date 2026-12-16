@@ -5922,6 +5922,9 @@ impl Checker<'_> {
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return;
         }
+        #[cfg(test)]
+        super::interface::BOUND_OBLIGATION_STEPS
+            .set(super::interface::BOUND_OBLIGATION_STEPS.get() + 1);
         let (at, bound, on, need_method, implied) = (
             obligation.at,
             obligation.bound,
@@ -5929,25 +5932,19 @@ impl Checker<'_> {
             obligation.need_method,
             obligation.implied,
         );
-        let with: Vec<Type> = (obligation.with.iter())
-            .map(|&t| self.table.resolve(t))
-            .collect();
-        let args = self.subst_args(bound.args, &with);
-        if let Some(&open) = args.get().iter().find(|t| t.holds_infer()) {
+        if let Some((next_idx, open)) =
+            self.first_open_applied_arg(bound, obligation.arg_cursor.get())
+        {
+            obligation.arg_cursor.set(next_idx);
             let snapshot = self.table.snapshot();
             self.table.obligation(open, id);
             self.keep_snapshot(snapshot);
             return;
         }
-        let ty = self.table.resolve(on);
-        let ty = if ty.has_assoc() {
-            self.normalize(ty).unwrap_or(ty)
-        } else {
-            ty
-        };
+        let ty = self.resolved(on);
         let need = need_method.map(|method| self.block_need(method.as_str(), ty));
         // A bound that fails is reported here; the call keeps its type.
-        let _ = self.check_bound_of(at, ty, bound, &with, need, implied);
+        let _ = self.check_applied_bound(at, ty, bound, need, implied);
     }
 
     /// Checks each obligation that still waits when the function ends, with each open `Int` as
@@ -5980,19 +5977,12 @@ impl Checker<'_> {
             if stale || ty.holds_infer() || self.table.reported_open(obligation.on) {
                 continue;
             }
-            let ty = if ty.has_assoc() {
-                self.normalize(ty).unwrap_or(ty)
-            } else {
-                ty
-            };
-            let with: Vec<Type> = (obligation.with.iter())
-                .map(|&t| self.table.default_open(t))
-                .collect();
-            if self.subst_args(bound.args, &with).holds_infer() {
+            let ty = self.normalize_concrete(ty);
+            let Some(resolved_bound) = self.default_applied_bound(bound) else {
                 continue;
-            }
+            };
             let need = need_method.map(|method| self.block_need(method.as_str(), ty));
-            let _ = self.check_bound_of(at, ty, bound, &with, need, implied);
+            let _ = self.check_applied_bound(at, ty, resolved_bound, need, implied);
         }
     }
 
@@ -6132,17 +6122,9 @@ impl Checker<'_> {
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return false;
         }
-        let with: Vec<Type> = (obligation.with.iter())
-            .map(|&t| self.table.resolve(t))
-            .collect();
-        let (on, bound) = (obligation.on, obligation.bound);
-        let on = self.table.resolve(on);
-        let on = if on.has_assoc() {
-            self.normalize(on).unwrap_or(on)
-        } else {
-            on
-        };
-        self.bound_breaks(on, bound, &with)
+        let (on, bound, arg_cursor) =
+            (obligation.on, obligation.bound, obligation.arg_cursor.get());
+        self.bound_breaks_applied(on, bound, arg_cursor)
     }
 
     /// Ends the snapshot `to`, keeps what happened since, and reports each check that became ready
@@ -9133,15 +9115,15 @@ mod tests {
             let var = c.table.fresh(Kind::Int, span);
             c.table.literal(var, literal(span, 300));
             let mark = c.candidate_snapshot();
-            c.body.candidate_bounds.push((
-                var,
+            let bound = c.apply_bound(
                 crate::check::interface::Bound {
                     interface: tir::InterfaceId(0),
                     args: TypeArgs::NONE,
                     at: span,
                 },
-                Vec::new(),
-            ));
+                &[],
+            );
+            c.body.candidate_bounds.push((var, bound));
             assert!(c.unify(var, Type::U8));
 
             // WHEN `keep_candidate` keeps the snapshot
