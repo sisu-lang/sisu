@@ -1852,28 +1852,19 @@ impl Checker<'_> {
             }
             let (leaves, has_top) = self.candidate_leaves(member);
             let at = member.at;
-            let part = |at: Place, ty: Type| match at {
-                Place::Whole => Some(ty),
-                Place::Part { place, .. } => {
-                    let (place, ty) = (self.table.resolve(place), self.table.resolve(ty));
-                    hole.and_then(|hole| part_at(&self.table, place, hole, ty))
-                }
-                Place::Split { part, .. } => Some(part),
-            };
             for (k, leaf) in leaves.into_iter().enumerate() {
                 let is_top = has_top && k == 0;
                 // A nested member that is no optional at an optional place converts at its top, as
                 // a top does: its part is then its own type (`1` in `[1]` at `[T?]` gives `i64`).
-                let lenient = || match at {
-                    Place::Part { place, .. } if !is_top && leaf.depth > 0 => {
-                        hole.and_then(|hole| {
-                            let ty = self.table.resolve(leaf.around);
-                            leaf_part(&self.table, self.table.resolve(place), hole, ty, leaf.depth)
-                        })
-                    }
-                    _ => None,
-                };
-                let Some(around) = part(at, leaf.around).or_else(lenient) else {
+                let Some(around) = (match at {
+                    Place::Part { place, .. } => hole.and_then(|hole| {
+                        let (place, ty) =
+                            (self.table.resolve(place), self.table.resolve(leaf.around));
+                        part_at(&self.table, place, hole, ty)
+                            .or_else(|| leaf_part(&self.table, place, hole, ty, leaf.depth))
+                    }),
+                    Place::Whole | Place::Split { .. } => Some(leaf.around),
+                }) else {
                     continue;
                 };
                 // A top is optional by its part at `hole`. A nested member is optional by its own
@@ -2944,11 +2935,8 @@ impl Checker<'_> {
                         // with no part at the hole that can fit the place, as `None` at
                         // `[Two<U, V>?]`, gives it no type. One that cannot, as `0` at `[T]`, does
                         // not fit.
-                        let part = part_at(&self.table, place, hole, ty).or_else(|| {
-                            (leaf.depth > 0)
-                                .then(|| leaf_part(&self.table, place, hole, ty, leaf.depth))
-                                .flatten()
-                        });
+                        let part = part_at(&self.table, place, hole, ty)
+                            .or_else(|| leaf_part(&self.table, place, hole, ty, leaf.depth));
                         match part {
                             Some(part) => part,
                             None if !top

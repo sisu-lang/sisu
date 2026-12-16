@@ -17090,8 +17090,8 @@ fn assert_broken_member_linear(row: &str, build: impl Fn(usize) -> String) {
             infer::BROKEN_MEMBER_STEPS.set(0);
             let (_, ds) = checked(&src);
             assert!(
-                !ds.is_empty(),
-                "row `{row}` at n={n} should report an error"
+                !ds.is_empty() && ds.iter().all(|d| d.code() == Code::Mismatch),
+                "row `{row}` at n={n} should report E0032 only: {ds:?}"
             );
             (infer::SNAPSHOTS.get(), infer::BROKEN_MEMBER_STEPS.get())
         })
@@ -17213,7 +17213,7 @@ fn bounded_collision_src(n: usize) -> String {
 fn broken_member_should_scale_linearly_on_open_composite_and_distinct_closed_parts() {
     assert_broken_member_linear("array_steps", |n| {
         let structs: Vec<String> = (0..n)
-            .map(|i| format!("struct S{i} {{ v: i64 }}\nextend S{i}: Tag {{}}"))
+            .map(|i| format!("struct S{i} {{ v: i64 }}"))
             .collect();
         let params: Vec<String> = (0..2 * n).map(|i| format!("_p{i}: T??")).collect();
         let open_lets: Vec<String> = (0..n).map(|i| format!("    let a{i} = [1]")).collect();
@@ -17223,10 +17223,8 @@ fn broken_member_should_scale_linearly_on_open_composite_and_distinct_closed_par
         let mut args: Vec<String> = (0..n).map(|i| format!("Some(Some(a{i}))")).collect();
         args.extend((0..n).map(|i| format!("s{i}")));
         format!(
-            "interface Tag {{}}\n\
-             extend [i64]: Tag {{}}\n\
-             {}\n\
-             fn f<T: Tag>({}) -> i64 {{ 1 }}\n\
+            "{}\n\
+             fn f<T: Eq>({}) -> i64 {{ 1 }}\n\
              fn main() {{\n\
              {}\n\
              {}\n\
@@ -17464,6 +17462,22 @@ fn broken_member_should_keep_any_join_and_closed_cap_controls_unchanged() {
     for &(row, src, pos, secondary) in reject_rows {
         diagnostic_row(row, src, Code::NotConform, pos, secondary);
     }
+    diagnostic_row(
+        "three_distinct_closed_parts_with_non_conforming_open_composite",
+        "interface Tag {}\n\
+         struct S1 {}\n\
+         struct S2 {}\n\
+         struct S3 {}\n\
+         struct Box<A> { v: A }\n\
+         extend S1: Tag {}\n\
+         extend S2: Tag {}\n\
+         extend S3: Tag {}\n\
+         fn f_tag<T: Tag>(_a: T, _b: T, _c: T, _d: T) -> i64 { 1 }\n\
+         fn main() { print(f_tag(S1(), S2(), S3(), Box(v: 1))) }\n",
+        Code::Mismatch,
+        (10, 19, "f_tag"),
+        &[(10, 25), (10, 31), (10, 37), (10, 43)],
+    );
 }
 
 #[test]

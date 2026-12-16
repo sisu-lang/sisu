@@ -13793,5 +13793,20 @@ mod tests {
         assert!(!leaf_fits(Type::optional(param), Type::I64, 1));
         assert!(leaf_fits(struct0(param), struct0(Type::I64), 1));
         assert!(!leaf_fits(struct0(param), struct1(Type::I64), 1));
+
+        // Decrementing `depth` in `Optional`/`Optional` and `Optional`/`Array` arms stops inner
+        // peeling once `depth == 0`.
+        let opt_arr_opt_arr_param = Type::optional(Type::array(Type::optional(Type::array(param))));
+        let opt_arr_arr_i64 = Type::optional(Type::array(Type::array(Type::I64)));
+        assert_eq!(
+            leaf_part(&table, opt_arr_opt_arr_param, hole, opt_arr_arr_i64, 1),
+            None
+        );
+        assert!(!leaf_fits(opt_arr_opt_arr_param, opt_arr_arr_i64, 1));
+
+        let opt_arr_arr_opt_arr_param =
+            Type::optional(Type::array(Type::array(Type::optional(Type::array(param)))));
+        let arr_arr_arr_i64 = Type::array(Type::array(Type::array(Type::I64)));
+        assert!(!leaf_fits(opt_arr_arr_opt_arr_param, arr_arr_arr_i64, 1));
     }
 }
