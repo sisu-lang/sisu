@@ -17002,10 +17002,12 @@ fn part_at_should_scale_linearly_on_one_wrap_optional_alias_dag() {
 
 #[test]
 fn part_at_should_scale_linearly_on_repeated_deep_optional_calls() {
-    let steps = |n: usize| {
-        let q_param = "?".repeat(n);
-        let q_arg = "?".repeat(n - 1);
-        let calls: Vec<String> = (0..n).map(|_| "    print(f(o))".to_string()).collect();
+    let measure = |param_q: usize, arg_q: usize, calls_count: usize| {
+        let q_param = "?".repeat(param_q);
+        let q_arg = "?".repeat(arg_q);
+        let calls: Vec<String> = (0..calls_count)
+            .map(|_| "    print(f(o))".to_string())
+            .collect();
         let src = format!(
             "fn f<T>(_x: T{q_param}) -> i64 {{ 1 }}\n\
              fn main() {{\n\
@@ -17018,10 +17020,28 @@ fn part_at_should_scale_linearly_on_repeated_deep_optional_calls() {
         clean(&src);
         join::PART_STEPS.get()
     };
-    assert!(steps(2) > 0, "PART_STEPS should count deep optional calls");
     // Base 8 checks n = 8, 16, 24, 64, 128, catching quadratic prefix walks while staying below
     // the 255-level optional nesting limit.
-    assert_near_linear_at(8, steps);
+    let one_wrap = |n: usize| measure(n, n - 1, n);
+    assert!(
+        one_wrap(2) > 0,
+        "PART_STEPS should count one-wrap deep optional calls"
+    );
+    assert_near_linear_for_at("one_wrap: ", 8, one_wrap);
+
+    let peel_branch = |n: usize| measure(1, n, n);
+    assert!(
+        peel_branch(2) > 0,
+        "PART_STEPS should count peel-branch deep optional calls"
+    );
+    assert_near_linear_for_at("peel_branch: ", 8, peel_branch);
+
+    let wrap_branch = |n: usize| measure(n - 1, n, n);
+    assert!(
+        wrap_branch(2) > 0,
+        "PART_STEPS should count wrap-branch deep optional calls"
+    );
+    assert_near_linear_for_at("wrap_branch: ", 8, wrap_branch);
 }
 
 #[test]

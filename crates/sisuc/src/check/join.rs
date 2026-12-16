@@ -3432,8 +3432,24 @@ fn part_in(
                 if p_wraps < t_wraps
                     && matches!(p_base.kind(), TypeKind::Param(name, MARK_INDEX) if name == hole)
                 {
+                    if p_wraps <= t_wraps - p_wraps {
+                        let mut out = ty;
+                        for _ in 0..p_wraps {
+                            #[cfg(test)]
+                            PART_STEPS.set(PART_STEPS.get() + 1);
+                            let TypeKind::Optional(inner) = out.kind() else {
+                                unreachable!(
+                                    "`p_wraps < t_wraps` should leave a leading `Optional` in `ty`"
+                                );
+                            };
+                            out = inner;
+                        }
+                        return Some(out);
+                    }
                     let mut out = t_base;
                     for _ in 0..(t_wraps - p_wraps) {
+                        #[cfg(test)]
+                        PART_STEPS.set(PART_STEPS.get() + 1);
                         out = Type::optional(out);
                     }
                     return Some(out);
@@ -4520,6 +4536,11 @@ mod tests {
                 ),
                 None
             );
+            let i64_opt2 = Type::optional(Type::optional(Type::I64));
+            let i64_opt3 = Type::optional(i64_opt2);
+            let i64_opt5 = Type::optional(Type::optional(i64_opt3));
+            assert_eq!(part_at(&c.table, opt2, hole, i64_opt5), Some(i64_opt3));
+            assert_eq!(part_at(&c.table, opt3, hole, i64_opt5), Some(i64_opt2));
             assert_eq!(part_at(&c.table, box_opt1, hole, box_opt2), None);
             assert_eq!(
                 part_at(&c.table, arr_opt2, hole, nested_arr_opt2),
