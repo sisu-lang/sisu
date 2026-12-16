@@ -1,35 +1,34 @@
 //! The tests of the inference table and the join that is built on it.
 
 use super::*;
-use crate::check::infer::{self, Kind, Written};
+use crate::check::infer::{self, Kind};
 use crate::check::join::{SETTLED, VALUE_STEPS};
 
 /// A result that holds no type, so that `with_table` has nothing to write back in the test.
 struct Nothing<R>(R);
 
 impl<R> WriteBack for Nothing<R> {
-    fn write_back_all(&mut self, _table: &mut infer::Table) -> Written {
-        Written::default()
-    }
-
     fn each_root_mut(&mut self, _f: &mut impl FnMut(&mut tir::Expr)) {}
 
     fn each_type_mut(&mut self, _f: &mut impl FnMut(&mut Type)) {}
 }
 
 /// Runs `f` on a checker over `src`, whose names and interface signatures are collected, inside
-/// `with_table`: the checker has the table of a function with no variable.
+/// `with_body_table`: the checker has the table of a function with no variable.
 pub(in crate::check) fn with_checker<R>(src: &str, f: impl FnOnce(&mut Checker<'_>) -> R) -> R {
     let program = parse_ok(src);
     let mut checker = Checker::new(&program, src, "");
     let items: Vec<&ast::Item> = program.items.iter().collect();
     checker.collect_names(&items, items.len(), &program.broken);
     checker.interface_signatures(&items);
-    checker.with_table(|c| Nothing(f(c))).0
+    checker
+        .with_body_table(Body::default(), |c| Nothing(f(c)))
+        .0
+        .0
 }
 
-/// Runs `f` inside `with_table`, in the body of `main` of `src` with `fn probe(<params>)` and
-/// `fn main()` added, on the types of the parameters of `probe`. The prelude is declared too.
+/// Runs `f` inside `with_body_table`, in the body of `main` of `src` with `fn probe(<params>)`
+/// and `fn main()` added, on the types of the parameters of `probe`. The prelude is declared too.
 pub(in crate::check) fn with_params<R>(
     src: &str,
     params: &str,
@@ -61,9 +60,7 @@ pub(in crate::check) fn with_params<R>(
         locals: vec![named; 2048],
         ..Body::default()
     };
-    checker
-        .with_table(|c| Nothing(c.with_body(body, |c| f(c, &types)).0))
-        .0
+    checker.with_body_table(body, |c| Nothing(f(c, &types))).0.0
 }
 
 #[test]
@@ -83,7 +80,7 @@ fn cache_should_not_keep_an_inference_variable_across_functions() {
     for settled in [Type::I64, Type::STRING] {
         // WHEN each function asks for the interfaces of `any Holds<A>`
         let closure = checker
-            .with_table(|c| {
+            .with_body_table(Body::default(), |c| {
                 let var = c.table.fresh(Kind::Any, Span::new(0, 1));
                 assert_eq!(var, Type::intern(TypeKind::Infer(crate::types::InferId(0))));
                 assert!(c.unify(var, settled), "A should unify with {settled:?}");
@@ -93,6 +90,7 @@ fn cache_should_not_keep_an_inference_variable_across_functions() {
                 assert!(!c.any_closures.contains_key(&ty));
                 Nothing(closure.to_vec())
             })
+            .0
             .0;
         closures.push(closure);
     }
@@ -120,7 +118,7 @@ fn cache_should_not_keep_a_conformance_leaf_or_probe_of_a_type_that_holds_a_vari
     };
     // The marks that the pass before the bodies makes: `Box` does not grow.
     checker.growing_classes = vec![false];
-    checker.with_table(|c| {
+    checker.with_body_table(Body::default(), |c| {
         let var = c.table.fresh(Kind::Any, Span::new(0, 1));
         let held = Type::intern(TypeKind::Class(boxed, TypeArgs::intern(&[var])));
         // WHEN the checker asks about `Box<A>`: a conformance, its failing part and its probe
@@ -847,7 +845,7 @@ fn open_set_shared_with_a_failed_context_should_close_quietly_under_no_type() {
     let (first, second) = (Span::new(16, 20), Span::new(25, 29));
     let program = parse_ok(src);
     let mut checker = Checker::new(&program, src, "");
-    let closed = checker.with_table(|c| {
+    let (closed, _) = checker.with_body_table(Body::default(), |c| {
         let any = c.table.fresh(Kind::Any, first);
         let none = |span| {
             let e = ast::Expr {

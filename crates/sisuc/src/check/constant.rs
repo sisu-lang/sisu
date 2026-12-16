@@ -257,28 +257,26 @@ impl Checker<'_> {
             name_end: c.name.span.end(),
             declared,
         };
-        let (checked, _) = self.with_body(
+        let (checked, _) = self.with_body_table(
             Body {
                 owner: Some(Owner::Const(order)),
                 in_constant: Some(site),
                 ..Body::default()
             },
-            |this| {
-                this.with_table(|this| match c.ty.as_ref().zip(declared) {
-                    Some((written, ty)) => {
-                        // The message and the label name an alias as the constant writes it.
-                        if let Some(text) = &shown {
-                            this.show(c.value.span, ty, text);
-                            this.show(written.span, ty, text);
-                        }
-                        let origin = Origin::Declared {
-                            at: written.span,
-                            ty,
-                        };
-                        this.expect(&c.value, Expectation::Required(ty, origin))
+            |this| match c.ty.as_ref().zip(declared) {
+                Some((written, ty)) => {
+                    // The message and the label name an alias as the constant writes it.
+                    if let Some(text) = &shown {
+                        this.show(c.value.span, ty, text);
+                        this.show(written.span, ty, text);
                     }
-                    None => this.value(&c.value, Expectation::None),
-                })
+                    let origin = Origin::Declared {
+                        at: written.span,
+                        ty,
+                    };
+                    this.expect(&c.value, Expectation::Required(ty, origin))
+                }
+                None => this.value(&c.value, Expectation::None),
             },
         );
         let ty = declared.or_else(|| type_of(&checked));
