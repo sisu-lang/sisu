@@ -23,7 +23,7 @@ use crate::diagnostic::{DiagnosticKind, Literal};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeArgs, TypeKind};
-use crate::types::{HOLE_INDEX, Head, InferId, MARK_INDEX};
+use crate::types::{Head, InferId, MARK_INDEX};
 
 mod sets;
 
@@ -81,7 +81,7 @@ thread_local! {
     static DEDUP_UNSETTLED_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The recursive entries made by `hole_places_capped`, memo hits included.
     pub(super) static HOLE_PLACES_STEPS: Cell<usize> = const { Cell::new(0) };
-    /// The type visits and unification trials made by `broken_member` skeleton matching.
+    /// The bound conformance checks and open-part unification trials made by `broken_member`.
     pub(super) static BROKEN_MEMBER_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -738,7 +738,9 @@ pub(super) fn leaf_part(
 
 /// Whether `ty` matches the exact shape of `place` without peeling an optional layer.
 fn leaf_fits_exact(place: Type, ty: Type) -> bool {
-    if !place.has_param() || matches!(ty.kind(), TypeKind::Infer(_)) {
+    // `leaf_fits` returns early when `!place.has_param()`, and recursion stays inside
+    // parameterized `Array` and `Optional` children.
+    if matches!(ty.kind(), TypeKind::Infer(_)) {
         return true;
     }
     ensure_stack(|| match place.kind() {
@@ -874,273 +876,6 @@ fn hole_places_capped(place: Type, hole: Symbol, memo: &mut FxHashMap<Type, u8>)
     });
     memo.insert(place, count);
     count
-}
-
-/// Sentinel type marking numeric and open-integer positions in `broken_member` skeletons.
-fn int_skel_hole() -> Type {
-    Type::intern(TypeKind::Param(Symbol::intern(""), HOLE_INDEX))
-}
-
-/// Replaces `i64` and `u8` (and `f64` unless `keep_f64`) with a sentinel in a closed type.
-pub(super) fn closed_int_skel(ty: Type, keep_f64: bool, memo: &mut FxHashMap<Type, Type>) -> Type {
-    closed_int_skel_in(ty, keep_f64, int_skel_hole(), memo)
-}
-
-fn closed_int_skel_in(
-    ty: Type,
-    keep_f64: bool,
-    hole: Type,
-    memo: &mut FxHashMap<Type, Type>,
-) -> Type {
-    #[cfg(test)]
-    BROKEN_MEMBER_STEPS.set(BROKEN_MEMBER_STEPS.get() + 1);
-    if let Some(&cached) = memo.get(&ty) {
-        return cached;
-    }
-    let out = ensure_stack(|| match ty.kind() {
-        TypeKind::I64 | TypeKind::U8 => hole,
-        TypeKind::F64 => {
-            if keep_f64 {
-                ty
-            } else {
-                hole
-            }
-        }
-        TypeKind::Array(inner) => Type::array(closed_int_skel_in(inner, keep_f64, hole, memo)),
-        TypeKind::Optional(inner) => {
-            Type::optional(closed_int_skel_in(inner, keep_f64, hole, memo))
-        }
-        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
-            let (head, args) = nominal_of(ty);
-            let mapped: Vec<_> = args
-                .get()
-                .iter()
-                .map(|&a| closed_int_skel_in(a, keep_f64, hole, memo))
-                .collect();
-            intern_nominal(head, TypeArgs::intern(&mapped))
-        }
-        TypeKind::Assoc(base, interface, args, k) => {
-            let base = closed_int_skel_in(base, keep_f64, hole, memo);
-            let mapped: Vec<_> = args
-                .get()
-                .iter()
-                .map(|&a| closed_int_skel_in(a, keep_f64, hole, memo))
-                .collect();
-            Type::intern(TypeKind::Assoc(
-                base,
-                interface,
-                TypeArgs::intern(&mapped),
-                k,
-            ))
-        }
-        TypeKind::Bool
-        | TypeKind::Char
-        | TypeKind::String
-        | TypeKind::Unit
-        | TypeKind::Never
-        | TypeKind::Param(..)
-        | TypeKind::Infer(_) => ty,
-    });
-    memo.insert(ty, out);
-    out
-}
-
-/// Skeleton and numeric-variable flags for an open composite part in `broken_member`.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "four independent numeric-variable predicates classify open composite parts"
-)]
-pub(super) struct OpenIntShape {
-    pub(super) skel: Type,
-    pub(super) has_concrete_num: bool,
-    pub(super) has_int: bool,
-    pub(super) has_integer_only: bool,
-    pub(super) has_repeated_root: bool,
-}
-
-/// Mutable state threaded through `open_int_shape_in`.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "walk accumulator mirrors OpenIntShape's four numeric-variable flags"
-)]
-struct OpenIntWalk {
-    hole: Type,
-    has_concrete_num: bool,
-    has_int: bool,
-    has_integer_only: bool,
-    has_repeated_root: bool,
-    memo: FxHashMap<Type, (Type, bool)>,
-}
-
-/// Computes the numeric skeleton and open-root flags of `ty` for `broken_member`.
-pub(super) fn open_int_shape(table: &Table, ty: Type) -> OpenIntShape {
-    let mut walk = OpenIntWalk {
-        hole: int_skel_hole(),
-        has_concrete_num: false,
-        has_int: false,
-        has_integer_only: false,
-        has_repeated_root: false,
-        memo: FxHashMap::default(),
-    };
-    let (skel, _) = open_int_shape_in(table, ty, &mut walk);
-    OpenIntShape {
-        skel,
-        has_concrete_num: walk.has_concrete_num,
-        has_int: walk.has_int,
-        has_integer_only: walk.has_integer_only,
-        has_repeated_root: walk.has_repeated_root,
-    }
-}
-
-fn open_int_shape_in(table: &Table, ty: Type, walk: &mut OpenIntWalk) -> (Type, bool) {
-    #[cfg(test)]
-    BROKEN_MEMBER_STEPS.set(BROKEN_MEMBER_STEPS.get() + 1);
-    let cur = table.shallow(ty);
-    if let Some(&(skel, holds_open)) = walk.memo.get(&cur) {
-        if holds_open {
-            walk.has_repeated_root = true;
-        }
-        return (skel, holds_open);
-    }
-    let (skel, holds_open) = ensure_stack(|| match cur.kind() {
-        TypeKind::I64 | TypeKind::U8 | TypeKind::F64 => {
-            walk.has_concrete_num = true;
-            (walk.hole, false)
-        }
-        TypeKind::Infer(id) => {
-            let root = table.find(id.0);
-            match table.sets.root(root).kind {
-                Kind::Int => walk.has_int = true,
-                Kind::Integer => walk.has_integer_only = true,
-                Kind::Any => walk.has_repeated_root = true,
-            }
-            (walk.hole, true)
-        }
-        TypeKind::Array(inner) => {
-            let (inner, open) = open_int_shape_in(table, inner, walk);
-            (Type::array(inner), open)
-        }
-        TypeKind::Optional(inner) => {
-            let (inner, open) = open_int_shape_in(table, inner, walk);
-            (Type::optional(inner), open)
-        }
-        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
-            let (head, args) = nominal_of(cur);
-            let mut open = false;
-            let mapped: Vec<_> = args
-                .get()
-                .iter()
-                .map(|&a| {
-                    let (skel, child_open) = open_int_shape_in(table, a, walk);
-                    open |= child_open;
-                    skel
-                })
-                .collect();
-            (intern_nominal(head, TypeArgs::intern(&mapped)), open)
-        }
-        TypeKind::Assoc(base, interface, args, k) => {
-            let (base, mut open) = open_int_shape_in(table, base, walk);
-            let mapped: Vec<_> = args
-                .get()
-                .iter()
-                .map(|&a| {
-                    let (skel, child_open) = open_int_shape_in(table, a, walk);
-                    open |= child_open;
-                    skel
-                })
-                .collect();
-            let ty = Type::intern(TypeKind::Assoc(
-                base,
-                interface,
-                TypeArgs::intern(&mapped),
-                k,
-            ));
-            (ty, open)
-        }
-        TypeKind::Bool
-        | TypeKind::Char
-        | TypeKind::String
-        | TypeKind::Unit
-        | TypeKind::Never
-        | TypeKind::Param(..) => (cur, false),
-    });
-    walk.memo.insert(cur, (skel, holds_open));
-    (skel, holds_open)
-}
-
-/// Alpha-normalizes distinct open roots in `ty` by order of first appearance.
-pub(super) fn alpha_int_key(table: &Table, ty: Type) -> Type {
-    let mut roots = FxHashMap::default();
-    let mut memo = FxHashMap::default();
-    alpha_int_key_in(table, ty, &mut roots, &mut memo)
-}
-
-fn alpha_int_key_in(
-    table: &Table,
-    ty: Type,
-    roots: &mut FxHashMap<u32, Type>,
-    memo: &mut FxHashMap<Type, Type>,
-) -> Type {
-    if !ty.holds_infer() {
-        return ty;
-    }
-    let cur = table.shallow(ty);
-    if !cur.holds_infer() {
-        return cur;
-    }
-    if let Some(&cached) = memo.get(&cur) {
-        return cached;
-    }
-    let out = ensure_stack(|| match cur.kind() {
-        TypeKind::Infer(id) => {
-            let root = table.find(id.0);
-            let next_idx = u32::try_from(roots.len()).expect("open root count should fit in u32");
-            *roots.entry(root).or_insert_with(|| {
-                let tag = match table.sets.root(root).kind {
-                    Kind::Int => 0,
-                    Kind::Integer => 1,
-                    Kind::Any => 2,
-                };
-                Type::intern(TypeKind::Infer(InferId(next_idx * 3 + tag)))
-            })
-        }
-        TypeKind::Array(inner) => Type::array(alpha_int_key_in(table, inner, roots, memo)),
-        TypeKind::Optional(inner) => Type::optional(alpha_int_key_in(table, inner, roots, memo)),
-        TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..) => {
-            let (head, args) = nominal_of(cur);
-            let mapped: Vec<_> = args
-                .get()
-                .iter()
-                .map(|&a| alpha_int_key_in(table, a, roots, memo))
-                .collect();
-            intern_nominal(head, TypeArgs::intern(&mapped))
-        }
-        TypeKind::Assoc(base, interface, args, k) => {
-            let base = alpha_int_key_in(table, base, roots, memo);
-            let mapped: Vec<_> = args
-                .get()
-                .iter()
-                .map(|&a| alpha_int_key_in(table, a, roots, memo))
-                .collect();
-            Type::intern(TypeKind::Assoc(
-                base,
-                interface,
-                TypeArgs::intern(&mapped),
-                k,
-            ))
-        }
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
-        | TypeKind::Bool
-        | TypeKind::Char
-        | TypeKind::String
-        | TypeKind::Unit
-        | TypeKind::Never
-        | TypeKind::Param(..) => cur,
-    });
-    memo.insert(cur, out);
-    out
 }
 
 /// Whether `seed` has no concrete non-`any` head at a `hole` (`clash()`) slot of `skeleton`.
@@ -12660,7 +12395,10 @@ mod tests {
         let mut table = Table::default();
         let int_v = table.fresh(Kind::Int, at(2));
         // `can_fill_clash` handles mismatched Assoc bases and nominal-vs-primitive skeletons.
-        let hole = Type::intern(TypeKind::Param(Symbol::intern("_"), HOLE_INDEX));
+        let hole = Type::intern(TypeKind::Param(
+            Symbol::intern("_"),
+            crate::types::HOLE_INDEX,
+        ));
         let assoc_i = Type::intern(TypeKind::Assoc(
             Type::I64,
             tir::InterfaceId(0),
@@ -13983,204 +13721,6 @@ mod tests {
     }
 
     #[test]
-    fn closed_int_skel_should_erase_numeric_leaves_and_respect_keep_f64_with_memo() {
-        let hole = int_skel_hole();
-        let box_of =
-            |arg| Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::intern(&[arg])));
-        let pair_of = |a, b| {
-            Type::intern(TypeKind::Struct(
-                tir::StructId(1),
-                TypeArgs::intern(&[a, b]),
-            ))
-        };
-        let assoc_of = |base, arg| {
-            Type::intern(TypeKind::Assoc(
-                base,
-                tir::InterfaceId(0),
-                TypeArgs::intern(&[arg]),
-                0,
-            ))
-        };
-        let param = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
-
-        let mut erase_all = FxHashMap::default();
-        assert_eq!(closed_int_skel(Type::I64, false, &mut erase_all), hole);
-        assert_eq!(closed_int_skel(Type::U8, false, &mut erase_all), hole);
-        assert_eq!(closed_int_skel(Type::F64, false, &mut erase_all), hole);
-        assert_eq!(
-            closed_int_skel(Type::STRING, false, &mut erase_all),
-            Type::STRING
-        );
-        assert_eq!(closed_int_skel(param, false, &mut erase_all), param);
-
-        let mut keep_f64 = FxHashMap::default();
-        assert_eq!(closed_int_skel(Type::I64, true, &mut keep_f64), hole);
-        assert_eq!(closed_int_skel(Type::U8, true, &mut keep_f64), hole);
-        assert_eq!(closed_int_skel(Type::F64, true, &mut keep_f64), Type::F64);
-
-        let compound = pair_of(
-            Type::array(Type::optional(Type::F64)),
-            assoc_of(box_of(Type::U8), Type::F64),
-        );
-        assert_eq!(
-            closed_int_skel(compound, true, &mut keep_f64),
-            pair_of(
-                Type::array(Type::optional(Type::F64)),
-                assoc_of(box_of(hole), Type::F64),
-            )
-        );
-        assert_eq!(
-            closed_int_skel(compound, false, &mut erase_all),
-            pair_of(
-                Type::array(Type::optional(hole)),
-                assoc_of(box_of(hole), hole),
-            )
-        );
-
-        let mut dag = box_of(Type::I64);
-        for _ in 0..16 {
-            dag = pair_of(dag, dag);
-        }
-        let mut dag_memo = FxHashMap::default();
-        BROKEN_MEMBER_STEPS.set(0);
-        let first = closed_int_skel(dag, false, &mut dag_memo);
-        let first_steps = BROKEN_MEMBER_STEPS.get();
-        let second = closed_int_skel(dag, false, &mut dag_memo);
-        assert_eq!(first, second);
-        assert!(
-            first_steps < 100,
-            "memoized closed_int_skel should stay linear on shared DAGs: {first_steps}"
-        );
-        assert_eq!(BROKEN_MEMBER_STEPS.get(), first_steps + 1);
-    }
-
-    #[test]
-    fn open_int_shape_should_classify_repeated_roots_any_vars_assoc_and_memo_hits() {
-        let hole = int_skel_hole();
-        let box_of =
-            |arg| Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::intern(&[arg])));
-        let pair_of = |a, b| {
-            Type::intern(TypeKind::Struct(
-                tir::StructId(1),
-                TypeArgs::intern(&[a, b]),
-            ))
-        };
-        let assoc_of = |base, arg| {
-            Type::intern(TypeKind::Assoc(
-                base,
-                tir::InterfaceId(0),
-                TypeArgs::intern(&[arg]),
-                0,
-            ))
-        };
-        let param = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
-
-        let mut table = Table::default();
-        let int_a = table.fresh(Kind::Int, at(1));
-        let int_b = table.fresh(Kind::Int, at(2));
-        let integer_c = table.fresh(Kind::Integer, at(3));
-        let any_d = table.fresh(Kind::Any, at(4));
-
-        // Shared closed subtree hits memo with `holds_open == false` without flagging repetition.
-        let closed_box = box_of(Type::I64);
-        let shared_closed = pair_of(pair_of(closed_box, closed_box), int_a);
-        let shape = open_int_shape(&table, shared_closed);
-        assert_eq!(
-            shape.skel,
-            pair_of(pair_of(box_of(hole), box_of(hole)), hole)
-        );
-        assert!(shape.has_concrete_num);
-        assert!(shape.has_int);
-        assert!(!shape.has_integer_only);
-        assert!(!shape.has_repeated_root);
-
-        // Shared open subtree hits memo with `holds_open == true` and flags repeated root.
-        let open_box = box_of(int_a);
-        let shared_open = pair_of(open_box, open_box);
-        let shape = open_int_shape(&table, shared_open);
-        assert_eq!(shape.skel, pair_of(box_of(hole), box_of(hole)));
-        assert!(!shape.has_concrete_num);
-        assert!(shape.has_int);
-        assert!(shape.has_repeated_root);
-
-        // Two distinct InferIds unified to one root are still detected as repeated.
-        table.union(0, 1, at(5));
-        let unified_pair = pair_of(box_of(int_a), box_of(int_b));
-        let shape = open_int_shape(&table, unified_pair);
-        assert!(shape.has_repeated_root);
-
-        // `Kind::Any` forces fallback via `has_repeated_root`.
-        let any_shape = open_int_shape(&table, Type::array(any_d));
-        assert_eq!(any_shape.skel, Type::array(hole));
-        assert!(any_shape.has_repeated_root);
-
-        // `Assoc` walks both base and args, and `Param` stays intact without numeric flags.
-        let assoc_ty = pair_of(assoc_of(Type::optional(int_a), integer_c), param);
-        let assoc_shape = open_int_shape(&table, assoc_ty);
-        assert_eq!(
-            assoc_shape.skel,
-            pair_of(assoc_of(Type::optional(hole), hole), param)
-        );
-        assert!(!assoc_shape.has_concrete_num);
-        assert!(assoc_shape.has_int);
-        assert!(assoc_shape.has_integer_only);
-        assert!(!assoc_shape.has_repeated_root);
-    }
-
-    #[test]
-    fn alpha_int_key_should_canonicalize_open_roots_across_all_type_forms() {
-        let box_of =
-            |arg| Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::intern(&[arg])));
-        let pair_of = |a, b| {
-            Type::intern(TypeKind::Struct(
-                tir::StructId(1),
-                TypeArgs::intern(&[a, b]),
-            ))
-        };
-        let assoc_of = |base, arg| {
-            Type::intern(TypeKind::Assoc(
-                base,
-                tir::InterfaceId(0),
-                TypeArgs::intern(&[arg]),
-                0,
-            ))
-        };
-        let mut table = Table::default();
-        let int_a = table.fresh(Kind::Int, at(1));
-        let int_b = table.fresh(Kind::Int, at(2));
-        let integer_c = table.fresh(Kind::Integer, at(3));
-        let any_d = table.fresh(Kind::Any, at(4));
-        let bound_e = table.fresh(Kind::Int, at(5));
-        table.bind_raw(4, Type::I64);
-
-        // Closed types and bound Infer variables resolve to their closed type directly.
-        assert_eq!(alpha_int_key(&table, Type::STRING), Type::STRING);
-        assert_eq!(alpha_int_key(&table, bound_e), Type::I64);
-
-        // Repeated open subtrees hit memo and match alpha-equivalent shapes.
-        let same_a = pair_of(box_of(int_a), box_of(int_a));
-        let same_b = pair_of(box_of(int_b), box_of(int_b));
-        let diff_ab = pair_of(box_of(int_a), box_of(int_b));
-        assert_eq!(alpha_int_key(&table, same_a), alpha_int_key(&table, same_b));
-        assert_ne!(
-            alpha_int_key(&table, same_a),
-            alpha_int_key(&table, diff_ab)
-        );
-
-        // Distinct variable kinds produce distinct canonical tags across compound types.
-        let arr_int = alpha_int_key(&table, Type::array(Type::optional(int_a)));
-        let arr_integer = alpha_int_key(&table, Type::array(Type::optional(integer_c)));
-        let arr_any = alpha_int_key(&table, Type::array(Type::optional(any_d)));
-        assert_ne!(arr_int, arr_integer);
-        assert_ne!(arr_int, arr_any);
-        assert_ne!(arr_integer, arr_any);
-
-        let assoc_a = alpha_int_key(&table, assoc_of(int_a, integer_c));
-        let assoc_b = alpha_int_key(&table, assoc_of(int_b, integer_c));
-        assert_eq!(assoc_a, assoc_b);
-    }
-
-    #[test]
     fn leaf_part_and_leaf_fits_should_handle_nested_arrays_params_and_nominals() {
         let hole = Symbol::intern("T");
         let param = Type::intern(TypeKind::Param(hole, MARK_INDEX));
@@ -14226,6 +13766,7 @@ mod tests {
         );
 
         // `leaf_fits_exact` via `depth == 0` checks nested array shape and open `Infer` elements.
+        assert!(leaf_fits(Type::I64, Type::STRING, 0));
         assert!(!leaf_fits(Type::array(Type::optional(param)), Type::I64, 0));
         assert!(!leaf_fits(
             Type::array(Type::optional(param)),

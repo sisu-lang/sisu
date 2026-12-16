@@ -5134,12 +5134,15 @@ impl Checker<'_> {
                 parts.push((part, at));
             }
         }
-        // The closed parts, each once: an open part meets each of them at most once.
+        // At most three distinct closed parts (`infer_call` already excludes `Type::NEVER` from
+        // `valued`): more than two cannot form a non-`any` join.
         let mut closed = Vec::new();
-        let mut seen = FxHashSet::default();
         for &(part, _) in &parts {
-            if !part.holds_infer() && seen.insert(part) {
+            if !part.holds_infer() && !closed.contains(&part) {
                 closed.push(part);
+                if closed.len() > 2 {
+                    break;
+                }
             }
         }
         // Whether each bound names a parameter other than `t`, found once for all the parts.
@@ -5150,98 +5153,104 @@ impl Checker<'_> {
                     .any(|k| k != t)
             })
             .collect();
-        let mut closed_by_int_skel: Option<FxHashMap<Type, Vec<Type>>> = None;
-        let mut closed_by_integer_skel: Option<FxHashSet<Type>> = None;
-        let mut seen_open: FxHashMap<Type, bool> = FxHashMap::default();
+        let mut checked: FxHashMap<Type, Option<bool>> = FxHashMap::default();
+        let mut seen_open: FxHashSet<Type> = FxHashSet::default();
         for &(part, at) in &parts {
-            // A part that still holds an open `Any` variable takes its type from the join, which
-            // checks the bound. A closed part of another member that meets an open numeric part
-            // decides it first.
-            if self.table.default_open(part).holds_infer() {
+            let defaulted = self.table.default_open(part);
+            if defaulted.holds_infer() {
                 continue;
             }
-            if part.holds_infer() {
-                let meets = if self.table.is_open_var(part) {
-                    !closed.is_empty()
-                } else {
-                    self.open_part_meets_closed(
-                        part,
-                        &closed,
-                        &mut closed_by_int_skel,
-                        &mut closed_by_integer_skel,
-                        &mut seen_open,
-                    )
-                };
-                if meets {
+            with[t] = defaulted;
+            let failing = if let Some(&cached) = checked.get(&defaulted) {
+                cached
+            } else {
+                let found =
+                    self.first_broken_bound_group(defaulted, &bounds.list, &names_other, with);
+                checked.insert(defaulted, found);
+                found
+            };
+            let Some(others) = failing else {
+                continue;
+            };
+            if part.holds_infer() && self.open_part_meets_closed(part, &closed, &mut seen_open) {
+                continue;
+            }
+            let mut broken = None;
+            for (&bound, &named) in bounds.list.iter().zip(&names_other) {
+                if named != others {
                     continue;
                 }
-            }
-            let part = self.table.default_open(part);
-            with[t] = part;
-            // Each bound that the part breaks is a report, as on `main`. A bound that names
-            // another parameter is checked only when no bound of the part alone breaks.
-            for others in [false, true] {
-                let mut broken = None;
-                for (&bound, &named) in bounds.list.iter().zip(&names_other) {
-                    if named != others {
-                        continue;
-                    }
-                    let args = self.subst_args(bound.args, with);
-                    if args.holds_infer() || part.holds_infer() {
-                        continue;
-                    }
-                    if !self.conforms(part, bound.interface, args)
-                        && let Err(reported) =
-                            self.check_bound_of(at, part, bound, with, None, None)
-                    {
-                        broken.get_or_insert(reported);
-                    }
+                let args = self.subst_args(bound.args, with);
+                if args.holds_infer() {
+                    continue;
                 }
-                if broken.is_some() {
-                    return broken;
+                if !self.conforms(defaulted, bound.interface, args)
+                    && let Err(reported) =
+                        self.check_bound_of(at, defaulted, bound, with, None, None)
+                {
+                    broken.get_or_insert(reported);
+                }
+            }
+            if broken.is_some() {
+                return broken;
+            }
+        }
+        None
+    }
+
+    /// The first bound group (`false` for self-only, `true` for cross-parameter) broken by
+    /// `defaulted`, or `None` when every checkable bound holds.
+    fn first_broken_bound_group(
+        &mut self,
+        defaulted: Type,
+        bounds: &[Bound],
+        names_other: &[bool],
+        with: &[Type],
+    ) -> Option<bool> {
+        for others in [false, true] {
+            for (&bound, &named) in bounds.iter().zip(names_other) {
+                if named != others {
+                    continue;
+                }
+                let args = self.subst_args(bound.args, with);
+                if args.holds_infer() {
+                    continue;
+                }
+                #[cfg(test)]
+                super::infer::BROKEN_MEMBER_STEPS.set(super::infer::BROKEN_MEMBER_STEPS.get() + 1);
+                if !self.conforms(defaulted, bound.interface, args) {
+                    return Some(others);
                 }
             }
         }
         None
     }
 
-    /// Whether an open numeric composite `part` unifies with any type in `closed`.
+    /// Whether an open numeric `part` meets `closed`, or yields to a join with more than two
+    /// distinct closed types.
     fn open_part_meets_closed(
         &mut self,
         part: Type,
         closed: &[Type],
-        by_int: &mut Option<FxHashMap<Type, Vec<Type>>>,
-        by_integer: &mut Option<FxHashSet<Type>>,
-        seen_open: &mut FxHashMap<Type, bool>,
+        seen_open: &mut FxHashSet<Type>,
     ) -> bool {
-        if closed.is_empty() {
-            return false;
+        if self.table.is_open_var(part) {
+            return !closed.is_empty();
         }
-        let shape = super::infer::open_int_shape(&self.table, part);
-        if !shape.has_concrete_num && !shape.has_repeated_root && !shape.has_integer_only {
-            let index = by_int.get_or_insert_with(|| build_closed_int_index(closed));
-            return index.contains_key(&shape.skel);
+        if closed.len() > 2 || seen_open.contains(&part) {
+            return true;
         }
-        if !shape.has_concrete_num && !shape.has_repeated_root && !shape.has_int {
-            let index = by_integer.get_or_insert_with(|| build_closed_integer_set(closed));
-            return index.contains(&shape.skel);
-        }
-        let key = super::infer::alpha_int_key(&self.table, part);
-        if let Some(&cached) = seen_open.get(&key) {
-            return cached;
-        }
-        let index = by_int.get_or_insert_with(|| build_closed_int_index(closed));
-        let meets = index.get(&shape.skel).is_some_and(|bucket| {
-            bucket.iter().any(|&other| {
-                #[cfg(test)]
-                super::infer::BROKEN_MEMBER_STEPS.set(super::infer::BROKEN_MEMBER_STEPS.get() + 1);
-                let snapshot = self.table.snapshot();
-                let ok = self.unify(part, other);
-                self.table.rollback(snapshot);
-                ok
-            })
+        let meets = closed.iter().any(|&other| {
+            #[cfg(test)]
+            super::infer::BROKEN_MEMBER_STEPS.set(super::infer::BROKEN_MEMBER_STEPS.get() + 1);
+            let snapshot = self.table.snapshot();
+            let ok = self.unify(part, other);
+            self.table.rollback(snapshot);
+            ok
         });
-        seen_open.insert(key, meets);
+        if meets {
+            seen_open.insert(part);
+        }
         meets
     }
 
@@ -7672,26 +7681,6 @@ impl Checker<'_> {
             form: ArgumentsForm::Variant { instead },
         })
     }
-}
-
-/// Groups `closed` types by their `i64`/`u8`/`f64`-erased skeleton for `broken_member`.
-fn build_closed_int_index(closed: &[Type]) -> FxHashMap<Type, Vec<Type>> {
-    let mut memo = FxHashMap::default();
-    let mut index: FxHashMap<Type, Vec<Type>> = FxHashMap::default();
-    for &ty in closed {
-        let skel = super::infer::closed_int_skel(ty, false, &mut memo);
-        index.entry(skel).or_default().push(ty);
-    }
-    index
-}
-
-/// Collects `i64`/`u8`-erased skeletons of `closed` types, keeping `f64` distinct.
-fn build_closed_integer_set(closed: &[Type]) -> FxHashSet<Type> {
-    let mut memo = FxHashMap::default();
-    closed
-        .iter()
-        .map(|&ty| super::infer::closed_int_skel(ty, true, &mut memo))
-        .collect()
 }
 
 /// The part of `ty` at the first place of each type parameter in `place`, as `part_at` finds it
