@@ -17180,3 +17180,67 @@ fn broken_member_should_handle_non_optional_misfits_integer_only_and_repeated_ro
         assert_eq!(found, vec![(Code::NotConform, span_text)], "row `{row}`");
     }
 }
+
+#[test]
+fn broken_member_should_allow_open_composite_with_assoc_type_meeting_closed_sibling() {
+    const DECLS: &str = "\
+class NoEq {}
+interface Source { type Item; fn get(self) -> Self.Item }
+struct Box<A> { v: A }
+struct Pair<X, Y> { x: X; y: Y }
+extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq() } }
+extend Box<u8>: Source { type Item = string; fn get(self) -> string { \"ok\" } }
+fn get_item<S: Source>(s: S) -> S.Item { s.get() }
+";
+    let rows = [
+        (
+            "open_assoc_composite_first",
+            "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\n\
+             fn main() {\n\
+                 let b = Box(v: 1)\n\
+                 let p: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2))\n\
+                 print(f_eq(Pair(x: get_item(b), y: b), p))\n\
+             }\n",
+        ),
+        (
+            "open_assoc_composite_second",
+            "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\n\
+             fn main() {\n\
+                 let b = Box(v: 1)\n\
+                 let p: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2))\n\
+                 print(f_eq(p, Pair(x: get_item(b), y: b)))\n\
+             }\n",
+        ),
+        (
+            "open_assoc_composite_with_plain_then_optional_closed_siblings",
+            "fn f_eq3<T: Eq>(_x: T, _y: T, _z: T) -> i64 { 1 }\n\
+             fn main() {\n\
+                 let b = Box(v: 1)\n\
+                 let p: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2))\n\
+                 print(f_eq3(Pair(x: get_item(b), y: b), p, Some(p)))\n\
+             }\n",
+        ),
+        (
+            "open_assoc_composite_with_optional_then_plain_closed_siblings",
+            "fn f_eq3<T: Eq>(_x: T, _y: T, _z: T) -> i64 { 1 }\n\
+             fn main() {\n\
+                 let b = Box(v: 1)\n\
+                 let p: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2))\n\
+                 print(f_eq3(Pair(x: get_item(b), y: b), Some(p), p))\n\
+             }\n",
+        ),
+        (
+            "open_assoc_composite_exact_double_optional_call",
+            "fn f_eq_opt<T: Eq>(_x: T??, _y: T??) -> i64 { 1 }\n\
+             fn main() {\n\
+                 let b = Box(v: 1)\n\
+                 let p: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2))\n\
+                 print(f_eq_opt(Some(Some(Pair(x: get_item(b), y: b))), Some(Some(p))))\n\
+             }\n",
+        ),
+    ];
+    for (row, body) in rows {
+        let src = format!("{DECLS}{body}");
+        clean_row(row, &src);
+    }
+}
