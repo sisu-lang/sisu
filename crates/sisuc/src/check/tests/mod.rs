@@ -6199,3 +6199,57 @@ fn with_body_inside_active_table_should_panic() {
         UnitWriteBack
     }));
 }
+
+#[test]
+fn with_body_table_should_normalize_expr_assoc_without_walking_locals() {
+    let src = "\
+interface Source {
+    type Item
+}
+struct Box {}
+extend Box: Source {
+    type Item = string
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+fn main() {}
+";
+    let program = parse_ok(src);
+    let prelude = prelude_program("");
+    let mut checker = Checker::new(&program, src, &prelude.text);
+    let items: Vec<&ast::Item> = program.items.iter().chain(&prelude.program.items).collect();
+    checker.declare_items(&items, program.items.len(), &program.broken);
+    let Some(Declared::Known(source)) = checker.names.interface(Symbol::intern("Source")) else {
+        panic!("Source should be an interface");
+    };
+    let Some(Declared::Known(box_id)) = checker.names.struct_id(Symbol::intern("Box")) else {
+        panic!("Box should be a struct");
+    };
+    let Some(Declared::Known(pair_id)) = checker.names.struct_id(Symbol::intern("Pair")) else {
+        panic!("Pair should be a struct");
+    };
+    let box_ty = Type::intern(TypeKind::Struct(box_id, TypeArgs::NONE));
+    let assoc_ty = Type::intern(TypeKind::Assoc(box_ty, source, TypeArgs::NONE, 0));
+    let mut body = Body::default();
+    body.locals.push(tir::Local {
+        name: Some("untouched".into()),
+        ty: assoc_ty,
+        mutable: false,
+    });
+    let (expr, finished) = checker.with_body_table(body, |c| {
+        let open = c.table.fresh(infer::Kind::Int, Span::new(0, 1));
+        let pair_ty = Type::intern(TypeKind::Struct(
+            pair_id,
+            TypeArgs::intern(&[assoc_ty, open]),
+        ));
+        tir::Expr::new(tir::ExprKind::Unit, pair_ty, Span::new(0, 1))
+    });
+    let expected = Type::intern(TypeKind::Struct(
+        pair_id,
+        TypeArgs::intern(&[Type::STRING, Type::I64]),
+    ));
+    assert_eq!(expr.ty, expected);
+    assert_eq!(finished.locals[0].ty, assoc_ty);
+}

@@ -13801,6 +13801,42 @@ mod tests {
                 "wrapper `{row}` should default inner symbolic Assoc"
             );
         }
+
+        // Closed symbolic `Assoc` skips `default_symbolic_assoc_ints`.
+        let closed_symbolic = assoc(p_t, iface_source, &[Type::I64]);
+        crate::check::join::HELD_FINAL_STEPS.set(0);
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, closed_symbolic),
+            Some((closed_symbolic, Vec::new()))
+        );
+        assert_eq!(crate::check::join::HELD_FINAL_STEPS.get(), 0);
+
+        // Closed `Array` and `Optional` wrapping symbolic `Assoc` skip descending.
+        let closed_arr = Type::array(closed_symbolic);
+        let closed_opt = Type::optional(closed_symbolic);
+        for (row, closed_wrap) in [("array", closed_arr), ("optional", closed_opt)] {
+            crate::check::join::HELD_FINAL_STEPS.set(0);
+            assert_eq!(
+                table.normalize_open_defaulting(&all, &loops, pair_of(closed_wrap, inner_open)),
+                Some((pair_of(closed_wrap, inner_done), vec![r_x6])),
+                "closed `{row}` wrapper should short-circuit"
+            );
+            // Outer `Pair`, closed wrapper, and open `Assoc` take 3 steps without descending.
+            assert_eq!(
+                crate::check::join::HELD_FINAL_STEPS.get(),
+                3,
+                "closed `{row}` wrapper should not descend into inner Assoc"
+            );
+        }
+
+        // Closed nominal wrapping symbolic `Assoc` skips descending.
+        let closed_pair = pair_of(closed_symbolic, Type::I64);
+        crate::check::join::HELD_FINAL_STEPS.set(0);
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, pair_of(closed_pair, inner_open)),
+            Some((pair_of(closed_pair, inner_done), vec![r_x6]))
+        );
+        assert_eq!(crate::check::join::HELD_FINAL_STEPS.get(), 3);
     }
 
     #[test]
