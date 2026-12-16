@@ -15,7 +15,7 @@ use super::array::innermost;
 use super::expr::{option_written, read_jump};
 use super::infer::{Kind, ObligationId, OpenCall};
 use super::interface::{AppliedBound, AppliedScope, Bound, Bounds, Required};
-use super::join::{Heading, JoinForm, JoinMember, Place, part_at, target};
+use super::join::{Heading, JoinForm, JoinMember, Place, exact_part_at, part_at, target};
 use super::member::FieldOwner;
 use super::mut_args::{MutParts, MutSite, PlaceShape, marked};
 use super::names::{self, ItemId, Resolved};
@@ -3635,18 +3635,15 @@ impl Checker<'_> {
         let wraps_top = matches!(want.kind(), TypeKind::Optional(_))
             && !members.is_empty()
             && (members.iter()).all(|m| self.closed_plain(m, name));
-        // An optional result never converts to a `want` that is not optional: no part of it
-        // opens the call, and the closed form reports at the call, as on `main`.
-        let unwrapped = matches!(shown.kind(), TypeKind::Optional(_))
-            && !matches!(want.kind(), TypeKind::Optional(_) | TypeKind::Infer(_));
-        let part = if wraps_top || unwrapped {
-            None
-        } else {
-            part_at(shown, name, want)
-        };
-        let Some(part) = part.or_else(|| match want.kind() {
-            TypeKind::Optional(inner) => part_at(shown, name, inner),
+        let exact = exact_part_at(shown, name, want);
+        let wrapped = match want.kind() {
+            TypeKind::Optional(inner) => exact_part_at(shown, name, inner),
             _ => None,
+        };
+        let Some(part) = (if wraps_top {
+            wrapped.or(exact)
+        } else {
+            exact.or(wrapped)
         }) else {
             return Expectation::Member;
         };
@@ -3747,7 +3744,7 @@ impl Checker<'_> {
             let ty = self.table.resolve(ty);
             let ty = match m.at {
                 Place::Part { place, .. } => {
-                    part_at(self.table.resolve(place), name, ty).unwrap_or(ty)
+                    part_at(&self.table, self.table.resolve(place), name, ty).unwrap_or(ty)
                 }
                 Place::Whole | Place::Split { .. } => ty,
             };
@@ -4231,9 +4228,9 @@ impl Checker<'_> {
         let candidate = self.table.resolve(candidate);
         let closed_ty = self.table.resolve(e_ty);
         for &(name, t) in &entry.params {
-            let part = part_at(entry.marked, name, candidate)?;
+            let part = exact_part_at(entry.marked, name, candidate)?;
             if part.holds_assoc_wild() {
-                let closed = part_at(entry.marked, name, closed_ty)?;
+                let closed = exact_part_at(entry.marked, name, closed_ty)?;
                 with[t] = super::infer::Table::fill_assoc_wild(part, closed)?;
             } else {
                 with[t] = part;
@@ -5116,6 +5113,18 @@ impl Checker<'_> {
                 (part, literal)
             });
             self.table.rollback(snapshot);
+            let part = part.or_else(|| {
+                let TypeKind::Optional(inner) = self.table.shallow(filled).kind() else {
+                    return None;
+                };
+                let snapshot = self.table.snapshot();
+                let found = self.unify(inner, ty).then(|| {
+                    let part = self.table.resolve(var);
+                    (!part.holds_infer()).then_some((part, false))
+                });
+                self.table.rollback(snapshot);
+                found.flatten()
+            });
             if let Some((part, literal)) = part {
                 let part = if literal {
                     self.table.fresh(Kind::Int, at)
@@ -5125,14 +5134,17 @@ impl Checker<'_> {
                 parts.push((part, at));
             }
         }
-        // The closed parts, each once: an open part meets each of them at most once.
-        let mut closed = Vec::new();
-        let mut seen = FxHashSet::default();
+        // At most two distinct closed parts (`infer_call` already excludes `Type::NEVER` from
+        // `valued`): more than two cannot form a non-`any` join.
+        let mut closed = SmallTypes::Empty;
+        let mut closed_many = false;
         for &(part, _) in &parts {
-            if !part.holds_infer() && seen.insert(part) {
-                closed.push(part);
+            if !part.holds_infer() && !closed.insert(part) {
+                closed_many = true;
+                break;
             }
         }
+        let closed = (!closed_many).then(|| closed.as_slice());
         // Whether each bound names a parameter other than `t`, found once for all the parts.
         let names_other: Vec<bool> = (bounds.list.iter())
             .map(|bound| {
@@ -5141,31 +5153,17 @@ impl Checker<'_> {
                     .any(|k| k != t)
             })
             .collect();
+        let mut checked = SmallTypes::Empty;
+        let mut seen_open: FxHashSet<Type> = FxHashSet::default();
         for &(part, at) in &parts {
-            // A part that is an open `Any` variable takes its type from the join, which checks the
-            // bound. A part that holds an `Int` inside, as `Boxed<Int>`, breaks the bound when it
-            // does with each `Int` as `i64`, as on `main`. A closed part of another member that
-            // meets it decides it first. A bare `Int`, as `5`, is `i64` only when no other part is
-            // closed. A closed part decides the join, and the join reports a literal that it does
-            // not take. No number type conforms to an interface that `i64` does not.
-            let bare = matches!(part.kind(), TypeKind::Infer(_));
-            if bare && self.table.default_open(part) == part {
+            let defaulted = self.table.default_open(part);
+            if defaulted.holds_infer() || checked.as_slice().contains(&defaulted) {
                 continue;
             }
-            if part.holds_infer()
-                && (closed.iter()).any(|&other| {
-                    let snapshot = self.table.snapshot();
-                    let meets = bare || self.unify(part, other);
-                    self.table.rollback(snapshot);
-                    meets
-                })
-            {
+            if part.holds_infer() && self.open_part_meets_closed(part, closed, &mut seen_open) {
                 continue;
             }
-            let part = self.table.default_open(part);
-            with[t] = part;
-            // Each bound that the part breaks is a report, as on `main`. A bound that names
-            // another parameter is checked only when no bound of the part alone breaks.
+            with[t] = defaulted;
             for others in [false, true] {
                 let mut broken = None;
                 for (&bound, &named) in bounds.list.iter().zip(&names_other) {
@@ -5173,12 +5171,15 @@ impl Checker<'_> {
                         continue;
                     }
                     let args = self.subst_args(bound.args, with);
-                    if args.holds_infer() || part.holds_infer() {
+                    if args.holds_infer() {
                         continue;
                     }
-                    if !self.conforms(part, bound.interface, args)
+                    #[cfg(test)]
+                    super::infer::BROKEN_MEMBER_STEPS
+                        .set(super::infer::BROKEN_MEMBER_STEPS.get() + 1);
+                    if !self.conforms(defaulted, bound.interface, args)
                         && let Err(reported) =
-                            self.check_bound_of(at, part, bound, with, None, None)
+                            self.check_bound_of(at, defaulted, bound, with, None, None)
                     {
                         broken.get_or_insert(reported);
                     }
@@ -5187,8 +5188,42 @@ impl Checker<'_> {
                     return broken;
                 }
             }
+            if !checked.insert(defaulted) {
+                return None;
+            }
         }
         None
+    }
+
+    /// Whether an open numeric `part` meets `closed`, or yields to a join with more than two
+    /// distinct closed types (`closed == None`).
+    fn open_part_meets_closed(
+        &mut self,
+        part: Type,
+        closed: Option<&[Type]>,
+        seen_open: &mut FxHashSet<Type>,
+    ) -> bool {
+        if self.table.is_open_var(part) {
+            return closed.is_none_or(|items| !items.is_empty());
+        }
+        let Some(closed) = closed else {
+            return true;
+        };
+        if seen_open.contains(&part) {
+            return true;
+        }
+        let meets = closed.iter().any(|&other| {
+            #[cfg(test)]
+            super::infer::BROKEN_MEMBER_STEPS.set(super::infer::BROKEN_MEMBER_STEPS.get() + 1);
+            let snapshot = self.table.snapshot();
+            let ok = self.unify(part, other);
+            self.table.rollback(snapshot);
+            ok
+        });
+        if meets {
+            seen_open.insert(part);
+        }
+        meets
     }
 
     /// Checks each bound of a decided parameter of `call` whose type is closed, and gives the
@@ -7617,6 +7652,41 @@ impl Checker<'_> {
             at: angles,
             form: ArgumentsForm::Variant { instead },
         })
+    }
+}
+
+/// Up to two distinct types stored inline without heap allocation.
+enum SmallTypes {
+    Empty,
+    One(Type),
+    Two([Type; 2]),
+}
+
+impl SmallTypes {
+    fn as_slice(&self) -> &[Type] {
+        match self {
+            Self::Empty => &[],
+            Self::One(ty) => std::slice::from_ref(ty),
+            Self::Two(pair) => pair.as_slice(),
+        }
+    }
+
+    /// Inserts `ty` when absent and fewer than two distinct types are stored.
+    /// Returns `false` when `ty` would be a third distinct type.
+    fn insert(&mut self, ty: Type) -> bool {
+        match *self {
+            Self::Empty => {
+                *self = Self::One(ty);
+                true
+            }
+            Self::One(first) => {
+                if first != ty {
+                    *self = Self::Two([first, ty]);
+                }
+                true
+            }
+            Self::Two([a, b]) => a == ty || b == ty,
+        }
     }
 }
 

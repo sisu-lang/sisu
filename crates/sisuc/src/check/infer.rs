@@ -23,7 +23,7 @@ use crate::diagnostic::{DiagnosticKind, Literal};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeArgs, TypeKind};
-use crate::types::{Head, InferId};
+use crate::types::{Head, InferId, MARK_INDEX};
 
 mod sets;
 
@@ -79,6 +79,10 @@ thread_local! {
     pub(super) static LITERAL_ORIGIN_FLUSH_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The radix-sort element passes walked by `dedup_unsettled`.
     static DEDUP_UNSETTLED_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The recursive entries made by `hole_places_capped`, memo hits included.
+    pub(super) static HOLE_PLACES_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The bound conformance checks and open-part unification trials made by `broken_member`.
+    pub(super) static BROKEN_MEMBER_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a variable stands for.
@@ -641,6 +645,237 @@ pub(super) fn open_infer_mask(ty: Type, hole: Type, memo: &mut FxHashMap<Type, T
     });
     memo.insert(ty, out);
     out
+}
+
+/// `part_at` for a leaf with `depth` literal layers (`[...]` or `Some(...)`) around it: each layer
+/// converts through at most one optional wrapper.
+pub(super) fn leaf_part(
+    table: &Table,
+    place: Type,
+    hole: Symbol,
+    ty: Type,
+    depth: usize,
+) -> Option<Type> {
+    if depth == 0 {
+        return super::join::part_at(table, place, hole, ty);
+    }
+    ensure_stack(|| match place.kind() {
+        TypeKind::Param(name, MARK_INDEX) if name == hole => Some(ty),
+        TypeKind::Array(ours) => match ty.kind() {
+            TypeKind::Array(theirs) => leaf_part(table, ours, hole, theirs, depth - 1),
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Optional(_)
+            | TypeKind::Class(..)
+            | TypeKind::Struct(..)
+            | TypeKind::Enum(..)
+            | TypeKind::Any(..)
+            | TypeKind::Param(..)
+            | TypeKind::Assoc(..)
+            | TypeKind::Infer(_) => None,
+        },
+        TypeKind::Optional(ours) => match ty.kind() {
+            TypeKind::Optional(theirs) => leaf_part(table, ours, hole, theirs, depth - 1),
+            TypeKind::Array(theirs) => match ours.kind() {
+                TypeKind::Param(name, MARK_INDEX) if name == hole => Some(ty),
+                TypeKind::Array(elem) => leaf_part(table, elem, hole, theirs, depth - 1),
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Optional(_)
+                | TypeKind::Class(..)
+                | TypeKind::Struct(..)
+                | TypeKind::Enum(..)
+                | TypeKind::Any(..)
+                | TypeKind::Param(..)
+                | TypeKind::Assoc(..)
+                | TypeKind::Infer(_) => None,
+            },
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Class(..)
+            | TypeKind::Struct(..)
+            | TypeKind::Enum(..)
+            | TypeKind::Any(..)
+            | TypeKind::Param(..)
+            | TypeKind::Assoc(..)
+            | TypeKind::Infer(_) => None,
+        },
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Class(..)
+        | TypeKind::Struct(..)
+        | TypeKind::Enum(..)
+        | TypeKind::Any(..)
+        | TypeKind::Param(..)
+        | TypeKind::Assoc(..)
+        | TypeKind::Infer(_) => None,
+    })
+}
+
+/// Whether `ty` matches the exact shape of `place` without peeling an optional layer.
+fn leaf_fits_exact(place: Type, ty: Type) -> bool {
+    // `leaf_fits` returns early when `!place.has_param()`, and recursion stays inside
+    // parameterized `Array` and `Optional` children.
+    if matches!(ty.kind(), TypeKind::Infer(_)) {
+        return true;
+    }
+    ensure_stack(|| match place.kind() {
+        TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..) => true,
+        TypeKind::Array(ours) => {
+            matches!(ty.kind(), TypeKind::Array(theirs) if leaf_fits_exact(ours, theirs))
+        }
+        TypeKind::Optional(ours) => {
+            matches!(ty.kind(), TypeKind::Optional(theirs) if leaf_fits_exact(ours, theirs))
+        }
+        TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => nominal(place)
+            .zip(nominal(ty))
+            .is_some_and(|((p, _), (t, _))| p == t),
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Infer(_) => false,
+    })
+}
+
+/// Whether a leaf of type `ty` at literal `depth` fits `place` for some parameter types.
+pub(super) fn leaf_fits(place: Type, ty: Type, depth: usize) -> bool {
+    if !place.has_param() || matches!(ty.kind(), TypeKind::Infer(_)) {
+        return true;
+    }
+    if depth == 0 {
+        return leaf_fits_exact(place, ty)
+            || matches!(place.kind(), TypeKind::Optional(inner) if leaf_fits_exact(inner, ty));
+    }
+    ensure_stack(|| match place.kind() {
+        TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..) => true,
+        TypeKind::Array(ours) => {
+            matches!(ty.kind(), TypeKind::Array(theirs) if leaf_fits(ours, theirs, depth - 1))
+        }
+        TypeKind::Optional(ours) => match ty.kind() {
+            TypeKind::Optional(theirs) => leaf_fits(ours, theirs, depth - 1),
+            TypeKind::Array(theirs) => match ours.kind() {
+                TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..) => true,
+                TypeKind::Array(elem) => leaf_fits(elem, theirs, depth - 1),
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Optional(_)
+                | TypeKind::Class(..)
+                | TypeKind::Struct(..)
+                | TypeKind::Enum(..)
+                | TypeKind::Infer(_) => false,
+            },
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Class(..)
+            | TypeKind::Struct(..)
+            | TypeKind::Enum(..)
+            | TypeKind::Any(..)
+            | TypeKind::Param(..)
+            | TypeKind::Assoc(..)
+            | TypeKind::Infer(_) => false,
+        },
+        TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => nominal(place)
+            .zip(nominal(ty))
+            .is_some_and(|((p, _), (t, _))| p == t),
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Infer(_) => false,
+    })
+}
+
+/// Whether `place` names the join mark `hole` at least twice.
+pub(super) fn has_multiple_hole_places(place: Type, hole: Symbol) -> bool {
+    let mut memo = FxHashMap::default();
+    hole_places_capped(place, hole, &mut memo) >= 2
+}
+
+/// How many places of `place` name the join mark `hole`, capped at `2` and memoized.
+fn hole_places_capped(place: Type, hole: Symbol, memo: &mut FxHashMap<Type, u8>) -> u8 {
+    #[cfg(test)]
+    HOLE_PLACES_STEPS.set(HOLE_PLACES_STEPS.get() + 1);
+    if !place.has_param() {
+        return 0;
+    }
+    if let Some(&cached) = memo.get(&place) {
+        return cached;
+    }
+    let count = ensure_stack(|| match place.kind() {
+        TypeKind::Param(name, MARK_INDEX) if name == hole => 1,
+        TypeKind::Array(inner) | TypeKind::Optional(inner) => hole_places_capped(inner, hole, memo),
+        TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+            let (_, args) = nominal_of(place);
+            let mut total = 0_u8;
+            for &arg in args.get() {
+                total = total
+                    .saturating_add(hole_places_capped(arg, hole, memo))
+                    .min(2);
+                if total >= 2 {
+                    break;
+                }
+            }
+            total
+        }
+        TypeKind::I64
+        | TypeKind::U8
+        | TypeKind::F64
+        | TypeKind::Bool
+        | TypeKind::Char
+        | TypeKind::String
+        | TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Param(..)
+        | TypeKind::Assoc(..)
+        | TypeKind::Infer(_) => 0,
+    });
+    memo.insert(place, count);
+    count
 }
 
 /// Whether `seed` has no concrete non-`any` head at a `hole` (`clash()`) slot of `skeleton`.
@@ -13483,5 +13718,95 @@ mod tests {
         assert_eq!(watched, vec![table.find_root(0)]);
         assert_eq!(outside, vec![table.find_root(1)]);
         assert_ne!(watched, outside);
+    }
+
+    #[test]
+    fn leaf_part_and_leaf_fits_should_handle_nested_arrays_params_and_nominals() {
+        let hole = Symbol::intern("T");
+        let param = Type::intern(TypeKind::Param(hole, MARK_INDEX));
+        let other = Type::intern(TypeKind::Param(Symbol::intern("U"), MARK_INDEX));
+        let assoc_t = Type::intern(TypeKind::Assoc(
+            param,
+            tir::InterfaceId(0),
+            TypeArgs::NONE,
+            0,
+        ));
+        let struct0 =
+            |arg| Type::intern(TypeKind::Struct(tir::StructId(0), TypeArgs::intern(&[arg])));
+        let struct1 =
+            |arg| Type::intern(TypeKind::Struct(tir::StructId(1), TypeArgs::intern(&[arg])));
+
+        let mut table = Table::default();
+        let open = table.fresh(Kind::Any, at(1));
+
+        // `leaf_part` accepts `Optional(Param)` with `Array` and rejects other params or scalars.
+        assert_eq!(
+            leaf_part(
+                &table,
+                Type::optional(param),
+                hole,
+                Type::array(Type::I64),
+                1
+            ),
+            Some(Type::array(Type::I64))
+        );
+        assert_eq!(
+            leaf_part(
+                &table,
+                Type::optional(other),
+                hole,
+                Type::array(Type::I64),
+                1
+            ),
+            None
+        );
+        assert_eq!(
+            leaf_part(&table, Type::optional(param), hole, Type::I64, 1),
+            None
+        );
+
+        // `leaf_fits_exact` via `depth == 0` checks nested array shape and open `Infer` elements.
+        assert!(leaf_fits(Type::I64, Type::STRING, 0));
+        assert!(!leaf_fits(Type::array(Type::optional(param)), Type::I64, 0));
+        assert!(!leaf_fits(
+            Type::array(Type::optional(param)),
+            Type::array(Type::I64),
+            0
+        ));
+        assert!(leaf_fits(
+            Type::array(Type::optional(param)),
+            Type::array(Type::optional(Type::I64)),
+            0
+        ));
+        assert!(leaf_fits(
+            Type::optional(Type::array(param)),
+            Type::array(open),
+            0
+        ));
+
+        // `leaf_fits` at `depth > 0` covers concrete places, open leaves, params, and nominals.
+        assert!(leaf_fits(Type::I64, Type::STRING, 1));
+        assert!(leaf_fits(param, open, 1));
+        assert!(leaf_fits(param, Type::I64, 1));
+        assert!(leaf_fits(assoc_t, Type::I64, 1));
+        assert!(leaf_fits(Type::optional(param), Type::array(Type::I64), 1));
+        assert!(!leaf_fits(Type::optional(param), Type::I64, 1));
+        assert!(leaf_fits(struct0(param), struct0(Type::I64), 1));
+        assert!(!leaf_fits(struct0(param), struct1(Type::I64), 1));
+
+        // Decrementing `depth` in `Optional`/`Optional` and `Optional`/`Array` arms stops inner
+        // peeling once `depth == 0`.
+        let opt_arr_opt_arr_param = Type::optional(Type::array(Type::optional(Type::array(param))));
+        let opt_arr_arr_i64 = Type::optional(Type::array(Type::array(Type::I64)));
+        assert_eq!(
+            leaf_part(&table, opt_arr_opt_arr_param, hole, opt_arr_arr_i64, 1),
+            None
+        );
+        assert!(!leaf_fits(opt_arr_opt_arr_param, opt_arr_arr_i64, 1));
+
+        let opt_arr_arr_opt_arr_param =
+            Type::optional(Type::array(Type::array(Type::optional(Type::array(param)))));
+        let arr_arr_arr_i64 = Type::array(Type::array(Type::array(Type::I64)));
+        assert!(!leaf_fits(opt_arr_arr_opt_arr_param, arr_arr_arr_i64, 1));
     }
 }

@@ -215,6 +215,7 @@ fn main() {
 - An argument that holds an optional does the same. `pick([1], [Some(2)])` is a `[i64?]`.
 - So does a call that wraps an optional. For `fn wrap<T>(x: T) -> [T]`, `pick([1], wrap(Some(2)))` is a `[i64?]`. A call wraps an optional when its parameter and its return type name one type parameter.
 - An optional at a `T?` place fills that `?`, so the call does not hold an optional. `pick(h(1, Some(2)), Some(3))` is an `i64?`. The call is an `i64`, so `let v: i64?? = h(1, Some(2))` is an error: expected `i64??`, found `i64`. `let v: i64?? = Some(h(1, Some(2)))` is valid.
+- An argument with one fewer `?` than a nested optional parameter wraps once, as in a plain function: an `i64?` at a `T??` parameter binds `T` to `i64`. A value that needs two wraps, such as `1` at `T??`, is an error.
 - A call that waits can also make the outer call hold an optional: the arguments of `T` join. For `fn okv<T>(r: Result<T, string>) -> T`, `pick(1, okv(Ok(Some(2))))` is an `i64?`.
 - The arguments of `T` decide `T` before the context does. For `fn first<T>(xs: [T]) -> T`, `let v: i64?? = first([None, Some(1)])` has `T` as `i64?`, and the result wraps once, so `v` is `Some(None)`.
 - A call that returns `T?` gives the result one more `?` than `T` has. `let w: i64?? = opt(Some(2))` has `T` as `i64?`.
