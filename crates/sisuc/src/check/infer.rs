@@ -13484,4 +13484,262 @@ mod tests {
         assert_eq!(outside, vec![table.find_root(1)]);
         assert_ne!(watched, outside);
     }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers symbolic Assoc defaulting and each guard"
+    )]
+    fn normalize_open_defaulting_should_default_symbolic_assoc_ints_and_preserve_guards() {
+        let mut table = Table::default();
+        let all = tir::Conformances::default();
+        let loops = RefCell::new(FxHashMap::default());
+        let iface_source = tir::InterfaceId(0);
+        let iface_wrap = tir::InterfaceId(1);
+        let iface_tag = tir::InterfaceId(2);
+        let iface_other = tir::InterfaceId(3);
+        let iface_any = tir::InterfaceId(4);
+        let s_pair = tir::StructId(0);
+        let c_box = tir::ClassId(0);
+        let e_maybe = tir::EnumId(0);
+        let p_t = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let p_w = Type::intern(TypeKind::Param(Symbol::intern("W"), 1));
+        let p_u = Type::intern(TypeKind::Param(Symbol::intern("U"), 2));
+        let pair_of = |a, b| Type::intern(TypeKind::Struct(s_pair, TypeArgs::intern(&[a, b])));
+        let assoc = |base, iface, args: &[Type]| {
+            Type::intern(TypeKind::Assoc(base, iface, TypeArgs::intern(args), 0))
+        };
+
+        // Guard assertions: non-Int, non-param-rooted, and unresolved open-Assoc args stay `None`.
+        let any_var = table.fresh(Kind::Any, at(1));
+        let guard_int = table.fresh(Kind::Int, at(2));
+        let guard_x = table.fresh(Kind::Int, at(3));
+        let open_non_param = assoc(pair_of(p_t, guard_int), iface_other, &[]);
+        for (row, ty) in [
+            (
+                "param_assoc_with_any_arg",
+                assoc(p_t, iface_source, &[any_var]),
+            ),
+            (
+                "non_param_nominal_base_with_int_arg",
+                assoc(pair_of(p_t, Type::I64), iface_source, &[guard_x]),
+            ),
+            (
+                "closed_non_param_assoc_base_with_int_arg",
+                assoc(
+                    assoc(pair_of(p_t, Type::I64), iface_wrap, &[]),
+                    iface_source,
+                    &[guard_x],
+                ),
+            ),
+            (
+                "unresolved_open_assoc_arg",
+                assoc(p_t, iface_source, &[open_non_param]),
+            ),
+            (
+                "unresolved_open_assoc_in_pair_arg",
+                assoc(p_t, iface_source, &[pair_of(open_non_param, guard_x)]),
+            ),
+            (
+                "unresolved_open_assoc_in_array_arg",
+                assoc(p_t, iface_source, &[Type::array(open_non_param)]),
+            ),
+            (
+                "unresolved_open_assoc_in_optional_arg",
+                assoc(p_t, iface_source, &[Type::optional(open_non_param)]),
+            ),
+            ("open_non_param_assoc_top", open_non_param),
+        ] {
+            assert_eq!(
+                table.normalize_open_defaulting(&all, &loops, ty),
+                None,
+                "guard `{row}` should return None"
+            );
+        }
+
+        // Direct symbolic `Assoc` on a type parameter defaults its open integer argument.
+        let x1 = table.fresh(Kind::Int, at(10));
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, assoc(p_t, iface_source, &[x1])),
+            Some((
+                assoc(p_t, iface_source, &[Type::I64]),
+                vec![table.open_roots(x1)[0]],
+            ))
+        );
+
+        // Chained symbolic `Assoc` defaults both outer and inner open integer arguments.
+        let y2 = table.fresh(Kind::Int, at(11));
+        let x2 = table.fresh(Kind::Int, at(12));
+        let nested_open = assoc(assoc(p_w, iface_wrap, &[y2]), iface_source, &[x2]);
+        let nested_want = assoc(
+            assoc(p_w, iface_wrap, &[Type::I64]),
+            iface_source,
+            &[Type::I64],
+        );
+        assert_eq!(
+            table.normalize_open_defaulting(&all, &loops, nested_open),
+            Some((
+                nested_want,
+                vec![table.open_roots(y2)[0], table.open_roots(x2)[0]],
+            ))
+        );
+
+        // Chained symbolic `Assoc` with a closed inner `Assoc` base defaults the outer argument.
+        let x3 = table.fresh(Kind::Int, at(13));
+        let closed_inner = assoc(p_w, iface_wrap, &[]);
+        assert_eq!(
+            table
+                .normalize_open_defaulting(&all, &loops, assoc(closed_inner, iface_source, &[x3]),),
+            Some((
+                assoc(closed_inner, iface_source, &[Type::I64]),
+                vec![table.open_roots(x3)[0]],
+            ))
+        );
+
+        // Symbolic `Assoc` nested inside another symbolic `Assoc` argument defaults the inner arg.
+        let x4 = table.fresh(Kind::Int, at(14));
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                assoc(p_u, iface_tag, &[assoc(p_t, iface_source, &[x4])]),
+            ),
+            Some((
+                assoc(p_u, iface_tag, &[assoc(p_t, iface_source, &[Type::I64])]),
+                vec![table.open_roots(x4)[0]],
+            ))
+        );
+
+        // Sibling open integer outside symbolic `Assoc` stays open.
+        let x5 = table.fresh(Kind::Int, at(15));
+        let y5 = table.fresh(Kind::Int, at(16));
+        assert_eq!(
+            table.normalize_open_defaulting(
+                &all,
+                &loops,
+                pair_of(assoc(p_t, iface_source, &[x5]), y5),
+            ),
+            Some((
+                pair_of(assoc(p_t, iface_source, &[Type::I64]), y5),
+                vec![table.open_roots(x5)[0]],
+            ))
+        );
+
+        // `Array`, `Optional`, `Class`, `Enum`, and `Any` wrappers default the inner `Assoc`.
+        let x6 = table.fresh(Kind::Int, at(17));
+        let r_x6 = table.open_roots(x6)[0];
+        let inner_open = assoc(p_t, iface_source, &[x6]);
+        let inner_done = assoc(p_t, iface_source, &[Type::I64]);
+        for (row, open_wrap, done_wrap) in [
+            ("array", Type::array(inner_open), Type::array(inner_done)),
+            (
+                "optional",
+                Type::optional(inner_open),
+                Type::optional(inner_done),
+            ),
+            (
+                "class",
+                Type::intern(TypeKind::Class(c_box, TypeArgs::intern(&[inner_open]))),
+                Type::intern(TypeKind::Class(c_box, TypeArgs::intern(&[inner_done]))),
+            ),
+            (
+                "enum",
+                Type::intern(TypeKind::Enum(e_maybe, TypeArgs::intern(&[inner_open]))),
+                Type::intern(TypeKind::Enum(e_maybe, TypeArgs::intern(&[inner_done]))),
+            ),
+            (
+                "any",
+                Type::intern(TypeKind::Any(iface_any, TypeArgs::intern(&[inner_open]))),
+                Type::intern(TypeKind::Any(iface_any, TypeArgs::intern(&[inner_done]))),
+            ),
+        ] {
+            assert_eq!(
+                table.normalize_open_defaulting(&all, &loops, open_wrap),
+                Some((done_wrap, vec![r_x6])),
+                "wrapper `{row}` should default inner symbolic Assoc"
+            );
+        }
+    }
+
+    #[test]
+    fn default_symbolic_assoc_ints_should_scale_linearly() {
+        let all = tir::Conformances::default();
+        let loops = RefCell::new(FxHashMap::default());
+        let iface_source = tir::InterfaceId(0);
+        let s_pair = tir::StructId(0);
+        let p_t = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let pair_of = |a, b| Type::intern(TypeKind::Struct(s_pair, TypeArgs::intern(&[a, b])));
+        let assoc = |base, args: &[Type]| {
+            Type::intern(TypeKind::Assoc(
+                base,
+                iface_source,
+                TypeArgs::intern(args),
+                0,
+            ))
+        };
+
+        crate::mir::tests::assert_near_linear_for_at("nested symbolic assoc chain: ", 32, |d| {
+            let mut table = Table::default();
+            let mut ty = p_t;
+            let mut want = p_t;
+            for i in 0..d {
+                let x = table.fresh(Kind::Int, at(i));
+                ty = assoc(ty, &[x]);
+                want = assoc(want, &[Type::I64]);
+            }
+            crate::check::join::HELD_FINAL_STEPS.set(0);
+            let (norm, used) = table
+                .normalize_open_defaulting(&all, &loops, ty)
+                .expect("nested symbolic assoc chain should default");
+            assert_eq!(norm, want);
+            assert_eq!(used.len(), d);
+            crate::check::join::HELD_FINAL_STEPS.get()
+        });
+
+        crate::mir::tests::assert_near_linear_for_at("shared concrete DAG args: ", 16, |n| {
+            let mut table = Table::default();
+            let mut dag = Type::I64;
+            for _ in 0..n {
+                dag = pair_of(dag, dag);
+            }
+            let calls: Vec<_> = (0..n)
+                .map(|i| {
+                    let x = table.fresh(Kind::Int, at(i));
+                    (
+                        assoc(p_t, &[pair_of(dag, x)]),
+                        assoc(p_t, &[pair_of(dag, Type::I64)]),
+                        table.open_roots(x)[0],
+                    )
+                })
+                .collect();
+            crate::check::join::HELD_FINAL_STEPS.set(0);
+            for (ty, want, root) in calls {
+                let (norm, used) = table
+                    .normalize_open_defaulting(&all, &loops, ty)
+                    .expect("symbolic assoc with concrete DAG arg should default");
+                assert_eq!(norm, want);
+                assert_eq!(used, vec![root]);
+            }
+            crate::check::join::HELD_FINAL_STEPS.get()
+        });
+
+        crate::mir::tests::assert_near_linear_for_at("shared open assoc DAG: ", 16, |d| {
+            let mut table = Table::default();
+            let x = table.fresh(Kind::Int, at(0));
+            let root = table.open_roots(x)[0];
+            let mut ty = assoc(p_t, &[x]);
+            let mut want = assoc(p_t, &[Type::I64]);
+            for _ in 0..d {
+                ty = pair_of(ty, ty);
+                want = pair_of(want, want);
+            }
+            crate::check::join::HELD_FINAL_STEPS.set(0);
+            let (norm, used) = table
+                .normalize_open_defaulting(&all, &loops, ty)
+                .expect("shared open assoc DAG should default");
+            assert_eq!(norm, want);
+            assert_eq!(used, vec![root]);
+            crate::check::join::HELD_FINAL_STEPS.get()
+        });
+    }
 }
