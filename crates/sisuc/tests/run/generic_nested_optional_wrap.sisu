@@ -1,0 +1,239 @@
+// GIVEN generic functions, constructors, methods, aliases, and interface calls with nested optional parameters
+// WHEN each call passes an argument with one fewer optional layer than the parameter
+// THEN each call binds its type parameter, wraps once, and prints the expected optional depth
+
+struct Two<A, B> {
+    a: A
+    b: B
+}
+
+struct M {
+    fn opt(self, n: i64) -> Two<i64, bool>? {
+        Two(a: n, b: true)
+    }
+}
+
+class Box<T> {
+    x: T??
+}
+
+struct SBox<T> {
+    x: T??
+}
+
+enum EBox<T> {
+    V(T??)
+}
+
+type BAlias<T> = Box<T>
+type EAlias<T> = EBox<T>
+type Opt<T> = T?
+
+struct Host {
+    fn m<T>(self, x: T??) -> i64 {
+        obs2(x)
+    }
+}
+
+interface Has {
+    type Item
+}
+
+struct Holder: Has {
+    type Item = i64
+}
+
+interface Val<T> {
+    fn get(self) -> T
+}
+
+class Num: Val<i64> {
+    v: i64
+
+    fn get(self) -> i64 {
+        self.v
+    }
+}
+
+interface Tag {
+    fn id(self) -> i64
+}
+
+class TagA: Tag {
+    fn id(self) -> i64 {
+        1
+    }
+}
+
+fn obs2<T>(x: T??) -> i64 {
+    match x {
+        None => 0
+        Some(None) => 1
+        Some(Some(_)) => 2
+    }
+}
+
+fn obs3<T>(x: T???) -> i64 {
+    match x {
+        None => 0
+        Some(None) => 1
+        Some(Some(None)) => 2
+        Some(Some(Some(_))) => 3
+    }
+}
+
+fn f<T>(x: T??) -> i64 {
+    obs2(x)
+}
+
+fn depth<A, B>(t: Two<A, B>??, _u: B) -> i64 {
+    match t {
+        None => 0
+        Some(None) => 1
+        Some(Some(pair)) => {
+            let _ = pair.a
+            let _ = pair.b
+            2
+        }
+    }
+}
+
+fn depth_rev<A, B>(_u: B, t: Two<A, B>??) -> i64 {
+    obs2(t)
+}
+
+fn f3<T>(x: T???) -> i64 {
+    obs3(x)
+}
+
+fn f_dup<T>(x: Two<T, T>??) -> i64 {
+    obs2(x)
+}
+
+fn f_assoc<S: Has>(x: S??, _y: S.Item) -> i64 {
+    obs2(x)
+}
+
+fn f_any<T>(x: (any Val<T>)??) -> i64 {
+    obs2(x)
+}
+
+fn f_alias<T>(x: Opt<Opt<T>>) -> i64 {
+    obs2(x)
+}
+
+fn f_open_ret<T>(x: T??) -> T? {
+    match x {
+        None => None
+        Some(inner) => inner
+    }
+}
+
+fn f_arr_opt2<T>(x: [T]??) -> i64 {
+    obs2(x)
+}
+
+fn f_any_join<T>(x: T??, _y: T) -> i64 {
+    obs2(x)
+}
+
+fn f_any_join_rev<T>(_y: T, x: T??) -> i64 {
+    obs2(x)
+}
+
+fn f_u8<T>(x: T??, _y: T) -> i64 {
+    obs2(x)
+}
+
+fn f_u8_rev<T>(_y: T, x: T??) -> i64 {
+    obs2(x)
+}
+
+fn f_mix<T>(x: T??, _y: T?) -> i64 {
+    obs2(x)
+}
+
+fn f_mix_rev<T>(_y: T?, x: T??) -> i64 {
+    obs2(x)
+}
+
+fn f_id2<T>(x: T??) -> T?? {
+    x
+}
+
+fn f_id3<T>(x: T???) -> T??? {
+    x
+}
+
+fn main() {
+    let o_none: i64? = None
+    let o_some: i64? = Some(5)
+    print(f(o_none)) // 1
+    print(f(o_some)) // 2
+
+    print(depth(M().opt(1), true)) // 2
+    print(depth_rev(true, M().opt(1))) // 2
+
+    let o2_some_none: i64?? = Some(None)
+    print(f3(o2_some_none)) // 2
+    print(f3(Some(o_some))) // 3
+
+    print(obs2(Box(x: o_none).x)) // 1
+    print(obs2(Box(x: o_some).x)) // 2
+    print(obs2(SBox(x: o_none).x)) // 1
+    print(obs2(SBox(x: o_some).x)) // 2
+    print(match EBox.V(o_none) { EBox.V(v) => obs2(v) }) // 1
+    print(match EBox.V(o_some) { EBox.V(v) => obs2(v) }) // 2
+    print(obs2(BAlias(x: o_none).x)) // 1
+    print(match EAlias.V(o_some) { EAlias.V(v) => obs2(v) }) // 2
+
+    print(Host().m(o_none)) // 1
+    print(Some(Host())?.m(o_none) ?? 0) // 1
+    let none_h: Host? = None
+    print(none_h?.m(o_none) ?? 0) // 0
+
+    let t1: Two<i64, i64>? = Some(Two(a: 1, b: 2))
+    print(f_dup(t1)) // 2
+
+    let s: Holder? = Some(Holder())
+    print(f_assoc(s, 1)) // 2
+
+    let ao: (any Val<i64>)? = Some(Num(v: 7))
+    print(f_any(ao)) // 2
+    print(f_alias(o_none)) // 1
+
+    let open_ret: i64?? = f_open_ret(o_some)
+    print(obs2(open_ret)) // 2
+
+    let mut d = []
+    let od = Some(d)
+    let r = f_arr_opt2(od)
+    d.push(1)
+    print(r) // 2
+
+    let ta: (any Tag)? = Some(TagA())
+    let impl_v = TagA()
+    print(f_any_join(ta, impl_v)) // 2
+    print(f_any_join_rev(impl_v, ta)) // 2
+
+    let o_u8: u8? = Some(1)
+    print(f_u8(o_u8, 1)) // 2
+    print(f_u8_rev(1, o_u8)) // 2
+
+    let o2_some: i64?? = Some(Some(5))
+    print(f_mix(o_some, o_some)) // 2
+    print(f_mix_rev(o_some, o_some)) // 2
+    print(f_mix(o2_some, o_some)) // 2
+    print(f_mix_rev(o_some, o2_some)) // 2
+    print(f_mix(o2_some, o2_some)) // 2
+    print(f_mix_rev(o2_some, o2_some)) // 2
+
+    let c = [1].len() == 1
+    print(f(if c { o_some } else { None })) // 2
+    print(f(if c { None } else { o_some })) // 0
+
+    let v2: i64?? = f_id2(if c { None } else { None })
+    print(obs2(v2)) // 0
+    let v3: i64??? = f_id3(if c { Some(None) } else { Some(None) })
+    print(obs3(v3)) // 1
+}

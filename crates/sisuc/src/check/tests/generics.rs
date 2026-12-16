@@ -6,6 +6,7 @@ use super::*;
 use crate::check::generic::OPEN_WAIT_STEPS;
 use crate::check::infer::DROP_HELD_STEPS;
 use crate::check::join::{PUT_BACK_STEPS, VALUE_STEPS};
+use crate::mir::tests::assert_near_linear_at;
 
 /// The classes the rows name, and an empty `main`, after the line a row tests.
 const DECLS: &str = "class Cell<T> {\n    value: T\n    next: Cell<T>?\n}\nclass Stack<T> {\n    mut top: Cell<T>?\n}\nclass Point {\n    x: i64\n}\nfn main() {}";
@@ -16674,4 +16675,310 @@ fn main() {
         "conforming `i64?` should instantiate `mk<i64?>` without wrapping: {:?}",
         main.body.stmts
     );
+}
+
+#[test]
+fn generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested_misfits() {
+    let rows = [
+        (
+            "array_arg_missing_two_optionals",
+            "fn g<T>(_x: [T]??) -> i64 { 1 }\nfn main() { print(g([1])) }",
+            Code::Mismatch,
+            "[1]",
+        ),
+        (
+            "some_array_missing_two_optionals",
+            "fn g3<T>(_x: [T]???) -> i64 { 1 }\nfn main() { print(g3(Some([1]))) }",
+            Code::Mismatch,
+            "[1]",
+        ),
+        (
+            "branch_mixing_double_optional_and_int",
+            "fn f<T>(_x: T??) -> i64 { 1 }\nfn main() { let o2: i64?? = Some(Some(1)); print(f(if true { o2 } else { 1 })) }",
+            Code::Mismatch,
+            "f",
+        ),
+        (
+            "array_mixing_double_optional_and_int",
+            "fn f_arr<T>(_x: [T??]) -> i64 { 1 }\nfn main() { let o2: i64?? = Some(Some(1)); print(f_arr([o2, 1])) }",
+            Code::Mismatch,
+            "f_arr",
+        ),
+        (
+            "array_mixing_double_optional_and_string",
+            "fn f_arr<T>(_x: [T??]) -> i64 { 1 }\nfn main() { let o2: i64?? = Some(Some(1)); print(f_arr([o2, \"bad\"])) }",
+            Code::Mismatch,
+            "f_arr",
+        ),
+        (
+            "some_branch_mixing_double_optional_and_int",
+            "fn f3<T>(_x: T???) -> i64 { 1 }\nfn main() { let o2: i64?? = Some(Some(1)); print(f3(Some(if true { o2 } else { 1 }))) }",
+            Code::Mismatch,
+            "f3",
+        ),
+        (
+            "array_mixing_some_none_and_int",
+            "fn f_arr<T>(_x: [T??]) -> i64 { 1 }\nfn main() { print(f_arr([Some(None), 1])) }",
+            Code::Mismatch,
+            "f_arr",
+        ),
+        (
+            "branch_mixing_single_optional_and_int",
+            "fn f<T>(_x: T??) -> i64 { 1 }\nfn main() { let o: i64? = Some(1); print(f(if true { o } else { 1 })) }",
+            Code::Mismatch,
+            "f",
+        ),
+        (
+            "array_mixing_single_optional_and_int_literal",
+            "fn f_arr<T>(_x: [T??]) -> i64 { 1 }\nfn main() { let o: i64? = Some(1); print(f_arr([o, 1])) }",
+            Code::Mismatch,
+            "f_arr",
+        ),
+        (
+            "array_mixing_single_optional_and_typed_int",
+            "fn f_arr<T>(_x: [T??]) -> i64 { 1 }\nfn main() { let o: i64? = Some(1); let x: i64 = 1; print(f_arr([o, x])) }",
+            Code::Mismatch,
+            "f_arr",
+        ),
+        (
+            "second_arg_missing_two_optionals",
+            "fn f_two<T>(_x: T??, _y: T??) -> i64 { 1 }\nfn main() { let o: i64? = Some(1); print(f_two(o, 2)) }",
+            Code::Mismatch,
+            "2",
+        ),
+        (
+            "single_optional_target_from_double_optional_return",
+            "fn f_id2<T>(x: T??) -> T?? { x }\nfn main() { let o: i64? = Some(1); let _v: i64? = f_id2(o) }",
+            Code::Mismatch,
+            "f_id2(o)",
+        ),
+    ];
+    for (row, src, code, span_text) in rows {
+        let (program, ds) = checked(src);
+        assert!(program.is_none(), "row `{row}` should withhold TIR");
+        let found: Vec<_> = ds
+            .iter()
+            .map(|d| (d.code(), &src[d.span().range()]))
+            .collect();
+        assert_eq!(found, vec![(code, span_text)], "row `{row}`");
+    }
+}
+
+#[test]
+fn generic_bounded_one_wrap_args_should_report_bound_failure_before_join_conflict() {
+    let rows = [
+        (
+            "one_optional_param_first",
+            "class NoEq {}\nfn f_eq1<T: Eq>(_x: T?, _y: T) -> i64 { 1 }\nfn main() { let a = NoEq(); print(f_eq1(a, 1)) }",
+            "a",
+        ),
+        (
+            "one_optional_param_second",
+            "class NoEq {}\nfn f_eq1_rev<T: Eq>(_y: T, _x: T?) -> i64 { 1 }\nfn main() { let a = NoEq(); print(f_eq1_rev(1, a)) }",
+            "a",
+        ),
+        (
+            "two_optional_param_first",
+            "class NoEq {}\nfn f_eq2<T: Eq>(_x: T??, _y: T) -> i64 { 1 }\nfn main() { let oa: NoEq? = Some(NoEq()); print(f_eq2(oa, 1)) }",
+            "oa",
+        ),
+        (
+            "two_optional_param_second",
+            "class NoEq {}\nfn f_eq2_rev<T: Eq>(_y: T, _x: T??) -> i64 { 1 }\nfn main() { let oa: NoEq? = Some(NoEq()); print(f_eq2_rev(1, oa)) }",
+            "oa",
+        ),
+    ];
+    for (row, src, span_text) in rows {
+        let (program, ds) = checked(src);
+        assert!(program.is_none(), "row `{row}` should withhold TIR");
+        let found: Vec<_> = ds
+            .iter()
+            .map(|d| (d.code(), &src[d.span().range()]))
+            .collect();
+        assert_eq!(found, vec![(Code::NotConform, span_text)], "row `{row}`");
+    }
+}
+
+#[test]
+fn generic_all_unit_duplicate_param_conflicts_should_report_e0032_without_panicking() {
+    let rows = [
+        (
+            "single_unit_pair_element",
+            "struct Two<A, B> { a: A; b: B }\nfn f<T>(_x: [Two<T, T>?]) -> i64 { 1 }\nfn main() { let o: Two<unit, string>? = None; print(f([o])) }",
+        ),
+        (
+            "two_unit_pair_elements",
+            "struct Two<A, B> { a: A; b: B }\nfn f<T>(_x: [Two<T, T>?]) -> i64 { 1 }\nfn main() { let o1: Two<unit, string>? = None; let o2: Two<unit, bool>? = None; print(f([o1, o2])) }",
+        ),
+    ];
+    for (row, src) in rows {
+        let (program, ds) = checked(src);
+        assert!(program.is_none(), "row `{row}` should withhold TIR");
+        let found: Vec<_> = ds
+            .iter()
+            .map(|d| (d.code(), &src[d.span().range()]))
+            .collect();
+        assert_eq!(found, vec![(Code::Mismatch, "f")], "row `{row}`");
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "control table covers every regression neighbour in one test"
+)]
+fn generic_nested_optional_controls_should_keep_existing_rejections_and_acceptances_unchanged() {
+    let accept_rows = [
+        (
+            "optional_any_return_from_concrete_arg, unchanged",
+            "interface Seen { fn read(self) -> i64 }\nclass Eye: Seen { v: i64; fn read(self) -> i64 { self.v } }\nfn opt<T>(x: T) -> T? { x }\nfn main() { let _v: (any Seen)? = opt(Eye(v: 1)) }",
+        ),
+        (
+            "open_int_box_one_wrap_return_target, unchanged",
+            "struct Box<T> { v: T }\nfn f_tag1<T>(x: T?) -> T? { x }\nfn main() { let _v: Box<u8>? = f_tag1(Box(v: 1)) }",
+        ),
+        (
+            "open_int_box_two_wrap_return_target, unchanged",
+            "struct Box<T> { v: T }\nfn f_tag2<T>(x: T??) -> T?? { x }\nfn main() { let _v: Box<u8>?? = f_tag2(Some(Box(v: 1))) }",
+        ),
+        (
+            "bounded_open_int_box_meets_closed_u8_box, unchanged",
+            "struct Box<T> { v: T }\ninterface Tag {}\nextend Box<u8>: Tag {}\nfn f_eq1<T: Tag>(_x: T?, _y: T) -> i64 { 1 }\nfn main() { let b_u8: Box<u8> = Box(v: 1); print(f_eq1(Box(v: 1), b_u8)) }",
+        ),
+    ];
+    for (row, src) in accept_rows {
+        let (program, ds) = checked(src);
+        assert!(
+            ds.is_empty() && program.is_some(),
+            "row `{row}` should check clean: {ds:?}"
+        );
+    }
+
+    let reject_rows = [
+        (
+            "plain_int_at_double_optional, unchanged",
+            "fn f<T>(_x: T??) -> i64 { 1 }\nfn main() { print(f(1)) }",
+            Code::Mismatch,
+            "1",
+        ),
+        (
+            "single_optional_at_triple_optional, unchanged",
+            "fn f3<T>(_x: T???) -> i64 { 1 }\nfn main() { let o: i64? = None; print(f3(o)) }",
+            Code::Mismatch,
+            "o",
+        ),
+        (
+            "some_int_at_triple_optional, unchanged",
+            "fn f3<T>(_x: T???) -> i64 { 1 }\nfn main() { print(f3(Some(1))) }",
+            Code::Mismatch,
+            "Some(1)",
+        ),
+        (
+            "plain_struct_at_double_optional_struct, unchanged",
+            "struct Two<A, B> { a: A; b: B }\nfn depth<A, B>(_t: Two<A, B>??, _u: B) -> i64 { 1 }\nfn main() { print(depth(Two(a: 1, b: true), true)) }",
+            Code::Mismatch,
+            "Two(a: 1, b: true)",
+        ),
+        (
+            "single_and_double_optional_conflict_on_mixed_params, unchanged",
+            "fn f_mix<T>(_x: T??, _y: T?) -> i64 { 1 }\nfn main() { let o: i64? = Some(1); let o2: i64?? = Some(Some(1)); print(f_mix(o, o2)) }",
+            Code::Mismatch,
+            "f_mix",
+        ),
+        (
+            "double_optional_return_into_single_optional_target, unchanged",
+            "fn f_ret2<T>(_x: T) -> T?? { None }\nfn main() { let _v: i64? = f_ret2(1) }",
+            Code::Mismatch,
+            "f_ret2(1)",
+        ),
+        (
+            "mut_single_optional_at_double_optional_param, unchanged",
+            "fn f_mut<T>(mut x: T??) -> i64 { x = None; 1 }\nfn main() { let mut mo: i64? = None; print(f_mut(mut mo)) }",
+            Code::MutArgumentType,
+            "mo",
+        ),
+        (
+            "same_single_optional_at_double_and_plain_params, unchanged",
+            "fn g<T>(_x: T??, _y: T) -> i64 { 1 }\nfn main() { let o: i64? = None; print(g(o, o)) }",
+            Code::Mismatch,
+            "g",
+        ),
+        (
+            "string_at_optional_i64_return_target, unchanged",
+            "fn opt<T>(x: T) -> T? { x }\nfn main() { let _v: i64? = opt(\"bad\") }",
+            Code::Mismatch,
+            "\"bad\"",
+        ),
+        (
+            "open_int_pair_meets_closed_i64_u8_pair_for_bound, unchanged",
+            "class Pair<A, B> { a: A; b: B }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let x: i64 = 1; let p: Pair<i64, u8> = Pair(a: 1, b: 1); print(f_eq(Pair(a: x, b: 1), p)) }",
+            Code::NotConform,
+            "p",
+        ),
+        (
+            "open_int_pair_meets_closed_f64_i64_pair_for_bound, unchanged",
+            "class Pair<A, B> { a: A; b: B }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let y = 1; let p: Pair<f64, i64> = Pair(a: 1.0, b: 1); print(f_eq(Pair(a: 1, b: y), p)) }",
+            Code::NotConform,
+            "p",
+        ),
+    ];
+    for (row, src, code, span_text) in reject_rows {
+        let (program, ds) = checked(src);
+        assert!(program.is_none(), "row `{row}` should withhold TIR");
+        let found: Vec<_> = ds
+            .iter()
+            .map(|d| (d.code(), &src[d.span().range()]))
+            .collect();
+        assert_eq!(found, vec![(code, span_text)], "row `{row}`");
+    }
+
+    let unit_double_rows = [
+        (
+            "single_unit_pair_at_double_optional_element, unchanged",
+            "struct Two<A, B> { a: A; b: B }\nfn f<T>(_x: [Two<T, T>??]) -> i64 { 1 }\nfn main() { let o: Two<unit, string>? = None; print(f([o])) }",
+        ),
+        (
+            "two_unit_pairs_at_double_optional_element, unchanged",
+            "struct Two<A, B> { a: A; b: B }\nfn f<T>(_x: [Two<T, T>??]) -> i64 { 1 }\nfn main() { let o1: Two<unit, string>? = None; let o2: Two<unit, bool>? = None; print(f([o1, o2])) }",
+        ),
+    ];
+    for (row, src) in unit_double_rows {
+        let (program, ds) = checked(src);
+        assert!(program.is_none(), "row `{row}` should withhold TIR");
+        assert!(
+            !ds.is_empty() && ds.iter().all(|d| d.code() == Code::Mismatch),
+            "row `{row}` should report E0032 without panicking: {ds:?}"
+        );
+    }
+}
+
+#[test]
+fn part_at_should_scale_linearly_on_one_wrap_optional_alias_dag() {
+    let steps = |n: usize| {
+        let aliases: Vec<String> = (1..=n)
+            .map(|i| format!("type Q{i}<U> = P<Q{}<U>, Q{}<U>>", i - 1, i - 1))
+            .collect();
+        let src = format!(
+            "struct P<A, B> {{ a: A; b: B }}\n\
+             type Q0<U> = P<U, U>\n\
+             {}\n\
+             struct Host<U> {{\n\
+                 fn take<T>(self, _x: P<Q{n}<U>, T>??) -> i64 {{ 1 }}\n\
+             }}\n\
+             fn run<U>(h: Host<U>, o: P<Q{n}<U>, i64>?) -> i64 {{\n\
+                 h.take(o)\n\
+             }}\n\
+             fn main() {{\n\
+                 let h = Host<i64>()\n\
+                 let o: P<Q{n}<i64>, i64>? = None\n\
+                 print(run(h, o))\n\
+             }}\n",
+            aliases.join("\n"),
+        );
+        join::PART_STEPS.set(0);
+        clean(&src);
+        join::PART_STEPS.get()
+    };
+    assert!(steps(2) > 0, "PART_STEPS should count part_in work");
+    assert_near_linear_at(8, steps);
 }
