@@ -132,6 +132,14 @@ language = "system"
 entry = "python3 scripts/coverage_off.py"
 files = '^crates/[^/]+/src/.*\.rs$'
 
+[[repos.hooks]]
+id = "number-lists"
+name = "duplicated numeric-type lists do not grow"
+language = "system"
+entry = "python3 -I .agents/skills/audit-sisu/scripts/number_lists.py --ratchet 46 ."
+files = '^(crates/sisuc/src/.*\.rs|\.agents/skills/audit-sisu/scripts/number_lists\.py|prek\.toml)$'
+pass_filenames = false
+
 # Reads the diff against HEAD. CI's `--all-files` has a clean tree, so only a commit can fail this.
 [[repos.hooks]]
 id = "text-limits"

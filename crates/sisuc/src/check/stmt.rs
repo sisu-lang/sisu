@@ -389,7 +389,7 @@ impl Checker<'_> {
 
     /// Reports each of `unused`, one statement's values, with the fix that drops them all, unless
     /// there are more than `SHARED_FIX_SITES`: each fix lists every value, so N values cost N^2
-    /// edits. Defers the batch until `write_back_all` if any entry still holds a variable.
+    /// edits. Defers the batch until `write_back_with_locals` if any entry still holds a variable.
     fn report_unused(&mut self, unused: Vec<Unused>) {
         if unused.is_empty() {
             return;

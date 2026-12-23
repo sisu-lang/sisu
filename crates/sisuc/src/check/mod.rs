@@ -3193,7 +3193,6 @@ impl Checker<'_> {
                 }
                 _ => {}
             }
-            let _ = misfit;
             ret.and_then(|_| body.ok())
         });
         let type_params = state.type_params.iter().map(Symbol::to_string).collect();
