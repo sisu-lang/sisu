@@ -216,7 +216,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
     /// constant 0 of an `i8`, so a switch on it goes to its one variant.
     pub(super) fn variant_tag(&self, id: Inline, value_addr: PointerValue<'ctx>) -> IntValue<'ctx> {
         match id {
-            Inline::Enum(id) => self.load_tag(id, value_addr),
+            Inline::Enum(id) => self.load_variant_tag(id, value_addr),
             Inline::Struct(_) => self.context.i8_type().const_zero(),
         }
     }
@@ -508,6 +508,38 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             .build_load(self.enums[id.0].tag, self.tag_ptr(id, value_addr), "tag")
             .expect(POSITIONED)
             .into_int_value()
+    }
+
+    /// The tag of a live enum `id` at `value_addr`, never an `Option` niche. Marks the load
+    /// `!range [0, variants)` and `!noundef` when the tag is stored as a field and has spare bit
+    /// patterns (`layout.niche.is_some()`).
+    pub(super) fn load_variant_tag(
+        &self,
+        id: EnumId,
+        value_addr: PointerValue<'ctx>,
+    ) -> IntValue<'ctx> {
+        let tag = self.load_tag(id, value_addr);
+        let layout = &self.enums[id.0];
+        if layout.shape.is_some() || layout.niche.is_none() {
+            return tag;
+        }
+        let variants = u64::try_from(self.program.enums[id.0].variants.len())
+            .expect("variant count should fit in `u64`");
+        let load = tag
+            .as_instruction()
+            .expect("a non-niched tag load should be an instruction");
+        let range = self.context.metadata_node(&[
+            layout.tag.const_zero().into(),
+            layout.tag.const_int(variants, false).into(),
+        ]);
+        load.set_metadata(range, self.context.get_kind_id("range"))
+            .expect("a range should be a metadata node");
+        load.set_metadata(
+            self.context.metadata_node(&[]),
+            self.context.get_kind_id("noundef"),
+        )
+        .expect("an empty node should be a metadata node");
+        tag
     }
 
     /// The slot that holds payload field `field` of variant `variant` in the enum `id` at

@@ -8372,3 +8372,56 @@ fn main() {
         );
     }
 }
+
+/// GIVEN a three-variant enum `Color` with `code(c: Color)` and `opt_code(c: Color?)`
+/// WHEN the compiler emits unoptimized IR for both functions
+/// THEN `code`'s tag load carries `!range` and `!noundef`
+/// AND `opt_code`'s optional niche tag load carries no `!range`
+#[test]
+fn enum_tag_load_should_mark_variant_range_and_skip_optional_niche() {
+    let context = Context::create();
+    let src = "\
+enum Color {
+    Red
+    Green
+    Blue
+}
+fn code(c: Color) -> i64 {
+    match c {
+        Red => 10
+        Green => 20
+        Blue => 30
+    }
+}
+fn opt_code(c: Color?) -> i64 {
+    match c {
+        Some(v) => code(v)
+        None => 99
+    }
+}
+fn main() {
+    print(opt_code(None))
+    print(opt_code(Some(Color.Blue)))
+}
+";
+    let ir = compiled(&context, src).print_to_string().to_string();
+    let code_body = function_body(&ir, "define internal i64 @sisu.code(");
+    let tag_load = code_body
+        .lines()
+        .find(|line| line.contains("%tag = load i8,"))
+        .unwrap_or_else(|| panic!("expected `%tag = load i8,` in\n{code_body}"));
+    assert!(
+        tag_load.contains("!range ") && tag_load.contains("!noundef "),
+        "variant tag load should carry `!range` and `!noundef`: {tag_load}"
+    );
+
+    let opt_body = function_body(&ir, "define internal i64 @sisu.opt_code(");
+    let niche_load = opt_body
+        .lines()
+        .find(|line| line.contains("%optional = load i8,"))
+        .unwrap_or_else(|| panic!("expected `%optional = load i8,` in\n{opt_body}"));
+    assert!(
+        !niche_load.contains("!range "),
+        "optional niche load must not carry variant `!range`: {niche_load}"
+    );
+}
