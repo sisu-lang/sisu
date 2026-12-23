@@ -538,9 +538,10 @@ length and the capacity, then the UTF-8 bytes. A string value is three words
 too, as an array value is: the block, the first byte and the length. A literal
 is a read-only private global, deduplicated within each LLVM module. Its count
 is the immortal sentinel `i64::MIN`, so `CopyStr` writes no count.
-`sisu_rc.retain.string`, `sisu_rc.release.string`, `sisu_rc.trim.string`, and
-array fill sharing skip negative counts. With `--rc-checks`, they compare for
-exact `i64::MIN` so a corrupted negative count still faults. `+` appends in
+`sisu_rc.retain.string`, `sisu_rc.release.string`, and array fill sharing skip
+negative counts. With `--rc-checks`, they compare for exact `i64::MIN`, so a
+corrupted negative count faults. `sisu_rc.trim.string` skips read-only blocks
+and leaves the count check to `sisu_rc.release.string` on its copy path. `+` appends in
 place when the left operand's count is 1, growing the block through
 `sisu_realloc`, and copies otherwise. A literal's count is `i64::MIN`, so it is
 never reused in place. An `Append` reads its place, evaluates the text, and
@@ -569,9 +570,9 @@ selector and register allocator slow down on a long block. Also without `-O`,
 `mem2reg` skips a function whose entry-block allocas times its blocks are more
 than 5,000,000: the function is `optnone`. The `==` helper of an array 8 or
 more layers deep is `noinline`. So `-O2` does not inline a deep chain of
-helpers into one loop nest. The fill (`sisu_rc.fill.[T]`) and drop
-(`sisu_rc.drop.[T]`) helpers of an array of counted elements are `noinline`.
-So `-O2` does not inline their loops into one function.
+helpers into one loop nest. The fill helper (`sisu_rc.fill.[T]`) of an array of
+counted elements is `noinline`. This keeps `-O2` build time linear, at the cost
+of skipping allocation elision on short-lived counted fills.
 
 **Codegen units** (`codegen/units.rs`, [ADR 0045](adr/0045-codegen-units-split-by-default.md)).
 A large program splits into codegen units: one LLVM module each, which codegen,

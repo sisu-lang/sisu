@@ -332,9 +332,9 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Show(_) => self.mark_len_params(function, 1, &[ty]),
             Helper::Trim | Helper::Concat => self.mark_out_of_line(function, ty),
             Helper::Fill => self.mark_out_of_line(function, super::array::element_of(ty)),
-            Helper::Drop => self.mark_drop(function, ty),
             Helper::Retain
             | Helper::Release
+            | Helper::Drop
             | Helper::Unique
             | Helper::Walk
             | Helper::Drain
@@ -348,17 +348,6 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.helpers.borrow_mut().insert(key, function);
         self.pending.borrow_mut().push(key);
         function
-    }
-
-    /// Gives the `drop` helper of an array of counted elements `noinline`. Its body loops over
-    /// each element to release it. Inlining that loop at each release site makes `-O2` work grow
-    /// superlinearly in functions that drop many such arrays.
-    fn mark_drop(&self, function: FunctionValue<'ctx>, ty: Type) {
-        if let TypeKind::Array(element) = ty.kind()
-            && element.is_counted(&self.program.enums, &self.program.structs)
-        {
-            self.mark_noinline(function);
-        }
     }
 
     /// Gives the `==` helper of the type `ty` the facts of a value's length. An array of

@@ -2468,7 +2468,7 @@ fn field_read_retains_before_releasing_base() {
 /// The object whose count `text`, an instruction `<op> i64 <count>, ...`, uses: the pointer
 /// `<count>` is loaded from in `lines`.
 fn count_owner<'a>(lines: &[&'a str], text: &str) -> Option<&'a str> {
-    let count = text.split_once(" i64 ")?.1.split(", ").next()?;
+    let count = i64_operand(text)?;
     let load = format!("{count} = load i64, ptr ");
     lines
         .iter()
@@ -8383,12 +8383,10 @@ fn i64_operand(text: &str) -> Option<&str> {
 
 /// Finds `br i1 <cond>, label %<true_lbl>, label %<false_lbl>` in `lines`.
 fn cond_branch<'a>(lines: &[&'a str], cond: &str) -> Option<(usize, &'a str, &'a str)> {
-    let prefix = format!("br i1 {cond}, label %");
-    lines.iter().enumerate().find_map(|(i, line)| {
-        let rest = line.strip_prefix(&prefix)?;
-        let (true_lbl, false_lbl) = rest.split_once(", label %")?;
-        Some((i, true_lbl, false_lbl))
-    })
+    let prefix = format!("br i1 {cond}, ");
+    let index = lines.iter().position(|line| line.starts_with(&prefix))?;
+    let [true_lbl, false_lbl] = branch_targets(&lines[index..=index], cond);
+    Some((index, true_lbl, false_lbl))
 }
 
 /// The label of the basic block that contains line `index` in `body`.
@@ -8743,12 +8741,12 @@ fn main() { print(pick((read_line() ?? \"\").len())) }
     );
 }
 
-/// The fill and drop helpers of an array of counted elements carry `noinline`. So `-O2` keeps
-/// their loops out of functions that build and drop several such arrays. An uncounted array fill
-/// stays inline and its drop stays inlinable.
+/// The fill helper of an array of counted elements carries `noinline`, so `-O2` keeps its loop out
+/// of functions with several fills. An uncounted fill stays inline, and array drops omit
+/// `noinline`.
 #[test]
-fn counted_array_fill_and_drop_should_stay_noinline_at_o2() {
-    const HELPERS: [&str; 2] = ["@\"sisu_rc.fill.[string]\"", "@\"sisu_rc.drop.[string]\""];
+fn counted_array_fill_should_stay_noinline_at_o2() {
+    const HELPER: &str = "@\"sisu_rc.fill.[string]\"";
     let context = Context::create();
     // Runtime `n` keeps each fill live while literals skip `trim` so jump threading keeps exact
     // call counts; `nums` exercises an uncounted array fill.
@@ -8773,7 +8771,7 @@ fn main(args: [string]) {
         );
         for (symbol, expected) in [
             ("sisu_rc.fill.[string]", true),
-            ("sisu_rc.drop.[string]", true),
+            ("sisu_rc.drop.[string]", false),
             ("sisu_rc.drop.[i64]", false),
         ] {
             let function = module
@@ -8790,32 +8788,30 @@ fn main(args: [string]) {
     });
     let ir = module.print_to_string().to_string();
     let fills = function_body(&ir, "@sisu.fills(");
-    for helper in HELPERS {
-        let calls = fills
-            .lines()
-            .filter(|line| line.contains("call ") && line.contains(&format!("{helper}(")))
-            .count();
-        assert_eq!(calls, 3, "calls of {helper} in\n{fills}");
-        let mut headers = ir
-            .lines()
-            .filter(|line| line.starts_with("define ") && line.contains(&format!("{helper}(")));
-        let header = headers
-            .next()
-            .unwrap_or_else(|| panic!("{helper} is not defined in\n{ir}"));
-        assert!(
-            headers.next().is_none(),
-            "{helper} is defined twice in\n{ir}"
-        );
-        let (_, group) = header
-            .trim_end_matches(" {")
-            .rsplit_once(" #")
-            .unwrap_or_else(|| panic!("{helper} has no attribute group in\n{ir}"));
-        let attributes = ir
-            .lines()
-            .find(|line| line.starts_with(&format!("attributes #{group} =")))
-            .unwrap_or_else(|| panic!("no attributes #{group} in\n{ir}"));
-        assert!(attributes.contains("noinline"), "{helper}: {attributes}");
-    }
+    let calls = fills
+        .lines()
+        .filter(|line| line.contains("call ") && line.contains(&format!("{HELPER}(")))
+        .count();
+    assert_eq!(calls, 3, "calls of {HELPER} in\n{fills}");
+    let mut headers = ir
+        .lines()
+        .filter(|line| line.starts_with("define ") && line.contains(&format!("{HELPER}(")));
+    let header = headers
+        .next()
+        .unwrap_or_else(|| panic!("{HELPER} is not defined in\n{ir}"));
+    assert!(
+        headers.next().is_none(),
+        "{HELPER} is defined twice in\n{ir}"
+    );
+    let (_, group) = header
+        .trim_end_matches(" {")
+        .rsplit_once(" #")
+        .unwrap_or_else(|| panic!("{HELPER} has no attribute group in\n{ir}"));
+    let attributes = ir
+        .lines()
+        .find(|line| line.starts_with(&format!("attributes #{group} =")))
+        .unwrap_or_else(|| panic!("no attributes #{group} in\n{ir}"));
+    assert!(attributes.contains("noinline"), "{HELPER}: {attributes}");
 }
 
 /// Runtime `n` keeps the loop live while `xs` never leaves `total`.
