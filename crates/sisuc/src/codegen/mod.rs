@@ -416,7 +416,7 @@ struct Codegen<'ctx, 'src> {
     panic_message: FunctionValue<'ctx>,
     alloc: FunctionValue<'ctx>,
     free: FunctionValue<'ctx>,
-    /// `@sisu_rc.retain`, which every counted type shares.
+    /// `@sisu_rc.retain`, shared by every counted object type except `string`.
     rc_retain: FunctionValue<'ctx>,
     /// `sisu_rc_fault(kind)`, declared only with the RC checks: `Some` turns them on.
     rc_fault: Option<FunctionValue<'ctx>>,

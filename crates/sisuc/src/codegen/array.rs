@@ -796,8 +796,8 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.make_value(array, data, count)
     }
 
-    /// Gives `filler`, stored into `count` slots, one reference per slot: adds `count - 1`
-    /// when it is an object or array and `count > 0`, or releases it when `count` is 0.
+    /// Gives `filler`, stored into `count` slots, one reference per slot. Adds `count - 1` when
+    /// `count > 0`, skipping static string blocks, or releases `filler` when `count` is 0.
     fn share_filler(&self, filler: BasicValueEnum<'ctx>, ty: Type, count: IntValue<'ctx>) {
         let i64_type = self.context.i64_type();
         let function = self.current_function();
@@ -825,13 +825,21 @@ impl<'ctx> Codegen<'ctx, '_> {
             .build_conditional_branch(null, done, shared)
             .expect(POSITIONED);
         self.builder.position_at_end(shared);
-        self.check_count(object, RC_FAULT_RETAIN);
-        let extra = self
-            .builder
-            .build_int_sub(count, i64_type.const_int(1, false), "extra")
-            .expect(POSITIONED);
-        self.add_to_count(object, extra);
-        self.branch_to(done);
+        if counted_core(ty) == Some(Type::STRING) {
+            let extra = self
+                .builder
+                .build_int_sub(count, i64_type.const_int(1, false), "extra")
+                .expect(POSITIONED);
+            self.share_string_filler(object, extra, done);
+        } else {
+            self.check_count(object, RC_FAULT_RETAIN);
+            let extra = self
+                .builder
+                .build_int_sub(count, i64_type.const_int(1, false), "extra")
+                .expect(POSITIONED);
+            self.add_to_count(object, extra);
+            self.branch_to(done);
+        }
         self.builder.position_at_end(done);
     }
 

@@ -2978,7 +2978,7 @@ fn fast_path_should_skip_the_base_count() {
 /// the string `eq` helper and retains nothing. A retained global is never freed, so neither
 /// Valgrind nor `--rc-checks` would see the extra count; only the IR shows it.
 #[test]
-fn string_pattern_borrows_its_literal() {
+fn string_pattern_should_borrow_its_literal() {
     let context = Context::create();
     let ir = compiled(
         &context,
@@ -2991,7 +2991,7 @@ fn string_pattern_borrows_its_literal() {
         body.contains("@sisu_rc.eq.string("),
         "no string comparison in\n{body}"
     );
-    assert!(!body.contains("@sisu_rc.retain("), "a retain in\n{body}");
+    assert!(!body.contains("@sisu_rc.retain"), "a retain in\n{body}");
 }
 
 /// The runtime's print functions touch only memory the module cannot reach (their buffer,
@@ -5086,7 +5086,8 @@ fn a_bool_fill_should_be_a_memset_at_o2() {
 
 /// `compare`'s `repeats`: pair removal borrows both elements that the inner loop compares, so
 /// at `-O2` the function retains nothing. Before it, each comparison retained both. `-O2`
-/// inlines `@sisu_rc.retain`, so the test also rejects its inlined blocks (`sisu_rc.retain.exit`).
+/// inlines `@sisu_rc.retain.string`, so the test also rejects its inlined blocks
+/// (`sisu_rc.retain.string.exit`).
 #[test]
 fn element_comparison_in_a_loop_should_retain_nothing() {
     let context = Context::create();
@@ -8369,6 +8370,137 @@ fn main() {
         assert!(
             sized_ir.contains(label),
             "[i64] trim (unchanged): expected `{label}` in\n{sized_ir}"
+        );
+    }
+}
+
+#[test]
+fn string_rc_helpers_should_isolate_static_checks_from_other_types() {
+    let context = Context::create();
+    // Retain and release a boxed struct, an `[i64]`, and a dynamic string, plus a string fill.
+    let src = "\
+struct Node {
+    next: Node?
+}
+fn fill(s: string, n: i64) -> [string] {
+    [s; n]
+}
+fn main() {
+    let node = Node(next: Some(Node(next: None)))
+    let copy_node = node
+    let xs = [1, 2]
+    let ys = xs
+    let s = \"a\" + \"b\"
+    let t = s
+    let filled = fill(s, 2)
+    print(xs.len() + ys.len() + filled.len())
+    print(t)
+    print(node.next != None && copy_node.next != None)
+}
+";
+    let ir = compiled(&context, src).print_to_string().to_string();
+    for header in [
+        "define internal void @sisu_rc.retain(ptr",
+        "define internal void @\"sisu_rc.release.[i64]\"(ptr",
+    ] {
+        let body = function_body(&ir, header);
+        assert!(
+            !body.contains("icmp slt i64"),
+            "{header} should not check for negative counts in\n{body}"
+        );
+        assert!(
+            !body.contains("-9223372036854775808"),
+            "{header} should not check for the static sentinel in\n{body}"
+        );
+    }
+
+    for (header, suffix) in [
+        (
+            "define internal void @sisu_rc.retain.string(ptr",
+            Some(", 1"),
+        ),
+        (
+            "define internal void @sisu_rc.release.string(ptr",
+            Some(", -1"),
+        ),
+        ("@sisu.fill(", None),
+    ] {
+        let step = |t: &str| t.starts_with("add i64 ") && suffix.is_none_or(|end| t.ends_with(end));
+        let body = function_body(&ir, header);
+        let lines: Vec<&str> = body.lines().map(str::trim).collect();
+        let (add_at, _, add_text) = instruction(&lines, &step)
+            .unwrap_or_else(|| panic!("no count add in {header}\n{body}"));
+        let object = count_owner(&lines, add_text)
+            .unwrap_or_else(|| panic!("{add_text:?} should use a loaded count in\n{body}"));
+        let (slt_at, _, _) = instruction(&lines, &|t| {
+            t.starts_with("icmp slt i64 ")
+                && t.ends_with(", 0")
+                && count_owner(&lines, t) == Some(object)
+        })
+        .unwrap_or_else(|| panic!("no static sign check on {object}'s count in {header}\n{body}"));
+        assert!(
+            slt_at < add_at,
+            "static sign check should precede count update in {header}\n{body}"
+        );
+    }
+}
+
+#[test]
+fn rc_checks_should_guard_string_retain_release_and_fill_after_static_check() {
+    let context = Context::create();
+    let src = "\
+fn fill(s: string, n: i64) -> [string] {
+    [s; n]
+}
+fn main() {
+    let s = \"a\" + \"b\"
+    let t = s
+    let filled = fill(s, 2)
+    print(filled.len())
+    print(t)
+}
+";
+    let ir = compiled_with(&context, src, true)
+        .print_to_string()
+        .to_string();
+    for (header, kind, suffix) in [
+        (
+            "define internal void @sisu_rc.retain.string(ptr",
+            0,
+            Some(", 1"),
+        ),
+        (
+            "define internal void @sisu_rc.release.string(ptr",
+            1,
+            Some(", -1"),
+        ),
+        ("@sisu.fill(", 0, None),
+    ] {
+        let step = |t: &str| t.starts_with("add i64 ") && suffix.is_none_or(|end| t.ends_with(end));
+        let body = function_body(&ir, header);
+        assert_count_checked(body, kind, &step);
+        let lines: Vec<&str> = body.lines().map(str::trim).collect();
+        let (_, _, step_text) = instruction(&lines, &step)
+            .unwrap_or_else(|| panic!("no count step in {header}\n{body}"));
+        let object = count_owner(&lines, step_text)
+            .unwrap_or_else(|| panic!("{step_text:?} should use a loaded count in\n{body}"));
+        let (eq_at, _, _) = instruction(&lines, &|t| {
+            t.starts_with("icmp eq i64 ")
+                && t.ends_with(", -9223372036854775808")
+                && count_owner(&lines, t) == Some(object)
+        })
+        .unwrap_or_else(|| {
+            panic!("no static sentinel check on {object}'s count in {header}\n{body}")
+        });
+        let (slt_at, _, _) = instruction(&lines, &|t| {
+            t.starts_with("icmp slt i64 ")
+                && t.ends_with(", 1")
+                && count_owner(&lines, t) == Some(object)
+        })
+        .unwrap_or_else(|| panic!("no RC fault check on {object}'s count in {header}\n{body}"));
+        assert!(
+            eq_at < slt_at,
+            "static sentinel check should precede RC fault check in {header}\n{body}"
         );
     }
 }

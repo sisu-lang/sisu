@@ -400,15 +400,16 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
     }
 
-    /// Defines the counting helpers, which take their object without taking ownership:
-    /// `@sisu_rc.retain` adds 1 to its count; `@sisu_rc.release.<C>` subtracts 1 and at 0
-    /// calls `@sisu_rc.drop.<C>`, which releases each counted field, then frees the object.
-    /// Both return at once on `null`. Drop does not recurse on a field of a class in its own
-    /// cycle: see `define_drop`.
+    /// Defines the counting helpers, which take their object without taking ownership.
+    /// `@sisu_rc.retain` adds 1 to the count of a class, an array or a box. `@sisu_rc.release.<C>`
+    /// subtracts 1 and at 0 calls `@sisu_rc.drop.<C>`, which releases each counted field and frees
+    /// the object. `@sisu_rc.retain.string` and `@sisu_rc.release.string` handle strings and skip
+    /// static blocks. All return at once on `null`. Drop does not recurse on a field of a class in
+    /// its own cycle: see `define_drop`.
     /// `@sisu_rc.eq.<C>` is `==` on two objects with a written `Eq`; see `define_written_eq`.
-    /// The `match` below takes some helpers first, then gives the others of an array, a string and
-    /// an enum to `define_array_helper`, `define_string_helper` and `define_enum_helper`.
-    /// Defining a body can declare more helpers, so this runs until none is left to define.
+    /// The `match` below handles shared kinds first, then routes strings, arrays, enums and
+    /// structs to their helper builders. Defining a body can declare more helpers, so this runs
+    /// until none is left to define.
     pub(super) fn define_helpers(&self) {
         let (object, done) = self.helper_entry(self.rc_retain);
         self.check_count(object, RC_FAULT_RETAIN);
@@ -439,14 +440,14 @@ impl<'ctx> Codegen<'ctx, '_> {
                 (_, TypeKind::Struct(id, _)) => {
                     self.define_inline_helper(kind, Inline::Struct(id), function);
                 }
+                (_, TypeKind::String) => self.define_string_helper(kind, function),
                 (Helper::Release, _) => self.define_release(function, ty),
                 (Helper::Retain, _) => {
                     unreachable!(
-                        "only an enum or a struct type should be queued for a `retain` helper"
+                        "only a string, an enum or a struct type should be queued for a `retain` helper"
                     )
                 }
                 (_, TypeKind::Array(element)) => self.define_array_helper(kind, element, function),
-                (_, TypeKind::String) => self.define_string_helper(kind, function),
                 (Helper::Drop, _) => self.define_drop(function, ty),
                 (Helper::Drain, _) => self.define_class_drain(function, ty),
                 (Helper::Eq, _) => {
@@ -1025,20 +1026,28 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect(POSITIONED);
     }
 
-    /// With the RC checks, calls `sisu_rc_fault(kind)`, which never returns, when the count of
-    /// `object` is below 1: `RC_FAULT_RETAIN` for a retain or a fill's sharing,
-    /// `RC_FAULT_RELEASE` for a release or `unique`. Continues in a fresh block.
-    pub(super) fn check_count(&self, object: PointerValue<'ctx>, kind: u64) {
+    /// With the RC checks, calls `sisu_rc_fault(kind)`, which never returns, when `count` is below
+    /// 1: `RC_FAULT_RETAIN` for a retain or a fill's sharing, `RC_FAULT_RELEASE` for a release or
+    /// `unique`. Continues in a fresh block.
+    pub(super) fn check_loaded_count(&self, count: IntValue<'ctx>, kind: u64) {
         if self.rc_fault.is_none() {
             return;
         }
-        let count = self.load_count(object, "old");
         let dead = self.int_compare(
             IntPredicate::SLT,
             count,
             self.context.i64_type().const_int(1, false),
         );
         self.fault_if(dead, kind);
+    }
+
+    /// With the RC checks, loads the count of `object` and passes it to `check_loaded_count`.
+    pub(super) fn check_count(&self, object: PointerValue<'ctx>, kind: u64) {
+        if self.rc_fault.is_none() {
+            return;
+        }
+        let count = self.load_count(object, "old");
+        self.check_loaded_count(count, kind);
     }
 
     /// With the RC checks, calls `sisu_rc_fault(RC_FAULT_MOVED)` when `local` is a whole
@@ -1165,6 +1174,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     fn count_object(&self, kind: Helper, ty: Type, object: PointerValue<'ctx>) {
         let core = counted_core(ty).expect("an object should be counted");
         let function = match kind {
+            Helper::Retain if core == Type::STRING => self.helper(Helper::Retain, Type::STRING),
             Helper::Retain => self.rc_retain,
             _ => self.helper(Helper::Release, core),
         };
