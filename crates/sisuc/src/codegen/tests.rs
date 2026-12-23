@@ -8373,10 +8373,10 @@ fn main() {
     }
 }
 
-/// GIVEN a three-variant enum `Color` with `code(c: Color)` and `opt_code(c: Color?)`
-/// WHEN the compiler emits unoptimized IR for both functions
-/// THEN `code`'s tag load carries `!range` and `!noundef`
-/// AND `opt_code`'s optional niche tag load carries no `!range`
+/// GIVEN a three-variant enum `Color` and an `Option`-shaped enum `MaybeColor` wrapping `Color`
+/// WHEN the compiler emits unoptimized IR for `code(c: Color)` and `maybe_code(m: MaybeColor)`
+/// THEN `code`'s tag load carries `!range` with `[0, 3)` and `!noundef`
+/// AND `maybe_code`'s `holds_at` niche tag load carries no `!range`
 #[test]
 fn enum_tag_load_should_mark_variant_range_and_skip_optional_niche() {
     let context = Context::create();
@@ -8386,6 +8386,10 @@ enum Color {
     Green
     Blue
 }
+enum MaybeColor {
+    Empty
+    Full(Color)
+}
 fn code(c: Color) -> i64 {
     match c {
         Red => 10
@@ -8393,33 +8397,64 @@ fn code(c: Color) -> i64 {
         Blue => 30
     }
 }
-fn opt_code(c: Color?) -> i64 {
-    match c {
-        Some(v) => code(v)
-        None => 99
+fn maybe_code(m: MaybeColor) -> i64 {
+    match m {
+        Full(v) => code(v)
+        Empty => 99
     }
 }
 fn main() {
-    print(opt_code(None))
-    print(opt_code(Some(Color.Blue)))
+    print(maybe_code(MaybeColor.Empty))
+    print(maybe_code(MaybeColor.Full(Color.Blue)))
 }
 ";
     let ir = compiled(&context, src).print_to_string().to_string();
+
     let code_body = function_body(&ir, "define internal i64 @sisu.code(");
+    let tag_var = code_body
+        .lines()
+        .find_map(|line| {
+            let rest = line.split("icmp eq i8 ").nth(1)?;
+            let mut parts = rest.split(',');
+            let lhs = parts.next()?.trim();
+            let rhs = parts.next()?.trim();
+            (rhs == "0").then_some(lhs)
+        })
+        .unwrap_or_else(|| panic!("expected `icmp eq i8 <v>, 0` in\n{code_body}"));
     let tag_load = code_body
         .lines()
-        .find(|line| line.contains("%tag = load i8,"))
-        .unwrap_or_else(|| panic!("expected `%tag = load i8,` in\n{code_body}"));
+        .find(|line| line.trim().starts_with(&format!("{tag_var} = load i8,")))
+        .unwrap_or_else(|| panic!("expected load of `{tag_var}` in\n{code_body}"));
     assert!(
-        tag_load.contains("!range ") && tag_load.contains("!noundef "),
-        "variant tag load should carry `!range` and `!noundef`: {tag_load}"
+        tag_load.contains("!noundef "),
+        "variant tag load should carry `!noundef`: {tag_load}"
+    );
+    let range_id = tag_load
+        .split("!range ")
+        .nth(1)
+        .and_then(|rest| rest.split([',', ' ']).next())
+        .unwrap_or_else(|| panic!("variant tag load should carry `!range`: {tag_load}"));
+    let expected_node = format!("{range_id} = !{{i8 0, i8 3}}");
+    assert!(
+        ir.lines().any(|line| line.trim() == expected_node),
+        "expected metadata `{expected_node}` for `{tag_load}` in\n{ir}"
     );
 
-    let opt_body = function_body(&ir, "define internal i64 @sisu.opt_code(");
-    let niche_load = opt_body
+    let maybe_body = function_body(&ir, "define internal i64 @sisu.maybe_code(");
+    let niche_var = maybe_body
         .lines()
-        .find(|line| line.contains("%optional = load i8,"))
-        .unwrap_or_else(|| panic!("expected `%optional = load i8,` in\n{opt_body}"));
+        .find_map(|line| {
+            let rest = line.split("icmp ne i8 ").nth(1)?;
+            let mut parts = rest.split(',');
+            let lhs = parts.next()?.trim();
+            let rhs = parts.next()?.trim();
+            (rhs == "3").then_some(lhs)
+        })
+        .unwrap_or_else(|| panic!("expected `icmp ne i8 <v>, 3` in\n{maybe_body}"));
+    let niche_load = maybe_body
+        .lines()
+        .find(|line| line.trim().starts_with(&format!("{niche_var} = load i8,")))
+        .unwrap_or_else(|| panic!("expected load of `{niche_var}` in\n{maybe_body}"));
     assert!(
         !niche_load.contains("!range "),
         "optional niche load must not carry variant `!range`: {niche_load}"

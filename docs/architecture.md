@@ -449,7 +449,8 @@ no other field, and no count, length or element.
 An enum value has no heap block of its own. It is a tag and its variant's
 payload, held inline in `%sisu.<Enum>`, with a struct `%sisu.<Enum>.<Variant>`
 per variant laid over the payload storage. An enum with no field in any variant
-is its tag integer, with no struct. A payload field that closes a cycle
+is its tag integer, with no struct. A stored tag load with spare bit patterns
+carries `!range` and `!noundef`. A payload field that closes a cycle
 holds a box instead: a counted heap block, `%sisu.box.<Enum>`, that holds a
 value of the enum. Each enum gets `sisu_rc.eq.<Enum>`, and an enum with a
 counted part also gets `sisu_rc.retain.<Enum>` and `sisu_rc.release.<Enum>`,
@@ -596,9 +597,9 @@ gets `-fsanitize=address`, which links the ASan runtime. The link step
 writes the object code of each codegen unit to a fresh temporary file and
 runs `cc` on them together with that archive. `cc` adds the C startup code and libc and writes the
 executable, through its default linker or the one `--linker` names. On Linux,
-`cc` also gets `-Wl,-S` and `-Wl,--gc-sections`: Sisu emits no debug
-information, so the linker does not copy the runtime archive's own, and drops
-uncalled sections of that archive. The
+`cc` also gets `-Wl,-S` and `-Wl,--gc-sections`. Sisu emits no debug
+information, so `-Wl,-S` skips the runtime archive's own. `-Wl,--gc-sections`
+drops uncalled sections of that archive. The
 temporary files are removed whether or not the link succeeds.
 
 **Runtime** (`crates/runtime`). A Rust library with a C ABI. The two static

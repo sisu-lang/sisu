@@ -281,7 +281,7 @@ frame, because Sisu emits no frame pointers. Without the second, GCC's
 options replace the `ASAN_OPTIONS` of your environment, and the harness removes
 `LSAN_OPTIONS`. So
 an exported `ASAN_OPTIONS=detect_leaks=0` cannot hide a leak from `make test`.
-On Linux, `sisu` links with `-Wl,-S` and `-Wl,--gc-sections`, which drops the
+On Linux, `sisu` links with `-Wl,-S` and `-Wl,--gc-sections`, which drop the
 debug information and uncalled sections of the runtime archive. So Valgrind shows a runtime frame by its function name,
 with no file and line, and `addr2line` gives `??:?` for it.
 

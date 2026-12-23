@@ -527,7 +527,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             .expect("variant count should fit in `u64`");
         let load = tag
             .as_instruction()
-            .expect("a non-niched tag load should be an instruction");
+            .expect("a stored tag load should be an instruction");
         let range = self.context.metadata_node(&[
             layout.tag.const_zero().into(),
             layout.tag.const_int(variants, false).into(),

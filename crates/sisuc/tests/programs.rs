@@ -2303,7 +2303,7 @@ fn sanitized_build_should_behave_as_the_plain_build() {
 
 /// GIVEN a program
 /// WHEN `sisu build --sanitize address` builds it
-/// THEN the symbols of the executable hold `sisu_alloc`
+/// THEN the symbols of the executable hold `sisu_flush_stdout`
 /// AND they hold no mimalloc symbol
 #[test]
 #[cfg_attr(not(target_os = "linux"), ignore = "ASan works only on Linux")]
@@ -2462,7 +2462,8 @@ fn has_section(sections: &str, name: &str) -> bool {
 /// GIVEN the `hello` case of `tests/run`, and a runtime archive that holds `.debug_info`
 /// WHEN it is built
 /// THEN the executable has no `.debug_info` and no `.debug_line` section
-/// AND its symbol table still defines `sisu_alloc`
+/// AND its symbol table still defines `main` and `sisu_flush_stdout`
+/// AND uncalled runtime functions such as `sisu_alloc` are dropped
 ///
 /// Sisu emits no debug info, so the sections are the DWARF of Rust's standard library from the
 /// runtime archive. The linker spends most of its time on them. The test does not look for every
@@ -2492,7 +2493,17 @@ fn build_should_not_copy_the_runtime_debug_info() {
         );
     }
     // `defined_symbols` asserts that `nm` lists `main`.
-    support::defined_symbols(&exe);
+    let symbols = support::defined_symbols(&exe);
+    assert!(
+        symbols.iter().any(|name| name == "sisu_flush_stdout"),
+        "expected `sisu_flush_stdout` in symbols of {}",
+        exe.display()
+    );
+    assert!(
+        !symbols.iter().any(|name| name == "sisu_alloc"),
+        "uncalled `sisu_alloc` should be dropped by `--gc-sections` from {}",
+        exe.display()
+    );
 }
 
 /// GIVEN a passing run case

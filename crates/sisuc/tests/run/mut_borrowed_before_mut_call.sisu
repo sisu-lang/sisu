@@ -1,20 +1,30 @@
-// GIVEN `fn g(mut xs: [i64]) -> i64 { xs[0] = 9; 7 }`,
-// `fn f(old: [i64], n: i64) { print(old); print(n) }` and `let mut xs = [1, 2, 3]`
+// GIVEN `fn g(mut xs: [i64]) -> i64` which sets `xs[0] = 9` and returns `7`,
+// `fn f(old: [i64], n: i64)` which prints `old` and `n`, and `let mut xs = [1, 2, 3]`
 // WHEN `main` calls `f(xs, g(mut xs))` and prints `xs`
 // THEN it prints "[1, 2, 3]", then "7", then "[9, 2, 3]": the borrowed argument keeps the value
 // that `xs` held before `g` ran
+// o2-calls: main f 1
+// o2-calls: main g 1
 fn g(mut xs: [i64]) -> i64 {
+    // Recurse while `xs[0]` is below zero so `-O2` keeps the call boundary.
+    if xs[0] < 0 {
+        return g(mut xs)
+    }
     xs[0] = 9
-    7
+    xs[0] - 2
 }
 
 fn f(old: [i64], n: i64) {
-    print(old)
-    print(n)
+    // Recurse while `n` is below zero so `-O2` keeps the call boundary.
+    if n < 0 {
+        f(old, n)
+    }
+    print(old) // [1, 2, 3]
+    print(n) // 7
 }
 
 fn main() {
     let mut xs = [1, 2, 3]
     f(xs, g(mut xs))
-    print(xs)
+    print(xs) // [9, 2, 3]
 }
