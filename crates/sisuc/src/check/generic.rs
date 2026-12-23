@@ -1165,6 +1165,8 @@ thread_local! {
     /// How many expressions `takes_member` has walked on this thread, those it answers from
     /// `body.members` not counted.
     pub(super) static MEMBER_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many expressions `forget_open_at_closed_place` has visited on this thread.
+    pub(super) static FORGET_OPEN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many entries of a call's lone arguments `note_lone_arg` has read, written or added on
     /// this thread. The guard against a scan of `args` is its indexed form, `args[t]`: the counter
     /// counts one step for each note and one for each entry that the vector grows by, not a scan.
@@ -1965,8 +1967,7 @@ pub(super) struct Ranked {
     nested: bool,
     /// Whether the value never ends and gives no type: `todo`, a call of `panic`, a `loop` that
     /// no `break` leaves, a block that ends in a jump, or a branch of these only. Every reader but
-    /// `combine_branches` and `own_typed` reads `rank` alone, so such a value is `Concrete` for
-    /// them.
+    /// `combine_branches` reads `rank` alone, so such a value is `Concrete` for them.
     never: bool,
 }
 
@@ -2319,16 +2320,11 @@ impl Checker<'_> {
             if call.slots[i].is_some() {
                 continue;
             }
-            let checked = match sig.params[i] {
+            let mut checked = match sig.params[i] {
                 None => mark(self.operand(&arg.value, Expectation::Poisoned)),
-                Some(param)
+                Some(_)
                     if joins(i)
-                        && let Some(member) = self
-                            .takes_member(
-                                &arg.value,
-                                self.body.closed_place || index.decided_at(i).nth(1).is_some(),
-                            )
-                            .or_else(|| self.own_typed(&arg.value, param, expected)) =>
+                        && let Some(member) = self.takes_member(&arg.value) =>
                 {
                     // Close local `Int` roots after an argument whose parameters appear nowhere
                     // else in the call or its return type (rule J).
@@ -2362,29 +2358,10 @@ impl Checker<'_> {
                 Some(param) => self.known_argument(&call, i, &arg.value, param),
             };
             // A call at a place that names two or more decided parameters is closed only (Q28).
-            if let Ok(e) = &checked
+            if let Ok(e) = &mut checked
                 && index.decided_at(i).nth(1).is_some()
             {
-                // Through `dbg`, a wrap and a block's value, the call keeps its own span.
-                let mut at = e;
-                loop {
-                    // The call is closed only, so its held conflict is final.
-                    if let Some(call) = self.table.open_call(at)
-                        && self.report_held(call).is_some()
-                    {
-                        self.table.poison(at.ty);
-                    }
-                    self.table.forget_open(at.span);
-                    at = match &at.kind {
-                        tir::ExprKind::Dbg { operand, .. } | tir::ExprKind::Wrap(operand) => {
-                            operand
-                        }
-                        tir::ExprKind::Block(tir::Block {
-                            value: Some(value), ..
-                        }) => value,
-                        _ => break,
-                    };
-                }
+                self.forget_open_at_closed_place(e);
             }
             call.slots[i] = Some(checked);
         }
@@ -2453,6 +2430,17 @@ impl Checker<'_> {
         // split meets that type in its trial at each later join, and can be a misfit there. So no
         // member is split after that.
         let mut bound_early = false;
+        let mut arg_open_assoc: Vec<Option<Vec<Type>>> = vec![None; args.len()];
+        for i in 0..args.len() {
+            if !placed[i]
+                && sig.params[i].is_some()
+                && joins(i)
+                && let Some(value) = call.slots[i].as_mut()
+            {
+                let is_nested = self.nested_join(&args[i].value);
+                arg_open_assoc[i] = self.open_assoc_leaves(value, is_nested);
+            }
+        }
         for (n, &(t, var)) in join_order.iter().enumerate() {
             let name = sig.declared[t];
             // The join before this one left its `Param` in `with`. Its variable goes back, so that
@@ -2535,35 +2523,61 @@ impl Checker<'_> {
                 let tested = value.as_mut().is_ok_and(|e| !self.holds_conflict(e)) && !joins;
                 if !(split[i] && pending[i].is_empty() && !bound_early)
                     && tested
-                    && !param.has_assoc()
                     && let Some(ty) = type_of(value)
                     && ty != Type::NEVER
                 {
                     for &k in &index.everywhere[i] {
-                        scratch[k] = match with[k].kind() {
-                            TypeKind::Infer(_) | TypeKind::Param(..) if k >= owned || k == t => {
-                                self.table.fresh(Kind::Any, argument)
+                        scratch[k] = if with[k] == NO_BINDING {
+                            self.table.fresh(Kind::Any, argument)
+                        } else {
+                            match with[k].kind() {
+                                TypeKind::Infer(_) | TypeKind::Param(..)
+                                    if k >= owned || k == t =>
+                                {
+                                    self.table.fresh(Kind::Any, argument)
+                                }
+                                _ => with[k],
                             }
-                            _ => with[k],
                         };
                     }
-                    let place = param.subst(&scratch);
+                    let mut place = param.subst(&scratch);
+                    if place.has_assoc() {
+                        let is_nested = self.nested_join(&args[i].value);
+                        place = match value {
+                            Ok(expr) => self.normalize_place_for_expr(place, expr, is_nested),
+                            Err(poisoned) => poisoned.ty.map_or_else(
+                                || self.normalize_open(place).unwrap_or(place),
+                                |ty| self.normalize_place_against(place, ty),
+                            ),
+                        };
+                    }
+                    let masked = match &arg_open_assoc[i] {
+                        Some(leaves) => self.mask_place_for_open_assoc(place, leaves),
+                        None => place,
+                    };
+                    let test_place = if param.has_assoc() {
+                        assoc_open(masked)
+                    } else {
+                        masked
+                    };
                     // A member at a place that names two or more decided parameters is split at
                     // its first join, when it converts there only by unification. Its type then
                     // keeps each part that it unified with the place: a fresh variable of each
                     // parameter that is open, as later joins take it.
-                    let wide = !std::mem::replace(&mut split_tried[i], true)
+                    let wide = !param.has_assoc()
+                        && arg_open_assoc[i].is_none()
+                        && !std::mem::replace(&mut split_tried[i], true)
                         && index.decided_at(i).nth(1).is_some();
                     let mark = self.candidate_snapshot();
                     let steps = match value {
                         Ok(e) if wide && self.table.open_call(e).is_none() => self
-                            .converts_at_top(e, place)
-                            .then(|| self.conversion(e.ty, place).map(|steps| steps.len())),
+                            .converts_at_top(e, test_place)
+                            .then(|| self.conversion(e.ty, test_place).map(|steps| steps.len())),
                         _ => None,
                     };
                     let fits = match steps {
                         Some(steps) => steps.is_some(),
-                        None => self.converts(value, place, false).is_some(),
+                        None => self.converts(value, test_place, false).is_some(),
                     };
                     if steps == Some(Some(0)) {
                         self.keep_candidate(mark);
@@ -2595,8 +2609,14 @@ impl Checker<'_> {
                         // `T` is a hole there: the leaves are checked against what no type of
                         // `T` changes, and the report shows `T` as `_`.
                         with[t] = *HOLE;
-                        let shown_place =
-                            (self.table).default_open(self.table.resolve(param.subst(&with)));
+                        let defaulted = self
+                            .table
+                            .default_open(self.table.resolve(param.subst(&with)));
+                        let shown_place = if defaulted.has_assoc() {
+                            self.normalize_open(defaulted).unwrap_or(defaulted)
+                        } else {
+                            defaulted
+                        };
                         with[t] = param_t;
                         if self.nested_join(&args[i].value)
                             && let Ok(e) = value
@@ -2645,8 +2665,12 @@ impl Checker<'_> {
                     && let Some(ty) = type_of(value)
                     && ty != Type::NEVER
                 {
+                    let masked = match &arg_open_assoc[i] {
+                        Some(leaves) => self.mask_place_for_open_assoc(filled, leaves),
+                        None => filled,
+                    };
                     // An associated type in the place takes the member's part there.
-                    valued.push((assoc_open(filled), ty, argument));
+                    valued.push((assoc_open(masked), ty, argument));
                 }
                 // Each member has its own part at a parameter whose join comes later: a conflict
                 // there belongs to the join of that parameter, not to the join of `T`.
@@ -2658,17 +2682,27 @@ impl Checker<'_> {
                         _ => with[k],
                     };
                 }
-                let place = param.subst(&scratch);
-                let place = if place.has_assoc() {
-                    tied.push(i);
+                let mut place = param.subst(&scratch);
+                let mut needs_tied = place.has_assoc();
+                if place.has_assoc() {
                     let is_nested = self.nested_join(&args[i].value);
-                    let place = match value {
+                    place = match value {
                         Ok(expr) => self.normalize_place_for_expr(place, expr, is_nested),
                         Err(poisoned) => poisoned.ty.map_or_else(
                             || self.normalize_open(place).unwrap_or(place),
                             |ty| self.normalize_place_against(place, ty),
                         ),
                     };
+                }
+                if let Some(leaves) = &arg_open_assoc[i] {
+                    let masked = self.mask_place_for_open_assoc(place, leaves);
+                    if masked != place {
+                        place = masked;
+                        needs_tied = true;
+                    }
+                }
+                let place = if needs_tied {
+                    tied.push(i);
                     assoc_open(place)
                 } else {
                     place
@@ -2757,9 +2791,14 @@ impl Checker<'_> {
                 let mut kept = Vec::new();
                 for misfit in misfit_at {
                     let (at, ty, param, _) = misfit;
-                    let want = self
+                    let defaulted = self
                         .table
                         .default_open(self.table.resolve(param.subst(&with)));
+                    let want = if defaulted.has_assoc() {
+                        self.normalize_open(defaulted).unwrap_or(defaulted)
+                    } else {
+                        defaulted
+                    };
                     if !(self.table.default_open(self.table.resolve(ty))).holds_infer()
                         || self.blamed_part(at, want).is_some()
                     {
@@ -2909,13 +2948,17 @@ impl Checker<'_> {
                     Ok(Type::NEVER) => {
                         quiet.push(t);
                         loud.push(t);
-                        first_never.push(of[0]);
-                        let at = (never_members.iter())
-                            .find(|&&(i, _)| i == of[0])
-                            .map_or(first, |&(_, at)| at);
-                        let ty = self.type_name(Type::NEVER);
-                        let reported = self.error(DiagnosticKind::TypeArgument { ty, at });
-                        failed.get_or_insert(reported);
+                        if first_never.contains(&of[0]) {
+                            failed.get_or_insert_with(|| self.proof(first));
+                        } else {
+                            first_never.push(of[0]);
+                            let at = (never_members.iter())
+                                .find(|&&(i, _)| i == of[0])
+                                .map_or(first, |&(_, at)| at);
+                            let ty = self.type_name(Type::NEVER);
+                            let reported = self.error(DiagnosticKind::TypeArgument { ty, at });
+                            failed.get_or_insert(reported);
+                        }
                     }
                     Ok(ty) => {
                         if !self.unify(var, ty) {
@@ -3261,8 +3304,6 @@ impl Checker<'_> {
                 continue;
             }
             if joins(i) {
-                let closed = self.body.closed_place;
-                self.body.closed_place |= index.decided_at(i).nth(1).is_some();
                 let checked = self.late_argument(
                     &call,
                     i,
@@ -3270,7 +3311,6 @@ impl Checker<'_> {
                     (param, expected),
                     (&mut deferred_tied[i], &mut late_wrapped[i]),
                 );
-                self.body.closed_place = closed;
                 // A poisoned argument decides nothing, and its report is the call's. A parameter
                 // that it leaves open is poisoned, so a later argument there reports only its own
                 // mistakes, as on `main`.
@@ -3851,20 +3891,22 @@ impl Checker<'_> {
         let joined = binder.and_then(|_| self.join_type(members, Some(name), None));
         // A literal gives `T` the type that a blamed argument's place shows, as on `main`.
         let known = joined.or_else(|| self.join_type(members, Some(name), None));
+        let resolve_want = |c: &Self, param: Type, with: &[Type]| {
+            let defaulted = c.table.default_open(c.table.resolve(param.subst(with)));
+            if defaulted.has_assoc() {
+                c.normalize_open(defaulted).unwrap_or(defaulted)
+            } else {
+                defaulted
+            }
+        };
         let mut first = None;
         for &(at, ty, param, origin) in misfits {
             with[t] = var;
-            let open_want = self
-                .table
-                .default_open(self.table.resolve(param.subst(with)));
+            let open_want = resolve_want(self, param, with);
             with[t] = known.unwrap_or(var);
-            let known_want = self
-                .table
-                .default_open(self.table.resolve(param.subst(with)));
+            let known_want = resolve_want(self, param, with);
             with[t] = joined.unwrap_or(var);
-            let want = self
-                .table
-                .default_open(self.table.resolve(param.subst(with)));
+            let want = resolve_want(self, param, with);
             let got = self.shown_against(ty, want);
             // A generic call that gives its one argument's type, as `id(true)`, takes a known
             // place on to that argument: the report is at `true`, with no label, as on `main`.
@@ -4133,11 +4175,11 @@ impl Checker<'_> {
         // infer stays open, and the outer join or later uses give it
         // (`id(first(b.make(true))) == o`). So is a block whose value is one
         // (`id({ b.opt(true) }) == o`). A method call that several methods answer waits for its
-        // context to pick one. A closed place keeps its check.
+        // context to pick one. An informed place keeps its check.
         let value = block_value(e);
         let open_let = expected == Expectation::None && self.open_let_value(call.at);
         let member = (expected == Expectation::Member || open_let)
-            && !self.body.closed_place
+            && !informed
             && !filled.has_assoc()
             && (shaped(value)
                 || matches!(value.kind, ast::ExprKind::MethodCall { .. })
@@ -4855,18 +4897,14 @@ impl Checker<'_> {
     /// A method call with no argument is closed, unless it waits (`Rank::Waits`): then it is a
     /// member, as a call is. A method call that several methods answer is no member: only its
     /// context picks one. A method call that checks its receiver as a place is closed.
-    /// Under `closed`, at a place that names two or more decided parameters (Q28), a method call
-    /// with arguments waits: it meets its parameter type, so that the part that is wrong is
-    /// reported (`h(true, C().m("s", 1))` at `"s"`). So does such a call in an argument that
-    /// waits at such a place, as `h(true, id(c?.m("s", 1)))` (`Body::closed_place`).
-    fn takes_member(&mut self, e: &ast::Expr, closed: bool) -> Option<Expectation> {
-        if let Some(&found) = self.body.members.get(&(e.span, closed)) {
+    fn takes_member(&mut self, e: &ast::Expr) -> Option<Expectation> {
+        if let Some(&found) = self.body.members.get(&e.span) {
             return found;
         }
         #[cfg(test)]
         MEMBER_WALKS.set(MEMBER_WALKS.get() + 1);
-        let found = self.member_walk(e, closed);
-        self.body.members.insert((e.span, closed), found);
+        let found = self.member_walk(e);
+        self.body.members.insert(e.span, found);
         found
     }
 
@@ -4874,19 +4912,17 @@ impl Checker<'_> {
     /// Walks the same join and wrapper forms as
     /// `expr::{wrapped_arg, nested_join, without_value}` and
     /// `join::{settle_at_span_in, value_positions}`.
-    fn member_walk(&mut self, e: &ast::Expr, closed: bool) -> Option<Expectation> {
+    fn member_walk(&mut self, e: &ast::Expr) -> Option<Expectation> {
         use ast::ExprKind as K;
         match &e.kind {
             // An array is a nested join, unless an element waits.
             K::ArrayLit(elements) => (elements.iter())
-                .all(|e| self.takes_member(e, closed).is_some())
+                .all(|e| self.takes_member(e).is_some())
                 .then_some(Expectation::Member),
-            K::ArrayFill { value, .. } => self
-                .takes_member(value, closed)
-                .map(|_| Expectation::Member),
+            K::ArrayFill { value, .. } => self.takes_member(value).map(|_| Expectation::Member),
             K::Call { args, .. } => (args
                 .iter()
-                .all(|arg| self.takes_member(&arg.value, closed).is_some()))
+                .all(|arg| self.takes_member(&arg.value).is_some()))
             .then_some(Expectation::Member),
             K::MethodCall {
                 receiver,
@@ -4897,7 +4933,7 @@ impl Checker<'_> {
                 ..
             } if types.is_empty() && self.generic_variant(receiver, method).is_some() => (args
                 .iter()
-                .all(|arg| self.takes_member(&arg.value, closed).is_some()))
+                .all(|arg| self.takes_member(&arg.value).is_some()))
             .then_some(Expectation::Member),
             // `Option.Some(x)` is `Some(x)`, as `generic_callee` takes it.
             K::MethodCall {
@@ -4914,7 +4950,7 @@ impl Checker<'_> {
             {
                 (args
                     .iter()
-                    .all(|arg| self.takes_member(&arg.value, closed).is_some()))
+                    .all(|arg| self.takes_member(&arg.value).is_some()))
                 .then_some(Expectation::Member)
             }
             // A method call that checks its receiver as a place is not ranked (see `call_shape`):
@@ -4933,13 +4969,11 @@ impl Checker<'_> {
             // One that waits for its own type parameter stays open, as a call does (`b.none()`).
             // So does one whose arguments do. One that several methods answer is no member.
             K::MethodCall { args, types, .. }
-                if (!args.is_empty() || types.is_empty())
-                    && !closed
-                    && !self.picks_by_context(e) =>
+                if (!args.is_empty() || types.is_empty()) && !self.picks_by_context(e) =>
             {
                 (args
                     .iter()
-                    .all(|arg| self.takes_member(&arg.value, closed).is_some()))
+                    .all(|arg| self.takes_member(&arg.value).is_some()))
                 .then_some(Expectation::Member)
             }
             // Ranking checks the statements in the block's scope, where its value is seen, and
@@ -4957,7 +4991,7 @@ impl Checker<'_> {
                 };
                 let scope = std::mem::take(scope);
                 self.body.scopes.push(scope);
-                let found = self.takes_member(value, closed);
+                let found = self.takes_member(value);
                 let scope = (self.body.scopes.pop())
                     .expect("the block's scope should be open while its value is walked");
                 if let Some(Ahead::Block(kept, _)) = &mut self.body.ahead[index].1 {
@@ -4966,10 +5000,9 @@ impl Checker<'_> {
                 found
             }
             // A branch join or a loop is a nested join, and an `if` with no `else` is a `unit`
-            // member, which no optional lifts (E0043). At a place that names two decided
-            // parameters each waits, as a call there is closed (Q28).
+            // member, which no optional lifts (E0043).
             K::If { .. } | K::IfLet { .. } | K::Match { .. } | K::Loop { .. } => {
-                (!closed).then_some(Expectation::Member)
+                Some(Expectation::Member)
             }
             // A comparison or a logic operator is a `bool`, which is a member as `true` is.
             K::Binary {
@@ -4980,71 +5013,111 @@ impl Checker<'_> {
             K::Unary {
                 op: ast::UnaryOp::Neg,
                 operand,
-            } => self
-                .takes_member(operand, closed)
-                .map(|_| Expectation::Member),
+            } => self.takes_member(operand).map(|_| Expectation::Member),
             // An arithmetic operator is a member when its operands are: it converts at its top.
-            K::Binary { lhs, rhs, .. } => (self.takes_member(lhs, closed).is_some()
-                && self.takes_member(rhs, closed).is_some())
+            K::Binary { lhs, rhs, .. } => (self.takes_member(lhs).is_some()
+                && self.takes_member(rhs).is_some())
             .then_some(Expectation::Member),
             // A `??` is a member when its default is: the left side is optional by itself.
-            K::Coalesce { rhs, .. } => self.takes_member(rhs, closed).map(|_| Expectation::Member),
+            K::Coalesce { rhs, .. } => self.takes_member(rhs).map(|_| Expectation::Member),
             K::MethodCall { .. } => None,
             _ => Some(Expectation::Member),
         }
     }
 
-    /// The expectation of a waiting argument `e` at a place of type `param`, when it is a member of
-    /// its join all the same. Under a required optional, the context could decide the
-    /// parameter before the call's own arguments. Its `?` is not in the program. So an argument
-    /// that gives itself a type (`Rank::Concrete`) is a member then, checked with no context: the
-    /// call decides each parameter from its own arguments (Q22). These stay out, and keep their
-    /// reports:
-    /// - a value that is an optional by itself, as a safe call: the context's `?` is its own;
-    /// - a value that never finishes, and an `if` with no `else` (E0043);
-    /// - an array literal with elements at a place that is not `T` or `[T]`, whose elements meet
-    ///   their part (see `late_argument`).
-    fn own_typed(
-        &mut self,
-        e: &ast::Expr,
-        param: Type,
-        expected: Expectation,
-    ) -> Option<Expectation> {
-        let adds = match expected {
-            Expectation::Required(want, _) => matches!(want.kind(), TypeKind::Optional(_)),
-            Expectation::None | Expectation::Poisoned | Expectation::Member => false,
-        };
-        if !adds {
-            return None;
-        }
-        let bare = |ty: Type| matches!(ty.kind(), TypeKind::Param(..));
-        let mut shown = e;
-        while let ast::ExprKind::Call { callee, args, .. } = &shown.kind
-            && callee.name.as_str() == "dbg"
-            && let [arg] = args.as_slice()
+    /// Closes open inner calls along the direct non-array spine of an argument at a place that
+    /// names two or more decided parameters (ADR 0052 Q28).
+    fn forget_open_at_closed_place(&mut self, e: &mut tir::Expr) {
+        #[cfg(test)]
+        FORGET_OPEN_STEPS.set(FORGET_OPEN_STEPS.get() + 1);
+        if let Some(call) = self.table.open_call(e)
+            && self.report_held(call).is_some()
         {
-            shown = &arg.value;
+            self.table.poison(e.ty);
         }
-        let elements = matches!(&shown.kind, ast::ExprKind::ArrayLit(elements) if !elements.is_empty())
-            && !bare(param)
-            && !matches!(param.kind(), TypeKind::Array(inner) if bare(inner));
-        let no_else = matches!(
-            &e.kind,
-            ast::ExprKind::If {
-                else_block: None,
-                ..
-            } | ast::ExprKind::IfLet {
-                else_block: None,
+        self.table.forget_open(e.span);
+        crate::conformance::ensure_stack(|| match &mut e.kind {
+            tir::ExprKind::Dbg { operand, .. } | tir::ExprKind::Wrap(operand) => {
+                self.forget_open_at_closed_place(operand);
+            }
+            tir::ExprKind::Block(tir::Block {
+                value: Some(value), ..
+            }) => {
+                self.forget_open_at_closed_place(value);
+            }
+            tir::ExprKind::If {
+                then_block,
+                else_block,
                 ..
             }
-        );
-        let ranked = self.rank_value(e, &mut true);
-        (ranked.rank == Rank::Concrete
-            && !ranked.optional
-            && !ranked.never
-            && !elements
-            && !no_else)
-            .then_some(Expectation::None)
+            | tir::ExprKind::IfSome {
+                then_block,
+                else_block,
+                ..
+            } => {
+                if let Some(value) = then_block.value.as_deref_mut() {
+                    self.forget_open_at_closed_place(value);
+                }
+                if let Some(value) = else_block.as_mut().and_then(|b| b.value.as_deref_mut()) {
+                    self.forget_open_at_closed_place(value);
+                }
+            }
+            tir::ExprKind::Match { arms, .. } => {
+                for arm in arms {
+                    if let Some(value) = arm.body.value.as_deref_mut() {
+                        self.forget_open_at_closed_place(value);
+                    }
+                }
+            }
+            tir::ExprKind::Loop { body, crossed } => {
+                super::join::loop_break_values(body, *crossed, &mut |val| {
+                    self.forget_open_at_closed_place(val);
+                });
+            }
+            tir::ExprKind::Block(tir::Block { value: None, .. })
+            | tir::ExprKind::ArrayLit(_)
+            | tir::ExprKind::ArrayFill { .. }
+            | tir::ExprKind::Int(_)
+            | tir::ExprKind::Float(_)
+            | tir::ExprKind::Bool(_)
+            | tir::ExprKind::Char(_)
+            | tir::ExprKind::Str(_)
+            | tir::ExprKind::None
+            | tir::ExprKind::Unit
+            | tir::ExprKind::Local(_)
+            | tir::ExprKind::Call { .. }
+            | tir::ExprKind::InterfaceCall { .. }
+            | tir::ExprKind::New { .. }
+            | tir::ExprKind::Variant { .. }
+            | tir::ExprKind::Field { .. }
+            | tir::ExprKind::Struct { .. }
+            | tir::ExprKind::StructField { .. }
+            | tir::ExprKind::ToAny(_)
+            | tir::ExprKind::DynCall { .. }
+            | tir::ExprKind::Convert(_)
+            | tir::ExprKind::Print { .. }
+            | tir::ExprKind::Panic(_)
+            | tir::ExprKind::ReadLine
+            | tir::ExprKind::Index { .. }
+            | tir::ExprKind::Slice { .. }
+            | tir::ExprKind::Len(_)
+            | tir::ExprKind::Chars(_)
+            | tir::ExprKind::Bytes(_)
+            | tir::ExprKind::Words(_)
+            | tir::ExprKind::FromChars(_)
+            | tir::ExprKind::Math { .. }
+            | tir::ExprKind::Unary { .. }
+            | tir::ExprKind::Binary { .. }
+            | tir::ExprKind::Interpolate { .. }
+            | tir::ExprKind::Concat { .. }
+            | tir::ExprKind::Compare { .. }
+            | tir::ExprKind::Equal { .. }
+            | tir::ExprKind::Is { .. }
+            | tir::ExprKind::Break { .. }
+            | tir::ExprKind::Continue { .. }
+            | tir::ExprKind::Return(_)
+            | tir::ExprKind::MutCall { .. } => {}
+        });
     }
 
     /// Whether an argument of `call` that is still to check can make an optional by itself, or

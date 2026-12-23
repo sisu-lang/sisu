@@ -3,33 +3,33 @@
 // THEN every call infers its type arguments and prints the expected values
 struct Two<A, B> {
     a: A
-    b: B
+    _b: B
 }
 
 struct P<A, B> {
     a: A
-    b: B
+    _b: B
 }
 
 struct C {
     fn k(self, a: i64) -> P<i64, i64> {
-        P(a: a, b: a)
+        P(a: a, _b: a)
     }
 
     fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> {
-        P(a: a, b: b)
+        P(a: a, _b: b)
     }
 
     fn g<T>(self, x: T, y: i64) -> P<T, i64> {
-        P(a: x, b: y)
+        P(a: x, _b: y)
     }
 
     fn k8(self) -> P<u8, i64> {
-        P(a: 1, b: 2)
+        P(a: 1, _b: 2)
     }
 
     fn k8_arg(self, _n: i64) -> P<u8, i64> {
-        P(a: 1, b: 2)
+        P(a: 1, _b: 2)
     }
 }
 
@@ -55,16 +55,16 @@ fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A {
 
 fn main() {
     let c = [1].len() == 1
-    let plain = fk([Two(a: 1, b: 1)], None, 1)
-    let joined = fk([if c { Two(a: 10, b: 1) } else { Two(a: 20, b: 2) }], None, 1)
+    let plain = fk([Two(a: 1, _b: 1)], None, 1)
+    let joined = fk([if c { Two(a: 10, _b: 1) } else { Two(a: 20, _b: 2) }], None, 1)
     let matched = fk([match c {
-        true => Two(a: 11, b: 1)
-        false => Two(a: 21, b: 2)
+        true => Two(a: 11, _b: 1)
+        false => Two(a: 21, _b: 2)
     }], None, 1)
     let looped = fk([loop {
-        break Two(a: 12, b: 1)
+        break Two(a: 12, _b: 1)
     }], None, 1)
-    let filled = fk([if c { Two(a: 13, b: 1) } else { Two(a: 23, b: 2) }; 2], None, 1)
+    let filled = fk([if c { Two(a: 13, _b: 1) } else { Two(a: 23, _b: 2) }; 2], None, 1)
     print(plain ?? 0) // 1
     print(joined ?? 0) // 10
     print(matched ?? 0) // 11

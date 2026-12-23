@@ -3,8 +3,8 @@
 
 use super::parity::parity_found;
 use super::*;
-use crate::check::generic::OPEN_WAIT_STEPS;
-use crate::check::infer::DROP_HELD_STEPS;
+use crate::check::generic::{FORGET_OPEN_STEPS, OPEN_WAIT_STEPS};
+use crate::check::infer::{DROP_HELD_STEPS, MASK_PLACE_ASSOC_STEPS};
 use crate::check::join::{PUT_BACK_STEPS, VALUE_STEPS};
 use crate::mir::tests::assert_near_linear_at;
 
@@ -4342,27 +4342,27 @@ const PART_ROWS: &[PartialRow<'static>] = {
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let d: D? = D()\nh(true, d?.m2(\"s\"))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let d: D? = D()\nh(true, id(d?.m2(\"s\")))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: [Two<U, V>?]) {}\n",
             "let d: D? = D()\nh(true, [d?.m2(\"s\")])",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>??) {}\n",
             "let d: D? = D()\nh(true, Some(d?.m2(\"s\")))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn hn<U, V>(a: U, b: Two<Two<U, V>?, i64>) {}\n",
             "let d: D? = D()\nhn(true, Two.P(d?.m2(\"s\"), 2))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "hn(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
@@ -4427,7 +4427,7 @@ const PART_ROWS: &[PartialRow<'static>] = {
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
             "h(true, C().m(\"s\", 1))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>?) {}\n",
@@ -4462,7 +4462,7 @@ const PART_ROWS: &[PartialRow<'static>] = {
         (
             "fn h<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let c: C? = C()\nh(true, c?.m(\"s\", 1))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>??) {}\n",
@@ -4562,27 +4562,27 @@ const PART_ROWS: &[PartialRow<'static>] = {
         (
             "fn hn<U, V>(a: U, b: Two<Two<U, V>?, i64>) {}\n",
             "let c: C? = C()\nhn(true, Two.P(c?.m(\"s\", 1), 2))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "hn(")],
         ),
         (
             "fn h3<U, V>(a: U, b: V, c: Two<U, V>?) {}\n",
             "let c: C? = C()\nh3(true, 1, c?.m(\"s\", None))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h3(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>??) {}\n",
             "let c: C? = C()\nh(true, Some(c?.m(\"s\", 1)))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: [Two<U, V>?]) {}\n",
             "let c: C? = C()\nh(true, [c?.m(\"s\", 1)])",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let c: C? = C()\nh(true, id(c?.m(\"s\", 1)))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
@@ -4769,17 +4769,16 @@ const WHOLE_ROWS: &[PartialRow<'static>] = {
             "h(true, Two.P(\"s\", 1))",
             &[(Mismatch, "Two.P(")],
         ),
-        // At a place that names two decided parameters, the `if` waits (Q28). Its branches do
-        // not join, so E0032 is at its head (ADR 0052).
+        // The `if` enters the early join (ADR 0052), so E0032 is at the call head.
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
             "h(true, if true { Two.P(\"s\", 1) } else { Two.P(true, 2) })",
-            &[(Mismatch, "if true")],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
             "h(true, G<string>().pair(\"s\", 1))",
-            &[(Mismatch, "G<")],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: [Two<U, V>]?) {}\n",
@@ -4804,12 +4803,12 @@ const WHOLE_ROWS: &[PartialRow<'static>] = {
         (
             "fn h<U, V>(a: U, b: Two<Pair<U, V>, i64>) {}\n",
             "let x: Box<bool, i64> = Box(a: true, b: 2)\nh(true, G<Box<bool, i64>>().pair(x, \"s\"))",
-            &[(Mismatch, "G<Box")],
+            &[(Mismatch, "\"s\"")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<Other<U, V>, i64>) {}\n",
             "let x: Two<bool, i64> = Two.P(true, 2)\nh(true, G<Two<bool, i64>>().pair(x, \"s\"))",
-            &[(Mismatch, "G<Two")],
+            &[(Mismatch, "\"s\"")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
@@ -4824,22 +4823,22 @@ const WHOLE_ROWS: &[PartialRow<'static>] = {
         (
             "fn hn<U, V>(a: U, b: Two<Two<U, V>, i64>) {}\n",
             "let c: C? = C()\nhn(true, Two.P(c?.m(\"s\", 1), 2))",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "Two.P(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let c: C? = C()\nh(true, Some(c?.m(\"s\", 1)))",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "Some(")],
         ),
         (
             "fn h<U, V>(a: U, b: [Two<U, V>]) {}\n",
             "let c: C? = C()\nh(true, [c?.m(\"s\", 1)])",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "c?.m(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
             "let c: C? = C()\nh(true, id(c?.m(\"s\", 1)))",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "id(")],
         ),
         (
             "fn h<U, V>(a: U, b: [Two<U, V>]) {}\n",
@@ -4894,7 +4893,7 @@ const INFER_ROWS: &[PartialRow<'static>] = {
         (
             "fn h3<U, V>(a: U, b: V, c: Two<U, V>?) {}\n",
             "let c: C? = C()\nh3(true, 1, c?.m(true, None))",
-            &[(Mismatch, "None")],
+            &[],
         ),
     ]
 };
@@ -4913,17 +4912,17 @@ const SAFE_ROWS: &[PartialRow<'static>] = {
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>) {}\n",
             "let d: D? = D()\nh(true, id(d?.m2(\"s\")))",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "id(")],
         ),
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: [Two<U, V>]) {}\n",
             "let d: D? = D()\nh(true, [d?.m2(\"s\")])",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "d?.m2(")],
         ),
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn hn<U, V>(a: U, b: Two<Two<U, V>, i64>) {}\n",
             "let d: D? = D()\nhn(true, Two.P(d?.m2(\"s\"), 2))",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "Two.P(")],
         ),
         (
             "fn h3<U, V>(a: U, b: V, c: Two<U, V>) {}\n",
@@ -4943,7 +4942,7 @@ fn a_safe_call_that_waits_for_a_plain_context_should_get_no_context() {
 
 /// The rows of `a_waiting_call_for_a_bare_type_parameter_should_report_its_own_parameter`.
 const BARE_ROWS: &[PartialRow<'static>] = {
-    use Code::{CannotInfer, Mismatch};
+    use Code::Mismatch;
     &[
         (
             "fn k2<A>() -> Two<string, A> { panic(\"e\") }\nfn ho<U, V>(a: U, b: Two<U, V>?) {}\n",
@@ -4968,12 +4967,12 @@ const BARE_ROWS: &[PartialRow<'static>] = {
         (
             "class K { fn k4<A>(self) -> Two<string, A> { panic(\"e\") } }\nfn ho<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let kk: K? = K()\nho(true, id(kk?.k4()))",
-            &[(CannotInfer, "k4(")],
+            &[(Mismatch, "ho(")],
         ),
         (
             "class K { fn k4<A>(self) -> Two<string, A> { panic(\"e\") } }\nfn hno<U, V>(a: U, b: Two<Two<U, V>?, i64>) {}\n",
             "let kk: K? = K()\nhno(true, Two.P(kk?.k4(), 2))",
-            &[(CannotInfer, "k4(")],
+            &[(Mismatch, "hno(")],
         ),
     ]
 };
@@ -9550,10 +9549,7 @@ fn a_safe_call_against_a_known_context_should_report_the_mismatch() {
                fn h<U, V>(a: U, b: Two<U, V>?) {}\n\
                fn f<T>(r: Two<T, string>) {}\n\
                fn main() {\n    let d: D? = D()\n    h(true, d?.m2(\"s\"))\n    f(d?.make())\n}";
-    codes(
-        src,
-        &[(Code::Mismatch, (12, 19)), (Code::Mismatch, (13, 7))],
-    );
+    codes(src, &[(Code::Mismatch, (12, 5)), (Code::Mismatch, (13, 7))]);
 }
 
 /// GIVEN a generic call whose parameter or result type is not found, or whose other type
@@ -9601,9 +9597,9 @@ const WAITING_SAFE_DECLS: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
 fn a_waiting_call_inside_a_member_should_take_the_decided_part_of_the_context() {
     with_prelude();
     for (call, at) in [
-        ("h(true, id(d?.m2(\"s\")))", 22),
-        ("ha(true, [d?.m2(\"s\")])", 21),
-        ("hs(true, Some(d?.m2(\"s\")))", 25),
+        ("h(true, id(d?.m2(\"s\")))", 5),
+        ("ha(true, [d?.m2(\"s\")])", 5),
+        ("hs(true, Some(d?.m2(\"s\")))", 5),
     ] {
         let src =
             format!("{WAITING_SAFE_DECLS}fn main() {{\n    let d: D? = D(n: 1)\n    {call}\n}}");
@@ -10385,7 +10381,7 @@ fn failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter()
             ),
             (
                 "hw(Result<i64, bool>.Ok(missing), \"s\")",
-                &[(e32, "Result"), (e33, "missing")],
+                &[(e32, "hw"), (e33, "missing")],
             ),
             (
                 "Box2(a: 1, b: true).swap(Result<i64, bool>.Ok(missing))",
@@ -10721,12 +10717,12 @@ fn a_method_call_in_a_closed_inner_call_should_report_its_wrong_argument() {
         (
             "a method call",
             "hn(true, Two.P(C().m(\"s\", 1), 2))",
-            "\"s\"",
+            "hn(",
         ),
         (
             "an if of method calls",
             "hn(true, Two.P(if true { C().m(\"s\", 1) } else { C().m(\"t\", 2) }, 2))",
-            "if true",
+            "hn(",
         ),
     ] {
         let src = format!("{TYPES}fn main() {{\n    {call}\n}}");
@@ -13179,7 +13175,7 @@ fn tied_assoc_arg_controls_should_stay_unchanged() {
 
 #[test]
 fn late_assoc_arg_controls_should_stay_unchanged() {
-    let payload_src = "interface Has { type Item }\n\
+    let early_if_src = "interface Has { type Item }\n\
          struct A: Has { type Item = string }\n\
          struct Two<X, Y> { a: X; b: Y }\n\
          fn take<T: Has, V, W>(_a: T?, _t: Two<V, Two<W, T.Item>>?) {}\n\
@@ -13188,10 +13184,10 @@ fn late_assoc_arg_controls_should_stay_unchanged() {
              take(a, if true { Two(a: true, b: Two(a: 1, b: \"ok\")) } else { Two(a: false, b: Two(a: 2, b: \"no\")) })\n\
              let _k: A? = a\n\
          }\n";
-    let (program, ds) = checked(payload_src);
+    let (program, ds) = checked(early_if_src);
     assert!(
         ds.is_empty(),
-        "row `late_opt_payload_valid, unchanged`: unexpected {ds:?}"
+        "row `early_if_opt_payload_valid`: unexpected {ds:?}"
     );
     let program = program.expect("clean check should produce TIR");
     let main = program
@@ -13212,10 +13208,63 @@ fn late_assoc_arg_controls_should_stay_unchanged() {
             Some(arg)
                 if matches!(
                     &arg.kind,
-                    tir::ExprKind::Wrap(inner) if matches!(inner.kind, tir::ExprKind::If { .. })
+                    tir::ExprKind::If {
+                        then_block,
+                        else_block: Some(else_block),
+                        ..
+                    } if matches!(
+                        then_block.value.as_deref().map(|e| &e.kind),
+                        Some(tir::ExprKind::Wrap(_))
+                    ) && matches!(
+                        else_block.value.as_deref().map(|e| &e.kind),
+                        Some(tir::ExprKind::Wrap(_))
+                    )
                 )
         ),
-        "row `late_opt_payload_valid, unchanged`: wanted Wrap(If), found {:?}",
+        "row `early_if_opt_payload_valid`: wanted If {{ Wrap, Wrap }}, found {:?}",
+        call_arg.map(|e| &e.kind)
+    );
+
+    let late_pick_src = "interface Has { type Item }\n\
+         struct A: Has { type Item = string }\n\
+         struct Two<X, Y> { a: X; b: Y }\n\
+         interface PickI { fn pick(self) -> i64 }\n\
+         interface PickS { fn pick(self) -> string }\n\
+         struct Picker {}\n\
+         extend Picker: PickI { fn pick(self) -> i64 { 1 } }\n\
+         extend Picker: PickS { fn pick(self) -> string { \"no\" } }\n\
+         fn make_two(n: i64) -> Two<bool, Two<i64, string>> { Two(a: true, b: Two(a: n, b: \"ok\")) }\n\
+         fn take<T: Has, V, W>(_a: T?, _t: Two<V, Two<W, T.Item>>?) {}\n\
+         fn main() {\n\
+             let a = None\n\
+             let p = Picker()\n\
+             take(a, make_two(p.pick()))\n\
+             let _k: A? = a\n\
+         }\n";
+    let (program, ds) = checked(late_pick_src);
+    assert!(
+        ds.is_empty(),
+        "row `late_opt_payload_valid, unchanged`: unexpected {ds:?}"
+    );
+    let program = program.expect("clean check should produce TIR");
+    let main = program
+        .functions
+        .iter()
+        .find(|f| f.name == "main")
+        .expect("main function should exist");
+    let call_arg = main.body.stmts.iter().find_map(|stmt| match stmt {
+        tir::Stmt::Expr(expr) => match &expr.kind {
+            tir::ExprKind::Call { args, .. } => args.get(1),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert!(
+        matches!(
+            call_arg,
+            Some(arg) if matches!(&arg.kind, tir::ExprKind::Wrap(_))
+        ),
+        "row `late_opt_payload_valid, unchanged`: wanted Wrap(...), found {:?}",
         call_arg.map(|e| &e.kind)
     );
 }
@@ -14613,7 +14662,7 @@ fn paired_place_normalization_controls_should_stay_unchanged() {
             vec![],
         ),
         (
-            "paired_place_constructor_mismatch_clean, unchanged",
+            "paired_place_constructor_mismatch_clean",
             "interface Has { type Item }\n\
              struct A: Has { type Item = i64? }\n\
              struct B: Has { type Item = string }\n\
@@ -14625,7 +14674,7 @@ fn paired_place_normalization_controls_should_stay_unchanged() {
                  take(A(), Two(a: get_item(b), b: 1))\n\
                  let _k: B? = b\n\
              }\n",
-            vec![(Code::Mismatch, (9, 1))],
+            vec![(Code::Mismatch, (9, 11))],
         ),
     ] {
         let (program, ds) = checked(src);
@@ -14959,17 +15008,20 @@ fn openable_should_skip_mut_held_and_late_wrapped_dependents() {
              extend A: Has<i64?> { type Item = i64 }\n\
              struct Box<U> { _v: U }\n\
              struct Two<X, Y> { _x: X; _y: Y }\n\
-             struct S {\n\
-                 fn mk(self, _n: i64) -> Two<bool, Two<i64, i64>> { Two(_x: true, _y: Two(_x: 1, _y: 2)) }\n\
-             }\n\
+             interface PickI { fn mk(self) -> i64 }\n\
+             interface PickS { fn mk(self) -> string }\n\
+             struct S {}\n\
+             extend S: PickI { fn mk(self) -> i64 { 1 } }\n\
+             extend S: PickS { fn mk(self) -> string { \"no\" } }\n\
+             fn make_two(n: i64) -> Two<bool, Two<i64, i64>> { Two(_x: true, _y: Two(_x: n, _y: 2)) }\n\
              fn make<T: Has<U>, U, V, W>(_a: T, u: U, _w: Two<V, Two<W, T.Item>>?) -> Box<U> { Box(_v: u) }\n\
              fn main() {\n\
                  let s = S()\n\
                  let x: i64 = 1\n\
                  let b: Box<i64?> = Box(_v: None)\n\
-                 let _xs = [make(A(), x, if true { s.mk(1) } else { s.mk(2) }), b]\n\
+                 let _xs = [make(A(), x, make_two(s.mk())), b]\n\
              }\n",
-            vec![(Code::Mismatch, (14, 11))],
+            vec![(Code::Mismatch, (17, 11))],
         ),
     ] {
         let (program, ds) = checked(src);
@@ -18807,4 +18859,112 @@ fn h2<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
     .map(|(name, body, wanted)| (name, format!("{DECLS}fn main() {{\n{body}\n}}\n"), wanted))
     .collect();
     error_rows(&rows);
+}
+
+#[test]
+fn mask_place_for_open_assoc_should_scale_linearly_on_shared_dag() {
+    let steps = |n: usize| {
+        let aliases: Vec<String> = (1..=n)
+            .map(|i| format!("type D{i}<T> = P<D{}<T>, D{}<T>>", i - 1, i - 1))
+            .collect();
+        let lets: Vec<String> = (1..=n)
+            .map(|i| format!("    let v{i} = P(_a: v{}, _b: v{})", i - 1, i - 1))
+            .collect();
+        let src = format!(
+            "interface Has {{ type Item }}\n\
+             struct BStr: Has {{ type Item = string }}\n\
+             struct P<A, B> {{ _a: A; _b: B }}\n\
+             type D0<T> = P<T, string?>\n\
+             {}\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? {{ None }}\n\
+             fn take<T>(_x: D{n}<T>) {{}}\n\
+             fn main() {{\n\
+                 let b = None\n\
+                 let v0 = P(_a: true, _b: get_item(b))\n\
+             {}\n\
+                 take(v{n})\n\
+                 let _k: BStr? = b\n\
+             }}\n",
+            aliases.join("\n"),
+            lets.join("\n"),
+        );
+        MASK_PLACE_ASSOC_STEPS.set(0);
+        clean(&src);
+        MASK_PLACE_ASSOC_STEPS.get()
+    };
+    assert!(
+        steps(2) > 0,
+        "MASK_PLACE_ASSOC_STEPS should count shared DAG masking walks"
+    );
+    // Base 8 checks n = 8, 16, 24, 64, 128, exposing exponential unmemoized DAG walks cleanly.
+    assert_near_linear_at(8, steps);
+}
+
+#[test]
+fn mask_place_for_open_assoc_should_scale_linearly_on_wide_nested_join() {
+    let steps = |n: usize| {
+        let tparams: Vec<String> = (0..n).map(|i| format!("T{i}")).collect();
+        let params: Vec<String> = (0..n)
+            .map(|i| format!("_a{i}: [Two<T{i}, string?>]"))
+            .collect();
+        let args: Vec<String> = (0..n)
+            .map(|_| "[Two(_a: true, _b: get_item(b)), Two(_a: false, _b: None)]".to_string())
+            .collect();
+        let src = format!(
+            "interface Has {{ type Item }}\n\
+             struct BStr: Has {{ type Item = string }}\n\
+             struct Two<X, Y> {{ _a: X; _b: Y }}\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? {{ None }}\n\
+             fn take<{}>({}) {{}}\n\
+             fn main() {{\n\
+                 let b = None\n\
+                 take({})\n\
+                 let _k: BStr? = b\n\
+             }}\n",
+            tparams.join(", "),
+            params.join(", "),
+            args.join(", "),
+        );
+        MASK_PLACE_ASSOC_STEPS.set(0);
+        clean(&src);
+        MASK_PLACE_ASSOC_STEPS.get()
+    };
+    assert!(
+        steps(4) > 0,
+        "MASK_PLACE_ASSOC_STEPS should count wide nested-join masking walks"
+    );
+    assert_near_linear_at(8, steps);
+}
+
+#[test]
+fn forget_open_at_closed_place_should_scale_linearly_on_nested_loops() {
+    let steps = |n: usize| {
+        let mut expr = "dup(1)".to_string();
+        for _ in 0..n {
+            expr = format!("loop {{ break {expr} }}");
+        }
+        let src = format!(
+            "struct Two<A, B> {{ a: A; b: B }}\n\
+             fn dup<X>(x: X) -> Two<X, X> {{ Two(a: x, b: x) }}\n\
+             fn fd<T, U>(_x: Two<T, U>, y: T, _z: U) -> T {{ y }}\n\
+             fn main() {{\n\
+                 let m: i64? = None\n\
+                 let _x = fd({expr}, m, 2)\n\
+             }}\n"
+        );
+        FORGET_OPEN_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert_eq!(
+            errors(&src, &ds),
+            vec![(Code::Mismatch, (6, 10))],
+            "nested loop depth {n} should stay closed at fd"
+        );
+        FORGET_OPEN_STEPS.get()
+    };
+    assert!(
+        steps(4) > 0,
+        "FORGET_OPEN_STEPS should count nested loop spine walks"
+    );
+    // Base 4 checks n = 4, 8, 12, 32, 64, well below the parser nesting limit.
+    assert_near_linear_at(4, steps);
 }

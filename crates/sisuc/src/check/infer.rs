@@ -69,6 +69,8 @@ thread_local! {
     pub(super) static ASSOC_OPEN_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The recursive calls made by `normalize_place_against_all`, memo hits included.
     pub(super) static NORMALIZE_PLACE_ALL_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The recursive calls made by `mask_place_for_open_assoc_memo`, memo hits included.
+    pub(super) static MASK_PLACE_ASSOC_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The type nodes visited by deferred `Assoc` watch scans.
     pub(super) static DEFERRED_ASSOC_SCAN_NODES: Cell<usize> = const { Cell::new(0) };
     /// The walk entries made by `open_open_assocs_in`, memo hits included.
@@ -6121,6 +6123,168 @@ impl Checker<'_> {
             | TypeKind::Never
             | TypeKind::Param(..)
             | TypeKind::Infer(_) => place,
+        });
+        memo.insert(key, out);
+        out
+    }
+
+    /// Returns the resolved leaf types of an early join argument when at least one leaf holds an
+    /// open associated type that must defer through `tied`.
+    pub(super) fn open_assoc_leaves(
+        &self,
+        value: &mut Checked,
+        is_nested: bool,
+    ) -> Option<Vec<Type>> {
+        match value {
+            Ok(expr) if is_nested => {
+                let mut leaves = Vec::new();
+                let mut seen = FxHashSet::default();
+                self.collect_nested_leaf_types(expr, &mut leaves, &mut seen);
+                leaves
+                    .iter()
+                    .any(|&ty| super::assoc::open_assoc_to_watch(&self.table, ty).is_some())
+                    .then_some(leaves)
+            }
+            Ok(expr) => {
+                let resolved = self.table.resolve(expr.ty);
+                if !resolved.has_assoc() {
+                    return None;
+                }
+                super::assoc::open_assoc_to_watch(&self.table, resolved)
+                    .is_some()
+                    .then(|| vec![resolved])
+            }
+            Err(poisoned) => {
+                let ty = self.table.resolve(poisoned.ty?);
+                if !ty.has_assoc() {
+                    return None;
+                }
+                super::assoc::open_assoc_to_watch(&self.table, ty)
+                    .is_some()
+                    .then(|| vec![ty])
+            }
+        }
+    }
+
+    /// Replaces concrete subterms of `place` that align with an open associated type in `tys`
+    /// with `Type::assoc_wild()`. Early joins then defer that slot through `tied` without erasing
+    /// type parameters or inference variables.
+    pub(super) fn mask_place_for_open_assoc(&self, place: Type, tys: &[Type]) -> Type {
+        if tys.is_empty() {
+            return place;
+        }
+        self.mask_place_for_open_assoc_memo(place, tys, &mut FxHashMap::default())
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive TypeKind match without a wildcard arm"
+    )]
+    fn mask_place_for_open_assoc_memo(
+        &self,
+        place: Type,
+        tys: &[Type],
+        memo: &mut FxHashMap<(Type, Box<[Type]>), Type>,
+    ) -> Type {
+        #[cfg(test)]
+        MASK_PLACE_ASSOC_STEPS.set(MASK_PLACE_ASSOC_STEPS.get() + 1);
+        if tys.is_empty() {
+            return place;
+        }
+        let mut resolved = Vec::with_capacity(tys.len());
+        let mut seen = FxHashSet::default();
+        let mut any_open_assoc = false;
+        let mut direct_open_assoc = false;
+        for &ty in tys {
+            let r = self.table.resolve(ty);
+            if seen.insert(r) {
+                if r.has_assoc() && r.holds_infer() {
+                    any_open_assoc = true;
+                    if matches!(r.kind(), TypeKind::Assoc(..))
+                        && super::assoc::open_assoc_to_watch(&self.table, r).is_some()
+                    {
+                        direct_open_assoc = true;
+                    }
+                }
+                resolved.push(r);
+            }
+        }
+        if !any_open_assoc {
+            return place;
+        }
+        if direct_open_assoc && !place.has_param() && !place.holds_infer() && !place.has_assoc() {
+            return Type::assoc_wild();
+        }
+        let key = (place, resolved.into_boxed_slice());
+        if let Some(&cached) = memo.get(&key) {
+            return cached;
+        }
+        let out = ensure_stack(|| match place.kind() {
+            TypeKind::Optional(p) => {
+                let inner_tys: Vec<Type> = key
+                    .1
+                    .iter()
+                    .map(|&ty| {
+                        if let TypeKind::Optional(inner) = ty.kind() {
+                            inner
+                        } else {
+                            ty
+                        }
+                    })
+                    .collect();
+                Type::optional(self.mask_place_for_open_assoc_memo(p, &inner_tys, memo))
+            }
+            TypeKind::Array(p) => {
+                let mut elem_tys = Vec::new();
+                for &ty in &key.1 {
+                    if let TypeKind::Array(t) = ty.kind() {
+                        elem_tys.push(t);
+                    }
+                }
+                if elem_tys.is_empty() {
+                    place
+                } else {
+                    Type::array(self.mask_place_for_open_assoc_memo(p, &elem_tys, memo))
+                }
+            }
+            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..) => {
+                let (p_head, p_args) = nominal_of(place);
+                let arity = p_args.get().len();
+                let mut per_arg: Vec<Vec<Type>> = vec![Vec::new(); arity];
+                let mut matched = false;
+                for &ty in &key.1 {
+                    if let Some((t_head, t_args)) = nominal(ty)
+                        && t_head == p_head
+                        && t_args.get().len() == arity
+                    {
+                        matched = true;
+                        for (slot, &arg) in per_arg.iter_mut().zip(t_args.get()) {
+                            slot.push(arg);
+                        }
+                    }
+                }
+                if !matched {
+                    return place;
+                }
+                let mapped: Vec<Type> = p_args
+                    .get()
+                    .iter()
+                    .zip(&per_arg)
+                    .map(|(&p, arg_tys)| self.mask_place_for_open_assoc_memo(p, arg_tys, memo))
+                    .collect();
+                intern_nominal(p_head, TypeArgs::intern(&mapped))
+            }
+            TypeKind::I64
+            | TypeKind::U8
+            | TypeKind::F64
+            | TypeKind::Bool
+            | TypeKind::Char
+            | TypeKind::String
+            | TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Param(..)
+            | TypeKind::Infer(_)
+            | TypeKind::Assoc(..) => place,
         });
         memo.insert(key, out);
         out

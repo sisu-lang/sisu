@@ -1,6 +1,6 @@
 // A block that ends in a `let` is a `unit` value. `id({ let y = 2 }) == 1` compares a `unit`
 // with an `i64`: E0043 at the call. `{ let z = 3 } == id(1)` is the same mistake, with the block
-// as the operand. An `if` whose branches never finish has no value: E0043 at `P<A, B>` of `h`.
+// as the operand. An `if` whose branches never finish has type `never`: E0138 at `P<A, B>` of `h`.
 struct P<A, B> {
     a: A
     b: B

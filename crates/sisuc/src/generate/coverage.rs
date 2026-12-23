@@ -7810,38 +7810,36 @@ fn main() { print(scored(Scorer(), Out(k: 7))) }",
             &[],
         ),
         (
-            "Some wraps a generic method call at a parameter that names two type parameters",
-            r"struct Val<A, B> { a: A; _b: B }
-struct Sw { fn val<A, B>(self, a: A, b: B) -> Val<A, B> { Val(a: a, _b: b) } }
-fn some_opt<A, B>(p: Val<A, B>?) -> A? {
-    if let Some(q) = p {
-        Some(q.a)
-    } else {
-        None
-    }
-}
+            "Some wraps a method call that picks by context",
+            r"interface GapGetI { fn get(self, n: i64) -> i64 }
+interface GapGetB { fn get(self, n: i64) -> bool }
+struct GapGet {}
+extend GapGet: GapGetI { fn get(self, n: i64) -> i64 { n } }
+extend GapGet: GapGetB { fn get(self, n: i64) -> bool { n > 0 } }
+fn id<T>(x: T) -> T { x }
 fn main() {
-    let x: u8? = some_opt(Some(Sw().val(5, true)))
-    print(x ?? 0)
+    let x: i64?? = id(Some(GapGet().get(1)))
+    let b: bool = GapGet().get(1)
+    print(x == None)
+    print(b)
 }",
-            &["Makes::some", "own_params"],
+            &["Makes::some"],
         ),
         (
-            "Option.Some wraps a generic method call at a parameter that names two type parameters",
-            r"struct Val<A, B> { a: A; _b: B }
-struct Sw { fn val<A, B>(self, a: A, b: B) -> Val<A, B> { Val(a: a, _b: b) } }
-fn some_opt<A, B>(p: Val<A, B>?) -> A? {
-    if let Some(q) = p {
-        Some(q.a)
-    } else {
-        None
-    }
-}
+            "Option.Some wraps a method call that picks by context",
+            r"interface GapGetI { fn get(self, n: i64) -> i64 }
+interface GapGetB { fn get(self, n: i64) -> bool }
+struct GapGet {}
+extend GapGet: GapGetI { fn get(self, n: i64) -> i64 { n } }
+extend GapGet: GapGetB { fn get(self, n: i64) -> bool { n > 0 } }
+fn id<T>(x: T) -> T { x }
 fn main() {
-    let x: u8? = some_opt(Option.Some(Sw().val(5, true)))
-    print(x ?? 0)
+    let x: i64?? = id(Option.Some(GapGet().get(1)))
+    let b: bool = GapGet().get(1)
+    print(x == None)
+    print(b)
 }",
-            &["Makes::some", "own_params"],
+            &["Makes::some"],
         ),
         (
             "Some wraps a struct constructor at a parameter that names two type parameters",

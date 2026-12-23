@@ -2989,7 +2989,7 @@ fn failed_some_of_a_struct_defined_twice_should_make_the_array_optional() {
     error_rows(&[("array of Lid", src, vec![(Code::DefinedTwice, (line, 8))])]);
 }
 
-/// The functions of `array_of_ifs_at_a_place_of_two_parameters_should_report_the_none_beside_it`.
+/// The functions of `array_of_ifs_at_a_place_of_two_parameters_should_join_beside_none`.
 const PLACE_FUNCTIONS: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn fk<T, U>(x: [Two<T, U>], y: T, z: U) -> T { y }\n";
 
 #[test]
@@ -2998,17 +2998,13 @@ fn array_of_ifs_at_a_place_of_two_parameters_should_report_the_none_beside_it() 
     //       parameters
     // AND a `None` and a literal as the two other arguments
     // WHEN it is checked
-    // THEN it reports one E0032, at the `if`
-    // The same call without the `if` is accepted: this is an open issue.
+    // THEN it checks clean, joining the `if` with the `None` beside it
     let row = |line: &str| {
         format!("{PLACE_FUNCTIONS}fn main() {{\n    let c = [1].len() == 1\n    {line}\n}}\n")
     };
-    let at = |col: usize| (PLACE_FUNCTIONS.lines().count() + 3, col + 4);
-    error_rows(&[(
-        "if of two structs",
-        row("let x = fk([if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }], None, 1)"),
-        vec![(Code::Mismatch, at(13))],
-    )]);
+    clean(&row(
+        "let x = fk([if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }], None, 1)",
+    ));
 }
 
 /// The functions of `literal_beside_a_known_argument_should_take_its_type_through_a_variant`.
