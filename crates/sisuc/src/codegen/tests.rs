@@ -8818,6 +8818,37 @@ fn main(args: [string]) {
     }
 }
 
+/// Runtime `n` keeps the loop live while `xs` never leaves `total`.
+#[test]
+fn short_lived_counted_array_literal_should_elide_allocations_at_o2() {
+    let context = Context::create();
+    let src = "\
+fn total(k: i64) -> i64 {
+    let xs = [[k, 2], [3]]
+    xs[0][0] + xs.len()
+}
+fn sum(n: i64) -> i64 {
+    let mut s = 0
+    for k in 0..n {
+        s += total(k)
+    }
+    s
+}
+fn main(args: [string]) {
+    print(sum(args.len()))
+}
+";
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "sum");
+        let ir = module.print_to_string().to_string();
+        let total = function_body(&ir, "@sisu.total(");
+        assert_eq!(total.matches("@sisu_alloc(").count(), 3, "{total}");
+    });
+    let ir = module.print_to_string().to_string();
+    let sum = function_body(&ir, "@sisu.sum(");
+    assert_eq!(sum.matches("@sisu_alloc(").count(), 0, "{sum}");
+}
+
 /// GIVEN a three-variant enum `Color` and an `Option`-shaped enum `MaybeColor` wrapping `Color`
 /// WHEN the compiler emits unoptimized IR for `code(c: Color)` and `maybe_code(m: MaybeColor)`
 /// THEN `code`'s tag load carries `!range` with `[0, 3)` and `!noundef`
