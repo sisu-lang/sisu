@@ -672,7 +672,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         let done = self
             .context
             .append_basic_block(function, "show.variant.done");
-        let tag = self.load_tag(id, value);
+        let tag = self.load_variant_tag(id, value);
         let variants = &self.program.enums[id.0].variants;
         let blocks: Vec<_> = variants
             .iter()
@@ -899,7 +899,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .iter()
             .map(|variant| self.context.append_basic_block(function, &variant.name))
             .collect();
-        let tag = self.load_tag(enum_id, address);
+        let tag = self.load_variant_tag(enum_id, address);
         self.switch_variant_blocks(tag, self.enum_layout(enum_id).tag, &blocks);
         for (variant, &block) in blocks.iter().enumerate() {
             self.builder.position_at_end(block);
