@@ -767,17 +767,13 @@ mod tests {
     use std::fmt::Write;
 
     use super::*;
-    use crate::check::infer::{Kind, Written};
-    use crate::check::{WriteBack, tests};
+    use crate::check::infer::Kind;
+    use crate::check::{Body, WriteBack, tests};
     use crate::diagnostic::Severity;
 
     struct Nothing;
 
     impl WriteBack for Nothing {
-        fn write_back_all(&mut self, _table: &mut crate::check::infer::Table) -> Written {
-            Written::default()
-        }
-
         fn each_root_mut(&mut self, _f: &mut impl FnMut(&mut tir::Expr)) {}
 
         fn each_type_mut(&mut self, _f: &mut impl FnMut(&mut Type)) {}
@@ -818,7 +814,7 @@ mod tests {
         let items: Vec<&crate::ast::Item> = program.items.iter().collect();
         checker.collect_names(&items, items.len(), &program.broken);
         checker.interface_signatures(&items);
-        checker.with_table(|c| {
+        checker.with_body_table(Body::default(), |c| {
             let x = c.table.fresh(Kind::Any, Span::new(0, 1));
             let root = c.table.open_roots(x)[0];
             c.table
@@ -869,7 +865,7 @@ mod tests {
         let items: Vec<&crate::ast::Item> = program.items.iter().collect();
         checker.collect_names(&items, items.len(), &program.broken);
         checker.interface_signatures(&items);
-        checker.with_table(|c| {
+        checker.with_body_table(Body::default(), |c| {
             let v = c.table.fresh(Kind::Any, Span::new(0, 1));
             let decl = Span::new(0, 1);
             c.table
