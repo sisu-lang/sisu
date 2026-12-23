@@ -20045,3 +20045,91 @@ fn main() {
 ";
     codes(src, &[(Code::NoValue, (9, 74))]);
 }
+
+#[test]
+fn one_part_unsettled_nested_join_should_report_mismatch_not_cannot_infer() {
+    const DECLS: &str = "\
+struct Two<X, Y> { _a: X; _b: Y }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take1<V>(_t: Two<V, string?>) {}
+";
+    let line = DECLS.lines().count() + 3;
+    let rows: Vec<ErrorRow<'_>> = [
+        (
+            "mixed_some_then_plain",
+            "take(if c { Two(_a: true, _b: Two(_a: 1, _b: Some(\"t\"))) } else { Two(_a: false, _b: Two(_a: 2, _b: \"s\")) })",
+            vec![(Code::Mismatch, (line, 71))],
+        ),
+        (
+            "mixed_plain_then_some",
+            "take(if c { Two(_a: false, _b: Two(_a: 2, _b: \"s\")) } else { Two(_a: true, _b: Two(_a: 1, _b: Some(\"t\"))) })",
+            vec![(Code::Mismatch, (line, 17))],
+        ),
+        (
+            "both_plain_strings",
+            "take(if c { Two(_a: true, _b: Two(_a: 1, _b: \"s\")) } else { Two(_a: false, _b: Two(_a: 2, _b: \"t\")) })",
+            vec![(Code::Mismatch, (line, 10))],
+        ),
+        (
+            "concrete_wrong_ints",
+            "take(if c { Two(_a: true, _b: Two(_a: 1, _b: 10)) } else { Two(_a: false, _b: Two(_a: 2, _b: 20)) })",
+            vec![(Code::Mismatch, (line, 10))],
+        ),
+        (
+            "distinct_wrong_leaves",
+            "take(if c { Two(_a: true, _b: Two(_a: 1, _b: \"s\")) } else { Two(_a: false, _b: Two(_a: 2, _b: 20)) })",
+            vec![(Code::Mismatch, (line, 17)), (Code::Mismatch, (line, 65))],
+        ),
+        (
+            "match_mixed_some_and_plain",
+            "take(match c { true => Two(_a: true, _b: Two(_a: 1, _b: Some(\"t\"))); false => Two(_a: false, _b: Two(_a: 2, _b: \"s\")) })",
+            vec![(Code::Mismatch, (line, 83))],
+        ),
+        (
+            "loop_mixed_some_and_plain",
+            "take(loop { if c { break Two(_a: true, _b: Two(_a: 1, _b: Some(\"t\"))) }; break Two(_a: false, _b: Two(_a: 2, _b: \"s\")) })",
+            vec![(Code::Mismatch, (line, 84))],
+        ),
+        (
+            "one_param_concrete_wrong",
+            "take1(if c { Two(_a: true, _b: 10) } else { Two(_a: false, _b: 20) })",
+            vec![(Code::Mismatch, (line, 11))],
+        ),
+    ]
+    .into_iter()
+    .map(|(name, stmt, expected)| {
+        (
+            name,
+            format!("{DECLS}fn main() {{\n    let c = [1].len() == 1\n    {stmt}\n}}\n"),
+            expected,
+        )
+    })
+    .collect();
+    error_rows(&rows);
+}
+
+#[test]
+fn one_part_unsettled_sibling_nested_join_should_settle() {
+    let src = "\
+struct Two<X, Y> { _a: X; _b: Y }
+fn take_opt<U, V>(_x: U?, _y: [Two<U, V>]) {}
+fn main() {
+    let c = [1].len() == 1
+    take_opt(if c { 1 } else { 2 }, [Two(_a: 3, _b: 1), Two(_a: 3, _b: None)])
+}
+";
+    clean_row("sibling_nested_join_at_optional", src);
+}
+
+#[test]
+fn one_part_array_form_should_stay_clean() {
+    let src = "\
+struct Two<X, Y> { _a: X; _b: Y }
+fn take_arr<V, W>(_t: [Two<V, Two<W, string?>>]) {}
+fn main() {
+    let c = [1].len() == 1
+    take_arr([if c { Two(_a: true, _b: Two(_a: 1, _b: Some(\"t\"))) } else { Two(_a: false, _b: Two(_a: 2, _b: \"s\")) }])
+}
+";
+    clean_row("array_form_mixed_optional, unchanged", src);
+}
