@@ -1,10 +1,11 @@
 //! Reference counting: retaining, releasing and comparing counted values, and the helpers
 //! that do it. Each counted type gets one helper of each kind, declared on first use and
 //! defined by `define_helpers` in one worklist pass. A string or an array is a value of three
-//! words and an object is a pointer; `@sisu_rc.retain` and its `release` helper take the pointer
-//! to the block of a string or an array, or the object itself. An enum is a value, which its
-//! `retain`, `release` and `eq` helpers take by address. An enum whose component has boxes also
-//! has `walk`, `drain` and `eq_component` helpers (see `codegen/enums.rs`).
+//! words, and an object is a pointer. `@sisu_rc.retain` serves classes, arrays and boxes, while
+//! strings use `@sisu_rc.retain.string` and `@sisu_rc.release.string`. Each retain or release
+//! helper takes a block or object pointer. An enum is a value, which its `retain`, `release` and
+//! `eq` helpers take by address. An enum whose component has boxes also has `walk`, `drain` and
+//! `eq_component` helpers (see `codegen/enums.rs`).
 
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
@@ -407,9 +408,9 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// static blocks. All return at once on `null`. Drop does not recurse on a field of a class in
     /// its own cycle: see `define_drop`.
     /// `@sisu_rc.eq.<C>` is `==` on two objects with a written `Eq`; see `define_written_eq`.
-    /// The `match` below handles shared kinds first, then routes strings, arrays, enums and
-    /// structs to their helper builders. Defining a body can declare more helpers, so this runs
-    /// until none is left to define.
+    /// The `match` below handles `show` and written `eq`, then routes enums, structs and strings.
+    /// Next it handles `release`, then routes arrays and classes. Defining a body can declare more
+    /// helpers, so this runs until none is left to define.
     pub(super) fn define_helpers(&self) {
         let (object, done) = self.helper_entry(self.rc_retain);
         self.check_count(object, RC_FAULT_RETAIN);
@@ -444,7 +445,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 (Helper::Release, _) => self.define_release(function, ty),
                 (Helper::Retain, _) => {
                     unreachable!(
-                        "only a string, an enum or a struct type should be queued for a `retain` helper"
+                        "`count_object` and `retain_or_release_at` should queue a `retain` helper only for types routed above"
                     )
                 }
                 (_, TypeKind::Array(element)) => self.define_array_helper(kind, element, function),

@@ -773,14 +773,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// `@sisu_rc.retain.string`: skips `null` and static string blocks, then adds 1 to the count.
     fn define_string_retain(&self, function: FunctionValue<'ctx>) {
         let (object, done) = self.helper_entry(function);
-        let count = self.branch_if_static_string(object, done);
-        self.check_loaded_count(count, RC_FAULT_RETAIN);
-        let next = self
-            .builder
-            .build_int_add(count, self.context.i64_type().const_int(1, false), "count")
-            .expect(POSITIONED);
-        self.store_count(object, next);
-        self.branch_to(done);
+        self.share_string_filler(object, self.context.i64_type().const_int(1, false), done);
     }
 
     /// `@sisu_rc.release.string`: skips `null` and static string blocks, subtracts 1, and drops at

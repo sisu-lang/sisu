@@ -8374,27 +8374,124 @@ fn main() {
     }
 }
 
+/// The first `i64` SSA operand of an instruction `<op> i64 <val>, ...`.
+fn i64_operand(text: &str) -> Option<&str> {
+    text.split_once(" i64 ")?.1.split(", ").next()
+}
+
+/// Finds `br i1 <cond>, label %<true_lbl>, label %<false_lbl>` in `lines`.
+fn cond_branch<'a>(lines: &[&'a str], cond: &str) -> Option<(usize, &'a str, &'a str)> {
+    let prefix = format!("br i1 {cond}, label %");
+    lines.iter().enumerate().find_map(|(i, line)| {
+        let rest = line.strip_prefix(&prefix)?;
+        let (true_lbl, false_lbl) = rest.split_once(", label %")?;
+        Some((i, true_lbl, false_lbl))
+    })
+}
+
+/// The label of the basic block that contains line `index` in `body`.
+fn block_of(body: &str, index: usize) -> Option<&str> {
+    body.lines()
+        .take(index)
+        .filter_map(|line| {
+            if line.starts_with(' ') || line.is_empty() {
+                return None;
+            }
+            let (label, _) = line.split_once(':')?;
+            (!label.contains(' ')).then_some(label)
+        })
+        .last()
+}
+
+/// Asserts that `cmp` at `cmp_at` branches to `skip_label` when true and to `"heap"` when false,
+/// and that `next_at` sits in `"heap"` after the branch.
+fn assert_static_branch(
+    body: &str,
+    lines: &[&str],
+    cmp_at: usize,
+    cmp: &str,
+    skip_label: &str,
+    next_at: usize,
+) {
+    let (br_at, true_lbl, false_lbl) =
+        cond_branch(lines, cmp).unwrap_or_else(|| panic!("no branch on {cmp} in\n{body}"));
+    assert_eq!(
+        true_lbl, skip_label,
+        "static branch should skip to {skip_label} on true in\n{body}"
+    );
+    assert_eq!(
+        false_lbl, "heap",
+        "static branch should continue to heap on false in\n{body}"
+    );
+    assert!(
+        cmp_at < br_at && br_at < next_at,
+        "static check and branch should precede heap step in\n{body}"
+    );
+    assert_eq!(
+        block_of(body, next_at),
+        Some("heap"),
+        "heap step should live in the heap block in\n{body}"
+    );
+}
+
+/// Asserts that `@sisu_rc.trim.string` guards its block count with `cmp_prefix` and `cmp_suffix`
+/// and branches to `keep` on true and `heap` (containing the `cap` load) on false.
+fn assert_string_trim_static_guard(ir: &str, cmp_prefix: &str, cmp_suffix: &str) {
+    let body = function_body(
+        ir,
+        "define internal { ptr, ptr, i64 } @sisu_rc.trim.string(",
+    );
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    let (_, cap_ptr, cap_gep) = instruction(&lines, &|t| {
+        t.starts_with("getelementptr ") && t.ends_with(", i32 0, i32 2")
+    })
+    .unwrap_or_else(|| panic!("no cap GEP in trim.string\n{body}"));
+    let block = cap_gep
+        .split_once(", ptr ")
+        .and_then(|(_, rest)| rest.split(", ").next())
+        .unwrap_or_else(|| panic!("no base block in {cap_gep:?}\n{body}"));
+    let cap_load_prefix = format!("load i64, ptr {cap_ptr}");
+    let (cap_at, _, _) = instruction(&lines, &|t| t.starts_with(cap_load_prefix.as_str()))
+        .unwrap_or_else(|| panic!("no cap load in trim.string\n{body}"));
+    let (check_at, cmp, _) = instruction(&lines, &|t| {
+        t.starts_with(cmp_prefix)
+            && t.ends_with(cmp_suffix)
+            && count_owner(&lines, t) == Some(block)
+    })
+    .unwrap_or_else(|| panic!("no static count check on {block} in trim.string\n{body}"));
+    assert_static_branch(body, &lines, check_at, cmp, "keep", cap_at);
+}
+
 #[test]
 fn string_rc_helpers_should_isolate_static_checks_from_other_types() {
     let context = Context::create();
-    // Retain and release a boxed struct, an `[i64]`, and a dynamic string, plus a string fill.
+    // Retain and release a boxed struct, `[i64]`, and dynamic string, plus fills and string trim.
     let src = "\
 struct Node {
     next: Node?
 }
+struct Holder {
+    text: string
+}
 fn fill(s: string, n: i64) -> [string] {
     [s; n]
+}
+fn fill_ints(xs: [i64], n: i64) -> [[i64]] {
+    [xs; n]
 }
 fn main() {
     let node = Node(next: Some(Node(next: None)))
     let copy_node = node
     let xs = [1, 2]
     let ys = xs
+    let int_rows = fill_ints(xs, 2)
     let s = \"a\" + \"b\"
     let t = s
+    let held = Holder(text: s[..1])
     let filled = fill(s, 2)
-    print(xs.len() + ys.len() + filled.len())
+    print(xs.len() + ys.len() + int_rows.len() + filled.len())
     print(t)
+    print(held.text)
     print(node.next != None && copy_node.next != None)
 }
 ";
@@ -8414,67 +8511,99 @@ fn main() {
         );
     }
 
-    for (header, suffix) in [
+    let fill_ints = function_body(&ir, "@sisu.fill_ints(");
+    let (share, _) = fill_ints
+        .split_once("fill.share:")
+        .and_then(|(_, rest)| rest.split_once("fill.done:"))
+        .unwrap_or_else(|| panic!("no fill.share block in\n{fill_ints}"));
+    assert!(
+        !share.contains("icmp slt i64"),
+        "non-string fill.share should not check for negative counts in\n{fill_ints}"
+    );
+    assert!(
+        !share.contains("-9223372036854775808"),
+        "non-string fill.share should not check for the static sentinel in\n{fill_ints}"
+    );
+    assert!(
+        !share.contains("heap:"),
+        "non-string fill.share should not branch on a static string in\n{fill_ints}"
+    );
+
+    for (header, skip_label, suffix) in [
         (
             "define internal void @sisu_rc.retain.string(ptr",
+            "done",
             Some(", 1"),
         ),
         (
             "define internal void @sisu_rc.release.string(ptr",
+            "done",
             Some(", -1"),
         ),
-        ("@sisu.fill(", None),
+        ("@sisu.fill(", "fill.done", None),
     ] {
         let step = |t: &str| t.starts_with("add i64 ") && suffix.is_none_or(|end| t.ends_with(end));
         let body = function_body(&ir, header);
         let lines: Vec<&str> = body.lines().map(str::trim).collect();
         let (add_at, _, add_text) = instruction(&lines, &step)
             .unwrap_or_else(|| panic!("no count add in {header}\n{body}"));
-        let object = count_owner(&lines, add_text)
-            .unwrap_or_else(|| panic!("{add_text:?} should use a loaded count in\n{body}"));
-        let (slt_at, _, _) = instruction(&lines, &|t| {
+        let count_val = i64_operand(add_text)
+            .unwrap_or_else(|| panic!("{add_text:?} should have an i64 operand in\n{body}"));
+        assert!(
+            count_owner(&lines, add_text).is_some(),
+            "{add_text:?} should use a loaded count in\n{body}"
+        );
+        let (slt_at, cmp, _) = instruction(&lines, &|t| {
             t.starts_with("icmp slt i64 ")
                 && t.ends_with(", 0")
-                && count_owner(&lines, t) == Some(object)
+                && i64_operand(t) == Some(count_val)
         })
-        .unwrap_or_else(|| panic!("no static sign check on {object}'s count in {header}\n{body}"));
-        assert!(
-            slt_at < add_at,
-            "static sign check should precede count update in {header}\n{body}"
-        );
+        .unwrap_or_else(|| {
+            panic!("no static sign check reusing loaded count {count_val} in {header}\n{body}")
+        });
+        assert_static_branch(body, &lines, slt_at, cmp, skip_label, add_at);
     }
+
+    assert_string_trim_static_guard(&ir, "icmp slt i64 ", ", 0");
 }
 
 #[test]
 fn rc_checks_should_guard_string_retain_release_and_fill_after_static_check() {
     let context = Context::create();
     let src = "\
+struct Holder {
+    text: string
+}
 fn fill(s: string, n: i64) -> [string] {
     [s; n]
 }
 fn main() {
     let s = \"a\" + \"b\"
     let t = s
+    let held = Holder(text: s[..1])
     let filled = fill(s, 2)
     print(filled.len())
     print(t)
+    print(held.text)
 }
 ";
     let ir = compiled_with(&context, src, true)
         .print_to_string()
         .to_string();
-    for (header, kind, suffix) in [
+    for (header, skip_label, kind, suffix) in [
         (
             "define internal void @sisu_rc.retain.string(ptr",
+            "done",
             0,
             Some(", 1"),
         ),
         (
             "define internal void @sisu_rc.release.string(ptr",
+            "done",
             1,
             Some(", -1"),
         ),
-        ("@sisu.fill(", 0, None),
+        ("@sisu.fill(", "fill.done", 0, None),
     ] {
         let step = |t: &str| t.starts_with("add i64 ") && suffix.is_none_or(|end| t.ends_with(end));
         let body = function_body(&ir, header);
@@ -8482,25 +8611,30 @@ fn main() {
         let lines: Vec<&str> = body.lines().map(str::trim).collect();
         let (_, _, step_text) = instruction(&lines, &step)
             .unwrap_or_else(|| panic!("no count step in {header}\n{body}"));
-        let object = count_owner(&lines, step_text)
-            .unwrap_or_else(|| panic!("{step_text:?} should use a loaded count in\n{body}"));
-        let (eq_at, _, _) = instruction(&lines, &|t| {
+        let count_val = i64_operand(step_text)
+            .unwrap_or_else(|| panic!("{step_text:?} should have an i64 operand in\n{body}"));
+        assert!(
+            count_owner(&lines, step_text).is_some(),
+            "{step_text:?} should use a loaded count in\n{body}"
+        );
+        let (eq_at, cmp, _) = instruction(&lines, &|t| {
             t.starts_with("icmp eq i64 ")
                 && t.ends_with(", -9223372036854775808")
-                && count_owner(&lines, t) == Some(object)
+                && i64_operand(t) == Some(count_val)
         })
         .unwrap_or_else(|| {
-            panic!("no static sentinel check on {object}'s count in {header}\n{body}")
+            panic!("no static sentinel check reusing loaded count {count_val} in {header}\n{body}")
         });
         let (slt_at, _, _) = instruction(&lines, &|t| {
             t.starts_with("icmp slt i64 ")
                 && t.ends_with(", 1")
-                && count_owner(&lines, t) == Some(object)
+                && i64_operand(t) == Some(count_val)
         })
-        .unwrap_or_else(|| panic!("no RC fault check on {object}'s count in {header}\n{body}"));
-        assert!(
-            eq_at < slt_at,
-            "static sentinel check should precede RC fault check in {header}\n{body}"
-        );
+        .unwrap_or_else(|| {
+            panic!("no RC fault check reusing loaded count {count_val} in {header}\n{body}")
+        });
+        assert_static_branch(body, &lines, eq_at, cmp, skip_label, slt_at);
     }
+
+    assert_string_trim_static_guard(&ir, "icmp eq i64 ", ", -9223372036854775808");
 }
