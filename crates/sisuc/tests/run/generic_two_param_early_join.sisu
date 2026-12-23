@@ -1,0 +1,85 @@
+// GIVEN generic calls whose arguments hold branches or method calls at two-parameter places
+// WHEN `sisu run` compiles and runs each call
+// THEN every call infers its type arguments and prints the expected values
+struct Two<A, B> {
+    a: A
+    b: B
+}
+
+struct P<A, B> {
+    a: A
+    b: B
+}
+
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> {
+        P(a: a, b: a)
+    }
+
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> {
+        P(a: a, b: b)
+    }
+
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> {
+        P(a: x, b: y)
+    }
+
+    fn k8(self) -> P<u8, i64> {
+        P(a: 1, b: 2)
+    }
+
+    fn k8_arg(self, _n: i64) -> P<u8, i64> {
+        P(a: 1, b: 2)
+    }
+}
+
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T {
+    if x.len() > 0 {
+        x[0].a
+    } else {
+        y
+    }
+}
+
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A {
+    p[0].a
+}
+
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A {
+    p.a
+}
+
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A {
+    p.a
+}
+
+fn main() {
+    let c = [1].len() == 1
+    let plain = fk([Two(a: 1, b: 1)], None, 1)
+    let joined = fk([if c { Two(a: 10, b: 1) } else { Two(a: 20, b: 2) }], None, 1)
+    let matched = fk([match c {
+        true => Two(a: 11, b: 1)
+        false => Two(a: 21, b: 2)
+    }], None, 1)
+    let looped = fk([loop {
+        break Two(a: 12, b: 1)
+    }], None, 1)
+    let filled = fk([if c { Two(a: 13, b: 1) } else { Two(a: 23, b: 2) }; 2], None, 1)
+    print(plain ?? 0) // 1
+    print(joined ?? 0) // 10
+    print(matched ?? 0) // 11
+    print(looped ?? 0) // 12
+    print(filled ?? 0) // 13
+
+    let y1: i64? = hs(true, [C().k(14)])
+    let y2 = hs(true, [C().g(15, 2), C().k8()])
+    let y3 = pair(C().g(16, 2), C().k8_arg(3))
+    let y4: u8? = hp(true, C().k_gen(17, true))
+    let x = C().k(18)
+    let y5: i64? = hs(true, [if c { x } else { x }])
+    print(y1 ?? 0) // 14
+    print(y2) // 15
+    print(y3) // 16
+    print(y4 ?? 0) // 17
+    print(y5 ?? 0) // 18
+}
