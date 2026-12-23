@@ -1,0 +1,26 @@
+0
+true
+true
+false
+true
+true
+true
+["fill", "fill", "fill", "fill", "fill"]
+0
+["opt", "opt", "opt", "opt"]
+[None, None, None, None]
+["replaced", "pushed"]
+["new", "pushed", "tail"]
+updated
+dup
+shown
+
+Empty
+Text(msg: "hello")
+Pair(first: "dup", second: "")
+ab
+x
+bcdz
+["012345", "0123", "6789"]
+012345
+true

@@ -1,0 +1,101 @@
+// GIVEN a program exercising empty and non-empty literals in `string?`, fills, `push`, index
+// writes, and CoW `[string]` copies
+// AND `mut` copy-out, `any Display`, structs, enums, `==`, `+`, and slices
+// WHEN it runs plain, at `-O2`, under ASan, under Valgrind, and with `--rc-checks`
+// THEN every run exits 0 with identical stdout, zero leaks, and zero RC faults
+struct Holder {
+    text: string
+    label: string
+}
+
+enum Note {
+    Empty
+    Text(msg: string)
+    Pair(first: string, second: string)
+}
+
+fn replace_text(mut target: string) {
+    target = "updated"
+}
+
+fn check_optionals() {
+    let empty = ""
+    let opt_empty: string? = Some("")
+    let opt_none: string? = None
+    print(empty.len())                // 0
+    print(empty == string([]))        // true
+    print(opt_empty == Some(""))      // true
+    print(opt_empty == opt_none)      // false
+    print(opt_none == None)           // true
+}
+
+fn check_duplicates_and_fills() {
+    let d1 = "dup"
+    let d2 = "dup"
+    print(d1 == d2)                   // true
+    print(d1 == "dup")                // true
+
+    let filled = ["fill"; 5]
+    let filled_empty: [string] = ["fill"; 0]
+    let opt_some: string? = Some("opt")
+    let opt_none: string? = None
+    let filled_some = [opt_some; 4]
+    let filled_none = [opt_none; 4]
+    print(filled)                     // ["fill", "fill", "fill", "fill", "fill"]
+    print(filled_empty.len())         // 0
+    print(filled_some)                // ["opt", "opt", "opt", "opt"]
+    print(filled_none)                // [None, None, None, None]
+}
+
+fn check_array_mutation_and_cow() {
+    let mut xs: [string] = ["init"]
+    xs.push("pushed")
+    xs[0] = "replaced"
+    let saved = xs
+    xs[0] = "new"
+    xs.push("tail")
+    print(saved)                      // ["replaced", "pushed"]
+    print(xs)                         // ["new", "pushed", "tail"]
+}
+
+fn check_types_and_mut_copy_out() {
+    let mut h = Holder(text: "initial", label: "dup")
+    replace_text(mut h.text)
+    print(h.text)                     // updated
+    print(h.label)                    // dup
+
+    let d: any Display = "shown"
+    let d_empty: any Display = ""
+    print(d)                          // shown
+    print(d_empty)                    // (empty)
+
+    let n1 = Note.Empty
+    let n2 = Note.Text(msg: "hello")
+    let n3 = Note.Pair(first: "dup", second: "")
+    print(n1)                         // Empty
+    print(n2)                         // Text(msg: "hello")
+    print(n3)                         // Pair(first: "dup", second: "")
+}
+
+fn check_concat_and_slices() {
+    print("a" + "b")                  // ab
+    print("" + "x")                   // x
+    print("abcdef"[1..4] + "z")       // bcdz
+
+    let big = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"
+    let part = big[10..16]
+    let arr = [part, big[..4], big[396..]]
+    let mut h = Holder(text: "", label: "dup")
+    h.text = part
+    print(arr)                        // ["012345", "0123", "6789"]
+    print(h.text)                     // 012345
+    print(h.text == "012345")         // true
+}
+
+fn main() {
+    check_optionals()
+    check_duplicates_and_fills()
+    check_array_mutation_and_cow()
+    check_types_and_mut_copy_out()
+    check_concat_and_slices()
+}

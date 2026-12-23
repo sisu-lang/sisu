@@ -2,8 +2,8 @@
 // built at run time, and a literal of 1000 bytes
 // WHEN a program stores `all[..2]` and then the substring `lit[..4]` into the fields, drops
 // `all`, and prints the fields, a count and each text again after the other store
-// THEN each store trims: the 2 words are copied with a count of their own and the old block is
-// released once, and the 4 bytes of the literal are copied out of its global block
+// THEN the 2 words copy into a new block and release the old block once.
+// AND the 4-byte slice of the static literal stays in its read-only block with no copy.
 // AND the program prints the same at every level, with no leak and no count error under Valgrind
 // and `--rc-checks`
 class Holder {

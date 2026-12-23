@@ -363,6 +363,8 @@ allocation_counts! {
     // The same edge for a string: 100 of 400 bytes is a quarter, and is copied. Each round makes
     // the array of chars, the block of the string, and the copy.
     (slice_trim_string_quarter, "100\n", "0\n", 3000),
+    // A slice of a static string literal stays in its read-only block with no allocation.
+    (slice_trim_string_literal, "4\n", "0\n", 0),
 }
 
 /// Checks that `program` and its `reference` make the same number of extra allocations under
