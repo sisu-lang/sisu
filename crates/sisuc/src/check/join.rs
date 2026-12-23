@@ -2655,7 +2655,10 @@ impl Checker<'_> {
     ) -> Result<bool, Reported> {
         let leaf_ty = self.table.resolve(e.ty);
         if leaf_ty.has_assoc() && self.table.open_assoc_to_watch(leaf_ty).is_some() {
-            let masked = self.mask_place_for_open_assoc(target, &[leaf_ty]);
+            let mut masked = self.mask_place_for_open_assoc(target, &[leaf_ty]);
+            if target.has_assoc() {
+                masked = super::generic::assoc_open(masked);
+            }
             let mark = self.candidate_snapshot();
             let fits = self.converts_at(e, masked).is_some();
             self.rollback_candidate(mark);

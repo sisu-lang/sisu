@@ -1384,7 +1384,7 @@ fn listed_all(call: &Inference<'_>) -> Vec<Type> {
 }
 
 /// Replaces each associated type in `ty` with the non-binding wildcard marker.
-fn assoc_open(ty: Type) -> Type {
+pub(super) fn assoc_open(ty: Type) -> Type {
     super::infer::Table::open_all_assocs(ty)
 }
 
@@ -2432,6 +2432,7 @@ impl Checker<'_> {
         let mut bound_early = false;
         let mut arg_open_assoc: Vec<Option<Vec<Type>>> = vec![None; args.len()];
         let mut masked_params: Vec<Option<Type>> = vec![None; args.len()];
+        let mut masked_tied: Vec<bool> = vec![false; args.len()];
         let mut pre_masked: Vec<bool> = vec![false; args.len()];
         let mut pre_with: Option<Vec<Type>> = None;
         for i in 0..args.len() {
@@ -2446,8 +2447,10 @@ impl Checker<'_> {
                     && !param.has_assoc()
                     && index.everywhere[i].iter().all(|&k| {
                         index.decided[k]
-                            || !with[k].has_param()
-                            || matches!(with[k].kind(), TypeKind::Param(..))
+                            || (with[k] != NO_BINDING
+                                && !with[k].holds_infer()
+                                && (!with[k].has_param()
+                                    || matches!(with[k].kind(), TypeKind::Param(..))))
                     })
                 {
                     let pw = pre_with.get_or_insert_with(|| {
@@ -2458,7 +2461,7 @@ impl Checker<'_> {
                                 if index.decided[k]
                                     || with[k] == NO_BINDING
                                     || with[k].has_param()
-                                    || self.table.is_open_var(with[k])
+                                    || with[k].holds_infer()
                                 {
                                     Type::intern(TypeKind::Param(name, idx))
                                 } else {
@@ -2472,6 +2475,7 @@ impl Checker<'_> {
                     let masked = self.mask_place_for_open_assoc(pre, leaves);
                     if masked != pre {
                         masked_params[i] = Some(masked);
+                        masked_tied[i] = true;
                     }
                 }
             }
@@ -2517,10 +2521,13 @@ impl Checker<'_> {
                         _ => now,
                     };
                 }
-                *at = Place::Part {
-                    place: masked_params[i].unwrap_or(param).subst(scratch),
-                    argument,
-                };
+                let mut place = masked_params[i].unwrap_or(param).subst(scratch);
+                if !pre_masked[i]
+                    && let Some(leaves) = &arg_open_assoc[i]
+                {
+                    place = c.mask_place_for_open_assoc(place, leaves);
+                }
+                *at = Place::Part { place, argument };
             };
             let mut members = Vec::new();
             // The members that have a value, each with its place filled with `var`, its type and
@@ -2577,13 +2584,17 @@ impl Checker<'_> {
                         };
                     }
                     let mut place = eff_param.subst(&scratch);
-                    if param.has_assoc() && place.has_assoc() {
+                    if param.has_assoc() {
                         let is_nested = self.nested_join(&args[i].value);
                         place = self.normalize_place_for_value(place, value, is_nested);
                     }
                     let masked = match &arg_open_assoc[i] {
                         Some(leaves) if !pre_masked[i] => {
-                            self.mask_place_for_open_assoc(place, leaves)
+                            let masked = self.mask_place_for_open_assoc(place, leaves);
+                            if masked != place {
+                                masked_tied[i] = true;
+                            }
+                            masked
                         }
                         _ => place,
                     };
@@ -2597,7 +2608,6 @@ impl Checker<'_> {
                     // keeps each part that it unified with the place: a fresh variable of each
                     // parameter that is open, as later joins take it.
                     let wide = !param.has_assoc()
-                        && (pre_masked[i] || arg_open_assoc[i].is_none())
                         && !std::mem::replace(&mut split_tried[i], true)
                         && index.decided_at(i).nth(1).is_some();
                     let mark = self.candidate_snapshot();
@@ -2657,7 +2667,7 @@ impl Checker<'_> {
                         continue;
                     }
                 }
-                if masked_params[i].is_some() {
+                if masked_tied[i] {
                     tied.push(i);
                 }
                 // A split member at its first join was split above, and has nothing pending.
@@ -3228,8 +3238,11 @@ impl Checker<'_> {
                 if self.nested_join(&args[i].value) {
                     let at = args[i].value.span;
                     let origin = call.declarer.origin(i);
-                    if arg_open_assoc[i].is_some()
-                        && let Some(Ok(expr)) = call.slots[i].as_mut()
+                    if let Some(slot) = call.slots[i].as_mut()
+                        && (arg_open_assoc[i].is_some()
+                            || self.table.holds_open_any(ty)
+                                && self.open_assoc_leaves(slot, true).is_some())
+                        && let Ok(expr) = slot
                     {
                         match self.settle_nested_open_assoc(expr, want, origin, at) {
                             Ok(deferred) => deferred_tied[i] |= deferred,
