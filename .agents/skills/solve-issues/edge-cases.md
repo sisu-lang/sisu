@@ -63,3 +63,4 @@ When you expect many unit-test misses, start with `make mutation-test LOG=<log> 
 - Take each number in `Evidence` from a run on the final head, or name the commit of the run.
 - Read the test count from `make test-health` or nextest's summary, not the JUnit root attribute (which counts setup scripts).
 - Correct the body with the fuzz numbers after the fuzz run of `final-diff.md` (`review-sisu`, step 2).
+- Probe every Sisu snippet in `Before` and `Impact` against `origin/main` and `HEAD` before `review_round.py prepare`.
