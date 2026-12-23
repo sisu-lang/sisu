@@ -2161,7 +2161,7 @@ fn valgrind_runs_should_refuse_a_mimalloc_build_and_a_stripped_build() {
     let message = panic_message(|| {
         support::Invocation::default().run(&stripped, true);
     });
-    assert!(message.contains("sisu_alloc"), "{message}");
+    assert!(message.contains("`main`"), "{message}");
     let out = support::Invocation::default().run(&system, true);
     assert_eq!(
         out.status.code(),
@@ -2310,7 +2310,7 @@ fn sanitized_build_should_behave_as_the_plain_build() {
 fn sanitized_build_should_link_the_system_allocator() {
     let exe = sanitized_exe("sanitized_system", PRINTS_1, &[]);
     let symbols = support::defined_symbols(&exe);
-    assert!(symbols.iter().any(|name| name == "sisu_alloc"));
+    assert!(symbols.iter().any(|name| name == "sisu_flush_stdout"));
     assert!(!symbols.iter().any(|name| name == "mi_malloc_aligned"));
 }
 
@@ -2491,7 +2491,7 @@ fn build_should_not_copy_the_runtime_debug_info() {
             exe.display()
         );
     }
-    // `defined_symbols` asserts that `nm` lists `sisu_alloc`.
+    // `defined_symbols` asserts that `nm` lists `main`.
     support::defined_symbols(&exe);
 }
 

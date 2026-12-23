@@ -596,8 +596,9 @@ gets `-fsanitize=address`, which links the ASan runtime. The link step
 writes the object code of each codegen unit to a fresh temporary file and
 runs `cc` on them together with that archive. `cc` adds the C startup code and libc and writes the
 executable, through its default linker or the one `--linker` names. On Linux,
-`cc` also gets `-Wl,-S`: Sisu emits no debug information, so the linker does
-not copy the runtime archive's own. The
+`cc` also gets `-Wl,-S` and `-Wl,--gc-sections`: Sisu emits no debug
+information, so the linker does not copy the runtime archive's own, and drops
+uncalled sections of that archive. The
 temporary files are removed whether or not the link succeeds.
 
 **Runtime** (`crates/runtime`). A Rust library with a C ABI. The two static
