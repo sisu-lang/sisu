@@ -455,8 +455,8 @@ struct Codegen<'ctx, 'src> {
     /// The places in `program.any_tables` of the tables of a split build that are declared and not
     /// yet defined; `define_any_tables` empties it.
     pending_tables: RefCell<Vec<usize>>,
-    /// Static string literal globals emitted in this module, keyed by text. `codegen::string` owns
-    /// this intra-module deduplication cache, whose lifetime matches the LLVM `Module`.
+    /// Static string literal globals emitted in this LLVM module, keyed by text. `codegen::string`
+    /// owns this intra-module deduplication cache, whose lifetime matches the LLVM `Module`.
     string_globals: RefCell<FxHashMap<Arc<str>, PointerValue<'ctx>>>,
     /// The helpers declared so far, by kind and counted type; see `rc::helper`.
     helpers: RefCell<FxHashMap<(Helper, Type), FunctionValue<'ctx>>>,

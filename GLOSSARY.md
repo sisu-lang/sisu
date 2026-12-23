@@ -131,11 +131,12 @@ Another name for a type, declared with `type`: `type Grid = [[char?]]`. A
 _Avoid_: typedef
 
 **RC check**:
-A check that a program built with `--rc-checks` makes on its reference
-counts: no retain or release of a count below 1, no read of a string, class
-or array local whose reference was moved out, and no object still allocated
-at a normal exit. A failed check prints `sisu: rc check: <what>` on stderr and
-exits with code 102.
+A check that `--rc-checks` builds into a program. It rejects a retain or
+release of a count below 1. It also rejects a read of a moved string, class or
+array local, and any object still allocated at a normal exit. Read-only string
+literal blocks carry an immortal `i64::MIN` count, so retain and release checks
+skip them. A failed check prints `sisu: rc check: <what>` on stderr and exits
+with code 102.
 
 **Language reference**:
 The pages that state what each construct of Sisu means and its rules, with

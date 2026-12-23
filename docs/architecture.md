@@ -534,13 +534,17 @@ after it checks that this many elements fit.
 
 A string is one counted block with a header of three `i64`s: the count, the
 length and the capacity, then the UTF-8 bytes. A string value is three words
-too, as an array value is: the block, the first byte and the length. A literal is a private global
-that holds a reference of its own, so it is never freed, and each use of it
-adds one more. `+` appends in place when the left operand's count is 1,
-growing the block through `sisu_realloc`, and copies otherwise, so a literal
-is never reused in place: its count never drops to 1 at `+`. An `Append` reads its place, evaluates the text, then checks
-the count last, so it appends in place only when nothing else holds the string
-or an array on its path. `chars()` and `bytes()` build a new array from the
+too, as an array value is: the block, the first byte and the length. A literal
+is a read-only private global, deduplicated within each LLVM module. Its count
+is the immortal sentinel `i64::MIN`, so `CopyStr` writes no count.
+`sisu_rc.retain.string`, `sisu_rc.release.string`, `sisu_rc.trim.string`, and
+array fill sharing skip negative counts. With `--rc-checks`, they compare for
+exact `i64::MIN` so a corrupted negative count still faults. `+` appends in
+place when the left operand's count is 1, growing the block through
+`sisu_realloc`, and copies otherwise. A literal's count is `i64::MIN`, so it is
+never reused in place. An `Append` reads its place, evaluates the text, and
+checks the count last. It appends in place only when nothing else holds the
+string or an array on its path. `chars()` and `bytes()` build a new array from the
 string, and `string(cs)` encodes a `[char]` into a new block. An interpolation
 allocates one block sized for the most text each part can give, plus the width
 of each padded part, then writes the parts into it, padding each part in place. With `--rc-checks`, these helpers check each count before they

@@ -4653,7 +4653,7 @@ fn partition_should_make_its_array_unique_once() {
     assert!(bounds <= 2, "{bounds} bounds checks in\n{partition}");
 }
 
-/// A string literal at a trim point skips `trim` in MIR lowering. Its block is static and never
+/// A string literal at a trim point skips `trim` in mir lowering. Its block is static and never
 /// copies, so a table of literals emits no `@sisu_rc.trim.string` call.
 #[test]
 fn a_table_of_string_literals_should_call_no_trim_at_o2() {
@@ -8684,6 +8684,9 @@ fn main() { print(words().len()) }
     );
 }
 
+/// Dropping a string literal at `-O2` folds the read-only count check away and emits no load or
+/// `@sisu_free`. When two distinct literals merge in a `select` before drop, LLVM 23
+/// `InstCombine`'s `hasOneUse` limit still leaves a load and a dead `@sisu_free`.
 #[test]
 fn dropping_a_string_literal_should_elide_load_and_free_at_o2() {
     let context = Context::create();

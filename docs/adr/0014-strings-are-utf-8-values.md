@@ -59,7 +59,9 @@ asks.
   whose count is shared by every evaluation of that literal. ADR 0010's tasks
   must change literal handling before concurrency lands, because two threads
   would race on that count. For example, give literals an immortal count that
-  retain and release skip, or copy the literal once per task.
+  retain and release skip, or copy the literal once per task. *Implemented:*
+  string literals now live in read-only globals with an immortal `i64::MIN`
+  count that retain, release, fill, and trim skip.
 - A substring shares the bytes of its parent. [ADR 0042](0042-a-slice-shares-its-block.md)
   records this: `s[a..b]` gives a `string` that shares its parent's block.
   Small-string storage inside the variable's slot is still an open decision in

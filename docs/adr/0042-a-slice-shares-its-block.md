@@ -50,7 +50,8 @@ a value, not a type. Seven rules follow.
   stored as it is. So is a value with more than a quarter of the capacity of
   the block in bytes. So is any value in a block of less than 256 bytes.
   Otherwise the value is copied into a block of exactly `len` elements. The
-  benchmarks of the work set the final numbers.
+  benchmarks of the work set the final numbers. A slice of a read-only string
+  literal block is also stored as it is, without copying.
 - **A `{` after `..` in the head of a `for`, `if`, `while` or `match` starts
   the body.** So `for i in 0.. { ... }` is a range with no end, as in Rust. The
   rule does not hold inside `(...)`, `[...]` or a call's arguments, and does
