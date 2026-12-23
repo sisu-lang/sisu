@@ -2961,8 +2961,10 @@ impl Checker<'_> {
                         one_part_unsettled[i] = true;
                     }
                 } else if matches!(result, Ok(ty) if ty != Type::NEVER) {
-                    for &i in &of {
-                        one_part_unsettled[i] = false;
+                    for (m, &i) in members.iter().zip(&of) {
+                        if !matches!(m.at, Place::Split { .. }) {
+                            one_part_unsettled[i] = false;
+                        }
                     }
                 }
                 if let (Some(waiting), Err(poisoned)) = (waiting, &result) {
@@ -2977,7 +2979,7 @@ impl Checker<'_> {
                     continue;
                 }
                 // A join that settled no member unified no part of a split member.
-                if !matches!(result, Ok(ty) if ty != Type::NEVER) {
+                if one_part || !matches!(result, Ok(ty) if ty != Type::NEVER) {
                     for &i in of.iter().filter(|&&i| split[i]) {
                         pending[i].push(t);
                     }
@@ -3023,12 +3025,14 @@ impl Checker<'_> {
                             }
                         }
                         // A member that went back to its place unified each part there.
-                        for (m, &i) in members.iter().zip(&of).filter(|&(_, &i)| split[i]) {
-                            let ks = std::mem::take(&mut pending[i]);
-                            if matches!(m.at, Place::Split { .. })
-                                && let (_, Some(reported)) = link(self, i, &ks)
-                            {
-                                failed.get_or_insert(reported);
+                        if !one_part {
+                            for (m, &i) in members.iter().zip(&of).filter(|&(_, &i)| split[i]) {
+                                let ks = std::mem::take(&mut pending[i]);
+                                if matches!(m.at, Place::Split { .. })
+                                    && let (_, Some(reported)) = link(self, i, &ks)
+                                {
+                                    failed.get_or_insert(reported);
+                                }
                             }
                         }
                         // shortcut: a parameter whose closed join wraps a member is closed only,
@@ -3198,7 +3202,18 @@ impl Checker<'_> {
                 };
                 let mut pending = self.table.open_assocs_to_watch(want, ty);
                 let mut watch = pending.take_next(&self.table);
-                if watch.is_some() && self.nested_join(&args[i].value) && self.table.is_open_any(ty)
+                let settles_now = one_part_unsettled[i]
+                    && watch.is_some()
+                    && call.slots[i].as_mut().is_some_and(|slot| {
+                        let mark = self.candidate_snapshot();
+                        let ok = self.converts(slot, want, false).is_some();
+                        self.rollback_candidate(mark);
+                        ok
+                    });
+                if !settles_now
+                    && watch.is_some()
+                    && self.nested_join(&args[i].value)
+                    && self.table.is_open_any(ty)
                 {
                     // An enclosing parameter join left this nested join unsettled because its
                     // branches disagreed outside that parameter: run its own join before deferring.
@@ -3234,7 +3249,7 @@ impl Checker<'_> {
                         }
                     }
                 }
-                if let Some(watch) = watch {
+                if !settles_now && let Some(watch) = watch {
                     if !self.table.pair_reported_open(want, ty) {
                         self.defer_tied_arg(
                             watch,
@@ -3254,7 +3269,8 @@ impl Checker<'_> {
                 if self.nested_join(&args[i].value) || one_part_unsettled[i] {
                     let at = args[i].value.span;
                     let origin = call.declarer.origin(i);
-                    if self.nested_join(&args[i].value)
+                    if !settles_now
+                        && self.nested_join(&args[i].value)
                         && let Some(slot) = call.slots[i].as_mut()
                         && (arg_open_assoc[i].is_some()
                             || self.table.holds_open_any(ty)
