@@ -6170,16 +6170,9 @@ impl Checker<'_> {
     /// with `Type::assoc_wild()`. Early joins then defer that slot through `tied` without erasing
     /// type parameters or inference variables.
     pub(super) fn mask_place_for_open_assoc(&self, place: Type, tys: &[Type]) -> Type {
-        if tys.is_empty() {
-            return place;
-        }
         self.mask_place_for_open_assoc_memo(place, tys, &mut FxHashMap::default())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "exhaustive TypeKind match without a wildcard arm"
-    )]
     fn mask_place_for_open_assoc_memo(
         &self,
         place: Type,
@@ -6188,9 +6181,6 @@ impl Checker<'_> {
     ) -> Type {
         #[cfg(test)]
         MASK_PLACE_ASSOC_STEPS.set(MASK_PLACE_ASSOC_STEPS.get() + 1);
-        if tys.is_empty() {
-            return place;
-        }
         let mut resolved = Vec::with_capacity(tys.len());
         let mut seen = FxHashSet::default();
         let mut any_open_assoc = false;

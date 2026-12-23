@@ -1013,6 +1013,7 @@ impl Type {
             );
         }
         let done = ensure_stack(|| match self.kind() {
+            TypeKind::Param(_, ASSOC_WILD_INDEX) => self,
             TypeKind::Param(_, i) => args[i as usize],
             TypeKind::Array(element) => Type::array(element.subst_in(args, memo)),
             TypeKind::Optional(payload) => Type::optional(payload.subst_in(args, memo)),

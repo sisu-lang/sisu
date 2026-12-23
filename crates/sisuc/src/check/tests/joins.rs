@@ -2993,7 +2993,7 @@ fn failed_some_of_a_struct_defined_twice_should_make_the_array_optional() {
 const PLACE_FUNCTIONS: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\nfn fk<T, U>(x: [Two<T, U>], y: T, z: U) -> T { y }\n";
 
 #[test]
-fn array_of_ifs_at_a_place_of_two_parameters_should_report_the_none_beside_it() {
+fn array_of_ifs_at_a_place_of_two_parameters_should_join_beside_none() {
     // GIVEN a call whose first argument is an array of an `if`, at a place of two type
     //       parameters
     // AND a `None` and a literal as the two other arguments

@@ -2431,14 +2431,49 @@ impl Checker<'_> {
         // member is split after that.
         let mut bound_early = false;
         let mut arg_open_assoc: Vec<Option<Vec<Type>>> = vec![None; args.len()];
+        let mut masked_params: Vec<Option<Type>> = vec![None; args.len()];
+        let mut pre_masked: Vec<bool> = vec![false; args.len()];
+        let mut pre_with: Option<Vec<Type>> = None;
         for i in 0..args.len() {
             if !placed[i]
-                && sig.params[i].is_some()
+                && let Some(param) = sig.params[i]
                 && joins(i)
                 && let Some(value) = call.slots[i].as_mut()
             {
                 let is_nested = self.nested_join(&args[i].value);
                 arg_open_assoc[i] = self.open_assoc_leaves(value, is_nested);
+                if let Some(leaves) = &arg_open_assoc[i]
+                    && !param.has_assoc()
+                    && index.everywhere[i].iter().all(|&k| {
+                        index.decided[k]
+                            || !with[k].has_param()
+                            || matches!(with[k].kind(), TypeKind::Param(..))
+                    })
+                {
+                    let pw = pre_with.get_or_insert_with(|| {
+                        (0u32..)
+                            .zip(sig.declared)
+                            .enumerate()
+                            .map(|(k, (idx, &name))| {
+                                if index.decided[k]
+                                    || with[k] == NO_BINDING
+                                    || with[k].has_param()
+                                    || self.table.is_open_var(with[k])
+                                {
+                                    Type::intern(TypeKind::Param(name, idx))
+                                } else {
+                                    with[k]
+                                }
+                            })
+                            .collect()
+                    });
+                    pre_masked[i] = true;
+                    let pre = param.subst(pw);
+                    let masked = self.mask_place_for_open_assoc(pre, leaves);
+                    if masked != pre {
+                        masked_params[i] = Some(masked);
+                    }
+                }
             }
         }
         for (n, &(t, var)) in join_order.iter().enumerate() {
@@ -2483,7 +2518,7 @@ impl Checker<'_> {
                     };
                 }
                 *at = Place::Part {
-                    place: param.subst(scratch),
+                    place: masked_params[i].unwrap_or(param).subst(scratch),
                     argument,
                 };
             };
@@ -2521,6 +2556,7 @@ impl Checker<'_> {
                 let joins = self.nested_join(&args[i].value)
                     && self.leaves_decide(value, param.subst(&with), name);
                 let tested = value.as_mut().is_ok_and(|e| !self.holds_conflict(e)) && !joins;
+                let eff_param = masked_params[i].unwrap_or(param);
                 if !(split[i] && pending[i].is_empty() && !bound_early)
                     && tested
                     && let Some(ty) = type_of(value)
@@ -2540,20 +2576,16 @@ impl Checker<'_> {
                             }
                         };
                     }
-                    let mut place = param.subst(&scratch);
-                    if place.has_assoc() {
+                    let mut place = eff_param.subst(&scratch);
+                    if param.has_assoc() && place.has_assoc() {
                         let is_nested = self.nested_join(&args[i].value);
-                        place = match value {
-                            Ok(expr) => self.normalize_place_for_expr(place, expr, is_nested),
-                            Err(poisoned) => poisoned.ty.map_or_else(
-                                || self.normalize_open(place).unwrap_or(place),
-                                |ty| self.normalize_place_against(place, ty),
-                            ),
-                        };
+                        place = self.normalize_place_for_value(place, value, is_nested);
                     }
                     let masked = match &arg_open_assoc[i] {
-                        Some(leaves) => self.mask_place_for_open_assoc(place, leaves),
-                        None => place,
+                        Some(leaves) if !pre_masked[i] => {
+                            self.mask_place_for_open_assoc(place, leaves)
+                        }
+                        _ => place,
                     };
                     let test_place = if param.has_assoc() {
                         assoc_open(masked)
@@ -2565,7 +2597,7 @@ impl Checker<'_> {
                     // keeps each part that it unified with the place: a fresh variable of each
                     // parameter that is open, as later joins take it.
                     let wide = !param.has_assoc()
-                        && arg_open_assoc[i].is_none()
+                        && (pre_masked[i] || arg_open_assoc[i].is_none())
                         && !std::mem::replace(&mut split_tried[i], true)
                         && index.decided_at(i).nth(1).is_some();
                     let mark = self.candidate_snapshot();
@@ -2609,14 +2641,7 @@ impl Checker<'_> {
                         // `T` is a hole there: the leaves are checked against what no type of
                         // `T` changes, and the report shows `T` as `_`.
                         with[t] = *HOLE;
-                        let defaulted = self
-                            .table
-                            .default_open(self.table.resolve(param.subst(&with)));
-                        let shown_place = if defaulted.has_assoc() {
-                            self.normalize_open(defaulted).unwrap_or(defaulted)
-                        } else {
-                            defaulted
-                        };
+                        let shown_place = self.resolve_want(param, &with);
                         with[t] = param_t;
                         if self.nested_join(&args[i].value)
                             && let Ok(e) = value
@@ -2631,6 +2656,9 @@ impl Checker<'_> {
                         misfit_at.push((argument, ty, param, origin));
                         continue;
                     }
+                }
+                if masked_params[i].is_some() {
+                    tied.push(i);
                 }
                 // A split member at its first join was split above, and has nothing pending.
                 if split[i] && pending[i].is_empty() && !bound_early {
@@ -2665,9 +2693,17 @@ impl Checker<'_> {
                     && let Some(ty) = type_of(value)
                     && ty != Type::NEVER
                 {
-                    let masked = match &arg_open_assoc[i] {
-                        Some(leaves) => self.mask_place_for_open_assoc(filled, leaves),
-                        None => filled,
+                    let masked = if let Some(eff) = masked_params[i] {
+                        with[t] = var;
+                        let masked = eff.subst(&with);
+                        with[t] = param_t;
+                        masked
+                    } else if let Some(leaves) = &arg_open_assoc[i]
+                        && !pre_masked[i]
+                    {
+                        self.mask_place_for_open_assoc(filled, leaves)
+                    } else {
+                        filled
                     };
                     // An associated type in the place takes the member's part there.
                     valued.push((assoc_open(masked), ty, argument));
@@ -2682,19 +2718,15 @@ impl Checker<'_> {
                         _ => with[k],
                     };
                 }
-                let mut place = param.subst(&scratch);
-                let mut needs_tied = place.has_assoc();
+                let mut place = eff_param.subst(&scratch);
+                let mut needs_tied = place.has_assoc() || masked_params[i].is_some();
                 if place.has_assoc() {
                     let is_nested = self.nested_join(&args[i].value);
-                    place = match value {
-                        Ok(expr) => self.normalize_place_for_expr(place, expr, is_nested),
-                        Err(poisoned) => poisoned.ty.map_or_else(
-                            || self.normalize_open(place).unwrap_or(place),
-                            |ty| self.normalize_place_against(place, ty),
-                        ),
-                    };
+                    place = self.normalize_place_for_value(place, value, is_nested);
                 }
-                if let Some(leaves) = &arg_open_assoc[i] {
+                if !pre_masked[i]
+                    && let Some(leaves) = &arg_open_assoc[i]
+                {
                     let masked = self.mask_place_for_open_assoc(place, leaves);
                     if masked != place {
                         place = masked;
@@ -2791,14 +2823,7 @@ impl Checker<'_> {
                 let mut kept = Vec::new();
                 for misfit in misfit_at {
                     let (at, ty, param, _) = misfit;
-                    let defaulted = self
-                        .table
-                        .default_open(self.table.resolve(param.subst(&with)));
-                    let want = if defaulted.has_assoc() {
-                        self.normalize_open(defaulted).unwrap_or(defaulted)
-                    } else {
-                        defaulted
-                    };
+                    let want = self.resolve_want(param, &with);
                     if !(self.table.default_open(self.table.resolve(ty))).holds_infer()
                         || self.blamed_part(at, want).is_some()
                     {
@@ -2948,9 +2973,7 @@ impl Checker<'_> {
                     Ok(Type::NEVER) => {
                         quiet.push(t);
                         loud.push(t);
-                        if first_never.contains(&of[0]) {
-                            failed.get_or_insert_with(|| self.proof(first));
-                        } else {
+                        if !first_never.contains(&of[0]) {
                             first_never.push(of[0]);
                             let at = (never_members.iter())
                                 .find(|&&(i, _)| i == of[0])
@@ -3204,6 +3227,18 @@ impl Checker<'_> {
                 }
                 if self.nested_join(&args[i].value) {
                     let at = args[i].value.span;
+                    let origin = call.declarer.origin(i);
+                    if arg_open_assoc[i].is_some()
+                        && let Some(Ok(expr)) = call.slots[i].as_mut()
+                    {
+                        match self.settle_nested_open_assoc(expr, want, origin, at) {
+                            Ok(deferred) => deferred_tied[i] |= deferred,
+                            Err(reported) => {
+                                failed.get_or_insert(reported);
+                            }
+                        }
+                        continue;
+                    }
                     // `[x; n]` is the one nested join with no form of its own: its value is
                     // an element.
                     let (form, head) = self
@@ -3214,7 +3249,6 @@ impl Checker<'_> {
                         whole: at,
                         returns: None,
                     };
-                    let origin = call.declarer.origin(i);
                     let slot = call.slots[i]
                         .as_mut()
                         .expect("a tied member should have its value");
@@ -3871,6 +3905,27 @@ impl Checker<'_> {
         binds.then_some(ty)
     }
 
+    fn resolve_want(&self, param: Type, with: &[Type]) -> Type {
+        let defaulted = self
+            .table
+            .default_open(self.table.resolve(param.subst(with)));
+        if defaulted.has_assoc() {
+            self.normalize_open(defaulted).unwrap_or(defaulted)
+        } else {
+            defaulted
+        }
+    }
+
+    fn normalize_place_for_value(&self, place: Type, value: &mut Checked, is_nested: bool) -> Type {
+        match value {
+            Ok(expr) => self.normalize_place_for_expr(place, expr, is_nested),
+            Err(poisoned) => poisoned.ty.map_or_else(
+                || self.normalize_open(place).unwrap_or(place),
+                |ty| self.normalize_place_against(place, ty),
+            ),
+        }
+    }
+
     /// The reports of the arguments in `misfits`, which fit their place for no type of the
     /// parameter `t` (`name`, its variable `var`). Each is its own mistake, as on `main`. The
     /// other members of `t` are `members`. When one of them has a type of its own, the place
@@ -3891,22 +3946,14 @@ impl Checker<'_> {
         let joined = binder.and_then(|_| self.join_type(members, Some(name), None));
         // A literal gives `T` the type that a blamed argument's place shows, as on `main`.
         let known = joined.or_else(|| self.join_type(members, Some(name), None));
-        let resolve_want = |c: &Self, param: Type, with: &[Type]| {
-            let defaulted = c.table.default_open(c.table.resolve(param.subst(with)));
-            if defaulted.has_assoc() {
-                c.normalize_open(defaulted).unwrap_or(defaulted)
-            } else {
-                defaulted
-            }
-        };
         let mut first = None;
         for &(at, ty, param, origin) in misfits {
             with[t] = var;
-            let open_want = resolve_want(self, param, with);
+            let open_want = self.resolve_want(param, with);
             with[t] = known.unwrap_or(var);
-            let known_want = resolve_want(self, param, with);
+            let known_want = self.resolve_want(param, with);
             with[t] = joined.unwrap_or(var);
-            let want = resolve_want(self, param, with);
+            let want = self.resolve_want(param, with);
             let got = self.shown_against(ty, want);
             // A generic call that gives its one argument's type, as `id(true)`, takes a known
             // place on to that argument: the report is at `true`, with no label, as on `main`.
@@ -4164,12 +4211,12 @@ impl Checker<'_> {
                 ast::ExprKind::Call { .. } | ast::ExprKind::ArrayLit(_)
             )
         };
-        let informed = shaped(e)
+        let method = matches!(e.kind, ast::ExprKind::MethodCall { .. });
+        let informed = (shaped(e) || method)
             && (with.iter().enumerate()).any(|(k, &ty)| {
                 names_outside_assoc(param, k)
                     && !matches!(self.table.resolve(ty).kind(), TypeKind::Infer(_))
             });
-        let method = matches!(e.kind, ast::ExprKind::MethodCall { .. });
         // In a call that is a member or an open-`let` value, a nested call or array literal is a
         // member too. The same holds for a method call at each depth. A parameter that it cannot
         // infer stays open, and the outer join or later uses give it

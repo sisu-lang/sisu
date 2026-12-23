@@ -4740,6 +4740,11 @@ const VALID_ROWS: &[PartialRow<'static>] = {
             "let x: u8 = 3\nh(x, mk2([Two.P(5, \"x\")]))",
             &[],
         ),
+        (
+            "fn h3<U, V>(a: U, b: V, c: Two<U, V>?) {}\n",
+            "let c: C? = C()\nh3(true, 1, c?.m(true, None))",
+            &[],
+        ),
     ]
 };
 
@@ -4848,13 +4853,10 @@ const WHOLE_ROWS: &[PartialRow<'static>] = {
     ]
 };
 
-/// An argument that gets no context is reported as a whole, as it was before. Its shape may be
-/// wrong, as in an optional for a plain parameter. Its kind may get no context: an `if`, an
-/// array literal for an optional parameter. The call may return another
-/// class or enum than the context. A receiver may fix a part of the type. The reported mistake
-/// is then the shape, not a part. A safe call for a plain parameter is the exception: it reports
-/// the part that is wrong (`"s"`) in each position, as the rows of
-/// `a_safe_call_that_waits_for_a_plain_context_should_get_no_context` do.
+/// An argument that gets no context is reported as a whole, or at the call head on an early join.
+/// Its shape can be wrong, as an optional for a plain parameter, or it can return another nominal
+/// type. A direct safe call reports its wrong argument (`"s"`), while nested safe calls report the
+/// call or enclosing form.
 #[test]
 fn a_partly_bound_parameter_should_report_the_whole_argument_without_context() {
     check_partial_rows(WHOLE_ROWS);
@@ -4889,11 +4891,6 @@ const INFER_ROWS: &[PartialRow<'static>] = {
             "fn h<U, V>(a: U, b: Two<U, V>??) {}\n",
             "h(true, Some(Some(None)))",
             &[(Mismatch, "Some(")],
-        ),
-        (
-            "fn h3<U, V>(a: U, b: V, c: Two<U, V>?) {}\n",
-            "let c: C? = C()\nh3(true, 1, c?.m(true, None))",
-            &[],
         ),
     ]
 };
@@ -4932,15 +4929,16 @@ const SAFE_ROWS: &[PartialRow<'static>] = {
     ]
 };
 
-/// A safe call has an optional value, so a plain context cannot meet it. The call stays open
-/// until the outer context settles it. It then reports the part that is wrong (`"s"` where `U`
-/// is `bool`) in each position, as under a `let`.
+/// A safe call has an optional value, so a plain context cannot meet it. When `U` and `V` are
+/// already bound, the direct safe call reports its wrong argument (`"s"`). When `V` is still open
+/// inside an enclosing form, the mismatch reports `"id("`, `"d?.m2("`, or `"Two.P("`.
 #[test]
 fn a_safe_call_that_waits_for_a_plain_context_should_get_no_context() {
     check_partial_rows(SAFE_ROWS);
 }
 
-/// The rows of `a_waiting_call_for_a_bare_type_parameter_should_report_its_own_parameter`.
+/// The rows of
+/// `a_waiting_call_at_a_mismatching_bare_type_parameter_should_report_the_outer_call`.
 const BARE_ROWS: &[PartialRow<'static>] = {
     use Code::Mismatch;
     &[
@@ -4977,11 +4975,10 @@ const BARE_ROWS: &[PartialRow<'static>] = {
     ]
 };
 
-/// A call that waits for a bare type parameter, such as `T` of `id` or `A` of `Two.P`, has no
-/// hint. A mismatch would name a parameter that the user did not write at the call. So the call
-/// reports its own unbound parameter.
+/// A waiting call whose fixed type conflicts with the outer argument enters the early join.
+/// The mismatch then reports E0032 at the outer call head instead of leaving an unbound parameter.
 #[test]
-fn a_waiting_call_for_a_bare_type_parameter_should_report_its_own_parameter() {
+fn a_waiting_call_at_a_mismatching_bare_type_parameter_should_report_the_outer_call() {
     check_partial_rows(BARE_ROWS);
 }
 
@@ -9538,9 +9535,9 @@ fn an_open_call_against_a_known_type_should_report_the_mismatch_not_its_paramete
 }
 
 /// GIVEN a safe call whose optional value meets a context
-/// WHEN the context is optional, its payload gives `E`; when it is not, nothing meets it
-/// THEN the argument that breaks the payload is the mismatch. A context that is not optional is a
-/// mismatch at the call, not an E0050 of the method.
+/// WHEN the context is optional, its payload enters the early join; when plain, nothing meets it
+/// THEN E0032 reports the call head (`col 5`) for the early join, and the safe call for the plain
+/// context.
 #[test]
 fn a_safe_call_against_a_known_context_should_report_the_mismatch() {
     let src = "enum Two<A, B> {\n    P(A, B)\n}\n\
@@ -9591,8 +9588,7 @@ const WAITING_SAFE_DECLS: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
 ///   outer call
 /// AND an earlier argument of the outer call that decides the `U` of the context
 /// WHEN the program is checked
-/// THEN the inner call stays open until the context reaches it, and the argument that does not fit
-///   the decided `U` is the mismatch
+/// THEN the outer early join reports E0032 at the outer call head (`col 5`)
 #[test]
 fn a_waiting_call_inside_a_member_should_take_the_decided_part_of_the_context() {
     with_prelude();
@@ -10703,12 +10699,11 @@ fn main() {
     );
 }
 
-/// A method call with arguments can stand in a closed place of an outer call (ADR 0052 Q28). The
-/// place names the decided parameters, and the call takes it as its context. When the call stands
-/// alone, the report is at its wrong argument. When two such calls are the branches of an `if`,
-/// the report is at the `if`. The rows share the struct and the enum of `TYPES`.
+/// A method call with arguments can stand in a closed place of an outer call (ADR 0052 Q28).
+/// The outer early join checks both single calls and `if` branches, and reports E0032 at `hn(`.
+/// The rows share the struct and the enum of `TYPES`.
 #[test]
-fn a_method_call_in_a_closed_inner_call_should_report_its_wrong_argument() {
+fn a_method_call_in_a_closed_inner_call_should_report_the_outer_call() {
     const TYPES: &str = "enum Two<A, B> {\n    P(A, B)\n}\n\n\
         struct C {\n    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {\n        Two.P(a, b)\n    }\n}\n\n\
         fn hn<U, V>(a: U, b: Two<Two<U, V>, i64>) {}\n\n";
@@ -13244,7 +13239,7 @@ fn late_assoc_arg_controls_should_stay_unchanged() {
     let (program, ds) = checked(late_pick_src);
     assert!(
         ds.is_empty(),
-        "row `late_opt_payload_valid, unchanged`: unexpected {ds:?}"
+        "row `late_pick_opt_payload_valid`: unexpected {ds:?}"
     );
     let program = program.expect("clean check should produce TIR");
     let main = program
@@ -13264,7 +13259,7 @@ fn late_assoc_arg_controls_should_stay_unchanged() {
             call_arg,
             Some(arg) if matches!(&arg.kind, tir::ExprKind::Wrap(_))
         ),
-        "row `late_opt_payload_valid, unchanged`: wanted Wrap(...), found {:?}",
+        "row `late_pick_opt_payload_valid`: wanted Wrap(...), found {:?}",
         call_arg.map(|e| &e.kind)
     );
 }

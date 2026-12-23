@@ -2324,14 +2324,14 @@ impl Checker<'_> {
     /// has value positions converts at each of them. It unifies what `settle_at` unifies, in the
     /// same order, so that `settle_at` takes the steps that this counts.
     pub(super) fn converts_at(&mut self, e: &mut tir::Expr, target: Type) -> Option<usize> {
-        self.converts_at_ty(e, target).map(|(wraps, _)| wraps)
+        self.converts_at_ty(e, target).map(|(wraps, _, _)| wraps)
     }
 
-    fn converts_at_ty(&mut self, e: &mut tir::Expr, target: Type) -> Option<(usize, Type)> {
+    fn converts_at_ty(&mut self, e: &mut tir::Expr, target: Type) -> Option<(usize, Type, bool)> {
         #[cfg(test)]
         CONVERTS_STEPS.set(CONVERTS_STEPS.get() + 1);
         if e.ty == Type::NEVER || self.settled_as(e, target) || self.settled_join(e, target) {
-            return Some((0, self.table.resolve(e.ty)));
+            return Some((0, self.table.resolve(e.ty), false));
         }
         self.open_target(e, target);
         ensure_stack(|| match self.enter(e, target) {
@@ -2347,19 +2347,31 @@ impl Checker<'_> {
                 };
                 let mut wraps = Some(usize::from(wrapped));
                 let mut first_child: Option<Type> = None;
+                let mut assoc_differ = false;
                 value_positions(e, &mut |child| {
                     let Some(n) = wraps else {
                         return;
                     };
-                    let Some((w, child_ty)) = self.converts_at_ty(child, part) else {
+                    let Some((w, child_ty, child_differ)) = self.converts_at_ty(child, part) else {
                         wraps = None;
                         return;
                     };
-                    if part.holds_assoc_wild() && child_ty != Type::NEVER {
+                    assoc_differ |= child_differ;
+                    if part.holds_assoc_wild() && child_ty != Type::NEVER && !assoc_differ {
                         if let Some(prev) = first_child {
-                            if !self.unify(prev, child_ty) {
-                                wraps = None;
-                                return;
+                            let snap = self.table.snapshot();
+                            if self.unify(prev, child_ty) {
+                                self.keep_snapshot(snap);
+                            } else {
+                                self.table.rollback(snap);
+                                if self.table.open_assoc_to_watch(prev).is_some()
+                                    || self.table.open_assoc_to_watch(child_ty).is_some()
+                                {
+                                    assoc_differ = true;
+                                } else {
+                                    wraps = None;
+                                    return;
+                                }
                             }
                         } else {
                             first_child = Some(child_ty);
@@ -2368,8 +2380,12 @@ impl Checker<'_> {
                     wraps = Some(n + w);
                 });
                 let wraps = wraps?;
-                let own_ty = self.resolve_own_ty(own, e.ty, first_child, descent);
-                if !opened {
+                let own_ty = if assoc_differ {
+                    self.table.resolve(e.ty)
+                } else {
+                    self.resolve_own_ty(own, e.ty, first_child, descent)
+                };
+                if !opened && !assoc_differ {
                     self.unify(e.ty, own_ty);
                 }
                 let result_ty = if wrapped {
@@ -2377,7 +2393,7 @@ impl Checker<'_> {
                 } else {
                     own_ty
                 };
-                Some((wraps, result_ty))
+                Some((wraps, result_ty, assoc_differ))
             }
             None => match self.table.open_call(e) {
                 // An open call converts as its closed form when it can, else at the candidate.
@@ -2389,15 +2405,16 @@ impl Checker<'_> {
                         if let Some(steps) = self.conversion(e.ty, target) {
                             self.keep_snapshot(snapshot);
                             let ty = applied_type(self.table.resolve(e.ty), &steps);
-                            return Some((steps.len(), ty));
+                            return Some((steps.len(), ty, false));
                         }
                         self.table.rollback(snapshot);
                     }
                     self.open_at_ty(call, e, target)
+                        .map(|(w, ty)| (w, ty, false))
                 }
                 None => self.conversion(e.ty, target).map(|steps| {
                     let ty = applied_type(self.table.resolve(e.ty), &steps);
-                    (steps.len(), ty)
+                    (steps.len(), ty, false)
                 }),
             },
         })
@@ -2485,6 +2502,14 @@ impl Checker<'_> {
                 let _ = self.unify_use(e.ty, target, at);
             }
             Ok(e) => {
+                if target.holds_assoc_wild() {
+                    let mark = self.candidate_snapshot();
+                    let defer = matches!(self.converts_at_ty(e, target), Some((_, _, true)));
+                    self.rollback_candidate(mark);
+                    if defer {
+                        return;
+                    }
+                }
                 if let Err(reported) = self.settle_at_span(e, target, at) {
                     let resolved = self.table.resolve(target);
                     *value = Err(if resolved.holds_assoc_wild() {
@@ -2526,6 +2551,163 @@ impl Checker<'_> {
         at: Span,
     ) -> Result<(), Reported> {
         self.settle_at_span_in(e, target, at, false)
+    }
+
+    /// Settles a nested join expression against `target`, masking and deferring leaves that hold
+    /// open associated types while settling concrete leaves directly.
+    pub(super) fn settle_nested_open_assoc(
+        &mut self,
+        e: &mut tir::Expr,
+        target: Type,
+        origin: super::Origin,
+        at: Span,
+    ) -> Result<bool, Reported> {
+        self.settle_nested_open_assoc_in(e, target, origin, at, false)
+    }
+
+    fn settle_nested_open_assoc_in(
+        &mut self,
+        e: &mut tir::Expr,
+        target: Type,
+        origin: super::Origin,
+        at: Span,
+        in_some_payload: bool,
+    ) -> Result<bool, Reported> {
+        if e.ty == Type::NEVER {
+            return Ok(false);
+        }
+        self.open_target_at(e, target, at);
+        ensure_stack(|| {
+            if let Some((part, wrapped, descent)) = self.enter(e, target) {
+                let own = if wrapped { Type::array(part) } else { target };
+                let opened = if matches!(e.kind, ExprKind::Wrap(_))
+                    && !self.closed_wrap_converts(e, part, own)
+                {
+                    self.open_wrap_if_needed(e, own, WrapWaitMode::Settle)
+                        .is_some()
+                } else {
+                    false
+                };
+                let child_in_some = match descent {
+                    Descent::WrapPayload => true,
+                    Descent::ArrayElement => false,
+                    Descent::Forward => in_some_payload,
+                };
+                let is_loop = matches!(e.kind, ExprKind::Loop { .. });
+                let mut loop_unlifted = None;
+                let mut deferred = false;
+                let mut failed = Ok(());
+                value_positions(e, &mut |child| {
+                    match self.settle_nested_open_assoc_in(child, part, origin, at, child_in_some) {
+                        Ok(child_deferred) => deferred |= child_deferred,
+                        Err(reported) => {
+                            failed = failed.and(Err(reported));
+                        }
+                    }
+                    if is_loop && failed.is_ok() {
+                        if !self.body.dropped_join
+                            && let Some((val_at, if_let)) = self.valueless(child)
+                        {
+                            failed = Err(self.no_value(val_at, super::expr::no_else(if_let)));
+                        } else if loop_unlifted.is_none() {
+                            loop_unlifted = self.unlifted(child);
+                        }
+                    }
+                });
+                if !opened {
+                    let _ = self.unify_use(e.ty, own, at);
+                }
+                debug_assert!(
+                    !own.holds_assoc_wild(),
+                    "ASSOC_WILD should never leak into TIR"
+                );
+                e.ty = own;
+                failed?;
+                if let Some(found) = loop_unlifted {
+                    self.body.loop_unlifted.entry(e.span).or_insert(found);
+                }
+                if matches!(descent, Descent::ArrayElement)
+                    && self.body.array_branches.get(&e.span)
+                        == Some(&super::expr::ArrayBranches::Open)
+                {
+                    self.body.array_branches.remove(&e.span);
+                    let status =
+                        super::expr::array_branches(e, &self.table, &self.body.array_branches);
+                    self.body.array_branches.insert(e.span, status);
+                }
+                if wrapped {
+                    self.convert_in_place(e, &[Conversion::Wrap])?;
+                }
+                Ok(deferred)
+            } else {
+                self.settle_nested_open_assoc_leaf(e, target, origin, at, in_some_payload)
+            }
+        })
+    }
+
+    fn settle_nested_open_assoc_leaf(
+        &mut self,
+        e: &mut tir::Expr,
+        target: Type,
+        origin: super::Origin,
+        at: Span,
+        in_some_payload: bool,
+    ) -> Result<bool, Reported> {
+        let leaf_ty = self.table.resolve(e.ty);
+        if leaf_ty.has_assoc() && self.table.open_assoc_to_watch(leaf_ty).is_some() {
+            let masked = self.mask_place_for_open_assoc(target, &[leaf_ty]);
+            let mark = self.candidate_snapshot();
+            let fits = self.converts_at(e, masked).is_some();
+            self.rollback_candidate(mark);
+            if !fits {
+                let shown_want = self.table.default_open(target);
+                let found = self.shown_against(leaf_ty, shown_want);
+                let d = self.mismatch(e.span, None, shown_want, found, origin);
+                return Err(self.diagnostics.error(d));
+            }
+            self.settle_at_span_in(e, masked, at, in_some_payload)?;
+            let Some(settled_ty) = self.normalize_for_deferred(e.ty) else {
+                return Ok(false);
+            };
+            let mut pending = self.table.open_assocs_to_watch(target, settled_ty);
+            if let Some(watch) = pending.take_next(&self.table) {
+                if !self.table.pair_reported_open(target, settled_ty) {
+                    self.defer_tied_arg(
+                        watch,
+                        super::generic::TiedArgCheck {
+                            at: e.span,
+                            arg_ty: settled_ty,
+                            want: target,
+                            origin,
+                            wrapped: false,
+                            pending,
+                        },
+                    );
+                    return Ok(true);
+                }
+                return Ok(false);
+            }
+            if self.unify_use(target, settled_ty, e.span).is_err() {
+                let shown_want = self.table.default_open(target);
+                let found = self.shown_against(settled_ty, shown_want);
+                let d = self.mismatch(e.span, None, shown_want, found, origin);
+                return Err(self.diagnostics.error(d));
+            }
+            Ok(false)
+        } else {
+            let mark = self.candidate_snapshot();
+            let fits = self.converts_at(e, target).is_some();
+            self.rollback_candidate(mark);
+            if !fits {
+                let found_ty = self.normalize_open(leaf_ty).unwrap_or(leaf_ty);
+                let shown_want = self.table.default_open(target);
+                let found = self.shown_against(found_ty, shown_want);
+                let d = self.mismatch(e.span, None, shown_want, found, origin);
+                return Err(self.diagnostics.error(d));
+            }
+            self.settle_at_span_in(e, target, at, in_some_payload)?;
+            Ok(false)
+        }
     }
 
     /// Rejects a settled `unit` leaf inside `Some(...)` when an `if` without an `else` gives it.
