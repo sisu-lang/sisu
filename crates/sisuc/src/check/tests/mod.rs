@@ -6181,3 +6181,68 @@ fn with_body_should_restore_the_outer_body() {
     assert_eq!(finished.ret, Some(Type::BOOL));
     assert_eq!(checker.body.ret, Some(Type::I64));
 }
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "with_body must enclose with_table")]
+fn with_body_inside_active_table_should_panic() {
+    struct UnitWriteBack;
+    impl WriteBack for UnitWriteBack {
+        fn each_root_mut(&mut self, _f: &mut impl FnMut(&mut tir::Expr)) {}
+        fn each_type_mut(&mut self, _f: &mut impl FnMut(&mut Type)) {}
+    }
+    let src = "";
+    let program = parse_ok(src);
+    let mut checker = Checker::new(&program, src, "");
+    drop(checker.with_body_table(Body::default(), |c| {
+        drop(c.with_body(Body::default(), |_| {}));
+        UnitWriteBack
+    }));
+}
+
+#[test]
+fn with_body_table_should_normalize_expr_assoc() {
+    let src = "\
+interface Source {
+    type Item
+}
+struct Box {}
+extend Box: Source {
+    type Item = string
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+fn main() {}
+";
+    let program = parse_ok(src);
+    let prelude = prelude_program("");
+    let mut checker = Checker::new(&program, src, &prelude.text);
+    let items: Vec<&ast::Item> = program.items.iter().chain(&prelude.program.items).collect();
+    checker.declare_items(&items, program.items.len(), &program.broken);
+    let Some(Declared::Known(source)) = checker.names.interface(Symbol::intern("Source")) else {
+        panic!("Source should be an interface");
+    };
+    let Some(Declared::Known(box_id)) = checker.names.struct_id(Symbol::intern("Box")) else {
+        panic!("Box should be a struct");
+    };
+    let Some(Declared::Known(pair_id)) = checker.names.struct_id(Symbol::intern("Pair")) else {
+        panic!("Pair should be a struct");
+    };
+    let box_ty = Type::intern(TypeKind::Struct(box_id, TypeArgs::NONE));
+    let assoc_ty = Type::intern(TypeKind::Assoc(box_ty, source, TypeArgs::NONE, 0));
+    let (expr, _) = checker.with_body_table(Body::default(), |c| {
+        let open = c.table.fresh(infer::Kind::Int, Span::new(0, 1));
+        let pair_ty = Type::intern(TypeKind::Struct(
+            pair_id,
+            TypeArgs::intern(&[assoc_ty, open]),
+        ));
+        tir::Expr::new(tir::ExprKind::Unit, pair_ty, Span::new(0, 1))
+    });
+    let expected = Type::intern(TypeKind::Struct(
+        pair_id,
+        TypeArgs::intern(&[Type::STRING, Type::I64]),
+    ));
+    assert_eq!(expr.ty, expected);
+}

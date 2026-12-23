@@ -15,7 +15,7 @@ fn with_body(body: &str) -> String {
 
 /// The type of the first expression of `src`'s `tir` that is written as `text`, as a program
 /// writes it. `src` checks clean.
-fn type_at(src: &str, text: &str) -> String {
+pub(super) fn type_at(src: &str, text: &str) -> String {
     let (program, ds) = checked(src);
     assert!(ds.is_empty(), "{ds:?}");
     let program = program.expect("a program without diagnostics should have a tir");

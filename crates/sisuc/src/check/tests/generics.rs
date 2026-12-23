@@ -16767,6 +16767,286 @@ fn generic_nested_optional_calls_should_report_e0032_instead_of_e0050_for_nested
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of deferred-bound and symbolic-assoc cases"
+)]
+fn generic_deferred_bounds_and_symbolic_assoc_should_check_cleanly() {
+    let controls: [(&str, &str); 2] = [
+        (
+            "p18_param_u8_settles_later, unchanged",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<u8>>(t: T, v: T.Item) {
+    let x = 1
+    let _a = [put(x, v), Some(t)]
+    let _y: u8 = x
+}
+fn main() {}
+",
+        ),
+        (
+            "pair_int_and_any_open_conformance_wakes_on_mut_arg, unchanged",
+            "\
+interface Source {
+    type Item: Display
+}
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+extend<T> Pair<u8, T>: Source {
+    type Item = i64?
+}
+struct HopB<T> {
+    v: T
+}
+extend HopB<i64>: Source {
+    type Item = u8
+}
+fn put<S: Source>(v: S.Item) -> S? {
+    print(v)
+    None
+}
+fn take_mut<S: Source>(mut x: S.Item) -> S? {
+    x = x
+    None
+}
+fn main() {
+    let mut n1 = 5
+    let n2 = 1
+    let opt = None
+    let _a = [put(opt), Some(Pair(a: n1, b: opt))]
+    let _b = [take_mut(mut n1), Some(HopB(v: n2))]
+}
+",
+        ),
+    ];
+    for (row, src) in controls {
+        let (program, ds) = checked(src);
+        assert!(ds.is_empty(), "row `{row}`: {ds:?}");
+        assert!(program.is_some(), "row `{row}`");
+    }
+
+    let failing: [(&str, &str); 14] = [
+        (
+            "p1_repro_922",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<i64>>(t: T, v: T.Item) {
+    let x = 1
+    let _a = [put(x, v), Some(t)]
+}
+fn main() {}
+",
+        ),
+        (
+            "reversed_join_on_param",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<i64>>(t: T, v: T.Item) {
+    let x = 1
+    let _a = [Some(t), put(x, v)]
+}
+fn main() {}
+",
+        ),
+        (
+            "p3_param_inside_container",
+            "\
+interface Source<X> {}
+interface Tag<X> {}
+struct Box<X, A> { x: X; a: A }
+extend<X, A: Source<X>> Box<X, A>: Tag<X> {}
+fn put<X, S: Tag<X>>(_x: X) -> S? { None }
+fn go<T: Source<i64>>(t: T) {
+    let x = 1
+    let _a = [put(x), Some(Box(x: 0, a: t))]
+}
+fn main() {}
+",
+        ),
+        (
+            "p4_assoc_on_param",
+            "\
+interface Source<X> { type Item }
+interface Wrap { type Inner: Source<i64> }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<W: Wrap>(inner: W.Inner, v: W.Inner.Item) {
+    let x = 1
+    let _a = [put(x, v), Some(inner)]
+}
+fn main() {}
+",
+        ),
+        (
+            "reversed_join_on_nested_assoc",
+            "\
+interface Source<X> { type Item }
+interface Wrap { type Inner: Source<i64> }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<W: Wrap>(inner: W.Inner, v: W.Inner.Item) {
+    let x = 1
+    let _a = [Some(inner), put(x, v)]
+}
+fn main() {}
+",
+        ),
+        (
+            "wrapped_array_optional_dag_on_nested_assoc",
+            "\
+interface Source<X> { type Item }
+interface Wrap { type Inner: Source<i64> }
+struct Pair<A, B> { a: A; b: B }
+fn put_arr<X, S: Source<X>>(_x: X, _v: [S.Item]) -> S? { None }
+fn put_opt<X, S: Source<X>>(_x: X, _v: S.Item?) -> S? { None }
+fn put_dag<X, S: Source<X>>(_x: X, _v: Pair<S.Item, S.Item>) -> S? { None }
+fn go<W: Wrap>(inner: W.Inner, v: W.Inner.Item) {
+    let x = 1
+    let y = 1
+    let z = 1
+    let _a = [put_arr(x, [v]), Some(inner)]
+    let _b = [put_opt(y, Some(v)), Some(inner)]
+    let _c = [put_dag(z, Pair(a: v, b: v)), Some(inner)]
+}
+fn main() {}
+",
+        ),
+        (
+            "nominal_class_enum_any_wrappers_on_param_assoc",
+            "\
+interface Source<X> { type Item }
+class BoxC<A> { a: A }
+enum MaybeE<A> { Val(A); Empty }
+interface BoxI<A> {}
+struct WrapS<A> { a: A }
+extend<A> WrapS<A>: BoxI<A> {}
+fn put_c<X, S: Source<X>>(_x: X, _v: BoxC<S.Item>) -> S? { None }
+fn put_e<X, S: Source<X>>(_x: X, _v: MaybeE<S.Item>) -> S? { None }
+fn put_any<X, S: Source<X>>(_x: X, _v: any BoxI<S.Item>) -> S? { None }
+fn go<T: Source<i64>>(t: T, v: T.Item) {
+    let x = 1
+    let y = 1
+    let z = 1
+    let _a = [put_c(x, BoxC(a: v)), Some(t)]
+    let _b = [put_e(y, MaybeE.Val(v)), Some(t)]
+    let _c = [put_any(z, WrapS(a: v)), Some(t)]
+}
+fn main() {}
+",
+        ),
+        (
+            "p5_method_on_generic_struct",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+struct Holder<T> { t: T }
+extend<T: Source<i64>> Holder<T> {
+    fn go(self, v: T.Item) {
+        let x = 1
+        let _a = [put(x, v), Some(self.t)]
+    }
+}
+fn main() {}
+",
+        ),
+        (
+            "p6_method_own_and_owner_params",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+struct Holder<A> { a: A }
+extend<A> Holder<A> {
+    fn go<U: Source<i64>>(self, u: U, v: U.Item) {
+        let x = 1
+        let _a = [put(x, v), Some(u)]
+    }
+}
+fn main() {}
+",
+        ),
+        (
+            "deferred_bound_in_conformance_method",
+            "\
+interface Source<X> { type Item }
+interface Runner {
+    fn run(self)
+}
+fn need<X, S: Source<X>>(_x: X, _s: S) {}
+struct Holder<T> { t: T }
+extend<T: Source<i64>> Holder<T>: Runner {
+    fn run(self) {
+        let x = 1
+        need(x, self.t)
+    }
+}
+fn main() {}
+",
+        ),
+        (
+            "p14_deferred_bound_direct_call",
+            "\
+interface Source<X> {}
+fn need<X, S: Source<X>>(_x: X, _s: S) {}
+fn go<T: Source<i64>>(t: T) {
+    let x = 1
+    need(x, t)
+}
+fn main() {}
+",
+        ),
+        (
+            "symbolic_assoc_inside_assoc_arg",
+            "\
+interface Tag<A> { type Out }
+interface Source<X> { type Item }
+fn put<X, T: Source<X>, U: Tag<T.Item>>(_x: X, _t: T, _v: U.Out) -> U? { None }
+fn go<T: Source<i64>, U: Tag<T.Item>>(t: T, u: U, v: U.Out) {
+    let x = 1
+    let _a = [put(x, t, v), Some(u)]
+}
+fn main() {}
+",
+        ),
+        (
+            "multi_arg_interface_assoc",
+            "\
+interface Source<X, Y> { type Item }
+fn put<X, Y, S: Source<X, Y>>(_x: X, _y: Y, _v: S.Item) -> S? { None }
+fn go<T: Source<i64, i64>>(t: T, v: T.Item) {
+    let x = 1
+    let y = 2
+    let _a = [put(x, y, v), Some(t)]
+}
+fn main() {}
+",
+        ),
+        (
+            "negative_and_wide_open_int_literals",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<i64>>(t: T, v: T.Item) {
+    let x = -1
+    let y = 300
+    let _a = [put(x, v), Some(t)]
+    let _b = [put(y, v), Some(t)]
+}
+fn main() {}
+",
+        ),
+    ];
+    for (row, src) in failing {
+        let (program, ds) = checked(src);
+        assert!(ds.is_empty(), "row `{row}`: {ds:?}");
+        assert!(program.is_some(), "row `{row}`");
+    }
+}
+
+#[test]
 fn generic_bounded_one_wrap_args_should_report_bound_failure_before_join_conflict() {
     let rows: &[DiagRow<'_>] = &[
         (
@@ -16796,6 +17076,238 @@ fn generic_bounded_one_wrap_args_should_report_bound_failure_before_join_conflic
     ];
     for &(row, src, pos, secondary) in rows {
         diagnostic_row(row, src, Code::NotConform, pos, secondary);
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of deferred-bound diagnostic rows"
+)]
+fn generic_deferred_bounds_should_report_exact_diagnostics_with_live_body() {
+    type Expected<'a> = &'a [(Code, (usize, usize), bool)];
+    let rows: [(&str, &str, Expected<'_>); 14] = [
+        (
+            "p2_missing_bound",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X) -> S? { None }
+fn go<T>(t: T) {
+    let x = 1
+    let _a = [put(x), Some(t)]
+}
+fn main() {}
+",
+            &[(Code::NotConform, (5, 15), false)],
+        ),
+        (
+            "p7d_marker_via_join",
+            "\
+interface Source<X> {}
+interface Marker {}
+struct Box<X, A> { x: X; a: A }
+extend<A: Marker> Box<i64, A>: Marker {}
+fn put<X, S: Marker>(_x: X) -> S? { None }
+fn go<T: Source<i64>>(t: T) {
+    let x = 1
+    let _a = [put(x), Some(Box(x: x, a: t))]
+}
+fn main() {}
+",
+            &[(Code::NotConform, (8, 15), true)],
+        ),
+        (
+            "method_own_param_failing_unparam_bound",
+            "\
+interface Source<X> {}
+interface Marker {}
+struct Box<X, A> { x: X; a: A }
+extend<A: Marker> Box<i64, A>: Marker {}
+fn put<X, S: Marker>(_x: X) -> S? { None }
+struct Holder<A> { a: A }
+extend<A> Holder<A> {
+    fn go<U: Source<i64>>(self, u: U) {
+        let x = 1
+        let _a = [put(x), Some(Box(x: x, a: u))]
+    }
+}
+fn main() {}
+",
+            &[(Code::NotConform, (10, 19), true)],
+        ),
+        (
+            "p8_unknown_param_broken_bound",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X) -> S? { None }
+fn go<T: Missing>(t: T) {
+    let x = 1
+    let _a = [put(x), Some(t)]
+}
+fn main() {}
+",
+            &[(Code::UnknownType, (3, 10), true)],
+        ),
+        (
+            "p9_two_functions_cache_isolation",
+            "\
+interface Source<X> {}
+struct Box<X, A> { x: X; a: A }
+extend<X, A: Source<X>> Box<X, A>: Source<X> {}
+fn put<X, S: Source<X>>(_x: X) -> S? { None }
+fn f1<T: Source<i64>>(t: T) {
+    let x = 1
+    let _a = [put(x), Some(Box(x: 0, a: t))]
+}
+fn f2<U>(u: U) {
+    let x = 1
+    let _a = [put(x), Some(Box(x: 0, a: u))]
+}
+fn main() {}
+",
+            &[(Code::NotConform, (11, 15), false)],
+        ),
+        (
+            "p10_deferred_fill_generic",
+            "\
+interface Source<X> { type Item }
+fn make<X, S: Source<X>>(_x: X, v: S) -> S { v }
+fn go<T: Source<i64>>(t: T) {
+    let x = 1
+    let _a = [make(x, t); 2]
+}
+fn main() {}
+",
+            &[(Code::SameObject, (5, 15), false)],
+        ),
+        (
+            "p12_failed_return_type_with_held",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<i64>>(t: T, v: T.Item) -> MissingType {
+    let x = 1
+    let _a = [put(x, v), Some(t)]
+}
+fn main() {}
+",
+            &[(Code::UnknownType, (3, 43), true)],
+        ),
+        (
+            "failed_return_type_with_wrong_held_arg",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<i64>>(t: T) -> MissingType {
+    let x = 1
+    let _a = [put(x, \"wrong\"), Some(t)]
+}
+fn main() {}
+",
+            &[
+                (Code::UnknownType, (3, 32), true),
+                (Code::Mismatch, (5, 22), false),
+            ],
+        ),
+        (
+            "p13_failed_body_with_held",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<i64>>(t: T, v: T.Item) -> i64 {
+    let x = 1
+    let _a = [put(x, v), Some(t)]
+    \"bad\"
+}
+fn main() {}
+",
+            &[(Code::Mismatch, (6, 5), false)],
+        ),
+        (
+            "p17_param_wrong_v_open",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<i64>>(t: T) {
+    let x = 1
+    let _a = [put(x, \"wrong\"), Some(t)]
+}
+fn main() {}
+",
+            &[(Code::Mismatch, (5, 22), false)],
+        ),
+        (
+            "nested_assoc_wrong_v",
+            "\
+interface Source<X> { type Item }
+interface Wrap { type Inner: Source<i64> }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<W: Wrap>(inner: W.Inner) {
+    let x = 1
+    let _a = [put(x, \"wrong\"), Some(inner)]
+}
+fn main() {}
+",
+            &[(Code::Mismatch, (6, 22), false)],
+        ),
+        (
+            "p19_param_v_settles_x_to_u8",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<u8>>(t: T, v: T.Item) {
+    let x = 1
+    let _a = [put(x, v), Some(t)]
+}
+fn main() {}
+",
+            &[
+                (Code::NotConform, (5, 15), false),
+                (Code::Mismatch, (5, 22), false),
+            ],
+        ),
+        (
+            "nested_assoc_missing_bound_u8",
+            "\
+interface Source<X> { type Item }
+interface Wrap { type Inner: Source<u8> }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<W: Wrap>(inner: W.Inner, v: W.Inner.Item) {
+    let x = 1
+    let _a = [put(x, v), Some(inner)]
+}
+fn main() {}
+",
+            &[
+                (Code::NotConform, (6, 15), false),
+                (Code::Mismatch, (6, 22), false),
+            ],
+        ),
+        (
+            "non_default_source_f64",
+            "\
+interface Source<X> { type Item }
+fn put<X, S: Source<X>>(_x: X, _v: S.Item) -> S? { None }
+fn go<T: Source<f64>>(t: T, v: T.Item) {
+    let x = 1
+    let _a = [put(x, v), Some(t)]
+}
+fn main() {}
+",
+            &[
+                (Code::NotConform, (5, 15), false),
+                (Code::Mismatch, (5, 22), false),
+            ],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        let (program, ds) = checked(src);
+        let found: Vec<_> = ds
+            .iter()
+            .map(|d| (d.code(), at(src, d.span()), d.help().is_some()))
+            .collect();
+        assert_eq!(found, expected, "row `{row}`");
+        assert!(program.is_none(), "row `{row}`");
     }
 }
 
@@ -17667,5 +18179,53 @@ fn get_item<S: Source>(s: S) -> S.Item { s.get() }
     for (row, body) in rows {
         let src = format!("{DECLS}{body}");
         clean_row(row, &src);
+    }
+}
+
+#[test]
+fn symbolic_assoc_with_outside_open_int_should_settle_cleanly() {
+    let rows = [
+        (
+            "outside_open_int_settles_to_u8",
+            "\
+interface Source<X> { type Item }
+struct Pair<A, B> { a: A; b: B }
+struct Box<Y> { y: Y }
+extend<Y> Box<Y> {
+    fn put<X, S: Source<X>>(self, _x: X, _p: Pair<S.Item, Y>) -> S? { None }
+}
+fn go<T: Source<i64>>(t: T, v: T.Item) {
+    let x = 1
+    let y = 1
+    let b = Box(y: y)
+    let u: u8 = 1
+    let _a = [b.put(x, Pair(a: v, b: u)), Some(t)]
+}
+fn main() {}
+",
+            "u8",
+        ),
+        (
+            "outside_open_int_defaults_to_i64",
+            "\
+interface Source<X> { type Item }
+struct Pair<A, B> { a: A; b: B }
+struct Box<Y> { y: Y }
+extend<Y> Box<Y> {
+    fn put<X, S: Source<X>>(self, _x: X, _p: Pair<S.Item, Y>) -> S? { None }
+}
+fn go<T: Source<i64>>(t: T, v: T.Item) {
+    let x = 1
+    let y = 1
+    let b = Box(y: y)
+    let _a = [b.put(x, Pair(a: v, b: y)), Some(t)]
+}
+fn main() {}
+",
+            "i64",
+        ),
+    ];
+    for (row, src, want_y) in rows {
+        assert_eq!(optionals::type_at(src, "y"), want_y, "row `{row}`");
     }
 }

@@ -1,0 +1,44 @@
+// GIVEN generic functions with deferred bounds on a type parameter and on a nested associated type
+// WHEN a program calls them with open integer literals and symbolic associated-type arguments
+// THEN each call passes both arguments and prints four lines
+interface Source<X> {
+    type Item: Display
+}
+
+interface Wrap {
+    type Inner: Source<i64>
+}
+
+struct S64 {}
+
+extend S64: Source<i64> {
+    type Item = string
+}
+
+struct W64 {}
+
+extend W64: Wrap {
+    type Inner = S64
+}
+
+fn put<X: Display, S: Source<X>>(x: X, v: S.Item) -> S? {
+    print(x)
+    print(v)
+    None
+}
+
+fn go<T: Source<i64>>(t: T, v: T.Item) {
+    let x = 1
+    let _a = [put(x, v), Some(t)]
+}
+
+fn go_wrap<W: Wrap>(inner: W.Inner, v: W.Inner.Item) {
+    let x = 2
+    let _a = [put(x, v), Some(inner)]
+}
+
+fn main() {
+    let _w = W64()
+    go(S64(), "direct") // 1, direct
+    go_wrap<W64>(S64(), "nested") // 2, nested
+}

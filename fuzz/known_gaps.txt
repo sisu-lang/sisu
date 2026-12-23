@@ -88,6 +88,8 @@ check/infer.rs	<sisuc::check::infer::KahnRootKey as core::cmp::PartialEq>::eq
 check/infer.rs	<sisuc::check::infer::PendingWatches>::advance_after_settled
 check/infer.rs	<sisuc::check::infer::Table>::assoc_and_outside_roots
 check/infer.rs	<sisuc::check::infer::Table>::collect_open_assocs_in
+check/infer.rs	<sisuc::check::infer::Table>::default_symbolic_assoc_ints
+check/infer.rs	<sisuc::check::infer::Table>::default_symbolic_assoc_ints_in
 check/infer.rs	<sisuc::check::infer::Table>::find_defaulting
 check/infer.rs	<sisuc::check::infer::Table>::find_root
 check/infer.rs	<sisuc::check::infer::Table>::held_watched_and_outside
