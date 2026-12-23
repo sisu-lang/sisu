@@ -225,7 +225,8 @@ pub(crate) const VALGRIND_FLAGS: &[&str] = if cfg!(target_os = "linux") {
 
 /// The names that `nm --defined-only` lists for `exe`. It reads symbols, not bytes, so a program
 /// whose text holds a name does not list it; a stripped build, or a failed `nm`, stops the run.
-/// `sisu_alloc` must be among them, or the allocator that `exe` links is unknown.
+/// `main` must be among them, because every executable defines it and a stripped build drops its
+/// symbol table; without it, the allocator that `exe` links is unknown.
 pub(crate) fn defined_symbols(exe: &Path) -> Vec<String> {
     let out = Command::new("nm")
         .arg("--defined-only")
@@ -246,8 +247,8 @@ pub(crate) fn defined_symbols(exe: &Path) -> Vec<String> {
         .map(str::to_owned)
         .collect();
     assert!(
-        names.iter().any(|name| name == "sisu_alloc"),
-        "{}: `nm` lists no `sisu_alloc`, so the allocator it links is unknown",
+        names.iter().any(|name| name == "main"),
+        "{}: `nm` lists no `main`, so the allocator it links is unknown",
         exe.display()
     );
     names
