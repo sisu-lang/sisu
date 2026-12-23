@@ -121,18 +121,18 @@ class NumberLists(unittest.TestCase):
             code, out, err = run_main("--ratchet", "0", str(root))
             self.assertEqual(code, 1)
             self.assertEqual(out, "")
-            self.assertTrue(err)
+            self.assertIn("source directory not found", err)
 
             write_file(root, "crates/sisuc/src/a.rs", "fn f() {}\n")
             code, out, err = run_main("--ratchet", "abc", str(root))
             self.assertEqual(code, 1)
             self.assertEqual(out, "")
-            self.assertTrue(err)
+            self.assertIn("non-negative integer", err)
 
             code, out, err = run_main("--ratchet", "-1", str(root))
             self.assertEqual(code, 1)
             self.assertEqual(out, "")
-            self.assertTrue(err)
+            self.assertIn("non-negative integer", err)
 
     def test_ratchet_should_default_repo_to_current_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
