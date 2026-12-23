@@ -198,16 +198,15 @@ def string_statements(k: int) -> str:
 
 def string_fills(k: int) -> str:
     """Return a program whose `main` builds `k` string array fills side by side."""
-    # Exercises the inline static-count branch in `share_string_filler` at -O0 and -O2.
-    # A runtime count keeps LLVM from folding each fill into a constant.
-    lines = "".join(
-        f'    let a{tag(i)} = ["x{tag(i)}"; n]\n    total += a{tag(i)}.len()\n' for i in range(k)
-    )
+    # Exercises `@sisu_rc.fill.[string]` and `@sisu_rc.drop.[string]` at -O0 and -O2.
+    # A runtime filler and count keep LLVM from folding each fill into a constant.
+    lines = "".join(f"    let a{tag(i)} = [s; n]\n    total += a{tag(i)}.len()\n" for i in range(k))
     return (
         "fn main(args: [string]) {\n"
         "    let n = args.len() + 2\n"
+        '    let s = "{n}"\n'
         "    let mut total = 0\n"
-        "    total += n\n"
+        "    total += n + s.len()\n"
         f"{lines}"
         '    print("{total}")\n'
         "}\n"

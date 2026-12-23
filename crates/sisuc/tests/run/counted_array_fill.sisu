@@ -1,0 +1,96 @@
+// GIVEN a program that fills arrays of counted strings, optionals, nested arrays, structs, and enums
+// AND fills a wide counted struct over 256 bytes, with positive and zero counts
+// WHEN it runs plain, at `-O2`, under ASan, under Valgrind, and with `--rc-checks`
+// THEN every run exits 0 with the expected stdout, zero leaks, and zero RC faults
+struct Pair {
+    first: string
+    second: string
+}
+
+struct Wide {
+    s0: string
+    s1: string
+    s2: string
+    s3: string
+    s4: string
+    s5: string
+    s6: string
+    s7: string
+    s8: string
+    s9: string
+    s10: string
+}
+
+enum Tag {
+    Empty
+    Text(msg: string)
+}
+
+fn check_strings(n: i64) {
+    let heap = "he" + "ap"
+    let from_heap = [heap; n]
+    let empty_heap: [string] = [heap; 0]
+    let opt_some: string? = Some("so" + "me")
+    let opt_none: string? = None
+    let dbl_some: string?? = Some(Some("d" + "bl"))
+    let dbl_none: string?? = Some(None)
+    let a = [opt_some; n]
+    let b = [opt_none; n]
+    let c = [dbl_some; n]
+    let d = [dbl_none; n]
+    print(from_heap)                  // ["heap", "heap", "heap"]
+    print(empty_heap.len())           // 0
+    print(a)                          // ["some", "some", "some"]
+    print(b)                          // [None, None, None]
+    print(c.len())                    // 3
+    print(c[2] == Some(Some("dbl")))  // true
+    print(d.len())                    // 3
+    print(d[1] == Some(None))         // true
+}
+
+fn check_aggregates(n: i64) {
+    let p = Pair(first: "a" + "1", second: "lit")
+    let ps = [p; n]
+    let p0 = [p; 0]
+    print(ps[2])                      // Pair(first: "a1", second: "lit")
+    print(p0.len())                   // 0
+
+    let t = Tag.Text(msg: "m" + "sg")
+    let ts = [t; n]
+    let t0 = [t; 0]
+    let e = Tag.Empty
+    let es = [e; n]
+    print(ts[1])                      // Text(msg: "msg")
+    print(t0.len())                   // 0
+    print(es[0])                      // Empty
+
+    let row = ["r" + "0", "r1"]
+    let rows = [row; n]
+    let rows0 = [row; 0]
+    print(rows[2])                    // ["r0", "r1"]
+    print(rows0.len())                // 0
+
+    let w = Wide(
+        s0: "w" + "0",
+        s1: "1",
+        s2: "2",
+        s3: "3",
+        s4: "4",
+        s5: "5",
+        s6: "6",
+        s7: "7",
+        s8: "8",
+        s9: "9",
+        s10: "w" + "10"
+    )
+    let ws = [w; n]
+    let w0 = [w; 0]
+    print(ws[1])                      // Wide(s0: "w0", s1: "1", s2: "2", s3: "3", s4: "4", s5: "5", s6: "6", s7: "7", s8: "8", s9: "9", s10: "w10")
+    print(w0.len())                   // 0
+}
+
+fn main(args: [string]) {
+    let n = args.len() + 3
+    check_strings(n)
+    check_aggregates(n)
+}

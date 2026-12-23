@@ -754,11 +754,10 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.make_value(array, data, len)
     }
 
-    /// `[filler; count]` of type `ty`; a negative or oversized `count` panics at
-    /// `span`. A counted pointer `filler` gains `count - 1` references in one step, or loses its
-    /// one when `count` is 0. A counted enum `filler` is retained once per slot, then released.
-    /// A `bool` filler is stored as a byte, so that `-O2` makes the loop a `memset`: LLVM's
-    /// loop-idiom pass does not do that for an `i1` store.
+    /// `[filler; count]` of type `ty`; a negative or oversized `count` panics at `span`. A
+    /// counted element calls the out-of-line `@sisu_rc.fill.[T]` helper so repeated fills stay
+    /// linear at `-O2`. An uncounted `bool` filler is stored as a byte, so that `-O2` makes the
+    /// loop a `memset`: LLVM's loop-idiom pass does not do that for an `i1` store.
     pub(super) fn array_fill(
         &self,
         filler: BasicValueEnum<'ctx>,
@@ -767,6 +766,22 @@ impl<'ctx> Codegen<'ctx, '_> {
         span: Span,
     ) -> BasicValueEnum<'ctx> {
         let element = element_of(ty);
+        if element.is_counted(&self.program.enums, &self.program.structs) {
+            let (at, at_len) = self.report_site(span);
+            let mut args = self.split(element, filler);
+            args.push(count.into());
+            args.push(at.into());
+            args.push(at_len.into());
+            let result = self
+                .builder
+                .build_call(self.helper(Helper::Fill, ty), &args, "filled")
+                .expect(POSITIONED)
+                .try_as_basic_value()
+                .basic()
+                .expect("`@sisu_rc.fill.[T]` should return the value, as `helper` declares it");
+            self.assume_len(ty, result);
+            return result;
+        }
         let array = self.alloc_array(element, count, Some(span));
         let data = self.array_data(element, array);
         if self.element_size(element) == 0 {
@@ -787,13 +802,51 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.element_tag,
             );
         });
+        self.make_value(array, data, count)
+    }
+
+    /// `@sisu_rc.fill.[T](filler, count, at, at_len)`: allocates and fills an array of `count`
+    /// copies of a counted `filler`. A counted pointer `filler` gains `count - 1` references in
+    /// one step, or loses its one when `count` is 0. Any other counted `filler` is retained once
+    /// per slot, then released.
+    fn define_array_fill(&self, element: Type, function: FunctionValue<'ctx>) {
+        let entry = self.context.append_basic_block(function, "entry");
+        self.builder.position_at_end(entry);
+        let filler = self.joined_params(function, 0, &[element])[0];
+        let first = u32::try_from(self.param_types(element).len())
+            .expect("an element should take few parameters");
+        let count = function
+            .get_nth_param(first)
+            .expect("`@sisu_rc.fill.[T]` should take `count` after `filler`")
+            .into_int_value();
+        let at = function
+            .get_nth_param(first + 1)
+            .expect("`@sisu_rc.fill.[T]` should take the caller location pointer")
+            .into_pointer_value();
+        let at_len = function
+            .get_nth_param(first + 2)
+            .expect("`@sisu_rc.fill.[T]` should take the caller location length")
+            .into_int_value();
+        self.caller.set(Some((at, at_len)));
+        // `panic_if` reads `caller` first, so the dummy span never reaches a baked location.
+        let array = self.alloc_array(element, count, Some(Span::new(0, 0)));
+        self.caller.set(None);
+        let data = self.array_data(element, array);
+        self.count_loop(count, |index| {
+            self.store_tagged(
+                self.element_ptr(element, data, index),
+                filler,
+                self.element_tag,
+            );
+        });
         if counted_core(element).is_some() {
             self.share_filler(filler, element, count);
-        } else if element.is_counted(&self.program.enums, &self.program.structs) {
+        } else {
             self.count_loop(count, |_| self.retain(filler, element));
             self.release(filler, element);
         }
-        self.make_value(array, data, count)
+        let value = self.make_value(array, data, count);
+        self.builder.build_return(Some(&value)).expect(POSITIONED);
     }
 
     /// Gives `filler`, stored into `count` slots, one reference per slot. Adds `count - 1` when
@@ -855,6 +908,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Eq => self.define_array_eq(element, function),
             Helper::Unique => self.define_array_unique(element, function),
             Helper::Trim => self.define_array_trim(element, function),
+            Helper::Fill => self.define_array_fill(element, function),
             Helper::Release | Helper::Show(_) => {
                 unreachable!(
                     "`define_helpers` should define every `release` and `show` helper itself"

@@ -2544,7 +2544,10 @@ fn rc_checks_should_guard_retain_release_drop_and_exit() {
     assert_count_checked(drop, 1, &|t| {
         t.starts_with("add i64 ") && t.ends_with(", -1")
     });
-    let fill = function_body(&ir, "@sisu.fill(");
+    let fill = function_body(
+        &ir,
+        "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[[i64]]\"(",
+    );
     // The loop's counter steps with `add nuw`; the count gains its extra references with `add`.
     assert_count_checked(fill, 0, &|t| t.starts_with("add i64 "));
     let unique = function_body(&ir, "define internal void @\"sisu_rc.unique.[i64]\"(ptr");
@@ -8462,6 +8465,10 @@ fn assert_string_trim_static_guard(ir: &str, cmp_prefix: &str, cmp_suffix: &str)
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "checks retain, release, fill, and trim isolation on one compiled program"
+)]
 fn string_rc_helpers_should_isolate_static_checks_from_other_types() {
     let context = Context::create();
     // Retain and release a boxed struct, `[i64]`, and dynamic string, plus fills and string trim.
@@ -8510,7 +8517,10 @@ fn main() {
         );
     }
 
-    let fill_ints = function_body(&ir, "@sisu.fill_ints(");
+    let fill_ints = function_body(
+        &ir,
+        "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[[i64]]\"(",
+    );
     let (share, _) = fill_ints
         .split_once("fill.share:")
         .and_then(|(_, rest)| rest.split_once("fill.done:"))
@@ -8539,7 +8549,11 @@ fn main() {
             "done",
             Some(", -1"),
         ),
-        ("@sisu.fill(", "fill.done", None),
+        (
+            "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[string]\"(",
+            "fill.done",
+            None,
+        ),
     ] {
         let step = |t: &str| t.starts_with("add i64 ") && suffix.is_none_or(|end| t.ends_with(end));
         let body = function_body(&ir, header);
@@ -8602,7 +8616,12 @@ fn main() {
             1,
             Some(", -1"),
         ),
-        ("@sisu.fill(", "fill.done", 0, None),
+        (
+            "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[string]\"(",
+            "fill.done",
+            0,
+            None,
+        ),
     ] {
         let step = |t: &str| t.starts_with("add i64 ") && suffix.is_none_or(|end| t.ends_with(end));
         let body = function_body(&ir, header);
@@ -8722,4 +8741,79 @@ fn main() { print(pick((read_line() ?? \"\").len())) }
         !pick.contains("load i64"),
         "@sisu.pick should not load any i64 count at -O2:\n{pick}"
     );
+}
+
+/// The fill and drop helpers of an array of counted elements carry `noinline`. So `-O2` keeps
+/// their loops out of functions that build and drop several such arrays. An uncounted array fill
+/// stays inline and its drop stays inlinable.
+#[test]
+fn counted_array_fill_and_drop_should_stay_noinline_at_o2() {
+    const HELPERS: [&str; 2] = ["@\"sisu_rc.fill.[string]\"", "@\"sisu_rc.drop.[string]\""];
+    let context = Context::create();
+    // Runtime `n` keeps each fill live while literals skip `trim` so jump threading keeps exact
+    // call counts; `nums` exercises an uncounted array fill.
+    let src = "\
+fn fills(n: i64) -> i64 {
+    let a = [\"a\"; n]
+    let b = [\"b\"; n]
+    let c = [\"c\"; n]
+    let nums = [1; n]
+    a.len() + b.len() + c.len() + nums.len()
+}
+fn main(args: [string]) {
+    print(fills(args.len() + 2))
+}
+";
+    let noinline = Attribute::get_named_enum_kind_id("noinline");
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "fills");
+        assert!(
+            module.get_function("sisu_rc.fill.[i64]").is_none(),
+            "uncounted array fill should stay inline"
+        );
+        for (symbol, expected) in [
+            ("sisu_rc.fill.[string]", true),
+            ("sisu_rc.drop.[string]", true),
+            ("sisu_rc.drop.[i64]", false),
+        ] {
+            let function = module
+                .get_function(symbol)
+                .unwrap_or_else(|| panic!("{symbol} is not in the module"));
+            assert_eq!(
+                function
+                    .get_enum_attribute(AttributeLoc::Function, noinline)
+                    .is_some(),
+                expected,
+                "noinline on {symbol}"
+            );
+        }
+    });
+    let ir = module.print_to_string().to_string();
+    let fills = function_body(&ir, "@sisu.fills(");
+    for helper in HELPERS {
+        let calls = fills
+            .lines()
+            .filter(|line| line.contains("call ") && line.contains(&format!("{helper}(")))
+            .count();
+        assert_eq!(calls, 3, "calls of {helper} in\n{fills}");
+        let mut headers = ir
+            .lines()
+            .filter(|line| line.starts_with("define ") && line.contains(&format!("{helper}(")));
+        let header = headers
+            .next()
+            .unwrap_or_else(|| panic!("{helper} is not defined in\n{ir}"));
+        assert!(
+            headers.next().is_none(),
+            "{helper} is defined twice in\n{ir}"
+        );
+        let (_, group) = header
+            .trim_end_matches(" {")
+            .rsplit_once(" #")
+            .unwrap_or_else(|| panic!("{helper} has no attribute group in\n{ir}"));
+        let attributes = ir
+            .lines()
+            .find(|line| line.starts_with(&format!("attributes #{group} =")))
+            .unwrap_or_else(|| panic!("no attributes #{group} in\n{ir}"));
+        assert!(attributes.contains("noinline"), "{helper}: {attributes}");
+    }
 }

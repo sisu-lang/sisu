@@ -797,7 +797,7 @@ class ScalingTest(unittest.TestCase):
                 ),
                 0,
             ),
-            "string fills": (lambda t: t.count('["x'), 0),
+            "string fills": (lambda t: t.count("[s; n]"), 0),
         }
         self.assertEqual(list(parts), list(sc.SHAPES))
         for name, (_, make) in sc.SHAPES.items():

@@ -1366,6 +1366,10 @@ panic_cases! {
         "fn main() {\n    let n = -1\n    let xs = [0; n]\n    print(xs.len())\n}\n",
         "3:18: array length is negative",
     ),
+    counted_length_negative => (
+        "fn main() {\n    let n = -1\n    let xs = [\"x\"; n]\n    print(xs.len())\n}\n",
+        "3:20: array length is negative",
+    ),
     // 24 + 9_223_372_036_854_775_783 bytes is exactly `i64::MAX`, above the largest
     // size that rounds up to the alignment of 8 within it.
     length_too_large => fill_case("false", "9_223_372_036_854_775_783", 22),

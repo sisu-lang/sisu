@@ -756,6 +756,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 unreachable!("`define_helpers` should define every `show` helper itself")
             }
             Helper::Unique
+            | Helper::Fill
             | Helper::Walk
             | Helper::Drain
             | Helper::EqComponent

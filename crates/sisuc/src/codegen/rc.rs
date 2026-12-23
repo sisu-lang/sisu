@@ -65,6 +65,9 @@ pub(super) enum Helper {
     /// returns the value with the new length, `value.len() + rhs_len`. The caller writes the last
     /// `rhs_len` bytes of that value.
     Concat,
+    /// `@sisu_rc.fill.[T](filler, count, at, at_len) -> value`: allocates and fills an array of
+    /// `count` copies of a counted `filler`. Panics at `(at, at_len)` on a bad count.
+    Fill,
     /// `@sisu_rc.walk.<F>(value, heads)`: releases a value's counted parts, listing its boxes.
     Walk,
     /// `@sisu_rc.drain.<F0>(heads)`: frees the boxes of an enum component, or the objects of
@@ -209,9 +212,9 @@ thread_local! {
 
 impl<'ctx> Codegen<'ctx, '_> {
     /// Declares `sisu_rc.<kind>.<name>` on first use and queues its body. The `kind` is `retain`,
-    /// `release`, `drop`, `eq`, `unique`, `trim`, `concat`, `walk`, `drain`, `eq_component`,
-    /// `unbox`, `free` or `reuse`. The `name` is a class's or an enum's name, `string`, or
-    /// `[<element name>]` for an array (`[Node?]`, `[[i64]]`).
+    /// `release`, `drop`, `eq`, `unique`, `trim`, `concat`, `fill`, `walk`, `drain`,
+    /// `eq_component`, `unbox`, `free` or `reuse`. The `name` is a class's or an enum's name,
+    /// `string`, or `[<element name>]` for an array (`[Node?]`, `[[i64]]`).
     #[expect(
         clippy::too_many_lines,
         reason = "one arm for each kind of helper reads best in one place"
@@ -255,6 +258,21 @@ impl<'ctx> Codegen<'ctx, '_> {
                     false,
                 ),
             ),
+            Helper::Fill => {
+                let element = super::array::element_of(ty);
+                let i64_type = self.context.i64_type().into();
+                (
+                    "fill",
+                    self.value_type().fn_type(
+                        &[
+                            self.param_types(element),
+                            vec![i64_type, ptr_type.into(), i64_type],
+                        ]
+                        .concat(),
+                        false,
+                    ),
+                )
+            }
             Helper::Walk => (
                 "walk",
                 self.context
@@ -313,9 +331,10 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Eq => self.mark_eq(function, ty),
             Helper::Show(_) => self.mark_len_params(function, 1, &[ty]),
             Helper::Trim | Helper::Concat => self.mark_out_of_line(function, ty),
+            Helper::Fill => self.mark_out_of_line(function, super::array::element_of(ty)),
+            Helper::Drop => self.mark_drop(function, ty),
             Helper::Retain
             | Helper::Release
-            | Helper::Drop
             | Helper::Unique
             | Helper::Walk
             | Helper::Drain
@@ -331,6 +350,17 @@ impl<'ctx> Codegen<'ctx, '_> {
         function
     }
 
+    /// Gives the `drop` helper of an array of counted elements `noinline`. Its body loops over
+    /// each element to release it. Inlining that loop at each release site makes `-O2` work grow
+    /// superlinearly in functions that drop many such arrays.
+    fn mark_drop(&self, function: FunctionValue<'ctx>, ty: Type) {
+        if let TypeKind::Array(element) = ty.kind()
+            && element.is_counted(&self.program.enums, &self.program.structs)
+        {
+            self.mark_noinline(function);
+        }
+    }
+
     /// Gives the `==` helper of the type `ty` the facts of a value's length. An array of
     /// `EQ_INLINE_LAYERS` layers or more also gets `noinline`.
     fn mark_eq(&self, function: FunctionValue<'ctx>, ty: Type) {
@@ -341,11 +371,12 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// Gives a helper that takes a value of the type `ty` the facts of a value's length, and
-    /// `noinline`. The helpers are `@sisu_rc.trim.[T]`, `@sisu_rc.trim.string` and
-    /// `@sisu_rc.concat.string`. The trim point tests the common case itself, so the optimizer
-    /// keeps this call out of line there: the size tests and the copy would be repeated at each
-    /// point. The join helper inlined at each `+` would chain its `phi` nodes through the joins
-    /// of a function again (#633).
+    /// `noinline`. The helpers are `@sisu_rc.trim.[T]`, `@sisu_rc.trim.string`,
+    /// `@sisu_rc.concat.string`, and `@sisu_rc.fill.[T]`. The trim point tests the common case
+    /// itself, so the optimizer keeps this call out of line there: the size tests and the copy
+    /// would be repeated at each point. The join helper inlined at each `+` would chain its `phi`
+    /// nodes through the joins of a function again (#633). The fill helper keeps its loop and
+    /// sharing branches out of functions with many fills.
     fn mark_out_of_line(&self, function: FunctionValue<'ctx>, ty: Type) {
         self.mark_len_params(function, 0, &[ty]);
         self.mark_noinline(function);
@@ -456,7 +487,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                         "only a class with a written `Eq` should be queued for a class `eq` helper"
                     )
                 }
-                (Helper::Unique | Helper::Trim | Helper::Concat, _) => {
+                (Helper::Unique | Helper::Trim | Helper::Concat | Helper::Fill, _) => {
                     unreachable!(
                         "`helper` should queue a helper of this kind only for an array or a string"
                     )
