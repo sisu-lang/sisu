@@ -1,9 +1,11 @@
 """Unit tests for bench.sh: python3 -m unittest discover -s scripts -p 'test_*.py'."""
 
+import hashlib
 import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,6 +30,7 @@ TOOLS = (
     "rm",
     "sed",
     "seq",
+    "sha256sum",
     "sleep",
     "sort",
     "stat",
@@ -92,6 +95,17 @@ n=0
 [[ -f $count_file ]] && n=$(<"$count_file")
 n=$((n + 1))
 printf '%d' "$n" >"$count_file"
+if [[ -n ${RUN_LOG:-} ]]; then
+    printf 'sisu\\n' >>"$RUN_LOG"
+fi
+if [[ -n ${STUB_ECHO_STDIN:-} ]]; then
+    cat
+    exit 0
+fi
+if [[ -n ${SISU_BAD_RUN:-} ]] && ((n == SISU_BAD_RUN)); then
+    echo "bad"
+    exit 0
+fi
 if [[ -n ${SISU_RUN_SPREAD_SLEEP:-} ]] && ((n == 4)); then
     sleep "$SISU_RUN_SPREAD_SLEEP"
 elif [[ -n ${SISU_RUN_STEADY_SLEEP:-} ]] && ((n >= 2)); then
@@ -119,7 +133,18 @@ n=0
 [[ -f $count_file ]] && n=$(<"$count_file")
 n=$((n + 1))
 printf '%d' "$n" >"$count_file"
+if [[ -n ${RUN_LOG:-} ]]; then
+    printf 'c\\n' >>"$RUN_LOG"
+fi
+if [[ -n ${STUB_ECHO_STDIN:-} ]]; then
+    cat
+    exit 0
+fi
 if [[ -n ${CLANG_WARMUP_BAD:-} ]] && ((n == 1)); then
+    echo "bad"
+    exit 0
+fi
+if [[ -n ${CLANG_BAD_RUN:-} ]] && ((n == CLANG_BAD_RUN)); then
     echo "bad"
     exit 0
 fi
@@ -237,6 +262,7 @@ class BenchSh(unittest.TestCase):
             ["bash", "scripts/bench.sh", *args],
             cwd=self.repo,
             capture_output=True,
+            stdin=subprocess.DEVNULL,
             text=True,
             env=self.base_env(extra),
             check=False,
@@ -445,7 +471,7 @@ chmod +x "$out"
     def test_bench_should_normalize_leading_zeros_in_runs_and_cpu(self) -> None:
         res = self.run_bench("hello", extra={"RUNS": "01", "BENCH_CPU": "02"})
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("Min and median of 1 timed runs", res.stdout)
+        self.assertIn("Min and median of 1 ABBA-interleaved timed runs", res.stdout)
         self.assertIn("Host CPU 2: core P-core, governor performance", res.stdout)
         self.assertTrue(self.taskset_log.read_text(encoding="utf-8").startswith("taskset -c 2 "))
 
@@ -466,6 +492,66 @@ chmod +x "$out"
         end_pos = out.index("End loadavg: 1.23 0.50 0.25 2/100 456")
         self.assertLess(start_pos, table_pos)
         self.assertLess(table_pos, end_pos)
+
+    def test_bench_should_interleave_runs_in_abba_order(self) -> None:
+        write_exec(self.bin_dir / "clang", CLANG_STUB)
+        run_log = self.repo / "run.log"
+        res = self.run_bench("hello", extra={"RUNS": "3", "RUN_LOG": str(run_log)})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        runs = run_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(runs[:2], ["sisu", "c"])
+        self.assertEqual(runs[2:], ["sisu", "c", "c", "sisu", "sisu", "c"])
+
+    def test_bench_should_print_stdout_sha256_and_keep_reference_immutable(self) -> None:
+        write_exec(self.bin_dir / "clang", CLANG_STUB)
+        res = self.run_bench("hello", extra={"RUNS": "3"})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        expected = hashlib.sha256(b"ok\n").hexdigest()
+        self.assertIn(f"Stdout SHA-256: {expected}", res.stdout)
+        ref_file = self.repo / "target" / "bench" / "hello" / "reference.stdout"
+        self.assertEqual(ref_file.read_text(encoding="utf-8"), "ok\n")
+
+    def test_bench_should_fail_when_reversed_round_or_sisu_stdout_differs(self) -> None:
+        write_exec(self.bin_dir / "clang", CLANG_STUB)
+        for label, extra, expected_lang in (
+            ("clang_round_2", {"CLANG_BAD_RUN": "3"}, "hello/c"),
+            ("sisu_round_2", {"SISU_BAD_RUN": "3"}, "hello/sisu"),
+        ):
+            with self.subTest(case=label):
+                res = self.run_bench("hello", extra={"RUNS": "3", **extra})
+                self.assertEqual(res.returncode, 1)
+                self.assertIn(expected_lang, res.stderr)
+
+    def test_bench_should_generate_and_feed_stdin_fixture(self) -> None:
+        write_exec(self.bin_dir / "clang", CLANG_STUB)
+        stdin_bench = self.repo / "bench" / "stdin_echo"
+        stdin_bench.mkdir(parents=True)
+        (stdin_bench / "main.sisu").write_text("fn main() {}\n", encoding="utf-8")
+        (stdin_bench / "main.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
+        (stdin_bench / "main.py").write_text(
+            "import sys\nsys.stdout.write(sys.stdin.read())\n", encoding="utf-8"
+        )
+        gen_count = self.repo / "gen.count"
+        (stdin_bench / "gen_input.py").write_text(
+            "import argparse\n"
+            "from pathlib import Path\n"
+            "p = argparse.ArgumentParser()\n"
+            "p.add_argument('--out', required=True)\n"
+            "args = p.parse_args()\n"
+            "Path(args.out).write_text('line1\\nline2\\n', encoding='utf-8')\n"
+            f"c = Path({str(gen_count)!r})\n"
+            "n = int(c.read_text(encoding='utf-8')) if c.exists() else 0\n"
+            "c.write_text(str(n + 1), encoding='utf-8')\n",
+            encoding="utf-8",
+        )
+        res = self.run_bench(
+            "stdin_echo",
+            extra={"RUNS": "3", "STUB_ECHO_STDIN": "1", "PYTHON": sys.executable},
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(gen_count.read_text(encoding="utf-8"), "1")
+        expected = hashlib.sha256(b"line1\nline2\n").hexdigest()
+        self.assertIn(f"Stdout SHA-256: {expected}", res.stdout)
 
 
 if __name__ == "__main__":
