@@ -2458,11 +2458,7 @@ impl Checker<'_> {
                             .zip(sig.declared)
                             .enumerate()
                             .map(|(k, (idx, &name))| {
-                                if index.decided[k]
-                                    || with[k] == NO_BINDING
-                                    || with[k].has_param()
-                                    || with[k].holds_infer()
-                                {
+                                if index.decided[k] || with[k].has_param() {
                                     Type::intern(TypeKind::Param(name, idx))
                                 } else {
                                     with[k]
@@ -5059,11 +5055,6 @@ impl Checker<'_> {
                 }
                 found
             }
-            // A branch join or a loop is a nested join, and an `if` with no `else` is a `unit`
-            // member, which no optional lifts (E0043).
-            K::If { .. } | K::IfLet { .. } | K::Match { .. } | K::Loop { .. } => {
-                Some(Expectation::Member)
-            }
             // A comparison or a logic operator is a `bool`, which is a member as `true` is.
             K::Binary {
                 op: ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Eq | ast::BinaryOp::Ne,
@@ -5081,6 +5072,7 @@ impl Checker<'_> {
             // A `??` is a member when its default is: the left side is optional by itself.
             K::Coalesce { rhs, .. } => self.takes_member(rhs).map(|_| Expectation::Member),
             K::MethodCall { .. } => None,
+            // Branch joins, loops, and other expressions take `Member`.
             _ => Some(Expectation::Member),
         }
     }

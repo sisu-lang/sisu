@@ -19732,3 +19732,316 @@ fn main() {{\n\
     ];
     error_rows(&err_rows);
 }
+
+/// GIVEN an unsplit nested place with an open associated type in a plain call or owner method
+/// WHEN the call has `k` decided parameters across plain, concrete-owner, and caller-param shapes
+/// THEN `MASK_PLACE_ASSOC_STEPS` scales linearly in `k` for each shape
+#[test]
+fn mask_place_for_open_assoc_should_scale_linearly_on_unsplit_nested_places() {
+    const HEAD: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct P<A, B> { _a: A; _b: B }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+";
+    let build_nested = |k: usize, leaf_ty: &str| {
+        let tparams: Vec<String> = (0..k).map(|i| format!("T{i}")).collect();
+        let mut place = String::from(leaf_ty);
+        let mut expr = String::from("get_item(b)");
+        for i in (0..k).rev() {
+            place = format!("P<T{i}, {place}>");
+            expr = format!("P(_a: true, _b: {expr})");
+        }
+        (tparams.join(", "), place, expr)
+    };
+    let measure = |src: &str| {
+        MASK_PLACE_ASSOC_STEPS.set(0);
+        clean(src);
+        MASK_PLACE_ASSOC_STEPS.get()
+    };
+
+    // An optional outer parameter wraps in one step, so `split[i]` stays `false` across joins.
+    let plain = |k: usize| {
+        let (tparams, place, expr) = build_nested(k, "string?");
+        let src = format!(
+            "{HEAD}\
+             fn take<{tparams}>(_x: {place}?) -> i64 {{ 0 }}\n\
+             fn main() {{ let b = None; let _arr = [take({expr})]; let _k: BStr? = b }}\n",
+        );
+        measure(&src)
+    };
+    let concrete_owner = |k: usize| {
+        let (tparams, place, expr) = build_nested(k, "U");
+        let src = format!(
+            "{HEAD}\
+             struct Box<U> {{ fn take<{tparams}>(self, _x: {place}?) -> i64 {{ 0 }} }}\n\
+             fn main() {{ let b = None; let _arr = [Box<string?>().take({expr})]; let _k: BStr? = b }}\n",
+        );
+        measure(&src)
+    };
+    let caller_param_owner = |k: usize| {
+        let (tparams, place, expr) = build_nested(k, "string?");
+        let src = format!(
+            "{HEAD}\
+             struct Box<U> {{ fn take<{tparams}>(self, _x: P<U, {place}>?) -> i64 {{ 0 }} }}\n\
+             fn caller<C>(c: C) {{ let b = None; let _arr = [Box<C>().take(P(_a: c, _b: {expr}))]; let _k: BStr? = b }}\n\
+             fn main() {{ caller(1) }}\n",
+        );
+        measure(&src)
+    };
+    // Leaves `masked_params[i]` as `None` with `pre_masked[i] == true` so the `valued` guard runs.
+    let unmasked_param_leaf = |k: usize| {
+        let (tparams, place, expr) = build_nested(k, "V");
+        let src = format!(
+            "{HEAD}\
+             fn take<{tparams}, V>(_x: {place}?) -> i64 {{ 0 }}\n\
+             fn main() {{ let b = None; let _arr = [take({expr})]; let _k: BStr? = b }}\n",
+        );
+        measure(&src)
+    };
+
+    assert!(plain(4) > 0, "plain unsplit masking should tick");
+    assert!(
+        concrete_owner(4) > 0,
+        "concrete owner unsplit masking should tick"
+    );
+    assert!(
+        caller_param_owner(4) > 0,
+        "caller param owner unsplit masking should tick"
+    );
+    assert!(
+        unmasked_param_leaf(4) > 0,
+        "unmasked param leaf masking should tick"
+    );
+    assert_near_linear_for_at("plain unsplit: ", 4, plain);
+    assert_near_linear_for_at("concrete owner unsplit: ", 4, concrete_owner);
+    assert_near_linear_for_at("caller param owner unsplit: ", 4, caller_param_owner);
+    assert_near_linear_for_at("unmasked param leaf: ", 4, unmasked_param_leaf);
+}
+
+/// GIVEN a generic method on `Box<U>` called on `Box<C>()` inside `fn caller<C>()`
+/// WHEN the argument puts an integer where the owner parameter `U = C` sits
+/// THEN the misfit check keeps `C` and reports E0032 on the integer field
+#[test]
+fn owner_param_misfit_check_should_preserve_caller_type_parameter() {
+    let src = "\
+struct Two<X, Y> { _a: X; _b: Y }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+}
+fn caller<C>() {
+    Box<C>().f(Two(_a: 1, _b: true))
+}
+fn main() { caller<string>() }
+";
+    codes(src, &[(Code::Mismatch, (6, 24))]);
+}
+
+/// GIVEN a compound caller-parameter owner `Box<Two<C, string?>>` with an un-pre-masked split call
+/// WHEN the deferred open associated type binds to `BInt?` instead of `BStr?`
+/// THEN the split member stays tied and reports one E0032
+#[test]
+fn non_pre_masked_split_should_keep_open_assoc_tied_for_compound_owner() {
+    let src = "\
+interface Has { type Item }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn take<A, B>(self, _x: P<A, P<B, U>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn caller<C>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().take(P(_a: 0, _b: P(_a: 1, _b: Two(_a: c, _b: get_item(b)))))
+    let _k: BInt? = b
+}
+fn main() { caller(1) }
+";
+    codes(src, &[(Code::Mismatch, (11, 33))]);
+}
+
+/// GIVEN an open owner `Box<U>` with a multi-member join and a nested `if` holding an open assoc
+/// WHEN the open associated type resolves to `BStr?` or `BInt?`
+/// THEN `BStr?` checks clean and `BInt?` reports one E0032 on the `if`
+#[test]
+fn non_pre_masked_multi_member_join_should_mask_open_assoc_place() {
+    const DECLS: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct Box<U> {
+    fn f<W, V>(self, _w: Two<W, U>, _v: V, _x: Two<V, U>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_box<U>() -> Box<U> { Box<U>() }
+";
+    let base_line = DECLS.lines().count() + 1;
+    let rows: [ErrorRow<'_>; 2] = [
+        (
+            "valid_bstr",
+            format!(
+                "{DECLS}\
+fn main() {{\n\
+    let bx = mk_box()\n\
+    let b = None\n\
+    bx.f(Two(_a: 1, _b: Some(\"ok\")), None, if true {{ Two(_a: 2, _b: get_item(b)) }} else {{ Two(_a: 3, _b: None) }})\n\
+    let _k: BStr? = b\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "invalid_bint",
+            format!(
+                "{DECLS}\
+fn main() {{\n\
+    let bx = mk_box()\n\
+    let b = None\n\
+    bx.f(Two(_a: 1, _b: Some(\"ok\")), None, if true {{ Two(_a: 2, _b: get_item(b)) }} else {{ Two(_a: 3, _b: None) }})\n\
+    let _k: BInt? = b\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base_line + 3, 40))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+/// GIVEN a generic call with a nested `if` argument whose open associated type defers a tied check
+/// WHEN the call sits in an array beside an optional sibling `[S?]`
+/// THEN the deferred tied check blocks opening the parameter and reports E0032 at `[`
+#[test]
+fn deferred_nested_open_assoc_should_block_opening_call_parameter() {
+    let src = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct S {}
+struct Two<X, Y> { _a: X; _b: Y }
+fn mk_two<A, B>(a: A, b: B) -> Two<A, B> { Two(_a: a, _b: b) }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn f_open_t<T>(_t: Two<T, string?>) -> [T] { [] }
+fn main() {
+    let b = None
+    let opt: [S?] = []
+    let _arr = [f_open_t(if true { mk_two(S(), get_item(b)) } else { mk_two(S(), Some(\"s\")) }), opt]
+    let _k: BStr? = b
+}
+";
+    codes(src, &[(Code::Mismatch, (11, 16))]);
+}
+
+/// GIVEN expressions that wrap a context-picked method inside array fill, negation, `+`, and `??`
+/// WHEN each expression is passed to a generic call
+/// THEN `member_walk` defers each expression as a late argument instead of joining it early
+#[test]
+fn member_walk_should_defer_operator_arguments_with_context_picked_methods() {
+    const DECLS: &str = "\
+interface I1 { fn pick(self) -> i64 }
+interface I2 { fn pick(self) -> string }
+struct P {}
+extend P: I1 { fn pick(self) -> i64 { 1 } }
+extend P: I2 { fn pick(self) -> string { \"s\" } }
+fn id<T>(x: T) -> T { x }
+fn f(x: i64) -> i64 { x }
+fn pair<T>(_a: T, _b: T) {}
+";
+    let base_line = DECLS.lines().count() + 1;
+    let clean_fill = format!(
+        "{DECLS}\
+fn main() {{\n\
+    let p = P()\n\
+    let _a: [i64] = id([p.pick(); 2])\n\
+}}\n"
+    );
+    clean_row("array_fill_picks_by_context", &clean_fill);
+
+    // Late checking against `u8` reports E0032 on the second argument, not a join conflict.
+    let rows: Vec<ErrorRow<'_>> = [
+        ("unary_neg", "pair(u, -f(p.pick()))"),
+        ("binary_lhs", "pair(u, f(p.pick()) + 1)"),
+        ("binary_rhs", "pair(u, 1 + f(p.pick()))"),
+        ("coalesce_rhs", "pair(u, o ?? f(p.pick()))"),
+    ]
+    .into_iter()
+    .map(|(name, stmt)| {
+        let src = format!(
+            "{DECLS}\
+fn main() {{\n\
+    let p = P()\n\
+    let u: u8 = 1\n\
+    let o: i64? = None\n\
+    {stmt}\n\
+}}\n"
+        );
+        (name, src, vec![(Code::Mismatch, (base_line + 4, 9))])
+    })
+    .collect();
+    error_rows(&rows);
+}
+
+/// GIVEN a concrete struct subterm `Two<bool, string?>` aligned with `Two<i64, T.Item?>`
+/// WHEN `mask_place_for_open_assoc` masks only the direct open associated type leaf
+/// THEN the concrete `bool` field stays unmasked and reports E0032 immediately
+#[test]
+fn mask_place_for_open_assoc_should_keep_concrete_siblings_around_nested_assoc() {
+    const DECLS: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take_nested<V>(_t: Two<V, Two<bool, string?>>) {}
+";
+    let base_line = DECLS.lines().count() + 1;
+    let rows: [ErrorRow<'_>; 2] = [
+        (
+            "constrained_bstr",
+            format!(
+                "{DECLS}\
+fn main() {{\n\
+    let b = None\n\
+    take_nested(Two(_a: 1, _b: Two(_a: 123, _b: get_item(b))))\n\
+    let _k: BStr? = b\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base_line + 2, 13))],
+        ),
+        (
+            "unconstrained_b_still_reports_mismatch",
+            format!(
+                "{DECLS}\
+fn main() {{\n\
+    let b = None\n\
+    take_nested(Two(_a: 1, _b: Two(_a: 123, _b: get_item(b))))\n\
+}}\n"
+            ),
+            vec![
+                (Code::Mismatch, (base_line + 2, 13)),
+                (Code::CannotInfer, (base_line + 2, 13)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+/// GIVEN a `loop` argument whose breaks mix an open associated type with a valueless `if`
+/// WHEN the checker settles the nested join
+/// THEN it reports E0043 on the valueless `if`
+#[test]
+fn settle_nested_open_assoc_should_report_no_value_on_valueless_loop_break() {
+    let src = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn main() {
+    let c = true
+    let b = None
+    take_one(loop { if c { break Two(_a: true, _b: get_item(b)) }; break if c { Two(_a: false, _b: \"s\") } })
+    let _k: BStr? = b
+}
+";
+    codes(src, &[(Code::NoValue, (9, 74))]);
+}

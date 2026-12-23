@@ -6156,9 +6156,6 @@ impl Checker<'_> {
             }
             Err(poisoned) => {
                 let ty = self.table.resolve(poisoned.ty?);
-                if !ty.has_assoc() {
-                    return None;
-                }
                 super::assoc::open_assoc_to_watch(&self.table, ty)
                     .is_some()
                     .then(|| vec![ty])

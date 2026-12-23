@@ -2385,7 +2385,7 @@ impl Checker<'_> {
                 } else {
                     self.resolve_own_ty(own, e.ty, first_child, descent)
                 };
-                if !opened && !assoc_differ {
+                if !opened {
                     self.unify(e.ty, own_ty);
                 }
                 let result_ty = if wrapped {
@@ -2654,7 +2654,7 @@ impl Checker<'_> {
         in_some_payload: bool,
     ) -> Result<bool, Reported> {
         let leaf_ty = self.table.resolve(e.ty);
-        if leaf_ty.has_assoc() && self.table.open_assoc_to_watch(leaf_ty).is_some() {
+        if self.table.open_assoc_to_watch(leaf_ty).is_some() {
             let mut masked = self.mask_place_for_open_assoc(target, &[leaf_ty]);
             if target.has_assoc() {
                 masked = super::generic::assoc_open(masked);
