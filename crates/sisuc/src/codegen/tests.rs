@@ -4653,9 +4653,8 @@ fn partition_should_make_its_array_unique_once() {
     assert!(bounds <= 2, "{bounds} bounds checks in\n{partition}");
 }
 
-/// A string literal at a trim point is not trimmed: its value covers its block, so its trim never
-/// copies. The global of the literal is writable. So `-O2` cannot fold the size test of a trim,
-/// and a table of literals would keep one call each.
+/// A string literal at a trim point skips `trim` in MIR lowering. Its block is static and never
+/// copies, so a table of literals emits no `@sisu_rc.trim.string` call.
 #[test]
 fn a_table_of_string_literals_should_call_no_trim_at_o2() {
     let context = Context::create();
@@ -8637,4 +8636,87 @@ fn main() {
     }
 
     assert_string_trim_static_guard(&ir, "icmp eq i64 ", ", -9223372036854775808");
+}
+
+#[test]
+fn string_literals_should_emit_deduplicated_static_rodata_globals() {
+    let context = Context::create();
+    // Moving `a`, `b`, and `c` into the array forces `Rvalue::CopyStr` for each literal.
+    let src = "\
+fn words() -> [string] {
+    let a = \"hello\"
+    let b = \"hello\"
+    let c = \"world\"
+    [a, b, c]
+}
+fn main() { print(words().len()) }
+";
+    let ir = compiled(&context, src).print_to_string().to_string();
+    let globals: Vec<&str> = ir.lines().filter(|line| line.starts_with("@str")).collect();
+    let hello: Vec<&&str> = globals
+        .iter()
+        .filter(|line| line.contains(r#"c"hello""#))
+        .collect();
+    assert_eq!(hello.len(), 1, "expected one global for \"hello\" in\n{ir}");
+    assert!(
+        hello[0].contains(
+            r#"private unnamed_addr constant { i64, i64, i64, [5 x i8] } { i64 -9223372036854775808, i64 5, i64 5, [5 x i8] c"hello" }"#,
+        ),
+        "unexpected global for \"hello\": {}",
+        hello[0]
+    );
+    let world: Vec<&&str> = globals
+        .iter()
+        .filter(|line| line.contains(r#"c"world""#))
+        .collect();
+    assert_eq!(world.len(), 1, "expected one global for \"world\" in\n{ir}");
+    assert!(
+        world[0].contains("private unnamed_addr constant")
+            && world[0].contains("i64 -9223372036854775808"),
+        "unexpected global for \"world\": {}",
+        world[0]
+    );
+
+    let words = function_body(&ir, "@sisu.words(");
+    assert!(
+        !words.contains("@sisu_rc.retain"),
+        "@sisu.words should not retain static string literals:\n{words}"
+    );
+}
+
+#[test]
+fn dropping_a_string_literal_should_elide_load_and_free_at_o2() {
+    let context = Context::create();
+    // `k` keeps `@sisu.pick` alive while `-O2` folds the static count of each branch literal.
+    let src = "\
+fn pick(k: i64) -> i64 {
+    let s = \"constant\"
+    let n = if k > 0 {
+        let t = s
+        t.len()
+    } else {
+        let u = \"other\"
+        u.len()
+    }
+    n + k
+}
+fn main() { print(pick((read_line() ?? \"\").len())) }
+";
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "pick");
+    });
+    let ir = module.print_to_string().to_string();
+    let pick = function_body(&ir, "@sisu.pick(");
+    assert!(
+        !pick.contains("@sisu_rc."),
+        "@sisu.pick should not call any RC helper at -O2:\n{pick}"
+    );
+    assert!(
+        !pick.contains("@sisu_free"),
+        "@sisu.pick should not call @sisu_free at -O2:\n{pick}"
+    );
+    assert!(
+        !pick.contains("load i64"),
+        "@sisu.pick should not load any i64 count at -O2:\n{pick}"
+    );
 }

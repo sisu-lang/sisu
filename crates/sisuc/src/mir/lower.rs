@@ -731,9 +731,8 @@ impl<'a> Lowering<'a> {
     /// `e` as an operand that is placed inside another value, at a trim point: when its type is
     /// an array or a string, or one inside `?`, it goes through a `trim` first. The `trim` reads
     /// the value where it stands, so a later operand cannot change what it reads. A string
-    /// literal, or a `Some` of one, goes through no `trim`: its value covers its block, so its
-    /// `trim` never copies, and `-O2` cannot fold the test because the count of its global is
-    /// writable.
+    /// literal, or a `Some` of one, skips `trim`. Its block is static and never copies, so
+    /// lowering avoids emitting trim IR for literals.
     fn placed(&mut self, e: &Expr) -> Option<Operand> {
         let op = self.operand(e)?;
         if !e.ty.is_trimmable() || is_string_literal(e) {

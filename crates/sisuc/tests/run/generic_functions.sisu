@@ -1,9 +1,9 @@
 // Generic functions: one compiled copy for each list of type arguments, on `i64`, `string`,
 // `[i64]` and a class, through a generic caller, from two call sites, and with written type
 // arguments. Valgrind checks that every object is freed exactly once.
-// `count_from` is recursive, and not in tail position, and `main` calls it from a loop with a
-// start that changes, so `-O2` keeps the call to the instantiation.
-// o2-calls: main count_from<string> 1
+// `count_from` is recursive and not in tail position. `-O2` unrolls `0..3` and keeps 3 calls to
+// the instantiation.
+// o2-calls: main count_from<string> 3
 class Point {
     x: i64
     y: i64

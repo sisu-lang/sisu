@@ -2,18 +2,20 @@
 //! the length and the capacity, then `cap` bytes. A string value is three words, `{ block, data,
 //! len }`: the block, the first byte and the number of bytes (`layout.rs`, `make_value`). A value
 //! that covers its whole block has `data` at the block's first byte and `len` equal to the
-//! header's `len`; a substring has not. A literal's block is a writable global
-//! that holds a reference of its own, so it is never freed and never reused in place. This module
-//! is the only one that reads a string header; other modules get the length and the capacity
-//! from `string_len` and `string_cap`; `layout.rs` owns the layout. This module owns the
-//! string nodes and the bodies of the string helpers, which `define_helpers` reaches through
-//! `define_string_helper`.
+//! header's `len`; a substring has not. A literal's block is a deduplicated read-only global with
+//! count `STATIC_STRING_COUNT`. Retain, release, fill, and trim skip static blocks, so no helper
+//! modifies, frees, or reuses one. This module is the only one that reads a string header; other
+//! modules get the length and the capacity from `string_len` and `string_cap`; `layout.rs` owns
+//! the layout. This module owns the string nodes and the bodies of the string helpers, which
+//! `define_helpers` reaches through `define_string_helper`.
+
+use std::sync::Arc;
 
 use inkwell::attributes::AttributeLoc;
 use inkwell::basic_block::BasicBlock;
 use inkwell::module::Linkage;
 use inkwell::values::{
-    BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue,
+    BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue, UnnamedAddress,
 };
 use inkwell::{AddressSpace, IntPredicate};
 
@@ -59,15 +61,8 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.load_string_field(string, CAP)
     }
 
-    /// `Str`: `string_const` for this literal node, retained.
-    pub(super) fn string_lit(&self, text: &str) -> BasicValueEnum<'ctx> {
-        let string = self.string_const(text);
-        self.retain(string, Type::STRING);
-        string
-    }
-
-    /// The string value of a literal `text`: the global of `string_global` and its bytes, borrowed.
-    pub(super) fn string_const(&self, text: &str) -> BasicValueEnum<'ctx> {
+    /// The string value of a literal `text`: the static global of `string_global` and its bytes.
+    pub(super) fn string_const(&self, text: &Arc<str>) -> BasicValueEnum<'ctx> {
         let block = self.string_global(text);
         let len = self.context.i64_type().const_int(
             u64::try_from(text.len()).expect("a literal should be shorter than 2^64 bytes"),
@@ -76,9 +71,11 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.make_value(block, self.string_field(block, BYTES), len)
     }
 
-    /// A private global `{ i64 1, i64 len, i64 len, [len x i8] }` holding `text`, borrowed. The
-    /// global holds a reference of its own, so its count never reaches 0.
-    pub(super) fn string_global(&self, text: &str) -> PointerValue<'ctx> {
+    /// A deduplicated private read-only global holding `text` with `STATIC_STRING_COUNT`.
+    pub(super) fn string_global(&self, text: &Arc<str>) -> PointerValue<'ctx> {
+        if let Some(&ptr) = self.string_globals.borrow().get(text.as_ref()) {
+            return ptr;
+        }
         let layout = self.string_layout();
         let i64_type = self.context.i64_type();
         let len = i64_type.const_int(
@@ -87,7 +84,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         );
         let block = self.context.const_struct(
             &[
-                i64_type.const_int(1, false).into(),
+                i64_type.const_int(STATIC_STRING_COUNT, false).into(),
                 len.into(),
                 len.into(),
                 self.context.const_string(text.as_bytes(), false).into(),
@@ -96,11 +93,15 @@ impl<'ctx> Codegen<'ctx, '_> {
         );
         let global = self.module.add_global(block.get_type(), None, "str");
         global.set_initializer(&block);
-        // Retain and release write the count, so the block is not an LLVM `constant`.
-        global.set_constant(false);
+        global.set_constant(true);
+        global.set_unnamed_address(UnnamedAddress::Global);
         global.set_alignment(layout.align);
         global.set_linkage(Linkage::Private);
-        global.as_pointer_value()
+        let ptr = global.as_pointer_value();
+        self.string_globals
+            .borrow_mut()
+            .insert(Arc::clone(text), ptr);
+        ptr
     }
 
     /// The address of byte `offset` of the bytes that start at `bytes`, the `data` of a value or
