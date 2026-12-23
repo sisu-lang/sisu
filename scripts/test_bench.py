@@ -507,9 +507,23 @@ chmod +x "$out"
         res = self.run_bench("hello", extra={"RUNS": "3"})
         self.assertEqual(res.returncode, 0, res.stderr)
         expected = hashlib.sha256(b"ok\n").hexdigest()
-        self.assertIn(f"Stdout SHA-256: {expected}", res.stdout)
+        heading_pos = res.stdout.index("### hello")
+        hash_pos = res.stdout.index(f"Stdout SHA-256: {expected}")
+        table_pos = res.stdout.index("| Language |")
+        self.assertLess(heading_pos, hash_pos)
+        self.assertLess(hash_pos, table_pos)
         ref_file = self.repo / "target" / "bench" / "hello" / "reference.stdout"
         self.assertEqual(ref_file.read_text(encoding="utf-8"), "ok\n")
+
+    def test_bench_should_fail_before_cargo_build_when_gen_input_python_is_missing(self) -> None:
+        stdin_bench = self.repo / "bench" / "needs_py"
+        stdin_bench.mkdir(parents=True)
+        (stdin_bench / "main.sisu").write_text("fn main() {}\n", encoding="utf-8")
+        (stdin_bench / "gen_input.py").write_text("pass\n", encoding="utf-8")
+        res = self.run_bench("needs_py", extra={"PYTHON": "no_such_python"})
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("requires 'no_such_python' on PATH", res.stderr)
+        self.assertFalse(self.cargo_log.exists())
 
     def test_bench_should_fail_when_reversed_round_or_sisu_stdout_differs(self) -> None:
         write_exec(self.bin_dir / "clang", CLANG_STUB)

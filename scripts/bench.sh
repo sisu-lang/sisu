@@ -157,6 +157,14 @@ main() {
     local start_loadavg=""
     [[ -r $proc_loadavg ]] && start_loadavg=$(<"$proc_loadavg")
 
+    local preflight_bench
+    for preflight_bench in "${benchmarks[@]}"; do
+        if [[ -f bench/$preflight_bench/gen_input.py ]] && ! have "$python"; then
+            echo "bench/$preflight_bench/gen_input.py requires '$python' on PATH." >&2
+            exit 1
+        fi
+    done
+
     cargo build --release --quiet "${cargo_pkgs[@]}"
 
     local -A names=(
@@ -225,10 +233,6 @@ main() {
         done
         input_file=/dev/null
         if [[ -f bench/$bench/gen_input.py ]]; then
-            if ! have "$python"; then
-                echo "bench/$bench/gen_input.py requires '$python' on PATH." >&2
-                exit 1
-            fi
             input_file=$out/$bench/input.txt
             "$python" "bench/$bench/gen_input.py" --out "$input_file"
         fi
