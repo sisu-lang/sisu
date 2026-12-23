@@ -1873,8 +1873,8 @@ pub(super) enum DeferredOp {
 }
 
 impl Checker<'_> {
-    /// Validates deferred arithmetic operators after `write_back_all` and rewrites `Binary::Add`
-    /// on settled `string` operands to `Concat`.
+    /// Validates deferred arithmetic operators after `write_back_with_locals` and rewrites
+    /// `Binary::Add` on settled `string` operands to `Concat`.
     pub(super) fn finish_deferred_ops(
         &mut self,
         table: &super::infer::Table,

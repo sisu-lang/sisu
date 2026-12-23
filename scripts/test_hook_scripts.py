@@ -502,6 +502,19 @@ class PrekConfig(unittest.TestCase):
         self.assertRegex(".github/actions/install-llvm/action.yml", hook["files"])
         self.assertRegex(".github/workflows/ci.yml", hook["files"])
 
+    def test_number_lists_hook_should_match_source_script_and_config(self) -> None:
+        """GIVEN prek.toml WHEN reading number-lists THEN it matches source, script, and config."""
+        hook = self.hooks()["number-lists"]
+        self.assertFalse(hook["pass_filenames"])
+        self.assertRegex(hook["entry"], r"number_lists\.py --ratchet \d+ \.$")
+        for path in (
+            "crates/sisuc/src/check/mod.rs",
+            ".agents/skills/audit-sisu/scripts/number_lists.py",
+            "prek.toml",
+        ):
+            with self.subTest(path=path):
+                self.assertRegex(path, hook["files"])
+
     def test_text_limits_hook_should_match_yaml_files(self) -> None:
         """GIVEN prek.toml WHEN reading text-limits THEN its files pattern matches YAML files."""
         pattern = self.hooks()["text-limits"]["files"]

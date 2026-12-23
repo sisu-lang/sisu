@@ -33,7 +33,8 @@ pub(super) const METHODS: &[(&str, usize)] = &[
     ("get", 1),
 ];
 
-/// A format spec on an open local interpolation part waiting for `write_back_all` to settle.
+/// A format spec on an open local interpolation part waiting for `write_back_with_locals`
+/// to settle.
 #[derive(Clone, Copy)]
 pub(super) struct DeferredFormat {
     interp_span: Span,
@@ -299,7 +300,8 @@ impl Checker<'_> {
         }
     }
 
-    /// Resolves deferred interpolation format specs after `write_back_all` settles open locals.
+    /// Resolves deferred interpolation format specs after `write_back_with_locals` settles open
+    /// locals.
     pub(super) fn finish_deferred_formats(
         &mut self,
         table: &super::infer::Table,

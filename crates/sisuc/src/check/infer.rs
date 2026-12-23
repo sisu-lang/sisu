@@ -3574,8 +3574,8 @@ impl Table {
     }
 
     /// Returns the first source of each unsettled `Any` variable on an open local that
-    /// `write_back_all` did not visit, in source order. A failed expression can drop its TIR
-    /// subtree before write-back. Each returned variable is poisoned so that it reports once.
+    /// `write_back_with_locals` did not visit, in source order. A failed expression can drop its
+    /// TIR subtree before write-back. Each returned variable is poisoned so that it reports once.
     pub(super) fn drain_unsettled_locals(&mut self) -> Vec<Unsettled> {
         let mut found = Vec::new();
         let count = u32::try_from(self.slots.len()).expect("variable count should fit in u32");
