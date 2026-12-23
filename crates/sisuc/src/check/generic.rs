@@ -2476,6 +2476,7 @@ impl Checker<'_> {
                 }
             }
         }
+        let mut one_part_unsettled = vec![false; args.len()];
         for (n, &(t, var)) in join_order.iter().enumerate() {
             let name = sig.declared[t];
             // The join before this one left its `Param` in `with`. Its variable goes back, so that
@@ -2944,13 +2945,26 @@ impl Checker<'_> {
                     && !of
                         .iter()
                         .any(|&i| sig.params[i].is_some_and(Type::has_assoc));
-                let (result, waiting) = self.join_form_holding(
+                let super::join::JoinOutcome {
+                    result,
+                    waiting,
+                    one_part,
+                } = self.join_form_holding(
                     form,
                     (heading, returns),
                     &mut members,
                     (expected_here, None),
                     waits,
                 );
+                if one_part {
+                    for &i in &of {
+                        one_part_unsettled[i] = true;
+                    }
+                } else if matches!(result, Ok(ty) if ty != Type::NEVER) {
+                    for &i in &of {
+                        one_part_unsettled[i] = false;
+                    }
+                }
                 if let (Some(waiting), Err(poisoned)) = (waiting, &result) {
                     match &mut conflict {
                         Some((all, _)) => all.absorb(waiting),
@@ -3026,7 +3040,8 @@ impl Checker<'_> {
                                 self.table.resolve(own) != self.table.resolve(want)
                             })
                         });
-                        if expected == Expectation::Member
+                        if !one_part
+                            && expected == Expectation::Member
                             && ret_t.is_some()
                             && open.is_empty()
                             && !wrapped
@@ -3157,6 +3172,11 @@ impl Checker<'_> {
                 call.slots[i] = Some(Err(Poisoned::untyped(reported)));
             }
         }
+        for (i, &unsettled) in one_part_unsettled.iter().enumerate() {
+            if unsettled {
+                tied.push(i);
+            }
+        }
         if failed.or(call.failed).is_none() && !tied.is_empty() {
             tied.sort_unstable();
             tied.dedup();
@@ -3231,10 +3251,11 @@ impl Checker<'_> {
                     }
                     continue;
                 }
-                if self.nested_join(&args[i].value) {
+                if self.nested_join(&args[i].value) || one_part_unsettled[i] {
                     let at = args[i].value.span;
                     let origin = call.declarer.origin(i);
-                    if let Some(slot) = call.slots[i].as_mut()
+                    if self.nested_join(&args[i].value)
+                        && let Some(slot) = call.slots[i].as_mut()
                         && (arg_open_assoc[i].is_some()
                             || self.table.holds_open_any(ty)
                                 && self.open_assoc_leaves(slot, true).is_some())
@@ -3266,14 +3287,30 @@ impl Checker<'_> {
                         at: Place::Whole,
                         label: at,
                     }];
-                    if let Err(poisoned) = self.join_form(
+                    match self.join_form(
                         form,
                         heading,
                         &mut member,
                         Expectation::Required(want, origin),
                         None,
                     ) {
-                        failed.get_or_insert_with(|| poisoned.reported());
+                        Ok(_) if self.bare_variable(want) => {
+                            if let Some(slot) = call.slots[i].take() {
+                                let (closed, _) = self.close(
+                                    &args[i].value,
+                                    slot,
+                                    Expectation::Required(want, origin),
+                                );
+                                if let Err(poisoned) = &closed {
+                                    failed.get_or_insert_with(|| poisoned.reported());
+                                }
+                                call.slots[i] = Some(closed);
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(poisoned) => {
+                            failed.get_or_insert_with(|| poisoned.reported());
+                        }
                     }
                     continue;
                 }

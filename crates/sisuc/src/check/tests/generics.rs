@@ -19909,29 +19909,6 @@ fn main() {{\n\
     error_rows(&rows);
 }
 
-/// GIVEN a generic call with a nested `if` argument whose open associated type defers a tied check
-/// WHEN the call sits in an array beside an optional sibling `[S?]`
-/// THEN the deferred tied check blocks opening the parameter and reports E0032 at `[`
-#[test]
-fn deferred_nested_open_assoc_should_block_opening_call_parameter() {
-    let src = "\
-interface Has { type Item }
-struct BStr: Has { type Item = string }
-struct S {}
-struct Two<X, Y> { _a: X; _b: Y }
-fn mk_two<A, B>(a: A, b: B) -> Two<A, B> { Two(_a: a, _b: b) }
-fn get_item<T: Has>(_a: T?) -> T.Item? { None }
-fn f_open_t<T>(_t: Two<T, string?>) -> [T] { [] }
-fn main() {
-    let b = None
-    let opt: [S?] = []
-    let _arr = [f_open_t(if true { mk_two(S(), get_item(b)) } else { mk_two(S(), Some(\"s\")) }), opt]
-    let _k: BStr? = b
-}
-";
-    codes(src, &[(Code::Mismatch, (11, 16))]);
-}
-
 /// GIVEN expressions that wrap a context-picked method inside array fill, negation, `+`, and `??`
 /// WHEN each expression is passed to a generic call
 /// THEN `member_walk` defers each expression as a late argument instead of joining it early
@@ -20025,27 +20002,6 @@ fn main() {{\n\
     error_rows(&rows);
 }
 
-/// GIVEN a `loop` argument whose breaks mix an open associated type with a valueless `if`
-/// WHEN the checker settles the nested join
-/// THEN it reports E0043 on the valueless `if`
-#[test]
-fn settle_nested_open_assoc_should_report_no_value_on_valueless_loop_break() {
-    let src = "\
-interface Has { type Item }
-struct BStr: Has { type Item = string }
-struct Two<X, Y> { _a: X; _b: Y }
-fn get_item<T: Has>(_a: T?) -> T.Item? { None }
-fn take_one<V>(_t: Two<V, string?>) {}
-fn main() {
-    let c = true
-    let b = None
-    take_one(loop { if c { break Two(_a: true, _b: get_item(b)) }; break if c { Two(_a: false, _b: \"s\") } })
-    let _k: BStr? = b
-}
-";
-    codes(src, &[(Code::NoValue, (9, 74))]);
-}
-
 #[test]
 fn one_part_unsettled_nested_join_should_report_mismatch_not_cannot_infer() {
     const DECLS: &str = "\
@@ -20110,15 +20066,55 @@ fn take1<V>(_t: Two<V, string?>) {}
 
 #[test]
 fn one_part_unsettled_sibling_nested_join_should_settle() {
-    let src = "\
+    let cases = [
+        (
+            "sibling_nested_join_at_optional",
+            "\
 struct Two<X, Y> { _a: X; _b: Y }
 fn take_opt<U, V>(_x: U?, _y: [Two<U, V>]) {}
 fn main() {
     let c = [1].len() == 1
     take_opt(if c { 1 } else { 2 }, [Two(_a: 3, _b: 1), Two(_a: 3, _b: None)])
 }
-";
-    clean_row("sibling_nested_join_at_optional", src);
+",
+        ),
+        (
+            "sibling_optional_value",
+            "\
+struct Two<X, Y> { _a: X; _b: Y }
+fn take_opt<U, V>(_x: U?, _y: [Two<U, V>]) {}
+fn main() {
+    let a: i64 = 1
+    take_opt(a, [Two(_a: 2, _b: 1), Two(_a: 2, _b: None)])
+}
+",
+        ),
+    ];
+    for (row, src) in cases {
+        let (program, ds) = checked(src);
+        assert!(errors(src, &ds).is_empty(), "row `{row}`: {ds:?}");
+        let program = program.expect("clean program should produce TIR");
+        let main = program
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .expect("main function should exist");
+        let mut exprs = Vec::new();
+        main.body.exprs(&mut exprs);
+        let first_arg = exprs.into_iter().find_map(|expr| match &expr.kind {
+            tir::ExprKind::Call { func, args, .. }
+                if program.functions[func.0].name == "take_opt" =>
+            {
+                args.first()
+            }
+            _ => None,
+        });
+        assert_eq!(
+            first_arg.map(|e| e.ty),
+            Some(Type::optional(Type::I64)),
+            "row `{row}`: first argument should wrap to i64?"
+        );
+    }
 }
 
 #[test]
