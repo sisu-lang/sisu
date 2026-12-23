@@ -21,7 +21,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     ) {
         let (address, ty, _) = self.address(place.local, &place.projections, true);
         let id = enum_of(ty);
-        let tag = self.load_tag(id, address);
+        let tag = self.load_variant_tag(id, address);
         let tag_type = self.enum_layout(id).tag;
         let cases = arms
             .iter()
