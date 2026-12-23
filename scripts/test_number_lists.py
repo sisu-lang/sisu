@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 import unittest.mock
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 
@@ -78,9 +78,15 @@ class NumberLists(unittest.TestCase):
             code, out, err = run_main("--ratchet", "1", str(root))
         self.assertEqual(code, 1)
         self.assertEqual(err, "")
-        self.assertIn("crates/sisuc/src/a.rs:1: Type::I64 | Type::U8\n", out)
-        self.assertIn("crates/sisuc/src/sub/b.rs:1: TypeKind::I64 | TypeKind::F64\n", out)
+        self.assertEqual(
+            out.splitlines()[:2],
+            [
+                "crates/sisuc/src/a.rs:1: Type::I64 | Type::U8",
+                "crates/sisuc/src/sub/b.rs:1: TypeKind::I64 | TypeKind::F64",
+            ],
+        )
         self.assertIn("prek.toml", out)
+        self.assertNotIn("Lower the cap", out)
         self.assertNotIn("docs/register.md", out)
 
     def test_ratchet_should_fail_below_cap_and_name_prek_toml(self) -> None:
@@ -92,6 +98,7 @@ class NumberLists(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertIn("1", out)
         self.assertIn("2", out)
+        self.assertIn("Lower the cap", out)
         self.assertIn("prek.toml", out)
 
     def test_ratchet_should_exclude_top_level_and_nested_test_files(self) -> None:
@@ -124,8 +131,22 @@ class NumberLists(unittest.TestCase):
 
             code, out, err = run_main("--ratchet", "-1", str(root))
             self.assertEqual(code, 1)
-            self.assertIn("prek.toml", out)
-            self.assertEqual(err, "")
+            self.assertEqual(out, "")
+            self.assertTrue(err)
+
+    def test_ratchet_should_default_repo_to_current_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_file(root, "crates/sisuc/src/a.rs", "fn f() { Type::I64 | Type::U8 }\n")
+            with chdir(root):
+                code, out, err = run_main("--ratchet", "1")
+        self.assertEqual((code, out, err), (0, "", ""))
+
+    def test_main_should_print_usage_on_invalid_arguments(self) -> None:
+        code, out, err = run_main("--ratchet")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("Usage:", err)
 
     def test_rev_mode_should_print_matches_and_total(self) -> None:
         with (

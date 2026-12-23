@@ -506,6 +506,7 @@ class PrekConfig(unittest.TestCase):
         """GIVEN prek.toml WHEN reading number-lists THEN it matches source, script, and config."""
         hook = self.hooks()["number-lists"]
         self.assertFalse(hook["pass_filenames"])
+        self.assertIn("--ratchet 46 .", hook["entry"])
         for path in (
             "crates/sisuc/src/check/mod.rs",
             ".agents/skills/audit-sisu/scripts/number_lists.py",

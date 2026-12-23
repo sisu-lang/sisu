@@ -81,6 +81,8 @@ def check_ratchet(repo: str, raw_max: str) -> int:
     try:
         cap = int(raw_max)
     except ValueError:
+        cap = -1
+    if cap < 0:
         print(f"error: invalid ratchet MAX {raw_max!r}: expected an integer.", file=sys.stderr)
         return 1
 
