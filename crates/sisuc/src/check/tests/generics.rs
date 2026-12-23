@@ -20129,3 +20129,294 @@ fn main() {
 ";
     clean_row("array_form_mixed_optional, unchanged", src);
 }
+
+#[test]
+fn one_part_unsettled_split_arg_should_link_across_later_joins() {
+    const BASE: &str = "struct Two<A, B> { a: A; _b: B }\n\
+fn f<U, V>(x: Two<U, V>, _y: [Two<U, V>], _z: U) -> Two<U, V> { x }\n";
+    const WITH_C: &str = "struct Two<A, B> { a: A; _b: B }\n\
+struct C {}\nextend C { fn mk<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }\n\
+fn f<U, V>(x: Two<U, V>, _y: [Two<U, V>], _z: U) -> Two<U, V> { x }\n";
+    let mut red = Vec::new();
+    let invalid_rows = [
+        (
+            "if_branch_conflicting_push",
+            BASE,
+            "let c = [1].len() == 1\n    ",
+            "[if c { Two(a: [3], _b: 4) } else { Two(a: [3], _b: None) }]",
+            9,
+        ),
+        (
+            "method_call_conflicting_push",
+            WITH_C,
+            "",
+            "[C().mk([3], 4), C().mk([3], None)]",
+            10,
+        ),
+        (
+            "plain_array_conflicting_push",
+            BASE,
+            "",
+            "[Two(a: [3], _b: 4), Two(a: [3], _b: None)]",
+            8,
+        ),
+    ];
+    for (name, decls, cond, arr, line) in invalid_rows {
+        let src = format!(
+            "{decls}fn main() {{\n    {cond}let mut a = []\n    let x = Two(a: a, _b: Some(2))\n    let u: [u8] = [7]\n    let r = f(x, {arr}, u)\n    a.push(\"hello world\")\n    let _k: [string] = a\n    print(r.a)\n}}\n"
+        );
+        let (_, ds) = checked(&src);
+        let found = errors(&src, &ds);
+        let wanted = vec![(Code::Mismatch, (line, 12))];
+        if found != wanted {
+            red.push(format!("row `{name}`: found {found:?}, wanted {wanted:?}"));
+        }
+    }
+    let valid_cases = [
+        (
+            "valid_open_empty_array",
+            "Some(2)",
+            "4",
+            [Type::array(Type::U8), Type::optional(Type::I64)],
+        ),
+        (
+            "shared_open_local_across_params",
+            "Some(a)",
+            "[1]",
+            [Type::array(Type::U8), Type::optional(Type::array(Type::U8))],
+        ),
+    ];
+    for (row, b_init, b_elem, expected_types) in valid_cases {
+        let src = format!(
+            "{BASE}fn main() {{\n    let c = [1].len() == 1\n    let a = []\n    let x = Two(a: a, _b: {b_init})\n    let u: [u8] = [7]\n    let r = f(x, [if c {{ Two(a: [3], _b: {b_elem}) }} else {{ Two(a: [3], _b: None) }}], u)\n    print(r.a)\n}}\n"
+        );
+        let (program, ds) = checked(&src);
+        let found = errors(&src, &ds);
+        if !found.is_empty() {
+            red.push(format!("row `{row}`: found {found:?}, wanted clean"));
+            continue;
+        }
+        let Some(program) = program else {
+            red.push(format!("row `{row}`: missing TIR"));
+            continue;
+        };
+        let main = program
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .expect("main function should exist");
+        let mut exprs = Vec::new();
+        main.body.exprs(&mut exprs);
+        let call = exprs.into_iter().find_map(|expr| match &expr.kind {
+            tir::ExprKind::Call {
+                func, types, args, ..
+            } if program.functions[func.0].name == "f" => Some((expr.ty, types, args)),
+            _ => None,
+        });
+        let Some((call_ty, types, args)) = call else {
+            red.push(format!("row `{row}`: missing call to f"));
+            continue;
+        };
+        if types.get() != expected_types || args.first().map(|e| e.ty) != Some(call_ty) {
+            red.push(format!(
+                "row `{row}`: got types {:?}, arg0 {:?}, call_ty {call_ty:?}",
+                types.get(),
+                args.first().map(|e| e.ty),
+            ));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn one_part_unsettled_open_assoc_optional_arg_should_wrap_before_deferring() {
+    const COMMON: &str = "\
+interface Has {
+    type Item
+    fn item(self) -> Self.Item
+}
+struct BInt: Has {
+    type Item = i64
+    fn item(self) -> i64 { 42 }
+}
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(a: T?) -> T.Item {
+    if let Some(v) = a { v.item() } else { panic(\"none\") }
+}
+fn take_opt<U, V>(x: U?, _y: [Two<U, V>]) -> U? { x }
+";
+    const C_DECL: &str = "\
+struct C {}
+extend C {
+    fn mk<A, B>(self, a: A, b: B) -> Two<A, B> { Two(_a: a, _b: b) }
+}
+";
+    let cases = [
+        (
+            "if_branch_direct_open_assoc",
+            "",
+            "get_item(b)",
+            "[if c { Two(_a: get_item(b), _b: 1) } else { Two(_a: get_item(b), _b: None) }]",
+        ),
+        (
+            "method_call_direct_open_assoc",
+            C_DECL,
+            "get_item(b)",
+            "[C().mk(get_item(b), 1), C().mk(get_item(b), None)]",
+        ),
+        (
+            "plain_array_direct_open_assoc",
+            "",
+            "get_item(b)",
+            "[Two(_a: get_item(b), _b: 1), Two(_a: get_item(b), _b: None)]",
+        ),
+        (
+            "if_branch_nested_if_open_assoc",
+            "",
+            "if c { get_item(b) } else { get_item(b) }",
+            "[if c { Two(_a: get_item(b), _b: 1) } else { Two(_a: get_item(b), _b: None) }]",
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, extra, arg0, arg1) in cases {
+        let src = format!(
+            "{COMMON}{extra}fn main() {{\n    let mut b = None\n    let c = [1].len() == 0\n    if c {{\n        let r = take_opt({arg0}, {arg1})\n        if let Some(v) = r {{ print(v) }}\n    }}\n    b = Some(BInt())\n    let _k: BInt? = b\n}}\n"
+        );
+        let (program, ds) = checked(&src);
+        let found = errors(&src, &ds);
+        if !found.is_empty() {
+            red.push(format!("row `{row}`: found {found:?}, wanted clean"));
+            continue;
+        }
+        let Some(program) = program else {
+            red.push(format!("row `{row}`: missing TIR"));
+            continue;
+        };
+        let main = program
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .expect("main function should exist");
+        let mut exprs = Vec::new();
+        main.body.exprs(&mut exprs);
+        let first_arg = exprs.into_iter().find_map(|expr| match &expr.kind {
+            tir::ExprKind::Call { func, args, .. }
+                if program.functions[func.0].name == "take_opt" =>
+            {
+                args.first()
+            }
+            _ => None,
+        });
+        if first_arg.map(|e| e.ty) != Some(Type::optional(Type::I64)) {
+            red.push(format!(
+                "row `{row}`: first arg {:?}, wanted i64?",
+                first_arg.map(|e| e.ty)
+            ));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn one_part_unsettled_distinct_open_assoc_should_defer_unchanged() {
+    const COMMON: &str = "\
+interface Has {
+    type Item
+    fn item(self) -> Self.Item
+}
+struct BInt: Has {
+    type Item = i64
+    fn item(self) -> i64 { 42 }
+}
+struct BInt2: Has {
+    type Item = i64
+    fn item(self) -> i64 { 7 }
+}
+struct BStr: Has {
+    type Item = string
+    fn item(self) -> string { \"hi\" }
+}
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(a: T?) -> T.Item {
+    if let Some(v) = a { v.item() } else { panic(\"none\") }
+}
+fn take_opt<U, V>(x: U?, _y: [Two<U, V>]) -> U? { x }
+fn take_assoc<T: Has, U, V>(_t: T?, _x: Two<T.Item, U>, _y: [Two<U, V>]) {}
+";
+    let base_line = COMMON.lines().count() + 1;
+    let error_cases: [ErrorRow<'_>; 2] = [
+        (
+            "distinct_open_assoc_direct_mismatch, unchanged",
+            format!(
+                "{COMMON}\
+fn main() {{
+    let mut b1 = None
+    let mut b2 = None
+    let c = [1].len() == 0
+    if c {{
+        let r = take_opt(get_item(b2), [if c {{ Two(_a: get_item(b1), _b: 1) }} else {{ Two(_a: get_item(b1), _b: None) }}])
+        if let Some(v) = r {{ print(v) }}
+    }}
+    b1 = Some(BInt())
+    b2 = Some(BStr())
+    let _k1: BInt? = b1
+    let _k2: BStr? = b2
+}}
+"
+            ),
+            vec![(Code::Mismatch, (base_line + 5, 17))],
+        ),
+        (
+            "distinct_open_assoc_deferred_mismatch, unchanged",
+            format!(
+                "{COMMON}\
+fn main() {{
+    let mut b1 = None
+    let mut b2 = None
+    let c = [1].len() == 0
+    if c {{
+        take_assoc(b1, Two(_a: get_item(b2), _b: 1), [if c {{ Two(_a: 1, _b: 1) }} else {{ Two(_a: 1, _b: None) }}])
+    }}
+    b1 = Some(BInt())
+    b2 = Some(BStr())
+    let _k1: BInt? = b1
+    let _k2: BStr? = b2
+}}
+"
+            ),
+            vec![(Code::Mismatch, (base_line + 5, 24))],
+        ),
+    ];
+    error_rows(&error_cases);
+
+    let clean_deferred = format!(
+        "{COMMON}\
+fn main() {{
+    let mut b1 = None
+    let mut b2 = None
+    let c = [1].len() == 0
+    if c {{
+        take_assoc(b1, Two(_a: get_item(b2), _b: 1), [if c {{ Two(_a: 1, _b: 1) }} else {{ Two(_a: 1, _b: None) }}])
+    }}
+    b1 = Some(BInt())
+    b2 = Some(BInt2())
+    let _k1: BInt? = b1
+    let _k2: BInt2? = b2
+}}
+"
+    );
+    clean_row(
+        "distinct_open_assoc_deferred_matching_item, unchanged",
+        &clean_deferred,
+    );
+}
