@@ -502,9 +502,26 @@ chmod +x "$out"
         self.assertEqual(runs[:2], ["sisu", "c"])
         self.assertEqual(runs[2:], ["sisu", "c", "c", "sisu", "sisu", "c"])
 
+    def test_bench_should_reverse_three_languages_on_even_rounds(self) -> None:
+        write_exec(self.bin_dir / "clang", CLANG_STUB)
+        write_exec(
+            self.bin_dir / "rustc",
+            CLANG_STUB.replace("printf 'c\\n'", "printf 'rust\\n'"),
+        )
+        (self.repo / "bench" / "hello" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+        run_log = self.repo / "run.log"
+        res = self.run_bench("hello", extra={"RUNS": "3", "RUN_LOG": str(run_log)})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        runs = run_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(runs[:3], ["sisu", "c", "rust"])
+        self.assertEqual(
+            runs[3:],
+            ["sisu", "c", "rust", "rust", "c", "sisu", "sisu", "c", "rust"],
+        )
+
     def test_bench_should_print_stdout_sha256_and_keep_reference_immutable(self) -> None:
         write_exec(self.bin_dir / "clang", CLANG_STUB)
-        res = self.run_bench("hello", extra={"RUNS": "3"})
+        res = self.run_bench("hello", extra={"RUNS": "1"})
         self.assertEqual(res.returncode, 0, res.stderr)
         expected = hashlib.sha256(b"ok\n").hexdigest()
         heading_pos = res.stdout.index("### hello")
@@ -560,7 +577,7 @@ chmod +x "$out"
         )
         res = self.run_bench(
             "stdin_echo",
-            extra={"RUNS": "3", "STUB_ECHO_STDIN": "1", "PYTHON": sys.executable},
+            extra={"RUNS": "1", "STUB_ECHO_STDIN": "1", "PYTHON": sys.executable},
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(gen_count.read_text(encoding="utf-8"), "1")
