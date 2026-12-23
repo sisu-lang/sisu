@@ -128,7 +128,8 @@ describe the current `scripts/bench.sh`.
 
 - **Min** and **Median** are wall time to the millisecond (`$EPOCHREALTIME`),
   after 1 warmup run. Timed runs execute in ABBA order across languages to
-  limit drift. **CPU** and **Peak RSS** come from `/usr/bin/time`. **CPU**
+  limit drift. An odd `RUNS` count leaves the final forward round unpaired, so
+  drift balance is approximate. **CPU** and **Peak RSS** come from `/usr/bin/time`. **CPU**
   adds user and system time, so garbage collector or JIT threads count too.
 - A `*` next to **Median** or **Build** marks a spread `(max - min) / min`
   over 3%.
