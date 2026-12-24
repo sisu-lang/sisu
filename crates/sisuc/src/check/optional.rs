@@ -109,7 +109,11 @@ impl Checker<'_> {
                 && site.written.is_empty()
                 && plain =>
             {
-                let checked = self.value(&args[0].value, site.expected.payload());
+                let guide = self
+                    .pick_guide(span)
+                    .map(|(ty, allow)| (args[0].value.span, super::payload(ty), allow));
+                let checked = self
+                    .with_pick_guide(guide, |c| c.value(&args[0].value, site.expected.payload()));
                 // The type is read only when the argument holds.
                 let found = type_of(&checked).map_or(Type::NEVER, optional_of);
                 (checked, found, TypeArgs::NONE)

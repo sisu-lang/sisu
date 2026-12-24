@@ -200,18 +200,6 @@ fn result_names(sig: &GenericSig<'_>) -> Vec<bool> {
     named
 }
 
-/// The value of `e` through each block that has no statement but its value, `e` itself for any
-/// other expression.
-fn lone_value(mut e: &ast::Expr) -> &ast::Expr {
-    while let ast::ExprKind::Block(block) = &e.kind
-        && let [_] = block.stmts.as_slice()
-        && let Some(value) = tail(block)
-    {
-        e = value;
-    }
-    e
-}
-
 /// Whether `ty` names the type parameter at place `param` other than under an associated type:
 /// only such a name lets the type that a result is annotated with bind the parameter.
 fn names_outside_assoc(ty: Type, param: usize) -> bool {
@@ -3350,6 +3338,15 @@ impl Checker<'_> {
         for &(i, var) in &decided {
             call.bindings.found[i] = Some(self.table.resolve(var));
         }
+        let guided_with = if expected == Expectation::Member
+            && failed.is_none()
+            && let Some((guide, allow_opt)) = self.pick_guide(call.at)
+        {
+            self.guided_call_bindings(&call, sig, guide, allow_opt)
+                .map(|with| (with, allow_opt))
+        } else {
+            None
+        };
         // An argument that is a join of its own, or whose parameter type is an associated type of
         // a decided parameter. One whose type comes from its literals goes first: it decides what
         // one that waits for its context meets.
@@ -3364,6 +3361,11 @@ impl Checker<'_> {
             let arg = &args[i];
             let param =
                 sig.params[i].expect("an argument with no parameter type should be checked");
+            let guided_arg = guided_with.as_ref().and_then(|(with, allow_opt)| {
+                let ty = param.subst(with);
+                let ty = self.table.default_open(self.table.resolve(ty));
+                (!ty.holds_hole() && !ty.holds_infer()).then_some((arg.value.span, ty, *allow_opt))
+            });
             // A method call that waits for its context to pick a method, at a bare parameter that
             // nothing decides: the call cannot infer that parameter, as on `main`. In a member or
             // open-`let` call whose result names the parameter, the join or later uses give it
@@ -3372,13 +3374,14 @@ impl Checker<'_> {
             let value = block_value(&arg.value);
             if waits
                 && failed.is_none()
+                && guided_arg.is_none()
                 && matches!(value.kind, ast::ExprKind::MethodCall { .. })
                 && let TypeKind::Param(_, t) = param.kind()
                 && let Ok(found) = decided.binary_search_by_key(&(t as usize), |&(k, _)| k)
                 && let (t, var) = decided[found]
                 && (!outer_waits
                     || !sig.ret.is_some_and(|ret| names_outside_assoc(ret, t))
-                    || self.picks_by_context(value))
+                    || self.block_picks_by_context(&arg.value))
                 && let open = self.table.resolve(var)
                 && matches!(open.kind(), TypeKind::Infer(_))
                 && self.table.default_open(open) == open
@@ -3400,13 +3403,15 @@ impl Checker<'_> {
                 continue;
             }
             if joins(i) {
-                let checked = self.late_argument(
-                    &call,
-                    i,
-                    &arg.value,
-                    (param, expected),
-                    (&mut deferred_tied[i], &mut late_wrapped[i]),
-                );
+                let checked = self.with_pick_guide(guided_arg, |c| {
+                    c.late_argument(
+                        &call,
+                        i,
+                        &arg.value,
+                        (param, expected),
+                        (&mut deferred_tied[i], &mut late_wrapped[i]),
+                    )
+                });
                 // A poisoned argument decides nothing, and its report is the call's. A parameter
                 // that it leaves open is poisoned, so a later argument there reports only its own
                 // mistakes, as on `main`.
@@ -4287,12 +4292,14 @@ impl Checker<'_> {
         // context to pick one. An informed place keeps its check.
         let value = block_value(e);
         let open_let = expected == Expectation::None && self.open_let_value(call.at);
+        let guided = self.pick_guide(e.span).is_some();
         let member = (expected == Expectation::Member || open_let)
             && !informed
             && !filled.has_assoc()
-            && (shaped(value)
+            && (guided
+                || shaped(value)
                 || matches!(value.kind, ast::ExprKind::MethodCall { .. })
-                    && !self.picks_by_context(value));
+                    && !self.block_picks_by_context(e));
         if (informed || method) && !member && !filled.has_assoc() {
             let outer = self.body.late_argument;
             if !matches!(param.kind(), TypeKind::Param(..)) {
@@ -5006,128 +5013,444 @@ impl Checker<'_> {
     /// A method call with no argument is closed, unless it waits (`Rank::Waits`): then it is a
     /// member, as a call is. A method call that several methods answer is no member: only its
     /// context picks one. A method call that checks its receiver as a place is closed.
+    /// Computes temporary parameter bindings for `call` by unifying `sig.ret` with `guide` under
+    /// a rolled-back snapshot so late arguments receive a pick guide.
+    fn guided_call_bindings(
+        &mut self,
+        call: &Inference<'_>,
+        sig: &GenericSig<'_>,
+        guide: Type,
+        allow_opt: bool,
+    ) -> Option<Vec<Type>> {
+        let ret = sig.ret?;
+        let mark = self.candidate_snapshot();
+        let mut with: Vec<Type> = call
+            .bindings
+            .found
+            .iter()
+            .map(|&ty| match ty {
+                Some(ty) => self.table.resolve(ty),
+                None => self.table.fresh(Kind::Any, call.at),
+            })
+            .collect();
+        let Some(mut ret_open) = self.subst_open(ret, &with) else {
+            self.rollback_candidate(mark);
+            return None;
+        };
+        if self.body.safe_call == Some(call.at) {
+            ret_open = super::as_optional(ret_open);
+        }
+        let mut matched = self.unify(ret_open, guide);
+        if !matched && let TypeKind::Optional(inner) = guide.kind() {
+            matched = self.unify(ret_open, inner);
+        }
+        if !matched && allow_opt {
+            matched = self.unify(ret_open, Type::optional(guide));
+        }
+        if matched {
+            for slot in &mut with {
+                let resolved = self.table.default_open(self.table.resolve(*slot));
+                *slot = if resolved.holds_infer() {
+                    NO_BINDING
+                } else {
+                    resolved
+                };
+            }
+        }
+        self.rollback_candidate(mark);
+        matched.then_some(with)
+    }
+
     fn takes_member(&mut self, e: &ast::Expr) -> Option<Expectation> {
-        if let Some(&found) = self.body.members.get(&e.span) {
+        self.takes_member_mode(e, false)
+    }
+
+    /// Whether `e` waits on a join-provided pick guide to resolve an ambiguous method call.
+    pub(super) fn waits_for_pick(&mut self, e: &ast::Expr) -> bool {
+        if self.ambiguous_methods.is_empty() {
+            return false;
+        }
+        self.takes_member_mode(e, true).is_none()
+    }
+
+    /// Whether `block` waits on a join-provided pick guide, reusing or keeping its `Ahead` scope.
+    pub(super) fn block_waits_for_pick(
+        &mut self,
+        block: &ast::Block,
+        bind: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
+    ) -> bool {
+        if self.ambiguous_methods.is_empty() {
+            return false;
+        }
+        let Some(tail_e) = tail(block).filter(|t| !t.is_jump()) else {
+            return false;
+        };
+        self.walk_block_takes_member(block.span, Some(block), tail_e, true, bind)
+            .is_none()
+    }
+
+    /// Whether `arm` of a `match` waits on a join-provided pick guide, reusing or keeping its
+    /// `Ahead::Bound` entry at `arm_key(arm)`.
+    pub(super) fn arm_waits_for_pick(&mut self, form: &LetValue, arm: &ast::Arm) -> bool {
+        if self.ambiguous_methods.is_empty() {
+            return false;
+        }
+        let bind = |c: &mut Self| Some(c.bind_pattern(None, form, &arm.pattern, Some(arm)));
+        if let ast::ExprKind::Block(block) = &arm.body.kind {
+            tail(block).filter(|t| !t.is_jump()).is_some_and(|t| {
+                self.walk_block_takes_member(arm_key(arm), Some(block), t, true, bind)
+                    .is_none()
+            })
+        } else {
+            !arm.body.is_jump()
+                && self
+                    .walk_block_takes_member(arm_key(arm), None, &arm.body, true, bind)
+                    .is_none()
+        }
+    }
+
+    fn takes_member_mode(&mut self, e: &ast::Expr, carried_only: bool) -> Option<Expectation> {
+        if let Some(&found) = self.body.members.get(&(e.span, carried_only)) {
             return found;
         }
         #[cfg(test)]
         MEMBER_WALKS.set(MEMBER_WALKS.get() + 1);
-        let found = self.member_walk(e);
-        self.body.members.insert(e.span, found);
+        let found = self.member_walk(e, carried_only);
+        self.body.members.insert((e.span, carried_only), found);
         found
     }
 
-    /// `takes_member` for `e`, found by a walk of it.
+    /// Walks `tail` inside the kept scope for `key`, creating `Ahead::Block` or `Ahead::Bound`
+    /// once when absent.
+    fn walk_block_takes_member(
+        &mut self,
+        key: Span,
+        block: Option<&ast::Block>,
+        tail: &ast::Expr,
+        carried_only: bool,
+        bind: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
+    ) -> Option<Expectation> {
+        if let Some(&index) = self.body.ahead_at.get(&(key, true))
+            && let Some(Ahead::Block(scope, _) | Ahead::Bound(_, _, scope, _)) =
+                &mut self.body.ahead[index].1
+        {
+            let scope = std::mem::take(scope);
+            self.body.scopes.push(scope);
+            let found = self.takes_member_mode(tail, carried_only);
+            let scope = self
+                .body
+                .scopes
+                .pop()
+                .expect("the block's scope should be open while its value is walked");
+            if let Some(Ahead::Block(kept, _) | Ahead::Bound(_, _, kept, _)) =
+                &mut self.body.ahead[index].1
+            {
+                *kept = scope;
+            }
+            return found;
+        }
+        self.body.scopes.push(FxHashMap::default());
+        let indexed = std::mem::take(&mut self.body.indexed);
+        let mut so_far = BlockSoFar::default();
+        let (bound, jumped) = self.jumps(|c| {
+            let bound = bind(c);
+            if let Some(block) = block {
+                c.block_statements(block, Expectation::None, &mut so_far, block.stmts.len() - 1);
+            }
+            bound
+        });
+        self.body.indexed = indexed;
+        let index = self.keep((key, true), None, jumped);
+        let found = self.takes_member_mode(tail, carried_only);
+        let scope = self
+            .body
+            .scopes
+            .pop()
+            .expect("the block's scope should be open while its value is walked");
+        self.body.ahead[index].1 = Some(match bound {
+            Some((bound, guard)) => Ahead::Bound(bound, guard, scope, so_far),
+            None => Ahead::Block(scope, so_far),
+        });
+        found
+    }
+
+    /// Checks or reuses `Ahead::Receiver` for a `match` scrutinee, preserving open variables and
+    /// raw local types for pattern binding.
+    fn scrutinee_let_value(&mut self, scrutinee: &ast::Expr) -> LetValue {
+        let _ = self.value_ahead(scrutinee, Use::Scrutinee);
+        let (ty, raw_ty) = self
+            .body
+            .ahead_at
+            .get(&(scrutinee.span, false))
+            .and_then(|&index| match &self.body.ahead[index].1 {
+                Some(Ahead::Receiver(checked)) => {
+                    let ty =
+                        type_of(checked).filter(|&ty| matchable(ty) || self.table.is_open_var(ty));
+                    let raw_ty = checked.as_ref().ok().and_then(|e| self.raw_expr_type(e));
+                    Some((ty, raw_ty))
+                }
+                _ => None,
+            })
+            .unwrap_or((None, None));
+        LetValue::Match {
+            ty,
+            raw_ty,
+            open_at: None,
+        }
+    }
+
+    /// `takes_member_mode` for `e`, found by an exhaustive walk of it.
     /// Walks the same join and wrapper forms as
     /// `expr::{wrapped_arg, nested_join, without_value}` and
     /// `join::{settle_at_span_in, value_positions}`.
-    fn member_walk(&mut self, e: &ast::Expr) -> Option<Expectation> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the exhaustive match names every expression kind so new kinds choose wait rules"
+    )]
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn member_walk(&mut self, e: &ast::Expr, carried_only: bool) -> Option<Expectation> {
         use ast::ExprKind as K;
-        match &e.kind {
+        crate::conformance::ensure_stack(|| match &e.kind {
             // An array is a nested join, unless an element waits.
             K::ArrayLit(elements) => (elements.iter())
-                .all(|e| self.takes_member(e).is_some())
+                .all(|el| self.takes_member_mode(el, carried_only).is_some())
                 .then_some(Expectation::Member),
-            K::ArrayFill { value, .. } => self.takes_member(value).map(|_| Expectation::Member),
-            K::Call { args, .. } => (args
-                .iter()
-                .all(|arg| self.takes_member(&arg.value).is_some()))
-            .then_some(Expectation::Member),
-            K::MethodCall {
-                receiver,
-                method,
-                types,
-                args,
-                safe: false,
-                ..
-            } if types.is_empty() && self.generic_variant(receiver, method).is_some() => (args
-                .iter()
-                .all(|arg| self.takes_member(&arg.value).is_some()))
-            .then_some(Expectation::Member),
-            // `Option.Some(x)` is `Some(x)`, as `generic_callee` takes it.
-            K::MethodCall {
-                receiver,
-                method,
-                types,
-                args,
-                safe: false,
-                ..
-            } if types.is_empty()
-                && method.name == Symbol::SOME
-                && (option_written(receiver) == Some(false)
-                    || matches!(receiver.kind, K::Name(n) if self.names_option(n))) =>
-            {
-                (args
-                    .iter()
-                    .all(|arg| self.takes_member(&arg.value).is_some()))
-                .then_some(Expectation::Member)
+            K::ArrayFill { value, .. } => self
+                .takes_member_mode(value, carried_only)
+                .map(|_| Expectation::Member),
+            K::Call { types, args, .. } => {
+                if !carried_only {
+                    return (args
+                        .iter()
+                        .all(|arg| self.takes_member_mode(&arg.value, false).is_some()))
+                    .then_some(Expectation::Member);
+                }
+                if types.is_empty()
+                    && let Some((shape, _)) = self.call_shape(e)
+                    && shape.generic
+                    && shape.shaped
+                    && shape.places.carried != 0
+                {
+                    return args
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, _)| has_place(shape.places.carried, i))
+                        .all(|(_, arg)| self.takes_member_mode(&arg.value, true).is_some())
+                        .then_some(Expectation::Member);
+                }
+                Some(Expectation::Member)
             }
-            // A method call that checks its receiver as a place is not ranked (see `call_shape`):
-            // it is a member closed, and a literal argument takes its default type.
             K::MethodCall {
                 receiver,
                 method,
+                types,
+                args,
                 safe,
                 ..
-            } if self.skips_ranking(receiver, method.name, *safe) => Some(Expectation::None),
-            // A method call with no argument is a member closed, as a local is, unless it waits
-            // for its context to pick a method.
-            K::MethodCall { args, .. } if args.is_empty() && !self.sibling_waits(e) => {
-                Some(Expectation::None)
+            } => {
+                if self.skips_ranking(receiver, method.name, *safe) {
+                    return Some(Expectation::None);
+                }
+                if self.can_pick_by_context(receiver, method, types, args, *safe) {
+                    return None;
+                }
+                if !carried_only {
+                    if !*safe
+                        && types.is_empty()
+                        && (self.generic_variant(receiver, method).is_some()
+                            || (method.name == Symbol::SOME
+                                && (option_written(receiver) == Some(false)
+                                    || matches!(receiver.kind, K::Name(n) if self.names_option(n)))))
+                    {
+                        return (args
+                            .iter()
+                            .all(|arg| self.takes_member_mode(&arg.value, false).is_some()))
+                        .then_some(Expectation::Member);
+                    }
+                    if args.is_empty() && !self.sibling_waits(e) {
+                        return Some(Expectation::None);
+                    }
+                    if !args.is_empty() || types.is_empty() {
+                        return (args
+                            .iter()
+                            .all(|arg| self.takes_member_mode(&arg.value, false).is_some()))
+                        .then_some(Expectation::Member);
+                    }
+                    return None;
+                }
+                if types.is_empty()
+                    && let Some((shape, _)) = self.call_shape(e)
+                    && shape.generic
+                    && shape.shaped
+                    && shape.places.carried != 0
+                {
+                    return args
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, _)| has_place(shape.places.carried, i))
+                        .all(|(_, arg)| self.takes_member_mode(&arg.value, true).is_some())
+                        .then_some(Expectation::Member);
+                }
+                Some(Expectation::Member)
             }
-            // One that waits for its own type parameter stays open, as a call does (`b.none()`).
-            // So does one whose arguments do. One that several methods answer is no member.
-            K::MethodCall { args, types, .. }
-                if (!args.is_empty() || types.is_empty()) && !self.picks_by_context(e) =>
-            {
-                (args
-                    .iter()
-                    .all(|arg| self.takes_member(&arg.value).is_some()))
-                .then_some(Expectation::Member)
-            }
-            // Ranking checks the statements in the block's scope, where its value is seen, and
-            // keeps that work for the block's check. The value is walked in that kept scope, as
-            // the walk can rank a nested block or a receiver, which reads names. With no kept
-            // scope, the block waits: its value is not walked outside its scope.
             K::Block(block) => {
-                self.rank_value(e, &mut true);
-                let Some(value) = tail(block) else {
+                let Some(value) = tail(block).filter(|t| !t.is_jump()) else {
                     return Some(Expectation::Member);
                 };
-                let index = *self.body.ahead_at.get(&(block.span, true))?;
-                let Some(Ahead::Block(scope, _)) = &mut self.body.ahead[index].1 else {
-                    return None;
-                };
-                let scope = std::mem::take(scope);
-                self.body.scopes.push(scope);
-                let found = self.takes_member(value);
-                let scope = (self.body.scopes.pop())
-                    .expect("the block's scope should be open while its value is walked");
-                if let Some(Ahead::Block(kept, _)) = &mut self.body.ahead[index].1 {
-                    *kept = scope;
-                }
-                found
+                self.walk_block_takes_member(block.span, Some(block), value, carried_only, |_| None)
             }
-            // A comparison or a logic operator is a `bool`, which is a member as `true` is.
-            K::Binary {
-                op: ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Eq | ast::BinaryOp::Ne,
+            K::If {
+                then_block,
+                else_block: Some(else_block),
                 ..
-            } => Some(Expectation::Member),
-            // A `-` is a member when its operand is: it converts at its top.
+            } => {
+                let walk = |c: &mut Self, b: &ast::Block| {
+                    tail(b)
+                        .filter(|t| !t.is_jump())
+                        .map_or(Some(Expectation::Member), |t| {
+                            c.walk_block_takes_member(b.span, Some(b), t, carried_only, |_| None)
+                        })
+                };
+                (walk(self, then_block).is_some() && walk(self, else_block).is_some())
+                    .then_some(Expectation::Member)
+            }
+            K::IfLet {
+                pattern,
+                value,
+                then_block,
+                else_block: Some(else_block),
+            } => {
+                let form = if let Some(&index) = self.body.ahead_at.get(&(value.span, false))
+                    && let Some(Ahead::Let(_, form)) = &self.body.ahead[index].1
+                {
+                    form.clone()
+                } else {
+                    let indexed = std::mem::take(&mut self.body.indexed);
+                    let ((checked, form, ()), jumped) = self.jumps(|c| {
+                        let (checked, form, _) = c.let_value(Unwrap::IfLet, pattern, value);
+                        (checked, form, ())
+                    });
+                    self.body.indexed = indexed;
+                    self.keep(
+                        (value.span, false),
+                        Some(Ahead::Let(checked, form.clone())),
+                        jumped,
+                    );
+                    form
+                };
+                let then_ok = tail(then_block).filter(|t| !t.is_jump()).is_none_or(|t| {
+                    self.walk_block_takes_member(
+                        then_block.span,
+                        Some(then_block),
+                        t,
+                        carried_only,
+                        |c| Some(c.bind_pattern(Some(Unwrap::IfLet), &form, pattern, None)),
+                    )
+                    .is_some()
+                });
+                let else_ok = then_ok
+                    && tail(else_block).filter(|t| !t.is_jump()).is_none_or(|t| {
+                        self.walk_block_takes_member(
+                            else_block.span,
+                            Some(else_block),
+                            t,
+                            carried_only,
+                            |_| None,
+                        )
+                        .is_some()
+                    });
+                else_ok.then_some(Expectation::Member)
+            }
+            K::Match {
+                scrutinee, arms, ..
+            } => {
+                let form = self.scrutinee_let_value(scrutinee);
+                let ok = arms.iter().all(|arm| {
+                    let bind =
+                        |c: &mut Self| Some(c.bind_pattern(None, &form, &arm.pattern, Some(arm)));
+                    if let K::Block(block) = &arm.body.kind {
+                        tail(block).filter(|t| !t.is_jump()).is_none_or(|t| {
+                            self.walk_block_takes_member(
+                                arm_key(arm),
+                                Some(block),
+                                t,
+                                carried_only,
+                                bind,
+                            )
+                            .is_some()
+                        })
+                    } else {
+                        arm.body.is_jump()
+                            || self
+                                .walk_block_takes_member(
+                                    arm_key(arm),
+                                    None,
+                                    &arm.body,
+                                    carried_only,
+                                    bind,
+                                )
+                                .is_some()
+                    }
+                });
+                ok.then_some(Expectation::Member)
+            }
             K::Unary {
                 op: ast::UnaryOp::Neg,
                 operand,
-            } => self.takes_member(operand).map(|_| Expectation::Member),
-            // An arithmetic operator is a member when its operands are: it converts at its top.
-            K::Binary { lhs, rhs, .. } => (self.takes_member(lhs).is_some()
-                && self.takes_member(rhs).is_some())
+            } => self
+                .takes_member_mode(operand, carried_only)
+                .map(|_| Expectation::Member),
+            K::Binary {
+                op:
+                    ast::BinaryOp::Add
+                    | ast::BinaryOp::Sub
+                    | ast::BinaryOp::Mul
+                    | ast::BinaryOp::Div
+                    | ast::BinaryOp::Rem,
+                lhs,
+                rhs,
+                ..
+            } => (self.takes_member_mode(lhs, carried_only).is_some()
+                && self.takes_member_mode(rhs, carried_only).is_some())
             .then_some(Expectation::Member),
-            // A `??` is a member when its default is: the left side is optional by itself.
-            K::Coalesce { rhs, .. } => self.takes_member(rhs).map(|_| Expectation::Member),
-            K::MethodCall { .. } => None,
-            // Branch joins, loops, and other expressions take `Member`.
-            _ => Some(Expectation::Member),
-        }
+            K::Coalesce { rhs, .. } => self
+                .takes_member_mode(rhs, carried_only)
+                .map(|_| Expectation::Member),
+            K::Int { .. }
+            | K::Float(_)
+            | K::Bool(_)
+            | K::Char(_)
+            | K::Str(_)
+            | K::Interpolate(_)
+            | K::Name(_)
+            | K::Applied { .. }
+            | K::SelfValue
+            | K::NoneLit
+            | K::Field { .. }
+            | K::Index { .. }
+            | K::Range(_)
+            | K::Is { .. }
+            | K::Compare { .. }
+            | K::Binary {
+                op: ast::BinaryOp::Eq | ast::BinaryOp::Ne | ast::BinaryOp::And | ast::BinaryOp::Or,
+                ..
+            }
+            | K::Unary {
+                op: ast::UnaryOp::Not,
+                ..
+            }
+            | K::If {
+                else_block: None, ..
+            }
+            | K::IfLet {
+                else_block: None, ..
+            }
+            | K::Loop { .. }
+            | K::Return { .. }
+            | K::Break { .. }
+            | K::Continue { .. }
+            | K::Todo { .. } => Some(Expectation::Member),
+        })
     }
 
     /// Closes open inner calls along the direct non-array spine of an argument at a place that
@@ -6681,12 +7004,7 @@ impl Checker<'_> {
             K::Match {
                 scrutinee, arms, ..
             } => {
-                let ty = self.value_ahead(scrutinee, Use::Scrutinee);
-                let form = LetValue::Match {
-                    ty: ty.filter(|&ty| matchable(ty)),
-                    raw_ty: None,
-                    open_at: None,
-                };
+                let form = self.scrutinee_let_value(scrutinee);
                 combine_branches(arms.iter().map(|arm| {
                     let bind =
                         |c: &mut Self| Some(c.bind_pattern(None, &form, &arm.pattern, Some(arm)));
@@ -6818,12 +7136,15 @@ impl Checker<'_> {
             } if !types.is_empty() => {
                 // Type arguments written for a method fix its own parameters, so the call waits
                 // only when several methods answer it, and its context picks one.
-                if !self.answered_by_several(receiver, method, *safe) {
+                if !self.can_pick_by_context(receiver, method, types, args, *safe) {
                     return None;
                 }
                 #[cfg(test)]
                 super::reached("answered_by_several");
-                Some((self.generic_method(receiver, method, args, *safe), args))
+                Some((
+                    self.generic_method(receiver, method, types, args, *safe),
+                    args,
+                ))
             }
             K::MethodCall {
                 receiver,
@@ -6869,7 +7190,7 @@ impl Checker<'_> {
                         muts: 0,
                     }
                 } else {
-                    self.generic_method(receiver, method, args, *safe)
+                    self.generic_method(receiver, method, types, args, *safe)
                 };
                 Some((shape, args))
             }
@@ -6897,16 +7218,26 @@ impl Checker<'_> {
         else_block: &ast::Block,
         fit: &mut bool,
     ) -> Ranked {
-        // An argument is not part of the chain that an index ends.
-        let indexed = std::mem::take(&mut self.body.indexed);
-        let ((checked, form, _), jumped) =
-            self.jumps(|c| c.let_value(Unwrap::IfLet, pattern, value));
-        self.body.indexed = indexed;
-        let index = self.keep((value.span, false), None, jumped);
+        let form = if let Some(&index) = self.body.ahead_at.get(&(value.span, false))
+            && let Some(Ahead::Let(_, form)) = &self.body.ahead[index].1
+        {
+            form.clone()
+        } else {
+            // An argument is not part of the chain that an index ends.
+            let indexed = std::mem::take(&mut self.body.indexed);
+            let ((checked, form, _), jumped) =
+                self.jumps(|c| c.let_value(Unwrap::IfLet, pattern, value));
+            self.body.indexed = indexed;
+            self.keep(
+                (value.span, false),
+                Some(Ahead::Let(checked, form.clone())),
+                jumped,
+            );
+            form
+        };
         let then = self.block_rank(then_block, fit, |c| {
             Some(c.bind_pattern(Some(Unwrap::IfLet), &form, pattern, None))
         });
-        self.body.ahead[index].1 = Some(Ahead::Let(checked, form));
         let other = iter::once_with(|| self.block_rank(else_block, fit, |_| None));
         combine_branches(iter::once(then).chain(other))
     }
@@ -6944,6 +7275,25 @@ impl Checker<'_> {
         // A join ranks a branch that an argument's ranking ranked before: its work is kept.
         if self.body.ranked.contains_key(&tail.span) {
             return self.rank_value(tail, fit);
+        }
+        if let Some(&index) = self.body.ahead_at.get(&(key, true))
+            && let Some(Ahead::Block(scope, _) | Ahead::Bound(_, _, scope, _)) =
+                &mut self.body.ahead[index].1
+        {
+            let scope = std::mem::take(scope);
+            self.body.scopes.push(scope);
+            let rank = self.rank_value(tail, fit);
+            let scope = self
+                .body
+                .scopes
+                .pop()
+                .expect("the branch's scope should be open while its value is ranked");
+            if let Some(Ahead::Block(kept, _) | Ahead::Bound(_, _, kept, _)) =
+                &mut self.body.ahead[index].1
+            {
+                *kept = scope;
+            }
+            return rank;
         }
         self.body.scopes.push(FxHashMap::default());
         // Neither a pattern's guard nor a statement is part of the chain that an index ends.
@@ -7044,6 +7394,7 @@ impl Checker<'_> {
         &mut self,
         receiver: &ast::Expr,
         method: &ast::Ident,
+        types: &[ast::TypeExpr],
         args: &[ast::Arg],
         safe: bool,
     ) -> CallShape {
@@ -7062,7 +7413,7 @@ impl Checker<'_> {
         match ty.kind() {
             TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => {}
             TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..) => {
-                return self.bound_shape(ty, method, args);
+                return self.bound_shape(ty, method, types, args);
             }
             _ => return CallShape::default(),
         }
@@ -7077,27 +7428,7 @@ impl Checker<'_> {
                     [(func, ..)] => func,
                     // The call's context picks among several (`pick_conforming`): it waits for
                     // it, as a call whose arguments cannot bind its parameters does.
-                    _ => {
-                        // Candidates that all return one known type give the call that type: the
-                        // context cannot pick among them, and the call reports it at once.
-                        let first = self.signatures[self.candidates[0].0.0].ret;
-                        let alike = first.is_some_and(|ret| !ret.has_param())
-                            && (self.candidates.iter())
-                                .all(|&(func, ..)| self.signatures[func.0].ret == first);
-                        if alike {
-                            return CallShape::default();
-                        }
-                        let shaped = self.candidates.iter().all(|&(func, ..)| {
-                            let sig = &self.signatures[func.0];
-                            sig.ret.is_some() && fits(sig.params.iter().map(|&ty| (ty, None)), args)
-                        });
-                        return CallShape {
-                            generic: true,
-                            shaped,
-                            open: shaped,
-                            ..CallShape::default()
-                        };
-                    }
+                    _ => return self.ambiguous_conforming_shape(ty, types, args),
                 }
             }
         };
@@ -7127,65 +7458,195 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `e` is a method call that several methods answer: only its context picks one, so
-    /// it cannot stay open for a join.
-    fn picks_by_context(&mut self, e: &ast::Expr) -> bool {
-        matches!(&e.kind, ast::ExprKind::MethodCall { receiver, method, safe, .. }
-            if self.answered_by_several(receiver, method, *safe))
+    /// Resolves written type arguments without keeping diagnostics, so later checking reports bad
+    /// types once.
+    fn resolve_written_silently(&mut self, types: &[ast::TypeExpr]) -> Option<Vec<Type>> {
+        if types.is_empty() {
+            return Some(Vec::new());
+        }
+        let mark = self.diagnostics.mark();
+        let resolved = self.written_types(types);
+        self.diagnostics.drop_since(mark);
+        resolved
     }
 
-    /// Whether the value of `e` is a call that holds, in an argument, a method call that several
-    /// methods answer. Only a type from outside picks that method (`id(s.name()) == "a"`). The
-    /// walk goes through each call between and each block that is only its value. A receiver
-    /// that is a place is no such call. A method call by itself is not one: its receiver is not
-    /// checked ahead for each comparison. A block with a statement is not looked into: its
-    /// receiver can read a binding of the block, which is not in scope ahead of the block's check.
-    pub(super) fn waits_for_pick(&mut self, e: &ast::Expr) -> bool {
-        match &lone_value(e).kind {
-            ast::ExprKind::Call { args, .. } => args.iter().any(|arg| {
-                let value = lone_value(&arg.value);
-                match &value.kind {
-                    ast::ExprKind::MethodCall {
-                        receiver,
-                        method,
-                        safe,
-                        ..
-                    } => {
-                        !self.parks_receiver(receiver, method.name, *safe)
-                            && self.picks_by_context(value)
-                    }
-                    _ => self.waits_for_pick(value),
-                }
-            }),
-            _ => false,
+    /// Shape for multiple conforming candidates in `self.candidates` on receiver type `ty`.
+    fn ambiguous_conforming_shape(
+        &mut self,
+        ty: Type,
+        types: &[ast::TypeExpr],
+        args: &[ast::Arg],
+    ) -> CallShape {
+        if self.candidates.len() < 2 {
+            return CallShape::default();
+        }
+        let all_ret = self
+            .candidates
+            .iter()
+            .all(|&(func, ..)| self.signatures[func.0].ret.is_some());
+        let any_fits = self.candidates.iter().any(|&(func, ..)| {
+            let sig = &self.signatures[func.0];
+            fits(sig.params.iter().map(|&p| (p, None)), args)
+        });
+        if !all_ret || !any_fits {
+            return CallShape::default();
+        }
+        let Some(written) = self.resolve_written_silently(types) else {
+            return CallShape::default();
+        };
+        let rets: Vec<Option<Type>> = self
+            .candidates
+            .iter()
+            .map(|&(func, ..)| {
+                let ret = self.signatures[func.0].ret?;
+                self.candidate_result(func, ty, ret, &written)
+            })
+            .collect();
+        if rets.contains(&None) || rets.iter().all(|ret| *ret == rets[0]) {
+            return CallShape::default();
+        }
+        let ret_optional = rets.iter().any(|r| r.is_some_and(Type::holds_optional));
+        CallShape {
+            generic: true,
+            shaped: true,
+            open: true,
+            ret_optional,
+            ..CallShape::default()
         }
     }
 
-    /// Whether several methods answer `receiver.method(...)`, or `receiver?.method(...)` with
-    /// `safe`: the requirements of a type parameter's bounds, or the methods of the conformance
-    /// blocks of a class or an enum.
-    fn answered_by_several(
+    /// Shape for multiple bound requirements in `found` on receiver type `receiver`.
+    fn ambiguous_bound_shape(
+        &mut self,
+        receiver: Type,
+        found: &[Required],
+        types: &[ast::TypeExpr],
+        args: &[ast::Arg],
+    ) -> CallShape {
+        if found.len() < 2 {
+            return CallShape::default();
+        }
+        let all_ret = found.iter().all(|one| {
+            self.interfaces[one.interface.0].requirements[one.method]
+                .ret
+                .is_some()
+        });
+        let any_fits = found.iter().any(|one| {
+            let req = &self.interfaces[one.interface.0].requirements[one.method];
+            fits(req.params.iter().map(|&p| (p, None)), args)
+        });
+        if !all_ret || !any_fits {
+            return CallShape::default();
+        }
+        let Some(written) = self.resolve_written_silently(types) else {
+            return CallShape::default();
+        };
+        let rets: Vec<Option<Type>> = found
+            .iter()
+            .map(|one| {
+                let ret = self.interfaces[one.interface.0].requirements[one.method].ret?;
+                self.requirement_result(receiver, one, ret, &written)
+            })
+            .collect();
+        if rets.contains(&None) || rets.iter().all(|ret| *ret == rets[0]) {
+            return CallShape::default();
+        }
+        let ret_optional = rets.iter().any(|r| r.is_some_and(Type::holds_optional));
+        CallShape {
+            generic: true,
+            shaped: true,
+            open: true,
+            ret_optional,
+            ..CallShape::default()
+        }
+    }
+
+    /// Whether `receiver.method<types>(args)` has two or more distinguishable interface answers
+    /// that context can pick among.
+    fn can_pick_by_context(
         &mut self,
         receiver: &ast::Expr,
         method: &ast::Ident,
+        types: &[ast::TypeExpr],
+        args: &[ast::Arg],
         safe: bool,
     ) -> bool {
+        if !self.ambiguous_methods.contains(&method.name)
+            || self.skips_ranking(receiver, method.name, safe)
+        {
+            return false;
+        }
         let Some(mut ty) = self.receiver_ahead(receiver) else {
             return false;
         };
-        if let (true, TypeKind::Optional(payload)) = (safe, ty.kind()) {
+        if safe && let TypeKind::Optional(payload) = ty.kind() {
             ty = payload;
         }
-        match ty.kind() {
-            TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..) => {
-                self.required(ty, method.name).len() > 1
-            }
-            TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => {
+        match super::infer::nominal(ty) {
+            Some((
+                super::infer::Nominal::Class(_)
+                | super::infer::Nominal::Struct(_)
+                | super::infer::Nominal::Enum(_),
+                _,
+            )) => {
                 if self.applicable_method(ty, method.name).is_some() {
                     return false;
                 }
                 self.conforming_methods(ty, method.name);
-                self.candidates.len() > 1
+                self.ambiguous_conforming_shape(ty, types, args).open
+            }
+            Some((super::infer::Nominal::Any(_), _)) => {
+                let found = self.required(ty, method.name);
+                self.ambiguous_bound_shape(ty, &found, types, args).open
+            }
+            None if matches!(ty.kind(), TypeKind::Param(..) | TypeKind::Assoc(..)) => {
+                let found = self.required(ty, method.name);
+                self.ambiguous_bound_shape(ty, &found, types, args).open
+            }
+            None => false,
+        }
+    }
+
+    /// Whether `e` (or a block wrapping it, using its kept `Ahead` scope) ends in a method call
+    /// that context picks among several interface answers.
+    fn block_picks_by_context(&mut self, e: &ast::Expr) -> bool {
+        if self.ambiguous_methods.is_empty() {
+            return false;
+        }
+        match &e.kind {
+            ast::ExprKind::MethodCall {
+                receiver,
+                method,
+                types,
+                args,
+                safe,
+                ..
+            } => self.can_pick_by_context(receiver, method, types, args, *safe),
+            ast::ExprKind::Block(block) => {
+                let Some(tail_e) = tail(block) else {
+                    return false;
+                };
+                if let Some(&index) = self.body.ahead_at.get(&(block.span, true))
+                    && let Some(Ahead::Block(scope, _) | Ahead::Bound(_, _, scope, _)) =
+                        &mut self.body.ahead[index].1
+                {
+                    let scope = std::mem::take(scope);
+                    self.body.scopes.push(scope);
+                    let found = self.block_picks_by_context(tail_e);
+                    let scope = self
+                        .body
+                        .scopes
+                        .pop()
+                        .expect("the block's scope should be open while checking its value");
+                    if let Some(Ahead::Block(kept, _) | Ahead::Bound(_, _, kept, _)) =
+                        &mut self.body.ahead[index].1
+                    {
+                        *kept = scope;
+                    }
+                    found
+                } else {
+                    block.stmts.len() == 1 && self.block_picks_by_context(tail_e)
+                }
             }
             _ => false,
         }
@@ -7195,7 +7656,13 @@ impl Checker<'_> {
     /// associated type: the requirements its bounds give. One is a generic call if it has type
     /// parameters of its own. Several wait for the context that picks one, unless all return one
     /// type.
-    fn bound_shape(&mut self, receiver: Type, method: &ast::Ident, args: &[ast::Arg]) -> CallShape {
+    fn bound_shape(
+        &mut self,
+        receiver: Type,
+        method: &ast::Ident,
+        types: &[ast::TypeExpr],
+        args: &[ast::Arg],
+    ) -> CallShape {
         let found = self.required(receiver, method.name);
         let requirement = |found: &Required| {
             let interface = &self.interfaces[found.interface.0];
@@ -7237,27 +7704,7 @@ impl Checker<'_> {
                     ..CallShape::default()
                 }
             }
-            _ => {
-                // The results for this receiver, where only the requirement's own parameters
-                // are open: `Self` is the receiver, whatever it is.
-                let results: Vec<Option<Type>> = (found.iter())
-                    .map(|one| {
-                        let ret = requirement(one).ret?;
-                        self.requirement_result(receiver, one, ret, &[])
-                    })
-                    .collect();
-                let alike = results[0].is_some() && results.iter().all(|ret| *ret == results[0]);
-                if alike {
-                    return CallShape::default();
-                }
-                let shaped = found.iter().all(shaped);
-                CallShape {
-                    generic: true,
-                    shaped,
-                    open: shaped,
-                    ..CallShape::default()
-                }
-            }
+            _ => self.ambiguous_bound_shape(receiver, &found, types, args),
         }
     }
 

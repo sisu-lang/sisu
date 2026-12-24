@@ -56,6 +56,8 @@ thread_local! {
     pub(super) static FINAL_HEAP_OPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many candidates `FinalKahn` inspected in `pop_next` and retired checks.
     pub(super) static FINAL_POP_CANDIDATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many members `pick_type_from_members` inspected on this thread, cache hits included.
+    pub(super) static PICK_JOIN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The candidate of a join that took the fewest wraps so far, with that number.
@@ -445,6 +447,64 @@ impl Checker<'_> {
                 one_part: false,
             }
         }
+    }
+
+    /// Computes `(raw_resolved, closed_if_pickable)` for a set of already-checked join members
+    /// without mutating inference state. Uses `pick_join_tys` for open nested joins so multi-level
+    /// chains stay linear.
+    pub(super) fn pick_type_from_members(
+        &mut self,
+        members: &mut [JoinMember<'_>],
+    ) -> Option<(Type, Option<Type>)> {
+        let mut temps: Vec<Option<Checked>> = Vec::with_capacity(members.len());
+        for member in members.iter() {
+            #[cfg(test)]
+            PICK_JOIN_STEPS.set(PICK_JOIN_STEPS.get() + 1);
+            let cached = match &*member.value {
+                Ok(e) => {
+                    let mut inner = e;
+                    while let ExprKind::Block(block) = &inner.kind
+                        && let Some(val) = block.value.as_deref()
+                    {
+                        inner = val;
+                    }
+                    self.table_state
+                        .pick_join_tys
+                        .get(&inner.span)
+                        .copied()
+                        .map(|ty| Ok(tir::Expr::new(ExprKind::Unit, ty, inner.span)))
+                }
+                Err(_) => None,
+            };
+            temps.push(cached);
+        }
+        let mut scratch: Vec<JoinMember<'_>> = members
+            .iter_mut()
+            .zip(&mut temps)
+            .map(|(m, temp)| JoinMember {
+                value: temp.as_mut().unwrap_or(m.value),
+                at: m.at,
+                label: m.label,
+            })
+            .collect();
+        let mark = self.candidate_snapshot();
+        let Some(candidate) = self.join_type(&mut scratch, None, None) else {
+            self.rollback_candidate(mark);
+            return None;
+        };
+        for member in &mut scratch {
+            if let Some(ty) = member.ty()
+                && ty != Type::NEVER
+            {
+                let _ = self.member_converts(member, candidate, false);
+            }
+        }
+        let raw = self.table.resolve(candidate);
+        let closed = self.table.default_open(raw);
+        self.rollback_candidate(mark);
+        let closed_opt = (!closed.holds_infer() && closed != Type::NEVER && closed != Type::UNIT)
+            .then_some(closed);
+        Some((raw, closed_opt))
     }
 }
 

@@ -381,7 +381,7 @@ impl Checker<'_> {
         });
         let (checked, ty, mismatched) = self.integers(
             &operands,
-            (head, Expectation::None),
+            (span, head, Expectation::None),
             Operator::Compare,
             (&op, None),
         );
@@ -540,8 +540,12 @@ impl Checker<'_> {
         };
         let start = self.diagnostics.len();
         let op = |_| op.to_string();
-        let (checked, ty, mismatched) =
-            self.integers(&[lhs, rhs], (op_span, expected), operator, (&op, read));
+        let (checked, ty, mismatched) = self.integers(
+            &[lhs, rhs],
+            (span, op_span, expected),
+            operator,
+            (&op, read),
+        );
         if checked.iter().any(|c| type_of(c) == Some(Type::CHAR)) {
             let reported = self.error(DiagnosticKind::ArithmeticOnChar { at: op_span });
             return Err(Poisoned::untyped(reported));
@@ -637,9 +641,9 @@ impl Checker<'_> {
     fn integers(
         &mut self,
         operands: &[&ast::Expr],
-        (head, expected): (Span, Expectation),
+        (expr_span, head, expected): (Span, Span, Expectation),
         operator: Operator,
-        (op, mut read): (&dyn Fn(usize) -> String, Option<Checked>),
+        (op, read): (&dyn Fn(usize) -> String, Option<Checked>),
     ) -> (Vec<Checked>, Option<Type>, bool) {
         let arithmetic = operator != Operator::Compare;
         let whole =
@@ -670,26 +674,7 @@ impl Checker<'_> {
         if literals.is_some() && !operands.iter().all(|e| self.int_literal(e)) {
             literals = None;
         }
-        let mut checked: Vec<Checked> = Vec::with_capacity(operands.len());
-        for e in operands {
-            // The place of a compound assignment is read once, before its value.
-            if let Some(read) = read.take() {
-                checked.push(read);
-                continue;
-            }
-            checked.push(if self.none_operand(e) {
-                Ok(unit_value(e.span)) // replaced below
-            } else {
-                let expected = match (literals, &e.kind) {
-                    (Some((ty, _)), ExprKind::Int { .. }) => self.beside_closed(e, Some(ty)),
-                    (Some((ty, origin)), ExprKind::Binary { .. }) => {
-                        Expectation::Required(ty, origin)
-                    }
-                    _ => self.beside_closed(e, checked.first().and_then(type_of)),
-                };
-                self.value(e, expected)
-            });
-        }
+        let mut checked = self.check_integer_operands(operands, expr_span, number, literals, read);
         // A `None` has no number to be. Beside a `char` the operator is the mistake. Beside a
         // `unit` a comparison holds it to `unit`. Beside a `string?` it is one, so that the
         // `string?` is the mistake. Else it meets the operator's number.
@@ -925,6 +910,132 @@ impl Checker<'_> {
         (checked, None, true)
     }
 
+    /// Checks the operands of `integers` left to right when no operand waits for a context pick.
+    fn check_plain_operands(
+        &mut self,
+        operands: &[&ast::Expr],
+        literals: Option<(Type, Origin)>,
+        mut read: Option<Checked>,
+    ) -> Vec<Checked> {
+        let mut checked: Vec<Checked> = Vec::with_capacity(operands.len());
+        for e in operands {
+            // The place of a compound assignment is read once, before its value.
+            if let Some(read) = read.take() {
+                checked.push(read);
+                continue;
+            }
+            checked.push(if self.none_operand(e) {
+                Ok(unit_value(e.span)) // replaced below
+            } else {
+                let expected = match (literals, &e.kind) {
+                    (Some((ty, _)), ExprKind::Int { .. }) => self.beside_closed(e, Some(ty)),
+                    (Some((ty, origin)), ExprKind::Binary { .. }) => {
+                        Expectation::Required(ty, origin)
+                    }
+                    _ => self.beside_closed(e, checked.first().and_then(type_of)),
+                };
+                self.value(e, expected)
+            });
+        }
+        checked
+    }
+
+    /// Checks the operands of `integers`, deferring operands that wait for a context pick.
+    fn check_integer_operands(
+        &mut self,
+        operands: &[&ast::Expr],
+        expr_span: Span,
+        number: Option<(Type, Origin)>,
+        literals: Option<(Type, Origin)>,
+        mut read: Option<Checked>,
+    ) -> Vec<Checked> {
+        if self.ambiguous_methods.is_empty() || literals.is_some() {
+            return self.check_plain_operands(operands, literals, read);
+        }
+        self.ranked(|c| {
+            let waiting: Vec<bool> = operands
+                .iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    if (i == 0 && read.is_some()) || c.none_operand(e) {
+                        false
+                    } else {
+                        c.waits_for_pick(e)
+                    }
+                })
+                .collect();
+            if !waiting.iter().any(|&w| w) {
+                return c.check_plain_operands(operands, literals, read);
+            }
+            let mut slots: Vec<Option<Checked>> = (0..operands.len()).map(|_| None).collect();
+            let mut early_indices: Vec<usize> = Vec::new();
+            let mut first_ty: Option<Type> = None;
+            for (i, &e) in operands.iter().enumerate() {
+                if waiting[i] {
+                    continue;
+                }
+                if i == 0
+                    && let Some(read) = read.take()
+                {
+                    first_ty = type_of(&read);
+                    slots[i] = Some(read);
+                    early_indices.push(i);
+                    continue;
+                }
+                if c.none_operand(e) {
+                    slots[i] = Some(Ok(unit_value(e.span)));
+                    continue;
+                }
+                let expected = c.beside_closed(e, first_ty);
+                let val = c.value(e, expected);
+                if first_ty.is_none() {
+                    first_ty = type_of(&val);
+                }
+                slots[i] = Some(val);
+                early_indices.push(i);
+            }
+            let pick_ty = if let Some((ty, _)) = number {
+                Some(ty)
+            } else {
+                let early = if early_indices.is_empty() {
+                    None
+                } else {
+                    let mut values: Vec<Checked> = early_indices
+                        .iter()
+                        .map(|&i| slots[i].take().expect("an early operand should be checked"))
+                        .collect();
+                    let spans: Vec<Span> =
+                        early_indices.iter().map(|&i| operands[i].span).collect();
+                    let mut members = whole_members(&mut values, &spans);
+                    let picked = c.pick_type_from_members(&mut members);
+                    for (&i, val) in early_indices.iter().zip(values) {
+                        slots[i] = Some(val);
+                    }
+                    picked
+                };
+                let outer = c.pick_guide(expr_span).map(|(ty, _)| ty);
+                match early {
+                    Some((raw, closed)) if !raw.holds_infer() => closed.or(outer),
+                    Some((_, closed)) => outer.or(closed),
+                    None => outer,
+                }
+            };
+            for (i, &e) in operands.iter().enumerate() {
+                if waiting[i] {
+                    slots[i] = Some(
+                        c.with_pick_guide(pick_ty.map(|ty| (e.span, ty, false)), |c| {
+                            c.value(e, Expectation::Member)
+                        }),
+                    );
+                }
+            }
+            slots
+                .into_iter()
+                .map(|slot| slot.expect("each operand should be checked"))
+                .collect()
+        })
+    }
+
     /// The expectation of the operand `e` beside an operand of type `beside`. An integer literal
     /// beside a closed number type takes that type: it needs no `Int` variable. It is checked as
     /// a literal written for that type, which reports one that does not fit, as the join would.
@@ -937,18 +1048,6 @@ impl Checker<'_> {
                 Expectation::Required(ty, Origin::None)
             }
             _ => Expectation::Member,
-        }
-    }
-
-    /// The expectation of the side `e` of `==`, `!=` or `??` beside a side of type `beside`. A
-    /// side that waits for a type to pick its method (`id(s.name())`) takes a closed `beside` as
-    /// its type, which picks the method. Any other side is as `beside_closed` says.
-    fn beside_side(&mut self, e: &ast::Expr, beside: Option<Type>) -> Expectation {
-        match beside.map(|ty| self.table.pick_type(ty)) {
-            Some(ty) if !ty.holds_infer() && self.waits_for_pick(e) => {
-                Expectation::Required(ty, Origin::None)
-            }
-            _ => self.beside_closed(e, beside),
         }
     }
 
@@ -1273,9 +1372,23 @@ impl Checker<'_> {
         let mut values = self.ranked(|c| {
             let late = c.waits_for_pick(lhs) && !c.waits_for_pick(rhs);
             let (early, last) = if late { (rhs, lhs) } else { (lhs, rhs) };
-            let first = c.value(early, Expectation::Member);
-            let expected = c.beside_side(last, type_of(&first));
-            let second = c.value(last, expected);
+            let mut first = c.value(early, Expectation::Member);
+            let second = if c.waits_for_pick(last) {
+                let mut member = [JoinMember {
+                    value: &mut first,
+                    at: Place::Whole,
+                    label: early.span,
+                }];
+                let closed = c
+                    .pick_type_from_members(&mut member)
+                    .and_then(|(_, closed)| closed);
+                c.with_pick_guide(closed.map(|ty| (last.span, ty, true)), |c| {
+                    c.value(last, Expectation::Member)
+                })
+            } else {
+                let expected = c.beside_closed(last, type_of(&first));
+                c.value(last, expected)
+            };
             if late {
                 [second, first]
             } else {
@@ -1791,12 +1904,45 @@ impl Checker<'_> {
         // In a failed context too the default is a member: the join is silent (ADR 0049).
         // A context of another type blames the left side, which the open literal of the default
         // joins: the literal takes the payload's type only when the context agrees.
-        let inner = if expected.ty().is_none_or(|ty| super::payload(ty) == payload) {
-            self.beside_side(rhs, Some(payload))
-        } else {
-            Expectation::Member
-        };
-        let mut other = self.fallback(rhs, inner);
+        let mut other = self.ranked(|c| {
+            if c.waits_for_pick(rhs) {
+                let agreed = expected
+                    .ty()
+                    .is_none_or(|ty| super::payload(ty) == payload || payload.holds_infer());
+                let guide = if agreed {
+                    if payload.holds_infer() {
+                        match expected {
+                            Expectation::Required(want, _) => Some(want),
+                            Expectation::Member => {
+                                c.pick_guide(span).map(|(ty, _)| ty).or_else(|| {
+                                    let closed = c.table.default_open(payload);
+                                    (!closed.holds_infer()).then_some(closed)
+                                })
+                            }
+                            Expectation::None | Expectation::Poisoned => {
+                                let closed = c.table.default_open(payload);
+                                (!closed.holds_infer()).then_some(closed)
+                            }
+                        }
+                    } else {
+                        let closed = c.table.default_open(payload);
+                        (!closed.holds_infer()).then_some(closed)
+                    }
+                } else {
+                    None
+                };
+                c.with_pick_guide(guide.map(|ty| (rhs.span, ty, true)), |c| {
+                    c.fallback(rhs, Expectation::Member)
+                })
+            } else {
+                let inner = if expected.ty().is_none_or(|ty| super::payload(ty) == payload) {
+                    c.beside_closed(rhs, Some(payload))
+                } else {
+                    Expectation::Member
+                };
+                c.fallback(rhs, inner)
+            }
+        });
         // A failed default whose type is a nested join's variable lost the values that give it
         // its type: it has none.
         if let Err(failed) = &mut other

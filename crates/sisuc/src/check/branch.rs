@@ -33,6 +33,37 @@ fn failed_branch<T>(blocks: &[Result<T, Poisoned>]) -> Reported {
         .reported()
 }
 
+/// Wraps a checked block in a `tir::ExprKind::Block` so `pick_type_from_members` can inspect it.
+pub(super) fn block_to_expr(block: CheckedBlock, label: Span) -> Checked {
+    block.map(|b| {
+        let ty = b.ty;
+        tir::Expr::new(tir::ExprKind::Block(b), ty, label)
+    })
+}
+
+/// Unwraps a `tir::ExprKind::Block` created by `block_to_expr` back into a `CheckedBlock`.
+pub(super) fn expr_to_block(expr: Checked) -> CheckedBlock {
+    expr.map(|e| {
+        let tir::ExprKind::Block(block) = e.kind else {
+            panic!("`pick_type_from_members` should leave a block expression as a block");
+        };
+        block
+    })
+}
+
+/// Chooses the effective `(guide_type, allow_optional)` from an early member pick and an outer
+/// guide, falling back to `outer_guide` when `early` is absent, still open, or unpickable.
+pub(super) fn effective_pick_guide(
+    early: Option<(Type, Option<Type>)>,
+    outer_guide: Option<(Type, bool)>,
+) -> Option<(Type, bool)> {
+    match early {
+        Some((raw, closed)) if !raw.holds_infer() => closed.map(|ty| (ty, true)).or(outer_guide),
+        Some((_, closed)) => outer_guide.or_else(|| closed.map(|ty| (ty, true))),
+        None => outer_guide,
+    }
+}
+
 impl Checker<'_> {
     /// The failed `if` or `match` whose join is `ty`: as typed as the join is. A join with a type
     /// fails by a failed part, whose proof is `part`. The open variables of that type report
@@ -70,6 +101,7 @@ impl Checker<'_> {
             span,
             (then_block, else_block),
             (expected, dropped, cond.is_err()),
+            |_| None,
             |c, expected| c.block(then_block, expected),
         );
         let valueless = valueless_join((span, false), else_block, &then);
@@ -121,6 +153,7 @@ impl Checker<'_> {
             span,
             (then_block, else_block),
             (expected, dropped, scrutinee.is_err()),
+            |c| Some(c.bind_pattern(Some(Unwrap::IfLet), &form, pattern, None)),
             |c, expected| {
                 let (bound, block) =
                     c.let_block(Unwrap::IfLet, &form, pattern, then_block, expected);
@@ -178,6 +211,7 @@ impl Checker<'_> {
         span: Span,
         (then_block, else_block): (&ast::Block, Option<&ast::Block>),
         (expected, dropped, head_failed): (Expectation, bool, bool),
+        bind_then: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
         then: impl FnOnce(&mut Self, Expectation) -> CheckedBlock,
     ) -> (CheckedBlock, Option<CheckedBlock>, Result<Type, Poisoned>) {
         let Some(else_block) = else_block else {
@@ -186,11 +220,28 @@ impl Checker<'_> {
             return (then(self, Expectation::None), None, Ok(Type::UNIT));
         };
         let inner = self.branches_expect(expected);
+        let member_exp = branch_expectation(inner);
         let binding = self.let_name(span);
-        self.body.dropped = dropped.then_some(then_block.span);
-        let first = then(self, branch_expectation(inner));
-        self.body.dropped = dropped.then_some(else_block.span);
-        let other = self.block(else_block, branch_expectation(inner));
+        let (mut first, mut other) = self.check_two_branches(
+            span,
+            (then_block, else_block),
+            (member_exp, dropped),
+            bind_then,
+            then,
+        );
+        if expected == Expectation::Member && !self.ambiguous_methods.is_empty() {
+            let mut exprs = [
+                block_to_expr(first, value_span(then_block)),
+                block_to_expr(other, value_span(else_block)),
+            ];
+            let spans = [value_span(then_block), value_span(else_block)];
+            let mut members = whole_members(&mut exprs, &spans);
+            let raw = self.pick_type_from_members(&mut members).map(|(ty, _)| ty);
+            self.record_pick_join_ty(span, raw);
+            let [a, b] = exprs;
+            first = expr_to_block(a);
+            other = expr_to_block(b);
+        }
         let heading = Heading {
             head: self.source.head(span, "if".len()),
             whole: span,
@@ -206,6 +257,75 @@ impl Checker<'_> {
         let [first, other] =
             <[_; 2]>::try_from(blocks).unwrap_or_else(|_| panic!("a join should give two blocks"));
         (first, Some(other), ty)
+    }
+
+    /// Checks the `then` and `else` blocks, deferring any branch that waits for a context pick.
+    fn check_two_branches(
+        &mut self,
+        span: Span,
+        (then_block, else_block): (&ast::Block, &ast::Block),
+        (member_exp, dropped): (Expectation, bool),
+        bind_then: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
+        then: impl FnOnce(&mut Self, Expectation) -> CheckedBlock,
+    ) -> (CheckedBlock, CheckedBlock) {
+        let outer_guide = self.pick_guide(span);
+        if self.ambiguous_methods.is_empty() || matches!(member_exp, Expectation::Required(..)) {
+            self.body.dropped = dropped.then_some(then_block.span);
+            let first = then(self, member_exp);
+            self.body.dropped = dropped.then_some(else_block.span);
+            let other = self.block(else_block, member_exp);
+            return (first, other);
+        }
+        self.ranked(|c| {
+            let then_waits = c.block_waits_for_pick(then_block, bind_then);
+            let else_waits = c.block_waits_for_pick(else_block, |_| None);
+            match (then_waits, else_waits) {
+                (true, false) => {
+                    c.body.dropped = dropped.then_some(else_block.span);
+                    let other = c.block(else_block, member_exp);
+                    let mut expr = block_to_expr(other, value_span(else_block));
+                    let mut member = [JoinMember {
+                        value: &mut expr,
+                        at: Place::Whole,
+                        label: value_span(else_block),
+                    }];
+                    let early = c.pick_type_from_members(&mut member);
+                    let other = expr_to_block(expr);
+                    let guide = effective_pick_guide(early, outer_guide)
+                        .map(|(ty, allow)| (then_block.span, ty, allow));
+                    c.body.dropped = dropped.then_some(then_block.span);
+                    let first = c.with_pick_guide(guide, |c| then(c, Expectation::Member));
+                    (first, other)
+                }
+                (false, true) => {
+                    c.body.dropped = dropped.then_some(then_block.span);
+                    let first = then(c, member_exp);
+                    let mut expr = block_to_expr(first, value_span(then_block));
+                    let mut member = [JoinMember {
+                        value: &mut expr,
+                        at: Place::Whole,
+                        label: value_span(then_block),
+                    }];
+                    let early = c.pick_type_from_members(&mut member);
+                    let first = expr_to_block(expr);
+                    let guide = effective_pick_guide(early, outer_guide)
+                        .map(|(ty, allow)| (else_block.span, ty, allow));
+                    c.body.dropped = dropped.then_some(else_block.span);
+                    let other =
+                        c.with_pick_guide(guide, |c| c.block(else_block, Expectation::Member));
+                    (first, other)
+                }
+                _ => {
+                    let then_guide = outer_guide.map(|(ty, allow)| (then_block.span, ty, allow));
+                    let else_guide = outer_guide.map(|(ty, allow)| (else_block.span, ty, allow));
+                    c.body.dropped = dropped.then_some(then_block.span);
+                    let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
+                    c.body.dropped = dropped.then_some(else_block.span);
+                    let other = c.with_pick_guide(else_guide, |c| c.block(else_block, member_exp));
+                    (first, other)
+                }
+            }
+        })
     }
 
     /// What the branches of a join under `expected` take. A required type that is a bare variable

@@ -208,7 +208,16 @@ impl Checker<'_> {
             {
                 self.table_state.open_let_span = Some(e.span);
             }
-            let (checked, invalid_jump) = self.jumps(|c| c.stmt(stmt, want));
+            let (checked, invalid_jump) = if last
+                && let StmtKind::Expr(e) = &stmt.kind
+                && let Some((ty, allow)) = self.pick_guide(block.span)
+            {
+                self.with_pick_guide(Some((e.span, ty, allow)), |c| {
+                    c.jumps(|c| c.stmt(stmt, want))
+                })
+            } else {
+                self.jumps(|c| c.stmt(stmt, want))
+            };
             self.table_state.open_let_span = outer_open;
             let stmt_ty = match checked {
                 Ok(lowered) => {

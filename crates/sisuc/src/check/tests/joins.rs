@@ -1,8 +1,9 @@
 //! The tests of the inference table and the join that is built on it.
 
 use super::*;
+use crate::check::generic::MEMBER_WALKS;
 use crate::check::infer::{self, Kind};
-use crate::check::join::{SETTLED, VALUE_STEPS};
+use crate::check::join::{PICK_JOIN_STEPS, SETTLED, VALUE_STEPS};
 
 /// A result that holds no type, so that `with_table` has nothing to write back in the test.
 struct Nothing<R>(R);
@@ -4343,4 +4344,192 @@ fn ambiguous_method_join_controls_should_stay_unchanged() {
             vec![(Code::Ambiguous, (40, 39))],
         ),
     ]);
+}
+
+#[test]
+fn pick_join_should_do_zero_work_without_ambiguous_methods() {
+    let src = "\
+fn main() {
+    let c = [1].len() == 1
+    let o: i64? = Some(1)
+    let _ = [1, 2, 3]
+    let _ = if c { \"a\" } else { \"b\" }
+    let _ = match c {
+        true => 1
+        false => 2
+    }
+    let _ = 1 == 2
+    let _ = o ?? 2
+    let _ = 1 + 2
+}
+";
+    PICK_JOIN_STEPS.set(0);
+    clean(src);
+    assert_eq!(PICK_JOIN_STEPS.get(), 0);
+}
+
+fn measure_member_walks(src: &str) -> usize {
+    MEMBER_WALKS.set(0);
+    clean(src);
+    MEMBER_WALKS.get()
+}
+
+fn measure_pick_join_and_value_steps(src: &str) -> (usize, usize) {
+    PICK_JOIN_STEPS.set(0);
+    VALUE_STEPS.set(0);
+    clean(src);
+    (PICK_JOIN_STEPS.get(), VALUE_STEPS.get())
+}
+
+fn nested_id_program(depth: usize) -> String {
+    let inner = format!("{}s.name(){}", "id(".repeat(depth), ")".repeat(depth));
+    context_pick_program(&format!("print({inner} == \"a\")"))
+}
+
+fn nested_array_program(depth: usize) -> String {
+    let lhs = format!("{}id(s.name()){}", "[".repeat(depth), "]".repeat(depth));
+    let rhs = format!("{}\"a\"{}", "[".repeat(depth), "]".repeat(depth));
+    context_pick_program(&format!("print({lhs} == {rhs})"))
+}
+
+fn wide_array_program(waiting: usize, concrete: usize) -> String {
+    let mut parts = Vec::with_capacity(waiting + concrete);
+    parts.extend(std::iter::repeat_n("id(s.name())", waiting));
+    parts.extend(std::iter::repeat_n("\"a\"", concrete));
+    context_pick_program(&format!("let _ = [{}]", parts.join(", ")))
+}
+
+fn wide_match_program(waiting: usize, concrete: usize) -> String {
+    let mut arms = Vec::with_capacity(waiting + concrete + 1);
+    for i in 0..waiting {
+        arms.push(format!("{i} => id(s.name())"));
+    }
+    for i in 0..concrete {
+        arms.push(format!("{} => \"a\"", waiting + i));
+    }
+    arms.push("_ => \"a\"".to_string());
+    context_pick_program(&format!("let _ = match k {{ {} }}", arms.join("; ")))
+}
+
+fn nested_match_chain_program(depth: usize) -> String {
+    let mut expr = "\"a\"".to_string();
+    for _ in 0..depth {
+        expr = format!("match k {{ 0 => {expr}; 1 => \"a\"; _ => id(s.name()) }}");
+    }
+    context_pick_program(&format!("let _ = {expr}"))
+}
+
+fn nested_indexed_array_chain_program(depth: usize) -> String {
+    let mut expr = "[\"a\"]".to_string();
+    for _ in 0..depth {
+        expr = format!("[{expr}[0], \"a\", id(s.name())]");
+    }
+    context_pick_program(&format!("let _ = {expr}"))
+}
+
+#[test]
+fn pick_join_nesting_and_width_should_scale_near_linearly() {
+    type ShapeBuilder = fn(usize) -> String;
+
+    // Base n = 8 (8..128) gives ~10x margin above depth 12 while staying under the 256 parser cap.
+    assert_near_linear_for_at("nested id MEMBER_WALKS: ", 8, |n| {
+        measure_member_walks(&nested_id_program(n))
+    });
+    assert_near_linear_for_at("nested array MEMBER_WALKS: ", 8, |n| {
+        measure_member_walks(&nested_array_program(n))
+    });
+
+    // Base n = 16 (16..256) tests both ratio boundaries: 1-of-n and (n-1)-of-n waiting members.
+    let wide_shapes: &[(&str, ShapeBuilder)] = &[
+        ("wide array 1 waiting", |n| wide_array_program(1, n - 1)),
+        ("wide array n-1 waiting", |n| wide_array_program(n - 1, 1)),
+        ("wide match 1 waiting", |n| wide_match_program(1, n - 1)),
+        ("wide match n-1 waiting", |n| wide_match_program(n - 1, 1)),
+    ];
+    for &(label, make) in wide_shapes {
+        assert_near_linear_for_at(&format!("{label} PICK_JOIN_STEPS: "), 16, |n| {
+            measure_pick_join_and_value_steps(&make(n)).0
+        });
+        assert_near_linear_for_at(&format!("{label} MEMBER_WALKS: "), 16, |n| {
+            measure_member_walks(&make(n))
+        });
+    }
+
+    // Type-uniform multi-member nested chains check pick_join_tys memoization on both counters.
+    // Indexed array uses base 4 (4..64) because each `[...[0], ...]` adds two parser levels.
+    let chain_shapes: &[(&str, usize, ShapeBuilder)] = &[
+        ("nested match chain", 8, nested_match_chain_program),
+        (
+            "nested indexed array chain",
+            4,
+            nested_indexed_array_chain_program,
+        ),
+    ];
+    for &(label, base, make) in chain_shapes {
+        assert_near_linear_for_at(&format!("{label} PICK_JOIN_STEPS: "), base, |n| {
+            measure_pick_join_and_value_steps(&make(n)).0
+        });
+        assert_near_linear_for_at(&format!("{label} VALUE_STEPS: "), base, |n| {
+            measure_pick_join_and_value_steps(&make(n)).1
+        });
+    }
+}
+
+#[test]
+fn member_walk_should_survive_deep_nesting_on_small_stack() {
+    // Depth 200 stays under the 256 parser limit and overflows a 64 KiB stack without ensure_stack.
+    let mut expr = "s.name()".to_string();
+    for i in 0..200 {
+        expr = match i % 10 {
+            0..=4 => format!("id({expr})"),
+            5..=8 => format!("[{expr}]"),
+            _ => format!("if c {{ {expr} }} else {{ t }}"),
+        };
+    }
+    let src = context_pick_program(&expr);
+    // Parse on the main test thread because the parser itself uses more than 64 KiB at depth 200.
+    let program = parse_ok(&src);
+    let handle = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            let prelude = prelude_program("");
+            let mut checker = Checker::new(&program, &src, &prelude.text);
+            let items: Vec<&ast::Item> =
+                program.items.iter().chain(&prelude.program.items).collect();
+            checker.declare_items(&items, program.items.len(), &program.broken);
+            let main_fn = program
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    ast::Item::Function(f) if f.name.name.as_str() == "main" => Some(f),
+                    _ => None,
+                })
+                .expect("test program should define main");
+            let ast::StmtKind::Expr(value) = &main_fn
+                .body
+                .stmts
+                .last()
+                .expect("main should hold the nested expression")
+                .kind
+            else {
+                panic!("last statement in main should be an expression");
+            };
+            let waits = checker
+                .with_body_table(Body::default(), |c| {
+                    c.body.scopes.push(FxHashMap::default());
+                    let mut so_far = stmt::BlockSoFar::default();
+                    let end = main_fn.body.stmts.len() - 1;
+                    c.block_statements(&main_fn.body, Expectation::None, &mut so_far, end);
+                    let waits = c.ranked(|c| c.waits_for_pick(value));
+                    c.body.scopes.pop();
+                    Nothing(waits)
+                })
+                .0
+                .0;
+            assert!(waits, "deeply nested ambiguous call should wait for pick");
+        })
+        .expect("a 64 KiB test thread should spawn");
+    handle
+        .join()
+        .expect("member_walk should not overflow a 64 KiB stack");
 }

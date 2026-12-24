@@ -80,7 +80,13 @@ impl Checker<'_> {
             self.table_state.open_let_span = Some(args[0].value.span);
         }
         let outer_waits = open_let || expected == Expectation::Member;
-        let shown = self.shown(span, args, "dbg", (expected, None));
+        let guide = (args.len() == 1)
+            .then(|| {
+                self.pick_guide(span)
+                    .map(|(ty, allow)| (args[0].value.span, ty, allow))
+            })
+            .flatten();
+        let shown = self.with_pick_guide(guide, |c| c.shown(span, args, "dbg", (expected, None)));
         self.table_state.open_let_span = outer_open;
         let (arg, checked, labeled) = match shown {
             Ok(shown) => shown,

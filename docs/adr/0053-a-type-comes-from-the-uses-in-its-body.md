@@ -56,10 +56,12 @@ type only.
   once.** An open `Any` in `==`, `!=`, `<`, `<=`, `>` or `>=`, or in a
   conversion to `any I`, reports E0050 at the use. An open `Int` in a
   comparison stays open, because every number type has `Eq` and `Ord`.
-- **Ambiguous method pick stays as on `main`, with a closed `Int` read as
-  `i64`.** A required type picks one answer when only that answer returns it or
-  its payload. A closed `Int` in the required type reads as `i64` for the pick.
-  A literal whose own join is still open stays open. A later use does not pick.
+- **Ambiguous method pick works across joins and required types.** A required
+  type or a sibling in a join picks one answer when only that answer matches.
+  This applies to `==`, `!=`, array literals, `if`, `if let`, `match`, `??`,
+  arithmetic, and comparisons. An open `Int` defaults to `i64` for the pick
+  when no outer guide overrides it. A later use on an untyped `let` does not
+  pick.
 - **Compound assignment can settle a counter to `u8`.** With `let mut total = 0`
   and `b: u8`, `total += b` makes `total` a `u8`. Addition then panics on
   overflow at 255, as in Rust.
@@ -105,5 +107,3 @@ type only.
 
 - Milestone 9 adds closures. A closure's body shares the inference table of the
   function around it, so a use inside a closure can settle an outer `let`.
-- Issue #769 decides whether a join member such as `s.name() == k` or
-  `id(s.name()) == 7` should pick between two interface methods.

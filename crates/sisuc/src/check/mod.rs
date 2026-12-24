@@ -812,6 +812,8 @@ struct Checker<'src> {
     mut_self_names: FxHashSet<Symbol>,
     /// For each method name, the interfaces that declare a requirement of it.
     declaring: FxHashMap<Symbol, Vec<tir::InterfaceId>>,
+    /// Method names that two or more interfaces or conformances can answer.
+    ambiguous_methods: FxHashSet<Symbol>,
     /// For each name of an associated type, the interfaces that declare one of it, with its place
     /// among theirs.
     declaring_assoc: FxHashMap<Symbol, Vec<(tir::InterfaceId, usize)>>,
@@ -1041,6 +1043,12 @@ struct TableState {
     local_let_log: Vec<Span>,
     /// Disjoint maximal spans of dropped held arguments (`start -> end`).
     dropped_held: BTreeMap<usize, usize>,
+    /// Active join-pick guide `(target_span, guide_type, allow_optional)`.
+    pick_guide: Option<(Span, Type, bool)>,
+    /// Expression-level pre-`default_open` type of each `Expectation::Member` join.
+    pick_join_tys: FxHashMap<Span, Type>,
+    /// Insertion log for `pick_join_tys` so speculative rollbacks undo new entries.
+    pick_join_log: Vec<Span>,
 }
 
 /// Snapshot of `TableState` saved before a speculative check in `sibling_waits`.
@@ -1062,6 +1070,8 @@ struct TableStateMark {
     let_bindings: FxHashMap<Span, String>,
     open_let_span: Option<Span>,
     dropped_held: BTreeMap<usize, usize>,
+    pick_guide: Option<(Span, Type, bool)>,
+    pick_join_log: usize,
 }
 
 impl TableState {
@@ -1084,6 +1094,8 @@ impl TableState {
             let_bindings: std::mem::take(&mut self.let_bindings),
             open_let_span: self.open_let_span.take(),
             dropped_held: std::mem::take(&mut self.dropped_held),
+            pick_guide: self.pick_guide.take(),
+            pick_join_log: self.pick_join_log.len(),
         }
     }
 
@@ -1116,6 +1128,12 @@ impl TableState {
         self.let_bindings = mark.let_bindings;
         self.open_let_span = mark.open_let_span;
         self.dropped_held = mark.dropped_held;
+        self.pick_guide = mark.pick_guide;
+        while self.pick_join_log.len() > mark.pick_join_log {
+            if let Some(span) = self.pick_join_log.pop() {
+                self.pick_join_tys.remove(&span);
+            }
+        }
     }
 }
 
@@ -1351,10 +1369,9 @@ struct Body {
     /// cleared `fit`. A span is checked in one scope only (there are no closures yet), so the
     /// answer holds for every call that ranks it.
     ranked: FxHashMap<Span, (generic::Ranked, bool)>,
-    /// What `takes_member` answered for each expression, by its span. A nested generic call walks
-    /// its arguments again when it is checked. The kept answer makes the walks of a nest of calls
-    /// linear in its depth.
-    members: FxHashMap<Span, Option<Expectation>>,
+    /// What `takes_member_mode` answered for each expression, by its span and `carried_only` mode.
+    /// The kept answer keeps nested walks linear in depth.
+    members: FxHashMap<(Span, bool), Option<Expectation>>,
     /// What `int_literal` answered for each unary `-` and operator, by its span. The answer
     /// depends only on the node, and no two operator nodes have one span.
     int_literals: FxHashMap<Span, bool>,
@@ -1725,6 +1742,7 @@ impl<'src> Checker<'src> {
             plain_self_requirement: FxHashSet::default(),
             mut_self_names: FxHashSet::default(),
             declaring: FxHashMap::default(),
+            ambiguous_methods: FxHashSet::default(),
             declaring_assoc: FxHashMap::default(),
             assoc_at: FxHashMap::default(),
             pending_bounds: Some(Vec::new()),
@@ -2092,8 +2110,67 @@ impl Checker<'_> {
         self.growing_classes = vec![false; self.classes.len()];
         self.read_declared_bounds();
         self.conformances(items);
+        self.collect_ambiguous_methods();
         self.normalize_declarations();
         declared
+    }
+
+    /// Collects every method name that two or more interfaces or conformances can answer.
+    fn collect_ambiguous_methods(&mut self) {
+        for (&name, ifaces) in &self.declaring {
+            if ifaces.len() >= 2 {
+                self.ambiguous_methods.insert(name);
+            }
+        }
+        for info in &self.interfaces {
+            if info.type_params.len() > 1 {
+                for requirement in &info.requirements {
+                    self.ambiguous_methods.insert(requirement.name.name);
+                }
+            }
+        }
+        for (&(_, name), blocks) in &self.extension_methods {
+            let count = blocks
+                .iter()
+                .filter(|&&(idx, _)| {
+                    self.extensions[idx].interface.is_some() && !self.extensions[idx].duplicate
+                })
+                .take(2)
+                .count();
+            if count >= 2 {
+                self.ambiguous_methods.insert(name);
+            }
+        }
+    }
+
+    /// Returns the active join-pick guide for `span`, when it matches.
+    pub(super) fn pick_guide(&self, span: Span) -> Option<(Type, bool)> {
+        self.table_state
+            .pick_guide
+            .and_then(|(target, ty, allow)| (target == span).then_some((ty, allow)))
+    }
+
+    /// Runs `f` with `pick_guide` set to `guide`, then restores the outer guide.
+    pub(super) fn with_pick_guide<R>(
+        &mut self,
+        guide: Option<(Span, Type, bool)>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = self.table_state.pick_guide;
+        self.table_state.pick_guide = guide;
+        let result = f(self);
+        self.table_state.pick_guide = outer;
+        result
+    }
+
+    /// Records the pre-`default_open` type of an `Expectation::Member` join at `span`.
+    pub(super) fn record_pick_join_ty(&mut self, span: Span, ty: Option<Type>) {
+        if let Some(ty) = ty
+            && !self.table_state.pick_join_tys.contains_key(&span)
+        {
+            self.table_state.pick_join_tys.insert(span, ty);
+            self.table_state.pick_join_log.push(span);
+        }
     }
 
     /// The language interfaces: the prelude's `Display`, `Eq`, `Ord` and `AnyObject`. A prelude

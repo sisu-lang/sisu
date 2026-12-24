@@ -390,7 +390,12 @@ impl Checker<'_> {
             ExprKind::Is { lhs, rhs } => self.is(e.span, lhs, rhs),
             ExprKind::Unary { op, operand } => {
                 let (want, (operand, mismatched)) = match op {
-                    UnaryOp::Neg => self.negated(e.span, operand, expected)?,
+                    UnaryOp::Neg => {
+                        let guide = self
+                            .pick_guide(e.span)
+                            .map(|(ty, allow)| (operand.span, ty, allow));
+                        self.with_pick_guide(guide, |c| c.negated(e.span, operand, expected))?
+                    }
                     UnaryOp::Not => (
                         Type::BOOL,
                         self.operand(operand, Expectation::Required(Type::BOOL, Origin::None)),
@@ -473,10 +478,20 @@ impl Checker<'_> {
             ExprKind::Return { .. } | ExprKind::Break { .. } | ExprKind::Continue { .. } => {
                 failed_jump(self.jump_expr(e))
             }
-            ExprKind::Block(block) => self.block(block, expected).map(|block| {
-                let ty = block.ty;
-                tir::Expr::new(tir::ExprKind::Block(block), ty, e.span)
-            }),
+            ExprKind::Block(block) => {
+                let checked = if e.span == block.span {
+                    self.block(block, expected)
+                } else {
+                    let guide = self
+                        .pick_guide(e.span)
+                        .map(|(ty, allow)| (block.span, ty, allow));
+                    self.with_pick_guide(guide, |c| c.block(block, expected))
+                };
+                checked.map(|block| {
+                    let ty = block.ty;
+                    tir::Expr::new(tir::ExprKind::Block(block), ty, e.span)
+                })
+            }
         }
     }
 

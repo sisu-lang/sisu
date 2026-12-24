@@ -2172,7 +2172,7 @@ fn type_parameters_should_be_found_in_one_step() {
 }
 
 /// Work kept ahead of a call is found by its span in a fixed number of steps. So finding it grows
-/// with the call's arguments, not with their square: two steps for each receiver, one for each
+/// with the call's arguments, not with their square: one step for each receiver and one for each
 /// block.
 #[test]
 fn work_kept_ahead_should_be_found_in_steps_that_grow_with_the_arguments() {
@@ -2187,7 +2187,7 @@ fn work_kept_ahead_should_be_found_in_steps_that_grow_with_the_arguments() {
         clean(&src);
         generic::INSPECTED.get()
     };
-    for (arg, ty, each) in [("b.make()", "[i64]", 2), ("{ let n = true; n }", "bool", 1)] {
+    for (arg, ty, each) in [("b.make()", "[i64]", 1), ("{ let n = true; n }", "bool", 1)] {
         assert_eq!(inspected(64, arg, ty), 64 * each, "{arg}");
         assert_eq!(inspected(128, arg, ty), 128 * each, "{arg}");
     }
