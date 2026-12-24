@@ -284,12 +284,17 @@ impl Checker<'_> {
             let binding = self.let_name(span);
             let outer_guide = self.pick_guide(span);
             let mut blocks: Vec<CheckedBlock> = if self.ambiguous_methods.is_empty()
-                || matches!(member_exp, Expectation::Required(..))
+                || matches!(member_exp, Expectation::Required(ty, _) if !self.table.resolve(ty).holds_infer())
             {
                 (0..arms.len())
                     .map(|i| check_arm(self, i, member_exp))
                     .collect()
             } else {
+                let wait_exp = if matches!(member_exp, Expectation::Required(..)) {
+                    member_exp
+                } else {
+                    Expectation::Member
+                };
                 self.ranked(|c| {
                     let mut slots: Vec<Option<CheckedBlock>> =
                         (0..arms.len()).map(|_| None).collect();
@@ -332,9 +337,7 @@ impl Checker<'_> {
                         for i in waiting_indices {
                             let guide = effective.map(|(ty, allow)| (arm_key(&arms[i]), ty, allow));
                             slots[i] =
-                                Some(c.with_pick_guide(guide, |c| {
-                                    check_arm(c, i, Expectation::Member)
-                                }));
+                                Some(c.with_pick_guide(guide, |c| check_arm(c, i, wait_exp)));
                         }
                     }
                     slots

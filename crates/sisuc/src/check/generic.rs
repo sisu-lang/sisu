@@ -5049,6 +5049,7 @@ impl Checker<'_> {
         let try_unify = |c: &mut Self, target: Type| {
             let sub = c.candidate_snapshot();
             if c.unify(ret_open, target) {
+                c.keep_candidate(sub);
                 true
             } else {
                 c.rollback_candidate(sub);

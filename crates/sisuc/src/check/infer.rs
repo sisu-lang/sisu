@@ -1258,6 +1258,7 @@ enum Undo {
 /// A mark in the undo log and in the queue of ready checks.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Snapshot {
+    open: usize,
     log: usize,
     ready: usize,
     memo: usize,
@@ -2823,8 +2824,10 @@ impl Table {
     pub(super) fn snapshot(&self) -> Snapshot {
         #[cfg(test)]
         SNAPSHOTS.set(SNAPSHOTS.get() + 1);
-        self.open.set(self.open.get() + 1);
+        let open = self.open.get() + 1;
+        self.open.set(open);
         Snapshot {
+            open,
             log: self.log.len(),
             ready: self.ready.len(),
             memo: self.rebuilt.borrow().log.len(),
@@ -3035,7 +3038,7 @@ impl Table {
                 None => local_memo.map.remove(&ty),
             };
         }
-        self.close();
+        self.close(to.open);
     }
 
     /// Ends the snapshot `to` and keeps what happened since. The checks that became ready are
@@ -3043,7 +3046,7 @@ impl Table {
     #[must_use = "a check that was waiting for a type must be reported"]
     fn keep(&mut self, to: Snapshot) -> Vec<Waiting> {
         debug_assert!(to.log <= self.log.len(), "a snapshot should end once");
-        self.close();
+        self.close(to.open);
         if self.open.get() == 0 {
             self.log.clear();
             self.rebuilt.borrow_mut().log.clear();
@@ -3054,9 +3057,13 @@ impl Table {
         }
     }
 
-    fn close(&self) {
+    fn close(&self, to_open: usize) {
         let open = self.open.get();
         debug_assert!(open > 0, "a snapshot should be open to end it");
+        debug_assert_eq!(
+            open, to_open,
+            "a nested snapshot should end before its outer snapshot"
+        );
         self.open.set(open.saturating_sub(1));
     }
 
@@ -14456,5 +14463,14 @@ mod tests {
             .expect("the walk should not panic");
         assert_eq!(done, want);
         assert_eq!(count, levels);
+    }
+
+    #[test]
+    #[should_panic(expected = "a nested snapshot should end before its outer snapshot")]
+    fn rollback_should_panic_when_a_nested_snapshot_is_still_open() {
+        let mut table = Table::default();
+        let outer = table.snapshot();
+        let _inner = table.snapshot();
+        table.rollback(outer);
     }
 }

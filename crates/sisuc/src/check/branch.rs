@@ -274,13 +274,20 @@ impl Checker<'_> {
         then: impl FnOnce(&mut Self, Expectation) -> CheckedBlock,
     ) -> (CheckedBlock, CheckedBlock) {
         let outer_guide = self.pick_guide(span);
-        if self.ambiguous_methods.is_empty() || matches!(member_exp, Expectation::Required(..)) {
+        if self.ambiguous_methods.is_empty()
+            || matches!(member_exp, Expectation::Required(ty, _) if !self.table.resolve(ty).holds_infer())
+        {
             self.body.dropped = dropped.then_some(then_block.span);
             let first = then(self, member_exp);
             self.body.dropped = dropped.then_some(else_block.span);
             let other = self.block(else_block, member_exp);
             return (first, other);
         }
+        let wait_exp = if matches!(member_exp, Expectation::Required(..)) {
+            member_exp
+        } else {
+            Expectation::Member
+        };
         self.ranked(|c| {
             if c.block_waits_for_pick(then_block, bind_then) {
                 if c.block_waits_for_pick(else_block, |_| None) {
@@ -305,7 +312,7 @@ impl Checker<'_> {
                 let guide = effective_pick_guide(early, outer_guide)
                     .map(|(ty, allow)| (then_block.span, ty, allow));
                 c.body.dropped = dropped.then_some(then_block.span);
-                let first = c.with_pick_guide(guide, |c| then(c, Expectation::Member));
+                let first = c.with_pick_guide(guide, |c| then(c, wait_exp));
                 return (first, other);
             }
             let then_guide = outer_guide.map(|(ty, allow)| (then_block.span, ty, allow));
@@ -323,7 +330,7 @@ impl Checker<'_> {
                 let guide = effective_pick_guide(early, outer_guide)
                     .map(|(ty, allow)| (else_block.span, ty, allow));
                 c.body.dropped = dropped.then_some(else_block.span);
-                let other = c.with_pick_guide(guide, |c| c.block(else_block, Expectation::Member));
+                let other = c.with_pick_guide(guide, |c| c.block(else_block, wait_exp));
                 (first, other)
             } else {
                 let else_guide = outer_guide.map(|(ty, allow)| (else_block.span, ty, allow));

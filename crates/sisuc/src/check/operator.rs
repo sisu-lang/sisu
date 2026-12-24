@@ -1911,8 +1911,12 @@ impl Checker<'_> {
                 let guide = if agreed {
                     if payload.holds_infer() {
                         match expected {
-                            Expectation::Required(want, _) => Some(want),
-                            Expectation::Member => {
+                            Expectation::Required(want, _)
+                                if !c.table.resolve(want).holds_infer() =>
+                            {
+                                Some(c.table.resolve(want))
+                            }
+                            Expectation::Member | Expectation::Required(..) => {
                                 c.pick_guide(span).map(|(ty, _)| ty).or_else(|| {
                                     let closed = c.table.default_open(payload);
                                     (!closed.holds_infer()).then_some(closed)
