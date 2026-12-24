@@ -5188,3 +5188,106 @@ fn pick_fix_round_one_controls_should_stay_unchanged() {
         .collect();
     assert_pick_clean_rows(&built);
 }
+
+#[test]
+fn guided_call_bindings_should_not_leak_table_snapshots() {
+    with_prelude();
+    let decls = "\
+interface Label {
+    fn name(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { \"a\" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+}
+interface Tag {
+    fn tag(self) -> i64
+}
+struct NoTag {}
+fn id<T>(x: T) -> T { x }
+fn need_tag<T: Tag>(x: T) -> i64 { x.tag() }
+fn main() {
+    let s = S()
+";
+    let line = decls.lines().count() + 1;
+    let rows: &[(&str, &str, Wanted)] = &[
+        (
+            "overflow after guided pick",
+            "let _ = id(s.name()) == \"a\"; let n = 300; let u: u8 = n; print(u)",
+            (Code::IntegerDoesNotFit, (line, 42)),
+        ),
+        (
+            "array overflow after guided pick",
+            "let _ = id(s.name()) == \"a\"; let u: u8 = 1; let _ = [300, u]",
+            (Code::IntegerDoesNotFit, (line, 58)),
+        ),
+        (
+            "unsigned negation after guided pick",
+            "let _ = id(s.name()) == \"a\"; let n = 1; let neg = -n; let u: u8 = neg; print(u)",
+            (Code::NegatedU8, (line, 55)),
+        ),
+        (
+            "missing interface bound after guided pick",
+            "let _ = id(s.name()) == \"a\"; let mut xs = []; let _ = [need_tag(xs[0]), 1]; xs.push(NoTag())",
+            (Code::NotConform, (line, 60)),
+        ),
+    ];
+    for &(row, body, expected) in rows {
+        let src = format!("{decls}    {body}\n}}\n");
+        codes_row(row, &src, &[expected]);
+    }
+}
+
+#[test]
+fn open_required_containers_should_keep_pick_guide_in_branches_match_and_coalesce() {
+    with_prelude();
+    let rows: &[(&str, &str)] = &[
+        (
+            "if with two waiting array branches under open required array",
+            "print(pick([[1]], [if c { [s.val()] } else { [s.val()] }]) == [[u]])",
+        ),
+        (
+            "if with waiting then array branch and concrete u8 else branch",
+            "print(pick([[1]], [if c { [s.val()] } else { [u] }]) == [[u]])",
+        ),
+        (
+            "if with concrete u8 then branch and waiting else array branch",
+            "print(pick([[1]], [if c { [u] } else { [s.val()] }]) == [[u]])",
+        ),
+        (
+            "if let with two waiting array branches under open required array",
+            "print(pick([[1]], [if let Some(_) = oi { [s.val()] } else { [s.val()] }]) == [[u]])",
+        ),
+        (
+            "match with two waiting array arms under open required array",
+            "print(pick([[1]], [match k { 0 => [s.val()]; _ => [s.val()] }]) == [[u]])",
+        ),
+        (
+            "match with waiting first array arm and concrete u8 second arm",
+            "print(pick([[1]], [match k { 0 => [s.val()]; _ => [u] }]) == [[u]])",
+        ),
+        (
+            "if with two waiting Box branches under open required Box",
+            "let _ = [pick([Box(v: 1)], [if c { Box(v: s.val()) } else { Box(v: s.val()) }]), [Box(v: u)]]",
+        ),
+        (
+            "coalesce None with waiting array default under open required array",
+            "print(pick([[1]], [None ?? [s.val()]]) == [[u]])",
+        ),
+        (
+            "coalesce Some open int array with waiting array default",
+            "print(pick([[1]], [Some([1]) ?? [s.val()]]) == [[u]])",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body)| (row, pick_fix_round_one_program(body), "(call S.Label.val"))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
