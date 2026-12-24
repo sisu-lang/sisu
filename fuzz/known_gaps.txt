@@ -144,6 +144,8 @@ check/infer.rs	<sisuc::check::infer::Table>::settled
 ## Only a program with ambiguous interface methods in joins or generic calls reaches these helpers. The generator does not emit two interfaces sharing a method name on one type. `context_pick_joins.sisu` reaches them.
 check/branch.rs	sisuc::check::branch::effective_pick_guide
 check/generic.rs	<sisuc::check::Checker>::guided_call_bindings
+check/generic.rs	<sisuc::check::Checker>::is_pure_pick_wait
 check/generic.rs	<sisuc::check::Checker>::meets_late
 check/generic.rs	<sisuc::check::Checker>::meets_whole
 check/generic.rs	<sisuc::check::generic::Ranked>::or_literal_if_waiting
+check/generic.rs	sisuc::check::generic::is_open_neutral

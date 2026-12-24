@@ -5938,3 +5938,129 @@ fn final_fix_round_one_controls_should_stay_unchanged() {
         ],
     );
 }
+
+const SELF_SETTLING_HELPER_DECLS: &str = "\
+struct Helper {
+    fn pick_m<T>(self, a: T, _b: T) -> T { a }
+}
+";
+
+fn self_settling_pick_program(body: &str) -> String {
+    let body = body.replace('\n', "\n    ");
+    format!(
+        "{CONTEXT_PICK_DECLS}{SELF_SETTLING_HELPER_DECLS}fn main() {{\n    let s = S(v: 1)\n    let k: i64 = 7\n    let u: u8 = 1\n    let o: string? = Some(\"a\")\n    let oi: i64? = Some(1)\n    let h = Helper()\n    let c = [1].len() == 1\n    let d = [1].len() == 1\n    {body}\n}}\n"
+    )
+}
+
+const SELF_SETTLING_PICK_ROWS: &[(&str, &str, &str)] = &[
+    (
+        "if with two self-settling branches checks then first to guide else",
+        "let _ = if c { if d { s.val() } else { u } } else { if d { s.val() } else { 1 } }",
+        "(call S.Label.val",
+    ),
+    (
+        "if with self-settling then branch guides pure-waiting else branch",
+        "let _ = if c { if d { s.name() } else { \"a\" } } else { s.name() }",
+        "(call S.Label.name",
+    ),
+    (
+        "equality with two self-settling sides checks left first to guide right",
+        "print((if c { s.val() } else { u }) == (if c { s.val() } else { 1 }))",
+        "(call S.Label.val",
+    ),
+    (
+        "array fill with pure-waiting value waits for self-settling array fill sibling",
+        "let _ = [[s.name(); 1], [if c { s.name() } else { \"a\" }; 1]]",
+        "(call S.Label.name",
+    ),
+    (
+        "if let with jumping then branch and waiting else is pure-waiting",
+        "let _ = [if let Some(_) = oi { return } else { s.name() }, if c { s.name() } else { \"a\" }]",
+        "(call S.Label.name",
+    ),
+    (
+        "if let with None then branch and waiting else is pure-waiting",
+        "let _ = [if let Some(_) = oi { None } else { s.name() }, o ?? s.name()]",
+        "(call S.Label.name",
+    ),
+    (
+        "if let with waiting then and concrete else settles pure-waiting sibling",
+        "let _ = [s.name(), if let Some(_) = oi { s.name() } else { \"a\" }]",
+        "(call S.Label.name",
+    ),
+    (
+        "if let with two waiting branches is pure-waiting",
+        "let _ = [if let Some(_) = oi { s.name() } else { s.name() }, if c { s.name() } else { \"a\" }]",
+        "(call S.Label.name",
+    ),
+    (
+        "if let with waiting then and jumping else is pure-waiting",
+        "let _ = [if let Some(_) = oi { s.name() } else { return }, if c { s.name() } else { \"a\" }]",
+        "(call S.Label.name",
+    ),
+    (
+        "if let with waiting then and None else is pure-waiting",
+        "let _ = [if let Some(_) = oi { s.name() } else { None }, o ?? s.name()]",
+        "(call S.Label.name",
+    ),
+    (
+        "match with block-jump arm and waiting arm is pure-waiting",
+        "let _ = [match k { 0 => { return }; _ => s.name() }, if c { s.name() } else { \"a\" }]",
+        "(call S.Label.name",
+    ),
+    (
+        "match with bare-jump arm and waiting arm is pure-waiting",
+        "let _ = [match k { 0 => return; _ => s.name() }, if c { s.name() } else { \"a\" }]",
+        "(call S.Label.name",
+    ),
+    (
+        "match with None arm and waiting arm is pure-waiting",
+        "let _ = [match k { 0 => None; _ => s.name() }, o ?? s.name()]",
+        "(call S.Label.name",
+    ),
+    (
+        "match with two waiting arms is pure-waiting",
+        "let _ = [match k { 0 => s.name(); _ => s.name() }, if c { s.name() } else { \"a\" }]",
+        "(call S.Label.name",
+    ),
+    (
+        "negated waiting call waits for self-settling negated sum",
+        "let _ = [-s.name(), -(s.name() + 1)]",
+        "(call S.Code.name",
+    ),
+    (
+        "sum of two waiting calls waits for self-settling sum with literal",
+        "let _ = [s.name() + s.name(), s.name() + 1]",
+        "(call S.Code.name",
+    ),
+    (
+        "generic call with None and wrapped waiting call resolves beside optional",
+        "let _ = [pick(None, mk_opt(s.name())), o]",
+        "(call S.Label.name",
+    ),
+    (
+        "generic method with None and wrapped waiting call resolves beside optional",
+        "let _ = [h.pick_m(None, mk_opt(s.name())), o]",
+        "(call S.Label.name",
+    ),
+    (
+        "generic method with None and wrapped waiting call waits for self-settling sibling",
+        "let _ = [h.pick_m(None, mk_opt(s.name())), Some(o ?? s.name())]",
+        "(call S.Label.name",
+    ),
+    (
+        "generic method with waiting and concrete args settles pure-waiting sibling",
+        "let _ = [s.name(), h.pick_m(s.name(), \"a\")]",
+        "(call S.Label.name",
+    ),
+];
+
+#[test]
+fn self_settling_tier_and_pure_wait_cases_should_resolve() {
+    with_prelude();
+    let built: Vec<(&str, String, &str)> = SELF_SETTLING_PICK_ROWS
+        .iter()
+        .map(|&(row, body, call)| (row, self_settling_pick_program(body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+}

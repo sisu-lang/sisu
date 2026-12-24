@@ -5255,54 +5255,24 @@ impl Checker<'_> {
         Some(result)
     }
 
-    /// Whether `block` waits on a join-provided pick guide, reusing or keeping its `Ahead` scope.
-    pub(super) fn block_waits_for_pick(
-        &mut self,
-        block: &ast::Block,
-        bind: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
-    ) -> bool {
-        let Some(tail_e) = tail(block).filter(|t| !t.is_jump()) else {
-            return false;
-        };
-        if !self.mentions_ambiguous_method(tail_e) {
-            return false;
-        }
-        self.walk_block_takes_member(block.span, Some(block), tail_e, true, bind)
-            .is_none()
-    }
-
-    /// Whether `arm` of a `match` waits on a join-provided pick guide, reusing or keeping its
-    /// `Ahead::Bound` entry at `arm_key(arm)`.
-    pub(super) fn arm_waits_for_pick(&mut self, form: &LetValue, arm: &ast::Arm) -> bool {
-        if !self.arm_mentions_ambiguous_method(arm) {
-            return false;
-        }
-        let bind = |c: &mut Self| Some(c.bind_pattern(None, form, &arm.pattern, Some(arm)));
-        if let ast::ExprKind::Block(block) = &arm.body.kind {
-            tail(block).filter(|t| !t.is_jump()).is_some_and(|t| {
-                self.walk_block_takes_member(arm_key(arm), Some(block), t, true, bind)
-                    .is_none()
-            })
-        } else {
-            !arm.body.is_jump()
-                && self
-                    .walk_block_takes_member(arm_key(arm), None, &arm.body, true, bind)
-                    .is_none()
-        }
-    }
-
     /// Wait tier of `block` for branch ordering, reusing or keeping its `Ahead` scope.
     pub(super) fn block_pick_wait(
         &mut self,
         block: &ast::Block,
         bind: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
     ) -> PickWait {
-        if !self.block_waits_for_pick(block, bind) {
-            return PickWait::Ready;
-        }
         let Some(tail_e) = tail(block).filter(|t| !t.is_jump()) else {
             return PickWait::Ready;
         };
+        if !self.mentions_ambiguous_method(tail_e) {
+            return PickWait::Ready;
+        }
+        if self
+            .walk_block_takes_member(block.span, Some(block), tail_e, true, bind)
+            .is_some()
+        {
+            return PickWait::Ready;
+        }
         let pure = self
             .with_kept_scope(block.span, |c| c.is_pure_pick_wait(tail_e))
             .unwrap_or_else(|| self.is_pure_pick_wait(tail_e));
@@ -5315,19 +5285,26 @@ impl Checker<'_> {
 
     /// Wait tier of `arm` of a `match`, reusing or keeping its `Ahead::Bound` scope.
     pub(super) fn arm_pick_wait(&mut self, form: &LetValue, arm: &ast::Arm) -> PickWait {
-        if !self.arm_waits_for_pick(form, arm) {
-            return PickWait::Ready;
-        }
-        let tail_e = if let ast::ExprKind::Block(block) = &arm.body.kind {
+        let (block, tail_e) = if let ast::ExprKind::Block(block) = &arm.body.kind {
             let Some(t) = tail(block).filter(|t| !t.is_jump()) else {
                 return PickWait::Ready;
             };
-            t
+            (Some(block), t)
         } else if arm.body.is_jump() {
             return PickWait::Ready;
         } else {
-            &arm.body
+            (None, &arm.body)
         };
+        if !self.mentions_ambiguous_method(tail_e) {
+            return PickWait::Ready;
+        }
+        let bind = |c: &mut Self| Some(c.bind_pattern(None, form, &arm.pattern, Some(arm)));
+        if self
+            .walk_block_takes_member(arm_key(arm), block, tail_e, true, bind)
+            .is_some()
+        {
+            return PickWait::Ready;
+        }
         let pure = self
             .with_kept_scope(arm_key(arm), |c| c.is_pure_pick_wait(tail_e))
             .unwrap_or_else(|| self.is_pure_pick_wait(tail_e));
@@ -5373,12 +5350,9 @@ impl Checker<'_> {
         #[cfg(test)]
         MEMBER_WALKS.set(MEMBER_WALKS.get() + 1);
         let pure = crate::conformance::ensure_stack(|| match &e.kind {
-            K::ArrayLit(els) => {
-                !els.is_empty()
-                    && els.iter().all(|el| {
-                        is_open_neutral(el) || self.pick_wait(el) == PickWait::PureWaiting
-                    })
-            }
+            K::ArrayLit(els) => els
+                .iter()
+                .all(|el| is_open_neutral(el) || self.pick_wait(el) == PickWait::PureWaiting),
             K::ArrayFill { value, .. } => self.pick_wait(value) == PickWait::PureWaiting,
             K::Block(block) => self.block_pick_wait(block, |_| None) == PickWait::PureWaiting,
             K::If {
@@ -5450,22 +5424,15 @@ impl Checker<'_> {
             K::Coalesce { lhs, rhs } => {
                 is_open_neutral(lhs) && self.pick_wait(rhs) == PickWait::PureWaiting
             }
-            K::Call { types, args, .. } => {
-                types.is_empty()
-                    && self.call_shape(e).is_some_and(|(shape, _)| {
-                        shape.generic
-                            && shape.shaped
-                            && shape.places.carried != 0
-                            && args
-                                .iter()
-                                .enumerate()
-                                .filter(|&(i, _)| has_place(shape.places.carried, i))
-                                .all(|(_, arg)| {
-                                    is_open_neutral(&arg.value)
-                                        || self.pick_wait(&arg.value) == PickWait::PureWaiting
-                                })
+            K::Call { args, .. } => self.call_shape(e).is_some_and(|(shape, _)| {
+                args.iter()
+                    .enumerate()
+                    .filter(|&(i, _)| has_place(shape.places.carried, i))
+                    .all(|(_, arg)| {
+                        is_open_neutral(&arg.value)
+                            || self.pick_wait(&arg.value) == PickWait::PureWaiting
                     })
-            }
+            }),
             K::MethodCall {
                 receiver,
                 method,
@@ -5474,26 +5441,18 @@ impl Checker<'_> {
                 safe,
                 ..
             } => {
-                if self.skips_ranking(receiver, method.name, *safe) {
-                    return false;
-                }
                 if self.can_pick_by_context(receiver, method, types, args, *safe) {
                     return true;
                 }
-                types.is_empty()
-                    && self.call_shape(e).is_some_and(|(shape, _)| {
-                        shape.generic
-                            && shape.shaped
-                            && shape.places.carried != 0
-                            && args
-                                .iter()
-                                .enumerate()
-                                .filter(|&(i, _)| has_place(shape.places.carried, i))
-                                .all(|(_, arg)| {
-                                    is_open_neutral(&arg.value)
-                                        || self.pick_wait(&arg.value) == PickWait::PureWaiting
-                                })
-                    })
+                self.call_shape(e).is_some_and(|(shape, _)| {
+                    args.iter()
+                        .enumerate()
+                        .filter(|&(i, _)| has_place(shape.places.carried, i))
+                        .all(|(_, arg)| {
+                            is_open_neutral(&arg.value)
+                                || self.pick_wait(&arg.value) == PickWait::PureWaiting
+                        })
+                })
             }
             K::Int { .. }
             | K::Float(_)
