@@ -1,0 +1,18 @@
+fn iterations() -> i64 { 1000 }
+
+struct Holder {
+    text: string
+}
+
+fn main() {
+    let lit = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"
+    let mut h = Holder(text: "")
+    for _ in 0..iterations() {
+        h.text = lit[..4]
+    }
+    print(h.text.len())              // 4 (0 with no iterations)
+}
+
+// GIVEN a 400-byte static string literal and its 4-byte slice `lit[..4]`
+// WHEN the program stores `lit[..4]` into a struct field in each of `iterations()` rounds
+// THEN the store keeps the static slice and makes 0 extra heap allocations

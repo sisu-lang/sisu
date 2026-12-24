@@ -1,10 +1,11 @@
 //! Reference counting: retaining, releasing and comparing counted values, and the helpers
 //! that do it. Each counted type gets one helper of each kind, declared on first use and
 //! defined by `define_helpers` in one worklist pass. A string or an array is a value of three
-//! words and an object is a pointer; `@sisu_rc.retain` and its `release` helper take the pointer
-//! to the block of a string or an array, or the object itself. An enum is a value, which its
-//! `retain`, `release` and `eq` helpers take by address. An enum whose component has boxes also
-//! has `walk`, `drain` and `eq_component` helpers (see `codegen/enums.rs`).
+//! words, and an object is a pointer. `@sisu_rc.retain` serves classes, arrays and boxes, while
+//! strings use `@sisu_rc.retain.string` and `@sisu_rc.release.string`. Each retain or release
+//! helper takes a block or object pointer. An enum is a value, which its `retain`, `release` and
+//! `eq` helpers take by address. An enum whose component has boxes also has `walk`, `drain` and
+//! `eq_component` helpers (see `codegen/enums.rs`).
 
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
@@ -64,6 +65,9 @@ pub(super) enum Helper {
     /// returns the value with the new length, `value.len() + rhs_len`. The caller writes the last
     /// `rhs_len` bytes of that value.
     Concat,
+    /// `@sisu_rc.fill.[T](filler, count, at, at_len) -> value`: allocates and fills an array of
+    /// `count` copies of a counted `filler`. Panics at `(at, at_len)` on a bad count.
+    Fill,
     /// `@sisu_rc.walk.<F>(value, heads)`: releases a value's counted parts, listing its boxes.
     Walk,
     /// `@sisu_rc.drain.<F0>(heads)`: frees the boxes of an enum component, or the objects of
@@ -208,9 +212,9 @@ thread_local! {
 
 impl<'ctx> Codegen<'ctx, '_> {
     /// Declares `sisu_rc.<kind>.<name>` on first use and queues its body. The `kind` is `retain`,
-    /// `release`, `drop`, `eq`, `unique`, `trim`, `concat`, `walk`, `drain`, `eq_component`,
-    /// `unbox`, `free` or `reuse`. The `name` is a class's or an enum's name, `string`, or
-    /// `[<element name>]` for an array (`[Node?]`, `[[i64]]`).
+    /// `release`, `drop`, `eq`, `unique`, `trim`, `concat`, `fill`, `walk`, `drain`,
+    /// `eq_component`, `unbox`, `free` or `reuse`. The `name` is a class's or an enum's name,
+    /// `string`, or `[<element name>]` for an array (`[Node?]`, `[[i64]]`).
     #[expect(
         clippy::too_many_lines,
         reason = "one arm for each kind of helper reads best in one place"
@@ -254,6 +258,21 @@ impl<'ctx> Codegen<'ctx, '_> {
                     false,
                 ),
             ),
+            Helper::Fill => {
+                let element = super::array::element_of(ty);
+                let i64_type = self.context.i64_type().into();
+                (
+                    "fill",
+                    self.value_type().fn_type(
+                        &[
+                            self.param_types(element),
+                            vec![i64_type, ptr_type.into(), i64_type],
+                        ]
+                        .concat(),
+                        false,
+                    ),
+                )
+            }
             Helper::Walk => (
                 "walk",
                 self.context
@@ -312,6 +331,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Eq => self.mark_eq(function, ty),
             Helper::Show(_) => self.mark_len_params(function, 1, &[ty]),
             Helper::Trim | Helper::Concat => self.mark_out_of_line(function, ty),
+            Helper::Fill => self.mark_out_of_line(function, super::array::element_of(ty)),
             Helper::Retain
             | Helper::Release
             | Helper::Drop
@@ -340,11 +360,12 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// Gives a helper that takes a value of the type `ty` the facts of a value's length, and
-    /// `noinline`. The helpers are `@sisu_rc.trim.[T]`, `@sisu_rc.trim.string` and
-    /// `@sisu_rc.concat.string`. The trim point tests the common case itself, so the optimizer
-    /// keeps this call out of line there: the size tests and the copy would be repeated at each
-    /// point. The join helper inlined at each `+` would chain its `phi` nodes through the joins
-    /// of a function again (#633).
+    /// `noinline`. The helpers are `@sisu_rc.trim.[T]`, `@sisu_rc.trim.string`,
+    /// `@sisu_rc.concat.string`, and `@sisu_rc.fill.[T]`. The trim point tests the common case
+    /// itself, so the optimizer keeps this call out of line there: the size tests and the copy
+    /// would be repeated at each point. The join helper inlined at each `+` would chain its `phi`
+    /// nodes through the joins of a function again (#633). The fill helper keeps its loop and
+    /// sharing branches out of functions with many fills.
     fn mark_out_of_line(&self, function: FunctionValue<'ctx>, ty: Type) {
         self.mark_len_params(function, 0, &[ty]);
         self.mark_noinline(function);
@@ -400,15 +421,16 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
     }
 
-    /// Defines the counting helpers, which take their object without taking ownership:
-    /// `@sisu_rc.retain` adds 1 to its count; `@sisu_rc.release.<C>` subtracts 1 and at 0
-    /// calls `@sisu_rc.drop.<C>`, which releases each counted field, then frees the object.
-    /// Both return at once on `null`. Drop does not recurse on a field of a class in its own
-    /// cycle: see `define_drop`.
+    /// Defines the counting helpers, which take their object without taking ownership.
+    /// `@sisu_rc.retain` adds 1 to the count of a class, an array or a box. `@sisu_rc.release.<C>`
+    /// subtracts 1 and at 0 calls `@sisu_rc.drop.<C>`, which releases each counted field and frees
+    /// the object. `@sisu_rc.retain.string` and `@sisu_rc.release.string` handle strings and skip
+    /// static blocks. All return at once on `null`. Drop does not recurse on a field of a class in
+    /// its own cycle: see `define_drop`.
     /// `@sisu_rc.eq.<C>` is `==` on two objects with a written `Eq`; see `define_written_eq`.
-    /// The `match` below takes some helpers first, then gives the others of an array, a string and
-    /// an enum to `define_array_helper`, `define_string_helper` and `define_enum_helper`.
-    /// Defining a body can declare more helpers, so this runs until none is left to define.
+    /// The `match` below handles `show` and written `eq`, then routes enums, structs and strings.
+    /// Next it handles `release`, then routes arrays and classes. Defining a body can declare more
+    /// helpers, so this runs until none is left to define.
     pub(super) fn define_helpers(&self) {
         let (object, done) = self.helper_entry(self.rc_retain);
         self.check_count(object, RC_FAULT_RETAIN);
@@ -439,14 +461,14 @@ impl<'ctx> Codegen<'ctx, '_> {
                 (_, TypeKind::Struct(id, _)) => {
                     self.define_inline_helper(kind, Inline::Struct(id), function);
                 }
+                (_, TypeKind::String) => self.define_string_helper(kind, function),
                 (Helper::Release, _) => self.define_release(function, ty),
                 (Helper::Retain, _) => {
                     unreachable!(
-                        "only an enum or a struct type should be queued for a `retain` helper"
+                        "`count_object` and `retain_or_release_at` should queue a `retain` helper only for types routed above"
                     )
                 }
                 (_, TypeKind::Array(element)) => self.define_array_helper(kind, element, function),
-                (_, TypeKind::String) => self.define_string_helper(kind, function),
                 (Helper::Drop, _) => self.define_drop(function, ty),
                 (Helper::Drain, _) => self.define_class_drain(function, ty),
                 (Helper::Eq, _) => {
@@ -454,7 +476,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                         "only a class with a written `Eq` should be queued for a class `eq` helper"
                     )
                 }
-                (Helper::Unique | Helper::Trim | Helper::Concat, _) => {
+                (Helper::Unique | Helper::Trim | Helper::Concat | Helper::Fill, _) => {
                     unreachable!(
                         "`helper` should queue a helper of this kind only for an array or a string"
                     )
@@ -1025,20 +1047,28 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect(POSITIONED);
     }
 
-    /// With the RC checks, calls `sisu_rc_fault(kind)`, which never returns, when the count of
-    /// `object` is below 1: `RC_FAULT_RETAIN` for a retain or a fill's sharing,
-    /// `RC_FAULT_RELEASE` for a release or `unique`. Continues in a fresh block.
-    pub(super) fn check_count(&self, object: PointerValue<'ctx>, kind: u64) {
+    /// With the RC checks, calls `sisu_rc_fault(kind)`, which never returns, when `count` is below
+    /// 1: `RC_FAULT_RETAIN` for a retain or a fill's sharing, `RC_FAULT_RELEASE` for a release or
+    /// `unique`. Continues in a fresh block.
+    pub(super) fn check_loaded_count(&self, count: IntValue<'ctx>, kind: u64) {
         if self.rc_fault.is_none() {
             return;
         }
-        let count = self.load_count(object, "old");
         let dead = self.int_compare(
             IntPredicate::SLT,
             count,
             self.context.i64_type().const_int(1, false),
         );
         self.fault_if(dead, kind);
+    }
+
+    /// With the RC checks, loads the count of `object` and passes it to `check_loaded_count`.
+    pub(super) fn check_count(&self, object: PointerValue<'ctx>, kind: u64) {
+        if self.rc_fault.is_none() {
+            return;
+        }
+        let count = self.load_count(object, "old");
+        self.check_loaded_count(count, kind);
     }
 
     /// With the RC checks, calls `sisu_rc_fault(RC_FAULT_MOVED)` when `local` is a whole
@@ -1165,6 +1195,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     fn count_object(&self, kind: Helper, ty: Type, object: PointerValue<'ctx>) {
         let core = counted_core(ty).expect("an object should be counted");
         let function = match kind {
+            Helper::Retain if core == Type::STRING => self.helper(Helper::Retain, Type::STRING),
             Helper::Retain => self.rc_retain,
             _ => self.helper(Helper::Release, core),
         };

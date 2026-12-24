@@ -2,26 +2,32 @@
 //! the length and the capacity, then `cap` bytes. A string value is three words, `{ block, data,
 //! len }`: the block, the first byte and the number of bytes (`layout.rs`, `make_value`). A value
 //! that covers its whole block has `data` at the block's first byte and `len` equal to the
-//! header's `len`; a substring has not. A literal's block is a writable global
-//! that holds a reference of its own, so it is never freed and never reused in place. This module
-//! is the only one that reads a string header; other modules get the length and the capacity
-//! from `string_len` and `string_cap`; `layout.rs` owns the layout. This module owns the
-//! string nodes and the bodies of the string helpers, which `define_helpers` reaches through
-//! `define_string_helper`.
+//! header's `len`; a substring has not. A literal's block is a deduplicated read-only global with
+//! count `STATIC_STRING_COUNT`. Retain, release, fill, and trim skip static blocks, so no helper
+//! modifies, frees, or reuses one. This module is the only one that reads a string header; other
+//! modules get the length and the capacity from `string_len` and `string_cap`; `layout.rs` owns
+//! the layout. This module owns the string nodes and the bodies of the string helpers, which
+//! `define_helpers` reaches through `define_string_helper`.
+
+use std::sync::Arc;
 
 use inkwell::attributes::AttributeLoc;
+use inkwell::basic_block::BasicBlock;
 use inkwell::module::Linkage;
 use inkwell::values::{
-    BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue,
+    BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue, UnnamedAddress,
 };
 use inkwell::{AddressSpace, IntPredicate};
 
-use super::abi::{PAD_CENTER, PAD_LEFT, PAD_RIGHT};
+use super::abi::{PAD_CENTER, PAD_LEFT, PAD_RIGHT, RC_FAULT_RELEASE, RC_FAULT_RETAIN};
 use super::layout::{BYTES, CAP, HeapBlock, LEN};
 use super::rc::{Helper, param};
 use super::{Codegen, OptLevel, POSITIONED, zeroext};
 use crate::source::Span;
 use crate::tir::{Align, Format, Pad, Stream, Type};
+
+/// Reference count sentinel for a static string block in read-only memory.
+pub(super) const STATIC_STRING_COUNT: u64 = i64::MIN.cast_unsigned();
 
 #[cfg(test)]
 thread_local! {
@@ -55,15 +61,8 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.load_string_field(string, CAP)
     }
 
-    /// `Str`: `string_const` for this literal node, retained.
-    pub(super) fn string_lit(&self, text: &str) -> BasicValueEnum<'ctx> {
-        let string = self.string_const(text);
-        self.retain(string, Type::STRING);
-        string
-    }
-
-    /// The string value of a literal `text`: the global of `string_global` and its bytes, borrowed.
-    pub(super) fn string_const(&self, text: &str) -> BasicValueEnum<'ctx> {
+    /// The string value of a literal `text`: the static global of `string_global` and its bytes.
+    pub(super) fn string_const(&self, text: &Arc<str>) -> BasicValueEnum<'ctx> {
         let block = self.string_global(text);
         let len = self.context.i64_type().const_int(
             u64::try_from(text.len()).expect("a literal should be shorter than 2^64 bytes"),
@@ -72,9 +71,11 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.make_value(block, self.string_field(block, BYTES), len)
     }
 
-    /// A private global `{ i64 1, i64 len, i64 len, [len x i8] }` holding `text`, borrowed. The
-    /// global holds a reference of its own, so its count never reaches 0.
-    pub(super) fn string_global(&self, text: &str) -> PointerValue<'ctx> {
+    /// A deduplicated private read-only global holding `text` with `STATIC_STRING_COUNT`.
+    pub(super) fn string_global(&self, text: &Arc<str>) -> PointerValue<'ctx> {
+        if let Some(&ptr) = self.string_globals.borrow().get(text.as_ref()) {
+            return ptr;
+        }
         let layout = self.string_layout();
         let i64_type = self.context.i64_type();
         let len = i64_type.const_int(
@@ -83,7 +84,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         );
         let block = self.context.const_struct(
             &[
-                i64_type.const_int(1, false).into(),
+                i64_type.const_int(STATIC_STRING_COUNT, false).into(),
                 len.into(),
                 len.into(),
                 self.context.const_string(text.as_bytes(), false).into(),
@@ -92,11 +93,15 @@ impl<'ctx> Codegen<'ctx, '_> {
         );
         let global = self.module.add_global(block.get_type(), None, "str");
         global.set_initializer(&block);
-        // Retain and release write the count, so the block is not an LLVM `constant`.
-        global.set_constant(false);
+        global.set_constant(true);
+        global.set_unnamed_address(UnnamedAddress::Global);
         global.set_alignment(layout.align);
         global.set_linkage(Linkage::Private);
-        global.as_pointer_value()
+        let ptr = global.as_pointer_value();
+        self.string_globals
+            .borrow_mut()
+            .insert(Arc::clone(text), ptr);
+        ptr
     }
 
     /// The address of byte `offset` of the bytes that start at `bytes`, the `data` of a value or
@@ -235,6 +240,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             block("join"),
         );
         let count = self.load_count(lhs, "count");
+        // `STATIC_STRING_COUNT` is negative, so `count == 1` sends static blocks to `copy`.
         let one = self.int_compare(IntPredicate::EQ, count, i64_type.const_int(1, false));
         self.builder
             .build_conditional_branch(one, alone, copy)
@@ -691,20 +697,66 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.builder.build_unreachable().expect(POSITIONED);
     }
 
+    /// Loads the count of string block `object` and branches to `done` when the block is static.
+    /// Leaves the builder in a fresh `"heap"` block and returns the loaded count.
+    pub(super) fn branch_if_static_string(
+        &self,
+        object: PointerValue<'ctx>,
+        done: BasicBlock<'ctx>,
+    ) -> IntValue<'ctx> {
+        let i64_type = self.context.i64_type();
+        let count = self.load_count(object, "count");
+        let is_static = if self.rc_fault.is_some() {
+            self.int_compare(
+                IntPredicate::EQ,
+                count,
+                i64_type.const_int(STATIC_STRING_COUNT, false),
+            )
+        } else {
+            self.int_compare(IntPredicate::SLT, count, i64_type.const_zero())
+        };
+        let heap = self
+            .context
+            .append_basic_block(self.current_function(), "heap");
+        self.builder
+            .build_conditional_branch(is_static, done, heap)
+            .expect(POSITIONED);
+        self.builder.position_at_end(heap);
+        count
+    }
+
+    /// Adds `extra` references to string block `object` unless it is static, then branches to
+    /// `done`.
+    pub(super) fn share_string_filler(
+        &self,
+        object: PointerValue<'ctx>,
+        extra: IntValue<'ctx>,
+        done: BasicBlock<'ctx>,
+    ) {
+        let count = self.branch_if_static_string(object, done);
+        self.check_loaded_count(count, RC_FAULT_RETAIN);
+        let next = self
+            .builder
+            .build_int_add(count, extra, "count")
+            .expect(POSITIONED);
+        self.store_count(object, next);
+        self.branch_to(done);
+    }
+
     /// The body of a string's helper that `define_helpers` routes here.
     pub(super) fn define_string_helper(&self, kind: Helper, function: FunctionValue<'ctx>) {
         match kind {
+            Helper::Retain => self.define_string_retain(function),
+            Helper::Release => self.define_string_release(function),
             Helper::Drop => self.define_string_drop(function),
             Helper::Eq => self.define_string_eq(function),
             Helper::Trim => self.define_string_trim(function),
             Helper::Concat => self.define_string_concat(function),
-            Helper::Release | Helper::Show(_) => {
-                unreachable!(
-                    "`define_helpers` should define every `release` and `show` helper itself"
-                )
+            Helper::Show(_) => {
+                unreachable!("`define_helpers` should define every `show` helper itself")
             }
-            Helper::Retain
-            | Helper::Unique
+            Helper::Unique
+            | Helper::Fill
             | Helper::Walk
             | Helper::Drain
             | Helper::EqComponent
@@ -720,6 +772,35 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
     }
 
+    /// `@sisu_rc.retain.string`: skips `null` and static string blocks, then adds 1 to the count.
+    fn define_string_retain(&self, function: FunctionValue<'ctx>) {
+        let (object, done) = self.helper_entry(function);
+        self.share_string_filler(object, self.context.i64_type().const_int(1, false), done);
+    }
+
+    /// `@sisu_rc.release.string`: skips `null` and static string blocks, subtracts 1, and drops at
+    /// 0.
+    fn define_string_release(&self, function: FunctionValue<'ctx>) {
+        let i64_type = self.context.i64_type();
+        let (object, done) = self.helper_entry(function);
+        let count = self.branch_if_static_string(object, done);
+        self.check_loaded_count(count, RC_FAULT_RELEASE);
+        let minus_one = i64_type.const_int((-1_i64).cast_unsigned(), false);
+        let next = self
+            .builder
+            .build_int_add(count, minus_one, "count")
+            .expect(POSITIONED);
+        self.store_count(object, next);
+        let zero = self.int_compare(IntPredicate::EQ, next, i64_type.const_zero());
+        let drop_block = self.context.append_basic_block(function, "drop");
+        self.builder
+            .build_conditional_branch(zero, drop_block, done)
+            .expect(POSITIONED);
+        self.builder.position_at_end(drop_block);
+        self.call(self.helper(Helper::Drop, Type::STRING), &[object.into()]);
+        self.branch_to(done);
+    }
+
     /// `@sisu_rc.drop.string`: frees the block, whose size is the header's plus the capacity.
     fn define_string_drop(&self, function: FunctionValue<'ctx>) {
         self.builder
@@ -731,20 +812,20 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.builder.build_return(None).expect(POSITIONED);
     }
 
-    /// `@sisu_rc.trim.string(value)`: returns the string as it is when `trim_keeps` says so.
-    /// Otherwise it returns a string in a new block of exactly its length, with the bytes copied.
-    /// The call consumes the value: the old block loses its reference, and is freed when that was
-    /// its last.
+    /// `@sisu_rc.trim.string(value)`: returns the string as it is when its block is static or
+    /// `trim_keeps` says so. Otherwise it returns a string in a new block of exactly its length,
+    /// with the bytes copied. The call consumes the value: the old block loses its reference, and
+    /// is freed when that was its last.
     fn define_string_trim(&self, function: FunctionValue<'ctx>) {
         self.builder
             .position_at_end(self.context.append_basic_block(function, "entry"));
         let old = self.joined_params(function, 0, &[Type::STRING])[0];
-        let cap = self.string_cap(self.value_block(old));
+        let block = self.value_block(old);
+        let done = self.context.append_basic_block(function, "keep");
+        self.branch_if_static_string(block, done);
+        let cap = self.string_cap(block);
         let keep = self.trim_keeps(self.value_len(old), cap, std::num::NonZeroU64::MIN);
-        let (done, copying) = (
-            self.context.append_basic_block(function, "keep"),
-            self.context.append_basic_block(function, "copy"),
-        );
+        let copying = self.context.append_basic_block(function, "copy");
         self.branch_on(keep, done, copying);
         self.builder.position_at_end(done);
         self.builder.build_return(Some(&old)).expect(POSITIONED);

@@ -535,13 +535,18 @@ after it checks that this many elements fit.
 
 A string is one counted block with a header of three `i64`s: the count, the
 length and the capacity, then the UTF-8 bytes. A string value is three words
-too, as an array value is: the block, the first byte and the length. A literal is a private global
-that holds a reference of its own, so it is never freed, and each use of it
-adds one more. `+` appends in place when the left operand's count is 1,
-growing the block through `sisu_realloc`, and copies otherwise, so a literal
-is never reused in place: its count never drops to 1 at `+`. An `Append` reads its place, evaluates the text, then checks
-the count last, so it appends in place only when nothing else holds the string
-or an array on its path. `chars()` and `bytes()` build a new array from the
+too, as an array value is: the block, the first byte and the length. A literal
+is a read-only private global, deduplicated within each LLVM module. Its count
+is the immortal sentinel `i64::MIN`, so `CopyStr` writes no count.
+`sisu_rc.retain.string`, `sisu_rc.release.string`, and array fill sharing skip
+negative counts. With `--rc-checks`, they compare for exact `i64::MIN`, so a
+corrupted negative count faults. `sisu_rc.trim.string` skips read-only blocks
+and leaves the count check to `sisu_rc.release.string` on its copy path. `+` appends in
+place when the left operand's count is 1, growing the block through
+`sisu_realloc`, and copies otherwise. A literal's count is `i64::MIN`, so it is
+never reused in place. An `Append` reads its place, evaluates the text, and
+checks the count last. It appends in place only when nothing else holds the
+string or an array on its path. `chars()` and `bytes()` build a new array from the
 string, and `string(cs)` encodes a `[char]` into a new block. An interpolation
 allocates one block sized for the most text each part can give, plus the width
 of each padded part, then writes the parts into it, padding each part in place. With `--rc-checks`, these helpers check each count before they
@@ -558,14 +563,16 @@ unit discards the names of values, such as `%call`. Only the IR text shows
 them, so `--emit ir` and `--emit ir-raw` keep them. A debug build of `sisu` verifies the module first; a release
 build does not. Runs the `mem2reg` pass, which turns stack slots into registers,
 or with `-O2` or `-O3` the `default<O2>` or `default<O3>` pipeline. Then it
-emits object code for the machine `sisu` runs on, x86-64 or ARM64. Three
+emits object code for the machine `sisu` runs on, x86-64 or ARM64. Four
 limits keep the build time linear in the size of a function. Without `-O`,
 codegen ends a block with a `br` after 256 statements. LLVM's fast instruction
 selector and register allocator slow down on a long block. Also without `-O`,
 `mem2reg` skips a function whose entry-block allocas times its blocks are more
 than 5,000,000: the function is `optnone`. The `==` helper of an array 8 or
 more layers deep is `noinline`. So `-O2` does not inline a deep chain of
-helpers into one loop nest.
+helpers into one loop nest. The fill helper (`sisu_rc.fill.[T]`) of an array of
+counted elements is `noinline`. This keeps `-O2` build time linear, at the cost
+of skipping allocation elision on short-lived counted fills.
 
 **Codegen units** (`codegen/units.rs`, [ADR 0045](adr/0045-codegen-units-split-by-default.md)).
 A large program splits into codegen units: one LLVM module each, which codegen,

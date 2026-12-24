@@ -71,6 +71,7 @@ O2_SHAPES = (
     "nested array ==",
     "string left",
     "string statements",
+    "string fills",
     "struct writes",
     "struct ==",
 )
@@ -192,6 +193,23 @@ def string_statements(k: int) -> str:
     return (
         'fn main(args: [string]) {\n    let t = "{args.len()}"\n    let mut out = ""\n'
         f"    out = out + t\n{lines}    print(out)\n}}\n"
+    )
+
+
+def string_fills(k: int) -> str:
+    """Return a program whose `main` builds `k` string array fills side by side."""
+    # Exercises `@sisu_rc.fill.[string]` and `@sisu_rc.drop.[string]` at -O0 and -O2.
+    # A runtime filler and count keep LLVM from folding each fill into a constant.
+    lines = "".join(f"    let a{tag(i)} = [s; n]\n    total += a{tag(i)}.len()\n" for i in range(k))
+    return (
+        "fn main(args: [string]) {\n"
+        "    let n = args.len() + 2\n"
+        '    let s = "{n}"\n'
+        "    let mut total = 0\n"
+        "    total += n + s.len()\n"
+        f"{lines}"
+        '    print("{total}")\n'
+        "}\n"
     )
 
 
@@ -859,6 +877,7 @@ SHAPES = {
     "optional wrap chain": (100, optional_wrap_chain),
     "local array chain": (24, local_array_chain),
     "open lets then closes": (250, open_lets_then_closes),
+    "string fills": (50, string_fills),
 }
 
 

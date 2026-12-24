@@ -2468,7 +2468,7 @@ fn field_read_retains_before_releasing_base() {
 /// The object whose count `text`, an instruction `<op> i64 <count>, ...`, uses: the pointer
 /// `<count>` is loaded from in `lines`.
 fn count_owner<'a>(lines: &[&'a str], text: &str) -> Option<&'a str> {
-    let count = text.split_once(" i64 ")?.1.split(", ").next()?;
+    let count = i64_operand(text)?;
     let load = format!("{count} = load i64, ptr ");
     lines
         .iter()
@@ -2544,7 +2544,10 @@ fn rc_checks_should_guard_retain_release_drop_and_exit() {
     assert_count_checked(drop, 1, &|t| {
         t.starts_with("add i64 ") && t.ends_with(", -1")
     });
-    let fill = function_body(&ir, "@sisu.fill(");
+    let fill = function_body(
+        &ir,
+        "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[[i64]]\"(",
+    );
     // The loop's counter steps with `add nuw`; the count gains its extra references with `add`.
     assert_count_checked(fill, 0, &|t| t.starts_with("add i64 "));
     let unique = function_body(&ir, "define internal void @\"sisu_rc.unique.[i64]\"(ptr");
@@ -2978,7 +2981,7 @@ fn fast_path_should_skip_the_base_count() {
 /// the string `eq` helper and retains nothing. A retained global is never freed, so neither
 /// Valgrind nor `--rc-checks` would see the extra count; only the IR shows it.
 #[test]
-fn string_pattern_borrows_its_literal() {
+fn string_pattern_should_borrow_its_literal() {
     let context = Context::create();
     let ir = compiled(
         &context,
@@ -2991,7 +2994,7 @@ fn string_pattern_borrows_its_literal() {
         body.contains("@sisu_rc.eq.string("),
         "no string comparison in\n{body}"
     );
-    assert!(!body.contains("@sisu_rc.retain("), "a retain in\n{body}");
+    assert!(!body.contains("@sisu_rc.retain"), "a retain in\n{body}");
 }
 
 /// The runtime's print functions touch only memory the module cannot reach (their buffer,
@@ -4653,9 +4656,8 @@ fn partition_should_make_its_array_unique_once() {
     assert!(bounds <= 2, "{bounds} bounds checks in\n{partition}");
 }
 
-/// A string literal at a trim point is not trimmed: its value covers its block, so its trim never
-/// copies. The global of the literal is writable. So `-O2` cannot fold the size test of a trim,
-/// and a table of literals would keep one call each.
+/// A string literal at a trim point skips `trim` in mir lowering. Its block is static and never
+/// copies, so a table of literals emits no `@sisu_rc.trim.string` call.
 #[test]
 fn a_table_of_string_literals_should_call_no_trim_at_o2() {
     let context = Context::create();
@@ -5086,7 +5088,8 @@ fn a_bool_fill_should_be_a_memset_at_o2() {
 
 /// `compare`'s `repeats`: pair removal borrows both elements that the inner loop compares, so
 /// at `-O2` the function retains nothing. Before it, each comparison retained both. `-O2`
-/// inlines `@sisu_rc.retain`, so the test also rejects its inlined blocks (`sisu_rc.retain.exit`).
+/// inlines `@sisu_rc.retain.string`, so the test also rejects its inlined blocks
+/// (`sisu_rc.retain.string.exit`).
 #[test]
 fn element_comparison_in_a_loop_should_retain_nothing() {
     let context = Context::create();
@@ -8371,6 +8374,475 @@ fn main() {
             "[i64] trim (unchanged): expected `{label}` in\n{sized_ir}"
         );
     }
+}
+
+/// The first `i64` SSA operand of an instruction `<op> i64 <val>, ...`.
+fn i64_operand(text: &str) -> Option<&str> {
+    text.split_once(" i64 ")?.1.split(", ").next()
+}
+
+/// Finds `br i1 <cond>, label %<true_lbl>, label %<false_lbl>` in `lines`.
+fn cond_branch<'a>(lines: &[&'a str], cond: &str) -> Option<(usize, &'a str, &'a str)> {
+    let prefix = format!("br i1 {cond}, ");
+    let index = lines.iter().position(|line| line.starts_with(&prefix))?;
+    let [true_lbl, false_lbl] = branch_targets(&lines[index..=index], cond);
+    Some((index, true_lbl, false_lbl))
+}
+
+/// The label of the basic block that contains line `index` in `body`.
+fn block_of(body: &str, index: usize) -> Option<&str> {
+    body.lines()
+        .take(index)
+        .filter_map(|line| {
+            if line.starts_with(' ') || line.is_empty() {
+                return None;
+            }
+            let (label, _) = line.split_once(':')?;
+            (!label.contains(' ')).then_some(label)
+        })
+        .last()
+}
+
+/// Asserts that `cmp` at `cmp_at` branches to `skip_label` when true and to `"heap"` when false,
+/// and that `next_at` sits in `"heap"` after the branch.
+fn assert_static_branch(
+    body: &str,
+    lines: &[&str],
+    cmp_at: usize,
+    cmp: &str,
+    skip_label: &str,
+    next_at: usize,
+) {
+    let (br_at, true_lbl, false_lbl) =
+        cond_branch(lines, cmp).unwrap_or_else(|| panic!("no branch on {cmp} in\n{body}"));
+    assert_eq!(
+        true_lbl, skip_label,
+        "static branch should skip to {skip_label} on true in\n{body}"
+    );
+    assert_eq!(
+        false_lbl, "heap",
+        "static branch should continue to heap on false in\n{body}"
+    );
+    assert!(
+        cmp_at < br_at && br_at < next_at,
+        "static check and branch should precede heap step in\n{body}"
+    );
+    assert_eq!(
+        block_of(body, next_at),
+        Some("heap"),
+        "heap step should live in the heap block in\n{body}"
+    );
+}
+
+/// Asserts that `@sisu_rc.trim.string` guards its block count with `cmp_prefix` and `cmp_suffix`
+/// and branches to `keep` on true and `heap` (containing the `cap` load) on false.
+fn assert_string_trim_static_guard(ir: &str, cmp_prefix: &str, cmp_suffix: &str) {
+    let body = function_body(
+        ir,
+        "define internal { ptr, ptr, i64 } @sisu_rc.trim.string(",
+    );
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    let (_, cap_ptr, cap_gep) = instruction(&lines, &|t| {
+        t.starts_with("getelementptr ") && t.ends_with(", i32 0, i32 2")
+    })
+    .unwrap_or_else(|| panic!("no cap GEP in trim.string\n{body}"));
+    let block = cap_gep
+        .split_once(", ptr ")
+        .and_then(|(_, rest)| rest.split(", ").next())
+        .unwrap_or_else(|| panic!("no base block in {cap_gep:?}\n{body}"));
+    let cap_load_prefix = format!("load i64, ptr {cap_ptr}");
+    let (cap_at, _, _) = instruction(&lines, &|t| t.starts_with(cap_load_prefix.as_str()))
+        .unwrap_or_else(|| panic!("no cap load in trim.string\n{body}"));
+    let (check_at, cmp, _) = instruction(&lines, &|t| {
+        t.starts_with(cmp_prefix)
+            && t.ends_with(cmp_suffix)
+            && count_owner(&lines, t) == Some(block)
+    })
+    .unwrap_or_else(|| panic!("no static count check on {block} in trim.string\n{body}"));
+    assert_static_branch(body, &lines, check_at, cmp, "keep", cap_at);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "checks retain, release, fill, and trim isolation on one compiled program"
+)]
+fn string_rc_helpers_should_isolate_static_checks_from_other_types() {
+    let context = Context::create();
+    // Retain and release a boxed struct, `[i64]`, and dynamic string, plus fills and string trim.
+    let src = "\
+struct Node {
+    next: Node?
+}
+struct Holder {
+    text: string
+}
+fn fill(s: string, n: i64) -> [string] {
+    [s; n]
+}
+fn fill_ints(xs: [i64], n: i64) -> [[i64]] {
+    [xs; n]
+}
+fn main() {
+    let node = Node(next: Some(Node(next: None)))
+    let copy_node = node
+    let xs = [1, 2]
+    let ys = xs
+    let int_rows = fill_ints(xs, 2)
+    let s = \"a\" + \"b\"
+    let t = s
+    let held = Holder(text: s[..1])
+    let filled = fill(s, 2)
+    print(xs.len() + ys.len() + int_rows.len() + filled.len())
+    print(t)
+    print(held.text)
+    print(node.next != None && copy_node.next != None)
+}
+";
+    let ir = compiled(&context, src).print_to_string().to_string();
+    for header in [
+        "define internal void @sisu_rc.retain(ptr",
+        "define internal void @\"sisu_rc.release.[i64]\"(ptr",
+    ] {
+        let body = function_body(&ir, header);
+        assert!(
+            !body.contains("icmp slt i64"),
+            "{header} should not check for negative counts in\n{body}"
+        );
+        assert!(
+            !body.contains("-9223372036854775808"),
+            "{header} should not check for the static sentinel in\n{body}"
+        );
+    }
+
+    let fill_ints = function_body(
+        &ir,
+        "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[[i64]]\"(",
+    );
+    let (share, _) = fill_ints
+        .split_once("fill.share:")
+        .and_then(|(_, rest)| rest.split_once("fill.done:"))
+        .unwrap_or_else(|| panic!("no fill.share block in\n{fill_ints}"));
+    assert!(
+        !share.contains("icmp slt i64"),
+        "non-string fill.share should not check for negative counts in\n{fill_ints}"
+    );
+    assert!(
+        !share.contains("-9223372036854775808"),
+        "non-string fill.share should not check for the static sentinel in\n{fill_ints}"
+    );
+    assert!(
+        !share.contains("heap:"),
+        "non-string fill.share should not branch on a static string in\n{fill_ints}"
+    );
+
+    for (header, skip_label, suffix) in [
+        (
+            "define internal void @sisu_rc.retain.string(ptr",
+            "done",
+            Some(", 1"),
+        ),
+        (
+            "define internal void @sisu_rc.release.string(ptr",
+            "done",
+            Some(", -1"),
+        ),
+        (
+            "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[string]\"(",
+            "fill.done",
+            None,
+        ),
+    ] {
+        let step = |t: &str| t.starts_with("add i64 ") && suffix.is_none_or(|end| t.ends_with(end));
+        let body = function_body(&ir, header);
+        let lines: Vec<&str> = body.lines().map(str::trim).collect();
+        let (add_at, _, add_text) = instruction(&lines, &step)
+            .unwrap_or_else(|| panic!("no count add in {header}\n{body}"));
+        let count_val = i64_operand(add_text)
+            .unwrap_or_else(|| panic!("{add_text:?} should have an i64 operand in\n{body}"));
+        assert!(
+            count_owner(&lines, add_text).is_some(),
+            "{add_text:?} should use a loaded count in\n{body}"
+        );
+        let (slt_at, cmp, _) = instruction(&lines, &|t| {
+            t.starts_with("icmp slt i64 ")
+                && t.ends_with(", 0")
+                && i64_operand(t) == Some(count_val)
+        })
+        .unwrap_or_else(|| {
+            panic!("no static sign check reusing loaded count {count_val} in {header}\n{body}")
+        });
+        assert_static_branch(body, &lines, slt_at, cmp, skip_label, add_at);
+    }
+
+    assert_string_trim_static_guard(&ir, "icmp slt i64 ", ", 0");
+}
+
+#[test]
+fn rc_checks_should_guard_string_retain_release_and_fill_after_static_check() {
+    let context = Context::create();
+    let src = "\
+struct Holder {
+    text: string
+}
+fn fill(s: string, n: i64) -> [string] {
+    [s; n]
+}
+fn main() {
+    let s = \"a\" + \"b\"
+    let t = s
+    let held = Holder(text: s[..1])
+    let filled = fill(s, 2)
+    print(filled.len())
+    print(t)
+    print(held.text)
+}
+";
+    let ir = compiled_with(&context, src, true)
+        .print_to_string()
+        .to_string();
+    for (header, skip_label, kind, suffix) in [
+        (
+            "define internal void @sisu_rc.retain.string(ptr",
+            "done",
+            0,
+            Some(", 1"),
+        ),
+        (
+            "define internal void @sisu_rc.release.string(ptr",
+            "done",
+            1,
+            Some(", -1"),
+        ),
+        (
+            "define internal { ptr, ptr, i64 } @\"sisu_rc.fill.[string]\"(",
+            "fill.done",
+            0,
+            None,
+        ),
+    ] {
+        let step = |t: &str| t.starts_with("add i64 ") && suffix.is_none_or(|end| t.ends_with(end));
+        let body = function_body(&ir, header);
+        assert_count_checked(body, kind, &step);
+        let lines: Vec<&str> = body.lines().map(str::trim).collect();
+        let (_, _, step_text) = instruction(&lines, &step)
+            .unwrap_or_else(|| panic!("no count step in {header}\n{body}"));
+        let count_val = i64_operand(step_text)
+            .unwrap_or_else(|| panic!("{step_text:?} should have an i64 operand in\n{body}"));
+        assert!(
+            count_owner(&lines, step_text).is_some(),
+            "{step_text:?} should use a loaded count in\n{body}"
+        );
+        let (eq_at, cmp, _) = instruction(&lines, &|t| {
+            t.starts_with("icmp eq i64 ")
+                && t.ends_with(", -9223372036854775808")
+                && i64_operand(t) == Some(count_val)
+        })
+        .unwrap_or_else(|| {
+            panic!("no static sentinel check reusing loaded count {count_val} in {header}\n{body}")
+        });
+        let (slt_at, _, _) = instruction(&lines, &|t| {
+            t.starts_with("icmp slt i64 ")
+                && t.ends_with(", 1")
+                && i64_operand(t) == Some(count_val)
+        })
+        .unwrap_or_else(|| {
+            panic!("no RC fault check reusing loaded count {count_val} in {header}\n{body}")
+        });
+        assert_static_branch(body, &lines, eq_at, cmp, skip_label, slt_at);
+    }
+
+    assert_string_trim_static_guard(&ir, "icmp eq i64 ", ", -9223372036854775808");
+}
+
+#[test]
+fn string_literals_should_emit_deduplicated_static_rodata_globals() {
+    let context = Context::create();
+    // Moving `a`, `b`, and `c` into the array forces `Rvalue::CopyStr` for each literal.
+    let src = "\
+fn words() -> [string] {
+    let a = \"hello\"
+    let b = \"hello\"
+    let c = \"world\"
+    [a, b, c]
+}
+fn main() { print(words().len()) }
+";
+    let ir = compiled(&context, src).print_to_string().to_string();
+    let globals: Vec<&str> = ir.lines().filter(|line| line.starts_with("@str")).collect();
+    let hello: Vec<&&str> = globals
+        .iter()
+        .filter(|line| line.contains(r#"c"hello""#))
+        .collect();
+    assert_eq!(hello.len(), 1, "expected one global for \"hello\" in\n{ir}");
+    assert!(
+        hello[0].contains(
+            r#"private unnamed_addr constant { i64, i64, i64, [5 x i8] } { i64 -9223372036854775808, i64 5, i64 5, [5 x i8] c"hello" }"#,
+        ),
+        "unexpected global for \"hello\": {}",
+        hello[0]
+    );
+    let world: Vec<&&str> = globals
+        .iter()
+        .filter(|line| line.contains(r#"c"world""#))
+        .collect();
+    assert_eq!(world.len(), 1, "expected one global for \"world\" in\n{ir}");
+    assert!(
+        world[0].contains("private unnamed_addr constant")
+            && world[0].contains("i64 -9223372036854775808"),
+        "unexpected global for \"world\": {}",
+        world[0]
+    );
+
+    let words = function_body(&ir, "@sisu.words(");
+    assert!(
+        !words.contains("@sisu_rc.retain"),
+        "@sisu.words should not retain static string literals:\n{words}"
+    );
+}
+
+/// Dropping a string literal at `-O2` folds the read-only count check away and emits no load or
+/// `@sisu_free`. When two distinct literals merge in a `select` before drop, LLVM 23
+/// `InstCombine`'s `hasOneUse` limit still leaves a load and a dead `@sisu_free`.
+#[test]
+fn dropping_a_string_literal_should_elide_load_and_free_at_o2() {
+    let context = Context::create();
+    // `k` keeps `@sisu.pick` alive while `-O2` folds the static count of each branch literal.
+    let src = "\
+fn pick(k: i64) -> i64 {
+    let s = \"constant\"
+    let n = if k > 0 {
+        let t = s
+        t.len()
+    } else {
+        let u = \"other\"
+        u.len()
+    }
+    n + k
+}
+fn main() { print(pick((read_line() ?? \"\").len())) }
+";
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "pick");
+    });
+    let ir = module.print_to_string().to_string();
+    let pick = function_body(&ir, "@sisu.pick(");
+    assert!(
+        !pick.contains("@sisu_rc."),
+        "@sisu.pick should not call any RC helper at -O2:\n{pick}"
+    );
+    assert!(
+        !pick.contains("@sisu_free"),
+        "@sisu.pick should not call @sisu_free at -O2:\n{pick}"
+    );
+    assert!(
+        !pick.contains("load i64"),
+        "@sisu.pick should not load any i64 count at -O2:\n{pick}"
+    );
+}
+
+/// The fill helper of an array of counted elements carries `noinline`, so `-O2` keeps its loop out
+/// of functions with several fills. An uncounted fill stays inline, and array drops omit
+/// `noinline`.
+#[test]
+fn counted_array_fill_should_stay_noinline_at_o2() {
+    const HELPER: &str = "@\"sisu_rc.fill.[string]\"";
+    let context = Context::create();
+    // Runtime `n` keeps each fill live while literals skip `trim` so jump threading keeps exact
+    // call counts; `nums` exercises an uncounted array fill.
+    let src = "\
+fn fills(n: i64) -> i64 {
+    let a = [\"a\"; n]
+    let b = [\"b\"; n]
+    let c = [\"c\"; n]
+    let nums = [1; n]
+    a.len() + b.len() + c.len() + nums.len()
+}
+fn main(args: [string]) {
+    print(fills(args.len() + 2))
+}
+";
+    let noinline = Attribute::get_named_enum_kind_id("noinline");
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "fills");
+        assert!(
+            module.get_function("sisu_rc.fill.[i64]").is_none(),
+            "uncounted array fill should stay inline"
+        );
+        for (symbol, expected) in [
+            ("sisu_rc.fill.[string]", true),
+            ("sisu_rc.drop.[string]", false),
+            ("sisu_rc.drop.[i64]", false),
+        ] {
+            let function = module
+                .get_function(symbol)
+                .unwrap_or_else(|| panic!("{symbol} is not in the module"));
+            assert_eq!(
+                function
+                    .get_enum_attribute(AttributeLoc::Function, noinline)
+                    .is_some(),
+                expected,
+                "noinline on {symbol}"
+            );
+        }
+    });
+    let ir = module.print_to_string().to_string();
+    let fills = function_body(&ir, "@sisu.fills(");
+    let calls = fills
+        .lines()
+        .filter(|line| line.contains("call ") && line.contains(&format!("{HELPER}(")))
+        .count();
+    assert_eq!(calls, 3, "calls of {HELPER} in\n{fills}");
+    let mut headers = ir
+        .lines()
+        .filter(|line| line.starts_with("define ") && line.contains(&format!("{HELPER}(")));
+    let header = headers
+        .next()
+        .unwrap_or_else(|| panic!("{HELPER} is not defined in\n{ir}"));
+    assert!(
+        headers.next().is_none(),
+        "{HELPER} is defined twice in\n{ir}"
+    );
+    let (_, group) = header
+        .trim_end_matches(" {")
+        .rsplit_once(" #")
+        .unwrap_or_else(|| panic!("{HELPER} has no attribute group in\n{ir}"));
+    let attributes = ir
+        .lines()
+        .find(|line| line.starts_with(&format!("attributes #{group} =")))
+        .unwrap_or_else(|| panic!("no attributes #{group} in\n{ir}"));
+    assert!(attributes.contains("noinline"), "{HELPER}: {attributes}");
+}
+
+/// Runtime `n` keeps the loop live while `xs` never leaves `total`.
+#[test]
+fn short_lived_counted_array_literal_should_elide_allocations_at_o2() {
+    let context = Context::create();
+    let src = "\
+fn total(k: i64) -> i64 {
+    let xs = [[k, 2], [3]]
+    xs[0][0] + xs.len()
+}
+fn sum(n: i64) -> i64 {
+    let mut s = 0
+    for k in 0..n {
+        s += total(k)
+    }
+    s
+}
+fn main(args: [string]) {
+    print(sum(args.len()))
+}
+";
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "sum");
+        let ir = module.print_to_string().to_string();
+        let total = function_body(&ir, "@sisu.total(");
+        assert_eq!(total.matches("@sisu_alloc(").count(), 3, "{total}");
+    });
+    let ir = module.print_to_string().to_string();
+    let sum = function_body(&ir, "@sisu.sum(");
+    assert_eq!(sum.matches("@sisu_alloc(").count(), 0, "{sum}");
 }
 
 /// GIVEN a three-variant enum `Color` and an `Option`-shaped enum `MaybeColor` wrapping `Color`

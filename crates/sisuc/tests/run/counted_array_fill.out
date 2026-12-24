@@ -1,0 +1,17 @@
+["heap", "heap", "heap"]
+0
+["some", "some", "some"]
+[None, None, None]
+3
+true
+3
+true
+Pair(first: "a1", second: "lit")
+0
+Text(msg: "msg")
+0
+Empty
+["r0", "r1"]
+0
+Wide(s0: "w0", s1: "1", s2: "2", s3: "3", s4: "4", s5: "5", s6: "6", s7: "7", s8: "8", s9: "9", s10: "w10")
+0

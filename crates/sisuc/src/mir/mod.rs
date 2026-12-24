@@ -309,7 +309,7 @@ pub(crate) enum Rvalue {
     Use(Operand),
     /// Adds a reference to the block the place holds.
     Copy(Place),
-    /// A string literal's global, with a reference added.
+    /// An owned value backed by a read-only string literal global, with no count write.
     CopyStr(Arc<str>),
     /// A read of a place in place, with no count: a `match` binding's, or a copy that pair
     /// removal turned into one.

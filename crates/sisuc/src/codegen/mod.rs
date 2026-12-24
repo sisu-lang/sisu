@@ -26,6 +26,7 @@ pub(crate) use string::LEN_WORDS;
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
@@ -171,6 +172,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             unit,
             any_tables: RefCell::new(FxHashMap::default()),
             pending_tables: RefCell::new(Vec::new()),
+            string_globals: RefCell::new(FxHashMap::default()),
             helpers: RefCell::new(FxHashMap::default()),
             pending: RefCell::new(Vec::new()),
             written: RefCell::new(Written::default()),
@@ -416,7 +418,7 @@ struct Codegen<'ctx, 'src> {
     panic_message: FunctionValue<'ctx>,
     alloc: FunctionValue<'ctx>,
     free: FunctionValue<'ctx>,
-    /// `@sisu_rc.retain`, which every counted type shares.
+    /// `@sisu_rc.retain`, shared by every counted object type except `string`.
     rc_retain: FunctionValue<'ctx>,
     /// `sisu_rc_fault(kind)`, declared only with the RC checks: `Some` turns them on.
     rc_fault: Option<FunctionValue<'ctx>>,
@@ -453,6 +455,9 @@ struct Codegen<'ctx, 'src> {
     /// The places in `program.any_tables` of the tables of a split build that are declared and not
     /// yet defined; `define_any_tables` empties it.
     pending_tables: RefCell<Vec<usize>>,
+    /// Static string literal globals emitted in this LLVM module, keyed by text. `codegen::string`
+    /// owns this intra-module deduplication cache, whose lifetime matches the LLVM `Module`.
+    string_globals: RefCell<FxHashMap<Arc<str>, PointerValue<'ctx>>>,
     /// The helpers declared so far, by kind and counted type; see `rc::helper`.
     helpers: RefCell<FxHashMap<(Helper, Type), FunctionValue<'ctx>>>,
     /// The helpers declared but not yet defined; `define_helpers` empties it.
@@ -1080,7 +1085,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.retain(value, ty);
                 value
             }
-            Rvalue::CopyStr(text) => self.string_lit(text),
+            Rvalue::CopyStr(text) => self.string_const(text),
             Rvalue::Borrow(place) => self.read(place, true).0,
             Rvalue::Unwrap(op) => {
                 let (value, ty) = self.operand(op);

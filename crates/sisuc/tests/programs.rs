@@ -363,6 +363,8 @@ allocation_counts! {
     // The same edge for a string: 100 of 400 bytes is a quarter, and is copied. Each round makes
     // the array of chars, the block of the string, and the copy.
     (slice_trim_string_quarter, "100\n", "0\n", 3000),
+    // A slice of a static string literal stays in its read-only block with no allocation.
+    (slice_trim_string_literal, "4\n", "0\n", 0),
 }
 
 /// Checks that `program` and its `reference` make the same number of extra allocations under
@@ -1363,6 +1365,10 @@ panic_cases! {
     length_negative => (
         "fn main() {\n    let n = -1\n    let xs = [0; n]\n    print(xs.len())\n}\n",
         "3:18: array length is negative",
+    ),
+    counted_length_negative => (
+        "fn main() {\n    let n = -1\n    let xs = [\"x\"; n]\n    print(xs.len())\n}\n",
+        "3:20: array length is negative",
     ),
     // 24 + 9_223_372_036_854_775_783 bytes is exactly `i64::MAX`, above the largest
     // size that rounds up to the alignment of 8 within it.
