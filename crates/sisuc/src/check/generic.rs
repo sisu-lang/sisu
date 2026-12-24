@@ -3366,8 +3366,7 @@ impl Checker<'_> {
                 sig.params[i].expect("an argument with no parameter type should be checked");
             let guided_arg = guided_with.as_ref().and_then(|(with, allow_opt)| {
                 let ty = param.subst(with);
-                let ty = self.table.default_open(self.table.resolve(ty));
-                (!ty.holds_hole() && !ty.holds_infer()).then_some((arg.value.span, ty, *allow_opt))
+                (!ty.holds_hole()).then_some((arg.value.span, ty, *allow_opt))
             });
             // A method call that waits for its context to pick a method, at a bare parameter that
             // nothing decides: the call cannot infer that parameter, as on `main`. In a member or
@@ -5393,18 +5392,6 @@ impl Checker<'_> {
                     return None;
                 }
                 if !carried_only {
-                    if !*safe
-                        && types.is_empty()
-                        && (self.generic_variant(receiver, method).is_some()
-                            || (method.name == Symbol::SOME
-                                && (option_written(receiver) == Some(false)
-                                    || matches!(receiver.kind, K::Name(n) if self.names_option(n)))))
-                    {
-                        return (args
-                            .iter()
-                            .all(|arg| self.takes_member_mode(&arg.value, false).is_some()))
-                        .then_some(Expectation::Member);
-                    }
                     if args.is_empty() && !self.sibling_waits(e) {
                         return Some(Expectation::None);
                     }

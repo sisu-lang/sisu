@@ -5291,3 +5291,321 @@ fn open_required_containers_should_keep_pick_guide_in_branches_match_and_coalesc
         .collect();
     assert_pick_clean_rows(&built);
 }
+
+#[test]
+fn generic_interface_conformances_should_pick_by_context() {
+    with_prelude();
+    let conv_bound = "\
+interface Conv<T> {
+    fn conv(self) -> T
+}
+fn id<T>(x: T) -> T { x }
+fn use_conv<U: Conv<string> & Conv<i64>>(u: U) -> bool {
+    id(u.conv()) == \"a\"
+}
+fn main() {}
+";
+    let conv_concrete = "\
+interface Conv<T> {
+    fn conv(self) -> T
+}
+struct S {}
+extend S: Conv<string> {
+    fn conv(self) -> string { \"a\" }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64 { 1 }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let s = S()
+    print(id(s.conv()) == \"a\")
+}
+";
+    let rows: Vec<(&str, String, &str)> = vec![
+        (
+            "bounded generic interface param with no extend blocks",
+            conv_bound.to_string(),
+            "(call Conv<string>.conv",
+        ),
+        (
+            "concrete struct with two generic interface conformances",
+            conv_concrete.to_string(),
+            "(call S.Conv<string>.conv",
+        ),
+    ];
+    assert_pick_clean_rows(&rows);
+}
+
+#[test]
+fn three_interface_and_bounded_ambiguity_should_pick_by_context() {
+    with_prelude();
+    let three_decls = "\
+interface Label {
+    fn name(self) -> string
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn none<T>(self) -> [T]
+}
+interface Tag {
+    fn name(self) -> bool
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { \"a\" }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+extend S: Tag {
+    fn name(self) -> bool { true }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn f_str(x: string) -> string { x }
+";
+    let rows: Vec<(&str, String, &str)> = vec![
+        (
+            "concrete struct with three ambiguous interfaces",
+            format!(
+                "{three_decls}fn main() {{\n    let s = S()\n    let _ = [id(s.name()), \"a\"]\n}}\n"
+            ),
+            "(call S.Label.name",
+        ),
+        (
+            "bounded param with three ambiguous interfaces",
+            format!(
+                "{three_decls}fn use_three<U: Label & Code & Tag>(u: U) -> bool {{\n    id(u.name()) == \"a\"\n}}\nfn main() {{}}\n"
+            ),
+            "(call Label.name",
+        ),
+        (
+            "bounded param direct sibling call",
+            format!(
+                "{three_decls}fn use_pick<U: Label & Code>(u: U) -> string {{\n    pick(u.name(), \"a\")\n}}\nfn main() {{}}\n"
+            ),
+            "(call Label.name",
+        ),
+        (
+            "bounded param late sibling call ordered after concrete call",
+            format!(
+                "{three_decls}fn use_pick_late<U: Label & Code>(u: U) -> string {{\n    pick(u.name(), f_str(u.name()))\n}}\nfn main() {{}}\n"
+            ),
+            "(call Label.name",
+        ),
+        (
+            "bounded param optional-returning generic method in equality",
+            format!(
+                "{three_decls}fn use_none<U: Label & Code>(u: U) -> bool {{\n    id(u.none<i64>()) == Some(1)\n}}\nfn main() {{}}\n"
+            ),
+            "(call Label.none<i64>",
+        ),
+        (
+            "bounded param optional-returning generic method under required optional",
+            format!(
+                "{three_decls}fn use_none_req<U: Label & Code>(u: U) -> i64? {{\n    let b: i64? = id(u.none<i64>())\n    b\n}}\nfn main() {{}}\n"
+            ),
+            "(call Label.none<i64>",
+        ),
+    ];
+    assert_pick_clean_rows(&rows);
+}
+
+#[test]
+fn guided_call_bindings_should_fall_back_to_optional_payload_for_late_optional() {
+    with_prelude();
+    let src = format!(
+        "{PICK_FIX_ROUND_ONE_DECLS}fn opt_to_arr<T>(x: T?) -> [T] {{ [] }}\nfn main() {{\n    let s = S()\n    let o: [i64]? = None\n    let _ = [opt_to_arr(s.none<i64>()), o]\n}}\n"
+    );
+    assert_pick_clean_rows(&[(
+        "late optional call returning array guided by optional array sibling",
+        src,
+        "(call S.Label.none<i64>",
+    )]);
+}
+
+#[test]
+fn member_walk_control_edges_should_preserve_effects_and_pick_waiting() {
+    with_prelude();
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "if with jumping then branch settles local in condition before waiting else",
+            "let mut x = None\nlet _ = [if { x = Some(\"hi\"); true } { return } else { let n = x?.len(); print(n ?? 0); s.name() }, \"c\"]",
+            "(call S.Label.name",
+        ),
+        (
+            "if let with concrete then branch and waiting else branch",
+            "let _ = [if let Some(_) = Some(1) { \"a\" } else { s.name() }, \"b\"]",
+            "(call S.Label.name",
+        ),
+        (
+            "if let with waiting then branch and jumping else branch",
+            "let _ = [if let Some(_) = Some(1) { s.name() } else { return }, \"b\"]",
+            "(call S.Label.name",
+        ),
+        (
+            "if let with jumping then branch and waiting else branch",
+            "let _ = [if let Some(_) = Some(1) { return } else { s.name() }, \"b\"]",
+            "(call S.Label.name",
+        ),
+        (
+            "match with block arms where first arm is concrete and second waits",
+            "let _ = [match k { 0 => { \"a\" }; _ => { s.name() } }, \"b\"]",
+            "(call S.Label.name",
+        ),
+        (
+            "match with block arms where first arm jumps and second waits",
+            "let _ = [match k { 0 => { return }; _ => { s.name() } }, \"b\"]",
+            "(call S.Label.name",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body, call)| (row, pick_fix_round_one_program(body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+#[test]
+fn closed_early_member_should_override_conflicting_outer_pick_guide() {
+    with_prelude();
+    let body_line = pick_fix_round_one_program("").lines().count() - 1;
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "if with concrete string branch overrides conflicting int outer guide",
+            "let _ = [if c { \"a\" } else { s.name() }, 1]",
+            &[(Code::Mismatch, (body_line, 13))],
+        ),
+        (
+            "string plus with concrete left operand overrides conflicting int outer guide",
+            "let _ = [\"a\" + s.name(), 1]",
+            &[(Code::Mismatch, (body_line, 13))],
+        ),
+    ];
+    for &(row, body, expected) in rows {
+        codes_row(row, &pick_fix_round_one_program(body), expected);
+    }
+}
+
+#[test]
+fn unguided_generic_and_unit_pick_edges_should_report_expected_errors() {
+    with_prelude();
+    let body_line = pick_fix_round_one_program("").lines().count() - 1;
+    let rows: &[(&str, String, &[Wanted])] = &[
+        (
+            "array of two unguided id calls on ambiguous method reports E0050 on each id",
+            pick_fix_round_one_program("let _ = [id(s.name()), id(s.name())]"),
+            &[
+                (Code::CannotInfer, (body_line, 14)),
+                (Code::CannotInfer, (body_line, 28)),
+            ],
+        ),
+        (
+            "non-member id of non-ambiguous open generic method reports E0050 on id",
+            pick_fix_round_one_program("let r = Rh(); let _ = id(r.opt(None))"),
+            &[(Code::CannotInfer, (body_line, 27))],
+        ),
+        (
+            "bounded ambiguous method inside unguided id reports E0050 on id",
+            format!(
+                "{PICK_FIX_ROUND_ONE_DECLS}fn use_fail<U: Label & Code>(u: U) {{\n    let _ = id(u.name())\n}}\nfn main() {{}}\n"
+            ),
+            &[(
+                Code::CannotInfer,
+                (PICK_FIX_ROUND_ONE_DECLS.lines().count() + 2, 13),
+            )],
+        ),
+        (
+            "pick with failing if condition reports single unknown name error",
+            pick_fix_round_one_program("let _ = pick(if nope { s.name() } else { \"a\" }, \"b\")"),
+            &[(Code::BindingNotFound, (body_line, 21))],
+        ),
+        (
+            "unit early array element leaves waiting method ambiguous",
+            pick_fix_round_one_program("let _ = [print(1), s.name()]"),
+            &[(Code::Ambiguous, (body_line, 26))],
+        ),
+        (
+            "unit early array element leaves waiting id call unguided",
+            pick_fix_round_one_program("let _ = [print(1), id(s.name())]"),
+            &[(Code::CannotInfer, (body_line, 24))],
+        ),
+        (
+            "unit early if branch does not override string outer pick guide",
+            pick_fix_round_one_program("let _ = [if c { print(1) } else { s.name() }, \"a\"]"),
+            &[(Code::NoValue, (body_line, 21))],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        codes_row(row, src, expected);
+    }
+}
+
+#[test]
+fn operator_and_coalesce_pick_edges_should_report_expected_errors() {
+    with_prelude();
+    let body_line = pick_fix_round_one_program("").lines().count() - 1;
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "plus of two waiting calls under bool context leaves both ambiguous",
+            "let x: bool = s.name() + s.name()",
+            &[
+                (Code::Ambiguous, (body_line, 21)),
+                (Code::Ambiguous, (body_line, 32)),
+            ],
+        ),
+        (
+            "u8 required sum reports overflow on out-of-range left literal",
+            "let v: u8 = 300 + 1",
+            &[(Code::IntegerDoesNotFit, (body_line, 17))],
+        ),
+        (
+            "u8 required sum reports overflow on both out-of-range literals",
+            "let v: u8 = 300 + 400",
+            &[
+                (Code::IntegerDoesNotFit, (body_line, 17)),
+                (Code::IntegerDoesNotFit, (body_line, 23)),
+            ],
+        ),
+        (
+            "u8 required nested sum reports overflow on inner literal",
+            "let v: u8 = (1 + 300) + 1",
+            &[(Code::IntegerDoesNotFit, (body_line, 22))],
+        ),
+        (
+            "u8 required nested sum reports overflow on inner and outer literals",
+            "let v: u8 = (1 + 300) + 400",
+            &[
+                (Code::IntegerDoesNotFit, (body_line, 22)),
+                (Code::IntegerDoesNotFit, (body_line, 29)),
+            ],
+        ),
+        (
+            "double optional u8 coalesce reports overflow on u8 default",
+            "let n: u8?? = None; let x: u8? = n ?? 300",
+            &[(Code::IntegerDoesNotFit, (body_line, 43))],
+        ),
+        (
+            "single optional u8 coalesce under optional u8 reports overflow on default",
+            "let n1: u8? = None; let x: u8? = n1 ?? 300",
+            &[(Code::IntegerDoesNotFit, (body_line, 44))],
+        ),
+        (
+            "single optional u8 coalesce under string reports mismatch rather than u8 overflow",
+            "let n1: u8? = None; let x: string = n1 ?? 300",
+            &[(Code::Mismatch, (body_line, 41))],
+        ),
+        (
+            "double optional u8 coalesce under optional string blames lhs",
+            "let n2: u8?? = None; let x: string? = n2 ?? 1",
+            &[(Code::Mismatch, (body_line, 43))],
+        ),
+    ];
+    for &(row, body, expected) in rows {
+        codes_row(row, &pick_fix_round_one_program(body), expected);
+    }
+}

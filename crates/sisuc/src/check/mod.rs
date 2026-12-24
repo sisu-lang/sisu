@@ -1131,10 +1131,8 @@ impl TableState {
         self.open_let_span = mark.open_let_span;
         self.dropped_held = mark.dropped_held;
         self.pick_guide = mark.pick_guide;
-        while self.pick_join_log.len() > mark.pick_join_log {
-            if let Some(span) = self.pick_join_log.pop() {
-                self.pick_join_tys.remove(&span);
-            }
+        for span in self.pick_join_log.drain(mark.pick_join_log..).rev() {
+            self.pick_join_tys.remove(&span);
         }
     }
 }
@@ -2129,18 +2127,6 @@ impl Checker<'_> {
                 for requirement in &info.requirements {
                     self.ambiguous_methods.insert(requirement.name.name);
                 }
-            }
-        }
-        for (&(_, name), blocks) in &self.extension_methods {
-            let count = blocks
-                .iter()
-                .filter(|&&(idx, _)| {
-                    self.extensions[idx].interface.is_some() && !self.extensions[idx].duplicate
-                })
-                .take(2)
-                .count();
-            if count >= 2 {
-                self.ambiguous_methods.insert(name);
             }
         }
     }

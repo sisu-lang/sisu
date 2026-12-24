@@ -525,8 +525,7 @@ impl Checker<'_> {
         let raw = self.table.resolve(candidate);
         let closed = self.table.default_open(raw);
         self.rollback_candidate(mark);
-        let closed_opt = (!closed.holds_infer() && closed != Type::NEVER && closed != Type::UNIT)
-            .then_some(closed);
+        let closed_opt = (!closed.holds_infer() && closed != Type::UNIT).then_some(closed);
         Some((raw, closed_opt))
     }
 }
