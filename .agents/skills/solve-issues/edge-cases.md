@@ -45,11 +45,13 @@ When `make mutation-test` stops at once with more than 300 mutants:
 - A diff that only moves code can have no file that earns a run. Record that in the ledger and omit `--mutation-log` in step 7.5.
 - Use `MUTANTS_MAX=<n>` only when the user asks for all of them.
 
-When you expect many unit-test misses, start with `make mutation-test LOG=<log> ARGS=--pass1-only` (or `--pass1-only` on `scripts/mutants.sh`) to skip pass 2. When the log prints `mutation-test: pass 1 (unit tests) missed N` with `N > 25`:
+Start with `ARGS=--pass1-only` for a diff over about 100 mutants or many expected unit-test misses. Use `make mutation-test LOG=<log> ARGS=--pass1-only` or `--pass1-only` on `scripts/mutants.sh` to skip pass 2. When pass 1 misses 1 to 25 or times out, run `make mutation-test` without `--pass1-only`. When the log prints `mutation-test: pass 1 (unit tests) missed N` with `N > 25`:
 
 1. Stop the run.
 2. Read pass 1's misses from the `MISSED` lines above that line (`grep -a '^MISSED' <log>`).
-3. Add unit tests for the real misses, commit them, and run the mutation test again. Or run `scripts/mutants.sh --log <same log> <base> --file <a> ... -- -E <filter>` once. The last line of the new run is the summary for step 7.5.
+3. Add unit tests for the real misses, commit them, and run `make mutation-test` without `--pass1-only`. That runs pass 2 before step 7.5. Or run `scripts/mutants.sh --log <same log> <base> --file <a> ... -- -E <filter>` once. The last line of the new run is the summary for step 7.5.
+
+Before you commit a mutant-killing test, verify that it fails against its target mutant. Apply the mutant edit locally, run the targeted `cargo nextest` test, and restore the source byte for byte. `scripts/mutants.sh` refuses uncommitted `.rs` changes.
 
 ## Pull request body checks
 
