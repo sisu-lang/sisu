@@ -463,16 +463,39 @@ impl Checker<'_> {
             let cached = match &*member.value {
                 Ok(e) => {
                     let mut inner = e;
-                    while let ExprKind::Block(block) = &inner.kind
-                        && let Some(val) = block.value.as_deref()
-                    {
-                        inner = val;
+                    // `true` marks `Wrap` (optional); `false` marks `ArrayFill` (array).
+                    let mut wrappers: Vec<bool> = Vec::new();
+                    loop {
+                        if let ExprKind::Block(block) = &inner.kind
+                            && let Some(val) = block.value.as_deref()
+                        {
+                            inner = val;
+                        } else if let ExprKind::Dbg { operand, .. } = &inner.kind {
+                            inner = operand;
+                        } else if let ExprKind::Wrap(operand) = &inner.kind {
+                            wrappers.push(true);
+                            inner = operand;
+                        } else if let ExprKind::ArrayFill { value, .. } = &inner.kind {
+                            wrappers.push(false);
+                            inner = value;
+                        } else {
+                            break;
+                        }
                     }
                     self.table_state
                         .pick_join_tys
                         .get(&inner.span)
                         .copied()
-                        .map(|ty| Ok(tir::Expr::new(ExprKind::Unit, ty, inner.span)))
+                        .map(|mut ty| {
+                            for is_opt in wrappers.into_iter().rev() {
+                                ty = if is_opt {
+                                    Type::optional(ty)
+                                } else {
+                                    Type::array(ty)
+                                };
+                            }
+                            Ok(tir::Expr::new(ExprKind::Unit, ty, inner.span))
+                        })
                 }
                 Err(_) => None,
             };

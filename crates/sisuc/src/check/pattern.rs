@@ -291,49 +291,45 @@ impl Checker<'_> {
                     .collect()
             } else {
                 self.ranked(|c| {
-                    let waiting: Vec<bool> = (0..arms.len())
-                        .map(|i| c.arm_waits_for_pick(&form, &arms[i]))
-                        .collect();
-                    if !waiting.iter().any(|&w| w) {
-                        return (0..arms.len())
-                            .map(|i| check_arm(c, i, member_exp))
-                            .collect();
-                    }
                     let mut slots: Vec<Option<CheckedBlock>> =
                         (0..arms.len()).map(|_| None).collect();
                     let mut early_indices: Vec<usize> = Vec::new();
-                    for (i, &waits) in waiting.iter().enumerate() {
-                        if !waits {
+                    let mut waiting_indices: Vec<usize> = Vec::new();
+                    for i in 0..arms.len() {
+                        if c.arm_waits_for_pick(&form, &arms[i]) {
+                            waiting_indices.push(i);
+                        } else {
                             slots[i] = Some(check_arm(c, i, member_exp));
                             early_indices.push(i);
                         }
                     }
-                    let early = if early_indices.is_empty() {
-                        None
-                    } else {
-                        let mut exprs: Vec<Checked> = early_indices
-                            .iter()
-                            .map(|&i| {
-                                super::branch::block_to_expr(
-                                    slots[i].take().expect("an early arm should be checked"),
-                                    arm_value_span(&arms[i]),
-                                )
-                            })
-                            .collect();
-                        let early_spans: Vec<Span> = early_indices
-                            .iter()
-                            .map(|&i| arm_value_span(&arms[i]))
-                            .collect();
-                        let mut members = super::branch::whole_members(&mut exprs, &early_spans);
-                        let picked = c.pick_type_from_members(&mut members);
-                        for (&i, expr) in early_indices.iter().zip(exprs) {
-                            slots[i] = Some(super::branch::expr_to_block(expr));
-                        }
-                        picked
-                    };
-                    let effective = super::branch::effective_pick_guide(early, outer_guide);
-                    for (i, &waits) in waiting.iter().enumerate() {
-                        if waits {
+                    if !waiting_indices.is_empty() {
+                        let early = if early_indices.is_empty() {
+                            None
+                        } else {
+                            let mut exprs: Vec<Checked> = early_indices
+                                .iter()
+                                .map(|&i| {
+                                    super::branch::block_to_expr(
+                                        slots[i].take().expect("an early arm should be checked"),
+                                        arm_value_span(&arms[i]),
+                                    )
+                                })
+                                .collect();
+                            let early_spans: Vec<Span> = early_indices
+                                .iter()
+                                .map(|&i| arm_value_span(&arms[i]))
+                                .collect();
+                            let mut members =
+                                super::branch::whole_members(&mut exprs, &early_spans);
+                            let picked = c.pick_type_from_members(&mut members);
+                            for (&i, expr) in early_indices.iter().zip(exprs) {
+                                slots[i] = Some(super::branch::expr_to_block(expr));
+                            }
+                            picked
+                        };
+                        let effective = super::branch::effective_pick_guide(early, outer_guide);
+                        for i in waiting_indices {
                             let guide = effective.map(|(ty, allow)| (arm_key(&arms[i]), ty, allow));
                             slots[i] =
                                 Some(c.with_pick_guide(guide, |c| {

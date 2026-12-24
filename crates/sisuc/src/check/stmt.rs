@@ -1692,6 +1692,11 @@ impl Checker<'_> {
                 joined => Some(joined.map(|_| Type::UNIT)),
             }
         } else {
+            if frame.expected == Expectation::Member && !self.ambiguous_methods.is_empty() {
+                let mut members = whole_members(&mut values, &labels);
+                let raw = self.pick_type_from_members(&mut members).map(|(ty, _)| ty);
+                self.record_pick_join_ty(span, raw);
+            }
             // A body that failed has no tree to put the values back in: then the values join by
             // themselves, as the branches of a failed head do (see `join_blocks`).
             let binding = self.let_name(span);

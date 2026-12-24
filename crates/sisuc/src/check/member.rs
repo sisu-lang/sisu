@@ -1068,6 +1068,8 @@ impl Checker<'_> {
         let open = rets.contains(&None);
         let guide = expected
             .ty()
+            .map(|ty| self.table.pick_type(ty))
+            .filter(|ty| !ty.holds_infer())
             .map(|ty| (ty, false))
             .or_else(|| self.pick_guide(span));
         if let Some((want, allow_opt)) = guide.filter(|_| !open) {

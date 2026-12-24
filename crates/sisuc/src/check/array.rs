@@ -142,7 +142,7 @@ impl Checker<'_> {
             .pick_guide(span)
             .and_then(|(ty, allow)| expected_element(Some(ty)).map(|el| (el, allow)));
         let mut values: Vec<Checked> = if self.ambiguous_methods.is_empty()
-            || matches!(member, Expectation::Required(..))
+            || matches!(member, Expectation::Required(ty, _) if !ty.holds_infer())
         {
             elements
                 .iter()
@@ -150,51 +150,52 @@ impl Checker<'_> {
                 .collect()
         } else {
             self.ranked(|c| {
-                let waiting: Vec<bool> = elements.iter().map(|e| c.waits_for_pick(e)).collect();
-                if !waiting.iter().any(|&w| w) {
-                    return elements
-                        .iter()
-                        .map(|e| c.check_one_element(e, member, outer_target))
-                        .collect();
-                }
                 let mut slots: Vec<Option<Checked>> = (0..elements.len()).map(|_| None).collect();
                 let mut early_indices: Vec<usize> = Vec::new();
-                for (i, &waits) in waiting.iter().enumerate() {
-                    if !waits {
-                        slots[i] = Some(c.check_one_element(&elements[i], member, outer_target));
+                let mut waiting_indices: Vec<usize> = Vec::new();
+                for (i, e) in elements.iter().enumerate() {
+                    if c.waits_for_pick(e) {
+                        waiting_indices.push(i);
+                    } else {
+                        slots[i] = Some(c.check_one_element(e, member, outer_target));
                         early_indices.push(i);
                     }
                 }
-                let early = if early_indices.is_empty() {
-                    None
-                } else {
-                    let mut early_vals: Vec<Checked> = early_indices
-                        .iter()
-                        .map(|&i| slots[i].take().expect("an early element should be checked"))
-                        .collect();
-                    let early_spans: Vec<Span> =
-                        early_indices.iter().map(|&i| elements[i].span).collect();
-                    let mut members: Vec<JoinMember<'_>> = early_vals
-                        .iter_mut()
-                        .zip(&early_spans)
-                        .map(|(value, &label)| JoinMember {
-                            value,
-                            at: Place::Whole,
-                            label,
-                        })
-                        .collect();
-                    let picked = c.pick_type_from_members(&mut members);
-                    for (&i, val) in early_indices.iter().zip(early_vals) {
-                        slots[i] = Some(val);
-                    }
-                    picked
-                };
-                let effective = super::branch::effective_pick_guide(early, outer_guide);
-                for (i, &waits) in waiting.iter().enumerate() {
-                    if waits {
+                if !waiting_indices.is_empty() {
+                    let early = if early_indices.is_empty() {
+                        None
+                    } else {
+                        let mut early_vals: Vec<Checked> = early_indices
+                            .iter()
+                            .map(|&i| slots[i].take().expect("an early element should be checked"))
+                            .collect();
+                        let early_spans: Vec<Span> =
+                            early_indices.iter().map(|&i| elements[i].span).collect();
+                        let mut members: Vec<JoinMember<'_>> = early_vals
+                            .iter_mut()
+                            .zip(&early_spans)
+                            .map(|(value, &label)| JoinMember {
+                                value,
+                                at: Place::Whole,
+                                label,
+                            })
+                            .collect();
+                        let picked = c.pick_type_from_members(&mut members);
+                        for (&i, val) in early_indices.iter().zip(early_vals) {
+                            slots[i] = Some(val);
+                        }
+                        picked
+                    };
+                    let effective = super::branch::effective_pick_guide(early, outer_guide);
+                    let wait_exp = if matches!(member, Expectation::Required(..)) {
+                        member
+                    } else {
+                        Expectation::Member
+                    };
+                    for i in waiting_indices {
                         let guide = effective.map(|(ty, allow)| (elements[i].span, ty, allow));
                         slots[i] = Some(c.with_pick_guide(guide, |c| {
-                            c.check_one_element(&elements[i], Expectation::Member, outer_target)
+                            c.check_one_element(&elements[i], wait_exp, outer_target)
                         }));
                     }
                 }

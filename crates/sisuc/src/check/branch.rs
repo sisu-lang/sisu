@@ -52,7 +52,7 @@ pub(super) fn expr_to_block(expr: Checked) -> CheckedBlock {
 }
 
 /// Chooses the effective `(guide_type, allow_optional)` from an early member pick and an outer
-/// guide, falling back to `outer_guide` when `early` is absent, still open, or unpickable.
+/// guide. Falls back to `outer_guide` when `early` is absent, open, or unpickable.
 pub(super) fn effective_pick_guide(
     early: Option<(Type, Option<Type>)>,
     outer_guide: Option<(Type, bool)>,
@@ -96,7 +96,12 @@ impl Checker<'_> {
         expected: Expectation,
     ) -> Checked {
         let dropped = self.body.dropped == Some(span);
-        let (cond, _) = self.operand(cond, Expectation::Required(Type::BOOL, Origin::Condition));
+        let cond = if let Some((_, Ahead::Cond(checked))) = self.kept(cond.span, false) {
+            checked
+        } else {
+            self.operand(cond, Expectation::Required(Type::BOOL, Origin::Condition))
+                .0
+        };
         let (then, other, ty) = self.branches(
             span,
             (then_block, else_block),
@@ -277,53 +282,54 @@ impl Checker<'_> {
             return (first, other);
         }
         self.ranked(|c| {
-            let then_waits = c.block_waits_for_pick(then_block, bind_then);
-            let else_waits = c.block_waits_for_pick(else_block, |_| None);
-            match (then_waits, else_waits) {
-                (true, false) => {
-                    c.body.dropped = dropped.then_some(else_block.span);
-                    let other = c.block(else_block, member_exp);
-                    let mut expr = block_to_expr(other, value_span(else_block));
-                    let mut member = [JoinMember {
-                        value: &mut expr,
-                        at: Place::Whole,
-                        label: value_span(else_block),
-                    }];
-                    let early = c.pick_type_from_members(&mut member);
-                    let other = expr_to_block(expr);
-                    let guide = effective_pick_guide(early, outer_guide)
-                        .map(|(ty, allow)| (then_block.span, ty, allow));
-                    c.body.dropped = dropped.then_some(then_block.span);
-                    let first = c.with_pick_guide(guide, |c| then(c, Expectation::Member));
-                    (first, other)
-                }
-                (false, true) => {
-                    c.body.dropped = dropped.then_some(then_block.span);
-                    let first = then(c, member_exp);
-                    let mut expr = block_to_expr(first, value_span(then_block));
-                    let mut member = [JoinMember {
-                        value: &mut expr,
-                        at: Place::Whole,
-                        label: value_span(then_block),
-                    }];
-                    let early = c.pick_type_from_members(&mut member);
-                    let first = expr_to_block(expr);
-                    let guide = effective_pick_guide(early, outer_guide)
-                        .map(|(ty, allow)| (else_block.span, ty, allow));
-                    c.body.dropped = dropped.then_some(else_block.span);
-                    let other =
-                        c.with_pick_guide(guide, |c| c.block(else_block, Expectation::Member));
-                    (first, other)
-                }
-                _ => {
+            if c.block_waits_for_pick(then_block, bind_then) {
+                if c.block_waits_for_pick(else_block, |_| None) {
                     let then_guide = outer_guide.map(|(ty, allow)| (then_block.span, ty, allow));
                     let else_guide = outer_guide.map(|(ty, allow)| (else_block.span, ty, allow));
                     c.body.dropped = dropped.then_some(then_block.span);
                     let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
                     c.body.dropped = dropped.then_some(else_block.span);
                     let other = c.with_pick_guide(else_guide, |c| c.block(else_block, member_exp));
-                    (first, other)
+                    return (first, other);
                 }
+                c.body.dropped = dropped.then_some(else_block.span);
+                let other = c.block(else_block, member_exp);
+                let mut expr = block_to_expr(other, value_span(else_block));
+                let mut member = [JoinMember {
+                    value: &mut expr,
+                    at: Place::Whole,
+                    label: value_span(else_block),
+                }];
+                let early = c.pick_type_from_members(&mut member);
+                let other = expr_to_block(expr);
+                let guide = effective_pick_guide(early, outer_guide)
+                    .map(|(ty, allow)| (then_block.span, ty, allow));
+                c.body.dropped = dropped.then_some(then_block.span);
+                let first = c.with_pick_guide(guide, |c| then(c, Expectation::Member));
+                return (first, other);
+            }
+            let then_guide = outer_guide.map(|(ty, allow)| (then_block.span, ty, allow));
+            c.body.dropped = dropped.then_some(then_block.span);
+            let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
+            if c.block_waits_for_pick(else_block, |_| None) {
+                let mut expr = block_to_expr(first, value_span(then_block));
+                let mut member = [JoinMember {
+                    value: &mut expr,
+                    at: Place::Whole,
+                    label: value_span(then_block),
+                }];
+                let early = c.pick_type_from_members(&mut member);
+                let first = expr_to_block(expr);
+                let guide = effective_pick_guide(early, outer_guide)
+                    .map(|(ty, allow)| (else_block.span, ty, allow));
+                c.body.dropped = dropped.then_some(else_block.span);
+                let other = c.with_pick_guide(guide, |c| c.block(else_block, Expectation::Member));
+                (first, other)
+            } else {
+                let else_guide = outer_guide.map(|(ty, allow)| (else_block.span, ty, allow));
+                c.body.dropped = dropped.then_some(else_block.span);
+                let other = c.with_pick_guide(else_guide, |c| c.block(else_block, member_exp));
+                (first, other)
             }
         })
     }

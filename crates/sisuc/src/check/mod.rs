@@ -1049,6 +1049,8 @@ struct TableState {
     pick_join_tys: FxHashMap<Span, Type>,
     /// Insertion log for `pick_join_tys` so speculative rollbacks undo new entries.
     pick_join_log: Vec<Span>,
+    /// Syntactic memo of whether an expression mentions any ambiguous method name.
+    mentions_ambiguous: FxHashMap<Span, bool>,
 }
 
 /// Snapshot of `TableState` saved before a speculative check in `sibling_waits`.

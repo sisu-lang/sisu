@@ -1876,6 +1876,8 @@ fn fits(
 pub(super) enum Ahead {
     /// A method's checked receiver, or a `match`'s scrutinee.
     Receiver(Checked),
+    /// An `if`'s condition, checked as a `bool` operand.
+    Cond(Checked),
     /// An `if let`'s value, as `let_value` gives it.
     Let(Checked, LetValue),
     /// A block's scope, and its statements before its value.
@@ -3338,7 +3340,8 @@ impl Checker<'_> {
         for &(i, var) in &decided {
             call.bindings.found[i] = Some(self.table.resolve(var));
         }
-        let guided_with = if expected == Expectation::Member
+        let guided_with = if (expected == Expectation::Member
+            || expected.ty().is_some_and(Type::holds_infer))
             && failed.is_none()
             && let Some((guide, allow_opt)) = self.pick_guide(call.at)
         {
@@ -4260,7 +4263,10 @@ impl Checker<'_> {
         let filled = self.table.resolve(param.subst(&with));
         let filled = self.normalize_open(filled).unwrap_or(filled);
         let closed = self.table.default_open(filled);
-        if !closed.holds_infer() && super::assoc::open_assoc_to_watch(&self.table, filled).is_none()
+        let guided_open = filled.holds_infer() && self.pick_guide(e.span).is_some();
+        if !closed.holds_infer()
+            && !guided_open
+            && super::assoc::open_assoc_to_watch(&self.table, filled).is_none()
         {
             let target = self.table.default_non_local(filled);
             if target != filled {
@@ -5040,12 +5046,27 @@ impl Checker<'_> {
         if self.body.safe_call == Some(call.at) {
             ret_open = super::as_optional(ret_open);
         }
-        let mut matched = self.unify(ret_open, guide);
-        if !matched && let TypeKind::Optional(inner) = guide.kind() {
-            matched = self.unify(ret_open, inner);
-        }
+        let try_unify = |c: &mut Self, target: Type| {
+            let sub = c.candidate_snapshot();
+            if c.unify(ret_open, target) {
+                true
+            } else {
+                c.rollback_candidate(sub);
+                false
+            }
+        };
+        let mut matched = if self.body.safe_call != Some(call.at)
+            && !self.late_optional(call)
+            && let TypeKind::Optional(inner) = guide.kind()
+        {
+            try_unify(self, inner) || try_unify(self, guide)
+        } else {
+            try_unify(self, guide)
+                || (matches!(guide.kind(), TypeKind::Optional(_))
+                    && try_unify(self, payload(guide)))
+        };
         if !matched && allow_opt {
-            matched = self.unify(ret_open, Type::optional(guide));
+            matched = try_unify(self, Type::optional(guide));
         }
         if matched {
             for slot in &mut with {
@@ -5065,9 +5086,115 @@ impl Checker<'_> {
         self.takes_member_mode(e, false)
     }
 
+    /// Pure syntactic check of whether `e` can reach a method name in `self.ambiguous_methods`.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn mentions_ambiguous_method(&mut self, e: &ast::Expr) -> bool {
+        use ast::ExprKind as K;
+        if self.ambiguous_methods.is_empty() {
+            return false;
+        }
+        if let Some(&found) = self.table_state.mentions_ambiguous.get(&e.span) {
+            return found;
+        }
+        let found = crate::conformance::ensure_stack(|| match &e.kind {
+            K::MethodCall { method, args, .. } => {
+                self.ambiguous_methods.contains(&method.name)
+                    || args
+                        .iter()
+                        .any(|arg| self.mentions_ambiguous_method(&arg.value))
+            }
+            K::Call { args, .. } => args
+                .iter()
+                .any(|arg| self.mentions_ambiguous_method(&arg.value)),
+            K::Block(block) => self.block_mentions_ambiguous_method(block),
+            K::ArrayLit(els) => els.iter().any(|el| self.mentions_ambiguous_method(el)),
+            K::ArrayFill { value, .. } => self.mentions_ambiguous_method(value),
+            K::If {
+                then_block,
+                else_block: Some(else_block),
+                ..
+            }
+            | K::IfLet {
+                then_block,
+                else_block: Some(else_block),
+                ..
+            } => {
+                self.block_mentions_ambiguous_method(then_block)
+                    || self.block_mentions_ambiguous_method(else_block)
+            }
+            K::Match { arms, .. } => arms
+                .iter()
+                .any(|arm| self.arm_mentions_ambiguous_method(arm)),
+            K::Unary {
+                op: ast::UnaryOp::Neg,
+                operand,
+            } => self.mentions_ambiguous_method(operand),
+            K::Binary {
+                op:
+                    ast::BinaryOp::Add
+                    | ast::BinaryOp::Sub
+                    | ast::BinaryOp::Mul
+                    | ast::BinaryOp::Div
+                    | ast::BinaryOp::Rem,
+                lhs,
+                rhs,
+                ..
+            } => self.mentions_ambiguous_method(lhs) || self.mentions_ambiguous_method(rhs),
+            K::Coalesce { rhs, .. } => self.mentions_ambiguous_method(rhs),
+            K::Int { .. }
+            | K::Float(_)
+            | K::Bool(_)
+            | K::Char(_)
+            | K::Str(_)
+            | K::Interpolate(_)
+            | K::Name(_)
+            | K::Applied { .. }
+            | K::SelfValue
+            | K::NoneLit
+            | K::Field { .. }
+            | K::Index { .. }
+            | K::Range(_)
+            | K::Is { .. }
+            | K::Compare { .. }
+            | K::Binary {
+                op: ast::BinaryOp::Eq | ast::BinaryOp::Ne | ast::BinaryOp::And | ast::BinaryOp::Or,
+                ..
+            }
+            | K::Unary {
+                op: ast::UnaryOp::Not,
+                ..
+            }
+            | K::If {
+                else_block: None, ..
+            }
+            | K::IfLet {
+                else_block: None, ..
+            }
+            | K::Loop { .. }
+            | K::Return { .. }
+            | K::Break { .. }
+            | K::Continue { .. }
+            | K::Todo { .. } => false,
+        });
+        self.table_state.mentions_ambiguous.insert(e.span, found);
+        found
+    }
+
+    fn block_mentions_ambiguous_method(&mut self, block: &ast::Block) -> bool {
+        tail(block).is_some_and(|t| !t.is_jump() && self.mentions_ambiguous_method(t))
+    }
+
+    fn arm_mentions_ambiguous_method(&mut self, arm: &ast::Arm) -> bool {
+        if let ast::ExprKind::Block(block) = &arm.body.kind {
+            self.block_mentions_ambiguous_method(block)
+        } else {
+            !arm.body.is_jump() && self.mentions_ambiguous_method(&arm.body)
+        }
+    }
+
     /// Whether `e` waits on a join-provided pick guide to resolve an ambiguous method call.
     pub(super) fn waits_for_pick(&mut self, e: &ast::Expr) -> bool {
-        if self.ambiguous_methods.is_empty() {
+        if !self.mentions_ambiguous_method(e) {
             return false;
         }
         self.takes_member_mode(e, true).is_none()
@@ -5107,6 +5234,9 @@ impl Checker<'_> {
         let Some(tail_e) = tail(block).filter(|t| !t.is_jump()) else {
             return false;
         };
+        if !self.mentions_ambiguous_method(tail_e) {
+            return false;
+        }
         self.walk_block_takes_member(block.span, Some(block), tail_e, true, bind)
             .is_none()
     }
@@ -5114,6 +5244,9 @@ impl Checker<'_> {
     /// Whether `arm` of a `match` waits on a join-provided pick guide, reusing or keeping its
     /// `Ahead::Bound` entry at `arm_key(arm)`.
     pub(super) fn arm_waits_for_pick(&mut self, form: &LetValue, arm: &ast::Arm) -> bool {
+        if !self.arm_mentions_ambiguous_method(arm) {
+            return false;
+        }
         let bind = |c: &mut Self| Some(c.bind_pattern(None, form, &arm.pattern, Some(arm)));
         if let ast::ExprKind::Block(block) = &arm.body.kind {
             tail(block).filter(|t| !t.is_jump()).is_some_and(|t| {
@@ -5301,10 +5434,22 @@ impl Checker<'_> {
                 self.walk_block_takes_member(block.span, Some(block), value, carried_only, |_| None)
             }
             K::If {
+                cond,
                 then_block,
                 else_block: Some(else_block),
-                ..
             } => {
+                let has_tail = |b: &ast::Block| tail(b).is_some_and(|t| !t.is_jump());
+                if (has_tail(then_block) || has_tail(else_block))
+                    && !self.body.ahead_at.contains_key(&(cond.span, false))
+                {
+                    let indexed = std::mem::take(&mut self.body.indexed);
+                    let (checked, jumped) = self.jumps(|c| {
+                        c.operand(cond, Expectation::Required(Type::BOOL, Origin::Condition))
+                            .0
+                    });
+                    self.body.indexed = indexed;
+                    self.keep((cond.span, false), Some(Ahead::Cond(checked)), jumped);
+                }
                 let walk = |c: &mut Self, b: &ast::Block| {
                     tail(b)
                         .filter(|t| !t.is_jump())

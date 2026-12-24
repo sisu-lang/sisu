@@ -98,7 +98,15 @@ impl Checker<'_> {
                         self.push_wrapped_write_target(target, e.span)
                     }
                 });
-                let checked = self.value(e, Expectation::Required(payload, Origin::None));
+                let guide = if payload.holds_infer() {
+                    self.pick_guide(span)
+                        .map(|(ty, allow)| (e.span, super::payload(ty), allow))
+                } else {
+                    None
+                };
+                let checked = self.with_pick_guide(guide, |c| {
+                    c.value(e, Expectation::Required(payload, Origin::None))
+                });
                 let checked =
                     mark(self.settled(e, checked, Expectation::Required(payload, Origin::None)));
                 self.pop_write_target(pushed);

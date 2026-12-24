@@ -674,7 +674,17 @@ impl Checker<'_> {
         if literals.is_some() && !operands.iter().all(|e| self.int_literal(e)) {
             literals = None;
         }
-        let mut checked = self.check_integer_operands(operands, expr_span, number, literals, read);
+        let required_pick = number.map(|(t, _)| t).or_else(|| match expected {
+            Expectation::Required(ty, _)
+                if matches!(operator, Operator::Plus { compound: false })
+                    && payload(ty) == Type::STRING =>
+            {
+                Some(Type::STRING)
+            }
+            _ => None,
+        });
+        let mut checked =
+            self.check_integer_operands(operands, expr_span, required_pick, literals, read);
         // A `None` has no number to be. Beside a `char` the operator is the mistake. Beside a
         // `unit` a comparison holds it to `unit`. Beside a `string?` it is one, so that the
         // `string?` is the mistake. Else it meets the operator's number.
@@ -945,7 +955,7 @@ impl Checker<'_> {
         &mut self,
         operands: &[&ast::Expr],
         expr_span: Span,
-        number: Option<(Type, Origin)>,
+        required_pick: Option<Type>,
         literals: Option<(Type, Origin)>,
         mut read: Option<Checked>,
     ) -> Vec<Checked> {
@@ -953,27 +963,11 @@ impl Checker<'_> {
             return self.check_plain_operands(operands, literals, read);
         }
         self.ranked(|c| {
-            let waiting: Vec<bool> = operands
-                .iter()
-                .enumerate()
-                .map(|(i, e)| {
-                    if (i == 0 && read.is_some()) || c.none_operand(e) {
-                        false
-                    } else {
-                        c.waits_for_pick(e)
-                    }
-                })
-                .collect();
-            if !waiting.iter().any(|&w| w) {
-                return c.check_plain_operands(operands, literals, read);
-            }
             let mut slots: Vec<Option<Checked>> = (0..operands.len()).map(|_| None).collect();
             let mut early_indices: Vec<usize> = Vec::new();
+            let mut waiting_indices: Vec<usize> = Vec::new();
             let mut first_ty: Option<Type> = None;
             for (i, &e) in operands.iter().enumerate() {
-                if waiting[i] {
-                    continue;
-                }
                 if i == 0
                     && let Some(read) = read.take()
                 {
@@ -986,6 +980,10 @@ impl Checker<'_> {
                     slots[i] = Some(Ok(unit_value(e.span)));
                     continue;
                 }
+                if c.waits_for_pick(e) {
+                    waiting_indices.push(i);
+                    continue;
+                }
                 let expected = c.beside_closed(e, first_ty);
                 let val = c.value(e, expected);
                 if first_ty.is_none() {
@@ -994,34 +992,35 @@ impl Checker<'_> {
                 slots[i] = Some(val);
                 early_indices.push(i);
             }
-            let pick_ty = if let Some((ty, _)) = number {
-                Some(ty)
-            } else {
-                let early = if early_indices.is_empty() {
-                    None
+            if !waiting_indices.is_empty() {
+                let pick_ty = if let Some(ty) = required_pick {
+                    Some(ty)
                 } else {
-                    let mut values: Vec<Checked> = early_indices
-                        .iter()
-                        .map(|&i| slots[i].take().expect("an early operand should be checked"))
-                        .collect();
-                    let spans: Vec<Span> =
-                        early_indices.iter().map(|&i| operands[i].span).collect();
-                    let mut members = whole_members(&mut values, &spans);
-                    let picked = c.pick_type_from_members(&mut members);
-                    for (&i, val) in early_indices.iter().zip(values) {
-                        slots[i] = Some(val);
+                    let early = if early_indices.is_empty() {
+                        None
+                    } else {
+                        let mut values: Vec<Checked> = early_indices
+                            .iter()
+                            .map(|&i| slots[i].take().expect("an early operand should be checked"))
+                            .collect();
+                        let spans: Vec<Span> =
+                            early_indices.iter().map(|&i| operands[i].span).collect();
+                        let mut members = whole_members(&mut values, &spans);
+                        let picked = c.pick_type_from_members(&mut members);
+                        for (&i, val) in early_indices.iter().zip(values) {
+                            slots[i] = Some(val);
+                        }
+                        picked
+                    };
+                    let outer = c.pick_guide(expr_span).map(|(ty, _)| ty);
+                    match early {
+                        Some((raw, closed)) if !raw.holds_infer() => closed.or(outer),
+                        Some((_, closed)) => outer.or(closed),
+                        None => outer,
                     }
-                    picked
                 };
-                let outer = c.pick_guide(expr_span).map(|(ty, _)| ty);
-                match early {
-                    Some((raw, closed)) if !raw.holds_infer() => closed.or(outer),
-                    Some((_, closed)) => outer.or(closed),
-                    None => outer,
-                }
-            };
-            for (i, &e) in operands.iter().enumerate() {
-                if waiting[i] {
+                for i in waiting_indices {
+                    let e = operands[i];
                     slots[i] = Some(
                         c.with_pick_guide(pick_ty.map(|ty| (e.span, ty, false)), |c| {
                             c.value(e, Expectation::Member)
@@ -1906,9 +1905,9 @@ impl Checker<'_> {
         // joins: the literal takes the payload's type only when the context agrees.
         let mut other = self.ranked(|c| {
             if c.waits_for_pick(rhs) {
-                let agreed = expected
-                    .ty()
-                    .is_none_or(|ty| super::payload(ty) == payload || payload.holds_infer());
+                let agreed = expected.ty().is_none_or(|ty| {
+                    ty == payload || super::payload(ty) == payload || payload.holds_infer()
+                });
                 let guide = if agreed {
                     if payload.holds_infer() {
                         match expected {
@@ -1935,7 +1934,10 @@ impl Checker<'_> {
                     c.fallback(rhs, Expectation::Member)
                 })
             } else {
-                let inner = if expected.ty().is_none_or(|ty| super::payload(ty) == payload) {
+                let inner = if expected
+                    .ty()
+                    .is_none_or(|ty| ty == payload || super::payload(ty) == payload)
+                {
                     c.beside_closed(rhs, Some(payload))
                 } else {
                     Expectation::Member
