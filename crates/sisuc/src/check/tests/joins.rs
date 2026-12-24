@@ -3586,6 +3586,7 @@ enum OneOf<T, E> {
     Left(T)
 }
 fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, _b: T) -> T { a }
 fn opt<T>(x: T?) -> T { x ?? panic(\"no\") }
 fn mk_opt<T>(x: T) -> T? { Some(x) }
 fn make_left<T, E>(x: T) -> OneOf<T, E> { OneOf.Left(x) }
@@ -5621,4 +5622,280 @@ fn operator_and_coalesce_pick_edges_should_report_expected_errors() {
     for &(row, body, expected) in rows {
         codes_row(row, &pick_fix_round_one_program(body), expected);
     }
+}
+
+const OPTIONAL_GUIDE_PICK_DECLS: &str = "\
+interface OptOnly {
+    fn dual(self) -> string?
+}
+interface PlainOnly {
+    fn dual(self) -> string
+}
+interface OptInt {
+    fn inum(self) -> i64?
+    fn f(self) -> i64?
+}
+interface PlainInt {
+    fn inum(self) -> i64
+}
+interface Str {
+    fn f(self) -> string
+}
+struct S {}
+extend S: OptOnly {
+    fn dual(self) -> string? { Some(\"a\") }
+}
+extend S: PlainOnly {
+    fn dual(self) -> string { \"a\" }
+}
+extend S: OptInt {
+    fn inum(self) -> i64? { Some(1) }
+    fn f(self) -> i64? { Some(1) }
+}
+extend S: PlainInt {
+    fn inum(self) -> i64 { 1 }
+}
+extend S: Str {
+    fn f(self) -> string { \"a\" }
+}
+";
+
+fn optional_guide_pick_program(body: &str) -> String {
+    let body = body.replace('\n', "\n    ");
+    format!(
+        "{OPTIONAL_GUIDE_PICK_DECLS}fn main() {{\n    let s = S()\n    let c = [1].len() == 1\n    let o: string? = Some(\"a\")\n    let oi: i64? = Some(1)\n    {body}\n}}\n"
+    )
+}
+
+#[test]
+fn self_settling_nested_joins_should_guide_pure_waiting_siblings() {
+    with_prelude();
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "else-if chain with concrete final else",
+            "let _ = if c { s.name() } else if c { s.name() } else { \"a\" }",
+            "(call S.Label.name",
+        ),
+        (
+            "else-if chain with concrete middle branch",
+            "let _ = if c { s.name() } else if c { \"a\" } else { s.name() }",
+            "(call S.Label.name",
+        ),
+        (
+            "if let then branch beside self-settling else-if chain",
+            "let _ = if let Some(r) = os { r.name() } else if c { s.name() } else { \"a\" }",
+            "(call S.Label.name",
+        ),
+        (
+            "if let scoped local inside nested if beside self-settling else-if chain",
+            "let _ = if let Some(r) = os { if c { r.name() } else { r.name() } } else if c { s.name() } else { \"a\" }",
+            "(call S.Label.name",
+        ),
+        (
+            "block scoped local inside nested if beside self-settling if",
+            "let _ = [{ let r = s; if c { r.name() } else { r.name() } }, if c { s.name() } else { \"a\" }]",
+            "(call S.Label.name",
+        ),
+        (
+            "match arm scoped local inside nested if beside self-settling arm",
+            "let _ = match os { Some(r) => if c { r.name() } else { r.name() }; None => if c { s.name() } else { \"a\" } }",
+            "(call S.Label.name",
+        ),
+        (
+            "equality with waiting left and self-settling sum right",
+            "print(s.name() == s.name() + 1)",
+            "(call S.Code.name",
+        ),
+        (
+            "equality with waiting left and self-settling if right",
+            "print(s.name() == (if c { s.name() } else { \"a\" }))",
+            "(call S.Label.name",
+        ),
+        (
+            "equality with waiting array left and self-settling array right",
+            "print([s.name()] == [s.name(), \"a\"])",
+            "(call S.Label.name",
+        ),
+        (
+            "equality with waiting left and self-settling coalesce right",
+            "print(s.name() == (o ?? s.name()))",
+            "(call S.Label.name",
+        ),
+        (
+            "array with waiting element before self-settling sum",
+            "let _ = [s.name(), s.name() + 1]",
+            "(call S.Code.name",
+        ),
+        (
+            "array with self-settling sum before waiting element",
+            "let _ = [s.name() + 1, s.name()]",
+            "(call S.Code.name",
+        ),
+        (
+            "match with waiting arms around self-settling if arm",
+            "let _ = match k { 0 => s.name(); 1 => if c { s.name() } else { \"a\" }; _ => s.name() }",
+            "(call S.Label.name",
+        ),
+        (
+            "addition with waiting left and self-settling product right",
+            "let _ = s.name() + (s.name() * 1)",
+            "(call S.Code.name",
+        ),
+        (
+            "comparison with waiting left and self-settling sum right",
+            "print(s.name() < (s.name() + 1))",
+            "(call S.Code.name",
+        ),
+        (
+            "array with None coalesce before self-settling optional coalesce",
+            "let _ = [None ?? s.name(), o ?? s.name()]",
+            "(call S.Label.name",
+        ),
+        (
+            "array with pure waiting generic id before self-settling generic pick",
+            "let _ = [id(s.name()), pick(s.name(), \"a\")]",
+            "(call S.Label.name",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body, call)| (row, context_pick_program(body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+#[test]
+fn arithmetic_and_negation_should_peel_optional_outer_pick_guides() {
+    with_prelude();
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "string sum compared with optional string",
+            "print((s.dual() + s.dual()) == o)",
+            "(call S.PlainOnly.dual",
+        ),
+        (
+            "int sum compared with optional int",
+            "print((s.inum() + s.inum()) == oi)",
+            "(call S.PlainInt.inum",
+        ),
+        (
+            "array join of int sum with optional int",
+            "let _ = [s.inum() + s.inum(), oi]",
+            "(call S.PlainInt.inum",
+        ),
+        (
+            "if join of int sum with optional int",
+            "let _ = if c { s.inum() + s.inum() } else { oi }",
+            "(call S.PlainInt.inum",
+        ),
+        (
+            "negated method compared with optional int",
+            "print(-s.inum() == oi)",
+            "(call S.PlainInt.inum",
+        ),
+        (
+            "array join of negated method with optional int",
+            "let _ = [-s.inum(), oi]",
+            "(call S.PlainInt.inum",
+        ),
+        (
+            "if join of negated method with optional int",
+            "let _ = if c { -s.inum() } else { oi }",
+            "(call S.PlainInt.inum",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body, call)| (row, optional_guide_pick_program(body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+
+    let body_line = optional_guide_pick_program("").lines().count() - 1;
+    let err_rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "negated optional-int method compared with int stays ambiguous",
+            "print(-s.f() == 1)",
+            &[(Code::Ambiguous, (body_line, 14))],
+        ),
+        (
+            "negated optional-int method compared with optional int stays ambiguous",
+            "print(-s.f() == oi)",
+            &[(Code::Ambiguous, (body_line, 14))],
+        ),
+    ];
+    for &(row, body, expected) in err_rows {
+        codes_row(row, &optional_guide_pick_program(body), expected);
+    }
+}
+
+#[test]
+fn final_fix_round_one_controls_should_stay_unchanged() {
+    with_prelude();
+    let context_rows: &[(&str, &str, &str)] = &[
+        (
+            "else-if chain with concrete first branch, unchanged",
+            "let _ = if c { \"a\" } else if c { s.name() } else { s.name() }",
+            "(call S.Label.name",
+        ),
+        (
+            "nested array with open int and waiting call beside u8 array, unchanged",
+            "let _ = [[1, s.val()], [u]]",
+            "(call S.Label.val",
+        ),
+        (
+            "array with self-settling else-if chain beside u8 element, unchanged",
+            "let _ = [if c { s.val() } else if c { s.val() } else { 1 }, u]",
+            "(call S.Label.val",
+        ),
+        (
+            "equality with self-settling sum left and waiting right, unchanged",
+            "print(s.name() + 1 == s.name())",
+            "(call S.Code.name",
+        ),
+        (
+            "equality with self-settling if left and waiting right, unchanged",
+            "print((if c { s.name() } else { \"a\" }) == s.name())",
+            "(call S.Label.name",
+        ),
+        (
+            "equality with self-settling array left and waiting array right, unchanged",
+            "print([s.name(), \"a\"] == [s.name()])",
+            "(call S.Label.name",
+        ),
+        (
+            "equality with self-settling coalesce left and waiting right, unchanged",
+            "print((o ?? s.name()) == s.name())",
+            "(call S.Label.name",
+        ),
+        (
+            "array block with self-settling if preserves earlier effect, unchanged",
+            "let mut x = None\nlet _ = [{ x = Some(\"hi\"); if c { s.name() } else { \"a\" } }, { let n = x?.len(); print(n ?? 0); \"b\" }]",
+            "(call S.Label.name",
+        ),
+    ];
+    let mut built: Vec<(&str, String, &str)> = context_rows
+        .iter()
+        .map(|&(row, body, call)| (row, context_pick_program(body), call))
+        .collect();
+    built.push((
+        "optional string let over waiting string sum, unchanged",
+        optional_guide_pick_program("let x: string? = s.dual() + s.dual()\nprint(x == None)"),
+        "(call S.PlainOnly.dual",
+    ));
+    built.push((
+        "optional int let over waiting int sum, unchanged",
+        optional_guide_pick_program("let x: i64? = s.inum() + s.inum()\nprint(x == None)"),
+        "(call S.PlainInt.inum",
+    ));
+    assert_pick_clean_rows(&built);
+
+    let body_line = context_pick_program("").lines().count() - 1;
+    codes_row(
+        "equality with if branch holding None stays ambiguous, unchanged",
+        &context_pick_program("print(s.name() == (if c { s.name() } else { None }))"),
+        &[
+            (Code::Ambiguous, (body_line, 13)),
+            (Code::Ambiguous, (body_line, 33)),
+        ],
+    );
 }
