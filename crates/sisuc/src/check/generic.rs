@@ -5073,15 +5073,37 @@ impl Checker<'_> {
         self.takes_member_mode(e, true).is_none()
     }
 
+    /// Runs `f` with the kept `Ahead::Block` or `Ahead::Bound` scope for `key` pushed onto
+    /// `body.scopes`, restoring the scope afterward. Returns `None` when no kept scope exists.
+    fn with_kept_scope<R>(&mut self, key: Span, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+        let &index = self.body.ahead_at.get(&(key, true))?;
+        let Some(Ahead::Block(scope, _) | Ahead::Bound(_, _, scope, _)) =
+            &mut self.body.ahead[index].1
+        else {
+            return None;
+        };
+        let scope = std::mem::take(scope);
+        self.body.scopes.push(scope);
+        let result = f(self);
+        let scope = self
+            .body
+            .scopes
+            .pop()
+            .expect("the kept scope should be open while its value is inspected");
+        if let Some(Ahead::Block(kept, _) | Ahead::Bound(_, _, kept, _)) =
+            &mut self.body.ahead[index].1
+        {
+            *kept = scope;
+        }
+        Some(result)
+    }
+
     /// Whether `block` waits on a join-provided pick guide, reusing or keeping its `Ahead` scope.
     pub(super) fn block_waits_for_pick(
         &mut self,
         block: &ast::Block,
         bind: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
     ) -> bool {
-        if self.ambiguous_methods.is_empty() {
-            return false;
-        }
         let Some(tail_e) = tail(block).filter(|t| !t.is_jump()) else {
             return false;
         };
@@ -5092,9 +5114,6 @@ impl Checker<'_> {
     /// Whether `arm` of a `match` waits on a join-provided pick guide, reusing or keeping its
     /// `Ahead::Bound` entry at `arm_key(arm)`.
     pub(super) fn arm_waits_for_pick(&mut self, form: &LetValue, arm: &ast::Arm) -> bool {
-        if self.ambiguous_methods.is_empty() {
-            return false;
-        }
         let bind = |c: &mut Self| Some(c.bind_pattern(None, form, &arm.pattern, Some(arm)));
         if let ast::ExprKind::Block(block) = &arm.body.kind {
             tail(block).filter(|t| !t.is_jump()).is_some_and(|t| {
@@ -5130,23 +5149,8 @@ impl Checker<'_> {
         carried_only: bool,
         bind: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
     ) -> Option<Expectation> {
-        if let Some(&index) = self.body.ahead_at.get(&(key, true))
-            && let Some(Ahead::Block(scope, _) | Ahead::Bound(_, _, scope, _)) =
-                &mut self.body.ahead[index].1
+        if let Some(found) = self.with_kept_scope(key, |c| c.takes_member_mode(tail, carried_only))
         {
-            let scope = std::mem::take(scope);
-            self.body.scopes.push(scope);
-            let found = self.takes_member_mode(tail, carried_only);
-            let scope = self
-                .body
-                .scopes
-                .pop()
-                .expect("the block's scope should be open while its value is walked");
-            if let Some(Ahead::Block(kept, _) | Ahead::Bound(_, _, kept, _)) =
-                &mut self.body.ahead[index].1
-            {
-                *kept = scope;
-            }
             return found;
         }
         self.body.scopes.push(FxHashMap::default());
@@ -5270,13 +5274,10 @@ impl Checker<'_> {
                     if args.is_empty() && !self.sibling_waits(e) {
                         return Some(Expectation::None);
                     }
-                    if !args.is_empty() || types.is_empty() {
-                        return (args
-                            .iter()
-                            .all(|arg| self.takes_member_mode(&arg.value, false).is_some()))
-                        .then_some(Expectation::Member);
-                    }
-                    return None;
+                    return (args
+                        .iter()
+                        .all(|arg| self.takes_member_mode(&arg.value, false).is_some()))
+                    .then_some(Expectation::Member);
                 }
                 if types.is_empty()
                     && let Some((shape, _)) = self.call_shape(e)
@@ -7276,23 +7277,7 @@ impl Checker<'_> {
         if self.body.ranked.contains_key(&tail.span) {
             return self.rank_value(tail, fit);
         }
-        if let Some(&index) = self.body.ahead_at.get(&(key, true))
-            && let Some(Ahead::Block(scope, _) | Ahead::Bound(_, _, scope, _)) =
-                &mut self.body.ahead[index].1
-        {
-            let scope = std::mem::take(scope);
-            self.body.scopes.push(scope);
-            let rank = self.rank_value(tail, fit);
-            let scope = self
-                .body
-                .scopes
-                .pop()
-                .expect("the branch's scope should be open while its value is ranked");
-            if let Some(Ahead::Block(kept, _) | Ahead::Bound(_, _, kept, _)) =
-                &mut self.body.ahead[index].1
-            {
-                *kept = scope;
-            }
+        if let Some(rank) = self.with_kept_scope(key, |c| c.rank_value(tail, fit)) {
             return rank;
         }
         self.body.scopes.push(FxHashMap::default());
@@ -7622,32 +7607,10 @@ impl Checker<'_> {
                 safe,
                 ..
             } => self.can_pick_by_context(receiver, method, types, args, *safe),
-            ast::ExprKind::Block(block) => {
-                let Some(tail_e) = tail(block) else {
-                    return false;
-                };
-                if let Some(&index) = self.body.ahead_at.get(&(block.span, true))
-                    && let Some(Ahead::Block(scope, _) | Ahead::Bound(_, _, scope, _)) =
-                        &mut self.body.ahead[index].1
-                {
-                    let scope = std::mem::take(scope);
-                    self.body.scopes.push(scope);
-                    let found = self.block_picks_by_context(tail_e);
-                    let scope = self
-                        .body
-                        .scopes
-                        .pop()
-                        .expect("the block's scope should be open while checking its value");
-                    if let Some(Ahead::Block(kept, _) | Ahead::Bound(_, _, kept, _)) =
-                        &mut self.body.ahead[index].1
-                    {
-                        *kept = scope;
-                    }
-                    found
-                } else {
-                    block.stmts.len() == 1 && self.block_picks_by_context(tail_e)
-                }
-            }
+            ast::ExprKind::Block(block) => tail(block).is_some_and(|tail_e| {
+                self.with_kept_scope(block.span, |c| c.block_picks_by_context(tail_e))
+                    .unwrap_or(false)
+            }),
             _ => false,
         }
     }

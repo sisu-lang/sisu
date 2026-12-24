@@ -296,11 +296,7 @@ impl Checker<'_> {
                         .collect();
                     if !waiting.iter().any(|&w| w) {
                         return (0..arms.len())
-                            .map(|i| {
-                                let guide =
-                                    outer_guide.map(|(ty, allow)| (arm_key(&arms[i]), ty, allow));
-                                c.with_pick_guide(guide, |c| check_arm(c, i, member_exp))
-                            })
+                            .map(|i| check_arm(c, i, member_exp))
                             .collect();
                     }
                     let mut slots: Vec<Option<CheckedBlock>> =

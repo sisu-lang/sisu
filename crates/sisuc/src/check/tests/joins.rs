@@ -3582,8 +3582,14 @@ struct BoxHelper {
 enum Boxed<T> {
     One(T)
 }
+enum OneOf<T, E> {
+    Left(T)
+}
 fn id<T>(x: T) -> T { x }
 fn opt<T>(x: T?) -> T { x ?? panic(\"no\") }
+fn mk_opt<T>(x: T) -> T? { Some(x) }
+fn make_left<T, E>(x: T) -> OneOf<T, E> { OneOf.Left(x) }
+fn first_of<T, U>(a: T, _b: U) -> T { a }
 fn first<T>(xs: [T]) -> T { xs[0] }
 fn wrap_arr<T>(x: T) -> [T] { [x] }
 fn f_str(x: string) -> string { x }
@@ -4532,4 +4538,221 @@ fn member_walk_should_survive_deep_nesting_on_small_stack() {
     handle
         .join()
         .expect("member_walk should not overflow a 64 KiB stack");
+}
+
+#[test]
+fn context_picked_method_edge_branches_should_check_clean() {
+    with_prelude();
+    let rows: Vec<(&str, String, &str)> = vec![
+        (
+            "indexed compound assign reads lhs before picking rhs",
+            context_pick_program("let mut xs = [1]\nxs[0] += s.name()"),
+            "(call S.Code.name",
+        ),
+        (
+            "member coalesce with open int payload defaults when no outer guide",
+            context_pick_program("let _ = [Some(1) ?? s.val()]"),
+            "(call S.Code.val",
+        ),
+        (
+            "dbg forwards pick guide to bare ambiguous method",
+            context_pick_program("print(dbg(s.name()) == \"a\")"),
+            "(call S.Label.name",
+        ),
+        (
+            "dbg forwards pick guide through generic id wrapper",
+            context_pick_program("print(dbg(id(s.name())) == \"a\")"),
+            "(call S.Label.name",
+        ),
+        (
+            "safe generic method call wraps return type for pick guide",
+            context_pick_program("let ob: BoxHelper? = Some(b)\nprint(ob?.id(s.name()) == o)"),
+            "(call S.Label.name",
+        ),
+        (
+            "optional guide peels inner payload for generic enum constructor",
+            context_pick_program("print(Boxed.One(s.name()) == Some(Boxed.One(\"a\")))"),
+            "(call S.Label.name",
+        ),
+        (
+            "allow_optional guide wraps non-optional guide for optional-returning call",
+            context_pick_program("print(mk_opt(s.name()) == \"a\")"),
+            "(call S.Label.name",
+        ),
+        (
+            "generic call with return-only type param guides argument from sibling",
+            context_pick_program(
+                "let r: OneOf<string, i64> = OneOf.Left(\"a\")\nprint(make_left(s.name()) == r)",
+            ),
+            "(call S.Label.name",
+        ),
+        (
+            "match with non-block return jump arm picks waiting arm from outer guide",
+            context_pick_program(
+                "let _ = (match c { true => return; false => s.name() }) == \"a\"",
+            ),
+            "(call S.Label.name",
+        ),
+        (
+            "match with block return jump arm picks waiting arm from outer guide",
+            context_pick_program(
+                "let _ = (match c { true => { return }; false => s.name() }) == \"a\"",
+            ),
+            "(call S.Label.name",
+        ),
+        (
+            "if with panic never branch falls back to outer guide",
+            context_pick_program("print((if c { s.name() } else { panic(\"no\") }) == \"a\")"),
+            "(call S.Label.name",
+        ),
+    ];
+    assert_pick_clean_rows(&rows);
+}
+
+const CONTEXT_PICK_NO_AMBIG_SRC: &str = "\
+struct B {
+    fn opt<T>(self, _c: bool) -> T? { None }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let b = B()
+    let _ = [id(b.opt(true))]
+}
+";
+
+const CONTEXT_PICK_BOUND_EDGE_DECLS: &str = "\
+interface Label {
+    fn get(self, x: i64) -> i64?
+    fn none<T>(self) -> T?
+    fn dup(self) -> string
+}
+interface Code {
+    fn get(self, x: i64) -> [i64]
+    fn none<T>(self) -> [T]
+    fn dup(self) -> string
+}
+";
+
+fn context_picked_method_edge_error_rows() -> Vec<(&'static str, String, &'static [Code])> {
+    let bound_case = |body: &str| {
+        format!(
+            "{CONTEXT_PICK_BOUND_EDGE_DECLS}fn f<T: Label & Code>(x: T) -> bool {{ {body} }}\nfn main() {{}}\n"
+        )
+    };
+    vec![
+        (
+            "comparison chain with None operand and waiting call reports mismatch on None",
+            context_pick_program("let _ = None < 1 < s.name()"),
+            &[Code::Mismatch],
+        ),
+        (
+            "coalesce under disagreeing required type does not pick from lhs",
+            context_pick_program("let _: bool = o ?? s.name()"),
+            &[Code::Ambiguous],
+        ),
+        (
+            "two-param generic call leaving second param open reports E0050",
+            context_pick_program("print(first_of(s.name(), None) == \"a\")"),
+            &[Code::CannotInfer],
+        ),
+        (
+            "mismatched return shape in guided generic call reports E0050",
+            context_pick_program("print(wrap_arr(s.name()) == \"a\")"),
+            &[Code::CannotInfer],
+        ),
+        (
+            "missing written type argument on concrete ambiguous method reports unknown type",
+            context_pick_control_program("let _ = s.none<Missing>() == Some(1)"),
+            &[Code::UnknownType],
+        ),
+        (
+            "missing written type argument on bound ambiguous method reports unknown type",
+            bound_case("x.none<Missing>() == Some(1)"),
+            &[Code::UnknownType],
+        ),
+        (
+            "wrong arity on bound ambiguous method reports E0156",
+            bound_case("x.get(1, 2) == Some(1)"),
+            &[Code::Ambiguous],
+        ),
+        (
+            "alike return types on bound ambiguous method report E0156",
+            bound_case("x.dup() == \"a\""),
+            &[Code::Ambiguous],
+        ),
+        (
+            "safe call on non-optional ambiguous receiver reports non-optional safe access",
+            context_pick_program("let _ = s?.name() == \"a\""),
+            &[Code::SafeAccessNotOptional],
+        ),
+        (
+            "primitive receiver on ambiguous method name reports missing member",
+            context_pick_program("let _ = 1.name() == \"a\""),
+            &[Code::NoMember],
+        ),
+        (
+            "empty block inside id reports cannot compare unit with string",
+            context_pick_program("let _ = id({}) == \"a\""),
+            &[Code::NoValue],
+        ),
+        (
+            "conflicting early array members leave waiting method unpicked",
+            context_pick_program("let _ = [1, \"a\", s.name()]"),
+            &[Code::Mismatch, Code::Ambiguous],
+        ),
+        (
+            "unit early array member leaves waiting method unpicked",
+            context_pick_program("let _ = [s.name(), print(1)]"),
+            &[Code::Ambiguous],
+        ),
+        (
+            "never early array member leaves waiting method unpicked",
+            context_pick_program("let _ = [s.name(), panic(\"no\")]"),
+            &[Code::Ambiguous, Code::NoValue],
+        ),
+        (
+            "unambiguous generic method in untyped array reports E0050 via fast path",
+            CONTEXT_PICK_NO_AMBIG_SRC.to_string(),
+            &[Code::CannotInfer],
+        ),
+    ]
+}
+
+#[test]
+fn context_picked_method_edge_errors_should_report_expected_codes() {
+    for (row, src, expected) in context_picked_method_edge_error_rows() {
+        let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+        let found: Vec<Code> = ds
+            .iter()
+            .filter(|d| d.code().severity() == Severity::Error)
+            .map(Diagnostic::code)
+            .collect();
+        assert_eq!(found, expected, "row `{row}`: {ds:?}");
+    }
+}
+
+#[test]
+fn pick_join_table_state_should_save_restore_and_keep_first_entry() {
+    with_checker("fn main() {}\n", |c| {
+        let s1 = Span::new(1, 2);
+        let s2 = Span::new(3, 4);
+        let s3 = Span::new(5, 6);
+        c.record_pick_join_ty(s1, Some(Type::I64));
+        c.record_pick_join_ty(s1, Some(Type::STRING));
+        c.record_pick_join_ty(s2, None);
+        assert_eq!(c.table_state.pick_join_tys.get(&s1), Some(&Type::I64));
+        assert_eq!(c.table_state.pick_join_tys.get(&s2), None);
+        assert_eq!(c.table_state.pick_join_log, vec![s1]);
+
+        c.table_state.pick_guide = Some((s1, Type::I64, true));
+        let mark = c.table_state.save();
+        assert_eq!(c.table_state.pick_guide, None);
+        c.record_pick_join_ty(s3, Some(Type::STRING));
+        assert_eq!(c.table_state.pick_join_tys.get(&s3), Some(&Type::STRING));
+
+        c.table_state.restore(mark);
+        assert_eq!(c.table_state.pick_join_tys.get(&s3), None);
+        assert_eq!(c.table_state.pick_join_tys.get(&s1), Some(&Type::I64));
+        assert_eq!(c.table_state.pick_guide, Some((s1, Type::I64, true)));
+    });
 }

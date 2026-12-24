@@ -154,12 +154,7 @@ impl Checker<'_> {
                 if !waiting.iter().any(|&w| w) {
                     return elements
                         .iter()
-                        .map(|e| {
-                            let guide = outer_guide.map(|(ty, allow)| (e.span, ty, allow));
-                            c.with_pick_guide(guide, |c| {
-                                c.check_one_element(e, member, outer_target)
-                            })
-                        })
+                        .map(|e| c.check_one_element(e, member, outer_target))
                         .collect();
                 }
                 let mut slots: Vec<Option<Checked>> = (0..elements.len()).map(|_| None).collect();
