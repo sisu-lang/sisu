@@ -5984,6 +5984,11 @@ const SELF_SETTLING_PICK_ROWS: &[(&str, &str, &str)] = &[
         "(call S.Label.name",
     ),
     (
+        "if let with concrete then and waiting else settles pure-waiting sibling",
+        "let _ = [s.name(), if let Some(_) = oi { \"a\" } else { s.name() }]",
+        "(call S.Label.name",
+    ),
+    (
         "if let with waiting then and concrete else settles pure-waiting sibling",
         "let _ = [s.name(), if let Some(_) = oi { s.name() } else { \"a\" }]",
         "(call S.Label.name",
@@ -6016,6 +6021,16 @@ const SELF_SETTLING_PICK_ROWS: &[(&str, &str, &str)] = &[
     (
         "match with None arm and waiting arm is pure-waiting",
         "let _ = [match k { 0 => None; _ => s.name() }, o ?? s.name()]",
+        "(call S.Label.name",
+    ),
+    (
+        "match with concrete block arm and waiting arm settles pure-waiting sibling",
+        "let _ = [s.name(), match k { 0 => { \"a\" }; _ => s.name() }]",
+        "(call S.Label.name",
+    ),
+    (
+        "match with concrete expr arm and waiting arm settles pure-waiting sibling",
+        "let _ = [s.name(), match k { 0 => \"a\"; _ => s.name() }]",
         "(call S.Label.name",
     ),
     (
