@@ -3539,3 +3539,808 @@ fn optional_any_seed_in_multi_depth_join_should_preserve_inner_optional() {
     );
     assert_eq!(join_type(&seed_src), "[[(any J)?]?]");
 }
+
+/// Shared declarations for two-interface context-pick join tests.
+const CONTEXT_PICK_DECLS: &str = "\
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn num(self) -> f64
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn num(self) -> string
+}
+struct S {
+    v: i64
+}
+extend S: Label {
+    fn name(self) -> string { \"a\" }
+    fn val(self) -> u8 { 1 }
+    fn num(self) -> f64 { 1.5 }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn num(self) -> string { \"c\" }
+}
+interface Conv<T> {
+    fn conv(self) -> T
+}
+extend S: Conv<string> {
+    fn conv(self) -> string { \"a\" }
+}
+extend S: Conv<i64> {
+    fn conv(self) -> i64 { 7 }
+}
+struct BoxHelper {
+    fn id<T>(self, x: T) -> T { x }
+    fn first<T>(self, xs: [T]) -> T { xs[0] }
+}
+enum Boxed<T> {
+    One(T)
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic(\"no\") }
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn wrap_arr<T>(x: T) -> [T] { [x] }
+fn f_str(x: string) -> string { x }
+";
+
+fn context_pick_program(body: &str) -> String {
+    let body = body.replace('\n', "\n    ");
+    format!(
+        "{CONTEXT_PICK_DECLS}fn main() {{\n    let s = S(v: 1)\n    let t: string = \"a\"\n    let k: i64 = 7\n    let u: u8 = 1\n    let o: string? = Some(\"a\")\n    let os: S? = Some(s)\n    let b = BoxHelper()\n    let c = [1].len() == 1\n    {body}\n}}\n"
+    )
+}
+
+const CONTEXT_PICK_TYPE_ARG_DECLS: &str = "\
+interface Label {
+    fn get<T>(self, x: T) -> T?
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn get<T>(self, x: T) -> [T]
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn get<T>(self, x: T) -> T? { Some(x) }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn get<T>(self, x: T) -> [T] { [x] }
+    fn none<T>(self) -> [T] { [] }
+}
+interface ArityA {
+    fn get(self) -> string
+}
+interface ArityB {
+    fn get(self, n: i64) -> i64
+}
+struct A {}
+extend A: ArityA {
+    fn get(self) -> string { \"a\" }
+}
+extend A: ArityB {
+    fn get(self, n: i64) -> i64 { n }
+}
+fn id<T>(x: T) -> T { x }
+";
+
+fn context_pick_type_arg_program(extra: &str, body: &str) -> String {
+    let body = body.replace('\n', "\n    ");
+    format!(
+        "{CONTEXT_PICK_TYPE_ARG_DECLS}{extra}fn main() {{\n    let s = S()\n    let a = A()\n    {body}\n}}\n"
+    )
+}
+
+const CONTEXT_PICK_CONTROL_DECLS: &str = "\
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+    fn tick(mut self) -> string
+    fn dup(self) -> string
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+    fn tick(mut self) -> i64
+    fn dup(self) -> string
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { \"a\" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+    fn tick(mut self) -> string { \"a\" }
+    fn dup(self) -> string { \"a\" }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+    fn tick(mut self) -> i64 { 2 }
+    fn dup(self) -> string { \"b\" }
+}
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic(\"no\") }
+fn fixed_i64(x: i64) -> i64 { x }
+fn take_opt<T>(x: T) -> T? { Some(x) }
+";
+
+fn context_pick_control_program(body: &str) -> String {
+    let body = body.replace('\n', "\n    ");
+    format!(
+        "{CONTEXT_PICK_CONTROL_DECLS}fn main() {{\n    let mut s = S()\n    let t: string = \"a\"\n    let u: u8 = 1\n    let os: S? = Some(s)\n    let c = [1].len() == 1\n    {body}\n}}\n"
+    )
+}
+
+fn assert_pick_clean_rows(rows: &[(&str, String, &str)]) {
+    for (row, src, call) in rows {
+        clean_row(row, src);
+        let printed = lowered(src);
+        assert!(
+            printed.contains(call),
+            "row `{row}`: expected `{call}` in {printed}"
+        );
+    }
+}
+
+const CONTEXT_PICK_OPERATOR_ROWS: &[(&str, &str, &str)] = &[
+    (
+        "id over local block equals string literal",
+        "print(id({ let r = s; r.name() }) == \"a\")",
+        "(call S.Label.name",
+    ),
+    (
+        "id over multi-statement block equals string",
+        "print(id({ print(1); s.name() }) == t)",
+        "(call S.Label.name",
+    ),
+    (
+        "id call equals integer literal",
+        "print(id(s.name()) == 7)",
+        "(call S.Code.name",
+    ),
+    (
+        "integer literal equals id call",
+        "print(7 == id(s.name()))",
+        "(call S.Code.name",
+    ),
+    (
+        "id over if expression equals string",
+        "print(id(if s.v == 1 { s.name() } else { t }) == t)",
+        "(call S.Label.name",
+    ),
+    (
+        "array of id call equals string array",
+        "print([id(s.name())] == [t])",
+        "(call S.Label.name",
+    ),
+    (
+        "coalesce right side id over local block",
+        "print(o ?? id({ let r = s; r.name() }))",
+        "(call S.Label.name",
+    ),
+    (
+        "id over local block not equals string literal",
+        "print(id({ let r = s; r.name() }) != \"a\")",
+        "(call S.Label.name",
+    ),
+    (
+        "qualified Option.Some equals optional string",
+        "print(Option.Some(s.name()) == o)",
+        "(call S.Label.name",
+    ),
+    (
+        "generic method id equals string",
+        "print(b.id(s.name()) == t)",
+        "(call S.Label.name",
+    ),
+    (
+        "generic enum constructor equals typed variant",
+        "print(Boxed.One(s.name()) == Boxed.One(\"a\"))",
+        "(call S.Label.name",
+    ),
+    (
+        "array fill equals string array",
+        "print([s.name(); 2] == [\"a\"])",
+        "(call S.Label.name",
+    ),
+    (
+        "array fill inside array join with string array",
+        "let _ = [[s.name(); 2], [\"a\"]]",
+        "(call S.Label.name",
+    ),
+    (
+        "negated method call equals i64",
+        "print(-s.name() == k)",
+        "(call S.Code.name",
+    ),
+    (
+        "negated method call inside i64 array",
+        "let _ = [-s.name(), k]",
+        "(call S.Code.name",
+    ),
+    (
+        "optional chain call equals optional string",
+        "print(os?.name() == o)",
+        "(call S.Label.name",
+    ),
+    (
+        "optional chain call equals string literal",
+        "print(os?.name() == \"a\")",
+        "(call S.Label.name",
+    ),
+    (
+        "optional chain call in string array join",
+        "let _ = [os?.name(), \"a\"]",
+        "(call S.Label.name",
+    ),
+    (
+        "double Some around id equals single-layer optional string",
+        "let _ = Some(Some(id(s.name()))) == o",
+        "(call S.Label.name",
+    ),
+    (
+        "array of Some around id equals string array",
+        "let _ = [Some(id(s.name()))] == [\"a\"]",
+        "(call S.Label.name",
+    ),
+    (
+        "parenthesized local block equals string literal",
+        "print(({ let r = s; r.name() }) == \"a\")",
+        "(call S.Label.name",
+    ),
+    (
+        "None coalesce inside string array join",
+        "let _ = [None ?? s.name(), \"a\"]",
+        "(call S.Label.name",
+    ),
+    (
+        "id over None coalesce equals string literal",
+        "print(id(None ?? s.name()) == \"a\")",
+        "(call S.Label.name",
+    ),
+    (
+        "Some open int coalesce picks i64 answer",
+        "let _ = Some(1) ?? s.val()",
+        "(call S.Code.val",
+    ),
+    (
+        "typed string let over None coalesce id picks string",
+        "let _: string = None ?? id(s.name())",
+        "(call S.Label.name",
+    ),
+    (
+        "typed u8 let over Some open int coalesce picks u8",
+        "let _: u8 = Some(1) ?? s.val()",
+        "(call S.Label.val",
+    ),
+    (
+        "first of array call equals string literal",
+        "print(first([s.name()]) == \"a\")",
+        "(call S.Label.name",
+    ),
+    (
+        "first of array call equals Some string",
+        "print(first([s.name()]) == Some(\"a\"))",
+        "(call S.Label.name",
+    ),
+    (
+        "wrap_arr call equals string array",
+        "print(wrap_arr(s.name()) == [\"a\"])",
+        "(call S.Label.name",
+    ),
+    (
+        "method first of array call equals string literal",
+        "print(b.first([s.name()]) == \"a\")",
+        "(call S.Label.name",
+    ),
+    (
+        "generic interface method equals string literal",
+        "print(s.conv() == \"a\")",
+        "(call S.Conv<string>.conv",
+    ),
+    (
+        "generic interface method through id in int literal array",
+        "let _ = [id(s.conv()), 7]",
+        "(call S.Conv<i64>.conv",
+    ),
+];
+
+const CONTEXT_PICK_JOIN_FORM_ROWS: &[(&str, &str, &str)] = &[
+    (
+        "array with opt wrapper first",
+        "let _ = [opt(s.name()), t]",
+        "(call S.Label.name",
+    ),
+    (
+        "array with opt wrapper second",
+        "let _ = [t, opt(s.name())]",
+        "(call S.Label.name",
+    ),
+    (
+        "if with opt wrapper in then branch",
+        "let _ = if c { opt(s.name()) } else { t }",
+        "(call S.Label.name",
+    ),
+    (
+        "if with opt wrapper in else branch",
+        "let _ = if c { t } else { opt(s.name()) }",
+        "(call S.Label.name",
+    ),
+    (
+        "match with waiting call in first arm",
+        "let _ = match c { true => s.name(); false => t }",
+        "(call S.Label.name",
+    ),
+    (
+        "match with waiting call in second arm",
+        "let _ = match c { true => t; false => s.name() }",
+        "(call S.Label.name",
+    ),
+    (
+        "match with local binding block arm",
+        "let _ = match c { true => { let r = s; r.name() }; false => t }",
+        "(call S.Label.name",
+    ),
+    (
+        "if let bare in then branch",
+        "let _ = if let Some(r) = os { r.name() } else { t }",
+        "(call S.Label.name",
+    ),
+    (
+        "if let swapped in else branch",
+        "let _ = if let Some(_) = os { t } else { s.name() }",
+        "(call S.Label.name",
+    ),
+    (
+        "if let multi-statement then branch",
+        "let _ = if let Some(r) = os { print(1); r.name() } else { t }",
+        "(call S.Label.name",
+    ),
+    (
+        "bare call on equality left",
+        "print(s.name() == t)",
+        "(call S.Label.name",
+    ),
+    (
+        "bare call on equality right",
+        "print(t == s.name())",
+        "(call S.Label.name",
+    ),
+    (
+        "bare call first in array",
+        "let _ = [s.name(), t]",
+        "(call S.Label.name",
+    ),
+    (
+        "bare call second in array",
+        "let _ = [t, s.name()]",
+        "(call S.Label.name",
+    ),
+    (
+        "bare call in if then branch",
+        "let _ = if c { s.name() } else { t }",
+        "(call S.Label.name",
+    ),
+    (
+        "bare call in if else branch",
+        "let _ = if c { t } else { s.name() }",
+        "(call S.Label.name",
+    ),
+    (
+        "bare call on coalesce right",
+        "print(o ?? s.name())",
+        "(call S.Label.name",
+    ),
+    (
+        "bare call on numeric addition left",
+        "print(s.name() + k)",
+        "(call S.Code.name",
+    ),
+    (
+        "bare call on numeric addition right",
+        "print(k + s.name())",
+        "(call S.Code.name",
+    ),
+    (
+        "bare call on string addition left",
+        "print(s.name() + t)",
+        "(call S.Label.name",
+    ),
+    (
+        "bare call on string addition right",
+        "print(t + s.name())",
+        "(call S.Label.name",
+    ),
+    (
+        "bare call on two-operand comparison left",
+        "print(s.name() < k)",
+        "(call S.Code.name",
+    ),
+    (
+        "bare call on two-operand comparison right",
+        "print(k < s.name())",
+        "(call S.Code.name",
+    ),
+    (
+        "bare call in three-operand chained comparison",
+        "print(0 < s.name() < k)",
+        "(call S.Code.name",
+    ),
+    (
+        "bare call on numeric compound assignment",
+        "let mut acc: i64 = 1\nacc += s.name()",
+        "(call S.Code.name",
+    ),
+    (
+        "bare call on string compound assignment",
+        "let mut acc: string = \"x\"\nacc += s.name()",
+        "(call S.Label.name",
+    ),
+    (
+        "parenthesized sum of waiting calls equals i64",
+        "print((s.name() + s.name()) == k)",
+        "(call S.Code.name",
+    ),
+    (
+        "addition with open literal guided by u8 sibling in array",
+        "let _ = [s.val() + 1, u]",
+        "(call S.Label.val",
+    ),
+    (
+        "addition with open literal under typed u8 let",
+        "let _: u8 = s.val() + 1",
+        "(call S.Label.val",
+    ),
+    (
+        "array with open int literal and waiting call equals u8 array",
+        "print([1, s.val()] == [u])",
+        "(call S.Label.val",
+    ),
+    (
+        "three-element array with int literal then u8 then waiting call",
+        "let _ = [1, u, s.val()]",
+        "(call S.Label.val",
+    ),
+    (
+        "three-element array with waiting call then int literal then u8",
+        "let _ = [s.val(), 1, u]",
+        "(call S.Label.val",
+    ),
+    (
+        "three-element array with None then string then waiting call",
+        "let _ = [None, t, s.name()]",
+        "(call S.Label.name",
+    ),
+    (
+        "three-element array with waiting call then None then string",
+        "let _ = [s.name(), None, t]",
+        "(call S.Label.name",
+    ),
+    (
+        "nested if with id and None guided by string array sibling",
+        "let _ = [if c { id(s.name()) } else { None }, t]",
+        "(call S.Label.name",
+    ),
+    (
+        "array with open None local and waiting call equals string array",
+        "let x = None\nprint([s.name(), x] == [\"a\"])",
+        "(call S.Label.name",
+    ),
+    (
+        "if with never else branch guided by equality",
+        "print((if c { s.name() } else { loop {} }) == \"a\")",
+        "(call S.Label.name",
+    ),
+    (
+        "array join under any Display expected type picks from sibling",
+        "let _: any Display = [s.name(), \"a\"]",
+        "(call S.Label.name",
+    ),
+    (
+        "match on open int local guided by equality",
+        "let n = 1\nprint((match n { 1 => s.name(); _ => \"a\" }) == \"a\")",
+        "(call S.Label.name",
+    ),
+    (
+        "all-waiting array guided by equality",
+        "print([s.name(), s.name()] == [\"a\"])",
+        "(call S.Label.name",
+    ),
+    (
+        "all-waiting if guided by equality",
+        "print((if c { s.name() } else { s.name() }) == \"a\")",
+        "(call S.Label.name",
+    ),
+    (
+        "all-waiting match guided by equality",
+        "print((match c { true => s.name(); false => s.name() }) == \"a\")",
+        "(call S.Label.name",
+    ),
+    (
+        "float literal array join with waiting call second",
+        "let _ = [1.0, s.num()]",
+        "(call S.Label.num",
+    ),
+    (
+        "float literal array join with waiting call first",
+        "let _ = [s.num(), 1.0]",
+        "(call S.Label.num",
+    ),
+    (
+        "float addition with waiting call left",
+        "let _ = s.num() + 1.0",
+        "(call S.Label.num",
+    ),
+    (
+        "float addition with waiting call right",
+        "let _ = 1.0 + s.num()",
+        "(call S.Label.num",
+    ),
+    (
+        "explicit type arg id on left guides bare call on right",
+        "print(id<string>(s.name()) == s.name())",
+        "(call S.Label.name",
+    ),
+    (
+        "id over typed helper guides bare call on right",
+        "print(id(f_str(s.name())) == s.name())",
+        "(call S.Label.name",
+    ),
+    (
+        "typed helper call guides bare call on right",
+        "print(f_str(s.name()) == s.name())",
+        "(call S.Label.name",
+    ),
+    (
+        "nested Some array in if with waiting call first",
+        "let _ = if c { Some([s.name()]) } else { Some([t]) }",
+        "(call S.Label.name",
+    ),
+    (
+        "nested Some array in if with waiting call second",
+        "let _ = if c { Some([t]) } else { Some([s.name()]) }",
+        "(call S.Label.name",
+    ),
+    (
+        "nested Some array in match with waiting call first",
+        "let _ = match c { true => Some([s.name()]); false => Some([t]) }",
+        "(call S.Label.name",
+    ),
+    (
+        "nested Some array in match with waiting call second",
+        "let _ = match c { true => Some([t]); false => Some([s.name()]) }",
+        "(call S.Label.name",
+    ),
+];
+
+#[test]
+fn context_picked_methods_in_operators_should_check_clean() {
+    with_prelude();
+    let optional_label_src = "\
+interface Label {
+    fn name(self) -> string?
+}
+interface Code {
+    fn name(self) -> i64
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string? { Some(\"a\") }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+}
+fn id<T>(x: T) -> T { x }
+fn main() {
+    let s = S()
+    print(id(s.name()) == \"a\")
+}
+"
+    .to_string();
+    let mut rows: Vec<(&str, String, &str)> = CONTEXT_PICK_OPERATOR_ROWS
+        .iter()
+        .map(|&(row, body, call)| (row, context_pick_program(body), call))
+        .collect();
+    rows.push((
+        "id over optional-returning method equals string literal",
+        optional_label_src,
+        "(call S.Label.name",
+    ));
+    assert_pick_clean_rows(&rows);
+}
+
+#[test]
+fn written_type_arg_and_arity_ambiguous_methods_should_pick_in_joins() {
+    with_prelude();
+    let rows: Vec<(&str, String, &str)> = vec![
+        (
+            "written type arg method equals Some literal",
+            context_pick_type_arg_program("", "print(s.none<i64>() == Some(1))"),
+            "(call S.Label.none<i64>",
+        ),
+        (
+            "Some literal equals written type arg method",
+            context_pick_type_arg_program("", "print(Some(1) == s.none<i64>())"),
+            "(call S.Label.none<i64>",
+        ),
+        (
+            "written type arg method with argument equals Some literal",
+            context_pick_type_arg_program("", "print(s.get<i64>(1) == Some(1))"),
+            "(call S.Label.get<i64>",
+        ),
+        (
+            "written type arg method inside array with Some literal",
+            context_pick_type_arg_program("", "let _ = [s.none<i64>(), Some(1)]"),
+            "(call S.Label.none<i64>",
+        ),
+        (
+            "type parameter with two bounds picks written type arg method",
+            context_pick_type_arg_program(
+                "fn bounded<T: Label & Code>(x: T) -> bool {\n    x.none<i64>() == Some(1)\n}\n",
+                "print(bounded(s))",
+            ),
+            "(call Label.none<i64>",
+        ),
+        (
+            "written type arg optional method equals payload literal",
+            context_pick_type_arg_program("", "print(s.none<i64>() == 1)"),
+            "(call S.Label.none<i64>",
+        ),
+        (
+            "written type arg optional method in array with payload literal",
+            context_pick_type_arg_program("", "let _ = [s.none<i64>(), 1]"),
+            "(call S.Label.none<i64>",
+        ),
+        (
+            "id over written type arg optional method under optional type",
+            context_pick_type_arg_program("", "let b: i64? = id(s.none<i64>())\nprint(b == None)"),
+            "(call S.Label.none<i64>",
+        ),
+        (
+            "id over written type arg get method under optional type",
+            context_pick_type_arg_program(
+                "",
+                "let d: i64? = id(s.get<i64>(1))\nprint(d == Some(1))",
+            ),
+            "(call S.Label.get<i64>",
+        ),
+        (
+            "differing arity conformance picks matching zero-arg method through id",
+            context_pick_type_arg_program("", "print(id(a.get()) == \"a\")"),
+            "(call A.ArityA.get",
+        ),
+    ];
+    assert_pick_clean_rows(&rows);
+}
+
+#[test]
+fn all_join_forms_should_pick_ambiguous_methods_in_both_orders() {
+    with_prelude();
+    let rows: Vec<(&str, String, &str)> = CONTEXT_PICK_JOIN_FORM_ROWS
+        .iter()
+        .map(|&(row, body, call)| (row, context_pick_program(body), call))
+        .collect();
+    assert_pick_clean_rows(&rows);
+}
+
+#[test]
+fn context_picked_method_error_changes_should_report_expected_codes() {
+    error_rows(&[
+        (
+            "untyped array of id over local block reports E0050 at id",
+            context_pick_control_program("let _ = [id({ let r = s; r.name() })]"),
+            vec![(Code::CannotInfer, (40, 14))],
+        ),
+        (
+            "negated u8 method guided by u8 sibling reports E0042",
+            context_pick_control_program("let _ = [-s.val(), u]"),
+            vec![(Code::NegatedU8, (40, 14))],
+        ),
+    ]);
+}
+
+#[test]
+fn ambiguous_method_join_controls_should_stay_unchanged() {
+    error_rows(&[
+        (
+            "missing type argument on ambiguous generic method, unchanged",
+            context_pick_control_program("let _ = s.none() == Some(1)"),
+            vec![(Code::Ambiguous, (40, 15))],
+        ),
+        (
+            "non-matching bool comparison keeps E0156, unchanged",
+            context_pick_control_program("let _ = id(s.name()) == true"),
+            vec![(Code::Ambiguous, (40, 18))],
+        ),
+        (
+            "equality of two bare ambiguous calls keeps both E0156, unchanged",
+            context_pick_control_program("let _ = s.name() == s.name()"),
+            vec![(Code::Ambiguous, (40, 15)), (Code::Ambiguous, (40, 27))],
+        ),
+        (
+            "equality of two id-wrapped ambiguous calls keeps both E0050, unchanged",
+            context_pick_control_program("let _ = id(s.name()) == id(s.name())"),
+            vec![(Code::CannotInfer, (40, 13)), (Code::CannotInfer, (40, 29))],
+        ),
+        (
+            "coalesce left side id call keeps E0050 not E0048, unchanged",
+            context_pick_control_program("let _ = id(s.name()) ?? \"b\""),
+            vec![(Code::CannotInfer, (40, 13))],
+        ),
+        (
+            "coalesce left side non-optional typed call keeps E0048, unchanged",
+            context_pick_control_program("let _ = fixed_i64(s.name()) ?? 1"),
+            vec![(Code::CoalesceNotOptional, (40, 13))],
+        ),
+        (
+            "typed i64 let does not pick optional-returning method, unchanged",
+            context_pick_control_program("let _: i64 = s.none<i64>()"),
+            vec![(Code::Ambiguous, (40, 20))],
+        ),
+        (
+            "later use on untyped let does not pick, unchanged",
+            context_pick_control_program("let x = s.name()\nlet _: string = x"),
+            vec![(Code::Ambiguous, (40, 15))],
+        ),
+        (
+            "numeric addition does not pick optional-returning method, unchanged",
+            context_pick_control_program("let _ = s.none<i64>() + 1"),
+            vec![(Code::Ambiguous, (40, 15))],
+        ),
+        (
+            "mut self ambiguous method in equality keeps E0156, unchanged",
+            context_pick_control_program("let _ = s.tick() == \"a\""),
+            vec![(Code::Ambiguous, (40, 15))],
+        ),
+        (
+            "mut self ambiguous method in array keeps E0156, unchanged",
+            context_pick_control_program("let _ = [s.tick(), \"a\"]"),
+            vec![(Code::Ambiguous, (40, 16))],
+        ),
+        (
+            "alike return types on bare call keep E0156, unchanged",
+            context_pick_control_program("let _ = s.dup() == \"a\""),
+            vec![(Code::Ambiguous, (40, 15))],
+        ),
+        (
+            "alike return types inside id keep E0156, unchanged",
+            context_pick_control_program("let _ = id(s.dup()) == \"a\""),
+            vec![(Code::Ambiguous, (40, 18))],
+        ),
+        (
+            "out-of-scope coalesce left side generic call keeps E0050, unchanged",
+            context_pick_control_program("let _ = take_opt(s.name()) ?? \"a\""),
+            vec![(Code::CannotInfer, (40, 13))],
+        ),
+        (
+            "out-of-scope coalesce left side bare call keeps E0156, unchanged",
+            context_pick_control_program("let _ = s.name() ?? \"a\""),
+            vec![(Code::Ambiguous, (40, 15))],
+        ),
+        (
+            "out-of-scope coalesce left side optional chain keeps E0156, unchanged",
+            context_pick_control_program("let _ = os?.name() ?? \"b\""),
+            vec![(Code::Ambiguous, (40, 17))],
+        ),
+        (
+            "if under any Display expected type keeps E0156, unchanged",
+            context_pick_control_program("let _: any Display = if c { s.name() } else { \"a\" }"),
+            vec![(Code::Ambiguous, (40, 35))],
+        ),
+        (
+            "out-of-scope loop break keeps E0156, unchanged",
+            context_pick_control_program(
+                "let _ = loop { if c { break opt(s.name()) } else { break t } }",
+            ),
+            vec![(Code::Ambiguous, (40, 39))],
+        ),
+    ]);
+}

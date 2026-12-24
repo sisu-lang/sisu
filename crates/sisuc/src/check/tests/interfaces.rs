@@ -5258,7 +5258,7 @@ fn required_type_should_pick_as_on_main() {
     with_prelude();
     // GIVEN `Label`, `Code`, `S`, `id`, `take`, `pair`, `P`, `s`, `k`, and `o`
     // WHEN `sisu check` runs on each call with a required type or an open-argument form
-    // THEN each inferred call checks clean, and the open integer argument reports E0050 at `id`
+    // THEN each inferred call checks clean
     let valid_rows = [
         (
             "a typed let picks",
@@ -5318,15 +5318,15 @@ fn required_type_should_pick_as_on_main() {
             "",
             "print(id(s.name()) == \"a\")",
         ),
+        (
+            "the integer literal form picks",
+            "",
+            "print(id(s.name()) == 7)",
+        ),
     ];
     for (row, extra, body) in valid_rows {
         clean_row(row, &ambiguous_pick_program(extra, body));
     }
-    codes_row(
-        "the integer literal form keeps E0050",
-        &ambiguous_pick_program("", "print(id(s.name()) == 7)"),
-        &[(Code::CannotInfer, (28, 11))],
-    );
 }
 
 /// These rows mirror the B0 Step 8 pick-neighbour sweep across each required-type form.
@@ -5464,6 +5464,11 @@ fn open_and_payload_pick_rows() -> Vec<(&'static str, String, &'static str)> {
             ambiguous_pick_program("", "let j = 7\n    print(id(s.name()) == j)"),
             "(call S.Code.name",
         ),
+        (
+            "equality with an integer literal picks i64",
+            ambiguous_pick_program("", "print(id(s.name()) == 7)"),
+            "(call S.Code.name",
+        ),
     ]
 }
 
@@ -5549,7 +5554,7 @@ fn different_results_should_name_each_answer() {
     // GIVEN ambiguous calls whose answers each have a distinct result type
     let later_use =
         ambiguous_pick_program("", "let x = s.name()\n    let y: i64 = x\n    print(y)");
-    let join_member = ambiguous_pick_program("", "print(s.name() == k)");
+    let join_member = ambiguous_pick_program("", "print(s.name() == true)");
     let typed_let = ambiguous_pick_program("", "let b: bool = s.name()");
     let wildcard_let = ambiguous_pick_program("", "let _ = s.name()");
     let mut_let = ambiguous_pick_program("", "let mut m = s.name()\n    print(m)");
@@ -5568,7 +5573,7 @@ fn different_results_should_name_each_answer() {
             ],
         },
         FixRow {
-            id: "a join member under no required type does not pick",
+            id: "a non-picking join member under no required type reports each answer",
             src: join_member.clone(),
             reports: vec![Report::new(Code::Ambiguous, ("s.", "name")).help(true)],
         },
