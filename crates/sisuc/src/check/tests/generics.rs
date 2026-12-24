@@ -3,8 +3,8 @@
 
 use super::parity::parity_found;
 use super::*;
-use crate::check::generic::OPEN_WAIT_STEPS;
-use crate::check::infer::DROP_HELD_STEPS;
+use crate::check::generic::{FORGET_OPEN_STEPS, OPEN_WAIT_STEPS};
+use crate::check::infer::{DROP_HELD_STEPS, MASK_PLACE_ASSOC_STEPS};
 use crate::check::join::{PUT_BACK_STEPS, VALUE_STEPS};
 use crate::mir::tests::assert_near_linear_at;
 
@@ -4342,27 +4342,27 @@ const PART_ROWS: &[PartialRow<'static>] = {
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let d: D? = D()\nh(true, d?.m2(\"s\"))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let d: D? = D()\nh(true, id(d?.m2(\"s\")))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: [Two<U, V>?]) {}\n",
             "let d: D? = D()\nh(true, [d?.m2(\"s\")])",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>??) {}\n",
             "let d: D? = D()\nh(true, Some(d?.m2(\"s\")))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn hn<U, V>(a: U, b: Two<Two<U, V>?, i64>) {}\n",
             "let d: D? = D()\nhn(true, Two.P(d?.m2(\"s\"), 2))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "hn(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
@@ -4427,7 +4427,7 @@ const PART_ROWS: &[PartialRow<'static>] = {
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
             "h(true, C().m(\"s\", 1))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>?) {}\n",
@@ -4462,7 +4462,7 @@ const PART_ROWS: &[PartialRow<'static>] = {
         (
             "fn h<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let c: C? = C()\nh(true, c?.m(\"s\", 1))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>??) {}\n",
@@ -4562,27 +4562,27 @@ const PART_ROWS: &[PartialRow<'static>] = {
         (
             "fn hn<U, V>(a: U, b: Two<Two<U, V>?, i64>) {}\n",
             "let c: C? = C()\nhn(true, Two.P(c?.m(\"s\", 1), 2))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "hn(")],
         ),
         (
             "fn h3<U, V>(a: U, b: V, c: Two<U, V>?) {}\n",
             "let c: C? = C()\nh3(true, 1, c?.m(\"s\", None))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h3(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>??) {}\n",
             "let c: C? = C()\nh(true, Some(c?.m(\"s\", 1)))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: [Two<U, V>?]) {}\n",
             "let c: C? = C()\nh(true, [c?.m(\"s\", 1)])",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let c: C? = C()\nh(true, id(c?.m(\"s\", 1)))",
-            &[(Mismatch, S)],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
@@ -4740,6 +4740,11 @@ const VALID_ROWS: &[PartialRow<'static>] = {
             "let x: u8 = 3\nh(x, mk2([Two.P(5, \"x\")]))",
             &[],
         ),
+        (
+            "fn h3<U, V>(a: U, b: V, c: Two<U, V>?) {}\n",
+            "let c: C? = C()\nh3(true, 1, c?.m(true, None))",
+            &[],
+        ),
     ]
 };
 
@@ -4769,17 +4774,16 @@ const WHOLE_ROWS: &[PartialRow<'static>] = {
             "h(true, Two.P(\"s\", 1))",
             &[(Mismatch, "Two.P(")],
         ),
-        // At a place that names two decided parameters, the `if` waits (Q28). Its branches do
-        // not join, so E0032 is at its head (ADR 0052).
+        // The `if` enters the early join (ADR 0052), so E0032 is at the call head.
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
             "h(true, if true { Two.P(\"s\", 1) } else { Two.P(true, 2) })",
-            &[(Mismatch, "if true")],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
             "h(true, G<string>().pair(\"s\", 1))",
-            &[(Mismatch, "G<")],
+            &[(Mismatch, "h(")],
         ),
         (
             "fn h<U, V>(a: U, b: [Two<U, V>]?) {}\n",
@@ -4804,12 +4808,12 @@ const WHOLE_ROWS: &[PartialRow<'static>] = {
         (
             "fn h<U, V>(a: U, b: Two<Pair<U, V>, i64>) {}\n",
             "let x: Box<bool, i64> = Box(a: true, b: 2)\nh(true, G<Box<bool, i64>>().pair(x, \"s\"))",
-            &[(Mismatch, "G<Box")],
+            &[(Mismatch, "\"s\"")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<Other<U, V>, i64>) {}\n",
             "let x: Two<bool, i64> = Two.P(true, 2)\nh(true, G<Two<bool, i64>>().pair(x, \"s\"))",
-            &[(Mismatch, "G<Two")],
+            &[(Mismatch, "\"s\"")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
@@ -4824,22 +4828,22 @@ const WHOLE_ROWS: &[PartialRow<'static>] = {
         (
             "fn hn<U, V>(a: U, b: Two<Two<U, V>, i64>) {}\n",
             "let c: C? = C()\nhn(true, Two.P(c?.m(\"s\", 1), 2))",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "Two.P(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let c: C? = C()\nh(true, Some(c?.m(\"s\", 1)))",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "Some(")],
         ),
         (
             "fn h<U, V>(a: U, b: [Two<U, V>]) {}\n",
             "let c: C? = C()\nh(true, [c?.m(\"s\", 1)])",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "c?.m(")],
         ),
         (
             "fn h<U, V>(a: U, b: Two<U, V>) {}\n",
             "let c: C? = C()\nh(true, id(c?.m(\"s\", 1)))",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "id(")],
         ),
         (
             "fn h<U, V>(a: U, b: [Two<U, V>]) {}\n",
@@ -4849,13 +4853,10 @@ const WHOLE_ROWS: &[PartialRow<'static>] = {
     ]
 };
 
-/// An argument that gets no context is reported as a whole, as it was before. Its shape may be
-/// wrong, as in an optional for a plain parameter. Its kind may get no context: an `if`, an
-/// array literal for an optional parameter. The call may return another
-/// class or enum than the context. A receiver may fix a part of the type. The reported mistake
-/// is then the shape, not a part. A safe call for a plain parameter is the exception: it reports
-/// the part that is wrong (`"s"`) in each position, as the rows of
-/// `a_safe_call_that_waits_for_a_plain_context_should_get_no_context` do.
+/// An argument that gets no context is reported as a whole, or at the call head on an early join.
+/// Its shape can be wrong, as an optional for a plain parameter, or it can return another nominal
+/// type. A direct safe call reports its wrong argument (`"s"`), while nested safe calls report the
+/// call or enclosing form.
 #[test]
 fn a_partly_bound_parameter_should_report_the_whole_argument_without_context() {
     check_partial_rows(WHOLE_ROWS);
@@ -4891,11 +4892,6 @@ const INFER_ROWS: &[PartialRow<'static>] = {
             "h(true, Some(Some(None)))",
             &[(Mismatch, "Some(")],
         ),
-        (
-            "fn h3<U, V>(a: U, b: V, c: Two<U, V>?) {}\n",
-            "let c: C? = C()\nh3(true, 1, c?.m(true, None))",
-            &[(Mismatch, "None")],
-        ),
     ]
 };
 
@@ -4913,17 +4909,17 @@ const SAFE_ROWS: &[PartialRow<'static>] = {
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: Two<U, V>) {}\n",
             "let d: D? = D()\nh(true, id(d?.m2(\"s\")))",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "id(")],
         ),
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn h<U, V>(a: U, b: [Two<U, V>]) {}\n",
             "let d: D? = D()\nh(true, [d?.m2(\"s\")])",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "d?.m2(")],
         ),
         (
             "class D { fn m2<E, F>(self, x: E) -> Two<E, F> { panic(\"e\") } }\nfn hn<U, V>(a: U, b: Two<Two<U, V>, i64>) {}\n",
             "let d: D? = D()\nhn(true, Two.P(d?.m2(\"s\"), 2))",
-            &[(Mismatch, "\"s\"")],
+            &[(Mismatch, "Two.P(")],
         ),
         (
             "fn h3<U, V>(a: U, b: V, c: Two<U, V>) {}\n",
@@ -4933,17 +4929,18 @@ const SAFE_ROWS: &[PartialRow<'static>] = {
     ]
 };
 
-/// A safe call has an optional value, so a plain context cannot meet it. The call stays open
-/// until the outer context settles it. It then reports the part that is wrong (`"s"` where `U`
-/// is `bool`) in each position, as under a `let`.
+/// A safe call has an optional value, so a plain context cannot meet it. When `U` and `V` are
+/// already bound, the direct safe call reports its wrong argument (`"s"`). When `V` is still open
+/// inside an enclosing form, the mismatch reports `"id("`, `"d?.m2("`, or `"Two.P("`.
 #[test]
 fn a_safe_call_that_waits_for_a_plain_context_should_get_no_context() {
     check_partial_rows(SAFE_ROWS);
 }
 
-/// The rows of `a_waiting_call_for_a_bare_type_parameter_should_report_its_own_parameter`.
+/// The rows of
+/// `a_waiting_call_at_a_mismatching_bare_type_parameter_should_report_the_outer_call`.
 const BARE_ROWS: &[PartialRow<'static>] = {
-    use Code::{CannotInfer, Mismatch};
+    use Code::Mismatch;
     &[
         (
             "fn k2<A>() -> Two<string, A> { panic(\"e\") }\nfn ho<U, V>(a: U, b: Two<U, V>?) {}\n",
@@ -4968,21 +4965,20 @@ const BARE_ROWS: &[PartialRow<'static>] = {
         (
             "class K { fn k4<A>(self) -> Two<string, A> { panic(\"e\") } }\nfn ho<U, V>(a: U, b: Two<U, V>?) {}\n",
             "let kk: K? = K()\nho(true, id(kk?.k4()))",
-            &[(CannotInfer, "k4(")],
+            &[(Mismatch, "ho(")],
         ),
         (
             "class K { fn k4<A>(self) -> Two<string, A> { panic(\"e\") } }\nfn hno<U, V>(a: U, b: Two<Two<U, V>?, i64>) {}\n",
             "let kk: K? = K()\nhno(true, Two.P(kk?.k4(), 2))",
-            &[(CannotInfer, "k4(")],
+            &[(Mismatch, "hno(")],
         ),
     ]
 };
 
-/// A call that waits for a bare type parameter, such as `T` of `id` or `A` of `Two.P`, has no
-/// hint. A mismatch would name a parameter that the user did not write at the call. So the call
-/// reports its own unbound parameter.
+/// A waiting call whose fixed type conflicts with the outer argument enters the early join.
+/// The mismatch then reports E0032 at the outer call head instead of leaving an unbound parameter.
 #[test]
-fn a_waiting_call_for_a_bare_type_parameter_should_report_its_own_parameter() {
+fn a_waiting_call_at_a_mismatching_bare_type_parameter_should_report_the_outer_call() {
     check_partial_rows(BARE_ROWS);
 }
 
@@ -9539,9 +9535,9 @@ fn an_open_call_against_a_known_type_should_report_the_mismatch_not_its_paramete
 }
 
 /// GIVEN a safe call whose optional value meets a context
-/// WHEN the context is optional, its payload gives `E`; when it is not, nothing meets it
-/// THEN the argument that breaks the payload is the mismatch. A context that is not optional is a
-/// mismatch at the call, not an E0050 of the method.
+/// WHEN the context is optional, its payload enters the early join; when plain, nothing meets it
+/// THEN E0032 reports the call head (`col 5`) for the early join, and the safe call for the plain
+/// context.
 #[test]
 fn a_safe_call_against_a_known_context_should_report_the_mismatch() {
     let src = "enum Two<A, B> {\n    P(A, B)\n}\n\
@@ -9550,10 +9546,7 @@ fn a_safe_call_against_a_known_context_should_report_the_mismatch() {
                fn h<U, V>(a: U, b: Two<U, V>?) {}\n\
                fn f<T>(r: Two<T, string>) {}\n\
                fn main() {\n    let d: D? = D()\n    h(true, d?.m2(\"s\"))\n    f(d?.make())\n}";
-    codes(
-        src,
-        &[(Code::Mismatch, (12, 19)), (Code::Mismatch, (13, 7))],
-    );
+    codes(src, &[(Code::Mismatch, (12, 5)), (Code::Mismatch, (13, 7))]);
 }
 
 /// GIVEN a generic call whose parameter or result type is not found, or whose other type
@@ -9595,15 +9588,14 @@ const WAITING_SAFE_DECLS: &str = "struct Two<A, B> {\n    a: A\n    b: B\n}\n\
 ///   outer call
 /// AND an earlier argument of the outer call that decides the `U` of the context
 /// WHEN the program is checked
-/// THEN the inner call stays open until the context reaches it, and the argument that does not fit
-///   the decided `U` is the mismatch
+/// THEN the outer early join reports E0032 at the outer call head (`col 5`)
 #[test]
 fn a_waiting_call_inside_a_member_should_take_the_decided_part_of_the_context() {
     with_prelude();
     for (call, at) in [
-        ("h(true, id(d?.m2(\"s\")))", 22),
-        ("ha(true, [d?.m2(\"s\")])", 21),
-        ("hs(true, Some(d?.m2(\"s\")))", 25),
+        ("h(true, id(d?.m2(\"s\")))", 5),
+        ("ha(true, [d?.m2(\"s\")])", 5),
+        ("hs(true, Some(d?.m2(\"s\")))", 5),
     ] {
         let src =
             format!("{WAITING_SAFE_DECLS}fn main() {{\n    let d: D? = D(n: 1)\n    {call}\n}}");
@@ -10385,7 +10377,7 @@ fn failed_argument_with_a_written_type_should_not_mismatch_a_generic_parameter()
             ),
             (
                 "hw(Result<i64, bool>.Ok(missing), \"s\")",
-                &[(e32, "Result"), (e33, "missing")],
+                &[(e32, "hw"), (e33, "missing")],
             ),
             (
                 "Box2(a: 1, b: true).swap(Result<i64, bool>.Ok(missing))",
@@ -10707,12 +10699,11 @@ fn main() {
     );
 }
 
-/// A method call with arguments can stand in a closed place of an outer call (ADR 0052 Q28). The
-/// place names the decided parameters, and the call takes it as its context. When the call stands
-/// alone, the report is at its wrong argument. When two such calls are the branches of an `if`,
-/// the report is at the `if`. The rows share the struct and the enum of `TYPES`.
+/// A method call with arguments can stand in a closed place of an outer call (ADR 0052 Q28).
+/// The outer early join checks both single calls and `if` branches, and reports E0032 at `hn(`.
+/// The rows share the struct and the enum of `TYPES`.
 #[test]
-fn a_method_call_in_a_closed_inner_call_should_report_its_wrong_argument() {
+fn a_method_call_in_a_closed_inner_call_should_report_the_outer_call() {
     const TYPES: &str = "enum Two<A, B> {\n    P(A, B)\n}\n\n\
         struct C {\n    fn m<A, B>(self, a: A, b: B) -> Two<A, B> {\n        Two.P(a, b)\n    }\n}\n\n\
         fn hn<U, V>(a: U, b: Two<Two<U, V>, i64>) {}\n\n";
@@ -10721,12 +10712,12 @@ fn a_method_call_in_a_closed_inner_call_should_report_its_wrong_argument() {
         (
             "a method call",
             "hn(true, Two.P(C().m(\"s\", 1), 2))",
-            "\"s\"",
+            "hn(",
         ),
         (
             "an if of method calls",
             "hn(true, Two.P(if true { C().m(\"s\", 1) } else { C().m(\"t\", 2) }, 2))",
-            "if true",
+            "hn(",
         ),
     ] {
         let src = format!("{TYPES}fn main() {{\n    {call}\n}}");
@@ -13179,7 +13170,7 @@ fn tied_assoc_arg_controls_should_stay_unchanged() {
 
 #[test]
 fn late_assoc_arg_controls_should_stay_unchanged() {
-    let payload_src = "interface Has { type Item }\n\
+    let early_if_src = "interface Has { type Item }\n\
          struct A: Has { type Item = string }\n\
          struct Two<X, Y> { a: X; b: Y }\n\
          fn take<T: Has, V, W>(_a: T?, _t: Two<V, Two<W, T.Item>>?) {}\n\
@@ -13188,10 +13179,10 @@ fn late_assoc_arg_controls_should_stay_unchanged() {
              take(a, if true { Two(a: true, b: Two(a: 1, b: \"ok\")) } else { Two(a: false, b: Two(a: 2, b: \"no\")) })\n\
              let _k: A? = a\n\
          }\n";
-    let (program, ds) = checked(payload_src);
+    let (program, ds) = checked(early_if_src);
     assert!(
         ds.is_empty(),
-        "row `late_opt_payload_valid, unchanged`: unexpected {ds:?}"
+        "row `early_if_opt_payload_valid`: unexpected {ds:?}"
     );
     let program = program.expect("clean check should produce TIR");
     let main = program
@@ -13212,10 +13203,63 @@ fn late_assoc_arg_controls_should_stay_unchanged() {
             Some(arg)
                 if matches!(
                     &arg.kind,
-                    tir::ExprKind::Wrap(inner) if matches!(inner.kind, tir::ExprKind::If { .. })
+                    tir::ExprKind::If {
+                        then_block,
+                        else_block: Some(else_block),
+                        ..
+                    } if matches!(
+                        then_block.value.as_deref().map(|e| &e.kind),
+                        Some(tir::ExprKind::Wrap(_))
+                    ) && matches!(
+                        else_block.value.as_deref().map(|e| &e.kind),
+                        Some(tir::ExprKind::Wrap(_))
+                    )
                 )
         ),
-        "row `late_opt_payload_valid, unchanged`: wanted Wrap(If), found {:?}",
+        "row `early_if_opt_payload_valid`: wanted If {{ Wrap, Wrap }}, found {:?}",
+        call_arg.map(|e| &e.kind)
+    );
+
+    let late_pick_src = "interface Has { type Item }\n\
+         struct A: Has { type Item = string }\n\
+         struct Two<X, Y> { a: X; b: Y }\n\
+         interface PickI { fn pick(self) -> i64 }\n\
+         interface PickS { fn pick(self) -> string }\n\
+         struct Picker {}\n\
+         extend Picker: PickI { fn pick(self) -> i64 { 1 } }\n\
+         extend Picker: PickS { fn pick(self) -> string { \"no\" } }\n\
+         fn make_two(n: i64) -> Two<bool, Two<i64, string>> { Two(a: true, b: Two(a: n, b: \"ok\")) }\n\
+         fn take<T: Has, V, W>(_a: T?, _t: Two<V, Two<W, T.Item>>?) {}\n\
+         fn main() {\n\
+             let a = None\n\
+             let p = Picker()\n\
+             take(a, make_two(p.pick()))\n\
+             let _k: A? = a\n\
+         }\n";
+    let (program, ds) = checked(late_pick_src);
+    assert!(
+        ds.is_empty(),
+        "row `late_pick_opt_payload_valid`: unexpected {ds:?}"
+    );
+    let program = program.expect("clean check should produce TIR");
+    let main = program
+        .functions
+        .iter()
+        .find(|f| f.name == "main")
+        .expect("main function should exist");
+    let call_arg = main.body.stmts.iter().find_map(|stmt| match stmt {
+        tir::Stmt::Expr(expr) => match &expr.kind {
+            tir::ExprKind::Call { args, .. } => args.get(1),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert!(
+        matches!(
+            call_arg,
+            Some(arg) if matches!(&arg.kind, tir::ExprKind::Wrap(_))
+        ),
+        "row `late_pick_opt_payload_valid`: wanted Wrap(...), found {:?}",
         call_arg.map(|e| &e.kind)
     );
 }
@@ -14613,7 +14657,7 @@ fn paired_place_normalization_controls_should_stay_unchanged() {
             vec![],
         ),
         (
-            "paired_place_constructor_mismatch_clean, unchanged",
+            "paired_place_constructor_mismatch_clean",
             "interface Has { type Item }\n\
              struct A: Has { type Item = i64? }\n\
              struct B: Has { type Item = string }\n\
@@ -14625,7 +14669,7 @@ fn paired_place_normalization_controls_should_stay_unchanged() {
                  take(A(), Two(a: get_item(b), b: 1))\n\
                  let _k: B? = b\n\
              }\n",
-            vec![(Code::Mismatch, (9, 1))],
+            vec![(Code::Mismatch, (9, 11))],
         ),
     ] {
         let (program, ds) = checked(src);
@@ -14959,17 +15003,20 @@ fn openable_should_skip_mut_held_and_late_wrapped_dependents() {
              extend A: Has<i64?> { type Item = i64 }\n\
              struct Box<U> { _v: U }\n\
              struct Two<X, Y> { _x: X; _y: Y }\n\
-             struct S {\n\
-                 fn mk(self, _n: i64) -> Two<bool, Two<i64, i64>> { Two(_x: true, _y: Two(_x: 1, _y: 2)) }\n\
-             }\n\
+             interface PickI { fn mk(self) -> i64 }\n\
+             interface PickS { fn mk(self) -> string }\n\
+             struct S {}\n\
+             extend S: PickI { fn mk(self) -> i64 { 1 } }\n\
+             extend S: PickS { fn mk(self) -> string { \"no\" } }\n\
+             fn make_two(n: i64) -> Two<bool, Two<i64, i64>> { Two(_x: true, _y: Two(_x: n, _y: 2)) }\n\
              fn make<T: Has<U>, U, V, W>(_a: T, u: U, _w: Two<V, Two<W, T.Item>>?) -> Box<U> { Box(_v: u) }\n\
              fn main() {\n\
                  let s = S()\n\
                  let x: i64 = 1\n\
                  let b: Box<i64?> = Box(_v: None)\n\
-                 let _xs = [make(A(), x, if true { s.mk(1) } else { s.mk(2) }), b]\n\
+                 let _xs = [make(A(), x, make_two(s.mk())), b]\n\
              }\n",
-            vec![(Code::Mismatch, (14, 11))],
+            vec![(Code::Mismatch, (17, 11))],
         ),
     ] {
         let (program, ds) = checked(src);
@@ -18228,4 +18275,2148 @@ fn main() {}
     for (row, src, want_y) in rows {
         assert_eq!(optionals::type_at(src, "y"), want_y, "row `{row}`");
     }
+}
+
+#[test]
+fn array_of_branch_or_method_at_two_param_place_should_join_beside_none() {
+    const DECLS: &str = "\
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn mk<A, B>(a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_nested<T, U>(x: [[Two<T, U>]], y: T, _z: U) -> T { print(x.len()); y }
+fn fk_rev<T, U>(y: T, x: [Two<T, U>], _z: U) -> T { print(x.len()); y }
+";
+    let rows = [
+        (
+            "if_of_int_structs",
+            "let c = [1].len() == 1\nlet x = fk([if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }], None, 1)\nlet _out: i64? = x",
+        ),
+        (
+            "if_of_string_structs",
+            "let c = [1].len() == 1\nlet x = fk([if c { Two(a: \"a\", b: \"b\") } else { Two(a: \"c\", b: \"d\") }], None, \"e\")\nlet _out: string? = x",
+        ),
+        (
+            "if_of_generic_calls",
+            "let c = [1].len() == 1\nlet x = fk([if c { mk(1, 1) } else { mk(2, 2) }], None, 1)\nlet _out: i64? = x",
+        ),
+        (
+            "match_of_structs",
+            "let c = [1].len() == 1\nlet x = fk([match c { true => Two(a: 1, b: 1); false => Two(a: 2, b: 2) }], None, 1)\nlet _out: i64? = x",
+        ),
+        (
+            "if_let_of_structs",
+            "let m: i64? = Some(1)\nlet x = fk([if let Some(v) = m { Two(a: v, b: 1) } else { Two(a: 2, b: 2) }], None, 1)\nlet _out: i64? = x",
+        ),
+        (
+            "loop_of_struct",
+            "let x = fk([loop { break Two(a: 1, b: 1) }], None, 1)\nlet _out: i64? = x",
+        ),
+        (
+            "array_fill_of_if",
+            "let c = [1].len() == 1\nlet x = fk([if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }; 2], None, 1)\nlet _out: i64? = x",
+        ),
+        (
+            "nested_array_of_if",
+            "let c = [1].len() == 1\nlet x = fk_nested([[if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }]], None, 1)\nlet _out: i64? = x",
+        ),
+        (
+            "labeled_outer_loop_break",
+            "let x = fk([outer: loop { loop { break outer Two(a: 1, b: 1) } }], None, 1)\nlet _out: i64? = x",
+        ),
+        (
+            "reversed_argument_order",
+            "let c = [1].len() == 1\nlet x = fk_rev(None, [if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }], 1)\nlet _out: i64? = x",
+        ),
+        (
+            "mixed_none_then_int",
+            "let c = [1].len() == 1\nlet x = fk([if c { Two(a: None, b: 2) } else { Two(a: 1, b: 1) }], None, 1)\nlet _out: i64? = x",
+        ),
+        (
+            "mixed_int_then_none",
+            "let c = [1].len() == 1\nlet x = fk([if c { Two(a: 1, b: 1) } else { Two(a: None, b: 2) }], None, 1)\nlet _out: i64? = x",
+        ),
+        (
+            "sibling_u8_after_if",
+            "let c = [1].len() == 1\nlet u: u8 = 2\nlet j = fk([if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }, Two(a: u, b: 3)], None, 1)\nlet _out: u8? = j",
+        ),
+        (
+            "sibling_u8_before_if",
+            "let c = [1].len() == 1\nlet u: u8 = 2\nlet j = fk([Two(a: u, b: 3), if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }], None, 1)\nlet _out: u8? = j",
+        ),
+        (
+            "open_let_from_if_array",
+            "let c = [1].len() == 1\nlet j = fk([if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }], None, 1)\nlet _out: u8? = j",
+        ),
+        (
+            "generic_method_in_array",
+            "let x = fk([C().pair(1, 1)], None, 1)\nlet _out: i64? = x",
+        ),
+    ];
+    for (row, body) in rows {
+        let src = format!("{DECLS}fn main() {{\n{body}\n}}\n");
+        clean_row(row, &src);
+    }
+}
+
+#[test]
+fn method_or_branch_at_two_param_place_should_not_take_outer_optional_or_close_literals() {
+    const DECLS: &str = "\
+struct P<A, B> { a: A; b: B }
+struct C {
+    fn k(self, a: i64) -> P<i64, i64> { P(a: a, b: a) }
+    fn ku(self, a: u8) -> P<u8, i64> { P(a: a, b: 1) }
+    fn kf(self, a: f64) -> P<f64, i64> { P(a: a, b: 1) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8(self) -> P<u8, i64> { P(a: 1, b: 2) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hp<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+";
+    let rows = [
+        (
+            "method_returning_i64_under_optional",
+            "let _y: i64? = hs(true, [C().k(1)])",
+        ),
+        (
+            "method_returning_u8_under_optional",
+            "let u: u8 = 1\nlet _y: u8? = hs(true, [C().ku(u)])",
+        ),
+        (
+            "method_returning_f64_under_optional",
+            "let _y: f64? = hs(true, [C().kf(1.0)])",
+        ),
+        (
+            "open_method_then_u8_method_no_context",
+            "let y = hs(true, [C().g(1, 2), C().k8()])\nlet _out: u8 = y",
+        ),
+        (
+            "u8_method_then_open_method_no_context",
+            "let y = hs(true, [C().k8(), C().g(1, 2)])\nlet _out: u8 = y",
+        ),
+        (
+            "open_method_then_u8_arg_method_plain",
+            "let y = hs(true, [C().g(1, 2), C().k8_arg(3)])\nlet _out: u8 = y",
+        ),
+        (
+            "u8_arg_method_then_open_method_plain",
+            "let y = hs(true, [C().k8_arg(3), C().g(1, 2)])\nlet _out: u8 = y",
+        ),
+        (
+            "open_method_then_u8_arg_method_optional",
+            "let _y: u8? = hs(true, [C().g(1, 2), C().k8_arg(3)])",
+        ),
+        (
+            "u8_arg_method_then_open_method_optional",
+            "let _y: u8? = hs(true, [C().k8_arg(3), C().g(1, 2)])",
+        ),
+        (
+            "pair_open_method_then_u8_arg_method",
+            "let y = pair(C().g(1, 2), C().k8_arg(3))\nlet _out: u8 = y",
+        ),
+        (
+            "direct_generic_method_under_optional_u8",
+            "let _y: u8? = hp(true, C().k_gen(1, true))",
+        ),
+        (
+            "if_of_local_under_optional",
+            "let c = [1].len() == 1\nlet x = C().k(1)\nlet _y: i64? = hs(true, [if c { x } else { x }])",
+        ),
+        (
+            "if_of_method_under_optional",
+            "let c = [1].len() == 1\nlet _y: i64? = hs(true, [if c { C().k(1) } else { C().k(2) }])",
+        ),
+        (
+            "match_of_method_under_optional",
+            "let c = [1].len() == 1\nlet _y: i64? = hs(true, [match c { true => C().k(1); false => C().k(2) }])",
+        ),
+        (
+            "if_let_of_method_under_optional",
+            "let m: i64? = Some(1)\nlet _y: i64? = hs(true, [if let Some(v) = m { C().k(v) } else { C().k(2) }])",
+        ),
+        (
+            "loop_of_method_under_optional",
+            "let _y: i64? = hs(true, [loop { break C().k(1) }])",
+        ),
+    ];
+    for (row, body) in rows {
+        let src = format!("{DECLS}fn main() {{\n{body}\n}}\n");
+        clean_row(row, &src);
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of unchanged control cases for multi-parameter early joins"
+)]
+fn two_param_place_controls_should_stay_unchanged() {
+    const DECLS: &str = "\
+interface Has { type Item }
+interface PickI { fn pick(self) -> i64 }
+interface PickS { fn pick(self) -> string }
+struct Picker {}
+extend Picker: PickI { fn pick(self) -> i64 { 1 } }
+extend Picker: PickS { fn pick(self) -> string { \"ok\" } }
+struct Two<A, B> { a: A; b: B }
+struct P<A, B> { a: A; b: B }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct C {
+    fn ko(self, a: i64) -> P<i64?, i64> { P(a: Some(a), b: a) }
+    fn k_gen<T, U>(self, a: T, b: U) -> P<T, U> { P(a: a, b: b) }
+    fn g<T>(self, x: T, y: i64) -> P<T, i64> { P(a: x, b: y) }
+    fn k8_arg(self, _n: i64) -> P<u8, i64> { P(a: 1, b: 2) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fk<T, U>(x: [Two<T, U>], y: T, _z: U) -> T { print(x.len()); y }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+fn fd_opt<T, U>(x: Two<T, U>?, y: T, _z: U) -> T { y }
+fn hs<A, B>(_c: bool, p: [P<A, B>]) -> A { p[0].a }
+fn hs1<A>(_c: bool, p: [P<A, i64>]) -> A { p[0].a }
+fn pair<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+fn outer<A, B>(x: Two<A, B>, _y: A) -> B { x.b }
+fn outer_arr<A, B>(x: [Two<A, B>], _y: A) -> B { x[0].b }
+fn id<T>(x: T) -> T { x }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic(\"x\") }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+fn ha<A>(_c: bool, xs: [A]) -> A { xs[0] }
+fn ho<A>(_c: bool, x: A?) -> A? { x }
+fn hp<A>(_c: bool, x: A) -> A { x }
+";
+    let clean_rows = [
+        (
+            "plain_struct_array_beside_none, unchanged",
+            "let _x: i64? = fk([Two(a: 1, b: 1)], None, 1)",
+        ),
+        (
+            "one_param_array_of_if, unchanged",
+            "let c = [1].len() == 1\nlet _y: i64? = hs1(true, [if c { P(a: 1, b: 1) } else { P(a: 2, b: 2) }])",
+        ),
+        (
+            "method_returning_optional_in_array, unchanged",
+            "let _y: i64? = hs(true, [C().ko(1)])",
+        ),
+        (
+            "generic_method_in_array_under_optional_u8, unchanged",
+            "let _y: u8? = hs(true, [C().k_gen(1, true)])",
+        ),
+        (
+            "pair_u8_arg_method_then_open_method, unchanged",
+            "let y = pair(C().k8_arg(3), C().g(1, 2))\nlet _out: u8 = y",
+        ),
+        (
+            "array_lit_of_dup_opens, unchanged",
+            "let m: i64? = None\nlet _x = fk([dup(1)], m, 2)",
+        ),
+        (
+            "array_fill_of_dup_opens, unchanged",
+            "let m: i64? = None\nlet _x = fk([dup(1); 2], m, 2)",
+        ),
+        (
+            "picks_by_context_with_string_sibling, unchanged",
+            "let p = Picker()\nlet _r1 = outer(Two(a: p.pick(), b: 1), \"hi\")",
+        ),
+        (
+            "picks_by_context_with_i64_sibling, unchanged",
+            "let p = Picker()\nlet n: i64 = 2\nlet _r2 = outer(Two(a: p.pick(), b: 1), n)",
+        ),
+        (
+            "picks_by_context_in_array_with_sibling, unchanged",
+            "let p = Picker()\nlet _r3 = outer_arr([Two(a: p.pick(), b: 1)], \"hi\")",
+        ),
+        (
+            "picks_by_context_nested_in_id, unchanged",
+            "let p = Picker()\nlet _r4 = id(outer(Two(a: p.pick(), b: 1), \"hi\"))",
+        ),
+        (
+            "bare_param_with_open_assoc_arg, unchanged",
+            "let b = None\nlet _x = id(get_raw_item(b))\nlet _k: BStr? = b",
+        ),
+        (
+            "two_param_if_with_open_assoc_first_valid, unchanged",
+            "let b = None\ntake(if true { Two(a: true, b: Two(a: 1, b: get_item(b))) } else { Two(a: false, b: Two(a: 2, b: None)) })\nlet _k: BStr? = b",
+        ),
+        (
+            "two_param_if_with_open_assoc_second_valid, unchanged",
+            "let b = None\ntake(if true { Two(a: false, b: Two(a: 2, b: None)) } else { Two(a: true, b: Two(a: 1, b: get_item(b))) })\nlet _k: BStr? = b",
+        ),
+    ];
+    for (row, body) in clean_rows {
+        let src = format!("{DECLS}fn main() {{\n{body}\n}}\n");
+        clean_row(row, &src);
+    }
+
+    let base_line = DECLS.lines().count() + 1;
+    let err_rows: &[(&str, &str, Vec<Wanted>)] = &[
+        (
+            "direct_dup_stays_closed, unchanged",
+            "    let m: i64? = None\n    let _x = fd(dup(1), m, 2)",
+            vec![(Code::Mismatch, (base_line + 2, 14))],
+        ),
+        (
+            "direct_block_dup_stays_closed, unchanged",
+            "    let m: i64? = None\n    let _x = fd({ dup(1) }, m, 2)",
+            vec![(Code::Mismatch, (base_line + 2, 14))],
+        ),
+        (
+            "direct_dbg_dup_stays_closed, unchanged",
+            "    let m: i64? = None\n    let _x = fd(dbg(dup(1)), m, 2)",
+            vec![(Code::Mismatch, (base_line + 2, 14))],
+        ),
+        (
+            "direct_two_beside_none_stays_closed, unchanged",
+            "    let _x = fd(Two(a: 1, b: 1), None, 1)",
+            vec![(Code::Mismatch, (base_line + 1, 14))],
+        ),
+        (
+            "direct_some_dup_stays_closed, unchanged",
+            "    let m: i64? = None\n    let _x = fd_opt(Some(dup(1)), m, 2)",
+            vec![(Code::Mismatch, (base_line + 2, 14))],
+        ),
+        (
+            "open_assoc_real_shape_misfit, unchanged",
+            "    let b = None\n    take(Two(a: true, b: get_item(b)))\n    let _k: BStr? = b",
+            vec![(Code::Mismatch, (base_line + 2, 10))],
+        ),
+        (
+            "open_assoc_wrong_settled_type, unchanged",
+            "    let b = None\n    take(Two(a: true, b: Two(a: 1, b: get_item(b))))\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 2, 10))],
+        ),
+        (
+            "open_assoc_array_field_wrong_settled_type, unchanged",
+            "    let b = None\n    take_arr_field(Two(a: true, b: [get_item(b)]))\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 2, 20))],
+        ),
+        (
+            "two_param_if_with_open_assoc_wrong_settled_type, unchanged",
+            "    let b = None\n    take(if true { Two(a: true, b: Two(a: 1, b: get_item(b))) } else { Two(a: false, b: Two(a: 2, b: None)) })\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 2, 10))],
+        ),
+        (
+            "single_param_array_panic_reports_one_e0138, unchanged",
+            "    let _z: i64? = ha(true, panic(\"a\"))",
+            vec![(Code::TypeArgument, (base_line + 1, 29))],
+        ),
+        (
+            "single_param_optional_panic_reports_one_e0138, unchanged",
+            "    let _z: i64? = ho(true, panic(\"a\"))",
+            vec![(Code::TypeArgument, (base_line + 1, 29))],
+        ),
+        (
+            "single_param_bare_panic_reports_one_e0138, unchanged",
+            "    let _z: i64? = hp(true, panic(\"a\"))",
+            vec![(Code::TypeArgument, (base_line + 1, 29))],
+        ),
+    ];
+    for (row, body, expected) in err_rows {
+        let src = format!("{DECLS}fn main() {{\n{body}\n}}\n");
+        codes_row(row, &src, expected);
+    }
+
+    let rigid = format!(
+        "{DECLS}fn rigid<T: Has>(x: T?) {{ take(Two(a: true, b: Two(a: 1, b: get_item(x)))) }}\nfn main() {{}}\n"
+    );
+    codes_row(
+        "rigid_assoc_at_plain_place, unchanged",
+        &rigid,
+        &[(Code::Mismatch, (base_line, 32))],
+    );
+}
+
+#[test]
+fn q28_direct_method_and_branch_at_two_param_place_should_stay_closed() {
+    const DECLS: &str = "\
+struct Two<A, B> { a: A; b: B }
+struct C {
+    fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, b: b) }
+}
+fn dup<X>(x: X) -> Two<X, X> { Two(a: x, b: x) }
+fn fd<T, U>(x: Two<T, U>, y: T, _z: U) -> T { y }
+";
+    let base_line = DECLS.lines().count() + 1;
+    let rows: Vec<ErrorRow<'_>> = [
+        (
+            "direct_generic_method",
+            "    let m: i64? = None\n    let _x = fd(C().pair(1, 1), m, 2)",
+            base_line + 2,
+        ),
+        (
+            "direct_if_of_generic_method",
+            "    let c = [1].len() == 1\n    let m: i64? = None\n    let _x = fd(if c { C().pair(1, 1) } else { C().pair(2, 2) }, m, 2)",
+            base_line + 3,
+        ),
+        (
+            "direct_if_of_dup",
+            "    let c = [1].len() == 1\n    let m: i64? = None\n    let _x = fd(if c { dup(1) } else { dup(2) }, m, 2)",
+            base_line + 3,
+        ),
+        (
+            "direct_match_of_dup",
+            "    let c = [1].len() == 1\n    let m: i64? = None\n    let _x = fd(match c { true => dup(1); false => dup(2) }, m, 2)",
+            base_line + 3,
+        ),
+        (
+            "direct_if_let_of_dup",
+            "    let m: i64? = None\n    let _x = fd(if let Some(_) = m { dup(1) } else { dup(2) }, m, 2)",
+            base_line + 2,
+        ),
+        (
+            "direct_loop_of_dup",
+            "    let m: i64? = None\n    let _x = fd(loop { break dup(1) }, m, 2)",
+            base_line + 2,
+        ),
+        (
+            "direct_nested_loop_of_dup",
+            "    let m: i64? = None\n    let _x = fd(loop { break loop { break dup(1) } }, m, 2)",
+            base_line + 2,
+        ),
+        (
+            "direct_if_of_two_beside_none",
+            "    let c = [1].len() == 1\n    let _x = fd(if c { Two(a: 1, b: 1) } else { Two(a: 2, b: 2) }, None, 1)",
+            base_line + 2,
+        ),
+    ]
+    .into_iter()
+    .map(|(name, body, line)| {
+        (
+            name,
+            format!("{DECLS}fn main() {{\n{body}\n}}\n"),
+            vec![(Code::Mismatch, (line, 14))],
+        )
+    })
+    .collect();
+    error_rows(&rows);
+}
+
+#[test]
+fn early_join_open_assoc_arg_and_assoc_misfit_should_check_clean_or_report_once() {
+    const DECLS: &str = "\
+interface Has { type Item }
+interface HasU<U> { type Item }
+struct Two<X, Y> { _a: X; _b: Y }
+struct AInt: HasU<i64> { type Item = string }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+class NoEq {}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic(\"x\") }
+fn take_late_u<T: HasU<U>, U, V, W>(_a: T, _u: U, _v: V, _w: W, _t: Two<V, Two<W, T.Item>>?) {}
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_opt<V, W>(_t: Two<V, Two<W, string?>>?) {}
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_pair_opt<V>(_t: Two<V, string?>?) {}
+fn take_eq<V: Eq, W>(_t: Two<V, Two<W, string?>>) {}
+fn take_arr_field<V>(_t: Two<V, [string?]>) {}
+";
+    let clean_rows = [
+        (
+            "nested_two_with_open_assoc_valid",
+            "let b = None\ntake(Two(_a: true, _b: Two(_a: 1, _b: get_item(b))))\nlet _k: BStr? = b",
+        ),
+        (
+            "if_one_param_open_assoc_first_valid",
+            "let b = None\ntake_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: None) })\nlet _k: BStr? = b",
+        ),
+        (
+            "if_one_param_open_assoc_second_valid",
+            "let b = None\ntake_one(if true { Two(_a: false, _b: None) } else { Two(_a: true, _b: get_item(b)) })\nlet _k: BStr? = b",
+        ),
+        (
+            "doubly_nested_if_array_open_assoc_valid",
+            "let b = None\ntake_arr(if true { [Two(_a: true, _b: get_item(b))] } else { [Two(_a: false, _b: None)] })\nlet _k: BStr? = b",
+        ),
+        (
+            "non_optional_open_assoc_at_optional_slot",
+            "let b = None\ntake_one(Two(_a: true, _b: get_raw_item(b)))\nlet _k: BOpt? = b",
+        ),
+        (
+            "non_optional_open_assoc_at_outer_and_inner_optional",
+            "let b = None\ntake_pair_opt(Two(_a: true, _b: get_raw_item(b)))\nlet _k: BOpt? = b",
+        ),
+        (
+            "bounded_eq_with_open_assoc_valid",
+            "let b = None\ntake_eq(Two(_a: true, _b: Two(_a: 1, _b: get_item(b))))\nlet _k: BStr? = b",
+        ),
+        (
+            "array_field_slot_with_open_assoc_valid",
+            "let b = None\ntake_arr_field(Two(_a: true, _b: [get_item(b)]))\nlet _k: BStr? = b",
+        ),
+        (
+            "outer_optional_two_with_open_assoc_valid",
+            "let b = None\ntake_opt(Two(_a: true, _b: Two(_a: 1, _b: get_item(b))))\nlet _k: BStr? = b",
+        ),
+    ];
+    for (row, body) in clean_rows {
+        let src = format!("{DECLS}fn main() {{\n{body}\n}}\n");
+        clean_row(row, &src);
+    }
+
+    let base_line = DECLS.lines().count() + 1;
+    let err_rows: Vec<ErrorRow<'_>> = [
+        (
+            "assoc_param_misfit_reports_once_at_some",
+            "    let m3 = 1\n    take_late_u(AInt(), m3, true, 1, Some(1))",
+            vec![(Code::Mismatch, (base_line + 2, 38))],
+        ),
+        (
+            "if_one_param_open_assoc_first_invalid",
+            "    let b = None\n    take_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: None) })\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 2, 14))],
+        ),
+        (
+            "if_one_param_open_assoc_second_invalid",
+            "    let b = None\n    take_one(if true { Two(_a: false, _b: None) } else { Two(_a: true, _b: get_item(b)) })\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 2, 14))],
+        ),
+        (
+            "doubly_nested_if_array_open_assoc_invalid",
+            "    let b = None\n    take_arr(if true { [Two(_a: true, _b: get_item(b))] } else { [Two(_a: false, _b: None)] })\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 2, 14))],
+        ),
+        (
+            "bounded_eq_with_open_assoc_reports_not_conform",
+            "    let b = None\n    take_eq(Two(_a: NoEq(), _b: Two(_a: 1, _b: get_item(b))))\n    let _k: BStr? = b",
+            vec![(Code::NotConform, (base_line + 2, 13))],
+        ),
+    ]
+    .into_iter()
+    .map(|(name, body, wanted)| (name, format!("{DECLS}fn main() {{\n{body}\n}}\n"), wanted))
+    .collect();
+    error_rows(&err_rows);
+}
+
+#[test]
+fn multi_param_never_argument_should_report_one_e0138_and_keep_second_e0043() {
+    const DECLS: &str = "\
+struct P<A, B> { a: A; b: B }
+struct Three<A, B, C> { a: A; b: B; c: C }
+fn h<A, B>(_c: bool, p: P<A, B>) -> A { p.a }
+fn h3<A, B, C>(_c: bool, t: Three<A, B, C>) -> A { t.a }
+fn h_rev<A, B>(p: P<A, B>, _q: P<B, A>) -> A { p.a }
+fn h2<A, B>(p: P<A, B>, _q: P<A, B>) -> A { p.a }
+";
+    let base_line = DECLS.lines().count() + 1;
+    let rows: Vec<ErrorRow<'_>> = [
+        (
+            "two_param_panic",
+            "    let c = true\n    let _z: i64? = h(c, panic(\"b\"))",
+            vec![(Code::TypeArgument, (base_line + 2, 25))],
+        ),
+        (
+            "two_param_loop_panic",
+            "    let c = true\n    let _z: i64? = h(c, loop { panic(\"a\") })",
+            vec![(Code::TypeArgument, (base_line + 2, 25))],
+        ),
+        (
+            "two_param_match_never",
+            "    let c = true\n    let _z: i64? = h(c, match c { true => todo(\"a\"); false => panic(\"b\") })",
+            vec![(Code::TypeArgument, (base_line + 2, 25))],
+        ),
+        (
+            "two_param_block_panic",
+            "    let c = true\n    let _z: i64? = h(c, { panic(\"a\") })",
+            vec![(Code::TypeArgument, (base_line + 2, 25))],
+        ),
+        (
+            "three_param_panic",
+            "    let _z: i64? = h3(true, panic(\"a\"))",
+            vec![(Code::TypeArgument, (base_line + 1, 29))],
+        ),
+        (
+            "reversed_pair_both_panic",
+            "    let _z: i64? = h_rev(panic(\"a\"), panic(\"b\"))",
+            vec![
+                (Code::TypeArgument, (base_line + 1, 26)),
+                (Code::NoValue, (base_line + 1, 38)),
+            ],
+        ),
+        (
+            "same_pair_both_panic",
+            "    let _z: i64? = h2(panic(\"a\"), panic(\"b\"))",
+            vec![
+                (Code::TypeArgument, (base_line + 1, 23)),
+                (Code::NoValue, (base_line + 1, 35)),
+            ],
+        ),
+    ]
+    .into_iter()
+    .map(|(name, body, wanted)| (name, format!("{DECLS}fn main() {{\n{body}\n}}\n"), wanted))
+    .collect();
+    error_rows(&rows);
+}
+
+#[test]
+fn mask_place_for_open_assoc_should_scale_linearly_on_shared_dag() {
+    let steps = |n: usize| {
+        let aliases: Vec<String> = (1..=n)
+            .map(|i| format!("type D{i}<T> = P<D{}<T>, D{}<T>>", i - 1, i - 1))
+            .collect();
+        let lets: Vec<String> = (1..=n)
+            .map(|i| format!("    let v{i} = P(_a: v{}, _b: v{})", i - 1, i - 1))
+            .collect();
+        let src = format!(
+            "interface Has {{ type Item }}\n\
+             struct BStr: Has {{ type Item = string }}\n\
+             struct P<A, B> {{ _a: A; _b: B }}\n\
+             type D0<T> = P<T, string?>\n\
+             {}\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? {{ None }}\n\
+             fn take<T>(_x: D{n}<T>) {{}}\n\
+             fn main() {{\n\
+                 let b = None\n\
+                 let v0 = P(_a: true, _b: get_item(b))\n\
+             {}\n\
+                 take(v{n})\n\
+                 let _k: BStr? = b\n\
+             }}\n",
+            aliases.join("\n"),
+            lets.join("\n"),
+        );
+        MASK_PLACE_ASSOC_STEPS.set(0);
+        clean(&src);
+        MASK_PLACE_ASSOC_STEPS.get()
+    };
+    assert!(
+        steps(2) > 0,
+        "MASK_PLACE_ASSOC_STEPS should count shared DAG masking walks"
+    );
+    // Base 8 checks n = 8, 16, 24, 64, 128, exposing exponential unmemoized DAG walks cleanly.
+    assert_near_linear_at(8, steps);
+}
+
+#[test]
+fn mask_place_for_open_assoc_should_scale_linearly_on_wide_nested_join() {
+    let steps = |n: usize| {
+        let tparams: Vec<String> = (0..n).map(|i| format!("T{i}")).collect();
+        let params: Vec<String> = (0..n)
+            .map(|i| format!("_a{i}: [Two<T{i}, string?>]"))
+            .collect();
+        let args: Vec<String> = (0..n)
+            .map(|_| "[Two(_a: true, _b: get_item(b)), Two(_a: false, _b: None)]".to_string())
+            .collect();
+        let src = format!(
+            "interface Has {{ type Item }}\n\
+             struct BStr: Has {{ type Item = string }}\n\
+             struct Two<X, Y> {{ _a: X; _b: Y }}\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? {{ None }}\n\
+             fn take<{}>({}) {{}}\n\
+             fn main() {{\n\
+                 let b = None\n\
+                 take({})\n\
+                 let _k: BStr? = b\n\
+             }}\n",
+            tparams.join(", "),
+            params.join(", "),
+            args.join(", "),
+        );
+        MASK_PLACE_ASSOC_STEPS.set(0);
+        clean(&src);
+        MASK_PLACE_ASSOC_STEPS.get()
+    };
+    assert!(
+        steps(4) > 0,
+        "MASK_PLACE_ASSOC_STEPS should count wide nested-join masking walks"
+    );
+    assert_near_linear_at(8, steps);
+}
+
+#[test]
+fn forget_open_at_closed_place_should_scale_linearly_on_nested_loops() {
+    let steps = |n: usize| {
+        let mut expr = "dup(1)".to_string();
+        for _ in 0..n {
+            expr = format!("loop {{ break {expr} }}");
+        }
+        let src = format!(
+            "struct Two<A, B> {{ a: A; b: B }}\n\
+             fn dup<X>(x: X) -> Two<X, X> {{ Two(a: x, b: x) }}\n\
+             fn fd<T, U>(_x: Two<T, U>, y: T, _z: U) -> T {{ y }}\n\
+             fn main() {{\n\
+                 let m: i64? = None\n\
+                 let _x = fd({expr}, m, 2)\n\
+             }}\n"
+        );
+        FORGET_OPEN_STEPS.set(0);
+        let (_, ds) = checked(&src);
+        assert_eq!(
+            errors(&src, &ds),
+            vec![(Code::Mismatch, (6, 10))],
+            "nested loop depth {n} should stay closed at fd"
+        );
+        FORGET_OPEN_STEPS.get()
+    };
+    assert!(
+        steps(4) > 0,
+        "FORGET_OPEN_STEPS should count nested loop spine walks"
+    );
+    // Base 4 checks n = 4, 8, 12, 32, 64, well below the parser nesting limit.
+    assert_near_linear_at(4, steps);
+}
+
+#[test]
+fn late_method_picks_by_context_with_decided_sibling_should_check_clean() {
+    const DECLS: &str = "\
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { \"ok\" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_opt<T, U>(x: Two<T, U>?, _y: T) -> Two<T, U>? { x }
+fn outer_u<T, U>(x: Two<T, U>, _y: U) -> Two<T, U> { x }
+";
+    let rows: Vec<ErrorRow<'_>> = [
+        (
+            "enum_variant_in_array_literal",
+            "let p = P()\nlet _r = [outer_e(ETwo.P(p.pick(), 1), \"hi\")]",
+        ),
+        (
+            "enum_variant_in_open_let",
+            "let p = P()\nlet _r = outer_e(ETwo.P(p.pick(), 1), \"hi\")",
+        ),
+        (
+            "method_call_in_array_literal",
+            "let p = P()\nlet _r = [outer(C().pair(p.pick(), 1), \"hi\")]",
+        ),
+        (
+            "method_call_in_open_let",
+            "let p = P()\nlet _r = outer(C().pair(p.pick(), 1), \"hi\")",
+        ),
+        (
+            "safe_method_call_in_array_literal",
+            "let p = P()\nlet c: C? = Some(C())\nlet _r = [outer_opt(c?.pair(p.pick(), 1), \"hi\")]",
+        ),
+        (
+            "safe_method_call_in_open_let",
+            "let p = P()\nlet c: C? = Some(C())\nlet _r = outer_opt(c?.pair(p.pick(), 1), \"hi\")",
+        ),
+        (
+            "second_param_method_call_in_array_literal",
+            "let p = P()\nlet _r = [outer_u(C().pair(1, p.pick()), \"hi\")]",
+        ),
+        (
+            "second_param_method_call_in_open_let",
+            "let p = P()\nlet _r = outer_u(C().pair(1, p.pick()), \"hi\")",
+        ),
+    ]
+    .into_iter()
+    .map(|(row, body)| (row, format!("{DECLS}fn main() {{\n{body}\n}}\n"), vec![]))
+    .collect();
+    error_rows(&rows);
+}
+
+#[test]
+fn late_method_picks_by_context_controls_should_stay_unchanged() {
+    const DECLS: &str = "\
+interface I1 { fn pick(self) -> string }
+interface I2 { fn pick(self) -> bool }
+struct P {}
+extend P: I1 { fn pick(self) -> string { \"ok\" } }
+extend P: I2 { fn pick(self) -> bool { true } }
+struct Two<A, B> { a: A; _b: B }
+enum ETwo<A, B> { P(A, B) }
+struct C { fn pair<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }
+fn outer<T, U>(x: Two<T, U>, _y: T) -> Two<T, U> { x }
+fn outer_e<T, U>(x: ETwo<T, U>, _y: T) -> ETwo<T, U> { x }
+fn outer_arr<T, U>(x: [Two<T, U>], _y: T) -> [Two<T, U>] { x }
+fn outer_arr_e<T, U>(x: [ETwo<T, U>], _y: T) -> [ETwo<T, U>] { x }
+";
+    for (row, body) in [
+        (
+            "enum_variant_inside_array_arg, unchanged",
+            "let p = P()\nlet _r = outer_arr_e([ETwo.P(p.pick(), 1)], \"hi\")",
+        ),
+        (
+            "method_call_inside_array_arg, unchanged",
+            "let p = P()\nlet _r = outer_arr([C().pair(p.pick(), 1)], \"hi\")",
+        ),
+    ] {
+        let src = format!("{DECLS}fn main() {{\n{body}\n}}\n");
+        clean_row(row, &src);
+    }
+
+    let base_line = DECLS.lines().count() + 1;
+    let err_rows: Vec<ErrorRow<'_>> = [
+        (
+            "block_wrapped_enum_variant_stays_e0050, unchanged",
+            "    let p = P()\n    let _r = [outer_e({ ETwo.P(p.pick(), 1) }, \"hi\")]",
+            vec![(Code::CannotInfer, (base_line + 2, 25))],
+        ),
+        (
+            "block_wrapped_method_call_stays_e0050, unchanged",
+            "    let p = P()\n    let _r = [outer({ C().pair(p.pick(), 1) }, \"hi\")]",
+            vec![(Code::CannotInfer, (base_line + 2, 27))],
+        ),
+    ]
+    .into_iter()
+    .map(|(name, body, wanted)| (name, format!("{DECLS}fn main() {{\n{body}\n}}\n"), wanted))
+    .collect();
+    error_rows(&err_rows);
+}
+
+#[test]
+fn mask_place_for_open_assoc_should_scale_linearly_on_k_parameter_nested_place() {
+    let steps = |k: usize| {
+        let tparams: Vec<String> = (0..k).map(|i| format!("T{i}")).collect();
+        let mut place = String::from("string?");
+        let mut expr = String::from("get_item(b)");
+        for i in (0..k).rev() {
+            place = format!("P<T{i}, {place}>");
+            expr = format!("P(_a: {i}, _b: {expr})");
+        }
+        let src = format!(
+            "interface Has {{ type Item }}\n\
+             struct BStr: Has {{ type Item = string }}\n\
+             struct P<A, B> {{ _a: A; _b: B }}\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? {{ None }}\n\
+             fn take<{}>(_x: {place}) {{}}\n\
+             fn main() {{\n\
+                 let b = None\n\
+                 take({expr})\n\
+                 let _k: BStr? = b\n\
+             }}\n",
+            tparams.join(", "),
+        );
+        MASK_PLACE_ASSOC_STEPS.set(0);
+        clean(&src);
+        MASK_PLACE_ASSOC_STEPS.get()
+    };
+    assert!(
+        steps(4) > 0,
+        "MASK_PLACE_ASSOC_STEPS should count nested parameter masking walks"
+    );
+    // Base 4 checks k = 4, 8, 12, 32, 64, exposing quadratic per-parameter re-masking cleanly.
+    assert_near_linear_at(4, steps);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of unchanged owner-param and split/unsplit masking controls"
+)]
+fn pre_mask_open_assoc_owner_and_split_controls_should_stay_unchanged() {
+    const DECLS: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+    fn h<V>(self, _x: P<U, P<V, string?>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn g_split<A, B>(_x: P<A, P<B, string?>>, _a: A, _b: B) {}
+fn g_misfit<A, B>(_x: P<A, P<B, string?>>, _a: [A], _b: B) {}
+fn caller_oob<C, D, E>(e: E) {
+    let b = None
+    Box<E>().h(P(_a: e, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_capture<C, D>(d: D) {
+    let b = None
+    Box<D>().h(P(_a: d, _b: P(_a: 1, _b: get_item(b))))
+    let _k: BStr? = b
+}
+fn caller_compound_valid<C, D>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))
+    let _k: BStr? = b
+}
+";
+    for (row, body) in [
+        (
+            "owner_method_valid, unchanged",
+            "let b = None\nBox<string?>().f(Two(_a: get_item(b), _b: 1))\nlet _k: BStr? = b",
+        ),
+        (
+            "caller_oob_param_valid, unchanged",
+            "caller_oob<i64, bool, string>(\"ok\")",
+        ),
+        (
+            "caller_capture_param_valid, unchanged",
+            "caller_capture<i64, string>(\"ok\")",
+        ),
+        (
+            "caller_compound_param_valid, unchanged",
+            "caller_compound_valid<i64, bool>(1)",
+        ),
+        (
+            "split_optional_sibling_valid, unchanged",
+            "let x: i64? = Some(1)\nlet b = None\ng_split(P(_a: x, _b: P(_a: true, _b: get_item(b))), 1, true)\nlet _k: BStr? = b",
+        ),
+        (
+            "split_u8_sibling_valid, unchanged",
+            "let u: u8 = 1\nlet b = None\ng_split(P(_a: 1, _b: P(_a: true, _b: get_item(b))), u, true)\nlet _k: BStr? = b",
+        ),
+        (
+            "split_open_none_member_valid, unchanged",
+            "let b = None\ng_split(P(_a: None, _b: P(_a: true, _b: get_item(b))), 1, true)\nlet _k: BStr? = b",
+        ),
+        (
+            "owner_split_optional_sibling_valid, unchanged",
+            "let x: i64? = Some(1)\nlet b = None\nBox<string?>().g(P(_a: x, _b: P(_a: true, _b: get_item(b))), 1, true)\nlet _k: BStr? = b",
+        ),
+    ] {
+        let src = format!("{DECLS}fn main() {{\n{body}\n}}\n");
+        clean_row(row, &src);
+    }
+
+    let base_line = DECLS.lines().count() + 1;
+    let err_rows: Vec<ErrorRow<'_>> = [
+        (
+            "owner_method_invalid_bint, unchanged",
+            "    let b = None\n    Box<string?>().f(Two(_a: get_item(b), _b: 1))\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 2, 22))],
+        ),
+        (
+            "split_optional_sibling_invalid_bint, unchanged",
+            "    let x: i64? = Some(1)\n    let b = None\n    g_split(P(_a: x, _b: P(_a: true, _b: get_item(b))), 1, true)\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 3, 13))],
+        ),
+        (
+            "split_u8_sibling_invalid_bint, unchanged",
+            "    let u: u8 = 1\n    let b = None\n    g_split(P(_a: 1, _b: P(_a: true, _b: get_item(b))), u, true)\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 3, 13))],
+        ),
+        (
+            "split_open_none_member_invalid_bint, unchanged",
+            "    let b = None\n    g_split(P(_a: None, _b: P(_a: true, _b: get_item(b))), 1, true)\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 2, 13))],
+        ),
+        (
+            "owner_split_optional_sibling_invalid_bint, unchanged",
+            "    let x: i64? = Some(1)\n    let b = None\n    Box<string?>().g(P(_a: x, _b: P(_a: true, _b: get_item(b))), 1, true)\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 3, 22))],
+        ),
+        (
+            "unsplit_on_sibling_conflict, unchanged",
+            "    let b = None\n    g_split(P(_a: 1, _b: P(_a: true, _b: get_item(b))), \"bad\", true)\n    let _k: BStr? = b",
+            vec![(Code::Mismatch, (base_line + 2, 5))],
+        ),
+        (
+            "unsplit_on_sibling_misfit, unchanged",
+            "    let b = None\n    g_misfit(P(_a: 1, _b: P(_a: true, _b: get_item(b))), 2, true)\n    let _k: BStr? = b",
+            vec![(Code::Mismatch, (base_line + 2, 58))],
+        ),
+    ]
+    .into_iter()
+    .map(|(name, body, wanted)| (name, format!("{DECLS}fn main() {{\n{body}\n}}\n"), wanted))
+    .collect();
+    error_rows(&err_rows);
+
+    let compound_invalid = format!(
+        "{DECLS}\
+fn caller_compound_invalid<C, D>(c: C) {{\n\
+    let b = None\n\
+    Box<Two<C, string?>>().f(Two(_a: Two(_a: c, _b: get_item(b)), _b: 1))\n\
+    let _k: BInt? = b\n\
+}}\n\
+fn main() {{ caller_compound_invalid<i64, bool>(1) }}\n"
+    );
+    codes_row(
+        "caller_compound_param_invalid_bint, unchanged",
+        &compound_invalid,
+        &[(Code::Mismatch, (base_line + 2, 26))],
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of nested joins with open associated-type leaves beside concrete or distinct open-assoc siblings"
+)]
+fn nested_join_open_assoc_beside_concrete_or_assoc_sibling_should_check_or_report_once() {
+    const DECLS: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BStr2: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct BOpt: Has { type Item = string? }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic(\"x\") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+fn take_opt_arr<V>(_t: [Two<V, string?>]?) {}
+fn take_two<V>(_v: V, _t: Two<V, string?>) {}
+fn take_arr_two<V>(_v: V, _t: [Two<V, string?>]) {}
+fn take_vw_arr<V, W>(_v: V, _w: W, _t: [Two<V, Two<W, string?>>]) {}
+fn take_assoc<T: Has, V>(_a: T?, _v: V, _t: Two<V, T.Item?>) {}
+fn take_and_settle<V, T: Has>(_v: V, _t: Two<V, string?>, _b1: T?, _b2: T?) {}
+";
+    let clean_rows = [
+        (
+            "if_open_assoc_beside_plain_string",
+            "let b = None\ntake_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: \"s\") })\nlet _k: BStr? = b",
+        ),
+        (
+            "if_open_assoc_beside_some_string",
+            "let b = None\ntake_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: Some(\"s\")) })\nlet _k: BStr? = b",
+        ),
+        (
+            "array_open_assoc_beside_plain_string",
+            "let b = None\ntake_arr([Two(_a: true, _b: get_item(b)), Two(_a: false, _b: \"s\")])\nlet _k: BStr? = b",
+        ),
+        (
+            "if_raw_open_assoc_beside_none",
+            "let b = None\ntake_one(if true { Two(_a: true, _b: get_raw_item(b)) } else { Two(_a: false, _b: None) })\nlet _k: BOpt? = b",
+        ),
+        (
+            "if_plain_string_beside_open_assoc",
+            "let b = None\ntake_one(if true { Two(_a: false, _b: \"s\") } else { Two(_a: true, _b: get_item(b)) })\nlet _k: BStr? = b",
+        ),
+        (
+            "array_plain_string_beside_open_assoc",
+            "let b = None\ntake_arr([Two(_a: false, _b: \"s\"), Two(_a: true, _b: get_item(b))])\nlet _k: BStr? = b",
+        ),
+        (
+            "if_two_distinct_open_assocs",
+            "let b1 = None\nlet b2 = None\ntake_one(if true { Two(_a: true, _b: get_item(b1)) } else { Two(_a: false, _b: get_item(b2)) })\nlet _k1: BStr? = b1\nlet _k2: BStr2? = b2",
+        ),
+        (
+            "if_raw_open_assoc_beside_plain_string",
+            "let b = None\ntake_one(if true { Two(_a: true, _b: get_raw_item(b)) } else { Two(_a: false, _b: \"s\") })\nlet _k: BOpt? = b",
+        ),
+        (
+            "multi_member_none_sibling_if",
+            "let b = None\ntake_two(None, if true { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: \"s\") })\nlet _k: BStr? = b",
+        ),
+        (
+            "multi_member_u8_sibling_if",
+            "let b = None\nlet u: u8 = 1\ntake_two(u, if true { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: \"s\") })\nlet _k: BStr? = b",
+        ),
+        (
+            "if_let_open_assoc_beside_plain_string",
+            "let o: i64? = Some(1)\nlet b = None\ntake_one(if let Some(_) = o { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: \"s\") })\nlet _k: BStr? = b",
+        ),
+        (
+            "match_open_assoc_beside_plain_string",
+            "let n = 0\nlet b = None\ntake_one(match n { 0 => Two(_a: true, _b: get_item(b)); _ => Two(_a: false, _b: \"s\") })\nlet _k: BStr? = b",
+        ),
+        (
+            "loop_open_assoc_beside_plain_string",
+            "let c = true\nlet b = None\ntake_one(loop { if c { break Two(_a: true, _b: get_item(b)) }; break Two(_a: false, _b: \"s\") })\nlet _k: BStr? = b",
+        ),
+        (
+            "block_wrapped_if_open_assoc",
+            "let c = true\nlet b = None\ntake_one({ if c { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: \"s\") } })\nlet _k: BStr? = b",
+        ),
+        (
+            "dbg_wrapped_if_open_assoc",
+            "let c = true\nlet b = None\ntake_one(dbg(if c { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: \"s\") }))\nlet _k: BStr? = b",
+        ),
+        (
+            "some_wrapped_if_open_assoc",
+            "let c = true\nlet b = None\ntake_opt(Some(if c { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: \"s\") }))\nlet _k: BStr? = b",
+        ),
+        (
+            "array_of_if_open_assoc",
+            "let c = true\nlet b = None\ntake_arr([if c { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: \"s\") }, Two(_a: false, _b: \"t\")])\nlet _k: BStr? = b",
+        ),
+        (
+            "array_fill_of_if_open_assoc",
+            "let c = true\nlet b = None\ntake_arr([if c { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: \"s\") }; 2])\nlet _k: BStr? = b",
+        ),
+        (
+            "wrapped_array_open_assoc",
+            "let b = None\ntake_opt_arr([Two(_a: true, _b: get_item(b)), Two(_a: false, _b: \"s\")])\nlet _k: BStr? = b",
+        ),
+        (
+            "match_with_never_branch_beside_open_assoc",
+            "let n = 0\nlet b = None\ntake_one(match n { 0 => Two(_a: true, _b: get_item(b)); 1 => Two(_a: false, _b: \"s\"); _ => panic(\"x\") })\nlet _k: BStr? = b",
+        ),
+        (
+            "open_call_in_array_one_param",
+            "let b = None\ntake_arr_two(None, [Two(_a: 1, _b: get_item(b)), Two(_a: 2, _b: \"s\")])\nlet _k: BStr? = b",
+        ),
+        (
+            "open_call_in_array_two_params",
+            "let c = true\nlet u: u8 = 2\nlet b = None\ntake_vw_arr(None, u, [if c { Two(_a: 1, _b: Two(_a: 2, _b: get_item(b))) } else { Two(_a: 3, _b: Two(_a: 4, _b: \"s\")) }])\nlet _k: BStr? = b",
+        ),
+        (
+            "concrete_assoc_param_with_open_assoc_leaf",
+            "let c = true\nlet a: BStr? = None\nlet b = None\ntake_assoc(a, None, if c { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: \"s\") })\nlet _k: BStr? = b",
+        ),
+        (
+            "settled_by_later_argument_in_same_call",
+            "let b = None\ntake_and_settle(None, if true { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: \"s\") }, b, Some(BStr()))",
+        ),
+    ];
+    let base_line = DECLS.lines().count() + 1;
+    let mut rows: Vec<ErrorRow<'_>> = clean_rows
+        .into_iter()
+        .map(|(row, body)| (row, format!("{DECLS}fn main() {{\n{body}\n}}\n"), vec![]))
+        .collect();
+    rows.extend(
+        [
+            (
+                "bad_concrete_sibling_reports_only_concrete_branch",
+                "    let b = None\n    take_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: 3) })\n    let _k: BStr? = b",
+                vec![(Code::Mismatch, (base_line + 2, 64))],
+            ),
+            (
+                "three_branch_bad_concrete_reports_only_concrete_element",
+                "    let b = None\n    take_arr([Two(_a: true, _b: \"s\"), Two(_a: false, _b: 3), Two(_a: true, _b: get_item(b))])\n    let _k: BStr? = b",
+                vec![(Code::Mismatch, (base_line + 2, 39))],
+            ),
+            (
+                "two_distinct_open_assocs_second_invalid_reports_branch_two",
+                "    let b1 = None\n    let b2 = None\n    take_one(if true { Two(_a: true, _b: get_item(b1)) } else { Two(_a: false, _b: get_item(b2)) })\n    let _k1: BStr? = b1\n    let _k2: BInt? = b2",
+                vec![(Code::Mismatch, (base_line + 3, 65))],
+            ),
+            (
+                "unconstrained_b_beside_concrete_reports_only_e0050",
+                "    let b = None\n    take_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: \"s\") })",
+                vec![(Code::CannotInfer, (base_line + 2, 24))],
+            ),
+            (
+                "multi_member_none_sibling_invalid_bint",
+                "    let b = None\n    take_two(None, if true { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: \"s\") })\n    let _k: BInt? = b",
+                vec![(Code::Mismatch, (base_line + 2, 30))],
+            ),
+            (
+                "open_call_in_array_invalid_bint",
+                "    let b = None\n    take_arr_two(None, [Two(_a: 1, _b: get_item(b)), Two(_a: 2, _b: \"s\")])\n    let _k: BInt? = b",
+                vec![(Code::Mismatch, (base_line + 2, 25))],
+            ),
+            (
+                "concrete_assoc_param_invalid_bint",
+                "    let a: BStr? = None\n    let b = None\n    take_assoc(a, None, if true { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: \"s\") })\n    let _k: BInt? = b",
+                vec![(Code::Mismatch, (base_line + 3, 35))],
+            ),
+            (
+                "settled_by_later_argument_invalid_bint",
+                "    let b = None\n    take_and_settle(None, if true { Two(_a: 1, _b: get_item(b)) } else { Two(_a: 2, _b: \"s\") }, b, Some(BInt()))",
+                vec![(Code::Mismatch, (base_line + 2, 37))],
+            ),
+        ]
+        .into_iter()
+        .map(|(name, body, wanted)| (name, format!("{DECLS}fn main() {{\n{body}\n}}\n"), wanted)),
+    );
+    error_rows(&rows);
+}
+
+#[test]
+fn nested_join_open_assoc_invalid_controls_should_stay_unchanged() {
+    const DECLS: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic(\"x\") }
+fn take_one<V>(_t: Two<V, string?>) {}
+fn take_opt<V>(_t: Two<V, string?>?) {}
+fn take_arr<V>(_t: [Two<V, string?>]) {}
+";
+    let base_line = DECLS.lines().count() + 1;
+    let err_rows: Vec<ErrorRow<'_>> = [
+        (
+            "if_open_assoc_bint_invalid, unchanged",
+            "    let b = None\n    take_one(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: \"s\") })\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 2, 24))],
+        ),
+        (
+            "array_open_assoc_bint_invalid, unchanged",
+            "    let b = None\n    take_arr([Two(_a: true, _b: get_item(b)), Two(_a: false, _b: \"s\")])\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 2, 15))],
+        ),
+        (
+            "raw_open_assoc_bstr_invalid, unchanged",
+            "    let b = None\n    take_one(if true { Two(_a: true, _b: get_raw_item(b)) } else { Two(_a: false, _b: None) })\n    let _k: BStr? = b",
+            vec![(Code::Mismatch, (base_line + 2, 24))],
+        ),
+        (
+            "some_of_if_open_assoc_bint_invalid, unchanged",
+            "    let b = None\n    take_opt(Some(if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: \"s\") }))\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 2, 29))],
+        ),
+        (
+            "array_fill_open_assoc_bint_invalid, unchanged",
+            "    let b = None\n    take_arr([if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: \"s\") }; 2])\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 2, 25))],
+        ),
+    ]
+    .into_iter()
+    .map(|(name, body, wanted)| (name, format!("{DECLS}fn main() {{\n{body}\n}}\n"), wanted))
+    .collect();
+    error_rows(&err_rows);
+}
+
+#[test]
+fn open_owner_or_mut_param_should_mask_open_assoc_after_sibling_join() {
+    const DECLS: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+struct Box<U> {
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+}
+struct Wrap<U> {
+    _u: U
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_box<U>() -> Box<U> { Box<U>() }
+fn take_mut<U, W, V>(mut m: U, _w: Two<W, U>, _x: Two<V, U>) { m = m }
+";
+    let rows: Vec<ErrorRow<'_>> = [
+        (
+            "bare_open_owner_valid_bstr",
+            "    let bx = mk_box()\n    let b = None\n    bx.f(Two(_a: 1, _b: Some(\"ok\")), Two(_a: true, _b: get_item(b)))\n    let _k: BStr? = b",
+        ),
+        (
+            "compound_open_owner_valid_bstr",
+            "    let bx = Wrap(_u: Two(_a: None, _b: \"hi\"))\n    let b = None\n    bx.f(Two(_a: 1, _b: Two(_a: Some(\"ok\"), _b: \"hi\")), Two(_a: true, _b: Two(_a: get_item(b), _b: \"hi\")))\n    let _k: BStr? = b",
+        ),
+        (
+            "open_mut_param_valid_bstr",
+            "    let mut m = None\n    let b = None\n    take_mut(mut m, Two(_a: 1, _b: Some(\"ok\")), Two(_a: true, _b: get_item(b)))\n    let _um = m\n    let _k: BStr? = b",
+        ),
+    ]
+    .into_iter()
+    .map(|(row, body)| (row, format!("{DECLS}fn main() {{\n{body}\n}}\n"), vec![]))
+    .collect();
+    error_rows(&rows);
+}
+
+#[test]
+fn mask_place_for_open_assoc_should_scale_linearly_on_compound_caller_param_owner() {
+    let steps = |k: usize| {
+        let tparams: Vec<String> = (0..k).map(|i| format!("T{i}")).collect();
+        let mut place = String::from("U");
+        let mut expr = String::from("Two(_a: c, _b: get_item(b))");
+        for i in (0..k).rev() {
+            place = format!("P<T{i}, {place}>");
+            expr = format!("P(_a: {i}, _b: {expr})");
+        }
+        let src = format!(
+            "interface Has {{ type Item }}\n\
+             struct BStr: Has {{ type Item = string }}\n\
+             struct Two<X, Y> {{ _a: X; _b: Y }}\n\
+             struct P<A, B> {{ _a: A; _b: B }}\n\
+             struct Box<U> {{\n\
+                 fn take<{}>(self, _x: {place}) {{}}\n\
+             }}\n\
+             fn get_item<T: Has>(_a: T?) -> T.Item? {{ None }}\n\
+             fn caller<C>(c: C) {{\n\
+                 let b = None\n\
+                 Box<Two<C, string?>>().take({expr})\n\
+                 let _k: BStr? = b\n\
+             }}\n\
+             fn main() {{ caller(1) }}\n",
+            tparams.join(", "),
+        );
+        MASK_PLACE_ASSOC_STEPS.set(0);
+        clean(&src);
+        MASK_PLACE_ASSOC_STEPS.get()
+    };
+    assert!(
+        steps(4) > 0,
+        "MASK_PLACE_ASSOC_STEPS should count compound owner masking walks"
+    );
+    // Base 4 checks k = 4, 8, 12, 32, 64, exposing quadratic per-parameter re-masking cleanly.
+    assert_near_linear_at(4, steps);
+}
+
+#[test]
+fn open_owner_and_compound_split_invalid_controls_should_stay_unchanged() {
+    const DECLS: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+    fn g<A, B>(self, _x: P<A, P<B, U>>, _a: A, _b: B) {}
+}
+struct Wrap<U> {
+    _u: U
+    fn f<W, V>(self, _w: Two<W, U>, _x: Two<V, U>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_box<U>() -> Box<U> { Box<U>() }
+fn take_mut<U, W, V>(mut m: U, _w: Two<W, U>, _x: Two<V, U>) { m = m }
+";
+    let base_line = DECLS.lines().count() + 1;
+    let err_rows: Vec<ErrorRow<'_>> = [
+        (
+            "bare_open_owner_invalid_bint, unchanged",
+            "    let bx = mk_box()\n    let b = None\n    bx.f(Two(_a: 1, _b: Some(\"ok\")), Two(_a: true, _b: get_item(b)))\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 3, 38))],
+        ),
+        (
+            "compound_open_owner_invalid_bint, unchanged",
+            "    let bx = Wrap(_u: Two(_a: None, _b: \"hi\"))\n    let b = None\n    bx.f(Two(_a: 1, _b: Two(_a: Some(\"ok\"), _b: \"hi\")), Two(_a: true, _b: Two(_a: get_item(b), _b: \"hi\")))\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 3, 57))],
+        ),
+        (
+            "open_mut_param_invalid_bint, unchanged",
+            "    let mut m = None\n    let b = None\n    take_mut(mut m, Two(_a: 1, _b: Some(\"ok\")), Two(_a: true, _b: get_item(b)))\n    let _um = m\n    let _k: BInt? = b",
+            vec![(Code::Mismatch, (base_line + 3, 49))],
+        ),
+    ]
+    .into_iter()
+    .map(|(name, body, wanted)| (name, format!("{DECLS}fn main() {{\n{body}\n}}\n"), wanted))
+    .collect();
+    error_rows(&err_rows);
+
+    let unsplit_conflict = format!(
+        "{DECLS}\
+fn caller_unsplit<C>(c: C) {{\n\
+    let b = None\n\
+    Box<Two<C, string?>>().g(P(_a: 1, _b: P(_a: true, _b: Two(_a: c, _b: get_item(b)))), \"bad\", true)\n\
+    let _k: BStr? = b\n\
+}}\n\
+fn main() {{ caller_unsplit(1) }}\n"
+    );
+    codes_row(
+        "compound_caller_param_unsplit_conflict, unchanged",
+        &unsplit_conflict,
+        &[(Code::Mismatch, (base_line + 2, 24))],
+    );
+}
+
+#[test]
+fn nested_join_open_assoc_rigid_caller_assoc_should_check_clean() {
+    const DECLS: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic(\"x\") }
+fn take_rigid<T: Has, V>(_x: T, _t: Two<V, T.Item?>) {}
+fn take_rigid_raw<T: Has, V>(_x: T, _t: Two<V, T.Item>) {}
+";
+    let rows: Vec<ErrorRow<'_>> = [
+        (
+            "rigid_caller_optional_assoc_valid_t",
+            "fn caller<T: Has>(x: T, item: T.Item?) {\n\
+                 let b = None\n\
+                 take_rigid(x, if true { Two(_a: true, _b: get_item(b)) } else { Two(_a: false, _b: item) })\n\
+                 let _k: T? = b\n\
+             }\n\
+             fn main() { caller(BStr(), Some(\"ok\")) }\n",
+        ),
+        (
+            "rigid_caller_raw_assoc_valid_t",
+            "fn caller<T: Has>(x: T, item: T.Item) {\n\
+                 let b = None\n\
+                 take_rigid_raw(x, if true { Two(_a: true, _b: get_raw_item(b)) } else { Two(_a: false, _b: item) })\n\
+                 let _k: T? = b\n\
+             }\n\
+             fn main() { caller(BStr(), \"ok\") }\n",
+        ),
+    ]
+    .into_iter()
+    .map(|(row, body)| (row, format!("{DECLS}{body}"), vec![]))
+    .collect();
+    error_rows(&rows);
+}
+
+#[test]
+fn nested_join_open_assoc_acquired_in_join_order_should_check_clean() {
+    const DECLS: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn f<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: Two<V, T.Item?>) {}
+fn f_arr<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: [Two<V, T.Item?>]) {}
+";
+    let rows: Vec<ErrorRow<'_>> = [
+        (
+            "join_order_open_assoc_if_valid_bstr",
+            "    let a: BStr? = None\n    let x = None\n    let b = None\n    f(a, get_item(b), x, if true { Two(_a: true, _b: x) } else { Two(_a: false, _b: \"s\") })\n    let _k: BStr? = b",
+        ),
+        (
+            "join_order_open_assoc_array_valid_bstr",
+            "    let a: BStr? = None\n    let x = None\n    let b = None\n    f_arr(a, get_item(b), x, [Two(_a: true, _b: x), Two(_a: false, _b: \"s\")])\n    let _k: BStr? = b",
+        ),
+    ]
+    .into_iter()
+    .map(|(row, body)| (row, format!("{DECLS}fn main() {{\n{body}\n}}\n"), vec![]))
+    .collect();
+    error_rows(&rows);
+}
+
+#[test]
+fn nested_join_rigid_and_join_order_invalid_controls_should_stay_unchanged() {
+    const DECLS: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn get_raw_item<T: Has>(_a: T?) -> T.Item { panic(\"x\") }
+fn take_rigid<T: Has, V>(_x: T, _t: Two<V, T.Item?>) {}
+fn take_rigid_raw<T: Has, V>(_x: T, _t: Two<V, T.Item>) {}
+fn f<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: Two<V, T.Item?>) {}
+fn f_arr<T: Has, W, V>(_a: T?, _w1: W, _w2: W, _t: [Two<V, T.Item?>]) {}
+";
+    let base_line = DECLS.lines().count() + 1;
+    let err_rows: [ErrorRow<'_>; 4] = [
+        (
+            "rigid_caller_optional_assoc_invalid_bint, unchanged",
+            format!(
+                "{DECLS}\
+fn caller<T: Has>(x: T, item: T.Item?) {{\n\
+    let b = None\n\
+    take_rigid(x, if true {{ Two(_a: true, _b: get_item(b)) }} else {{ Two(_a: false, _b: item) }})\n\
+    let _k: BInt? = b\n\
+}}\n\
+fn main() {{ caller(BStr(), Some(\"ok\")) }}\n"
+            ),
+            vec![(Code::Mismatch, (base_line + 2, 25))],
+        ),
+        (
+            "rigid_caller_raw_assoc_invalid_bint, unchanged",
+            format!(
+                "{DECLS}\
+fn caller<T: Has>(x: T, item: T.Item) {{\n\
+    let b = None\n\
+    take_rigid_raw(x, if true {{ Two(_a: true, _b: get_raw_item(b)) }} else {{ Two(_a: false, _b: item) }})\n\
+    let _k: BInt? = b\n\
+}}\n\
+fn main() {{ caller(BStr(), \"ok\") }}\n"
+            ),
+            vec![(Code::Mismatch, (base_line + 2, 29))],
+        ),
+        (
+            "join_order_open_assoc_if_invalid_bint, unchanged",
+            format!(
+                "{DECLS}\
+fn main() {{\n\
+    let a: BStr? = None\n\
+    let x = None\n\
+    let b = None\n\
+    f(a, get_item(b), x, if true {{ Two(_a: true, _b: x) }} else {{ Two(_a: false, _b: \"s\") }})\n\
+    let _k: BInt? = b\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base_line + 4, 32))],
+        ),
+        (
+            "join_order_open_assoc_array_invalid_bint, unchanged",
+            format!(
+                "{DECLS}\
+fn main() {{\n\
+    let a: BStr? = None\n\
+    let x = None\n\
+    let b = None\n\
+    f_arr(a, get_item(b), x, [Two(_a: true, _b: x), Two(_a: false, _b: \"s\")])\n\
+    let _k: BInt? = b\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base_line + 4, 27))],
+        ),
+    ];
+    error_rows(&err_rows);
+}
+
+/// GIVEN an unsplit nested place with an open associated type in a plain call or owner method
+/// WHEN the call has `k` decided parameters across plain, concrete-owner, and caller-param shapes
+/// THEN `MASK_PLACE_ASSOC_STEPS` scales linearly in `k` for each shape
+#[test]
+fn mask_place_for_open_assoc_should_scale_linearly_on_unsplit_nested_places() {
+    const HEAD: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct P<A, B> { _a: A; _b: B }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+";
+    let build_nested = |k: usize, leaf_ty: &str| {
+        let tparams: Vec<String> = (0..k).map(|i| format!("T{i}")).collect();
+        let mut place = String::from(leaf_ty);
+        let mut expr = String::from("get_item(b)");
+        for i in (0..k).rev() {
+            place = format!("P<T{i}, {place}>");
+            expr = format!("P(_a: true, _b: {expr})");
+        }
+        (tparams.join(", "), place, expr)
+    };
+    let measure = |src: &str| {
+        MASK_PLACE_ASSOC_STEPS.set(0);
+        clean(src);
+        MASK_PLACE_ASSOC_STEPS.get()
+    };
+
+    // An optional outer parameter wraps in one step, so `split[i]` stays `false` across joins.
+    let plain = |k: usize| {
+        let (tparams, place, expr) = build_nested(k, "string?");
+        let src = format!(
+            "{HEAD}\
+             fn take<{tparams}>(_x: {place}?) -> i64 {{ 0 }}\n\
+             fn main() {{ let b = None; let _arr = [take({expr})]; let _k: BStr? = b }}\n",
+        );
+        measure(&src)
+    };
+    let concrete_owner = |k: usize| {
+        let (tparams, place, expr) = build_nested(k, "U");
+        let src = format!(
+            "{HEAD}\
+             struct Box<U> {{ fn take<{tparams}>(self, _x: {place}?) -> i64 {{ 0 }} }}\n\
+             fn main() {{ let b = None; let _arr = [Box<string?>().take({expr})]; let _k: BStr? = b }}\n",
+        );
+        measure(&src)
+    };
+    let caller_param_owner = |k: usize| {
+        let (tparams, place, expr) = build_nested(k, "string?");
+        let src = format!(
+            "{HEAD}\
+             struct Box<U> {{ fn take<{tparams}>(self, _x: P<U, {place}>?) -> i64 {{ 0 }} }}\n\
+             fn caller<C>(c: C) {{ let b = None; let _arr = [Box<C>().take(P(_a: c, _b: {expr}))]; let _k: BStr? = b }}\n\
+             fn main() {{ caller(1) }}\n",
+        );
+        measure(&src)
+    };
+    // Leaves `masked_params[i]` as `None` with `pre_masked[i] == true` so the `valued` guard runs.
+    let unmasked_param_leaf = |k: usize| {
+        let (tparams, place, expr) = build_nested(k, "V");
+        let src = format!(
+            "{HEAD}\
+             fn take<{tparams}, V>(_x: {place}?) -> i64 {{ 0 }}\n\
+             fn main() {{ let b = None; let _arr = [take({expr})]; let _k: BStr? = b }}\n",
+        );
+        measure(&src)
+    };
+
+    assert!(plain(4) > 0, "plain unsplit masking should tick");
+    assert!(
+        concrete_owner(4) > 0,
+        "concrete owner unsplit masking should tick"
+    );
+    assert!(
+        caller_param_owner(4) > 0,
+        "caller param owner unsplit masking should tick"
+    );
+    assert!(
+        unmasked_param_leaf(4) > 0,
+        "unmasked param leaf masking should tick"
+    );
+    assert_near_linear_for_at("plain unsplit: ", 4, plain);
+    assert_near_linear_for_at("concrete owner unsplit: ", 4, concrete_owner);
+    assert_near_linear_for_at("caller param owner unsplit: ", 4, caller_param_owner);
+    assert_near_linear_for_at("unmasked param leaf: ", 4, unmasked_param_leaf);
+}
+
+/// GIVEN a generic method on `Box<U>` called on `Box<C>()` inside `fn caller<C>()`
+/// WHEN the argument puts an integer where the owner parameter `U = C` sits
+/// THEN the misfit check keeps `C` and reports E0032 on the integer field
+#[test]
+fn owner_param_misfit_check_should_preserve_caller_type_parameter() {
+    let src = "\
+struct Two<X, Y> { _a: X; _b: Y }
+struct Box<U> {
+    fn f<V>(self, _x: Two<U, V>) {}
+}
+fn caller<C>() {
+    Box<C>().f(Two(_a: 1, _b: true))
+}
+fn main() { caller<string>() }
+";
+    codes(src, &[(Code::Mismatch, (6, 24))]);
+}
+
+/// GIVEN a compound caller-parameter owner `Box<Two<C, string?>>` with an un-pre-masked split call
+/// WHEN the deferred open associated type binds to `BInt?` instead of `BStr?`
+/// THEN the split member stays tied and reports one E0032
+#[test]
+fn non_pre_masked_split_should_keep_open_assoc_tied_for_compound_owner() {
+    let src = "\
+interface Has { type Item }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct P<A, B> { _a: A; _b: B }
+struct Box<U> {
+    fn take<A, B>(self, _x: P<A, P<B, U>>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn caller<C>(c: C) {
+    let b = None
+    Box<Two<C, string?>>().take(P(_a: 0, _b: P(_a: 1, _b: Two(_a: c, _b: get_item(b)))))
+    let _k: BInt? = b
+}
+fn main() { caller(1) }
+";
+    codes(src, &[(Code::Mismatch, (11, 33))]);
+}
+
+/// GIVEN an open owner `Box<U>` with a multi-member join and a nested `if` holding an open assoc
+/// WHEN the open associated type resolves to `BStr?` or `BInt?`
+/// THEN `BStr?` checks clean and `BInt?` reports one E0032 on the `if`
+#[test]
+fn non_pre_masked_multi_member_join_should_mask_open_assoc_place() {
+    const DECLS: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct BInt: Has { type Item = i64 }
+struct Two<X, Y> { _a: X; _b: Y }
+struct Box<U> {
+    fn f<W, V>(self, _w: Two<W, U>, _v: V, _x: Two<V, U>) {}
+}
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn mk_box<U>() -> Box<U> { Box<U>() }
+";
+    let base_line = DECLS.lines().count() + 1;
+    let rows: [ErrorRow<'_>; 2] = [
+        (
+            "valid_bstr",
+            format!(
+                "{DECLS}\
+fn main() {{\n\
+    let bx = mk_box()\n\
+    let b = None\n\
+    bx.f(Two(_a: 1, _b: Some(\"ok\")), None, if true {{ Two(_a: 2, _b: get_item(b)) }} else {{ Two(_a: 3, _b: None) }})\n\
+    let _k: BStr? = b\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "invalid_bint",
+            format!(
+                "{DECLS}\
+fn main() {{\n\
+    let bx = mk_box()\n\
+    let b = None\n\
+    bx.f(Two(_a: 1, _b: Some(\"ok\")), None, if true {{ Two(_a: 2, _b: get_item(b)) }} else {{ Two(_a: 3, _b: None) }})\n\
+    let _k: BInt? = b\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base_line + 3, 40))],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+/// GIVEN expressions that wrap a context-picked method inside array fill, negation, `+`, and `??`
+/// WHEN each expression is passed to a generic call
+/// THEN `member_walk` defers each expression as a late argument instead of joining it early
+#[test]
+fn member_walk_should_defer_operator_arguments_with_context_picked_methods() {
+    const DECLS: &str = "\
+interface I1 { fn pick(self) -> i64 }
+interface I2 { fn pick(self) -> string }
+struct P {}
+extend P: I1 { fn pick(self) -> i64 { 1 } }
+extend P: I2 { fn pick(self) -> string { \"s\" } }
+fn id<T>(x: T) -> T { x }
+fn f(x: i64) -> i64 { x }
+fn pair<T>(_a: T, _b: T) {}
+";
+    let base_line = DECLS.lines().count() + 1;
+    let clean_fill = format!(
+        "{DECLS}\
+fn main() {{\n\
+    let p = P()\n\
+    let _a: [i64] = id([p.pick(); 2])\n\
+}}\n"
+    );
+    clean_row("array_fill_picks_by_context", &clean_fill);
+
+    // Late checking against `u8` reports E0032 on the second argument, not a join conflict.
+    let rows: Vec<ErrorRow<'_>> = [
+        ("unary_neg", "pair(u, -f(p.pick()))"),
+        ("binary_lhs", "pair(u, f(p.pick()) + 1)"),
+        ("binary_rhs", "pair(u, 1 + f(p.pick()))"),
+        ("coalesce_rhs", "pair(u, o ?? f(p.pick()))"),
+    ]
+    .into_iter()
+    .map(|(name, stmt)| {
+        let src = format!(
+            "{DECLS}\
+fn main() {{\n\
+    let p = P()\n\
+    let u: u8 = 1\n\
+    let o: i64? = None\n\
+    {stmt}\n\
+}}\n"
+        );
+        (name, src, vec![(Code::Mismatch, (base_line + 4, 9))])
+    })
+    .collect();
+    error_rows(&rows);
+}
+
+/// GIVEN a concrete struct subterm `Two<bool, string?>` aligned with `Two<i64, T.Item?>`
+/// WHEN `mask_place_for_open_assoc` masks only the direct open associated type leaf
+/// THEN the concrete `bool` field stays unmasked and reports E0032 immediately
+#[test]
+fn mask_place_for_open_assoc_should_keep_concrete_siblings_around_nested_assoc() {
+    const DECLS: &str = "\
+interface Has { type Item }
+struct BStr: Has { type Item = string }
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(_a: T?) -> T.Item? { None }
+fn take_nested<V>(_t: Two<V, Two<bool, string?>>) {}
+";
+    let base_line = DECLS.lines().count() + 1;
+    let rows: [ErrorRow<'_>; 2] = [
+        (
+            "constrained_bstr",
+            format!(
+                "{DECLS}\
+fn main() {{\n\
+    let b = None\n\
+    take_nested(Two(_a: 1, _b: Two(_a: 123, _b: get_item(b))))\n\
+    let _k: BStr? = b\n\
+}}\n"
+            ),
+            vec![(Code::Mismatch, (base_line + 2, 13))],
+        ),
+        (
+            "unconstrained_b_still_reports_mismatch",
+            format!(
+                "{DECLS}\
+fn main() {{\n\
+    let b = None\n\
+    take_nested(Two(_a: 1, _b: Two(_a: 123, _b: get_item(b))))\n\
+}}\n"
+            ),
+            vec![
+                (Code::Mismatch, (base_line + 2, 13)),
+                (Code::CannotInfer, (base_line + 2, 13)),
+            ],
+        ),
+    ];
+    error_rows(&rows);
+}
+
+#[test]
+fn one_part_unsettled_nested_join_should_report_mismatch_not_cannot_infer() {
+    const DECLS: &str = "\
+struct Two<X, Y> { _a: X; _b: Y }
+fn take<V, W>(_t: Two<V, Two<W, string?>>) {}
+fn take1<V>(_t: Two<V, string?>) {}
+";
+    let line = DECLS.lines().count() + 3;
+    let rows: Vec<ErrorRow<'_>> = [
+        (
+            "mixed_some_then_plain",
+            "take(if c { Two(_a: true, _b: Two(_a: 1, _b: Some(\"t\"))) } else { Two(_a: false, _b: Two(_a: 2, _b: \"s\")) })",
+            vec![(Code::Mismatch, (line, 71))],
+        ),
+        (
+            "mixed_plain_then_some",
+            "take(if c { Two(_a: false, _b: Two(_a: 2, _b: \"s\")) } else { Two(_a: true, _b: Two(_a: 1, _b: Some(\"t\"))) })",
+            vec![(Code::Mismatch, (line, 17))],
+        ),
+        (
+            "both_plain_strings",
+            "take(if c { Two(_a: true, _b: Two(_a: 1, _b: \"s\")) } else { Two(_a: false, _b: Two(_a: 2, _b: \"t\")) })",
+            vec![(Code::Mismatch, (line, 10))],
+        ),
+        (
+            "concrete_wrong_ints",
+            "take(if c { Two(_a: true, _b: Two(_a: 1, _b: 10)) } else { Two(_a: false, _b: Two(_a: 2, _b: 20)) })",
+            vec![(Code::Mismatch, (line, 10))],
+        ),
+        (
+            "distinct_wrong_leaves",
+            "take(if c { Two(_a: true, _b: Two(_a: 1, _b: \"s\")) } else { Two(_a: false, _b: Two(_a: 2, _b: 20)) })",
+            vec![(Code::Mismatch, (line, 17)), (Code::Mismatch, (line, 65))],
+        ),
+        (
+            "match_mixed_some_and_plain",
+            "take(match c { true => Two(_a: true, _b: Two(_a: 1, _b: Some(\"t\"))); false => Two(_a: false, _b: Two(_a: 2, _b: \"s\")) })",
+            vec![(Code::Mismatch, (line, 83))],
+        ),
+        (
+            "loop_mixed_some_and_plain",
+            "take(loop { if c { break Two(_a: true, _b: Two(_a: 1, _b: Some(\"t\"))) }; break Two(_a: false, _b: Two(_a: 2, _b: \"s\")) })",
+            vec![(Code::Mismatch, (line, 84))],
+        ),
+        (
+            "one_param_concrete_wrong",
+            "take1(if c { Two(_a: true, _b: 10) } else { Two(_a: false, _b: 20) })",
+            vec![(Code::Mismatch, (line, 11))],
+        ),
+    ]
+    .into_iter()
+    .map(|(name, stmt, expected)| {
+        (
+            name,
+            format!("{DECLS}fn main() {{\n    let c = [1].len() == 1\n    {stmt}\n}}\n"),
+            expected,
+        )
+    })
+    .collect();
+    error_rows(&rows);
+}
+
+#[test]
+fn one_part_unsettled_sibling_nested_join_should_settle() {
+    let cases = [
+        (
+            "sibling_nested_join_at_optional",
+            "\
+struct Two<X, Y> { _a: X; _b: Y }
+fn take_opt<U, V>(_x: U?, _y: [Two<U, V>]) {}
+fn main() {
+    let c = [1].len() == 1
+    take_opt(if c { 1 } else { 2 }, [Two(_a: 3, _b: 1), Two(_a: 3, _b: None)])
+}
+",
+        ),
+        (
+            "sibling_optional_value",
+            "\
+struct Two<X, Y> { _a: X; _b: Y }
+fn take_opt<U, V>(_x: U?, _y: [Two<U, V>]) {}
+fn main() {
+    let a: i64 = 1
+    take_opt(a, [Two(_a: 2, _b: 1), Two(_a: 2, _b: None)])
+}
+",
+        ),
+    ];
+    for (row, src) in cases {
+        let (program, ds) = checked(src);
+        assert!(errors(src, &ds).is_empty(), "row `{row}`: {ds:?}");
+        let program = program.expect("clean program should produce TIR");
+        let main = program
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .expect("main function should exist");
+        let mut exprs = Vec::new();
+        main.body.exprs(&mut exprs);
+        let first_arg = exprs.into_iter().find_map(|expr| match &expr.kind {
+            tir::ExprKind::Call { func, args, .. }
+                if program.functions[func.0].name == "take_opt" =>
+            {
+                args.first()
+            }
+            _ => None,
+        });
+        assert_eq!(
+            first_arg.map(|e| e.ty),
+            Some(Type::optional(Type::I64)),
+            "row `{row}`: first argument should wrap to i64?"
+        );
+    }
+}
+
+#[test]
+fn one_part_array_form_should_stay_clean() {
+    let src = "\
+struct Two<X, Y> { _a: X; _b: Y }
+fn take_arr<V, W>(_t: [Two<V, Two<W, string?>>]) {}
+fn main() {
+    let c = [1].len() == 1
+    take_arr([if c { Two(_a: true, _b: Two(_a: 1, _b: Some(\"t\"))) } else { Two(_a: false, _b: Two(_a: 2, _b: \"s\")) }])
+}
+";
+    clean_row("array_form_mixed_optional, unchanged", src);
+}
+
+#[test]
+fn one_part_unsettled_split_arg_should_link_across_later_joins() {
+    const BASE: &str = "struct Two<A, B> { a: A; _b: B }\n\
+fn f<U, V>(x: Two<U, V>, _y: [Two<U, V>], _z: U) -> Two<U, V> { x }\n";
+    const WITH_C: &str = "struct Two<A, B> { a: A; _b: B }\n\
+struct C {}\nextend C { fn mk<A, B>(self, a: A, b: B) -> Two<A, B> { Two(a: a, _b: b) } }\n\
+fn f<U, V>(x: Two<U, V>, _y: [Two<U, V>], _z: U) -> Two<U, V> { x }\n";
+    let mut red = Vec::new();
+    let invalid_rows = [
+        (
+            "if_branch_conflicting_push",
+            BASE,
+            "let c = [1].len() == 1\n    ",
+            "[if c { Two(a: [3], _b: 4) } else { Two(a: [3], _b: None) }]",
+            9,
+        ),
+        (
+            "method_call_conflicting_push",
+            WITH_C,
+            "",
+            "[C().mk([3], 4), C().mk([3], None)]",
+            10,
+        ),
+        (
+            "plain_array_conflicting_push",
+            BASE,
+            "",
+            "[Two(a: [3], _b: 4), Two(a: [3], _b: None)]",
+            8,
+        ),
+    ];
+    for (name, decls, cond, arr, line) in invalid_rows {
+        let src = format!(
+            "{decls}fn main() {{\n    {cond}let mut a = []\n    let x = Two(a: a, _b: Some(2))\n    let u: [u8] = [7]\n    let r = f(x, {arr}, u)\n    a.push(\"hello world\")\n    let _k: [string] = a\n    print(r.a)\n}}\n"
+        );
+        let (_, ds) = checked(&src);
+        let found = errors(&src, &ds);
+        let wanted = vec![(Code::Mismatch, (line, 12))];
+        if found != wanted {
+            red.push(format!("row `{name}`: found {found:?}, wanted {wanted:?}"));
+        }
+    }
+    let valid_cases = [
+        (
+            "valid_open_empty_array",
+            "Some(2)",
+            "4",
+            [Type::array(Type::U8), Type::optional(Type::I64)],
+        ),
+        (
+            "shared_open_local_across_params",
+            "Some(a)",
+            "[1]",
+            [Type::array(Type::U8), Type::optional(Type::array(Type::U8))],
+        ),
+    ];
+    for (row, b_init, b_elem, expected_types) in valid_cases {
+        let src = format!(
+            "{BASE}fn main() {{\n    let c = [1].len() == 1\n    let a = []\n    let x = Two(a: a, _b: {b_init})\n    let u: [u8] = [7]\n    let r = f(x, [if c {{ Two(a: [3], _b: {b_elem}) }} else {{ Two(a: [3], _b: None) }}], u)\n    print(r.a)\n}}\n"
+        );
+        let (program, ds) = checked(&src);
+        let found = errors(&src, &ds);
+        if !found.is_empty() {
+            red.push(format!("row `{row}`: found {found:?}, wanted clean"));
+            continue;
+        }
+        let Some(program) = program else {
+            red.push(format!("row `{row}`: missing TIR"));
+            continue;
+        };
+        let main = program
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .expect("main function should exist");
+        let mut exprs = Vec::new();
+        main.body.exprs(&mut exprs);
+        let call = exprs.into_iter().find_map(|expr| match &expr.kind {
+            tir::ExprKind::Call {
+                func, types, args, ..
+            } if program.functions[func.0].name == "f" => Some((expr.ty, types, args)),
+            _ => None,
+        });
+        let Some((call_ty, types, args)) = call else {
+            red.push(format!("row `{row}`: missing call to f"));
+            continue;
+        };
+        if types.get() != expected_types || args.first().map(|e| e.ty) != Some(call_ty) {
+            red.push(format!(
+                "row `{row}`: got types {:?}, arg0 {:?}, call_ty {call_ty:?}",
+                types.get(),
+                args.first().map(|e| e.ty),
+            ));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn one_part_unsettled_open_assoc_optional_arg_should_wrap_before_deferring() {
+    const COMMON: &str = "\
+interface Has {
+    type Item
+    fn item(self) -> Self.Item
+}
+struct BInt: Has {
+    type Item = i64
+    fn item(self) -> i64 { 42 }
+}
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(a: T?) -> T.Item {
+    if let Some(v) = a { v.item() } else { panic(\"none\") }
+}
+fn take_opt<U, V>(x: U?, _y: [Two<U, V>]) -> U? { x }
+";
+    const C_DECL: &str = "\
+struct C {}
+extend C {
+    fn mk<A, B>(self, a: A, b: B) -> Two<A, B> { Two(_a: a, _b: b) }
+}
+";
+    let cases = [
+        (
+            "if_branch_direct_open_assoc",
+            "",
+            "get_item(b)",
+            "[if c { Two(_a: get_item(b), _b: 1) } else { Two(_a: get_item(b), _b: None) }]",
+        ),
+        (
+            "method_call_direct_open_assoc",
+            C_DECL,
+            "get_item(b)",
+            "[C().mk(get_item(b), 1), C().mk(get_item(b), None)]",
+        ),
+        (
+            "plain_array_direct_open_assoc",
+            "",
+            "get_item(b)",
+            "[Two(_a: get_item(b), _b: 1), Two(_a: get_item(b), _b: None)]",
+        ),
+        (
+            "if_branch_nested_if_open_assoc",
+            "",
+            "if c { get_item(b) } else { get_item(b) }",
+            "[if c { Two(_a: get_item(b), _b: 1) } else { Two(_a: get_item(b), _b: None) }]",
+        ),
+    ];
+    let mut red = Vec::new();
+    for (row, extra, arg0, arg1) in cases {
+        let src = format!(
+            "{COMMON}{extra}fn main() {{\n    let mut b = None\n    let c = [1].len() == 0\n    if c {{\n        let r = take_opt({arg0}, {arg1})\n        if let Some(v) = r {{ print(v) }}\n    }}\n    b = Some(BInt())\n    let _k: BInt? = b\n}}\n"
+        );
+        let (program, ds) = checked(&src);
+        let found = errors(&src, &ds);
+        if !found.is_empty() {
+            red.push(format!("row `{row}`: found {found:?}, wanted clean"));
+            continue;
+        }
+        let Some(program) = program else {
+            red.push(format!("row `{row}`: missing TIR"));
+            continue;
+        };
+        let main = program
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .expect("main function should exist");
+        let mut exprs = Vec::new();
+        main.body.exprs(&mut exprs);
+        let first_arg = exprs.into_iter().find_map(|expr| match &expr.kind {
+            tir::ExprKind::Call { func, args, .. }
+                if program.functions[func.0].name == "take_opt" =>
+            {
+                args.first()
+            }
+            _ => None,
+        });
+        if first_arg.map(|e| e.ty) != Some(Type::optional(Type::I64)) {
+            red.push(format!(
+                "row `{row}`: first arg {:?}, wanted i64?",
+                first_arg.map(|e| e.ty)
+            ));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+fn one_part_unsettled_distinct_open_assoc_should_defer_unchanged() {
+    const COMMON: &str = "\
+interface Has {
+    type Item
+    fn item(self) -> Self.Item
+}
+struct BInt: Has {
+    type Item = i64
+    fn item(self) -> i64 { 42 }
+}
+struct BInt2: Has {
+    type Item = i64
+    fn item(self) -> i64 { 7 }
+}
+struct BStr: Has {
+    type Item = string
+    fn item(self) -> string { \"hi\" }
+}
+struct Two<X, Y> { _a: X; _b: Y }
+fn get_item<T: Has>(a: T?) -> T.Item {
+    if let Some(v) = a { v.item() } else { panic(\"none\") }
+}
+fn take_opt<U, V>(x: U?, _y: [Two<U, V>]) -> U? { x }
+fn take_assoc<T: Has, U, V>(_t: T?, _x: Two<T.Item, U>, _y: [Two<U, V>]) {}
+";
+    let base_line = COMMON.lines().count() + 1;
+    let error_cases: [ErrorRow<'_>; 2] = [
+        (
+            "distinct_open_assoc_direct_mismatch, unchanged",
+            format!(
+                "{COMMON}\
+fn main() {{
+    let mut b1 = None
+    let mut b2 = None
+    let c = [1].len() == 0
+    if c {{
+        let r = take_opt(get_item(b2), [if c {{ Two(_a: get_item(b1), _b: 1) }} else {{ Two(_a: get_item(b1), _b: None) }}])
+        if let Some(v) = r {{ print(v) }}
+    }}
+    b1 = Some(BInt())
+    b2 = Some(BStr())
+    let _k1: BInt? = b1
+    let _k2: BStr? = b2
+}}
+"
+            ),
+            vec![(Code::Mismatch, (base_line + 5, 17))],
+        ),
+        (
+            "distinct_open_assoc_deferred_mismatch, unchanged",
+            format!(
+                "{COMMON}\
+fn main() {{
+    let mut b1 = None
+    let mut b2 = None
+    let c = [1].len() == 0
+    if c {{
+        take_assoc(b1, Two(_a: get_item(b2), _b: 1), [if c {{ Two(_a: 1, _b: 1) }} else {{ Two(_a: 1, _b: None) }}])
+    }}
+    b1 = Some(BInt())
+    b2 = Some(BStr())
+    let _k1: BInt? = b1
+    let _k2: BStr? = b2
+}}
+"
+            ),
+            vec![(Code::Mismatch, (base_line + 5, 24))],
+        ),
+    ];
+    error_rows(&error_cases);
+
+    let clean_deferred = format!(
+        "{COMMON}\
+fn main() {{
+    let mut b1 = None
+    let mut b2 = None
+    let c = [1].len() == 0
+    if c {{
+        take_assoc(b1, Two(_a: get_item(b2), _b: 1), [if c {{ Two(_a: 1, _b: 1) }} else {{ Two(_a: 1, _b: None) }}])
+    }}
+    b1 = Some(BInt())
+    b2 = Some(BInt2())
+    let _k1: BInt? = b1
+    let _k2: BInt2? = b2
+}}
+"
+    );
+    clean_row(
+        "distinct_open_assoc_deferred_matching_item, unchanged",
+        &clean_deferred,
+    );
 }

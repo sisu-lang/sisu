@@ -301,7 +301,11 @@ impl Checker<'_> {
             returns: None,
         };
         let mut members = whole_members(values, &spans);
-        let (joined, parked) = self.join_form_holding(
+        let super::join::JoinOutcome {
+            result: joined,
+            waiting: parked,
+            ..
+        } = self.join_form_holding(
             form,
             (heading, |_: &mut Self| None),
             &mut members,

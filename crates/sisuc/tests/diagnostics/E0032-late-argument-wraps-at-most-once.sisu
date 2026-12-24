@@ -1,7 +1,7 @@
 // GIVEN `payload<A, B>(t: Two<A, B>?, _u: B)` and `depth<A, B>(t: Two<A, B>??, _u: B)`
-// AND a late branch join that has one wrap too many for the first, and too few for the second
+// AND an early branch join that has one wrap too many for the first, and too few for the second
 // WHEN `sisu check` runs
-// THEN E0032 reports each join, as a late value meets its parameter and takes one wrap only
+// THEN E0032 reports each join, as each branch meets its parameter and takes one wrap only
 // AND the reports start at 29:13 and 35:11
 // AND no other error is reported
 struct Two<A, B> {

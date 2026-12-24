@@ -223,6 +223,21 @@ impl Leaf {
     }
 }
 
+/// Outcome of `join_form_holding`, including whether `one_part` returned without settling members.
+pub(super) struct JoinOutcome {
+    pub(super) result: Result<Type, Poisoned>,
+    pub(super) waiting: Option<Held>,
+    pub(super) one_part: bool,
+}
+
+enum SettleLeaf<'a> {
+    Normal,
+    DeferOpenAssoc {
+        origin: super::Origin,
+        deferred: &'a mut bool,
+    },
+}
+
 impl Checker<'_> {
     /// The one entry of a join: the type of the members, each settled to it. Under a required type
     /// that is the only candidate. `heading` is where the form stands, and `binding` the name of a
@@ -253,7 +268,7 @@ impl Checker<'_> {
         binding: Option<Span>,
     ) -> Result<Type, Poisoned> {
         self.join_form_holding(form, heading, members, (expected, binding), false)
-            .0
+            .result
     }
 
     /// `join_form_with`. With `waits`, a join with no candidate and no type required gives its
@@ -265,7 +280,7 @@ impl Checker<'_> {
         members: &mut [JoinMember<'_>],
         (expected, binding): (Expectation, Option<Span>),
         waits: bool,
-    ) -> (Result<Type, Poisoned>, Option<Held>) {
+    ) -> JoinOutcome {
         let hole = match form {
             JoinForm::Call { param } => Some(param),
             _ => None,
@@ -294,57 +309,65 @@ impl Checker<'_> {
         });
         // A left-out `Some` that failed makes a join with no required type optional.
         let left_some = members.iter().any(|member| is_failed_some(&*member.value));
-        let (joined, taken) =
-            match self.join_members(members, hole, fixed, required.map(|(ty, _)| ty)) {
-                Ok(Joined::Typed(ty)) => {
-                    let bringer = required
-                        .is_none()
-                        .then(|| self.join_bringer_span(members))
-                        .flatten();
-                    for (i, member) in members.iter_mut().enumerate() {
-                        let target = target(member.at, hole, ty);
-                        let at = bringer.unwrap_or_else(|| member_value_span(member));
-                        self.settle_member(member, target, fixed == Some(i), at);
+        let outcome = match self.join_members(members, hole, fixed, required.map(|(ty, _)| ty)) {
+            Ok(Joined::Typed(ty)) => {
+                let bringer = required
+                    .is_none()
+                    .then(|| self.join_bringer_span(members))
+                    .flatten();
+                for (i, member) in members.iter_mut().enumerate() {
+                    let target = target(member.at, hole, ty);
+                    let at = bringer.unwrap_or_else(|| member_value_span(member));
+                    self.settle_member(member, target, fixed == Some(i), at);
+                }
+                self.settle_held(site.heading.whole, &mut |at, value| {
+                    for member in members.iter_mut() {
+                        if let Ok(e) = &mut *member.value
+                            && put_back(e, at, value)
+                        {
+                            return;
+                        }
                     }
-                    self.settle_held(site.heading.whole, &mut |at, value| {
-                        for member in members.iter_mut() {
-                            if let Ok(e) = &mut *member.value
-                                && put_back(e, at, value)
-                            {
-                                return;
-                            }
-                        }
-                    });
-                    let ty = self.table.resolve(ty);
-                    let ty = self.normalize_open(ty).unwrap_or(ty);
-                    let result = match left_out {
-                        Some(reported) if left_some && required.is_none() => {
-                            Err(Poisoned::typed(as_optional(ty), reported))
-                        }
-                        Some(reported) => Err(Poisoned::typed(ty, reported)),
-                        None => Ok(ty),
-                    };
-                    (result, None)
+                });
+                let ty = self.table.resolve(ty);
+                let ty = self.normalize_open(ty).unwrap_or(ty);
+                let result = match left_out {
+                    Some(reported) if left_some && required.is_none() => {
+                        Err(Poisoned::typed(as_optional(ty), reported))
+                    }
+                    Some(reported) => Err(Poisoned::typed(ty, reported)),
+                    None => Ok(ty),
+                };
+                JoinOutcome {
+                    result,
+                    waiting: None,
+                    one_part: false,
                 }
-                Ok(Joined::Never) => (Ok(Type::NEVER), None),
-                Ok(Joined::Untyped) => {
-                    let reported = left_out.expect("an untyped join should have an untyped member");
-                    (
-                        Err(Poisoned {
-                            failed_some: left_some,
-                            ..Poisoned::untyped(reported)
-                        }),
-                        None,
-                    )
+            }
+            Ok(Joined::Never) => JoinOutcome {
+                result: Ok(Type::NEVER),
+                waiting: None,
+                one_part: false,
+            },
+            Ok(Joined::Untyped) => {
+                let reported = left_out.expect("an untyped join should have an untyped member");
+                JoinOutcome {
+                    result: Err(Poisoned {
+                        failed_some: left_some,
+                        ..Poisoned::untyped(reported)
+                    }),
+                    waiting: None,
+                    one_part: false,
                 }
-                Err(conflict) => self.join_conflict(
-                    &mut site,
-                    returns,
-                    members,
-                    (required, binding, waits),
-                    &conflict,
-                ),
-            };
+            }
+            Err(conflict) => self.join_conflict(
+                &mut site,
+                returns,
+                members,
+                (required, binding, waits),
+                &conflict,
+            ),
+        };
         if left_out.is_some() {
             for member in members.iter() {
                 if let Some(ty) = super::type_of(&*member.value) {
@@ -352,7 +375,7 @@ impl Checker<'_> {
                 }
             }
         }
-        (joined, taken)
+        outcome
     }
 
     /// Resolves a failed `join_members` conflict for `join_form_holding`.
@@ -363,7 +386,7 @@ impl Checker<'_> {
         members: &mut [JoinMember<'_>],
         (required, binding, waits): (Option<(Type, super::Origin)>, Option<Span>, bool),
         conflict: &Conflict,
-    ) -> (Result<Type, Poisoned>, Option<Held>) {
+    ) -> JoinOutcome {
         // A call that waits with a held conflict reports it, and the join reports nothing more
         // (S26).
         let candidates: Vec<Type> = (conflict.groups.iter().map(|group| group.ty))
@@ -374,7 +397,11 @@ impl Checker<'_> {
                 Some((ty, _)) => Poisoned::typed(ty, reported),
                 None => Poisoned::untyped(reported),
             };
-            return (Err(poisoned), None);
+            return JoinOutcome {
+                result: Err(poisoned),
+                waiting: None,
+                one_part: false,
+            };
         }
         // Members that all give the parameter one type do not conflict at it: another part of
         // their place failed (`V` in `h(true, [Two.P(true, 1), Two.P(true, "s")])` with
@@ -393,18 +420,30 @@ impl Checker<'_> {
         if let Some(ty) = (site.hole.filter(|_| required.is_none() && !failed))
             .and_then(|_| self.one_part(conflict))
         {
-            return (Ok(ty), None);
+            return JoinOutcome {
+                result: Ok(ty),
+                waiting: None,
+                one_part: true,
+            };
         }
         site.heading.returns = returns(self);
         if let Some((ty, origin)) = required {
             let reported = (self.report_required(*site, (ty, origin), members))
                 .unwrap_or_else(|| self.report_conflict(*site, binding, members, conflict));
-            (Err(Poisoned::typed(ty, reported)), None)
+            JoinOutcome {
+                result: Err(Poisoned::typed(ty, reported)),
+                waiting: None,
+                one_part: false,
+            }
         } else {
             let mark = self.diagnostics.mark();
             let reported = self.report_conflict(*site, binding, members, conflict);
             let taken = waits.then(|| self.diagnostics.take_since(mark));
-            (Err(Poisoned::untyped(reported)), taken)
+            JoinOutcome {
+                result: Err(Poisoned::untyped(reported)),
+                waiting: taken,
+                one_part: false,
+            }
         }
     }
 }
@@ -2324,14 +2363,14 @@ impl Checker<'_> {
     /// has value positions converts at each of them. It unifies what `settle_at` unifies, in the
     /// same order, so that `settle_at` takes the steps that this counts.
     pub(super) fn converts_at(&mut self, e: &mut tir::Expr, target: Type) -> Option<usize> {
-        self.converts_at_ty(e, target).map(|(wraps, _)| wraps)
+        self.converts_at_ty(e, target).map(|(wraps, _, _)| wraps)
     }
 
-    fn converts_at_ty(&mut self, e: &mut tir::Expr, target: Type) -> Option<(usize, Type)> {
+    fn converts_at_ty(&mut self, e: &mut tir::Expr, target: Type) -> Option<(usize, Type, bool)> {
         #[cfg(test)]
         CONVERTS_STEPS.set(CONVERTS_STEPS.get() + 1);
         if e.ty == Type::NEVER || self.settled_as(e, target) || self.settled_join(e, target) {
-            return Some((0, self.table.resolve(e.ty)));
+            return Some((0, self.table.resolve(e.ty), false));
         }
         self.open_target(e, target);
         ensure_stack(|| match self.enter(e, target) {
@@ -2347,19 +2386,31 @@ impl Checker<'_> {
                 };
                 let mut wraps = Some(usize::from(wrapped));
                 let mut first_child: Option<Type> = None;
+                let mut assoc_differ = false;
                 value_positions(e, &mut |child| {
                     let Some(n) = wraps else {
                         return;
                     };
-                    let Some((w, child_ty)) = self.converts_at_ty(child, part) else {
+                    let Some((w, child_ty, child_differ)) = self.converts_at_ty(child, part) else {
                         wraps = None;
                         return;
                     };
-                    if part.holds_assoc_wild() && child_ty != Type::NEVER {
+                    assoc_differ |= child_differ;
+                    if part.holds_assoc_wild() && child_ty != Type::NEVER && !assoc_differ {
                         if let Some(prev) = first_child {
-                            if !self.unify(prev, child_ty) {
-                                wraps = None;
-                                return;
+                            let snap = self.table.snapshot();
+                            if self.unify(prev, child_ty) {
+                                self.keep_snapshot(snap);
+                            } else {
+                                self.table.rollback(snap);
+                                if self.table.open_assoc_to_watch(prev).is_some()
+                                    || self.table.open_assoc_to_watch(child_ty).is_some()
+                                {
+                                    assoc_differ = true;
+                                } else {
+                                    wraps = None;
+                                    return;
+                                }
                             }
                         } else {
                             first_child = Some(child_ty);
@@ -2368,7 +2419,11 @@ impl Checker<'_> {
                     wraps = Some(n + w);
                 });
                 let wraps = wraps?;
-                let own_ty = self.resolve_own_ty(own, e.ty, first_child, descent);
+                let own_ty = if assoc_differ {
+                    self.table.resolve(e.ty)
+                } else {
+                    self.resolve_own_ty(own, e.ty, first_child, descent)
+                };
                 if !opened {
                     self.unify(e.ty, own_ty);
                 }
@@ -2377,7 +2432,7 @@ impl Checker<'_> {
                 } else {
                     own_ty
                 };
-                Some((wraps, result_ty))
+                Some((wraps, result_ty, assoc_differ))
             }
             None => match self.table.open_call(e) {
                 // An open call converts as its closed form when it can, else at the candidate.
@@ -2389,15 +2444,16 @@ impl Checker<'_> {
                         if let Some(steps) = self.conversion(e.ty, target) {
                             self.keep_snapshot(snapshot);
                             let ty = applied_type(self.table.resolve(e.ty), &steps);
-                            return Some((steps.len(), ty));
+                            return Some((steps.len(), ty, false));
                         }
                         self.table.rollback(snapshot);
                     }
                     self.open_at_ty(call, e, target)
+                        .map(|(w, ty)| (w, ty, false))
                 }
                 None => self.conversion(e.ty, target).map(|steps| {
                     let ty = applied_type(self.table.resolve(e.ty), &steps);
-                    (steps.len(), ty)
+                    (steps.len(), ty, false)
                 }),
             },
         })
@@ -2485,6 +2541,14 @@ impl Checker<'_> {
                 let _ = self.unify_use(e.ty, target, at);
             }
             Ok(e) => {
+                if target.holds_assoc_wild() {
+                    let mark = self.candidate_snapshot();
+                    let defer = matches!(self.converts_at_ty(e, target), Some((_, _, true)));
+                    self.rollback_candidate(mark);
+                    if defer {
+                        return;
+                    }
+                }
                 if let Err(reported) = self.settle_at_span(e, target, at) {
                     let resolved = self.table.resolve(target);
                     *value = Err(if resolved.holds_assoc_wild() {
@@ -2525,7 +2589,93 @@ impl Checker<'_> {
         target: Type,
         at: Span,
     ) -> Result<(), Reported> {
-        self.settle_at_span_in(e, target, at, false)
+        self.settle_at_span_in(e, target, at, false, &mut SettleLeaf::Normal)
+    }
+
+    /// Settles a nested join expression against `target`, masking and deferring leaves that hold
+    /// open associated types while settling concrete leaves directly.
+    pub(super) fn settle_nested_open_assoc(
+        &mut self,
+        e: &mut tir::Expr,
+        target: Type,
+        origin: super::Origin,
+        at: Span,
+    ) -> Result<bool, Reported> {
+        let mut deferred = false;
+        let mut mode = SettleLeaf::DeferOpenAssoc {
+            origin,
+            deferred: &mut deferred,
+        };
+        self.settle_at_span_in(e, target, at, false, &mut mode)?;
+        Ok(deferred)
+    }
+
+    fn settle_nested_open_assoc_leaf(
+        &mut self,
+        e: &mut tir::Expr,
+        target: Type,
+        origin: super::Origin,
+        at: Span,
+        in_some_payload: bool,
+    ) -> Result<bool, Reported> {
+        let leaf_ty = self.table.resolve(e.ty);
+        if self.table.open_assoc_to_watch(leaf_ty).is_some() {
+            let mut masked = self.mask_place_for_open_assoc(target, &[leaf_ty]);
+            if target.has_assoc() {
+                masked = super::generic::assoc_open(masked);
+            }
+            let mark = self.candidate_snapshot();
+            let fits = self.converts_at(e, masked).is_some();
+            self.rollback_candidate(mark);
+            if !fits {
+                let shown_want = self.table.default_open(target);
+                let found = self.shown_against(leaf_ty, shown_want);
+                let d = self.mismatch(e.span, None, shown_want, found, origin);
+                return Err(self.diagnostics.error(d));
+            }
+            self.settle_at_span_in(e, masked, at, in_some_payload, &mut SettleLeaf::Normal)?;
+            let Some(settled_ty) = self.normalize_for_deferred(e.ty) else {
+                return Ok(false);
+            };
+            let mut pending = self.table.open_assocs_to_watch(target, settled_ty);
+            if let Some(watch) = pending.take_next(&self.table) {
+                if !self.table.pair_reported_open(target, settled_ty) {
+                    self.defer_tied_arg(
+                        watch,
+                        super::generic::TiedArgCheck {
+                            at: e.span,
+                            arg_ty: settled_ty,
+                            want: target,
+                            origin,
+                            wrapped: false,
+                            pending,
+                        },
+                    );
+                    return Ok(true);
+                }
+                return Ok(false);
+            }
+            if self.unify_use(target, settled_ty, e.span).is_err() {
+                let shown_want = self.table.default_open(target);
+                let found = self.shown_against(settled_ty, shown_want);
+                let d = self.mismatch(e.span, None, shown_want, found, origin);
+                return Err(self.diagnostics.error(d));
+            }
+            Ok(false)
+        } else {
+            let mark = self.candidate_snapshot();
+            let fits = self.converts_at(e, target).is_some();
+            self.rollback_candidate(mark);
+            if !fits {
+                let found_ty = self.normalize_open(leaf_ty).unwrap_or(leaf_ty);
+                let shown_want = self.table.default_open(target);
+                let found = self.shown_against(found_ty, shown_want);
+                let d = self.mismatch(e.span, None, shown_want, found, origin);
+                return Err(self.diagnostics.error(d));
+            }
+            self.settle_at_span_in(e, target, at, in_some_payload, &mut SettleLeaf::Normal)?;
+            Ok(false)
+        }
     }
 
     /// Rejects a settled `unit` leaf inside `Some(...)` when an `if` without an `else` gives it.
@@ -2567,13 +2717,16 @@ impl Checker<'_> {
         target: Type,
         at: Span,
         in_some_payload: bool,
+        leaf_mode: &mut SettleLeaf<'_>,
     ) -> Result<(), Reported> {
         #[cfg(test)]
         SETTLED.set(SETTLED.get() + 1);
         if e.ty == Type::NEVER {
             return Ok(());
         }
-        if self.settled_as(e, target) || self.settled_join(e, target) {
+        if matches!(leaf_mode, SettleLeaf::Normal)
+            && (self.settled_as(e, target) || self.settled_join(e, target))
+        {
             return self.reject_some_unlifted(e, in_some_payload);
         }
         self.open_target_at(e, target, at);
@@ -2598,7 +2751,7 @@ impl Checker<'_> {
                 let mut first_child: Option<Type> = None;
                 let mut failed = Ok(());
                 value_positions(e, &mut |child| {
-                    let settled = self.settle_at_span_in(child, part, at, child_in_some);
+                    let settled = self.settle_at_span_in(child, part, at, child_in_some, leaf_mode);
                     failed = failed.and(settled);
                     if part.holds_assoc_wild() && child.ty != Type::NEVER {
                         if let Some(prev) = first_child {
@@ -2644,31 +2797,53 @@ impl Checker<'_> {
                 }
                 Ok(())
             } else {
-                match self.table.open_call(e) {
-                    // As `converts_at`: the closed form when it converts, else the open form.
-                    Some(call) => {
-                        if !self.table.open_entry(call).conflicts() {
-                            let snapshot = self.table.snapshot();
-                            if let Some(steps) = self.conversion_at(e.ty, target, at) {
-                                self.keep_snapshot(snapshot);
-                                return self.convert_in_place(e, &steps);
-                            }
-                            self.table.rollback(snapshot);
-                        }
-                        self.settle_open(call, e, target)
+                match leaf_mode {
+                    SettleLeaf::Normal => self.settle_leaf(e, target, at, in_some_payload),
+                    SettleLeaf::DeferOpenAssoc { origin, deferred } => {
+                        let child_deferred = self.settle_nested_open_assoc_leaf(
+                            e,
+                            target,
+                            *origin,
+                            at,
+                            in_some_payload,
+                        )?;
+                        **deferred |= child_deferred;
+                        Ok(())
                     }
-                    None => match self.conversion_at(e.ty, target, at) {
-                        Some(steps) => {
-                            self.convert_in_place(e, &steps)?;
-                            self.reject_some_unlifted(e, in_some_payload)
-                        }
-                        // `converts_at` took this value under the same bindings, so no value gets
-                        // here.
-                        None => Err(self.proof(e.span)),
-                    },
                 }
             }
         })
+    }
+
+    fn settle_leaf(
+        &mut self,
+        e: &mut tir::Expr,
+        target: Type,
+        at: Span,
+        in_some_payload: bool,
+    ) -> Result<(), Reported> {
+        match self.table.open_call(e) {
+            // As `converts_at`: the closed form when it converts, else the open form.
+            Some(call) => {
+                if !self.table.open_entry(call).conflicts() {
+                    let snapshot = self.table.snapshot();
+                    if let Some(steps) = self.conversion_at(e.ty, target, at) {
+                        self.keep_snapshot(snapshot);
+                        return self.convert_in_place(e, &steps);
+                    }
+                    self.table.rollback(snapshot);
+                }
+                self.settle_open(call, e, target)
+            }
+            None => match self.conversion_at(e.ty, target, at) {
+                Some(steps) => {
+                    self.convert_in_place(e, &steps)?;
+                    self.reject_some_unlifted(e, in_some_payload)
+                }
+                // `converts_at` took this value under the same bindings, so no value gets here.
+                None => Err(self.proof(e.span)),
+            },
+        }
     }
 
     /// Whether an `ExprKind::Wrap` with an `OpenEntry` keeps its closed form. Holds when it has

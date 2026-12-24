@@ -740,17 +740,16 @@ class GapName: GapNamed {
 type GapItem<S> = [S.Named]
 fn gap_fnone<T>() -> T? { None }
 fn gap_unit() {}
-struct GapVal<A, B> { a: A; _b: B }
 struct GapSw {
     fn nothing<T>(self) -> T? { None }
-    fn val<A, B>(self, a: A, b: B) -> GapVal<A, B> { GapVal(a: a, _b: b) }
 }
-fn gap_some<A, B>(p: GapVal<A, B>?) -> A? {
-    if let Some(q) = p {
-        Some(q.a)
-    } else {
-        None
-    }
+interface GapGetI { fn get(self, n: i64) -> i64 }
+interface GapGetB { fn get(self, n: i64) -> bool }
+struct GapGet {}
+extend GapGet: GapGetI { fn get(self, n: i64) -> i64 { n } }
+extend GapGet: GapGetB { fn get(self, n: i64) -> bool { n > 0 } }
+fn gap_some<T>(x: T) -> T {
+    if GapGet().get(1) { x } else { x }
 }
 interface GapPut<V> { fn put<U>(mut self, v: V, u: U) -> U }
 struct GapSlot<T>: GapPut<T> {
@@ -2100,8 +2099,8 @@ impl Gen<'_> {
     ///   - `gap_nothing`: a generic method that waits for its type in an argument (`own_params`);
     ///   - `gap_bump`: a call whose bound takes a type argument (`unknown_param`);
     ///   - `gap_put`: an argument at an associated type that the join decides (`put_back`);
-    ///   - `gap_some`: `Some`, under an optional context, around a generic method call at a
-    ///     parameter that names two type parameters (`Makes::some`).
+    ///   - `gap_some`: `Some`, under an optional context, around a method call that picks by
+    ///     context (`Makes::some`).
     /// - the forms of member-bearing interface bounds, each for the functions of the checker that
     ///   resolve such a bound on demand (`tests/run/assoc_later_bound.sisu` reaches them). Each has
     ///   a point in `GAP_POINTS` (`coverage.rs`):
@@ -2243,8 +2242,8 @@ impl Gen<'_> {
             "print([gap_put(loop { break true }), gap_bit].len())",
             "print(gap_members(GapMembered(), GapOut(k: 99)))",
             "print(gap_scored(GapScored(), GapOut(k: 7)))",
-            "let gap_some_opt: u8? = gap_some(Some(GapSw().val(5, true)))",
-            "print(gap_some_opt ?? 0)",
+            "let gap_some_opt: i64?? = gap_some(Some(GapGet().get(5)))",
+            "print(if let Some(v) = gap_some_opt { v ?? 0 } else { 0 })",
             "let _ = 1 + 1.5",
             "1 + 2",
             "let mut gap_open_fmt = []; if false { print(\"{gap_open_fmt[0]:5}\"); print(gap_open_fmt[0] + gap_open_fmt[0]) }; gap_open_fmt.push(\"a\")",

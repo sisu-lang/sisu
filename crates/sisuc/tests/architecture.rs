@@ -2764,7 +2764,6 @@ const ALLOWED_TIR_EXPR_KIND_WILDCARDS: &[(&str, &str, usize)] = &[
     ("check/expr.rs", "Checker::no_value_cause", 1),
     ("check/expr.rs", "callee", 1),
     ("check/expr.rs", "without_value", 1),
-    ("check/generic.rs", "Checker::infer_call", 1),
     ("check/join.rs", "Checker::open_target_at", 1),
     ("check/join.rs", "Checker::wraps_text", 1),
     ("check/join.rs", "Leaf::of", 1),

@@ -1,0 +1,14 @@
+error[E0138]: `never` cannot be a type argument
+  --> E0138-multi-param-never.sisu:16:25
+   |
+16 |     let _z: i64? = h(c, if c { todo("a") } else { panic("b") })
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning[W0003]: `todo` panics when it runs
+  --> E0138-multi-param-never.sisu:16:32
+   |
+16 |     let _z: i64? = h(c, if c { todo("a") } else { panic("b") })
+   |                                ^^^^
+
+sisu: 1 error, 1 warning
+sisu: for more on a code, run `sisu explain <code>`: E0138, W0003

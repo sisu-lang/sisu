@@ -50,8 +50,6 @@ check/interface.rs	<sisuc::check::Checker>::applied_bound_has_local_arg
 check/interface.rs	<sisuc::check::Checker>::conforms_applied
 ## Only a multi-depth optional join with nested `any` type arguments reaches this helper. The generator does not emit nested `any` type arguments in multi-depth optional joins. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/join.rs	<sisuc::check::Checker>::fill_clash_args
-## Only a generic class or struct type alias constructor inside a generic call reaches this helper. The generator does not emit generic type alias constructors. `generic_struct_alias_infer.sisu` reaches it.
-check/generic.rs	<sisuc::check::Checker>::alias_callee
 ## Valid programs reach this helper only on a line-initial `{`, as in `nested_held_argument_should_keep_inner_and_outer_values.sisu:198`. The generator never starts a line with `{`.
 lexer/mod.rs	sisuc::lexer::last_code
 ## Only a generic call whose argument calls a method on a bounded type parameter reaches this helper. The generator does not emit that call shape. `open_assoc_inference.sisu` reaches it.
@@ -70,13 +68,15 @@ check/join.rs	sisuc::check::join::put_back_many
 check/assoc.rs	sisuc::check::assoc::pick_open_assoc_pair
 check/generic.rs	<sisuc::check::Checker>::advance_deferred_watches
 check/generic.rs	<sisuc::check::Checker>::defer_tied_arg
+check/generic.rs	<sisuc::check::Checker>::normalize_place_for_value
 check/generic.rs	<sisuc::check::Checker>::report_tied_arg
 check/generic.rs	<sisuc::check::generic::Bindings>::bind_all
 check/generic.rs	<sisuc::check::generic::DeferredCheck>::pending_watches_mut
 check/generic.rs	<sisuc::check::generic::origins::Origins>::raw
-check/infer.rs	<sisuc::check::Checker>::collect_nested_leaf_types
 check/infer.rs	<sisuc::check::Checker>::commit_default_int_roots
 check/infer.rs	<sisuc::check::Checker>::commit_default_ints
+check/infer.rs	<sisuc::check::Checker>::mask_place_for_open_assoc
+check/infer.rs	<sisuc::check::Checker>::mask_place_for_open_assoc_memo
 check/infer.rs	<sisuc::check::Checker>::normalize_place_against
 check/infer.rs	<sisuc::check::Checker>::normalize_place_against_all
 check/infer.rs	<sisuc::check::Checker>::normalize_place_against_all_memo
@@ -136,7 +136,10 @@ check/mut_args.rs	<sisuc::check::Checker>::report_mut_arg
 check/mut_args.rs	<sisuc::check::mut_args::DeferredMutArg>::from_site
 conformance.rs	sisuc::conformance::normalize_with
 types.rs	<sisuc::types::Type>::assoc_wild
-## Only an openable call with an explicit `Some` argument at a dependent associated-type parameter reaches this helper. The generator does not emit that shape. `deferred_tied_assoc.sisu` reaches it.
+## Only an openable call with a dependent late argument (such as an associated-type or context-picked method parameter) reaches these helpers. The generator does not emit that shape. `deferred_tied_assoc.sisu` reaches them.
+check/generic.rs	<sisuc::check::Checker>::holds_open_or_wrap
 check/generic.rs	<sisuc::check::Checker>::is_explicit_some
+check/generic.rs	sisuc::check::generic::ends_in_optional
+check/generic.rs	sisuc::check::generic::holds_param
 ## Only a deferred bound obligation attached to an openable call reaches `Table::settled`. The generator does not emit deferred bound obligations on openable calls. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/infer.rs	<sisuc::check::infer::Table>::settled

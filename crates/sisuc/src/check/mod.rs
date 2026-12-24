@@ -1262,10 +1262,6 @@ struct Body {
     settled_joins: FxHashSet<Span>,
     /// The safe method call being checked: `receiver?.method(...)` at this span.
     safe_call: Option<Span>,
-    /// Whether the argument being checked late is at a place that names two or more decided
-    /// parameters of its call (Q28): a method call with arguments in it waits (see
-    /// `takes_member`).
-    closed_place: bool,
     /// The argument that its call checks late at a place that is not a bare type parameter. A part
     /// of that place is still open. A result there that clashes with a known part is E0032, as on
     /// `main` (see `Checker::known_context`).
@@ -1355,10 +1351,10 @@ struct Body {
     /// cleared `fit`. A span is checked in one scope only (there are no closures yet), so the
     /// answer holds for every call that ranks it.
     ranked: FxHashMap<Span, (generic::Ranked, bool)>,
-    /// What `takes_member` answered for each expression, by its span and whether its place is
-    /// closed. A nested generic call walks its arguments again when it is checked. The kept answer
-    /// makes the walks of a nest of calls linear in its depth.
-    members: FxHashMap<(Span, bool), Option<Expectation>>,
+    /// What `takes_member` answered for each expression, by its span. A nested generic call walks
+    /// its arguments again when it is checked. The kept answer makes the walks of a nest of calls
+    /// linear in its depth.
+    members: FxHashMap<Span, Option<Expectation>>,
     /// What `int_literal` answered for each unary `-` and operator, by its span. The answer
     /// depends only on the node, and no two operator nodes have one span.
     int_literals: FxHashMap<Span, bool>,

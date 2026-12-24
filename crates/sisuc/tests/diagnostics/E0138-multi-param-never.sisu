@@ -1,0 +1,17 @@
+// GIVEN a generic call `h<A, B>(_c: bool, p: P<A, B>) -> A` whose multi-parameter argument never
+// finishes
+// WHEN `sisu check` runs
+// THEN E0138 reports the `if` argument once at 16:25 and W0003 warns on `todo` at 16:32
+struct P<A, B> {
+    a: A
+    b: B
+}
+
+fn h<A, B>(_c: bool, p: P<A, B>) -> A {
+    p.a
+}
+
+fn main() {
+    let c = true
+    let _z: i64? = h(c, if c { todo("a") } else { panic("b") })
+}
