@@ -574,7 +574,7 @@ fn main() { print(e(1)) }";
             }
         }
         // The selfhost_lexer benchmark runs `selfhost/lexer.sisu`, and has no `main.sisu`.
-        assert_eq!(found, [8, 11], "the benchmark programs: {paths:?}");
+        assert_eq!(found, [9, 11], "the benchmark programs: {paths:?}");
         for path in paths {
             let mir = mir_of(&fs::read_to_string(&path).expect("the program is readable"));
             let sizes: Vec<usize> = mir.functions.iter().map(size).collect();

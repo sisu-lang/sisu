@@ -1,0 +1,100 @@
+// Streams log lines from stdin and counts fields and payload byte lengths.
+const SHORT_PAYLOAD_LIMIT = 23
+
+fn level_index(level: string) -> i64 {
+    if level == "INFO" {
+        return 0
+    }
+    if level == "WARN" {
+        return 1
+    }
+    if level == "ERROR" {
+        return 2
+    }
+    if level == "DEBUG" {
+        return 3
+    }
+    -1
+}
+
+fn service_index(service: string) -> i64 {
+    if service == "auth" {
+        return 0
+    }
+    if service == "billing" {
+        return 1
+    }
+    if service == "search" {
+        return 2
+    }
+    if service == "ingest" {
+        return 3
+    }
+    if service == "worker" {
+        return 4
+    }
+    if service == "proxy" {
+        return 5
+    }
+    if service == "cache" {
+        return 6
+    }
+    if service == "mailer" {
+        return 7
+    }
+    -1
+}
+
+fn main() {
+    let mut lines = 0
+    let mut levels = [0; 4]
+    let mut services = [0; 8]
+    let mut errors_5xx = 0
+    let mut short_count = 0
+    let mut long_count = 0
+    let mut payload_bytes = 0
+    while let line = read_line() {
+        let parts = line.words()
+        if parts.len() < 5 {
+            continue
+        }
+        lines += 1
+        let lvl = level_index(parts[1])
+        if lvl >= 0 {
+            levels[lvl] += 1
+        }
+        let svc = service_index(parts[2])
+        if svc >= 0 {
+            services[svc] += 1
+        }
+        let status = parts[3]
+        // Byte order holds: true iff the first UTF-8 byte is '5'.
+        if status >= "5" && status < "6" {
+            errors_5xx += 1
+        }
+        let plen = parts[4].len()
+        payload_bytes += plen
+        if plen <= SHORT_PAYLOAD_LIMIT {
+            short_count += 1
+        } else {
+            long_count += 1
+        }
+    }
+    print("lines: {lines}")
+    print("INFO: {levels[0]}")
+    print("WARN: {levels[1]}")
+    print("ERROR: {levels[2]}")
+    print("DEBUG: {levels[3]}")
+    print("auth: {services[0]}")
+    print("billing: {services[1]}")
+    print("search: {services[2]}")
+    print("ingest: {services[3]}")
+    print("worker: {services[4]}")
+    print("proxy: {services[5]}")
+    print("cache: {services[6]}")
+    print("mailer: {services[7]}")
+    print("5xx: {errors_5xx}")
+    print("short: {short_count}")
+    print("long: {long_count}")
+    print("payload_bytes: {payload_bytes}")
+}

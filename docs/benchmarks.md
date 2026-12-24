@@ -118,6 +118,7 @@ Toolchains: `sisu build -O2 --codegen-units 1` (LLVM 23), Ubuntu clang 18.1.3 wi
 | [nbody](../bench/nbody) | The [n-body](https://benchmarksgame-team.pages.debian.net/benchmarksgame/description/nbody.html) program of the Benchmarks Game, 5 000 000 steps | `f64` arithmetic and `sqrt`, and field writes through shared objects |
 | [mandelbrot](../bench/mandelbrot) | Counts the points of a 4000 by 4000 grid that stay in the Mandelbrot set for 50 iterations, the test of the Benchmarks Game's [mandelbrot](https://benchmarksgame-team.pages.debian.net/benchmarksgame/description/mandelbrot.html) without its bitmap output | `f64` arithmetic in a tight loop |
 | [fannkuch_redux](../bench/fannkuch_redux) | The [fannkuch-redux](https://benchmarksgame-team.pages.debian.net/benchmarksgame/description/fannkuchredux.html) program of the Benchmarks Game, n = 10 | Reads and writes of small arrays, with short loops |
+| [log_aggregate](../bench/log_aggregate) | Aggregates a generated 50 MiB UTF-8 log stream from stdin by level, service, 5xx status and payload byte length | Streaming line I/O, space splitting, string matching and UTF-8 byte lengths |
 
 ## What the numbers mean
 
@@ -126,10 +127,14 @@ The `8d96d34` tables above come from an earlier `scripts/bench.sh` with one
 describe the current `scripts/bench.sh`.
 
 - **Min** and **Median** are wall time to the millisecond (`$EPOCHREALTIME`),
-  after 1 warmup run. **CPU** and **Peak RSS** come from `/usr/bin/time`. **CPU**
+  after 1 warmup run. Timed runs execute in ABBA order across languages to
+  limit drift. An odd `RUNS` count leaves the final forward round unpaired, so
+  drift balance is approximate. **CPU** and **Peak RSS** come from `/usr/bin/time`. **CPU**
   adds user and system time, so garbage collector or JIT threads count too.
 - A `*` next to **Median** or **Build** marks a spread `(max - min) / min`
   over 3%.
+- **Stdout SHA-256** is the hash of the immutable `reference.stdout` saved
+  from the Sisu warmup run. Every later run checks its stdout against that file.
 - **Peak RSS** is the most memory the process held at once.
 - **Binary** is the size of the stripped executable. Java and Python have none:
   they need their runtime installed. A Sisu binary links the runtime
@@ -144,8 +149,9 @@ describe the current `scripts/bench.sh`.
   CPU, and the JVM picks its serial garbage collector.
 - The checks differ. Sisu checks both integer overflow and array bounds. Rust,
   Go and Java check bounds but not overflow; C checks neither.
-- The inputs are constants in the source. No compiler folded a program to its
-  answer: the run times grow with the input.
+- Default programs keep constant inputs in source. Benchmarks with
+  `gen_input.py`, such as `log_aggregate`, read a generated stdin fixture. No
+  compiler folds a program to its answer.
 
 Java is the fastest on binary_trees, because its collector allocates by
 bumping a pointer and frees short-lived objects in bulk. It pays for that with
@@ -722,30 +728,36 @@ This table lists each feature or path and the benchmark that measures it:
 ## Running them
 
 ```sh
-make bench                       # all benchmarks
+make bench                       # default benchmarks
 make bench BENCH='fib sieve'     # some of them
+make bench BENCH='log_aggregate' # streaming 50 MiB stdin benchmark
 RUNS=9 BENCH_CPU=4 make bench
 ALLOCATORS="mimalloc system" make bench
 ```
 
 The script builds `sisu` in release mode and then runs each program in every
-language whose toolchain is on `PATH`. It stops if a program prints something
-other than the Sisu version, and it prints the tables above with the commit,
-date and machine. `RUNS` must be a positive odd integer (default 5).
-`BENCH_CPU` defaults to 2. The script rejects Intel E-cores unless you set
-`ALLOW_ECORE=1`. Set `ALLOCATORS="mimalloc system"` to also time Sisu with the
-system allocator (`Sisu (system)`). The script needs `clang`, `rustc`, `go`,
-`javac` and `java`, and `python3.14` (or the interpreter `PYTHON` names); any
-that is missing is skipped. If mise installs Go and Java, put them on `PATH` with
+language whose toolchain is on `PATH`. It saves an immutable reference stdout
+from the Sisu warmup run and stops if any run differs. It prints the tables
+above with the commit, date, machine and `Stdout SHA-256`. `RUNS` must be a
+positive odd integer (default 5). `BENCH_CPU` defaults to 2. The script rejects
+Intel E-cores unless you set `ALLOW_ECORE=1`. Set `ALLOCATORS="mimalloc system"`
+to also time Sisu with the system allocator (`Sisu (system)`). The script needs
+`clang`, `rustc`, `go`, `javac` and `java`, and `python3.14` (or the interpreter
+`PYTHON` names). Any missing toolchain is skipped. If a selected benchmark has
+`gen_input.py`, the script checks that `PYTHON` is on `PATH` before the cargo
+build. If mise installs Go and Java, put them on `PATH` with
 `mise exec go java -- make bench`. Build outputs go to `target/bench/`.
 
 The numbers depend on the machine. Rerun the script and replace the tables when
 a change to `sisu` or the runtime should move them.
 
-To add a benchmark, add a directory under `bench/` with `main.sisu` and, for
-each language, `main.c`, `main.rs`, `main.go`, `Main.java` and `main.py`, all
-printing the same output. Then add its name to the default list in
-`scripts/bench.sh`.
+To add a benchmark, create a directory under `bench/` with `main.sisu`. Add
+`main.c`, `main.rs`, `main.go`, `Main.java` and `main.py`, all printing the same
+output. If the benchmark reads stdin, add `gen_input.py` with
+an `--out <path>` flag. The script runs it once before warmup and redirects
+that file to stdin. Add the benchmark name to the default list in
+`scripts/bench.sh` when you also update the `## Results` tables in this file.
+`log_aggregate` stays out of the default list until the next full rerun.
 
 CodSpeed tracks Sisu against itself on every pull request that touches the
 code; see [Coverage and performance](development.md#coverage-and-performance).

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Builds each benchmark in bench/ in every language on PATH, checks stdout against
-# Sisu, and times it pinned to one CPU. Prints markdown tables for docs/benchmarks.md.
+# Builds each benchmark in bench/ in every language on PATH. Runs warmup and
+# ABBA-interleaved timed runs pinned to one CPU. Verifies stdout against an
+# immutable reference. Runs bench/<name>/gen_input.py once when present for stdin.
+# Prints markdown tables for docs/benchmarks.md.
 #   scripts/bench.sh [benchmark...]
 # RUNS (default 5, positive odd) sets runs per program. BENCH_CPU (default 2) sets
 # the CPU. PYTHON (default python3.14) sets the Python interpreter. ALLOW_ECORE
@@ -66,6 +68,25 @@ verify_stdout() {
         echo "$bench/$lang printed something other than the Sisu version:" >&2
         diff "$ref" "$dir/stdout" >&2
         exit 1
+    fi
+}
+
+# Runs command $3 for language $1 in directory $2 with stdin $4. Times the run
+# when $7 > 0, and verifies stdout against $5 when $5 is non-empty.
+run_once() {
+    local lang=$1 dir=$2 cmd=$3 input_file=$4 ref_file=$5 bench=$6 i=$7 start end
+    if ((i == 0)); then
+        # shellcheck disable=SC2086 # $cmd is a command and its arguments.
+        taskset -c "$cpu" $cmd <"$input_file" >"$dir/stdout"
+    else
+        start=$EPOCHREALTIME
+        # shellcheck disable=SC2086 # $cmd is a command and its arguments.
+        taskset -c "$cpu" /usr/bin/time -f "%U %S %M" -o "$dir/time.$i" $cmd <"$input_file" >"$dir/stdout"
+        end=$EPOCHREALTIME
+        awk -v a="$start" -v b="$end" 'BEGIN { printf "%.3f\n", b - a }' >"$dir/wall.$i"
+    fi
+    if [[ -n $ref_file ]]; then
+        verify_stdout "$dir" "$ref_file" "$bench" "$lang"
     fi
 }
 
@@ -136,6 +157,14 @@ main() {
     local start_loadavg=""
     [[ -r $proc_loadavg ]] && start_loadavg=$(<"$proc_loadavg")
 
+    local preflight_bench
+    for preflight_bench in "${benchmarks[@]}"; do
+        if [[ -f bench/$preflight_bench/gen_input.py ]] && ! have "$python"; then
+            echo "bench/$preflight_bench/gen_input.py requires '$python' on PATH." >&2
+            exit 1
+        fi
+    done
+
     cargo build --release --quiet "${cargo_pkgs[@]}"
 
     local -A names=(
@@ -157,7 +186,8 @@ main() {
     local model_name=""
     have lscpu && model_name=$(lscpu | sed -n 's/^Model name: *//p')
     echo "Commit $(git rev-parse --short HEAD), $(date -u +%F), ${model_name:-unknown CPU}, $(uname -sr)."
-    echo "Min and median of $runs timed runs (1 warmup discarded) on CPU $cpu; '*' marks spread > 3%."
+    echo "Min and median of $runs ABBA-interleaved timed runs (1 warmup discarded) on CPU $cpu; '*' marks spread > 3%."
+    echo "Benchmarks with gen_input.py read a generated stdin fixture; all runs check an immutable reference stdout."
 
     local -a meta=()
     [[ -n $core_type ]] && meta+=("core $core_type")
@@ -184,10 +214,12 @@ main() {
     fi
     [[ -n $start_loadavg ]] && echo "Start loadavg: $start_loadavg"
 
-    local bench lang dir cmd i start end wall_min wall_med wall_noisy cpu_s rss binary compile compile_noisy row
-    local -a rows cells
+    local bench lang dir cmd i j input_file ref_file ref_hash wall_min wall_med wall_noisy cpu_s rss binary compile compile_noisy row
+    local -A cmds
+    local -a rows cells round_langs
     for bench in "${benchmarks[@]}"; do
         rows=()
+        cmds=()
         for lang in "${available[@]}"; do
             dir=$out/$bench/$lang
             rm -rf "$dir" && mkdir -p "$dir"
@@ -197,18 +229,40 @@ main() {
                 cmd=$(build "$lang" "$bench" "$dir")
                 if [[ -f $dir/compile ]]; then mv "$dir/compile" "$dir/compile.$i"; fi
             done
-            # Discard 1 warmup run before the timed runs, checking stdout too.
-            # shellcheck disable=SC2086 # $cmd is a command and its arguments.
-            taskset -c "$cpu" $cmd >"$dir/stdout"
-            verify_stdout "$dir" "$out/$bench/$ref_lang/stdout" "$bench" "$lang"
-            for i in $(seq "$runs"); do
-                start=$EPOCHREALTIME
-                # shellcheck disable=SC2086 # $cmd is a command and its arguments.
-                taskset -c "$cpu" /usr/bin/time -f "%U %S %M" -o "$dir/time.$i" $cmd >"$dir/stdout"
-                end=$EPOCHREALTIME
-                verify_stdout "$dir" "$out/$bench/$ref_lang/stdout" "$bench" "$lang"
-                awk -v a="$start" -v b="$end" 'BEGIN { printf "%.3f\n", b - a }' >"$dir/wall.$i"
+            cmds[$lang]=$cmd
+        done
+        input_file=/dev/null
+        if [[ -f bench/$bench/gen_input.py ]]; then
+            input_file=$out/$bench/input.txt
+            "$python" "bench/$bench/gen_input.py" --out "$input_file"
+        fi
+        # Discard 1 warmup run per language and save an immutable reference stdout.
+        ref_file=$out/$bench/reference.stdout
+        rm -f "$ref_file"
+        run_once "$ref_lang" "$out/$bench/$ref_lang" "${cmds[$ref_lang]}" "$input_file" "" "$bench" 0
+        cp "$out/$bench/$ref_lang/stdout" "$ref_file"
+        ref_hash=$(sha256sum "$ref_file" | awk '{ print $1 }')
+        for lang in "${available[@]}"; do
+            [[ $lang == "$ref_lang" ]] && continue
+            run_once "$lang" "$out/$bench/$lang" "${cmds[$lang]}" "$input_file" "$ref_file" "$bench" 0
+        done
+        # Interleave timed runs in ABBA order to reduce thermal and clock drift bias.
+        for i in $(seq "$runs"); do
+            round_langs=()
+            if ((i % 2 == 1)); then
+                round_langs=("${available[@]}")
+            else
+                for ((j = ${#available[@]} - 1; j >= 0; j--)); do
+                    round_langs+=("${available[j]}")
+                done
+            fi
+            for lang in "${round_langs[@]}"; do
+                dir=$out/$bench/$lang
+                run_once "$lang" "$dir" "${cmds[$lang]}" "$input_file" "$ref_file" "$bench" "$i"
             done
+        done
+        for lang in "${available[@]}"; do
+            dir=$out/$bench/$lang
             read -r wall_min wall_med wall_noisy < <(summarize "$dir"/wall.*)
             cpu_s=$(awk '{ printf "%.2f\n", $1 + $2 }' "$dir"/time.* | median)
             rss=$(awk '{ printf "%.1f\n", $3 / 1024 }' "$dir"/time.* | median)
@@ -236,6 +290,8 @@ main() {
         done
         echo
         echo "### $bench"
+        echo
+        echo "Stdout SHA-256: $ref_hash"
         echo
         echo "| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |"
         echo "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"
