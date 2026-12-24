@@ -4433,6 +4433,48 @@ fn nested_indexed_array_chain_program(depth: usize) -> String {
     context_pick_program(&format!("let _ = {expr}"))
 }
 
+fn nested_dbg_if_chain_program(depth: usize) -> String {
+    let mut expr = "\"a\"".to_string();
+    for _ in 0..depth {
+        expr = format!("if c {{ dbg({expr}) }} else {{ \"a\" }}");
+    }
+    context_pick_program(&format!("let _ = [{expr}, s.name()]"))
+}
+
+fn nested_dbg_match_chain_program(depth: usize) -> String {
+    let mut expr = "\"a\"".to_string();
+    for _ in 0..depth {
+        expr = format!("match k {{ 0 => dbg({expr}); 1 => \"a\"; _ => id(s.name()) }}");
+    }
+    context_pick_program(&format!("let _ = {expr}"))
+}
+
+fn nested_loop_match_chain_program(depth: usize) -> String {
+    let mut expr = "\"a\"".to_string();
+    for _ in 0..depth {
+        expr = format!("match k {{ 0 => loop {{ break {expr} }}; 1 => \"a\"; _ => id(s.name()) }}");
+    }
+    context_pick_program(&format!("let _ = {expr}"))
+}
+
+fn nested_array_fill_if_chain_program(depth: usize) -> String {
+    let mut expr = "\"a\"".to_string();
+    for _ in 0..depth {
+        expr = format!("if c {{ [{expr}; 1] }} else {{ [] }}");
+    }
+    context_pick_program(&format!("let _ = [s.name(), \"a\"]\nlet _ = [{expr}, []]"))
+}
+
+fn nested_wrap_if_chain_program(depth: usize) -> String {
+    let mut expr = "\"a\"".to_string();
+    for _ in 0..depth {
+        expr = format!("if c {{ Some({expr}) }} else {{ None }}");
+    }
+    context_pick_program(&format!(
+        "let _ = [s.name(), \"a\"]\nlet _ = [{expr}, None]"
+    ))
+}
+
 #[test]
 fn pick_join_nesting_and_width_should_scale_near_linearly() {
     type ShapeBuilder = fn(usize) -> String;
@@ -4462,7 +4504,7 @@ fn pick_join_nesting_and_width_should_scale_near_linearly() {
     }
 
     // Type-uniform multi-member nested chains check pick_join_tys memoization on both counters.
-    // Indexed array uses base 4 (4..64) because each `[...[0], ...]` adds two parser levels.
+    // Two-level wrappers use base 4 (4..64, 16x span, max 131 levels < 256 parser limit).
     let chain_shapes: &[(&str, usize, ShapeBuilder)] = &[
         ("nested match chain", 8, nested_match_chain_program),
         (
@@ -4470,6 +4512,19 @@ fn pick_join_nesting_and_width_should_scale_near_linearly() {
             4,
             nested_indexed_array_chain_program,
         ),
+        ("nested dbg if chain", 4, nested_dbg_if_chain_program),
+        ("nested dbg match chain", 4, nested_dbg_match_chain_program),
+        (
+            "nested loop match chain",
+            4,
+            nested_loop_match_chain_program,
+        ),
+        (
+            "nested array fill if chain",
+            4,
+            nested_array_fill_if_chain_program,
+        ),
+        ("nested wrap if chain", 4, nested_wrap_if_chain_program),
     ];
     for &(label, base, make) in chain_shapes {
         assert_near_linear_for_at(&format!("{label} PICK_JOIN_STEPS: "), base, |n| {
@@ -4755,4 +4810,381 @@ fn pick_join_table_state_should_save_restore_and_keep_first_entry() {
         assert_eq!(c.table_state.pick_join_tys.get(&s1), Some(&Type::I64));
         assert_eq!(c.table_state.pick_guide, Some((s1, Type::I64, true)));
     });
+}
+
+/// Shared declarations for the join-pick ordering, guide, and operator tests.
+const PICK_FIX_ROUND_ONE_DECLS: &str = "\
+interface Label {
+    fn name(self) -> string
+    fn val(self) -> u8
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn val(self) -> i64
+    fn none<T>(self) -> [T]
+}
+struct S {}
+extend S: Label {
+    fn name(self) -> string { \"a\" }
+    fn val(self) -> u8 { 1 }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn val(self) -> i64 { 2 }
+    fn none<T>(self) -> [T] { [] }
+}
+struct Foo {
+    fn name(self) -> string { \"foo\" }
+}
+struct Box<T> {
+    v: T
+}
+struct Rh {
+    fn opt<T>(self, x: T?) -> T { x ?? panic(\"no\") }
+}
+fn id<T>(x: T) -> T { x }
+fn pick<T>(a: T, b: T) -> T { a }
+fn pick_box<T>(a: [[T]], b: [[T]]) -> [[T]] { a }
+fn opt<T>(x: T?) -> T { x ?? panic(\"no\") }
+fn opt_wrap<T>(x: T) -> T? { Some(x) }
+fn f_str(x: string) -> string { x }
+fn set_opt(mut dst: string?) -> string {
+    dst = Some(\"hi\")
+    \"a\"
+}
+fn set_opt_i64(mut dst: string?) -> i64 {
+    dst = Some(\"hi\")
+    1
+}
+";
+
+fn pick_fix_round_one_program(body: &str) -> String {
+    let body = body.replace('\n', "\n    ");
+    format!(
+        "{PICK_FIX_ROUND_ONE_DECLS}fn main() {{\n    let s = S()\n    let foo = Foo()\n    let rh: Rh? = Some(Rh())\n    let c = [1].len() == 1\n    let k: i64 = 0\n    let u: u8 = 1\n    let o: string? = Some(\"a\")\n    let o2: string?? = Some(Some(\"a\"))\n    let oi: i64? = Some(1)\n    let oi2: i64?? = Some(Some(1))\n    {body}\n}}\n"
+    )
+}
+
+#[test]
+fn pick_scan_should_not_prematurely_check_blocks_before_earlier_effects() {
+    with_prelude();
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "array with if condition settling optional local",
+            "let mut x = None\nlet _ = [if { x = Some(\"hi\"); true } { let n = x?.len(); print(n ?? 0); \"a\" } else { \"b\" }, \"c\"]",
+            "(if ",
+        ),
+        (
+            "equality with if condition settling optional local",
+            "let mut x = None\nlet _ = (if { x = Some(\"hi\"); true } { let n = x?.len(); print(n ?? 0); \"a\" } else { \"b\" }) == \"c\"",
+            "(if ",
+        ),
+        (
+            "nested if with inner condition settling optional local",
+            "let mut x = None\nlet _ = if c { if { x = Some(\"hi\"); true } { let n = x?.len(); print(n ?? 0); \"a\" } else { \"b\" } } else { \"c\" }",
+            "(if ",
+        ),
+        (
+            "array with if condition pushing to open array local",
+            "let mut xs = []\nlet _ = [if { xs.push(\"hi\"); true } { print(xs[0].len()); \"a\" } else { \"b\" }, \"c\"]",
+            "(if ",
+        ),
+        (
+            "array with earlier element settling optional local for later block",
+            "let mut x = None\nlet _ = [set_opt(mut x), { let n = x?.len(); print(n ?? 0); \"b\" }]",
+            "(call set_opt",
+        ),
+        (
+            "addition with left operand settling optional local for right block",
+            "let mut x = None\nlet _ = set_opt(mut x) + { let n = x?.len(); print(n ?? 0); \"b\" }",
+            "(call set_opt",
+        ),
+        (
+            "comparison with left operand settling optional local for right block",
+            "let mut x = None\nlet _ = set_opt_i64(mut x) < { let n = x?.len(); print(n ?? 0); 2 }",
+            "(call set_opt_i64",
+        ),
+        (
+            "array with earlier element settling optional local for later if let",
+            "let mut x = None\nlet _ = [set_opt(mut x), if let Some(_) = Some(1) { let n = x?.len(); print(n ?? 0); \"b\" } else { \"c\" }]",
+            "(call set_opt",
+        ),
+        (
+            "array with earlier element settling optional local for later match",
+            "let mut x = None\nlet _ = [set_opt(mut x), match k { 0 => { let n = x?.len(); print(n ?? 0); \"b\" }; _ => \"c\" }]",
+            "(call set_opt",
+        ),
+        (
+            "array with earlier element settling local before waiting block",
+            "let mut x = None\nlet _ = [set_opt(mut x), { let n = x?.len(); print(n ?? 0); s.name() }]",
+            "(call S.Label.name",
+        ),
+        (
+            "array with if condition settling local before waiting then branch",
+            "let mut x = None\nlet _ = [if { x = Some(\"hi\"); true } { let n = x?.len(); print(n ?? 0); s.name() } else { \"b\" }, \"c\"]",
+            "(call S.Label.name",
+        ),
+        (
+            "generic pick with if condition settling optional local",
+            "let mut x = None\nlet _ = pick(if { x = Some(\"hi\"); true } { let n = x?.len(); print(n ?? 0); \"a\" } else { \"b\" }, \"c\")",
+            "(call pick<string>",
+        ),
+        (
+            "array with if condition mutating local and calling ambiguous method",
+            "let mut x = None\nlet _ = [if { x = Some(\"hi\"); s.name() == \"a\" } { let n = x?.len(); print(n ?? 0); s.name() } else { \"b\" }, \"c\"]",
+            "(call S.Label.name",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body, call)| (row, pick_fix_round_one_program(body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+#[test]
+fn late_argument_with_open_int_and_pick_guide_should_keep_guide() {
+    with_prelude();
+    let rows: &[(&str, &str)] = &[
+        (
+            "pick open int then waiting call equals u8",
+            "print(pick(1, s.val()) == u)",
+        ),
+        (
+            "pick waiting call then open int equals u8",
+            "print(pick(s.val(), 1) == u)",
+        ),
+        (
+            "array join of pick with open int and u8",
+            "let _ = [pick(1, s.val()), u]",
+        ),
+        (
+            "if join of pick with open int and u8",
+            "let _ = if c { pick(1, s.val()) } else { u }",
+        ),
+        (
+            "pick array of open int and array of waiting call equals u8 array",
+            "print(pick([1], [s.val()]) == [u])",
+        ),
+        (
+            "pick_box nested array of open int and waiting call equals nested u8 array",
+            "print(pick_box([[1]], [[s.val()]]) == [[u]])",
+        ),
+        (
+            "pick nested array of open int then waiting call equals nested u8 array",
+            "print(pick([[1]], [[s.val()]]) == [[u]])",
+        ),
+        (
+            "pick nested array of waiting call then open int equals nested u8 array",
+            "print(pick([[s.val()]], [[1]]) == [[u]])",
+        ),
+        (
+            "pick Some open int then Some waiting call equals Some u8",
+            "print(pick(Some(1), Some(s.val())) == Some(u))",
+        ),
+        (
+            "pick Some waiting call then Some open int equals Some u8",
+            "print(pick(Some(s.val()), Some(1)) == Some(u))",
+        ),
+        (
+            "array join of pick Box open int then Box waiting call with Box u8",
+            "let _ = [pick(Box(v: 1), Box(v: s.val())), Box(v: u)]",
+        ),
+        (
+            "array join of pick Box waiting call then Box open int with Box u8",
+            "let _ = [pick(Box(v: s.val()), Box(v: 1)), Box(v: u)]",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body)| (row, pick_fix_round_one_program(body), "(call S.Label.val"))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+#[test]
+fn guided_call_bindings_should_respect_late_optional_for_optional_guides() {
+    with_prelude();
+    let rows: &[(&str, &str)] = &[
+        (
+            "opt call equals optional string",
+            "print(opt(s.name()) == o)",
+        ),
+        (
+            "array join of opt call and optional string",
+            "let _ = [opt(s.name()), o]",
+        ),
+        (
+            "if join of opt call and optional string",
+            "let _ = if c { opt(s.name()) } else { o }",
+        ),
+        (
+            "opt call equals Some string literal",
+            "print(opt(s.name()) == Some(\"a\"))",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body)| (row, pick_fix_round_one_program(body), "(call S.Label.name"))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+#[test]
+fn coalesce_with_nested_optional_required_type_should_pick() {
+    with_prelude();
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "nested optional coalesce bare method under single optional type",
+            "let x: i64? = oi2 ?? s.name()\nprint(x == None)",
+            "(call S.Code.name",
+        ),
+        (
+            "nested optional coalesce optional-returning method under single optional type",
+            "let x: i64? = oi2 ?? s.none<i64>()\nprint(x == None)",
+            "(call S.Label.none<i64>",
+        ),
+        (
+            "nested optional coalesce id-wrapped method under single optional type",
+            "let x: i64? = oi2 ?? id(s.name())\nprint(x == None)",
+            "(call S.Code.name",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body, call)| (row, pick_fix_round_one_program(body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+#[test]
+fn string_plus_with_required_string_type_should_pick() {
+    with_prelude();
+    let rows: &[(&str, &str)] = &[
+        (
+            "typed string let over sum of two waiting calls",
+            "let x: string = s.name() + s.name()\nprint(x)",
+        ),
+        (
+            "typed optional string let over sum of two waiting calls",
+            "let x: string? = s.name() + s.name()\nprint(x == None)",
+        ),
+        (
+            "typed string let over sum of two id-wrapped waiting calls",
+            "let x: string = id(s.name()) + id(s.name())\nprint(x)",
+        ),
+        (
+            "typed string let over three-term sum of waiting calls",
+            "let x: string = s.name() + s.name() + s.name()\nprint(x)",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body)| (row, pick_fix_round_one_program(body), "(call S.Label.name"))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+#[test]
+fn pick_fix_round_one_controls_should_stay_unchanged() {
+    with_prelude();
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "array waiting block settles local before later block, unchanged",
+            "let mut x = None\nlet _ = [{ x = Some(\"hi\"); s.name() }, { let n = x?.len(); print(n ?? 0); \"a\" }]",
+            "(call S.Label.name",
+        ),
+        (
+            "array unambiguous same-name method settles local before later block, unchanged",
+            "let mut x = None\nlet _ = [{ x = Some(\"hi\"); foo.name() }, { let n = x?.len(); print(n ?? 0); \"b\" }]",
+            "(call Foo.name",
+        ),
+        (
+            "array typed wrapper around ambiguous method settles local, unchanged",
+            "let mut x = None\nlet _ = [{ x = Some(\"hi\"); f_str(s.name()) }, { let n = x?.len(); print(n ?? 0); \"b\" }]",
+            "(call S.Label.name",
+        ),
+        (
+            "equality typed wrapper around ambiguous method settles local, unchanged",
+            "let mut x = None\nlet _ = { x = Some(\"hi\"); f_str(s.name()) } == { let n = x?.len(); print(n ?? 0); \"b\" }",
+            "(call S.Label.name",
+        ),
+        (
+            "addition typed wrapper around ambiguous method settles local, unchanged",
+            "let mut x = None\nlet _ = { x = Some(\"hi\"); f_str(s.name()) } + { let n = x?.len(); print(n ?? 0); \"b\" }",
+            "(call S.Label.name",
+        ),
+        (
+            "if typed wrapper around ambiguous method settles local, unchanged",
+            "let mut x = None\nlet _ = if c { x = Some(\"hi\"); f_str(s.name()) } else { let n = x?.len(); print(n ?? 0); \"b\" }",
+            "(call S.Label.name",
+        ),
+        (
+            "match typed wrapper around ambiguous method settles local, unchanged",
+            "let mut x = None\nlet _ = match k { 0 => { x = Some(\"hi\"); f_str(s.name()) }; _ => { let n = x?.len(); print(n ?? 0); \"b\" } }",
+            "(call S.Label.name",
+        ),
+        (
+            "pick of two int literals equals u8, unchanged",
+            "print(pick(1, 2) == u)",
+            "(call pick<u8>",
+        ),
+        (
+            "unguided pick with open int and waiting call defaults to i64, unchanged",
+            "let x = pick(1, s.val())\nlet _: i64 = x",
+            "(call S.Code.val",
+        ),
+        (
+            "typed optional let over id of optional-returning method, unchanged",
+            "let _: i64? = id(s.none<i64>())",
+            "(call S.Label.none<i64>",
+        ),
+        (
+            "id of optional-returning method equals Some int, unchanged",
+            "print(id(s.none<i64>()) == Some(1))",
+            "(call S.Label.none<i64>",
+        ),
+        (
+            "safe opt call equals optional string, unchanged",
+            "print(rh?.opt(s.name()) == o)",
+            "(call S.Label.name",
+        ),
+        (
+            "opt_wrap call equals double optional string, unchanged",
+            "print(opt_wrap(s.name()) == o2)",
+            "(call S.Label.name",
+        ),
+        (
+            "id of optional-returning method equals double optional i64, unchanged",
+            "print(id(s.none<i64>()) == oi2)",
+            "(call S.Label.none<i64>",
+        ),
+        (
+            "single optional coalesce bare method under optional type, unchanged",
+            "let x: i64? = oi ?? s.name()\nprint(x == None)",
+            "(call S.Code.name",
+        ),
+        (
+            "nested optional coalesce optional method under nested optional type, unchanged",
+            "let x: i64?? = oi2 ?? s.none<i64>()\nprint(x == None)",
+            "(call S.Label.none<i64>",
+        ),
+        (
+            "string addition with concrete literal sibling, unchanged",
+            "let x: string = s.name() + \"a\"\nprint(x)",
+            "(call S.Label.name",
+        ),
+        (
+            "numeric addition of two waiting calls under i64 type, unchanged",
+            "let x: i64 = s.name() + s.name()\nprint(x)",
+            "(call S.Code.name",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = rows
+        .iter()
+        .map(|&(row, body, call)| (row, pick_fix_round_one_program(body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
 }
