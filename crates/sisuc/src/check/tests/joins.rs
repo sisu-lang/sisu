@@ -5489,6 +5489,12 @@ fn closed_early_member_should_override_conflicting_outer_pick_guide() {
     for &(row, body, expected) in rows {
         codes_row(row, &pick_fix_round_one_program(body), expected);
     }
+    let clean = [(
+        "if with concrete u8 branch overrides open int outer guide",
+        pick_fix_round_one_program("let _ = [if c { u } else { s.val() }, 1]"),
+        "(call S.Label.val",
+    )];
+    assert_pick_clean_rows(&clean);
 }
 
 #[test]
@@ -5523,6 +5529,13 @@ fn unguided_generic_and_unit_pick_edges_should_report_expected_errors() {
             "pick with failing if condition reports single unknown name error",
             pick_fix_round_one_program("let _ = pick(if nope { s.name() } else { \"a\" }, \"b\")"),
             &[(Code::BindingNotFound, (body_line, 21))],
+        ),
+        (
+            "array with pick and failing if condition reports single unknown name error",
+            pick_fix_round_one_program(
+                "let _ = [pick(if nope { s.name() } else { \"a\" }, \"b\"), \"c\"]",
+            ),
+            &[(Code::BindingNotFound, (body_line, 22))],
         ),
         (
             "unit early array element leaves waiting method ambiguous",

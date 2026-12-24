@@ -58,10 +58,10 @@ type only.
   comparison stays open, because every number type has `Eq` and `Ord`.
 - **Ambiguous method pick works across joins and required types.** A required
   type or a sibling in a join picks one answer when only that answer matches.
-  This applies to `==`, `!=`, array literals, `if`, `if let`, `match`, `??`,
-  arithmetic, and comparisons. An open `Int` defaults to `i64` for the pick
-  when no outer guide overrides it. A later use on an untyped `let` does not
-  pick.
+  This applies to `==`, `!=`, array literals, `if`, `if let`, `match`, the
+  right of `??`, arithmetic, and comparisons. `loop` `break` values and the
+  left of `??` do not pick. An open `Int` defaults to `i64` for the pick when
+  no outer guide overrides it. A later use on an untyped `let` does not pick.
 - **Compound assignment can settle a counter to `u8`.** With `let mut total = 0`
   and `b: u8`, `total += b` makes `total` a `u8`. Addition then panics on
   overflow at 255, as in Rust.
