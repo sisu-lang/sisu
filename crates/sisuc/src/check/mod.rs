@@ -1051,6 +1051,8 @@ struct TableState {
     pick_join_log: Vec<Span>,
     /// Syntactic memo of whether an expression mentions any ambiguous method name.
     mentions_ambiguous: FxHashMap<Span, bool>,
+    /// Memo of whether a waiting expression relies only on an outer pick guide.
+    pure_pick_wait: FxHashMap<Span, bool>,
 }
 
 /// Snapshot of `TableState` saved before a speculative check in `sibling_waits`.

@@ -1,7 +1,7 @@
 //! The tests of the inference table and the join that is built on it.
 
 use super::*;
-use crate::check::generic::MEMBER_WALKS;
+use crate::check::generic::{MEMBER_WALKS, PickWait};
 use crate::check::infer::{self, Kind};
 use crate::check::join::{PICK_JOIN_STEPS, SETTLED, VALUE_STEPS};
 
@@ -4426,10 +4426,19 @@ fn nested_match_chain_program(depth: usize) -> String {
     context_pick_program(&format!("let _ = {expr}"))
 }
 
+/// Guards `PICK_JOIN_STEPS`; `ExprKind::Index` stops `value_positions`.
 fn nested_indexed_array_chain_program(depth: usize) -> String {
     let mut expr = "[\"a\"]".to_string();
     for _ in 0..depth {
         expr = format!("[{expr}[0], \"a\", id(s.name())]");
+    }
+    context_pick_program(&format!("let _ = {expr}"))
+}
+
+fn nested_else_if_chain_program(depth: usize) -> String {
+    let mut expr = "if c { s.name() } else { \"a\" }".to_string();
+    for _ in 1..depth {
+        expr = format!("if c {{ s.name() }} else {expr}");
     }
     context_pick_program(&format!("let _ = {expr}"))
 }
@@ -4487,6 +4496,9 @@ fn pick_join_nesting_and_width_should_scale_near_linearly() {
     assert_near_linear_for_at("nested array MEMBER_WALKS: ", 8, |n| {
         measure_member_walks(&nested_array_program(n))
     });
+    assert_near_linear_for_at("nested else-if chain MEMBER_WALKS: ", 8, |n| {
+        measure_member_walks(&nested_else_if_chain_program(n))
+    });
 
     // Base n = 16 (16..256) tests both ratio boundaries: 1-of-n and (n-1)-of-n waiting members.
     let wide_shapes: &[(&str, ShapeBuilder)] = &[
@@ -4508,6 +4520,7 @@ fn pick_join_nesting_and_width_should_scale_near_linearly() {
     // Two-level wrappers use base 4 (4..64, 16x span, max 131 levels < 256 parser limit).
     let chain_shapes: &[(&str, usize, ShapeBuilder)] = &[
         ("nested match chain", 8, nested_match_chain_program),
+        ("nested else-if chain", 8, nested_else_if_chain_program),
         (
             "nested indexed array chain",
             4,
@@ -4539,6 +4552,62 @@ fn pick_join_nesting_and_width_should_scale_near_linearly() {
 
 #[test]
 fn member_walk_should_survive_deep_nesting_on_small_stack() {
+    let run_on_small_stack = |expr: &str, classify: bool| {
+        let src = context_pick_program(expr);
+        // Parse on the main thread because the parser uses more than 64 KiB at depth 200.
+        let program = parse_ok(&src);
+        let handle = std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let prelude = prelude_program("");
+                let mut checker = Checker::new(&program, &src, &prelude.text);
+                let items: Vec<&ast::Item> =
+                    program.items.iter().chain(&prelude.program.items).collect();
+                checker.declare_items(&items, program.items.len(), &program.broken);
+                let main_fn = program
+                    .items
+                    .iter()
+                    .find_map(|item| match item {
+                        ast::Item::Function(f) if f.name.name.as_str() == "main" => Some(f),
+                        _ => None,
+                    })
+                    .expect("test program should define main");
+                let ast::StmtKind::Expr(value) = &main_fn
+                    .body
+                    .stmts
+                    .last()
+                    .expect("main should hold the nested expression")
+                    .kind
+                else {
+                    panic!("last statement in main should be an expression");
+                };
+                checker
+                    .with_body_table(Body::default(), |c| {
+                        c.body.scopes.push(FxHashMap::default());
+                        let mut so_far = stmt::BlockSoFar::default();
+                        let end = main_fn.body.stmts.len() - 1;
+                        c.block_statements(&main_fn.body, Expectation::None, &mut so_far, end);
+                        let wait = c.ranked(|c| {
+                            if classify {
+                                c.pick_wait(value)
+                            } else if c.waits_for_pick(value) {
+                                PickWait::PureWaiting
+                            } else {
+                                PickWait::Ready
+                            }
+                        });
+                        c.body.scopes.pop();
+                        Nothing(wait)
+                    })
+                    .0
+                    .0
+            })
+            .expect("a 64 KiB test thread should spawn");
+        handle
+            .join()
+            .expect("pick walk should not overflow a 64 KiB stack")
+    };
+
     // Depth 200 stays under the 256 parser limit and overflows a 64 KiB stack without ensure_stack.
     let mut expr = "s.name()".to_string();
     for i in 0..200 {
@@ -4548,52 +4617,22 @@ fn member_walk_should_survive_deep_nesting_on_small_stack() {
             _ => format!("if c {{ {expr} }} else {{ t }}"),
         };
     }
-    let src = context_pick_program(&expr);
-    // Parse on the main test thread because the parser itself uses more than 64 KiB at depth 200.
-    let program = parse_ok(&src);
-    let handle = std::thread::Builder::new()
-        .stack_size(64 * 1024)
-        .spawn(move || {
-            let prelude = prelude_program("");
-            let mut checker = Checker::new(&program, &src, &prelude.text);
-            let items: Vec<&ast::Item> =
-                program.items.iter().chain(&prelude.program.items).collect();
-            checker.declare_items(&items, program.items.len(), &program.broken);
-            let main_fn = program
-                .items
-                .iter()
-                .find_map(|item| match item {
-                    ast::Item::Function(f) if f.name.name.as_str() == "main" => Some(f),
-                    _ => None,
-                })
-                .expect("test program should define main");
-            let ast::StmtKind::Expr(value) = &main_fn
-                .body
-                .stmts
-                .last()
-                .expect("main should hold the nested expression")
-                .kind
-            else {
-                panic!("last statement in main should be an expression");
-            };
-            let waits = checker
-                .with_body_table(Body::default(), |c| {
-                    c.body.scopes.push(FxHashMap::default());
-                    let mut so_far = stmt::BlockSoFar::default();
-                    let end = main_fn.body.stmts.len() - 1;
-                    c.block_statements(&main_fn.body, Expectation::None, &mut so_far, end);
-                    let waits = c.ranked(|c| c.waits_for_pick(value));
-                    c.body.scopes.pop();
-                    Nothing(waits)
-                })
-                .0
-                .0;
-            assert!(waits, "deeply nested ambiguous call should wait for pick");
-        })
-        .expect("a 64 KiB test thread should spawn");
-    handle
-        .join()
-        .expect("member_walk should not overflow a 64 KiB stack");
+    assert_eq!(
+        run_on_small_stack(&expr, false),
+        PickWait::PureWaiting,
+        "deeply nested ambiguous call should wait for pick"
+    );
+
+    // Depth 200 else-if chain recurses through `is_pure_pick_wait` on a 64 KiB stack.
+    let mut chain = "if c { s.name() } else { \"a\" }".to_string();
+    for _ in 1..200 {
+        chain = format!("if c {{ s.name() }} else {chain}");
+    }
+    assert_eq!(
+        run_on_small_stack(&chain, true),
+        PickWait::SelfSettling,
+        "deeply nested else-if chain should settle itself"
+    );
 }
 
 #[test]

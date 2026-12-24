@@ -9,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::alias::{Through, Via};
 use super::branch::branch_expectation;
 use super::exhaust::{self, Neighbours, Report, Row};
-use super::generic::{Ahead, type_meets};
+use super::generic::{Ahead, PickWait, type_meets};
 use super::join::{Heading, JoinForm};
 use super::names::{self, Position, Resolved};
 use super::reports::Reported;
@@ -299,16 +299,22 @@ impl Checker<'_> {
                     let mut slots: Vec<Option<CheckedBlock>> =
                         (0..arms.len()).map(|_| None).collect();
                     let mut early_indices: Vec<usize> = Vec::new();
-                    let mut waiting_indices: Vec<usize> = Vec::new();
+                    let mut self_settling: Vec<usize> = Vec::new();
+                    let mut pure_waiting: Vec<usize> = Vec::new();
                     for i in 0..arms.len() {
-                        if c.arm_waits_for_pick(&form, &arms[i]) {
-                            waiting_indices.push(i);
-                        } else {
-                            slots[i] = Some(check_arm(c, i, member_exp));
-                            early_indices.push(i);
+                        match c.arm_pick_wait(&form, &arms[i]) {
+                            PickWait::Ready => {
+                                slots[i] = Some(check_arm(c, i, member_exp));
+                                early_indices.push(i);
+                            }
+                            PickWait::SelfSettling => self_settling.push(i),
+                            PickWait::PureWaiting => pure_waiting.push(i),
                         }
                     }
-                    if !waiting_indices.is_empty() {
+                    for group in [self_settling, pure_waiting] {
+                        if group.is_empty() {
+                            continue;
+                        }
                         let early = if early_indices.is_empty() {
                             None
                         } else {
@@ -334,11 +340,12 @@ impl Checker<'_> {
                             picked
                         };
                         let effective = super::branch::effective_pick_guide(early, outer_guide);
-                        for i in waiting_indices {
+                        for &i in &group {
                             let guide = effective.map(|(ty, allow)| (arm_key(&arms[i]), ty, allow));
                             slots[i] =
                                 Some(c.with_pick_guide(guide, |c| check_arm(c, i, wait_exp)));
                         }
+                        early_indices.extend(group);
                     }
                     slots
                         .into_iter()

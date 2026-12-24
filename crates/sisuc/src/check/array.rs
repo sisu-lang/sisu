@@ -2,7 +2,7 @@
 
 use super::branch::branch_expectation;
 use super::expr::{array_branches, no_member_suggested, path, read_jump, typed};
-use super::generic::{mismatch_poison, mismatched};
+use super::generic::{PickWait, mismatch_poison, mismatched};
 use super::join::{Heading, JoinForm, JoinMember, Place};
 use super::place::{Change, first_safe, is_struct};
 use super::reports::Reported;
@@ -152,16 +152,27 @@ impl Checker<'_> {
             self.ranked(|c| {
                 let mut slots: Vec<Option<Checked>> = (0..elements.len()).map(|_| None).collect();
                 let mut early_indices: Vec<usize> = Vec::new();
-                let mut waiting_indices: Vec<usize> = Vec::new();
+                let mut self_settling: Vec<usize> = Vec::new();
+                let mut pure_waiting: Vec<usize> = Vec::new();
                 for (i, e) in elements.iter().enumerate() {
-                    if c.waits_for_pick(e) {
-                        waiting_indices.push(i);
-                    } else {
-                        slots[i] = Some(c.check_one_element(e, member, outer_target));
-                        early_indices.push(i);
+                    match c.pick_wait(e) {
+                        PickWait::Ready => {
+                            slots[i] = Some(c.check_one_element(e, member, outer_target));
+                            early_indices.push(i);
+                        }
+                        PickWait::SelfSettling => self_settling.push(i),
+                        PickWait::PureWaiting => pure_waiting.push(i),
                     }
                 }
-                if !waiting_indices.is_empty() {
+                let wait_exp = if matches!(member, Expectation::Required(..)) {
+                    member
+                } else {
+                    Expectation::Member
+                };
+                for group in [self_settling, pure_waiting] {
+                    if group.is_empty() {
+                        continue;
+                    }
                     let early = if early_indices.is_empty() {
                         None
                     } else {
@@ -187,17 +198,13 @@ impl Checker<'_> {
                         picked
                     };
                     let effective = super::branch::effective_pick_guide(early, outer_guide);
-                    let wait_exp = if matches!(member, Expectation::Required(..)) {
-                        member
-                    } else {
-                        Expectation::Member
-                    };
-                    for i in waiting_indices {
+                    for &i in &group {
                         let guide = effective.map(|(ty, allow)| (elements[i].span, ty, allow));
                         slots[i] = Some(c.with_pick_guide(guide, |c| {
                             c.check_one_element(&elements[i], wait_exp, outer_target)
                         }));
                     }
+                    early_indices.extend(group);
                 }
                 slots
                     .into_iter()

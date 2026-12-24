@@ -393,7 +393,7 @@ impl Checker<'_> {
                     UnaryOp::Neg => {
                         let guide = self
                             .pick_guide(e.span)
-                            .map(|(ty, allow)| (operand.span, ty, allow));
+                            .map(|(ty, _)| (operand.span, payload(ty), false));
                         self.with_pick_guide(guide, |c| c.negated(e.span, operand, expected))?
                     }
                     UnaryOp::Not => (

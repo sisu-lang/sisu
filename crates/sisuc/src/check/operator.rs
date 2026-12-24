@@ -2,7 +2,7 @@
 
 use super::branch::whole_members;
 use super::expr::{fits, if_some, local, open_any, operator, path, takes_unit, typed};
-use super::generic::mismatched;
+use super::generic::{PickWait, mismatched};
 use super::infer::Kind;
 use super::infer::LiteralCheck;
 use super::interface::Operation;
@@ -965,7 +965,8 @@ impl Checker<'_> {
         self.ranked(|c| {
             let mut slots: Vec<Option<Checked>> = (0..operands.len()).map(|_| None).collect();
             let mut early_indices: Vec<usize> = Vec::new();
-            let mut waiting_indices: Vec<usize> = Vec::new();
+            let mut self_settling: Vec<usize> = Vec::new();
+            let mut pure_waiting: Vec<usize> = Vec::new();
             let mut first_ty: Option<Type> = None;
             for (i, &e) in operands.iter().enumerate() {
                 if i == 0
@@ -980,9 +981,16 @@ impl Checker<'_> {
                     slots[i] = Some(Ok(unit_value(e.span)));
                     continue;
                 }
-                if c.waits_for_pick(e) {
-                    waiting_indices.push(i);
-                    continue;
+                match c.pick_wait(e) {
+                    PickWait::SelfSettling => {
+                        self_settling.push(i);
+                        continue;
+                    }
+                    PickWait::PureWaiting => {
+                        pure_waiting.push(i);
+                        continue;
+                    }
+                    PickWait::Ready => {}
                 }
                 let expected = c.beside_closed(e, first_ty);
                 let val = c.value(e, expected);
@@ -992,7 +1000,10 @@ impl Checker<'_> {
                 slots[i] = Some(val);
                 early_indices.push(i);
             }
-            if !waiting_indices.is_empty() {
+            for group in [self_settling, pure_waiting] {
+                if group.is_empty() {
+                    continue;
+                }
                 let pick_ty = if let Some(ty) = required_pick {
                     Some(ty)
                 } else {
@@ -1012,14 +1023,14 @@ impl Checker<'_> {
                         }
                         picked
                     };
-                    let outer = c.pick_guide(expr_span).map(|(ty, _)| ty);
+                    let outer = c.pick_guide(expr_span).map(|(ty, _)| payload(ty));
                     match early {
                         Some((raw, closed)) if !raw.holds_infer() => closed.or(outer),
                         Some((_, closed)) => outer.or(closed),
                         None => outer,
                     }
                 };
-                for i in waiting_indices {
+                for &i in &group {
                     let e = operands[i];
                     slots[i] = Some(
                         c.with_pick_guide(pick_ty.map(|ty| (e.span, ty, false)), |c| {
@@ -1027,6 +1038,7 @@ impl Checker<'_> {
                         }),
                     );
                 }
+                early_indices.extend(group);
             }
             slots
                 .into_iter()
@@ -1369,10 +1381,24 @@ impl Checker<'_> {
         // stays open, and the join of the two sides gives it the type of the other. A side that
         // waits for a type to pick its method is checked last (see `beside_side`).
         let mut values = self.ranked(|c| {
-            let late = c.waits_for_pick(lhs) && !c.waits_for_pick(rhs);
+            let lhs_wait = c.pick_wait(lhs);
+            let (late, last_wait) = if lhs_wait == PickWait::Ready {
+                (false, None)
+            } else {
+                let rhs_wait = c.pick_wait(rhs);
+                if rhs_wait < lhs_wait {
+                    (true, Some(lhs_wait))
+                } else {
+                    (false, Some(rhs_wait))
+                }
+            };
             let (early, last) = if late { (rhs, lhs) } else { (lhs, rhs) };
             let mut first = c.value(early, Expectation::Member);
-            let second = if c.waits_for_pick(last) {
+            let last_wait = last_wait.unwrap_or_else(|| c.pick_wait(last));
+            let second = if last_wait == PickWait::Ready {
+                let expected = c.beside_closed(last, type_of(&first));
+                c.value(last, expected)
+            } else {
                 let mut member = [JoinMember {
                     value: &mut first,
                     at: Place::Whole,
@@ -1384,9 +1410,6 @@ impl Checker<'_> {
                 c.with_pick_guide(closed.map(|ty| (last.span, ty, true)), |c| {
                     c.value(last, Expectation::Member)
                 })
-            } else {
-                let expected = c.beside_closed(last, type_of(&first));
-                c.value(last, expected)
             };
             if late {
                 [second, first]

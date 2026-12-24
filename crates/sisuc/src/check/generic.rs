@@ -41,6 +41,24 @@ use crate::types::{HOLE_INDEX, MARK_INDEX, REJECTED_INDEX};
 /// are small, so such a walk makes no entry and does no hashing.
 const MEMO_AFTER: usize = 64;
 
+/// Wait tier of a join member that may depend on a context-provided pick guide.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum PickWait {
+    /// No ambiguous method waits for a pick guide.
+    Ready,
+    /// Contains a waiting method, but an inner concrete sibling can settle its type.
+    SelfSettling,
+    /// Every value path waits for an outer pick guide or is an open neutral literal.
+    PureWaiting,
+}
+
+/// Whether `e`, after peeling value blocks, is an open neutral literal (`None` or `[]`).
+fn is_open_neutral(e: &ast::Expr) -> bool {
+    let inner = block_value(e);
+    matches!(inner.kind, ast::ExprKind::NoneLit)
+        || matches!(&inner.kind, ast::ExprKind::ArrayLit(els) if els.is_empty())
+}
+
 /// The answers of one walk over types, by the type (or pair of types) it has met. A type can
 /// share its children, so it has more paths than distinct types: an alias that names the one
 /// before it twice has 2^n paths for n types. A walk that asks its `WalkMemo` before it visits a
@@ -5200,6 +5218,18 @@ impl Checker<'_> {
         self.takes_member_mode(e, true).is_none()
     }
 
+    /// Wait tier of `e` for join-member ordering.
+    pub(super) fn pick_wait(&mut self, e: &ast::Expr) -> PickWait {
+        if !self.waits_for_pick(e) {
+            return PickWait::Ready;
+        }
+        if self.is_pure_pick_wait(e) {
+            PickWait::PureWaiting
+        } else {
+            PickWait::SelfSettling
+        }
+    }
+
     /// Runs `f` with the kept `Ahead::Block` or `Ahead::Bound` scope for `key` pushed onto
     /// `body.scopes`, restoring the scope afterward. Returns `None` when no kept scope exists.
     fn with_kept_scope<R>(&mut self, key: Span, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
@@ -5259,6 +5289,249 @@ impl Checker<'_> {
                     .walk_block_takes_member(arm_key(arm), None, &arm.body, true, bind)
                     .is_none()
         }
+    }
+
+    /// Wait tier of `block` for branch ordering, reusing or keeping its `Ahead` scope.
+    pub(super) fn block_pick_wait(
+        &mut self,
+        block: &ast::Block,
+        bind: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
+    ) -> PickWait {
+        if !self.block_waits_for_pick(block, bind) {
+            return PickWait::Ready;
+        }
+        let Some(tail_e) = tail(block).filter(|t| !t.is_jump()) else {
+            return PickWait::Ready;
+        };
+        let pure = self
+            .with_kept_scope(block.span, |c| c.is_pure_pick_wait(tail_e))
+            .unwrap_or_else(|| self.is_pure_pick_wait(tail_e));
+        if pure {
+            PickWait::PureWaiting
+        } else {
+            PickWait::SelfSettling
+        }
+    }
+
+    /// Wait tier of `arm` of a `match`, reusing or keeping its `Ahead::Bound` scope.
+    pub(super) fn arm_pick_wait(&mut self, form: &LetValue, arm: &ast::Arm) -> PickWait {
+        if !self.arm_waits_for_pick(form, arm) {
+            return PickWait::Ready;
+        }
+        let tail_e = if let ast::ExprKind::Block(block) = &arm.body.kind {
+            let Some(t) = tail(block).filter(|t| !t.is_jump()) else {
+                return PickWait::Ready;
+            };
+            t
+        } else if arm.body.is_jump() {
+            return PickWait::Ready;
+        } else {
+            &arm.body
+        };
+        let pure = self
+            .with_kept_scope(arm_key(arm), |c| c.is_pure_pick_wait(tail_e))
+            .unwrap_or_else(|| self.is_pure_pick_wait(tail_e));
+        if pure {
+            PickWait::PureWaiting
+        } else {
+            PickWait::SelfSettling
+        }
+    }
+
+    /// Checks or reuses `Ahead::Let` for an `if let` value, returning its `LetValue` form.
+    fn if_let_ahead_form(&mut self, pattern: &ast::Pattern, value: &ast::Expr) -> LetValue {
+        if let Some(&index) = self.body.ahead_at.get(&(value.span, false))
+            && let Some(Ahead::Let(_, form)) = &self.body.ahead[index].1
+        {
+            return form.clone();
+        }
+        let indexed = std::mem::take(&mut self.body.indexed);
+        let ((checked, form, ()), jumped) = self.jumps(|c| {
+            let (checked, form, _) = c.let_value(Unwrap::IfLet, pattern, value);
+            (checked, form, ())
+        });
+        self.body.indexed = indexed;
+        self.keep(
+            (value.span, false),
+            Some(Ahead::Let(checked, form.clone())),
+            jumped,
+        );
+        form
+    }
+
+    /// Whether a waiting expression has no inner concrete sibling that can settle its type.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the exhaustive match names every expression kind so new kinds choose wait rules"
+    )]
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn is_pure_pick_wait(&mut self, e: &ast::Expr) -> bool {
+        use ast::ExprKind as K;
+        if let Some(&pure) = self.table_state.pure_pick_wait.get(&e.span) {
+            return pure;
+        }
+        #[cfg(test)]
+        MEMBER_WALKS.set(MEMBER_WALKS.get() + 1);
+        let pure = crate::conformance::ensure_stack(|| match &e.kind {
+            K::ArrayLit(els) => {
+                !els.is_empty()
+                    && els.iter().all(|el| {
+                        is_open_neutral(el) || self.pick_wait(el) == PickWait::PureWaiting
+                    })
+            }
+            K::ArrayFill { value, .. } => self.pick_wait(value) == PickWait::PureWaiting,
+            K::Block(block) => self.block_pick_wait(block, |_| None) == PickWait::PureWaiting,
+            K::If {
+                then_block,
+                else_block: Some(else_block),
+                ..
+            } => {
+                let branch_pure = |c: &mut Self, b: &ast::Block| {
+                    tail(b).filter(|t| !t.is_jump()).is_none_or(|t| {
+                        is_open_neutral(t)
+                            || c.block_pick_wait(b, |_| None) == PickWait::PureWaiting
+                    })
+                };
+                branch_pure(self, then_block) && branch_pure(self, else_block)
+            }
+            K::IfLet {
+                pattern,
+                value,
+                then_block,
+                else_block: Some(else_block),
+            } => {
+                let form = self.if_let_ahead_form(pattern, value);
+                let then_pure = tail(then_block).filter(|t| !t.is_jump()).is_none_or(|t| {
+                    is_open_neutral(t)
+                        || self.block_pick_wait(then_block, |c| {
+                            Some(c.bind_pattern(Some(Unwrap::IfLet), &form, pattern, None))
+                        }) == PickWait::PureWaiting
+                });
+                then_pure
+                    && tail(else_block).filter(|t| !t.is_jump()).is_none_or(|t| {
+                        is_open_neutral(t)
+                            || self.block_pick_wait(else_block, |_| None) == PickWait::PureWaiting
+                    })
+            }
+            K::Match {
+                scrutinee, arms, ..
+            } => {
+                let form = self.scrutinee_let_value(scrutinee);
+                arms.iter().all(|arm| {
+                    let tail_e = if let K::Block(block) = &arm.body.kind {
+                        tail(block).filter(|t| !t.is_jump())
+                    } else {
+                        (!arm.body.is_jump()).then_some(&arm.body)
+                    };
+                    tail_e.is_none_or(|t| {
+                        is_open_neutral(t)
+                            || self.arm_pick_wait(&form, arm) == PickWait::PureWaiting
+                    })
+                })
+            }
+            K::Unary {
+                op: ast::UnaryOp::Neg,
+                operand,
+            } => self.pick_wait(operand) == PickWait::PureWaiting,
+            K::Binary {
+                op:
+                    ast::BinaryOp::Add
+                    | ast::BinaryOp::Sub
+                    | ast::BinaryOp::Mul
+                    | ast::BinaryOp::Div
+                    | ast::BinaryOp::Rem,
+                lhs,
+                rhs,
+                ..
+            } => {
+                self.pick_wait(lhs) == PickWait::PureWaiting
+                    && self.pick_wait(rhs) == PickWait::PureWaiting
+            }
+            K::Coalesce { lhs, rhs } => {
+                is_open_neutral(lhs) && self.pick_wait(rhs) == PickWait::PureWaiting
+            }
+            K::Call { types, args, .. } => {
+                types.is_empty()
+                    && self.call_shape(e).is_some_and(|(shape, _)| {
+                        shape.generic
+                            && shape.shaped
+                            && shape.places.carried != 0
+                            && args
+                                .iter()
+                                .enumerate()
+                                .filter(|&(i, _)| has_place(shape.places.carried, i))
+                                .all(|(_, arg)| {
+                                    is_open_neutral(&arg.value)
+                                        || self.pick_wait(&arg.value) == PickWait::PureWaiting
+                                })
+                    })
+            }
+            K::MethodCall {
+                receiver,
+                method,
+                types,
+                args,
+                safe,
+                ..
+            } => {
+                if self.skips_ranking(receiver, method.name, *safe) {
+                    return false;
+                }
+                if self.can_pick_by_context(receiver, method, types, args, *safe) {
+                    return true;
+                }
+                types.is_empty()
+                    && self.call_shape(e).is_some_and(|(shape, _)| {
+                        shape.generic
+                            && shape.shaped
+                            && shape.places.carried != 0
+                            && args
+                                .iter()
+                                .enumerate()
+                                .filter(|&(i, _)| has_place(shape.places.carried, i))
+                                .all(|(_, arg)| {
+                                    is_open_neutral(&arg.value)
+                                        || self.pick_wait(&arg.value) == PickWait::PureWaiting
+                                })
+                    })
+            }
+            K::Int { .. }
+            | K::Float(_)
+            | K::Bool(_)
+            | K::Char(_)
+            | K::Str(_)
+            | K::Interpolate(_)
+            | K::Name(_)
+            | K::Applied { .. }
+            | K::SelfValue
+            | K::NoneLit
+            | K::Field { .. }
+            | K::Index { .. }
+            | K::Range(_)
+            | K::Is { .. }
+            | K::Compare { .. }
+            | K::Binary {
+                op: ast::BinaryOp::Eq | ast::BinaryOp::Ne | ast::BinaryOp::And | ast::BinaryOp::Or,
+                ..
+            }
+            | K::Unary {
+                op: ast::UnaryOp::Not,
+                ..
+            }
+            | K::If {
+                else_block: None, ..
+            }
+            | K::IfLet {
+                else_block: None, ..
+            }
+            | K::Loop { .. }
+            | K::Return { .. }
+            | K::Break { .. }
+            | K::Continue { .. }
+            | K::Todo { .. } => false,
+        });
+        self.table_state.pure_pick_wait.insert(e.span, pure);
+        pure
     }
 
     fn takes_member_mode(&mut self, e: &ast::Expr, carried_only: bool) -> Option<Expectation> {
@@ -5454,24 +5727,7 @@ impl Checker<'_> {
                 then_block,
                 else_block: Some(else_block),
             } => {
-                let form = if let Some(&index) = self.body.ahead_at.get(&(value.span, false))
-                    && let Some(Ahead::Let(_, form)) = &self.body.ahead[index].1
-                {
-                    form.clone()
-                } else {
-                    let indexed = std::mem::take(&mut self.body.indexed);
-                    let ((checked, form, ()), jumped) = self.jumps(|c| {
-                        let (checked, form, _) = c.let_value(Unwrap::IfLet, pattern, value);
-                        (checked, form, ())
-                    });
-                    self.body.indexed = indexed;
-                    self.keep(
-                        (value.span, false),
-                        Some(Ahead::Let(checked, form.clone())),
-                        jumped,
-                    );
-                    form
-                };
+                let form = self.if_let_ahead_form(pattern, value);
                 let then_ok = tail(then_block).filter(|t| !t.is_jump()).is_none_or(|t| {
                     self.walk_block_takes_member(
                         then_block.span,
