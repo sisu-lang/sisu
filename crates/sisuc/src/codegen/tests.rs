@@ -876,7 +876,7 @@ fn assert_panics_with(ir: &str, message: &str) {
 }
 
 #[test]
-fn class_layout_comes_from_the_data_layout() {
+fn class_layout_should_come_from_the_data_layout() {
     let context = Context::create();
     let ir = compiled(
         &context,
@@ -886,7 +886,7 @@ fn class_layout_comes_from_the_data_layout() {
     .to_string();
     for wanted in [
         "%sisu.P = type { i64, i64, ptr, i1 }",
-        "call ptr @sisu_alloc(i64 32, i64 8)",
+        "call ptr @sisu_alloc_small(i64 32)",
     ] {
         assert!(ir.contains(wanted), "missing {wanted:?} in\n{ir}");
     }
@@ -895,7 +895,7 @@ fn class_layout_comes_from_the_data_layout() {
 /// Each constructor argument is stored through the struct element of its field, after the
 /// fields are sorted by alignment: `S`'s `b` moves ahead of `a`.
 #[test]
-fn class_fields_follow_their_elements() {
+fn class_fields_should_follow_their_elements() {
     let context = Context::create();
     let ir = compiled(
         &context,
@@ -905,7 +905,7 @@ fn class_fields_follow_their_elements() {
     .to_string();
     for wanted in [
         "%sisu.S = type { i64, i64, i1, i1 }",
-        "call ptr @sisu_alloc(i64 24, i64 8)",
+        "call ptr @sisu_alloc_small(i64 24)",
     ] {
         assert!(ir.contains(wanted), "missing {wanted:?} in\n{ir}");
     }
@@ -933,13 +933,13 @@ fn class_fields_follow_their_elements() {
 }
 
 #[test]
-fn empty_class_allocates_its_count() {
+fn empty_class_should_allocate_its_count() {
     let context = Context::create();
     let ir = compiled(&context, "class E {}\nfn main() { E() }")
         .print_to_string()
         .to_string();
     let lines: Vec<&str> = ir.lines().map(str::trim).collect();
-    let (_, object, _) = instruction(&lines, &|t| t == "call ptr @sisu_alloc(i64 8, i64 8)")
+    let (_, object, _) = instruction(&lines, &|t| t == "call ptr @sisu_alloc_small(i64 8)")
         .unwrap_or_else(|| panic!("no 8-byte allocation in\n{ir}"));
     let count = format!("store i64 1, ptr {object},");
     assert!(
@@ -999,7 +999,7 @@ fn class_drop_should_call_no_drop_or_release_of_its_own_class() {
             &format!("define internal void @sisu_rc.drop.{name}(ptr"),
         );
         assert!(body.contains("phi ptr"), "no loop in\n{body}");
-        assert_eq!(body.matches("@sisu_free(").count(), 1, "{body}");
+        assert_eq!(body.matches("@sisu_free_fast(").count(), 1, "{body}");
         for unwanted in [
             format!("@sisu_rc.drop.{name}("),
             format!("@sisu_rc.release.{name}("),
@@ -1050,7 +1050,7 @@ fn class_drop_should_loop_on_fields_with_more_than_one_optional() {
     let a = function_body(&ir, "define internal void @sisu_rc.drop.A(ptr");
     assert!(a.contains("@sisu_rc.drain.A("), "{a}");
     let drain = function_body(&ir, "define internal void @sisu_rc.drain.A(ptr");
-    assert_eq!(drain.matches("@sisu_free(").count(), 2, "{drain}");
+    assert_eq!(drain.matches("@sisu_free_fast(").count(), 2, "{drain}");
     for body in [&node, &a, &drain] {
         for unwanted in ["@sisu_rc.drop.", "@sisu_rc.release."] {
             assert!(!body.contains(unwanted), "{unwanted:?} in\n{body}");
@@ -1081,6 +1081,7 @@ fn class_drop_should_call_no_drop_or_release_of_the_other_class_in_its_cycle() {
         let body = drop(name);
         assert!(body.contains("@sisu_rc.drain.A("), "{body}");
         for unwanted in [
+            "@sisu_free_fast(",
             "@sisu_free(",
             "call void @sisu_rc.drop.",
             "@sisu_rc.release.",
@@ -1089,7 +1090,7 @@ fn class_drop_should_call_no_drop_or_release_of_the_other_class_in_its_cycle() {
         }
     }
     let drain = function_body(&ir, "define internal void @sisu_rc.drain.A(ptr");
-    assert_eq!(drain.matches("@sisu_free(").count(), 2, "{drain}");
+    assert_eq!(drain.matches("@sisu_free_fast(").count(), 2, "{drain}");
     for wanted in ["@sisu_rc.release.string(", "@sisu_rc.release.C("] {
         assert!(drain.contains(wanted), "no {wanted:?} in\n{drain}");
     }
@@ -1168,21 +1169,22 @@ fn defined<'a>(body: &'a str, value: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no {value} in\n{body}"))
 }
 
-/// A drop frees a block with the size and alignment it was allocated with. `sisu_free` hands
-/// both to the allocator, which here ignores them, so Valgrind and the RC checks cannot notice
-/// a wrong value.
+/// Under `--rc-checks`, a drop frees a block with the size and alignment it was allocated with.
+/// `sisu_free` hands both to the allocator, which ignores them here, so Valgrind cannot catch a
+/// wrong value.
 #[test]
 fn drop_should_free_with_the_allocated_layout() {
     let context = Context::create();
-    let ir = compiled(
+    let ir = compiled_with(
         &context,
         "class Q {}\nclass P {\n    x: i64\n    mut y: bool\n    q: Q\n}\nclass S {\n    a: bool\n    b: i64\n    c: bool\n}\nfn main() {\n    let p = P(x: 1, y: true, q: Q())\n    let s = S(a: true, b: 7, c: false)\n    print(s.b)\n    let a = [1, 2, 3]\n    let b = [true, false]\n    let c: [i64?] = [None, 1]\n    print(p.x + a[0])\n}",
+        true,
     )
     .print_to_string()
     .to_string();
-    // The classes: `P` is 32 bytes aligned to 8 (see `class_layout_comes_from_the_data_layout`),
-    // and `S` 24, with its fields sorted (see `class_fields_follow_their_elements`); the block
-    // is the drop function's own argument.
+    // The classes: `P` is 32 bytes aligned to 8 (see
+    // `class_layout_should_come_from_the_data_layout`), and `S` is 24 with sorted fields (see
+    // `class_fields_should_follow_their_elements`). The block is the drop's own argument.
     for (name, bytes) in [("P", "32"), ("S", "24")] {
         assert!(
             ir.contains(&format!("call ptr @sisu_alloc(i64 {bytes}, i64 8)")),
@@ -1234,14 +1236,15 @@ fn drop_should_free_with_the_allocated_layout() {
     }
 }
 
-/// A block can have room beyond its length. It is freed with the size it was allocated with.
-/// So the drop sizes the block from the header's capacity, which is field 2, not field 1.
+/// Under `--rc-checks`, an array drop frees the block using the header's capacity (field 2),
+/// not its length (field 1).
 #[test]
 fn array_drop_should_free_the_size_of_its_capacity() {
     let context = Context::create();
-    let ir = compiled(
+    let ir = compiled_with(
         &context,
         "fn main() {\n    let a = [1, 2, 3]\n    print(a[0])\n}",
+        true,
     )
     .print_to_string()
     .to_string();
@@ -1585,7 +1588,8 @@ fn alloc_array_should_set_the_capacity_to_the_length() {
         .lines()
         .find_map(|l| {
             let (value, text) = l.trim().split_once(" = ")?;
-            text.starts_with("call ptr @sisu_alloc(").then_some(value)
+            text.starts_with("call ptr @sisu_alloc_fast(")
+                .then_some(value)
         })
         .unwrap_or_else(|| panic!("no allocation in\n{body}"));
     // The value stored into field `index` of an array header.
@@ -1636,12 +1640,12 @@ fn assert_header_plus_capacity(body: &str, block: &str, size: &str) {
     );
 }
 
-/// A string's drop frees its header plus its capacity, the size of the last `sisu_alloc` or
-/// `sisu_realloc`. Valgrind and the RC checks cannot see a wrong size.
+/// Under `--rc-checks`, a string drop frees its header plus its capacity, the size of the
+/// last `sisu_alloc` or `sisu_realloc`.
 #[test]
-fn string_drop_frees_header_and_capacity() {
+fn string_drop_should_free_header_and_capacity() {
     let context = Context::create();
-    let ir = compiled(&context, STRING_PROGRAM)
+    let ir = compiled_with(&context, STRING_PROGRAM, true)
         .print_to_string()
         .to_string();
     let body = function_body(&ir, "define internal void @sisu_rc.drop.string(ptr");
@@ -2947,9 +2951,9 @@ fn literal_should_allocate_header_and_elements() {
     .to_string();
     // 24 + 3 * 8, 24 + 2 * 1 and 24 + 2 * 16 bytes, aligned to the header's 8.
     for wanted in [
-        "call ptr @sisu_alloc(i64 48, i64 8)",
-        "call ptr @sisu_alloc(i64 26, i64 8)",
-        "call ptr @sisu_alloc(i64 56, i64 8)",
+        "call ptr @sisu_alloc_small(i64 48)",
+        "call ptr @sisu_alloc_small(i64 26)",
+        "call ptr @sisu_alloc_small(i64 56)",
     ] {
         assert!(ir.contains(wanted), "missing {wanted:?} in\n{ir}");
     }
@@ -3166,12 +3170,17 @@ fn nth_call<'a>(body: &'a str, callee: &str, nth: usize) -> (&'a str, Vec<&'a st
     (result, values.collect())
 }
 
-/// The text of `body` after its call of `@sisu_alloc`, and the result of that call: the new
-/// string.
+/// The text of `body` after its allocation call (`@sisu_alloc_small` or `@sisu_alloc_fast`),
+/// and the result of that call: the new string.
 fn after_alloc(body: &str) -> (&str, &str) {
-    let (string, _) = nth_call(body, "sisu_alloc", 0);
+    let callee = if body.contains("@sisu_alloc_small(") {
+        "sisu_alloc_small"
+    } else {
+        "sisu_alloc_fast"
+    };
+    let (string, _) = nth_call(body, callee, 0);
     let rest = body
-        .split_once("@sisu_alloc(")
+        .split_once(&format!("@{callee}("))
         .expect("the body allocates")
         .1;
     (rest, string)
@@ -4648,10 +4657,11 @@ fn partition_should_make_its_array_unique_once() {
     let ir = module.print_to_string().to_string();
     let partition = function_body(&ir, "@sisu.partition(");
     assert_eq!(
-        partition.matches("call ptr @sisu_alloc(").count(),
+        partition.matches("@sisu_alloc_fast(").count(),
         1,
         "{partition}"
     );
+    assert_eq!(partition.matches("@sisu_alloc").count(), 1, "{partition}");
     let bounds = partition.matches("call void @sisu_panic_bounds(").count();
     assert!(bounds <= 2, "{bounds} bounds checks in\n{partition}");
 }
@@ -5039,16 +5049,17 @@ fn a_barred_partition_should_make_its_array_unique_once() {
     let ir = module.print_to_string().to_string();
     let partition = function_body(&ir, "@sisu.partition(");
     assert_eq!(
-        partition.matches("call ptr @sisu_alloc(").count(),
+        partition.matches("@sisu_alloc_fast(").count(),
         1,
         "{partition}"
     );
+    assert_eq!(partition.matches("@sisu_alloc").count(), 1, "{partition}");
     let bounds = partition.matches("call void @sisu_panic_bounds(").count();
     assert!(bounds <= 2, "{bounds} bounds checks in\n{partition}");
 }
 
 /// Objects and an array that never leave a loop iteration are not allocated at `-O2`:
-/// `sisu_alloc` and `sisu_free` are declared as an allocator pair.
+/// `sisu_alloc_small` and `sisu_free_fast` share an allocator family.
 #[test]
 fn objects_that_stay_local_should_not_be_allocated_at_o2() {
     let context = Context::create();
@@ -5060,12 +5071,13 @@ fn objects_that_stay_local_should_not_be_allocated_at_o2() {
             keep_functions(module, "f");
             let ir = module.print_to_string().to_string();
             let f = function_body(&ir, "@sisu.f(");
-            assert_eq!(f.matches("@sisu_alloc(").count(), 3, "{f}");
+            assert_eq!(f.matches("@sisu_alloc_small(").count(), 3, "{f}");
         },
     );
     let ir = module.print_to_string().to_string();
     let f = function_body(&ir, "@sisu.f(");
-    assert_eq!(f.matches("@sisu_alloc(").count(), 0, "{f}");
+    assert_eq!(f.matches("@sisu_alloc_small(").count(), 0, "{f}");
+    assert_eq!(f.matches("@sisu_alloc").count(), 0, "{f}");
 }
 
 /// `[true; n]` and `[b; n]` fill with one `memset` at `-O2`, as `[0; n]` does: the fill stores
@@ -5861,7 +5873,8 @@ fn converting_an_object_to_any_should_allocate_nothing() {
     );
     let main = function_body(&ir, "define internal void @sisu.main()");
     // The object is the only block that `main` allocates.
-    assert_eq!(main.matches("@sisu_alloc(").count(), 1, "{main}");
+    assert_eq!(main.matches("@sisu_alloc_small(").count(), 1, "{main}");
+    assert_eq!(main.matches("@sisu_alloc").count(), 1, "{main}");
     // The call loads its entry from the table and calls it through the pointer.
     assert!(main.contains("call double %"), "{main}");
 }
@@ -8838,11 +8851,12 @@ fn main(args: [string]) {
         keep_functions(module, "sum");
         let ir = module.print_to_string().to_string();
         let total = function_body(&ir, "@sisu.total(");
-        assert_eq!(total.matches("@sisu_alloc(").count(), 3, "{total}");
+        assert_eq!(total.matches("@sisu_alloc_small(").count(), 3, "{total}");
     });
     let ir = module.print_to_string().to_string();
     let sum = function_body(&ir, "@sisu.sum(");
-    assert_eq!(sum.matches("@sisu_alloc(").count(), 0, "{sum}");
+    assert_eq!(sum.matches("@sisu_alloc_small(").count(), 0, "{sum}");
+    assert_eq!(sum.matches("@sisu_alloc").count(), 0, "{sum}");
 }
 
 /// GIVEN a three-variant enum `Color` and an `Option`-shaped enum `MaybeColor` wrapping `Color`
@@ -8930,5 +8944,205 @@ fn main() {
     assert!(
         !niche_load.contains("!range "),
         "optional niche load must not carry variant `!range`: {niche_load}"
+    );
+}
+
+/// Small constant allocations (up to 128 pointer words) use `sisu_alloc_small`. Larger constant
+/// allocations and dynamic sizes use `sisu_alloc_fast`. Alignments over 8 and `--rc-checks`
+/// fall back to `sisu_alloc` and `sisu_free`.
+#[test]
+fn fast_alloc_should_pick_small_for_bounded_constants_and_fast_for_large_or_dynamic() {
+    let context = Context::create();
+    // 127 `i64` fields + 8-byte refcount = 1024 bytes (exact upper bound on 64-bit).
+    let mut fit_fields = String::new();
+    let mut fit_args = String::new();
+    for i in 0..127 {
+        writeln!(fit_fields, "    f{i}: i64").expect("writes");
+        if i > 0 {
+            fit_args.push_str(", ");
+        }
+        write!(fit_args, "f{i}: 0").expect("writes");
+    }
+    // 128 `i64` fields + 8-byte refcount = 1032 bytes (exceeds 1024 bytes).
+    let mut wide_fields = fit_fields.clone();
+    writeln!(wide_fields, "    f127: i64").expect("writes");
+    let wide_args = format!("{fit_args}, f127: 0");
+    let src = format!(
+        "class Fit {{\n{fit_fields}}}\nclass Wide {{\n{wide_fields}}}\n\
+         fn make_fit() -> Fit {{ Fit({fit_args}) }}\n\
+         fn make_wide() -> Wide {{ Wide({wide_args}) }}\n\
+         fn make_dyn(n: i64) -> [i64] {{ [0; n] }}\n\
+         fn main() {{}}\n"
+    );
+
+    let ir = compiled(&context, &src).print_to_string().to_string();
+    assert!(
+        function_body(&ir, "@sisu.make_fit(").contains("call ptr @sisu_alloc_small(i64 1024)"),
+        "{ir}"
+    );
+    assert!(
+        function_body(&ir, "@sisu.make_wide(").contains("call ptr @sisu_alloc_fast(i64 1032)"),
+        "{ir}"
+    );
+    assert!(
+        function_body(&ir, "@sisu.make_dyn(").contains("call ptr @sisu_alloc_fast("),
+        "{ir}"
+    );
+
+    // Under `--rc-checks`, every allocation and free uses the checked runtime entry points.
+    let checked = compiled_with(&context, &src, true)
+        .print_to_string()
+        .to_string();
+    assert!(
+        function_body(&checked, "@sisu.make_fit(")
+            .contains("call ptr @sisu_alloc(i64 1024, i64 8)"),
+        "{checked}"
+    );
+    assert!(
+        !checked.contains("@sisu_alloc_small(")
+            && !checked.contains("@sisu_alloc_fast(")
+            && !checked.contains("@sisu_free_fast("),
+        "{checked}"
+    );
+}
+
+/// Constant zero-sized allocations and alignments above 8 fall back to `sisu_alloc` and
+/// `sisu_free`.
+#[test]
+fn fast_alloc_should_fall_back_for_zero_size_or_high_alignment() {
+    let context = Context::create();
+    let program = parse_ok("fn main() {}");
+    let (program, diagnostics) = crate::check::check(
+        &program,
+        &crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE),
+        "fn main() {}",
+        &[],
+    );
+    let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
+    let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
+    let mir = mir::build(&program);
+    let analyses = Analyses::new(&program, "fn main() {}");
+    let unit = Unit::whole(mir.functions.len());
+    let machine = target_machine(OptLevel::O0).expect("host target");
+    let codegen = Codegen::new(
+        &context,
+        &program,
+        &mir,
+        &analyses,
+        &unit,
+        "test.sisu",
+        "fn main() {}",
+        &machine,
+        OptLevel::O0,
+        false,
+    );
+    let f = codegen
+        .module
+        .add_function("probe", context.void_type().fn_type(&[], false), None);
+    let entry = context.append_basic_block(f, "entry");
+    codegen.builder.position_at_end(entry);
+    let i64_ty = context.i64_type();
+    let zero = codegen.emit_alloc(i64_ty.const_int(0, false), i64_ty.const_int(8, false), "z");
+    codegen.emit_free(zero, i64_ty.const_int(0, false), i64_ty.const_int(8, false));
+    let over = codegen.emit_alloc(
+        i64_ty.const_int(32, false),
+        i64_ty.const_int(16, false),
+        "over",
+    );
+    codegen.emit_free(
+        over,
+        i64_ty.const_int(32, false),
+        i64_ty.const_int(16, false),
+    );
+    codegen.builder.build_return(None).expect("return");
+    let probe_ir = f.print_to_string().to_string();
+    assert!(
+        probe_ir.contains("call ptr @sisu_alloc(i64 0, i64 8)"),
+        "size 0 should fall back to sisu_alloc:\n{probe_ir}"
+    );
+    assert!(
+        probe_ir.contains("call void @sisu_free_fast(ptr %z)"),
+        "{probe_ir}"
+    );
+    assert!(
+        probe_ir.contains("call ptr @sisu_alloc(i64 32, i64 16)"),
+        "{probe_ir}"
+    );
+    assert_eq!(
+        probe_ir
+            .matches("call void @sisu_free(ptr %over, i64 32, i64 16)")
+            .count(),
+        1,
+        "{probe_ir}"
+    );
+}
+
+/// Without `--rc-checks`, string and array drops call `sisu_free_fast`, so LLVM `-O2` deletes
+/// the dead capacity load before freeing.
+#[test]
+fn fast_drop_should_skip_capacity_load_and_call_sisu_free_fast() {
+    let context = Context::create();
+    let src = "\
+fn drop_both(s: string, a: [i64]) {
+    let _s = s
+    let _a = a
+}
+fn main(args: [string]) {
+    drop_both(\"a\" + \"b\" + args.len().to_string(), [1, 2, args.len()])
+}
+";
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "drop_both");
+    });
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.drop_both(");
+    assert!(
+        body.contains("@sisu_free_fast("),
+        "fast drop should call sisu_free_fast:\n{body}"
+    );
+    assert_eq!(
+        body.matches("load ").count(),
+        2,
+        "fast drop should load only the two refcounts at -O2:\n{body}"
+    );
+}
+
+/// `sisu_alloc_small` touches only inaccessible and errno memory, so LLVM `-O2` reuses a field
+/// loaded before an unrelated allocation instead of reloading it after.
+#[test]
+fn fast_alloc_memory_attributes_should_allow_cse_across_allocations_at_o2() {
+    let context = Context::create();
+    let src = "\
+class Box {
+    x: i64
+}
+class Pair {
+    sum: i64
+    kept: Box
+}
+fn read_across_alloc(a: Box) -> Pair {
+    let first = a.x
+    let b = Box(x: first + 1)
+    let second = a.x
+    Pair(sum: first + second, kept: b)
+}
+fn main(args: [string]) {
+    let p = read_across_alloc(Box(x: args.len()))
+    print(p.sum + p.kept.x)
+}
+";
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "read_across_alloc");
+    });
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.read_across_alloc(");
+    assert!(
+        body.contains("@sisu_alloc_small("),
+        "escaping allocations should stay:\n{body}"
+    );
+    assert_eq!(
+        body.matches("load i64,").count(),
+        1,
+        "`a.x` should be loaded once across `sisu_alloc_small`:\n{body}"
     );
 }

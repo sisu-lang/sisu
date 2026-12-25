@@ -80,14 +80,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// its owner: no retain.
     fn new_box(&self, ty: Type, value: BasicValueEnum<'ctx>) -> PointerValue<'ctx> {
         let (size, align) = self.heap_size(&HeapBlock::Value(ty));
-        let block = self
-            .builder
-            .build_call(self.alloc, &[size.into(), align.into()], "box")
-            .expect(POSITIONED)
-            .try_as_basic_value()
-            .basic()
-            .expect("`sisu_alloc` should return a pointer, as the runtime declares it")
-            .into_pointer_value();
+        let block = self.emit_alloc(size, align, "box");
         self.init_count(block);
         let slot = self
             .builder
@@ -124,7 +117,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .into_pointer_value();
         self.release(self.data_value(ty, data), ty);
         let (size, align) = self.heap_size(&HeapBlock::Value(ty));
-        self.call(self.free, &[data.into(), size.into(), align.into()]);
+        self.emit_free(data, size, align);
         self.end_drop(exit);
         glue
     }

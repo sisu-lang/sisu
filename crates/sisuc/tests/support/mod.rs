@@ -254,9 +254,14 @@ pub(crate) fn defined_symbols(exe: &Path) -> Vec<String> {
     names
 }
 
-/// Whether `names` lists `mi_malloc_aligned`, the function mimalloc's global allocator calls.
+/// Whether `names` lists any mimalloc entry point linked by `libsisu_runtime_mimalloc.a`.
 fn links_mimalloc(names: &[String]) -> bool {
-    names.iter().any(|name| name == "mi_malloc_aligned")
+    names.iter().any(|name| {
+        matches!(
+            name.as_str(),
+            "mi_malloc_aligned" | "mi_malloc_small" | "mi_malloc" | "mi_free"
+        )
+    })
 }
 
 /// Panics when `exe` links mimalloc, whose blocks Valgrind cannot see.

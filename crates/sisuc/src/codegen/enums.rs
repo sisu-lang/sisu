@@ -1298,7 +1298,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             let walk = self.helper(Helper::Walk, type_of(member));
             self.call(walk, &[self.box_value(member, boxed).into(), heads.into()]);
             let (size, align) = self.heap_size(&HeapBlock::Box(member));
-            self.call(self.free, &[boxed.into(), size.into(), align.into()]);
+            self.emit_free(boxed, size, align);
             self.branch_to(next);
             self.builder.position_at_end(empty);
         }
@@ -1353,19 +1353,14 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             .expect(POSITIONED);
     }
 
-    /// A new block for a box of `F`, from `sisu_alloc`.
+    /// A new block for a box of `F`.
     fn alloc_box(&self, id: Inline) -> BasicValueEnum<'ctx> {
         let (size, align) = self.heap_size(&HeapBlock::Box(id));
-        self.builder
-            .build_call(self.alloc, &[size.into(), align.into()], "box")
-            .expect(POSITIONED)
-            .try_as_basic_value()
-            .basic()
-            .expect("`sisu_alloc` should return a pointer, as the runtime declares it")
+        self.emit_alloc(size, align, "box").into()
     }
 
-    /// `@sisu_rc.reuse.<F>(token) -> ptr`: `token` when it holds a box of `F`, whose value was
-    /// moved out, and a new block from `sisu_alloc` when it is `null`.
+    /// `@sisu_rc.reuse.<F>(token) -> ptr`: returns `token` when it holds a box of `F`, or a
+    /// freshly allocated block when `token` is `null`.
     fn define_reuse(&self, id: Inline, function: FunctionValue<'ctx>) {
         let block = |name| self.context.append_basic_block(function, name);
         let (entry, held, empty) = (block("entry"), block("held"), block("empty"));
@@ -1385,7 +1380,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
     fn define_free(&self, id: Inline, function: FunctionValue<'ctx>) {
         let (boxed, done) = self.helper_entry(function);
         let (size, align) = self.heap_size(&HeapBlock::Box(id));
-        self.call(self.free, &[boxed.into(), size.into(), align.into()]);
+        self.emit_free(boxed, size, align);
         self.branch_to(done);
     }
 
@@ -2100,7 +2095,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         self.builder.position_at_end(first);
         let first_cap = i64_type.const_int(FIRST_PENDING, false);
         let (size, align) = self.heap_size(&HeapBlock::Pending { cap: first_cap });
-        let allocated = self.call_pointer(self.alloc, &[size.into(), align.into()]);
+        let allocated = self.emit_alloc(size, align, "pending");
         self.store(pending.buffer, allocated.into());
         self.store(pending.cap, first_cap.into());
         self.branch_to(put);
@@ -2190,7 +2185,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         self.builder.position_at_end(free);
         let cap = self.load_pending(pending.cap);
         let (size, align) = self.heap_size(&HeapBlock::Pending { cap });
-        self.call(self.free, &[buffer.into(), size.into(), align.into()]);
+        self.emit_free(buffer, size, align);
         self.branch_to(done);
         self.builder.position_at_end(done);
     }

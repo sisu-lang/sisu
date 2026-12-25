@@ -142,7 +142,7 @@ How the Sisu compiler turns source text into a native executable, one stage at a
       <p><code>sisu-runtime</code> is a Rust library with a C ABI, which the two static archives <code>sisu-runtime-mimalloc</code> and <code>sisu-runtime-system</code> link; every program links one. Generated code calls it for many things, among them these four:</p>
       <ul>
         <li><strong>Input and output.</strong> Sisu code reaches the operating system only through the runtime. Standard output goes through a buffer the runtime owns, and <code>main</code> flushes it before it returns. Text crosses the boundary as a pointer and a length. The runtime never builds or reads a Sisu object, so an object's layout lives in one place: codegen.</li>
-        <li><strong>Memory.</strong> <code>sisu_alloc</code>, <code>sisu_realloc</code> and <code>sisu_free</code> allocate and free objects, arrays and strings.</li>
+        <li><strong>Memory.</strong> <code>sisu_alloc_small</code>, <code>sisu_alloc_fast</code>, and <code>sisu_free_fast</code> (exported by each allocator archive) serve the default fast path; <code>sisu_alloc</code>, <code>sisu_realloc</code>, and <code>sisu_free</code> handle reallocation, over-aligned blocks, and <code>--rc-checks</code>.</li>
         <li><strong>Deep values.</strong> <code>sisu_stack_grow</code> runs a generated show or <code>==</code> helper on a new stack segment when the stack is low, so a deep chain of values does not overflow it.</li>
         <li><strong>Panics.</strong> A panic prints the file, line and column where it happened to standard error, and exits with code 101. A failed read or write has no location to print.</li>
       </ul>

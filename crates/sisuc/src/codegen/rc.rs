@@ -692,7 +692,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// Frees the object of class `id` at `object`, with the size and alignment it has.
     fn free_class(&self, id: ClassId, object: PointerValue<'ctx>) {
         let (size, align) = self.heap_size(&HeapBlock::Class(id));
-        self.call(self.free, &[object.into(), size.into(), align.into()]);
+        self.emit_free(object, size, align);
     }
 
     /// The method of the written `Eq` of the class, enum or struct `ty`, when the program has a

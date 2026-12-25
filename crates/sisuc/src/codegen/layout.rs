@@ -821,8 +821,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.store_tagged(object, count.into(), self.header_tag);
     }
 
-    /// Gives the block `sisu_alloc` just returned a count of 1, untagged: nothing has read the
-    /// block yet.
+    /// Gives a freshly allocated block a count of 1, untagged: nothing has read the block yet.
     pub(super) fn init_count(&self, object: PointerValue<'ctx>) {
         self.store(object, self.context.i64_type().const_int(1, false).into());
     }
@@ -851,10 +850,9 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
     }
 
-    /// The size and alignment of `block`, as the `i64`s that `sisu_alloc`, `sisu_realloc` and
-    /// `sisu_free` take. Every one of those calls takes them from here, so a block is freed
-    /// with the layout it was allocated with; only `[v; n]`'s alloc takes its size from
-    /// `checked_array_size`, the same formula with checks.
+    /// The size and alignment of `block`, as the `i64`s that `emit_alloc`, `sisu_realloc`, and
+    /// `emit_free` take. Every allocation and sized free takes its layout here, except `[v; n]`,
+    /// which uses `checked_array_size`.
     pub(super) fn heap_size(
         &self,
         block: &HeapBlock<'_, 'ctx>,

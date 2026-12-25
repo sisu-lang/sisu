@@ -942,11 +942,11 @@ fn split_build_should_succeed_when_threads_cannot_start() {
 }
 
 /// GIVEN a program that pushes 100 000 `unit` values into each of two `[unit]` arrays
-/// WHEN `sisu build --emit ir -O2` builds it
-/// THEN each size that a `sisu_alloc` or `sisu_realloc` call gets adds the header to a capacity
+/// WHEN `sisu build --emit ir -O2` builds it (default fast path and with `--rc-checks`)
+/// THEN each allocation or reallocation size before the pipeline adds the header to capacity
 ///   times an element size of 0
-/// AND each `sisu_alloc`, `sisu_realloc` and `sisu_free` call after the pipeline gets only the
-///   24 bytes of the header
+/// AND each allocation, reallocation, and sized free after the pipeline gets only the 24 bytes of
+///   the header
 /// AND no store writes a `unit` element
 #[test]
 fn unit_array_should_allocate_no_payload() {
@@ -957,70 +957,87 @@ fn unit_array_should_allocate_no_payload() {
             include_str!("run/unit_array_should_have_no_storage.sisu"),
         )],
     );
-    let ir = emit(&dir, "units", &["--emit", "ir", "-O2"]);
-    let mut elements = Vec::new();
-    for body in before_pipeline(&ir).split("\ndefine ").skip(1) {
-        for line in body.lines() {
-            let Some((_, args)) = ["@sisu_alloc(", "@sisu_realloc("]
-                .iter()
-                .find_map(|callee| line.split_once(callee))
-            else {
-                continue;
-            };
-            // A size that is a value, not a constant: `add nuw i64 <mul>, <header>`.
-            for size in args.split(", ").filter_map(|arg| arg.strip_prefix("i64 %")) {
-                let size = size.trim_end_matches(')');
-                let added =
-                    definition(body, size).and_then(|add| add.strip_prefix("add nuw i64 %"));
-                let product = added.and_then(|add| add.split_once(',')).map(|(m, _)| m);
-                elements.extend(product.and_then(|m| definition(body, m)));
+    let alloc_callees = ["@sisu_alloc_fast(", "@sisu_alloc(", "@sisu_realloc("];
+    let sized_heap_callees = [
+        "@sisu_alloc_small(",
+        "@sisu_alloc_fast(",
+        "@sisu_alloc(",
+        "@sisu_realloc(",
+        "@sisu_free(",
+    ];
+    for flags in [
+        &["--emit", "ir", "-O2"][..],
+        &["--emit", "ir", "-O2", "--rc-checks"][..],
+    ] {
+        let ir = emit(&dir, "units", flags);
+        let mut elements = Vec::new();
+        for body in before_pipeline(&ir).split("\ndefine ").skip(1) {
+            for line in body.lines() {
+                let Some((_, args)) = alloc_callees
+                    .iter()
+                    .find_map(|callee| line.split_once(callee))
+                else {
+                    continue;
+                };
+                // A size that is a value, not a constant: `add nuw i64 <mul>, <header>`.
+                for size in args.split(", ").filter_map(|arg| arg.strip_prefix("i64 %")) {
+                    let size = size.trim_end_matches(')');
+                    let added =
+                        definition(body, size).and_then(|add| add.strip_prefix("add nuw i64 %"));
+                    let product = added.and_then(|add| add.split_once(',')).map(|(m, _)| m);
+                    elements.extend(product.and_then(|m| definition(body, m)));
+                }
             }
         }
-    }
-    assert!(
-        !elements.is_empty(),
-        "the IR should size an array block from its capacity:\n{ir}"
-    );
-    for product in &elements {
         assert!(
-            product.starts_with("mul ") && product.ends_with(", 0"),
-            "an element of `unit` should have no bytes: {product}"
+            !elements.is_empty(),
+            "{flags:?}: the IR should size an array block from its capacity:\n{ir}"
         );
-    }
-    let heap_calls: Vec<&str> = (after_pipeline(&ir).lines())
-        .filter(|line| {
-            line.contains(" call ")
-                && ["@sisu_alloc(", "@sisu_realloc(", "@sisu_free("]
-                    .iter()
-                    .any(|callee| line.contains(callee))
-        })
-        .collect();
-    assert!(
-        !heap_calls.is_empty(),
-        "the IR should allocate an array:\n{ir}"
-    );
-    for line in &heap_calls {
-        let (_, args) = line.split_once('(').expect("a call has arguments");
-        let ints: Vec<&str> = (args.split(", "))
-            .filter_map(|arg| arg.strip_prefix("i64 "))
-            .map(|int| int.trim_end_matches(')'))
+        for product in &elements {
+            assert!(
+                product.starts_with("mul ") && product.ends_with(", 0"),
+                "{flags:?}: an element of `unit` should have no bytes: {product}"
+            );
+        }
+        let heap_calls: Vec<&str> = (after_pipeline(&ir).lines())
+            .filter(|line| {
+                line.contains(" call ")
+                    && sized_heap_callees
+                        .iter()
+                        .any(|callee| line.contains(callee))
+            })
             .collect();
-        // `sisu_alloc` and `sisu_free` take the size, then the alignment. `sisu_realloc` takes
-        // the old size, the alignment, then the new size.
-        let sizes = if line.contains("@sisu_realloc(") {
-            vec![ints[0], ints[2]]
-        } else {
-            vec![ints[0]]
-        };
-        assert_eq!(
-            sizes,
-            vec!["24"; sizes.len()],
-            "a block of `unit` elements should hold only its header: {line}"
+        assert!(
+            !heap_calls.is_empty(),
+            "{flags:?}: the IR should allocate an array:\n{ir}"
+        );
+        for line in &heap_calls {
+            let args = sized_heap_callees
+                .iter()
+                .find_map(|callee| line.split_once(callee).map(|(_, rest)| rest))
+                .expect("the line calls a sized heap callee");
+            let ints: Vec<&str> = (args.split(", "))
+                .filter_map(|arg| arg.strip_prefix("i64 "))
+                .map(|int| int.trim_end_matches(')'))
+                .collect();
+            // `sisu_alloc_small` and `sisu_alloc_fast` take only the size. `sisu_alloc` and
+            // `sisu_free` take size then alignment. `sisu_realloc` takes old size, alignment,
+            // then new size.
+            let sizes = if line.contains("@sisu_realloc(") {
+                vec![ints[0], ints[2]]
+            } else {
+                vec![ints[0]]
+            };
+            assert_eq!(
+                sizes,
+                vec!["24"; sizes.len()],
+                "{flags:?}: a block of `unit` elements should hold only its header: {line}"
+            );
+        }
+        assert!(
+            !ir.lines()
+                .any(|line| line.trim_start().starts_with("store {}")),
+            "{flags:?}: no store should write a `unit` element:\n{ir}"
         );
     }
-    assert!(
-        !ir.lines()
-            .any(|line| line.trim_start().starts_with("store {}")),
-        "no store should write a `unit` element:\n{ir}"
-    );
 }
