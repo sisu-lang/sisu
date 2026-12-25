@@ -278,6 +278,33 @@ fn same_attribute_twice_should_delete_the_second() {
         fixes(semi_comment_src, d),
         [(true, vec![(1, 10, "@inline; ", String::new())])]
     );
+
+    let crlf_src = "@inline\r\n@inline\r\nfn _f() {}\r\nfn main() {}";
+    let d = diagnostic(crlf_src, Code::AttributeTwice, (2, 1, "@inline"), &[(1, 1)]);
+    assert_eq!(
+        fixes(crlf_src, &d),
+        [(true, vec![(2, 1, "@inline\r\n", String::new())])]
+    );
+    fix_removes_its_code(crlf_src, &d);
+
+    let next_comment_src = "@inline; @inline\n// keep\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(
+        next_comment_src,
+        Code::AttributeTwice,
+        (1, 10, "@inline"),
+        &[(1, 1)],
+    );
+    assert_eq!(
+        fixes(next_comment_src, &d),
+        [(true, vec![(1, 10, "@inline\n", String::new())])]
+    );
+    let edits: Vec<_> = d.fixes()[0].edits().iter().collect();
+    let fixed = apply(next_comment_src, &edits);
+    assert_eq!(fixed, "@inline; // keep\nfn _f() {}\nfn main() {}");
+    assert_eq!(
+        front_end_found(&fixed),
+        vec![(Code::RedundantSemicolon, (1, 8))]
+    );
 }
 
 #[test]
@@ -303,13 +330,18 @@ fn inline_and_noinline_should_conflict() {
 
 #[test]
 fn duplicate_before_conflict_should_report_both_without_checking_duplicate_args() {
-    let src = "@inline\n@noinline\n@inline\nfn _f() {}\nfn main() {}";
+    let src = "@inline\n@noinline\n@inline(always)\nfn _f() {}\nfn main() {}";
     assert_eq!(
         found(src),
         vec![
             (Code::AttributeConflict, (2, 1), vec![(1, 1)]),
             (Code::AttributeTwice, (3, 1), vec![(1, 1)]),
         ]
+    );
+    let dep_src = "@deprecated(reason: \"a\")\n@deprecated(reasn: \"b\")\nfn _f() {}\nfn main() {}";
+    assert_eq!(
+        found(dep_src),
+        vec![(Code::AttributeTwice, (2, 1), vec![(1, 1)])]
     );
 }
 
@@ -344,10 +376,33 @@ fn unlabelled_integer_should_get_no_fix() {
 }
 
 #[test]
+fn multiple_unlabelled_arguments_should_get_no_fix() {
+    let src = "@deprecated(\"a\", \"b\")\nfn _f() {}\nfn main() {}";
+    let (_, ds) = checked(src);
+    assert_eq!(
+        ds.iter()
+            .map(|d| (d.code(), at(src, d.span())))
+            .collect::<Vec<_>>(),
+        vec![
+            (Code::AttributeArgument, (1, 13)),
+            (Code::AttributeArgument, (1, 18)),
+        ]
+    );
+    for d in &ds {
+        assert_eq!(d.fixes(), []);
+    }
+}
+
+#[test]
 fn unknown_label_should_suggest_reason() {
     let src = "@deprecated(reasn: \"x\")\nfn _f() {}\nfn main() {}";
     let d = diagnostic(src, Code::AttributeArgument, (1, 13, "reasn"), &[]);
     assert!(d.help().is_some());
+    assert_eq!(d.fixes(), []);
+
+    let far_src = "@deprecated(zzzzz: \"x\")\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(far_src, Code::AttributeArgument, (1, 13, "zzzzz"), &[]);
+    assert!(d.help().is_none());
     assert_eq!(d.fixes(), []);
 }
 
@@ -645,4 +700,57 @@ fn inline_choice_should_be_on_the_signature() {
     assert_eq!(choice("a"), tir::Inlining::Always);
     assert_eq!(choice("b"), tir::Inlining::Never);
     assert_eq!(choice("c"), tir::Inlining::Default);
+}
+
+#[test]
+fn attribute_on_extend_class_method_should_be_rejected() {
+    let rows = [
+        (
+            "class",
+            "class _C {}\nextend _C {\n    @inline\n    fn _m(self) {}\n}\nfn main() {}",
+            (3, 5, "@inline"),
+            &[(4, 8)][..],
+        ),
+        (
+            "class through alias",
+            "class _C {}\ntype _A = _C\nextend _A {\n    @inline\n    fn _m(self) {}\n}\nfn main() {}",
+            (4, 5, "@inline"),
+            &[(5, 8)],
+        ),
+    ];
+    for (row, src, pos, secondary) in rows {
+        let d = diagnostic_row(row, src, Code::AttributeNotAllowed, pos, secondary);
+        assert!(d.help().is_some(), "row `{row}`");
+        assert_eq!(d.fixes(), [], "row `{row}`");
+    }
+}
+
+#[test]
+fn invalid_attributes_should_not_record_facts() {
+    let src = "\
+@inline(always)
+fn a() {}
+@noinline(never)
+fn b() {}
+@deprecated(reason: \"ok\", foo: 1)
+fn c() {}
+@deprecated(reason: \"a\", reason: \"b\")
+fn d() {}
+fn main() {}
+";
+    let program = parse_ok(src);
+    let prelude = prelude_program("");
+    let mut checker = Checker::new(&program, src, &prelude.text);
+    let items: Vec<&ast::Item> = program.items.iter().chain(&prelude.program.items).collect();
+    checker.declare_items(&items, program.items.len(), &program.broken);
+    let facts = |name: &str| {
+        let Some(Declared::Known(id)) = checker.names.function(Symbol::intern(name)) else {
+            panic!("{name} should be a function");
+        };
+        &checker.signatures[id.0].facts
+    };
+    assert_eq!(facts("a").inlining, tir::Inlining::Default);
+    assert_eq!(facts("b").inlining, tir::Inlining::Default);
+    assert_eq!(facts("c").deprecated, None);
+    assert_eq!(facts("d").deprecated, None);
 }
