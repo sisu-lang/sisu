@@ -13722,11 +13722,6 @@ mod tests {
     fn malformed_attribute_arguments_should_recover_to_the_declaration() {
         let rows = [
             (
-                "empty parens",
-                "@inline()\nfn _f() {}",
-                vec![(Code::AttributeForm, (1, 8))],
-            ),
-            (
                 "integer too large",
                 "@x(n: 9223372036854775808)\nfn _f() {}",
                 vec![(Code::IntegerTooLarge, (1, 7))],
@@ -13851,8 +13846,54 @@ mod tests {
     #[test]
     fn empty_parens_should_be_deleted() {
         let src = "@deprecated()\nfn _f() {}\nfn main() {}";
-        assert_eq!(parse_err(src), (Code::AttributeForm, 1, 12));
+        let parsed = parsed(src);
+        let [d] = parsed.diagnostics.as_slice() else {
+            panic!(
+                "{src}: expected one diagnostic, got {:?}",
+                parsed.diagnostics
+            );
+        };
+        assert_eq!(d.code(), Code::AttributeForm);
+        assert_eq!(line_col(src, d.span().start()), (1, 12));
         assert_eq!(fixed(src), "@deprecated\nfn _f() {}\nfn main() {}");
+        assert_eq!(
+            parsed.program.to_string(),
+            "(@ (deprecated) (fn _f () unit (block)))\n(fn main () unit (block))"
+        );
+    }
+
+    #[test]
+    fn empty_parens_should_keep_following_attribute_checks() {
+        let same_line = "@inline() fn _f() {}\nfn main() {}";
+        let parsed_same = parsed(same_line);
+        let found_same: Vec<_> = parsed_same
+            .diagnostics
+            .iter()
+            .map(|d| (d.code(), line_col(same_line, d.span().start())))
+            .collect();
+        assert_eq!(
+            found_same,
+            vec![(Code::AttributeForm, (1, 8)), (Code::AttributeForm, (1, 1))]
+        );
+        assert_eq!(
+            parsed_same.program.to_string(),
+            "(@ (inline) (fn _f () unit (block)))\n(fn main () unit (block))"
+        );
+
+        let trailing = "fn main() {}\n@inline()";
+        let parsed_trailing = parsed(trailing);
+        let found_trailing: Vec<_> = parsed_trailing
+            .diagnostics
+            .iter()
+            .map(|d| (d.code(), line_col(trailing, d.span().start())))
+            .collect();
+        assert_eq!(
+            found_trailing,
+            vec![
+                (Code::AttributeMisplaced, (2, 1)),
+                (Code::AttributeForm, (2, 8)),
+            ]
+        );
     }
 
     #[test]
@@ -13925,6 +13966,11 @@ mod tests {
             ("int", "@1\nfn _f() {}\nfn main() {}", (1, 2)),
             ("string", "@\"x\"\nfn _f() {}\nfn main() {}", (1, 2)),
             ("at", "@@inline\nfn _f() {}\nfn main() {}", (1, 2)),
+            (
+                "at inside struct",
+                "struct _S {\n    @@inline\n    a: i64\n}\nfn main() {}",
+                (2, 6),
+            ),
         ];
         for (row, src, want) in rows {
             let parsed = parsed(src);
@@ -13934,14 +13980,16 @@ mod tests {
             assert_eq!(d.code(), Code::Expected, "row `{row}`");
             assert_eq!(line_col(src, d.span().start()), want, "row `{row}`");
             assert!(d.fixes().is_empty(), "row `{row}`");
-            assert!(
-                parsed
-                    .program
-                    .to_string()
-                    .contains("(fn _f () unit (block))"),
-                "row `{row}`: {}",
-                parsed.program
-            );
+            if row != "at inside struct" {
+                assert!(
+                    parsed
+                        .program
+                        .to_string()
+                        .contains("(fn _f () unit (block))"),
+                    "row `{row}`: {}",
+                    parsed.program
+                );
+            }
         }
     }
 
@@ -13956,21 +14004,37 @@ mod tests {
 
     #[test]
     fn stray_token_after_an_attribute_should_have_no_fix() {
-        let src = "@inline 1\nfn _f() {}\nfn main() {}";
-        let d = parse_diagnostic(src);
-        assert_eq!(d.code(), Code::Expected);
-        assert_eq!(line_col(src, d.span().start()), (1, 9));
-        assert_eq!(d.fixes(), []);
+        for (row, src) in [
+            ("int", "@inline 1\nfn _f() {}\nfn main() {}"),
+            (
+                "identifier at top level",
+                "@inline foo\nfn _f() {}\nfn main() {}",
+            ),
+        ] {
+            let d = parse_diagnostic(src);
+            assert_eq!(d.code(), Code::Expected, "row `{row}`");
+            assert_eq!(line_col(src, d.span().start()), (1, 9), "row `{row}`");
+            assert_eq!(d.fixes(), [], "row `{row}`");
+        }
     }
 
     #[test]
     fn attribute_in_a_body_should_mark_no_declaration() {
-        let src = "fn main() {\n    @inline fn _h() {}\n}";
-        let d = parse_diagnostic(src);
-        assert_eq!(d.code(), Code::AttributeMisplaced);
-        assert_eq!(line_col(src, d.span().start()), (2, 5));
-        assert_eq!(src[d.span().range()].to_string(), "@inline");
-        assert_eq!(d.fixes(), []);
+        for (row, src, want_text) in [
+            ("plain", "fn main() {\n    @inline fn _h() {}\n}", "@inline"),
+            ("dotted", "fn main() {\n    @a.b fn _h() {}\n}", "@a.b"),
+            (
+                "with args",
+                "fn main() {\n    @deprecated(reason: \"x\") fn _h() {}\n}",
+                "@deprecated(reason: \"x\")",
+            ),
+        ] {
+            let d = parse_diagnostic(src);
+            assert_eq!(d.code(), Code::AttributeMisplaced, "row `{row}`");
+            assert_eq!(line_col(src, d.span().start()), (2, 5), "row `{row}`");
+            assert_eq!(&src[d.span().range()], want_text, "row `{row}`");
+            assert_eq!(d.fixes(), [], "row `{row}`");
+        }
     }
 
     #[test]
@@ -14031,8 +14095,20 @@ mod tests {
 
     #[test]
     fn semicolon_inside_parens_should_drop_the_attribute() {
-        let src = "@deprecated(reason: \"x\"; ) fn _f() {}\nfn main() {}";
-        assert_eq!(parse_err(src), (Code::Expected, 1, 24));
+        for (row, src, want_col) in [
+            (
+                "colon",
+                "@deprecated(reason: \"x\"; ) fn _f() {}\nfn main() {}",
+                24,
+            ),
+            (
+                "equals",
+                "@deprecated(reason = \"x\"; ) fn _f() {}\nfn main() {}",
+                25,
+            ),
+        ] {
+            assert_eq!(parse_err(src), (Code::Expected, 1, want_col), "row `{row}`");
+        }
     }
 
     #[test]
