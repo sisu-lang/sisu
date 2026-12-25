@@ -310,36 +310,81 @@ pub unsafe extern "C" fn sisu_utf8_encode(chars: *const u32, n: usize, out: *mut
     }
 }
 
-/// The end of the run of characters that starts at byte `from` of `text` and are all white
-/// space when `space` is true, or all not white space when it is false: the first byte where
-/// the run stops, or the end of `text`. White space is the Unicode `White_Space` property, as
-/// `char::is_whitespace` has it. An ASCII byte is classified without decoding, which is the
-/// common case. `from` is at most the length of `text` and on a character boundary.
-fn run_end(text: &str, from: usize, space: bool) -> usize {
-    let mut at = from;
-    while let Some(&byte) = text.as_bytes().get(at) {
-        let (white, width) = if byte.is_ascii() {
-            // The ASCII `White_Space` characters: tab, line feed, vertical tab, form feed,
-            // carriage return and space.
-            (matches!(byte, b'\t'..=b'\r' | b' '), 1)
-        } else {
-            let c = text[at..].chars().next().expect(
-                "`at` should be a character boundary before the end of `text`: `from` is \
-                     one, and each step moves past a whole character",
-            );
-            (c.is_whitespace(), c.len_utf8())
-        };
-        if white != space {
-            break;
+/// Byte classes for Unicode `White_Space` scanning over valid UTF-8: `0` never starts white
+/// space, `1` is ASCII white space, and `2` is a lead byte that can start non-ASCII white space.
+const WS_CLASS: [u8; 256] = {
+    let mut table = [0_u8; 256];
+    table[b'\t' as usize] = 1;
+    table[b'\n' as usize] = 1;
+    table[0x0B] = 1;
+    table[0x0C] = 1;
+    table[b'\r' as usize] = 1;
+    table[b' ' as usize] = 1;
+    table[0xC2] = 2;
+    table[0xE1] = 2;
+    table[0xE2] = 2;
+    table[0xE3] = 2;
+    table
+};
+
+/// UTF-8 byte width of the non-ASCII Unicode `White_Space` character at `bytes[at]`, or `None`
+/// when `bytes[at..]` does not start with white space.
+#[cold]
+#[inline(never)]
+fn non_ascii_ws_width(bytes: &[u8], at: usize) -> Option<usize> {
+    match &bytes[at..] {
+        // U+0085 (NEL), U+00A0 (NBSP)
+        [0xC2, 0x85 | 0xA0, ..] => Some(2),
+        // U+1680 (OGHAM SPACE MARK), U+2000..=U+200A, U+2028, U+2029, U+202F, U+205F,
+        // and U+3000 (IDEOGRAPHIC SPACE).
+        [0xE1, 0x9A, 0x80, ..]
+        | [0xE2, 0x80, 0x80..=0x8A | 0xA8 | 0xA9 | 0xAF, ..]
+        | [0xE2, 0x81, 0x9F, ..]
+        | [0xE3, 0x80, 0x80, ..] => Some(3),
+        _ => None,
+    }
+}
+
+/// First byte at or after `from` in valid UTF-8 `bytes` that is not Unicode `White_Space`, or
+/// `bytes.len()`.
+fn skip_spaces(bytes: &[u8], mut at: usize) -> usize {
+    while let Some(&byte) = bytes.get(at) {
+        match WS_CLASS[usize::from(byte)] {
+            1 => at += 1,
+            2 => {
+                let Some(width) = non_ascii_ws_width(bytes, at) else {
+                    break;
+                };
+                at += width;
+            }
+            _ => break,
         }
-        at += width;
+    }
+    at
+}
+
+/// First byte at or after `from` in valid UTF-8 `bytes` that starts a Unicode `White_Space`
+/// character, or `bytes.len()`. UTF-8 continuation bytes have class 0, so a non-space class-2 lead
+/// can step by 1 byte without decoding.
+fn skip_word(bytes: &[u8], mut at: usize) -> usize {
+    while let Some(&byte) = bytes.get(at) {
+        match WS_CLASS[usize::from(byte)] {
+            0 => at += 1,
+            1 => break,
+            _ => {
+                if non_ascii_ws_width(bytes, at).is_some() {
+                    break;
+                }
+                at += 1;
+            }
+        }
     }
     at
 }
 
 /// How many words the `len` bytes at `bytes` hold, which is the length of the `[string]` that
 /// `words()` returns, and what `s.words().len()` compiles to. A word is a run of characters
-/// that are not white space, as `run_end` defines it.
+/// that are not Unicode `White_Space`.
 ///
 /// # Safety
 ///
@@ -359,12 +404,61 @@ pub unsafe extern "C" fn sisu_words_count(bytes: *const u8, len: usize) -> usize
         core::str::from_utf8(bytes).is_ok(),
         "a string's bytes should be valid UTF-8"
     );
-    // SAFETY: the caller promises the bytes are valid UTF-8.
-    let text = unsafe { std::str::from_utf8_unchecked(bytes) };
-    let (mut count, mut at) = (0, run_end(text, 0, true));
-    while at < text.len() {
+    let (mut count, mut at) = (0, skip_spaces(bytes, 0));
+    while at < bytes.len() {
         count += 1;
-        at = run_end(text, run_end(text, at, false), true);
+        at = skip_spaces(bytes, skip_word(bytes, at));
+    }
+    count
+}
+
+/// Scans the words of the `len` bytes at `bytes`, writes up to `cap` `(start, end)` byte offset
+/// pairs into `out`, and returns the total word count. A word is a run of characters that are not
+/// Unicode `White_Space`.
+///
+/// # Safety
+///
+/// `bytes` is not null and `len` bytes at it are readable and valid UTF-8, as a string's bytes
+/// always are (ADR 0014); only a debug build checks them (ADR 0016). When `cap > 0`, `out` is
+/// writable for `2 * cap` `usize` values.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sisu_words_scan(
+    bytes: *const u8,
+    len: usize,
+    out: *mut usize,
+    cap: usize,
+) -> usize {
+    // SAFETY: the caller promises `len` readable bytes at `bytes`.
+    let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
+    debug_assert!(
+        core::str::from_utf8(bytes).is_ok(),
+        "a string's bytes should be valid UTF-8"
+    );
+    let spans = if cap == 0 {
+        &mut []
+    } else {
+        // SAFETY: `cap > 0`, and the caller promises `out` is writable for `2 * cap` `usize`s
+        // aligned as `usize`, which matches `[MaybeUninit<usize>; 2]`.
+        unsafe {
+            std::slice::from_raw_parts_mut(out.cast::<[core::mem::MaybeUninit<usize>; 2]>(), cap)
+        }
+    };
+    let (mut count, mut at) = (0, skip_spaces(bytes, 0));
+    while at < bytes.len() && count < spans.len() {
+        let start = at;
+        let end = skip_word(bytes, start);
+        spans[count][0].write(start);
+        spans[count][1].write(end);
+        count += 1;
+        at = skip_spaces(bytes, end);
+    }
+    while at < bytes.len() {
+        count += 1;
+        at = skip_spaces(bytes, skip_word(bytes, at));
     }
     count
 }
@@ -392,12 +486,10 @@ pub unsafe extern "C" fn sisu_word_next(
 ) -> usize {
     // SAFETY: the caller promises `len` readable bytes at `bytes`.
     let raw = unsafe { std::slice::from_raw_parts(bytes, len) };
-    // SAFETY: the caller promises that those bytes are valid UTF-8.
-    let text = unsafe { std::str::from_utf8_unchecked(raw) };
-    let first = run_end(text, from, true);
+    let first = skip_spaces(raw, from);
     // SAFETY: the caller promises `start` is writable.
     unsafe { start.write(first) };
-    run_end(text, first, false)
+    skip_word(raw, first)
 }
 
 /// Prints the `len` bytes at `bytes` and a newline to standard output. Sisu's `print` calls
@@ -466,8 +558,8 @@ mod tests {
 
     use super::{
         repair, sisu_pad, sisu_str_compare, sisu_utf8_count, sisu_utf8_decode, sisu_utf8_encode,
-        sisu_utf8_len, sisu_word_next, sisu_words_count, sisu_write_bool, sisu_write_char,
-        sisu_write_int, sisu_write_str,
+        sisu_utf8_len, sisu_word_next, sisu_words_count, sisu_words_scan, sisu_write_bool,
+        sisu_write_char, sisu_write_int, sisu_write_str,
     };
 
     /// The number of bytes of `buffer` before `end`, which a writer returned for `buffer`.
@@ -697,6 +789,55 @@ mod tests {
         #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
         let end = unsafe { sisu_word_next(text.as_ptr(), text.len(), 2, &raw mut start) };
         assert_eq!((start, end), (text.len(), text.len()));
+    }
+
+    #[test]
+    fn words_scan_should_record_spans_up_to_cap_and_return_total_count() {
+        let text = "  one two\u{A0}three\u{3000}four  ";
+        let mut buf = [[usize::MAX; 2]; 6];
+        // `cap = 0` counts without writing into `buf`.
+        // SAFETY: `text` is valid UTF-8 and readable for its length; `cap == 0` writes nothing.
+        #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
+        let total_zero =
+            unsafe { sisu_words_scan(text.as_ptr(), text.len(), std::ptr::null_mut(), 0) };
+        assert_eq!(total_zero, 4);
+
+        // `cap = 2` fills the first two spans and still counts all four words.
+        // SAFETY: `text` is valid UTF-8 and `buf` has room for 2 pairs (4 `usize`s).
+        #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
+        let total_two =
+            unsafe { sisu_words_scan(text.as_ptr(), text.len(), buf.as_mut_ptr().cast(), 2) };
+        assert_eq!(total_two, 4);
+        assert_eq!(&text[buf[0][0]..buf[0][1]], "one");
+        assert_eq!(&text[buf[1][0]..buf[1][1]], "two");
+        assert_eq!(buf[2], [usize::MAX; 2]);
+
+        // `cap = 6` fills all four spans and leaves trailing slots untouched.
+        // SAFETY: `text` is valid UTF-8 and `buf` has room for 6 pairs (12 `usize`s).
+        #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
+        let total_all =
+            unsafe { sisu_words_scan(text.as_ptr(), text.len(), buf.as_mut_ptr().cast(), 6) };
+        assert_eq!(total_all, 4);
+        let found: Vec<&str> = (0..total_all)
+            .map(|i| &text[buf[i][0]..buf[i][1]])
+            .collect();
+        assert_eq!(found, ["one", "two", "three", "four"]);
+        assert_eq!(buf[4], [usize::MAX; 2]);
+    }
+
+    // Covers every non-ASCII white-space arm and class-2 lookalike lead byte under Miri too.
+    #[test]
+    fn words_should_classify_non_ascii_white_space_and_lookalike_leads() {
+        let spaces = [
+            '\u{0085}', '\u{00A0}', '\u{1680}', '\u{2000}', '\u{2005}', '\u{200A}', '\u{2028}',
+            '\u{2029}', '\u{202F}', '\u{205F}', '\u{3000}',
+        ];
+        for sp in spaces {
+            let text = format!("{sp}©a{sp}ᚁb{sp}—c{sp}あd{sp}");
+            assert_eq!(words(&text), ["©a", "ᚁb", "—c", "あd"], "{sp:?}");
+        }
+        // Class-2 non-space characters at both leading and interior positions must not split.
+        assert_eq!(words("©\u{1681}—あ"), ["©\u{1681}—あ"]);
     }
 
     fn compare(a: &[u8], b: &[u8]) -> i64 {

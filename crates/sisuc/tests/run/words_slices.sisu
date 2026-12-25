@@ -1,0 +1,46 @@
+// GIVEN heap strings, static literals, substrings, boundary word counts, and a large string
+// WHEN `words()` slices each string, the source or a word mutates, and a word is stored in an array
+// THEN each word keeps its original bytes, boundary counts of 0, 16, and 20 match, and memory stays clean
+fn main() {
+    // Heap string: mutating the source afterwards must not change the words.
+    let mut heap = "alpha " + "beta gamma"
+    let ws = heap.words()
+    heap += " delta"
+    print(ws)                         // ["alpha", "beta", "gamma"]
+    print(heap)                       // alpha beta gamma delta
+
+    // Static string literal: mutating one word copies on write and leaves the literal intact.
+    let lit_ws = "one two three".words()
+    let mut w0 = lit_ws[0]
+    w0 += "!"
+    print(w0)                         // one!
+    print(lit_ws)                     // ["one", "two", "three"]
+
+    // Substring receiver: offsets are relative to the slice, not the parent block.
+    let parent = "xx hello world yy"
+    let sub = parent[3..14]
+    print(sub.words())                // ["hello", "world"]
+
+    // Boundary counts: 0, exact stack-buffer cap (16), and past cap (20).
+    print("".words().len())           // 0
+    print(" \t\u{A0}\u{3000}".words().len()) // 0
+    let sixteen = "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15".words()
+    print(sixteen.len())              // 16
+    print(sixteen[0])                 // w0
+    print(sixteen[15])                // w15
+    let twenty = ("a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 " + "a10 a11 a12 a13 a14 a15 a16 a17 a18 a19").words()
+    print(twenty.len())               // 20
+    print(twenty[15])                 // a15
+    print(twenty[16])                 // a16
+    print(twenty[19])                 // a19
+
+    // Non-ASCII white space and class-2 lookalike lead bytes.
+    let uni = "  ©a\u{85}ᚁb\u{1680}—c\u{200A}あd\u{205F}e\u{3000} ".words()
+    print(uni)                        // ["©a", "ᚁb", "—c", "あd", "e"]
+
+    // Storing a small word from a >= 256-byte heap block triggers ADR 0042 trim cleanly.
+    let big = string([' '; 300]) + "keep"
+    let mut saved: [string] = []
+    saved.push(big.words()[0])
+    print(saved)                      // ["keep"]
+}

@@ -580,7 +580,6 @@ crates/sisuc/src/codegen/tests.rs::u8_compare_is_unsigned
 crates/sisuc/src/codegen/tests.rs::user_function_names_are_prefixed
 crates/sisuc/src/codegen/tests.rs::verifies_field_assignment_through_a_call
 crates/sisuc/src/codegen/tests.rs::verifies_one_returning_branch
-crates/sisuc/src/codegen/tests.rs::words_declarations_carry_memory_effects
 crates/sisuc/src/diagnostic/explanations.rs::broken_examples_produce_exactly_their_code
 crates/sisuc/src/diagnostic/explanations.rs::every_code_has_a_diagnostics_fixture
 crates/sisuc/src/diagnostic/explanations.rs::every_code_has_an_explanation_of_the_fixed_shape
