@@ -769,30 +769,19 @@ pub(super) fn row(name: &str) -> &'static RuntimeFn {
 }
 
 /// Declares libc `memcmp(ptr, ptr, size_t) -> i32` in `module`, or returns its existing
-/// declaration. LLVM recognizes `@memcmp` in `SimplifyLibCalls` and `ExpandMemCmpPass`, folding
-/// small constant-length equality checks into inline loads.
+/// declaration. LLVM's `InferFunctionAttrs`, `SimplifyLibCalls`, and `ExpandMemCmpPass` recognize
+/// `@memcmp`, infer its attributes, and fold small constant-length equality checks into inline
+/// loads.
 pub(super) fn declare_memcmp<'ctx>(module: &Module<'ctx>) -> FunctionValue<'ctx> {
-    if let Some(function) = module.get_function("memcmp") {
-        return function;
-    }
-    let context = module.get_context();
-    let ptr_type = context.ptr_type(AddressSpace::default());
-    let fn_type = context.i32_type().fn_type(
-        &[ptr_type.into(), ptr_type.into(), context.i64_type().into()],
-        false,
-    );
-    let function = module.add_function("memcmp", fn_type, None);
-    let attribute =
-        |name, value| context.create_enum_attribute(Attribute::get_named_enum_kind_id(name), value);
-    for param in [0, 1] {
-        function.add_attribute(AttributeLoc::Param(param), attribute("readonly", 0));
-        // `CaptureComponents::None`.
-        function.add_attribute(AttributeLoc::Param(param), attribute("captures", 0));
-    }
-    function.add_attribute(AttributeLoc::Function, attribute("nounwind", 0));
-    function.add_attribute(AttributeLoc::Function, attribute("willreturn", 0));
-    function.add_attribute(AttributeLoc::Function, attribute("memory", READS_ARGS));
-    function
+    module.get_function("memcmp").unwrap_or_else(|| {
+        let context = module.get_context();
+        let ptr_type = context.ptr_type(AddressSpace::default());
+        let fn_type = context.i32_type().fn_type(
+            &[ptr_type.into(), ptr_type.into(), context.i64_type().into()],
+            false,
+        );
+        module.add_function("memcmp", fn_type, None)
+    })
 }
 
 /// Declares `row`'s function in `module`, with its types and attributes.
@@ -1172,34 +1161,5 @@ mod tests {
         assert_eq!(constant("SINK_SIZE"), SINK_SIZE);
         assert_eq!(constant("SINK_LEN"), SINK_LEN);
         assert_eq!(constant("SINK_CAP"), SINK_CAP);
-    }
-
-    #[test]
-    fn declare_memcmp_should_emit_readonly_argmem_attributes() {
-        let context = Context::create();
-        let module = context.create_module("abi");
-        let first = declare_memcmp(&module);
-        let second = declare_memcmp(&module);
-        assert_eq!(first, second);
-        let ir = module.print_to_string().to_string();
-        let decl = ir
-            .lines()
-            .find(|line| line.starts_with("declare ") && line.contains("@memcmp("))
-            .unwrap_or_else(|| panic!("missing memcmp declaration in\n{ir}"));
-        for wanted in ["i32 @memcmp(", "ptr readonly captures(none)", "i64)"] {
-            assert!(decl.contains(wanted), "missing {wanted:?} in {decl}");
-        }
-        let group = decl
-            .split_whitespace()
-            .last()
-            .filter(|tok| tok.starts_with('#'))
-            .unwrap_or_else(|| panic!("missing attribute group on {decl}"));
-        let attrs = ir
-            .lines()
-            .find(|line| line.starts_with(&format!("attributes {group} =")))
-            .unwrap_or_else(|| panic!("missing {group} body in\n{ir}"));
-        for wanted in ["nounwind", "willreturn", "memory(argmem: read)"] {
-            assert!(attrs.contains(wanted), "missing {wanted:?} in {attrs}");
-        }
     }
 }

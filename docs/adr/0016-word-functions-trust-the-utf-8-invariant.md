@@ -18,7 +18,9 @@ and the invariant already holds: the lexer validates literals, `char(n)` and
 `string(cs)` take only scalar values, and `read_line` and `args` repair their
 input. A runtime function that later wants the same trade names it here.
 `sisu_words_scan` takes the same trade: it trusts ADR 0014 in release builds
-and checks UTF-8 once per call in debug builds.
+and checks UTF-8 once per call in debug builds. The byte-class scanner reads
+bounds-checked bytes, so invalid UTF-8 in release builds gives wrong word
+boundaries rather than undefined behaviour.
 
 ## Considered options
 

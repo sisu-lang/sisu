@@ -345,7 +345,7 @@ fn non_ascii_ws_width(bytes: &[u8], at: usize) -> Option<usize> {
     }
 }
 
-/// First byte at or after `from` in valid UTF-8 `bytes` that is not Unicode `White_Space`, or
+/// First byte at or after `at` in valid UTF-8 `bytes` that is not Unicode `White_Space`, or
 /// `bytes.len()`.
 fn skip_spaces(bytes: &[u8], mut at: usize) -> usize {
     while let Some(&byte) = bytes.get(at) {
@@ -363,7 +363,7 @@ fn skip_spaces(bytes: &[u8], mut at: usize) -> usize {
     at
 }
 
-/// First byte at or after `from` in valid UTF-8 `bytes` that starts a Unicode `White_Space`
+/// First byte at or after `at` in valid UTF-8 `bytes` that starts a Unicode `White_Space`
 /// character, or `bytes.len()`. UTF-8 continuation bytes have class 0, so a non-space class-2 lead
 /// can step by 1 byte without decoding.
 fn skip_word(bytes: &[u8], mut at: usize) -> usize {
@@ -388,10 +388,10 @@ fn skip_word(bytes: &[u8], mut at: usize) -> usize {
 ///
 /// # Safety
 ///
-/// `bytes` is not null and `len` bytes at it are readable and valid UTF-8. They are a string's
-/// bytes, which always are (ADR 0014), so only a debug build checks them (ADR 0016), here:
-/// once per `words()` or `s.words().len()`, where a check in `sisu_word_next` would rescan
-/// the string for every word.
+/// `bytes` is not null and `len` bytes at it are readable and valid UTF-8. String bytes always
+/// hold valid UTF-8 (ADR 0014), so only debug builds check them (ADR 0016). The check runs here
+/// for `s.words().len()` and in `sisu_words_scan` for `words()`. A check in `sisu_word_next`
+/// would rescan the string for every word.
 #[expect(
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
@@ -420,7 +420,8 @@ pub unsafe extern "C" fn sisu_words_count(bytes: *const u8, len: usize) -> usize
 ///
 /// `bytes` is not null and `len` bytes at it are readable and valid UTF-8, as a string's bytes
 /// always are (ADR 0014); only a debug build checks them (ADR 0016). When `cap > 0`, `out` is
-/// writable for `2 * cap` `usize` values.
+/// non-null, aligned as `usize`, writable for `2 * cap` `usize` values (within `isize::MAX`
+/// bytes), and does not overlap `bytes`.
 #[expect(
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
@@ -759,8 +760,8 @@ mod tests {
     }
 
     /// Every scalar value splits words exactly when `char::is_whitespace` holds for it, which
-    /// `split_whitespace` uses: the ASCII fast path and the decoding path agree with the
-    /// standard library. Each value sits between two words, then in a run of itself.
+    /// `split_whitespace` uses: the ASCII and non-ASCII paths of the byte-class table agree with
+    /// the standard library. Each value sits between two words, then in a run of itself.
     #[test]
     #[cfg_attr(
         miri,
