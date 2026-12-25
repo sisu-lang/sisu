@@ -402,13 +402,17 @@ user's call and not a line of the prelude. The helpers that call a written
 one helper serves every caller of its type. A `Math` node becomes an LLVM
 intrinsic, except `hypot`, which calls `hypot` from `libm`.
 
-`codegen/abi.rs` declares every runtime function from one table, `RUNTIME`,
-of names, types and attributes. A unit test reads the runtime's source and
-fails when an export has no row, or a row's types differ from its signature.
-`sisu_alloc` and `sisu_free` carry LLVM's allocator attributes as a pair. At
-`-O2` LLVM may delete an allocation and its free, including when it can compute
-every value the program reads without the heap block, such as an array's length
-or an element of a fill. The largest allocation the size checks allow
+`codegen/abi.rs` declares every runtime function from two tables: `RUNTIME`
+for `crates/runtime`, and `ALLOCATOR_RUNTIME` for the fast allocator symbols in
+both allocator archives. Unit tests read all three crates and fail when an
+export has no row or a row's types differ from its signature. Without
+`--rc-checks`, blocks aligned to at most 8 bytes call `sisu_alloc_small` (for
+constant sizes up to 128 pointer words), `sisu_alloc_fast`, and
+`sisu_free_fast`. With `--rc-checks` or higher alignment, codegen calls
+`sisu_alloc` and `sisu_free`. Both families carry LLVM's allocator attributes
+as matched pairs. At `-O2`, LLVM may delete an allocation and its free when it
+can compute every read without the heap block. For example, it can fold an
+array's length or an element of a fill. The largest allocation the size checks allow
 (about 2^63 bytes) aborts with exit code 134 when its allocator call remains;
 at `-O0` every such allocation aborts. On Linux, a smaller request that the
 machine cannot back can succeed in a default build, because mimalloc maps
@@ -616,7 +620,11 @@ lines, to panic and to allocate and free objects, arrays and strings:
 `sisu_print_int`, `sisu_print_f64`, `sisu_print_bool`, `sisu_eprint_int`,
 `sisu_eprint_f64`, `sisu_eprint_bool`,
 `sisu_flush_stdout`, `sisu_panic`, `sisu_panic_message`, `sisu_panic_bounds`,
-`sisu_alloc`, `sisu_realloc` and `sisu_free`. Text lives in `text.rs`:
+`sisu_alloc`, `sisu_realloc` and `sisu_free`. Each allocator archive also
+exports `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast` for the
+default fast path: `sisu-runtime-mimalloc` forwards them to `mi_malloc_small`,
+`mi_malloc`, and `mi_free`, and `sisu-runtime-system` forwards them to `malloc`
+and `free`. Text lives in `text.rs`:
 `sisu_print_char`, `sisu_print_str`, `sisu_eprint_char`, `sisu_eprint_str` and
 `sisu_str_compare`. Interpolation calls `sisu_write_int`, `sisu_write_bool`,
 `sisu_write_char` and `sisu_write_str` (`float.rs` adds `sisu_write_f64` for an

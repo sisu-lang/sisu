@@ -148,3 +148,28 @@ allocator) run first. They are system builds, so ASan still finds a double free 
 case fails with ASan's report. The `-O2` build that runs once under Valgrind is a system build
 too. The `--rc-checks` runs on Linux are ASan builds now, so they are system builds. On macOS,
 every run still uses mimalloc and does not check for a double free.
+
+## Amendment, 2026-12-25: allocator-neutral fast allocation and free
+
+The original decision left every allocation and free going through `sisu_alloc` and `sisu_free`
+via `std::alloc`. That path builds a Rust `Layout`, checks alignment, reads the runtime block
+counter, and calls `mi_malloc_aligned` on every object.
+
+Without `--rc-checks`, codegen now routes blocks with alignment at most 8 through three
+allocator-neutral runtime symbols:
+
+- `sisu_alloc_small(size)` for constant sizes from 1 up to `128 * sizeof(usize)` bytes.
+- `sisu_alloc_fast(size)` for larger or dynamic sizes.
+- `sisu_free_fast(ptr)` to free a block without passing `(size, align)`.
+
+Each runtime archive exports all three symbols:
+
+- `sisu-runtime-mimalloc` forwards them to `mi_malloc_small`, `mi_malloc`, and `mi_free`.
+- `sisu-runtime-system` forwards them to libc `malloc` and `free`.
+
+If the allocator returns null, both archives branch to a cold `sisu_runtime::alloc_oom` helper.
+That helper reports out-of-memory through `std::alloc::handle_alloc_error` as `sisu_alloc` does.
+Because `sisu_free_fast` drops `(size, align)`, string, array, and pending drops skip loading the
+block capacity before freeing. Codegen stays allocator-agnostic, and `--allocator` stays a
+link-time switch. Under `--rc-checks`, codegen keeps calling `sisu_alloc` and `sisu_free` so
+live-block tracking stays active.
