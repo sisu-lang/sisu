@@ -1116,22 +1116,24 @@ impl Normalizer<'_> {
         }
         #[cfg(test)]
         NORMALIZED.set(NORMALIZED.get() + 1);
-        let done = match ty.kind() {
-            TypeKind::Array(element) => Type::array(self.walk(element)?),
-            TypeKind::Optional(payload) => Type::optional(self.walk(payload)?),
-            TypeKind::Class(id, args) => Type::intern(TypeKind::Class(id, self.all(args)?)),
-            TypeKind::Struct(id, args) => Type::intern(TypeKind::Struct(id, self.all(args)?)),
-            TypeKind::Enum(id, args) => Type::intern(TypeKind::Enum(id, self.all(args)?)),
-            TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, self.all(args)?)),
-            TypeKind::Assoc(base, interface, args, k) => {
-                match (self.assoc(base, interface, args, k), self.failed) {
-                    (Some(done), _) => done,
-                    (None, Some(failed)) if !ty.holds_hole() => failed,
-                    (None, _) => return None,
+        let done = ensure_stack(|| -> Option<Type> {
+            Some(match ty.kind() {
+                TypeKind::Array(element) => Type::array(self.walk(element)?),
+                TypeKind::Optional(payload) => Type::optional(self.walk(payload)?),
+                TypeKind::Class(id, args) => Type::intern(TypeKind::Class(id, self.all(args)?)),
+                TypeKind::Struct(id, args) => Type::intern(TypeKind::Struct(id, self.all(args)?)),
+                TypeKind::Enum(id, args) => Type::intern(TypeKind::Enum(id, self.all(args)?)),
+                TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, self.all(args)?)),
+                TypeKind::Assoc(base, interface, args, k) => {
+                    match (self.assoc(base, interface, args, k), self.failed) {
+                        (Some(done), _) => done,
+                        (None, Some(failed)) if !ty.holds_hole() => failed,
+                        (None, _) => return None,
+                    }
                 }
-            }
-            _ => unreachable!("only a kind with a child can hold an associated type"),
-        };
+                _ => unreachable!("only a kind with a child can hold an associated type"),
+            })
+        })?;
         self.memo.insert(ty, done);
         Some(done)
     }
@@ -1276,7 +1278,7 @@ pub(crate) fn bind(target: Type, params: usize, ty: Type) -> Option<TypeArgs> {
 
 /// Records in `slots` what each parameter of `pattern` stands for in `ty`.
 fn matches(pattern: Type, ty: Type, slots: &mut [Option<Type>]) -> Option<()> {
-    match (pattern.kind(), ty.kind()) {
+    ensure_stack(|| match (pattern.kind(), ty.kind()) {
         (TypeKind::Param(_, i), _) => {
             let slot = &mut slots[i as usize];
             if let Some(bound) = *slot {
@@ -1310,7 +1312,7 @@ fn matches(pattern: Type, ty: Type, slots: &mut [Option<Type>]) -> Option<()> {
             | TypeKind::Any(..),
             _,
         ) => (pattern == ty).then_some(()),
-    }
+    })
 }
 
 fn matches_all(patterns: TypeArgs, types: TypeArgs, slots: &mut [Option<Type>]) -> Option<()> {
@@ -1463,40 +1465,46 @@ impl Unifier {
     fn resolve(&mut self, ty: Type) -> Option<Type> {
         #[cfg(test)]
         RESOLVE_STEPS.set(RESOLVE_STEPS.get() + 1);
-        Some(match ty.kind() {
-            TypeKind::Param(_, i) => {
-                let Some(&Some(next)) = self.stood.get(i as usize) else {
-                    return Some(ty);
-                };
-                match self.memo[i as usize] {
-                    Memo::Done(done) => return Some(done),
-                    Memo::Doing => return None,
-                    Memo::Unknown => {}
+        ensure_stack(|| -> Option<Type> {
+            Some(match ty.kind() {
+                TypeKind::Param(_, i) => {
+                    let Some(&Some(next)) = self.stood.get(i as usize) else {
+                        return Some(ty);
+                    };
+                    match self.memo[i as usize] {
+                        Memo::Done(done) => return Some(done),
+                        Memo::Doing => return None,
+                        Memo::Unknown => {}
+                    }
+                    self.memo[i as usize] = Memo::Doing;
+                    let done = self.resolve(next)?;
+                    self.memo[i as usize] = Memo::Done(done);
+                    done
                 }
-                self.memo[i as usize] = Memo::Doing;
-                let done = self.resolve(next)?;
-                self.memo[i as usize] = Memo::Done(done);
-                done
-            }
-            TypeKind::Array(element) => Type::array(self.resolve(element)?),
-            TypeKind::Optional(payload) => Type::optional(self.resolve(payload)?),
-            TypeKind::Class(id, args) => Type::intern(TypeKind::Class(id, self.resolve_all(args)?)),
-            TypeKind::Struct(id, args) => {
-                Type::intern(TypeKind::Struct(id, self.resolve_all(args)?))
-            }
-            TypeKind::Enum(id, args) => Type::intern(TypeKind::Enum(id, self.resolve_all(args)?)),
-            TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, self.resolve_all(args)?)),
-            // An associated type is opaque here, as it is to `unify`.
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
-            | TypeKind::Bool
-            | TypeKind::Char
-            | TypeKind::String
-            | TypeKind::Unit
-            | TypeKind::Never
-            | TypeKind::Infer(_)
-            | TypeKind::Assoc(..) => ty,
+                TypeKind::Array(element) => Type::array(self.resolve(element)?),
+                TypeKind::Optional(payload) => Type::optional(self.resolve(payload)?),
+                TypeKind::Class(id, args) => {
+                    Type::intern(TypeKind::Class(id, self.resolve_all(args)?))
+                }
+                TypeKind::Struct(id, args) => {
+                    Type::intern(TypeKind::Struct(id, self.resolve_all(args)?))
+                }
+                TypeKind::Enum(id, args) => {
+                    Type::intern(TypeKind::Enum(id, self.resolve_all(args)?))
+                }
+                TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, self.resolve_all(args)?)),
+                // An associated type is opaque here, as it is to `unify`.
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Infer(_)
+                | TypeKind::Assoc(..) => ty,
+            })
         })
     }
 
@@ -1518,7 +1526,7 @@ impl Unifier {
         if left == right {
             return true;
         }
-        match (left.kind(), right.kind()) {
+        ensure_stack(|| match (left.kind(), right.kind()) {
             // The later parameter stands for the earlier, so the first side's names stay.
             (TypeKind::Param(_, i), TypeKind::Param(_, j)) => {
                 match i.cmp(&j) {
@@ -1567,7 +1575,7 @@ impl Unifier {
                 | TypeKind::Any(..),
                 _,
             ) => false,
-        }
+        })
     }
 
     fn unify_all(&mut self, left: TypeArgs, right: TypeArgs) -> bool {
@@ -3342,5 +3350,121 @@ mod tests {
             ),
             Some(y)
         );
+    }
+
+    fn deep_layers(mut ty: Type, levels: usize) -> Type {
+        for i in 0..levels {
+            ty = match i % 3 {
+                0 => Type::optional(ty),
+                1 => Type::array(ty),
+                _ => boxed(ty),
+            };
+        }
+        ty
+    }
+
+    #[test]
+    fn normalize_should_follow_a_deep_type_on_a_small_stack() {
+        const STACK: usize = 64 * 1024;
+        // Without `ensure_stack` in `Normalizer::walk`, 231 levels abort on this stack and 230
+        // pass. 2,500 levels give about 10.8 times the abort depth.
+        let levels = 2_500;
+        let mut all = Conformances::default();
+        all.add(
+            InterfaceId(0),
+            Conformance {
+                type_params: 0,
+                target: class(CIRCLE, &[]),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(Type::I64)],
+                bounds: Vec::new(),
+            },
+        );
+        let assoc = Type::intern(TypeKind::Assoc(
+            class(CIRCLE, &[]),
+            InterfaceId(0),
+            TypeArgs::NONE,
+            0,
+        ));
+        let ty = deep_layers(assoc, levels);
+        let want = deep_layers(Type::I64, levels);
+        let got = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(move || normalize(&all, ty))
+            .expect("the thread should start")
+            .join()
+            .expect("the walk should not panic");
+        assert_eq!(got, Some(want));
+    }
+
+    #[test]
+    fn normalize_assoc_chain_should_follow_a_deep_type_on_a_small_stack() {
+        const STACK: usize = 64 * 1024;
+        // Without `ensure_stack` in `Normalizer::walk`, 324 nested `Assoc` levels abort and 323
+        // pass. 3,500 levels give about 10.8 times the abort depth.
+        let levels = 3_500;
+        let mut ty = param(0);
+        for _ in 0..levels {
+            ty = Type::intern(TypeKind::Assoc(ty, InterfaceId(0), TypeArgs::NONE, 0));
+        }
+        let got = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(move || normalize(&Conformances::default(), ty))
+            .expect("the thread should start")
+            .join()
+            .expect("the walk should not panic");
+        assert_eq!(got, Some(ty));
+    }
+
+    #[test]
+    fn bind_should_follow_a_deep_type_on_a_small_stack() {
+        const STACK: usize = 64 * 1024;
+        // Without `ensure_stack` in `matches`, 2,196 levels abort on this stack and 2,195 pass.
+        // 25,000 levels give about 11.4 times the abort depth.
+        let levels = 25_000;
+        let pattern = deep_layers(param(0), levels);
+        let ty = deep_layers(Type::I64, levels);
+        let got = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(move || bind(pattern, 1, ty))
+            .expect("the thread should start")
+            .join()
+            .expect("the walk should not panic");
+        assert_eq!(got, Some(TypeArgs::intern(&[Type::I64])));
+    }
+
+    #[test]
+    fn overlap_unify_should_follow_a_deep_type_on_a_small_stack() {
+        const STACK: usize = 64 * 1024;
+        // Without `ensure_stack` in `Unifier::unify`, 2,736 levels abort on this stack and 2,735
+        // pass. 30,000 levels give about 11.0 times the abort depth.
+        let levels = 30_000;
+        let left = deep_layers(Type::I64, levels);
+        let right = deep_layers(Type::STRING, levels);
+        let got = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(move || overlap(&[left], 0, &[right], 0))
+            .expect("the thread should start")
+            .join()
+            .expect("the walk should not panic");
+        assert_eq!(got, None);
+    }
+
+    #[test]
+    fn overlap_resolve_should_follow_a_deep_type_on_a_small_stack() {
+        const STACK: usize = 64 * 1024;
+        // Without `ensure_stack` in `Unifier::resolve`, 377 levels abort on this stack and 376
+        // pass. 4,000 levels give about 10.6 times the abort depth.
+        let levels = 4_000;
+        let deep_p0 = deep_layers(param(0), levels);
+        let want = deep_layers(Type::I64, levels);
+        let got = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(move || overlap(&[param(0), Type::I64], 1, &[deep_p0, param(0)], 1))
+            .expect("the thread should start")
+            .join()
+            .expect("the walk should not panic");
+        assert_eq!(got, Some(vec![want, Type::I64]));
     }
 }
