@@ -13330,82 +13330,229 @@ mod tests {
     }
 
     #[test]
-    fn attribute_forms_and_edge_cases_should_parse_or_recover() {
-        let ok_rows = [
+    fn attribute_argument_forms_should_parse() {
+        let rows = [
             (
+                "unlabelled argument",
                 "@deprecated(\"x\")\nfn _f() {}",
                 "(@ (deprecated \"x\") (fn _f () unit (block)))",
             ),
             (
+                "word value",
                 "@inline(always)\nfn _f() {}",
                 "(@ (inline always) (fn _f () unit (block)))",
             ),
             (
+                "space before parens and trailing comma",
                 "@deprecated (reason: \"x\",)\nfn _f() {}",
                 "(@ (deprecated (reason \"x\")) (fn _f () unit (block)))",
             ),
-            ("@inline\n", ""),
-            ("@inline", ""),
-            (
-                "struct _S {\n    a: i64\n    @inline\n}",
-                "(struct _S (a i64))",
-            ),
-            ("struct _S { a: i64; @inline }", "(struct _S (a i64))"),
         ];
-        for (src, want) in ok_rows {
+        for (row, src, want) in rows {
             let parsed = parsed(src);
             assert!(
                 parsed.diagnostics.is_empty() && parsed.checkable,
-                "{src}: {:?}",
+                "row `{row}`: {:?}",
                 parsed.diagnostics
             );
-            assert_eq!(parsed.program.to_string(), want, "{src}");
+            assert_eq!(parsed.program.to_string(), want, "row `{row}`");
         }
+    }
 
-        let err_rows = [
-            ("@\nfn _f() {}", vec![(Code::Expected, (1, 2))]),
-            ("@;", vec![(Code::Expected, (1, 2))]),
-            ("@", vec![(Code::Expected, (1, 2))]),
-            ("@ inline\nfn _f() {}", vec![(Code::Expected, (1, 3))]),
-            ("@1\nfn _f() {}", vec![(Code::Expected, (1, 2))]),
-            ("@a. b\nfn _f() {}", vec![(Code::Expected, (1, 5))]),
-            ("@a .b\nfn _f() {}", vec![(Code::Expected, (1, 4))]),
-            ("@a.1\nfn _f() {}", vec![(Code::Expected, (1, 4))]),
-            ("@inline()\nfn _f() {}", vec![(Code::Expected, (1, 9))]),
-            ("@inline 1", vec![(Code::Expected, (1, 9))]),
-            ("@inline +\nfn _f() {}", vec![(Code::Expected, (1, 9))]),
+    #[test]
+    fn trailing_attribute_list_should_end_cleanly() {
+        let rows = [
+            ("at EOF after newline", "@inline\n", ""),
+            ("at EOF without newline", "@inline", ""),
+            ("reserved word at EOF without newline", "@test", ""),
             (
-                "@x(n: 9223372036854775808)\nfn _f() {}",
-                vec![(Code::IntegerTooLarge, (1, 7))],
+                "before closing brace on next line",
+                "struct _S {\n    a: i64\n    @inline\n}",
+                "(struct _S (a i64))",
             ),
             (
-                "@deprecated(reason: -1)\nfn _f() {}",
-                vec![(Code::Expected, (1, 21))],
-            ),
-            (
-                "@deprecated(reason: \"x\" y: 1)\nfn _f() {}",
-                vec![(Code::Expected, (1, 25))],
-            ),
-            (
-                "@inline true (a\nb)\nfn _f() {}",
-                vec![(Code::Expected, (1, 9))],
-            ),
-            (
-                "struct _S { a: i64; @inline 1 }",
-                vec![(Code::Expected, (1, 29))],
-            ),
-            (
-                "@deprecated(reason: \"x",
-                vec![(Code::LiteralNotClosed, (1, 21))],
+                "before closing brace on same line",
+                "struct _S { a: i64; @inline }",
+                "(struct _S (a i64))",
             ),
         ];
-        for (src, want) in err_rows {
+        for (row, src, want) in rows {
+            let parsed = parsed(src);
+            assert_eq!(parsed.program.to_string(), want, "row `{row}`");
+        }
+        // Directly checks that `@test` at EOF without a `Newline` token is kept as an attribute.
+        parser_at("@test", 0, |p| {
+            let attrs = p.attributes();
+            assert_eq!(attrs.len(), 1, "row `reserved word at EOF`");
+            assert!(
+                p.attribute_errors.is_empty(),
+                "row `reserved word at EOF`: {:?}",
+                p.attribute_errors
+            );
+        });
+    }
+
+    #[test]
+    fn missing_attribute_name_should_report_at_the_gap() {
+        let rows = [
+            (
+                "lone @ before newline",
+                "@\nfn _f() {}",
+                vec![(Code::Expected, (1, 2))],
+            ),
+            ("lone @ before ;", "@;", vec![(Code::Expected, (1, 2))]),
+            ("lone @ at EOF", "@", vec![(Code::Expected, (1, 2))]),
+            (
+                "space after @",
+                "@ inline\nfn _f() {}",
+                vec![(Code::Expected, (1, 3))],
+            ),
+            (
+                "non-word after @",
+                "@1\nfn _f() {}",
+                vec![(Code::Expected, (1, 2))],
+            ),
+            (
+                "trailing dot before newline",
+                "@a.\nfn _f() {}\nfn main() {}",
+                vec![(Code::Expected, (1, 4))],
+            ),
+            ("trailing dot at EOF", "@a.", vec![(Code::Expected, (1, 4))]),
+            (
+                "space after dot",
+                "@a. b\nfn _f() {}",
+                vec![(Code::Expected, (1, 5))],
+            ),
+            (
+                "space before dot",
+                "@a .b\nfn _f() {}",
+                vec![(Code::Expected, (1, 4))],
+            ),
+            (
+                "non-word after dot",
+                "@a.1\nfn _f() {}",
+                vec![(Code::Expected, (1, 4))],
+            ),
+        ];
+        for (row, src, want) in rows {
             let found: Vec<_> = parsed(src)
                 .diagnostics
                 .iter()
                 .map(|d| (d.code(), line_col(src, d.span().start())))
                 .collect();
-            assert_eq!(found, want, "{src}");
+            assert_eq!(found, want, "row `{row}`");
         }
+        let trailing = parsed("@a.\nfn _f() {}\nfn main() {}");
+        assert_eq!(
+            trailing.program.to_string(),
+            "(fn _f () unit (block))\n(fn main () unit (block))",
+            "row `trailing dot keeps following declarations`"
+        );
+    }
+
+    #[test]
+    fn malformed_attribute_arguments_should_recover_to_the_declaration() {
+        let rows = [
+            (
+                "empty parens",
+                "@inline()\nfn _f() {}",
+                vec![(Code::Expected, (1, 9))],
+            ),
+            (
+                "integer too large",
+                "@x(n: 9223372036854775808)\nfn _f() {}",
+                vec![(Code::IntegerTooLarge, (1, 7))],
+            ),
+            (
+                "non-literal value",
+                "@deprecated(reason: -1)\nfn _f() {}",
+                vec![(Code::Expected, (1, 21))],
+            ),
+            (
+                "missing comma",
+                "@deprecated(reason: \"x\" y: 1)\nfn _f() {}",
+                vec![(Code::Expected, (1, 25))],
+            ),
+        ];
+        for (row, src, want) in rows {
+            let parsed = parsed(src);
+            let found: Vec<_> = parsed
+                .diagnostics
+                .iter()
+                .map(|d| (d.code(), line_col(src, d.span().start())))
+                .collect();
+            assert_eq!(found, want, "row `{row}`");
+            assert_eq!(
+                parsed.program.to_string(),
+                "(fn _f () unit (block))",
+                "row `{row}`"
+            );
+        }
+    }
+
+    #[test]
+    fn stray_tokens_after_an_attribute_should_skip_the_rest_of_the_line() {
+        let rows = [
+            ("at EOF", "@inline 1", vec![(Code::Expected, (1, 9))]),
+            (
+                "with multi-line bracket pair",
+                "@inline true (a\nb)\nfn _f() {}",
+                vec![(Code::Expected, (1, 9))],
+            ),
+            (
+                "before closing brace",
+                "struct _S { a: i64; @inline 1 }",
+                vec![(Code::Expected, (1, 29))],
+            ),
+            (
+                "before line break without Newline token",
+                "@inline +\nfn _f() {}",
+                vec![(Code::Expected, (1, 9))],
+            ),
+        ];
+        for (row, src, want) in rows {
+            let found: Vec<_> = parsed(src)
+                .diagnostics
+                .iter()
+                .map(|d| (d.code(), line_col(src, d.span().start())))
+                .collect();
+            assert_eq!(found, want, "row `{row}`");
+        }
+    }
+
+    #[test]
+    fn lexer_error_inside_an_attribute_should_suppress_its_parser_error() {
+        let src = "@deprecated(reason: \"x";
+        let found: Vec<_> = parsed(src)
+            .diagnostics
+            .iter()
+            .map(|d| (d.code(), line_col(src, d.span().start())))
+            .collect();
+        assert_eq!(
+            found,
+            vec![(Code::LiteralNotClosed, (1, 21))],
+            "row `unclosed string inside attribute args`"
+        );
+    }
+
+    #[test]
+    fn attribute_after_an_incomplete_const_should_start_the_next_item() {
+        let src = "const _A = 1 +\n@inline\nfn _b() { let _x: i64 = \"s\" }\nfn main() {}";
+        let parsed = parsed(src);
+        let found: Vec<_> = parsed
+            .diagnostics
+            .iter()
+            .map(|d| (d.code(), line_col(src, d.span().start())))
+            .collect();
+        assert_eq!(
+            found,
+            vec![(Code::Expected, (2, 1))],
+            "row `incomplete const`"
+        );
+        assert_eq!(
+            parsed.program.to_string(),
+            "(@ inline (fn _b () unit (block (let _x i64 \"s\"))))\n(fn main () unit (block))",
+            "row `incomplete const keeps attribute on _b`"
+        );
     }
 }
