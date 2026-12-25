@@ -313,9 +313,10 @@ caller is inlined, and a call to a callee that LLVM infers as `memory(none)`
 or `readonly` can then be merged with an identical call at the call site. So
 mark calls to callees that write memory, as every current marker does. The
 old external-linkage check measured the standalone caller the same way.
-Interprocedural constant propagation also runs on internal functions, so a
+Interprocedural constant propagation also runs on internal functions. A
 callee that keeps its calls recurses to a depth that the call sites do not
-fix; see `handover.sisu`.
+fix. See `handover.sisu`. An `o2-calls` marker cannot name an `@inline`
+function. `keep_functions` skips it, and it is inlined away.
 
 A call through an `any` table has no symbol to name, so `o2-calls` cannot
 count it. A second marker, `// o2-indirect-calls: <function> <count>`, counts
@@ -1709,7 +1710,7 @@ These flags run the pipeline up to one stage and stop there.
 | `sisu build --emit ast file.sisu` | The parser's syntax tree |
 | `sisu build --emit tir file.sisu` | The checker's typed tree, `tir`, after `mono` has copied each generic function, class and enum once per list of type arguments, such as `first<i64>`; it also shows each prelude function that the program reaches, such as `[i64].sum`. Its first line, `// mono: fast path` or `// mono: instantiated`, says which path `mono` took |
 | `sisu build --emit mir file.sisu` | The mid-level IR, `mir`, after parameter inference, the reuse pass, the ownership pass, the hoist, elaboration and pair removal: every copy, move and release is a statement, a borrowed parameter is marked `borrow`, a slice that reads its base in place prints no `move`, a `match` arm that takes its scrutinee apart prints `take_apart` and `free`, and a construction that builds into a freed box prints `into [..]`; it also shows each prelude function that the program reaches |
-| `sisu build --emit ir file.sisu` | The LLVM IR, before and after `mem2reg` |
+| `sisu build --emit ir file.sisu` | The LLVM IR, before and after `always-inline,mem2reg` (`always-inline,function(mem2reg),asan` with `--sanitize address`) |
 | `sisu build -O2 --emit ir file.sisu` | The LLVM IR, before and after LLVM's `default<O2>` pipeline |
 | `sisu build -O3 --emit ir file.sisu` | The same, with the `default<O3>` pipeline |
 | `sisu build --emit ir-raw file.sisu` | The LLVM IR before any pass, as one module that LLVM's `opt` reads |

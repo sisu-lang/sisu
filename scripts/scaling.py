@@ -126,7 +126,7 @@ DEFAULT_OUT = "target/scaling"
 ROOT = Path(__file__).resolve().parent.parent
 
 
-# The width of a number in a name. The largest size of any shape is 8 * 250 = 2000.
+# The width of a number in a name. The largest size of any shape is 8 * 300 = 2400.
 # So each name has the same length at each size. Then the text of a program grows with the
 # number of copies.
 WIDTH = 4
@@ -815,6 +815,27 @@ def optional_wrap_chain(k: int) -> str:
     )
 
 
+def inline_chain(k: int) -> str:
+    """Return a chain of `k` `@inline` functions written callees first, each with a loop."""
+    parts = [f"@inline\nfn f{tag(0)}(x: i64) -> i64 {{\n    x + 1\n}}\n"]
+    for i in range(1, k + 1):
+        prev = f"f{tag(i - 1)}"
+        parts.append(
+            f"@inline\nfn f{tag(i)}(x: i64) -> i64 {{\n"
+            f"    let mut acc = x\n"
+            f"    let mut i = 0\n"
+            f"    while i < 1 {{\n"
+            f"        acc += {prev}(acc)\n"
+            f"        i += 1\n"
+            f"    }}\n"
+            f"    acc\n"
+            f"}}\n"
+        )
+    last = f"f{tag(k)}"
+    parts.append(f"fn main() {{\n    print({last}(0))\n}}\n")
+    return "\n".join(parts)
+
+
 # The name of a shape, its `n` and the program at a size. The sizes are 0, n, 2n, 4n and 8n.
 SHAPES = {
     "functions": (250, functions),
@@ -878,6 +899,9 @@ SHAPES = {
     "local array chain": (24, local_array_chain),
     "open lets then closes": (250, open_lets_then_closes),
     "string fills": (50, string_fills),
+    # n = 300: each level adds 8 allocas and 7 blocks. The inlined `main` passes `MEM2REG_LIMIT`
+    # from depth 299. Every non-zero size runs the second `-O0` step.
+    "inline chain": (300, inline_chain),
 }
 
 

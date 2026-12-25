@@ -122,6 +122,8 @@ pub(crate) struct Function {
     /// of its body is a clobber (see `Statement::clobbers`), a call of a quiet function aside.
     /// Only a prelude function is quiet; `params::quiet` decides it.
     pub(crate) quiet: bool,
+    /// How an attribute asks codegen to inline the function.
+    pub(crate) inlining: tir::Inlining,
     /// The parameters, then `tir`'s locals with `tir`'s ids, then the temporaries.
     pub(crate) locals: Vec<Local>,
     /// `blocks[0]` is the entry.

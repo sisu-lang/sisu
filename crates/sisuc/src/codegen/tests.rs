@@ -1572,7 +1572,9 @@ fn inline_chain_over_the_limit_should_skip_mem2reg_at_o0() {
     let ir = module.print_to_string().to_string();
     let body = function_body(&ir, "@sisu.main(");
     assert!(
-        !body.contains("call ") || !body.contains("@sisu.h"),
+        !body
+            .lines()
+            .any(|line| line.contains("call ") && line.contains("@sisu.h")),
         "`sisu.main` should hold no call of an `h` function:\n{body}"
     );
 }
@@ -2221,7 +2223,7 @@ fn niche_should_run_out_past_its_storage() {
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let machine = target_machine(OptLevel::O0).expect("the host is a target");
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, &src);
+    let analyses = Analyses::new(&program, &mir, &src);
     let unit = Unit::whole(mir.functions.len());
     let mut codegen = Codegen::new(
         &context,
@@ -3813,7 +3815,7 @@ fn binary_should_take_and_and_or_as_the_eager_operations_of_two_computed_bools()
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let machine = target_machine(OptLevel::O0).expect("the host is a target");
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, src);
+    let analyses = Analyses::new(&program, &mir, src);
     let unit = Unit::whole(mir.functions.len());
     let codegen = Codegen::new(
         &context,
@@ -5993,7 +5995,7 @@ fn with_codegen(src: &str, check: impl FnOnce(&Codegen<'_, '_>)) {
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let machine = target_machine(OptLevel::O0).expect("the host is a target");
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, src);
+    let analyses = Analyses::new(&program, &mir, src);
     let unit = Unit::whole(mir.functions.len());
     let codegen = Codegen::new(
         &context,
@@ -6812,7 +6814,7 @@ fn convention_should_give_one_type_per_part() {
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let machine = target_machine(OptLevel::O0).expect("the host is a target");
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, src);
+    let analyses = Analyses::new(&program, &mir, src);
     let unit = Unit::whole(mir.functions.len());
     let mut codegen = Codegen::new(
         &context,
@@ -7415,7 +7417,7 @@ fn compiled_units_at<'ctx>(
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let mir = mir::build(&program);
     let machine = target_machine(level).expect("the host is a target");
-    let analyses = Analyses::new(&program, src);
+    let analyses = Analyses::new(&program, &mir, src);
     units::split(&mir, &program, Some(count), level)
         .iter()
         .map(|unit| {
@@ -9092,7 +9094,7 @@ fn fast_alloc_should_fall_back_for_zero_size_or_high_alignment() {
     let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, "fn main() {}");
+    let analyses = Analyses::new(&program, &mir, "fn main() {}");
     let unit = Unit::whole(mir.functions.len());
     let machine = target_machine(OptLevel::O0).expect("host target");
     let codegen = Codegen::new(

@@ -322,13 +322,6 @@ struct Signature {
     /// checker takes the block: its target and bounds are the owner's.
     extension: Option<usize>,
     /// What the checker extracted from the function's or method's attributes.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Task 5 reads inlining and Task 6 reads deprecated"
-        )
-    )]
     facts: Facts,
 }
 
@@ -3146,6 +3139,7 @@ impl Checker<'_> {
         let (name, param_types, ret) = (sig.name.clone(), sig.params.clone(), sig.ret);
         let anys = sig.anys.clone();
         let (conformance, prelude) = (sig.conformance, sig.span.in_prelude());
+        let inlining = sig.facts.inlining;
         // The parameters of a method's owner: its class's, or its `extend` block's.
         let owner_params = sig.type_params.len() - sig.own;
         let ret_shown = sig.ret_shown.clone();
@@ -3328,6 +3322,7 @@ impl Checker<'_> {
             type_params,
             owner_params,
             prelude,
+            inlining,
             params,
             ret: ret?,
             locals: state.locals,

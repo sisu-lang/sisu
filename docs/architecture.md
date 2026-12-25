@@ -565,8 +565,12 @@ that the caller gives as the last argument (`codegen/abi.rs`).
 **LLVM 23**. When `sisu` builds an executable, the LLVM context of each
 unit discards the names of values, such as `%call`. Only the IR text shows
 them, so `--emit ir` and `--emit ir-raw` keep them. A debug build of `sisu` verifies the module first; a release
-build does not. Runs the `mem2reg` pass, which turns stack slots into registers,
-or with `-O2` or `-O3` the `default<O2>` or `default<O3>` pipeline. Then it
+build does not. Runs `always-inline,mem2reg` (`always-inline,function(mem2reg),asan`
+with `--sanitize address`). That pipeline inlines `@inline` functions and turns
+stack slots into registers. With `-O2` or `-O3`, it runs `default<O2>` or
+`default<O3>`. At `-O0`, after the first size check, it checks for any remaining
+`alwaysinline` definition. If it finds one, it runs `always-inline` alone, runs
+the size check again, and then runs the rest of the pipeline. Then it
 emits object code for the machine `sisu` runs on, x86-64 or ARM64. Four
 limits keep the build time linear in the size of a function. Without `-O`,
 codegen ends a block with a `br` after 256 statements. LLVM's fast instruction

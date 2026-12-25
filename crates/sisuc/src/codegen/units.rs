@@ -301,11 +301,8 @@ pub(crate) fn partition(
     }
     let unit_of_group = assign(&totals, count);
     let owner: Vec<usize> = group.iter().map(|&root| unit_of_group[root]).collect();
-    let copied = if level == OptLevel::O0 {
-        vec![Vec::new(); count]
-    } else {
-        copies(sizes, &callees, &owner, count)
-    };
+    let inlining: Vec<tir::Inlining> = mir.functions.iter().map(|f| f.inlining).collect();
+    let copied = copies(sizes, &inlining, &callees, &owner, count, level);
     let exported: Arc<[bool]> = exported(&owner, &copied, &callees, pinned, mir.main).into();
     copied
         .into_iter()
@@ -337,22 +334,72 @@ pub(crate) fn partition(
 thread_local! {
     /// How many callee edges `copies` has visited on this thread.
     static COPY_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// How many stack pops and callee edges `inline_order` has visited on this thread.
+    static INLINE_ORDER_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
-/// For each of the `count` units, the functions it copies (C6). A unit copies a small function
-/// (`sizes` at most `SMALL`) that it does not own. It copies the ones that its functions call.
-/// It also copies the ones that its copies call. `callees[f]` lists the functions that `f` calls,
-/// in the order of its calls, and may repeat one. `unit_of[f]` is the unit that owns `f`. The
-/// copies of a unit depend only on these, never on a hash map.
+/// The declaration order of the functions of `mir`: each function without `Inlining::Always` in
+/// id order, then the `Always` functions callers first. LLVM's `always-inline` pass walks the
+/// module in order. It copies a callee into its caller first. Declaring callers first avoids
+/// quadratic work on a chain written callees first. Cycles terminate because visited functions
+/// are skipped.
+pub(crate) fn inline_order(mir: &mir::Program) -> Vec<usize> {
+    let n = mir.functions.len();
+    let is_always = |id: usize| mir.functions[id].inlining == tir::Inlining::Always;
+    let mut order: Vec<usize> = (0..n).filter(|&id| !is_always(id)).collect();
+    if order.len() == n {
+        return order;
+    }
+    let mut visited = vec![false; n];
+    let mut post = Vec::with_capacity(n - order.len());
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    for start in 0..n {
+        if !is_always(start) || visited[start] {
+            continue;
+        }
+        stack.push((start, false));
+        while let Some((node, exiting)) = stack.pop() {
+            #[cfg(test)]
+            INLINE_ORDER_STEPS.set(INLINE_ORDER_STEPS.get() + 1);
+            if exiting {
+                post.push(node);
+                continue;
+            }
+            if visited[node] {
+                continue;
+            }
+            visited[node] = true;
+            stack.push((node, true));
+            for callee in mir.functions[node].callees() {
+                #[cfg(test)]
+                INLINE_ORDER_STEPS.set(INLINE_ORDER_STEPS.get() + 1);
+                if is_always(callee) && !visited[callee] {
+                    stack.push((callee, false));
+                }
+            }
+        }
+    }
+    order.extend(post.into_iter().rev());
+    order
+}
+
+/// For each of the `count` units, the functions it copies (C6). A unit copies a function that it
+/// does not own in two cases. It copies a function marked `@inline` at any level and of any size.
+/// Above `O0`, it also copies a function not marked `@noinline` whose size is at most `SMALL`. It
+/// copies the ones that its functions call, and the ones that its copies call. `callees[f]` lists
+/// the functions that `f` calls, in the order of its calls, and may repeat one. `unit_of[f]` is
+/// the unit that owns `f`. The copies of a unit depend only on these, never on a hash map.
 ///
 /// A function is marked when it is pushed on the unit's work list, so each is expanded at most
 /// once for each unit. One list of marks serves every unit and is cleared through the unit's own
-/// list. The work is O(units * (small functions + their edges)) plus every edge once.
+/// list. The work is O(units * (copied functions + their edges)) plus every edge once.
 pub(crate) fn copies(
     sizes: &[usize],
+    inlining: &[tir::Inlining],
     callees: &[Vec<usize>],
     unit_of: &[usize],
     count: usize,
+    level: OptLevel,
 ) -> Vec<Vec<usize>> {
     let mut owned = vec![Vec::new(); count];
     for (function, &unit) in unit_of.iter().enumerate() {
@@ -362,12 +409,16 @@ pub(crate) fn copies(
     (0..count)
         .map(|unit| {
             let mut list: Vec<usize> = Vec::new();
-            // Pushes the small callees of `source` that `unit` does not own and has not met.
+            // Pushes the eligible callees of `source` that `unit` does not own and has not met.
             let mut expand = |source: usize, list: &mut Vec<usize>| {
                 for &callee in &callees[source] {
                     #[cfg(test)]
                     COPY_STEPS.set(COPY_STEPS.get() + 1);
-                    if sizes[callee] <= SMALL && unit_of[callee] != unit && !marked[callee] {
+                    let copyable = inlining[callee] == tir::Inlining::Always
+                        || (level != OptLevel::O0
+                            && inlining[callee] != tir::Inlining::Never
+                            && sizes[callee] <= SMALL);
+                    if copyable && unit_of[callee] != unit && !marked[callee] {
                         marked[callee] = true;
                         list.push(callee);
                     }
@@ -1446,7 +1497,7 @@ fn main() {
 
     #[test]
     fn inline_order_should_take_linear_steps() {
-        assert_near_linear_at(200, |n| {
+        assert_near_linear_at(256, |n| {
             let callees: Vec<Vec<usize>> = (0..n)
                 .map(|f| if f + 1 < n { vec![f + 1] } else { vec![] })
                 .collect();
@@ -1456,7 +1507,7 @@ fn main() {
             assert_eq!(order.len(), n);
             INLINE_ORDER_STEPS.get()
         });
-        assert_near_linear_at(200, |n| {
+        assert_near_linear_at(256, |n| {
             let callees: Vec<Vec<usize>> = (0..n)
                 .map(|f| {
                     let next = (f / 2 + 1) * 2;
