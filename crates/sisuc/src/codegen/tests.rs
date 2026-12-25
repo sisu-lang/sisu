@@ -9057,8 +9057,8 @@ fn fast_alloc_should_fall_back_for_zero_size_or_high_alignment() {
     codegen.builder.build_return(None).expect("return");
     let probe_ir = f.print_to_string().to_string();
     assert!(
-        probe_ir.contains("call ptr @sisu_alloc_fast(i64 0)"),
-        "size 0 should not call sisu_alloc_small:\n{probe_ir}"
+        probe_ir.contains("call ptr @sisu_alloc(i64 0, i64 8)"),
+        "size 0 should fall back to sisu_alloc:\n{probe_ir}"
     );
     assert!(
         probe_ir.contains("call void @sisu_free_fast(ptr %z)"),

@@ -1484,17 +1484,17 @@ mod tests {
                 .output()
                 .expect("spawn child test")
         };
-        let valid = run("valid");
-        assert_eq!(valid.status.signal(), Some(6), "{:?}", valid.status);
-        let stderr = String::from_utf8_lossy(&valid.stderr);
-        assert_eq!(
-            stderr.lines().next(),
-            Some("memory allocation of 8 bytes failed"),
-            "{stderr}"
-        );
-        for case in ["zero", "invalid_align"] {
+        for (case, bytes) in [("valid", 8usize), ("zero", 0usize)] {
             let out = run(case);
             assert_eq!(out.status.signal(), Some(6), "{case}: {:?}", out.status);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(
+                stderr.lines().next(),
+                Some(format!("memory allocation of {bytes} bytes failed").as_str()),
+                "{case}: {stderr}"
+            );
         }
+        let invalid = run("invalid_align");
+        assert_eq!(invalid.status.signal(), Some(6), "{:?}", invalid.status);
     }
 }
