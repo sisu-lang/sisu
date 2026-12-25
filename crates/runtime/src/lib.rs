@@ -487,12 +487,25 @@ pub extern "C" fn sisu_alloc(size: usize, align: usize) -> *mut u8 {
     ptr
 }
 
-/// Frees an object that `sisu_alloc` returned. Generated code calls this when an object's
-/// reference count reaches zero.
+/// Aborts after a fast-path allocation returns null, reporting the failed size through Rust's
+/// allocation error handler, just as `sisu_alloc` does.
+#[cold]
+pub fn alloc_oom(size: usize, align: usize) -> ! {
+    let Ok(layout) = Layout::from_size_align(size, align) else {
+        std::process::abort()
+    };
+    if size == 0 {
+        std::process::abort()
+    }
+    handle_alloc_error(layout)
+}
+
+/// Frees an object that `sisu_alloc`, `sisu_alloc_small`, or `sisu_alloc_fast` returned.
+/// Generated code calls this when `--rc-checks` is on or alignment exceeds 8 bytes.
 ///
 /// # Safety
 ///
-/// - `ptr` came from `sisu_alloc(size, align)` with these `size` and `align`.
+/// - `ptr` came from an allocator in the linked runtime with these `size` and `align`.
 /// - `ptr` is not used after this call.
 #[expect(
     unsafe_code,
@@ -509,10 +522,10 @@ pub unsafe extern "C" fn sisu_free(ptr: *mut u8, size: usize, align: usize) {
     LIVE.store(LIVE.load(Relaxed).wrapping_sub(1), Relaxed);
 }
 
-/// Grows or shrinks an object that `sisu_alloc` or `sisu_realloc` returned to `new_size`
-/// bytes, keeping its first `min(old_size, new_size)` bytes. Generated code calls this to grow
-/// a string's block, and an array's block when `push` finds it full. The object stays one
-/// object, so the live count does not change.
+/// Grows or shrinks an object that `sisu_alloc`, `sisu_alloc_small`, `sisu_alloc_fast`, or
+/// `sisu_realloc` returned to `new_size` bytes, keeping its first `min(old_size, new_size)`
+/// bytes. Generated code calls this to grow a string's block, and an array's block when `push`
+/// finds it full. The object stays one object, so the live count does not change.
 ///
 /// Aborts when `new_size` is 0 or the new layout overflows `isize`, as `sisu_alloc` does.
 /// Calls `handle_alloc_error` when the allocator returns null, so the result is never null.
@@ -609,10 +622,10 @@ mod tests {
     use super::{
         BUFFER_CAPACITY, RANGE_END_PAST_LENGTH, RANGE_HAS_END, RANGE_INCLUSIVE,
         RANGE_INSIDE_CHARACTER, RANGE_NEGATIVE_START, RANGE_START_PAST_END, RANGE_STRING, RESERVED,
-        SIGPIPE, Sink, Stdout, range_text, raw_text, signal, sisu_alloc, sisu_eprint_bool,
-        sisu_eprint_f64, sisu_eprint_int, sisu_flush_stdout, sisu_free, sisu_panic_bounds,
-        sisu_panic_range, sisu_print_bool, sisu_print_f64, sisu_print_int, sisu_rc_check_exit,
-        sisu_rc_fault, sisu_realloc, with_stdout,
+        SIGPIPE, Sink, Stdout, alloc_oom, range_text, raw_text, signal, sisu_alloc,
+        sisu_eprint_bool, sisu_eprint_f64, sisu_eprint_int, sisu_flush_stdout, sisu_free,
+        sisu_panic_bounds, sisu_panic_range, sisu_print_bool, sisu_print_f64, sisu_print_int,
+        sisu_rc_check_exit, sisu_rc_fault, sisu_realloc, with_stdout,
     };
     use crate::text::{sisu_eprint_char, sisu_eprint_str};
     use std::fs::File;
@@ -1439,5 +1452,49 @@ mod tests {
             "sisu: rc check: read of a local after it was moved\n",
         );
         assert_rc_exit("fault7", Some(102), "sisu: rc check: fault 7\n");
+    }
+
+    const OOM_CASE_VAR: &str = "SISU_RUNTIME_OOM_CASE";
+
+    #[test]
+    fn alloc_oom_child_should_abort_when_selected() {
+        let Ok(case) = std::env::var(OOM_CASE_VAR) else {
+            return;
+        };
+        match case.as_str() {
+            "valid" => alloc_oom(8, 8),
+            "zero" => alloc_oom(0, 8),
+            "invalid_align" => alloc_oom(8, 3),
+            other => panic!("unknown oom case {other}"),
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "spawns a child process, which Miri cannot")]
+    fn alloc_oom_should_abort_with_size_or_invalid_layout() {
+        let run = |case: &str| {
+            let exe = std::env::current_exe().expect("test binary path");
+            Command::new(exe)
+                .args([
+                    "--exact",
+                    "tests::alloc_oom_child_should_abort_when_selected",
+                    "--nocapture",
+                ])
+                .env(OOM_CASE_VAR, case)
+                .output()
+                .expect("spawn child test")
+        };
+        let valid = run("valid");
+        assert_eq!(valid.status.signal(), Some(6), "{:?}", valid.status);
+        let stderr = String::from_utf8_lossy(&valid.stderr);
+        assert_eq!(
+            stderr.lines().next(),
+            Some("memory allocation of 8 bytes failed"),
+            "{stderr}"
+        );
+        for case in ["zero", "invalid_align"] {
+            let out = run(case);
+            assert_eq!(out.status.signal(), Some(6), "{case}: {:?}", out.status);
+        }
     }
 }
