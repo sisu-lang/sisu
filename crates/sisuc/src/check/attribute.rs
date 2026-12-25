@@ -4,7 +4,7 @@
 use super::extend::holder_of;
 use super::names::{ConstantId, ItemId, Resolved};
 use super::unused_names::Owner;
-use super::{Checker, Declared, Holder, SelfType, Source};
+use super::{Checker, Holder, SelfType, Source};
 use crate::ast::{self, AttrValue, Attribute};
 use crate::diagnostic::{AttributeArgumentKind, DiagnosticKind, UnknownAttributeHelp, closest};
 use crate::source::Span;
@@ -538,7 +538,6 @@ impl Checker<'_> {
     /// Warns at `at` if `resolved` is a deprecated declaration.
     pub(super) fn deprecated_item(&mut self, at: Span, resolved: Resolved) {
         let decl = match resolved {
-            Resolved::Item(ItemId::Function(id)) => DeprecatedDecl::Func(id),
             Resolved::Item(ItemId::Struct(id)) => DeprecatedDecl::Struct(id),
             Resolved::Item(ItemId::Enum(id)) => DeprecatedDecl::Enum(id),
             Resolved::Item(ItemId::Interface(id)) => DeprecatedDecl::Interface(id),
@@ -573,83 +572,70 @@ impl Checker<'_> {
     ) -> Option<(&'static str, String, Deprecation)> {
         let (kind, name, dep) = match decl {
             DeprecatedDecl::Func(id) => {
-                if self.body.owner == Some(Owner::Func(id)) || self.in_deprecated_owner_of(id) {
+                let sig = &self.signatures[id.0];
+                let dep = sig.facts.deprecated.as_ref()?;
+                if self.body.owner == Some(Owner::Func(id)) {
                     return None;
                 }
-                let sig = &self.signatures[id.0];
-                let kind = if sig.self_span.is_some() || sig.extension.is_some() {
+                let kind = if sig.self_span.is_some() {
                     "method"
                 } else {
                     "function"
                 };
-                (kind, sig.name.clone(), sig.facts.deprecated.as_ref()?)
+                (kind, sig.name.clone(), dep)
             }
             DeprecatedDecl::Struct(id) => {
+                let info = &self.structs[id.0];
+                let dep = info.deprecated.as_ref()?;
                 if self.extend_head == Some(at.start())
                     || self.body.self_type.known().and_then(holder_of) == Some(Holder::Struct(id))
                 {
                     return None;
                 }
-                let info = &self.structs[id.0];
-                (
-                    "struct",
-                    info.name.name.to_string(),
-                    info.deprecated.as_ref()?,
-                )
+                ("struct", info.name.name.to_string(), dep)
             }
             DeprecatedDecl::Enum(id) => {
+                let info = &self.enums[id.0];
+                let dep = info.deprecated.as_ref()?;
                 if self.extend_head == Some(at.start())
                     || self.body.self_type.known().and_then(holder_of) == Some(Holder::Enum(id))
                 {
                     return None;
                 }
-                let info = &self.enums[id.0];
-                (
-                    "enum",
-                    info.name.name.to_string(),
-                    info.deprecated.as_ref()?,
-                )
+                ("enum", info.name.name.to_string(), dep)
             }
             DeprecatedDecl::Const(id, name) => {
+                let dep = self.const_infos[id.0].deprecated.as_ref()?;
                 if self.body.owner == Some(Owner::Const(id.0)) {
                     return None;
                 }
-                (
-                    "constant",
-                    name.to_string(),
-                    self.const_infos[id.0].deprecated.as_ref()?,
-                )
+                ("constant", name.to_string(), dep)
             }
             DeprecatedDecl::Interface(id) => {
+                let info = &self.interfaces[id.0];
+                let dep = info.deprecated.as_ref()?;
                 if self.in_self_interface(id) {
                     return None;
                 }
-                let info = &self.interfaces[id.0];
-                (
-                    "interface",
-                    info.name.name.to_string(),
-                    info.deprecated.as_ref()?,
-                )
+                ("interface", info.name.name.to_string(), dep)
             }
             DeprecatedDecl::Requirement(id, method) => {
                 let info = &self.interfaces[id.0];
                 let req = &info.requirements[method];
+                let dep = req.deprecated.as_ref()?;
                 (
                     "method requirement",
                     format!("{}.{}", info.name.name, req.name.name),
-                    req.deprecated.as_ref()?,
+                    dep,
                 )
             }
             DeprecatedDecl::Alias(id) => {
+                let info = &self.aliases.infos[id];
+                let dep = info.deprecated.as_ref()?;
                 if self.aliases.resolving == Some(id) {
                     return None;
                 }
-                let info = &self.aliases.infos[id];
-                (
-                    "type alias",
-                    info.name.name.to_string(),
-                    info.deprecated.as_ref()?,
-                )
+                ("type alias", info.name.name.to_string(), dep)
             }
         };
         Some((kind, name, dep.clone()))
@@ -663,35 +649,5 @@ impl Checker<'_> {
                 .first()
                 .and_then(|b| b.list.first())
                 .is_some_and(|b| b.interface == id)
-    }
-
-    /// Whether `self.body.self_type` is a deprecated struct or enum that owns method `id`.
-    fn in_deprecated_owner_of(&self, id: tir::FuncId) -> bool {
-        let Some(holder) = self.body.self_type.known().and_then(holder_of) else {
-            return false;
-        };
-        let deprecated = match holder {
-            Holder::Struct(s) => self.structs[s.0].deprecated.is_some(),
-            Holder::Enum(e) => self.enums[e.0].deprecated.is_some(),
-            Holder::Class(_) | Holder::Array | Holder::I64 => false,
-        };
-        if !deprecated {
-            return false;
-        }
-        let sig = &self.signatures[id.0];
-        if let Some(ext) = sig.extension {
-            return self.extensions[ext].holder == holder;
-        }
-        match holder {
-            Holder::Struct(s) => self.structs[s.0]
-                .methods
-                .values()
-                .any(|&d| matches!(d, Declared::Known(f) if f == id)),
-            Holder::Enum(e) => self.enums[e.0]
-                .methods
-                .values()
-                .any(|&d| matches!(d, Declared::Known(f) if f == id)),
-            Holder::Class(_) | Holder::Array | Holder::I64 => false,
-        }
     }
 }

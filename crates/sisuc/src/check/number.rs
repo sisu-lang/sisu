@@ -138,6 +138,7 @@ impl Checker<'_> {
         } else {
             Position::Path
         };
+        let mut alias = None;
         match self.meaning(name, names::Site::new(at, angles.is_some())) {
             Resolved::Item(ItemId::Enum(id)) => {
                 self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Enum(id));
@@ -156,11 +157,12 @@ impl Checker<'_> {
                 return Some(self.option_path(span, site, member, call, None));
             }
             // An alias is the type that it names, unless a local takes the name.
-            Resolved::Item(ItemId::Alias(id))
-                if let Some(checked) = self.alias_path(span, site, member, call, typed) =>
-            {
-                self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
-                return Some(checked);
+            Resolved::Item(ItemId::Alias(id)) => {
+                if let Some(checked) = self.alias_path(span, site, member, call, typed) {
+                    self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
+                    return Some(checked);
+                }
+                alias = Some(id);
             }
             // A struct's method named through the struct is no value. A struct with no type
             // parameters takes no type arguments, as an enum does: that error comes first.
@@ -208,11 +210,17 @@ impl Checker<'_> {
         }
         let ty = self.built_in_of(name)?;
         if let Some((args, _)) = call {
-            return if ty == Type::F64 {
-                self.math_call(written, member, args)
-            } else {
-                None
-            };
+            if ty != Type::F64 {
+                return None;
+            }
+            let checked = self.math_call(written, member, args)?;
+            if let Some(id) = alias {
+                self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
+            }
+            return Some(checked);
+        }
+        if let Some(id) = alias {
+            self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
         }
         let constants: &[(&str, f64)] = if ty == Type::F64 { CONSTANTS } else { &[] };
         let Some(&(_, x)) = constants
