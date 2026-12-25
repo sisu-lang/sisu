@@ -249,8 +249,9 @@ pub(crate) fn split(
 }
 
 /// The `count` units of `mir`, whose functions have the sizes `sizes`; `pinned` is from
-/// `helper_methods`. One unit is `Unit::whole`, with no assignment. With more, and `level` above
-/// `O0`, a unit also copies the small functions of the other units that it calls (see `copies`).
+/// `helper_methods`. One unit is `Unit::whole`, with no assignment. With more, a unit copies
+/// `@inline` callees at every level. Above `O0`, it also copies small callees from other units
+/// (see `copies`).
 ///
 /// A function with exactly one call site goes to the group of its caller, but only while the
 /// group stays at most `cap` in size (see `groups`). The cap is one unit's share of the program
@@ -427,7 +428,7 @@ pub(crate) fn copies(
             for &function in &owned[unit] {
                 expand(function, &mut list);
             }
-            // The list grows while it is read: a copy's own small callees follow it.
+            // The list grows while it is read: a copy's own eligible callees follow it.
             let mut at = 0;
             while let Some(&function) = list.get(at) {
                 expand(function, &mut list);

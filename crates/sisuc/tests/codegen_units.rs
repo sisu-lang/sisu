@@ -1113,17 +1113,16 @@ fn second(x: i64) -> i64 {
     acc += 4
     acc += 5
     acc += 6
+    acc += 7
+    acc += 8
+    acc += 9
     acc
-}
-
-fn other(x: i64) -> i64 {
-    helper(x) + helper(x + 1)
 }
 
 fn main() {
     let mut total = 0
     for i in 0..5 {
-        total += second(i) + second(i + 1) + other(i)
+        total += second(i) + second(i + 1)
     }
     print(total)
 }
@@ -1141,11 +1140,9 @@ fn main() {
     let main_unit = home(&before_o2, "main");
     let second_unit = home(&before_o2, "second");
     assert_ne!(main_unit, second_unit);
+    assert_eq!(home(&before_o2, "helper"), second_unit);
     assert!(copies(before_o2[main_unit], "second"));
-    assert!(
-        defines(before_o2[main_unit], "helper") || copies(before_o2[main_unit], "helper"),
-        "`main`'s unit should define or copy `helper`"
-    );
+    assert!(copies(before_o2[main_unit], "helper"));
     for (tag, flags) in [
         ("o0-split", &["--codegen-units", "2"][..]),
         ("o0-whole", &["--codegen-units", "1"][..]),
@@ -1155,6 +1152,6 @@ fn main() {
         let (exe, _) = build(&dir, "case", tag, flags);
         let out = run(&exe);
         assert_eq!(out.status.code(), Some(0), "{tag}");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "280\n", "{tag}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "485\n", "{tag}");
     }
 }

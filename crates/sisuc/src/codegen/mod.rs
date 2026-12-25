@@ -302,8 +302,9 @@ impl Analyses {
 /// function is internal and the module is the whole program. In a split build, a function that
 /// another unit refers to (see `units::exported`) has external linkage and hidden visibility. The
 /// units link by name. Every other function is internal. A unit defines the functions that it
-/// owns. It defines an `available_externally` copy of each small function of another unit that it
-/// calls (see `units::copies`). It declares the other functions. Unit 0 holds the C
+/// owns. It defines an `available_externally` copy of each `@inline` function, and above `O0` each
+/// small function, of another unit that it calls (see `units::copies`). It declares the other
+/// functions. Unit 0 holds the C
 /// `main` and the drop-depth state (`sisu_rc.depth`, `sisu_rc.deferred`), which the other units
 /// declare. A unit makes the release helpers and the `any` tables that its functions use, and no
 /// other.
@@ -1986,7 +1987,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 }
 
-/// How hard LLVM optimizes: not at all (`mem2reg` only), `-O2` or `-O3`.
+/// How hard LLVM optimizes: not at all (`always-inline,mem2reg` only), `-O2` or `-O3`.
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum OptLevel {
     /// No `-O` flag names it.

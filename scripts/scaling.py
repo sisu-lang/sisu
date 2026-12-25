@@ -126,7 +126,7 @@ DEFAULT_OUT = "target/scaling"
 ROOT = Path(__file__).resolve().parent.parent
 
 
-# The width of a number in a name. The largest size of any shape is 8 * 300 = 2400.
+# The width of a number in a name. The largest size of any shape is 8 * 1000 = 8000.
 # So each name has the same length at each size. Then the text of a program grows with the
 # number of copies.
 WIDTH = 4
@@ -899,8 +899,8 @@ SHAPES = {
     "local array chain": (24, local_array_chain),
     "open lets then closes": (250, open_lets_then_closes),
     "string fills": (50, string_fills),
-    # n = 300: each level adds 8 allocas and 7 blocks. The inlined `main` passes `MEM2REG_LIMIT`
-    # from depth 299. Every non-zero size runs the second `-O0` step.
+    # n = 300: each level adds 9 allocas and 7 blocks. The inlined `main` passes `MEM2REG_LIMIT`
+    # from depth 282. Every non-zero size marks `sisu.main` `optnone` on the second size check.
     "inline chain": (300, inline_chain),
 }
 
