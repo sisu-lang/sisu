@@ -9159,4 +9159,37 @@ mod tests {
         assert_eq!(bindings.fresh, Vec::<usize>::new());
         assert_eq!(VISITS.get() - before, 1);
     }
+
+    /// GIVEN two distinct classes, structs, enums, or interfaces with matching type-argument arity
+    /// WHEN `Bindings::unify` matches a pattern of the first against a value of the second
+    /// THEN it returns `false` and leaves the parameter unbound
+    #[test]
+    fn bindings_unify_should_reject_distinct_nominal_ids() {
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let p_args = TypeArgs::intern(&[p0]);
+        let v_args = TypeArgs::intern(&[Type::I64]);
+        let pairs = [
+            (
+                Type::intern(TypeKind::Class(tir::ClassId(0), p_args)),
+                Type::intern(TypeKind::Class(tir::ClassId(1), v_args)),
+            ),
+            (
+                Type::intern(TypeKind::Struct(tir::StructId(0), p_args)),
+                Type::intern(TypeKind::Struct(tir::StructId(1), v_args)),
+            ),
+            (
+                Type::intern(TypeKind::Enum(tir::EnumId(0), p_args)),
+                Type::intern(TypeKind::Enum(tir::EnumId(1), v_args)),
+            ),
+            (
+                Type::intern(TypeKind::Any(InterfaceId(0), p_args)),
+                Type::intern(TypeKind::Any(InterfaceId(1), v_args)),
+            ),
+        ];
+        for (pattern, value) in pairs {
+            let mut bindings = Bindings::new(1, &[]);
+            assert!(!bindings.unify(pattern, value));
+            assert_eq!(bindings.found, [None]);
+        }
+    }
 }
