@@ -12801,4 +12801,188 @@ mod tests {
             assert_eq!(codes_of(src, &parsed(src).diagnostics), want, "row `{row}`");
         }
     }
+
+    #[test]
+    fn attributes_should_land_on_each_declaration_kind() {
+        let rows = [
+            (
+                "fn",
+                "@deprecated(reason: \"x\")\nfn f() {}",
+                "(@ (deprecated (reason \"x\")) (fn f () unit (block)))",
+            ),
+            (
+                "struct",
+                "@deprecated(reason: \"x\")\nstruct S {}",
+                "(@ (deprecated (reason \"x\")) (struct S))",
+            ),
+            (
+                "class",
+                "@deprecated(reason: \"x\")\nclass C {}",
+                "(@ (deprecated (reason \"x\")) (class C))",
+            ),
+            (
+                "enum",
+                "@deprecated(reason: \"x\")\nenum E { A }",
+                "(@ (deprecated (reason \"x\")) (enum E A))",
+            ),
+            (
+                "const",
+                "@deprecated(reason: \"x\")\nconst K: i64 = 1",
+                "(@ (deprecated (reason \"x\")) (const K i64 1))",
+            ),
+            (
+                "interface",
+                "@deprecated(reason: \"x\")\ninterface I {}",
+                "(@ (deprecated (reason \"x\")) (interface I))",
+            ),
+            (
+                "extend",
+                "@deprecated(reason: \"x\")\nextend S {}",
+                "(@ (deprecated (reason \"x\")) (extend S))",
+            ),
+            (
+                "alias",
+                "@deprecated(reason: \"x\")\ntype T = i64",
+                "(@ (deprecated (reason \"x\")) (type T i64))",
+            ),
+            (
+                "struct method",
+                "struct S {\n    @deprecated(reason: \"x\")\n    fn m(self) {}\n}",
+                "(@ (deprecated (reason \"x\")) (fn m (self) unit (block)))",
+            ),
+            (
+                "enum method",
+                "enum E {\n    A\n    @deprecated(reason: \"x\")\n    fn m(self) {}\n}",
+                "(@ (deprecated (reason \"x\")) (fn m (self) unit (block)))",
+            ),
+            (
+                "extend method",
+                "extend S {\n    @deprecated(reason: \"x\")\n    fn m(self) {}\n}",
+                "(@ (deprecated (reason \"x\")) (fn m (self) unit (block)))",
+            ),
+            (
+                "field",
+                "struct S {\n    @deprecated(reason: \"x\")\n    a: i64\n}",
+                "(@ (deprecated (reason \"x\")) (a i64))",
+            ),
+            (
+                "variant",
+                "enum E {\n    @deprecated(reason: \"x\")\n    A\n}",
+                "(@ (deprecated (reason \"x\")) A)",
+            ),
+            (
+                "requirement",
+                "interface I {\n    @deprecated(reason: \"x\")\n    fn m(self)\n}",
+                "(@ (deprecated (reason \"x\")) (fn m (self) unit))",
+            ),
+            (
+                "assoc type",
+                "interface I {\n    @deprecated(reason: \"x\")\n    type Item\n}",
+                "(@ (deprecated (reason \"x\")) (type Item))",
+            ),
+            (
+                "assoc choice",
+                "extend S: I {\n    @deprecated(reason: \"x\")\n    type Item = i64\n}",
+                "(@ (deprecated (reason \"x\")) (type Item i64))",
+            ),
+        ];
+        for (row, src, want) in rows {
+            let printed = program(src);
+            if row == "fn" {
+                assert_eq!(printed, want, "row `{row}`");
+            } else {
+                assert!(printed.contains(want), "row `{row}`: {printed}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_word_and_literal_kind_should_parse() {
+        let rows = [
+            (
+                "@json.derive\nfn _f() {}",
+                "(@ json.derive (fn _f () unit (block)))",
+            ),
+            ("@test\nfn _f() {}", "(@ test (fn _f () unit (block)))"),
+            ("@type\nfn _f() {}", "(@ type (fn _f () unit (block)))"),
+            ("@struct\nfn _f() {}", "(@ struct (fn _f () unit (block)))"),
+            (
+                "@x(type: \"a\", n: 3, on: true, off: false)\nfn _f() {}",
+                "(@ (x (type \"a\") (n 3) (on true) (off false)) (fn _f () unit (block)))",
+            ),
+        ];
+        for (src, want) in rows {
+            let parsed = parsed(src);
+            assert!(
+                parsed.diagnostics.is_empty() && parsed.checkable,
+                "{src}: {:?}",
+                parsed.diagnostics
+            );
+            assert_eq!(parsed.program.to_string(), want, "{src}");
+        }
+    }
+
+    #[test]
+    fn line_break_after_a_keyword_should_end_the_attribute() {
+        for word in ["test", "type", "struct"] {
+            let src = format!("@{word}\nfn _f() {{}}");
+            let parsed = parsed(&src);
+            assert!(
+                parsed.diagnostics.is_empty() && parsed.checkable,
+                "{word}: {:?}",
+                parsed.diagnostics
+            );
+            assert_eq!(
+                parsed.program.to_string(),
+                format!("(@ {word} (fn _f () unit (block)))"),
+                "{word}"
+            );
+        }
+    }
+
+    #[test]
+    fn comments_and_blank_lines_between_attributes_should_keep_the_list() {
+        let src = "@inline\n// keep\n\n@deprecated(reason: \"r\")\n\n// also keep\nfn _f() {}";
+        assert_eq!(
+            program(src),
+            "(@ inline (deprecated (reason \"r\")) (fn _f () unit (block)))"
+        );
+    }
+
+    #[test]
+    fn crlf_line_ends_should_end_each_attribute() {
+        let src = "@type\r\n@test\r\n@inline\r\nfn _f() {}\r\n";
+        assert_eq!(program(src), "(@ type test inline (fn _f () unit (block)))");
+    }
+
+    #[test]
+    fn two_attribute_lines_above_a_method_should_stay_with_it() {
+        let src = "struct _S {\n    @inline\n    @deprecated(reason: \"r\")\n    fn _a(self) {}\n    fn _b(self) {}\n}";
+        assert_eq!(
+            program(src),
+            "(struct _S (@ inline (deprecated (reason \"r\")) (fn _a (self) unit (block))) (fn _b (self) unit (block)))"
+        );
+    }
+
+    #[test]
+    fn attribute_above_a_line_that_starts_no_declaration_should_give_one_error() {
+        let rows = [
+            (
+                "@inline\nlet x = 1\nfn main() {}",
+                vec![(Code::Expected, (2, 1))],
+            ),
+            (
+                "interface _I {\n@inline\nlet\n}",
+                vec![(Code::FieldLet, (3, 1))],
+            ),
+        ];
+        for (src, want) in rows {
+            let found: Vec<_> = parsed(src)
+                .diagnostics
+                .iter()
+                .map(|d| (d.code(), line_col(src, d.span().start())))
+                .collect();
+            assert_eq!(found, want, "{src}");
+        }
+    }
 }

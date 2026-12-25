@@ -442,12 +442,6 @@ fn guard_should_not_end_later_paths_after_a_pattern_that_may_not_match() {
     }
 }
 
-/// The codes the whole front end reports for `src`, the parser's among them.
-fn front_end_codes(src: &str) -> Vec<Code> {
-    let ds = crate::front_end::front_end(src).1;
-    ds.iter().map(Diagnostic::code).collect()
-}
-
 /// The parser keeps a function with a format-spec error, but the error still counts against it.
 #[test]
 fn function_should_not_warn_when_its_body_has_a_format_spec_error() {
