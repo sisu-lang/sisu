@@ -26,17 +26,22 @@ unsafe extern "C" {
 
 /// Allocates a small block (`1 <= size <= SMALL_SIZE_MAX`, alignment at most 8) directly through
 /// mimalloc, without layout checks or `LIVE` counter updates. Aborts on OOM.
+///
+/// # Safety
+///
+/// - `1 <= size <= SMALL_SIZE_MAX` (`mi_malloc_small` indexes the direct small-page table without
+///   a release bounds check).
 #[expect(
     unsafe_code,
     reason = "generated code calls this function by its unmangled symbol name"
 )]
 #[unsafe(no_mangle)]
-pub extern "C" fn sisu_alloc_small(size: usize) -> *mut u8 {
+pub unsafe extern "C" fn sisu_alloc_small(size: usize) -> *mut u8 {
     debug_assert!(
         (1..=SMALL_SIZE_MAX).contains(&size),
         "`sisu_alloc_small` requires `1 <= size <= {SMALL_SIZE_MAX}`, got {size}"
     );
-    // SAFETY: codegen calls this only with a compile-time constant `1 <= size <= SMALL_SIZE_MAX`.
+    // SAFETY: caller upholds `1 <= size <= SMALL_SIZE_MAX`, which `mi_malloc_small` requires.
     let ptr = unsafe { mi_malloc_small(size) };
     if ptr.is_null() {
         sisu_runtime::alloc_oom(size, FAST_ALIGN);
@@ -89,8 +94,10 @@ mod tests {
     )]
     fn fast_allocator_should_round_trip_small_large_and_reallocated_blocks() {
         for size in [1, 24, SMALL_SIZE_MAX] {
-            let ptr = sisu_alloc_small(size);
+            // SAFETY: `size` is in `1..=SMALL_SIZE_MAX`.
+            let ptr = unsafe { sisu_alloc_small(size) };
             assert!(!ptr.is_null());
+            assert!((ptr as usize).is_multiple_of(FAST_ALIGN));
             // SAFETY: `ptr` points to `size` writable bytes allocated above.
             unsafe { ptr.write(0xA5) };
             // SAFETY: `ptr` was just initialized above.
@@ -107,12 +114,14 @@ mod tests {
 
         let big = sisu_alloc_fast(SMALL_SIZE_MAX + 64);
         assert!(!big.is_null());
+        assert!((big as usize).is_multiple_of(FAST_ALIGN));
         // SAFETY: `big` points to at least 1 writable byte allocated above.
         unsafe { big.write(0x42) };
         // SAFETY: `big` came from `sisu_alloc_fast` with `SMALL_SIZE_MAX + 64` bytes.
         let grown =
             unsafe { sisu_runtime::sisu_realloc(big, SMALL_SIZE_MAX + 64, FAST_ALIGN, 4096) };
         assert!(!grown.is_null());
+        assert!((grown as usize).is_multiple_of(FAST_ALIGN));
         // SAFETY: `sisu_realloc` preserved the first byte initialized above.
         assert_eq!(unsafe { grown.read() }, 0x42);
         // SAFETY: `grown` came from `sisu_realloc` above and is not used again.

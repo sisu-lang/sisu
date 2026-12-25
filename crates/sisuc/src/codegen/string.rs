@@ -799,11 +799,9 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.builder
             .position_at_end(self.context.append_basic_block(function, "entry"));
         let string = param(function);
-        let align = u64::from(self.string_layout().align);
-        self.emit_free_with(string, align, || {
-            let cap = self.load_string_field(string, CAP);
-            self.heap_size(&HeapBlock::String { cap })
-        });
+        let cap = self.load_string_field(string, CAP);
+        let (size, align) = self.heap_size(&HeapBlock::String { cap });
+        self.emit_free(string, size, align);
         self.builder.build_return(None).expect(POSITIONED);
     }
 

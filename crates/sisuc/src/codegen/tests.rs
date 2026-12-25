@@ -4661,6 +4661,7 @@ fn partition_should_make_its_array_unique_once() {
         1,
         "{partition}"
     );
+    assert_eq!(partition.matches("@sisu_alloc").count(), 1, "{partition}");
     let bounds = partition.matches("call void @sisu_panic_bounds(").count();
     assert!(bounds <= 2, "{bounds} bounds checks in\n{partition}");
 }
@@ -5052,6 +5053,7 @@ fn a_barred_partition_should_make_its_array_unique_once() {
         1,
         "{partition}"
     );
+    assert_eq!(partition.matches("@sisu_alloc").count(), 1, "{partition}");
     let bounds = partition.matches("call void @sisu_panic_bounds(").count();
     assert!(bounds <= 2, "{bounds} bounds checks in\n{partition}");
 }
@@ -5872,6 +5874,7 @@ fn converting_an_object_to_any_should_allocate_nothing() {
     let main = function_body(&ir, "define internal void @sisu.main()");
     // The object is the only block that `main` allocates.
     assert_eq!(main.matches("@sisu_alloc_small(").count(), 1, "{main}");
+    assert_eq!(main.matches("@sisu_alloc").count(), 1, "{main}");
     // The call loads its entry from the table and calls it through the pointer.
     assert!(main.contains("call double %"), "{main}");
 }
@@ -9051,9 +9054,6 @@ fn fast_alloc_should_fall_back_for_zero_size_or_high_alignment() {
         i64_ty.const_int(32, false),
         i64_ty.const_int(16, false),
     );
-    codegen.emit_free_with(over, 16, || {
-        (i64_ty.const_int(32, false), i64_ty.const_int(16, false))
-    });
     codegen.builder.build_return(None).expect("return");
     let probe_ir = f.print_to_string().to_string();
     assert!(
@@ -9072,33 +9072,42 @@ fn fast_alloc_should_fall_back_for_zero_size_or_high_alignment() {
         probe_ir
             .matches("call void @sisu_free(ptr %over, i64 32, i64 16)")
             .count(),
-        2,
+        1,
         "{probe_ir}"
     );
 }
 
-/// Without `--rc-checks`, string and array drops call `sisu_free_fast` without loading the
-/// dying block's capacity field.
+/// Without `--rc-checks`, string and array drops call `sisu_free_fast`, so LLVM `-O2` deletes
+/// the dead capacity load before freeing.
 #[test]
 fn fast_drop_should_skip_capacity_load_and_call_sisu_free_fast() {
     let context = Context::create();
-    let ir = compiled(
-        &context,
-        "fn main() {\n    let s = \"a\" + \"b\"\n    let a = [1, 2, 3]\n    print(s)\n    print(a[0])\n}",
-    )
-    .print_to_string()
-    .to_string();
-    for header in [
-        "define internal void @sisu_rc.drop.string(ptr",
-        "define internal void @\"sisu_rc.drop.[i64]\"(ptr",
-    ] {
-        let body = function_body(&ir, header);
-        assert!(body.contains("call void @sisu_free_fast(ptr "), "{body}");
-        assert!(
-            !body.contains("load "),
-            "fast drop should not load capacity:\n{body}"
-        );
-    }
+    let src = "\
+fn drop_both(s: string, a: [i64]) {
+    let _s = s
+    let _a = a
+}
+fn main(args: [string]) {
+    drop_both(\"a\" + \"b\" + args.len().to_string(), [1, 2, args.len()])
+}
+";
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "drop_both");
+    });
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.drop_both(");
+    assert!(
+        body.contains("@sisu_free_fast("),
+        "fast drop should call sisu_free_fast:\n{body}"
+    );
+    assert!(
+        !body.contains("add nuw i64 24"),
+        "dead string capacity arithmetic should be eliminated at -O2:\n{body}"
+    );
+    assert!(
+        !body.contains("mul nuw i64"),
+        "dead array capacity arithmetic should be eliminated at -O2:\n{body}"
+    );
 }
 
 /// `sisu_alloc_small` touches only inaccessible and errno memory, so LLVM `-O2` reuses a field

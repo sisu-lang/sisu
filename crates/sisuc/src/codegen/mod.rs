@@ -584,8 +584,8 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
     }
 
-    /// Allocates a block of `size` bytes with alignment `align`. Without `--rc-checks`, blocks
-    /// with alignment at most 8 call `sisu_alloc_small` (for small constant sizes) or
+    /// Allocates a block of `size` bytes with alignment `align`. Without `--rc-checks`, non-zero
+    /// blocks with alignment at most 8 call `sisu_alloc_small` (for small constant sizes) or
     /// `sisu_alloc_fast`. Other blocks call `sisu_alloc`.
     pub(super) fn emit_alloc(
         &self,
@@ -593,13 +593,11 @@ impl<'ctx> Codegen<'ctx, '_> {
         align: IntValue<'ctx>,
         name: &str,
     ) -> PointerValue<'ctx> {
-        let call = if self.uses_fast_alloc(align) {
+        let constant_size = size.get_zero_extended_constant();
+        let call = if self.uses_fast_alloc(align) && constant_size != Some(0) {
             let small_max =
                 SMALL_ALLOC_WORDS * u64::from(self.target_data.get_pointer_byte_size(None));
-            let callee = if size
-                .get_zero_extended_constant()
-                .is_some_and(|bytes| (1..=small_max).contains(&bytes))
-            {
+            let callee = if constant_size.is_some_and(|bytes| bytes <= small_max) {
                 self.runtime("sisu_alloc_small")
             } else {
                 self.runtime("sisu_alloc_fast")
@@ -617,24 +615,6 @@ impl<'ctx> Codegen<'ctx, '_> {
             .basic()
             .expect("an allocation function should return a pointer")
             .into_pointer_value()
-    }
-
-    /// Frees a block of alignment `align_bytes` at `ptr`, computing `(size, align)` lazily only
-    /// when the slow runtime free path needs them (`--rc-checks` or `align_bytes > 8`).
-    pub(super) fn emit_free_with(
-        &self,
-        ptr: PointerValue<'ctx>,
-        align_bytes: u64,
-        size_align: impl FnOnce() -> (IntValue<'ctx>, IntValue<'ctx>),
-    ) {
-        if self.uses_fast_alloc_align(align_bytes) {
-            let free = self.runtime("sisu_free_fast");
-            self.call(free, &[ptr.into()]);
-        } else {
-            let (size, align) = size_align();
-            let free = self.runtime("sisu_free");
-            self.call(free, &[ptr.into(), size.into(), align.into()]);
-        }
     }
 
     /// Frees a block of `size` bytes with alignment `align` at `ptr`.
@@ -655,14 +635,10 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     /// Whether `align` qualifies for `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast`.
     fn uses_fast_alloc(&self, align: IntValue<'ctx>) -> bool {
-        align
-            .get_zero_extended_constant()
-            .is_some_and(|a| self.uses_fast_alloc_align(a))
-    }
-
-    /// Whether constant alignment `align_bytes` qualifies for the fast allocator path.
-    fn uses_fast_alloc_align(&self, align_bytes: u64) -> bool {
-        self.rc_fault.is_none() && align_bytes <= FAST_ALLOC_MAX_ALIGN
+        self.rc_fault.is_none()
+            && align
+                .get_zero_extended_constant()
+                .is_some_and(|a| a <= FAST_ALLOC_MAX_ALIGN)
     }
 
     /// A new object of `class` with count 1, whose fields are the evaluated `args`.

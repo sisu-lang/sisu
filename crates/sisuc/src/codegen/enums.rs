@@ -2183,11 +2183,9 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             .expect(POSITIONED);
         self.branch_on(null, done, free);
         self.builder.position_at_end(free);
-        let align = u64::from(self.target_data.get_abi_alignment(&self.pending_pair()));
-        self.emit_free_with(buffer, align, || {
-            let cap = self.load_pending(pending.cap);
-            self.heap_size(&HeapBlock::Pending { cap })
-        });
+        let cap = self.load_pending(pending.cap);
+        let (size, align) = self.heap_size(&HeapBlock::Pending { cap });
+        self.emit_free(buffer, size, align);
         self.branch_to(done);
         self.builder.position_at_end(done);
     }

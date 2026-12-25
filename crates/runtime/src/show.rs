@@ -530,8 +530,8 @@ pub unsafe extern "C" fn sisu_show_stdout(sink: *mut Sink) {
 
 /// Starts a sink at `sink` that builds a block of `header` bytes, which the sink never touches,
 /// and then 64 bytes of text room. The room doubles when the text outgrows it. The block is
-/// aligned to 8, and `sisu_free` frees it with `header` plus the capacity that the sink ends
-/// with.
+/// aligned to 8, and `sisu_free` or `sisu_free_fast` frees it with `header` plus the ending
+/// capacity.
 ///
 /// # Safety
 ///

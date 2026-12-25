@@ -68,13 +68,11 @@ pub(super) enum Allocator {
     None,
     /// Returns fresh, uninitialized memory that nothing else points to (`sisu_alloc`).
     Alloc,
-    /// Frees its first parameter and keeps no copy of it (`sisu_free`).
-    Free,
     /// Fast allocator entry (`sisu_alloc_small`, `sisu_alloc_fast`): fresh, non-null, 8-byte
     /// aligned, uninitialized memory of `param 0` bytes.
     AllocFast,
-    /// Fast free entry (`sisu_free_fast`): frees its first parameter in the `"sisu-fast"` family.
-    FreeFast,
+    /// Frees its first parameter in the given `alloc-family` and keeps no copy of it.
+    Free(&'static str),
 }
 
 /// One function the runtime exports: its name, its parameters, its return value (`None` for
@@ -110,7 +108,7 @@ const ALLOC: Attrs = Attrs {
 };
 /// `sisu_free`: `NOUNWIND`, and the free of what `sisu_alloc` returns.
 const FREE: Attrs = Attrs {
-    allocator: Allocator::Free,
+    allocator: Allocator::Free("sisu"),
     ..NOUNWIND
 };
 
@@ -155,7 +153,7 @@ const ALLOC_FAST: Attrs = Attrs {
 };
 /// `sisu_free_fast`: frees a pointer from `ALLOC_FAST` without aborting.
 const FREE_FAST: Attrs = Attrs {
-    allocator: Allocator::FreeFast,
+    allocator: Allocator::Free("sisu-fast"),
     willreturn: true,
     memory: Some(PRINT | ARGS),
     ..NOUNWIND
@@ -810,14 +808,6 @@ pub(super) fn declare<'ctx>(module: &Module<'ctx>, row: &RuntimeFn) -> FunctionV
             function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b1001));
             function.add_attribute(AttributeLoc::Function, family("sisu"));
         }
-        Allocator::Free => {
-            function.add_attribute(AttributeLoc::Param(0), attribute("allocptr", 0));
-            // `CaptureComponents::None`.
-            function.add_attribute(AttributeLoc::Param(0), attribute("captures", 0));
-            // `AllocFnKind` `Free` 4.
-            function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b100));
-            function.add_attribute(AttributeLoc::Function, family("sisu"));
-        }
         Allocator::AllocFast => {
             function.add_attribute(AttributeLoc::Return, attribute("noalias", 0));
             function.add_attribute(AttributeLoc::Return, attribute("nonnull", 0));
@@ -827,13 +817,13 @@ pub(super) fn declare<'ctx>(module: &Module<'ctx>, row: &RuntimeFn) -> FunctionV
             function.add_attribute(AttributeLoc::Function, attribute("allocsize", allocsize_0));
             function.add_attribute(AttributeLoc::Function, family("sisu-fast"));
         }
-        Allocator::FreeFast => {
+        Allocator::Free(name) => {
             function.add_attribute(AttributeLoc::Param(0), attribute("allocptr", 0));
             // `CaptureComponents::None`.
             function.add_attribute(AttributeLoc::Param(0), attribute("captures", 0));
             // `AllocFnKind` `Free` 4.
             function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b100));
-            function.add_attribute(AttributeLoc::Function, family("sisu-fast"));
+            function.add_attribute(AttributeLoc::Function, family(name));
         }
     }
     function
@@ -996,7 +986,7 @@ mod tests {
                 "nounwind",
                 "allockind(\"alloc,uninitialized\")",
                 "allocsize(0)",
-                "memory(",
+                "memory(inaccessiblemem: readwrite, errnomem: readwrite)",
             ] {
                 assert!(
                     alloc.contains(wanted),
@@ -1017,15 +1007,30 @@ mod tests {
             "nounwind",
             "willreturn",
             "allockind(\"free\")",
-            "memory(",
+            "memory(argmem: readwrite, inaccessiblemem: readwrite, errnomem: readwrite)",
         ] {
             assert!(free.contains(wanted), "missing {wanted:?} in\n{free}");
         }
         let full = module.print_to_string().to_string();
-        assert!(
-            full.contains("\"alloc-family\"=\"sisu-fast\""),
-            "missing alloc-family in\n{full}"
-        );
+        for name in ["sisu_alloc_small", "sisu_alloc_fast", "sisu_free_fast"] {
+            let decl = full
+                .lines()
+                .find(|line| line.starts_with("declare ") && line.contains(&format!("@{name}(")))
+                .unwrap_or_else(|| panic!("missing declaration for {name} in\n{full}"));
+            let group = decl
+                .split_whitespace()
+                .last()
+                .filter(|tok| tok.starts_with('#'))
+                .unwrap_or_else(|| panic!("missing attribute group on {decl}"));
+            let attrs = full
+                .lines()
+                .find(|line| line.starts_with(&format!("attributes {group} =")))
+                .unwrap_or_else(|| panic!("missing {group} body in\n{full}"));
+            assert!(
+                attrs.contains("\"alloc-family\"=\"sisu-fast\""),
+                "{name}: missing alloc-family in {attrs}"
+            );
+        }
     }
 
     #[test]

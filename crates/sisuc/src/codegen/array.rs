@@ -938,12 +938,11 @@ impl<'ctx> Codegen<'ctx, '_> {
             });
         }
         let layout = self.array_layout(element);
-        self.emit_free_with(array, layout.align, || {
-            self.heap_size(&HeapBlock::Array {
-                layout: &layout,
-                cap: self.array_cap(array),
-            })
+        let (size, align) = self.heap_size(&HeapBlock::Array {
+            layout: &layout,
+            cap: self.array_cap(array),
         });
+        self.emit_free(array, size, align);
         self.end_drop(exit);
     }
 

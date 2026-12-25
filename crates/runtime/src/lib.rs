@@ -487,16 +487,13 @@ pub extern "C" fn sisu_alloc(size: usize, align: usize) -> *mut u8 {
     ptr
 }
 
-/// Aborts after a fast-path allocation returns null, reporting the failed size through Rust's
-/// allocation error handler, just as `sisu_alloc` does.
+/// Aborts after a fast-path allocation returns null. Reports valid layouts through Rust's
+/// `handle_alloc_error`, and aborts silently when `(size, align)` is not a valid `Layout`.
 #[cold]
 pub fn alloc_oom(size: usize, align: usize) -> ! {
     let Ok(layout) = Layout::from_size_align(size, align) else {
         std::process::abort()
     };
-    if size == 0 {
-        std::process::abort()
-    }
     handle_alloc_error(layout)
 }
 
@@ -532,7 +529,8 @@ pub unsafe extern "C" fn sisu_free(ptr: *mut u8, size: usize, align: usize) {
 ///
 /// # Safety
 ///
-/// - `ptr` came from `sisu_alloc(old_size, align)` or `sisu_realloc` with these sizes.
+/// - `ptr` came from an allocator of the linked runtime (`sisu_alloc`, `sisu_alloc_small`,
+///   `sisu_alloc_fast`, or `sisu_realloc`) with `old_size` and `align`.
 /// - `ptr` is not used after this call.
 #[expect(
     unsafe_code,
@@ -1472,20 +1470,25 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore = "spawns a child process, which Miri cannot")]
     fn alloc_oom_should_abort_with_size_or_invalid_layout() {
-        let run = |case: &str| {
-            let exe = std::env::current_exe().expect("test binary path");
-            Command::new(exe)
+        let exe = std::env::current_exe().expect("test binary path");
+        let spawn = |case: &str| {
+            Command::new(&exe)
                 .args([
                     "--exact",
                     "tests::alloc_oom_child_should_abort_when_selected",
                     "--nocapture",
                 ])
                 .env(OOM_CASE_VAR, case)
-                .output()
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
                 .expect("spawn child test")
         };
-        for (case, bytes) in [("valid", 8usize), ("zero", 0usize)] {
-            let out = run(case);
+        let valid = spawn("valid");
+        let zero = spawn("zero");
+        let invalid = spawn("invalid_align");
+        for (case, bytes, child) in [("valid", 8usize, valid), ("zero", 0usize, zero)] {
+            let out = child.wait_with_output().expect("child should finish");
             assert_eq!(out.status.signal(), Some(6), "{case}: {:?}", out.status);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert_eq!(
@@ -1494,7 +1497,7 @@ mod tests {
                 "{case}: {stderr}"
             );
         }
-        let invalid = run("invalid_align");
+        let invalid = invalid.wait_with_output().expect("child should finish");
         assert_eq!(invalid.status.signal(), Some(6), "{:?}", invalid.status);
     }
 }
