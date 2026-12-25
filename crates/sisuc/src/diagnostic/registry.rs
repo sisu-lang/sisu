@@ -230,6 +230,9 @@ codes! {
     LetElseValueEndsInBrace = "E0173",
     RefutablePattern = "E0174",
     StructFieldMut = "E0175",
+    AttributeForm = "E0176",
+    AttributeMisplaced = "E0177",
+    AttributeArgument = "E0178",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -583,6 +586,16 @@ pub(crate) enum DiagnosticKind {
     /// A `mut` at `keyword` in front of a field of a struct; the fix removes `remove`, from the
     /// `mut` to the field's name or to a comment before it.
     StructFieldMut { keyword: Span, remove: Span },
+    /// An attribute at `at` written in another way (`AttributeForm`).
+    AttributeForm { at: Span, kind: AttributeFormKind },
+    /// An attribute at `at` that marks no declaration (`AttributeMisplaced`). `trailing` is true
+    /// when it precedes end of file or a closing `}`.
+    AttributeMisplaced { at: Span, trailing: bool },
+    /// An attribute argument at `at` that does not fit (`AttributeArgument`).
+    AttributeArgument {
+        at: Span,
+        kind: AttributeArgumentKind,
+    },
     /// The interface `interface`, as written after `any` at `at`, which cannot be `any`. `owner`
     /// is the interface that has the `reason`: `interface` itself, or one it inherits.
     CannotBeAny {
@@ -3163,6 +3176,34 @@ pub(crate) enum AnyFormKind {
     Several { first: String, second: String },
 }
 
+/// How an attribute is written in another way (`AttributeForm`).
+pub(crate) enum AttributeFormKind {
+    /// An attribute on the same line as the declaration `next` that follows it. `gap` is the
+    /// horizontal space between the attribute and `next`.
+    SameLine {
+        next: String,
+        gap: Span,
+        indent: String,
+    },
+    /// An attribute on the same line as another attribute that follows it. `gap` is the horizontal
+    /// space between the two attributes.
+    SameLineAttribute { gap: Span, indent: String },
+    /// Empty `()` after an attribute.
+    EmptyParens,
+    /// Horizontal space between `@` and the attribute name.
+    SpaceAfterAt,
+    /// `=` between an argument's label and its value.
+    EqualsAfterLabel,
+}
+
+/// How an attribute argument does not fit (`AttributeArgument`).
+pub(crate) enum AttributeArgumentKind {
+    /// An interpolated string in an attribute argument.
+    InterpolatedString,
+    /// A non-literal expression in an attribute argument.
+    NotLiteral,
+}
+
 /// Why an `extend` block cannot extend.
 #[derive(Clone)]
 pub(crate) enum CannotExtendForm {
@@ -4803,6 +4844,71 @@ impl From<DiagnosticKind> for Diagnostic {
                         }],
                     })
             }
+            DiagnosticKind::AttributeForm { at, kind } => match kind {
+                AttributeFormKind::SameLine { next, gap, indent } => {
+                    Diagnostic::coded(code, at, "attribute on the same line as what follows it")
+                        .with_label(format!("`{next}` follows on this line"))
+                        .with_help("put each attribute on its own line")
+                        .with_fix(safe_fix(
+                            "put a line break after the attribute",
+                            gap,
+                            &format!("\n{indent}"),
+                        ))
+                }
+                AttributeFormKind::SameLineAttribute { gap, indent } => {
+                    Diagnostic::coded(code, at, "attribute on the same line as what follows it")
+                        .with_label("another attribute follows on this line")
+                        .with_help("put each attribute on its own line")
+                        .with_fix(safe_fix(
+                            "put a line break after the attribute",
+                            gap,
+                            &format!("\n{indent}"),
+                        ))
+                }
+                AttributeFormKind::EmptyParens => {
+                    Diagnostic::coded(code, at, "empty `()` after an attribute")
+                        .with_label("no arguments")
+                        .with_help("remove the parentheses, or write the arguments inside them")
+                        .with_fix(safe_fix("remove the parentheses", at, ""))
+                }
+                AttributeFormKind::SpaceAfterAt => {
+                    Diagnostic::coded(code, at, "space after `@`")
+                        .with_label("the name must touch `@`")
+                        .with_fix(safe_fix("remove the space", at, ""))
+                }
+                AttributeFormKind::EqualsAfterLabel => {
+                    Diagnostic::coded(code, at, "`=` between an argument's label and its value")
+                        .with_label("`:` goes here")
+                        .with_fix(safe_fix("replace `=` with `:`", at, ":"))
+                }
+            },
+            DiagnosticKind::AttributeMisplaced { at, trailing } => {
+                Diagnostic::coded(code, at, "attribute that marks no declaration")
+                    .with_label(if trailing {
+                        "nothing follows this attribute"
+                    } else {
+                        "attributes go above a declaration"
+                    })
+                    .with_help(
+                        "move it above the function, struct or other declaration it is for, or remove it",
+                    )
+            }
+            DiagnosticKind::AttributeArgument { at, kind } => match kind {
+                AttributeArgumentKind::InterpolatedString => {
+                    Diagnostic::coded(code, at, "interpolation in an attribute argument")
+                        .with_label("not a plain string")
+                        .with_help(
+                            r"an attribute argument is a plain string; escape braces as `\{` and `\}`",
+                        )
+                }
+                AttributeArgumentKind::NotLiteral => {
+                    Diagnostic::coded(code, at, "attribute argument that is not a literal")
+                        .with_label("not a literal")
+                        .with_help(
+                            "an attribute argument is a string, an integer, `true` or `false`",
+                        )
+                }
+            },
             DiagnosticKind::CannotBeAny {
                 interface,
                 owner,

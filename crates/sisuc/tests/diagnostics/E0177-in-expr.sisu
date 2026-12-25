@@ -1,0 +1,6 @@
+// GIVEN `@inline` in an expression
+// WHEN `sisu check` runs on it
+// THEN it reports E0177 at `@` with no fix
+fn main() {
+    let _x = @inline 1
+}

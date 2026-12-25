@@ -1,0 +1,5 @@
+// GIVEN `@inline` at the end of the file with no declaration after it
+// WHEN `sisu check` runs on it
+// THEN it reports E0177 at `@` with no fix
+fn main() {}
+@inline

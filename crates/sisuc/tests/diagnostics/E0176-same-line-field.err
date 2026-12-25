@@ -1,0 +1,14 @@
+error[E0176]: attribute on the same line as what follows it
+ --> E0176-same-line-field.sisu:4:13
+  |
+4 | struct _S { @x a: i64 }
+  |             ^^ `a` follows on this line
+  |
+  = help: put each attribute on its own line
+help: put a line break after the attribute
+  |
+4 | struct _S { @x
+  |               +
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0176
