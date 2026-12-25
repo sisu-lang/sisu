@@ -1116,22 +1116,24 @@ impl Normalizer<'_> {
         }
         #[cfg(test)]
         NORMALIZED.set(NORMALIZED.get() + 1);
-        let done = match ty.kind() {
-            TypeKind::Array(element) => Type::array(self.walk(element)?),
-            TypeKind::Optional(payload) => Type::optional(self.walk(payload)?),
-            TypeKind::Class(id, args) => Type::intern(TypeKind::Class(id, self.all(args)?)),
-            TypeKind::Struct(id, args) => Type::intern(TypeKind::Struct(id, self.all(args)?)),
-            TypeKind::Enum(id, args) => Type::intern(TypeKind::Enum(id, self.all(args)?)),
-            TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, self.all(args)?)),
-            TypeKind::Assoc(base, interface, args, k) => {
-                match (self.assoc(base, interface, args, k), self.failed) {
-                    (Some(done), _) => done,
-                    (None, Some(failed)) if !ty.holds_hole() => failed,
-                    (None, _) => return None,
+        let done = ensure_stack(|| -> Option<Type> {
+            Some(match ty.kind() {
+                TypeKind::Array(element) => Type::array(self.walk(element)?),
+                TypeKind::Optional(payload) => Type::optional(self.walk(payload)?),
+                TypeKind::Class(id, args) => Type::intern(TypeKind::Class(id, self.all(args)?)),
+                TypeKind::Struct(id, args) => Type::intern(TypeKind::Struct(id, self.all(args)?)),
+                TypeKind::Enum(id, args) => Type::intern(TypeKind::Enum(id, self.all(args)?)),
+                TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, self.all(args)?)),
+                TypeKind::Assoc(base, interface, args, k) => {
+                    match (self.assoc(base, interface, args, k), self.failed) {
+                        (Some(done), _) => done,
+                        (None, Some(failed)) if !ty.holds_hole() => failed,
+                        (None, _) => return None,
+                    }
                 }
-            }
-            _ => unreachable!("only a kind with a child can hold an associated type"),
-        };
+                _ => unreachable!("only a kind with a child can hold an associated type"),
+            })
+        })?;
         self.memo.insert(ty, done);
         Some(done)
     }
@@ -1276,7 +1278,7 @@ pub(crate) fn bind(target: Type, params: usize, ty: Type) -> Option<TypeArgs> {
 
 /// Records in `slots` what each parameter of `pattern` stands for in `ty`.
 fn matches(pattern: Type, ty: Type, slots: &mut [Option<Type>]) -> Option<()> {
-    match (pattern.kind(), ty.kind()) {
+    ensure_stack(|| match (pattern.kind(), ty.kind()) {
         (TypeKind::Param(_, i), _) => {
             let slot = &mut slots[i as usize];
             if let Some(bound) = *slot {
@@ -1310,7 +1312,7 @@ fn matches(pattern: Type, ty: Type, slots: &mut [Option<Type>]) -> Option<()> {
             | TypeKind::Any(..),
             _,
         ) => (pattern == ty).then_some(()),
-    }
+    })
 }
 
 fn matches_all(patterns: TypeArgs, types: TypeArgs, slots: &mut [Option<Type>]) -> Option<()> {
@@ -1463,40 +1465,46 @@ impl Unifier {
     fn resolve(&mut self, ty: Type) -> Option<Type> {
         #[cfg(test)]
         RESOLVE_STEPS.set(RESOLVE_STEPS.get() + 1);
-        Some(match ty.kind() {
-            TypeKind::Param(_, i) => {
-                let Some(&Some(next)) = self.stood.get(i as usize) else {
-                    return Some(ty);
-                };
-                match self.memo[i as usize] {
-                    Memo::Done(done) => return Some(done),
-                    Memo::Doing => return None,
-                    Memo::Unknown => {}
+        ensure_stack(|| -> Option<Type> {
+            Some(match ty.kind() {
+                TypeKind::Param(_, i) => {
+                    let Some(&Some(next)) = self.stood.get(i as usize) else {
+                        return Some(ty);
+                    };
+                    match self.memo[i as usize] {
+                        Memo::Done(done) => return Some(done),
+                        Memo::Doing => return None,
+                        Memo::Unknown => {}
+                    }
+                    self.memo[i as usize] = Memo::Doing;
+                    let done = self.resolve(next)?;
+                    self.memo[i as usize] = Memo::Done(done);
+                    done
                 }
-                self.memo[i as usize] = Memo::Doing;
-                let done = self.resolve(next)?;
-                self.memo[i as usize] = Memo::Done(done);
-                done
-            }
-            TypeKind::Array(element) => Type::array(self.resolve(element)?),
-            TypeKind::Optional(payload) => Type::optional(self.resolve(payload)?),
-            TypeKind::Class(id, args) => Type::intern(TypeKind::Class(id, self.resolve_all(args)?)),
-            TypeKind::Struct(id, args) => {
-                Type::intern(TypeKind::Struct(id, self.resolve_all(args)?))
-            }
-            TypeKind::Enum(id, args) => Type::intern(TypeKind::Enum(id, self.resolve_all(args)?)),
-            TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, self.resolve_all(args)?)),
-            // An associated type is opaque here, as it is to `unify`.
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
-            | TypeKind::Bool
-            | TypeKind::Char
-            | TypeKind::String
-            | TypeKind::Unit
-            | TypeKind::Never
-            | TypeKind::Infer(_)
-            | TypeKind::Assoc(..) => ty,
+                TypeKind::Array(element) => Type::array(self.resolve(element)?),
+                TypeKind::Optional(payload) => Type::optional(self.resolve(payload)?),
+                TypeKind::Class(id, args) => {
+                    Type::intern(TypeKind::Class(id, self.resolve_all(args)?))
+                }
+                TypeKind::Struct(id, args) => {
+                    Type::intern(TypeKind::Struct(id, self.resolve_all(args)?))
+                }
+                TypeKind::Enum(id, args) => {
+                    Type::intern(TypeKind::Enum(id, self.resolve_all(args)?))
+                }
+                TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, self.resolve_all(args)?)),
+                // An associated type is opaque here, as it is to `unify`.
+                TypeKind::I64
+                | TypeKind::U8
+                | TypeKind::F64
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Infer(_)
+                | TypeKind::Assoc(..) => ty,
+            })
         })
     }
 
@@ -1518,7 +1526,7 @@ impl Unifier {
         if left == right {
             return true;
         }
-        match (left.kind(), right.kind()) {
+        ensure_stack(|| match (left.kind(), right.kind()) {
             // The later parameter stands for the earlier, so the first side's names stay.
             (TypeKind::Param(_, i), TypeKind::Param(_, j)) => {
                 match i.cmp(&j) {
@@ -1567,7 +1575,7 @@ impl Unifier {
                 | TypeKind::Any(..),
                 _,
             ) => false,
-        }
+        })
     }
 
     fn unify_all(&mut self, left: TypeArgs, right: TypeArgs) -> bool {
