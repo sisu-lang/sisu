@@ -394,6 +394,7 @@ mod tests {
     #[test]
     fn item_sites_should_hold_each_top_level_item_up_to_the_next() {
         let items = [
+            ("@inline\nfn f() {}\n", "f"),
             ("const c: i64 = 1\n", "c"),
             ("type A = i64\n", "A"),
             ("class C {\n    x: i64\n}\n", "C"),

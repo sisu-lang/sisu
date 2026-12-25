@@ -82,13 +82,9 @@ const EXCLUDED: &[(&str, &str)] = &[
         "ast::Bound::Name",
         "a named range bound is an error (E0126)",
     ),
-    ("ast::AttrValue::Str", "lands in Task 7"),
-    ("ast::AttrValue::Int", "lands in Task 7"),
-    ("ast::AttrValue::Bool", "lands in Task 7"),
-    ("ast::AttrValue::Word", "lands in Task 7"),
-    ("tir::Inlining::Default", "lands in Task 7"),
-    ("tir::Inlining::Always", "lands in Task 7"),
-    ("tir::Inlining::Never", "lands in Task 7"),
+    ("ast::AttrValue::Word", "only a mistake has one"),
+    ("ast::AttrValue::Int", "no attribute takes one yet"),
+    ("ast::AttrValue::Bool", "no attribute takes one yet"),
     (
         "ast::Part.bad_spec = true",
         "only a format spec with an error sets it",
@@ -4615,6 +4611,52 @@ fn every_variant_should_be_generated() {
     assert!(
         missing.is_empty(),
         "no generated program holds: {missing:#?}"
+    );
+}
+
+/// GIVEN the generator's fixed test seeds
+/// WHEN each program and its rewritten copy are checked
+/// THEN some seed holds an `@inline` function or method
+/// AND the body of each `@inline` function or method holds at most one written call of any
+/// `@inline` function or method (decision 15)
+#[test]
+fn generated_inline_bodies_should_call_at_most_one_inline_function() {
+    let mut inline_funcs = 0_usize;
+    for n in 0..SEEDS {
+        let g = generate(&seed(n));
+        for (label, source) in [("program", &g.program), ("rewritten", &g.rewritten)] {
+            let (_, tir) = checked(source);
+            let mut exprs = Vec::new();
+            for function in &tir.functions[..tir.prelude.funcs] {
+                if function.inlining != tir::Inlining::Always {
+                    continue;
+                }
+                if label == "program" {
+                    inline_funcs += 1;
+                }
+                exprs.clear();
+                function.body.exprs(&mut exprs);
+                let calls = exprs
+                    .iter()
+                    .filter(|e| {
+                        matches!(
+                            e.kind,
+                            tir::ExprKind::Call { func, .. }
+                                if tir.functions[func.0].inlining == tir::Inlining::Always
+                        )
+                    })
+                    .count();
+                assert!(
+                    calls <= 1,
+                    "seed {n} ({label}): `@inline` `{}` holds {calls} calls to `@inline` functions",
+                    function.name
+                );
+            }
+        }
+    }
+    assert!(
+        inline_funcs > 0,
+        "no generated program in 0..{SEEDS} holds an `@inline` function or method"
     );
 }
 
