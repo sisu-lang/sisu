@@ -754,3 +754,16 @@ fn main() {}
     assert_eq!(facts("c").deprecated, None);
     assert_eq!(facts("d").deprecated, None);
 }
+
+#[test]
+fn inline_should_reach_the_tir() {
+    let src = "@inline\nfn a() {}\n@noinline\nfn b() {}\nfn c() {}\nfn main() {}";
+    contains(
+        src,
+        &[
+            "(fn a (inline always) ()",
+            "(fn b (inline never) ()",
+            "(fn c ()",
+        ],
+    );
+}

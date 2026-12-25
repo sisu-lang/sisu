@@ -1,0 +1,17 @@
+// GIVEN an `@inline` function that takes and returns a `string`, called in a loop
+// WHEN the program runs
+// THEN it prints the final string and leaves no leak or memory error
+@inline
+fn shout(s: string) -> string {
+    s + "!"
+}
+
+fn main() {
+    let mut text = "hi"
+    let mut i = 0
+    while i < 5 {
+        text = shout(text)
+        i += 1
+    }
+    print(text)
+}

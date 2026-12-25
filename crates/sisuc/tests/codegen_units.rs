@@ -1041,3 +1041,120 @@ fn unit_array_should_allocate_no_payload() {
         );
     }
 }
+
+/// GIVEN a `main` and an `@inline` `second` larger than `SMALL` that `--codegen-units 2` puts in
+/// different units
+/// WHEN the program is built with `--codegen-units 2 --emit ir` at `-O0` and `-O2`
+/// THEN the unit of `main` holds no call of `second` after the pipeline
+#[test]
+fn inline_callee_should_be_inlined_across_units() {
+    let second = "\
+@inline
+fn second(x: i64) -> i64 {
+    let mut acc = x
+    acc += 1
+    acc += 2
+    acc += 3
+    acc += 4
+    acc += 5
+    acc += 6
+    acc += 7
+    acc += 8
+    acc += 9
+    acc
+}";
+    let prints = "    print(0)\n".repeat(25);
+    let src = format!("{second}\n\nfn main() {{\n{prints}    print(second(1) + second(2))\n}}\n");
+    let dir = fixture(
+        "inline_callee_should_be_inlined_across_units",
+        &[("case.sisu", &src)],
+    );
+    for (row, flags) in [
+        ("-O0", &["--emit", "ir", "--codegen-units", "2"][..]),
+        ("-O2", &["--emit", "ir", "-O2", "--codegen-units", "2"][..]),
+    ] {
+        let ir = emit(&dir, "case", flags);
+        let all = units(&ir);
+        let before: Vec<&str> = all.iter().copied().map(before_pipeline).collect();
+        let after: Vec<&str> = all.iter().copied().map(after_pipeline).collect();
+        let (second_unit, main_unit) = (home(&before, "second"), home(&before, "main"));
+        assert_ne!(
+            second_unit, main_unit,
+            "{row}: `second` and `main` should be in different units"
+        );
+        assert!(
+            copies(before[main_unit], "second"),
+            "{row}: `main`'s unit should copy `second`"
+        );
+        assert!(
+            !calls(after[main_unit], "second"),
+            "{row}: `main`'s unit should hold no call of `second` after the pipeline:\n{}",
+            after[main_unit]
+        );
+    }
+}
+
+/// GIVEN a `main` that calls an `@inline` `second` in another unit, where `second` calls a small
+/// `helper`
+/// WHEN the program is built with `--codegen-units 2` at `-O0` and `-O2`
+/// THEN at `-O2` `main`'s unit copies both `second` and `helper`, and both builds print the
+/// expected result
+#[test]
+fn inline_callee_should_bring_its_small_callees_across_units() {
+    let src = "\
+fn helper(x: i64) -> i64 { x + 1 }
+
+@inline
+fn second(x: i64) -> i64 {
+    let mut acc = helper(x)
+    acc += 1
+    acc += 2
+    acc += 3
+    acc += 4
+    acc += 5
+    acc += 6
+    acc
+}
+
+fn other(x: i64) -> i64 {
+    helper(x) + helper(x + 1)
+}
+
+fn main() {
+    let mut total = 0
+    for i in 0..5 {
+        total += second(i) + second(i + 1) + other(i)
+    }
+    print(total)
+}
+";
+    let dir = fixture(
+        "inline_callee_should_bring_its_small_callees_across_units",
+        &[("case.sisu", src)],
+    );
+    let ir_o2 = emit(
+        &dir,
+        "case",
+        &["--emit", "ir", "-O2", "--codegen-units", "2"],
+    );
+    let before_o2: Vec<&str> = units(&ir_o2).into_iter().map(before_pipeline).collect();
+    let main_unit = home(&before_o2, "main");
+    let second_unit = home(&before_o2, "second");
+    assert_ne!(main_unit, second_unit);
+    assert!(copies(before_o2[main_unit], "second"));
+    assert!(
+        defines(before_o2[main_unit], "helper") || copies(before_o2[main_unit], "helper"),
+        "`main`'s unit should define or copy `helper`"
+    );
+    for (tag, flags) in [
+        ("o0-split", &["--codegen-units", "2"][..]),
+        ("o0-whole", &["--codegen-units", "1"][..]),
+        ("o2-split", &["-O2", "--codegen-units", "2"][..]),
+        ("o2-whole", &["-O2", "--codegen-units", "1"][..]),
+    ] {
+        let (exe, _) = build(&dir, "case", tag, flags);
+        let out = run(&exe);
+        assert_eq!(out.status.code(), Some(0), "{tag}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "280\n", "{tag}");
+    }
+}

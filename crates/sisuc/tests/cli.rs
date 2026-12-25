@@ -1072,7 +1072,7 @@ fn check_should_report_e0072_at_the_first_byte_of_an_encoded_surrogate() {
 
 /// GIVEN the program `loops.sisu`, which declares a `let mut` inside a loop body
 /// WHEN it is built with `--emit ir`
-/// THEN the module before `mem2reg` has an `alloca` and the module after it has none
+/// THEN the module before `always-inline,mem2reg` has an `alloca` and the module after it has none
 #[test]
 fn emit_ir_should_show_allocas_before_mem2reg_and_none_after() {
     // `loops.sisu` declares `let mut sq` inside the loop body: its `alloca` must still sit in the
@@ -1094,15 +1094,15 @@ fn emit_ir_should_show_allocas_before_mem2reg_and_none_after() {
     assert!(!after.contains("alloca"), "{after}");
 }
 
-/// Splits `--emit ir` output into the modules before and after `mem2reg`, and checks that
-/// each defines `main`.
+/// Splits `--emit ir` output into the modules before and after `always-inline,mem2reg`, and
+/// checks that each defines `main`.
 fn ir_sections(stdout: &str) -> (&str, &str) {
     let before = stdout
-        .strip_prefix("; before mem2reg\n")
-        .unwrap_or_else(|| panic!("no `; before mem2reg` header in\n{stdout}"));
+        .strip_prefix("; before always-inline,mem2reg\n")
+        .unwrap_or_else(|| panic!("no `; before always-inline,mem2reg` header in\n{stdout}"));
     let (before, after) = before
-        .split_once("\n; after mem2reg\n")
-        .unwrap_or_else(|| panic!("no `; after mem2reg` line in\n{stdout}"));
+        .split_once("\n; after always-inline,mem2reg\n")
+        .unwrap_or_else(|| panic!("no `; after always-inline,mem2reg` line in\n{stdout}"));
     for section in [before, after] {
         assert!(
             section.contains("define internal void @sisu.main()"),

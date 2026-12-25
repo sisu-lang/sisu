@@ -1,0 +1,15 @@
+// GIVEN a directly recursive `@inline` factorial function called with 5
+// WHEN the program runs
+// THEN it prints 120
+@inline
+fn fact(n: i64) -> i64 {
+    if n <= 1 {
+        1
+    } else {
+        n * fact(n - 1)
+    }
+}
+
+fn main() {
+    print(fact(5))
+}

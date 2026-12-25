@@ -523,7 +523,7 @@ pub(crate) fn schedule<T: Send>(
 mod tests {
     use super::*;
     use crate::front_end::{PRELUDE_SOURCE, prelude_program};
-    use crate::mir::tests::assert_near_linear;
+    use crate::mir::tests::{assert_near_linear, assert_near_linear_at};
     use crate::parser::parse_ok;
     use std::fmt::Write as _;
     use std::fs;
@@ -819,17 +819,63 @@ fn main() { print(e(1)) }";
     fn copies_should_close_over_small_callees() {
         // a -> b -> c -> d, each in its own unit; b and c are small, d is not.
         let callees = [vec![1], vec![2], vec![3], vec![]];
-        let copied = sorted(copies(&[S, S, S, L], &callees, &[0, 1, 2, 3], 4));
+        let copied = sorted(copies(
+            &[S, S, S, L],
+            &[tir::Inlining::Default; 4],
+            &callees,
+            &[0, 1, 2, 3],
+            4,
+            OptLevel::O2,
+        ));
         // `a` copies `b` and, through `b`, `c`, but not the large `d`. `b` copies `c`. No unit
         // copies a function it owns.
         assert_eq!(copied, [vec![1, 2], vec![2], vec![], vec![]]);
     }
 
     #[test]
+    fn copies_should_copy_an_inline_callee_of_any_size() {
+        // a -> b -> c, each in its own unit; b is large and `@inline`, c is small and default,
+        // and d is small and `@noinline` called by a.
+        let callees = [vec![1, 3], vec![2], vec![], vec![]];
+        let sizes = [S, L, S, S];
+        let inlining = [
+            tir::Inlining::Default,
+            tir::Inlining::Always,
+            tir::Inlining::Default,
+            tir::Inlining::Never,
+        ];
+        let at_o0 = sorted(copies(
+            &sizes,
+            &inlining,
+            &callees,
+            &[0, 1, 2, 3],
+            4,
+            OptLevel::O0,
+        ));
+        assert_eq!(at_o0, [vec![1], vec![], vec![], vec![]]);
+        let at_o2 = sorted(copies(
+            &sizes,
+            &inlining,
+            &callees,
+            &[0, 1, 2, 3],
+            4,
+            OptLevel::O2,
+        ));
+        assert_eq!(at_o2, [vec![1, 2], vec![2], vec![], vec![]]);
+    }
+
+    #[test]
     fn copies_should_end_on_a_cycle() {
         // a -> b <-> c, in three units, all small.
         let callees = [vec![1], vec![2], vec![1]];
-        let copied = sorted(copies(&[S, S, S], &callees, &[0, 1, 2], 3));
+        let copied = sorted(copies(
+            &[S, S, S],
+            &[tir::Inlining::Default; 3],
+            &callees,
+            &[0, 1, 2],
+            3,
+            OptLevel::O2,
+        ));
         assert_eq!(copied, [vec![1, 2], vec![2], vec![1]]);
     }
 
@@ -838,7 +884,14 @@ fn main() { print(e(1)) }";
         // a -> b, c; b -> d; c -> d; d -> e; each in its own unit, all small.
         let callees = [vec![1, 2], vec![3], vec![3], vec![4], vec![]];
         COPY_STEPS.set(0);
-        let copied = copies(&[S; 5], &callees, &[0, 1, 2, 3, 4], 5);
+        let copied = copies(
+            &[S; 5],
+            &[tir::Inlining::Default; 5],
+            &callees,
+            &[0, 1, 2, 3, 4],
+            5,
+            OptLevel::O2,
+        );
         assert_eq!(copied[0], [1, 2, 3, 4]);
         // The steps of each unit: `a` 5 (a->b, a->c, b->d, c->d, d->e), `b` 2 (b->d, d->e),
         // `c` 2 (c->d, d->e), `d` 1 (d->e), `e` 0. An expansion for each push gives 11.
@@ -849,8 +902,16 @@ fn main() { print(e(1)) }";
     /// robin.
     fn copy_steps(callees: &[Vec<usize>]) -> usize {
         let unit_of: Vec<usize> = (0..callees.len()).map(|function| function % 64).collect();
+        let inlining = vec![tir::Inlining::Default; callees.len()];
         COPY_STEPS.set(0);
-        copies(&vec![S; callees.len()], callees, &unit_of, 64);
+        copies(
+            &vec![S; callees.len()],
+            &inlining,
+            callees,
+            &unit_of,
+            64,
+            OptLevel::O2,
+        );
         COPY_STEPS.get()
     }
 
@@ -903,7 +964,14 @@ fn main() { print(e(1)) }";
             .map(|f| if f + 1 < n { vec![f + 1] } else { vec![] })
             .collect();
         let unit_of: Vec<usize> = (0..n).map(|function| function % 64).collect();
-        let copied = copies(&vec![S; n], &callees, &unit_of, 64);
+        let copied = copies(
+            &vec![S; n],
+            &vec![tir::Inlining::Default; n],
+            &callees,
+            &unit_of,
+            64,
+            OptLevel::O2,
+        );
         // Unit 0 owns the functions 0, 64, 128 and so on, and copies all the others after 0.
         let owned_after_0 = (n - 1) / 64;
         assert_eq!(copied[0].len(), n - 1 - owned_after_0);
@@ -1244,5 +1312,168 @@ fn main() {
         assert_eq!(tag_methods.len(), 1);
         assert!(eq_methods.iter().all(|id| pinned[id.0]));
         assert!(tag_methods.iter().all(|id| !pinned[id.0]));
+    }
+
+    fn check_inline_order(row: &str, src: &str, acyclic: bool) {
+        let mir = mir_of(src);
+        let order = inline_order(&mir);
+        let n = mir.functions.len();
+        let mut sorted_order = order.clone();
+        sorted_order.sort_unstable();
+        assert_eq!(
+            sorted_order,
+            (0..n).collect::<Vec<_>>(),
+            "row `{row}`: result should be a permutation of ids: {order:?}"
+        );
+        let mut pos = vec![0; n];
+        for (at, &id) in order.iter().enumerate() {
+            pos[id] = at;
+        }
+        let non_always: Vec<usize> = (0..n)
+            .filter(|&id| mir.functions[id].inlining != tir::Inlining::Always)
+            .collect();
+        assert_eq!(
+            &order[..non_always.len()],
+            non_always.as_slice(),
+            "row `{row}`: non-inline functions should come first in id order: {order:?}"
+        );
+        if acyclic {
+            for (caller, function) in mir.functions.iter().enumerate() {
+                if function.inlining != tir::Inlining::Always {
+                    continue;
+                }
+                for callee in function.callees() {
+                    if mir.functions[callee].inlining == tir::Inlining::Always {
+                        assert!(
+                            pos[caller] < pos[callee],
+                            "row `{row}`: caller `{}` ({caller} at {}) should precede callee `{}` ({callee} at {}) in {order:?}",
+                            function.name,
+                            pos[caller],
+                            mir.functions[callee].name,
+                            pos[callee]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn inline_order_should_put_each_inline_caller_before_its_callee() {
+        check_inline_order(
+            "callees first",
+            "@inline\nfn f1(x: i64) -> i64 { x + 1 }\n\
+             @inline\nfn f2(x: i64) -> i64 { f1(x) + 1 }\n\
+             @inline\nfn f3(x: i64) -> i64 { f2(x) + 1 }\n\
+             @inline\nfn f4(x: i64) -> i64 { f3(x) + 1 }\n\
+             fn g() {}\n\
+             fn main() {\n    print(f4(0))\n    g()\n}\n",
+            true,
+        );
+        check_inline_order(
+            "callers first",
+            "@inline\nfn h3(x: i64) -> i64 { h2(x) + 1 }\n\
+             @inline\nfn h2(x: i64) -> i64 { h1(x) + 1 }\n\
+             @inline\nfn h1(x: i64) -> i64 { x + 1 }\n\
+             fn main() { print(h3(0)) }\n",
+            true,
+        );
+        check_inline_order(
+            "triangle",
+            "@inline\nfn a(x: i64) -> i64 { c(x) + b(x) }\n\
+             @inline\nfn b(x: i64) -> i64 { c(x) + 1 }\n\
+             @inline\nfn c(x: i64) -> i64 { x + 1 }\n\
+             fn main() { print(a(0)) }\n",
+            true,
+        );
+        check_inline_order(
+            "direct recursion",
+            "@inline\nfn r(n: i64) -> i64 { if n <= 0 { 0 } else { r(n - 1) } }\n\
+             fn main() { print(r(3)) }\n",
+            false,
+        );
+        check_inline_order(
+            "mutual recursion",
+            "@inline\nfn ea(n: i64) -> i64 { if n <= 0 { 0 } else { eb(n - 1) } }\n\
+             @inline\nfn eb(n: i64) -> i64 { if n <= 0 { 1 } else { ea(n - 1) } }\n\
+             fn main() { print(ea(3)) }\n",
+            false,
+        );
+    }
+
+    fn synthetic_inline_program(callees: &[Vec<usize>]) -> mir::Program {
+        let functions = callees
+            .iter()
+            .enumerate()
+            .map(|(id, list)| {
+                let stmts = list
+                    .iter()
+                    .map(|&callee| mir::Statement::Assign {
+                        dest: None,
+                        value: mir::Rvalue::Call {
+                            func: tir::FuncId(callee),
+                            args: Vec::new(),
+                            borrowed: Vec::new(),
+                            span: crate::source::Span::new(0, 0),
+                            quiet: false,
+                        },
+                    })
+                    .collect();
+                mir::Function {
+                    name: format!("f{id}"),
+                    params: 0,
+                    borrowed: Vec::new(),
+                    muts: Vec::new(),
+                    ret: tir::Type::UNIT,
+                    prelude: false,
+                    quiet: false,
+                    inlining: tir::Inlining::Always,
+                    locals: Vec::new(),
+                    blocks: vec![mir::Block {
+                        stmts,
+                        term: mir::Terminator::Return(None),
+                    }],
+                    loops: Vec::new(),
+                    owners: rustc_hash::FxHashMap::default(),
+                }
+            })
+            .collect();
+        mir::Program {
+            functions,
+            main: None,
+        }
+    }
+
+    #[test]
+    fn inline_order_should_take_linear_steps() {
+        assert_near_linear_at(200, |n| {
+            let callees: Vec<Vec<usize>> = (0..n)
+                .map(|f| if f + 1 < n { vec![f + 1] } else { vec![] })
+                .collect();
+            let mir = synthetic_inline_program(&callees);
+            INLINE_ORDER_STEPS.set(0);
+            let order = inline_order(&mir);
+            assert_eq!(order.len(), n);
+            INLINE_ORDER_STEPS.get()
+        });
+        assert_near_linear_at(200, |n| {
+            let callees: Vec<Vec<usize>> = (0..n)
+                .map(|f| {
+                    let next = (f / 2 + 1) * 2;
+                    if next + 1 < n {
+                        vec![next, next + 1]
+                    } else if next < n {
+                        vec![next]
+                    } else {
+                        vec![]
+                    }
+                })
+                .collect();
+            let mir = synthetic_inline_program(&callees);
+            INLINE_ORDER_STEPS.set(0);
+            let order = inline_order(&mir);
+            assert_eq!(order.len(), n);
+            INLINE_ORDER_STEPS.get()
+        });
     }
 }
