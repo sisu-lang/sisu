@@ -86,6 +86,7 @@ enum Kind {
     LBracket
     RBracket
     Semicolon
+    At
     Question
     QuestionDot
     QuestionQuestion
@@ -314,6 +315,7 @@ fn symbol(c: char, text: Text) -> Kind? {
         '[' => Kind.LBracket
         ']' => Kind.RBracket
         ';' => Kind.Semicolon
+        '@' => Kind.At
         '?' => if eat(text, '.') {
             Kind.QuestionDot
         } else if eat(text, '?') {
@@ -524,6 +526,26 @@ fn opens_list(prev: Kind, tokens: i64) -> bool {
     }
 }
 
+// Whether a token of this kind is an identifier, keyword or reserved word.
+fn is_word(kind: Kind) -> bool {
+    match kind {
+        Ident | Underscore | Fn | Let | Mut | Var | Reserved | Todo | If | Else | While | For |
+        Loop | In | Return | Break | Continue | Class | Struct | Const | Enum | Interface |
+        Extend | Type | Match | NoneKw | Is | SelfKw | SelfType | True | False => true
+        _ => false
+    }
+}
+
+// Position within an attribute: `@`, a word, `.` word pairs, and an optional balanced `( ... )`.
+enum Attr {
+    Idle
+    At
+    Name
+    Dot
+    Args
+    Done
+}
+
 // A `;` that separates statements, which the second pass judges.
 class Semi {
     // Where its token stands among the tokens.
@@ -533,6 +555,8 @@ class Semi {
     between_items: bool
     // Whether a `>` or `??` before it closes a type annotation.
     annotates: bool
+    // Whether it directly follows the last token of a whole attribute.
+    after_attr: bool
 }
 
 // A `Newline` that a line break may leave: the next token can still go on with the line.
@@ -589,6 +613,9 @@ class Lexer {
     // Whether the top-level item so far is a `fn`, `class`, `struct`, `enum`, `interface` or
     // `extend`. Such an item ends at its `}`. A `const` or a `type` ends at a line break.
     mut self_ending: bool
+    // Position within an attribute, and the bracket depth including its opening `(`.
+    mut attr: Attr
+    mut attr_open: i64
     // The kind of the last token that is not a `;`.
     mut last_code: Kind
     mut pending: Pending?
@@ -620,21 +647,44 @@ class Lexer {
         self.put(kind, text.line, start + 1, spelled)
     }
 
+    // Advances the attribute state for `kind` at the current open-bracket depth.
+    fn step_attr(self, kind: Kind) {
+        let was = self.attr
+        if was == Attr.Args {
+            if kind == Kind.RParen && self.open.len() < self.attr_open {
+                self.attr = Attr.Done
+            }
+        } else if (was == Attr.At || was == Attr.Dot) && is_word(kind) {
+            self.attr = Attr.Name
+        } else if was == Attr.Name && kind == Kind.Dot {
+            self.attr = Attr.Dot
+        } else if was == Attr.Name && kind == Kind.LParen {
+            self.attr = Attr.Args
+            self.attr_open = self.open.len()
+        } else if kind == Kind.At {
+            self.attr = Attr.At
+        } else {
+            self.attr = Attr.Idle
+        }
+    }
+
     // Adds a token to the tokens, and tells the tracker.
     fn put(self, kind: Kind, line: i64, col: i64, spelled: string) {
         let separator = kind == Kind.Semicolon && self.in_block()
-        if self.open.len() == 0 {
+        if self.open.len() == 0 && self.attr != Attr.At && self.attr != Attr.Dot {
             if declares(kind) {
                 self.self_ending = true
             } else if kind == Kind.Const || kind == Kind.Type {
                 self.self_ending = false
             }
         }
+        let after_attr = self.attr == Attr.Name || self.attr == Attr.Done
+        self.step_attr(kind)
         if separator {
-            let between_items = self.open.len() == 0 && self.self_ending
+            let between_items = self.open.len() == 0 && self.self_ending && !after_attr
             let at = self.tokens.len()
             self.semis.push(Semi(at: at, between_items: between_items,
-                annotates: self.tracker.annotates()))
+                annotates: self.tracker.annotates(), after_attr: after_attr))
             self.trailing += 1
         } else {
             // The `;`s before this token end the statement, whatever the first of them does.
@@ -666,6 +716,10 @@ class Lexer {
     fn line_break(self, text: Text) {
         if self.interps > 0 {
             panic(unexpected(text, text.cs.len()))
+        }
+        if self.attr != Attr.Idle && self.attr != Attr.Args {
+            self.attr = Attr.Idle
+            self.tracker.current = fresh()
         }
         if self.pending == None && self.ends_statement() {
             let n = self.tokens.len()
@@ -854,7 +908,8 @@ fn judge(tokens: [Token], i: i64, end: i64, semi: Semi) -> Judgement {
     let break_before = !has_prev || prev == Kind.Newline || tokens[i - 1].line != first.line
     let break_after = !has_next || next == Kind.Newline || tokens[end].line != first.line
     // A `>` or `??` that closes a type annotation ends a statement, as at a line's end.
-    let ends = has_prev && (can_end_statement(prev) ||
+    // The last token of a whole attribute ends a statement for `;` only.
+    let ends = semi.after_attr || has_prev && (can_end_statement(prev) ||
         (prev == Kind.Gt || prev == Kind.QuestionQuestion) && semi.annotates)
     if next == Kind.Dot || next == Kind.QuestionDot {
         // Without the `;`, the line break before the `.` would continue the line.
@@ -879,7 +934,7 @@ fn judge(tokens: [Token], i: i64, end: i64, semi: Semi) -> Judgement {
 
 // Whether a token of this kind starts a top-level item, which needs no `;` before it.
 fn starts_item(kind: Kind) -> bool {
-    declares(kind) || kind == Kind.Const || kind == Kind.Type
+    declares(kind) || kind == Kind.Const || kind == Kind.Type || kind == Kind.At
 }
 
 // The second pass: prints the tokens, and the `Eof` after the last one that is not a `Newline`.
@@ -927,8 +982,8 @@ fn main() {
     let tracker = Tracker(current: fresh(), enclosing: Stack(head: None, size: 0),
         prev: Kind.Newline)
     let lexer = Lexer(tokens: [], semis: [], open: Stack(head: None, size: 0), interps: 0,
-        tracker: tracker, trailing: 0, self_ending: false, last_code: Kind.Newline,
-        pending: None)
+        tracker: tracker, trailing: 0, self_ending: false, attr: Attr.Idle, attr_open: 0,
+        last_code: Kind.Newline, pending: None)
     let mut last = Text(cs: [], line: 1, at: 0)
     let mut line = 0
     while let row = read_line() {

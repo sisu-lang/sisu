@@ -12048,60 +12048,60 @@ mod tests {
         };
         let rows = [
             (
-                "case @ x",
-                wrap_arm("case @ x => print(1)"),
+                "case $ x",
+                wrap_arm("case $ x => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (7, 14))],
-                Some((0, false, wrap_arm("@ x => print(1)"))),
+                Some((0, false, wrap_arm("$ x => print(1)"))),
             ),
             (
-                "case let @ x",
-                wrap_arm("case let @ x => print(1)"),
+                "case let $ x",
+                wrap_arm("case let $ x => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (7, 18))],
-                Some((0, false, wrap_arm("@ x => print(1)"))),
+                Some((0, false, wrap_arm("$ x => print(1)"))),
             ),
             (
-                "case let .@ A(x)",
-                wrap_arm("case let .@ A(x) => print(1)"),
+                "case let .$ A(x)",
+                wrap_arm("case let .$ A(x) => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (7, 19))],
-                Some((0, false, wrap_arm("@ A(x) => print(1)"))),
+                Some((0, false, wrap_arm("$ A(x) => print(1)"))),
             ),
             (
-                "case @ let x",
-                wrap_arm("case @ let x => print(1)"),
+                "case $ let x",
+                wrap_arm("case $ let x => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (7, 14))],
-                Some((0, false, wrap_arm("@ x => print(1)"))),
+                Some((0, false, wrap_arm("$ x => print(1)"))),
             ),
             (
-                "case @ .P(x, y)",
-                wrap_arm("case @ .P(x, y) => print(1)"),
+                "case $ .P(x, y)",
+                wrap_arm("case $ .P(x, y) => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (7, 14))],
-                Some((0, false, wrap_arm("@ P(x, y) => print(1)"))),
+                Some((0, false, wrap_arm("$ P(x, y) => print(1)"))),
             ),
             (
-                "case let @",
-                wrap_arm("case let @ => print(1)"),
+                "case let $",
+                wrap_arm("case let $ => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (7, 18))],
                 None,
             ),
             (
-                "case newline @ x",
-                wrap_arm("case\n        @ x => print(1)"),
+                "case newline $ x",
+                wrap_arm("case\n        $ x => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (8, 9))],
-                Some((0, false, wrap_arm("@ x => print(1)"))),
+                Some((0, false, wrap_arm("$ x => print(1)"))),
             ),
             (
-                "case @ x in class method",
-                "enum E {\n    P(x: i64, y: i64)\n    Q\n}\nclass C {\n    fn f(self, e: E) {\n        match e {\n            case @ x => print(1)\n        }\n    }\n}\nfn main() {}".to_string(),
+                "case $ x in class method",
+                "enum E {\n    P(x: i64, y: i64)\n    Q\n}\nclass C {\n    fn f(self, e: E) {\n        match e {\n            case $ x => print(1)\n        }\n    }\n}\nfn main() {}".to_string(),
                 vec![(Code::MatchIdiom, (8, 13)), (Code::UnexpectedCharacter, (8, 18))],
                 Some((
                     0,
                     false,
-                    "enum E {\n    P(x: i64, y: i64)\n    Q\n}\nclass C {\n    fn f(self, e: E) {\n        match e {\n            @ x => print(1)\n        }\n    }\n}\nfn main() {}".to_string(),
+                    "enum E {\n    P(x: i64, y: i64)\n    Q\n}\nclass C {\n    fn f(self, e: E) {\n        match e {\n            $ x => print(1)\n        }\n    }\n}\nfn main() {}".to_string(),
                 )),
             ),
             (
-                "case @ binding, unchanged",
-                wrap_arm("case @ => print(1)"),
+                "case $ binding, unchanged",
+                wrap_arm("case $ => print(1)"),
                 vec![(Code::UnexpectedCharacter, (7, 14))],
                 None,
             ),
@@ -12113,25 +12113,25 @@ mod tests {
     fn removal_end_should_stop_before_a_lexer_error() {
         let rows = [
             (
-                "enum class @ E",
-                "enum class @ E {\n    A\n}".to_string(),
+                "enum class $ E",
+                "enum class $ E {\n    A\n}".to_string(),
                 vec![(Code::MatchIdiom, (1, 6))],
-                Some((0, true, "enum @ E {\n    A\n}".to_string())),
+                Some((0, true, "enum $ E {\n    A\n}".to_string())),
             ),
             (
-                "struct mut @ x",
-                "struct S {\n    mut @ x: i64\n}".to_string(),
+                "struct mut $ x",
+                "struct S {\n    mut $ x: i64\n}".to_string(),
                 vec![
                     (Code::StructFieldMut, (2, 5)),
                     (Code::UnexpectedCharacter, (2, 9)),
                 ],
-                Some((0, true, "struct S {\n    @ x: i64\n}".to_string())),
+                Some((0, true, "struct S {\n    $ x: i64\n}".to_string())),
             ),
             (
-                "fn mut @ self",
-                "class C {\n    fn f(mut @ self) {}\n}".to_string(),
+                "fn mut $ self",
+                "class C {\n    fn f(mut $ self) {}\n}".to_string(),
                 vec![(Code::MutSelf, (2, 10))],
-                Some((0, true, "class C {\n    fn f(@ self) {}\n}".to_string())),
+                Some((0, true, "class C {\n    fn f($ self) {}\n}".to_string())),
             ),
         ];
         assert_diagnostic_fix_table(&rows);
@@ -12176,14 +12176,14 @@ mod tests {
                 None,
             ),
             (
-                "with_methods comma after broken method parse error and outer @, unchanged",
-                "struct S {\n    fn f(self) { let = 1 }\n    x: i64,\n    @\n}".to_string(),
+                "with_methods comma after broken method parse error and outer $, unchanged",
+                "struct S {\n    fn f(self) { let = 1 }\n    x: i64,\n    $\n}".to_string(),
                 vec![(Code::Expected, (2, 22))],
                 None,
             ),
             (
-                "unnamed broken extend after @ with 123, unchanged",
-                "@\nextend [i64] {\n    fn f(self) { print(xs[:-1]) }\n    123\n}".to_string(),
+                "unnamed broken extend after $ with 123, unchanged",
+                "$\nextend [i64] {\n    fn f(self) { print(xs[:-1]) }\n    123\n}".to_string(),
                 vec![(Code::UnexpectedCharacter, (1, 1))],
                 None,
             ),
@@ -12261,8 +12261,8 @@ mod tests {
                 ],
             ),
             (
-                "two struct mut fields before broken method and outer @",
-                "struct S {\n    mut x: i64\n    mut y: i64\n    fn f(self) { let _ = 1.0[] }\n    @\n}",
+                "two struct mut fields before broken method and outer $",
+                "struct S {\n    mut x: i64\n    mut y: i64\n    fn f(self) { let _ = 1.0[] }\n    $\n}",
                 vec![
                     (Code::StructFieldMut, (2, 5)),
                     (Code::StructFieldMut, (3, 5)),
@@ -12353,43 +12353,43 @@ mod tests {
         };
         let rows = [
             (
-                "variant rest @ ..",
-                wrap_arm("E.P(x, rest @ ..) => print(x)"),
+                "variant rest $ ..",
+                wrap_arm("E.P(x, rest $ ..) => print(x)"),
             ),
             (
-                "variant rest @ ..=",
-                wrap_arm("E.P(x, rest @ ..=) => print(x)"),
+                "variant rest $ ..=",
+                wrap_arm("E.P(x, rest $ ..=) => print(x)"),
             ),
             (
-                "variant rest @ ..5, unchanged",
-                wrap_arm("E.P(x, rest @ ..5) => print(x)"),
+                "variant rest $ ..5, unchanged",
+                wrap_arm("E.P(x, rest $ ..5) => print(x)"),
             ),
             (
-                "variant rest @ ..., unchanged",
-                wrap_arm("E.P(x, rest @ ...) => print(x)"),
+                "variant rest $ ..., unchanged",
+                wrap_arm("E.P(x, rest $ ...) => print(x)"),
             ),
             (
-                "variant rest @ ..<, unchanged",
-                wrap_arm("E.P(x, rest @ ..<) => print(x)"),
+                "variant rest $ ..<, unchanged",
+                wrap_arm("E.P(x, rest $ ..<) => print(x)"),
             ),
             (
-                "let else rest @ ..",
-                wrap_fn("let E.P(x, rest @ ..) = e else { return }"),
+                "let else rest $ ..",
+                wrap_fn("let E.P(x, rest $ ..) = e else { return }"),
             ),
             (
-                "if let rest @ ..",
-                wrap_fn("if let E.P(x, rest @ ..) = e {}"),
+                "if let rest $ ..",
+                wrap_fn("if let E.P(x, rest $ ..) = e {}"),
             ),
-            ("arm rest @ ..", wrap_arm("rest @ .. => print(1)")),
-            ("arm 1 @ ..", wrap_arm("1 @ .. => print(1)")),
-            ("arm -1 @ ..", wrap_arm("-1 @ .. => print(1)")),
-            ("arm _ @ ..", wrap_arm("_ @ .. => print(1)")),
-            ("arm E.Q @ ..", wrap_arm("E.Q @ .. => print(1)")),
-            ("arm None @ ..", wrap_arm("None @ .. => print(1)")),
+            ("arm rest $ ..", wrap_arm("rest $ .. => print(1)")),
+            ("arm 1 $ ..", wrap_arm("1 $ .. => print(1)")),
+            ("arm -1 $ ..", wrap_arm("-1 $ .. => print(1)")),
+            ("arm _ $ ..", wrap_arm("_ $ .. => print(1)")),
+            ("arm E.Q $ ..", wrap_arm("E.Q $ .. => print(1)")),
+            ("arm None $ ..", wrap_arm("None $ .. => print(1)")),
         ];
         for (name, src) in rows {
             let ds = parsed(&src).diagnostics;
-            let at_pos = src.find('@').expect("row should contain `@`");
+            let at_pos = src.find('$').expect("row should contain `$`");
             let want_pos = line_col(&src, at_pos);
             let got: Vec<_> = ds
                 .iter()
@@ -12491,7 +12491,7 @@ mod tests {
             ),
             (
                 "struct same-line lexer error",
-                "struct S {\n    x: i64, fn f(self, @) {}\n}\nfn g(mut s: S) {\n    s.f()\n}\nfn main() {}",
+                "struct S {\n    x: i64, fn f(self, $) {}\n}\nfn g(mut s: S) {\n    s.f()\n}\nfn main() {}",
                 vec![
                     (Code::FieldComma, (2, 11)),
                     (Code::UnexpectedCharacter, (2, 24)),
@@ -12572,7 +12572,7 @@ mod tests {
             "enum E { A,; B }",
             "fn main() { match 1 { 0 => print(1),; _ => print(2) } }",
             "struct S { x: i64, fn f(self) { $ } }",
-            "struct S { x: i64, fn f(self, @) {} y: i64 }",
+            "struct S { x: i64, fn f(self, $) {} y: i64 }",
         ] {
             assert!(parsed(src).program.broken.is_empty(), "{src}");
         }
@@ -12580,8 +12580,8 @@ mod tests {
 
     #[test]
     fn trailing_lexer_error_after_open_range_const_should_not_be_dropped() {
-        // `..` cannot end a statement, so `Eof` sits before the trailing `@`.
-        let src = "const A = 1.. @";
+        // `..` cannot end a statement, so `Eof` sits before the trailing `$`.
+        let src = "const A = 1.. $";
         let out = parsed(src);
         let found: Vec<_> = out
             .diagnostics
@@ -12637,7 +12637,7 @@ mod tests {
     fn with_methods_should_keep_lexer_error_inside_broken_method_beside_outer_lexer_error() {
         let unchanged = [(
             "outer lexer error before broken method, unchanged",
-            "struct S {\n    x: i64,\n    @\n    fn f(self) { $ }\n    y: i64\n}",
+            "struct S {\n    x: i64,\n    $\n    fn f(self) { $ }\n    y: i64\n}",
             vec![
                 (Code::FieldComma, (2, 11)),
                 (Code::UnexpectedCharacter, (3, 5)),
@@ -12657,12 +12657,12 @@ mod tests {
         let rows = [
             (
                 "parse error in method with outer lexer error",
-                "struct S {\n    x: i64,\n    fn f(self) { let = 1 }\n    @\n    y: i64\n}",
+                "struct S {\n    x: i64,\n    fn f(self) { let = 1 }\n    $\n    y: i64\n}",
                 vec![(Code::FieldComma, (2, 11)), (Code::Expected, (3, 22))],
             ),
             (
                 "struct comma before broken method and outer lexer error",
-                "struct S {\n    x: i64,\n    fn f(self) { $ }\n    @\n    y: i64\n}",
+                "struct S {\n    x: i64,\n    fn f(self) { $ }\n    $\n    y: i64\n}",
                 vec![
                     (Code::FieldComma, (2, 11)),
                     (Code::UnexpectedCharacter, (3, 18)),
@@ -12670,7 +12670,7 @@ mod tests {
             ),
             (
                 "class comma before broken method and outer lexer error",
-                "class C {\n    x: i64,\n    fn f(self) { $ }\n    @\n    y: i64\n}",
+                "class C {\n    x: i64,\n    fn f(self) { $ }\n    $\n    y: i64\n}",
                 vec![
                     (Code::FieldComma, (2, 11)),
                     (Code::UnexpectedCharacter, (3, 18)),
@@ -12678,7 +12678,7 @@ mod tests {
             ),
             (
                 "enum comma before broken method and outer lexer error",
-                "enum E {\n    A,\n    fn f(self) { $ }\n    @\n    B\n}",
+                "enum E {\n    A,\n    fn f(self) { $ }\n    $\n    B\n}",
                 vec![
                     (Code::FieldComma, (2, 6)),
                     (Code::UnexpectedCharacter, (3, 18)),
@@ -12706,23 +12706,23 @@ mod tests {
         };
         let parsed_rows = [
             (
-                "@ before unnamed slice extend",
-                "@\nextend [i64] {}\nfn main() {}",
+                "$ before unnamed slice extend",
+                "$\nextend [i64] {}\nfn main() {}",
                 vec![(Code::UnexpectedCharacter, (1, 1))],
             ),
             (
-                "@ same line before unnamed slice extend",
-                "@ extend [i64] {}\nfn main() {}",
+                "$ same line before unnamed slice extend",
+                "$ extend [i64] {}\nfn main() {}",
                 vec![(Code::UnexpectedCharacter, (1, 1))],
             ),
             (
-                "@ before unnamed parenthesized extend",
-                "struct Foo {}\n@\nextend (Foo) {}\nfn main() {}",
+                "$ before unnamed parenthesized extend",
+                "struct Foo {}\n$\nextend (Foo) {}\nfn main() {}",
                 vec![(Code::UnexpectedCharacter, (2, 1))],
             ),
             (
-                "@ before broken unnamed extend with inner $",
-                "@\nextend [i64] {\n    fn f(self) { print(xs[:-1]) }\n    $\n}",
+                "$ before broken unnamed extend with inner $",
+                "$\nextend [i64] {\n    fn f(self) { print(xs[:-1]) }\n    $\n}",
                 vec![(Code::UnexpectedCharacter, (1, 1))],
             ),
         ];
@@ -12732,48 +12732,48 @@ mod tests {
 
         let front_end_rows = [
             (
-                "@ before unnamed slice extend",
-                "@\nextend [i64] {}\nfn main() {}",
+                "$ before unnamed slice extend",
+                "$\nextend [i64] {}\nfn main() {}",
                 vec![
                     (Code::UnexpectedCharacter, (1, 1)),
                     (Code::CannotExtend, (2, 8)),
                 ],
             ),
             (
-                "@ same line before unnamed slice extend",
-                "@ extend [i64] {}\nfn main() {}",
+                "$ same line before unnamed slice extend",
+                "$ extend [i64] {}\nfn main() {}",
                 vec![
                     (Code::UnexpectedCharacter, (1, 1)),
                     (Code::CannotExtend, (1, 10)),
                 ],
             ),
             (
-                "@ before unnamed parenthesized primitive extend",
-                "@\nextend (i64) {}\nfn main() {}",
+                "$ before unnamed parenthesized primitive extend",
+                "$\nextend (i64) {}\nfn main() {}",
                 vec![
                     (Code::UnexpectedCharacter, (1, 1)),
                     (Code::CannotExtend, (2, 9)),
                 ],
             ),
             (
-                "@ before unnamed Self extend",
-                "@\nextend Self {}\nfn main() {}",
+                "$ before unnamed Self extend",
+                "$\nextend Self {}\nfn main() {}",
                 vec![
                     (Code::UnexpectedCharacter, (1, 1)),
                     (Code::SelfOutside, (2, 8)),
                 ],
             ),
             (
-                "@ before generic unnamed extend",
-                "@\nextend<T> [T] {}\nfn main() {}",
+                "$ before generic unnamed extend",
+                "$\nextend<T> [T] {}\nfn main() {}",
                 vec![
                     (Code::UnexpectedCharacter, (1, 1)),
                     (Code::CannotExtend, (2, 11)),
                 ],
             ),
             (
-                "@ after struct before unnamed slice extend",
-                "struct S {}\n@\nextend [i64] {}\nfn main() {}",
+                "$ after struct before unnamed slice extend",
+                "struct S {}\n$\nextend [i64] {}\nfn main() {}",
                 vec![
                     (Code::UnexpectedCharacter, (2, 1)),
                     (Code::CannotExtend, (3, 8)),
@@ -12787,13 +12787,13 @@ mod tests {
 
         let unchanged = [
             (
-                "@ before broken unnamed extend with inner 123, unchanged",
-                "@\nextend [i64] {\n    fn f(self) { print(xs[:-1]) }\n    123\n}",
+                "$ before broken unnamed extend with inner 123, unchanged",
+                "$\nextend [i64] {\n    fn f(self) { print(xs[:-1]) }\n    123\n}",
                 vec![(Code::UnexpectedCharacter, (1, 1))],
             ),
             (
-                "@ inside unnamed extend header, unchanged",
-                "extend @ [i64] {}\nfn main() {}",
+                "$ inside unnamed extend header, unchanged",
+                "extend $ [i64] {}\nfn main() {}",
                 vec![(Code::UnexpectedCharacter, (1, 8))],
             ),
         ];

@@ -49,3 +49,12 @@ struct _S: Source {
     @test
     type Item = Box<i64>; a: i64
 }
+
+// Dotted attribute names, nested parens, and multi-line argument lists.
+@json.derive; fn f() {}
+const A = 1
+@a.fn 1; fn b() {}
+@a(f()); fn b() {}
+@deprecated(
+    reason: "x"
+); fn f() {}

@@ -458,7 +458,7 @@ fn function_should_not_warn_when_its_body_has_a_format_spec_error() {
 /// A lexer error that starts at the byte after the function's `}` is not inside it.
 #[test]
 fn function_should_warn_when_an_error_starts_right_after_it() {
-    let src = f(&["f(n)"]).replacen("}\n", "}@\n", 1);
+    let src = f(&["f(n)"]).replacen("}\n", "}$\n", 1);
     assert_eq!(
         front_end_codes(&src),
         [Code::UnconditionalRecursion, Code::UnexpectedCharacter]

@@ -641,7 +641,6 @@ crates/sisuc/src/front_end.rs::one_error_per_broken_item
 crates/sisuc/src/front_end.rs::overlapping_unnamed_items
 crates/sisuc/src/front_end.rs::redundant_semicolon_in_a_broken_item
 crates/sisuc/src/front_end.rs::semicolon_after_an_item
-crates/sisuc/src/front_end.rs::skip_before_an_unnamed_segment_is_its_error
 crates/sisuc/src/front_end.rs::skipped_text_after_a_constant_lies_in_it
 crates/sisuc/src/front_end.rs::skipped_text_before_a_cut_lies_in_the_item
 crates/sisuc/src/front_end.rs::spec_sample_reports_three_errors
