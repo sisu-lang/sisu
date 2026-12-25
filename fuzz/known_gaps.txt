@@ -151,4 +151,3 @@ check/generic.rs	<sisuc::check::Checker>::is_pure_pick_wait
 check/generic.rs	<sisuc::check::Checker>::meets_late
 check/generic.rs	<sisuc::check::Checker>::meets_whole
 check/generic.rs	<sisuc::check::generic::Ranked>::or_literal_if_waiting
-check/generic.rs	sisuc::check::generic::mark_carried_params
