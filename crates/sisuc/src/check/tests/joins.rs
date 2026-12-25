@@ -6079,3 +6079,157 @@ fn self_settling_tier_and_pure_wait_cases_should_resolve() {
         .collect();
     assert_pick_clean_rows(&built);
 }
+
+const MULTI_PARAM_PICK_DECLS: &str = "\
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+enum Two<A, B> {
+    Both(A, B)
+}
+struct Helper {
+    fn pair_m<A, B>(self, a: A, b: B) -> Pair<A, B> { Pair(a: a, b: b) }
+}
+fn mk_pair<A, B>(a: A, b: B) -> Pair<A, B> { Pair(a: a, b: b) }
+fn triple<A, B>(a1: A, _a2: A, b: B) -> Pair<A, B> { Pair(a: a1, b: b) }
+fn open_none<T>() -> T? { None }
+";
+
+fn multi_param_pick_program(body: &str) -> String {
+    let body = body.replace('\n', "\n    ");
+    format!(
+        "{CONTEXT_PICK_DECLS}{MULTI_PARAM_PICK_DECLS}fn main() {{\n    let s = S(v: 1)\n    let k: i64 = 7\n    let o: string? = Some(\"a\")\n    let h = Helper()\n    let c = [1].len() == 1\n    let d = [1].len() == 1\n    {body}\n}}\n"
+    )
+}
+
+const MULTI_PARAM_PICK_ROWS: &[(&str, &str, &str)] = &[
+    (
+        "else-if chain with concrete final mk_pair branch",
+        "let _ = if c { mk_pair(s.name(), 1) } else if d { mk_pair(s.name(), 1) } else { mk_pair(\"a\", 1) }",
+        "(call S.Label.name",
+    ),
+    (
+        "else-if chain with concrete middle mk_pair branch",
+        "let _ = if c { mk_pair(s.name(), 1) } else if d { mk_pair(\"a\", 1) } else { mk_pair(s.name(), 1) }",
+        "(call S.Label.name",
+    ),
+    (
+        "equality with pure-waiting Pair left and self-settling Pair right",
+        "print(Pair(a: s.name(), b: 1) == (if c { Pair(a: s.name(), b: 1) } else { Pair(a: \"a\", b: 1) }))",
+        "(call S.Label.name",
+    ),
+    (
+        "equality with pure-waiting mk_pair left and self-settling mk_pair right",
+        "print(mk_pair(s.name(), 1) == (if c { mk_pair(s.name(), 1) } else { mk_pair(\"a\", 1) }))",
+        "(call S.Label.name",
+    ),
+    (
+        "array with pure-waiting mk_pair before self-settling mk_pair",
+        "let _ = [mk_pair(s.name(), 1), if c { mk_pair(s.name(), 1) } else { mk_pair(\"a\", 1) }]",
+        "(call S.Label.name",
+    ),
+    (
+        "array with pure-waiting Two.Both before self-settling Two.Both",
+        "let _ = [Two.Both(s.name(), 1), if c { Two.Both(s.name(), 1) } else { Two.Both(\"a\", 1) }]",
+        "(call S.Label.name",
+    ),
+    (
+        "array with pure-waiting pair_m method before self-settling pair_m",
+        "let _ = [h.pair_m(s.name(), 1), if c { h.pair_m(s.name(), 1) } else { h.pair_m(\"a\", 1) }]",
+        "(call S.Label.name",
+    ),
+    (
+        "array with triple settled on first param and waiting on second",
+        "let _ = [triple(s.name(), \"a\", s.name()), if c { triple(s.name(), \"a\", s.name()) } else { triple(\"a\", \"b\", \"c\") }]",
+        "(call S.Label.name",
+    ),
+];
+
+#[test]
+fn multi_param_generic_calls_should_stay_pure_waiting_for_unsettled_params() {
+    with_prelude();
+    let built: Vec<(&str, String, &str)> = MULTI_PARAM_PICK_ROWS
+        .iter()
+        .map(|&(row, body, call)| (row, multi_param_pick_program(body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+const DIVERGING_AND_COMPOUND_NEUTRAL_ROWS: &[(&str, &str, &str)] = &[
+    (
+        "equality with panic branch left and self-settling if right",
+        "print((if c { panic(\"x\") } else { s.name() }) == (if c { s.name() } else { \"a\" }))",
+        "(call S.Label.name",
+    ),
+    (
+        "equality with nested return if branch left and self-settling if right",
+        "print((if c { if d { return } else { return } } else { s.name() }) == (if c { s.name() } else { \"a\" }))",
+        "(call S.Label.name",
+    ),
+    (
+        "array with panic branch if before self-settling if",
+        "let _ = [if c { panic(\"x\") } else { s.name() }, if c { s.name() } else { \"a\" }]",
+        "(call S.Label.name",
+    ),
+    (
+        "array with panic match arm before self-settling if",
+        "let _ = [match k { 0 => panic(\"x\"); _ => s.name() }, if c { s.name() } else { \"a\" }]",
+        "(call S.Label.name",
+    ),
+    (
+        "array with diverging loop branch before self-settling if",
+        "let _ = [if c { loop {} } else { s.name() }, if c { s.name() } else { \"a\" }]",
+        "(call S.Label.name",
+    ),
+    (
+        "array with nested return if branch before self-settling if",
+        "let _ = [if c { if d { return } else { return } } else { s.name() }, if c { s.name() } else { \"a\" }]",
+        "(call S.Label.name",
+    ),
+    (
+        "equality with open_none coalesce left and self-settling if right",
+        "print((open_none() ?? s.name()) == (if c { s.name() } else { \"a\" }))",
+        "(call S.Label.name",
+    ),
+    (
+        "equality with nested None if left and self-settling coalesce right",
+        "print((if c { if d { None } else { None } } else { s.name() }) == (o ?? s.name()))",
+        "(call S.Label.name",
+    ),
+    (
+        "equality with array of None branch left and self-settling array if right",
+        "print((if c { [None] } else { [s.name()] }) == (if c { [s.name()] } else { [o] }))",
+        "(call S.Label.name",
+    ),
+    (
+        "equality with id of None branch left and self-settling coalesce right",
+        "print((if c { id(None) } else { s.name() }) == (o ?? s.name()))",
+        "(call S.Label.name",
+    ),
+];
+
+#[test]
+fn diverging_and_compound_neutral_forms_should_stay_pure_waiting() {
+    with_prelude();
+    let built: Vec<(&str, String, &str)> = DIVERGING_AND_COMPOUND_NEUTRAL_ROWS
+        .iter()
+        .map(|&(row, body, call)| (row, multi_param_pick_program(body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+
+    let todo_row = "array with todo branch if before self-settling if";
+    let todo_src = multi_param_pick_program(
+        "let _ = [if c { todo(\"x\") } else { s.name() }, if c { s.name() } else { \"a\" }]",
+    );
+    let (program, ds) = checked(&todo_src);
+    let codes: Vec<Code> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(codes, vec![Code::TodoLeft], "row `{todo_row}`: {ds:?}");
+    let printed = program
+        .expect("todo branch row should lower without errors")
+        .to_string();
+    assert!(
+        printed.contains("(call S.Label.name"),
+        "row `{todo_row}`: expected `(call S.Label.name` in {printed}"
+    );
+}
