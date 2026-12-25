@@ -281,3 +281,183 @@ fn field_access_on_open_array_element_should_report_cannot_infer() {
     // THEN it reports E0050 at the element receiver
     codes(src, &[(Code::CannotInfer, (3, 13))]);
 }
+
+#[test]
+fn coalesce_open_array_element_with_shared_default_should_report_cannot_infer() {
+    let rows = [
+        (
+            "open_array_elem_coalesce_elem",
+            "fn main() {\n    let a = []\n    let b = a[0] ?? a[1]\n}\n",
+            vec![(Code::CannotInfer, (3, 13))],
+        ),
+        (
+            "open_array_elem_coalesce_self",
+            "fn main() {\n    let a = []\n    let b = a[0] ?? a\n}\n",
+            vec![(Code::CannotInfer, (3, 13))],
+        ),
+        (
+            "open_array_elem_coalesce_nested_array",
+            "fn main() {\n    let a = []\n    let b = a[0] ?? [a[1]]\n}\n",
+            vec![(Code::CannotInfer, (3, 13))],
+        ),
+        (
+            "open_array_elem_coalesce_some_elem",
+            "fn main() {\n    let a = []\n    let b = a[0] ?? Some(a[1])\n}\n",
+            vec![(Code::CannotInfer, (3, 13))],
+        ),
+        (
+            "open_array_branch_lhs_coalesce_elem",
+            "fn main() {\n    let a = []\n    let b = (if true { a[0] } else { a[0] }) ?? a[1]\n}\n",
+            vec![(Code::CannotInfer, (3, 13))],
+        ),
+        (
+            "open_array_elem_coalesce_chain",
+            "fn main() {\n    let a = []\n    let b = a[0] ?? a[1] ?? a[2]\n}\n",
+            vec![(Code::CannotInfer, (3, 13))],
+        ),
+        (
+            "open_array_elem_coalesce_rhs_elem_plus_unknown",
+            "fn main() {\n    let a = []\n    let b = a[0] ?? (a[1] + unknown_var)\n}\n",
+            vec![
+                (Code::CannotInfer, (3, 13)),
+                (Code::BindingNotFound, (3, 29)),
+            ],
+        ),
+        (
+            "nested_coalesce_other_open_array",
+            "fn main() {\n    let a = []\n    let b = a[0] ?? { let c = []; c[0] ?? c[1] }\n}\n",
+            vec![(Code::CannotInfer, (3, 13)), (Code::CannotInfer, (3, 35))],
+        ),
+        (
+            "nested_2d_open_array_elem_coalesce",
+            "fn main() {\n    let a = [[]]\n    let b = a[0][0] ?? a[0][1]\n}\n",
+            vec![(Code::CannotInfer, (3, 13))],
+        ),
+        (
+            "if_let_open_array_elem_coalesce",
+            "fn main() {\n    let a = []\n    if let v = a[0] ?? a[1] { let _ = v }\n}\n",
+            vec![(Code::CannotInfer, (3, 16))],
+        ),
+        (
+            "typed_let_open_array_elem_coalesce",
+            "fn main() {\n    let a = []\n    let b: i64 = a[0] ?? a[1]\n    let _ = b\n}\n",
+            vec![(Code::CannotInfer, (3, 18))],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        codes_row(row, src, &expected);
+    }
+}
+
+#[test]
+fn coalesce_open_array_element_with_settling_use_should_offer_type_fix() {
+    let row =
+        |id: &'static str, src: &str, from: &'static str, to: &'static str, after: After| FixRow {
+            id,
+            src: src.to_string(),
+            reports: vec![
+                Report::new(Code::CannotInfer, ("let b = ", "a[0]"))
+                    .fix(false, 1, (from, to))
+                    .after(after),
+            ],
+        };
+    fix_rows(&[
+        row(
+            "open_array_elem_coalesce_elem_then_push_opt",
+            "fn main() {\n    let mut a = []\n    let b = a[0] ?? a[1]\n    a.push(Some(1))\n    let _ = b\n}\n",
+            "let mut a = []",
+            "let mut a: [i64?] = []",
+            After::Clean,
+        ),
+        row(
+            "open_array_elem_coalesce_elem_then_push_int",
+            "fn main() {\n    let mut a = []\n    let b = a[0] ?? a[1]\n    a.push(1)\n    let _ = b\n}\n",
+            "let mut a = []",
+            "let mut a: [i64] = []",
+            After::Errors(&[Code::CoalesceNotOptional]),
+        ),
+        row(
+            "open_array_elem_coalesce_rhs_settles_opt",
+            "fn main() {\n    let mut a = []\n    let b = a[0] ?? { a.push(Some(1)); 2 }\n    let _ = b\n}\n",
+            "let mut a = []",
+            "let mut a: [i64?] = []",
+            After::Clean,
+        ),
+        row(
+            "immutable_open_array_rhs_annot_settles_opt",
+            "fn main() {\n    let a = []\n    let b = a[0] ?? { let _: [i64?] = a; 2 }\n    let _ = b\n}\n",
+            "let a = []",
+            "let a: [i64?] = []",
+            After::Clean,
+        ),
+        row(
+            "open_array_elem_coalesce_rhs_settles_int",
+            "fn main() {\n    let mut a = []\n    let b = a[0] ?? { a.push(1); 2 }\n    let _ = b\n}\n",
+            "let mut a = []",
+            "let mut a: [i64] = []",
+            After::Errors(&[Code::CoalesceNotOptional]),
+        ),
+        row(
+            "generic_fn_open_array_elem_coalesce_elem_then_push_opt",
+            "fn f<T>(x: T) {\n    let mut a = []\n    let b = a[0] ?? a[1]\n    a.push(Some(x))\n    let _ = b\n}\nfn main() {\n    f(1)\n}\n",
+            "let mut a = []",
+            "let mut a: [T?] = []",
+            After::Clean,
+        ),
+    ]);
+}
+
+#[test]
+fn coalesce_open_array_element_independent_errors_and_poison_should_stay_unchanged() {
+    let rows = [
+        (
+            "open_array_elem_coalesce_unknown, unchanged",
+            "fn main() {\n    let a = []\n    let b = a[0] ?? unknown_var\n}\n",
+            vec![
+                (Code::CannotInfer, (3, 13)),
+                (Code::BindingNotFound, (3, 21)),
+            ],
+        ),
+        (
+            "open_array_elem_coalesce_rhs_break, unchanged",
+            "fn main() {\n    let a = []\n    let x: i64 = loop { let _ = a[0] ?? break 1 }\n    let _ = x\n}\n",
+            vec![(Code::CannotInfer, (3, 33))],
+        ),
+        (
+            "failed_open_branch_lhs_coalesce_some, unchanged",
+            "fn main() {\n    let a = []\n    let b: i64 = (if 1 { a[0] } else { a[0] }) ?? Some(1)\n    let _ = b\n}\n",
+            vec![(Code::Mismatch, (3, 22))],
+        ),
+        (
+            "unknown_call_with_open_coalesce_arg, unchanged",
+            "fn main() {\n    let a = []\n    unknown(a[0], a[1] ?? a[2])\n}\n",
+            vec![(Code::FunctionNotFound, (3, 5))],
+        ),
+        (
+            "none_coalesce_open_array_elem, unchanged",
+            "fn main() {\n    let a = []\n    let b = None ?? a[0]\n    let _ = b\n}\n",
+            vec![(Code::CannotInfer, (2, 13))],
+        ),
+        (
+            "non_local_empty_array_coalesce, unchanged",
+            "fn main() {\n    let b = [][0] ?? [][0]\n    let _ = b\n}\n",
+            vec![(Code::CannotInfer, (2, 13)), (Code::CannotInfer, (2, 22))],
+        ),
+        (
+            "open_none_local_coalesce_self, unchanged",
+            "fn main() {\n    let x = None\n    let b = x ?? x\n    let _ = b\n}\n",
+            vec![(Code::CannotInfer, (2, 13))],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        codes_row(row, src, &expected);
+    }
+}
+
+#[test]
+fn typed_optional_array_element_coalesce_should_check_clean() {
+    clean_row(
+        "typed_optional_array_elem_coalesce_elem, unchanged",
+        "fn main() {\n    let a: [i64?] = []\n    let b = a[0] ?? a[1]\n    let _ = b\n}\n",
+    );
+}
