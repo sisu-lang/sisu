@@ -10,11 +10,11 @@ use std::ops::Range;
 use rustc_hash::FxHashMap;
 
 use crate::ast::{
-    AliasDecl, Align, Applied, Arg, Arm, AssocChoice, AssocType, BinaryOp, Block, Bound, Broken,
-    BrokenKind, Class, CompareOp, Const, Enum, Expr, ExprKind, Extend, FieldDecl, ForSource,
-    FormatSpec, Function, Ident, Interface, Item, Literal, Member, MutSelf, Param, Part, Pattern,
-    PatternKind, PayloadField, Program, Range as RangeExpr, Requirement, Stmt, StmtKind, Struct,
-    TypeExpr, TypeKind, TypeParam, UnaryOp, Variant,
+    AliasDecl, Align, Applied, Arg, Arm, AssocChoice, AssocType, AttrArg, AttrValue, Attribute,
+    BinaryOp, Block, Bound, Broken, BrokenKind, Class, CompareOp, Const, Enum, Expr, ExprKind,
+    Extend, FieldDecl, ForSource, FormatSpec, Function, Ident, Interface, Item, Literal, Member,
+    MutSelf, Param, Part, Pattern, PatternKind, PayloadField, Program, Range as RangeExpr,
+    Requirement, Stmt, StmtKind, Struct, TypeExpr, TypeKind, TypeParam, UnaryOp, Variant,
 };
 use crate::diagnostic::{
     self, AnyFormKind, BuiltIn, ClashForm, ColonBound, Diagnostic, DiagnosticKind, ElseOf,
@@ -70,6 +70,9 @@ pub(crate) fn parse(lexed: Lexed<'_>, prelude: bool) -> Parsed {
         lexer: &diagnostics,
         comments: &comments,
         breaks: &breaks,
+        attrs: Vec::new(),
+        attribute_errors: Vec::new(),
+        attr_start: None,
         recovered: Vec::new(),
         header: false,
         pattern_site: PatternSite::Arm,
@@ -659,6 +662,12 @@ struct Parser<'a> {
     comments: &'a [usize],
     /// Where each line break is.
     breaks: &'a [usize],
+    /// The attribute list parsed before the current declaration; taken once by that declaration.
+    attrs: Vec<Attribute>,
+    /// Parser errors inside attribute lists, which survive a broken item.
+    attribute_errors: Vec<Diagnostic>,
+    /// The byte offset of the first `@` of the current item or member, for lexer checks.
+    attr_start: Option<usize>,
     /// Recovered errors (format specs, `:` ranges, `E0015`, `E0122`, and `E0175`) that no broken
     /// item took. When a fatal error breaks an item, `resolve_broken` keeps those before it.
     recovered: Vec<Diagnostic>,
@@ -836,6 +845,254 @@ impl<'a> Parser<'a> {
 
     fn skip_newlines(&mut self) {
         while self.eat(&TokenKind::Newline).is_some() {}
+    }
+
+    /// Whether a source line break lies between byte `before` and byte `after`.
+    fn has_break(&self, before: usize, after: usize) -> bool {
+        self.breaks.partition_point(|&b| b < before) < self.breaks.partition_point(|&b| after > b)
+    }
+
+    /// Consumes a word (identifier, keyword, or reserved word) for an attribute.
+    fn word(&mut self) -> Option<Ident> {
+        let token = self.peek();
+        if !crate::lexer::is_word(&token.kind) {
+            return None;
+        }
+        let name = match token.kind {
+            TokenKind::Ident(name) => name,
+            _ => Symbol::intern(self.source.text(token.span)),
+        };
+        let span = self.bump().span;
+        Some(Ident { name, span })
+    }
+
+    /// Reads the attribute lines at `self.pos`.
+    fn attributes(&mut self) -> Vec<Attribute> {
+        let mut attrs = Vec::new();
+        while self.at(&TokenKind::At) {
+            if let Some(attr) = self.parse_attribute() {
+                attrs.push(attr);
+            }
+        }
+        attrs
+    }
+
+    /// Reads one attribute line starting at `@`. A malformed attribute is dropped and its parser
+    /// error goes to `self.attribute_errors` unless a lexer error starts inside it.
+    fn parse_attribute(&mut self) -> Option<Attribute> {
+        let at_span = self.bump().span;
+        if self.at(&TokenKind::Newline)
+            || self.at(&TokenKind::Eof)
+            || self.has_break(at_span.end(), self.peek().span.start())
+        {
+            self.record_attr_error(
+                at_span.start(),
+                at_span.end(),
+                DiagnosticKind::Expected {
+                    what: "an attribute name".to_string(),
+                    found: "end of line".to_string(),
+                    at: at_span.end_point(),
+                }
+                .into(),
+            );
+            self.skip_newlines();
+            return None;
+        }
+        let first = self.attr_segment(at_span.start(), at_span.end())?;
+        let mut last_end = first.span.end();
+        let mut path = vec![first];
+        while self.at(&TokenKind::Dot) && self.peek().span.start() == last_end {
+            let dot_span = self.bump().span;
+            last_end = dot_span.end();
+            let segment = self.attr_segment(at_span.start(), last_end)?;
+            last_end = segment.span.end();
+            path.push(segment);
+        }
+        let (args, parens) =
+            if !self.has_break(last_end, self.peek().span.start()) && self.at(&TokenKind::LParen) {
+                match self.parse_attr_args(at_span.start()) {
+                    Some((args, span)) => {
+                        last_end = span.end();
+                        (args, Some(span))
+                    }
+                    None => return None,
+                }
+            } else {
+                (Vec::new(), None)
+            };
+        let span = Span::new(at_span.start(), last_end);
+        if self.at(&TokenKind::Newline) {
+            self.skip_newlines();
+        } else if !self.at(&TokenKind::Eof)
+            && !self.at(&TokenKind::RBrace)
+            && !self.has_break(last_end, self.peek().span.start())
+        {
+            let found = self.peek();
+            let err: Diagnostic = DiagnosticKind::Expected {
+                what: "the end of the line after the attribute".to_string(),
+                found: if matches!(found.kind, TokenKind::Int(_)) {
+                    format!("`{}`", self.source.text(found.span))
+                } else {
+                    found.kind.describe()
+                },
+                at: found.span,
+            }
+            .into();
+            let skip_end = self.skip_attr_line(last_end);
+            self.record_attr_error(at_span.start(), skip_end, err);
+            return None;
+        }
+        Some(Attribute {
+            path,
+            args,
+            parens,
+            span,
+        })
+    }
+
+    /// Reads one path segment touching byte `after`. On failure, skips the rest of the line and
+    /// records an error unless a lexer error started in `at_start..skip_end`.
+    fn attr_segment(&mut self, at_start: usize, after: usize) -> Option<Ident> {
+        if self.peek().span.start() == after
+            && let Some(segment) = self.word()
+        {
+            return Some(segment);
+        }
+        let err = self.expected("an attribute name");
+        let skip_end = self.skip_attr_line(after);
+        self.record_attr_error(at_start, skip_end, err);
+        None
+    }
+
+    /// Reads `(arg, ...)` of an attribute starting at `(`. Returns `None` after dropping a
+    /// malformed attribute and skipping through its closing `)`.
+    fn parse_attr_args(&mut self, at_start: usize) -> Option<(Vec<AttrArg>, Span)> {
+        let open = self.bump().span;
+        let mut last_end = open.end();
+        if self.at(&TokenKind::RParen) {
+            let err = self.expected("an argument");
+            last_end = self.bump().span.end();
+            self.record_attr_error(at_start, last_end, err);
+            self.skip_newlines();
+            return None;
+        }
+        let mut args = Vec::new();
+        loop {
+            let arg_start = self.peek().span;
+            let label = if crate::lexer::is_word(&self.peek().kind)
+                && self
+                    .tokens
+                    .get(self.pos + 1)
+                    .is_some_and(|t| t.kind == TokenKind::Colon)
+            {
+                let label = self
+                    .word()
+                    .expect("a word token should parse as an identifier");
+                self.bump();
+                Some(label)
+            } else {
+                None
+            };
+            let value = match self.peek().kind.clone() {
+                TokenKind::Str(s) => {
+                    last_end = self.bump().span.end();
+                    AttrValue::Str(s)
+                }
+                TokenKind::Int(magnitude) => {
+                    let span = self.bump().span;
+                    last_end = span.end();
+                    if let Ok(n) = i64::try_from(magnitude) {
+                        AttrValue::Int(n)
+                    } else {
+                        let skip_end = self.skip_attr_args(last_end);
+                        self.record_attr_error(at_start, skip_end, literal_too_large(span));
+                        self.skip_newlines();
+                        return None;
+                    }
+                }
+                TokenKind::True => {
+                    last_end = self.bump().span.end();
+                    AttrValue::Bool(true)
+                }
+                TokenKind::False => {
+                    last_end = self.bump().span.end();
+                    AttrValue::Bool(false)
+                }
+                kind if crate::lexer::is_word(&kind) => {
+                    let word = self
+                        .word()
+                        .expect("a word token should parse as an identifier");
+                    last_end = word.span.end();
+                    AttrValue::Word(word)
+                }
+                _ => {
+                    let err = self.expected("a string, an integer, `true`, `false` or a name");
+                    let skip_end = self.skip_attr_args(last_end);
+                    self.record_attr_error(at_start, skip_end, err);
+                    self.skip_newlines();
+                    return None;
+                }
+            };
+            let span = Span::new(arg_start.start(), last_end);
+            args.push(AttrArg { label, value, span });
+            if let Some(comma) = self.eat(&TokenKind::Comma) {
+                last_end = comma.span.end();
+                if self.at(&TokenKind::RParen) {
+                    break;
+                }
+            } else if self.at(&TokenKind::RParen) {
+                break;
+            } else {
+                let err = self.expected("`,` or `)`");
+                let skip_end = self.skip_attr_args(last_end);
+                self.record_attr_error(at_start, skip_end, err);
+                self.skip_newlines();
+                return None;
+            }
+        }
+        let close = self.bump().span;
+        Some((args, open.to(close)))
+    }
+
+    /// Pushes `err` to `self.attribute_errors` when no lexer diagnostic starts in `start..end`.
+    fn record_attr_error(&mut self, start: usize, end: usize, err: Diagnostic) {
+        if self.lexer_in(start..end).next().is_none() {
+            self.attribute_errors.push(err);
+        }
+    }
+
+    /// Skips tokens through the matching `)` of an attribute argument list (depth 1).
+    fn skip_attr_args(&mut self, mut last_end: usize) -> usize {
+        let mut depth = 1usize;
+        while depth > 0 && !self.at(&TokenKind::Eof) {
+            let tok = self.bump();
+            last_end = tok.span.end();
+            depth = nested(&tok.kind, depth).unwrap_or(0);
+        }
+        if self.at(&TokenKind::Eof) {
+            last_end = last_end.max(self.peek().span.end());
+        }
+        last_end
+    }
+
+    /// Skips tokens through the end of the line after byte `last_end`, keeping bracket pairs
+    /// whole and stopping before a closing `}` at depth 0.
+    fn skip_attr_line(&mut self, mut last_end: usize) -> usize {
+        let mut depth = 0usize;
+        while !self.at(&TokenKind::Eof) {
+            let next = self.peek();
+            if depth == 0
+                && (matches!(next.kind, TokenKind::Newline | TokenKind::RBrace)
+                    || self.has_break(last_end, next.span.start()))
+            {
+                break;
+            }
+            let tok = self.bump();
+            last_end = tok.span.end();
+            depth = nested(&tok.kind, depth).unwrap_or(0);
+        }
+        self.skip_newlines();
+        last_end
     }
 
     /// What must follow a statement or a class member: a line break, a `;` that stands in for
@@ -1300,6 +1557,10 @@ impl<'a> Parser<'a> {
     }
 
     /// The program, which keeps the lexer's `breaks`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "top-level item loop handles attributes, recovery, and covered spans together"
+    )]
     fn program(&mut self) -> Parsed {
         let mut items = Vec::new();
         let mut broken = Vec::new();
@@ -1310,9 +1571,15 @@ impl<'a> Parser<'a> {
         self.skip_newlines();
         while !self.at(&TokenKind::Eof) {
             self.depth = Height::default();
-            let start = self.pos;
             let tokens = self.tokens;
-            let previous = tokens[..start].last();
+            let previous = tokens[..self.pos].last();
+            let first_at = self.at(&TokenKind::At).then(|| self.peek().span.start());
+            self.attrs = self.attributes();
+            if self.at(&TokenKind::Eof) {
+                self.attrs.clear();
+                break;
+            }
+            let start = self.pos;
             let header = self.header(start);
             // An `extend` block has no name of its own: its target may be no name at all, and
             // the block is intact.
@@ -1332,10 +1599,19 @@ impl<'a> Parser<'a> {
             // token is its own.
             let line = previous.map_or(0, |t| t.span.end());
             let mut bytes = self.bytes(start, end);
+            if let Some(at) = first_at {
+                bytes.start = at;
+            }
             let recovered = self.recovered.len();
+            self.attr_start = first_at;
             let parsed = self.item(end);
+            self.attr_start = None;
             match parsed {
                 Ok((item, errors)) => {
+                    debug_assert!(
+                        self.attrs.is_empty(),
+                        "the item should have taken its attributes"
+                    );
                     debug_assert!(
                         header.is_some() || extends,
                         "an unnamed item should hold an error"
@@ -1344,6 +1620,7 @@ impl<'a> Parser<'a> {
                     diagnostics.extend(errors);
                 }
                 Err(error) => {
+                    self.attrs.clear();
                     if let Some(header) = header {
                         diagnostics.push(error);
                         broken.push(header);
@@ -1363,6 +1640,7 @@ impl<'a> Parser<'a> {
             covered.push(bytes);
             self.skip_newlines();
         }
+        diagnostics.append(&mut self.attribute_errors);
         diagnostics.append(&mut self.recovered);
         diagnostics.append(&mut self.warnings);
         // A broken unnamed item starts where its line does, inside the item before, so items may
@@ -1501,11 +1779,10 @@ impl<'a> Parser<'a> {
 
     /// The end, exclusive, of the item or member that starts at `start`: past the `}` that
     /// brings the depth back to where it started, or at a line break at that depth, which comes
-    /// before any `{`. A closer below that depth (a class's `}`) or `Eof` ends it first. So does
-    /// an `fn`, `class`, `const`, `enum`, `interface` or `extend` that starts a line at that
-    /// depth, also after a token
-    /// that cannot end a line. A constant is one line, as a statement is, so a `}` in its value
-    /// does not end it.
+    /// before any `{`. A closer below that depth (a class's `}`) or `Eof` ends it first.
+    /// So does `@` or an item keyword starting a line at that depth, even after a token that
+    /// cannot end a line. A constant or type alias is one line, as a statement is, so a `}` in its
+    /// value does not end it.
     fn item_end(&self, start: usize) -> usize {
         let line = matches!(self.tokens[start].kind, TokenKind::Const | TokenKind::Type);
         let mut depth = 0usize;
@@ -1532,15 +1809,16 @@ impl<'a> Parser<'a> {
         unreachable!("the tokens should end with `Eof`")
     }
 
-    /// Whether token `i` is `fn`, `class`, `struct`, `const`, `type`, `enum`, `interface` or
-    /// `extend` and the first token on its line. These words only start an item or a member. So
-    /// one at the start of a line starts the next one. This is true also when a token that cannot
-    /// end a line, such as `+`, leaves no `Newline` before it.
+    /// Whether token `i` is `@`, `fn`, `class`, `struct`, `const`, `type`, `enum`, `interface` or
+    /// `extend` and the first token on its line. These tokens only start an item, a member or an
+    /// attribute list. So one at the start of a line starts the next one. This is true also when
+    /// a token that cannot end a line, such as `+`, leaves no `Newline` before it.
     fn starts_item_line(&self, i: usize) -> bool {
         let (before, after) = (self.tokens[i - 1].span.end(), self.tokens[i].span.start());
         matches!(
             self.tokens[i].kind,
-            TokenKind::Fn
+            TokenKind::At
+                | TokenKind::Fn
                 | TokenKind::Class
                 | TokenKind::Struct
                 | TokenKind::Const
@@ -1548,13 +1826,11 @@ impl<'a> Parser<'a> {
                 | TokenKind::Enum
                 | TokenKind::Interface
                 | TokenKind::Extend
-        ) && self.breaks.partition_point(|&b| b < before)
-            < self.breaks.partition_point(|&b| after > b)
+        ) && self.has_break(before, after)
     }
 
-    /// The end, exclusive, of the unnamed item that starts at `start`: the next line whose first
-    /// token is `fn`, `class`, `const`, `enum`, `interface` or `extend` outside brackets, or
-    /// `Eof`.
+    /// The end, exclusive, of the unnamed item that starts at `start`. It stops at `Eof` or the
+    /// next line that starts with `@` or an item keyword outside brackets.
     fn next_line_item(&self, start: usize) -> usize {
         let mut depth = 0usize;
         for (i, token) in self.tokens.iter().enumerate().skip(start) {
@@ -1611,7 +1887,10 @@ impl<'a> Parser<'a> {
         end: usize,
         parse: impl FnOnce(&mut Self) -> Result<T, Diagnostic>,
     ) -> Result<T, Diagnostic> {
-        let bytes = self.bytes(self.pos, end);
+        let mut bytes = self.bytes(self.pos, end);
+        if let Some(at) = self.attr_start.take() {
+            bytes.start = at;
+        }
         let recovered = self.recovered.len();
         let parsed = parse(self);
         let lexed_end = if parsed.is_ok() && self.pos < end {
@@ -1646,7 +1925,10 @@ impl<'a> Parser<'a> {
             &mut Vec<Range<usize>>,
         ) -> Result<Item, Diagnostic>,
     ) -> Result<(Item, Vec<Diagnostic>), Diagnostic> {
-        let bytes = self.bytes(self.pos, end);
+        let mut bytes = self.bytes(self.pos, end);
+        if let Some(at) = self.attr_start.take() {
+            bytes.start = at;
+        }
         let recovered = self.recovered.len();
         let mut errors = Vec::new();
         let mut methods = Vec::new();
@@ -1687,21 +1969,43 @@ impl<'a> Parser<'a> {
         self.skip_newlines();
         while !self.at(&TokenKind::RBrace) {
             self.depth = Height::default();
+            let first_at = self.at(&TokenKind::At).then(|| self.peek().span.start());
+            self.attrs = self.attributes();
+            if self.at(&TokenKind::RBrace) {
+                self.attrs.clear();
+                break;
+            }
             let start = self.pos;
             if self.pos >= end || self.at(&TokenKind::Fn) {
                 end = self.item_end(start);
             }
-            if let Err(error) = line(self, end) {
-                let Some(Broken {
-                    name,
-                    kind: BrokenKind::Function,
-                }) = self.header(start)
-                else {
-                    return Err(error);
-                };
-                methods.push(self.bytes(start, end));
-                broken_methods.push(name);
-                errors.push(error);
+            self.attr_start = first_at;
+            let result = line(self, end);
+            self.attr_start = None;
+            match result {
+                Ok(()) => {
+                    debug_assert!(
+                        self.attrs.is_empty(),
+                        "the member should have taken its attributes"
+                    );
+                }
+                Err(error) => {
+                    self.attrs.clear();
+                    let Some(Broken {
+                        name,
+                        kind: BrokenKind::Function,
+                    }) = self.header(start)
+                    else {
+                        return Err(error);
+                    };
+                    let mut bytes = self.bytes(start, end);
+                    if let Some(at) = first_at {
+                        bytes.start = at;
+                    }
+                    methods.push(bytes);
+                    broken_methods.push(name);
+                    errors.push(error);
+                }
             }
             self.skip_newlines();
         }
@@ -1716,6 +2020,7 @@ impl<'a> Parser<'a> {
         methods: &mut Vec<Range<usize>>,
     ) -> Result<Class, Diagnostic> {
         let Struct {
+            attrs,
             name,
             type_params,
             conforms,
@@ -1725,6 +2030,7 @@ impl<'a> Parser<'a> {
             ..
         } = self.type_body(errors, methods, &TokenKind::Class, "a class name")?;
         Ok(Class {
+            attrs,
             name,
             type_params,
             conforms,
@@ -1753,6 +2059,7 @@ impl<'a> Parser<'a> {
         word: &TokenKind,
         what: &str,
     ) -> Result<Struct, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let keyword = self.expect(word)?.span;
         let name = self.name(what)?;
         let type_params = self.type_params()?;
@@ -1779,6 +2086,7 @@ impl<'a> Parser<'a> {
         let broken_methods = broken_methods?;
         self.bump();
         Ok(Struct {
+            attrs,
             keyword,
             name,
             type_params,
@@ -1802,11 +2110,13 @@ impl<'a> Parser<'a> {
 
     /// `type Item = i64`, in a class, an enum or an `extend` block.
     fn assoc_choice(&mut self) -> Result<AssocChoice, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         self.bump();
         let name = self.name("an associated type name")?;
         self.expect(&TokenKind::Eq)?;
         self.depth = Height::default();
         Ok(AssocChoice {
+            attrs,
             name,
             ty: self.parse_type()?,
         })
@@ -1814,9 +2124,11 @@ impl<'a> Parser<'a> {
 
     /// `type Item` or `type Item: Same & Named`, in an interface.
     fn assoc_type(&mut self) -> Result<AssocType, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         self.bump();
         let name = self.name("an associated type name")?;
         Ok(AssocType {
+            attrs,
             name,
             bounds: self.bounds()?,
         })
@@ -1875,6 +2187,7 @@ impl<'a> Parser<'a> {
     fn member(&mut self, owner: Owner) -> Result<Member, Diagnostic> {
         match self.peek().kind {
             TokenKind::Ident(_) | TokenKind::Underscore | TokenKind::Mut => {
+                let attrs = mem::take(&mut self.attrs);
                 let word = self.eat(&TokenKind::Mut).map(|token| token.span);
                 let name = self.name("a field name")?;
                 // A struct field with `mut` parses with `mutable` false, so the checker sees a
@@ -1893,6 +2206,7 @@ impl<'a> Parser<'a> {
                 };
                 self.expect(&TokenKind::Colon)?;
                 Ok(Member::Field(FieldDecl {
+                    attrs,
                     mutable,
                     name,
                     ty: self.parse_type()?,
@@ -1932,6 +2246,7 @@ impl<'a> Parser<'a> {
         errors: &mut Vec<Diagnostic>,
         methods: &mut Vec<Range<usize>>,
     ) -> Result<Enum, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         self.expect(&TokenKind::Enum)?;
         // `class` is not `Eof`, so the token after it exists.
         if self.at(&TokenKind::Class)
@@ -1980,6 +2295,7 @@ impl<'a> Parser<'a> {
         let broken_methods = broken_methods?;
         self.bump();
         Ok(Enum {
+            attrs,
             name,
             type_params,
             conforms,
@@ -2024,6 +2340,7 @@ impl<'a> Parser<'a> {
 
     /// `Name`, or `Name(payload)`. Only the prelude names a variant `None`.
     fn variant(&mut self) -> Result<Variant, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let name = if self.prelude && self.at(&TokenKind::NoneKw) {
             Ident {
                 name: Symbol::NONE,
@@ -2043,7 +2360,11 @@ impl<'a> Parser<'a> {
             Some(_) => Some(self.payload()?),
             None => None,
         };
-        Ok(Variant { name, payload })
+        Ok(Variant {
+            attrs,
+            name,
+            payload,
+        })
     }
 
     /// The fields of a payload and its `)`; a trailing comma is allowed.
@@ -2084,6 +2405,9 @@ impl<'a> Parser<'a> {
             lexer: self.lexer,
             comments: self.comments,
             breaks: self.breaks,
+            attrs: Vec::new(),
+            attribute_errors: Vec::new(),
+            attr_start: None,
             recovered: Vec::new(),
             header: false,
             pattern_site: PatternSite::Arm,
@@ -2126,6 +2450,7 @@ impl<'a> Parser<'a> {
 
     /// `const name: T = value`, which ends the item at `end`.
     fn constant(&mut self, end: usize) -> Result<Const, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         self.bump();
         let name = self.name("a constant name")?;
         let ty = match self.eat(&TokenKind::Colon) {
@@ -2138,11 +2463,17 @@ impl<'a> Parser<'a> {
         if self.pos != end {
             return Err(self.end_of_line());
         }
-        Ok(Const { name, ty, value })
+        Ok(Const {
+            attrs,
+            name,
+            ty,
+            value,
+        })
     }
 
     /// `type Name<A, B> = T`, which ends the item at `end`.
     fn alias(&mut self, end: usize) -> Result<AliasDecl, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let keyword = self.bump().span;
         let name = self.name("a type alias name")?;
         let mut params = Vec::new();
@@ -2164,6 +2495,7 @@ impl<'a> Parser<'a> {
             return Err(self.end_of_line());
         }
         Ok(AliasDecl {
+            attrs,
             name,
             params,
             span: keyword.to(ty.span),
@@ -2174,6 +2506,7 @@ impl<'a> Parser<'a> {
     /// `receiver` says where the function stands, and so whether `self` may be its first
     /// parameter.
     fn function(&mut self, receiver: Receiver) -> Result<Function, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let Signature {
             fn_span,
             name,
@@ -2187,6 +2520,7 @@ impl<'a> Parser<'a> {
         self.depth = Height::default();
         let body = self.block()?;
         Ok(Function {
+            attrs,
             name,
             type_params,
             angles,
@@ -2300,6 +2634,7 @@ impl<'a> Parser<'a> {
         errors: &mut Vec<Diagnostic>,
         methods: &mut Vec<Range<usize>>,
     ) -> Result<Interface, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let keyword = self.bump().span;
         let name = self.name("an interface name")?;
         let type_params = self.type_params()?;
@@ -2316,6 +2651,7 @@ impl<'a> Parser<'a> {
         })?;
         let close = self.bump().span;
         Ok(Interface {
+            attrs,
             name,
             type_params,
             inherits,
@@ -2355,6 +2691,7 @@ impl<'a> Parser<'a> {
 
     /// A method signature of an interface, which must take `self` and has no body.
     fn requirement(&mut self) -> Result<Requirement, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let signature = self.signature(Receiver::Of(Owner::Interface))?;
         let Some(self_param) = signature.self_param else {
             return Err(DiagnosticKind::MethodNeedsSelf {
@@ -2370,6 +2707,7 @@ impl<'a> Parser<'a> {
             .into());
         }
         Ok(Requirement {
+            attrs,
             name: signature.name,
             type_params: signature.type_params,
             angles: signature.angles,
@@ -2388,6 +2726,7 @@ impl<'a> Parser<'a> {
         errors: &mut Vec<Diagnostic>,
         methods: &mut Vec<Range<usize>>,
     ) -> Result<Extend, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let keyword = self.bump().span;
         let open = self.peek().span;
         let type_params = self.type_params()?;
@@ -2422,6 +2761,7 @@ impl<'a> Parser<'a> {
         let broken_methods = broken_methods?;
         let close = self.bump().span;
         Ok(Extend {
+            attrs,
             keyword,
             type_params,
             angles,
@@ -7780,6 +8120,9 @@ mod tests {
             lexer: &lexed.diagnostics,
             comments: &lexed.comments,
             breaks: &lexed.breaks,
+            attrs: Vec::new(),
+            attribute_errors: Vec::new(),
+            attr_start: None,
             recovered: Vec::new(),
             header: false,
             pattern_site: PatternSite::Arm,
@@ -12977,6 +13320,86 @@ mod tests {
             ),
         ];
         for (src, want) in rows {
+            let found: Vec<_> = parsed(src)
+                .diagnostics
+                .iter()
+                .map(|d| (d.code(), line_col(src, d.span().start())))
+                .collect();
+            assert_eq!(found, want, "{src}");
+        }
+    }
+
+    #[test]
+    fn attribute_forms_and_edge_cases_should_parse_or_recover() {
+        let ok_rows = [
+            (
+                "@deprecated(\"x\")\nfn _f() {}",
+                "(@ (deprecated \"x\") (fn _f () unit (block)))",
+            ),
+            (
+                "@inline(always)\nfn _f() {}",
+                "(@ (inline always) (fn _f () unit (block)))",
+            ),
+            (
+                "@deprecated (reason: \"x\",)\nfn _f() {}",
+                "(@ (deprecated (reason \"x\")) (fn _f () unit (block)))",
+            ),
+            ("@inline\n", ""),
+            ("@inline", ""),
+            (
+                "struct _S {\n    a: i64\n    @inline\n}",
+                "(struct _S (a i64))",
+            ),
+            ("struct _S { a: i64; @inline }", "(struct _S (a i64))"),
+        ];
+        for (src, want) in ok_rows {
+            let parsed = parsed(src);
+            assert!(
+                parsed.diagnostics.is_empty() && parsed.checkable,
+                "{src}: {:?}",
+                parsed.diagnostics
+            );
+            assert_eq!(parsed.program.to_string(), want, "{src}");
+        }
+
+        let err_rows = [
+            ("@\nfn _f() {}", vec![(Code::Expected, (1, 2))]),
+            ("@;", vec![(Code::Expected, (1, 2))]),
+            ("@", vec![(Code::Expected, (1, 2))]),
+            ("@ inline\nfn _f() {}", vec![(Code::Expected, (1, 3))]),
+            ("@1\nfn _f() {}", vec![(Code::Expected, (1, 2))]),
+            ("@a. b\nfn _f() {}", vec![(Code::Expected, (1, 5))]),
+            ("@a .b\nfn _f() {}", vec![(Code::Expected, (1, 4))]),
+            ("@a.1\nfn _f() {}", vec![(Code::Expected, (1, 4))]),
+            ("@inline()\nfn _f() {}", vec![(Code::Expected, (1, 9))]),
+            ("@inline 1", vec![(Code::Expected, (1, 9))]),
+            ("@inline +\nfn _f() {}", vec![(Code::Expected, (1, 9))]),
+            (
+                "@x(n: 9223372036854775808)\nfn _f() {}",
+                vec![(Code::IntegerTooLarge, (1, 7))],
+            ),
+            (
+                "@deprecated(reason: -1)\nfn _f() {}",
+                vec![(Code::Expected, (1, 21))],
+            ),
+            (
+                "@deprecated(reason: \"x\" y: 1)\nfn _f() {}",
+                vec![(Code::Expected, (1, 25))],
+            ),
+            (
+                "@inline true (a\nb)\nfn _f() {}",
+                vec![(Code::Expected, (1, 9))],
+            ),
+            (
+                "struct _S { a: i64; @inline 1 }",
+                vec![(Code::Expected, (1, 29))],
+            ),
+            (
+                "@deprecated(reason: \"x",
+                vec![(Code::LiteralNotClosed, (1, 21))],
+            ),
+        ];
+        for (src, want) in err_rows {
             let found: Vec<_> = parsed(src)
                 .diagnostics
                 .iter()

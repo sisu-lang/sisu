@@ -49,6 +49,11 @@ fn lexer_error_in_an_attribute_should_break_the_item_only() {
             vec![(Code::UnknownEscape, (2, 27))],
         ),
         (
+            "method",
+            "struct _S {\n    @deprecated(reason: \"a\\qb\")\n    fn _a(self) {}\n    fn _b(self) { let _x: i64 = \"s\" }\n}\nfn main() {}",
+            vec![(Code::UnknownEscape, (2, 27)), (Code::Mismatch, (4, 33))],
+        ),
+        (
             "unnamed broken item",
             "@deprecated(reason: \"a\\qb\")\nlet x = 1\nfn main() {}",
             vec![(Code::UnknownEscape, (1, 23))],

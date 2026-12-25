@@ -82,6 +82,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "ast::Bound::Name",
         "a named range bound is an error (E0126)",
     ),
+    ("ast::AttrValue::Str", "lands in Task 7"),
+    ("ast::AttrValue::Int", "lands in Task 7"),
+    ("ast::AttrValue::Bool", "lands in Task 7"),
+    ("ast::AttrValue::Word", "lands in Task 7"),
     (
         "ast::Part.bad_spec = true",
         "only a format spec with an error sets it",

@@ -731,7 +731,7 @@ impl Attr {
 }
 
 /// Whether `kind` is an identifier, keyword, or reserved word.
-fn is_word(kind: &TokenKind) -> bool {
+pub(crate) fn is_word(kind: &TokenKind) -> bool {
     matches!(
         kind,
         TokenKind::Ident(_)
