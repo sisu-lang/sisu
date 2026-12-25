@@ -124,3 +124,5 @@ a value, not a type. Seven rules follow.
   sees a range index of a parameter as a use that the result keeps. Hoisting
   `make_unique` out of a loop ([ADR 0021](0021-a-loop-makes-its-written-arrays-unique-before-it-starts.md))
   counts a range index as a copy of its base.
+- `words()` returns slices of the source block without trimming each word.
+  Storing a word at a trim point still trims it.

@@ -522,6 +522,12 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         attrs: returns_len(nounwind_memory(READS_ARGS)),
     },
     RuntimeFn {
+        name: "sisu_words_scan",
+        params: &[Abi::Ptr, Abi::I64, Abi::Ptr, Abi::I64],
+        ret: Some(Abi::I64),
+        attrs: returns_len(nounwind_memory(ARGS)),
+    },
+    RuntimeFn {
         name: "sisu_write_bool",
         params: &[Abi::Bool, Abi::Ptr],
         ret: Some(Abi::Ptr),
@@ -760,6 +766,22 @@ pub(super) fn row(name: &str) -> &'static RuntimeFn {
         .unwrap_or_else(|| {
             panic!("{name} should be a row of abi::RUNTIME or abi::ALLOCATOR_RUNTIME")
         })
+}
+
+/// Declares libc `memcmp(ptr, ptr, size_t) -> i32` in `module`, or returns its existing
+/// declaration. LLVM's `InferFunctionAttrs`, `SimplifyLibCalls`, and `ExpandMemCmpPass` recognize
+/// `@memcmp`, infer its attributes, and fold small constant-length equality checks into inline
+/// loads.
+pub(super) fn declare_memcmp<'ctx>(module: &Module<'ctx>) -> FunctionValue<'ctx> {
+    module.get_function("memcmp").unwrap_or_else(|| {
+        let context = module.get_context();
+        let ptr_type = context.ptr_type(AddressSpace::default());
+        let fn_type = context.i32_type().fn_type(
+            &[ptr_type.into(), ptr_type.into(), context.i64_type().into()],
+            false,
+        );
+        module.add_function("memcmp", fn_type, None)
+    })
 }
 
 /// Declares `row`'s function in `module`, with its types and attributes.
