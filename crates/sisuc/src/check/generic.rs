@@ -9076,4 +9076,46 @@ mod tests {
         assert_eq!(origins.get(0), Some(original));
         assert_eq!(origins.arg(0), Some(3));
     }
+
+    #[test]
+    fn bindings_bind_should_follow_a_deep_type_on_a_small_stack() {
+        const STACK: usize = 64 * 1024;
+        // Without `ensure_stack` in `Bindings::bind`, 318 alternating layers abort on this stack
+        // and 317 pass: 3,200 levels give about ten times the abort depth.
+        let levels = 3_200;
+        let mut pattern = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let mut value = Type::I64;
+        for i in 0..levels {
+            match i % 3 {
+                0 => {
+                    pattern = Type::optional(pattern);
+                    value = Type::optional(value);
+                }
+                1 => {
+                    pattern = Type::array(pattern);
+                    value = Type::array(value);
+                }
+                _ => {
+                    pattern = Type::intern(TypeKind::Class(
+                        tir::ClassId(0),
+                        TypeArgs::intern(&[pattern]),
+                    ));
+                    value =
+                        Type::intern(TypeKind::Class(tir::ClassId(0), TypeArgs::intern(&[value])));
+                }
+            }
+        }
+        let (unified, bound) = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(move || {
+                let mut bindings = Bindings::new(1, &[]);
+                let unified = bindings.unify(pattern, value);
+                (unified, bindings.found[0])
+            })
+            .expect("the test thread should spawn")
+            .join()
+            .expect("the test thread should not panic");
+        assert!(unified);
+        assert_eq!(bound, Some(Type::I64));
+    }
 }

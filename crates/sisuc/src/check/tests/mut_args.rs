@@ -4659,3 +4659,140 @@ fn same_pair_mut_arg_should_reattach_open_assoc_for_unbound_param() {
         assert_eq!(error_texts(&src), expected, "row `{row}`");
     }
 }
+
+#[test]
+fn generic_mut_optional_param_should_settle_open_types() {
+    for (row, src) in [
+        (
+            "mut_opt_param_settles_open_array_elem",
+            concat!(
+                "fn f<T>(mut x: T?) { x = None }\n",
+                "fn main() {\n",
+                "    let mut a = []\n",
+                "    f(mut a[0])\n",
+                "    a.push(Some(1))\n",
+                "    print(a.len())\n",
+                "}\n",
+            ),
+        ),
+        (
+            "mut_box_opt_param_settles_open_array_elem",
+            concat!(
+                "struct Box<T> { v: T }\n",
+                "fn f<T>(mut b: Box<T?>) { b = Box(v: None) }\n",
+                "fn main() {\n",
+                "    let mut a = []\n",
+                "    let mut b = Box(v: a[0])\n",
+                "    f(mut b)\n",
+                "    a.push(Some(1))\n",
+                "    print(a.len())\n",
+                "}\n",
+            ),
+        ),
+        (
+            "mut_box_opt_param_defers_open_assoc",
+            concat!(
+                "interface Has {\n",
+                "    type Item\n",
+                "    fn get(self) -> Self.Item\n",
+                "}\n",
+                "struct Clash<T> { n: T }\n",
+                "extend Clash<i64>: Has {\n",
+                "    type Item = i64\n",
+                "    fn get(self) -> i64 { self.n }\n",
+                "}\n",
+                "extend Clash<u8>: Has {\n",
+                "    type Item = string?\n",
+                "    fn get(self) -> string? { Some(\"ok\") }\n",
+                "}\n",
+                "struct Box<T> { v: T }\n",
+                "fn take_item<T: Has>(c: T) -> T.Item { c.get() }\n",
+                "fn f<T>(mut b: Box<T?>) -> T? {\n",
+                "    let old = b.v\n",
+                "    b = Box(v: None)\n",
+                "    old\n",
+                "}\n",
+                "fn main() {\n",
+                "    let n = 5\n",
+                "    let mut b = Box(v: take_item(Clash(n: n)))\n",
+                "    let r = f(mut b)\n",
+                "    let u: u8 = n\n",
+                "    print(r ?? \"none\")\n",
+                "    print(u)\n",
+                "}\n",
+            ),
+        ),
+    ] {
+        clean_row(row, src);
+    }
+}
+
+#[test]
+fn unmarked_place_opt_mismatch_should_not_cascade_to_later_arg() {
+    codes_row(
+        "unmarked_place_opt_mismatch_no_cascade",
+        concat!(
+            "fn f<T>(mut x: T?, y: T) { x = Some(y) }\n",
+            "fn main() {\n",
+            "    let mut n = 1\n",
+            "    f(n, \"hi\")\n",
+            "    print(n)\n",
+            "}\n",
+        ),
+        &[(Code::MutMarkerMissing, (4, 7))],
+    );
+}
+
+#[test]
+fn mut_opt_param_unsettled_open_array_should_report_cannot_infer() {
+    codes_row(
+        "mut_opt_param_unsettled_open_array",
+        concat!(
+            "fn f<T>(mut x: T?) { x = None }\n",
+            "fn main() {\n",
+            "    let mut a = []\n",
+            "    f(mut a[0])\n",
+            "    print(a.len())\n",
+            "}\n",
+        ),
+        &[(Code::CannotInfer, (3, 17))],
+    );
+}
+
+#[test]
+fn mut_box_opt_param_plain_associated_type_should_report_mut_type() {
+    codes_row(
+        "mut_box_opt_param_open_assoc_plain_settled, unchanged",
+        concat!(
+            "interface Has {\n",
+            "    type Item\n",
+            "    fn get(self) -> Self.Item\n",
+            "}\n",
+            "struct Clash<T> { n: T }\n",
+            "extend Clash<i64>: Has {\n",
+            "    type Item = i64\n",
+            "    fn get(self) -> i64 { self.n }\n",
+            "}\n",
+            "extend Clash<u8>: Has {\n",
+            "    type Item = string?\n",
+            "    fn get(self) -> string? { Some(\"ok\") }\n",
+            "}\n",
+            "struct Box<T> { v: T }\n",
+            "fn take_item<T: Has>(c: T) -> T.Item { c.get() }\n",
+            "fn f<T>(mut b: Box<T?>) -> T? {\n",
+            "    let old = b.v\n",
+            "    b = Box(v: None)\n",
+            "    old\n",
+            "}\n",
+            "fn main() {\n",
+            "    let n = 5\n",
+            "    let mut b = Box(v: take_item(Clash(n: n)))\n",
+            "    let r = f(mut b)\n",
+            "    let u: i64 = n\n",
+            "    print(r == None)\n",
+            "    print(u)\n",
+            "}\n",
+        ),
+        &[(Code::MutArgumentType, (24, 19))],
+    );
+}
