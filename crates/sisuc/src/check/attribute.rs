@@ -606,9 +606,6 @@ impl Checker<'_> {
             }
             DeprecatedDecl::Const(id, name) => {
                 let dep = self.const_infos[id.0].deprecated.as_ref()?;
-                if self.body.owner == Some(Owner::Const(id.0)) {
-                    return None;
-                }
                 ("constant", name.to_string(), dep)
             }
             DeprecatedDecl::Interface(id) => {

@@ -917,11 +917,11 @@ fn uses_should_warn_the_exact_count() {
         ),
         (
             "written type argument of a method call",
-            "interface A { fn pick<T>(self, x: T) -> T }\ninterface B { fn pick<T>(self, x: T) -> i64 }\nstruct S: A { fn pick<T>(self, x: T) -> T { x } }\nextend S: B { fn pick<T>(self, x: T) -> i64 { 0 } }\n@deprecated(reason: \"r\")\nstruct Old {}\nfn main() { let _x: Old = S().pick<Old>(Old()) }",
+            "interface A { fn pick<T>(self, x: T) -> T }\ninterface B { fn pick<T>(self, x: T) -> i64 }\nstruct S {}\nextend S: A { fn pick<T>(self, x: T) -> T { x } }\nextend S: B { fn pick<T>(self, x: T) -> i64 { 0 } }\n@deprecated(reason: \"r\")\nstruct Old {}\nfn main() { let _x: Old = S().pick<Old>(Old()) }",
             vec![
-                (Code::Deprecated, (7, 21)),
-                (Code::Deprecated, (7, 36)),
-                (Code::Deprecated, (7, 41)),
+                (Code::Deprecated, (8, 21)),
+                (Code::Deprecated, (8, 36)),
+                (Code::Deprecated, (8, 41)),
             ],
         ),
         (
@@ -967,6 +967,11 @@ fn unwritten_uses_should_not_warn() {
             "extend block of deprecated struct",
             "@deprecated(reason: \"r\")\nstruct Old { a: i64 }\nextend Old {\n    fn m(self) -> i64 { self.a }\n}\nfn main() { print(Old(a: 1).m()) }",
             vec![(Code::Deprecated, (6, 19))],
+        ),
+        (
+            "extend block of deprecated enum",
+            "@deprecated(reason: \"r\")\nenum Old { V }\nextend Old {\n    fn m(self) -> Old { Old.V }\n}\nfn main() { let _x = Old.V.m() }",
+            vec![(Code::Deprecated, (6, 22))],
         ),
         (
             "implicit display call in print",
@@ -1057,4 +1062,13 @@ fn deprecated_class_should_not_warn_at_its_use() {
 fn local_with_a_deprecated_name_should_not_warn() {
     let src = "@deprecated(reason: \"r\")\nconst OLD: i64 = 1\nfn main() {\n    let OLD = 2\n    print(OLD)\n}";
     codes(src, &[]);
+}
+
+#[test]
+fn deprecated_f64_alias_in_math_idiom_should_warn() {
+    let src = "@deprecated(reason: \"use f64\")\ntype F = f64\nfn main() { print(F.sin(1.0)) }";
+    codes(
+        src,
+        &[(Code::MathIdiom, (3, 19)), (Code::Deprecated, (3, 19))],
+    );
 }
