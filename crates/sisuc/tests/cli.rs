@@ -4460,3 +4460,32 @@ fn sisu_run_e_should_accept_an_attribute_and_a_semicolon() {
     }
     assert_empty(&tmp);
 }
+
+/// GIVEN a program that calls a `@deprecated` function
+/// WHEN `sisu build` compiles it and the binary runs
+/// THEN the build exits 0 with the deprecation warning on stderr, and the binary prints the output
+#[test]
+fn build_should_warn_about_a_deprecated_call_and_run() {
+    let tmp = scratch_path::empty_dir("build_deprecated_call");
+    let src = tmp.join("deprecated.sisu");
+    let bin = tmp.join("deprecated");
+    fs::write(
+        &src,
+        "@deprecated(reason: \"use new_fn\")\nfn old_fn() -> i64 { 42 }\nfn main() { print(old_fn()) }\n",
+    )
+    .expect("writes source");
+    let build = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .arg("build")
+        .arg(&src)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .expect("sisu starts");
+    assert_eq!(build.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(stderr.contains("W0017"), "stderr: {stderr}");
+    assert!(stderr.contains("use new_fn"), "stderr: {stderr}");
+    let run = Command::new(&bin).output().expect("binary starts");
+    assert_eq!(run.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "42\n");
+}
