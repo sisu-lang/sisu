@@ -11007,7 +11007,11 @@ fn without_unused(source: &str) -> (String, usize) {
         .filter(|f| unused.contains(&f.name.span.start()))
         .chain(dead_methods)
     {
-        cuts.push(f.span.range());
+        let start = f
+            .attrs
+            .first()
+            .map_or_else(|| f.span.start(), |a| a.span.start());
+        cuts.push(start..f.span.end());
     }
     for item in &program.items {
         if let ast::Item::Extend(x) = item
