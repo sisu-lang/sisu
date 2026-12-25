@@ -704,6 +704,7 @@ class ScalingTest(unittest.TestCase):
             ("local array chain", 24),
             ("open lets then closes", 250),
             ("string fills", 50),
+            ("string words", 50),
         ]
         self.assertEqual([(name, n) for name, (n, _) in sc.SHAPES.items()], sizes)
 
@@ -798,6 +799,7 @@ class ScalingTest(unittest.TestCase):
                 0,
             ),
             "string fills": (lambda t: t.count("[s; n]"), 0),
+            "string words": (lambda t: t.count("s.words()"), 0),
         }
         self.assertEqual(list(parts), list(sc.SHAPES))
         for name, (_, make) in sc.SHAPES.items():

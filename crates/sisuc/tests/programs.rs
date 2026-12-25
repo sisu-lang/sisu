@@ -365,6 +365,8 @@ allocation_counts! {
     (slice_trim_string_quarter, "100\n", "0\n", 3000),
     // A slice of a static string literal stays in its read-only block with no allocation.
     (slice_trim_string_literal, "4\n", "0\n", 0),
+    // `words()` returns slices of the receiver's block: 1 `[string]` array per call, 0 per word.
+    (words_alloc, "9000\n", "0\n", 1000),
 }
 
 /// Checks that `program` and its `reference` make the same number of extra allocations under

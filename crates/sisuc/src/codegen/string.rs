@@ -3,10 +3,10 @@
 //! len }`: the block, the first byte and the number of bytes (`layout.rs`, `make_value`). A value
 //! that covers its whole block has `data` at the block's first byte and `len` equal to the
 //! header's `len`; a substring has not. A literal's block is a deduplicated read-only global with
-//! count `STATIC_STRING_COUNT`. Retain, release, fill, and trim skip static blocks, so no helper
-//! modifies, frees, or reuses one. This module is the only one that reads a string header; other
-//! modules get the length and the capacity from `string_len` and `string_cap`; `layout.rs` owns
-//! the layout. This module owns the string nodes and the bodies of the string helpers, which
+//! count `STATIC_STRING_COUNT`. Retain, release, fill, words, and trim skip static blocks, so no
+//! helper modifies, frees, or reuses one. This module is the only one that reads a string header;
+//! other modules get the length and the capacity from `string_len` and `string_cap`; `layout.rs`
+//! owns the layout. This module owns the string nodes and the bodies of the string helpers, which
 //! `define_helpers` reaches through `define_string_helper`.
 
 use std::sync::Arc;
@@ -26,13 +26,16 @@ use super::{Codegen, OptLevel, POSITIONED, zeroext};
 use crate::source::Span;
 use crate::tir::{Align, Format, Pad, Stream, Type};
 
+/// Maximum `(start, end)` byte-offset pairs buffered on the stack by `@sisu_words` so short lines
+/// scan in one pass with one runtime call.
+const WORDS_SPAN_CAP: u64 = 16;
+
 /// Reference count sentinel for a static string block in read-only memory.
 pub(super) const STATIC_STRING_COUNT: u64 = i64::MIN.cast_unsigned();
 
 #[cfg(test)]
 thread_local! {
-    /// How many times `len_words` has run on this thread. `words` counts words too, so the
-    /// runtime call is no mark.
+    /// How many times `len_words` has run on this thread.
     pub(crate) static LEN_WORDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -523,19 +526,100 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.call_word_function("sisu_words_count", &[bytes.into(), len.into()])
     }
 
-    /// The `[string]` of the words of `string`.
+    /// The `[string]` of the words of `string`, each a slice sharing `string`'s block.
     pub(super) fn words(&self, string: BasicValueEnum<'ctx>) -> BasicValueEnum<'ctx> {
+        let args = self.split(Type::STRING, string);
+        self.builder
+            .build_call(self.helper(Helper::Words, Type::STRING), &args, "words")
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("`@sisu_words` should return an array value")
+    }
+
+    /// `@sisu_words(value)`: scans words into a stack span buffer on one pass and allocates the
+    /// `[string]`. It retains `value`'s block once by `count`, fills slices from the buffer, and
+    /// calls `sisu_word_next` past `WORDS_SPAN_CAP`.
+    fn define_string_words(&self, function: FunctionValue<'ctx>) {
+        self.builder
+            .position_at_end(self.context.append_basic_block(function, "entry"));
         let i64_type = self.context.i64_type();
-        let (bytes, len) = (self.value_data(string), self.value_len(string));
-        let count = self.call_word_function("sisu_words_count", &[bytes.into(), len.into()]);
+        let string = self.joined_params(function, 0, &[Type::STRING])[0];
+        let (block, bytes, len) = (
+            self.value_block(string),
+            self.value_data(string),
+            self.value_len(string),
+        );
+        let cap_u32 =
+            u32::try_from(WORDS_SPAN_CAP * 2).expect("`WORDS_SPAN_CAP * 2` should fit in `u32`");
+        let spans = self.entry_alloca(i64_type.array_type(cap_u32).into(), "spans");
+        let cap = i64_type.const_int(WORDS_SPAN_CAP, false);
+        let count = self.call_word_function(
+            "sisu_words_scan",
+            &[bytes.into(), len.into(), spans.into(), cap.into()],
+        );
         let array = self.alloc_array(Type::STRING, count, None);
         let data = self.array_data(Type::STRING, array);
-        // `count_loop` gives its body only the index, so the offset where the last word ended,
-        // and the start of the word just found, live in slots.
+        // Each word shares `block`, so retain `block` once by `count` when there is at least one
+        // word; static string blocks are skipped.
+        let zero = self.int_compare(IntPredicate::EQ, count, i64_type.const_zero());
+        let retain = self.context.append_basic_block(function, "words.retain");
+        let retained = self.context.append_basic_block(function, "words.retained");
+        self.branch_on(zero, retained, retain);
+        self.builder.position_at_end(retain);
+        self.share_string_filler(block, count, retained);
+        self.builder.position_at_end(retained);
+
+        let within = self.int_compare(IntPredicate::ULT, count, cap);
+        let buffered = self
+            .builder
+            .build_select(within, count, cap, "words.buffered")
+            .expect(POSITIONED)
+            .into_int_value();
+        let two = i64_type.const_int(2, false);
+        let one = i64_type.const_int(1, false);
+        self.count_loop(buffered, |index| {
+            let base = self
+                .builder
+                .build_int_nuw_mul(index, two, "span.base")
+                .expect(POSITIONED);
+            let next = self
+                .builder
+                .build_int_nuw_add(base, one, "span.next")
+                .expect(POSITIONED);
+            let first = self
+                .load(i64_type.into(), self.element_ptr(Type::I64, spans, base))
+                .into_int_value();
+            let end = self
+                .load(i64_type.into(), self.element_ptr(Type::I64, spans, next))
+                .into_int_value();
+            let word_len = self
+                .builder
+                .build_int_nuw_sub(end, first, "word_len")
+                .expect(POSITIONED);
+            let word = self.make_value(block, self.string_byte(bytes, first), word_len);
+            let slot = self.element_ptr(Type::STRING, data, index);
+            self.store(slot, word);
+        });
+
+        let has_more = self.int_compare(IntPredicate::UGT, count, cap);
+        let more = self.context.append_basic_block(function, "words.more");
+        let done = self.context.append_basic_block(function, "words.done");
+        self.branch_on(has_more, more, done);
+        self.builder.position_at_end(more);
         let from = self.entry_alloca(i64_type.into(), "from");
         let start = self.entry_alloca(i64_type.into(), "start");
-        self.store(from, i64_type.const_zero().into());
-        self.count_loop(count, |index| {
+        let last_end_index = i64_type.const_int(WORDS_SPAN_CAP * 2 - 1, false);
+        let last_end = self.load(
+            i64_type.into(),
+            self.element_ptr(Type::I64, spans, last_end_index),
+        );
+        self.store(from, last_end);
+        let rest = self
+            .builder
+            .build_int_nuw_sub(count, cap, "words.rest")
+            .expect(POSITIONED);
+        self.count_loop(rest, |offset| {
             let args = [
                 bytes.into(),
                 len.into(),
@@ -548,17 +632,25 @@ impl<'ctx> Codegen<'ctx, '_> {
                 .builder
                 .build_int_nuw_sub(end, first, "word_len")
                 .expect(POSITIONED);
-            let word = self.string_from_bytes(self.string_byte(bytes, first), word_len);
+            let word = self.make_value(block, self.string_byte(bytes, first), word_len);
+            let index = self
+                .builder
+                .build_int_nuw_add(offset, cap, "word.index")
+                .expect(POSITIONED);
             let slot = self.element_ptr(Type::STRING, data, index);
             self.store(slot, word);
             self.store(from, end.into());
         });
-        self.make_value(array, data, count)
+        self.branch_to(done);
+        self.builder.position_at_end(done);
+        let result = self.make_value(array, data, count);
+        self.builder.build_return(Some(&result)).expect(POSITIONED);
     }
 
-    /// A call of the runtime's `name`, which returns an `i64`: `sisu_words_count(bytes, len)`
-    /// or `sisu_word_next(bytes, len, from, start)`. Declared on first use; the first only reads
-    /// the memory behind its arguments, and the second also writes `start`.
+    /// A call of the runtime's `name`, which returns an `i64`: `sisu_words_count(bytes, len)`,
+    /// `sisu_words_scan(bytes, len, out, cap)`, or `sisu_word_next(bytes, len, from, start)`.
+    /// Declared on first use; `sisu_words_count` only reads the memory behind its arguments, and
+    /// the others also write their output pointer.
     fn call_word_function(
         &self,
         name: &str,
@@ -745,6 +837,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             Helper::Eq => self.define_string_eq(function),
             Helper::Trim => self.define_string_trim(function),
             Helper::Concat => self.define_string_concat(function),
+            Helper::Words => self.define_string_words(function),
             Helper::Show(_) => {
                 unreachable!("`define_helpers` should define every `show` helper itself")
             }
@@ -830,20 +923,37 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// `@sisu_rc.eq.string(a, b)`: see `eq_entry` for the same block and `null`; otherwise
-    /// the lengths, then the bytes by `sisu_str_compare`.
+    /// the lengths, then the bytes by `memcmp`.
     fn define_string_eq(&self, function: FunctionValue<'ctx>) {
         let (a, b, equal, unequal) = self.eq_entry(function, Type::STRING, true);
-        let same_len = self.int_compare(IntPredicate::EQ, self.value_len(a), self.value_len(b));
+        let len = self.value_len(a);
+        let same_len = self.int_compare(IntPredicate::EQ, len, self.value_len(b));
         let bytes = self.context.append_basic_block(function, "bytes");
         self.builder
             .build_conditional_branch(same_len, bytes, unequal)
             .expect(POSITIONED);
         self.builder.position_at_end(bytes);
-        let order = self.str_compare(a, b);
+        let memcmp = super::abi::declare_memcmp(&self.module);
+        let order = self
+            .builder
+            .build_call(
+                memcmp,
+                &[
+                    self.value_data(a).into(),
+                    self.value_data(b).into(),
+                    len.into(),
+                ],
+                "order",
+            )
+            .expect(POSITIONED)
+            .try_as_basic_value()
+            .basic()
+            .expect("`memcmp` should return an `i32`")
+            .into_int_value();
         let same = self.int_compare(
             IntPredicate::EQ,
             order,
-            self.context.i64_type().const_zero(),
+            self.context.i32_type().const_zero(),
         );
         self.builder
             .build_conditional_branch(same, equal, unequal)

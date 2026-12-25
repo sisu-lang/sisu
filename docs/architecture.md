@@ -632,8 +632,10 @@ and `free`. Text lives in `text.rs`:
 part with a width in place. Each of these writers and `sisu_pad` returns the
 end of its text. The next part starts there. `chars()` and `string(cs)` call
 `sisu_utf8_count`, `sisu_utf8_decode`, `sisu_utf8_len` and `sisu_utf8_encode`.
-`words()` calls `sisu_words_count` and `sisu_word_next`; `s.words().len()`,
-written as one expression, calls only `sisu_words_count`. `stdin.rs` holds
+`words()` calls `sisu_words_scan`, falls back to `sisu_word_next` past its stack
+buffer, and slices the source block without trimming each word. Storing a word
+at a trim point still trims it. `s.words().len()`, written as one expression,
+calls only `sisu_words_count`. `stdin.rs` holds
 `sisu_read_line`, which `read_line()` calls. `args.rs` holds `sisu_args_len`
 and `sisu_arg`, which the generated `main` calls to build `args` when
 `sisu.main` takes it.
