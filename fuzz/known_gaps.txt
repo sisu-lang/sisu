@@ -83,6 +83,7 @@ check/infer.rs	<sisuc::check::Checker>::normalize_place_pair
 check/infer.rs	<sisuc::check::infer::GenericPatTrie>::insert
 check/infer.rs	<sisuc::check::infer::GenericPatTrie>::query
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::cmp::PartialEq>::eq
+check/infer.rs	<sisuc::check::infer::KahnRootKey as core::hash::Hash>::hash
 check/infer.rs	<sisuc::check::infer::PendingWatches>::advance_after_settled
 check/infer.rs	<sisuc::check::infer::Table>::assoc_and_outside_roots
 check/infer.rs	<sisuc::check::infer::Table>::collect_open_assocs_in
@@ -91,6 +92,8 @@ check/infer.rs	<sisuc::check::infer::Table>::default_symbolic_assoc_ints_in
 check/infer.rs	<sisuc::check::infer::Table>::find_defaulting
 check/infer.rs	<sisuc::check::infer::Table>::find_root
 check/infer.rs	<sisuc::check::infer::Table>::held_watched_and_outside
+check/infer.rs	<sisuc::check::infer::Table>::holds_open_any
+check/infer.rs	<sisuc::check::infer::Table>::is_open_int
 check/infer.rs	<sisuc::check::infer::Table>::match_defaulting_type
 check/infer.rs	<sisuc::check::infer::Table>::matches_defaulting
 check/infer.rs	<sisuc::check::infer::Table>::normalize_open_defaulting_with
@@ -106,6 +109,8 @@ check/infer.rs	<sisuc::check::infer::Table>::take_final_done
 check/infer.rs	<sisuc::check::infer::Table>::take_final_unions
 check/infer.rs	<sisuc::check::infer::Table>::take_int_woken
 check/infer.rs	<sisuc::check::infer::Table>::walk_assoc_roots
+check/infer.rs	<sisuc::check::infer::outside_roots
+check/infer.rs	<sisuc::check::infer::push_outside_roots
 check/join.rs	<sisuc::check::Checker>::drain_final_events
 check/join.rs	<sisuc::check::Checker>::drain_final_unions
 check/join.rs	<sisuc::check::Checker>::register_held_producer
@@ -122,11 +127,15 @@ check/join.rs	<sisuc::check::join::FinalKahn>::next_gen
 check/join.rs	<sisuc::check::join::FinalKahn>::promote
 check/join.rs	<sisuc::check::join::FinalKahn>::push_ready
 check/join.rs	<sisuc::check::join::FinalKahn>::reblock_if_produced
+check/join.rs	<sisuc::check::join::FinalKahn>::register_or_update_producer
 check/join.rs	<sisuc::check::join::FinalKahn>::repromote
 check/join.rs	<sisuc::check::join::FinalKahn>::retire
 check/join.rs	<sisuc::check::join::FinalKahn>::set_live_ob
 check/join.rs	<sisuc::check::join::FinalKahn>::suspend
 check/join.rs	<sisuc::check::join::RetiredSet>::insert
+check/join.rs	<sisuc::check::join::cached_open_roots
+check/join.rs	<sisuc::check::join::ensure_cached_open_roots
+check/join.rs	<sisuc::check::join::pick_watch_root_from
 check/join.rs	sisuc::check::join::pick_held_watch_root
 check/join.rs	sisuc::check::join::wrap_descent
 check/mut_args.rs	<sisuc::check::Checker>::defer_mut_arg
