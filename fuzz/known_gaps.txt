@@ -109,8 +109,8 @@ check/infer.rs	<sisuc::check::infer::Table>::take_final_done
 check/infer.rs	<sisuc::check::infer::Table>::take_final_unions
 check/infer.rs	<sisuc::check::infer::Table>::take_int_woken
 check/infer.rs	<sisuc::check::infer::Table>::walk_assoc_roots
-check/infer.rs	<sisuc::check::infer::outside_roots
-check/infer.rs	<sisuc::check::infer::push_outside_roots
+check/infer.rs	sisuc::check::infer::outside_roots
+check/infer.rs	sisuc::check::infer::push_outside_roots
 check/join.rs	<sisuc::check::Checker>::drain_final_events
 check/join.rs	<sisuc::check::Checker>::drain_final_unions
 check/join.rs	<sisuc::check::Checker>::register_held_producer
@@ -133,10 +133,10 @@ check/join.rs	<sisuc::check::join::FinalKahn>::retire
 check/join.rs	<sisuc::check::join::FinalKahn>::set_live_ob
 check/join.rs	<sisuc::check::join::FinalKahn>::suspend
 check/join.rs	<sisuc::check::join::RetiredSet>::insert
-check/join.rs	<sisuc::check::join::cached_open_roots
-check/join.rs	<sisuc::check::join::ensure_cached_open_roots
-check/join.rs	<sisuc::check::join::pick_watch_root_from
+check/join.rs	sisuc::check::join::cached_open_roots
+check/join.rs	sisuc::check::join::ensure_cached_open_roots
 check/join.rs	sisuc::check::join::pick_held_watch_root
+check/join.rs	sisuc::check::join::pick_watch_root_from
 check/join.rs	sisuc::check::join::wrap_descent
 check/mut_args.rs	<sisuc::check::Checker>::defer_mut_arg
 check/mut_args.rs	<sisuc::check::Checker>::report_mut_arg
