@@ -881,23 +881,6 @@ impl<'a> Parser<'a> {
     /// error goes to `self.attribute_errors` unless a lexer error starts inside it.
     fn parse_attribute(&mut self) -> Option<Attribute> {
         let at_span = self.bump().span;
-        if self.at(&TokenKind::Newline)
-            || self.at(&TokenKind::Eof)
-            || self.has_break(at_span.end(), self.peek().span.start())
-        {
-            self.record_attr_error(
-                at_span.start(),
-                at_span.end(),
-                DiagnosticKind::Expected {
-                    what: "an attribute name".to_string(),
-                    found: "end of line".to_string(),
-                    at: at_span.end_point(),
-                }
-                .into(),
-            );
-            self.skip_newlines();
-            return None;
-        }
         let first = self.attr_segment(at_span.start(), at_span.end())?;
         let mut last_end = first.span.end();
         let mut path = vec![first];
@@ -958,7 +941,23 @@ impl<'a> Parser<'a> {
         {
             return Some(segment);
         }
-        let err = self.expected("an attribute name");
+        let err = if self.at(&TokenKind::Eof) {
+            DiagnosticKind::Expected {
+                what: "an attribute name".to_string(),
+                found: "end of file".to_string(),
+                at: Span::new(after, after),
+            }
+            .into()
+        } else if self.has_break(after, self.peek().span.start()) {
+            DiagnosticKind::Expected {
+                what: "an attribute name".to_string(),
+                found: "end of line".to_string(),
+                at: Span::new(after, after),
+            }
+            .into()
+        } else {
+            self.expected("an attribute name")
+        };
         let skip_end = self.skip_attr_line(after);
         self.record_attr_error(at_start, skip_end, err);
         None
@@ -993,12 +992,14 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
-            let value = match self.peek().kind.clone() {
+            let value = match &self.peek().kind {
                 TokenKind::Str(s) => {
+                    let s = s.clone();
                     last_end = self.bump().span.end();
                     AttrValue::Str(s)
                 }
                 TokenKind::Int(magnitude) => {
+                    let magnitude = *magnitude;
                     let span = self.bump().span;
                     last_end = span.end();
                     if let Ok(n) = i64::try_from(magnitude) {
@@ -1018,7 +1019,7 @@ impl<'a> Parser<'a> {
                     last_end = self.bump().span.end();
                     AttrValue::Bool(false)
                 }
-                kind if crate::lexer::is_word(&kind) => {
+                kind if crate::lexer::is_word(kind) => {
                     let word = self
                         .word()
                         .expect("a word token should parse as an identifier");
