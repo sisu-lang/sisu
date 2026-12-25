@@ -48,15 +48,8 @@ pub(super) enum PickWait {
     Ready,
     /// Contains a waiting method, but an inner concrete sibling can settle its type.
     SelfSettling,
-    /// Every value path waits for an outer pick guide or is an open neutral literal.
+    /// Every value path waits for an outer pick guide or is neutral.
     PureWaiting,
-}
-
-/// Whether `e`, after peeling value blocks, is an open neutral literal (`None` or `[]`).
-fn is_open_neutral(e: &ast::Expr) -> bool {
-    let inner = block_value(e);
-    matches!(inner.kind, ast::ExprKind::NoneLit)
-        || matches!(&inner.kind, ast::ExprKind::ArrayLit(els) if els.is_empty())
 }
 
 /// The answers of one walk over types, by the type (or pair of types) it has met. A type can
@@ -442,7 +435,7 @@ struct CallShape {
 
 /// The places of a call's parameters that give the call its type, as bits: bit `i` is set for the
 /// place `i`. A place from 64 on does not count (see `Makes::Through`).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Places {
     /// The places whose declared type names, other than under an associated type, a type
     /// parameter of the callee's own that the declared return type names too (see
@@ -454,14 +447,20 @@ struct Places {
     /// that holds an optional at such a place makes the call hold one (see
     /// `Ranked::holds_optional`). At a place `T?` an optional fills the place's own `?`.
     plain: u64,
+    /// One non-zero argument bitmask per carried own type parameter. Empty when no ambiguous
+    /// method exists in the program, so normal checks allocate nothing.
+    param_args: Vec<u64>,
 }
 
 impl Places {
-    /// The first place alone, which both of its masks have.
-    const FIRST: Places = Places {
-        carried: 1,
-        plain: 1,
-    };
+    /// The first place alone, which both masks have, with one parameter group when tracked.
+    fn first(track_groups: bool) -> Self {
+        Places {
+            carried: 1,
+            plain: 1,
+            param_args: if track_groups { vec![1] } else { Vec::new() },
+        }
+    }
 }
 
 /// How a call of a generic callee makes an optional by itself, from its declaration.
@@ -702,19 +701,80 @@ fn mut_places(muts: &[bool]) -> u64 {
         .fold(0, |bits, (i, _)| bits | 1 << i)
 }
 
+/// Sets `bit` in `param_args[j]` for each marked type parameter `j` that `ty` names outside an
+/// associated type, and sets `found` when at least one matches.
+fn mark_carried_params(
+    ty: Type,
+    marked: &[bool],
+    bit: u64,
+    param_args: &mut [u64],
+    seen: &mut WalkMemo<Type, ()>,
+    found: &mut bool,
+) {
+    type_step();
+    if !ty.has_param() {
+        return;
+    }
+    if let TypeKind::Param(_, j) = ty.kind() {
+        let j = j as usize;
+        if marked[j] {
+            param_args[j] |= bit;
+            *found = true;
+        }
+        return;
+    }
+    if seen.get(&ty).is_some() {
+        return;
+    }
+    if let Some((_, args)) = super::infer::nominal(ty) {
+        for &arg in args.get() {
+            mark_carried_params(arg, marked, bit, param_args, seen, found);
+        }
+    } else if let TypeKind::Array(inner) | TypeKind::Optional(inner) = ty.kind() {
+        mark_carried_params(inner, marked, bit, param_args, seen, found);
+    }
+    seen.put(ty, ());
+}
+
 /// The places among `params` whose type names a type parameter that `marked` marks, as
 /// `Places` says. A place from 64 on does not count (see `Makes::Through`).
-fn carried_places(params: impl Iterator<Item = Option<Type>>, marked: &[bool]) -> Places {
+fn carried_places(
+    params: impl Iterator<Item = Option<Type>>,
+    marked: &[bool],
+    track_groups: bool,
+) -> Places {
     let mut places = Places::default();
+    let mut param_args = if track_groups {
+        vec![0u64; marked.len()]
+    } else {
+        Vec::new()
+    };
     for (i, param) in params.take(u64::BITS as usize).enumerate() {
         let Some(param) = param else { continue };
-        if names_marked(param, |j| marked[j], true) {
-            places.carried |= 1 << i;
+        let bit = 1 << i;
+        let carried = if track_groups {
+            let mut found = false;
+            mark_carried_params(
+                param,
+                marked,
+                bit,
+                &mut param_args,
+                &mut WalkMemo::default(),
+                &mut found,
+            );
+            found
+        } else {
+            names_marked(param, |j| marked[j], true)
+        };
+        if carried {
+            places.carried |= bit;
             if names_marked(param, |j| marked[j], false) {
-                places.plain |= 1 << i;
+                places.plain |= bit;
             }
         }
     }
+    param_args.retain(|&m| m != 0);
+    places.param_args = param_args;
     places
 }
 
@@ -728,6 +788,7 @@ fn carried(
     params: impl Iterator<Item = Option<Type>>,
     count: usize,
     owner: usize,
+    track_groups: bool,
 ) -> Places {
     let Some(ret) = ret.filter(|_| count > 0) else {
         return Places::default();
@@ -741,13 +802,17 @@ fn carried(
         &mut WalkMemo::default(),
     );
     outside[..owner].fill(false);
-    carried_places(params, &outside)
+    carried_places(params, &outside, track_groups)
 }
 
 /// The places among `params` that name a type parameter, of `count`, for a construction, whose
 /// built type names all of them.
-fn carried_by_construction(params: impl Iterator<Item = Option<Type>>, count: usize) -> Places {
-    carried_places(params, &vec![true; count])
+fn carried_by_construction(
+    params: impl Iterator<Item = Option<Type>>,
+    count: usize,
+    track_groups: bool,
+) -> Places {
+    carried_places(params, &vec![true; count], track_groups)
 }
 
 /// The hole, `_`: the type of a part that a context has not fixed yet (see `Bindings::partial`).
@@ -5336,6 +5401,130 @@ impl Checker<'_> {
         form
     }
 
+    /// Whether `block` has no tail or its tail cannot settle a sibling's pick guide.
+    fn block_is_pick_neutral(&mut self, block: &ast::Block) -> bool {
+        tail(block).is_none_or(|t| {
+            self.with_kept_scope(block.span, |c| c.is_pick_neutral(t))
+                .unwrap_or_else(|| self.is_pick_neutral(t))
+        })
+    }
+
+    /// Whether `e` diverges or stays open without settling a sibling's pick guide.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn is_pick_neutral(&mut self, e: &ast::Expr) -> bool {
+        use ast::ExprKind as K;
+        if let Some(&neutral) = self.table_state.pick_neutral.get(&e.span) {
+            return neutral;
+        }
+        #[cfg(test)]
+        MEMBER_WALKS.set(MEMBER_WALKS.get() + 1);
+        let neutral = crate::conformance::ensure_stack(|| {
+            let call_neutral = |c: &mut Self, args: &[ast::Arg]| {
+                c.call_shape(e).is_some_and(|(shape, _)| {
+                    shape.generic
+                        && shape.shaped
+                        && (shape.open || shape.places.carried != 0)
+                        && args
+                            .iter()
+                            .enumerate()
+                            .filter(|&(i, _)| has_place(shape.places.carried, i))
+                            .all(|(_, arg)| c.is_pick_neutral(&arg.value))
+                })
+            };
+            match &e.kind {
+                K::Return { .. }
+                | K::Break { .. }
+                | K::Continue { .. }
+                | K::Todo { .. }
+                | K::NoneLit => true,
+                K::Loop { breaks, .. } => !breaks,
+                K::Call { callee, .. } if callee.name.as_str() == "panic" => true,
+                K::ArrayLit(els) => els.iter().all(|el| self.is_pick_neutral(el)),
+                K::ArrayFill { value, .. } => self.is_pick_neutral(value),
+                K::Block(block) => self.block_is_pick_neutral(block),
+                K::If {
+                    then_block,
+                    else_block: Some(else_block),
+                    ..
+                }
+                | K::IfLet {
+                    then_block,
+                    else_block: Some(else_block),
+                    ..
+                } => {
+                    self.block_is_pick_neutral(then_block) && self.block_is_pick_neutral(else_block)
+                }
+                K::Match { arms, .. } => arms.iter().all(|arm| {
+                    if let K::Block(block) = &arm.body.kind {
+                        self.block_is_pick_neutral(block)
+                    } else {
+                        self.with_kept_scope(arm_key(arm), |c| c.is_pick_neutral(&arm.body))
+                            .unwrap_or_else(|| self.is_pick_neutral(&arm.body))
+                    }
+                }),
+                K::Coalesce { lhs, rhs } => self.is_pick_neutral(lhs) && self.is_pick_neutral(rhs),
+                K::Call { types, args, .. } => types.is_empty() && call_neutral(self, args),
+                K::MethodCall {
+                    receiver,
+                    method,
+                    types,
+                    args,
+                    safe,
+                    ..
+                } => {
+                    !self.can_pick_by_context(receiver, method, types, args, *safe)
+                        && types.is_empty()
+                        && call_neutral(self, args)
+                }
+                K::Int { .. }
+                | K::Float(_)
+                | K::Bool(_)
+                | K::Char(_)
+                | K::Str(_)
+                | K::Interpolate(_)
+                | K::Name(_)
+                | K::Applied { .. }
+                | K::SelfValue
+                | K::Field { .. }
+                | K::Index { .. }
+                | K::Range(_)
+                | K::Is { .. }
+                | K::Compare { .. }
+                | K::Binary { .. }
+                | K::Unary { .. }
+                | K::If {
+                    else_block: None, ..
+                }
+                | K::IfLet {
+                    else_block: None, ..
+                } => false,
+            }
+        });
+        self.table_state.pick_neutral.insert(e.span, neutral);
+        neutral
+    }
+
+    /// Whether a generic call or construction leaves a carried type parameter waiting only on
+    /// pure-waiting arguments.
+    fn call_is_pure_pick_wait(&mut self, e: &ast::Expr, args: &[ast::Arg]) -> bool {
+        self.call_shape(e).is_some_and(|(shape, _)| {
+            shape.places.param_args.iter().any(|&mask| {
+                let mut has_pure = false;
+                for (i, arg) in args.iter().enumerate() {
+                    if !has_place(mask, i) || self.is_pick_neutral(&arg.value) {
+                        continue;
+                    }
+                    if self.pick_wait(&arg.value) == PickWait::PureWaiting {
+                        has_pure = true;
+                    } else {
+                        return false;
+                    }
+                }
+                has_pure
+            })
+        })
+    }
+
     /// Whether a waiting expression has no inner concrete sibling that can settle its type.
     #[expect(
         clippy::too_many_lines,
@@ -5352,7 +5541,7 @@ impl Checker<'_> {
         let pure = crate::conformance::ensure_stack(|| match &e.kind {
             K::ArrayLit(els) => els
                 .iter()
-                .all(|el| is_open_neutral(el) || self.pick_wait(el) == PickWait::PureWaiting),
+                .all(|el| self.is_pick_neutral(el) || self.pick_wait(el) == PickWait::PureWaiting),
             K::ArrayFill { value, .. } => self.pick_wait(value) == PickWait::PureWaiting,
             K::Block(block) => self.block_pick_wait(block, |_| None) == PickWait::PureWaiting,
             K::If {
@@ -5361,10 +5550,8 @@ impl Checker<'_> {
                 ..
             } => {
                 let branch_pure = |c: &mut Self, b: &ast::Block| {
-                    tail(b).filter(|t| !t.is_jump()).is_none_or(|t| {
-                        is_open_neutral(t)
-                            || c.block_pick_wait(b, |_| None) == PickWait::PureWaiting
-                    })
+                    c.block_is_pick_neutral(b)
+                        || c.block_pick_wait(b, |_| None) == PickWait::PureWaiting
                 };
                 branch_pure(self, then_block) && branch_pure(self, else_block)
             }
@@ -5375,32 +5562,26 @@ impl Checker<'_> {
                 else_block: Some(else_block),
             } => {
                 let form = self.if_let_ahead_form(pattern, value);
-                let then_pure = tail(then_block).filter(|t| !t.is_jump()).is_none_or(|t| {
-                    is_open_neutral(t)
-                        || self.block_pick_wait(then_block, |c| {
-                            Some(c.bind_pattern(Some(Unwrap::IfLet), &form, pattern, None))
-                        }) == PickWait::PureWaiting
-                });
+                let then_pure = self.block_is_pick_neutral(then_block)
+                    || self.block_pick_wait(then_block, |c| {
+                        Some(c.bind_pattern(Some(Unwrap::IfLet), &form, pattern, None))
+                    }) == PickWait::PureWaiting;
                 then_pure
-                    && tail(else_block).filter(|t| !t.is_jump()).is_none_or(|t| {
-                        is_open_neutral(t)
-                            || self.block_pick_wait(else_block, |_| None) == PickWait::PureWaiting
-                    })
+                    && (self.block_is_pick_neutral(else_block)
+                        || self.block_pick_wait(else_block, |_| None) == PickWait::PureWaiting)
             }
             K::Match {
                 scrutinee, arms, ..
             } => {
                 let form = self.scrutinee_let_value(scrutinee);
                 arms.iter().all(|arm| {
-                    let tail_e = if let K::Block(block) = &arm.body.kind {
-                        tail(block).filter(|t| !t.is_jump())
+                    let neutral = if let K::Block(block) = &arm.body.kind {
+                        self.block_is_pick_neutral(block)
                     } else {
-                        (!arm.body.is_jump()).then_some(&arm.body)
+                        self.with_kept_scope(arm_key(arm), |c| c.is_pick_neutral(&arm.body))
+                            .unwrap_or_else(|| self.is_pick_neutral(&arm.body))
                     };
-                    tail_e.is_none_or(|t| {
-                        is_open_neutral(t)
-                            || self.arm_pick_wait(&form, arm) == PickWait::PureWaiting
-                    })
+                    neutral || self.arm_pick_wait(&form, arm) == PickWait::PureWaiting
                 })
             }
             K::Unary {
@@ -5422,17 +5603,9 @@ impl Checker<'_> {
                     && self.pick_wait(rhs) == PickWait::PureWaiting
             }
             K::Coalesce { lhs, rhs } => {
-                is_open_neutral(lhs) && self.pick_wait(rhs) == PickWait::PureWaiting
+                self.is_pick_neutral(lhs) && self.pick_wait(rhs) == PickWait::PureWaiting
             }
-            K::Call { args, .. } => self.call_shape(e).is_some_and(|(shape, _)| {
-                args.iter()
-                    .enumerate()
-                    .filter(|&(i, _)| has_place(shape.places.carried, i))
-                    .all(|(_, arg)| {
-                        is_open_neutral(&arg.value)
-                            || self.pick_wait(&arg.value) == PickWait::PureWaiting
-                    })
-            }),
+            K::Call { args, .. } => self.call_is_pure_pick_wait(e, args),
             K::MethodCall {
                 receiver,
                 method,
@@ -5444,15 +5617,7 @@ impl Checker<'_> {
                 if self.can_pick_by_context(receiver, method, types, args, *safe) {
                     return true;
                 }
-                self.call_shape(e).is_some_and(|(shape, _)| {
-                    args.iter()
-                        .enumerate()
-                        .filter(|&(i, _)| has_place(shape.places.carried, i))
-                        .all(|(_, arg)| {
-                            is_open_neutral(&arg.value)
-                                || self.pick_wait(&arg.value) == PickWait::PureWaiting
-                        })
-                })
+                self.call_is_pure_pick_wait(e, args)
             }
             K::Int { .. }
             | K::Float(_)
@@ -7520,7 +7685,11 @@ impl Checker<'_> {
                         shaped,
                         open: !open.is_empty(),
                         ret_optional: v.built.holds_optional(),
-                        places: carried_by_construction(v.fields.iter().copied(), v.names.len()),
+                        places: carried_by_construction(
+                            v.fields.iter().copied(),
+                            v.names.len(),
+                            !self.ambiguous_methods.is_empty(),
+                        ),
                         ..CallShape::default()
                     }
                 } else if !safe
@@ -7535,7 +7704,7 @@ impl Checker<'_> {
                         open: false,
                         makes: Makes::some(),
                         ret_optional: false,
-                        places: Places::FIRST,
+                        places: Places::first(!self.ambiguous_methods.is_empty()),
                         muts: 0,
                     }
                 } else {
@@ -7786,6 +7955,7 @@ impl Checker<'_> {
                 sig.params.iter().copied(),
                 sig.type_params.len(),
                 owner,
+                !self.ambiguous_methods.is_empty(),
             ),
             ..CallShape::default()
         }
@@ -8011,6 +8181,7 @@ impl Checker<'_> {
                         requirement.params.iter().copied(),
                         names.len(),
                         owner,
+                        !self.ambiguous_methods.is_empty(),
                     ),
                     ..CallShape::default()
                 }
@@ -8076,6 +8247,7 @@ impl Checker<'_> {
         // without a label: the label is E0055, and the argument still waits.
         // It comes first, as `call` runs the prelude's call before it looks up a user's item. A
         // user's item named `dbg` is rejected, and `call` then poisons the call.
+        let track_groups = !self.ambiguous_methods.is_empty();
         if name.as_str() == "dbg" {
             return CallShape {
                 generic: true,
@@ -8086,7 +8258,7 @@ impl Checker<'_> {
                     lifted: 0,
                     wraps: false,
                 },
-                places: Places::FIRST,
+                places: Places::first(track_groups),
                 ..CallShape::default()
             };
         }
@@ -8111,6 +8283,7 @@ impl Checker<'_> {
                     places: carried_by_construction(
                         info.fields.iter().map(|f| f.ty),
                         info.type_params.len(),
+                        track_groups,
                     ),
                     ..CallShape::default()
                 }
@@ -8133,6 +8306,7 @@ impl Checker<'_> {
                         sig.params.iter().copied(),
                         sig.type_params.len(),
                         0,
+                        track_groups,
                     ),
                     muts: mut_places(&sig.muts),
                 }
@@ -8142,11 +8316,9 @@ impl Checker<'_> {
             (None, None) if name == Symbol::SOME => CallShape {
                 generic: true,
                 shaped: matches!(args, [arg] if arg.label.is_none()),
-                open: false,
                 makes: Makes::some(),
-                ret_optional: false,
-                places: Places::FIRST,
-                muts: 0,
+                places: Places::first(track_groups),
+                ..CallShape::default()
             },
             // An alias of a generic class or struct, whose parameters its uses bind.
             (None, None) if let Via::To(through) = self.through(name) => {
@@ -8167,7 +8339,11 @@ impl Checker<'_> {
                         generic: true,
                         shaped,
                         open: !open.is_empty(),
-                        places: carried_by_construction(fields(), info.type_params.len()),
+                        places: carried_by_construction(
+                            fields(),
+                            info.type_params.len(),
+                            track_groups,
+                        ),
                         ..CallShape::default()
                     }
                 }),
@@ -8195,7 +8371,11 @@ impl Checker<'_> {
             generic: !through.params.is_empty(),
             shaped,
             open: !open.is_empty(),
-            places: carried_by_construction(fields.iter().map(|f| f.0), through.params.len()),
+            places: carried_by_construction(
+                fields.iter().map(|f| f.0),
+                through.params.len(),
+                !self.ambiguous_methods.is_empty(),
+            ),
             ret_optional: through.ty.holds_optional(),
             ..CallShape::default()
         }

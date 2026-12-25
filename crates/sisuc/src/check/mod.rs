@@ -1053,6 +1053,8 @@ struct TableState {
     mentions_ambiguous: FxHashMap<Span, bool>,
     /// Memo of whether a waiting expression relies only on an outer pick guide.
     pure_pick_wait: FxHashMap<Span, bool>,
+    /// Memo of whether an expression cannot settle a sibling's pick guide.
+    pick_neutral: FxHashMap<Span, bool>,
 }
 
 /// Snapshot of `TableState` saved before a speculative check in `sibling_waits`.

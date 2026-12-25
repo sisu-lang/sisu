@@ -4633,6 +4633,18 @@ fn member_walk_should_survive_deep_nesting_on_small_stack() {
         PickWait::SelfSettling,
         "deeply nested else-if chain should settle itself"
     );
+
+    // Depth 200 neutral else-if chain recurses through `is_pick_neutral` on a 64 KiB stack.
+    let mut neutral = "if c { None } else { None }".to_string();
+    for _ in 1..200 {
+        neutral = format!("if c {{ None }} else {neutral}");
+    }
+    let neutral_if = format!("if c {{ {neutral} }} else {{ s.name() }}");
+    assert_eq!(
+        run_on_small_stack(&neutral_if, true),
+        PickWait::PureWaiting,
+        "deeply nested neutral branch should stay pure-waiting"
+    );
 }
 
 #[test]
