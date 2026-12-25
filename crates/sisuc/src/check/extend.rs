@@ -122,12 +122,18 @@ impl<'a> Checker<'_> {
                 }
             }
             let signature = format!("{name}.{}", method.name.name);
+            let method_target = if matches!(target.and_then(method_holder), Some(Holder::Class(_)))
+            {
+                Target::ClassMethod
+            } else {
+                Target::Method
+            };
             self.signature(
                 method,
                 signature,
                 &extend.type_params,
                 bounds.clone(),
-                Target::Method,
+                method_target,
             );
             if usable.is_some() {
                 self.signatures[func.0].extension = Some(at);

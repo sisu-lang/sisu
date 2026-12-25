@@ -2,9 +2,9 @@
 //! its conflicts. Each declaration runs `Checker::attributes` once and keeps the facts it needs.
 
 use super::{Checker, Source};
-use crate::ast::{self, AttrArg, AttrValue, Attribute};
+use crate::ast::{self, AttrValue, Attribute};
 use crate::diagnostic::{AttributeArgumentKind, DiagnosticKind, UnknownAttributeHelp, closest};
-use crate::source::{self, Span, removal_end};
+use crate::source::Span;
 use crate::tir::Inlining;
 
 /// A declaration kind that an attribute may sit on, or be refused on.
@@ -157,26 +157,16 @@ pub(super) struct Facts {
     pub(super) deprecated: Option<Deprecation>,
 }
 
-/// Joins items as `a`, `a and b`, or `a, b and c`.
-fn join_with_word(items: &[&str], word: &str) -> String {
-    match items {
-        [] => String::new(),
-        [only] => (*only).to_string(),
-        [rest @ .., last] => format!("{} {word} {last}", rest.join(", ")),
-    }
-}
-
 /// Formats the allowed declaration kinds for an attribute's help message.
-fn allowed_targets_text(targets: &[Target]) -> String {
+fn allowed_targets(targets: &[Target]) -> Vec<String> {
     let has_requirement = targets.contains(&Target::Requirement);
-    let names: Vec<&str> = targets
+    targets
         .iter()
         .map(|&target| match target {
-            Target::Method if !has_requirement => "a method with a body",
-            other => other.name(),
+            Target::Method if !has_requirement => "a method with a body".to_string(),
+            other => other.name().to_string(),
         })
-        .collect();
-    join_with_word(&names, "or")
+        .collect()
 }
 
 /// Joins `attr.path` with `.` and returns its span.
@@ -246,39 +236,6 @@ fn value_kind_name(value: &AttrValue) -> &'static str {
     }
 }
 
-/// Advances `at` past whitespace and `//` comments.
-fn skip_ws_and_comments(src: source::Source<'_>, comments: &[usize], mut at: usize) -> usize {
-    let end = src.end();
-    while at < end {
-        let rest = src.slice(at..end);
-        let ws = rest.len() - rest.trim_start().len();
-        at += ws;
-        if comments.binary_search(&at).is_ok() {
-            let after = src.slice(at..end);
-            at += after.find('\n').map_or(after.len(), |n| n + 1);
-        } else {
-            break;
-        }
-    }
-    at
-}
-
-/// The span of the value inside `arg`.
-fn value_span(arg: &AttrArg, source: Source<'_>) -> Span {
-    let Some(label) = &arg.label else {
-        return arg.span;
-    };
-    let src = source.holding(arg.span.start());
-    let comments = if arg.span.in_prelude() {
-        &[][..]
-    } else {
-        source.comments
-    };
-    let sep = skip_ws_and_comments(src, comments, label.span.end());
-    let after = skip_ws_and_comments(src, comments, sep + 1);
-    Span::new(after, arg.span.end())
-}
-
 /// Counts leading spaces and tabs in `text`.
 fn leading_horizontal(text: &str) -> usize {
     text.bytes()
@@ -299,8 +256,7 @@ fn duplicate_removal_span(attr: Span, source: Source<'_>) -> Option<Span> {
     if rest.starts_with(';') {
         let after_semi = at + 1;
         let trail = leading_horizontal(src.rest(after_semi));
-        let end = removal_end(source.comments, attr.end(), after_semi + trail);
-        return Some(Span::new(attr.start(), end));
+        return Some(Span::new(attr.start(), after_semi + trail));
     }
     if rest.starts_with('\n') || rest.starts_with("\r\n") {
         let nl = if rest.starts_with("\r\n") { 2 } else { 1 };
@@ -323,8 +279,7 @@ fn duplicate_removal_span(attr: Span, source: Source<'_>) -> Option<Span> {
         };
         return Some(Span::new(attr.start(), end));
     }
-    let end = removal_end(source.comments, attr.end(), attr.end());
-    Some(Span::new(attr.start(), end))
+    Some(attr)
 }
 
 impl Checker<'_> {
@@ -349,8 +304,9 @@ impl Checker<'_> {
                 } else if let Some(similar) = closest(&name, ATTRIBUTES.iter().map(|d| d.name)) {
                     UnknownAttributeHelp::Similar(similar)
                 } else {
-                    let names: Vec<&str> = ATTRIBUTES.iter().map(|d| d.name).collect();
-                    UnknownAttributeHelp::List(join_with_word(&names, "and"))
+                    let names: Vec<String> =
+                        ATTRIBUTES.iter().map(|d| d.name.to_string()).collect();
+                    UnknownAttributeHelp::List(names)
                 };
                 self.error(DiagnosticKind::UnknownAttribute {
                     name,
@@ -361,7 +317,7 @@ impl Checker<'_> {
             };
             let def = &ATTRIBUTES[def_idx];
             if !def.targets.contains(&target) {
-                let allowed = (!target.is_class()).then(|| allowed_targets_text(def.targets));
+                let allowed = (!target.is_class()).then(|| allowed_targets(def.targets));
                 self.error(DiagnosticKind::AttributeNotAllowed {
                     attr: def.name,
                     target: target.name(),
@@ -484,7 +440,7 @@ impl Checker<'_> {
                 continue;
             }
             seen[param_idx] = Some(arg.span);
-            let val_span = value_span(arg, self.source);
+            let val_span = arg.value_span;
             if !value_matches_kind(&arg.value, param.kind) {
                 any_error = true;
                 self.error(DiagnosticKind::AttributeArgument {
@@ -521,7 +477,8 @@ impl Checker<'_> {
                 }
             }
         }
-        if def.name == "deprecated"
+        if !any_error
+            && def.name == "deprecated"
             && let Some(AttrValue::Str(reason)) = values[0]
         {
             facts.deprecated = Some(Deprecation {
@@ -539,6 +496,7 @@ impl Checker<'_> {
                 at: parens,
                 kind: AttributeArgumentKind::TakesNoArguments { attr: def.name },
             });
+            return;
         }
         match def.name {
             "inline" => facts.inlining = Inlining::Always,

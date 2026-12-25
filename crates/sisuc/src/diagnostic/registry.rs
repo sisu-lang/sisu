@@ -614,7 +614,7 @@ pub(crate) enum DiagnosticKind {
         bare_target: &'static str,
         at: Span,
         decl: Span,
-        allowed: Option<String>,
+        allowed: Option<Vec<String>>,
     },
     /// The attribute `attr` written again at `at` on `decl`; the first is at `first`. `remove`
     /// deletes the second when both are written the same.
@@ -3240,7 +3240,7 @@ pub(crate) enum UnknownAttributeHelp {
     /// A single-segment name close to a known attribute.
     Similar(&'static str),
     /// No close match; lists every known attribute from the table.
-    List(String),
+    List(Vec<String>),
 }
 
 /// How an attribute argument does not fit (`AttributeArgument`).
@@ -5073,7 +5073,9 @@ impl From<DiagnosticKind> for Diagnostic {
                     UnknownAttributeHelp::Similar(similar) => {
                         format!("an attribute with a similar name exists: `@{similar}`")
                     }
-                    UnknownAttributeHelp::List(list) => format!("the attributes are {list}"),
+                    UnknownAttributeHelp::List(list) => {
+                        format!("the attributes are {}", join_items(&list, "and"))
+                    }
                 };
                 Diagnostic::coded(code, at, format!("cannot find attribute `@{name}`"))
                     .with_label("no attribute has this name")
@@ -5088,7 +5090,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 allowed,
             } => {
                 let help = match allowed {
-                    Some(allowed) => format!("`@{attr}` goes on {allowed}"),
+                    Some(allowed) => format!("`@{attr}` goes on {}", join_items(&allowed, "or")),
                     None => "a class and its members take no attribute; use a struct".to_string(),
                 };
                 Diagnostic::coded(code, at, format!("`@{attr}` cannot go on {target}"))

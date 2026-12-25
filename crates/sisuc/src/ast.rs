@@ -86,6 +86,7 @@ pub(crate) struct AttrArg {
     pub(crate) label: Option<Ident>,
     pub(crate) value: AttrValue,
     pub(crate) span: Span,
+    pub(crate) value_span: Span,
 }
 
 /// The value of an attribute argument.

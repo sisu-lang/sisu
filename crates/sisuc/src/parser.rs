@@ -1100,6 +1100,10 @@ impl<'a> Parser<'a> {
 
     /// Reads `(arg, ...)` of an attribute starting at `(`. Returns `None` after dropping a
     /// malformed attribute and skipping through its closing `)`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each literal kind and recovery path reads in one loop"
+    )]
     fn parse_attr_args(&mut self, at_start: usize) -> Option<(Vec<AttrArg>, Span)> {
         let open = self.bump().span;
         let mut last_end = open.end();
@@ -1122,6 +1126,7 @@ impl<'a> Parser<'a> {
         loop {
             let arg_start = self.peek().span;
             let label = self.attr_arg_label(&mut form_errors);
+            let value_start = self.peek().span.start();
             let value = match &self.peek().kind {
                 TokenKind::Str(s) => {
                     let s = s.clone();
@@ -1177,7 +1182,13 @@ impl<'a> Parser<'a> {
                 }
             };
             let span = Span::new(arg_start.start(), last_end);
-            args.push(AttrArg { label, value, span });
+            let value_span = Span::new(value_start, last_end);
+            args.push(AttrArg {
+                label,
+                value,
+                span,
+                value_span,
+            });
             if let Some(comma) = self.eat(&TokenKind::Comma) {
                 last_end = comma.span.end();
                 if self.at(&TokenKind::RParen) {
