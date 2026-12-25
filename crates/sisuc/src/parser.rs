@@ -14160,14 +14160,16 @@ mod tests {
         assert_eq!(parse_err(src), (Code::LiteralNotClosed, 1, 21));
     }
 
-    /// GIVEN a misplaced attribute whose `(` stays open through a trailing line break
+    /// GIVEN an attribute whose `(` stays open through a trailing line break
     /// WHEN the front end checks and renders the diagnostics
     /// THEN it does not panic on a labelled span ending with `\n`
     #[test]
     fn misplaced_unclosed_attribute_before_newline_should_render() {
         let cases = [
             "fn main() {\n    let xs = [n, 3]\n    p??r@nt(\"{x\"{xs:#\0\0\0<\n}\n",
-            "fn f() {\n    let mu@deprecated(reason: t xs: [string] = [\"a\"]\n    print(xs)\n}\nfn main() {}\n",
+            "fn f() {\n    let mu@deprecated(reason: \"a\n    print(xs)\n}\nfn main() {}\n",
+            "struct S {\n    @deprecated(reason: \"a\n}\nfn main() {}\n",
+            "@inline(a {\n1\n",
         ];
         for src in cases {
             let ds = crate::on_compiler_stack(|| crate::front_end::front_end(src).1);
