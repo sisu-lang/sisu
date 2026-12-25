@@ -5,9 +5,9 @@ the others. It fails, writing nothing, when a slot above "# Report" is left unfi
 template change cannot slip past it. A git command that fails stops the script with its error, so
 a failure cannot read as an empty result.
 
-Usage: python3 diff_brief.py REPO TARGET OUT [--kind spec|plan|diff] [--doc PATH]... [--focus FILE]
-           [--mutation-log LOG]... [--coverage FILE] [--build-note TEXT]
-           [--round N --prior REPORT... --rulings FILE].
+Usage: python3 diff_brief.py REPO TARGET OUT [--kind spec|plan|diff] [--axis all|spec]
+           [--doc PATH]... [--focus FILE] [--mutation-log LOG]... [--coverage FILE]
+           [--build-note TEXT] [--round N --prior REPORT... --rulings FILE].
   REPO     the repository root that holds the target (a worktree is fine)
   TARGET   for a diff, BASE..HEAD, written into the brief as full SHAs so that a later commit or
            fetch cannot move it; for a spec or a plan, its path, copied to target-<round>.md next
@@ -67,6 +67,12 @@ TEMPLATE = Path(__file__).resolve().parents[1] / "brief.md"
 MAIN_TEMPLATE = "origin/main:.agents/skills/review-sisu/brief.md"
 STANDARDS = "CODING_STANDARDS.md"
 KINDS = ("spec", "plan", "diff")
+AXES = ("all", "spec")
+SIGNAL_LIMIT = 15
+STATE_STRUCTS = frozenset({"Checker", "Body", "Codegen", "Gen"})
+WILDCARD_ARM = re.compile(r"(?:\b_\s*=>|\|\s*_\b)")
+STRUCT_DEF = re.compile(r"\bstruct\s+(Checker|Body|Codegen|Gen)\b")
+TARGET_DATE = re.compile(r"(?:Date|Decided|Approved):\s*(\d{4}-\d{2}-\d{2})", re.IGNORECASE)
 # A full SHA-1 or SHA-256 commit name.
 FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
@@ -560,6 +566,7 @@ class _ScopeScan:
 
     crate_lib: bool = False
     unsafe_only: bool = False
+    soundness_only: bool = False
     brace_depth: int = 0
     paren_depth: int = 0
     bracket_depth: int = 0
@@ -624,6 +631,10 @@ class _ScopeScan:
         if self.in_derive and self.paren_depth < self.derive_paren_depth:
             self.in_derive = False
 
+    def _api_risky(self) -> bool:
+        """Tell whether `pub` in `lib.rs` and custom `Error` types count as risky."""
+        return not self.unsafe_only and not self.soundness_only
+
     def _step_attr(self, tok: str) -> None:
         if tok == "[":
             self.bracket_depth += 1
@@ -637,7 +648,7 @@ class _ScopeScan:
         elif tok in ("(", ")"):
             self._step_attr_paren(tok)
         elif self.attr_mode == "outer":
-            if self.in_derive and tok == "Error" and not self.unsafe_only:
+            if self.in_derive and tok == "Error" and self._api_risky():
                 self.attr_derive_error = True
             elif (
                 tok == "unsafe"
@@ -705,7 +716,7 @@ class _ScopeScan:
             self.item_kind = tok
             if tok == "impl":
                 self.in_impl = True
-            if tok in ("struct", "enum") and self.attr_derive_error and not self.unsafe_only:
+            if tok in ("struct", "enum") and self.attr_derive_error and self._api_risky():
                 self.item_risky = True
 
     def _step_item_header(self, tok: str) -> None:
@@ -724,7 +735,7 @@ class _ScopeScan:
             self._step_item_keyword(tok)
         elif tok in ("->", "=", "where"):
             self.item_after_sig = True
-        elif not self.unsafe_only and (
+        elif self._api_risky() and (
             (self.prev_tok in ("struct", "enum") and tok.endswith("Error"))
             or (self.in_impl and tok == "for" and self.prev_tok == "Error")
         ):
@@ -738,7 +749,7 @@ class _ScopeScan:
             self.paren_depth += 1
             return True
         if tok in ITEM_MODIFIERS or tok in ITEM_KEYWORDS:
-            if self.crate_lib and not self.unsafe_only:
+            if self.crate_lib and self._api_risky():
                 self.item_risky = True
             return False
         self._reset_item()
@@ -831,21 +842,31 @@ class _ScopeScan:
         self.prev_tok = tok
 
 
-def _has_risky_keyword(text: str, *, crate_lib: bool, unsafe_only: bool) -> bool:
+def _has_risky_keyword(
+    text: str, *, crate_lib: bool, unsafe_only: bool, soundness_only: bool = False
+) -> bool:
     """Return whether `text` contains any keyword that could start a risky scope."""
     if "unsafe" in text:
         return True
     if unsafe_only:
         return False
-    return "extern" in text or "Error" in text or (crate_lib and "pub" in text)
+    if "extern" in text:
+        return True
+    if soundness_only:
+        return False
+    return "Error" in text or (crate_lib and "pub" in text)
 
 
-def _rust_scope_lines(text: str, *, crate_lib: bool = False, unsafe_only: bool = False) -> set[int]:
+def _rust_scope_lines(text: str, *, crate_lib: bool = False, mode: str = "all") -> set[int]:
     """Return 1-based line numbers inside risky Rust items or `unsafe` blocks."""
+    unsafe_only = mode == "unsafe"
+    soundness_only = mode == "soundness"
     cleaned = strip_rust_preserving_lines(text)
-    if not _has_risky_keyword(cleaned, crate_lib=crate_lib, unsafe_only=unsafe_only):
+    if not _has_risky_keyword(
+        cleaned, crate_lib=crate_lib, unsafe_only=unsafe_only, soundness_only=soundness_only
+    ):
         return set()
-    scan = _ScopeScan(crate_lib=crate_lib, unsafe_only=unsafe_only)
+    scan = _ScopeScan(crate_lib=crate_lib, unsafe_only=unsafe_only, soundness_only=soundness_only)
     for match in RUST_SCAN_TOKEN.finditer(cleaned):
         scan.step(match.group(0))
     scan.ranges.extend((start, scan.lineno) for _, start in scan.scope_stack)
@@ -866,7 +887,7 @@ def _rust_scope_lines(text: str, *, crate_lib: bool = False, unsafe_only: bool =
 
 def unsafe_lines(text: str) -> set[int]:
     """Return 1-based line numbers inside `unsafe` blocks or `unsafe` item bodies in `text`."""
-    return _rust_scope_lines(text, unsafe_only=True)
+    return _rust_scope_lines(text, mode="unsafe")
 
 
 def file_scope_lines(
@@ -875,7 +896,7 @@ def file_scope_lines(
     path: str | None,
     cache: dict[tuple[str, str], set[int]],
     *,
-    unsafe_only: bool = False,
+    mode: str = "all",
 ) -> set[int]:
     """Return cached risky Rust scope lines for `path` at `rev`."""
     if path is None:
@@ -891,12 +912,13 @@ def file_scope_lines(
         if exists:
             raw = run_git(repo, "show", f"{rev}:{path}").stdout.decode(errors="replace")
             crate_lib = is_crate_lib(path)
-            needed = _has_risky_keyword(raw, crate_lib=crate_lib, unsafe_only=unsafe_only)
-            cache[key] = (
-                _rust_scope_lines(raw, crate_lib=crate_lib, unsafe_only=unsafe_only)
-                if needed
-                else set()
+            needed = _has_risky_keyword(
+                raw,
+                crate_lib=crate_lib,
+                unsafe_only=mode == "unsafe",
+                soundness_only=mode == "soundness",
             )
+            cache[key] = _rust_scope_lines(raw, crate_lib=crate_lib, mode=mode) if needed else set()
         else:
             cache[key] = set()
     return cache[key]
@@ -906,24 +928,26 @@ def file_unsafe_lines(
     repo: Path | str, rev: str, path: str | None, cache: dict[tuple[str, str], set[int]]
 ) -> set[int]:
     """Return cached `unsafe_lines` for `path` at `rev`, or an empty set when absent."""
-    return file_scope_lines(repo, rev, path, cache, unsafe_only=True)
+    return file_scope_lines(repo, rev, path, cache, mode="unsafe")
 
 
 def _hunk_hits_risky(
     repo: Path | str,
-    base: str,
-    head: str,
+    revs: tuple[str, str],
     hunk: tuple[str | None, int, int, str | None, int, int],
     cache: dict[tuple[str, str], set[int]],
+    *,
+    mode: str = "all",
 ) -> bool:
     """Tell whether `hunk`'s old or new lines fall inside a risky Rust item or block."""
+    base, head = revs
     old_path, old_start, old_count, new_path, new_start, new_count = hunk
     if new_path is not None and new_count > 0:
-        head_scope = file_scope_lines(repo, head, new_path, cache)
+        head_scope = file_scope_lines(repo, head, new_path, cache, mode=mode)
         if any(line in head_scope for line in range(new_start, new_start + new_count)):
             return True
     if old_path is not None and old_count > 0:
-        base_scope = file_scope_lines(repo, base, old_path, cache)
+        base_scope = file_scope_lines(repo, base, old_path, cache, mode=mode)
         if any(line in base_scope for line in range(old_start, old_start + old_count)):
             return True
     return False
@@ -937,18 +961,9 @@ def _diff_path(line: str, prefix: str) -> str | None:
     return rest.removeprefix(prefix)
 
 
-def needs_rust_best_practices(
-    repo: Path | str, base: str, head: str, changed_files: list[str]
-) -> bool:
-    """Tell whether `base..head` touches unsafe, extern C, runtime, Cargo, lib.rs pub, or Error."""
-    if any(
-        path.startswith("crates/runtime/") or path == "Cargo.toml" or path.endswith("/Cargo.toml")
-        for path in changed_files
-    ):
-        return True
-    if not any(path.endswith(".rs") for path in changed_files):
-        return False
-    diff = git(
+def _zero_context_diff(repo: Path | str, base: str, head: str, pathspecs: list[str]) -> str:
+    """Return a zero-context git diff for `pathspecs` between `base` and `head`."""
+    return git(
         repo,
         "-c",
         "core.quotepath=off",
@@ -963,11 +978,18 @@ def needs_rust_best_practices(
         base,
         head,
         "--",
-        "*.rs",
+        *pathspecs,
     )
+
+
+def _diff_hunks(
+    repo: Path | str, base: str, head: str, pathspecs: list[str]
+) -> list[tuple[str | None, int, int, str | None, int, int]]:
+    """Return `(old_path, old_start, old_count, new_path, new_start, new_count)` hunks."""
+    diff = _zero_context_diff(repo, base, head, pathspecs)
+    hunks: list[tuple[str | None, int, int, str | None, int, int]] = []
     old_path: str | None = None
     new_path: str | None = None
-    cache: dict[tuple[str, str], set[int]] = {}
     for line in diff.splitlines():
         if line.startswith("diff --git "):
             old_path = new_path = None
@@ -976,17 +998,317 @@ def needs_rust_best_practices(
         elif line.startswith("+++ "):
             new_path = _diff_path(line, "b/")
         elif match := HUNK_HEADER.match(line):
-            hunk = (
-                old_path,
-                int(match.group(1)),
-                int(match.group(2) or 1),
-                new_path,
-                int(match.group(3)),
-                int(match.group(4) or 1),
+            hunks.append(
+                (
+                    old_path,
+                    int(match.group(1)),
+                    int(match.group(2) or 1),
+                    new_path,
+                    int(match.group(3)),
+                    int(match.group(4) or 1),
+                )
             )
-            if _hunk_hits_risky(repo, base, head, hunk, cache):
-                return True
-    return False
+    return hunks
+
+
+def needs_rust_best_practices(
+    repo: Path | str,
+    base: str,
+    head: str,
+    changed_files: list[str],
+    *,
+    soundness_only: bool = False,
+) -> bool:
+    """Tell whether `base..head` touches unsafe, extern C, runtime, Cargo, lib.rs pub, or Error."""
+    if any(
+        path.startswith("crates/runtime/")
+        or (not soundness_only and (path == "Cargo.toml" or path.endswith("/Cargo.toml")))
+        for path in changed_files
+    ):
+        return True
+    if not any(path.endswith(".rs") for path in changed_files):
+        return False
+    mode = "soundness" if soundness_only else "all"
+    cache: dict[tuple[str, str], set[int]] = {}
+    return any(
+        _hunk_hits_risky(repo, (base, head), hunk, cache, mode=mode)
+        for hunk in _diff_hunks(repo, base, head, ["*.rs"])
+    )
+
+
+def _is_compiler_source(path: str) -> bool:
+    """Tell whether `path` is a non-test Rust source file under `crates/sisuc/src/`."""
+    return (
+        path.startswith("crates/sisuc/src/")
+        and path.endswith(".rs")
+        and "/tests/" not in path
+        and not path.endswith("/tests.rs")
+    )
+
+
+def _show_text(repo: Path | str, rev: str, path: str) -> str | None:
+    """Return `path` at `rev` as text, or None when absent."""
+    result = run_git(repo, "show", f"{rev}:{path}", answers=(0, 128))
+    if result.returncode != 0:
+        return None
+    return result.stdout.decode(errors="replace")
+
+
+def _changed_shortcut_lines(diff: str) -> tuple[list[str], set[tuple[str, int]]]:
+    """Extract added and removed `shortcut:` lines and newly touched `(path, line)` pairs."""
+    changed: list[str] = []
+    touched_new: set[tuple[str, int]] = set()
+    old_path: str | None = None
+    new_path: str | None = None
+    old_line = new_line = 0
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            old_path = new_path = None
+        elif line.startswith("--- "):
+            old_path = _diff_path(line, "a/")
+        elif line.startswith("+++ "):
+            new_path = _diff_path(line, "b/")
+        elif match := HUNK_HEADER.match(line):
+            old_line, new_line = int(match.group(1)), int(match.group(3))
+        elif line.startswith("+"):
+            text = line[1:].strip()
+            if "shortcut:" in text and new_path is not None:
+                changed.append(f"+ {new_path}:{new_line}: {text[:100]}")
+                touched_new.add((new_path, new_line))
+            new_line += 1
+        elif line.startswith("-"):
+            text = line[1:].strip()
+            if "shortcut:" in text and old_path is not None:
+                changed.append(f"- {old_path}:{old_line}: {text[:100]}")
+            old_line += 1
+    return changed, touched_new
+
+
+def _existing_shortcut_lines(
+    repo: Path | str, head: str, files: list[str], touched_new: set[tuple[str, int]]
+) -> list[str]:
+    """Return untouched `shortcut:` lines in `files` at `head`."""
+    existing: list[str] = []
+    for path in sorted(files):
+        raw = _show_text(repo, head, path)
+        if raw is None or "shortcut:" not in raw:
+            continue
+        for lineno, line in enumerate(raw.splitlines(), 1):
+            if "shortcut:" in line and (path, lineno) not in touched_new:
+                existing.append(f"{path}:{lineno}: {line.strip()[:100]}")
+    return existing
+
+
+def diff_shortcuts(
+    repo: Path | str, base: str, head: str, changed_files: list[str]
+) -> tuple[list[str], list[str]]:
+    """Return changed `shortcut:` lines and untouched `shortcut:` lines in changed files."""
+    code_files = [p for p in changed_files if p.endswith((".rs", ".py"))]
+    if not code_files:
+        return [], []
+    diff = _zero_context_diff(repo, base, head, code_files)
+    changed, touched_new = _changed_shortcut_lines(diff)
+    return changed, _existing_shortcut_lines(repo, head, code_files, touched_new)
+
+
+def _added_line_numbers(
+    repo: Path | str, base: str, head: str, files: list[str]
+) -> tuple[dict[str, list[int]], dict[str, set[str]]]:
+    """Return 1-based added line numbers and removed stripped lines per path in `base..head`."""
+    if not files:
+        return {}, {}
+    diff = _zero_context_diff(repo, base, head, files)
+    added: dict[str, list[int]] = {}
+    removed: dict[str, set[str]] = {}
+    old_path: str | None = None
+    new_path: str | None = None
+    new_line = 0
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            old_path = new_path = None
+        elif line.startswith("--- "):
+            old_path = _diff_path(line, "a/")
+        elif line.startswith("+++ "):
+            new_path = _diff_path(line, "b/")
+        elif match := HUNK_HEADER.match(line):
+            new_line = int(match.group(3))
+        elif line.startswith("+"):
+            if new_path is not None:
+                added.setdefault(new_path, []).append(new_line)
+            new_line += 1
+        elif line.startswith("-") and old_path is not None:
+            removed.setdefault(old_path, set()).add(line[1:].strip())
+    return added, removed
+
+
+def added_ir_wildcards(
+    repo: Path | str, base: str, head: str, changed_files: list[str]
+) -> list[str]:
+    """Return newly added wildcard match arms in non-test compiler source files."""
+    files = [p for p in changed_files if _is_compiler_source(p)]
+    added, removed = _added_line_numbers(repo, base, head, files)
+    hits: list[str] = []
+    for path, lines in sorted(added.items()):
+        raw = _show_text(repo, head, path)
+        if raw is None:
+            continue
+        raw_lines = raw.splitlines()
+        cleaned_lines = strip_rust_preserving_lines(raw).splitlines()
+        old_lines = removed.get(path, set())
+        for lineno in lines:
+            idx = lineno - 1
+            if idx >= len(cleaned_lines):
+                continue
+            stripped = raw_lines[idx].strip()
+            if stripped not in old_lines and WILDCARD_ARM.search(cleaned_lines[idx]):
+                hits.append(f"{path}:{lineno}: {stripped[:100]}")
+    return hits
+
+
+def _state_struct_ranges(text: str) -> dict[str, set[int]]:
+    """Return line sets for tracked state struct definitions in Rust `text`."""
+    cleaned = strip_rust_preserving_lines(text)
+    if not STRUCT_DEF.search(cleaned):
+        return {}
+    lines = cleaned.splitlines()
+    found: dict[str, set[int]] = {}
+    i = 0
+    while i < len(lines):
+        match = STRUCT_DEF.search(lines[i])
+        if not match:
+            i += 1
+            continue
+        name = match.group(1)
+        depth = 0
+        opened = False
+        body_lines: set[int] = set()
+        j = i
+        while j < len(lines):
+            segment = lines[j][match.start() :] if j == i else lines[j]
+            body_lines.add(j + 1)
+            for ch in segment:
+                if ch == "{":
+                    depth += 1
+                    opened = True
+                elif ch == "}" and opened:
+                    depth -= 1
+                    if depth == 0:
+                        found.setdefault(name, set()).update(body_lines)
+                        j = len(lines)
+                        break
+                elif ch == ";" and not opened:
+                    j = len(lines)
+                    break
+            j += 1
+        i += 1
+    return found
+
+
+def touched_state_structs(
+    repo: Path | str, base: str, head: str, changed_files: list[str]
+) -> list[str]:
+    """Return tracked state structs whose definitions are edited in `base..head`."""
+    files = [p for p in changed_files if _is_compiler_source(p)]
+    if not files:
+        return []
+    touched: set[str] = set()
+    cache: dict[tuple[str, str], dict[str, set[int]]] = {}
+
+    def ranges(rev: str, path: str | None) -> dict[str, set[int]]:
+        if path is None:
+            return {}
+        key = (rev, path)
+        if key not in cache:
+            raw = _show_text(repo, rev, path)
+            cache[key] = _state_struct_ranges(raw) if raw is not None else {}
+        return cache[key]
+
+    for old_path, old_start, old_count, new_path, new_start, new_count in _diff_hunks(
+        repo, base, head, files
+    ):
+        for rev, path, start, count in (
+            (head, new_path, new_start, new_count),
+            (base, old_path, old_start, old_count),
+        ):
+            if count <= 0 or path is None:
+                continue
+            span = range(start, start + count)
+            for name, struct_lines in ranges(rev, path).items():
+                if any(ln in struct_lines for ln in span):
+                    touched.add(f"{path}: struct {name}")
+    return sorted(touched)
+
+
+def recent_adrs(repo: Path | str, target_path: Path) -> tuple[str, list[str]] | None:
+    """Return `(date, adr_paths)` for ADRs added after `target_path`'s date, or None."""
+    if not (Path(repo) / "docs/adr").is_dir():
+        return None
+    date_match = re.match(r"(\d{4}-\d{2}-\d{2})-", target_path.name)
+    if date_match:
+        date = date_match.group(1)
+    else:
+        head_lines = "\n".join(target_path.read_text(errors="replace").splitlines()[:20])
+        meta = TARGET_DATE.search(head_lines)
+        if not meta:
+            return None
+        date = meta.group(1)
+    raw = git(
+        repo,
+        "log",
+        "--diff-filter=A",
+        f"--after={date}T23:59:59Z",
+        "--name-only",
+        "--format=",
+        "--",
+        "docs/adr/",
+    )
+    paths = sorted({line.strip() for line in raw.splitlines() if line.strip().endswith(".md")})
+    return (date, paths) if paths else None
+
+
+def _capped_block(header: str, items: list[str], limit: int = SIGNAL_LIMIT) -> str:
+    """Format a Focus bullet list capped at `limit` items."""
+    more = [f"- and {len(items) - limit} more: see the diff"] if len(items) > limit else []
+    return header + "\n" + "\n".join([f"- {item}" for item in items[:limit]] + more)
+
+
+def focus_signals(
+    repo: Path | str, base: str, head: str, changed_files: list[str], *, axis: str
+) -> list[str]:
+    """Return mechanical Focus blocks for shortcuts, IR wildcards, and tracked state structs."""
+    blocks: list[str] = []
+    changed_sc, existing_sc = diff_shortcuts(repo, base, head, changed_files)
+    if changed_sc:
+        blocks.append(
+            _capped_block(
+                "Changed `shortcut:` comments (verify observed facts and upgrade triggers):",
+                changed_sc,
+            )
+        )
+    if existing_sc:
+        blocks.append(
+            _capped_block(
+                "Existing `shortcut:` comments in changed files "
+                "(check whether a trigger was crossed or is now stale):",
+                existing_sc,
+            )
+        )
+    if structs := touched_state_structs(repo, base, head, changed_files):
+        blocks.append(
+            _capped_block(
+                "Tracked state structs touched (check `docs/register.md` debt rules):",
+                structs,
+            )
+        )
+    if axis == "all" and (wildcards := added_ir_wildcards(repo, base, head, changed_files)):
+        blocks.append(
+            _capped_block(
+                "Added wildcard match arms in compiler source "
+                "(check exhaustive IR and `Type` match rule):",
+                wildcards,
+            )
+        )
+    return blocks
 
 
 def is_rust_change(changed_files: list[str]) -> bool:
@@ -1071,6 +1393,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     p.add_argument("target")
     p.add_argument("out")
     p.add_argument("--kind", choices=KINDS, default="diff")
+    p.add_argument("--axis", choices=AXES, default="all")
     p.add_argument("--doc", action="append", default=[])
     p.add_argument("--focus")
     p.add_argument("--mutation-log", action="append", default=[])
@@ -1084,6 +1407,8 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     repo, out = Path(a.repo).resolve(), Path(a.out).resolve()
     if a.round > 1 and not (a.prior and a.rulings):
         sys.exit("diff_brief: a round after the first needs --prior and --rulings")
+    if a.kind != "diff" and a.axis != "all":
+        sys.exit("diff_brief: --axis spec is for a diff")
     if a.kind != "diff" and (a.mutation_log or a.coverage or a.memory_safety_log or a.build_note):
         sys.exit(
             "diff_brief: --mutation-log, --coverage, --memory-safety-log and --build-note "
@@ -1191,7 +1516,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
             focus_lines.append(
                 f"The diff changes `{STANDARDS}`. {judge} the changed rules as part of the target."
             )
-        if removed := removed_tests(repo, *shas):
+        if a.axis == "all" and (removed := removed_tests(repo, *shas)):
             more = (
                 [f"- and {len(removed) - SHOWN} more: see the diff"] if len(removed) > SHOWN else []
             )
@@ -1199,6 +1524,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
                 "Removed from the tests, with no identical line added back. For each, find its "
                 "keeper or the reason:\n" + "\n".join([f"- {r}" for r in removed[:SHOWN]] + more)
             )
+        focus_lines.extend(focus_signals(repo, shas[0], shas[1], changed_files, axis=a.axis))
         # build_sisu.sh names each folder by a full SHA; another folder there is not a build.
         builds = sorted(
             b for b in (out.parent / "bin").glob("*/sisu") if FULL_SHA.fullmatch(b.parent.name)
@@ -1216,6 +1542,14 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
             focus_lines.append(a.build_note)
     else:
         target = out.parent / f"target-{a.round}{Path(a.target).suffix}"
+        if adr_drift := recent_adrs(repo, Path(a.target)):
+            date, adr_paths = adr_drift
+            focus_lines.append(
+                _capped_block(
+                    f"ADRs added after {date} (check for ADR drift):",
+                    adr_paths,
+                )
+            )
 
     shown = subprocess.run(
         ["git", "-C", str(repo), "show", MAIN_TEMPLATE], capture_output=True, text=True, check=False
@@ -1239,11 +1573,12 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
     t = re.sub(r"- <the other documents to read.*?>\n", docs, t, flags=re.DOTALL)
     if a.kind != "diff":
         t = drop_line(t, "For a diff,")
-    # A departure from the Rust idiom is a nit, and a later round accepts no nit.
-    if (
-        a.kind != "diff"
-        or a.round > 1
-        or not needs_rust_best_practices(repo, shas[0], shas[1], changed_files)
+    if a.axis == "spec":
+        for slot in SKILL_SPECS:
+            t = drop_line(t, f"`{slot}`")
+    # In round 2+, keep rust-best-practices only for soundness or ABI seams in the fix diff.
+    elif a.kind != "diff" or not needs_rust_best_practices(
+        repo, shas[0], shas[1], changed_files, soundness_only=a.round > 1
     ):
         t = drop_line(t, "`<rust-best-practices SKILL.md path>`")
     for slot, spec in SKILL_SPECS.items():
@@ -1258,9 +1593,20 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
                 file=sys.stderr,
             )
             t = drop_line(t, f"`{slot}`")
-    for kind in KINDS:
-        if kind != a.kind:
-            t = re.sub(rf"# Check, for a {kind}\n.*?(?=\n# )\n", "", t, flags=re.DOTALL)
+    if a.axis == "spec":
+        if "# Check, for a spec-axis review\n" not in t:
+            sys.exit("diff_brief: template has no '# Check, for a spec-axis review' section")
+        for section in (
+            "Check, for every kind",
+            "Diagnostics",
+            *(f"Check, for a {k}" for k in KINDS),
+        ):
+            t = re.sub(rf"# {re.escape(section)}\n.*?(?=\n# )\n", "", t, flags=re.DOTALL)
+    else:
+        t = re.sub(r"# Check, for a spec-axis review\n.*?(?=\n# )\n", "", t, flags=re.DOTALL)
+        for kind in KINDS:
+            if kind != a.kind:
+                t = re.sub(rf"# Check, for a {kind}\n.*?(?=\n# )\n", "", t, flags=re.DOTALL)
     if a.round == 1:
         t = re.sub(r"# Re-review\n.*?(?=\n# )\n", "", t, flags=re.DOTALL)
     else:

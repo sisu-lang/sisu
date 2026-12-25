@@ -519,17 +519,166 @@ class Brief(Repo):
         self.assertIn("The diff changes `CODING_STANDARDS.md`. Review the changed rules", text)
         self.assertNotIn("Judge the diff by the copy", text)
 
-    def test_a_later_diff_round_should_drop_the_rust_skill(self) -> None:
-        self.commit_file("Cargo.toml", "[workspace]\n")
+    def test_a_later_diff_round_should_keep_rust_skill_only_for_soundness_and_abi_seams(
+        self,
+    ) -> None:
         prior = Path(self.repo) / "opus.md"
         prior.write_text("Verdict: changes needed\n")
         with mock.patch.object(diff_brief, "find_skill", return_value=prior):
-            first = self.brief("HEAD~1..HEAD")
-            later = self.brief(
-                "HEAD~1..HEAD", "--round", "2", "--prior", str(prior), "--rulings", str(prior)
-            )
-        self.assertIn("judge the Rust idiom", first)
-        self.assertNotIn("judge the Rust idiom", later)
+            for label, path, text in (
+                ("Cargo manifest", "Cargo.toml", "[workspace]\n"),
+                ("custom Error", "crates/sisuc/src/e_r2.rs", "pub enum FixError { Bad }\n"),
+                ("pub in lib.rs", "crates/c_r2/src/lib.rs", "pub fn exported() {}\n"),
+            ):
+                with self.subTest(dropped=label):
+                    self.commit_file(path, text)
+                    first = self.brief("HEAD~1..HEAD")
+                    later = self.brief(
+                        "HEAD~1..HEAD",
+                        "--round",
+                        "2",
+                        "--prior",
+                        str(prior),
+                        "--rulings",
+                        str(prior),
+                    )
+                    self.assertIn("judge the Rust idiom", first)
+                    self.assertNotIn("judge the Rust idiom", later)
+
+            for label, path, text in (
+                ("unsafe block", "crates/sisuc/src/u_r2.rs", "fn f() { unsafe {} }\n"),
+                ("extern C", "crates/sisuc/src/abi_r2.rs", 'extern "C" fn f() {}\n'),
+                ("runtime crate", "crates/runtime/src/r2.rs", "pub fn r() {}\n"),
+            ):
+                with self.subTest(kept=label):
+                    self.commit_file(path, text)
+                    later = self.brief(
+                        "HEAD~1..HEAD",
+                        "--round",
+                        "2",
+                        "--prior",
+                        str(prior),
+                        "--rulings",
+                        str(prior),
+                    )
+                    self.assertIn("judge the Rust idiom", later)
+
+    def test_a_spec_axis_diff_brief_should_keep_only_spec_checks_and_drop_skills(self) -> None:
+        prior = Path(self.repo) / "skill.md"
+        prior.write_text("skill\n")
+        self.commit_file("crates/sisuc/src/a.rs", "fn a() { unsafe {} }\n")
+        with mock.patch.object(diff_brief, "find_skill", return_value=prior):
+            text = self.brief("HEAD~1..HEAD", "--axis", "spec")
+        self.assertIn("# Check, for a spec-axis review", text)
+        self.assertNotIn("# Check, for every kind", text)
+        self.assertNotIn("# Diagnostics", text)
+        self.assertNotIn("# Check, for a diff", text)
+        self.assertNotIn("judge the Rust idiom", text)
+        self.assertNotIn("authoring gate", text)
+        plan = Path(self.repo) / "plan.md"
+        plan.write_text("# Plan\n")
+        with self.assertRaises(SystemExit) as stop:
+            self.brief(str(plan), "--kind", "plan", "--axis", "spec")
+        self.assertIn("--axis spec is for a diff", str(stop.exception))
+
+    def test_a_default_diff_brief_should_drop_spec_axis_and_include_report_fields(self) -> None:
+        text = self.brief("HEAD~2..HEAD")
+        self.assertNotIn("# Check, for a spec-axis review", text)
+        self.assertIn("If skipped:", text)
+        self.assertIn("Worst-case shape checked:", text)
+        self.assertIn("Lean / debt delta:", text)
+
+    def test_a_diff_brief_should_surface_changed_and_existing_shortcuts(self) -> None:
+        self.commit_file(
+            "crates/sisuc/src/sc.rs",
+            "// shortcut: old limit, upgrade on M10\n// shortcut: kept limit, upgrade on M11\nfn a() {}\n",
+        )
+        self.commit_file(
+            "crates/sisuc/src/sc.rs",
+            "// shortcut: new limit, upgrade on M12\n// shortcut: kept limit, upgrade on M11\nfn a() {}\n",
+        )
+        focus = self.brief("HEAD~1..HEAD").split("# Focus", 1)[1]
+        self.assertIn("Changed `shortcut:` comments", focus)
+        self.assertIn("+ crates/sisuc/src/sc.rs:1: // shortcut: new limit", focus)
+        self.assertIn("- crates/sisuc/src/sc.rs:1: // shortcut: old limit", focus)
+        self.assertIn("Existing `shortcut:` comments in changed files", focus)
+        self.assertIn("- crates/sisuc/src/sc.rs:2: // shortcut: kept limit", focus)
+        existing_section = focus.split("Existing `shortcut:` comments", 1)[1]
+        self.assertNotIn("new limit", existing_section)
+
+    def test_a_diff_brief_should_surface_added_ir_wildcards_and_ignore_comments_and_tests(
+        self,
+    ) -> None:
+        self.commit_file(
+            "crates/sisuc/src/check/w.rs",
+            'fn f(x: i32) {\n    // _ => ignored\n    let s = "_ => ignored";\n'
+            "    match x { foo_bar => 1, _ => 2 }\n}\n",
+        )
+        self.commit_file(
+            "crates/sisuc/src/check/tests.rs",
+            "fn t(x: i32) { match x { _ => 1 } }\n",
+        )
+        focus = self.brief("HEAD~2..HEAD").split("# Focus", 1)[1]
+        self.assertIn("Added wildcard match arms in compiler source", focus)
+        self.assertIn("crates/sisuc/src/check/w.rs:4:", focus)
+        self.assertNotIn("ignored", focus)
+        self.assertNotIn("tests.rs", focus)
+        # Re-indenting an existing wildcard arm must not report it as newly added.
+        self.commit_file(
+            "crates/sisuc/src/check/w.rs",
+            'fn f(x: i32) {\n    if true {\n        // _ => ignored\n        let s = "_ => ignored";\n'
+            "        match x { foo_bar => 1, _ => 2 }\n    }\n}\n",
+        )
+        self.assertNotIn("Added wildcard match arms", self.brief("HEAD~1..HEAD"))
+
+    def test_a_diff_brief_should_surface_touched_state_structs(self) -> None:
+        self.commit_file(
+            "crates/sisuc/src/check/state.rs",
+            "struct Body {\n    a: i32,\n}\nfn helper() -> i32 { 1 }\n",
+        )
+        self.commit_file(
+            "crates/sisuc/src/check/state.rs",
+            "struct Body {\n    a: i32,\n}\nfn helper() -> i32 { 2 }\n",
+        )
+        self.assertNotIn("Tracked state structs touched", self.brief("HEAD~1..HEAD"))
+        self.commit_file(
+            "crates/sisuc/src/check/state.rs",
+            "struct Body {\n    a: i32,\n    b: bool,\n}\nfn helper() -> i32 { 2 }\n",
+        )
+        focus = self.brief("HEAD~1..HEAD").split("# Focus", 1)[1]
+        self.assertIn("Tracked state structs touched", focus)
+        self.assertIn("- crates/sisuc/src/check/state.rs: struct Body", focus)
+
+    def test_a_dated_spec_should_list_adrs_added_after_its_date(self) -> None:
+        (Path(self.repo) / "docs/adr").mkdir(parents=True)
+        (Path(self.repo) / "docs/adr/0001-old.md").write_text("# Old\n")
+        subprocess.run([*self.git, "add", "."], check=True, env=ENV)
+        subprocess.run(
+            [*self.git, "commit", "-q", "-m", "old adr"],
+            check=True,
+            env={
+                **ENV,
+                "GIT_COMMITTER_DATE": "2026-10-10T12:00:00Z",
+                "GIT_AUTHOR_DATE": "2026-10-10T12:00:00Z",
+            },
+        )
+        (Path(self.repo) / "docs/adr/0002-new.md").write_text("# New\n")
+        subprocess.run([*self.git, "add", "."], check=True, env=ENV)
+        subprocess.run(
+            [*self.git, "commit", "-q", "-m", "new adr"],
+            check=True,
+            env={
+                **ENV,
+                "GIT_COMMITTER_DATE": "2026-10-20T12:00:00Z",
+                "GIT_AUTHOR_DATE": "2026-10-20T12:00:00Z",
+            },
+        )
+        spec = Path(self.repo) / "2026-10-15-feature.md"
+        spec.write_text("# Feature\n")
+        focus = self.brief(str(spec), "--kind", "spec").split("# Focus", 1)[1]
+        self.assertIn("ADRs added after 2026-10-15", focus)
+        self.assertIn("- docs/adr/0002-new.md", focus)
+        self.assertNotIn("0001-old.md", focus)
 
     def test_a_first_round_diff_should_only_load_rust_skill_when_risky_code_changes(self) -> None:
         prior = Path(self.repo) / "opus.md"

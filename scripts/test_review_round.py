@@ -223,6 +223,41 @@ class ReviewRound(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.script("prepare", "main~1..main").returncode, 0)
 
+    def test_a_grown_typed_field_count_should_stop_until_named(self) -> None:
+        row = (
+            "| Context lives in {} `bool` fields of `Gen`. "
+            "| `generate::coverage` (`CONVERSIONS`); `generate::Gen` | Number types |\n"
+        )
+        (self.repo / "docs").mkdir(exist_ok=True)
+        (self.repo / "docs/register.md").write_text(row.format(11))
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "reg1")
+        (self.repo / "docs/register.md").write_text(row.format(12))
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "reg2")
+        result = self.script("prepare", "main~1..main")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("`generate::Gen` row of docs/register.md from 11 to 12", result.stderr)
+        (self.run_dir / "focus.md").write_text("The diff grows `generate::Gen`.\n")
+        result = self.script("prepare", "main~1..main")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_spec_axis_prepare_should_skip_build_and_not_pollute_later_rounds(self) -> None:
+        self.commit_file("crates/sisuc/src/a.rs", "fn a() {}\n")
+        result = self.script("prepare", "main~1..main", "--axis", "spec", "--doc", "spec.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.run_dir / "build-args").exists())
+        spec_brief = (self.run_dir / "spec-brief.md").read_text()
+        self.assertIn("--axis spec", spec_brief)
+        self.assertIn("--doc spec.md", spec_brief)
+        for name in ("rulings-1.md", "opus.md"):
+            (self.run_dir / name).write_text(name)
+        later = self.script("prepare", "main~1..main", "--round", "2")
+        self.assertEqual(later.returncode, 0, later.stderr)
+        brief2 = (self.run_dir / "brief-2.md").read_text()
+        self.assertNotIn("spec-brief.md", brief2)
+        self.assertIn(f"--prior {self.run_dir / 'opus.md'}", brief2)
+
     def test_verify_without_a_record_should_say_to_prepare(self) -> None:
         result = self.script("verify", "--report", "opus")
         self.assertNotEqual(result.returncode, 0)

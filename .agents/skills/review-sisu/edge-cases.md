@@ -7,11 +7,12 @@ Read the matching section when a step in [SKILL.md](SKILL.md) points here.
 - `<target>` is the path of a spec or a plan, or `<base>..<head>` for a diff. Write a branch as `origin/main..<branch>`. The brief writes a diff's range as full SHAs and copies a spec or a plan to `RUN/target-<round>.md`.
 - Repeat `--doc` for each document the reviewer reads with the target; omit it when there is none.
 - Pass a pull request body as `--pr-body`, not `--doc`. `prepare` checks each of its lines against the text limits, then gives it to the reviewer as a `--doc`. In a pull request body, cite `origin/main` without a commit SHA, or cite a branch commit, so merges keep it valid.
-- `prepare` stops when a diff grows an "in N fields" count in `docs/register.md` and neither Focus nor the body names the row. Name the row and the reason, then run it again.
-- The brief lists each build in `RUN/bin` and each line that the diff removes from the tests.
+- `prepare` stops when a diff grows an `"in N [kind] fields"` count in `docs/register.md` and neither Focus nor the body names the row. Name the row and the reason, then run it again.
+- Pass `--axis spec` to `prepare` to write a focused `RUN/spec-brief.md` for a second read-only spec-and-ADR seat. It skips building `sisu`.
+- The brief lists each build in `RUN/bin`, removed test lines, changed or in-file `shortcut:` comments, added IR wildcard arms, and touched state structs. For dated specs and plans, it also lists ADRs added after that date.
 - Pass the `LOG=` file of each `make mutation-test` run as `--mutation-log` (repeatable). Pass `make coverage BASE=<base> > RUN/coverage.txt` as `--coverage`. Omit each one that did not run. `prepare` stops when a log measured uncommitted changes or a commit outside the range, or when coverage measured a commit other than the head. It also stops on unjustified uncovered changed regions or missed changed branches. A stage or group runs mutation tests once on its final head, so task reviews have no log. A log from an earlier commit of the range is accepted, and the brief lists later commits.
 - `MEMORY_PATHS` in `diff_brief.py` lists codegen, MIR, the runtimes, the memory harness, and the programs that the memory tests run. For a diff that changes them, run `make memory-safety > RUN/memory-safety.txt 2>&1` and pass `--memory-safety-log`. CI runs the memory tests only after merge. Without the log, Focus says they did not run. A log of an earlier commit of the range (or the base in a later round) is accepted, and Focus lists later commits. Any other log or uncommitted changes stop `prepare`.
-- `prepare` drops a skill line it cannot find; tell the user in the report. In round 1, it keeps `rust-best-practices` only when `CODING_STANDARDS.md` (Reviewing) requires it. From round 2 on it drops it, because a departure from it is a nit.
+- `prepare` drops a skill line it cannot find; tell the user in the report. In round 1, it keeps `rust-best-practices` only when `CODING_STANDARDS.md` (Reviewing) requires it. From round 2 on, it keeps it only when the fix range touches `unsafe`, `extern "C"`, or `crates/runtime/`.
 
 ## Ruling special cases
 
