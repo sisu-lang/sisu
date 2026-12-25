@@ -72,6 +72,7 @@ O2_SHAPES = (
     "string left",
     "string statements",
     "string fills",
+    "string words",
     "struct writes",
     "struct ==",
 )
@@ -207,6 +208,24 @@ def string_fills(k: int) -> str:
         '    let s = "{n}"\n'
         "    let mut total = 0\n"
         "    total += n + s.len()\n"
+        f"{lines}"
+        '    print("{total}")\n'
+        "}\n"
+    )
+
+
+def string_words(k: int) -> str:
+    """Return a program whose `main` calls `words()` `k` times side by side."""
+    # Exercises `@sisu_words` and `@sisu_rc.drop.[string]` at -O0 and -O2.
+    # A runtime string keeps LLVM from folding each call into a constant.
+    lines = "".join(
+        f"    let w{tag(i)} = s.words()\n    total += w{tag(i)}.len()\n" for i in range(k)
+    )
+    return (
+        "fn main(args: [string]) {\n"
+        '    let s = "a {args.len()} c"\n'
+        "    let mut total = 0\n"
+        "    total += s.len()\n"
         f"{lines}"
         '    print("{total}")\n'
         "}\n"
@@ -899,6 +918,7 @@ SHAPES = {
     "local array chain": (24, local_array_chain),
     "open lets then closes": (250, open_lets_then_closes),
     "string fills": (50, string_fills),
+    "string words": (50, string_words),
     # n = 300: each level adds 9 allocas and 7 blocks. The inlined `main` passes `MEM2REG_LIMIT`
     # from depth 282. Every non-zero size marks `sisu.main` `optnone` on the second size check.
     "inline chain": (300, inline_chain),

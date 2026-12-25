@@ -3482,16 +3482,20 @@ fn attributes<'a>(ir: &'a str, name: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no attribute group #{group} in\n{ir}"))
 }
 
-/// `sisu_words_count` only reads the string it is given; `sisu_word_next` also writes the
-/// start slot. Neither unwinds, and neither is declared when no `words()` is called.
+/// `sisu_words_count` only reads the string it is given; `sisu_words_scan` and `sisu_word_next`
+/// also write span outputs. None unwinds, and none is declared when no `words()` is called.
 #[test]
-fn words_declarations_carry_memory_effects() {
+fn words_declarations_should_carry_memory_effects() {
     let context = Context::create();
-    let ir = compiled(&context, "fn main() {\n    let a = \"a b\".words()\n}")
-        .print_to_string()
-        .to_string();
+    let ir = compiled(
+        &context,
+        "fn main() {\n    let a = \"a b\".words()\n    let n = \"c d\".words().len()\n}",
+    )
+    .print_to_string()
+    .to_string();
     for (name, memory) in [
         ("sisu_words_count", "memory(argmem: read)"),
+        ("sisu_words_scan", "memory(argmem: readwrite)"),
         ("sisu_word_next", "memory(argmem: readwrite)"),
     ] {
         let attributes = attributes(&ir, name);
@@ -3505,10 +3509,70 @@ fn words_declarations_carry_memory_effects() {
     assert!(!plain.contains("sisu_word"), "{plain}");
 }
 
-/// `s.words().len()` is one `sisu_words_count` call: no `[string]` is built, so no
-/// `sisu_word_next` call fills one. A `[string]` kept in a local is still built, word by word.
 #[test]
-fn len_of_words_only_counts() {
+fn words_should_slice_source_block_without_copying_each_word() {
+    let context = Context::create();
+    let ir = compiled(
+        &context,
+        "fn main() {\n    let ws = (\"a \" + \"b\").words()\n    print(ws.len())\n}",
+    )
+    .print_to_string()
+    .to_string();
+    let body = function_body(&ir, "define internal { ptr, ptr, i64 } @sisu_words(");
+    assert!(body.contains("call i64 @sisu_words_scan("), "{body}");
+    assert!(body.contains("call i64 @sisu_word_next("), "{body}");
+    assert!(
+        !body.contains("llvm.memcpy"),
+        "`@sisu_words` should slice the receiver block instead of copying each word:\n{body}"
+    );
+    // Only one allocation for the result `[string]` array, none per word.
+    assert_eq!(
+        body.matches("@sisu_alloc_fast(").count() + body.matches("@sisu_alloc(").count(),
+        1,
+        "expected one array allocation in `@sisu_words`:\n{body}"
+    );
+}
+
+#[test]
+fn string_equality_should_call_memcmp_and_fold_small_literals_at_o2() {
+    let source = "fn main() {\n    let s = read_line() ?? \"\"\n    print(s == \"INFO\")\n}\n";
+    let context = Context::create();
+    let raw = compiled(&context, source).print_to_string().to_string();
+    let eq_body = function_body(&raw, "define internal i1 @sisu_rc.eq.string(");
+    assert!(eq_body.contains("call i32 @memcmp("), "{eq_body}");
+    assert!(!eq_body.contains("@sisu_str_compare("), "{eq_body}");
+
+    let o2 = optimized_at(&context, source, OptLevel::O2)
+        .print_to_string()
+        .to_string();
+    assert!(
+        !o2.contains("@memcmp(") && !o2.contains("@bcmp(") && !o2.contains("@sisu_str_compare("),
+        "4-byte literal equality should fold without a library call at -O2:\n{o2}"
+    );
+}
+
+#[test]
+fn words_helper_should_stay_out_of_line_in_recursive_callers() {
+    let source = "fn f(n: i64, s: string) -> i64 {\n    if n == 0 {\n        return 0\n    }\n    let ws = s.words()\n    ws.len() + f(n - 1, s)\n}\nfn main() {\n    print(f((read_line() ?? \"\").len(), \"a b\"))\n}\n";
+    let context = Context::create();
+    let o2 = optimized_at(&context, source, OptLevel::O2)
+        .print_to_string()
+        .to_string();
+    let body = function_body(&o2, "define internal fastcc i64 @sisu.f(");
+    assert!(
+        !body.contains("alloca [32 x i64]"),
+        "`@sisu_words` should not inline its stack span buffer into a recursive caller:\n{body}"
+    );
+    assert!(
+        body.contains("@sisu_words("),
+        "`@sisu.f` should call `@sisu_words` out of line:\n{body}"
+    );
+}
+
+/// `s.words().len()` is one `sisu_words_count` call: no `[string]` is built, so `@sisu_words` is
+/// not called. A `[string]` kept in a local calls `@sisu_words`.
+#[test]
+fn len_of_words_should_only_count() {
     let context = Context::create();
     let ir = compiled(
         &context,
@@ -3517,6 +3581,7 @@ fn len_of_words_only_counts() {
     .print_to_string()
     .to_string();
     assert!(ir.contains("call i64 @sisu_words_count("), "{ir}");
+    assert!(!ir.contains("@sisu_words("), "{ir}");
     assert!(!ir.contains("sisu_word_next"), "{ir}");
     let kept = compiled(
         &context,
@@ -3524,7 +3589,10 @@ fn len_of_words_only_counts() {
     )
     .print_to_string()
     .to_string();
-    assert!(kept.contains("call i64 @sisu_word_next("), "{kept}");
+    assert!(
+        kept.contains("call { ptr, ptr, i64 } @sisu_words("),
+        "{kept}"
+    );
 }
 
 /// `sisu_read_line` never unwinds, and carries no `memory` attribute: the call overwrites the

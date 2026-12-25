@@ -1875,15 +1875,18 @@ impl Checker<'_> {
         }
         let lhs_type = type_of(&scrutinee).map(|ty| self.table.resolve(ty));
         let Some(TypeKind::Optional(payload)) = lhs_type.map(Type::kind) else {
-            let before = self.diagnostics.len();
-            let vars_before = self.table.var_count();
-            let default = self.fallback(rhs, Expectation::Poisoned);
+            // Report an open left operand before `fallback` checks `rhs`, so
+            // `Expectation::Poisoned` cannot poison or bind a shared local first.
             if let Some(ty) = lhs_type
                 && self.table.is_open_any(ty)
             {
                 let reported = self.report_open_use(lhs.span, ty);
+                drop(self.fallback(rhs, Expectation::Poisoned));
                 return Err(Poisoned::untyped(reported));
             }
+            let before = self.diagnostics.len();
+            let vars_before = self.table.var_count();
+            let default = self.fallback(rhs, Expectation::Poisoned);
             let reported = match known_type(&scrutinee) {
                 // The fix deletes the default. So the default needs no report of its own, which
                 // the fix would hide. It needs no jump either: a `break` types its loop, and each

@@ -1114,7 +1114,8 @@ start of a line, or an indented `call` line. A near program that spells the
 needle must not set the mark. A near program also tests that the form takes the path you
 expect. For example, `"a" < "b" < "c"` goes to `check::string_chain` and never
 reaches `lang::compare`, so that chain needs a generic function. And
-`sisu_words_count` is no mark for `len_words`, because `words` calls it too.
+`sisu_rc.drain.<Name>` is no mark for a class drain, because a recursive enum
+with the same name gets one too.
 
 When the form finds a compiler bug, fix the bug in the same work, with its own
 case in `tests/run`.

@@ -1071,7 +1071,12 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             Helper::Free => self.define_free(id, function),
             Helper::Reuse => self.define_reuse(id, function),
             Helper::UniqueBox => self.define_unique_box(id, function),
-            Helper::Drop | Helper::Unique | Helper::Trim | Helper::Concat | Helper::Fill => {
+            Helper::Drop
+            | Helper::Unique
+            | Helper::Trim
+            | Helper::Concat
+            | Helper::Words
+            | Helper::Fill => {
                 unreachable!(
                     "`helper` should queue for an enum or a struct only a helper that `define_inline_helper` defines"
                 )

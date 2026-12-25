@@ -1,0 +1,15 @@
+fn iterations() -> i64 { 1000 }
+
+fn main() {
+    let line = "2026-12-23T00:00:00Z INFO auth 200 payload_" + "short"
+    let mut total = 0
+    for _ in 0..iterations() {
+        let ws = line.words()
+        total += ws.len() + ws[1].len()
+    }
+    print(total)                      // 9000 (0 with no iterations)
+}
+
+// GIVEN a 5-word heap string and a loop that calls `line.words()` `iterations()` times
+// WHEN the program prints the sum of word counts and lengths
+// THEN each call allocates only 1 `[string]` array block and 0 blocks per word
