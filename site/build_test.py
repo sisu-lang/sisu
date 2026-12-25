@@ -1060,7 +1060,7 @@ class Build(unittest.TestCase):
             "Java": "0.038 *",
         }
         zero_start = {
-            "C": "0.000",
+            "C": "0.000 *",
             "Rust": "0.001",
             "Go": "0.002 *",
             "Sisu": "0.002 *",
@@ -1383,7 +1383,7 @@ class Build(unittest.TestCase):
                 self.subTest(name),
                 self.assertRaisesRegex(build.BuildError, r"docs/benchmarks\.md.*fib.*not a number"),
             ):
-                build.bench_charts(bench_md(md_table("fib", FIB | {"Sisu": bad}), hello))
+                build.bench_charts(bench_md(md_table("fib", FIB | {"Go": bad}), hello))
         with (
             self.subTest("hello Python dash with star, unchanged"),
             self.assertRaisesRegex(build.BuildError, r"docs/benchmarks\.md.*hello.*not -"),
