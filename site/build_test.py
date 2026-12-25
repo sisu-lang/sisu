@@ -99,6 +99,15 @@ notes = [["Roadmap", "docs/roadmap.md"]]
 
 
 BENCH_HEADER = "| Language | Wall (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |\n| --- | ---: | ---: | ---: | ---: | ---: |\n"
+BENCH_NEW_HEADER = "| Language | Min (s) | Median (s) | CPU (s) | Peak RSS (MiB) | Binary (KiB) | Build (s) |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n"
+
+
+def format_sisu_cell(cell: str) -> str:
+    if cell == "-":
+        return "-"
+    if cell.endswith(" *"):
+        return f"**{cell[:-2]}** *"
+    return f"**{cell}**"
 
 
 def md_table(program: str, walls: dict[str, str], builds: dict[str, str] | None = None) -> str:
@@ -110,11 +119,33 @@ def md_table(program: str, walls: dict[str, str], builds: dict[str, str] | None 
     for lang, wall in walls.items():
         cells = [lang, wall, "0.1", "1.0", "9", builds[lang]]
         rows.append(
-            "| " + " | ".join(f"**{c}**" for c in cells) + " |"
+            "| " + " | ".join(format_sisu_cell(c) for c in cells) + " |"
             if lang == "Sisu"
             else "| " + " | ".join(cells) + " |"
         )
     return f"### {program}\n\n{BENCH_HEADER}" + "\n".join(rows) + "\n\n"
+
+
+def md_new_table(
+    program: str,
+    medians: dict[str, str],
+    *,
+    mins: dict[str, str] | None = None,
+    builds: dict[str, str] | None = None,
+    header: str = BENCH_NEW_HEADER,
+) -> str:
+    mins = mins or {lang: val.removesuffix(" *") for lang, val in medians.items()}
+    builds = builds or {lang: "-" if lang == "Python" else "0.050" for lang in medians}
+    rows: list[str] = []
+    for lang, median in medians.items():
+        cells = [lang, mins[lang], median, "0.10", "1.0", "9", builds[lang]]
+        rows.append(
+            "| " + " | ".join(format_sisu_cell(c) for c in cells) + " |"
+            if lang == "Sisu"
+            else "| " + " | ".join(cells) + " |"
+        )
+    digest = f"Stdout SHA-256: {'0123456789abcdef' * 4}\n\n"
+    return f"### {program}\n\n{digest}{header}" + "\n".join(rows) + "\n\n"
 
 
 # The mockup's fib values, then a hello whose Wall cells agree, in the order the Markdown has them.
@@ -996,38 +1027,373 @@ class Build(unittest.TestCase):
         )
 
     def test_hello_foot_note(self) -> None:
-        cases = [
+        unchanged = [
             (
-                "one differs",
+                "one differs, unchanged",
                 HELLO | {"Java": "0.01"},
                 "Every hello program runs in 0.00 s of wall time except Java's, 0.01 s. The build is what differs.",
             ),
             (
-                "spelled differently",
+                "spelled differently, unchanged",
                 HELLO | {"Java": "0.0"},
                 "Every hello program runs in 0.00 s of wall time. The build is what differs.",
             ),
             (
-                "all equal",
+                "all equal, unchanged",
                 HELLO,
                 "Every hello program runs in 0.00 s of wall time. The build is what differs.",
             ),
         ]
-        for name, walls, note in cases:
+        for name, walls, note in unchanged:
             with self.subTest(name):
                 charts = build.bench_charts(
                     bench_md(md_table("fib", FIB), md_table("hello", walls, HELLO_BUILDS))
                 )
                 self.assertEqual(re.findall(r'<p class="foot">(.*?)</p>', charts), [note])
-        for name, walls in [
-            ("two differ", HELLO | {"Java": "0.01", "Go": "0.01"}),
-            ("a split", {k: "0.01" if k in ("C", "Go", "Java") else "0.00" for k in HELLO}),
+
+        spread_1ms = {
+            "C": "0.001",
+            "Rust": "0.001",
+            "Go": "0.002 *",
+            "Sisu": "0.002 *",
+            "Python": "0.017 *",
+            "Java": "0.038 *",
+        }
+        zero_start = {
+            "C": "0.000",
+            "Rust": "0.001",
+            "Go": "0.002 *",
+            "Sisu": "0.002 *",
+            "Python": "0.017 *",
+            "Java": "0.038 *",
+        }
+        updated = [
+            (
+                "two differ",
+                md_table("hello", HELLO | {"Java": "0.01", "Go": "0.01"}, HELLO_BUILDS),
+                "Hello programs run in 0.00 s to 0.01 s of wall time. The build is what differs.",
+            ),
+            (
+                "a split",
+                md_table(
+                    "hello",
+                    {k: "0.01" if k in ("C", "Go", "Java") else "0.00" for k in HELLO},
+                    HELLO_BUILDS,
+                ),
+                "Hello programs run in 0.00 s to 0.01 s of wall time. The build is what differs.",
+            ),
+            (
+                "1 ms spread",
+                md_table("hello", spread_1ms, HELLO_BUILDS),
+                "Hello programs run in 0.001 s to 0.038 s of wall time. The build is what differs.",
+            ),
+            (
+                "noisy 1-outlier",
+                md_table(
+                    "hello", dict.fromkeys(FIB, "0.002 *") | {"Java": "0.038 *"}, HELLO_BUILDS
+                ),
+                "Every hello program runs in 0.002 s of wall time except Java's, 0.038 s. The build is what differs.",
+            ),
+            (
+                "mixed noisy and plain star-first",
+                md_table(
+                    "hello",
+                    {
+                        "C": "0.002 *",
+                        "Rust": "0.002",
+                        "Go": "0.002",
+                        "Sisu": "0.002",
+                        "Java": "0.002",
+                        "Python": "0.002",
+                    },
+                    HELLO_BUILDS,
+                ),
+                "Every hello program runs in 0.002 s of wall time. The build is what differs.",
+            ),
+            (
+                "mixed noisy and plain clean-first",
+                md_table(
+                    "hello",
+                    {
+                        "C": "0.002",
+                        "Rust": "0.002 *",
+                        "Go": "0.002",
+                        "Sisu": "0.002",
+                        "Java": "0.002",
+                        "Python": "0.002",
+                    },
+                    HELLO_BUILDS,
+                ),
+                "Every hello program runs in 0.002 s of wall time. The build is what differs.",
+            ),
+            (
+                "new header all-zeros",
+                md_new_table("hello", dict.fromkeys(FIB, "0.000"), builds=HELLO_BUILDS),
+                "Every hello program runs in 0.000 s of wall time. The build is what differs.",
+            ),
+            (
+                "new header zero-start range",
+                md_new_table("hello", zero_start, builds=HELLO_BUILDS),
+                "Hello programs run in 0.000 s to 0.038 s of wall time. The build is what differs.",
+            ),
+        ]
+        for name, table, note in updated:
+            with self.subTest(name):
+                charts = build.bench_charts(bench_md(table))
+                self.assertEqual(re.findall(r'<p class="foot">(.*?)</p>', charts), [note])
+
+    def test_new_benchmark_format_should_parse_charts_and_table(self) -> None:
+        fib_mins = {
+            "Rust": "0.165",
+            "C": "0.175",
+            "Java": "0.180",
+            "Sisu": "0.258",
+            "Go": "0.275",
+            "Python": "4.500",
+        }
+        fib_medians = {
+            "Rust": "0.170",
+            "C": "0.182 *",
+            "Java": "0.187 *",
+            "Sisu": "0.270 *",
+            "Go": "0.280",
+            "Python": "4.700 *",
+        }
+        fib_builds = {
+            "Rust": "0.070",
+            "C": "0.050",
+            "Java": "0.190",
+            "Sisu": "0.051 *",
+            "Go": "0.035",
+            "Python": "-",
+        }
+        hello_medians = {
+            "C": "0.001",
+            "Rust": "0.001",
+            "Go": "0.002 *",
+            "Sisu": "0.002 *",
+            "Python": "0.017 *",
+            "Java": "0.038 *",
+        }
+        hello_builds = HELLO_BUILDS | {"Sisu": "0.051 *"}
+        doc = bench_md(
+            md_new_table("fib", fib_medians, mins=fib_mins, builds=fib_builds),
+            md_new_table("hello", hello_medians, builds=hello_builds),
+        )
+        tables = build.benchmark_tables(doc)
+        self.assertEqual(
+            tables["fib"]["Sisu"],
+            {
+                "Min (s)": "0.258",
+                "Median (s)": "0.270 *",
+                "CPU (s)": "0.10",
+                "Peak RSS (MiB)": "1.0",
+                "Binary (KiB)": "9",
+                "Build (s)": "0.051 *",
+            },
+        )
+        charts = build.bench_charts(doc)
+        fib_chart, hello_chart = charts.split('<figure class="chart">')[1:]
+        self.assertEqual(
+            re.findall(BENCH_LI, fib_chart),
+            [
+                ("", "Rust", '<i style="width:60.7%"></i>', "0.170 s"),
+                ("", "C", '<i style="width:65%"></i>', "0.182 s *"),
+                ("", "Java", '<i style="width:66.8%"></i>', "0.187 s *"),
+                (' class="sisu"', "Sisu", '<i style="width:96.4%"></i>', "0.270 s *"),
+                ("", "Go", '<i style="width:100%"></i>', "0.280 s"),
+                (' class="off"', "Python", "off the scale", "4.700 s *"),
+            ],
+        )
+        self.assertEqual(
+            re.findall(BENCH_LI, hello_chart),
+            [
+                ("", "Go", '<i style="width:18.9%"></i>', "0.037 s"),
+                (' class="sisu"', "Sisu", '<i style="width:26%"></i>', "0.051 s *"),
+                ("", "C", '<i style="width:27%"></i>', "0.053 s"),
+                ("", "Rust", '<i style="width:37.2%"></i>', "0.073 s"),
+                ("", "Java", '<i style="width:100%"></i>', "0.196 s"),
+                (' class="off"', "Python", "no build step", "-"),
+            ],
+        )
+        self.assertEqual(
+            re.findall(r'<p class="foot">(.*?)</p>', hello_chart),
+            ["Hello programs run in 0.001 s to 0.038 s of wall time. The build is what differs."],
+        )
+        table = build.bench_table(doc)
+        rows = [
+            re.findall(r"<td[^>]*>(.*?)</td>", row)
+            for row in re.findall(r"<tr><td>.*?</tr>", table)
+        ]
+        self.assertEqual(
+            rows,
+            [
+                [
+                    "<code>fib</code>",
+                    "<b>0.270 *</b>",
+                    "0.182 *",
+                    "0.170",
+                    "0.280",
+                    "0.187 *",
+                    "4.700 *",
+                ],
+                [
+                    "<code>hello</code>",
+                    "<b>0.002 *</b>",
+                    "0.001",
+                    "0.001",
+                    "0.002 *",
+                    "0.038 *",
+                    "0.017 *",
+                ],
+                [
+                    "<code>hello</code>, build",
+                    "<b>0.051 *</b>",
+                    "0.053",
+                    "0.073",
+                    "0.037",
+                    "0.196",
+                    "-",
+                ],
+            ],
+        )
+        for name, overrides in [
+            ("noisy Python equals Go", {"Go": "0.280", "Python": "0.280 *"}),
+            ("Python equals noisy Go", {"Go": "0.280 *", "Python": "0.280"}),
         ]:
             with (
                 self.subTest(name),
-                self.assertRaisesRegex(build.BuildError, r"docs/benchmarks\.md.*hello"),
+                self.assertRaisesRegex(build.BuildError, r"docs/benchmarks\.md.*fib.*not above"),
             ):
-                build.bench_charts(bench_md(md_table("hello", walls, HELLO_BUILDS)))
+                build.bench_charts(
+                    bench_md(
+                        md_new_table("fib", fib_medians | overrides),
+                        md_new_table("hello", hello_medians, builds=hello_builds),
+                    )
+                )
+
+    def test_new_chart_should_sort_by_median_and_keep_noisy_tie_order(self) -> None:
+        mins = {
+            "Java": "0.100",
+            "Go": "0.110",
+            "C": "0.120",
+            "Rust": "0.130",
+            "Sisu": "0.140",
+            "Python": "4.500",
+        }
+        medians = {
+            "Java": "0.200",
+            "Go": "0.180",
+            "C": "0.160",
+            "Rust": "0.150 *",
+            "Sisu": "0.150",
+            "Python": "4.700 *",
+        }
+        charts = build.bench_charts(
+            bench_md(
+                md_new_table("nbody", medians, mins=mins),
+                md_new_table("hello", dict.fromkeys(FIB, "0.001"), builds=HELLO_BUILDS),
+            )
+        )
+        nbody_chart = charts.split('<figure class="chart">')[1]
+        self.assertEqual(
+            [(lang, val) for _, lang, _, val in re.findall(BENCH_LI, nbody_chart)],
+            [
+                ("Rust", "0.150 s *"),
+                ("Sisu", "0.150 s"),
+                ("C", "0.160 s"),
+                ("Go", "0.180 s"),
+                ("Java", "0.200 s"),
+                ("Python", "4.700 s *"),
+            ],
+        )
+
+    def test_bench_sh_header_should_match_site_parser(self) -> None:
+        script = (build.ROOT / "scripts/bench.sh").read_text(encoding="utf-8")
+        match = re.search(r'echo "(\| Language \|[^\n"]+)"\n\s*echo "(\| --- \|[^\n"]+)"', script)
+        assert match is not None
+        live_header = f"{match[1]}\n{match[2]}\n"
+        fib_medians = {
+            "Rust": "0.170",
+            "C": "0.182 *",
+            "Java": "0.187",
+            "Sisu": "0.270 *",
+            "Go": "0.280",
+            "Python": "4.700 *",
+        }
+        hello_medians = {
+            "C": "0.001",
+            "Rust": "0.001",
+            "Go": "0.002 *",
+            "Sisu": "0.002 *",
+            "Python": "0.017 *",
+            "Java": "0.038 *",
+        }
+        doc = bench_md(
+            md_new_table("fib", fib_medians, header=live_header),
+            md_new_table("hello", hello_medians, builds=HELLO_BUILDS, header=live_header),
+        )
+        self.assertEqual(set(build.benchmark_tables(doc)), {"fib", "hello"})
+        charts = build.bench_charts(doc)
+        self.assertIn("0.270 s *", charts)
+        self.assertIn("4.700 s *", charts)
+        self.assertIn(
+            "Hello programs run in 0.001 s to 0.038 s of wall time. The build is what differs.",
+            charts,
+        )
+        table = build.bench_table(doc)
+        self.assertIn("<b>0.270 *</b>", table)
+        self.assertIn("4.700 *", table)
+
+    def test_mixed_benchmark_headers_should_fail(self) -> None:
+        cases = [
+            (
+                "legacy then new",
+                bench_md(
+                    md_table("fib", FIB),
+                    md_new_table("hello", dict.fromkeys(FIB, "0.001"), builds=HELLO_BUILDS),
+                ),
+            ),
+            (
+                "new then legacy",
+                bench_md(
+                    md_new_table("fib", FIB),
+                    md_table("hello", HELLO, HELLO_BUILDS),
+                ),
+            ),
+        ]
+        for name, doc in cases:
+            with (
+                self.subTest(name),
+                self.assertRaisesRegex(build.BuildError, r"docs/benchmarks\.md.*mix"),
+            ):
+                build.benchmark_tables(doc)
+
+    def test_malformed_noise_markers_should_fail_unchanged(self) -> None:
+        hello = md_table("hello", HELLO, HELLO_BUILDS)
+        cases = [
+            ("no space before star, unchanged", "0.270*"),
+            ("double star, unchanged", "0.270 **"),
+            ("repeated star, unchanged", "0.270 * *"),
+            ("dash with star, unchanged", "- *"),
+            ("bare star, unchanged", "*"),
+        ]
+        for name, bad in cases:
+            with (
+                self.subTest(name),
+                self.assertRaisesRegex(build.BuildError, r"docs/benchmarks\.md.*fib.*not a number"),
+            ):
+                build.bench_charts(bench_md(md_table("fib", FIB | {"Sisu": bad}), hello))
+        with (
+            self.subTest("hello Python dash with star, unchanged"),
+            self.assertRaisesRegex(build.BuildError, r"docs/benchmarks\.md.*hello.*not -"),
+        ):
+            build.bench_charts(
+                bench_md(
+                    md_table("fib", FIB),
+                    md_table("hello", HELLO, HELLO_BUILDS | {"Python": "- *"}),
+                )
+            )
 
     def test_bench_table(self) -> None:
         table = build.bench_table(
