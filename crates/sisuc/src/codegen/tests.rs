@@ -9006,8 +9006,8 @@ fn fast_alloc_should_pick_small_for_bounded_constants_and_fast_for_large_or_dyna
     );
 }
 
-/// Zero-sized allocations skip `sisu_alloc_small`, and alignments above 8 fall back to
-/// `sisu_alloc` and `sisu_free`.
+/// Constant zero-sized allocations and alignments above 8 fall back to `sisu_alloc` and
+/// `sisu_free`.
 #[test]
 fn fast_alloc_should_fall_back_for_zero_size_or_high_alignment() {
     let context = Context::create();
@@ -9100,13 +9100,10 @@ fn main(args: [string]) {
         body.contains("@sisu_free_fast("),
         "fast drop should call sisu_free_fast:\n{body}"
     );
-    assert!(
-        !body.contains("add nuw i64 24"),
-        "dead string capacity arithmetic should be eliminated at -O2:\n{body}"
-    );
-    assert!(
-        !body.contains("mul nuw i64"),
-        "dead array capacity arithmetic should be eliminated at -O2:\n{body}"
+    assert_eq!(
+        body.matches("load ").count(),
+        2,
+        "fast drop should load only the two refcounts at -O2:\n{body}"
     );
 }
 
