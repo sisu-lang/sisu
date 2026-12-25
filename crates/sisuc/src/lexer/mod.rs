@@ -4062,6 +4062,41 @@ mod tests {
                 "fn main() {\n    let x = 1;\n    ; { }\n}",
                 vec![Gone(2, 14), Gone(3, 5)],
             ),
+            // A `;` after a whole attribute separates it from what follows, at top level and in
+            // a type body alike. A `;` after a self-ending item before `@` or at line end is
+            // redundant, and a `;` inside the attribute's own `( )` stays.
+            ("@inline; fn f() {}", vec![Sep]),
+            // A reserved word ends an attribute for `;`.
+            ("@test; fn f() {}", vec![Sep]),
+            // An attribute may follow an item's `}` on the same line.
+            ("fn a() {} @inline; fn b() {}", vec![Sep]),
+            // A `;` after an attribute with arguments in a type body separates.
+            ("struct P { @deprecated(reason: \"x\"); a: i64 }", vec![Sep]),
+            // `@` starts an item after a self-ending item.
+            ("fn a() {}; @inline\nfn b() {}", vec![Gone(1, 10)]),
+            // A `;` at the end of an attribute's line is redundant.
+            ("@inline;\nfn f() {}", vec![Gone(1, 8)]),
+            // A `;` inside an attribute's argument list stays.
+            ("@deprecated(reason: \"x\"; ) fn f() {}", vec![Kept]),
+            // A `;` after a word attribute in a type body separates.
+            ("struct P { @test; a: i64 }", vec![Sep]),
+            // A keyword attribute name ends an attribute for `;`.
+            ("@fn; fn f() {}", vec![Sep]),
+            // An attribute's keyword does not set `self_ending`.
+            ("const A = 1\n@fn 1; fn b() {}", vec![Sep]),
+            // An attribute's keyword does not clear `self_ending`.
+            ("fn a() {}\n@type 1; fn b() {}", vec![Gone(2, 8)]),
+            // A line break resets attribute state at paren depth 0, so `(1 + 2)` is not read as
+            // arguments of `@test` and `self_ending` from `fn a() {}` still applies.
+            ("fn a() {}\n@test\n(1 + 2); fn b() {}", vec![Gone(3, 8)]),
+            // Same reset for a keyword attribute name `@fn`.
+            ("fn a() {}\n@fn\n(1 + 2); fn b() {}", vec![Gone(3, 8)]),
+            // A line break after `@test` resets `Statements.current` in `separate()` too, so the
+            // `=` of `type Item = Box<i64>` starts a type annotation and `;` separates.
+            (
+                "interface Source { type Item }\nstruct _S: Source {\n    @test\n    type Item = Box<i64>; a: i64\n}",
+                vec![Sep],
+            ),
         ] {
             let lexed = lex(src).expect("the lexer recovers");
             let judged: Vec<Judged> = (src.match_indices(';').map(|(i, _)| i))
@@ -4221,6 +4256,57 @@ mod tests {
             assert_eq!(fix_edits(&d).map(|(safe, _)| safe), Some(safe), "{src}");
             assert_eq!(apply_fix(src, &d), joined, "{src}");
         }
+    }
+
+    /// `@` lexes as its own token, separate from the name that follows it.
+    #[test]
+    fn at_should_lex_as_its_own_token() {
+        let src = "@inline";
+        assert_eq!(
+            dump(src, &tokens(src)),
+            "1:1 At @\n1:2 Ident inline\n1:8 Eof\n"
+        );
+    }
+
+    /// A line break after a reserved word attribute emits no `Newline`, while one after `)` does.
+    #[test]
+    fn line_break_after_a_reserved_word_should_give_no_newline() {
+        let reserved = "@test\nfn f() {}";
+        let reserved_tokens = tokens(reserved);
+        let at_test = reserved_tokens
+            .iter()
+            .position(|t| t.kind == TokenKind::Reserved("test"))
+            .expect("should contain `test`");
+        assert_eq!(reserved_tokens[at_test + 1].kind, TokenKind::Fn);
+
+        let args = "@deprecated(reason: \"x\")\nfn f() {}";
+        let args_tokens = tokens(args);
+        let at_rparen = args_tokens
+            .iter()
+            .position(|t| t.kind == TokenKind::RParen)
+            .expect("should contain `)`");
+        assert_eq!(args_tokens[at_rparen + 1].kind, TokenKind::Newline);
+    }
+
+    /// A line break after an attribute resets the statement tracker so a following multi-line
+    /// header or associated type choice starts a fresh statement.
+    #[test]
+    fn statement_tracker_should_reset_after_attribute_line_break() {
+        let generic = "@test\nfn _f<\n    T\n>() {}\nfn main() {}";
+        let generic_tokens = tokens(generic);
+        let t_index = generic_tokens
+            .iter()
+            .position(|t| t.kind == ident("T"))
+            .expect("should contain `T`");
+        assert_eq!(generic_tokens[t_index + 1].kind, TokenKind::Gt);
+
+        let choice = "interface Source { type Item }\nstruct _S: Source {\n    @test\n    type Item = Box<i64>\n    a: i64\n}\nfn main() {}";
+        let choice_tokens = tokens(choice);
+        let gt_index = choice_tokens
+            .iter()
+            .position(|t| t.kind == TokenKind::Gt)
+            .expect("should contain `>`");
+        assert_eq!(choice_tokens[gt_index + 1].kind, TokenKind::Newline);
     }
 
     /// `--emit tokens` prints the new tokens by name.
