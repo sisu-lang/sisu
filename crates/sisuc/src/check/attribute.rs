@@ -264,9 +264,15 @@ fn skip_ws_and_comments(src: source::Source<'_>, comments: &[usize], mut at: usi
 }
 
 /// The span of the value inside `arg`.
-fn value_span(arg: &AttrArg, src: source::Source<'_>, comments: &[usize]) -> Span {
+fn value_span(arg: &AttrArg, source: Source<'_>) -> Span {
     let Some(label) = &arg.label else {
         return arg.span;
+    };
+    let src = source.holding(arg.span.start());
+    let comments = if arg.span.in_prelude() {
+        &[][..]
+    } else {
+        source.comments
     };
     let sep = skip_ws_and_comments(src, comments, label.span.end());
     let after = skip_ws_and_comments(src, comments, sep + 1);
@@ -280,8 +286,11 @@ fn leading_horizontal(text: &str) -> usize {
         .count()
 }
 
-/// The byte span deleted to remove a duplicate attribute cleanly.
-fn duplicate_removal_span(attr: Span, source: Source<'_>) -> Span {
+/// The byte span deleted to remove a duplicate attribute cleanly, or `None` in the prelude.
+fn duplicate_removal_span(attr: Span, source: Source<'_>) -> Option<Span> {
+    if attr.in_prelude() {
+        return None;
+    }
     let src = source.user;
     let after = src.rest(attr.end());
     let gap = leading_horizontal(after);
@@ -291,7 +300,7 @@ fn duplicate_removal_span(attr: Span, source: Source<'_>) -> Span {
         let after_semi = at + 1;
         let trail = leading_horizontal(src.rest(after_semi));
         let end = removal_end(source.comments, attr.end(), after_semi + trail);
-        return Span::new(attr.start(), end);
+        return Some(Span::new(attr.start(), end));
     }
     if rest.starts_with('\n') || rest.starts_with("\r\n") {
         let nl = if rest.starts_with("\r\n") { 2 } else { 1 };
@@ -303,7 +312,7 @@ fn duplicate_removal_span(attr: Span, source: Source<'_>) -> Span {
         };
         let before = src.slice(line_start..attr.start());
         if before.bytes().all(|b| matches!(b, b' ' | b'\t')) {
-            return Span::new(line_start, next_line);
+            return Some(Span::new(line_start, next_line));
         }
         let next_rest = src.rest(next_line);
         let indent = leading_horizontal(next_rest);
@@ -312,10 +321,10 @@ fn duplicate_removal_span(attr: Span, source: Source<'_>) -> Span {
         } else {
             next_line + indent
         };
-        return Span::new(attr.start(), end);
+        return Some(Span::new(attr.start(), end));
     }
     let end = removal_end(source.comments, attr.end(), attr.end());
-    Span::new(attr.start(), end)
+    Some(Span::new(attr.start(), end))
 }
 
 impl Checker<'_> {
@@ -366,7 +375,8 @@ impl Checker<'_> {
             if let Some(prev_idx) = first[def_idx] {
                 let prev = &attrs[prev_idx];
                 let remove = same_attribute(prev, attr)
-                    .then(|| duplicate_removal_span(attr.span, self.source));
+                    .then(|| duplicate_removal_span(attr.span, self.source))
+                    .flatten();
                 self.error(DiagnosticKind::AttributeTwice {
                     attr: def.name,
                     decl: decl.name.to_string(),
@@ -474,7 +484,7 @@ impl Checker<'_> {
                 continue;
             }
             seen[param_idx] = Some(arg.span);
-            let val_span = value_span(arg, self.source.user, self.source.comments);
+            let val_span = value_span(arg, self.source);
             if !value_matches_kind(&arg.value, param.kind) {
                 any_error = true;
                 self.error(DiagnosticKind::AttributeArgument {
