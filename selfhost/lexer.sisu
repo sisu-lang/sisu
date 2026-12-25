@@ -650,10 +650,11 @@ class Lexer {
     // Advances the attribute state for `kind` at the current open-bracket depth.
     fn step_attr(self, kind: Kind) {
         let was = self.attr
-        if was == Attr.Args {
-            if kind == Kind.RParen && self.open.len() < self.attr_open {
-                self.attr = Attr.Done
-            }
+        if was == Attr.Args && self.open.len() >= self.attr_open {
+            return
+        }
+        if was == Attr.Args && kind == Kind.RParen {
+            self.attr = Attr.Done
         } else if (was == Attr.At || was == Attr.Dot) && is_word(kind) {
             self.attr = Attr.Name
         } else if was == Attr.Name && kind == Kind.Dot {

@@ -549,10 +549,11 @@ fn separate(source: &str, tokens: &mut Vec<Token>, separators: &[Separator]) -> 
 }
 
 /// What becomes of the first `;` of `run`, a run of `;`s among `tokens`, in statement context.
-/// `between_items` is true when the run stands between top-level items, after a `fn`, `class`,
-/// `enum`, `interface` or `extend`. `statements` reads `tokens` forward, to tell whether a `>` or
-/// `??` before the run
-/// closes a type annotation, which ends a statement as at a line's end.
+/// `separator.between_items` is true when the run stands between top-level items, after a `fn`,
+/// `class`, `struct`, `enum`, `interface` or `extend`. `separator.after_attr` is true when the run
+/// directly follows the last token of a whole attribute. `statements` reads `tokens` forward to
+/// tell whether a `>` or `??` before the run closes a type annotation. Such a token ends a
+/// statement as at a line's end.
 /// The rules, in order: a `.` after the run is a continuation unless the `;` is needed to end the
 /// statement; a `;` that joins two lines into a different statement stays; a `;` first on its line
 /// after an unfinished statement is `Joined`; a `;` next to a line break, a `{`, a `}`, an `else`
@@ -717,13 +718,8 @@ impl Attr {
     fn step(&mut self, kind: &TokenKind, depth: usize, separator: bool) -> bool {
         let was = *self;
         *self = match was {
-            Attr::Args(open) => {
-                if *kind == TokenKind::RParen && depth < open {
-                    Attr::Done
-                } else {
-                    Attr::Args(open)
-                }
-            }
+            Attr::Args(open) if depth >= open => Attr::Args(open),
+            Attr::Args(_) if *kind == TokenKind::RParen => Attr::Done,
             Attr::At | Attr::Dot if is_word(kind) => Attr::Name,
             Attr::Name if *kind == TokenKind::Dot => Attr::Dot,
             Attr::Name if *kind == TokenKind::LParen => Attr::Args(depth),
@@ -896,7 +892,6 @@ impl Statements {
             // A line break ends an attribute outside its `( )` even with no `Newline`.
             // The next line's header or `type` starts a fresh statement.
             if !matches!(self.attr, Attr::None | Attr::Args(_))
-                && i > 0
                 && source[tokens[i - 1].span.end()..t.span.start()].contains('\n')
             {
                 self.attr = Attr::None;
