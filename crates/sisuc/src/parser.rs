@@ -871,9 +871,12 @@ impl<'a> Parser<'a> {
 
     /// Leading spaces and tabs of the line that holds byte `at`.
     fn line_indent(&self, at: usize) -> String {
-        let text = self.source.text(Span::new(self.source.base(), at));
-        let line_start = text.rfind('\n').map_or(0, |i| i + 1);
-        text[line_start..]
+        let line_start = match self.breaks.partition_point(|&b| b < at) {
+            0 => self.source.start(),
+            i => self.breaks[i - 1] + 1,
+        };
+        self.source
+            .text(Span::new(line_start, at))
             .chars()
             .take_while(|c| matches!(c, ' ' | '\t'))
             .collect()
@@ -882,7 +885,7 @@ impl<'a> Parser<'a> {
     /// Empty span at the end of the line after byte `after`, before a `\r` of CRLF.
     fn line_end_span(&self, after: usize) -> Span {
         let brk = self.breaks[self.breaks.partition_point(|&b| b < after)];
-        let before = self.source.text(Span::new(self.source.base(), brk));
+        let before = self.source.text(Span::new(self.source.start(), brk));
         let end = brk - usize::from(before.ends_with('\r'));
         Span::new(end, end)
     }
@@ -1102,17 +1105,17 @@ impl<'a> Parser<'a> {
         let mut last_end = open.end();
         if self.at(&TokenKind::RParen) {
             let close = self.bump().span;
+            let parens = open.to(close);
             self.record_attr_error(
                 at_start,
                 close.end(),
                 DiagnosticKind::AttributeForm {
-                    at: open.to(close),
+                    at: parens,
                     kind: AttributeFormKind::EmptyParens,
                 }
                 .into(),
             );
-            self.skip_newlines();
-            return None;
+            return Some((Vec::new(), parens));
         }
         let mut args = Vec::new();
         let mut form_errors = Vec::new();
@@ -1344,6 +1347,24 @@ impl<'a> Parser<'a> {
         self.expected_at(self.peek(), what)
     }
 
+    /// The index of `found` in `self.tokens`, when it points into it.
+    fn token_index(&self, found: &Token) -> Option<usize> {
+        if self
+            .tokens
+            .get(self.pos)
+            .is_some_and(|t| std::ptr::eq(t, found))
+        {
+            return Some(self.pos);
+        }
+        let start = found.span.start();
+        let first = self.tokens.partition_point(|t| t.span.start() < start);
+        self.tokens[first..]
+            .iter()
+            .take_while(|t| t.span.start() == start)
+            .position(|t| std::ptr::eq(t, found))
+            .map(|offset| first + offset)
+    }
+
     /// "expected <what>, found <found>", pointing at the token `found`, which need not be next.
     fn expected_at(&self, found: &Token, what: &str) -> Diagnostic {
         match found.kind {
@@ -1357,7 +1378,7 @@ impl<'a> Parser<'a> {
             },
             TokenKind::At
                 if let Some(end) = self.checked_end
-                    && let Some(idx) = self.tokens.iter().position(|t| std::ptr::eq(t, found))
+                    && let Some(idx) = self.token_index(found)
                     && idx < end =>
             {
                 DiagnosticKind::AttributeMisplaced {
@@ -13873,7 +13894,7 @@ mod tests {
             .collect();
         assert_eq!(
             found_same,
-            vec![(Code::AttributeForm, (1, 8)), (Code::AttributeForm, (1, 1))]
+            vec![(Code::AttributeForm, (1, 1)), (Code::AttributeForm, (1, 8))]
         );
         assert_eq!(
             parsed_same.program.to_string(),

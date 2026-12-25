@@ -142,11 +142,6 @@ impl<'a> Source<'a> {
         Source { text, base }
     }
 
-    /// The offset of this source's first byte (`0` for user code, `PRELUDE_BASE` for the prelude).
-    pub(crate) fn base(&self) -> usize {
-        self.base
-    }
-
     /// The text that `span` covers.
     pub(crate) fn text(&self, span: Span) -> &'a str {
         self.slice(span.range())
