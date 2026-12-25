@@ -926,7 +926,18 @@ impl<'a> Parser<'a> {
                 i += 1;
             }
         }
-        Span::new(self.tokens[start].span.start(), last_end)
+        // A labelled span may not end with a line break (`diagnostic::render`).
+        self.line_span(self.tokens[start].span.start(), last_end)
+    }
+
+    /// Returns `start..end` without any trailing line break, as `diagnostic::render` requires of
+    /// labelled spans.
+    fn line_span(&self, start: usize, end: usize) -> Span {
+        let trimmed = self
+            .source
+            .text(Span::new(start, end))
+            .trim_end_matches('\n');
+        Span::new(start, start + trimmed.len())
     }
 
     /// Whether `kind` starts a declaration after an attribute on the same line.
@@ -1295,7 +1306,7 @@ impl<'a> Parser<'a> {
             depth = nested(&tok.kind, depth).unwrap_or(0);
         }
         let err = DiagnosticKind::AttributeArgument {
-            at: Span::new(start, last_end),
+            at: self.line_span(start, last_end),
             kind: AttributeArgumentKind::NotLiteral,
         }
         .into();
@@ -14147,5 +14158,27 @@ mod tests {
     fn open_literal_in_an_attribute_should_give_one_error() {
         let src = "@deprecated(reason: \"x";
         assert_eq!(parse_err(src), (Code::LiteralNotClosed, 1, 21));
+    }
+
+    /// GIVEN a misplaced attribute whose `(` stays open through a trailing line break
+    /// WHEN the front end checks and renders the diagnostics
+    /// THEN it does not panic on a labelled span ending with `\n`
+    #[test]
+    fn misplaced_unclosed_attribute_before_newline_should_render() {
+        let cases = [
+            "fn main() {\n    let xs = [n, 3]\n    p??r@nt(\"{x\"{xs:#\0\0\0<\n}\n",
+            "fn f() {\n    let mu@deprecated(reason: t xs: [string] = [\"a\"]\n    print(xs)\n}\nfn main() {}\n",
+        ];
+        for src in cases {
+            let ds = crate::on_compiler_stack(|| crate::front_end::front_end(src).1);
+            let lines = crate::source::LineIndex::new(src);
+            assert!(!ds.is_empty(), "expected diagnostics for {src:?}");
+            for d in &ds {
+                assert!(
+                    !d.render("test.sisu", src, &lines, false).is_empty(),
+                    "rendered diagnostic should not be empty"
+                );
+            }
+        }
     }
 }
