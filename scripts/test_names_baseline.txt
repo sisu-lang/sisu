@@ -561,7 +561,6 @@ crates/sisuc/src/codegen/tests.rs::helper_names_cannot_collide
 crates/sisuc/src/codegen/tests.rs::helpers_are_generated
 crates/sisuc/src/codegen/tests.rs::hypot_is_declared_on_first_use
 crates/sisuc/src/codegen/tests.rs::len_and_field_of_a_value_release_the_base
-crates/sisuc/src/codegen/tests.rs::len_of_words_only_counts
 crates/sisuc/src/codegen/tests.rs::main_flushes_stdout_before_the_exit_check_and_the_return
 crates/sisuc/src/codegen/tests.rs::method_symbols
 crates/sisuc/src/codegen/tests.rs::methods_lower_to_intrinsics_and_libm

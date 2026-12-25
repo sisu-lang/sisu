@@ -21,9 +21,11 @@ fn main() {
     let sub = parent[3..14]
     print(sub.words())                // ["hello", "world"]
 
-    // Boundary counts: 0, exact stack-buffer cap (16), and past cap (20).
-    print("".words().len())           // 0
-    print(" \t\u{A0}\u{3000}".words().len()) // 0
+    // Boundary counts: 0 (static and heap), exact stack-buffer cap (16), and past cap (20).
+    let empty = "".words()
+    print(empty.len())                // 0
+    let blank = (" \t" + "\u{A0}\u{3000}").words()
+    print(blank.len())                // 0
     let sixteen = "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15".words()
     print(sixteen.len())              // 16
     print(sixteen[0])                 // w0

@@ -3478,10 +3478,28 @@ fn string_equality_should_call_memcmp_and_fold_small_literals_at_o2() {
     );
 }
 
-/// `s.words().len()` is one `sisu_words_count` call: no `[string]` is built, so no
-/// `sisu_word_next` call fills one. A `[string]` kept in a local is still built, word by word.
 #[test]
-fn len_of_words_only_counts() {
+fn words_helper_should_stay_out_of_line_in_recursive_callers() {
+    let source = "fn f(n: i64, s: string) -> i64 {\n    if n == 0 {\n        return 0\n    }\n    let ws = s.words()\n    ws.len() + f(n - 1, s)\n}\nfn main() {\n    print(f((read_line() ?? \"\").len(), \"a b\"))\n}\n";
+    let context = Context::create();
+    let o2 = optimized_at(&context, source, OptLevel::O2)
+        .print_to_string()
+        .to_string();
+    let body = function_body(&o2, "define internal fastcc i64 @sisu.f(");
+    assert!(
+        !body.contains("alloca [32 x i64]"),
+        "`@sisu_words` should not inline its stack span buffer into a recursive caller:\n{body}"
+    );
+    assert!(
+        body.contains("@sisu_words("),
+        "`@sisu.f` should call `@sisu_words` out of line:\n{body}"
+    );
+}
+
+/// `s.words().len()` is one `sisu_words_count` call: no `[string]` is built, so `@sisu_words` is
+/// not called. A `[string]` kept in a local calls `@sisu_words`.
+#[test]
+fn len_of_words_should_only_count() {
     let context = Context::create();
     let ir = compiled(
         &context,
@@ -3490,6 +3508,7 @@ fn len_of_words_only_counts() {
     .print_to_string()
     .to_string();
     assert!(ir.contains("call i64 @sisu_words_count("), "{ir}");
+    assert!(!ir.contains("@sisu_words("), "{ir}");
     assert!(!ir.contains("sisu_word_next"), "{ir}");
     let kept = compiled(
         &context,
@@ -3497,7 +3516,10 @@ fn len_of_words_only_counts() {
     )
     .print_to_string()
     .to_string();
-    assert!(kept.contains("call i64 @sisu_word_next("), "{kept}");
+    assert!(
+        kept.contains("call { ptr, ptr, i64 } @sisu_words("),
+        "{kept}"
+    );
 }
 
 /// `sisu_read_line` never unwinds, and carries no `memory` attribute: the call overwrites the
