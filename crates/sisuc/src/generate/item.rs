@@ -1132,6 +1132,24 @@ impl Gen<'_> {
             (Some(_), false) => "self, ",
             (Some(_), true) => "mut self, ",
         };
+        // A class and its members take no attribute (decision 14).
+        let (inline, noinline, deprecated) = if matches!(owner, Some(Ty::Class { .. })) {
+            (false, false, false)
+        } else {
+            let inlining = self.unit_pick(3);
+            (inlining == 1, inlining == 2, self.unit_pick(4) == 1)
+        };
+        if deprecated {
+            self.w.text("@deprecated(reason: \"use another\")");
+            self.w.line();
+        }
+        if inline {
+            self.w.text("@inline");
+            self.w.line();
+        } else if noinline {
+            self.w.text("@noinline");
+            self.w.line();
+        }
         self.w.text(&format!("fn {name}({receiver}depth: i64"));
         for (param, ty, _, adds) in &params {
             let written = self.spelled_in(ty, owner);
@@ -1161,6 +1179,8 @@ impl Gen<'_> {
             ret: ret.clone(),
             ret_size,
             cost: [1; DEPTHS],
+            inline,
+            inline_calls: 0,
         });
         self.scope.func = Some(self.scope.funcs.len() - 1);
         self.scope.open();

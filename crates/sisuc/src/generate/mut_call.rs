@@ -841,6 +841,8 @@ mod tests {
             ret: Ty::Unit,
             ret_size: 0,
             cost: [1; DEPTHS],
+            inline: false,
+            inline_calls: 0,
         });
         g
     }
@@ -1152,6 +1154,8 @@ mod tests {
                 ret: Ty::Unit,
                 ret_size: 0,
                 cost: [1; DEPTHS],
+                inline: false,
+                inline_calls: 0,
             });
             g.mut_epilogue();
             let program = &g.w.out.program;
@@ -1264,6 +1268,8 @@ mod tests {
             ret: Ty::I64,
             ret_size: 0,
             cost: [1; DEPTHS],
+            inline: false,
+            inline_calls: 0,
         });
         g
     }
@@ -1395,6 +1401,8 @@ mod tests {
                 ret: Ty::Unit,
                 ret_size: 0,
                 cost: [1; DEPTHS],
+                inline: false,
+                inline_calls: 0,
             });
             g.statement(|g| g.mut_call_of(None));
             let program = &g.w.out.program;

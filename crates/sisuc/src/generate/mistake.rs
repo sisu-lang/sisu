@@ -120,13 +120,25 @@ pub(crate) fn item_sites(program: &str) -> Vec<MistakeSite> {
         return Vec::new();
     };
     let mut depth = 0_usize;
+    let mut parens = 0_usize;
+    let mut attr_start: Option<usize> = None;
     // Where each item starts, and where its name starts when it is a site.
     let mut items: Vec<(usize, Option<usize>)> = Vec::new();
     for (i, token) in lexed.tokens.iter().enumerate() {
         match token.kind {
             TokenKind::LBrace => depth += 1,
             TokenKind::RBrace => depth = depth.saturating_sub(1),
-            TokenKind::Extend if depth == 0 => items.push((token.span.range().start, None)),
+            TokenKind::LParen => parens += 1,
+            TokenKind::RParen => parens = parens.saturating_sub(1),
+            TokenKind::At if depth == 0 && parens == 0 => {
+                attr_start.get_or_insert_with(|| token.span.range().start);
+            }
+            TokenKind::Extend if depth == 0 && parens == 0 => {
+                let start = attr_start
+                    .take()
+                    .unwrap_or_else(|| token.span.range().start);
+                items.push((start, None));
+            }
             TokenKind::Fn
             | TokenKind::Class
             | TokenKind::Struct
@@ -134,10 +146,13 @@ pub(crate) fn item_sites(program: &str) -> Vec<MistakeSite> {
             | TokenKind::Interface
             | TokenKind::Const
             | TokenKind::Type
-                if depth == 0 =>
+                if depth == 0 && parens == 0 =>
             {
+                let start = attr_start
+                    .take()
+                    .unwrap_or_else(|| token.span.range().start);
                 let name = lexed.tokens.get(i + 1).map(|name| name.span.range().start);
-                items.push((token.span.range().start, name));
+                items.push((start, name));
             }
             _ => {}
         }
@@ -512,6 +527,7 @@ mod tests {
                 Kind::Duplicate => {
                     text.is_empty()
                         && [
+                            "@",
                             "fn ",
                             "class ",
                             "struct ",

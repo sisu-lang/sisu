@@ -1997,12 +1997,21 @@ impl Gen<'_> {
     }
 
     /// The functions and methods a call here may name: in `main`, all of them while a call at
-    /// depth 0 fits the budget; in a function, itself and the earlier ones.
+    /// depth 0 fits the budget; in a function, itself and the earlier ones. An `@inline` body that
+    /// already calls an `@inline` function or method drops every `@inline` callee (decision 15).
     pub(crate) fn reachable(&self) -> Vec<usize> {
         if self.scope.func.is_none() && self.cost.times() > self.budget {
             return Vec::new();
         }
-        (0..self.scope.func.map_or(self.scope.funcs.len(), |f| f + 1)).collect()
+        let mut reachable: Vec<usize> =
+            (0..self.scope.func.map_or(self.scope.funcs.len(), |f| f + 1)).collect();
+        if let Some(caller) = self.scope.func
+            && self.scope.funcs[caller].inline
+            && self.scope.funcs[caller].inline_calls >= 1
+        {
+            reachable.retain(|&f| !self.scope.funcs[f].inline);
+        }
+        reachable
     }
 
     /// A call of a function or a method that returns `ty`, `unit` for a statement.
@@ -2029,6 +2038,12 @@ impl Gen<'_> {
         places: &[Place],
         locals: &mut Vec<(String, usize)>,
     ) -> Info {
+        // Count the call before emitting its receiver or arguments so nested calls see the limit.
+        if self.scope.funcs[callee].inline
+            && let Some(caller) = self.scope.func
+        {
+            self.scope.funcs[caller].inline_calls += 1;
+        }
         // The depth first: the budget it takes is gone before the receiver's calls take theirs.
         let depth = if self.scope.func.is_some() {
             self.cost.call(callee, None);

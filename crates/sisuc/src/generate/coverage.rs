@@ -1535,7 +1535,21 @@ impl Walk {
             .insert(f.name.name.as_str().to_string(), named.collect());
     }
 
+    fn ast_attrs(&mut self, attrs: &[ast::Attribute]) {
+        for attr in attrs {
+            for arg in &attr.args {
+                self.mark(match arg.value {
+                    ast::AttrValue::Str(_) => "ast::AttrValue::Str",
+                    ast::AttrValue::Int(_) => "ast::AttrValue::Int",
+                    ast::AttrValue::Bool(_) => "ast::AttrValue::Bool",
+                    ast::AttrValue::Word(_) => "ast::AttrValue::Word",
+                });
+            }
+        }
+    }
+
     fn ast_function(&mut self, f: &ast::Function) {
+        self.ast_attrs(&f.attrs);
         if self.mut_requirements.contains(f.name.name.as_str()) {
             self.mut_self_met[usize::from(f.mut_self.is_none())] = true;
             if self.mut_self_met == [true; 2] {
@@ -3057,6 +3071,11 @@ impl Walk {
         // The prelude's bodies are not walked: they are no generated code.
         for (at, function) in program.functions[..self.user_funcs].iter().enumerate() {
             self.tir_bounds.clone_from(&self.bounds_of[at]);
+            self.mark(match function.inlining {
+                tir::Inlining::Default => "tir::Inlining::Default",
+                tir::Inlining::Always => "tir::Inlining::Always",
+                tir::Inlining::Never => "tir::Inlining::Never",
+            });
             self.printed_params.clear();
             self.compared_params.clear();
             self.ty(function.ret);
@@ -5313,6 +5332,8 @@ fn main_calls_should_fit_the_budget_left() {
         ret: Ty::Unit,
         ret_size: 0,
         cost: [1, 100_000, 300_000, 354_201, 1_000_000],
+        inline: false,
+        inline_calls: 0,
     });
     g.cost.enter_loop(2);
     g.call(&Ty::Unit, 0);
@@ -5338,6 +5359,8 @@ fn with_funcs(data: &[u8]) -> Gen<'_> {
             ret,
             ret_size: 0,
             cost: [1; DEPTHS],
+            inline: false,
+            inline_calls: 0,
         });
     }
     g
