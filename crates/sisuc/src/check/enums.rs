@@ -6,6 +6,7 @@ use std::{fmt, mem};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::alias::Through;
+use super::attribute::{Deprecation, Target};
 use super::generic::{Declarer, GenericSig, Site, written_args};
 use super::interface::Slot;
 use super::mut_args::Callee;
@@ -39,6 +40,9 @@ pub(super) struct EnumInfo {
     pub(super) assoc: std::rc::Rc<super::Choices>,
     /// Where a type first names the enum, outside its own declaration (`Checker::note_enum_named`).
     pub(super) named: Option<Span>,
+    /// Its `@deprecated` attribute, if valid.
+    #[expect(dead_code, reason = "Task 6 reads this deprecation")]
+    pub(super) deprecated: Option<Deprecation>,
 }
 
 pub(super) struct VariantInfo {
@@ -213,6 +217,10 @@ impl Checker<'_> {
     /// Checks the variants of `e`, enum `id`, and resolves their payload types and its method
     /// signatures, adding each method to `declared` with `self`'s type. Its variants and methods
     /// share a namespace; each payload's labels have one of their own.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "variants, payloads and methods share one enum scope"
+    )]
     pub(super) fn enum_signatures<'a>(
         &mut self,
         e: &'a ast::Enum,
@@ -239,6 +247,7 @@ impl Checker<'_> {
         let mut first = FxHashMap::default();
         for variant in &e.variants {
             let name = &variant.name;
+            self.attributes(&variant.attrs, Target::Variant, name);
             if name.name.as_str().starts_with(char::is_uppercase) {
                 self.reserved(name);
             } else {
@@ -310,6 +319,7 @@ impl Checker<'_> {
                 format!("{owner}.{}", method.name.name),
                 &e.type_params,
                 bounds,
+                Target::Method,
             );
             declared.push((method, SelfType::Known(receiver)));
         }

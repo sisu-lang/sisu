@@ -21,8 +21,8 @@ pub(crate) use registry::{
     NotPlace, Operand, Panic, Peel, PeelIs, PeelLayers, Plain, PowerFix, PrecisionHelp, RETIRED,
     RangeForm, RangePlace, RangePush, RangeTarget, RangeWrite, ReceiverArgument, ReceiverForm,
     SelfTake, SliceOf, SpecForm, SpecLimit, Spelled, TypeReceiver, TypedLiteral, Unbuilt,
-    Ungenerated, UnknownForm, Unwrap, UnwrapHelp, UsedBy, ValueKind, VariantFix, VariantLabels,
-    WideKind, Written, copy_help, invisible,
+    Ungenerated, UnknownAttributeHelp, UnknownForm, Unwrap, UnwrapHelp, UsedBy, ValueKind,
+    VariantFix, VariantLabels, WideKind, Written, copy_help, invisible,
 };
 #[cfg(test)]
 pub(crate) use registry::{NAME_STEPS, string_index_names};

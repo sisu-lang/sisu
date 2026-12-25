@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashSet;
 
+use super::attribute::Deprecation;
 use super::expr::{bare_none, none_literal};
 use super::generic::Site;
 use super::interface::{Bound, Slot};
@@ -121,16 +122,20 @@ pub(super) struct AliasInfo {
     state: State,
     /// Whether the alias is on a cycle: `Error` whatever its body gives.
     failed: bool,
+    /// Its `@deprecated` attribute, if valid.
+    #[expect(dead_code, reason = "Task 6 reads this deprecation")]
+    pub(super) deprecated: Option<Deprecation>,
 }
 
 impl AliasInfo {
-    pub(super) fn new(alias: &ast::AliasDecl) -> Self {
+    pub(super) fn new(alias: &ast::AliasDecl, deprecated: Option<Deprecation>) -> Self {
         Self {
             name: alias.name.clone(),
             params: alias.params.iter().map(|p| p.name).collect(),
             ty: alias.ty.clone(),
             state: State::Unresolved,
             failed: false,
+            deprecated,
         }
     }
 }

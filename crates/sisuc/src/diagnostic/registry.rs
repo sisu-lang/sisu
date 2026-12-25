@@ -233,6 +233,10 @@ codes! {
     AttributeForm = "E0176",
     AttributeMisplaced = "E0177",
     AttributeArgument = "E0178",
+    UnknownAttribute = "E0179",
+    AttributeNotAllowed = "E0180",
+    AttributeTwice = "E0181",
+    AttributeConflict = "E0182",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -595,6 +599,39 @@ pub(crate) enum DiagnosticKind {
     AttributeArgument {
         at: Span,
         kind: AttributeArgumentKind,
+    },
+    /// An attribute name `name` at `at` that the table does not define (`UnknownAttribute`).
+    UnknownAttribute {
+        name: String,
+        at: Span,
+        help: UnknownAttributeHelp,
+    },
+    /// The attribute `attr` at `at` placed on `target`, whose declaration name is at `decl`.
+    /// `allowed` is `None` for a class or class member.
+    AttributeNotAllowed {
+        attr: &'static str,
+        target: &'static str,
+        bare_target: &'static str,
+        at: Span,
+        decl: Span,
+        allowed: Option<String>,
+    },
+    /// The attribute `attr` written again at `at` on `decl`; the first is at `first`. `remove`
+    /// deletes the second when both are written the same.
+    AttributeTwice {
+        attr: &'static str,
+        decl: String,
+        at: Span,
+        first: Span,
+        remove: Option<Span>,
+    },
+    /// The conflicting attributes `first_name` (at `first`) and `second_name` (at `at`) on `decl`.
+    AttributeConflict {
+        first_name: &'static str,
+        second_name: &'static str,
+        decl: String,
+        at: Span,
+        first: Span,
     },
     /// The interface `interface`, as written after `any` at `at`, which cannot be `any`. `owner`
     /// is the interface that has the `reason`: `interface` itself, or one it inherits.
@@ -3196,12 +3233,54 @@ pub(crate) enum AttributeFormKind {
     EqualsAfterLabel,
 }
 
+/// Help kind for `UnknownAttribute`.
+pub(crate) enum UnknownAttributeHelp {
+    /// A dotted name, reserved for later use.
+    Dotted,
+    /// A single-segment name close to a known attribute.
+    Similar(&'static str),
+    /// No close match; lists every known attribute from the table.
+    List(String),
+}
+
 /// How an attribute argument does not fit (`AttributeArgument`).
 pub(crate) enum AttributeArgumentKind {
     /// An interpolated string in an attribute argument.
     InterpolatedString,
     /// A non-literal expression in an attribute argument.
     NotLiteral,
+    /// Arguments passed to an attribute that takes none. `at` is `(` through `)`.
+    TakesNoArguments { attr: &'static str },
+    /// An argument without a label. `fix` is true when inserting `only_label: ` is safe.
+    MissingLabel {
+        only_label: Option<&'static str>,
+        fix: bool,
+    },
+    /// A label that the attribute does not accept.
+    UnknownLabel {
+        attr: &'static str,
+        label: String,
+        similar: Option<&'static str>,
+    },
+    /// A required argument omitted from an attribute.
+    MissingReason {
+        attr: &'static str,
+        label: &'static str,
+    },
+    /// A `reason` string that is empty or holds only whitespace.
+    EmptyReason,
+    /// A `reason` string that holds a line break.
+    LineBreakInReason,
+    /// A `reason` string that holds a control character other than a line break.
+    ControlCharInReason,
+    /// An argument label written twice on the same attribute.
+    LabelTwice { label: &'static str, first: Span },
+    /// An argument value whose kind does not match the parameter's kind.
+    WrongKind {
+        label: &'static str,
+        expected: &'static str,
+        found: &'static str,
+    },
 }
 
 /// Why an `extend` block cannot extend.
@@ -4908,7 +4987,144 @@ impl From<DiagnosticKind> for Diagnostic {
                             "an attribute argument is a string, an integer, `true` or `false`",
                         )
                 }
+                AttributeArgumentKind::TakesNoArguments { attr } => Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`@{attr}` takes no arguments"),
+                )
+                .with_label("takes no arguments")
+                .with_fix(safe_fix("remove the arguments", at, "")),
+                AttributeArgumentKind::MissingLabel { only_label, fix } => {
+                    let mut d = Diagnostic::coded(code, at, "argument without a label")
+                        .with_label("no label");
+                    if let Some(label) = only_label {
+                        d = d.with_help(format!(
+                            "each argument has a label; this one is `{label}`"
+                        ));
+                        if fix {
+                            d = d.with_fix(safe_fix(
+                                &format!("add the label `{label}:`"),
+                                Span::new(at.start(), at.start()),
+                                &format!("{label}: "),
+                            ));
+                        }
+                    }
+                    d
+                }
+                AttributeArgumentKind::UnknownLabel {
+                    attr,
+                    label,
+                    similar,
+                } => {
+                    let mut d = Diagnostic::coded(
+                        code,
+                        at,
+                        format!("`@{attr}` has no argument `{label}`"),
+                    )
+                    .with_label("unknown label");
+                    if let Some(similar) = similar {
+                        d = d.with_help(format!(
+                            "an argument with a similar name exists: `{similar}`"
+                        ));
+                    }
+                    d
+                }
+                AttributeArgumentKind::MissingReason { attr, label } => {
+                    let help = if label == "reason" {
+                        "give a reason that says what to use instead".to_string()
+                    } else {
+                        format!("give `{label}`")
+                    };
+                    Diagnostic::coded(code, at, format!("`@{attr}` needs `{label}`"))
+                        .with_label(format!("no `{label}`"))
+                        .with_help(help)
+                }
+                AttributeArgumentKind::EmptyReason => {
+                    Diagnostic::coded(code, at, "the reason is empty")
+                        .with_label("empty")
+                        .with_help("give a reason that says what to use instead")
+                }
+                AttributeArgumentKind::LineBreakInReason => {
+                    Diagnostic::coded(code, at, "the reason is more than one line")
+                        .with_label("holds a line break")
+                        .with_help("keep it to one line; it is printed in a one-line warning")
+                }
+                AttributeArgumentKind::ControlCharInReason => {
+                    Diagnostic::coded(code, at, "the reason holds a control character")
+                        .with_label("control character")
+                        .with_help("write only printable text; the reason is printed to the terminal")
+                }
+                AttributeArgumentKind::LabelTwice { label, first } => {
+                    Diagnostic::coded(code, at, format!("`{label}` given twice"))
+                        .with_label("given again here")
+                        .with_secondary(first, "first here")
+                        .with_help(format!("remove one of the `{label}` arguments"))
+                }
+                AttributeArgumentKind::WrongKind {
+                    label,
+                    expected,
+                    found,
+                } => Diagnostic::coded(code, at, format!("`{label}` takes {expected}"))
+                    .with_label(found),
             },
+            DiagnosticKind::UnknownAttribute { name, at, help } => {
+                let help = match help {
+                    UnknownAttributeHelp::Dotted => "names with a dot are kept for later".to_string(),
+                    UnknownAttributeHelp::Similar(similar) => {
+                        format!("an attribute with a similar name exists: `@{similar}`")
+                    }
+                    UnknownAttributeHelp::List(list) => format!("the attributes are {list}"),
+                };
+                Diagnostic::coded(code, at, format!("cannot find attribute `@{name}`"))
+                    .with_label("no attribute has this name")
+                    .with_help(help)
+            }
+            DiagnosticKind::AttributeNotAllowed {
+                attr,
+                target,
+                bare_target,
+                at,
+                decl,
+                allowed,
+            } => {
+                let help = match allowed {
+                    Some(allowed) => format!("`@{attr}` goes on {allowed}"),
+                    None => "a class and its members take no attribute; use a struct".to_string(),
+                };
+                Diagnostic::coded(code, at, format!("`@{attr}` cannot go on {target}"))
+                    .with_label(format!("on {target}"))
+                    .with_secondary(decl, format!("this {bare_target}"))
+                    .with_help(help)
+            }
+            DiagnosticKind::AttributeTwice {
+                attr,
+                decl,
+                at,
+                first,
+                remove,
+            } => {
+                let d = Diagnostic::coded(code, at, format!("`@{attr}` is already on `{decl}`"))
+                    .with_label("written again here")
+                    .with_secondary(first, "first here");
+                match remove {
+                    Some(span) => d.with_fix(safe_fix("remove the duplicate attribute", span, "")),
+                    None => d.with_help("remove one of the attributes"),
+                }
+            }
+            DiagnosticKind::AttributeConflict {
+                first_name,
+                second_name,
+                decl,
+                at,
+                first,
+            } => Diagnostic::coded(
+                code,
+                at,
+                format!("`@{first_name}` and `@{second_name}` cannot both be on `{decl}`"),
+            )
+            .with_label(format!("conflicts with `@{first_name}`"))
+            .with_secondary(first, format!("`@{first_name}` is here"))
+            .with_help("keep one of them"),
             DiagnosticKind::CannotBeAny {
                 interface,
                 owner,

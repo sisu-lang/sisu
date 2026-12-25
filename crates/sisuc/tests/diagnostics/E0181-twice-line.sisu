@@ -1,0 +1,7 @@
+// GIVEN `@inline` twice on separate lines above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0181 at the second `@inline` with a safe fix that deletes line 5
+@inline
+@inline
+fn _f() {}
+fn main() {}

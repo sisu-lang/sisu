@@ -10,5 +10,13 @@ help: put a line break after the attribute
 4 | struct _S { @x
   |               +
 
-sisu: 1 error
-sisu: for more on a code, run `sisu explain <code>`: E0176
+error[E0179]: cannot find attribute `@x`
+ --> E0176-same-line-field.sisu:4:14
+  |
+4 | struct _S { @x a: i64 }
+  |              ^ no attribute has this name
+  |
+  = help: the attributes are inline, noinline and deprecated
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0176, E0179

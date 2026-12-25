@@ -1,0 +1,8 @@
+// GIVEN `@deprecated(reason: "x")` on a variant
+// WHEN `sisu check` runs on it
+// THEN it reports E0180 at `@deprecated` naming a variant
+enum _E {
+    @deprecated(reason: "x")
+    A
+}
+fn main() {}

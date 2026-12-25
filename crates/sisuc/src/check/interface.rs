@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::attribute::{Deprecation, Target};
 use super::extend::holder_of;
 use super::infer::{Nominal, nominal};
 use super::names::{self, ItemId, Position, Resolved};
@@ -134,6 +135,9 @@ pub(super) struct InterfaceInfo {
     pub(super) bounds: Vec<Bounds>,
     /// The first associated type of each name, in declaration order.
     pub(super) assoc: Vec<AssocInfo>,
+    /// Its `@deprecated` attribute, if valid.
+    #[expect(dead_code, reason = "Task 6 reads this deprecation")]
+    pub(super) deprecated: Option<Deprecation>,
 }
 
 /// Scratch state for Pass 1b (`Checker::interface_signatures`), dropped once interfaces resolve.
@@ -262,6 +266,9 @@ pub(super) struct RequirementInfo {
     pub(super) ret: Option<Type>,
     /// Where the return type is written, if it is.
     pub(super) ret_at: Option<Span>,
+    /// Its `@deprecated` attribute, if valid.
+    #[expect(dead_code, reason = "Task 6 reads this deprecation")]
+    pub(super) deprecated: Option<Deprecation>,
 }
 
 /// A bound `T: I<A, ...>`, a conformance or an inheritance: the interface and its arguments,
@@ -491,6 +498,7 @@ impl Checker<'_> {
         let mut named = FxHashMap::default();
         let mut declared = Vec::new();
         for assoc in &interface.assoc {
+            self.attributes(&assoc.attrs, Target::AssocType, &assoc.name);
             let owner = Some(interface.name.name.as_str());
             if self.first_definition(&mut named, Kind::Type, owner, &assoc.name) {
                 declared.push(assoc);
@@ -765,6 +773,7 @@ impl Checker<'_> {
         }
         let scope = self.body.type_params.len();
         for requirement in &interface.methods {
+            let facts = self.attributes(&requirement.attrs, Target::Requirement, &requirement.name);
             let owner = interface.name.name.as_str();
             let first_of_name = self.first_definition(
                 &mut first,
@@ -826,6 +835,7 @@ impl Checker<'_> {
                     params_at: requirement.params.iter().map(|p| p.ty.span).collect(),
                     ret,
                     ret_at: requirement.ret.as_ref().map(|ret| ret.span),
+                    deprecated: facts.deprecated,
                 });
             }
             for param in &requirement.type_params {

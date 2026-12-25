@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
+use super::attribute::Deprecation;
 use super::names::ConstantId;
 use super::unused_names::{Owner, Used};
 use super::{Body, Checked, Checker, Declared, Expectation, Origin, Poisoned, type_of};
@@ -147,15 +148,19 @@ pub(super) struct ConstInfo {
     pub(super) ty: Option<Type>,
     /// `None` until folded, and for good once folding fails.
     value: Option<Constant>,
+    /// Its `@deprecated` attribute, if valid.
+    #[expect(dead_code, reason = "Task 6 reads this deprecation")]
+    pub(super) deprecated: Option<Deprecation>,
 }
 
 impl ConstInfo {
     /// The constant named at `span`, not yet folded.
-    pub(super) fn new(span: Span) -> Self {
+    pub(super) fn new(span: Span, deprecated: Option<Deprecation>) -> Self {
         Self {
             span,
             ty: None,
             value: None,
+            deprecated,
         }
     }
 }

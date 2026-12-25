@@ -1,0 +1,7 @@
+// GIVEN `@deprecated(reason: "x")` on an `extend` block
+// WHEN `sisu check` runs on it
+// THEN it reports E0180 at `@deprecated` naming an `extend` block
+struct _S {}
+@deprecated(reason: "x")
+extend _S {}
+fn main() {}

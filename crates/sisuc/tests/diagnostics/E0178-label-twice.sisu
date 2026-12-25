@@ -1,0 +1,6 @@
+// GIVEN `@deprecated(reason: "a", reason: "b")` above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at the second `reason: "b"` with no fix
+@deprecated(reason: "a", reason: "b")
+fn _f() {}
+fn main() {}

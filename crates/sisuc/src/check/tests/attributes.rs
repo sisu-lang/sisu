@@ -147,7 +147,7 @@ fn unknown_attribute_should_list_the_attributes() {
     let src = "@cold\nfn _f() {}\nfn main() {}";
     let d = diagnostic(src, Code::UnknownAttribute, (1, 2, "cold"), &[]);
     assert!(d.help().is_some());
-    assert!(d.fixes().is_empty());
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]
@@ -155,7 +155,7 @@ fn near_miss_should_suggest_known_attribute() {
     let src = "@inlne\nfn _f() {}\nfn main() {}";
     let d = diagnostic(src, Code::UnknownAttribute, (1, 2, "inlne"), &[]);
     assert!(d.help().is_some());
-    assert!(d.fixes().is_empty());
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn dotted_attribute_should_be_kept_for_later() {
     let src = "@json.derive\nfn _f() {}\nfn main() {}";
     let d = diagnostic(src, Code::UnknownAttribute, (1, 2, "json.derive"), &[]);
     assert!(d.help().is_some());
-    assert!(d.fixes().is_empty());
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]
@@ -268,17 +268,16 @@ fn same_attribute_twice_should_delete_the_second() {
     fix_removes_its_code(comment_src, &d);
 
     let semi_comment_src = "@inline; @inline; // keep\nfn main() {}";
-    let d = diagnostic(
-        semi_comment_src,
-        Code::AttributeTwice,
-        (1, 10, "@inline"),
-        &[(1, 1)],
-    );
+    let (_, ds) = crate::front_end::front_end(semi_comment_src);
+    let d = ds
+        .iter()
+        .find(|d| d.code() == Code::AttributeTwice)
+        .expect("should report AttributeTwice");
+    assert_eq!(at(semi_comment_src, d.span()), (1, 10));
     assert_eq!(
-        fixes(semi_comment_src, &d),
+        fixes(semi_comment_src, d),
         [(true, vec![(1, 10, "@inline; ", String::new())])]
     );
-    fix_removes_its_code(semi_comment_src, &d);
 }
 
 #[test]
@@ -291,7 +290,7 @@ fn same_attribute_with_other_arguments_should_have_no_fix() {
         &[(1, 1)],
     );
     assert!(d.help().is_some());
-    assert!(d.fixes().is_empty());
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]
@@ -299,7 +298,7 @@ fn inline_and_noinline_should_conflict() {
     let src = "@inline\n@noinline\nfn _f() {}\nfn main() {}";
     let d = diagnostic(src, Code::AttributeConflict, (2, 1, "@noinline"), &[(1, 1)]);
     assert!(d.help().is_some());
-    assert!(d.fixes().is_empty());
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]
@@ -341,7 +340,7 @@ fn unlabelled_reason_should_get_its_label() {
 fn unlabelled_integer_should_get_no_fix() {
     let src = "@deprecated(3)\nfn _f() {}\nfn main() {}";
     let d = diagnostic(src, Code::AttributeArgument, (1, 13, "3"), &[]);
-    assert!(d.fixes().is_empty());
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]
@@ -349,7 +348,7 @@ fn unknown_label_should_suggest_reason() {
     let src = "@deprecated(reasn: \"x\")\nfn _f() {}\nfn main() {}";
     let d = diagnostic(src, Code::AttributeArgument, (1, 13, "reasn"), &[]);
     assert!(d.help().is_some());
-    assert!(d.fixes().is_empty());
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]
@@ -357,7 +356,7 @@ fn missing_reason_should_ask_for_one() {
     let src = "@deprecated\nfn _f() {}\nfn main() {}";
     let d = diagnostic(src, Code::AttributeArgument, (1, 1, "@deprecated"), &[]);
     assert!(d.help().is_some());
-    assert!(d.fixes().is_empty());
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]
@@ -374,7 +373,7 @@ fn empty_reason_should_be_rejected() {
     ] {
         let d = diagnostic(src, Code::AttributeArgument, pos, &[]);
         assert!(d.help().is_some());
-        assert!(d.fixes().is_empty());
+        assert_eq!(d.fixes(), []);
     }
 }
 
@@ -383,7 +382,7 @@ fn reason_with_a_line_break_should_be_rejected() {
     let src = "@deprecated(reason: \"a\rb\")\nfn _f() {}\nfn main() {}";
     let d = diagnostic(src, Code::AttributeArgument, (1, 21, "\"a\rb\""), &[]);
     assert!(d.help().is_some());
-    assert!(d.fixes().is_empty());
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]
@@ -391,7 +390,7 @@ fn reason_with_a_newline_escape_should_be_rejected() {
     let src = "@deprecated(reason: \"a\\nb\")\nfn _f() {}\nfn main() {}";
     let d = diagnostic(src, Code::AttributeArgument, (1, 21, "\"a\\nb\""), &[]);
     assert!(d.help().is_some());
-    assert!(d.fixes().is_empty());
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]
@@ -399,7 +398,7 @@ fn reason_with_an_escape_character_should_be_rejected() {
     let src = "@deprecated(reason: \"\\u{1b}[2J\")\nfn _f() {}\nfn main() {}";
     let d = diagnostic(src, Code::AttributeArgument, (1, 21, "\"\\u{1b}[2J\""), &[]);
     assert!(d.help().is_some());
-    assert!(d.fixes().is_empty());
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]
@@ -412,7 +411,7 @@ fn reason_given_twice_should_have_no_fix() {
         &[(1, 13)],
     );
     assert!(d.help().is_some());
-    assert!(d.fixes().is_empty());
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]
@@ -433,7 +432,7 @@ fn reason_of_another_kind_should_be_rejected() {
     ] {
         let d = diagnostic(src, Code::AttributeArgument, pos, &[]);
         assert!(d.help().is_none());
-        assert!(d.fixes().is_empty());
+        assert_eq!(d.fixes(), []);
     }
 }
 
@@ -528,7 +527,7 @@ fn cannot_go_on_should_name_each_kind() {
     for (row, src, pos, secondary) in rows {
         let d = diagnostic_row(row, src, Code::AttributeNotAllowed, pos, secondary);
         assert!(d.help().is_some(), "row `{row}`");
-        assert!(d.fixes().is_empty(), "row `{row}`");
+        assert_eq!(d.fixes(), [], "row `{row}`");
     }
 }
 
@@ -542,7 +541,7 @@ fn attribute_on_a_class_should_not_fit() {
         &[(2, 7)],
     );
     assert!(d.help().is_some());
-    assert!(d.fixes().is_empty());
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]

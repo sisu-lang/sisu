@@ -1,0 +1,10 @@
+error[E0179]: cannot find attribute `@json.derive`
+ --> E0179-dotted.sisu:4:2
+  |
+4 | @json.derive
+  |  ^^^^^^^^^^^ no attribute has this name
+  |
+  = help: names with a dot are kept for later
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0179

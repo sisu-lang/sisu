@@ -3,6 +3,7 @@
 
 use rustc_hash::FxHashMap;
 
+use super::attribute::Target;
 use super::generic::named_params;
 use super::interface::{Bound, Bounds};
 use super::reports::Reported;
@@ -121,7 +122,13 @@ impl<'a> Checker<'_> {
                 }
             }
             let signature = format!("{name}.{}", method.name.name);
-            self.signature(method, signature, &extend.type_params, bounds.clone());
+            self.signature(
+                method,
+                signature,
+                &extend.type_params,
+                bounds.clone(),
+                Target::Method,
+            );
             if usable.is_some() {
                 self.signatures[func.0].extension = Some(at);
             }

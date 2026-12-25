@@ -86,6 +86,9 @@ const EXCLUDED: &[(&str, &str)] = &[
     ("ast::AttrValue::Int", "lands in Task 7"),
     ("ast::AttrValue::Bool", "lands in Task 7"),
     ("ast::AttrValue::Word", "lands in Task 7"),
+    ("tir::Inlining::Default", "lands in Task 7"),
+    ("tir::Inlining::Always", "lands in Task 7"),
+    ("tir::Inlining::Never", "lands in Task 7"),
     (
         "ast::Part.bad_spec = true",
         "only a format spec with an error sets it",

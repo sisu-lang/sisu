@@ -1,0 +1,10 @@
+error[E0178]: the reason is more than one line
+ --> E0178-line-break-reason.sisu:4:21
+  |
+4 | @deprecated(reason: "a\nb")
+  |                     ^^^^^^ holds a line break
+  |
+  = help: keep it to one line; it is printed in a one-line warning
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

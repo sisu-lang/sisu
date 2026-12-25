@@ -1,0 +1,7 @@
+// GIVEN `@deprecated` twice with different reasons above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0181 at the second with plain help and no fix
+@deprecated(reason: "a")
+@deprecated(reason: "b")
+fn _f() {}
+fn main() {}

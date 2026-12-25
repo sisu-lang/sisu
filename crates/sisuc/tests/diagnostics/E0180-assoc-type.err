@@ -1,0 +1,12 @@
+error[E0180]: `@deprecated` cannot go on an associated type
+ --> E0180-assoc-type.sisu:5:5
+  |
+5 |     @deprecated(reason: "x")
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^ on an associated type
+6 |     type Item
+  |          ---- this associated type
+  |
+  = help: `@deprecated` goes on a function, a method, a struct, an enum, a constant, an interface, a method requirement or a type alias
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0180

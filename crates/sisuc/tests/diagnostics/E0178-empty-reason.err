@@ -1,0 +1,10 @@
+error[E0178]: the reason is empty
+ --> E0178-empty-reason.sisu:4:21
+  |
+4 | @deprecated(reason: "")
+  |                     ^^ empty
+  |
+  = help: give a reason that says what to use instead
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

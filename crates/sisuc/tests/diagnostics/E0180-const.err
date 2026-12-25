@@ -1,0 +1,12 @@
+error[E0180]: `@inline` cannot go on a constant
+ --> E0180-const.sisu:4:1
+  |
+4 | @inline
+  | ^^^^^^^ on a constant
+5 | const _A = 1
+  |       -- this constant
+  |
+  = help: `@inline` goes on a function or a method with a body
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0180
