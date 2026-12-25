@@ -4796,3 +4796,146 @@ fn mut_box_opt_param_plain_associated_type_should_report_mut_type() {
         &[(Code::MutArgumentType, (24, 19))],
     );
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers all six speculative E0170 binding rollback cases"
+)]
+fn failed_optional_mut_arg_should_not_leak_speculative_bindings() {
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "early_bound_later_mut_arg",
+            concat!(
+                "interface I { fn i(self) -> i64 }\n",
+                "interface K<U> { fn k(self) -> i64 }\n",
+                "struct A {}\n",
+                "struct B {}\n",
+                "struct C {}\n",
+                "extend A: I { fn i(self) -> i64 { 1 } }\n",
+                "extend C: K<B> { fn k(self) -> i64 { 2 } }\n",
+                "fn f<A1: I, B1, C1: K<B1>>(mut a: A1, mut b: B1?, mut c: C1) {\n",
+                "    a = a\n",
+                "    b = None\n",
+                "    c = c\n",
+                "    print(a.i() + c.k())\n",
+                "}\n",
+                "fn main() {\n",
+                "    let mut a = A()\n",
+                "    let mut b = B()\n",
+                "    let mut c = C()\n",
+                "    f(mut a, mut b, mut c)\n",
+                "}\n",
+            ),
+            &[(Code::MutArgumentType, (18, 18))],
+        ),
+        (
+            "compound_optional_early_bound_later_mut_arg",
+            concat!(
+                "interface I { fn i(self) -> i64 }\n",
+                "interface K<U> { fn k(self) -> i64 }\n",
+                "struct A {}\n",
+                "struct B {}\n",
+                "struct C {}\n",
+                "struct Pair<X, Y> { x: X; y: Y }\n",
+                "extend A: I { fn i(self) -> i64 { 1 } }\n",
+                "extend C: K<B> { fn k(self) -> i64 { 2 } }\n",
+                "fn f<A1: I, B1, C1: K<B1>>(mut a: A1, mut b: Pair<A1, B1>?, mut c: C1) {\n",
+                "    a = a\n",
+                "    b = None\n",
+                "    c = c\n",
+                "    print(a.i() + c.k())\n",
+                "}\n",
+                "fn main() {\n",
+                "    let mut a = A()\n",
+                "    let mut b = Pair(x: A(), y: B())\n",
+                "    let mut c = C()\n",
+                "    f(mut a, mut b, mut c)\n",
+                "}\n",
+            ),
+            &[(Code::MutArgumentType, (19, 18))],
+        ),
+        (
+            "later_non_mut_arg_sharing_param",
+            concat!(
+                "fn f<T>(mut n: T?, x: T) {\n",
+                "    n = None\n",
+                "    print(x)\n",
+                "}\n",
+                "fn main() {\n",
+                "    let mut n = 1\n",
+                "    f(mut n, \"hi\")\n",
+                "}\n",
+            ),
+            &[(Code::MutArgumentType, (7, 11))],
+        ),
+        (
+            "later_mut_arg_sharing_param",
+            concat!(
+                "fn f<T>(mut a: T?, mut b: T) {\n",
+                "    a = None\n",
+                "    b = b\n",
+                "}\n",
+                "fn main() {\n",
+                "    let mut a = 1\n",
+                "    let mut b = \"hi\"\n",
+                "    f(mut a, mut b)\n",
+                "}\n",
+            ),
+            &[(Code::MutArgumentType, (8, 11))],
+        ),
+        (
+            "compound_keeps_earlier_param_rolls_back_fresh_param",
+            concat!(
+                "struct A {}\n",
+                "struct B {}\n",
+                "struct C {}\n",
+                "struct D {}\n",
+                "struct Pair<X, Y> { x: X; y: Y }\n",
+                "fn f<A1, B1>(mut a: A1, mut b: Pair<A1, B1>?, x: A1, y: B1) {\n",
+                "    a = a\n",
+                "    b = None\n",
+                "    let _ = x\n",
+                "    let _ = y\n",
+                "}\n",
+                "fn main() {\n",
+                "    let mut a = A()\n",
+                "    let mut b = Pair(x: A(), y: B())\n",
+                "    f(mut a, mut b, C(), D())\n",
+                "}\n",
+            ),
+            &[
+                (Code::MutArgumentType, (15, 18)),
+                (Code::Mismatch, (15, 21)),
+            ],
+        ),
+        (
+            "later_mut_assoc_arg_mismatch",
+            concat!(
+                "interface I { fn i(self) -> i64 }\n",
+                "interface P { type Item }\n",
+                "struct A {}\n",
+                "struct B {}\n",
+                "extend A: I { fn i(self) -> i64 { 1 } }\n",
+                "extend B: P { type Item = i64 }\n",
+                "fn f<A1: I, B1: P>(mut a: A1, mut b: B1?, mut x: B1.Item) {\n",
+                "    a = a\n",
+                "    b = None\n",
+                "    x = x\n",
+                "    print(a.i())\n",
+                "}\n",
+                "fn main() {\n",
+                "    let mut a = A()\n",
+                "    let mut b = B()\n",
+                "    let mut x = \"bad\"\n",
+                "    f(mut a, mut b, mut x)\n",
+                "}\n",
+            ),
+            &[(Code::MutArgumentType, (17, 18))],
+        ),
+    ];
+
+    for &(row, src, expected) in rows {
+        codes_row(row, src, expected);
+    }
+}
