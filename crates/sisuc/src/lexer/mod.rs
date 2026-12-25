@@ -4226,12 +4226,15 @@ mod tests {
             ),
             // A dotted attribute name ends an attribute for `;`, and a keyword after `.` does not
             // set `self_ending`.
-            ("@json.derive; fn f() {}", vec![Sep]),
+            ("fn a() {}\n@json.derive; fn f() {}", vec![Sep]),
             ("const A = 1\n@a.fn 1; fn b() {}", vec![Sep]),
             // A nested `)` inside attribute arguments does not close the attribute early.
-            ("@a(f()); fn b() {}", vec![Sep]),
+            ("fn a() {}\n@a(f()); fn b() {}", vec![Sep]),
             // A line break inside attribute arguments keeps the attribute state open.
-            ("@deprecated(\n    reason: \"x\"\n); fn f() {}", vec![Sep]),
+            (
+                "fn a() {}\n@deprecated(\n    reason: \"x\"\n); fn f() {}",
+                vec![Sep],
+            ),
         ] {
             let lexed = lex(src).expect("the lexer recovers");
             let judged: Vec<Judged> = (src.match_indices(';').map(|(i, _)| i))
@@ -4448,8 +4451,63 @@ mod tests {
     /// cut, while one inside the arguments keeps the state open.
     #[test]
     fn unclosed_interpolation_should_keep_attribute_state_consistent() {
-        assert_eq!(found("\"{ @x(\n"), [(Code::LiteralNotClosed, 1, 1)]);
-        assert_eq!(found("@x(\"a {b\n)"), [(Code::LiteralNotClosed, 1, 4)]);
+        let cut_outer = "fn a() {}\n(\"{ @x(\n); fn b() {}";
+        let outer_semi = cut_outer.find(';').expect("should contain `;`");
+        let outer = lex(cut_outer).expect("the lexer recovers");
+        assert_eq!(found(cut_outer), [(Code::LiteralNotClosed, 2, 2)]);
+        assert_eq!(
+            outer
+                .warnings
+                .iter()
+                .map(|d| at(cut_outer, d))
+                .collect::<Vec<_>>(),
+            [(Code::RedundantSemicolon, 3, 2)]
+        );
+        assert!(
+            outer
+                .tokens
+                .iter()
+                .all(|t| t.span != Span::new(outer_semi, outer_semi + 1))
+        );
+
+        let cut_inner = "fn a() {}\n@x(\"a {b\n); fn b() {}";
+        let inner_semi = cut_inner.find(';').expect("should contain `;`");
+        let inner = lex(cut_inner).expect("the lexer recovers");
+        assert_eq!(found(cut_inner), [(Code::LiteralNotClosed, 2, 4)]);
+        assert_eq!(inner.warnings, Vec::new());
+        assert!(inner.tokens.iter().any(
+            |t| t.span == Span::new(inner_semi, inner_semi + 1) && t.kind == TokenKind::Newline
+        ));
+    }
+
+    /// When `track_closer` pops an unclosed attribute's `(` on an outer `}`, the lexer leaves
+    /// `Attr::Args`. A later `@inline;` then separates, and a later `(1);` stays redundant.
+    #[test]
+    fn recovered_attribute_paren_should_leave_attr_args() {
+        let attr_after = "struct S {\n    @x(\"unclosed\n}\n@inline; fn b() {}\nfn main() {}";
+        let attr_semi = attr_after.find(';').expect("should contain `;`");
+        let after = lex(attr_after).expect("the lexer recovers");
+        assert_eq!(found(attr_after), [(Code::LiteralNotClosed, 2, 8)]);
+        assert_eq!(after.warnings, Vec::new());
+        assert!(
+            after
+                .tokens
+                .iter()
+                .any(|t| t.span == Span::new(attr_semi, attr_semi + 1)
+                    && t.kind == TokenKind::Newline)
+        );
+
+        let group_after = "struct S {\n    @x(\"unclosed\n}\n(1); fn b() {}\nfn main() {}";
+        let group = lex(group_after).expect("the lexer recovers");
+        assert_eq!(found(group_after), [(Code::LiteralNotClosed, 2, 8)]);
+        assert_eq!(
+            group
+                .warnings
+                .iter()
+                .map(|d| at(group_after, d))
+                .collect::<Vec<_>>(),
+            [(Code::RedundantSemicolon, 4, 4)]
+        );
     }
 
     /// `--emit tokens` prints the new tokens by name.
