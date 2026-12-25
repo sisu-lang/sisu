@@ -769,7 +769,10 @@ fn inline_should_reach_the_tir() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "one table covers all 21 S30 rows")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers all 22 deprecated-use rows"
+)]
 fn each_use_should_warn_once() {
     let rows = [
         (
@@ -877,6 +880,11 @@ fn each_use_should_warn_once() {
             "@deprecated(reason: \"r\")\ntype Old = i64\nconst _C: Old = 1\nfn main() {}",
             vec![(Code::Deprecated, (3, 11))],
         ),
+        (
+            "type alias of f64 constant",
+            "@deprecated(reason: \"use f64\")\ntype F = f64\nfn main() { print(F.pi) }",
+            vec![(Code::Deprecated, (3, 19))],
+        ),
     ];
     for (row, src, want) in rows {
         codes_row(row, src, &want);
@@ -909,13 +917,17 @@ fn uses_should_warn_the_exact_count() {
         ),
         (
             "written type argument of a method call",
-            "struct S { fn pick<T>(self, x: T) -> T { x } }\n@deprecated(reason: \"r\")\nstruct Old {}\nfn main() { let _x = S().pick<Old>(Old()) }",
-            vec![(Code::Deprecated, (4, 31)), (Code::Deprecated, (4, 36))],
+            "interface A { fn pick<T>(self, x: T) -> T }\ninterface B { fn pick<T>(self, x: T) -> i64 }\nstruct S: A { fn pick<T>(self, x: T) -> T { x } }\nextend S: B { fn pick<T>(self, x: T) -> i64 { 0 } }\n@deprecated(reason: \"r\")\nstruct Old {}\nfn main() { let _x: Old = S().pick<Old>(Old()) }",
+            vec![
+                (Code::Deprecated, (7, 21)),
+                (Code::Deprecated, (7, 36)),
+                (Code::Deprecated, (7, 41)),
+            ],
         ),
         (
             "deprecated constant in a failed generic call waiting argument",
-            "@deprecated(reason: \"r\")\nconst OLD: i64 = 1\nfn take<T>(_a: T, _b: T) {}\nfn main() { take(1, match OLD { 1 => \"a\"; _ => \"b\" }) }",
-            vec![(Code::Mismatch, (4, 13)), (Code::Deprecated, (4, 27))],
+            "@deprecated(reason: \"r\")\nconst OLD: i64 = 1\nfn take<T>(_a: T, _b: T) {}\nfn main() { take(1, match OLD { 1 => 1 + \"a\"; _ => 2 }) }",
+            vec![(Code::Deprecated, (4, 27)), (Code::Mismatch, (4, 38))],
         ),
     ];
     for (row, src, want) in rows {
@@ -991,10 +1003,29 @@ fn unwritten_uses_should_not_warn() {
             "@deprecated(reason: \"r\")\nstruct _Old { a: i64 }\n@deprecated(reason: \"r\")\ninterface OldI {}\nextend _Old: OldI {}\nfn main() {}",
             vec![(Code::Deprecated, (5, 14))],
         ),
+        (
+            "cyclic deprecated constant",
+            "@deprecated(reason: \"r\")\nconst C: i64 = C\n@deprecated(reason: \"r\")\nfn old() {}\nfn main() { old() }",
+            vec![(Code::ConstantOrder, (2, 16)), (Code::Deprecated, (5, 13))],
+        ),
+        (
+            "cyclic deprecated type alias",
+            "@deprecated(reason: \"r\")\ntype Loop = Loop\n@deprecated(reason: \"r\")\nfn old() {}\nfn main() { old() }",
+            vec![(Code::AliasCycle, (2, 6)), (Code::Deprecated, (5, 13))],
+        ),
     ];
     for (row, src, want) in rows {
         codes_row(row, src, &want);
     }
+}
+
+#[test]
+fn deprecated_sibling_method_inside_deprecated_struct_should_warn() {
+    let src = "@deprecated(reason: \"r\")\nstruct Old {\n    a: i64\n    @deprecated(reason: \"r2\")\n    fn helper(self) -> i64 { self.a }\n    fn m(self) -> i64 { self.helper() }\n}\nfn main() { print(Old(a: 1).m()) }";
+    codes(
+        src,
+        &[(Code::Deprecated, (6, 30)), (Code::Deprecated, (8, 19))],
+    );
 }
 
 #[test]
