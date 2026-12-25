@@ -910,11 +910,13 @@ impl Checker<'_> {
         Ok(self.mut_slot(arg, place, parts))
     }
 
-    /// `mut_arg` for a generic call: the place's type binds the parameters that the parameter's
-    /// type `pattern` names, before any other argument does. Whether the place has exactly the
-    /// parameter's type once inference is done is `Checker::mut_final`'s to say, as the
-    /// unification accepts a payload where the parameter is an optional, and leaves an
-    /// associated type to its conformance.
+    /// `mut_arg` for a generic call: the place's type binds the parameters in `pattern` before
+    /// other arguments do. `Checker::mut_final` checks the exact type after inference, because
+    /// open inference variables and associated types can settle later.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps place check, open-assoc fallback, and E0170 reporting together"
+    )]
     pub(super) fn infer_mut_arg(
         &mut self,
         call: &mut super::generic::Inference<'_>,
@@ -1013,6 +1015,13 @@ impl Checker<'_> {
                 call.bindings.fresh.truncate(saved_fresh);
                 call.bindings.kept = saved_kept;
                 self.table.rollback(snapshot);
+            }
+            if let TypeKind::Optional(inner) = pattern.kind()
+                && !matches!(inner.kind(), TypeKind::Optional(_))
+                && let resolved = self.table.default_open(have)
+                && !resolved.holds_infer()
+            {
+                let _ = call.bindings.unify(inner, resolved);
             }
             let want = self.printed(&call.bindings, pattern);
             if let Some(reported) =

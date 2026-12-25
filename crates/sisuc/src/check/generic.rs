@@ -921,9 +921,9 @@ impl Bindings {
         }
     }
 
-    /// Binds the parameters `pattern` names, the callee's, so that it is `value`, every
-    /// parameter of which is the caller's and a fixed type. A `T?` binds `T` to a value that is
-    /// not optional, which the call then wraps. `false`, binding nothing, when they cannot.
+    /// Binds the type parameters in `pattern` by exact structural match against `value`.
+    /// Optional layers must match with no implicit wrapping. Returns `false` and binds nothing on
+    /// mismatch.
     pub(super) fn unify(&mut self, pattern: Type, value: Type) -> bool {
         self.fresh.clear();
         self.walked.clear();
@@ -968,7 +968,7 @@ impl Bindings {
         if memo && let Some(met) = self.walked.get(&(pattern, value)) {
             return met;
         }
-        let met = self.bind_kinds(kind, value);
+        let met = crate::conformance::ensure_stack(|| self.bind_kinds(kind, value));
         if memo {
             self.walked.put((pattern, value), met);
         }
@@ -990,10 +990,6 @@ impl Bindings {
             }
             (TypeKind::Array(p), TypeKind::Array(v))
             | (TypeKind::Optional(p), TypeKind::Optional(v)) => self.bind(p, v),
-            // A value converts through one `?` only.
-            (TypeKind::Optional(p), _) if !matches!(p.kind(), TypeKind::Optional(_)) => {
-                self.bind(p, value)
-            }
             (TypeKind::Class(a, p), TypeKind::Class(b, v)) if a == b => self.bind_all(p, v),
             (TypeKind::Struct(a, p), TypeKind::Struct(b, v)) if a == b => self.bind_all(p, v),
             (TypeKind::Enum(a, p), TypeKind::Enum(b, v)) if a == b => self.bind_all(p, v),
