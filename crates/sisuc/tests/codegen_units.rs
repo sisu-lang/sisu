@@ -1042,6 +1042,7 @@ fn unit_array_should_allocate_no_payload() {
     }
 }
 
+// r[verify attributes.inline.hint@642d]
 /// GIVEN a `main` and an `@inline` `second` larger than `SMALL` that `--codegen-units 2` puts in
 /// different units
 /// WHEN the program is built with `--codegen-units 2 --emit ir` at `-O0` and `-O2`

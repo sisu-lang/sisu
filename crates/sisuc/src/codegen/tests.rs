@@ -9227,6 +9227,7 @@ fn has_enum_attr(function: FunctionValue<'_>, name: &str) -> bool {
         .is_some()
 }
 
+// r[verify attributes.inline.generic@994f]
 #[test]
 fn inline_attribute_should_reach_each_definition() {
     let rows = [
@@ -9283,6 +9284,7 @@ fn inline_attribute_should_reach_each_definition() {
     }
 }
 
+// r[verify attributes.inline.hint@642d]
 #[test]
 fn inline_call_should_be_gone_at_o0() {
     let context = Context::create();
@@ -9296,6 +9298,7 @@ fn inline_call_should_be_gone_at_o0() {
     );
 }
 
+// r[verify attributes.inline.hint@642d]
 #[test]
 fn noinline_call_should_survive_o2() {
     let marked = "@noinline\nfn twice(n: i64) -> i64 { n * 2 }\nfn main() { print(twice((read_line() ?? \"\").len())) }";

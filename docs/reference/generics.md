@@ -68,6 +68,7 @@ fn main() {
 - Two type parameters of one declaration cannot have the same name. A method cannot reuse a name from its type. [E0034](../diagnostics/E0034.md)
 - A type parameter cannot take a reserved name, such as `i64` or `Option`. [E0026](../diagnostics/E0026.md)
 - `main` has no type parameters. [E0029](../diagnostics/E0029.md)
+- `@inline` and `@noinline` on a generic function or method apply to every instantiation ([Attributes](attributes.md#inline-and-noinline)).
 
 ```sisu
 class Box<T> {
@@ -466,6 +467,7 @@ fn main() {
 - A requirement can take `mut self`: `fn bump(mut self)`. A struct or an enum meets it with `mut self` or with plain `self`, and a class meets it with plain `self`. A method with `mut self` does not meet a requirement with plain `self`. [E0152](../diagnostics/E0152.md)
 - A call of a requirement with `mut self` through a bound changes the place of the receiver, if the method that the type has takes `mut self`. A method with plain `self` writes nothing back.
 - An interface with a requirement that takes `mut self`, or one that inherits such an interface, cannot be an `any` type for now. [E0164](../diagnostics/E0164.md)
+- An interface and its method requirements can carry [`@deprecated`](attributes.md#deprecated). An associated type, a choice and an `extend` block take no attribute. A method in an `extend` block can carry `@inline`, `@noinline` or `@deprecated`.
 
 A requirement that takes `mut self` changes the place that it is called on. The call needs a receiver that can change, such as a `let mut`.
 
@@ -720,6 +722,7 @@ fn main() {
 - An alias can have type parameters, such as `Pairs<T>`. They take no bounds.
 - An alias cannot refer to itself, directly or through another alias. A class, a struct or an enum can hold itself. [E0161](../diagnostics/E0161.md)
 - An alias cannot name an interface. [E0147](../diagnostics/E0147.md)
+- A type alias can carry [`@deprecated`](attributes.md#deprecated) above its declaration.
 
 **Using an alias**
 

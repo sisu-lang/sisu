@@ -13609,6 +13609,7 @@ mod tests {
         assert_eq!(program(src), "(@ type test inline (fn _f () unit (block)))");
     }
 
+    // r[verify attributes.form.above@3595]
     #[test]
     fn two_attribute_lines_above_a_method_should_stay_with_it() {
         let src = "struct _S {\n    @inline\n    @deprecated(reason: \"r\")\n    fn _a(self) {}\n    fn _b(self) {}\n}";
@@ -13670,6 +13671,7 @@ mod tests {
         }
     }
 
+    // r[verify attributes.form.no-declaration@6491]
     #[test]
     fn trailing_attribute_list_should_end_cleanly() {
         let rows = [
@@ -13862,6 +13864,7 @@ mod tests {
         );
     }
 
+    // r[verify attributes.form.same-line@ae80]
     #[test]
     fn attribute_on_the_line_of_its_fn_should_get_a_line_break() {
         let src = "@inline fn _f() {}\nfn main() {}";
@@ -13869,6 +13872,7 @@ mod tests {
         assert_eq!(fixed(src), "@inline\nfn _f() {}\nfn main() {}");
     }
 
+    // r[verify attributes.form.same-line@ae80]
     #[test]
     fn two_attributes_on_one_line_should_get_a_line_break() {
         let src = "struct _S {\n    @inline @deprecated(reason: \"r\")\n    fn _m(self) {}\n}\nfn main() {}";
@@ -13946,6 +13950,7 @@ mod tests {
         assert_eq!(fixed(src), "@inline\nfn _f() {}\nfn main() {}");
     }
 
+    // r[verify attributes.form.label-colon@d17d]
     #[test]
     fn equals_after_a_label_should_become_a_colon() {
         let src = "@deprecated(reason = \"x\")\nfn _f() {}\nfn main() {}";
@@ -14061,6 +14066,7 @@ mod tests {
         }
     }
 
+    // r[verify attributes.form.no-declaration@6491]
     #[test]
     fn attribute_in_a_body_should_mark_no_declaration() {
         for (row, src, want_text) in [
@@ -14080,6 +14086,7 @@ mod tests {
         }
     }
 
+    // r[verify attributes.form.no-declaration@6491]
     #[test]
     fn attribute_before_a_parameter_should_mark_no_declaration() {
         let src = "fn _g(@inline _x: i64) {}\nfn main() {}";
@@ -14090,6 +14097,7 @@ mod tests {
         assert_eq!(d.fixes(), []);
     }
 
+    // r[verify attributes.form.no-declaration@6491]
     #[test]
     fn attribute_in_an_expression_should_mark_no_declaration() {
         let src = "fn main() {\n    let _x = @inline 1\n}";

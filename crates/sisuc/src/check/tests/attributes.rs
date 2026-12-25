@@ -64,6 +64,7 @@ fn lexer_error_in_an_attribute_should_break_the_item_only() {
     }
 }
 
+// r[verify attributes.form.arguments@2fbb]
 #[test]
 fn malformed_argument_should_leave_the_declaration_checked() {
     let rows = [
@@ -94,6 +95,7 @@ fn malformed_argument_should_leave_the_declaration_checked() {
     }
 }
 
+// r[verify attributes.form.no-declaration@6491]
 #[test]
 fn attribute_that_marks_nothing_should_keep_the_type_error() {
     let rows = [
@@ -136,12 +138,14 @@ fn trailing_attribute_without_newline_should_mark_nothing() {
     );
 }
 
+// r[verify attributes.form.empty-parens@5e52]
 #[test]
 fn empty_parens_should_give_one_error() {
     let src = "@deprecated()\nfn _f() {}\nfn main() {}";
     assert_eq!(front_end_found(src), vec![(Code::AttributeForm, (1, 12))]);
 }
 
+// r[verify attributes.form.unknown@97c0]
 #[test]
 fn unknown_attribute_should_list_the_attributes() {
     let src = "@cold\nfn _f() {}\nfn main() {}";
@@ -158,6 +162,7 @@ fn near_miss_should_suggest_known_attribute() {
     assert_eq!(d.fixes(), []);
 }
 
+// r[verify attributes.form.unknown@97c0]
 #[test]
 fn dotted_attribute_should_be_kept_for_later() {
     let src = "@json.derive\nfn _f() {}\nfn main() {}";
@@ -166,6 +171,7 @@ fn dotted_attribute_should_be_kept_for_later() {
     assert_eq!(d.fixes(), []);
 }
 
+// r[verify attributes.form.unknown@97c0]
 #[test]
 fn each_word_kind_should_be_an_unknown_attribute() {
     let rows = [
@@ -198,6 +204,7 @@ fn each_word_kind_should_be_an_unknown_attribute() {
     }
 }
 
+// r[verify attributes.form.duplicate@4517]
 #[test]
 fn same_attribute_twice_should_delete_the_second() {
     let line_src = "@inline\n@inline\nfn _f() {}\nfn main() {}";
@@ -307,6 +314,7 @@ fn same_attribute_twice_should_delete_the_second() {
     );
 }
 
+// r[verify attributes.form.duplicate@4517]
 #[test]
 fn same_attribute_with_other_arguments_should_have_no_fix() {
     let src = "@deprecated(reason: \"a\")\n@deprecated(reason: \"b\")\nfn _f() {}\nfn main() {}";
@@ -320,6 +328,8 @@ fn same_attribute_with_other_arguments_should_have_no_fix() {
     assert_eq!(d.fixes(), []);
 }
 
+// r[verify attributes.form.conflict@25f4]
+// r[verify attributes.inline.conflict@d798]
 #[test]
 fn inline_and_noinline_should_conflict() {
     let src = "@inline\n@noinline\nfn _f() {}\nfn main() {}";
@@ -345,6 +355,7 @@ fn duplicate_before_conflict_should_report_both_without_checking_duplicate_args(
     );
 }
 
+// r[verify attributes.inline.no-args@c4fe]
 #[test]
 fn inline_with_an_argument_should_delete_it() {
     let src = "@inline(always)\nfn _f() {}\nfn main() {}";
@@ -356,6 +367,7 @@ fn inline_with_an_argument_should_delete_it() {
     fix_removes_its_code(src, &d);
 }
 
+// r[verify attributes.form.arguments@2fbb]
 #[test]
 fn unlabelled_reason_should_get_its_label() {
     let src = "@deprecated(\"use g\")\nfn _f() {}\nfn main() {}";
@@ -393,6 +405,7 @@ fn multiple_unlabelled_arguments_should_get_no_fix() {
     }
 }
 
+// r[verify attributes.form.arguments@2fbb]
 #[test]
 fn unknown_label_should_suggest_reason() {
     let src = "@deprecated(reasn: \"x\")\nfn _f() {}\nfn main() {}";
@@ -406,6 +419,7 @@ fn unknown_label_should_suggest_reason() {
     assert_eq!(d.fixes(), []);
 }
 
+// r[verify attributes.deprecated.reason@033b]
 #[test]
 fn missing_reason_should_ask_for_one() {
     let src = "@deprecated\nfn _f() {}\nfn main() {}";
@@ -414,6 +428,7 @@ fn missing_reason_should_ask_for_one() {
     assert_eq!(d.fixes(), []);
 }
 
+// r[verify attributes.deprecated.reason@033b]
 #[test]
 fn empty_reason_should_be_rejected() {
     for (src, pos) in [
@@ -432,6 +447,7 @@ fn empty_reason_should_be_rejected() {
     }
 }
 
+// r[verify attributes.deprecated.reason@033b]
 #[test]
 fn reason_with_a_line_break_should_be_rejected() {
     let src = "@deprecated(reason: \"a\rb\")\nfn _f() {}\nfn main() {}";
@@ -440,6 +456,7 @@ fn reason_with_a_line_break_should_be_rejected() {
     assert_eq!(d.fixes(), []);
 }
 
+// r[verify attributes.deprecated.reason@033b]
 #[test]
 fn reason_with_a_newline_escape_should_be_rejected() {
     let src = "@deprecated(reason: \"a\\nb\")\nfn _f() {}\nfn main() {}";
@@ -448,6 +465,7 @@ fn reason_with_a_newline_escape_should_be_rejected() {
     assert_eq!(d.fixes(), []);
 }
 
+// r[verify attributes.deprecated.reason@033b]
 #[test]
 fn reason_with_an_escape_character_should_be_rejected() {
     let src = "@deprecated(reason: \"\\u{1b}[2J\")\nfn _f() {}\nfn main() {}";
@@ -456,6 +474,7 @@ fn reason_with_an_escape_character_should_be_rejected() {
     assert_eq!(d.fixes(), []);
 }
 
+// r[verify attributes.form.arguments@2fbb]
 #[test]
 fn reason_given_twice_should_have_no_fix() {
     let src = "@deprecated(reason: \"a\", reason: \"b\")\nfn _f() {}\nfn main() {}";
@@ -469,6 +488,7 @@ fn reason_given_twice_should_have_no_fix() {
     assert_eq!(d.fixes(), []);
 }
 
+// r[verify attributes.form.arguments@2fbb]
 #[test]
 fn reason_of_another_kind_should_be_rejected() {
     for (src, pos) in [
@@ -491,6 +511,7 @@ fn reason_of_another_kind_should_be_rejected() {
     }
 }
 
+// r[verify attributes.form.target@2f21]
 #[test]
 fn cannot_go_on_should_name_each_kind() {
     let rows = [
@@ -586,6 +607,7 @@ fn cannot_go_on_should_name_each_kind() {
     }
 }
 
+// r[verify attributes.form.target@2f21]
 #[test]
 fn attribute_on_a_class_should_not_fit() {
     let src = "@deprecated(reason: \"x\")\nclass _C {}\nfn main() { let _c = _C() }";
@@ -639,6 +661,7 @@ fn one_mistake_should_give_one_diagnostic() {
     }
 }
 
+// r[verify attributes.form.semicolon@48e5]
 #[test]
 fn semicolons_and_attributes_should_give_the_listed_diagnostics() {
     let rows = [
@@ -768,6 +791,8 @@ fn inline_should_reach_the_tir() {
     );
 }
 
+// r[verify attributes.deprecated.uses@646b]
+// r[verify attributes.deprecated.requirement@e267]
 #[test]
 #[expect(
     clippy::too_many_lines,
@@ -897,6 +922,9 @@ fn deprecated_function_call_should_name_the_attribute() {
     assert_eq!(found(src), vec![(Code::Deprecated, (3, 13), vec![(1, 1)])]);
 }
 
+// r[verify attributes.deprecated.uses@646b]
+// r[verify attributes.deprecated.self-use@cd0b]
+// r[verify attributes.deprecated.generic-once@fca2]
 #[test]
 fn uses_should_warn_the_exact_count() {
     let rows = [
@@ -935,6 +963,10 @@ fn uses_should_warn_the_exact_count() {
     }
 }
 
+// r[verify attributes.deprecated.member-on-value@1233]
+// r[verify attributes.deprecated.self-use@cd0b]
+// r[verify attributes.deprecated.not-uses@c863]
+// r[verify attributes.deprecated.main@29d8]
 #[test]
 fn unwritten_uses_should_not_warn() {
     let rows = [
@@ -1033,6 +1065,7 @@ fn deprecated_sibling_method_inside_deprecated_struct_should_warn() {
     );
 }
 
+// r[verify attributes.form.space@0524]
 #[test]
 fn space_around_an_attribute_should_give_the_listed_diagnostics() {
     let rows = [
