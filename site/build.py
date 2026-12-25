@@ -912,7 +912,26 @@ def reference_page(index: int, pages: list[dict[str, Any]]) -> str:
 
 
 BENCHMARKS = "docs/benchmarks.md"
-BENCH_HEADER = ["Language", "Wall (s)", "CPU (s)", "Peak RSS (MiB)", "Binary (KiB)", "Build (s)"]
+BENCH_HEADER = [
+    "Language",
+    "Min (s)",
+    "Median (s)",
+    "CPU (s)",
+    "Peak RSS (MiB)",
+    "Binary (KiB)",
+    "Build (s)",
+]
+BENCH_LEGACY_HEADER = [
+    "Language",
+    "Wall (s)",
+    "CPU (s)",
+    "Peak RSS (MiB)",
+    "Binary (KiB)",
+    "Build (s)",
+]
+BENCH_HEADERS = (BENCH_HEADER, BENCH_LEGACY_HEADER)
+NOISE_MARKER = " *"
+SECONDS_RE = re.compile(r"(\d+(?:\.\d+)?)(?: \*)?")
 # The table's columns, which is not the order of the Markdown's rows: that runs from fastest to
 # slowest.
 BENCH_LANGUAGES = ["Sisu", "C", "Rust", "Go", "Java", "Python"]
@@ -968,6 +987,8 @@ def benchmark_tables(  # noqa: C901, PLR0912  both count the same branches: one 
     for program in programs:
         if program not in tables:
             raise BuildError(f"{BENCHMARKS}: table {program!r} is missing")
+    if len({tuple(next(iter(t.values()))) for t in tables.values()}) > 1:
+        raise BuildError(f"{BENCHMARKS}: tables under Results mix different header formats")
     if expected is not None and sorted(tables) != sorted(expected):
         missing, extra = sorted(set(expected) - set(tables)), sorted(set(tables) - set(expected))
         raise BuildError(
@@ -980,90 +1001,109 @@ def benchmark_tables(  # noqa: C901, PLR0912  both count the same branches: one 
 def benchmark_rows(program: str, rows: list[list[str]]) -> dict[str, dict[str, str]]:
     """Return language -> column -> cell text for the rows of one table, after checking them."""
     where = f"{BENCHMARKS}: table {program!r}"
-    if rows[0] != BENCH_HEADER:
-        raise BuildError(f"{where} has the header {rows[0]}, not {BENCH_HEADER}")
+    header = rows[0]
+    if header not in BENCH_HEADERS:
+        raise BuildError(
+            f"{where} has the header {header}, not {BENCH_HEADER} or {BENCH_LEGACY_HEADER}"
+        )
     languages = [row[0] for row in rows[1:]]
     if sorted(languages) != sorted(BENCH_LANGUAGES):
         raise BuildError(
             f"{where} has the languages {languages}, not exactly {sorted(BENCH_LANGUAGES)}"
         )
-    return {row[0]: dict(zip(BENCH_HEADER[1:], row[1:], strict=False)) for row in rows[1:]}
+    return {row[0]: dict(zip(header[1:], row[1:], strict=True)) for row in rows[1:]}
 
 
-def seconds(program: str, language: str, column: str, cell: str) -> Decimal:
-    """Return a cell that a chart draws, which must be a number."""
-    if not re.fullmatch(r"\d+(\.\d+)?", cell):
+def wall_column(table: dict[str, dict[str, str]]) -> str:
+    """Return the wall-time column name for `table`."""
+    return "Median (s)" if "Median (s)" in next(iter(table.values())) else "Wall (s)"
+
+
+def parse_seconds(program: str, language: str, column: str, cell: str) -> tuple[Decimal, str, bool]:
+    """Parse a chart time cell into its decimal value, stripped text, and noise flag."""
+    match = SECONDS_RE.fullmatch(cell)
+    if match is None:
         raise BuildError(
             f"{BENCHMARKS}: table {program!r}: {language}'s {column} is {cell!r}, not a number"
         )
-    return Decimal(cell)
+    return Decimal(match[1]), match[1], cell.endswith(NOISE_MARKER)
+
+
+def format_chart_seconds(number: str, *, noisy: bool) -> str:
+    """Format a chart time label with units and an optional noise marker."""
+    return f"{number} s{NOISE_MARKER}" if noisy else f"{number} s"
 
 
 def hello_note(table: dict[str, dict[str, str]]) -> str:
-    """Return the foot of the hello chart: the Wall time that all its programs share.
-
-    One program may differ.
-    """
-    cells = {language: row["Wall (s)"] for language, row in table.items()}
-    # Decimals, so that 0.0 and 0.00 are one time; the note shows the first spelling.
-    times = {
-        language: seconds("hello", language, "Wall (s)", cell) for language, cell in cells.items()
+    """Return the foot of the hello chart from its wall-time cells."""
+    column = wall_column(table)
+    # Decimals, so that 0.0 and 0.00 are one time; the note shows the first stripped spelling.
+    parsed = {
+        language: parse_seconds("hello", language, column, row[column])
+        for language, row in table.items()
     }
-    (common, _), *rest = Counter(times.values()).most_common()
-    common = next(cells[lang] for lang, t in times.items() if t == common)
+    times = {language: value for language, (value, _, _) in parsed.items()}
+    texts = {language: text for language, (_, text, _) in parsed.items()}
+    (common_val, _), *rest = Counter(times.values()).most_common()
     if not rest:
-        odd = ""
-    elif len(rest) == 1 and rest[0][1] == 1:
-        language = next(lang for lang, t in times.items() if t == rest[0][0])
-        odd = f" except {language}'s, {cells[language]} s"
-    else:
-        raise BuildError(
-            f"{BENCHMARKS}: table 'hello': the Wall cells {cells} do not agree but for one language"
+        common_text = next(texts[lang] for lang, t in times.items() if t == common_val)
+        return (
+            f"Every hello program runs in {common_text} s of wall time. The build is what differs."
         )
-    return f"Every hello program runs in {common} s of wall time{odd}. The build is what differs."
+    if len(rest) == 1 and rest[0][1] == 1:
+        common_text = next(texts[lang] for lang, t in times.items() if t == common_val)
+        language = next(lang for lang, t in times.items() if t == rest[0][0])
+        return (
+            f"Every hello program runs in {common_text} s of wall time "
+            f"except {language}'s, {texts[language]} s. The build is what differs."
+        )
+    lo_val, hi_val = min(times.values()), max(times.values())
+    lo_text = next(texts[lang] for lang, t in times.items() if t == lo_val)
+    hi_text = next(texts[lang] for lang, t in times.items() if t == hi_val)
+    return (
+        f"Hello programs run in {lo_text} s to {hi_text} s of wall time. The build is what differs."
+    )
 
 
 def chart(program: str, table: dict[str, dict[str, str]]) -> str:
-    """Return one bar chart: the program's Wall time, or its Build time for hello.
+    """Return one bar chart: the program's wall time, or its Build time for hello.
 
     Python is text, off the scale.
     """
-    column = "Build (s)" if program == "hello" else "Wall (s)"
-    values = {
-        lang: seconds(program, lang, column, row[column])
+    column = "Build (s)" if program == "hello" else wall_column(table)
+    parsed = {
+        lang: parse_seconds(program, lang, column, row[column])
         for lang, row in table.items()
         if lang != "Python"
     }
-    largest = max(values.values())
+    largest = max(value for value, _, _ in parsed.values())
     if not largest:
         raise BuildError(f"{BENCHMARKS}: table {program!r}: every {column} is 0")
-    if (
-        program != "hello"
-        and seconds(program, "Python", column, table["Python"][column]) <= largest
-    ):
-        raise BuildError(
-            f"{BENCHMARKS}: table {program!r}: Python's {column} is not above every other, "
-            "so it is not off the scale"
-        )
+    python = table["Python"][column]
+    if program == "hello":
+        if python != "-":
+            raise BuildError(f"{BENCHMARKS}: table 'hello': Python's {column} is {python!r}, not -")
+        track, val = "no build step", "-"
+    else:
+        py_value, py_text, py_noisy = parse_seconds(program, "Python", column, python)
+        if py_value <= largest:
+            raise BuildError(
+                f"{BENCHMARKS}: table {program!r}: Python's {column} is not above every other, "
+                "so it is not off the scale"
+            )
+        track, val = "off the scale", format_chart_seconds(py_text, noisy=py_noisy)
 
     def li(language: str) -> str:
-        width = (values[language] / largest * 100).quantize(Decimal("0.1"), ROUND_HALF_UP)
+        value, text, noisy = parsed[language]
+        width = (value / largest * 100).quantize(Decimal("0.1"), ROUND_HALF_UP)
         cls = ' class="sisu"' if language == "Sisu" else ""
         return (
             f'<li{cls}><span>{language}</span><span class="track">'
             f'<i style="width:{str(width).removesuffix(".0")}%"></i></span>'
-            f'<span class="val">{table[language][column]} s</span></li>'
+            f'<span class="val">{format_chart_seconds(text, noisy=noisy)}</span></li>'
         )
 
-    python = table["Python"][column]
-    if program == "hello" and python != "-":
-        raise BuildError(f"{BENCHMARKS}: table 'hello': Python's {column} is {python!r}, not -")
-    track, val = (
-        ("no build step", "-")
-        if python == "-" and program == "hello"
-        else ("off the scale", f"{seconds(program, 'Python', column, python)} s")
-    )
-    items = [li(language) for language in sorted(values, key=values.__getitem__)]
+    items = [li(language) for language in sorted(parsed, key=lambda lang: parsed[lang][0])]
     items.append(
         f'<li class="off"><span>Python</span><span class="track">{track}</span>'
         f'<span class="val">{val}</span></li>'
@@ -1092,9 +1132,9 @@ def bench_charts(markdown: str, expected: list[str] | None = None) -> str:
 
 
 def bench_table(markdown: str, expected: list[str] | None = None) -> str:
-    """Return the results table: a row for each program's Wall time.
+    """Return the results table: a row for each program's wall time.
 
-    The Build time of hello has a row after the Wall time of hello.
+    The Build time of hello has a row after the wall time of hello.
     """
 
     def row(label: str, table: dict[str, dict[str, str]], column: str) -> str:
@@ -1108,7 +1148,7 @@ def bench_table(markdown: str, expected: list[str] | None = None) -> str:
 
     rows: list[str] = []
     for program, table in benchmark_tables(markdown, expected).items():
-        rows.append(row(f"<code>{escape(program)}</code>", table, "Wall (s)"))
+        rows.append(row(f"<code>{escape(program)}</code>", table, wall_column(table)))
         if program == "hello":
             rows.append(row("<code>hello</code>, build", table, "Build (s)"))
     head = "".join(f'<th class="n">{lang}</th>' for lang in BENCH_LANGUAGES)
