@@ -63,3 +63,81 @@ fn lexer_error_in_an_attribute_should_break_the_item_only() {
         assert_eq!(front_end_found(src), want, "row `{row}`");
     }
 }
+
+#[test]
+fn malformed_argument_should_leave_the_declaration_checked() {
+    let rows = [
+        (
+            "interpolated string",
+            "@deprecated(reason: \"use {g}\")\nfn _f() { let _x: i64 = \"s\" }\nfn main() {}",
+            vec![
+                (Code::AttributeArgument, (1, 26)),
+                (Code::Mismatch, (2, 25)),
+            ],
+        ),
+        (
+            "negative number",
+            "@deprecated(reason: -1)\nfn _f() { let _x: i64 = \"s\" }\nfn main() {}",
+            vec![
+                (Code::AttributeArgument, (1, 21)),
+                (Code::Mismatch, (2, 25)),
+            ],
+        ),
+        (
+            "stray token",
+            "@inline 1\nfn _f() { let _x: i64 = \"s\" }\nfn main() {}",
+            vec![(Code::Expected, (1, 9)), (Code::Mismatch, (2, 25))],
+        ),
+    ];
+    for (row, src, want) in rows {
+        assert_eq!(front_end_found(src), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn attribute_that_marks_nothing_should_keep_the_type_error() {
+    let rows = [
+        (
+            "before closing brace",
+            "struct _C { fn _a(self) { let _x: i64 = \"s\" }\n@inline\n}\nfn main() {}",
+            vec![
+                (Code::Mismatch, (1, 41)),
+                (Code::AttributeMisplaced, (2, 1)),
+            ],
+        ),
+        (
+            "at EOF",
+            "fn main() {}\nfn _a() { let _x: i64 = \"s\" }\n@inline",
+            vec![
+                (Code::Mismatch, (2, 25)),
+                (Code::AttributeMisplaced, (3, 1)),
+            ],
+        ),
+        (
+            "before closing brace on same line",
+            "struct _C { a: i64; @inline }\nfn main() { let _x: i64 = \"s\" }",
+            vec![
+                (Code::AttributeMisplaced, (1, 21)),
+                (Code::Mismatch, (2, 27)),
+            ],
+        ),
+    ];
+    for (row, src, want) in rows {
+        assert_eq!(front_end_found(src), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn trailing_attribute_without_newline_should_mark_nothing() {
+    let src = "fn main() {}\n@inline";
+    assert_eq!(
+        front_end_found(src),
+        vec![(Code::AttributeMisplaced, (2, 1))]
+    );
+}
+
+#[test]
+fn empty_parens_should_give_one_error() {
+    let src = "@deprecated()\nfn _f() {}\nfn main() {}";
+    assert_eq!(front_end_found(src), vec![(Code::AttributeForm, (1, 12))]);
+}

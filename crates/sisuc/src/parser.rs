@@ -13406,7 +13406,7 @@ mod tests {
             (
                 "space after @",
                 "@ inline\nfn _f() {}",
-                vec![(Code::Expected, (1, 3))],
+                vec![(Code::AttributeForm, (1, 2))],
             ),
             (
                 "non-word after @",
@@ -13457,7 +13457,7 @@ mod tests {
             (
                 "empty parens",
                 "@inline()\nfn _f() {}",
-                vec![(Code::Expected, (1, 9))],
+                vec![(Code::AttributeForm, (1, 8))],
             ),
             (
                 "integer too large",
@@ -13467,7 +13467,7 @@ mod tests {
             (
                 "non-literal value",
                 "@deprecated(reason: -1)\nfn _f() {}",
-                vec![(Code::Expected, (1, 21))],
+                vec![(Code::AttributeArgument, (1, 21))],
             ),
             (
                 "missing comma",
@@ -13555,5 +13555,217 @@ mod tests {
             "(@ inline (fn _b () unit (block (let _x i64 \"s\"))))\n(fn main () unit (block))",
             "row `incomplete const keeps attribute on _b`"
         );
+    }
+
+    #[test]
+    fn attribute_on_the_line_of_its_fn_should_get_a_line_break() {
+        let src = "@inline fn _f() {}\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::AttributeForm, 1, 1));
+        assert_eq!(fixed(src), "@inline\nfn _f() {}\nfn main() {}");
+    }
+
+    #[test]
+    fn two_attributes_on_one_line_should_get_a_line_break() {
+        let src = "struct _S {\n    @inline @deprecated(reason: \"r\")\n    fn _m(self) {}\n}\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::AttributeForm, 2, 5));
+        assert_eq!(
+            fixed(src),
+            "struct _S {\n    @inline\n    @deprecated(reason: \"r\")\n    fn _m(self) {}\n}\nfn main() {}"
+        );
+    }
+
+    #[test]
+    fn field_name_after_an_attribute_should_get_a_line_break() {
+        let src = "struct _S { @x a: i64 }\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::AttributeForm, 1, 13));
+        assert_eq!(fixed(src), "struct _S { @x\na: i64 }\nfn main() {}");
+    }
+
+    #[test]
+    fn empty_parens_should_be_deleted() {
+        let src = "@deprecated()\nfn _f() {}\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::AttributeForm, 1, 12));
+        assert_eq!(fixed(src), "@deprecated\nfn _f() {}\nfn main() {}");
+    }
+
+    #[test]
+    fn space_after_at_should_be_deleted() {
+        let src = "@ inline\nfn _f() {}\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::AttributeForm, 1, 2));
+        assert_eq!(fixed(src), "@inline\nfn _f() {}\nfn main() {}");
+    }
+
+    #[test]
+    fn equals_after_a_label_should_become_a_colon() {
+        let src = "@deprecated(reason = \"x\")\nfn _f() {}\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::AttributeForm, 1, 20));
+        assert_eq!(
+            fixed(src),
+            "@deprecated(reason: \"x\")\nfn _f() {}\nfn main() {}"
+        );
+    }
+
+    #[test]
+    fn space_before_paren_should_be_allowed() {
+        let src = "@deprecated (reason: \"x\")\nfn _f() {}\nfn main() {}";
+        let parsed = parsed(src);
+        assert!(
+            parsed.diagnostics.is_empty() && parsed.checkable,
+            "{src}: {:?}",
+            parsed.diagnostics
+        );
+    }
+
+    #[test]
+    fn at_alone_on_its_line_should_expect_a_name() {
+        let rows = [
+            ("plain", "@\nfn _f() {}\nfn main() {}", (1, 2)),
+            (
+                "with comment",
+                "@   // note\nfn _f() {}\nfn main() {}",
+                (1, 12),
+            ),
+            ("crlf", "@\r\nfn _f() {}\r\nfn main() {}", (1, 2)),
+        ];
+        for (row, src, want) in rows {
+            let parsed = parsed(src);
+            let [d] = parsed.diagnostics.as_slice() else {
+                panic!("row `{row}`: {:?}", parsed.diagnostics);
+            };
+            assert_eq!(d.code(), Code::Expected, "row `{row}`");
+            assert_eq!(line_col(src, d.span().start()), want, "row `{row}`");
+            assert!(d.span().range().is_empty(), "row `{row}`");
+            assert!(d.fixes().is_empty(), "row `{row}`");
+            assert!(
+                parsed
+                    .program
+                    .to_string()
+                    .contains("(fn _f () unit (block))"),
+                "row `{row}`: {}",
+                parsed.program
+            );
+        }
+    }
+
+    #[test]
+    fn token_after_a_lone_at_should_be_found() {
+        let rows = [
+            (
+                "paren",
+                "@(reason: \"x\")\nfn _f() {}\nfn main() {}",
+                (1, 2),
+            ),
+            ("int", "@1\nfn _f() {}\nfn main() {}", (1, 2)),
+            ("string", "@\"x\"\nfn _f() {}\nfn main() {}", (1, 2)),
+            ("at", "@@inline\nfn _f() {}\nfn main() {}", (1, 2)),
+        ];
+        for (row, src, want) in rows {
+            let parsed = parsed(src);
+            let [d] = parsed.diagnostics.as_slice() else {
+                panic!("row `{row}`: {:?}", parsed.diagnostics);
+            };
+            assert_eq!(d.code(), Code::Expected, "row `{row}`");
+            assert_eq!(line_col(src, d.span().start()), want, "row `{row}`");
+            assert!(d.fixes().is_empty(), "row `{row}`");
+            assert!(
+                parsed
+                    .program
+                    .to_string()
+                    .contains("(fn _f () unit (block))"),
+                "row `{row}`: {}",
+                parsed.program
+            );
+        }
+    }
+
+    #[test]
+    fn trailing_at_should_find_eof() {
+        let src = "fn main() {}@";
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::Expected);
+        assert_eq!(line_col(src, d.span().start()), (1, 14));
+        assert!(d.fixes().is_empty());
+    }
+
+    #[test]
+    fn stray_token_after_an_attribute_should_have_no_fix() {
+        let src = "@inline 1\nfn _f() {}\nfn main() {}";
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::Expected);
+        assert_eq!(line_col(src, d.span().start()), (1, 9));
+        assert!(d.fixes().is_empty());
+    }
+
+    #[test]
+    fn attribute_in_a_body_should_mark_no_declaration() {
+        let src = "fn main() {\n    @inline fn _h() {}\n}";
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::AttributeMisplaced);
+        assert_eq!(line_col(src, d.span().start()), (2, 5));
+        assert_eq!(src[d.span().range()].to_string(), "@inline");
+        assert!(d.fixes().is_empty());
+    }
+
+    #[test]
+    fn attribute_before_a_parameter_should_mark_no_declaration() {
+        let src = "fn _g(@inline _x: i64) {}\nfn main() {}";
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::AttributeMisplaced);
+        assert_eq!(line_col(src, d.span().start()), (1, 7));
+        assert_eq!(src[d.span().range()].to_string(), "@inline");
+        assert!(d.fixes().is_empty());
+    }
+
+    #[test]
+    fn attribute_in_an_expression_should_mark_no_declaration() {
+        let src = "fn main() {\n    let _x = @inline 1\n}";
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::AttributeMisplaced);
+        assert_eq!(line_col(src, d.span().start()), (2, 14));
+        assert_eq!(src[d.span().range()].to_string(), "@inline");
+        assert!(d.fixes().is_empty());
+    }
+
+    #[test]
+    fn interpolated_reason_should_explain_plain_strings() {
+        let src = "@deprecated(reason: \"use {g}\")\nfn _f() {}\nfn main() {}";
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::AttributeArgument);
+        assert_eq!(line_col(src, d.span().start()), (1, 26));
+        assert!(d.fixes().is_empty());
+        assert!(d.help().is_some());
+    }
+
+    #[test]
+    fn negative_argument_should_not_be_a_literal() {
+        let src = "@x(n: -1)\nfn _f() {}\nfn main() {}";
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::AttributeArgument);
+        assert_eq!(line_col(src, d.span().start()), (1, 7));
+        assert!(d.fixes().is_empty());
+    }
+
+    #[test]
+    fn integer_above_i64_should_be_e0009() {
+        let src = "@x(n: 9223372036854775808)\nfn _f() {}\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::IntegerTooLarge, 1, 7));
+    }
+
+    #[test]
+    fn unclosed_attribute_paren_should_be_e0003() {
+        let src = "@deprecated(reason: \"x\"\nfn _f() {}\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::UnclosedBracket, 1, 12));
+    }
+
+    #[test]
+    fn semicolon_inside_parens_should_drop_the_attribute() {
+        let src = "@deprecated(reason: \"x\"; ) fn _f() {}\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::Expected, 1, 24));
+    }
+
+    #[test]
+    fn open_literal_in_an_attribute_should_give_one_error() {
+        let src = "@deprecated(reason: \"x";
+        assert_eq!(parse_err(src), (Code::LiteralNotClosed, 1, 21));
     }
 }
