@@ -249,6 +249,7 @@ codes! {
     UnusedVariable = "W0014",
     PrintsOptional = "W0015",
     WriteToCopy = "W0016",
+    Deprecated = "W0017",
 }
 
 /// Codes the compiler no longer reports, and their explanations (`docs/diagnostics/README.md`,
@@ -632,6 +633,15 @@ pub(crate) enum DiagnosticKind {
         decl: String,
         at: Span,
         first: Span,
+    },
+    /// A use at `at` of the deprecated `kind` named `name`, marked `@deprecated` at `attr` with
+    /// `reason`.
+    Deprecated {
+        kind: &'static str,
+        name: String,
+        reason: Box<str>,
+        at: Span,
+        attr: Span,
     },
     /// The interface `interface`, as written after `any` at `at`, which cannot be `any`. `owner`
     /// is the interface that has the `reason`: `interface` itself, or one it inherits.
@@ -5127,6 +5137,15 @@ impl From<DiagnosticKind> for Diagnostic {
             .with_label(format!("conflicts with `@{first_name}`"))
             .with_secondary(first, format!("`@{first_name}` is here"))
             .with_help("keep one of them"),
+            DiagnosticKind::Deprecated {
+                kind,
+                name,
+                reason,
+                at,
+                attr,
+            } => Diagnostic::coded(code, at, format!("{kind} `{name}` is deprecated: {reason}"))
+                .with_label("used here")
+                .with_secondary(attr, "deprecated here"),
             DiagnosticKind::CannotBeAny {
                 interface,
                 owner,

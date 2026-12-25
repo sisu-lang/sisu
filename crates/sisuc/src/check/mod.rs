@@ -2999,7 +2999,9 @@ impl Checker<'_> {
             }
             c.type_args(&ident(), &[], args, angles).ok().map(|_| ty)
         };
-        match self.meaning(name, names::Site::new(Position::Type, false)) {
+        let answer = self.meaning(name, names::Site::new(Position::Type, false));
+        self.deprecated_item(ident().span, answer);
+        match answer {
             Resolved::TypeParam(i) => {
                 let i =
                     u32::try_from(i).expect("a declaration should have fewer than 2^32 parameters");

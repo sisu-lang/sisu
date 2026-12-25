@@ -136,7 +136,6 @@ pub(super) struct InterfaceInfo {
     /// The first associated type of each name, in declaration order.
     pub(super) assoc: Vec<AssocInfo>,
     /// Its `@deprecated` attribute, if valid.
-    #[expect(dead_code, reason = "Task 6 reads this deprecation")]
     pub(super) deprecated: Option<Deprecation>,
 }
 
@@ -267,7 +266,6 @@ pub(super) struct RequirementInfo {
     /// Where the return type is written, if it is.
     pub(super) ret_at: Option<Span>,
     /// Its `@deprecated` attribute, if valid.
-    #[expect(dead_code, reason = "Task 6 reads this deprecation")]
     pub(super) deprecated: Option<Deprecation>,
 }
 
@@ -1975,6 +1973,10 @@ impl Checker<'_> {
                         name,
                         span: Span::new(ty.span.start(), ty.span.start() + name.as_str().len()),
                     };
+                    self.deprecated_use(
+                        ident.span,
+                        super::attribute::DeprecatedDecl::Interface(id),
+                    );
                     let declared = self.interfaces[id.0].type_params[1..].to_vec();
                     // An interface is copied by no one, so its arguments record no instantiation.
                     let written = args;

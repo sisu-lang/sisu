@@ -149,7 +149,6 @@ pub(super) struct ConstInfo {
     /// `None` until folded, and for good once folding fails.
     value: Option<Constant>,
     /// Its `@deprecated` attribute, if valid.
-    #[expect(dead_code, reason = "Task 6 reads this deprecation")]
     pub(super) deprecated: Option<Deprecation>,
 }
 

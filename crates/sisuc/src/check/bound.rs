@@ -55,6 +55,10 @@ impl Checker<'_> {
                 return Err(Poisoned::untyped(reported));
             }
         };
+        self.deprecated_use(
+            site.name.span,
+            super::attribute::DeprecatedDecl::Requirement(picked.interface, picked.method),
+        );
         let requirement = &self.interfaces[picked.interface.0].requirements[picked.method];
         if requirement.self_mut.is_none() {
             self.read_parked(parked, &receiver, receiver_expr);

@@ -123,7 +123,6 @@ pub(super) struct AliasInfo {
     /// Whether the alias is on a cycle: `Error` whatever its body gives.
     failed: bool,
     /// Its `@deprecated` attribute, if valid.
-    #[expect(dead_code, reason = "Task 6 reads this deprecation")]
     pub(super) deprecated: Option<Deprecation>,
 }
 
@@ -148,7 +147,7 @@ pub(super) struct Aliases {
     /// For each alias, the aliases whose bodies name it.
     users: Vec<Vec<usize>>,
     /// The alias whose body is being resolved.
-    resolving: Option<usize>,
+    pub(super) resolving: Option<usize>,
     /// What every substitution of an alias body has built, for the whole check.
     memo: SharedMemo,
     /// How many entries the memo held when the outermost written type that resolves began.

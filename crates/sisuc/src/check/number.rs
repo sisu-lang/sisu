@@ -140,6 +140,7 @@ impl Checker<'_> {
         };
         match self.meaning(name, names::Site::new(at, angles.is_some())) {
             Resolved::Item(ItemId::Enum(id)) => {
+                self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Enum(id));
                 let generic = !self.enums[id.0].type_params.is_empty();
                 if let Some(angles) = angles.filter(|_| !generic) {
                     self.not_generic(name, angles);
@@ -155,9 +156,10 @@ impl Checker<'_> {
                 return Some(self.option_path(span, site, member, call, None));
             }
             // An alias is the type that it names, unless a local takes the name.
-            Resolved::Item(ItemId::Alias(_))
+            Resolved::Item(ItemId::Alias(id))
                 if let Some(checked) = self.alias_path(span, site, member, call, typed) =>
             {
+                self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Alias(id));
                 return Some(checked);
             }
             // A struct's method named through the struct is no value. A struct with no type
@@ -165,6 +167,7 @@ impl Checker<'_> {
             Resolved::Item(ItemId::Struct(id))
                 if self.structs[id.0].methods.contains_key(&member.name) =>
             {
+                self.deprecated_use(ident.span, super::attribute::DeprecatedDecl::Struct(id));
                 let generic = !self.structs[id.0].type_params.is_empty();
                 if let Some(angles) = angles.filter(|_| !generic) {
                     self.not_generic(name, angles);

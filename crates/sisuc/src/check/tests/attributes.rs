@@ -769,6 +769,7 @@ fn inline_should_reach_the_tir() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "one table covers all 21 S30 rows")]
 fn each_use_should_warn_once() {
     let rows = [
         (
@@ -913,8 +914,8 @@ fn uses_should_warn_the_exact_count() {
         ),
         (
             "deprecated constant in a failed generic call waiting argument",
-            "@deprecated(reason: \"r\")\nconst OLD: i64 = 1\nfn take<T>(_a: T, _b: T) {}\nfn main() { take(1, match OLD { 1 => \"a\", _ => \"b\" }) }",
-            vec![(Code::Deprecated, (4, 27)), (Code::Mismatch, (4, 38))],
+            "@deprecated(reason: \"r\")\nconst OLD: i64 = 1\nfn take<T>(_a: T, _b: T) {}\nfn main() { take(1, match OLD { 1 => \"a\"; _ => \"b\" }) }",
+            vec![(Code::Mismatch, (4, 13)), (Code::Deprecated, (4, 27))],
         ),
     ];
     for (row, src, want) in rows {
@@ -977,7 +978,7 @@ fn unwritten_uses_should_not_warn() {
         ),
         (
             "self-referential deprecated enum",
-            "@deprecated(reason: \"r\")\nenum Old { Leaf, Node([Old]) }\nfn main() { let _x = Old.Leaf }",
+            "@deprecated(reason: \"r\")\nenum Old { Leaf; Node([Old]) }\nfn main() { let _x = Old.Leaf }",
             vec![(Code::Deprecated, (3, 22))],
         ),
         (

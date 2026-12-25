@@ -1,0 +1,9 @@
+// GIVEN a `@deprecated` function called from `main`
+// WHEN `sisu check` runs on it
+// THEN it reports W0017 at the call with a secondary label on the attribute
+@deprecated(reason: "use add_all")
+fn old(n: i64) -> i64 { n + 1 }
+
+fn main() {
+    print(old(1))
+}

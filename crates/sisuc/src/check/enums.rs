@@ -41,7 +41,6 @@ pub(super) struct EnumInfo {
     /// Where a type first names the enum, outside its own declaration (`Checker::note_enum_named`).
     pub(super) named: Option<Span>,
     /// Its `@deprecated` attribute, if valid.
-    #[expect(dead_code, reason = "Task 6 reads this deprecation")]
     pub(super) deprecated: Option<Deprecation>,
 }
 

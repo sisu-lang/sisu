@@ -518,7 +518,10 @@ impl Checker<'_> {
                 // `Error`: its diagnostic was recorded where it was bound.
                 Err(Poisoned::untyped(self.untyped_binding(span)))
             }
-            Resolved::Constant(id) => self.constant_use(id, span),
+            Resolved::Constant(id) => {
+                self.deprecated_use(span, super::attribute::DeprecatedDecl::Const(id, name));
+                self.constant_use(id, span)
+            }
             // The item's own error is reported.
             Resolved::Poisoned(_, reported) => {
                 Err(Poisoned::untyped(self.poison_token(reported, span)))
