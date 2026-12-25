@@ -973,7 +973,7 @@ impl Checker<'_> {
     /// writes `written` for the method's own type parameters: the type arguments of its owner
     /// stand for the owner's parameters. `None` when `ret` still holds a parameter that the call
     /// leaves to inference: the context cannot tell that candidate apart.
-    fn candidate_result(
+    pub(super) fn candidate_result(
         &self,
         func: tir::FuncId,
         ty: Type,
@@ -1066,19 +1066,28 @@ impl Checker<'_> {
         let expected = site.expected;
         // Whether a result is unknown, so that its candidate may return anything the others do.
         let open = rets.contains(&None);
-        if let Some(expected) = expected.ty().filter(|_| !open) {
-            let expected = self.table.pick_type(expected);
-            let matching = |want: Type| {
+        let guide = expected
+            .ty()
+            .map(|ty| self.table.pick_type(ty))
+            .filter(|ty| !ty.holds_infer())
+            .map(|ty| (ty, false))
+            .or_else(|| self.pick_guide(span));
+        if let Some((want, allow_opt)) = guide.filter(|_| !open) {
+            let want = self.table.pick_type(want);
+            let matching = |target: Type| {
                 let mut hits = candidate_results(rets)
-                    .filter(|&(_, ret)| ret.map(|r| self.table.pick_type(r)) == Some(want));
+                    .filter(|&(_, ret)| ret.map(|r| self.table.pick_type(r)) == Some(target));
                 let first = hits.next().map(|(i, _)| i);
                 (first, hits.next().is_some())
             };
-            let (mut first, mut more) = matching(expected);
+            let (mut first, mut more) = matching(want);
             if first.is_none()
-                && let TypeKind::Optional(payload) = expected.kind()
+                && let TypeKind::Optional(payload) = want.kind()
             {
                 (first, more) = matching(payload);
+            }
+            if first.is_none() && allow_opt {
+                (first, more) = matching(Type::optional(want));
             }
             if let (Some(only), false) = (first, more) {
                 return Ok(only);
@@ -1135,7 +1144,7 @@ impl Checker<'_> {
     /// The types `written`, resolved as a call's type arguments are, without a report: the call
     /// reports them when it checks its arguments. `None` when one does not resolve; then its
     /// reports stay, as no later step makes them.
-    fn written_types(&mut self, written: &[ast::TypeExpr]) -> Option<Vec<Type>> {
+    pub(super) fn written_types(&mut self, written: &[ast::TypeExpr]) -> Option<Vec<Type>> {
         let before = self.diagnostics.mark();
         let types: Option<Vec<Type>> = written.iter().map(|ty| self.resolve(ty)).collect();
         if types.is_some() {

@@ -9,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::alias::{Through, Via};
 use super::branch::branch_expectation;
 use super::exhaust::{self, Neighbours, Report, Row};
-use super::generic::{Ahead, type_meets};
+use super::generic::{Ahead, PickWait, type_meets};
 use super::join::{Heading, JoinForm};
 use super::names::{self, Position, Resolved};
 use super::reports::Reported;
@@ -111,6 +111,7 @@ struct Alternatives {
 }
 
 /// What `if let` or `while let` does with its value, as `let_value` decides.
+#[derive(Clone)]
 pub(super) enum LetValue {
     /// Unwraps an optional, binding `name` to its payload, of type `bound` (`None` is `Error`).
     Unwrap {
@@ -278,17 +279,100 @@ impl Checker<'_> {
             })
         };
         let inner = self.branches_expect(whole);
+        let member_exp = branch_expectation(inner);
         let (blocks, ty) = {
             let binding = self.let_name(span);
-            let blocks = (0..arms.len())
-                .map(|i| check_arm(self, i, branch_expectation(inner)))
-                .collect();
+            let outer_guide = self.pick_guide(span);
+            let mut blocks: Vec<CheckedBlock> = if self.ambiguous_methods.is_empty()
+                || matches!(member_exp, Expectation::Required(ty, _) if !self.table.resolve(ty).holds_infer())
+            {
+                (0..arms.len())
+                    .map(|i| check_arm(self, i, member_exp))
+                    .collect()
+            } else {
+                let wait_exp = if matches!(member_exp, Expectation::Required(..)) {
+                    member_exp
+                } else {
+                    Expectation::Member
+                };
+                self.ranked(|c| {
+                    let mut slots: Vec<Option<CheckedBlock>> =
+                        (0..arms.len()).map(|_| None).collect();
+                    let mut early_indices: Vec<usize> = Vec::new();
+                    let mut self_settling: Vec<usize> = Vec::new();
+                    let mut pure_waiting: Vec<usize> = Vec::new();
+                    for i in 0..arms.len() {
+                        match c.arm_pick_wait(&form, &arms[i]) {
+                            PickWait::Ready => {
+                                slots[i] = Some(check_arm(c, i, member_exp));
+                                early_indices.push(i);
+                            }
+                            PickWait::SelfSettling => self_settling.push(i),
+                            PickWait::PureWaiting => pure_waiting.push(i),
+                        }
+                    }
+                    for group in [self_settling, pure_waiting] {
+                        if group.is_empty() {
+                            continue;
+                        }
+                        let early = if early_indices.is_empty() {
+                            None
+                        } else {
+                            let mut exprs: Vec<Checked> = early_indices
+                                .iter()
+                                .map(|&i| {
+                                    super::branch::block_to_expr(
+                                        slots[i].take().expect("an early arm should be checked"),
+                                        arm_value_span(&arms[i]),
+                                    )
+                                })
+                                .collect();
+                            let early_spans: Vec<Span> = early_indices
+                                .iter()
+                                .map(|&i| arm_value_span(&arms[i]))
+                                .collect();
+                            let mut members =
+                                super::branch::whole_members(&mut exprs, &early_spans);
+                            let picked = c.pick_type_from_members(&mut members);
+                            for (&i, expr) in early_indices.iter().zip(exprs) {
+                                slots[i] = Some(super::branch::expr_to_block(expr));
+                            }
+                            picked
+                        };
+                        let effective = super::branch::effective_pick_guide(early, outer_guide);
+                        for &i in &group {
+                            let guide = effective.map(|(ty, allow)| (arm_key(&arms[i]), ty, allow));
+                            slots[i] =
+                                Some(c.with_pick_guide(guide, |c| check_arm(c, i, wait_exp)));
+                        }
+                        early_indices.extend(group);
+                    }
+                    slots
+                        .into_iter()
+                        .map(|slot| slot.expect("each match arm should be checked"))
+                        .collect()
+                })
+            };
+            let spans: Vec<Span> = arms.iter().map(arm_value_span).collect();
+            if whole == Expectation::Member && !self.ambiguous_methods.is_empty() {
+                let mut exprs: Vec<Checked> = blocks
+                    .into_iter()
+                    .zip(&spans)
+                    .map(|(block, &label)| super::branch::block_to_expr(block, label))
+                    .collect();
+                let mut members = super::branch::whole_members(&mut exprs, &spans);
+                let raw = self.pick_type_from_members(&mut members).map(|(ty, _)| ty);
+                self.record_pick_join_ty(span, raw);
+                blocks = exprs
+                    .into_iter()
+                    .map(super::branch::expr_to_block)
+                    .collect();
+            }
             let heading = Heading {
                 head: keyword,
                 whole: span,
                 returns: None,
             };
-            let spans: Vec<Span> = arms.iter().map(arm_value_span).collect();
             self.join_blocks(
                 (JoinForm::Match, heading, binding),
                 blocks,

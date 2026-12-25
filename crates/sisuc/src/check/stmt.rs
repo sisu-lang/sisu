@@ -208,7 +208,16 @@ impl Checker<'_> {
             {
                 self.table_state.open_let_span = Some(e.span);
             }
-            let (checked, invalid_jump) = self.jumps(|c| c.stmt(stmt, want));
+            let (checked, invalid_jump) = if last
+                && let StmtKind::Expr(e) = &stmt.kind
+                && let Some((ty, allow)) = self.pick_guide(block.span)
+            {
+                self.with_pick_guide(Some((e.span, ty, allow)), |c| {
+                    c.jumps(|c| c.stmt(stmt, want))
+                })
+            } else {
+                self.jumps(|c| c.stmt(stmt, want))
+            };
             self.table_state.open_let_span = outer_open;
             let stmt_ty = match checked {
                 Ok(lowered) => {
@@ -1683,6 +1692,11 @@ impl Checker<'_> {
                 joined => Some(joined.map(|_| Type::UNIT)),
             }
         } else {
+            if frame.expected == Expectation::Member && !self.ambiguous_methods.is_empty() {
+                let mut members = whole_members(&mut values, &labels);
+                let raw = self.pick_type_from_members(&mut members).map(|(ty, _)| ty);
+                self.record_pick_join_ty(span, raw);
+            }
             // A body that failed has no tree to put the values back in: then the values join by
             // themselves, as the branches of a failed head do (see `join_blocks`).
             let binding = self.let_name(span);

@@ -98,7 +98,15 @@ impl Checker<'_> {
                         self.push_wrapped_write_target(target, e.span)
                     }
                 });
-                let checked = self.value(e, Expectation::Required(payload, Origin::None));
+                let guide = if payload.holds_infer() {
+                    self.pick_guide(span)
+                        .map(|(ty, allow)| (e.span, super::payload(ty), allow))
+                } else {
+                    None
+                };
+                let checked = self.with_pick_guide(guide, |c| {
+                    c.value(e, Expectation::Required(payload, Origin::None))
+                });
                 let checked =
                     mark(self.settled(e, checked, Expectation::Required(payload, Origin::None)));
                 self.pop_write_target(pushed);
@@ -109,7 +117,11 @@ impl Checker<'_> {
                 && site.written.is_empty()
                 && plain =>
             {
-                let checked = self.value(&args[0].value, site.expected.payload());
+                let guide = self
+                    .pick_guide(span)
+                    .map(|(ty, allow)| (args[0].value.span, super::payload(ty), allow));
+                let checked = self
+                    .with_pick_guide(guide, |c| c.value(&args[0].value, site.expected.payload()));
                 // The type is read only when the argument holds.
                 let found = type_of(&checked).map_or(Type::NEVER, optional_of);
                 (checked, found, TypeArgs::NONE)

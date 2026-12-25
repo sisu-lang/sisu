@@ -1,0 +1,69 @@
+// GIVEN types that conform to two interfaces with ambiguous methods of distinct return types
+// WHEN the program runs joins and operators that pick a conformance from a sibling member
+// THEN each call picks the matching conformance and prints the expected value
+interface Label {
+    fn name(self) -> string
+    fn get<T>(self, x: T) -> T?
+    fn none<T>(self) -> T?
+}
+interface Code {
+    fn name(self) -> i64
+    fn get<T>(self, x: T) -> [T]
+    fn none<T>(self) -> [T]
+}
+struct S {
+    v: i64
+}
+extend S: Label {
+    fn name(self) -> string { "a" }
+    fn get<T>(self, x: T) -> T? { Some(x) }
+    fn none<T>(self) -> T? { None }
+}
+extend S: Code {
+    fn name(self) -> i64 { 2 }
+    fn get<T>(self, x: T) -> [T] { [x] }
+    fn none<T>(self) -> [T] { [] }
+}
+
+fn id<T>(x: T) -> T { x }
+fn opt<T>(x: T?) -> T { x ?? panic("no") }
+fn bounded<T: Label & Code>(s: T) -> bool {
+    s.none<i64>() == Some(1)
+}
+
+fn main() {
+    let s = S(v: 1)
+    let t: string = "a"
+    let k: i64 = 7
+    let o: string? = None
+    let c = [1].len() == 1
+
+    print(id({ let r = s; r.name() }) == "a")              // true
+    print(id({ print(1); s.name() }) == t)                 // 1, then true
+    print(id(s.name()) == 7)                               // false
+    print(7 == id(s.name()))                               // false
+    print(id(if s.v == 1 { s.name() } else { t }) == t)    // true
+    print([id(s.name())] == [t])                           // true
+    print(o ?? id({ let r = s; r.name() }))                // a
+    print(id({ let r = s; r.name() }) != "a")              // false
+
+    print(s.none<i64>() == Some(1))                        // false
+    print(Some(1) == s.none<i64>())                        // false
+    print(s.get<i64>(1) == Some(1))                        // true
+    let xs = [s.none<i64>(), Some(1)]
+    print(xs.len())                                        // 2
+    print(bounded(s))                                      // false
+
+    let arr = [opt(s.name()), t]
+    print(arr[0])                                          // a
+    let chosen = if c { opt(s.name()) } else { t }
+    print(chosen)                                          // a
+    let matched = match c {
+        true => s.name()
+        false => t
+    }
+    print(matched)                                         // a
+    print(s.name() + k)                                    // 9
+    print(s.name() + t)                                    // aa
+    print(s.name() < k)                                    // true
+}

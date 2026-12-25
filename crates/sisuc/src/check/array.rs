@@ -2,8 +2,8 @@
 
 use super::branch::branch_expectation;
 use super::expr::{array_branches, no_member_suggested, path, read_jump, typed};
-use super::generic::{mismatch_poison, mismatched};
-use super::join::{Heading, JoinForm};
+use super::generic::{PickWait, mismatch_poison, mismatched};
+use super::join::{Heading, JoinForm, JoinMember, Place};
 use super::place::{Change, first_safe, is_struct};
 use super::reports::Reported;
 use super::{Checked, Checker, Declared, Expectation, Misfit, Origin, Poisoned, payload, type_of};
@@ -41,16 +41,7 @@ impl Checker<'_> {
                 .filter(|ty| ty.holds_infer())
                 .map(|raw_ty| (raw_ty, target.value_span))
         });
-        let values: Vec<Checked> = (elements.iter())
-            .map(|e| {
-                let pushed = outer_target.is_some_and(|(raw_ty, value_span)| {
-                    self.push_write_target(Some(raw_ty), e.span, value_span)
-                });
-                let checked = self.element_value(e, member);
-                self.pop_write_target(pushed);
-                checked
-            })
-            .collect();
+        let values = self.check_array_elements(span, elements, member, expected, outer_target);
         // The join takes blocks: each element is the value of a block of its own, which the join
         // settles inside, as it settles the value of a branch.
         let blocks = (values.into_iter())
@@ -120,6 +111,130 @@ impl Checker<'_> {
                 ..poisoned
             }),
         }
+    }
+
+    /// Checks one element of an array literal with `outer_target` active when present.
+    fn check_one_element(
+        &mut self,
+        e: &ast::Expr,
+        member: Expectation,
+        outer_target: Option<(Type, Span)>,
+    ) -> Checked {
+        let pushed = outer_target.is_some_and(|(raw_ty, value_span)| {
+            self.push_write_target(Some(raw_ty), e.span, value_span)
+        });
+        let checked = self.element_value(e, member);
+        self.pop_write_target(pushed);
+        checked
+    }
+
+    /// Checks the elements of `array_lit`, deferring elements that wait for a context pick and
+    /// recording the pre-`default_open` array type for `Expectation::Member` joins.
+    fn check_array_elements(
+        &mut self,
+        span: Span,
+        elements: &[ast::Expr],
+        member: Expectation,
+        expected: Expectation,
+        outer_target: Option<(Type, Span)>,
+    ) -> Vec<Checked> {
+        let outer_guide = self
+            .pick_guide(span)
+            .and_then(|(ty, allow)| expected_element(Some(ty)).map(|el| (el, allow)));
+        let mut values: Vec<Checked> = if self.ambiguous_methods.is_empty()
+            || matches!(member, Expectation::Required(ty, _) if !ty.holds_infer())
+        {
+            elements
+                .iter()
+                .map(|e| self.check_one_element(e, member, outer_target))
+                .collect()
+        } else {
+            self.ranked(|c| {
+                let mut slots: Vec<Option<Checked>> = (0..elements.len()).map(|_| None).collect();
+                let mut early_indices: Vec<usize> = Vec::new();
+                let mut self_settling: Vec<usize> = Vec::new();
+                let mut pure_waiting: Vec<usize> = Vec::new();
+                for (i, e) in elements.iter().enumerate() {
+                    match c.pick_wait(e) {
+                        PickWait::Ready => {
+                            slots[i] = Some(c.check_one_element(e, member, outer_target));
+                            early_indices.push(i);
+                        }
+                        PickWait::SelfSettling => self_settling.push(i),
+                        PickWait::PureWaiting => pure_waiting.push(i),
+                    }
+                }
+                let wait_exp = if matches!(member, Expectation::Required(..)) {
+                    member
+                } else {
+                    Expectation::Member
+                };
+                for group in [self_settling, pure_waiting] {
+                    if group.is_empty() {
+                        continue;
+                    }
+                    let early = if early_indices.is_empty() {
+                        None
+                    } else {
+                        let mut early_vals: Vec<Checked> = early_indices
+                            .iter()
+                            .map(|&i| slots[i].take().expect("an early element should be checked"))
+                            .collect();
+                        let early_spans: Vec<Span> =
+                            early_indices.iter().map(|&i| elements[i].span).collect();
+                        let mut members: Vec<JoinMember<'_>> = early_vals
+                            .iter_mut()
+                            .zip(&early_spans)
+                            .map(|(value, &label)| JoinMember {
+                                value,
+                                at: Place::Whole,
+                                label,
+                            })
+                            .collect();
+                        let picked = c.pick_type_from_members(&mut members);
+                        for (&i, val) in early_indices.iter().zip(early_vals) {
+                            slots[i] = Some(val);
+                        }
+                        picked
+                    };
+                    let effective = super::branch::effective_pick_guide(early, outer_guide);
+                    for &i in &group {
+                        let guide = effective.map(|(ty, allow)| (elements[i].span, ty, allow));
+                        slots[i] = Some(c.with_pick_guide(guide, |c| {
+                            c.check_one_element(&elements[i], wait_exp, outer_target)
+                        }));
+                    }
+                    early_indices.extend(group);
+                }
+                slots
+                    .into_iter()
+                    .map(|slot| slot.expect("each array element should be checked"))
+                    .collect()
+            })
+        };
+        if expected == Expectation::Member && !self.ambiguous_methods.is_empty() {
+            let spans: Vec<Span> = elements.iter().map(|e| e.span).collect();
+            let mut members: Vec<JoinMember<'_>> = values
+                .iter_mut()
+                .zip(&spans)
+                .map(|(value, &label)| JoinMember {
+                    value,
+                    at: Place::Whole,
+                    label,
+                })
+                .collect();
+            let raw = self.pick_type_from_members(&mut members).map(|(ty, _)| ty);
+            self.record_pick_join_ty(span, raw.map(Type::array));
+        }
+        values
+    }
+
+    /// Checks the fill value of `[value; len]`, forwarding any outer array pick guide to `value`.
+    fn element_value_at(&mut self, value: &ast::Expr, hint: Expectation, span: Span) -> Checked {
+        let guide = self
+            .pick_guide(span)
+            .and_then(|(ty, allow)| expected_element(Some(ty)).map(|el| (value.span, el, allow)));
+        self.with_pick_guide(guide, |c| c.value(value, hint))
     }
 
     /// What each element of an array under `expected` takes: the element `E` of an expected
@@ -242,7 +357,7 @@ impl Checker<'_> {
         }
         // `operand`, split so the class rule runs between the check and the wrap.
         let close_mark = (hint != Expectation::Member).then(|| self.table.enter_close());
-        let checked = self.value(value, hint);
+        let checked = self.element_value_at(value, hint, span);
         self.table_state.open_let_span = outer_open;
         let mut same = if self.none_written(value) {
             None

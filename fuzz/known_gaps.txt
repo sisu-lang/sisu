@@ -52,8 +52,6 @@ check/interface.rs	<sisuc::check::Checker>::conforms_applied
 check/join.rs	<sisuc::check::Checker>::fill_clash_args
 ## Valid programs reach this helper only on a line-initial `{`, as in `nested_held_argument_should_keep_inner_and_outer_values.sisu:198`. The generator never starts a line with `{`.
 lexer/mod.rs	sisuc::lexer::last_code
-## Only a generic call whose argument calls a method on a bounded type parameter reaches this helper. The generator does not emit that call shape. `open_assoc_inference.sisu` reaches it.
-check/generic.rs	<sisuc::check::Checker>::bound_shape
 ## Only unification of an open associated type reaches these deferred-unification helpers. The generator does not emit open associated-type unification. `expected_type_assoc_return.sisu` and `forwarding_assoc_expected_type.sisu` reach them.
 check/assoc.rs	sisuc::check::assoc::assoc_may_normalize_open
 check/infer.rs	<sisuc::check::infer::Table>::decrement_open_parent
@@ -143,3 +141,13 @@ check/generic.rs	sisuc::check::generic::ends_in_optional
 check/generic.rs	sisuc::check::generic::holds_param
 ## Only a deferred bound obligation attached to an openable call reaches `Table::settled`. The generator does not emit deferred bound obligations on openable calls. `generic_join_any_and_bounded_alias_should_run.sisu` reaches it.
 check/infer.rs	<sisuc::check::infer::Table>::settled
+## Only a program with ambiguous interface methods in joins or generic calls reaches these helpers. The generator does not emit two interfaces sharing a method name on one type. `context_pick_joins.sisu` reaches them.
+check/branch.rs	sisuc::check::branch::effective_pick_guide
+check/generic.rs	<sisuc::check::Checker>::block_is_pick_neutral
+check/generic.rs	<sisuc::check::Checker>::call_is_pure_pick_wait
+check/generic.rs	<sisuc::check::Checker>::guided_call_bindings
+check/generic.rs	<sisuc::check::Checker>::is_pick_neutral
+check/generic.rs	<sisuc::check::Checker>::is_pure_pick_wait
+check/generic.rs	<sisuc::check::Checker>::meets_late
+check/generic.rs	<sisuc::check::Checker>::meets_whole
+check/generic.rs	<sisuc::check::generic::Ranked>::or_literal_if_waiting
