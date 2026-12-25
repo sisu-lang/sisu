@@ -9,10 +9,10 @@ class Bag {
     mut items: [i64]
 }
 
-// Recursive so that the inliner cannot fold it into its callers at `-O2`, and called with three
-// different depths so that constant propagation across functions cannot unroll it: the write
-// must cross a real call.
-// o2-calls: through_call set 3
+// Recursive so that `-O2` cannot inline it. Three depths keep constant propagation from
+// unrolling it. `-O2` jump-threads the third call across the retain null check on `ys[0]`,
+// leaving four call sites.
+// o2-calls: through_call set 4
 fn set(b: Box, v: i64, depth: i64) {
     if depth > 0 {
         set(b, v, depth - 1)

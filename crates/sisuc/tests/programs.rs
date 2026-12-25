@@ -1429,23 +1429,32 @@ fn fill_case(value: &str, len: &str, col: usize) -> (String, String) {
 }
 
 /// GIVEN a program that makes the largest array that the size checks allow
-/// WHEN it is built and run, with and without `-O2`
+/// WHEN it is built and run with mimalloc (`-O0` and `-O2`) and with `--allocator system`
 /// THEN it dies by signal 6 and its first stderr line says that the allocation of
 /// 9223372036854775800 bytes failed
 ///
-/// The largest block the size checks allow, `i64::MAX` rounded down to the alignment of 8,
-/// passes them and reaches the allocator, which cannot provide it: `sisu_alloc` calls
-/// `handle_alloc_error` rather than aborting on an invalid layout, which prints nothing. The
-/// program loops over the elements: LLVM cannot work out the loads from the fill, so the allocation
-/// stays at `-O2`, while a single `xs[0]` read lets it vanish.
+/// The largest block the size checks allow, `i64::MAX` rounded down to alignment 8, passes the
+/// size check and reaches the allocator. Both `sisu_alloc_fast` archives call `alloc_oom`, which
+/// calls `handle_alloc_error`. The loop keeps the allocation live at `-O2`.
 #[test]
 fn largest_array_should_reach_the_allocator_and_abort() {
     // 24 + 9_223_372_036_854_775_776 bytes is 9_223_372_036_854_775_800.
     let source = "fn main() {\n    let xs = [false; 9_223_372_036_854_775_776]\n    let mut k = 0\n    for x in xs { if x { k += 1 } }\n    print(k)\n}\n";
-    for o2 in [false, true] {
-        let out = Command::new(compile_tmp("largest_array", source, o2))
-            .output()
-            .expect("the program starts");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    fs::write(dir.join("largest_array_system.sisu"), source).expect("writes");
+    let system = dir.join("largest_array_system");
+    support::compile(
+        dir,
+        "largest_array_system",
+        &system,
+        &["--allocator", "system"],
+    );
+    for exe in [
+        compile_tmp("largest_array", source, false),
+        compile_tmp("largest_array", source, true),
+        system,
+    ] {
+        let out = Command::new(exe).output().expect("the program starts");
         assert_eq!(out.status.signal(), Some(6), "{:?}", out.status);
         // A backtrace note may follow, depending on `RUST_BACKTRACE`.
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -2317,7 +2326,7 @@ fn sanitized_build_should_link_the_system_allocator() {
     let exe = sanitized_exe("sanitized_system", PRINTS_1, &[]);
     let symbols = support::defined_symbols(&exe);
     assert!(symbols.iter().any(|name| name == "sisu_flush_stdout"));
-    assert!(!symbols.iter().any(|name| name == "mi_malloc_aligned"));
+    support::refuse_mimalloc(&exe);
 }
 
 /// GIVEN a program that prints 3

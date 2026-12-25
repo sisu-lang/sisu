@@ -372,14 +372,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// stores it, and makes the value that covers the block.
     fn new_string(&self, cap: IntValue<'ctx>) -> PointerValue<'ctx> {
         let (size, align) = self.heap_size(&HeapBlock::String { cap });
-        let string = self
-            .builder
-            .build_call(self.alloc, &[size.into(), align.into()], "string")
-            .expect(POSITIONED)
-            .try_as_basic_value()
-            .basic()
-            .expect("`sisu_alloc` should return a pointer, as the runtime declares it")
-            .into_pointer_value();
+        let string = self.emit_alloc(size, align, "string");
         self.init_count(string);
         self.store(self.string_field(string, CAP), cap.into());
         string
@@ -806,9 +799,11 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.builder
             .position_at_end(self.context.append_basic_block(function, "entry"));
         let string = param(function);
-        let cap = self.load_string_field(string, CAP);
-        let (size, align) = self.heap_size(&HeapBlock::String { cap });
-        self.call(self.free, &[string.into(), size.into(), align.into()]);
+        let align = u64::from(self.string_layout().align);
+        self.emit_free_with(string, align, || {
+            let cap = self.load_string_field(string, CAP);
+            self.heap_size(&HeapBlock::String { cap })
+        });
         self.builder.build_return(None).expect(POSITIONED);
     }
 

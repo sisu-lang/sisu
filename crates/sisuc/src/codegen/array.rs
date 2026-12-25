@@ -56,14 +56,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 cap: len,
             }),
         };
-        let array = self
-            .builder
-            .build_call(self.alloc, &[size.into(), align.into()], "array")
-            .expect(POSITIONED)
-            .try_as_basic_value()
-            .basic()
-            .expect("`sisu_alloc` should return a pointer, as the runtime declares it")
-            .into_pointer_value();
+        let array = self.emit_alloc(size, align, "array");
         // Tagged like every array count, length and capacity (see `header_tag`).
         self.store_count(array, self.context.i64_type().const_int(1, false));
         self.store_tagged(self.len_ptr(array), len.into(), self.header_tag);
@@ -945,11 +938,12 @@ impl<'ctx> Codegen<'ctx, '_> {
             });
         }
         let layout = self.array_layout(element);
-        let (size, align) = self.heap_size(&HeapBlock::Array {
-            layout: &layout,
-            cap: self.array_cap(array),
+        self.emit_free_with(array, layout.align, || {
+            self.heap_size(&HeapBlock::Array {
+                layout: &layout,
+                cap: self.array_cap(array),
+            })
         });
-        self.call(self.free, &[array.into(), size.into(), align.into()]);
         self.end_drop(exit);
     }
 

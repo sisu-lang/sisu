@@ -96,6 +96,14 @@ thread_local! {
     static TAIL_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
+/// The largest alignment that `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast`
+/// support: every supported allocator guarantees at least 8-byte alignment for non-zero blocks.
+const FAST_ALLOC_MAX_ALIGN: u64 = 8;
+
+/// Word multiple of `TargetData` pointer width that `sisu_alloc_small` accepts (`128 * ptr_size`,
+/// matching mimalloc v3's `MI_SMALL_SIZE_MAX`).
+const SMALL_ALLOC_WORDS: u64 = 128;
+
 impl<'ctx, 'src> Codegen<'ctx, 'src> {
     /// An empty module for `program`, with the runtime's declarations and no function defined.
     #[expect(
@@ -122,9 +130,6 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         let ptr_type = context.ptr_type(AddressSpace::default());
         let void = context.void_type();
 
-        // `sisu_alloc(size, align)` and `sisu_free(ptr, size, align)`, from the runtime.
-        let alloc = abi::declare(&module, abi::row("sisu_alloc"));
-        let free = abi::declare(&module, abi::row("sisu_free"));
         // `@sisu_rc.retain(object)`; see `define_helpers`.
         let rc_retain = module.add_function(
             "sisu_rc.retain",
@@ -158,8 +163,6 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
             panic_bounds,
             panic_range,
             panic_message,
-            alloc,
-            free,
             rc_retain,
             rc_fault,
             tbaa_kind: context.get_kind_id("tbaa"),
@@ -416,8 +419,6 @@ struct Codegen<'ctx, 'src> {
     panic_bounds: FunctionValue<'ctx>,
     panic_range: FunctionValue<'ctx>,
     panic_message: FunctionValue<'ctx>,
-    alloc: FunctionValue<'ctx>,
-    free: FunctionValue<'ctx>,
     /// `@sisu_rc.retain`, shared by every counted object type except `string`.
     rc_retain: FunctionValue<'ctx>,
     /// `sisu_rc_fault(kind)`, declared only with the RC checks: `Some` turns them on.
@@ -583,17 +584,91 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
     }
 
+    /// Allocates a block of `size` bytes with alignment `align`. Without `--rc-checks`, blocks
+    /// with alignment at most 8 call `sisu_alloc_small` (for small constant sizes) or
+    /// `sisu_alloc_fast`. Other blocks call `sisu_alloc`.
+    pub(super) fn emit_alloc(
+        &self,
+        size: IntValue<'ctx>,
+        align: IntValue<'ctx>,
+        name: &str,
+    ) -> PointerValue<'ctx> {
+        let call = if self.uses_fast_alloc(align) {
+            let small_max =
+                SMALL_ALLOC_WORDS * u64::from(self.target_data.get_pointer_byte_size(None));
+            let callee = if size
+                .get_zero_extended_constant()
+                .is_some_and(|bytes| (1..=small_max).contains(&bytes))
+            {
+                self.runtime("sisu_alloc_small")
+            } else {
+                self.runtime("sisu_alloc_fast")
+            };
+            self.builder
+                .build_call(callee, &[size.into()], name)
+                .expect(POSITIONED)
+        } else {
+            let alloc = self.runtime("sisu_alloc");
+            self.builder
+                .build_call(alloc, &[size.into(), align.into()], name)
+                .expect(POSITIONED)
+        };
+        call.try_as_basic_value()
+            .basic()
+            .expect("an allocation function should return a pointer")
+            .into_pointer_value()
+    }
+
+    /// Frees a block of alignment `align_bytes` at `ptr`, computing `(size, align)` lazily only
+    /// when the slow runtime free path needs them (`--rc-checks` or `align_bytes > 8`).
+    pub(super) fn emit_free_with(
+        &self,
+        ptr: PointerValue<'ctx>,
+        align_bytes: u64,
+        size_align: impl FnOnce() -> (IntValue<'ctx>, IntValue<'ctx>),
+    ) {
+        if self.uses_fast_alloc_align(align_bytes) {
+            let free = self.runtime("sisu_free_fast");
+            self.call(free, &[ptr.into()]);
+        } else {
+            let (size, align) = size_align();
+            let free = self.runtime("sisu_free");
+            self.call(free, &[ptr.into(), size.into(), align.into()]);
+        }
+    }
+
+    /// Frees a block of `size` bytes with alignment `align` at `ptr`.
+    pub(super) fn emit_free(
+        &self,
+        ptr: PointerValue<'ctx>,
+        size: IntValue<'ctx>,
+        align: IntValue<'ctx>,
+    ) {
+        if self.uses_fast_alloc(align) {
+            let free = self.runtime("sisu_free_fast");
+            self.call(free, &[ptr.into()]);
+        } else {
+            let free = self.runtime("sisu_free");
+            self.call(free, &[ptr.into(), size.into(), align.into()]);
+        }
+    }
+
+    /// Whether `align` qualifies for `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast`.
+    fn uses_fast_alloc(&self, align: IntValue<'ctx>) -> bool {
+        align
+            .get_zero_extended_constant()
+            .is_some_and(|a| self.uses_fast_alloc_align(a))
+    }
+
+    /// Whether constant alignment `align_bytes` qualifies for the fast allocator path.
+    fn uses_fast_alloc_align(&self, align_bytes: u64) -> bool {
+        self.rc_fault.is_none() && align_bytes <= FAST_ALLOC_MAX_ALIGN
+    }
+
     /// A new object of `class` with count 1, whose fields are the evaluated `args`.
     fn new_object(&self, class: ClassId, args: &[BasicValueEnum<'ctx>]) -> PointerValue<'ctx> {
         let (size, align) = self.heap_size(&HeapBlock::Class(class));
-        let object = self
-            .builder
-            .build_call(self.alloc, &[size.into(), align.into()], "object")
-            .expect(POSITIONED)
-            .try_as_basic_value()
-            .basic()
-            .expect("`sisu_alloc` should return a pointer, as the runtime declares it")
-            .into_pointer_value();
+        let object = self.emit_alloc(size, align, "object");
         self.init_count(object);
         for (index, &arg) in args.iter().enumerate() {
             let field = self.field_ptr(class, object, index);

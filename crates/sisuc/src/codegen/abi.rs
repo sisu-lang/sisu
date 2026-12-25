@@ -1,6 +1,7 @@
-//! The runtime's C ABI as codegen sees it: one row for each function that `crates/runtime`
-//! exports, with the types and attributes codegen declares it with. The tests read the
-//! runtime's source and check every row against the Rust signature it describes.
+//! The runtime's C ABI as codegen sees it. `RUNTIME` holds one row per function exported by
+//! `crates/runtime`, and `ALLOCATOR_RUNTIME` holds the fast allocator symbols exported by both
+//! `crates/runtime-mimalloc` and `crates/runtime-system`. Unit tests verify every row against
+//! the Rust source.
 
 use inkwell::AddressSpace;
 use inkwell::attributes::{Attribute, AttributeLoc};
@@ -44,9 +45,14 @@ impl Abi {
 /// location, `Ref` 1 and `Mod` 2, lowest first: `ArgMem`, `InaccessibleMem`, `ErrnoMem`, then
 /// everything else (`Other` and the target locations, globals included).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag maps directly to an independent LLVM function attribute"
+)]
 pub(super) struct Attrs {
     pub(super) nounwind: bool,
     pub(super) noreturn: bool,
+    pub(super) willreturn: bool,
     pub(super) memory: Option<u64>,
     pub(super) allocator: Allocator,
     /// The `i64` that it returns is a length, a count or an offset into a string, so never
@@ -60,10 +66,15 @@ pub(super) struct Attrs {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Allocator {
     None,
-    /// Returns fresh, uninitialized memory that nothing else points to.
+    /// Returns fresh, uninitialized memory that nothing else points to (`sisu_alloc`).
     Alloc,
-    /// Frees its first parameter and keeps no copy of it.
+    /// Frees its first parameter and keeps no copy of it (`sisu_free`).
     Free,
+    /// Fast allocator entry (`sisu_alloc_small`, `sisu_alloc_fast`): fresh, non-null, 8-byte
+    /// aligned, uninitialized memory of `param 0` bytes.
+    AllocFast,
+    /// Fast free entry (`sisu_free_fast`): frees its first parameter in the `"sisu-fast"` family.
+    FreeFast,
 }
 
 /// One function the runtime exports: its name, its parameters, its return value (`None` for
@@ -78,6 +89,7 @@ pub(super) struct RuntimeFn {
 const NONE: Attrs = Attrs {
     nounwind: false,
     noreturn: false,
+    willreturn: false,
     memory: None,
     allocator: Allocator::None,
     returns_len: false,
@@ -133,6 +145,44 @@ const ARGS: u64 = 0b11;
 /// LLVM's own annotation of `malloc`. These attributes assume no LTO, no `atexit` handlers and
 /// no module globals that the runtime reaches.
 const PRINT: u64 = 0b11_11_00;
+
+/// `sisu_alloc_small` and `sisu_alloc_fast`: fresh, non-null, 8-byte aligned memory, touching
+/// only allocator state and `errno` (no `willreturn`, because OOM aborts).
+const ALLOC_FAST: Attrs = Attrs {
+    allocator: Allocator::AllocFast,
+    memory: Some(PRINT),
+    ..NOUNWIND
+};
+/// `sisu_free_fast`: frees a pointer from `ALLOC_FAST` without aborting.
+const FREE_FAST: Attrs = Attrs {
+    allocator: Allocator::FreeFast,
+    willreturn: true,
+    memory: Some(PRINT | ARGS),
+    ..NOUNWIND
+};
+
+/// Fast allocator functions exported by both `crates/runtime-mimalloc` and
+/// `crates/runtime-system`, so `crates/sisuc` stays independent of the linked allocator.
+pub(super) const ALLOCATOR_RUNTIME: &[RuntimeFn] = &[
+    RuntimeFn {
+        name: "sisu_alloc_fast",
+        params: &[Abi::I64],
+        ret: Some(Abi::Ptr),
+        attrs: ALLOC_FAST,
+    },
+    RuntimeFn {
+        name: "sisu_alloc_small",
+        params: &[Abi::I64],
+        ret: Some(Abi::Ptr),
+        attrs: ALLOC_FAST,
+    },
+    RuntimeFn {
+        name: "sisu_free_fast",
+        params: &[Abi::Ptr],
+        ret: None,
+        attrs: FREE_FAST,
+    },
+];
 
 /// Every function the runtime exports, by runtime file, then by name.
 pub(super) const RUNTIME: &[RuntimeFn] = &[
@@ -703,12 +753,15 @@ fn non_negative<'ctx>(context: &impl AsContextRef<'ctx>) -> Attribute {
     unsafe { Attribute::new(raw) }
 }
 
-/// The row of `RUNTIME` named `name`.
+/// The row of `RUNTIME` or `ALLOCATOR_RUNTIME` named `name`.
 pub(super) fn row(name: &str) -> &'static RuntimeFn {
     RUNTIME
         .iter()
+        .chain(ALLOCATOR_RUNTIME)
         .find(|row| row.name == name)
-        .unwrap_or_else(|| panic!("{name} should be a row of abi::RUNTIME"))
+        .unwrap_or_else(|| {
+            panic!("{name} should be a row of abi::RUNTIME or abi::ALLOCATOR_RUNTIME")
+        })
 }
 
 /// Declares `row`'s function in `module`, with its types and attributes.
@@ -743,14 +796,19 @@ pub(super) fn declare<'ctx>(module: &Module<'ctx>, row: &RuntimeFn) -> FunctionV
     if row.attrs.noreturn {
         function.add_attribute(AttributeLoc::Function, attribute("noreturn", 0));
     }
-    let family = || context.create_string_attribute("alloc-family", "sisu");
+    if row.attrs.willreturn {
+        function.add_attribute(AttributeLoc::Function, attribute("willreturn", 0));
+    }
+    let family = |name| context.create_string_attribute("alloc-family", name);
+    // LLVM 23 `packAllocSizeArgs(0, std::nullopt)`: `(0 << 32) | u32::MAX`.
+    let allocsize_0 = u64::from(u32::MAX);
     match row.attrs.allocator {
         Allocator::None => {}
         Allocator::Alloc => {
             function.add_attribute(AttributeLoc::Return, attribute("noalias", 0));
             // `AllocFnKind` `Alloc` 1 | `Uninitialized` 8.
             function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b1001));
-            function.add_attribute(AttributeLoc::Function, family());
+            function.add_attribute(AttributeLoc::Function, family("sisu"));
         }
         Allocator::Free => {
             function.add_attribute(AttributeLoc::Param(0), attribute("allocptr", 0));
@@ -758,7 +816,24 @@ pub(super) fn declare<'ctx>(module: &Module<'ctx>, row: &RuntimeFn) -> FunctionV
             function.add_attribute(AttributeLoc::Param(0), attribute("captures", 0));
             // `AllocFnKind` `Free` 4.
             function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b100));
-            function.add_attribute(AttributeLoc::Function, family());
+            function.add_attribute(AttributeLoc::Function, family("sisu"));
+        }
+        Allocator::AllocFast => {
+            function.add_attribute(AttributeLoc::Return, attribute("noalias", 0));
+            function.add_attribute(AttributeLoc::Return, attribute("nonnull", 0));
+            function.add_attribute(AttributeLoc::Return, attribute("align", 8));
+            // `AllocFnKind` `Alloc` 1 | `Uninitialized` 8.
+            function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b1001));
+            function.add_attribute(AttributeLoc::Function, attribute("allocsize", allocsize_0));
+            function.add_attribute(AttributeLoc::Function, family("sisu-fast"));
+        }
+        Allocator::FreeFast => {
+            function.add_attribute(AttributeLoc::Param(0), attribute("allocptr", 0));
+            // `CaptureComponents::None`.
+            function.add_attribute(AttributeLoc::Param(0), attribute("captures", 0));
+            // `AllocFnKind` `Free` 4.
+            function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b100));
+            function.add_attribute(AttributeLoc::Function, family("sisu-fast"));
         }
     }
     function
@@ -893,7 +968,7 @@ mod tests {
     }
 
     #[test]
-    fn declares_what_the_row_says() {
+    fn declare_should_emit_the_attributes_from_each_row() {
         let context = Context::create();
         let module = context.create_module("abi");
         let print_bool = declare(&module, row("sisu_print_bool"))
@@ -912,6 +987,97 @@ mod tests {
             panic.contains("noreturn"),
             "missing \"noreturn\" in\n{panic}"
         );
+        for name in ["sisu_alloc_small", "sisu_alloc_fast"] {
+            let alloc = declare(&module, row(name)).print_to_string().to_string();
+            for wanted in [
+                "noalias",
+                "nonnull",
+                "align 8",
+                "nounwind",
+                "allockind(\"alloc,uninitialized\")",
+                "allocsize(0)",
+                "memory(",
+            ] {
+                assert!(
+                    alloc.contains(wanted),
+                    "{name}: missing {wanted:?} in\n{alloc}"
+                );
+            }
+            assert!(
+                !alloc.contains("willreturn"),
+                "{name}: allocator can abort on OOM, so it must not carry willreturn\n{alloc}"
+            );
+        }
+        let free = declare(&module, row("sisu_free_fast"))
+            .print_to_string()
+            .to_string();
+        for wanted in [
+            "allocptr",
+            "captures(none)",
+            "nounwind",
+            "willreturn",
+            "allockind(\"free\")",
+            "memory(",
+        ] {
+            assert!(free.contains(wanted), "missing {wanted:?} in\n{free}");
+        }
+        let full = module.print_to_string().to_string();
+        assert!(
+            full.contains("\"alloc-family\"=\"sisu-fast\""),
+            "missing alloc-family in\n{full}"
+        );
+    }
+
+    #[test]
+    fn allocator_archives_should_export_every_fast_allocator_row() {
+        let rows: BTreeSet<String> = ALLOCATOR_RUNTIME
+            .iter()
+            .map(|row| row.name.to_owned())
+            .collect();
+        assert_eq!(rows.len(), ALLOCATOR_RUNTIME.len());
+        for path in [
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../runtime-mimalloc/src/lib.rs"
+            ),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../runtime-system/src/lib.rs"),
+        ] {
+            let source =
+                std::fs::read_to_string(path).expect("allocator archive source should read");
+            let file = syn::parse_file(&source).expect("allocator archive source should parse");
+            let exports = runtime_exports(&file.items);
+            let names: BTreeSet<String> = exports.iter().map(|sig| sig.ident.to_string()).collect();
+            assert_eq!(names, rows, "{path}");
+            for sig in exports {
+                let name = sig.ident.to_string();
+                let row = row(&name);
+                let params: Vec<Abi> = (1..)
+                    .zip(&sig.inputs)
+                    .map(|(position, input)| {
+                        let syn::FnArg::Typed(input) = input else {
+                            panic!("{name}: parameter {position} is a `self` receiver");
+                        };
+                        abi_of(&input.ty).unwrap_or_else(|| {
+                            panic!("{name}: parameter {position} has a type with no Abi")
+                        })
+                    })
+                    .collect();
+                let (ret, noreturn) = match &sig.output {
+                    syn::ReturnType::Default => (None, false),
+                    syn::ReturnType::Type(_, ty) if matches!(**ty, syn::Type::Never(_)) => {
+                        (None, true)
+                    }
+                    syn::ReturnType::Type(_, ty) => {
+                        let abi = abi_of(ty)
+                            .unwrap_or_else(|| panic!("{name}: the return type has no Abi"));
+                        (Some(abi), false)
+                    }
+                };
+                assert_eq!(row.params, params, "{path}: {name}: parameters");
+                assert_eq!(row.ret, ret, "{path}: {name}: return value");
+                assert_eq!(row.attrs.noreturn, noreturn, "{path}: {name}: noreturn");
+            }
+        }
     }
 
     /// The kinds of `sisu_panic_range` in `RANGE_*` are the runtime's.
