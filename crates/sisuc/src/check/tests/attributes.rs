@@ -141,3 +141,509 @@ fn empty_parens_should_give_one_error() {
     let src = "@deprecated()\nfn _f() {}\nfn main() {}";
     assert_eq!(front_end_found(src), vec![(Code::AttributeForm, (1, 12))]);
 }
+
+#[test]
+fn unknown_attribute_should_list_the_attributes() {
+    let src = "@cold\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(src, Code::UnknownAttribute, (1, 2, "cold"), &[]);
+    assert!(d.help().is_some());
+    assert!(d.fixes().is_empty());
+}
+
+#[test]
+fn near_miss_should_suggest_known_attribute() {
+    let src = "@inlne\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(src, Code::UnknownAttribute, (1, 2, "inlne"), &[]);
+    assert!(d.help().is_some());
+    assert!(d.fixes().is_empty());
+}
+
+#[test]
+fn dotted_attribute_should_be_kept_for_later() {
+    let src = "@json.derive\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(src, Code::UnknownAttribute, (1, 2, "json.derive"), &[]);
+    assert!(d.help().is_some());
+    assert!(d.fixes().is_empty());
+}
+
+#[test]
+fn each_word_kind_should_be_an_unknown_attribute() {
+    let rows = [
+        ("dotted", "@json.derive\nfn _f() {}\nfn main() {}", (1, 2)),
+        ("reserved word", "@test\nfn _f() {}\nfn main() {}", (1, 2)),
+        ("keyword type", "@type\nfn _f() {}\nfn main() {}", (1, 2)),
+        (
+            "keyword struct",
+            "@struct\nfn _f() {}\nfn main() {}",
+            (1, 2),
+        ),
+        (
+            "keyword label and all literal kinds",
+            "@x(type: \"a\", n: 3, on: true, off: false)\nfn _f() {}\nfn main() {}",
+            (1, 2),
+        ),
+        (
+            "fn keyword with semicolon",
+            "@fn; fn _f() {}\nfn main() {}",
+            (1, 2),
+        ),
+        (
+            "struct keyword above const",
+            "@struct\nconst _A = 1; fn _f() {}\nfn main() {}",
+            (1, 2),
+        ),
+    ];
+    for (row, src, pos) in rows {
+        codes_row(row, src, &[(Code::UnknownAttribute, pos)]);
+    }
+}
+
+#[test]
+fn same_attribute_twice_should_delete_the_second() {
+    let line_src = "@inline\n@inline\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(line_src, Code::AttributeTwice, (2, 1, "@inline"), &[(1, 1)]);
+    assert_eq!(
+        fixes(line_src, &d),
+        [(true, vec![(2, 1, "@inline\n", String::new())])]
+    );
+    fix_removes_its_code(line_src, &d);
+
+    let semi_src = "@inline; @inline; fn main() {}";
+    let d = diagnostic(
+        semi_src,
+        Code::AttributeTwice,
+        (1, 10, "@inline"),
+        &[(1, 1)],
+    );
+    assert_eq!(
+        fixes(semi_src, &d),
+        [(true, vec![(1, 10, "@inline; ", String::new())])]
+    );
+    fix_removes_its_code(semi_src, &d);
+    let fixed = applied(semi_src, &d);
+    assert_eq!(fixed, "@inline; fn main() {}");
+    codes(&fixed, &[]);
+
+    let indent_src = "struct _S {\n    @inline\n    @inline\n\n    fn _f(self) {}\n}\nfn main() {}";
+    let d = diagnostic(
+        indent_src,
+        Code::AttributeTwice,
+        (3, 5, "@inline"),
+        &[(2, 5)],
+    );
+    assert_eq!(
+        fixes(indent_src, &d),
+        [(true, vec![(3, 1, "    @inline\n", String::new())])]
+    );
+    fix_removes_its_code(indent_src, &d);
+
+    let mixed_src = "    @inline; @inline\n    fn _f() {}\nfn main() {}";
+    let d = diagnostic(
+        mixed_src,
+        Code::AttributeTwice,
+        (1, 14, "@inline"),
+        &[(1, 5)],
+    );
+    assert_eq!(
+        fixes(mixed_src, &d),
+        [(true, vec![(1, 14, "@inline\n    ", String::new())])]
+    );
+    fix_removes_its_code(mixed_src, &d);
+    assert_eq!(
+        applied(mixed_src, &d),
+        "    @inline; fn _f() {}\nfn main() {}"
+    );
+
+    let comment_src = "@inline\n@inline // keep\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(
+        comment_src,
+        Code::AttributeTwice,
+        (2, 1, "@inline"),
+        &[(1, 1)],
+    );
+    assert_eq!(
+        fixes(comment_src, &d),
+        [(true, vec![(2, 1, "@inline", String::new())])]
+    );
+    fix_removes_its_code(comment_src, &d);
+
+    let semi_comment_src = "@inline; @inline; // keep\nfn main() {}";
+    let d = diagnostic(
+        semi_comment_src,
+        Code::AttributeTwice,
+        (1, 10, "@inline"),
+        &[(1, 1)],
+    );
+    assert_eq!(
+        fixes(semi_comment_src, &d),
+        [(true, vec![(1, 10, "@inline; ", String::new())])]
+    );
+    fix_removes_its_code(semi_comment_src, &d);
+}
+
+#[test]
+fn same_attribute_with_other_arguments_should_have_no_fix() {
+    let src = "@deprecated(reason: \"a\")\n@deprecated(reason: \"b\")\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(
+        src,
+        Code::AttributeTwice,
+        (2, 1, "@deprecated(reason: \"b\")"),
+        &[(1, 1)],
+    );
+    assert!(d.help().is_some());
+    assert!(d.fixes().is_empty());
+}
+
+#[test]
+fn inline_and_noinline_should_conflict() {
+    let src = "@inline\n@noinline\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(src, Code::AttributeConflict, (2, 1, "@noinline"), &[(1, 1)]);
+    assert!(d.help().is_some());
+    assert!(d.fixes().is_empty());
+}
+
+#[test]
+fn duplicate_before_conflict_should_report_both_without_checking_duplicate_args() {
+    let src = "@inline\n@noinline\n@inline\nfn _f() {}\nfn main() {}";
+    assert_eq!(
+        found(src),
+        vec![
+            (Code::AttributeConflict, (2, 1), vec![(1, 1)]),
+            (Code::AttributeTwice, (3, 1), vec![(1, 1)]),
+        ]
+    );
+}
+
+#[test]
+fn inline_with_an_argument_should_delete_it() {
+    let src = "@inline(always)\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(src, Code::AttributeArgument, (1, 8, "(always)"), &[]);
+    assert_eq!(
+        fixes(src, &d),
+        [(true, vec![(1, 8, "(always)", String::new())])]
+    );
+    fix_removes_its_code(src, &d);
+}
+
+#[test]
+fn unlabelled_reason_should_get_its_label() {
+    let src = "@deprecated(\"use g\")\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(src, Code::AttributeArgument, (1, 13, "\"use g\""), &[]);
+    assert!(d.help().is_some());
+    assert_eq!(
+        fixes(src, &d),
+        [(true, vec![(1, 13, "", "reason: ".to_string())])]
+    );
+    fix_removes_its_code(src, &d);
+}
+
+#[test]
+fn unlabelled_integer_should_get_no_fix() {
+    let src = "@deprecated(3)\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(src, Code::AttributeArgument, (1, 13, "3"), &[]);
+    assert!(d.fixes().is_empty());
+}
+
+#[test]
+fn unknown_label_should_suggest_reason() {
+    let src = "@deprecated(reasn: \"x\")\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(src, Code::AttributeArgument, (1, 13, "reasn"), &[]);
+    assert!(d.help().is_some());
+    assert!(d.fixes().is_empty());
+}
+
+#[test]
+fn missing_reason_should_ask_for_one() {
+    let src = "@deprecated\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(src, Code::AttributeArgument, (1, 1, "@deprecated"), &[]);
+    assert!(d.help().is_some());
+    assert!(d.fixes().is_empty());
+}
+
+#[test]
+fn empty_reason_should_be_rejected() {
+    for (src, pos) in [
+        (
+            "@deprecated(reason: \"\")\nfn _f() {}\nfn main() {}",
+            (1, 21, "\"\""),
+        ),
+        (
+            "@deprecated(reason: \"  \")\nfn _f() {}\nfn main() {}",
+            (1, 21, "\"  \""),
+        ),
+    ] {
+        let d = diagnostic(src, Code::AttributeArgument, pos, &[]);
+        assert!(d.help().is_some());
+        assert!(d.fixes().is_empty());
+    }
+}
+
+#[test]
+fn reason_with_a_line_break_should_be_rejected() {
+    let src = "@deprecated(reason: \"a\rb\")\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(src, Code::AttributeArgument, (1, 21, "\"a\rb\""), &[]);
+    assert!(d.help().is_some());
+    assert!(d.fixes().is_empty());
+}
+
+#[test]
+fn reason_with_a_newline_escape_should_be_rejected() {
+    let src = "@deprecated(reason: \"a\\nb\")\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(src, Code::AttributeArgument, (1, 21, "\"a\\nb\""), &[]);
+    assert!(d.help().is_some());
+    assert!(d.fixes().is_empty());
+}
+
+#[test]
+fn reason_with_an_escape_character_should_be_rejected() {
+    let src = "@deprecated(reason: \"\\u{1b}[2J\")\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(src, Code::AttributeArgument, (1, 21, "\"\\u{1b}[2J\""), &[]);
+    assert!(d.help().is_some());
+    assert!(d.fixes().is_empty());
+}
+
+#[test]
+fn reason_given_twice_should_have_no_fix() {
+    let src = "@deprecated(reason: \"a\", reason: \"b\")\nfn _f() {}\nfn main() {}";
+    let d = diagnostic(
+        src,
+        Code::AttributeArgument,
+        (1, 26, "reason: \"b\""),
+        &[(1, 13)],
+    );
+    assert!(d.help().is_some());
+    assert!(d.fixes().is_empty());
+}
+
+#[test]
+fn reason_of_another_kind_should_be_rejected() {
+    for (src, pos) in [
+        (
+            "@deprecated(reason: 3)\nfn _f() {}\nfn main() {}",
+            (1, 21, "3"),
+        ),
+        (
+            "@deprecated(reason: g)\nfn _f() {}\nfn main() {}",
+            (1, 21, "g"),
+        ),
+        (
+            "@deprecated(reason: true)\nfn _f() {}\nfn main() {}",
+            (1, 21, "true"),
+        ),
+    ] {
+        let d = diagnostic(src, Code::AttributeArgument, pos, &[]);
+        assert!(d.help().is_none());
+        assert!(d.fixes().is_empty());
+    }
+}
+
+#[test]
+fn cannot_go_on_should_name_each_kind() {
+    let rows = [
+        (
+            "struct",
+            "@inline\nstruct _S {}\nfn main() {}",
+            (1, 1, "@inline"),
+            &[(2, 8)][..],
+        ),
+        (
+            "enum",
+            "@inline\nenum _E { A }\nfn main() {}",
+            (1, 1, "@inline"),
+            &[(2, 6)],
+        ),
+        (
+            "constant",
+            "@inline\nconst _A = 1\nfn main() {}",
+            (1, 1, "@inline"),
+            &[(2, 7)],
+        ),
+        (
+            "interface",
+            "@inline\ninterface _I {}\nfn main() {}",
+            (1, 1, "@inline"),
+            &[(2, 11)],
+        ),
+        (
+            "method requirement",
+            "interface _I {\n    @inline\n    fn m(self)\n}\nfn main() {}",
+            (2, 5, "@inline"),
+            &[(3, 8)],
+        ),
+        (
+            "type alias",
+            "@inline\ntype _A = i64\nfn main() {}",
+            (1, 1, "@inline"),
+            &[(2, 6)],
+        ),
+        (
+            "field",
+            "struct _S {\n    @deprecated(reason: \"x\")\n    a: i64\n}\nfn main() {}",
+            (2, 5, "@deprecated(reason: \"x\")"),
+            &[(3, 5)],
+        ),
+        (
+            "variant",
+            "enum _E {\n    @deprecated(reason: \"x\")\n    A\n}\nfn main() {}",
+            (2, 5, "@deprecated(reason: \"x\")"),
+            &[(3, 5)],
+        ),
+        (
+            "associated type",
+            "interface _I {\n    @deprecated(reason: \"x\")\n    type Item\n}\nfn main() {}",
+            (2, 5, "@deprecated(reason: \"x\")"),
+            &[(3, 10)],
+        ),
+        (
+            "choice",
+            "interface _I { type Item }\nstruct _S: _I {\n    @deprecated(reason: \"x\")\n    type Item = i64\n}\nfn main() {}",
+            (3, 5, "@deprecated(reason: \"x\")"),
+            &[(4, 10)],
+        ),
+        (
+            "extend block",
+            "struct _S {}\n@deprecated(reason: \"x\")\nextend _S {}\nfn main() {}",
+            (2, 1, "@deprecated(reason: \"x\")"),
+            &[(3, 8)],
+        ),
+        (
+            "class",
+            "@inline\nclass _C {}\nfn main() {}",
+            (1, 1, "@inline"),
+            &[(2, 7)],
+        ),
+        (
+            "method of a class",
+            "class _C {\n    @inline\n    fn m(self) {}\n}\nfn main() {}",
+            (2, 5, "@inline"),
+            &[(3, 8)],
+        ),
+        (
+            "field of a class",
+            "class _C {\n    @deprecated(reason: \"x\")\n    a: i64\n}\nfn main() {}",
+            (2, 5, "@deprecated(reason: \"x\")"),
+            &[(3, 5)],
+        ),
+    ];
+    for (row, src, pos, secondary) in rows {
+        let d = diagnostic_row(row, src, Code::AttributeNotAllowed, pos, secondary);
+        assert!(d.help().is_some(), "row `{row}`");
+        assert!(d.fixes().is_empty(), "row `{row}`");
+    }
+}
+
+#[test]
+fn attribute_on_a_class_should_not_fit() {
+    let src = "@deprecated(reason: \"x\")\nclass _C {}\nfn main() { let _c = _C() }";
+    let d = diagnostic(
+        src,
+        Code::AttributeNotAllowed,
+        (1, 1, "@deprecated(reason: \"x\")"),
+        &[(2, 7)],
+    );
+    assert!(d.help().is_some());
+    assert!(d.fixes().is_empty());
+}
+
+#[test]
+fn one_mistake_should_give_one_diagnostic() {
+    let rows = [
+        (
+            "step 1 before step 3",
+            "@inline\n@noinline\nstruct _S {}\nfn main() {}",
+            vec![
+                (Code::AttributeNotAllowed, (1, 1)),
+                (Code::AttributeNotAllowed, (2, 1)),
+            ],
+        ),
+        (
+            "step 1 before step 2",
+            "@inlne\n@inlne\nfn _f() {}\nfn main() {}",
+            vec![
+                (Code::UnknownAttribute, (1, 2)),
+                (Code::UnknownAttribute, (2, 2)),
+            ],
+        ),
+        (
+            "missing reason waits for other argument errors",
+            "@deprecated(reasn: \"x\")\nfn _f() {}\nfn main() {}",
+            vec![(Code::AttributeArgument, (1, 13))],
+        ),
+        (
+            "missing reason waits for parser",
+            "@deprecated()\nfn _f() {}\nfn main() {}",
+            vec![(Code::AttributeForm, (1, 12))],
+        ),
+        (
+            "parser skips form check of dropped attribute",
+            "fn main() {\n    @inline fn _helper() {}\n}",
+            vec![(Code::AttributeMisplaced, (2, 5))],
+        ),
+    ];
+    for (row, src, want) in rows {
+        assert_eq!(front_end_found(src), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn semicolons_and_attributes_should_give_the_listed_diagnostics() {
+    let rows = [
+        (
+            "separator at start of file",
+            "@inline; fn f() -> i64 { 1 } fn main() { print(f()) }",
+            vec![],
+        ),
+        (
+            "after item closing brace",
+            "fn _a() {} @inline; fn b() {} fn main() { b() }",
+            vec![],
+        ),
+        (
+            "after reserved word",
+            "@test; fn _t() {} fn main() {}",
+            vec![(Code::UnknownAttribute, (1, 2))],
+        ),
+        (
+            "in type body",
+            "struct P { @deprecated(reason: \"x\"); a: i64 } fn main() { print(P(a: 1).a) }",
+            vec![(Code::AttributeNotAllowed, (1, 12))],
+        ),
+        (
+            "between item and attribute",
+            "fn _a() {}; @inline\nfn _b() {}\nfn main() {}",
+            vec![(Code::RedundantSemicolon, (1, 11))],
+        ),
+        (
+            "at end of attribute line",
+            "@inline;\nfn _f() {}\nfn main() {}",
+            vec![(Code::RedundantSemicolon, (1, 8))],
+        ),
+        (
+            "inside parentheses",
+            "@deprecated(reason: \"x\"; ) fn _f() {} fn main() {}",
+            vec![(Code::Expected, (1, 24))],
+        ),
+    ];
+    for (row, src, want) in rows {
+        assert_eq!(front_end_found(src), want, "row `{row}`");
+    }
+}
+
+#[test]
+fn inline_choice_should_be_on_the_signature() {
+    let src = "@inline\nfn a() {}\n@noinline\nfn b() {}\nfn c() {}\nfn main() {}";
+    let program = parse_ok(src);
+    let prelude = prelude_program("");
+    let mut checker = Checker::new(&program, src, &prelude.text);
+    let items: Vec<&ast::Item> = program.items.iter().chain(&prelude.program.items).collect();
+    checker.declare_items(&items, program.items.len(), &program.broken);
+    let choice = |name: &str| {
+        let Some(Declared::Known(id)) = checker.names.function(Symbol::intern(name)) else {
+            panic!("{name} should be a function");
+        };
+        checker.signatures[id.0].facts.inlining
+    };
+    assert_eq!(choice("a"), tir::Inlining::Always);
+    assert_eq!(choice("b"), tir::Inlining::Never);
+    assert_eq!(choice("c"), tir::Inlining::Default);
+}

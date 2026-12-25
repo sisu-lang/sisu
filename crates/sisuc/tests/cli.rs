@@ -4431,3 +4431,32 @@ fn cli_should_handle_help_missing_build_input_and_failed_raw_ir_emit() {
         .expect("sisu starts");
     assert_eq!(missing.status.code(), Some(1));
 }
+
+/// GIVEN `@inline; fn f() -> i64 { 1 } fn main() { print(f()) }` and
+/// `fn _a() {} @inline; fn b() {} fn main() { b() }`
+/// WHEN `sisu run -e` runs each
+/// THEN both exit 0 and the first prints `1`
+#[test]
+fn sisu_run_e_should_accept_an_attribute_and_a_semicolon() {
+    let tmp = scratch_path::empty_dir("run_e_attribute_semicolon");
+    for (src, want) in [
+        (
+            "@inline; fn f() -> i64 { 1 } fn main() { print(f()) }",
+            "1\n",
+        ),
+        ("fn _a() {} @inline; fn b() {} fn main() { b() }", ""),
+    ] {
+        let out = sisu_run(&tmp)
+            .args(["-e", src])
+            .output()
+            .expect("sisu starts");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{src}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{src}");
+    }
+    assert_empty(&tmp);
+}
