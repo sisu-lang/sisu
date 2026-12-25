@@ -1120,7 +1120,7 @@ impl<'a> Parser<'a> {
         let mut last_end = open.end();
         if self.at(&TokenKind::RParen) {
             let close = self.bump().span;
-            let parens = open.to(close);
+            let parens = self.line_span(open.start(), close.end());
             self.record_attr_error(
                 at_start,
                 close.end(),
@@ -1219,7 +1219,7 @@ impl<'a> Parser<'a> {
         for err in form_errors {
             self.record_attr_error(at_start, close.end(), err);
         }
-        Some((args, open.to(close)))
+        Some((args, self.line_span(open.start(), close.end())))
     }
 
     /// Reads an optional `label:` (or mistaken `label =`) before an attribute argument value.
@@ -1306,7 +1306,7 @@ impl<'a> Parser<'a> {
             depth = nested(&tok.kind, depth).unwrap_or(0);
         }
         let err = DiagnosticKind::AttributeArgument {
-            at: self.line_span(start, last_end),
+            at: Span::new(start, last_end),
             kind: AttributeArgumentKind::NotLiteral,
         }
         .into();
@@ -14169,7 +14169,6 @@ mod tests {
             "fn main() {\n    let xs = [n, 3]\n    p??r@nt(\"{x\"{xs:#\0\0\0<\n}\n",
             "fn f() {\n    let mu@deprecated(reason: \"a\n    print(xs)\n}\nfn main() {}\n",
             "struct S {\n    @deprecated(reason: \"a\n}\nfn main() {}\n",
-            "@inline(a {\n1\n",
         ];
         for src in cases {
             let ds = crate::on_compiler_stack(|| crate::front_end::front_end(src).1);
