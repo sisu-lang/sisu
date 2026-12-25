@@ -889,10 +889,9 @@ stretch goal into steps.
     of the lexer.
   - Milestone 10: default parameters. When the parameters of a constructor
     can have defaults, `fresh()` lists only the fields that differ.
-  - Milestone 11, part 2 (collections): the `@discardable` attribute, on the
-    attributes foundation, which lands after milestone 8 (see "Attribute
-    syntax" in "Open decisions"). It lets `text.next()` stand alone, without
-    `let _ =`.
+  - Milestone 11, part 2 (collections): the `@discardable` attribute, which now
+    has its foundation ([ADR 0055](adr/0055-attributes.md)). It lets
+    `text.next()` stand alone, without `let _ =`.
 
 CodSpeed has two benchmarks of the lexer (done in milestone 8, part 7):
 `selfhost_lexer` runs the lexer on a fixed input of `.sisu` source, whose
@@ -1492,9 +1491,9 @@ These do not make code nicer to write, so they wait:
   An attribute alone changes nothing: without `-O2`, `sisu` must run
   `always-inline` before `mem2reg`. `default<O2>` inlines `alwaysinline`
   functions and respects `noinline`. Avoid an `inline fn` keyword, which in
-  Kotlin inlines lambda arguments. `@inline` on a recursive function is an
-  error. From milestone 9, calls through closures cannot be inlined. At
-  `-O2`, LLVM already inlines small functions, so this waits for a need.
+  Kotlin inlines lambda arguments. `@inline` on a recursive function is not an
+  error; the function may not be inlined. From milestone 9, calls through
+  closures cannot be inlined. Shipped ([ADR 0055](adr/0055-attributes.md)).
 - More patterns after milestone 7: array patterns such as `[first, ..rest]`.
   `p as name` is in milestone 10, beside
   records.
@@ -1771,12 +1770,9 @@ accepted.
   `+` and `<` to the field. The operators come from a fixed list and the
   compiler writes them, so this is not unrestricted operator overloading.
   Decide in milestone 10.
-- **Attribute syntax.** A marker on a declaration, such as `@inline`, needs
-  one general form: `@name` or `@name(args)` on the line before it, as in
-  Swift and Kotlin. Decide the form before the first attribute lands, so `@`
-  is not taken for something else. Later uses could include `@noinline` and
-  `@deprecated("...")`. Tests use the `@test` attribute (the user's decision,
-  2026-10-26), not `test` blocks.
+- **Attribute syntax.** Resolved by [ADR 0055](adr/0055-attributes.md): `@name`
+  or `@name(label: value)` on its own line above a declaration, as in Swift and
+  Kotlin. Tests use the `@test` attribute, not `test` blocks.
 - **What a string is.** Resolved by
   [ADR 0014](adr/0014-strings-are-utf-8-values.md): UTF-8, always valid, a
   value shared until written, `len()` in bytes and no `s[i]`.
