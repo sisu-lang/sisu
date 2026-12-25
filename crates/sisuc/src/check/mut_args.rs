@@ -1016,14 +1016,18 @@ impl Checker<'_> {
                 call.bindings.kept = saved_kept;
                 self.table.rollback(snapshot);
             }
-            if let TypeKind::Optional(inner) = pattern.kind()
+            let want = if let TypeKind::Optional(inner) = pattern.kind()
                 && !matches!(inner.kind(), TypeKind::Optional(_))
                 && let resolved = self.table.default_open(have)
                 && !resolved.holds_infer()
             {
                 let _ = call.bindings.unify(inner, resolved);
-            }
-            let want = self.printed(&call.bindings, pattern);
+                let want = self.printed(&call.bindings, pattern);
+                call.bindings.undo_fresh();
+                want
+            } else {
+                self.printed(&call.bindings, pattern)
+            };
             if let Some(reported) =
                 self.report_occurs_conflict(arg.value.span, want, place.raw_ty.unwrap_or(have))
             {

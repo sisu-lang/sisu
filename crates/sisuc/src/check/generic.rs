@@ -929,15 +929,20 @@ impl Bindings {
         self.walked.clear();
         let unified = self.bind(pattern, value);
         if !unified {
-            for &i in &self.fresh {
-                #[cfg(test)]
-                VISITS.set(VISITS.get() + 1);
-                self.found[i] = None;
-            }
-            self.kept -= self.fresh.len();
-            self.fresh.clear();
+            self.undo_fresh();
         }
         unified
+    }
+
+    /// Undoes the bindings that the last `unify` recorded in `fresh`.
+    pub(super) fn undo_fresh(&mut self) {
+        for &i in &self.fresh {
+            #[cfg(test)]
+            VISITS.set(VISITS.get() + 1);
+            self.found[i] = None;
+        }
+        self.kept -= self.fresh.len();
+        self.fresh.clear();
     }
 
     /// Binds each unbound parameter `pattern` names where it meets `value`, recording it in
@@ -6995,11 +7000,11 @@ impl Checker<'_> {
         Some(self.diagnostics.error(d))
     }
 
-    /// Compares each `mut` argument's place with its parameter's type once inference is done,
-    /// associated types resolved: the types must be the same, as no conversion applies to a
-    /// `mut` argument, and the unification of the argument took a payload for an optional. A
-    /// place that goes through `?.` is reported here too: its label is picked from the final
-    /// type. `list` is the type arguments, when the call inferred them all.
+    /// Compares each `mut` argument's place with its parameter's type once inference and
+    /// associated types finish. The types must match exactly: no conversion applies, and open
+    /// inference variables or associated types can settle later. This pass also reports a place
+    /// that goes through `?.`, picking its label from the final type. `list` holds the type
+    /// arguments when the call inferred them all.
     fn mut_final(
         &mut self,
         call: &mut Inference<'_>,
@@ -9113,5 +9118,45 @@ mod tests {
             .expect("the test thread should not panic");
         assert!(unified);
         assert_eq!(bound, Some(Type::I64));
+    }
+
+    #[test]
+    fn bindings_undo_fresh_should_restore_found_kept_and_fresh() {
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("A"), 0));
+        let p1 = Type::intern(TypeKind::Param(Symbol::intern("B"), 1));
+        let pair_pat = Type::intern(TypeKind::Struct(
+            tir::StructId(0),
+            TypeArgs::intern(&[p0, p1]),
+        ));
+        let pair_val = Type::intern(TypeKind::Struct(
+            tir::StructId(0),
+            TypeArgs::intern(&[Type::I64, Type::STRING]),
+        ));
+
+        let mut bindings = Bindings::new(2, &[]);
+        assert_eq!(bindings.kept, 0);
+        assert!(bindings.unify(pair_pat, pair_val));
+        assert_eq!(bindings.kept, 2);
+        assert_eq!(bindings.fresh, [0, 1]);
+
+        let before = VISITS.get();
+        bindings.undo_fresh();
+        assert_eq!(bindings.found, [None, None]);
+        assert_eq!(bindings.kept, 0);
+        assert_eq!(bindings.fresh, Vec::<usize>::new());
+        assert_eq!(VISITS.get() - before, 2);
+
+        assert!(bindings.unify(p0, Type::I64));
+        assert_eq!(bindings.kept, 1);
+        assert!(bindings.unify(pair_pat, pair_val));
+        assert_eq!(bindings.kept, 2);
+        assert_eq!(bindings.fresh, [1]);
+
+        let before = VISITS.get();
+        bindings.undo_fresh();
+        assert_eq!(bindings.found, [Some(Type::I64), None]);
+        assert_eq!(bindings.kept, 1);
+        assert_eq!(bindings.fresh, Vec::<usize>::new());
+        assert_eq!(VISITS.get() - before, 1);
     }
 }

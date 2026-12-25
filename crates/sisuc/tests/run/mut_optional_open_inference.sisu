@@ -83,12 +83,12 @@ fn main() {
     let y: i64?? = Some(Some(9))
     match y {
         Opt2.Some(v) => print(v ?? 0) // 9
-        Opt2.None => print(0) // 0
+        Opt2.None => print(0) // not reached
     }
 
     let z: i64?? = None
     match z {
-        Opt2.Some(v) => print(v ?? 0) // 0
+        Opt2.Some(v) => print(v ?? 0) // not reached
         Opt2.None => print(0) // 0
     }
 }
