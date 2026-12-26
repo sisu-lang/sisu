@@ -705,7 +705,7 @@ mod tests {
 
     /// Disables core dumps in an abort-test child so signals return at once.
     #[cfg(all(unix, not(miri)))]
-    fn disable_core_dumps() {
+    pub(crate) fn disable_core_dumps() {
         #[expect(
             unsafe_code,
             reason = "declares libc `setrlimit` to disable core dumps in abort-test child"
@@ -722,10 +722,30 @@ mod tests {
         // SAFETY: `limit` points to a valid `rlimit` (two `u64`s).
         let res = unsafe { setrlimit(RLIMIT_CORE, &[0, 0]) };
         assert_eq!(res, 0, "setrlimit should disable core dumps");
+
+        #[cfg(target_os = "linux")]
+        {
+            #[expect(
+                unsafe_code,
+                reason = "declares libc `prctl` to disable pipe-based core dumps in abort-test child"
+            )]
+            unsafe extern "C" {
+                fn prctl(option: i32, ...) -> i32;
+            }
+            const PR_SET_DUMPABLE: i32 = 4;
+            #[expect(
+                unsafe_code,
+                reason = "calls libc `prctl` to disable core dumps in abort-test child"
+            )]
+            // SAFETY: `PR_SET_DUMPABLE` takes four `unsigned long` arguments; `0usize` has the
+            // same width on Linux.
+            let dumpable = unsafe { prctl(PR_SET_DUMPABLE, 0usize, 0usize, 0usize, 0usize) };
+            assert_eq!(dumpable, 0, "prctl should disable core dumps");
+        }
     }
 
     #[cfg(not(all(unix, not(miri))))]
-    fn disable_core_dumps() {}
+    pub(crate) fn disable_core_dumps() {}
 
     /// Child entry point for the `alloc_aborts_*` and `realloc_aborts_*` tests. It returns at
     /// once unless the parent set the env var, so a normal test run ignores it.
