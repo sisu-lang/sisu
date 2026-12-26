@@ -65,3 +65,10 @@ panics.
 Note (2026-11-14, ADR 0051): The table gains the `string` to `i64` row. Parsing a string fails for
 several reasons (empty, a bad character, overflow) and still returns an
 optional, as Swift's `Int("x")` does.
+
+Note (2026-12-26, ADR 0055): Three consequences above are superseded for number
+types. Every pair of number types converts directly, not through `i64`. `char`
+stays with `i64` only. A literal argument of a plain number conversion takes
+the target type and gives the plain type. For example, `u8(65)` is `u8`, not
+`u8?`. In constants, legality depends only on the static return type. So
+`const B = u8(200)` is valid, and `const B = u8(300)` is E0040.
