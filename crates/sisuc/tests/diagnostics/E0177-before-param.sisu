@@ -1,0 +1,5 @@
+// GIVEN `@inline` before a function parameter
+// WHEN `sisu check` runs on it
+// THEN it reports E0177 at `@` with no fix
+fn _g(@inline _x: i64) {}
+fn main() {}

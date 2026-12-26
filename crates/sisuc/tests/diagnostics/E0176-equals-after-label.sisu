@@ -1,0 +1,6 @@
+// GIVEN `@deprecated(reason = "x")` with `=` between the label and value
+// WHEN `sisu check` runs on it
+// THEN it reports E0176 at `=` with a safe fix that replaces `=` with `:`
+@deprecated(reason = "x")
+fn _f() {}
+fn main() {}

@@ -522,6 +522,7 @@ fn unreachable_blocks_should_find_a_disconnected_cycle() {
         muts: Vec::new(),
         ret: Type::UNIT,
         prelude: false,
+        inlining: tir::Inlining::Default,
         quiet: false,
         locals: Vec::new(),
         blocks: vec![

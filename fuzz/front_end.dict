@@ -80,9 +80,14 @@ op_dot="."
 op_lbracket="["
 op_rbracket="]"
 op_semicolon=";"
+op_at="@"
 op_question_dot="?."
 op_question_question="??"
 op_question="?"
+
+# Attributes.
+attr_inline="@inline"
+attr_deprecated="@deprecated(reason: "
 
 # String, char and comment delimiters.
 delim_string="\""

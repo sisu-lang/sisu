@@ -1,0 +1,12 @@
+error[E0180]: `@inline` cannot go on an interface
+ --> E0180-interface.sisu:4:1
+  |
+4 | @inline
+  | ^^^^^^^ on an interface
+5 | interface _I {}
+  |           -- this interface
+  |
+  = help: `@inline` goes on a function or a method with a body
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0180

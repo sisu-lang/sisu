@@ -73,7 +73,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             .builder
             .build_struct_gep(self.value_box(ty), data, 1, "boxed")
             .expect("a box should hold its value after its count");
-        self.load_place(ty, value, "value", None)
+        self.load_live_place(ty, value, "value", None)
     }
 
     /// A new box with count 1 that holds `value`, of type `ty`, which the box takes over from

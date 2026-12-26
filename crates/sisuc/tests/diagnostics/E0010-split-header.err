@@ -1,7 +1,7 @@
-error[E0010]: unexpected character `@`
+error[E0010]: unexpected character `$`
  --> E0010-split-header.sisu:3:5
   |
-3 |     @
+3 |     $
   |     ^
 
 sisu: 1 error

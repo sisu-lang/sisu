@@ -1,0 +1,12 @@
+error[E0180]: `@deprecated` cannot go on a field
+ --> E0180-field.sisu:5:5
+  |
+5 |     @deprecated(reason: "x")
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^ on a field
+6 |     a: i64
+  |     - this field
+  |
+  = help: `@deprecated` goes on a function, a method, a struct, an enum, a constant, an interface, a method requirement or a type alias
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0180

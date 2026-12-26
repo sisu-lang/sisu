@@ -1,0 +1,11 @@
+// GIVEN `@deprecated(reason: "x")` on a choice
+// WHEN `sisu check` runs on it
+// THEN it reports E0180 at `@deprecated` naming a choice
+interface _I {
+    type Item
+}
+struct _S: _I {
+    @deprecated(reason: "x")
+    type Item = i64
+}
+fn main() {}

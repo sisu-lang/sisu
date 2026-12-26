@@ -1,0 +1,6 @@
+// GIVEN `@inline` on an enum
+// WHEN `sisu check` runs on it
+// THEN it reports E0180 at `@inline` naming an enum
+@inline
+enum _E { A }
+fn main() {}

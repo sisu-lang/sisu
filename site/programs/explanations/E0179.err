@@ -1,0 +1,10 @@
+error[E0179]: cannot find attribute `@inlne`
+ --> E0179.sisu:1:2
+  |
+1 | @inlne
+  |  ^^^^^ no attribute has this name
+  |
+  = help: an attribute with a similar name exists: `@inline`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0179

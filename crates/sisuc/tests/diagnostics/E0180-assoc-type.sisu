@@ -1,0 +1,8 @@
+// GIVEN `@deprecated(reason: "x")` on an associated type
+// WHEN `sisu check` runs on it
+// THEN it reports E0180 at `@deprecated` naming an associated type
+interface _I {
+    @deprecated(reason: "x")
+    type Item
+}
+fn main() {}

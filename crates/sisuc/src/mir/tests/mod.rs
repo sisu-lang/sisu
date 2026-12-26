@@ -166,6 +166,7 @@ impl Builder {
                 muts: Vec::new(),
                 ret: Type::UNIT,
                 prelude: false,
+                inlining: tir::Inlining::Default,
                 quiet: false,
                 locals: Vec::new(),
                 blocks: Vec::new(),

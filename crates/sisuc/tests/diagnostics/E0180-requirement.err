@@ -1,0 +1,12 @@
+error[E0180]: `@inline` cannot go on a method requirement
+ --> E0180-requirement.sisu:5:5
+  |
+5 |     @inline
+  |     ^^^^^^^ on a method requirement
+6 |     fn m(self)
+  |        - this method requirement
+  |
+  = help: `@inline` goes on a function or a method with a body
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0180

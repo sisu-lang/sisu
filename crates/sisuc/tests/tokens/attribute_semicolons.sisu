@@ -1,0 +1,64 @@
+// Attribute semicolon and line-break rules. Tests compare `sisu build --emit tokens` with
+// `selfhost/lexer.sisu`.
+
+// A `;` after a whole attribute separates it from what follows.
+@inline; fn f() {}
+@test; fn f() {}
+fn a() {} @inline; fn b() {}
+struct P { @deprecated(reason: "x"); a: i64 }
+
+// `@` starts an item after a self-ending item, and a `;` at line end is redundant.
+fn a() {}; @inline
+fn b() {}
+@inline;
+fn f() {}
+
+// A `;` after a word attribute in a type body or after a keyword attribute name separates.
+struct P { @test; a: i64 }
+@fn; fn f() {}
+
+// An attribute's keyword does not set or clear `self_ending`.
+const A = 1
+@fn 1; fn b() {}
+fn a() {}
+@type 1; fn b() {}
+
+// A line break resets attribute state at paren depth 0.
+fn a() {}
+@test
+(1 + 2); fn b() {}
+fn a() {}
+@fn
+(1 + 2); fn b() {}
+
+// A line break after `@test` resets statement tracking for a following header or choice.
+@test
+fn _f<
+    T
+>() {}
+fn main() {}
+interface Source { type Item }
+struct _S: Source {
+    @test
+    type Item = Box<i64>
+    a: i64
+}
+fn main() {}
+interface Source { type Item }
+struct _S: Source {
+    @test
+    type Item = Box<i64>; a: i64
+}
+
+// A non-word after `@` does not complete an attribute, so a following `;` stays a `;`.
+@+;
+fn _f() {}
+
+// Dotted attribute names, nested parens, and multi-line argument lists.
+@json.derive; fn f() {}
+const A = 1
+@a.fn 1; fn b() {}
+@a(f()); fn b() {}
+@deprecated(
+    reason: "x"
+); fn f() {}

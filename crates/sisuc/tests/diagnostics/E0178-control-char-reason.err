@@ -1,0 +1,10 @@
+error[E0178]: the reason holds a control character
+ --> E0178-control-char-reason.sisu:4:21
+  |
+4 | @deprecated(reason: "\u{1b}[2J")
+  |                     ^^^^^^^^^^^ control character
+  |
+  = help: write only printable text; the reason is printed to the terminal
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

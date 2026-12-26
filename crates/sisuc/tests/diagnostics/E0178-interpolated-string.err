@@ -1,0 +1,10 @@
+error[E0178]: interpolation in an attribute argument
+ --> E0178-interpolated-string.sisu:4:26
+  |
+4 | @deprecated(reason: "use {g}")
+  |                          ^^^ not a plain string
+  |
+  = help: an attribute argument is a plain string; escape braces as `\{` and `\}`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

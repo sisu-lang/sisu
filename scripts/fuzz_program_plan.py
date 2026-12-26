@@ -105,12 +105,20 @@ def minutes(seconds: int, *, coverage: bool) -> int:
     )
 
 
+def parse_seconds(raw: str) -> int:
+    """Return `raw` as whole seconds, accepting float strings such as `3600.0`."""
+    value = float(raw)
+    if not value.is_integer():
+        raise ValueError(f"not a whole number of seconds: {raw}")
+    return int(value)
+
+
 def plan(event: str, payload: dict[str, Any], env: Mapping[str, str]) -> tuple[int, bool] | None:
     """Return the fuzz seconds and the coverage flag that `event` asks for, or None for no run."""
     if event == "schedule":
         return NIGHTLY, True
     if event == "workflow_dispatch":
-        return in_range(int(env["FUZZ_SECONDS"])), env.get("FUZZ_COVERAGE") == "true"
+        return in_range(parse_seconds(env["FUZZ_SECONDS"])), env.get("FUZZ_COVERAGE") == "true"
     if event == "pull_request":
         labels = [label["name"] for label in (payload.get("pull_request") or {}).get("labels", [])]
         added = payload["label"]["name"] if payload.get("action") == "labeled" else None

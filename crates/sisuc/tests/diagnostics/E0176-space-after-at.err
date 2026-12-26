@@ -1,0 +1,13 @@
+error[E0176]: space after `@`
+ --> E0176-space-after-at.sisu:4:2
+  |
+4 | @ inline
+  |  ^ the name must touch `@`
+  |
+help: remove the space
+  |
+4 | @inline
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0176

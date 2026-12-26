@@ -1,0 +1,12 @@
+error[E0180]: `@deprecated` cannot go on a choice
+ --> E0180-choice.sisu:8:5
+  |
+8 |     @deprecated(reason: "x")
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^ on a choice
+9 |     type Item = i64
+  |          ---- this choice
+  |
+  = help: `@deprecated` goes on a function, a method, a struct, an enum, a constant, an interface, a method requirement or a type alias
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0180

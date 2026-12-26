@@ -1,0 +1,5 @@
+// GIVEN an attribute on the same line as a struct field
+// WHEN `sisu check` runs on it
+// THEN it reports E0176 at `@` with a safe fix that puts a line break after the attribute
+struct _S { @x a: i64 }
+fn main() {}

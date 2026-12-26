@@ -1,0 +1,6 @@
+// GIVEN `@ inline` with a space after `@`
+// WHEN `sisu check` runs on it
+// THEN it reports E0176 at the space with a safe fix that deletes the space
+@ inline
+fn _f() {}
+fn main() {}

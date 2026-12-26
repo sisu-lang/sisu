@@ -1,0 +1,8 @@
+// GIVEN `@inline` on a method requirement
+// WHEN `sisu check` runs on it
+// THEN it reports E0180 at `@inline` naming a method requirement
+interface _I {
+    @inline
+    fn m(self)
+}
+fn main() {}

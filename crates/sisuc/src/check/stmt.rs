@@ -1155,13 +1155,22 @@ impl Checker<'_> {
                 _ => None,
             },
             Some(value) if self.body.ret == Some(Type::UNIT) => {
-                let checked = self.value_in(value, Expectation::None, true);
+                let outer_open = self.table_state.open_let_span;
+                self.table_state.open_let_span = Some(value.span);
+                let checked = self.with_pick_guide(Some((value.span, Type::UNIT, false)), |c| {
+                    c.value_in(value, Expectation::None, true)
+                });
+                self.table_state.open_let_span = outer_open;
                 match checked {
                     Ok(mut expr) if self.unify_unit_return(expr.ty, value.span) => {
                         expr.ty = Type::UNIT;
                         Some(Box::new(expr))
                     }
                     Ok(expr) => {
+                        let expr = match self.close_open(Ok(expr), Expectation::None) {
+                            Ok(expr) => expr,
+                            Err(failed) => return Err(never(failed.reported())),
+                        };
                         let function = self.no_return(expr.ty);
                         let reported = self.error(DiagnosticKind::UnexpectedReturnValue {
                             at: value.span,
@@ -1171,7 +1180,12 @@ impl Checker<'_> {
                     }
                     Err(failed) => {
                         let reported = match failed.ty {
-                            Some(ty) if self.table.resolve(ty) != Type::UNIT => {
+                            Some(ty)
+                                if {
+                                    let ty = self.table.default_open(ty);
+                                    !ty.holds_infer() && ty != Type::UNIT
+                                } =>
+                            {
                                 let function = self.no_return(ty);
                                 self.error(DiagnosticKind::UnexpectedReturnValue {
                                     at: value.span,
@@ -1683,7 +1697,9 @@ impl Checker<'_> {
             let errors = self.diagnostics.errors();
             let mut members = whole_members(&mut values, &labels);
             let required = Expectation::Required(Type::UNIT, Origin::BareBreak { at });
+            let outer = std::mem::replace(&mut self.body.dropped_join, dropped);
             let joined = self.join_form(JoinForm::Loop, heading, &mut members, required, None);
+            self.body.dropped_join = outer;
             match joined {
                 Err(poisoned) if self.diagnostics.errors() > errors => {
                     frame.failed = Some(poisoned.reported());

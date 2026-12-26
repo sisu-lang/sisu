@@ -12,6 +12,7 @@ mod aliases;
 mod any;
 mod any_edges;
 mod arrays;
+mod attributes;
 mod chars;
 mod conformances;
 mod constants;
@@ -179,6 +180,20 @@ fn error_rows(rows: &[ErrorRow<'_>]) {
 
 /// A diagnostic's code, its primary position and its secondary positions.
 type Found = (Code, (usize, usize), Vec<(usize, usize)>);
+
+/// The codes the whole front end reports for `src`, the parser's among them.
+fn front_end_codes(src: &str) -> Vec<Code> {
+    let ds = crate::front_end::front_end(src).1;
+    ds.iter().map(Diagnostic::code).collect()
+}
+
+/// The code and primary `(line, col)` of each diagnostic the whole front end reports for `src`.
+fn front_end_found(src: &str) -> Vec<(Code, (usize, usize))> {
+    let ds = crate::front_end::front_end(src).1;
+    ds.iter()
+        .map(|d| (d.code(), line_col(src, d.span().start())))
+        .collect()
+}
 
 /// Each diagnostic of `src`, in order.
 fn found(src: &str) -> Vec<Found> {

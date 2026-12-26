@@ -1,0 +1,10 @@
+error[E0178]: argument without a label
+ --> E0178-missing-label-no-fix.sisu:4:13
+  |
+4 | @deprecated(3)
+  |             ^ no label
+  |
+  = help: each argument has a label; this one is `reason`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

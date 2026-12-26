@@ -1,0 +1,14 @@
+error[E0178]: `@inline` takes no arguments
+ --> E0178-takes-no-arguments.sisu:4:8
+  |
+4 | @inline(always)
+  |        ^^^^^^^^ takes no arguments
+  |
+help: remove the arguments
+  |
+4 - @inline(always)
+4 + @inline
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

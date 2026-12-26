@@ -1,0 +1,14 @@
+error[E0178]: argument without a label
+ --> E0178-missing-label.sisu:4:13
+  |
+4 | @deprecated("use g")
+  |             ^^^^^^^ no label
+  |
+  = help: each argument has a label; this one is `reason`
+help: add the label `reason:`
+  |
+4 | @deprecated(reason: "use g")
+  |             +++++++
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

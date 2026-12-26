@@ -301,6 +301,7 @@ impl<'a> Lowering<'a> {
             ret: f.ret,
             prelude: f.prelude,
             quiet: false,
+            inlining: f.inlining,
             locals: lowering.locals,
             blocks: lowering.blocks,
             loops: lowering.loops,

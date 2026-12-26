@@ -10,9 +10,8 @@ class Bag {
 }
 
 // Recursive so that `-O2` cannot inline it. Three depths keep constant propagation from
-// unrolling it. `-O2` jump-threads the third call across the retain null check on `ys[0]`,
-// leaving four call sites.
-// o2-calls: through_call set 4
+// unrolling it.
+// o2-calls: through_call set 3
 fn set(b: Box, v: i64, depth: i64) {
     if depth > 0 {
         set(b, v, depth - 1)

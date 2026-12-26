@@ -70,6 +70,7 @@ A variant is a name, and then a payload in `(` and `)` when it holds values. The
 - A variant can have the name of a class or a function.
 - A variant cannot be named `Some`, `None`, `Ok` or `Err`. [E0026](../diagnostics/E0026.md)
 - A generic enum also has type parameters after its name, such as `enum Maybe<T>` ([Generics](generics.md#type-parameters)).
+- An enum can carry [`@deprecated`](attributes.md#deprecated) above its declaration. Its methods can carry `@inline`, `@noinline` or `@deprecated`. Its variants take no attribute.
 
 **Warnings**
 

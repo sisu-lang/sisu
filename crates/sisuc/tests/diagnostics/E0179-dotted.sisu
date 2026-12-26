@@ -1,0 +1,6 @@
+// GIVEN `@json.derive` above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0179 at `json.derive` saying dotted names are kept for later
+@json.derive
+fn _f() {}
+fn main() {}

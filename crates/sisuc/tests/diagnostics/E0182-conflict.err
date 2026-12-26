@@ -1,0 +1,12 @@
+error[E0182]: `@inline` and `@noinline` cannot both be on `_f`
+ --> E0182-conflict.sisu:5:1
+  |
+4 | @inline
+  | ------- `@inline` is here
+5 | @noinline
+  | ^^^^^^^^^ conflicts with `@inline`
+  |
+  = help: keep one of them
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0182

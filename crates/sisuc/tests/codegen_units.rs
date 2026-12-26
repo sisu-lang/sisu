@@ -59,6 +59,15 @@ fn copies(unit: &str, name: &str) -> bool {
     copy_of(unit, name) == Some(true)
 }
 
+/// Whether `unit` defines `name` with `internal` linkage.
+fn defines_internal(unit: &str, name: &str) -> bool {
+    let Some(text) = support::function_text(unit, name) else {
+        return false;
+    };
+    let header = text.lines().next().expect("a function has a header line");
+    header.contains("internal") && !header.contains("hidden")
+}
+
 /// Whether `unit` has a `call` of the function `name`.
 fn calls(unit: &str, name: &str) -> bool {
     let callee = format!("{}(", support::symbol(name));
@@ -1040,4 +1049,258 @@ fn unit_array_should_allocate_no_payload() {
             "{flags:?}: no store should write a `unit` element:\n{ir}"
         );
     }
+}
+
+// r[verify attributes.inline.hint@642d]
+/// GIVEN a `main` and an `@inline` `second` larger than `SMALL` that `--codegen-units 2` puts in
+/// different units
+/// WHEN the program is built with `--codegen-units 2 --emit ir` at `-O0` and `-O2`
+/// THEN the unit of `main` holds no call of `second` after the pipeline
+#[test]
+fn inline_callee_should_be_inlined_across_units() {
+    let second = "\
+@inline
+fn second(x: i64) -> i64 {
+    let mut acc = x
+    acc += 1
+    acc += 2
+    acc += 3
+    acc += 4
+    acc += 5
+    acc += 6
+    acc += 7
+    acc += 8
+    acc += 9
+    acc
+}";
+    let prints = "    print(0)\n".repeat(25);
+    let src = format!("{second}\n\nfn main() {{\n{prints}    print(second(1) + second(2))\n}}\n");
+    let dir = fixture(
+        "inline_callee_should_be_inlined_across_units",
+        &[("case.sisu", &src)],
+    );
+    for (row, flags) in [
+        ("-O0", &["--emit", "ir", "--codegen-units", "2"][..]),
+        ("-O2", &["--emit", "ir", "-O2", "--codegen-units", "2"][..]),
+    ] {
+        let ir = emit(&dir, "case", flags);
+        let all = units(&ir);
+        let before: Vec<&str> = all.iter().copied().map(before_pipeline).collect();
+        let after: Vec<&str> = all.iter().copied().map(after_pipeline).collect();
+        let main_unit = home(&before, "main");
+        let second_unit = 1 - main_unit;
+        assert!(
+            defines_internal(before[second_unit], "second"),
+            "{row}: the owner unit should define `second` internally"
+        );
+        assert!(
+            defines_internal(before[main_unit], "second"),
+            "{row}: `main`'s unit should hold an internal copy of `second`"
+        );
+        assert!(
+            !calls(after[main_unit], "second"),
+            "{row}: `main`'s unit should hold no call of `second` after the pipeline:\n{}",
+            after[main_unit]
+        );
+    }
+}
+
+/// GIVEN a `main` that calls an `@inline` `second` in another unit, where `second` calls a small
+/// `helper`
+/// WHEN the program is built with `--codegen-units 2` at `-O0` and `-O2`
+/// THEN at `-O2` `main`'s unit copies both `second` and `helper`, and all four builds print the
+/// expected result
+#[test]
+fn inline_callee_should_bring_its_small_callees_across_units() {
+    let src = "\
+fn helper(x: i64) -> i64 { x + 1 }
+
+@inline
+fn second(x: i64) -> i64 {
+    let mut acc = helper(x)
+    acc += 1
+    acc += 2
+    acc += 3
+    acc += 4
+    acc += 5
+    acc += 6
+    acc += 7
+    acc += 8
+    acc += 9
+    acc
+}
+
+fn main() {
+    let mut total = 0
+    for i in 0..5 {
+        total += second(i) + second(i + 1)
+    }
+    print(total)
+}
+";
+    let dir = fixture(
+        "inline_callee_should_bring_its_small_callees_across_units",
+        &[("case.sisu", src)],
+    );
+    let ir_o2 = emit(
+        &dir,
+        "case",
+        &["--emit", "ir", "-O2", "--codegen-units", "2"],
+    );
+    let before_o2: Vec<&str> = units(&ir_o2).into_iter().map(before_pipeline).collect();
+    let main_unit = home(&before_o2, "main");
+    let second_unit = 1 - main_unit;
+    assert_eq!(home(&before_o2, "helper"), second_unit);
+    assert!(defines_internal(before_o2[second_unit], "second"));
+    assert!(defines_internal(before_o2[main_unit], "second"));
+    assert!(copies(before_o2[main_unit], "helper"));
+    for (tag, flags) in [
+        ("o0-split", &["--codegen-units", "2"][..]),
+        ("o0-whole", &["--codegen-units", "1"][..]),
+        ("o2-split", &["-O2", "--codegen-units", "2"][..]),
+        ("o2-whole", &["-O2", "--codegen-units", "1"][..]),
+    ] {
+        let (exe, _) = build(&dir, "case", tag, flags);
+        let out = run(&exe);
+        assert_eq!(out.status.code(), Some(0), "{tag}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "485\n", "{tag}");
+    }
+}
+
+/// GIVEN an `@inline` chain whose links are split across two codegen units
+/// WHEN the program is built with `--emit ir --codegen-units 2` at `-O0`
+/// THEN no non-pinned `@inline` link is exported as `hidden`, each cross-unit copy is `internal`,
+/// AND after the pipeline neither unit keeps a definition of any `@inline` link
+#[test]
+fn inline_chain_across_units_should_not_export_links() {
+    let mut src = String::new();
+    let mut last = "x".to_string();
+    for i in 1..=6 {
+        let _ = writeln!(
+            src,
+            "@inline\nfn f{i}(x: i64) -> i64 {{\n    let mut a = {last}\n    a += {i}\n    a += {i}\n    a\n}}"
+        );
+        last = format!("f{i}(x)");
+    }
+    src.push_str("\nfn main() {\n");
+    for _ in 0..25 {
+        src.push_str("    print(0)\n");
+    }
+    src.push_str("    print(f6(1) + f6(2) + f5(3) + f4(4) + f3(5) + f2(6) + f1(7))\n}\n");
+    let dir = fixture(
+        "inline_chain_across_units_should_not_export_links",
+        &[("case.sisu", &src)],
+    );
+    let ir = emit(&dir, "case", &["--emit", "ir", "--codegen-units", "2"]);
+    let all = units(&ir);
+    assert_eq!(all.len(), 2, "{ir}");
+    let before: Vec<&str> = all.iter().copied().map(before_pipeline).collect();
+    let after: Vec<&str> = all.iter().copied().map(after_pipeline).collect();
+    let names = ["f1", "f2", "f3", "f4", "f5", "f6"];
+    let mut saw_cross_unit_copy = false;
+    for name in names {
+        let mut defined_in = 0;
+        for unit in &before {
+            if let Some(text) = support::function_text(unit, name) {
+                defined_in += 1;
+                let header = text.lines().next().expect("a function has a header line");
+                assert!(
+                    header.contains("internal")
+                        && !header.contains("hidden")
+                        && !header.contains("available_externally"),
+                    "`{name}` should be defined `internal`, not exported or `available_externally`:\n{header}"
+                );
+            }
+        }
+        if defined_in == 2 {
+            saw_cross_unit_copy = true;
+        }
+        for (idx, unit) in after.iter().enumerate() {
+            assert!(
+                support::function_text(unit, name).is_none(),
+                "unit {idx} should inline and delete `{name}` at -O0:\n{unit}"
+            );
+        }
+    }
+    assert!(
+        saw_cross_unit_copy,
+        "at least one `@inline` link should be copied across units:\n{ir}"
+    );
+}
+
+/// GIVEN a pinned `@inline` method `S.m` used through `any I` in `main` and called directly from
+/// a second function across `--codegen-units 4`
+/// WHEN the program is built and `--emit ir-raw` is inspected
+/// THEN the program builds and prints the expected output
+/// AND no unit contains `internal hidden`
+/// AND the calling unit defines an `internal` copy of `S.m` without `hidden`
+#[test]
+fn pinned_inline_copy_should_not_be_internal_hidden() {
+    let src = "\
+interface I {
+    fn m(self) -> i64
+}
+
+struct S: I {
+    x: i64
+
+    @inline
+    fn m(self) -> i64 {
+        let mut acc = self.x
+        acc += 1
+        acc += 2
+        acc += 3
+        acc += 4
+        acc += 5
+        acc
+    }
+}
+
+fn via_any(v: any I) -> i64 {
+    v.m()
+}
+
+fn direct(s: S) -> i64 {
+    print(0)
+    print(1)
+    print(2)
+    print(3)
+    print(4)
+    print(5)
+    print(6)
+    print(7)
+    print(8)
+    print(9)
+    s.m() + s.m()
+}
+
+fn main() {
+    let s = S(x: 10)
+    print(via_any(s))
+    print(direct(s))
+}
+";
+    let dir = fixture(
+        "pinned_inline_copy_should_not_be_internal_hidden",
+        &[("case.sisu", src)],
+    );
+    let raw = emit(&dir, "case", &["--emit", "ir-raw", "--codegen-units", "4"]);
+    assert!(
+        !raw.contains("internal hidden"),
+        "raw IR must not contain `internal hidden`:\n{raw}"
+    );
+    let all = units(&raw);
+    let caller_unit = home(&all, "direct");
+    assert!(
+        defines_internal(all[caller_unit], "S.m"),
+        "the calling unit should define an `internal` copy of `S.m` without `hidden`:\n{}",
+        all[caller_unit]
+    );
+    let (exe, _) = build(&dir, "case", "split", &["--codegen-units", "4"]);
+    let out = run(&exe);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "25\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n50\n"
+    );
 }

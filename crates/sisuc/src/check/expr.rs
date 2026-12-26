@@ -505,10 +505,16 @@ impl Checker<'_> {
                 let checked = if e.span == block.span {
                     self.block(block, expected)
                 } else {
+                    let outer_open = self.table_state.open_let_span;
+                    if outer_open == Some(e.span) {
+                        self.table_state.open_let_span = Some(block.span);
+                    }
                     let guide = self
                         .pick_guide(e.span)
                         .map(|(ty, allow)| (block.span, ty, allow));
-                    self.with_pick_guide(guide, |c| c.block(block, expected))
+                    let checked = self.with_pick_guide(guide, |c| c.block(block, expected));
+                    self.table_state.open_let_span = outer_open;
+                    checked
                 };
                 checked.map(|block| {
                     let ty = block.ty;
@@ -541,7 +547,10 @@ impl Checker<'_> {
                 // `Error`: its diagnostic was recorded where it was bound.
                 Err(Poisoned::untyped(self.untyped_binding(span)))
             }
-            Resolved::Constant(id) => self.constant_use(id, span),
+            Resolved::Constant(id) => {
+                self.deprecated_use(span, super::attribute::DeprecatedDecl::Const(id, name));
+                self.constant_use(id, span)
+            }
             // The item's own error is reported.
             Resolved::Poisoned(_, reported) => {
                 Err(Poisoned::untyped(self.poison_token(reported, span)))
@@ -684,12 +693,10 @@ impl Checker<'_> {
         })
     }
 
-    /// `missing_value` for the argument of `dbg`: stops at nested `Dbg` nodes so nested `dbg`
-    /// chains stay linear.
-    // shortcut: stops at a nested `Dbg` even if it ran in `Member` mode inside a join; upgrade by
-    // tracking whether each `Dbg` settled before checking its operand.
+    /// `missing_value` for the argument of `dbg`: checks for a valueless `if` without descending
+    /// into already-checked nested `Dbg` nodes.
     pub(super) fn missing_dbg_value(&self, checked: &Checked) -> Option<(Span, NoValueCause)> {
-        self.valueless_in(checked, ValueWalk::DbgArg)
+        self.valueless_value(checked)
             .map(|(at, if_let)| (at, no_else(if_let)))
     }
 
@@ -1079,8 +1086,8 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `span` is the whole value of a `let` without a type that binds a name. There an
-    /// open value keeps its variables open for later uses of the local.
+    /// Whether `span` is the whole value of an untyped named `let` or a `unit`-function `return`.
+    /// There an open value keeps its variables open for later uses or `unit` unification.
     pub(super) fn open_let_value(&self, span: Span) -> bool {
         self.table_state.open_let_span == Some(span)
     }
@@ -1296,12 +1303,11 @@ pub(super) fn no_else(if_let: bool) -> NoValueCause {
     }
 }
 
-/// How `without_value` walks a TIR expression: plain value positions, the argument of `dbg`
-/// (which stops at nested `Dbg` nodes), or a `unit` value lifted to `unit?`.
+/// How `without_value` walks a TIR expression: plain value positions, or a `unit` value lifted to
+/// `unit?`.
 #[derive(Clone, Copy)]
 enum ValueWalk {
     Valued,
-    DbgArg,
     Lifted,
 }
 
@@ -1318,12 +1324,11 @@ impl Checker<'_> {
             .map_or_else(|failed| failed.valueless, |e| without_value(e, mode, self))
     }
 
-    /// The span of the `if` without an `else` whose branch has a value, when `e` is one or gives
-    /// the value of one: through a block's value, a branch, an arm, a wrap, a `dbg` or an element
-    /// of an array. Such an `if` has no value. Only a `unit`, a `unit?` or an array can give one,
-    /// so the walk stops at any other type. The second part says that the `if` is an `if let`. A
-    /// nested join leaves an inference variable in its nodes, so each type is read through the
-    /// table.
+    /// The span of the no-`else` `if` whose branch has a value, when `e` gives it through a
+    /// block, branch, arm, wrap, or array. Such an `if` has no value. Only `unit`, `unit?`, or an
+    /// array can give one; the walk stops at other types, nested `dbg`, and settled `??`. The
+    /// second part says whether the `if` is an `if let`. A nested join leaves an inference
+    /// variable in its nodes, so each type is read through the table.
     pub(super) fn valueless(&self, e: &tir::Expr) -> Option<(Span, bool)> {
         without_value(e, ValueWalk::Valued, self)
     }
@@ -1336,8 +1341,9 @@ impl Checker<'_> {
 }
 
 /// The walk of `valueless`; under `ValueWalk::Lifted`, an `if` without an `else` has no value by
-/// itself. The table of `checker` gives the type of an inference variable, and its body caches the
-/// branch status of each array (see `array_branches`).
+/// itself. Under `ValueWalk::Valued`, the walk stops at nested `Dbg` and settled `??` nodes
+/// because each checks its own operand or sides. The table of `checker` gives the type of an
+/// inference variable, and its body caches the branch status of each array (see `array_branches`).
 /// Walks the same join and wrapper forms as `generic::member_walk` and
 /// `join::{settle_at_span_in, value_positions}`.
 #[expect(
@@ -1351,7 +1357,6 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
     super::VALUE_WALK_STEPS.set(super::VALUE_WALK_STEPS.get() + 1);
     // An element is a value of its own: the join of a nested array settles it late. So the walk
     // looks into the elements of an array of any type, unless no `if` is there to find.
-    let inner_mode = if lifted { ValueWalk::Valued } else { mode };
     match &e.kind {
         tir::ExprKind::ArrayLit(_) | tir::ExprKind::ArrayFill { .. }
             if matches!(
@@ -1363,10 +1368,10 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         }
         tir::ExprKind::ArrayLit(elements) => {
             return (elements.iter())
-                .find_map(|element| without_value(element, inner_mode, checker));
+                .find_map(|element| without_value(element, ValueWalk::Valued, checker));
         }
         tir::ExprKind::ArrayFill { value, .. } => {
-            return without_value(value, inner_mode, checker);
+            return without_value(value, ValueWalk::Valued, checker);
         }
         _ => {}
     }
@@ -1385,6 +1390,9 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
     let has_value =
         |block: &tir::Block| !matches!(table.resolve(block.ty), Type::UNIT | Type::NEVER);
     match &e.kind {
+        tir::ExprKind::IfSome { .. } if !lifted && checker.body.settled_joins.contains(&e.span) => {
+            None
+        }
         tir::ExprKind::If {
             then_block,
             else_block,
@@ -1412,9 +1420,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         }
         tir::ExprKind::Block(block) => tail(block),
         tir::ExprKind::Wrap(inner) => without_value(inner, mode, checker),
-        tir::ExprKind::Dbg { operand, .. } if !matches!(mode, ValueWalk::DbgArg) => {
-            without_value(operand, mode, checker)
-        }
+        tir::ExprKind::Dbg { operand, .. } if lifted => without_value(operand, mode, checker),
         tir::ExprKind::Loop { .. } if lifted => checker.body.loop_unlifted.get(&e.span).copied(),
         // Each of these gives its own value, which no `if` gives. A loop that no optional lifts
         // keeps its `break` values, which its own join checked.

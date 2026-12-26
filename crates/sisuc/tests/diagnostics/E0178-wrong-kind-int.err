@@ -1,0 +1,8 @@
+error[E0178]: `reason` takes a string
+ --> E0178-wrong-kind-int.sisu:4:21
+  |
+4 | @deprecated(reason: 3)
+  |                     ^ an integer
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

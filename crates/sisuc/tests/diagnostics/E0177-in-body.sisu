@@ -1,0 +1,6 @@
+// GIVEN `@inline fn _h() {}` inside a function body
+// WHEN `sisu check` runs on it
+// THEN it reports E0177 at `@` with no fix and no E0176
+fn main() {
+    @inline fn _h() {}
+}

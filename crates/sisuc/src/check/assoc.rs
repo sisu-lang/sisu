@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
+use super::attribute::Target;
 use super::infer::Table;
 use super::interface::Bound;
 use super::{Checker, Definition, DiagnosticKind, Holder, Symbol, built_in_type};
@@ -206,6 +207,7 @@ impl Checker<'_> {
         let mut first = FxHashMap::default();
         let mut resolved = Vec::new();
         for choice in choices {
+            self.attributes(&choice.attrs, Target::Choice, &choice.name);
             let ty = self.resolve(&choice.ty);
             if self.first_definition(&mut first, Definition::Type, Some(owner), &choice.name) {
                 resolved.push(Choice {

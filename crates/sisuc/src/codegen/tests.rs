@@ -1540,6 +1540,79 @@ fn main_allocas(module: &Module<'_>) -> (usize, bool) {
     (allocas, is_optnone(main))
 }
 
+/// A `main` with `n` chained `@inline` functions, each with a `let mut` and a `while` loop
+/// around its one call of the previous function.
+fn inline_chain_program(n: usize) -> String {
+    let mut src = String::from("@inline\nfn h0(x: i64) -> i64 { x + 1 }\n");
+    for k in 1..=n {
+        let prev = k - 1;
+        writeln!(
+            src,
+            "@inline\nfn h{k}(x: i64) -> i64 {{\n    let mut acc = x\n    let mut i = 0\n    while i < 1 {{\n        acc += h{prev}(acc)\n        i += 1\n    }}\n    acc\n}}"
+        )
+        .expect("writing to a `String` should not fail");
+    }
+    writeln!(src, "fn main() {{\n    print(h{n}(0))\n}}")
+        .expect("writing to a `String` should not fail");
+    src
+}
+
+/// Each `hk` is well under `MEM2REG_LIMIT`, but inlining the whole chain into `sisu.main` pushes
+/// it past the limit. The second `-O0` size check must mark `sisu.main` `optnone` after
+/// `always-inline` and before `mem2reg`.
+#[test]
+fn inline_chain_over_the_limit_should_skip_mem2reg_at_o0() {
+    let context = Context::create();
+    let module = optimized_at(&context, &inline_chain_program(300), OptLevel::O0);
+    module.verify().expect("the module should verify");
+    let main = module
+        .get_function("sisu.main")
+        .expect("the module should define `sisu.main`");
+    assert!(is_optnone(main), "`sisu.main` should be `optnone`");
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.main(");
+    assert!(
+        !body
+            .lines()
+            .any(|line| line.contains("call ") && line.contains("@sisu.h")),
+        "`sisu.main` should hold no call of an `h` function:\n{body}"
+    );
+}
+
+/// A function over `MEM2REG_LIMIT` marked `@inline` keeps `optnone` and loses `alwaysinline` at
+/// `-O0`, so its call stays and the module verifies.
+#[test]
+fn large_inline_function_should_lose_alwaysinline_at_o0() {
+    let n = 2000;
+    let mut src = String::from("@inline\nfn big() -> i64 {\n");
+    for i in 0..n {
+        writeln!(src, "    let mut _x{i} = {i}").expect("writing to a `String` should not fail");
+    }
+    for i in 0..n {
+        writeln!(src, "    _x{i} += 1").expect("writing to a `String` should not fail");
+    }
+    src.push_str("    _x0\n}\nfn main() {\n    print(big())\n}\n");
+    let context = Context::create();
+    let module = optimized_at(&context, &src, OptLevel::O0);
+    module.verify().expect("the module should verify");
+    let alwaysinline = Attribute::get_named_enum_kind_id("alwaysinline");
+    let big = module
+        .get_function("sisu.big")
+        .expect("the module should define `sisu.big`");
+    assert!(is_optnone(big), "`sisu.big` should be `optnone`");
+    assert!(
+        big.get_enum_attribute(AttributeLoc::Function, alwaysinline)
+            .is_none(),
+        "`sisu.big` should lose `alwaysinline`"
+    );
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.main(");
+    assert!(
+        body.contains("@sisu.big("),
+        "`sisu.main` should keep the call to `sisu.big`:\n{body}"
+    );
+}
+
 /// The `main` of 2000 mutable locals has 4000 allocas and more than 4000 blocks. `mem2reg` would
 /// take time that grows with the allocas times the blocks, so at `-O0` the function is `optnone`.
 #[test]
@@ -2150,7 +2223,7 @@ fn niche_should_run_out_past_its_storage() {
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let machine = target_machine(OptLevel::O0).expect("the host is a target");
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, &src);
+    let analyses = Analyses::new(&program, &mir, &src);
     let unit = Unit::whole(mir.functions.len());
     let mut codegen = Codegen::new(
         &context,
@@ -3810,7 +3883,7 @@ fn binary_should_take_and_and_or_as_the_eager_operations_of_two_computed_bools()
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let machine = target_machine(OptLevel::O0).expect("the host is a target");
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, src);
+    let analyses = Analyses::new(&program, &mir, src);
     let unit = Unit::whole(mir.functions.len());
     let codegen = Codegen::new(
         &context,
@@ -5990,7 +6063,7 @@ fn with_codegen(src: &str, check: impl FnOnce(&Codegen<'_, '_>)) {
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let machine = target_machine(OptLevel::O0).expect("the host is a target");
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, src);
+    let analyses = Analyses::new(&program, &mir, src);
     let unit = Unit::whole(mir.functions.len());
     let codegen = Codegen::new(
         &context,
@@ -6809,7 +6882,7 @@ fn convention_should_give_one_type_per_part() {
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let machine = target_machine(OptLevel::O0).expect("the host is a target");
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, src);
+    let analyses = Analyses::new(&program, &mir, src);
     let unit = Unit::whole(mir.functions.len());
     let mut codegen = Codegen::new(
         &context,
@@ -7412,7 +7485,7 @@ fn compiled_units_at<'ctx>(
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let mir = mir::build(&program);
     let machine = target_machine(level).expect("the host is a target");
-    let analyses = Analyses::new(&program, src);
+    let analyses = Analyses::new(&program, &mir, src);
     units::split(&mir, &program, Some(count), level)
         .iter()
         .map(|unit| {
@@ -9089,7 +9162,7 @@ fn fast_alloc_should_fall_back_for_zero_size_or_high_alignment() {
     let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, "fn main() {}");
+    let analyses = Analyses::new(&program, &mir, "fn main() {}");
     let unit = Unit::whole(mir.functions.len());
     let machine = target_machine(OptLevel::O0).expect("host target");
     let codegen = Codegen::new(
@@ -9213,4 +9286,637 @@ fn main(args: [string]) {
         1,
         "`a.x` should be loaded once across `sisu_alloc_small`:\n{body}"
     );
+}
+
+fn has_enum_attr(function: FunctionValue<'_>, name: &str) -> bool {
+    let kind = Attribute::get_named_enum_kind_id(name);
+    function
+        .get_enum_attribute(AttributeLoc::Function, kind)
+        .is_some()
+}
+
+// r[verify attributes.inline.generic@994f]
+#[test]
+fn inline_attribute_should_reach_each_definition() {
+    let rows = [
+        (
+            "function",
+            "@inline\nfn twice(n: i64) -> i64 { n * 2 }\nfn main() { print(twice(3)) }",
+            &["sisu.twice"][..],
+            "alwaysinline",
+        ),
+        (
+            "method",
+            "struct S {\n    n: i64\n    @inline\n    fn get(self) -> i64 { self.n }\n}\nfn main() { print(S(n: 3).get()) }",
+            &["sisu.S.get"],
+            "alwaysinline",
+        ),
+        (
+            "generic",
+            "@inline\nfn id<T>(x: T) -> T { x }\nfn main() {\n    print(id(1))\n    print(id(\"a\"))\n}",
+            &["sisu.id<i64>", "sisu.id<string>"],
+            "alwaysinline",
+        ),
+        (
+            "noinline",
+            "@noinline\nfn twice(n: i64) -> i64 { n * 2 }\nfn main() { print(twice(3)) }",
+            &["sisu.twice"],
+            "noinline",
+        ),
+    ];
+    for (row, src, names, attr) in rows {
+        let context = Context::create();
+        let module = compiled(&context, src);
+        for name in names {
+            let function = module
+                .get_function(name)
+                .unwrap_or_else(|| panic!("row `{row}`: missing `{name}`"));
+            assert!(
+                has_enum_attr(function, attr),
+                "row `{row}`: `{name}` should have `{attr}` before passes"
+            );
+        }
+        if attr == "noinline" {
+            let context = Context::create();
+            let opt = optimized_at(&context, src, OptLevel::O0);
+            for name in names {
+                let function = opt
+                    .get_function(name)
+                    .unwrap_or_else(|| panic!("row `{row}`: missing `{name}` after -O0"));
+                assert!(
+                    has_enum_attr(function, attr),
+                    "row `{row}`: `{name}` should keep `{attr}` after -O0"
+                );
+            }
+        }
+    }
+}
+
+// r[verify attributes.inline.hint@642d]
+#[test]
+fn inline_call_should_be_gone_at_o0() {
+    let context = Context::create();
+    let src = "@inline\nfn twice(n: i64) -> i64 { n * 2 }\nfn main() { print(twice(3)) }";
+    let module = optimized_at(&context, src, OptLevel::O0);
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.main(");
+    assert!(
+        !body.contains("@sisu.twice("),
+        "`sisu.main` should not call `@sisu.twice`:\n{body}"
+    );
+}
+
+// r[verify attributes.inline.hint@642d]
+#[test]
+fn noinline_call_should_survive_o2() {
+    let marked = "@noinline\nfn twice(n: i64) -> i64 { n * 2 }\nfn main() { print(twice((read_line() ?? \"\").len())) }";
+    let control = "fn twice(n: i64) -> i64 { n * 2 }\nfn main() { print(twice((read_line() ?? \"\").len())) }";
+    let context = Context::create();
+    let marked_ir = optimized_at(&context, marked, OptLevel::O2)
+        .print_to_string()
+        .to_string();
+    assert!(
+        marked_ir
+            .lines()
+            .any(|line| line.contains("call ") && line.contains("@sisu.twice(")),
+        "`@noinline` call should survive -O2:\n{marked_ir}"
+    );
+    let control_context = Context::create();
+    let control_ir = optimized_at(&control_context, control, OptLevel::O2)
+        .print_to_string()
+        .to_string();
+    assert!(
+        !control_ir
+            .lines()
+            .any(|line| line.contains("call ") && line.contains("@sisu.twice(")),
+        "control call should be inlined at -O2:\n{control_ir}"
+    );
+}
+
+/// GIVEN a callees-first chain of `@inline` functions `f1`..`f4`
+/// WHEN codegen emits the module
+/// THEN `module.get_functions()` lists `sisu.f4` before `sisu.f1`
+#[test]
+fn inline_chain_should_be_declared_callers_first() {
+    let src = "\
+@inline
+fn f1(x: i64) -> i64 { x + 1 }
+@inline
+fn f2(x: i64) -> i64 { f1(x) + 1 }
+@inline
+fn f3(x: i64) -> i64 { f2(x) + 1 }
+@inline
+fn f4(x: i64) -> i64 { f3(x) + 1 }
+fn main() { print(f4(0)) }
+";
+    let context = Context::create();
+    let module = compiled_at(&context, src, OptLevel::O0);
+    let names: Vec<String> = module
+        .get_functions()
+        .map(|f| f.get_name().to_string_lossy().into_owned())
+        .collect();
+    let pos = |name: &str| {
+        names
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or_else(|| panic!("missing `{name}` in {names:?}"))
+    };
+    assert!(
+        pos("sisu.f4") < pos("sisu.f3")
+            && pos("sisu.f3") < pos("sisu.f2")
+            && pos("sisu.f2") < pos("sisu.f1"),
+        "expected callers-first declaration order in {names:?}"
+    );
+}
+
+#[test]
+fn inline_string_call_should_be_gone_at_o0() {
+    let context = Context::create();
+    let src =
+        "@inline\nfn shout(s: string) -> string { s + \"!\" }\nfn main() { print(shout(\"hi\")) }";
+    let module = optimized_at(&context, src, OptLevel::O0);
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.main(");
+    assert!(
+        !body.contains("@sisu.shout("),
+        "`sisu.main` should not call `@sisu.shout`:\n{body}"
+    );
+}
+
+#[test]
+fn keep_functions_should_skip_an_inline_function() {
+    let context = Context::create();
+    let src = "@inline\nfn twice(n: i64) -> i64 { n * 2 }\nfn other(n: i64) -> i64 { n + 1 }\nfn main() { print(twice(other(3))) }";
+    optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "twice,other");
+        let twice = module
+            .get_function("sisu.twice")
+            .expect("the module should define `sisu.twice`");
+        let other = module
+            .get_function("sisu.other")
+            .expect("the module should define `sisu.other`");
+        assert!(
+            !has_enum_attr(twice, "noinline"),
+            "`keep_functions` should skip `@inline` `sisu.twice`"
+        );
+        assert!(
+            has_enum_attr(other, "noinline"),
+            "`keep_functions` should mark `sisu.other` `noinline`"
+        );
+    });
+}
+
+#[test]
+fn always_inline_should_leave_a_module_without_inline_unchanged() {
+    let src = include_str!("../../tests/run/loops.sisu");
+    let machine = target_machine(OptLevel::O0).expect("the host is a target");
+    let ctx_a = Context::create();
+    let mod_a = compiled(&ctx_a, src);
+    mod_a
+        .run_passes("mem2reg", &machine, PassBuilderOptions::create())
+        .expect("mem2reg should run");
+    let ctx_b = Context::create();
+    let mod_b = compiled(&ctx_b, src);
+    mod_b
+        .run_passes(
+            "always-inline,mem2reg",
+            &machine,
+            PassBuilderOptions::create(),
+        )
+        .expect("always-inline,mem2reg should run");
+    assert_eq!(
+        mod_a.print_to_string().to_string(),
+        mod_b.print_to_string().to_string()
+    );
+}
+
+/// GIVEN a program with class, array and string refcount operations
+/// WHEN the compiler emits IR without and with `--rc-checks`
+/// THEN without `--rc-checks`, non-string count loads carry `!range [1, 2^63)` and `!noundef`,
+/// and string count loads carry wrapping `!range [1, -9223372036854775807)` and `!noundef`
+/// AND with `--rc-checks`, count loads carry neither `!range` nor `!noundef`
+#[test]
+fn live_count_loads_should_carry_range_and_noundef_without_rc_checks() {
+    let context = Context::create();
+    let src = "\
+class Box {
+    x: i64
+}
+fn touch(b: Box, s: string, t: string) -> string {
+    let b2 = b
+    let s2 = s
+    print(b.x + b2.x)
+    s + s2 + t
+}
+fn main() {
+    print(touch(Box(x: 1), \"hi\", \"!\"))
+}
+";
+    let ir = compiled_with(&context, src, false)
+        .print_to_string()
+        .to_string();
+
+    let retain = function_body(&ir, "define internal void @sisu_rc.retain(");
+    let retain_load = retain
+        .lines()
+        .find(|line| line.contains("= load i64, ptr ") && line.contains("!tbaa "))
+        .unwrap_or_else(|| panic!("missing header count load in @sisu_rc.retain:\n{retain}"));
+    assert!(
+        retain_load.contains("!noundef "),
+        "non-string count load should carry `!noundef`: {retain_load}"
+    );
+    let range_id = retain_load
+        .split("!range ")
+        .nth(1)
+        .and_then(|rest| rest.split([',', ' ']).next())
+        .unwrap_or_else(|| panic!("non-string count load should carry `!range`: {retain_load}"));
+    let non_string_range = format!("{range_id} = !{{i64 1, i64 -9223372036854775808}}");
+    assert!(
+        ir.lines().any(|line| line.trim() == non_string_range),
+        "expected `{non_string_range}` for `{retain_load}` in\n{ir}"
+    );
+
+    for header in [
+        "define internal void @sisu_rc.retain.string(",
+        "define internal { ptr, ptr, i64 } @sisu_rc.concat.string(",
+    ] {
+        let body = function_body(&ir, header);
+        let load = body
+            .lines()
+            .find(|line| line.contains("= load i64, ptr ") && line.contains("!tbaa "))
+            .unwrap_or_else(|| panic!("missing header count load in {header}:\n{body}"));
+        assert!(
+            load.contains("!noundef "),
+            "string count load should carry `!noundef`: {load}"
+        );
+        let id = load
+            .split("!range ")
+            .nth(1)
+            .and_then(|rest| rest.split([',', ' ']).next())
+            .unwrap_or_else(|| panic!("string count load should carry `!range`: {load}"));
+        let wrapping = format!("{id} = !{{i64 1, i64 -9223372036854775807}}");
+        assert!(
+            ir.lines().any(|line| line.trim() == wrapping),
+            "expected wrapping `{wrapping}` for `{load}` in\n{ir}"
+        );
+    }
+
+    let checked_ir = compiled_with(&context, src, true)
+        .print_to_string()
+        .to_string();
+    for header in [
+        "define internal void @sisu_rc.retain(",
+        "define internal void @sisu_rc.retain.string(",
+    ] {
+        let body = function_body(&checked_ir, header);
+        for line in body.lines().filter(|line| line.contains("load i64, ptr")) {
+            assert!(
+                !line.contains("!range ") && !line.contains("!noundef "),
+                "`--rc-checks` must omit `!range` and `!noundef` on count loads: {line}"
+            );
+        }
+    }
+}
+
+/// GIVEN reads of non-optional counted values, optional counted values, and a `take_apart` move
+/// WHEN the compiler emits unoptimized IR without and with `--rc-checks`
+/// THEN proven-live non-optional loads carry `!nonnull` and `!noundef`, optional and `release_at`
+/// loads do not, and `--rc-checks` omits `!nonnull` everywhere
+#[test]
+fn proven_live_loads_should_mark_nonnull_only_for_non_optional_counted_types() {
+    fn nonnull_in(body: &str) -> Vec<&str> {
+        body.lines()
+            .filter(|line| line.contains("load ptr,") && line.contains("!nonnull "))
+            .collect()
+    }
+    let context = Context::create();
+    let src = "\
+class Leaf {
+    n: i64
+}
+class Holder {
+    live: Leaf
+    maybe: Leaf?
+    maybe_arr: [i64]?
+}
+enum OptLeaf {
+    Empty
+    Full(Leaf)
+}
+enum Pair {
+    Both(Leaf, Leaf)
+    Empty
+}
+fn read_live(h: Holder, grid: [[f64]], o: OptLeaf) -> i64 {
+    let a = h.live
+    let row = grid[0]
+    let from_enum = match o {
+        Full(x) => x.n
+        Empty => 0
+    }
+    a.n + row.len() + from_enum
+}
+fn read_optional(h: Holder) -> i64 {
+    let m = h.maybe
+    let ma = h.maybe_arr
+    (m?.n ?? 0) + (ma?.len() ?? 0)
+}
+fn take_one(p: Pair) -> Leaf {
+    match p {
+        Both(first, _) => first
+        Empty => Leaf(n: 0)
+    }
+}
+fn main() {
+    let l = Leaf(n: 7)
+    let h = Holder(live: l, maybe: l, maybe_arr: [1, 2])
+    print(read_live(h, [[1.0]], OptLeaf.Full(l)))
+    print(read_optional(h))
+    print(take_one(Pair.Both(Leaf(n: 1), Leaf(n: 2))).n)
+}
+";
+    let ir = compiled_with(&context, src, false)
+        .print_to_string()
+        .to_string();
+
+    let live_body = function_body(&ir, "define internal i64 @sisu.read_live(");
+    let nonnull_loads = nonnull_in(live_body);
+    // `h.live` (class), `grid[0]` (array block), and `OptLeaf.Full(x)` (option-shaped payload).
+    assert!(
+        nonnull_loads.len() >= 3 && nonnull_loads.iter().all(|line| line.contains("!noundef ")),
+        "expected >= 3 `!nonnull !noundef` loads in read_live, got {nonnull_loads:?}:\n{live_body}"
+    );
+
+    let opt_body = function_body(&ir, "define internal i64 @sisu.read_optional(");
+    assert!(
+        nonnull_in(opt_body).is_empty(),
+        "optional loads must never carry `!nonnull`:\n{opt_body}"
+    );
+
+    // `take_one` moves `first` with `!nonnull`, zeroes its slot, and releases the enum via
+    // `@sisu_rc.release.Pair`, whose `load_value` must NOT carry `!nonnull`.
+    let take_body = function_body(&ir, "define internal ptr @sisu.take_one(");
+    let zeroed_slot = take_body
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("store ptr null, ptr ")?
+                .split(',')
+                .next()
+        })
+        .unwrap_or_else(|| panic!("expected `store ptr null, ptr <slot>` in:\n{take_body}"));
+    assert!(
+        take_body.lines().any(|line| {
+            line.contains(&format!("= load ptr, ptr {zeroed_slot},"))
+                && line.contains("!nonnull ")
+                && line.contains("!noundef ")
+        }),
+        "binding move from `{zeroed_slot}` in `take_apart` should mark `!nonnull !noundef`:\n{take_body}"
+    );
+    let release_pair = function_body(&ir, "define internal void @sisu_rc.release.Pair(");
+    assert!(
+        nonnull_in(release_pair).is_empty(),
+        "`release_at` loads in `@sisu_rc.release.Pair` must not carry `!nonnull`:\n{release_pair}"
+    );
+
+    let checked_ir = compiled_with(&context, src, true)
+        .print_to_string()
+        .to_string();
+    let checked_live = function_body(&checked_ir, "define internal i64 @sisu.read_live(");
+    assert!(
+        !checked_live.contains("!nonnull "),
+        "`--rc-checks` must omit `!nonnull` on live loads:\n{checked_live}"
+    );
+}
+
+/// GIVEN a loop summing a nested `[[f64]]` array
+/// WHEN LLVM optimizes the module at `-O2`
+/// THEN the inner loop folds away retain, release, null checks and `sisu_free*` calls
+#[test]
+fn nested_array_loop_should_fold_retain_release_and_free_at_o2() {
+    let context = Context::create();
+    let src = "\
+fn sum_grid(g: [[f64]]) -> f64 {
+    let mut total = 0.0
+    for i in 0..g.len() {
+        let row = g[i]
+        for j in 0..row.len() {
+            total += row[j]
+        }
+    }
+    total
+}
+fn main(args: [string]) {
+    let last = if args.len() > 0 { 3.0 } else { 4.0 }
+    let row = [1.0, 2.0, last]
+    print(sum_grid([row, row]))
+}
+";
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "sum_grid");
+    });
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.sum_grid(");
+    for forbidden in [
+        "@sisu_rc.retain",
+        "@sisu_rc.release",
+        "@sisu_free",
+        "icmp eq ptr",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "`sum_grid` should fold away `{forbidden}` at -O2:\n{body}"
+        );
+    }
+}
+
+/// GIVEN a loop that retains and releases each element of `[string]` (which may hold static or
+/// heap-allocated strings)
+/// WHEN LLVM optimizes the module at `-O2`
+/// THEN the wrapping `!range [1, -9223372036854775807)` proves `count + 1 - 1 != 0` and deletes
+/// the `@sisu_rc.drop.string` / `@sisu_free*` call inside the loop
+#[test]
+fn string_retain_release_pair_should_fold_drop_at_o2() {
+    let context = Context::create();
+    let src = "\
+fn total_len(ss: [string]) -> i64 {
+    let mut total = 0
+    for i in 0..ss.len() {
+        let s = ss[i]
+        total += s.len()
+    }
+    total
+}
+fn main(args: [string]) {
+    print(total_len([\"static\", \"a\" + args.len().to_string()]))
+}
+";
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "total_len");
+    });
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.total_len(");
+    for forbidden in [
+        "@sisu_rc.drop.string",
+        "@sisu_free",
+        "@sisu_rc.retain.string",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "`total_len` should fold away `{forbidden}` at -O2:\n{body}"
+        );
+    }
+}
+
+/// GIVEN equality comparisons on `[u8]`, `[i64]`, `[char]`, `[bool]` and `[f64]`
+/// WHEN the compiler emits their `@sisu_rc.eq.[T]` helpers
+/// THEN the four flat scalar arrays call `@memcmp` (scaling `len` when size > 1), while `[f64]`
+/// keeps its `fcmp oeq` loop for `NaN` and `-0.0`
+#[test]
+fn flat_scalar_array_eq_should_call_memcmp_and_keep_f64_loop() {
+    let context = Context::create();
+    let src = "\
+fn eq_all(
+    a8: [u8], b8: [u8],
+    ai: [i64], bi: [i64],
+    ac: [char], bc: [char],
+    ab: [bool], bb: [bool],
+    af: [f64], bf: [f64]
+) -> bool {
+    a8 == b8 && ai == bi && ac == bc && ab == bb && af == bf
+}
+fn main() {
+    let b: [u8] = [1]
+    print(eq_all(b, b, [1], [1], ['a'], ['a'], [true], [true], [1.0], [1.0]))
+}
+";
+    let ir = compiled(&context, src).print_to_string().to_string();
+
+    for (ty, expected_mul) in [
+        ("[u8]", None),
+        ("[bool]", None),
+        ("[char]", Some(", 4")),
+        ("[i64]", Some(", 8")),
+    ] {
+        let header = format!("define internal i1 @\"sisu_rc.eq.{ty}\"(");
+        let body = function_body(&ir, &header);
+        assert!(
+            body.contains("call i32 @memcmp("),
+            "{ty} eq helper should call @memcmp:\n{body}"
+        );
+        if let Some(scale) = expected_mul {
+            assert!(
+                body.lines()
+                    .any(|line| line.contains("mul nuw i64 ") && line.trim_end().ends_with(scale)),
+                "{ty} eq helper should scale bytes with `mul nuw i64 ...{scale}`:\n{body}"
+            );
+        } else {
+            assert!(
+                !body.contains("mul "),
+                "{ty} eq helper should pass `len` directly:\n{body}"
+            );
+        }
+    }
+
+    let f64_body = function_body(&ir, "define internal i1 @\"sisu_rc.eq.[f64]\"(");
+    assert!(
+        !f64_body.contains("@memcmp("),
+        "`[f64]` eq helper must not call @memcmp:\n{f64_body}"
+    );
+    assert!(
+        f64_body.contains("fcmp oeq double"),
+        "`[f64]` eq helper should compare elements with `fcmp oeq double`:\n{f64_body}"
+    );
+}
+
+/// GIVEN a loop that reads a class field `cfg.step` across string formatting (`sisu_write_int`)
+/// and array growth (`sisu_realloc`)
+/// WHEN LLVM optimizes the module at `-O2`
+/// THEN the audited `memory(...)` attributes let LLVM keep `cfg.step` in a register instead of
+/// reloading it on every iteration
+#[test]
+fn runtime_memory_attrs_should_allow_cse_across_format_and_realloc_at_o2() {
+    let context = Context::create();
+    let src = "\
+class Cfg {
+    step: i64
+}
+fn grow_with_step(cfg: Cfg, n: i64) -> [i64] {
+    let mut out: [i64] = []
+    for i in 0..n {
+        out.push(i + cfg.step)
+    }
+    out
+}
+fn format_with_step(cfg: Cfg, x: i64) -> string {
+    let a = cfg.step
+    let s = \"{x}\"
+    let b = cfg.step
+    \"{s}:{a + b}\"
+}
+fn main(args: [string]) {
+    let cfg = Cfg(step: args.len() + 1)
+    let out = grow_with_step(cfg, args.len() + 5)
+    print(out.len())
+    print(format_with_step(cfg, out[0]))
+}
+";
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "grow_with_step");
+        keep_functions(module, "format_with_step");
+    });
+    let ir = module.print_to_string().to_string();
+    let loads_of = |body: &str, ptr: &str| {
+        body.lines()
+            .filter(|line| line.contains(&format!("load i64, ptr {ptr},")))
+            .count()
+    };
+
+    let fmt_body = function_body(&ir, "@sisu.format_with_step(");
+    assert!(fmt_body.contains("@sisu_write_int("), "{fmt_body}");
+    // `cfg.step` is loaded once before `sisu_write_int` and that SSA value is reused for `a + b`.
+    let (lhs, rhs) = fmt_body
+        .lines()
+        .find_map(|line| {
+            let args = line
+                .split("@llvm.sadd.with.overflow.i64(")
+                .nth(1)?
+                .split(')')
+                .next()?;
+            let mut parts = args.split(',').map(|part| part.trim().strip_prefix("i64 "));
+            Some((parts.next()??, parts.next()??))
+        })
+        .unwrap_or_else(|| panic!("expected `sadd.with.overflow.i64` in:\n{fmt_body}"));
+    assert_eq!(lhs, rhs, "`a + b` should reuse one SSA value:\n{fmt_body}");
+    let step_ptr = fmt_body
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix(&format!("{lhs} = load i64, ptr "))?
+                .split(',')
+                .next()
+        })
+        .unwrap_or_else(|| panic!("expected `{lhs}` from `load i64` in:\n{fmt_body}"));
+    assert_eq!(loads_of(fmt_body, step_ptr), 1, "{fmt_body}");
+
+    let grow_body = function_body(&ir, "@sisu.grow_with_step(");
+    assert!(grow_body.contains("@sisu_realloc("), "{grow_body}");
+    let cfg_param = grow_body
+        .lines()
+        .next()
+        .and_then(|sig| sig.split(',').next()?.split_whitespace().last())
+        .unwrap_or_else(|| panic!("expected first parameter in:\n{grow_body}"));
+    // `cfg.step` is loaded once in the entry/preheader across `sisu_realloc`.
+    let cfg_geps: Vec<&str> = grow_body
+        .lines()
+        .filter(|line| {
+            line.contains("getelementptr ") && line.contains(&format!("ptr {cfg_param}, i64 8"))
+        })
+        .collect();
+    assert_eq!(cfg_geps.len(), 1, "{grow_body}");
+    let grow_step_ptr = cfg_geps[0]
+        .split_whitespace()
+        .next()
+        .expect("gep should bind an SSA name");
+    assert_eq!(loads_of(grow_body, grow_step_ptr), 1, "{grow_body}");
 }

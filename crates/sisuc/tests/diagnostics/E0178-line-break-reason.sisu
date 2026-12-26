@@ -1,0 +1,6 @@
+// GIVEN `@deprecated(reason: "a\nb")` with a newline escape above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at `"a\nb"`
+@deprecated(reason: "a\nb")
+fn _f() {}
+fn main() {}

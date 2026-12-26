@@ -1,0 +1,12 @@
+error[E0178]: `reason` given twice
+ --> E0178-label-twice.sisu:4:26
+  |
+4 | @deprecated(reason: "a", reason: "b")
+  |             -----------  ^^^^^^^^^^^ given again here
+  |             |
+  |             first here
+  |
+  = help: remove one of the `reason` arguments
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

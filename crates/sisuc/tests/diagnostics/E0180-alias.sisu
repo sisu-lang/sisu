@@ -1,0 +1,6 @@
+// GIVEN `@inline` on a type alias
+// WHEN `sisu check` runs on it
+// THEN it reports E0180 at `@inline` naming a type alias
+@inline
+type _A = i64
+fn main() {}

@@ -1,0 +1,6 @@
+// GIVEN `@inline` on a constant
+// WHEN `sisu check` runs on it
+// THEN it reports E0180 at `@inline` naming a constant
+@inline
+const _A = 1
+fn main() {}

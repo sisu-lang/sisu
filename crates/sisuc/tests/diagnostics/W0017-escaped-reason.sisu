@@ -1,0 +1,9 @@
+// GIVEN a `@deprecated` function whose reason contains escaped quotes
+// WHEN `sisu check` runs on it
+// THEN it reports W0017 with the unescaped reason in the message
+@deprecated(reason: "use \"g\"")
+fn old() -> i64 { 1 }
+
+fn main() {
+    print(old())
+}

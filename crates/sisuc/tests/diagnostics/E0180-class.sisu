@@ -1,0 +1,6 @@
+// GIVEN `@inline` on a class
+// WHEN `sisu check` runs on it
+// THEN it reports E0180 at `@inline` naming a class and suggesting a struct
+@inline
+class _C {}
+fn main() {}

@@ -213,6 +213,17 @@ class Events(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside"):
             fp.plan("workflow_dispatch", {}, {"FUZZ_SECONDS": "30", "FUZZ_COVERAGE": "false"})
 
+    def test_dispatch_should_accept_whole_float_seconds_and_reject_fractions(self) -> None:
+        got = fp.plan("workflow_dispatch", {}, {"FUZZ_SECONDS": "3600.0", "FUZZ_COVERAGE": "false"})
+        self.assertEqual(got, (3600, False))
+        assert got is not None
+        self.assertIs(type(got[0]), int)
+        for bad in ("60.5", "nan", "inf", "-inf", "abc", ""):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                fp.plan("workflow_dispatch", {}, {"FUZZ_SECONDS": bad, "FUZZ_COVERAGE": "false"})
+        with self.assertRaisesRegex(ValueError, "outside"):
+            fp.plan("workflow_dispatch", {}, {"FUZZ_SECONDS": "30.0", "FUZZ_COVERAGE": "false"})
+
     def main(self, labels: list[str]) -> tuple[int, str]:
         """Runs main() on a pull_request event with `labels`; returns its status and output."""
         with tempfile.TemporaryDirectory() as tmp:

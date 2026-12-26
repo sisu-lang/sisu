@@ -1,0 +1,6 @@
+// GIVEN `@x(n: -1)` with a negative number argument
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at `-` with help and no fix
+@x(n: -1)
+fn _f() {}
+fn main() {}

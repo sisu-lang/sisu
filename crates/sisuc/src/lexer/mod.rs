@@ -107,6 +107,7 @@ pub(crate) enum TokenKind {
     LBracket,
     RBracket,
     Semicolon,
+    At,
     Question,
     QuestionDot,
     QuestionQuestion,
@@ -211,6 +212,7 @@ impl TokenKind {
             TokenKind::LBracket => "LBracket",
             TokenKind::RBracket => "RBracket",
             TokenKind::Semicolon => "Semicolon",
+            TokenKind::At => "At",
             TokenKind::Question => "Question",
             TokenKind::QuestionDot => "QuestionDot",
             TokenKind::QuestionQuestion => "QuestionQuestion",
@@ -298,6 +300,7 @@ impl TokenKind {
             TokenKind::LBracket => "[",
             TokenKind::RBracket => "]",
             TokenKind::Semicolon => ";",
+            TokenKind::At => "@",
             TokenKind::Question => "?",
             TokenKind::QuestionDot => "?.",
             TokenKind::QuestionQuestion => "??",
@@ -389,8 +392,8 @@ pub(crate) fn lex(source: &str) -> Result<Lexed<'_>, Diagnostic> {
                 first_on_line = true;
                 // Look ahead only where a `Newline` would be pushed: the next newlines of a
                 // blank run then find `Newline` last and skip it, so no gap is scanned twice.
-                if start >= goes_on && ends_statement(&tokens, &mut brackets) {
-                    if let Some(gap) = continues_line(&source[start..], &tokens, &mut brackets) {
+                if start >= goes_on && ends_statement(source, &tokens, &mut brackets) {
+                    if let Some(gap) = continues_line(source, start, &tokens, &mut brackets) {
                         // The line breaks in the gap are not judged again.
                         goes_on = start + gap;
                     } else {
@@ -458,7 +461,7 @@ pub(crate) fn lex(source: &str) -> Result<Lexed<'_>, Diagnostic> {
             first_on_line = separator;
         }
         match track_closer(&mut brackets, &kind, span, &diagnostics, &mut tokens) {
-            Err(d) => return Err(brackets.stopped(&tokens, diagnostics, d)),
+            Err(d) => return Err(brackets.stopped(source, &tokens, diagnostics, d)),
             Ok(false) => continue,
             Ok(true) => {}
         }
@@ -468,9 +471,9 @@ pub(crate) fn lex(source: &str) -> Result<Lexed<'_>, Diagnostic> {
     brackets.end_line(source.len(), true, &mut tokens, &mut diagnostics);
     if let Some((bracket, at)) = unclosed_at_end(&brackets.open, &diagnostics) {
         let unclosed = DiagnosticKind::UnclosedBracket { bracket, at };
-        return Err(brackets.stopped(&tokens, diagnostics, unclosed.into()));
+        return Err(brackets.stopped(source, &tokens, diagnostics, unclosed.into()));
     }
-    if ends_statement(&tokens, &mut brackets) {
+    if ends_statement(source, &tokens, &mut brackets) {
         tokens.push(newline(Span::new(source.len(), source.len())));
     }
     let warnings = separate(source, &mut tokens, &brackets.separators);
@@ -519,17 +522,16 @@ fn separate(source: &str, tokens: &mut Vec<Token>, separators: &[Separator]) -> 
             .take_while(|t| t.kind == TokenKind::Semicolon)
             .count();
         // Every `;` after the first is redundant: it leaves the first its neighbours.
-        let between_items = separators[found].between_items;
-        let (redundant, joined) =
-            match judge(source, tokens, i..end, between_items, &mut statements) {
-                Judgement::Separator => {
-                    tokens[i].kind = TokenKind::Newline;
-                    (i + 1, false)
-                }
-                Judgement::Redundant => (i, false),
-                Judgement::Joined => (i, true),
-                Judgement::Kept => (i + 1, false),
-            };
+        let separator = &separators[found];
+        let (redundant, joined) = match judge(source, tokens, i..end, separator, &mut statements) {
+            Judgement::Separator => {
+                tokens[i].kind = TokenKind::Newline;
+                (i + 1, false)
+            }
+            Judgement::Redundant => (i, false),
+            Judgement::Joined => (i, true),
+            Judgement::Kept => (i + 1, false),
+        };
         // Only blanks before the run: removing a `;` there must not widen the indentation.
         let line_start = source.as_bytes()[..start]
             .iter()
@@ -547,10 +549,11 @@ fn separate(source: &str, tokens: &mut Vec<Token>, separators: &[Separator]) -> 
 }
 
 /// What becomes of the first `;` of `run`, a run of `;`s among `tokens`, in statement context.
-/// `between_items` is true when the run stands between top-level items, after a `fn`, `class`,
-/// `enum`, `interface` or `extend`. `statements` reads `tokens` forward, to tell whether a `>` or
-/// `??` before the run
-/// closes a type annotation, which ends a statement as at a line's end.
+/// `separator.between_items` is true when the run stands between top-level items, after a `fn`,
+/// `class`, `struct`, `enum`, `interface` or `extend`. `separator.after_attr` is true when the run
+/// directly follows the last token of a whole attribute. `statements` reads `tokens` forward to
+/// tell whether a `>` or `??` before the run closes a type annotation. Such a token ends a
+/// statement as at a line's end.
 /// The rules, in order: a `.` after the run is a continuation unless the `;` is needed to end the
 /// statement; a `;` that joins two lines into a different statement stays; a `;` first on its line
 /// after an unfinished statement is `Joined`; a `;` next to a line break, a `{`, a `}`, an `else`
@@ -559,11 +562,11 @@ fn judge(
     source: &str,
     tokens: &[Token],
     run: Range<usize>,
-    between_items: bool,
+    separator: &Separator,
     statements: &mut Statements,
 ) -> Judgement {
     use TokenKind::{
-        Class, Const, Dot, Else, Enum, Extend, Fn, Gt, Interface, LBrace, Newline, QuestionDot,
+        At, Class, Const, Dot, Else, Enum, Extend, Fn, Gt, Interface, LBrace, Newline, QuestionDot,
         QuestionQuestion, RBrace, Struct, Type,
     };
     let (i, end) = (run.start, run.end);
@@ -577,9 +580,11 @@ fn judge(
         .is_none_or(|n| n.kind == Newline || source[first.start()..n.span.start()].contains('\n'));
     let next = next.map(|n| &n.kind);
     // A `>` or `??` that closes a type annotation ends a statement, as at a line's end.
-    let ends = can_end_statement(prev)
+    // The last token of a whole attribute ends a statement for `;` only.
+    let ends = separator.after_attr
+        || can_end_statement(prev)
         || prev.is_some_and(|p| matches!(p.kind, Gt | QuestionQuestion))
-            && statements.annotates_type(&tokens[..i]);
+            && statements.annotates_type(source, &tokens[..i]);
     if matches!(next, Some(Dot | QuestionDot)) {
         // Without the `;`, the line break before the `.` would continue the line.
         if ends && !break_before {
@@ -601,14 +606,17 @@ fn judge(
         || break_after
         || prev.is_none_or(|p| p.kind == LBrace)
         || next == Some(&RBrace)
-        || (between_items
+        || (separator.between_items
             && matches!(
                 next,
-                Some(Fn | Class | Struct | Enum | Interface | Extend | Type | Const)
+                Some(At | Fn | Class | Struct | Enum | Interface | Extend | Type | Const)
             ))
     {
         Judgement::Redundant
-    } else if between_items && prev.is_some_and(|p| p.kind != RBrace) && next == Some(&LBrace) {
+    } else if separator.between_items
+        && prev.is_some_and(|p| p.kind != RBrace)
+        && next == Some(&LBrace)
+    {
         // The `;` cuts an item's header, and no item starts with `{`: as a separator,
         // the `;` would make the `{` a second error, after the one at the `;`
         // (`fn main(); { }`). After a `const` or an item's `}`, it separates.
@@ -685,8 +693,79 @@ struct Brackets {
     /// ends at its `}` and needs no separator before the next item, rather than a `const` or none.
     // shortcut: assumes no `fn` inside a const's value; revisit with function types or closures
     self_ending: bool,
+    /// Where the tokens stand inside an `@name` or `@name(...)` attribute.
+    attr: Attr,
     /// The statements the tokens end in, read forward.
     statements: Statements,
+}
+
+/// Position within an attribute (`@`, a word, `.` word pairs, and an optional balanced `( ... )`).
+#[derive(Clone, Copy, Default)]
+enum Attr {
+    #[default]
+    None,
+    At,
+    Name,
+    Dot,
+    /// Inside the attribute's argument list; holds the bracket depth including its opening `(`.
+    Args(usize),
+    Done,
+}
+
+impl Attr {
+    /// Advances the attribute state for `kind` at bracket depth `depth` (after any open/close of
+    /// `kind`). Returns true when `separator` follows a whole attribute.
+    fn step(&mut self, kind: &TokenKind, depth: usize, separator: bool) -> bool {
+        let was = *self;
+        *self = match was {
+            Attr::Args(open) if depth >= open => Attr::Args(open),
+            Attr::Args(_) if *kind == TokenKind::RParen => Attr::Done,
+            Attr::At | Attr::Dot if is_word(kind) => Attr::Name,
+            Attr::Name if *kind == TokenKind::Dot => Attr::Dot,
+            Attr::Name if *kind == TokenKind::LParen => Attr::Args(depth),
+            _ if *kind == TokenKind::At => Attr::At,
+            _ => Attr::None,
+        };
+        separator && matches!(was, Attr::Name | Attr::Done)
+    }
+}
+
+/// Whether `kind` is an identifier, keyword, or reserved word.
+pub(crate) fn is_word(kind: &TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::Ident(_)
+            | TokenKind::Underscore
+            | TokenKind::Fn
+            | TokenKind::Let
+            | TokenKind::Mut
+            | TokenKind::Var
+            | TokenKind::Reserved(_)
+            | TokenKind::Todo
+            | TokenKind::If
+            | TokenKind::Else
+            | TokenKind::While
+            | TokenKind::For
+            | TokenKind::Loop
+            | TokenKind::In
+            | TokenKind::Return
+            | TokenKind::Break
+            | TokenKind::Continue
+            | TokenKind::Class
+            | TokenKind::Struct
+            | TokenKind::Const
+            | TokenKind::Enum
+            | TokenKind::Interface
+            | TokenKind::Extend
+            | TokenKind::Type
+            | TokenKind::Match
+            | TokenKind::NoneKw
+            | TokenKind::Is
+            | TokenKind::SelfKw
+            | TokenKind::SelfType
+            | TokenKind::True
+            | TokenKind::False
+    )
 }
 
 /// A `;` that separates statements, which `separate` judges.
@@ -696,6 +775,8 @@ struct Separator {
     /// Whether it stands between top-level items, after a `fn`, `class`, `enum`, `interface` or
     /// `extend`.
     between_items: bool,
+    /// Whether it directly follows the last token of a whole attribute.
+    after_attr: bool,
 }
 
 /// The statements that the tokens read so far end in: one for each open bracket, innermost
@@ -713,6 +794,7 @@ struct Statements {
     read: usize,
     enclosing: Vec<Statement>,
     current: Statement,
+    attr: Attr,
     /// Where the first `&` stands, among the tokens read, that no header's list holds: no bound
     /// reads it, so it is an unexpected character.
     stray: Option<usize>,
@@ -795,7 +877,11 @@ impl Statement {
 
 impl Statements {
     /// The innermost statement after reading the tokens before `end`.
-    fn read(&mut self, tokens: &[Token], end: usize) -> Statement {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match arm per statement-tracking token kind"
+    )]
+    fn read(&mut self, source: &str, tokens: &[Token], end: usize) -> Statement {
         use TokenKind::{
             Arrow, Colon, Comma, Eq, Ge, Gt, Ident, LBrace, LBracket, LParen, Loop, Lt, Newline,
             RBrace, RBracket, RParen, Semicolon, StrHead, StrTail,
@@ -803,6 +889,17 @@ impl Statements {
         for (i, t) in tokens.iter().enumerate().take(end).skip(self.read) {
             #[cfg(test)]
             JUDGED.set(JUDGED.get() + 1);
+            // A line break ends an attribute outside its `( )` even with no `Newline`.
+            // The next line's header or `type` starts a fresh statement.
+            if !matches!(self.attr, Attr::None | Attr::Args(_))
+                && source[tokens[i - 1].span.end()..t.span.start()].contains('\n')
+            {
+                self.attr = Attr::None;
+                self.current = Statement {
+                    start: i,
+                    ..Statement::default()
+                };
+            }
             let s = &mut self.current;
             s.header = s.header.or(Some(matches!(
                 t.kind,
@@ -894,6 +991,8 @@ impl Statements {
                 }
                 _ => {}
             }
+            self.attr
+                .step(&t.kind, self.enclosing.len(), t.kind == Semicolon);
         }
         self.read = end;
         self.current
@@ -906,24 +1005,24 @@ impl Statements {
     /// goes on (`b: Pair<Box<i64>`), and the line goes on. This is the one place that decides
     /// it: every later reader sees a `Newline` or none.
     #[inline(never)]
-    fn annotates_type(&mut self, tokens: &[Token]) -> bool {
-        self.read(tokens, tokens.len()).annotation == Some(0)
+    fn annotates_type(&mut self, source: &str, tokens: &[Token]) -> bool {
+        self.read(source, tokens, tokens.len()).annotation == Some(0)
     }
 
     /// Whether the statement that `tokens` ends with, before the `Newline`s and `;`s after it,
     /// is a `fn`, `class` or `enum` header, where a `>` can only close type arguments, never
     /// compare.
-    fn closes_header(&mut self, tokens: &[Token]) -> bool {
-        self.read(tokens, statement_end(tokens)).header == Some(true)
+    fn closes_header(&mut self, source: &str, tokens: &[Token]) -> bool {
+        self.read(source, tokens, statement_end(tokens)).header == Some(true)
     }
 
     /// The statement that `tokens` ends with in a block, before any line break or `;` after it.
     /// It starts after the last line break or `;` that ended a statement, or after the `{` of its
     /// block. A break inside brackets or before a continuation never reached `tokens`, so a
     /// statement can span lines. A `;` inside `( )`, `[ ]` or an interpolation does not end it.
-    fn last<'t>(&mut self, tokens: &'t [Token]) -> &'t [Token] {
+    fn last<'t>(&mut self, source: &str, tokens: &'t [Token]) -> &'t [Token] {
         let end = statement_end(tokens);
-        &tokens[self.read(tokens, end).start..end]
+        &tokens[self.read(source, tokens, end).start..end]
     }
 }
 
@@ -944,11 +1043,12 @@ impl Brackets {
     /// reads it as one, but a bracket error stops the lexer before the parser runs.
     fn stopped(
         &mut self,
+        source: &str,
         tokens: &[Token],
         mut diagnostics: Vec<Diagnostic>,
         bracket: Diagnostic,
     ) -> Diagnostic {
-        self.statements.read(tokens, tokens.len());
+        self.statements.read(source, tokens, tokens.len());
         if let Some(i) = self.statements.stray {
             let at = tokens[i].span.start();
             // No lexer diagnostic starts at a `&`, so `<` and `<=` are the same here. The parser
@@ -986,23 +1086,26 @@ impl Brackets {
     /// Counts a token of `kind` that starts at `at`, about to be pushed, and notes it when it is a
     /// `;` that `separator` says separates statements.
     fn note(&mut self, kind: &TokenKind, at: usize, separator: bool) {
-        match kind {
-            TokenKind::Fn
-            | TokenKind::Class
-            | TokenKind::Struct
-            | TokenKind::Enum
-            | TokenKind::Interface
-            | TokenKind::Extend
-                if self.open.is_empty() =>
-            {
-                self.self_ending = true;
+        if !matches!(self.attr, Attr::At | Attr::Dot) && self.open.is_empty() {
+            match kind {
+                TokenKind::Fn
+                | TokenKind::Class
+                | TokenKind::Struct
+                | TokenKind::Enum
+                | TokenKind::Interface
+                | TokenKind::Extend => self.self_ending = true,
+                TokenKind::Const | TokenKind::Type => self.self_ending = false,
+                _ => {}
             }
-            TokenKind::Const | TokenKind::Type if self.open.is_empty() => self.self_ending = false,
-            _ => {}
         }
+        let after_attr = self.attr.step(kind, self.open.len(), separator);
         if separator {
-            let between_items = self.open.is_empty() && self.self_ending;
-            self.separators.push(Separator { at, between_items });
+            let between_items = self.open.is_empty() && self.self_ending && !after_attr;
+            self.separators.push(Separator {
+                at,
+                between_items,
+                after_attr,
+            });
         }
         self.count(separator);
     }
@@ -1038,6 +1141,9 @@ impl Brackets {
         tokens: &mut Vec<Token>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<usize> {
+        if !matches!(self.attr, Attr::Args(_)) {
+            self.attr = Attr::None;
+        }
         // A literal cut off before its first `{` is a frame whose brace is not open.
         let interpolation = self.frames.iter().any(|f| f.brace < self.open.len());
         let d = |quote| literal::not_closed(quote, interpolation, end_of_file);
@@ -1077,6 +1183,9 @@ impl Brackets {
         unclosed(outer.before, d(inner.quote), diagnostics);
         self.trailing_semicolons = 0;
         self.open.truncate(outer.brace);
+        if matches!(self.attr, Attr::Args(open) if self.open.len() < open) {
+            self.attr = Attr::None;
+        }
         tokens.truncate(outer.token + 1);
         if let Some(t) = tokens.get_mut(outer.token) {
             t.kind = TokenKind::Str(String::new());
@@ -1236,12 +1345,18 @@ fn next_code(rest: &str) -> usize {
 /// the gap `next_code` finds. `ends_statement` judged that line break. The code is a `.` or
 /// `?.`, or code that goes on with an open bound list (`continues_params`). `None` if code of
 /// another kind follows.
-fn continues_line(rest: &str, tokens: &[Token], brackets: &mut Brackets) -> Option<usize> {
+fn continues_line(
+    source: &str,
+    start: usize,
+    tokens: &[Token],
+    brackets: &mut Brackets,
+) -> Option<usize> {
+    let rest = &source[start..];
     let gap = next_code(rest);
     let code = &rest[gap..];
     // `..` starts a range, not a continuation.
     let dot = code.starts_with('.') && !code.starts_with("..") || code.starts_with("?.");
-    (dot || continues_params(code, tokens, brackets)).then_some(gap)
+    (dot || continues_params(source, code, tokens, brackets)).then_some(gap)
 }
 
 /// The last token that is not a `Newline`, nor, in a block, a `;` that separates statements: the
@@ -1270,7 +1385,7 @@ fn newline(span: Span) -> Token {
 /// are `;`s that separate statements, can end one, and the innermost open bracket, if any, is a
 /// block. A `;` is transparent, so `x;\n` ends a statement as `x\n` does, and `{;\n` does not.
 /// A `>` or `??` ends one too when it closes a type annotation (`annotates_type`): `b: i64??`.
-fn ends_statement(tokens: &[Token], brackets: &mut Brackets) -> bool {
+fn ends_statement(source: &str, tokens: &[Token], brackets: &mut Brackets) -> bool {
     let trailing = brackets.trailing_semicolons;
     let last = before_semicolons(tokens, trailing);
     brackets.open.last().is_none_or(|&(c, _)| c == '{')
@@ -1278,7 +1393,7 @@ fn ends_statement(tokens: &[Token], brackets: &mut Brackets) -> bool {
             || last.is_some_and(|t| matches!(t.kind, TokenKind::Gt | TokenKind::QuestionQuestion))
                 && brackets
                     .statements
-                    .annotates_type(&tokens[..tokens.len() - trailing]))
+                    .annotates_type(source, &tokens[..tokens.len() - trailing]))
 }
 
 /// Whether `code`, after a line break, goes on with the bound list open before it: a header's
@@ -1286,7 +1401,7 @@ fn ends_statement(tokens: &[Token], brackets: &mut Brackets) -> bool {
 /// with a name, or with `,`, `:`, `&` (not `&&`), `>` (not `>=`), `]` or `?`. An open list ends in
 /// a name, or in the `>`, `]`, `?` or `Self` of a bound's arguments, so a line that ends in
 /// anything else, a `;` too, stops the check before it reads the word or the statement.
-fn continues_params(code: &str, tokens: &[Token], brackets: &mut Brackets) -> bool {
+fn continues_params(source: &str, code: &str, tokens: &[Token], brackets: &mut Brackets) -> bool {
     if !matches!(
         tokens.last(),
         Some(Token {
@@ -1309,7 +1424,11 @@ fn continues_params(code: &str, tokens: &[Token], brackets: &mut Brackets) -> bo
         || code.starts_with('>') && !code.starts_with(">=")
         || word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && keyword(word).is_none();
-    listed && brackets.statements.read(tokens, tokens.len()).params
+    listed
+        && brackets
+            .statements
+            .read(source, tokens, tokens.len())
+            .params
 }
 
 #[cfg(test)]
@@ -1378,12 +1497,13 @@ fn check_line_start(
                 Some(code)
                     if can_end_statement(Some(code))
                         || matches!(code.kind, TokenKind::Else | TokenKind::Loop)
-                        || code.kind == TokenKind::Gt && statements.closes_header(tokens) =>
+                        || code.kind == TokenKind::Gt
+                            && statements.closes_header(source, tokens) =>
                 {
                     // Only a header takes the `{`: joining it to another statement almost never
                     // gives a valid one (`print(1) {`, `let x = 1 {`, `} {`). Inside `(` or `[`
                     // the moved `{` would still sit in the unclosed bracket.
-                    let statement = match statements.last(tokens) {
+                    let statement = match statements.last(source, tokens) {
                         // A loop label: the header starts after it.
                         [label, colon, header @ ..]
                             if matches!(label.kind, TokenKind::Ident(_))
@@ -1745,6 +1865,7 @@ fn symbol(c: char, chars: &mut Chars<'_>) -> Option<TokenKind> {
         '[' => LBracket,
         ']' => RBracket,
         ';' => Semicolon,
+        '@' => TokenKind::At,
         '?' if eat('.') => QuestionDot,
         '?' if eat('?') => QuestionQuestion,
         '?' => TokenKind::Question,
@@ -1970,11 +2091,12 @@ mod tests {
             TokenKind::Newline => 78,
             TokenKind::Eof => 79,
             TokenKind::Struct => 80,
+            TokenKind::At => 81,
         }
     }
 
     /// How many kinds `slot` has.
-    const KINDS: usize = 81;
+    const KINDS: usize = 82;
 
     /// The file that the check of `selfhost/lexer.sisu` lexes holds a token of each kind and each
     /// reserved word, so that the check sees every one. The reserved words are listed by hand, as
@@ -4062,6 +4184,54 @@ mod tests {
                 "fn main() {\n    let x = 1;\n    ; { }\n}",
                 vec![Gone(2, 14), Gone(3, 5)],
             ),
+            // A `;` after a whole attribute separates it from what follows, at top level and in
+            // a type body alike. A `;` after a self-ending item before `@` or at line end is
+            // redundant, and a `;` inside the attribute's own `( )` stays.
+            ("@inline; fn f() {}", vec![Sep]),
+            // A reserved word ends an attribute for `;`.
+            ("@test; fn f() {}", vec![Sep]),
+            // An attribute may follow an item's `}` on the same line.
+            ("fn a() {} @inline; fn b() {}", vec![Sep]),
+            // A `;` after an attribute with arguments in a type body separates.
+            ("struct P { @deprecated(reason: \"x\"); a: i64 }", vec![Sep]),
+            // `@` starts an item after a self-ending item.
+            ("fn a() {}; @inline\nfn b() {}", vec![Gone(1, 10)]),
+            // A `;` at the end of an attribute's line is redundant.
+            ("@inline;\nfn f() {}", vec![Gone(1, 8)]),
+            // A non-word after `@` does not complete an attribute, so a `;` stays.
+            ("@+;\nfn _f() {}\nfn main() {}", vec![Kept]),
+            // A `;` inside an attribute's argument list stays.
+            ("@deprecated(reason: \"x\"; ) fn f() {}", vec![Kept]),
+            // A `;` after a word attribute in a type body separates.
+            ("struct P { @test; a: i64 }", vec![Sep]),
+            // A keyword attribute name ends an attribute for `;`.
+            ("@fn; fn f() {}", vec![Sep]),
+            // An attribute's keyword does not set `self_ending`.
+            ("const A = 1\n@fn 1; fn b() {}", vec![Sep]),
+            // An attribute's keyword does not clear `self_ending`.
+            ("fn a() {}\n@type 1; fn b() {}", vec![Gone(2, 8)]),
+            // A line break resets attribute state at paren depth 0, so `(1 + 2)` is not read as
+            // arguments of `@test` and `self_ending` from `fn a() {}` still applies.
+            ("fn a() {}\n@test\n(1 + 2); fn b() {}", vec![Gone(3, 8)]),
+            // Same reset for a keyword attribute name `@fn`.
+            ("fn a() {}\n@fn\n(1 + 2); fn b() {}", vec![Gone(3, 8)]),
+            // A line break after `@test` resets `Statements.current` in `separate()` too, so the
+            // `=` of `type Item = Box<i64>` starts a type annotation and `;` separates.
+            (
+                "interface Source { type Item }\nstruct _S: Source {\n    @test\n    type Item = Box<i64>; a: i64\n}",
+                vec![Sep],
+            ),
+            // A dotted attribute name ends an attribute for `;`, and a keyword after `.` does not
+            // set `self_ending`.
+            ("fn a() {}\n@json.derive; fn f() {}", vec![Sep]),
+            ("const A = 1\n@a.fn 1; fn b() {}", vec![Sep]),
+            // A nested `)` inside attribute arguments does not close the attribute early.
+            ("fn a() {}\n@a(f()); fn b() {}", vec![Sep]),
+            // A line break inside attribute arguments keeps the attribute state open.
+            (
+                "fn a() {}\n@deprecated(\n    reason: \"x\"\n); fn f() {}",
+                vec![Sep],
+            ),
         ] {
             let lexed = lex(src).expect("the lexer recovers");
             let judged: Vec<Judged> = (src.match_indices(';').map(|(i, _)| i))
@@ -4221,6 +4391,131 @@ mod tests {
             assert_eq!(fix_edits(&d).map(|(safe, _)| safe), Some(safe), "{src}");
             assert_eq!(apply_fix(src, &d), joined, "{src}");
         }
+    }
+
+    /// `@` lexes as its own token, separate from the name that follows it.
+    #[test]
+    fn at_should_lex_as_its_own_token() {
+        let src = "@inline";
+        assert_eq!(
+            dump(src, &tokens(src)),
+            "1:1 At @\n1:2 Ident inline\n1:8 Newline\n1:8 Eof\n"
+        );
+    }
+
+    /// A line break after a reserved word attribute emits no `Newline`, while one after `)` does.
+    #[test]
+    fn line_break_after_a_reserved_word_should_give_no_newline() {
+        let reserved = "@test\nfn f() {}";
+        let reserved_tokens = tokens(reserved);
+        let at_test = reserved_tokens
+            .iter()
+            .position(|t| t.kind == TokenKind::Reserved("test"))
+            .expect("should contain `test`");
+        assert_eq!(reserved_tokens[at_test + 1].kind, TokenKind::Fn);
+
+        let args = "@deprecated(reason: \"x\")\nfn f() {}";
+        let args_tokens = tokens(args);
+        let at_rparen = args_tokens
+            .iter()
+            .position(|t| t.kind == TokenKind::RParen)
+            .expect("should contain `)`");
+        assert_eq!(args_tokens[at_rparen + 1].kind, TokenKind::Newline);
+    }
+
+    /// A line break after an attribute resets the statement tracker so a following multi-line
+    /// header or associated type choice starts a fresh statement.
+    #[test]
+    fn statement_tracker_should_reset_after_attribute_line_break() {
+        let generic = "@test\nfn _f<\n    T\n>() {}\nfn main() {}";
+        let generic_tokens = tokens(generic);
+        let t_index = generic_tokens
+            .iter()
+            .position(|t| t.kind == ident("T"))
+            .expect("should contain `T`");
+        assert_eq!(generic_tokens[t_index + 1].kind, TokenKind::Gt);
+
+        let choice = "interface Source { type Item }\nstruct _S: Source {\n    @test\n    type Item = Box<i64>\n    a: i64\n}\nfn main() {}";
+        let choice_tokens = tokens(choice);
+        let gt_index = choice_tokens
+            .iter()
+            .position(|t| t.kind == TokenKind::Gt)
+            .expect("should contain `>`");
+        assert_eq!(choice_tokens[gt_index + 1].kind, TokenKind::Newline);
+    }
+
+    /// An unclosed interpolation that spans an attribute's `(` drops its attribute state when
+    /// cut, while one inside the arguments keeps the state open.
+    #[test]
+    fn unclosed_interpolation_should_keep_attribute_state_consistent() {
+        let cut_outer = "fn a() {}\n(\"{ @x(\n); fn b() {}";
+        let outer_semi = cut_outer.find(';').expect("should contain `;`");
+        let outer = lex(cut_outer).expect("the lexer recovers");
+        assert_eq!(found(cut_outer), [(Code::LiteralNotClosed, 2, 2)]);
+        assert_eq!(
+            outer
+                .warnings
+                .iter()
+                .map(|d| at(cut_outer, d))
+                .collect::<Vec<_>>(),
+            [(Code::RedundantSemicolon, 3, 2)]
+        );
+        assert!(
+            outer
+                .tokens
+                .iter()
+                .all(|t| t.span != Span::new(outer_semi, outer_semi + 1))
+        );
+
+        let cut_inner = "fn a() {}\n@x(\"a {b\n); fn b() {}";
+        let inner_semi = cut_inner.find(';').expect("should contain `;`");
+        let inner = lex(cut_inner).expect("the lexer recovers");
+        assert_eq!(found(cut_inner), [(Code::LiteralNotClosed, 2, 4)]);
+        assert_eq!(inner.warnings, Vec::new());
+        assert!(inner.tokens.iter().any(
+            |t| t.span == Span::new(inner_semi, inner_semi + 1) && t.kind == TokenKind::Newline
+        ));
+    }
+
+    /// When `track_closer` pops an unclosed attribute's `(` on an outer `}`, the lexer leaves
+    /// `Attr::Args`. A later `@inline;` then separates, and a later `(1);` stays redundant.
+    #[test]
+    fn recovered_attribute_paren_should_leave_attr_args() {
+        let attr_after = "struct S {\n    @x(\"unclosed\n}\n@inline; fn b() {}\nfn main() {}";
+        let attr_semi = attr_after.find(';').expect("should contain `;`");
+        let after = lex(attr_after).expect("the lexer recovers");
+        assert_eq!(found(attr_after), [(Code::LiteralNotClosed, 2, 8)]);
+        assert_eq!(after.warnings, Vec::new());
+        assert!(
+            after
+                .tokens
+                .iter()
+                .any(|t| t.span == Span::new(attr_semi, attr_semi + 1)
+                    && t.kind == TokenKind::Newline)
+        );
+
+        let group_after = "struct S {\n    @x(\"unclosed\n}\n(1); fn b() {}\nfn main() {}";
+        let group = lex(group_after).expect("the lexer recovers");
+        assert_eq!(found(group_after), [(Code::LiteralNotClosed, 2, 8)]);
+        assert_eq!(
+            group
+                .warnings
+                .iter()
+                .map(|d| at(group_after, d))
+                .collect::<Vec<_>>(),
+            [(Code::RedundantSemicolon, 4, 4)]
+        );
+
+        let semi_after = "struct S {\n    @x(\"unclosed\n}; fn b() {}\nfn main() {}";
+        let semi = lex(semi_after).expect("the lexer recovers");
+        assert_eq!(found(semi_after), [(Code::LiteralNotClosed, 2, 8)]);
+        assert_eq!(
+            semi.warnings
+                .iter()
+                .map(|d| at(semi_after, d))
+                .collect::<Vec<_>>(),
+            [(Code::RedundantSemicolon, 3, 2)]
+        );
     }
 
     /// `--emit tokens` prints the new tokens by name.

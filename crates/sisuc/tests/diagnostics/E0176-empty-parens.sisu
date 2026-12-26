@@ -1,0 +1,6 @@
+// GIVEN `@deprecated()` with empty parentheses above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0176 at `(` with a safe fix that deletes `()`
+@deprecated()
+fn _f() {}
+fn main() {}

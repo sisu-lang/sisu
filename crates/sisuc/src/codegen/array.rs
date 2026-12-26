@@ -150,7 +150,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         data: PointerValue<'ctx>,
         index: IntValue<'ctx>,
     ) -> BasicValueEnum<'ctx> {
-        self.load_place(
+        self.load_live_place(
             element,
             self.element_ptr(element, data, index),
             "element",
@@ -523,7 +523,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         let i64_type = self.context.i64_type();
         let layout = self.array_layout(element);
         let largest = i64_type.const_int(layout.largest(), false);
-        let old = self.load_place(ty, slot, "old", None);
+        let old = self.load_live_place(ty, slot, "old", None);
         let (array, data, len) = (
             self.value_block(old),
             self.value_data(old),
@@ -949,7 +949,8 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     /// `@sisu_rc.eq.[T](a, b)`: see `eq_entry` for the same block and `null`; otherwise the
     /// lengths, then each pair of elements by `T`'s `==`, up to the first difference. Zero-sized
-    /// reflexive elements stop at equal lengths.
+    /// reflexive elements stop at equal lengths. Flat integer-like scalars compare their bytes
+    /// with `memcmp`.
     fn define_array_eq(&self, element: Type, function: FunctionValue<'ctx>) {
         let function = if self.grows_stack(element) {
             self.on_stack_with_room(function)
@@ -973,6 +974,39 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect(POSITIONED);
         self.builder.position_at_end(elements);
         let (data_a, data_b) = (self.value_data(a), self.value_data(b));
+        if super::is_bitwise_eq_scalar(element) {
+            let size = self.element_size(element);
+            let bytes = if size == 1 {
+                len
+            } else {
+                let elem_size = self.context.i64_type().const_int(size, false);
+                self.builder
+                    .build_int_nuw_mul(len, elem_size, "bytes")
+                    .expect(POSITIONED)
+            };
+            let memcmp = super::abi::declare_memcmp(&self.module);
+            let order = self
+                .builder
+                .build_call(
+                    memcmp,
+                    &[data_a.into(), data_b.into(), bytes.into()],
+                    "order",
+                )
+                .expect(POSITIONED)
+                .try_as_basic_value()
+                .basic()
+                .expect("`memcmp` should return an `i32`")
+                .into_int_value();
+            let same = self.int_compare(
+                IntPredicate::EQ,
+                order,
+                self.context.i32_type().const_zero(),
+            );
+            self.builder
+                .build_conditional_branch(same, equal, unequal)
+                .expect(POSITIONED);
+            return;
+        }
         self.count_loop(len, |index| {
             let pair_equal = self.equal(
                 element,
@@ -1012,7 +1046,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.builder.build_return(None).expect(POSITIONED);
         self.builder.position_at_end(shared);
         let ty = Type::intern(TypeKind::Array(element));
-        let old = self.load_place(ty, slot, "old", None);
+        let old = self.load_live_place(ty, slot, "old", None);
         let (data, len) = (self.value_data(old), self.value_len(old));
         // The slot's reference moves to the copy. Releasing it never frees the old block: its
         // count was above 1. Releasing it before the copy exists, not after, leaves the copy's

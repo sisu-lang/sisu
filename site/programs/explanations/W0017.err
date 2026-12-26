@@ -1,0 +1,13 @@
+warning[W0017]: function `old` is deprecated: use add_all
+ --> W0017.sisu:5:11
+  |
+5 |     print(old(1))
+  |           ^^^ used here
+  |
+ ::: W0017.sisu:1:1
+  |
+1 | @deprecated(reason: "use add_all")
+  | ---------------------------------- deprecated here
+
+sisu: 1 warning
+sisu: for more on a code, run `sisu explain <code>`: W0017

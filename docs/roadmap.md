@@ -248,6 +248,11 @@ before milestone 9.
 - a warning, `W0004`, for an expression statement whose value nothing uses,
   such as a bare `u8(n)` or `twice(21)`; `let _ = e` drops the value on
   purpose
+- attributes, `@name` or `@name(label: value)` on a line above a declaration,
+  with a `;` allowed to separate them on one line
+  ([ADR 0055](adr/0055-attributes.md)). Only the compiler defines attributes.
+  The first three are `@inline`, `@noinline` and `@deprecated(reason: "...")`
+  (warning `W0017` at each written use). Errors are `E0176` to `E0182`
 - error messages in the style of `rustc`, pointing at the code, each with a
   stable code that `sisu explain` describes, a JSON form, and fixes where
   the checker can offer one
@@ -889,10 +894,9 @@ stretch goal into steps.
     of the lexer.
   - Milestone 10: default parameters. When the parameters of a constructor
     can have defaults, `fresh()` lists only the fields that differ.
-  - Milestone 11, part 2 (collections): the `@discardable` attribute, on the
-    attributes foundation, which lands after milestone 8 (see "Attribute
-    syntax" in "Open decisions"). It lets `text.next()` stand alone, without
-    `let _ =`.
+  - Milestone 11, part 2 (collections): the `@discardable` attribute, which now
+    has its foundation ([ADR 0055](adr/0055-attributes.md)). It lets
+    `text.next()` stand alone, without `let _ =`.
 
 CodSpeed has two benchmarks of the lexer (done in milestone 8, part 7):
 `selfhost_lexer` runs the lexer on a fixed input of `.sisu` source, whose
@@ -957,13 +961,11 @@ once the decisions it needs are settled:
   `let mut` replacing `var` (land it first: it touches every test program),
   reserved keywords, `const`, `_`, hexadecimal literals, block expressions
   and `todo`. All but `todo` landed in milestone 4, stage 1; `todo` landed
-  with `panic("msg")` in milestone 5, stage 1, so `test` blocks can panic.
-  Scheduled right after milestone 6: tests in the source file,
-  `test "add handles negatives" { assert(add(-1, 1) == 0) }`, with a built-in
-  `assert`. A normal build drops `test` blocks; `sisu test` builds a `main`
-  that runs each one and reports which panicked. A test is now a function
-  marked `@test`, not a `test` block (the user's decision, 2026-10-26); this
-  text changes when the attributes work lands.
+  with `panic("msg")` in milestone 5, stage 1, so `@test` functions can panic.
+  Scheduled right after milestone 6: tests in the source file, ordinary
+  functions marked `@test`, with a built-in `assert`
+  ([ADR 0055](adr/0055-attributes.md)). A normal build drops `@test` functions;
+  `sisu test` builds a `main` that runs each one and reports which panicked.
   A test is in the same module, so it sees private names. A panic ends the
   whole process (`sisu_panic`), so the spec decides how the other tests still
   run: one child process per test, or stopping at the first failure. Tests
@@ -1438,8 +1440,8 @@ These do not make code nicer to write, so they wait:
   after `-O2` still passes the source location it would print, so the
   compiler can report the lines whose checks survived. Later, an attribute
   such as `@checkfree` on a function could make a surviving check a compile
-  error, so a hot loop cannot lose its proof without notice; it waits for
-  "Attribute syntax" in "Open decisions". Index types, which carry the proof
+  error, so a hot loop keeps its proof. The attribute form
+  is settled ([ADR 0055](adr/0055-attributes.md)). Index types, which carry the proof
   that an index fits a given array, are rejected: an array is a value that an
   assignment can replace with a shorter one, so no index stays in bounds by
   its type alone.
@@ -1489,12 +1491,12 @@ These do not make code nicer to write, so they wait:
     reflection" in "Open decisions".
 - `@inline` and `@noinline` on functions. They set LLVM's `alwaysinline` and
   `noinline` attributes, as codegen already sets `noreturn` on `sisu_panic`.
-  An attribute alone changes nothing: without `-O2`, `sisu` must run
+  An attribute alone changes nothing: without `-O2`, `sisu` runs
   `always-inline` before `mem2reg`. `default<O2>` inlines `alwaysinline`
   functions and respects `noinline`. Avoid an `inline fn` keyword, which in
-  Kotlin inlines lambda arguments. `@inline` on a recursive function is an
-  error. From milestone 9, calls through closures cannot be inlined. At
-  `-O2`, LLVM already inlines small functions, so this waits for a need.
+  Kotlin inlines lambda arguments. `@inline` on a recursive function is not an
+  error; the function may not be inlined. From milestone 9, calls through
+  closures cannot be inlined. Shipped ([ADR 0055](adr/0055-attributes.md)).
 - More patterns after milestone 7: array patterns such as `[first, ..rest]`.
   `p as name` is in milestone 10, beside
   records.
@@ -1771,12 +1773,9 @@ accepted.
   `+` and `<` to the field. The operators come from a fixed list and the
   compiler writes them, so this is not unrestricted operator overloading.
   Decide in milestone 10.
-- **Attribute syntax.** A marker on a declaration, such as `@inline`, needs
-  one general form: `@name` or `@name(args)` on the line before it, as in
-  Swift and Kotlin. Decide the form before the first attribute lands, so `@`
-  is not taken for something else. Later uses could include `@noinline` and
-  `@deprecated("...")`. Tests use the `@test` attribute (the user's decision,
-  2026-10-26), not `test` blocks.
+- **Attribute syntax.** Resolved by [ADR 0055](adr/0055-attributes.md): `@name`
+  or `@name(label: value)` on its own line above a declaration, as in Swift and
+  Kotlin. Tests use the `@test` attribute, not `test` blocks.
 - **What a string is.** Resolved by
   [ADR 0014](adr/0014-strings-are-utf-8-values.md): UTF-8, always valid, a
   value shared until written, `len()` in bytes and no `s[i]`.

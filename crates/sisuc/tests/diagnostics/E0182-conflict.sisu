@@ -1,0 +1,7 @@
+// GIVEN `@inline` and `@noinline` above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0182 at `@noinline` with no fix
+@inline
+@noinline
+fn _f() {}
+fn main() {}

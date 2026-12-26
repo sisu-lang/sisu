@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashSet;
 
+use super::attribute::Deprecation;
 use super::expr::{bare_none, none_literal};
 use super::generic::Site;
 use super::interface::{Bound, Slot};
@@ -121,16 +122,19 @@ pub(super) struct AliasInfo {
     state: State,
     /// Whether the alias is on a cycle: `Error` whatever its body gives.
     failed: bool,
+    /// Its `@deprecated` attribute, if valid.
+    pub(super) deprecated: Option<Deprecation>,
 }
 
 impl AliasInfo {
-    pub(super) fn new(alias: &ast::AliasDecl) -> Self {
+    pub(super) fn new(alias: &ast::AliasDecl, deprecated: Option<Deprecation>) -> Self {
         Self {
             name: alias.name.clone(),
             params: alias.params.iter().map(|p| p.name).collect(),
             ty: alias.ty.clone(),
             state: State::Unresolved,
             failed: false,
+            deprecated,
         }
     }
 }
@@ -143,7 +147,7 @@ pub(super) struct Aliases {
     /// For each alias, the aliases whose bodies name it.
     users: Vec<Vec<usize>>,
     /// The alias whose body is being resolved.
-    resolving: Option<usize>,
+    pub(super) resolving: Option<usize>,
     /// What every substitution of an alias body has built, for the whole check.
     memo: SharedMemo,
     /// How many entries the memo held when the outermost written type that resolves began.

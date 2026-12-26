@@ -1,0 +1,6 @@
+// GIVEN `@deprecated(reasn: "x")` with a misspelled label above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at `reasn` with plain help naming `reason` and no fix
+@deprecated(reasn: "x")
+fn _f() {}
+fn main() {}

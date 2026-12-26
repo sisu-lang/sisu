@@ -1,0 +1,10 @@
+error[E0177]: attribute that marks no declaration
+ --> E0177-trailing-eof.sisu:5:1
+  |
+5 | @inline
+  | ^^^^^^^ nothing follows this attribute
+  |
+  = help: move it above the function, struct or other declaration it is for, or remove it
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0177

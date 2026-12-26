@@ -1,0 +1,6 @@
+// GIVEN `@inlne` above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0179 at `inlne` with plain help naming `@inline` and no fix
+@inlne
+fn _f() {}
+fn main() {}

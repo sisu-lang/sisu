@@ -1,0 +1,12 @@
+error[E0180]: `@inline` cannot go on an enum
+ --> E0180-enum.sisu:4:1
+  |
+4 | @inline
+  | ^^^^^^^ on an enum
+5 | enum _E { A }
+  |      -- this enum
+  |
+  = help: `@inline` goes on a function or a method with a body
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0180

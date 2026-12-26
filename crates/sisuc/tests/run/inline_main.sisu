@@ -1,0 +1,7 @@
+// GIVEN `@inline` on `main`
+// WHEN the program runs
+// THEN it runs and prints its output
+@inline
+fn main() {
+    print("ok")
+}

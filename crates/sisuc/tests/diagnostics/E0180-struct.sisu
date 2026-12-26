@@ -1,0 +1,6 @@
+// GIVEN `@inline` on a struct
+// WHEN `sisu check` runs on it
+// THEN it reports E0180 at `@inline` naming a struct
+@inline
+struct _S {}
+fn main() {}

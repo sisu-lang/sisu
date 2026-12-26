@@ -1,0 +1,12 @@
+error[E0180]: `@inline` cannot go on a class
+ --> E0180-class.sisu:4:1
+  |
+4 | @inline
+  | ^^^^^^^ on a class
+5 | class _C {}
+  |       -- this class
+  |
+  = help: a class and its members take no attribute; use a struct
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0180
