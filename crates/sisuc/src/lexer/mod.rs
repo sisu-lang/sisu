@@ -4503,6 +4503,32 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(Code::RedundantSemicolon, 4, 4)]
         );
+
+        let semi_after = "struct S {\n    @x(\"unclosed\n}; fn b() {}\nfn main() {}";
+        let semi = lex(semi_after).expect("the lexer recovers");
+        assert_eq!(found(semi_after), [(Code::LiteralNotClosed, 2, 8)]);
+        assert_eq!(
+            semi.warnings
+                .iter()
+                .map(|d| at(semi_after, d))
+                .collect::<Vec<_>>(),
+            [(Code::RedundantSemicolon, 3, 2)]
+        );
+    }
+
+    /// A non-word after `@` does not complete an attribute, so a following `;` stays a `;`.
+    #[test]
+    fn non_word_after_at_should_keep_semicolon() {
+        let src = "@+;\nfn _f() {}\nfn main() {}";
+        let semi = src.find(';').expect("should contain `;`");
+        let lexed = lex(src).expect("the lexer recovers");
+        assert_eq!(lexed.warnings, Vec::new());
+        assert!(
+            lexed
+                .tokens
+                .iter()
+                .any(|t| t.span == Span::new(semi, semi + 1) && t.kind == TokenKind::Semicolon)
+        );
     }
 
     /// `--emit tokens` prints the new tokens by name.

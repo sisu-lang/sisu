@@ -1369,24 +1369,6 @@ impl<'a> Parser<'a> {
         self.expected_at(self.peek(), what)
     }
 
-    /// The index of `found` in `self.tokens`, when it points into it.
-    fn token_index(&self, found: &Token) -> Option<usize> {
-        if self
-            .tokens
-            .get(self.pos)
-            .is_some_and(|t| std::ptr::eq(t, found))
-        {
-            return Some(self.pos);
-        }
-        let start = found.span.start();
-        let first = self.tokens.partition_point(|t| t.span.start() < start);
-        self.tokens[first..]
-            .iter()
-            .take_while(|t| t.span.start() == start)
-            .position(|t| std::ptr::eq(t, found))
-            .map(|offset| first + offset)
-    }
-
     /// "expected <what>, found <found>", pointing at the token `found`, which need not be next.
     fn expected_at(&self, found: &Token, what: &str) -> Diagnostic {
         match found.kind {
@@ -1400,11 +1382,14 @@ impl<'a> Parser<'a> {
             },
             TokenKind::At
                 if let Some(end) = self.checked_end
-                    && let Some(idx) = self.token_index(found)
-                    && idx < end =>
+                    && self.pos < end
+                    && self
+                        .tokens
+                        .get(self.pos)
+                        .is_some_and(|t| std::ptr::eq(t, found)) =>
             {
                 DiagnosticKind::AttributeMisplaced {
-                    at: self.attr_span_from(idx),
+                    at: self.attr_span_from(self.pos),
                     trailing: false,
                 }
             }
@@ -13574,6 +13559,23 @@ mod tests {
             );
             assert_eq!(parsed.program.to_string(), want, "{src}");
         }
+        let bools = parsed("@x(on: true, off: false)\nfn _f() {}");
+        let Item::Function(func) = &bools.program.items[0] else {
+            panic!("expected a function");
+        };
+        assert!(matches!(
+            func.attrs[0].args.as_slice(),
+            [
+                AttrArg {
+                    value: AttrValue::Bool(true),
+                    ..
+                },
+                AttrArg {
+                    value: AttrValue::Bool(false),
+                    ..
+                },
+            ]
+        ));
     }
 
     #[test]
@@ -13780,6 +13782,11 @@ mod tests {
                 "missing comma",
                 "@deprecated(reason: \"x\" y: 1)\nfn _f() {}",
                 vec![(Code::Expected, (1, 25))],
+            ),
+            (
+                "missing value",
+                "@deprecated(reason: )\nfn _f() {}",
+                vec![(Code::Expected, (1, 21))],
             ),
         ];
         for (row, src, want) in rows {
@@ -14077,6 +14084,11 @@ mod tests {
                 "fn main() {\n    @deprecated(reason: \"x\") fn _h() {}\n}",
                 "@deprecated(reason: \"x\")",
             ),
+            (
+                "dotted with args",
+                "fn main() {\n    @a.b(x: 1) fn _h() {}\n}",
+                "@a.b(x: 1)",
+            ),
         ] {
             let d = parse_diagnostic(src);
             assert_eq!(d.code(), Code::AttributeMisplaced, "row `{row}`");
@@ -14110,12 +14122,27 @@ mod tests {
 
     #[test]
     fn interpolated_reason_should_explain_plain_strings() {
-        let src = "@deprecated(reason: \"use {g}\")\nfn _f() {}\nfn main() {}";
-        let d = parse_diagnostic(src);
-        assert_eq!(d.code(), Code::AttributeArgument);
-        assert_eq!(line_col(src, d.span().start()), (1, 26));
-        assert_eq!(d.fixes(), []);
-        assert!(d.help().is_some());
+        for (row, src, pos, want_text) in [
+            (
+                "single",
+                "@deprecated(reason: \"use {g}\")\nfn _f() {}\nfn main() {}",
+                (1, 26),
+                "{g}",
+            ),
+            (
+                "multiple",
+                "@deprecated(reason: \"{a}{b}\")\nfn _f() {}\nfn main() {}",
+                (1, 22),
+                "{a}",
+            ),
+        ] {
+            let d = parse_diagnostic(src);
+            assert_eq!(d.code(), Code::AttributeArgument, "row `{row}`");
+            assert_eq!(line_col(src, d.span().start()), pos, "row `{row}`");
+            assert_eq!(&src[d.span().range()], want_text, "row `{row}`");
+            assert_eq!(d.fixes(), [], "row `{row}`");
+            assert!(d.help().is_some(), "row `{row}`");
+        }
     }
 
     #[test]

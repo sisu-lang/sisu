@@ -206,6 +206,10 @@ fn each_word_kind_should_be_an_unknown_attribute() {
 
 // r[verify attributes.form.duplicate@4517]
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers each duplicate-removal span shape"
+)]
 fn same_attribute_twice_should_delete_the_second() {
     let line_src = "@inline\n@inline\nfn _f() {}\nfn main() {}";
     let d = diagnostic(line_src, Code::AttributeTwice, (2, 1, "@inline"), &[(1, 1)]);
@@ -294,7 +298,7 @@ fn same_attribute_twice_should_delete_the_second() {
     );
     fix_removes_its_code(crlf_src, &d);
 
-    let next_comment_src = "@inline; @inline\n// keep\nfn _f() {}\nfn main() {}";
+    let next_comment_src = "@inline; @inline\n    // keep\n    fn _f() {}\nfn main() {}";
     let d = diagnostic(
         next_comment_src,
         Code::AttributeTwice,
@@ -307,11 +311,79 @@ fn same_attribute_twice_should_delete_the_second() {
     );
     let edits: Vec<_> = d.fixes()[0].edits().iter().collect();
     let fixed = apply(next_comment_src, &edits);
-    assert_eq!(fixed, "@inline; // keep\nfn _f() {}\nfn main() {}");
+    assert_eq!(fixed, "@inline;     // keep\n    fn _f() {}\nfn main() {}");
     assert_eq!(
         front_end_found(&fixed),
         vec![(Code::RedundantSemicolon, (1, 8))]
     );
+
+    let gap_semi_src = "@inline; @inline ; fn _f() {}\nfn main() {}";
+    let (_, ds) = crate::front_end::front_end(gap_semi_src);
+    let d = ds
+        .iter()
+        .find(|d| d.code() == Code::AttributeTwice)
+        .expect("should report AttributeTwice");
+    assert_eq!(
+        fixes(gap_semi_src, d),
+        [(true, vec![(1, 10, "@inline ; ", String::new())])]
+    );
+}
+
+#[test]
+fn same_attribute_with_matching_or_other_values_should_fix_only_matches() {
+    let rows = [
+        (
+            "equal string",
+            "@deprecated(reason: \"a\")\n@deprecated(reason: \"a\")\nfn _f() {}\nfn main() {}",
+            true,
+        ),
+        (
+            "equal int",
+            "@deprecated(reason: 3)\n@deprecated(reason: 3)\nfn _f() {}\nfn main() {}",
+            true,
+        ),
+        (
+            "other int",
+            "@deprecated(reason: 3)\n@deprecated(reason: 4)\nfn _f() {}\nfn main() {}",
+            false,
+        ),
+        (
+            "equal bool",
+            "@deprecated(reason: true)\n@deprecated(reason: true)\nfn _f() {}\nfn main() {}",
+            true,
+        ),
+        (
+            "other bool",
+            "@deprecated(reason: true)\n@deprecated(reason: false)\nfn _f() {}\nfn main() {}",
+            false,
+        ),
+        (
+            "equal word",
+            "@deprecated(reason: a)\n@deprecated(reason: a)\nfn _f() {}\nfn main() {}",
+            true,
+        ),
+        (
+            "other word",
+            "@deprecated(reason: a)\n@deprecated(reason: b)\nfn _f() {}\nfn main() {}",
+            false,
+        ),
+    ];
+    for (row, src, has_fix) in rows {
+        let (_, ds) = crate::front_end::front_end(src);
+        let d = ds
+            .iter()
+            .find(|d| d.code() == Code::AttributeTwice)
+            .unwrap_or_else(|| panic!("row `{row}` should report AttributeTwice: {ds:?}"));
+        assert_eq!(
+            !d.fixes().is_empty(),
+            has_fix,
+            "row `{row}`: {:?}",
+            d.fixes()
+        );
+        if has_fix {
+            fix_removes_its_code(src, d);
+        }
+    }
 }
 
 // r[verify attributes.form.duplicate@4517]
@@ -879,6 +951,19 @@ fn each_use_should_warn_once() {
             "interface as any",
             "@deprecated(reason: \"r\")\ninterface OldI {}\nfn _f(_x: any OldI) {}\nfn main() {}",
             vec![(Code::Deprecated, (3, 15))],
+        ),
+        (
+            "interface as any inside another interface",
+            "@deprecated(reason: \"r\")\ninterface OldI {}\ninterface _Other { fn m(self, _x: any OldI) }\nfn main() {}",
+            vec![(Code::Deprecated, (3, 39))],
+        ),
+        (
+            "bare interface type annotation",
+            "@deprecated(reason: \"r\")\ninterface OldI {}\nfn _f(_x: OldI) {}\nfn main() {}",
+            vec![
+                (Code::Deprecated, (3, 11)),
+                (Code::InterfaceAsType, (3, 11)),
+            ],
         ),
         (
             "method requirement through bound",
