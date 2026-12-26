@@ -58,6 +58,12 @@ impl Constant {
                 .and_then(char::from_u32)
                 .map(Constant::Char);
         }
+        // `ConstantSite::literal` folds an argument before `write_back` settles `Infer` vars.
+        if ty.holds_infer() {
+            return IntType::I64
+                .contains(n)
+                .then_some(Constant::Int(n, IntType::I64));
+        }
         None
     }
 
@@ -474,7 +480,10 @@ fn evaluate(
             if matches!(op, BinaryOp::Div | BinaryOp::Rem) && r == 0 {
                 return Err(panic(Panic::DivisionByZero));
             }
-            if let Some(int_ty) = e.ty.int_type()
+            let int_ty =
+                e.ty.int_type()
+                    .or_else(|| e.ty.holds_infer().then_some(IntType::I64));
+            if let Some(int_ty) = int_ty
                 && int_ty.is_signed()
                 && matches!(op, BinaryOp::Div | BinaryOp::Rem)
                 && l == int_ty.min()
