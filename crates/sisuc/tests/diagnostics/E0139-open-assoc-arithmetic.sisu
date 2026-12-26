@@ -1,6 +1,6 @@
 // GIVEN a generic function whose open local associated type settles to its type parameter `P`
 // WHEN `sisu check` runs on it
-// THEN it reports E0139 at 28:13
+// THEN it reports E0139 at 28:13 and 36:13
 interface Source {
     type Item
     fn get(self) -> Self.Item
@@ -31,6 +31,15 @@ fn sub_param<P>(p: P) {
     let _ = r
 }
 
+fn same_assoc_sub_param<P>(p: P) {
+    let n = 5
+    let r = get(GenClash(v: n, p: p)) - get(GenClash(v: n, p: p))
+    let x: u8 = n
+    print(x)
+    let _ = r
+}
+
 fn main() {
     sub_param(1)
+    same_assoc_sub_param(1)
 }

@@ -1,78 +1,90 @@
 error[E0032]: expected `i64`, `u8` or `f64`, found `string`
-  --> E0032-open-assoc-arithmetic.sisu:64:13
+  --> E0032-open-assoc-arithmetic.sisu:76:13
    |
-64 |     let r = get(StrInt(v: n)) - 1
+76 |     let r = get(StrInt(v: n)) - 1
    |             ^^^^^^^^^^^^^^^^^
 
 error[E0032]: the two sides of `-` have different types
-  --> E0032-open-assoc-arithmetic.sisu:71:31
+  --> E0032-open-assoc-arithmetic.sisu:83:31
    |
-71 |     let r = get(StrInt(v: n)) - a
+83 |     let r = get(StrInt(v: n)) - a
    |             ----------------- ^ - `u8`
    |             |
    |             `i64`
 
 error[E0032]: the two sides of `-=` have different types
-  --> E0032-open-assoc-arithmetic.sisu:81:7
+  --> E0032-open-assoc-arithmetic.sisu:93:7
    |
-81 |     r -= a
+93 |     r -= a
    |     - ^^ - `u8`
    |     |
    |     `i64`
 
 error[E0032]: expected `string`, found `i64`
-  --> E0032-open-assoc-arithmetic.sisu:89:33
-   |
-89 |     let r = get(StrInt(v: n)) + 1
-   |                                 ^
+   --> E0032-open-assoc-arithmetic.sisu:101:33
+    |
+101 |     let r = get(StrInt(v: n)) + 1
+    |                                 ^
 
 error[E0032]: expected `string`, found `i64`
-  --> E0032-open-assoc-arithmetic.sisu:95:13
-   |
-95 |     let r = get(StrInt(v: n)) + "!"
-   |             ^^^^^^^^^^^^^^^^^
+   --> E0032-open-assoc-arithmetic.sisu:107:13
+    |
+107 |     let r = get(StrInt(v: n)) + "!"
+    |             ^^^^^^^^^^^^^^^^^
 
 error[E0032]: expected `i64`, found `string`
-   --> E0032-open-assoc-arithmetic.sisu:104:10
+   --> E0032-open-assoc-arithmetic.sisu:116:10
     |
-104 |     r += "!"
+116 |     r += "!"
     |          ^^^
 
 error[E0032]: expected `string`, found `char`
-   --> E0032-open-assoc-arithmetic.sisu:112:13
+   --> E0032-open-assoc-arithmetic.sisu:124:13
     |
-112 |     let r = get(CharBox(v: n)) + "!"
+124 |     let r = get(CharBox(v: n)) + "!"
     |             ^^^^^^^^^^^^^^^^^^
 
 error[E0032]: expected `string`, found `bool`
-   --> E0032-open-assoc-arithmetic.sisu:120:13
+   --> E0032-open-assoc-arithmetic.sisu:132:13
     |
-120 |     let r = get(BoolBox(v: n)) + "!"
+132 |     let r = get(BoolBox(v: n)) + "!"
     |             ^^^^^^^^^^^^^^^^^^
 
 error[E0032]: expected `string`, found `i64?`
-   --> E0032-open-assoc-arithmetic.sisu:128:13
+   --> E0032-open-assoc-arithmetic.sisu:140:13
     |
-128 |     let r = get(OptBox(v: n)) + "!"
+140 |     let r = get(OptBox(v: n)) + "!"
     |             ^^^^^^^^^^^^^^^^^
 
 error[E0032]: expected `i64`, found `i64?`
-   --> E0032-open-assoc-arithmetic.sisu:136:13
+   --> E0032-open-assoc-arithmetic.sisu:148:13
     |
-136 |     let r = get(OptBox(v: n)) - 1
+148 |     let r = get(OptBox(v: n)) - 1
     |             ^^^^^^^^^^^^^^^^^
 
-error[E0032]: expected `i64` or `f64`, found `[string]`
-   --> E0032-open-assoc-arithmetic.sisu:145:14
+error[E0032]: expected `i64`, `u8`, `f64` or `string`, found `bool`
+   --> E0032-open-assoc-arithmetic.sisu:157:5
     |
-145 |     let _ = -a
+157 |     r += "!"
+    |     ^
+
+error[E0032]: expected `string`, found `string?`
+   --> E0032-open-assoc-arithmetic.sisu:166:5
+    |
+166 |     r += "!"
+    |     ^
+
+error[E0032]: expected `i64` or `f64`, found `[string]`
+   --> E0032-open-assoc-arithmetic.sisu:175:14
+    |
+175 |     let _ = -a
     |              ^
 
 error[E0032]: expected `i64` or `f64`, found `string?`
-   --> E0032-open-assoc-arithmetic.sisu:147:14
+   --> E0032-open-assoc-arithmetic.sisu:177:14
     |
-147 |     let r = -Some(get(StrInt(v: n2)))
+177 |     let r = -Some(get(StrInt(v: n2)))
     |              ^^^^^^^^^^^^^^^^^^^^^^^^
 
-sisu: 12 errors
+sisu: 14 errors
 sisu: for more on a code, run `sisu explain <code>`: E0032

@@ -1,6 +1,6 @@
-// GIVEN open local associated types in binary arithmetic, compound assignments, and string concatenation
+// GIVEN open local associated types in binary arithmetic, compound assignments, open generic calls, and exiting right-hand sides
 // WHEN `main` settles each local to `i64`, `u8`, `f64`, or defaulted `string`
-// THEN the compiled program runs and prints each expected result
+// THEN the compiled program runs and prints each expected result with no leaks
 interface Source {
     type Item
     fn get(self) -> Self.Item
@@ -54,12 +54,31 @@ extend F64Def<u8>: Source {
     fn get(self) -> string { "no" }
 }
 
+struct DynStr<T> {
+    v: T
+}
+extend DynStr<i64>: Source {
+    type Item = string
+    fn get(self) -> string {
+        let a = "h"
+        a + "i"
+    }
+}
+extend DynStr<u8>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 42 }
+}
+
 struct Box<T> {
     f: T
 }
 
 fn get<S: Source>(s: S) -> S.Item {
     s.get()
+}
+
+fn id<T>(x: T) -> T {
+    x
 }
 
 fn side(s: string) -> string {
@@ -163,9 +182,91 @@ fn run_string() {
     print(arr[0]) // hi!
 }
 
+fn run_open_calls() {
+    let n = 5
+    let m = 6
+    let r1 = id(get(Clash(v: n))) - 1
+    let r2 = id(1) - get(Clash(v: n))
+    let r3 = id(20) - get(U8Clash(v: n))
+    let r4 = id(1) - get(F64Clash(v: n))
+    let r5 = id(get(Clash(v: m))) + "!"
+    let x: u8 = n
+    print(r1) // 41
+    print(r2) // -41
+    print(r3) // 10
+    print(r4) // -0.5
+    print(r5) // hi!
+    print(x) // 5
+}
+
+fn run_exit_return(flag: bool) {
+    let n = 5
+    let r = get(DynStr(v: n)) + (if flag { return } else { "!" })
+    print(r) // hi!
+}
+
+fn run_exit_coalesce(o: string?) {
+    let n = 5
+    let r = get(DynStr(v: n)) + (o ?? return)
+    print(r) // hi!
+}
+
+fn run_exit_continue() {
+    let n = 5
+    let mut i = 0
+    while i < 3 {
+        i += 1
+        let s = get(DynStr(v: n)) + (if i == 2 { continue } else { "!" })
+        print(s) // hi!
+    }
+}
+
+fn run_exit_break() {
+    let n = 5
+    let mut i = 0
+    while i < 3 {
+        i += 1
+        let s = get(DynStr(v: n)) + (if i == 2 { break } else { "!" })
+        print(s) // hi!
+    }
+}
+
+fn run_exit_field_compound(flag: bool) {
+    let n = 5
+    let mut b = Box(f: get(DynStr(v: n)))
+    b.f += (if flag { return } else { "!" })
+    print(b.f) // hi!
+}
+
+fn run_exit_index_compound(flag: bool) {
+    let n = 5
+    let mut arr = [get(DynStr(v: n))]
+    arr[0] += (if flag { return } else { "!" })
+    print(arr[0]) // hi!
+}
+
+fn run_exit_both_assoc(flag: bool) {
+    let n = 5
+    let r = get(DynStr(v: n)) + (if flag { return } else { get(DynStr(v: n)) })
+    print(r) // hihi
+}
+
 fn main() {
     run_i64()
     run_u8()
     run_f64()
     run_string()
+    run_open_calls()
+    run_exit_return(true)
+    run_exit_return(false)
+    run_exit_coalesce(None)
+    run_exit_coalesce(Some("!"))
+    run_exit_continue()
+    run_exit_break()
+    run_exit_field_compound(true)
+    run_exit_field_compound(false)
+    run_exit_index_compound(true)
+    run_exit_index_compound(false)
+    run_exit_both_assoc(true)
+    run_exit_both_assoc(false)
 }

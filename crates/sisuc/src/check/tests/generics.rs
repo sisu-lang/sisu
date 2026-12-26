@@ -20452,6 +20452,7 @@ struct Box<T> { f: T }
 fn get<S: Source>(s: S) -> S.Item { s.get() }
 fn side(s: string) -> string { print(s); s }
 fn mk<T>() -> T { panic(\"mk\") }
+fn id<T>(x: T) -> T { x }
 ";
     let base = COMMON.lines().count() + 1;
     let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
@@ -20986,70 +20987,11 @@ fn main() {\n\
             vec![],
         ),
         (
-            "two_stage_nested_assoc_quiet_after_reported_open_second_local",
-            "interface Inner<V> { type Out; fn out(self, _v: V) -> Self.Out }\n\
-struct M {}\n\
-extend M: Inner<i64?> { type Out = i64; fn out(self, _v: i64?) -> i64 { 42 } }\n\
-interface Outer { type Mid; fn mid(self) -> Self.Mid }\n\
-struct Two<U> { u: U }\n\
-extend Two<i64>: Outer { type Mid = M; fn mid(self) -> M { M() } }\n\
-extend Two<u8>: Outer { type Mid = M; fn mid(self) -> M { M() } }\n\
-fn step1<T: Outer>(t: T) -> T.Mid { t.mid() }\n\
-fn step2<X: Inner<V>, V>(x: X, v: V) -> X.Out { x.out(v) }\n\
-fn main() {\n\
-    let n = 5\n\
-    let m = None\n\
-    let _ = m?.foo()\n\
-    let r = step2(step1(Two(u: n)), m) - 1\n\
-    let x: u8 = n\n\
-    print(r)\n\
-    print(x)\n\
-}\n"
-            .to_string(),
-            vec![(Code::CannotInfer, (13, 9))],
-        ),
-        (
             "partner_conflict_keeps_deferred_binary_op_quiet",
             main_src(
                 "    let n = 5\n    let mut a = []\n    for x in a {\n        let _ = get(Clash(v: n)) - x\n    }\n    a.push(1)\n    a.push(\"hi\")\n    let x: u8 = n\n    print(x)",
             ),
             vec![(Code::Mismatch, (base + 7, 12))],
-        ),
-        (
-            "compound_add_string_on_settled_bool_place",
-            "interface Source { type Item; fn get(self) -> Self.Item }\n\
-struct BoolBox<T> { v: T }\n\
-extend BoolBox<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }\n\
-extend BoolBox<u8>: Source { type Item = bool; fn get(self) -> bool { true } }\n\
-fn get<S: Source>(s: S) -> S.Item { s.get() }\n\
-fn main() {\n\
-    let n = 5\n\
-    let mut r = get(BoolBox(v: n))\n\
-    r += \"!\"\n\
-    let x: u8 = n\n\
-    print(r)\n\
-    print(x)\n\
-}\n"
-            .to_string(),
-            vec![(Code::Mismatch, (9, 1))],
-        ),
-        (
-            "compound_add_string_on_settled_optional_string_place",
-            "interface Source { type Item; fn get(self) -> Self.Item }\n\
-struct OptStr<T> { v: T }\n\
-extend OptStr<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }\n\
-extend OptStr<u8>: Source { type Item = string?; fn get(self) -> string? { Some(\"hi\") } }\n\
-fn get<S: Source>(s: S) -> S.Item { s.get() }\n\
-fn main() {\n\
-    let n = 5\n\
-    let mut r = get(OptStr(v: n))\n\
-    r += \"!\"\n\
-    let x: u8 = n\n\
-    let _ = r\n\
-    print(x)\n\
-}\n"
-            .to_string(),
-            vec![(Code::Mismatch, (9, 1))],
         ),
         (
             "compound_add_int_on_defaulted_string_place",
@@ -21064,21 +21006,62 @@ fn main() {\n\
             vec![],
         ),
         (
-            "non_deferrable_open_optional_partner_on_rhs",
+            "id_open_assoc_sub_literal",
             main_src(
-                "    let n = 5\n    let o = Some(n)\n    let _a = get(Clash(v: n)) - o\n    let x: u8 = n\n    print(x)",
+                "    let n = 5\n    let r = id(get(Clash(v: n))) - 1\n    let x: u8 = n\n    print(r)\n    print(x)",
             ),
-            vec![
-                (Code::Mismatch, (base + 3, 14)),
-                (Code::Mismatch, (base + 3, 33)),
-            ],
+            vec![],
         ),
         (
-            "non_deferrable_open_optional_partner_on_lhs",
+            "id_literal_sub_open_assoc_i64",
             main_src(
-                "    let n = 5\n    let o = Some(n)\n    let _b = o - get(Clash(v: n))\n    let x: u8 = n\n    print(x)",
+                "    let n = 5\n    let r = id(1) - get(Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
             ),
-            vec![(Code::Mismatch, (base + 3, 14))],
+            vec![],
+        ),
+        (
+            "id_literal_sub_open_assoc_u8",
+            main_src(
+                "    let n = 5\n    let r = id(20) - get(U8Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "id_literal_sub_open_assoc_f64",
+            main_src(
+                "    let n = 5\n    let r = id(1) - get(F64Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "id_open_assoc_defaulted_str_add",
+            main_src("    let n = 5\n    let r = id(get(Clash(v: n))) + \"!\"\n    print(r)"),
+            vec![],
+        ),
+        (
+            "same_assoc_type_param_reports_e0139",
+            format!(
+                "{COMMON}\
+struct GenClash<T, P> {{ v: T; p: P }}\n\
+extend<P> GenClash<i64, P>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend<P> GenClash<u8, P>: Source {{ type Item = P; fn get(self) -> P {{ self.p }} }}\n\
+fn f<P>(p: P) {{\n\
+    let n = 5\n\
+    let r = get(GenClash(v: n, p: p)) - get(GenClash(v: n, p: p))\n\
+    let x: u8 = n\n\
+    print(x)\n\
+    let _ = r\n\
+}}\n\
+fn main() {{ f(1) }}\n"
+            ),
+            vec![(Code::ParamLacks, (base + 5, 9))],
+        ),
+        (
+            "same_if_assoc",
+            main_src(
+                "    let n = 5\n    let r = (if true { get(Clash(v: n)) } else { get(Clash(v: n)) }) - (if true { get(Clash(v: n)) } else { get(Clash(v: n)) })\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
         ),
     ];
     for (row, src, expected) in rows {
@@ -21101,6 +21084,7 @@ struct Clash<T> { v: T }
 extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
 extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
 fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
 interface A1 { fn dup(self) -> i64 }
 interface B1 { fn dup(self) -> string }
 struct S {}
@@ -21219,6 +21203,56 @@ fn main() {
 "
             .to_string(),
             vec![(Code::Mismatch, (8, 19))],
+        ),
+        (
+            "two_stage_nested_assoc_quiet_after_reported_open_second_local, unchanged",
+            "interface Inner<V> { type Out; fn out(self, _v: V) -> Self.Out }\n\
+struct M {}\n\
+extend M: Inner<i64?> { type Out = i64; fn out(self, _v: i64?) -> i64 { 42 } }\n\
+interface Outer { type Mid; fn mid(self) -> Self.Mid }\n\
+struct Two<U> { u: U }\n\
+extend Two<i64>: Outer { type Mid = M; fn mid(self) -> M { M() } }\n\
+extend Two<u8>: Outer { type Mid = M; fn mid(self) -> M { M() } }\n\
+fn step1<T: Outer>(t: T) -> T.Mid { t.mid() }\n\
+fn step2<X: Inner<V>, V>(x: X, v: V) -> X.Out { x.out(v) }\n\
+fn main() {\n\
+    let n = 5\n\
+    let m = None\n\
+    let _ = m?.foo()\n\
+    let r = step2(step1(Two(u: n)), m) - 1\n\
+    let x: u8 = n\n\
+    print(r)\n\
+    print(x)\n\
+}\n"
+            .to_string(),
+            vec![(Code::CannotInfer, (13, 9))],
+        ),
+        (
+            "non_deferrable_open_optional_partner_on_rhs, unchanged",
+            main_src(
+                "    let n = 5\n    let o = Some(n)\n    let _a = get(Clash(v: n)) - o\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![
+                (Code::Mismatch, (base + 3, 14)),
+                (Code::Mismatch, (base + 3, 33)),
+            ],
+        ),
+        (
+            "non_deferrable_open_optional_partner_on_lhs, unchanged",
+            main_src(
+                "    let n = 5\n    let o = Some(n)\n    let _b = o - get(Clash(v: n))\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 3, 14))],
+        ),
+        (
+            "pair_conflict_lhs_open_assoc_rhs, unchanged",
+            main_src("    let n = 5\n    let r = pair(1, \"a\") - get(Clash(v: n))\n    print(r)"),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+        (
+            "open_assoc_lhs_pair_conflict_rhs, unchanged",
+            main_src("    let n = 5\n    let r = get(Clash(v: n)) - pair(1, \"a\")\n    print(r)"),
+            vec![(Code::Mismatch, (base + 2, 32))],
         ),
     ];
     for (row, src, expected) in rows {
