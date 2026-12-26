@@ -809,7 +809,7 @@ impl Checker<'_> {
             && (self.is_open_local_assoc(lt) || self.is_open_local_assoc(rt))
         {
             for i in 0..2 {
-                let ty = if i == 0 { lt } else { rt };
+                let ty = [lt, rt][i];
                 if ty.holds_infer()
                     && let Some((form, join_head)) = self.own_join(operands[i])
                 {
@@ -2222,10 +2222,7 @@ impl Checker<'_> {
             self.keep_snapshot(snapshot);
             return;
         }
-        if self.table.pair_reported_open(lhs, rhs)
-            || self.table.first_conflict_in(lhs).is_some()
-            || self.table.first_conflict_in(rhs).is_some()
-        {
+        if self.table.pair_reported_open(lhs, rhs) {
             return;
         }
         let poison_pair = |c: &mut Self| {

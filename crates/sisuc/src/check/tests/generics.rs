@@ -21327,3 +21327,38 @@ fn get<S: Source>(s: S) -> S.Item { s.get() }
         measure_independent,
     );
 }
+
+/// GIVEN a queued `DeferredCheck::BinaryOp` with incompatible settled operands
+/// WHEN `report_deferred_check` dispatches it directly
+/// THEN `report_binary_op` runs and emits one E0032 diagnostic
+#[test]
+fn report_deferred_check_should_dispatch_binary_op_and_report_mismatch() {
+    use super::super::generic::DeferredCheck;
+    use super::super::infer::{ObligationId, PendingWatches};
+    use super::super::operator::{DeferredBinaryOp, Operator};
+    use crate::source::Span;
+
+    let src = "fn main() {}\n";
+    let program = crate::parser::parse(
+        crate::lexer::lex(src).expect("empty main should lex"),
+        false,
+    )
+    .program;
+    let mut checker = Checker::new(&program, src, "");
+    let id = ObligationId(checker.table_state.obligations.len());
+    checker
+        .table_state
+        .obligations
+        .push(DeferredCheck::BinaryOp(DeferredBinaryOp {
+            op_span: Span::new(0, 1),
+            operator: Operator::Arithmetic { compound: false },
+            op_text: "-",
+            lhs_span: Span::new(0, 1),
+            rhs_span: Span::new(1, 2),
+            lhs_ty: Type::STRING,
+            rhs_ty: Type::I64,
+            pending: PendingWatches::default(),
+        }));
+    checker.report_deferred_check(id);
+    assert_eq!(checker.diagnostics.errors(), 1);
+}

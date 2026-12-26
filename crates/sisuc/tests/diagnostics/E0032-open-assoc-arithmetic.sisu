@@ -1,7 +1,7 @@
 // GIVEN functions with open local associated types in arithmetic and unary negation
 // WHEN `sisu check` runs on them
-// THEN it reports E0032 at 76:13, 83:31, 93:7, 101:33, 107:13, 116:10, and 124:13
-// AND it reports E0032 at 132:13, 140:13, 148:13, 157:5, 166:5, 175:14, and 177:14 with no warning
+// THEN it reports E0032 at 88:13, 95:31, 105:7, 113:33, 119:13, 128:10, and 136:13
+// AND it reports E0032 at 144:13, 152:13, 160:13, 168:13, 177:5, 186:5, 195:14, and 197:14 with no warning
 interface Source {
     type Item
     fn get(self) -> Self.Item
@@ -53,6 +53,18 @@ extend OptBox<i64>: Source {
 extend OptBox<u8>: Source {
     type Item = i64?
     fn get(self) -> i64? { Some(1) }
+}
+
+struct OptBool<T> {
+    v: T
+}
+extend OptBool<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend OptBool<u8>: Source {
+    type Item = bool?
+    fn get(self) -> bool? { Some(true) }
 }
 
 struct OptStr<T> {
@@ -151,6 +163,14 @@ fn settled_opt_sub_int() {
     print(x)
 }
 
+fn settled_opt_bool_sub_int() {
+    let n = 5
+    let r = get(OptBool(v: n)) - 1
+    let x: u8 = n
+    let _ = r
+    print(x)
+}
+
 fn settled_bool_compound_add_string() {
     let n = 5
     let mut r = get(BoolBox(v: n))
@@ -189,6 +209,7 @@ fn main() {
     settled_bool_add_string()
     settled_opt_add_string()
     settled_opt_sub_int()
+    settled_opt_bool_sub_int()
     settled_bool_compound_add_string()
     settled_opt_str_compound_add_string()
     neg_array_and_some()
