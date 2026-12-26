@@ -7,6 +7,7 @@
 
 use std::fmt::Write as _;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use arbitrary::Unstructured;
 use inkwell::context::Context;
@@ -152,17 +153,6 @@ const RECEIVERS: &[(&str, &[&str])] = &[
     // A range index, and a string's `get`, which is a `Slice` that cannot fail.
     ("tir::ExprKind::Slice", &["String", "Array"]),
     ("tir::ExprKind::Slice safe", &["String"]),
-];
-
-/// The scalar conversions, from and to, as `convert` in `check/string.rs` takes them: `i64(e)`
-/// of a `u8`, a `char` or an `f64`, and `u8(e)`, `char(e)` and `f64(e)` of an `i64`.
-const CONVERSIONS: &[(&str, &str)] = &[
-    ("U8", "I64"),
-    ("Char", "I64"),
-    ("F64", "I64"),
-    ("I64", "U8"),
-    ("I64", "Char"),
-    ("I64", "F64"),
 ];
 
 /// How many lengths of an array the walk tries a generated range on.
@@ -757,8 +747,12 @@ fn universe() -> FxHashSet<String> {
             universe.insert(format!("{variant} on {receiver}"));
         }
     }
-    for (from, to) in CONVERSIONS {
-        universe.insert(format!("tir::ExprKind::Convert from {from} to {to}"));
+    for rule in crate::number::CONVERSIONS {
+        universe.insert(format!(
+            "tir::ExprKind::Convert from {} to {}",
+            kind_name(rule.from),
+            kind_name(rule.to)
+        ));
     }
     for key in REACH.iter().chain(JUMPS) {
         universe.insert(key.to_string());
@@ -4090,7 +4084,7 @@ impl Walk {
     }
 }
 
-/// A type's kind, as `RECEIVERS` and `CONVERSIONS` write it.
+/// A type's kind, as `RECEIVERS` and `crate::number::CONVERSIONS` write it.
 fn kind_name(ty: Type) -> &'static str {
     match ty.kind() {
         TypeKind::Int(int) => match int {
@@ -6648,7 +6642,7 @@ fn an_element_compound_should_count_as_an_effect_before_its_value() {
         g.compound();
         if g.w.out.program.starts_with("s0[") {
             seen += 1;
-            assert!(g.effect, "{}", g.w.out.program);
+            assert!(g.ctx.effect, "{}", g.w.out.program);
         }
     }
     assert!(seen > 0, "no input should fail to compound an element");
@@ -6700,7 +6694,7 @@ fn an_element_appends_another_only_within_the_room() {
 }
 
 #[test]
-fn an_expression_stays_within_its_most() {
+fn an_expression_should_stay_within_its_most() {
     // Every type, written where it has an expected type and where it has none, within a most
     // from its least value's to a few elements' worth, holds no more than that most: a `K0`
     // optional below the 9 of a `K0` among them.
@@ -6737,7 +6731,7 @@ fn an_expression_stays_within_its_most() {
                         .collect();
                     let mut g = Gen::new(&data);
                     declare(&mut g);
-                    g.synth = synth;
+                    g.ctx.synth = synth;
                     let size = g.expr(ty, max).size;
                     let text = &g.w.out.program;
                     assert!(size <= max, "{ty} within {max}: {size} for {text}");
@@ -9825,17 +9819,261 @@ fn bound(name: Option<&str>) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The prelude's functions that have no effect and cannot panic, so that a call of one with pure
-/// arguments is pure: `i64`'s `min`, `max` and `clamp`, and the `sum` of an `[f64]`, which
-/// `Math` and `Sum` nodes were. The `sum` of an `[i64]` may overflow. `contains` is not here: it
-/// runs the `eq` of its element type, which a program may write with effects.
-const PURE_PRELUDE: &[&str] = &["i64.min", "i64.max", "i64.clamp", "[f64].sum"];
+/// Cached set of non-panicking, effect-free prelude method names derived from `PRELUDE_SOURCE`.
+static PURE_PRELUDE_NAMES: OnceLock<FxHashSet<String>> = OnceLock::new();
+
+struct PurityEnv<'a> {
+    target: &'a str,
+    float_array: bool,
+    pure: &'a FxHashSet<String>,
+    returns_target: &'a FxHashSet<String>,
+}
+
+fn is_float_type(ty: &ast::TypeExpr) -> bool {
+    ty.optional == 0
+        && matches!(&ty.kind, ast::TypeKind::Name(n) if matches!(n.as_str(), "f32" | "f64"))
+}
+
+fn is_float_array(ty: &ast::TypeExpr) -> bool {
+    ty.optional == 0 && matches!(&ty.kind, ast::TypeKind::Array(elem) if is_float_type(elem))
+}
+
+fn is_float_operand(e: &ast::Expr, locals: &FxHashMap<Symbol, bool>) -> bool {
+    match &e.kind {
+        ast::ExprKind::Float(_) => true,
+        ast::ExprKind::Name(name) => locals.get(name).copied().unwrap_or(false),
+        _ => false,
+    }
+}
+
+fn is_float_arith(op: ast::BinaryOp) -> bool {
+    matches!(
+        op,
+        ast::BinaryOp::Add
+            | ast::BinaryOp::Sub
+            | ast::BinaryOp::Mul
+            | ast::BinaryOp::Div
+            | ast::BinaryOp::Rem
+    )
+}
+
+fn pure_same_target_chain(
+    expr: &ast::Expr,
+    env: &PurityEnv<'_>,
+    locals: &FxHashMap<Symbol, bool>,
+) -> bool {
+    match &expr.kind {
+        ast::ExprKind::SelfValue => true,
+        ast::ExprKind::MethodCall {
+            receiver,
+            method,
+            types,
+            args,
+            safe: false,
+            ..
+        } if types.is_empty() => {
+            let key = format!("{}.{}", env.target, method.name);
+            env.pure.contains(&key)
+                && env.returns_target.contains(&key)
+                && pure_same_target_chain(receiver, env, locals)
+                && args
+                    .iter()
+                    .all(|arg| arg.mut_keyword.is_none() && pure_expr(&arg.value, env, locals))
+        }
+        _ => false,
+    }
+}
+
+fn pure_expr(expr: &ast::Expr, env: &PurityEnv<'_>, locals: &FxHashMap<Symbol, bool>) -> bool {
+    match &expr.kind {
+        ast::ExprKind::Int { .. }
+        | ast::ExprKind::Float(_)
+        | ast::ExprKind::Bool(_)
+        | ast::ExprKind::Char(_)
+        | ast::ExprKind::Str(_)
+        | ast::ExprKind::NoneLit
+        | ast::ExprKind::SelfValue
+        | ast::ExprKind::Name(_) => true,
+        ast::ExprKind::Block(block) => pure_block(block, env, locals),
+        ast::ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            pure_expr(cond, env, locals)
+                && pure_block(then_block, env, locals)
+                && else_block
+                    .as_ref()
+                    .is_none_or(|block| pure_block(block, env, locals))
+        }
+        ast::ExprKind::Compare { operands, .. } => operands
+            .iter()
+            .all(|operand| pure_expr(operand, env, locals)),
+        ast::ExprKind::Binary { op, lhs, rhs, .. } => {
+            is_float_arith(*op) && is_float_operand(lhs, locals) && is_float_operand(rhs, locals)
+        }
+        ast::ExprKind::MethodCall {
+            receiver,
+            method,
+            types,
+            args,
+            safe: false,
+            ..
+        } if types.is_empty() => {
+            let key = format!("{}.{}", env.target, method.name);
+            env.pure.contains(&key)
+                && pure_same_target_chain(receiver, env, locals)
+                && args
+                    .iter()
+                    .all(|arg| arg.mut_keyword.is_none() && pure_expr(&arg.value, env, locals))
+        }
+        _ => false,
+    }
+}
+
+fn pure_block(block: &ast::Block, env: &PurityEnv<'_>, outer: &FxHashMap<Symbol, bool>) -> bool {
+    let mut locals = outer.clone();
+    for stmt in &block.stmts {
+        let ok = match &stmt.kind {
+            ast::StmtKind::Let { name, ty, init, .. } => {
+                let ok = pure_expr(init, env, &locals);
+                let is_float = ty.as_ref().is_none_or(is_float_type)
+                    && matches!(init.kind, ast::ExprKind::Float(_));
+                locals.insert(name.name, is_float);
+                ok
+            }
+            ast::StmtKind::For {
+                name,
+                source: ast::ForSource::Array(src),
+                body,
+                ..
+            } => {
+                if !pure_expr(src, env, &locals) {
+                    return false;
+                }
+                let mut inner = locals.clone();
+                let elem_is_float = env.float_array && matches!(src.kind, ast::ExprKind::SelfValue);
+                inner.insert(name.name, elem_is_float);
+                pure_block(body, env, &inner)
+            }
+            ast::StmtKind::Assign { target, value } => {
+                matches!(&target.kind, ast::ExprKind::Name(n) if locals.contains_key(n))
+                    && pure_expr(value, env, &locals)
+            }
+            ast::StmtKind::CompoundAssign {
+                op, target, value, ..
+            } => {
+                is_float_arith(*op)
+                    && matches!(&target.kind, ast::ExprKind::Name(n) if locals.contains_key(n))
+                    && is_float_operand(target, &locals)
+                    && is_float_operand(value, &locals)
+            }
+            ast::StmtKind::Expr(expr) => pure_expr(expr, env, &locals),
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+/// Derives non-panicking, effect-free method names (`target.method`) from `extend` blocks.
+fn pure_prelude_names(items: &[ast::Item]) -> FxHashSet<String> {
+    let mut candidates = Vec::new();
+    let mut returns_target = FxHashSet::default();
+    for item in items {
+        let ast::Item::Extend(extend) = item else {
+            continue;
+        };
+        if !extend.type_params.is_empty() {
+            continue;
+        }
+        let target = extend.target.to_string();
+        let float_array = is_float_array(&extend.target);
+        for method in &extend.methods {
+            if method.type_params.is_empty()
+                && method.self_param.is_some()
+                && method.mut_self.is_none()
+                && method.params.iter().all(|p| !p.mutable)
+            {
+                let key = format!("{target}.{}", method.name.name);
+                if method
+                    .ret
+                    .as_ref()
+                    .is_some_and(|ret| ret.to_string() == target)
+                {
+                    returns_target.insert(key.clone());
+                }
+                candidates.push((target.clone(), float_array, key, method));
+            }
+        }
+    }
+    let mut pure = FxHashSet::default();
+    loop {
+        let mut changed = false;
+        for (target, float_array, key, method) in &candidates {
+            if pure.contains(key) {
+                continue;
+            }
+            let locals: FxHashMap<Symbol, bool> = method
+                .params
+                .iter()
+                .map(|p| (p.name.name, is_float_type(&p.ty)))
+                .collect();
+            let env = PurityEnv {
+                target,
+                float_array: *float_array,
+                pure: &pure,
+                returns_target: &returns_target,
+            };
+            if pure_block(&method.body, &env, &locals) {
+                pure.insert(key.clone());
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    pure
+}
 
 /// For each function of `program`: whether a call of it is pure, if its arguments are.
 fn pure_calls(program: &tir::Program) -> Vec<bool> {
+    let pure = PURE_PRELUDE_NAMES
+        .get_or_init(|| pure_prelude_names(&prelude_program(PRELUDE_SOURCE).program.items));
     (program.functions.iter().enumerate())
-        .map(|(at, f)| at >= program.prelude.funcs && PURE_PRELUDE.contains(&f.name.as_str()))
+        .map(|(at, f)| at >= program.prelude.funcs && pure.contains(f.name.as_str()))
         .collect()
+}
+
+#[test]
+fn pure_prelude_names_should_derive_only_non_panicking_prelude_methods() {
+    // GIVEN the real prelude source
+    let real = pure_prelude_names(&prelude_program(PRELUDE_SOURCE).program.items);
+    let expected_real: FxHashSet<String> = ["i64.min", "i64.max", "i64.clamp", "[f64].sum"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    // THEN only the non-panicking prelude methods are pure
+    assert_eq!(real, expected_real);
+
+    // GIVEN synthetic extend blocks covering float sums, integer ops, generics, and bad calls
+    let synthetic = "\
+extend i64 { fn abs(self) -> i64 { if self < 0 { -self } else { self } } }
+extend [f32] { fn sum(self) -> f32 { let mut t = 0.0; for x in self { t += x }; t } }
+extend [f64] { fn bad(self, n: i64) -> i64 { n + 1 } }
+extend<T> [T] { fn same(self) -> [T] { self } }
+extend [f32] { fn bad2(self, xs: [i64]) -> i64 { xs.sum() } }
+";
+    // WHEN pure_prelude_names inspects the synthetic AST
+    let got = pure_prelude_names(&prelude_program(synthetic).program.items);
+    // THEN only [f32].sum is accepted
+    assert!(got.contains("[f32].sum"), "expected [f32].sum in {got:?}");
+    for excluded in ["i64.abs", "[f64].bad", "[T].same", "[f32].bad2"] {
+        assert!(!got.contains(excluded), "unexpected {excluded} in {got:?}");
+    }
 }
 
 /// The `let r<n>` statements of a function of a rewritten copy, each checked against the Let
@@ -9843,7 +10081,7 @@ fn pure_calls(program: &tir::Program) -> Vec<bool> {
 struct Lets<'f> {
     locals: &'f [tir::Local],
     /// For each function of the typed tree: whether a call of it has no effect and cannot panic
-    /// (see `PURE_PRELUDE`).
+    /// (see `pure_prelude_names`).
     pure_calls: &'f [bool],
     /// The values of the `r<n>` whose value is a known integer.
     values: FxHashMap<usize, i128>,

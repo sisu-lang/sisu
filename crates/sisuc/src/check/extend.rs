@@ -573,8 +573,8 @@ pub(super) fn holder_of(ty: Type) -> Option<Holder> {
     }
 }
 
-/// `holder_of`, or the array or `i64` that `ty` is: what holds its methods, which the prelude's
-/// `extend` blocks give.
+/// `holder_of`, or the array or integer type that `ty` is: what holds its methods, which the
+/// prelude's `extend` blocks give.
 pub(super) fn method_holder(ty: Type) -> Option<Holder> {
     match ty.kind() {
         TypeKind::Array(_) => Some(Holder::Array),

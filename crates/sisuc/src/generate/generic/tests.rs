@@ -612,7 +612,7 @@ fn a_result_should_be_written_by_the_prelude_names() {
         let mut g = Gen::new(bytes);
         let ty = g.instance(RESULT, &[Ty::I64, Ty::String]);
         assert_eq!(ty.to_string(), "Result<i64, string>");
-        g.bare = bare;
+        g.ctx.bare = bare;
         g.variant(&ty, max, except);
         g.w.out.program
     };

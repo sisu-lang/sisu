@@ -3422,12 +3422,8 @@ impl Checker<'_> {
         let ast::ExprKind::Call { callee, .. } = &e.kind else {
             return false;
         };
-        let is_target = |ty: Type| ty == Type::CHAR || ty.is_number();
-        built_in_type(callee.name.as_str())
-            .is_some_and(|ty| is_target(ty) && crate::number::can_fail_to(ty))
-            || self
-                .alias_type(callee.name)
-                .is_some_and(|ty| is_target(ty) && crate::number::can_fail_to(ty))
+        self.built_in_of(callee.name)
+            .is_some_and(crate::number::can_fail_to)
     }
 
     fn type_name(&self, ty: Type) -> String {

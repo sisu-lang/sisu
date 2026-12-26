@@ -67,7 +67,7 @@ fn fits(ty: Type, value: i128) -> bool {
     if let Some(int) = ty.int_type() {
         int.contains(value)
     } else if let Some(float) = ty.float_type() {
-        // Keep the contiguous mantissa bound so Part 1 E0032 labels stay identical under S30.
+        // Keep the contiguous mantissa bound so Part 1 E0032 labels stay identical.
         let bits = match float {
             FloatType::F32 => f32::MANTISSA_DIGITS,
             FloatType::F64 => f64::MANTISSA_DIGITS,

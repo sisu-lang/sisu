@@ -908,7 +908,7 @@ impl Gen<'_> {
         let panic = panics
             .into_iter()
             .next()
-            .filter(|_| !self.returns && self.rewrite_pick(8) == 0);
+            .filter(|_| !self.ctx.returns && self.rewrite_pick(8) == 0);
         if let Some(site) = &panic {
             self.known_text(|g| {
                 g.w.line();
@@ -1266,10 +1266,10 @@ impl Gen<'_> {
     fn mut_self_method(&mut self, owner: &Ty) {
         let fuel = std::mem::replace(&mut self.fuel, MUT_FUEL);
         self.swap_own_streams();
-        self.mut_fn = true;
+        self.ctx.mut_fn = true;
         let takes = [Takes::SelfAlone, Takes::SelfAndParam][self.pick(2)];
         self.function(Some(owner), takes);
-        self.mut_fn = false;
+        self.ctx.mut_fn = false;
         self.swap_own_streams();
         self.fuel = fuel;
     }
@@ -1283,7 +1283,7 @@ impl Gen<'_> {
         for _ in 0..self.mut_pick(MAX_MUT_FUNCTIONS + 1) {
             let fuel = std::mem::replace(&mut self.fuel, MUT_FUEL);
             self.swap_streams();
-            self.mut_fn = true;
+            self.ctx.mut_fn = true;
             let classes = (0..self.scope.classes.len())
                 .filter(|&id| self.scope.classes[id].applied.is_none())
                 .map(|id| self.scope.class_ty(id));
@@ -1301,7 +1301,7 @@ impl Gen<'_> {
             } else {
                 self.function(None, Takes::Params);
             }
-            self.mut_fn = false;
+            self.ctx.mut_fn = false;
             self.w.line();
             self.swap_streams();
             self.fuel = fuel;

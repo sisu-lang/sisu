@@ -12451,9 +12451,32 @@ mod tests {
         ];
         let all_floats = [FloatType::F32, FloatType::F64];
 
-        // WHEN every NumberType is queried twice across both variables
+        // WHEN every NumberType and fixed Open slot is queried twice across both variables
         // THEN each slot returns its own type without cross-slot memo pollution
         for _ in 0..2 {
+            assert_eq!(table.resolve(v_int), v_int, "Open::Keep");
+            assert_eq!(table.default_open(v_int), Type::I64, "Open::Default");
+            assert_eq!(
+                table.default_non_local(v_int),
+                Type::I64,
+                "Open::DefaultNonLocal"
+            );
+            assert_eq!(
+                table.key(v_int),
+                Type::intern(TypeKind::Infer(InferId(u32::MAX))),
+                "Open::Key on Int"
+            );
+            assert_eq!(
+                table.key(v_closed),
+                Type::intern(TypeKind::Infer(InferId(u32::MAX - 2))),
+                "Open::Key on Integer"
+            );
+            assert_eq!(table.pick_type(v_int), v_int, "Open::Pick on Int");
+            assert_eq!(
+                table.pick_type(v_closed),
+                Type::I64,
+                "Open::Pick on Integer"
+            );
             for int in all_ints {
                 assert_eq!(
                     table.default_open_as(v_int, NumberType::Int(int)),

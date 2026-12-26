@@ -696,7 +696,6 @@ crates/sisuc/src/generate/coverage.rs::an_array_of_class_objects_is_never_a_fill
 crates/sisuc/src/generate/coverage.rs::an_element_appends_another_only_within_the_room
 crates/sisuc/src/generate/coverage.rs::an_element_takes_at_most_its_base
 crates/sisuc/src/generate/coverage.rs::an_enum_match_ends_in_a_catch_all_only_where_its_arms_leave_a_value
-crates/sisuc/src/generate/coverage.rs::an_expression_stays_within_its_most
 crates/sisuc/src/generate/coverage.rs::an_index_of_a_local_stays_below_its_length
 crates/sisuc/src/generate/coverage.rs::an_int_literal_is_worth_what_it_says
 crates/sisuc/src/generate/coverage.rs::appending_keeps_a_strings_most_size

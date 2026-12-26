@@ -613,12 +613,12 @@ impl Gen<'_> {
         let wants = self.mut_wants(callee);
         let chosen = self.choose_places(&wants, &places);
         self.take_adds(&wants, &chosen);
-        self.nested = true;
+        self.ctx.nested = true;
         let info = self.invoke_with(callee, false, &chosen, &mut Vec::new());
-        self.nested = false;
+        self.ctx.nested = false;
         self.statements += 1;
         // This call does not go through `Gen::expr`, which records the effect of an impure value.
-        self.effect = true;
+        self.ctx.effect = true;
         Some(info)
     }
 
@@ -677,7 +677,7 @@ impl Gen<'_> {
         } else {
             let place = places[swaps[self.pick(swaps.len())]].clone();
             let guard = self.element_guard(std::slice::from_ref(&place));
-            self.effect |= place.indexes_struct();
+            self.ctx.effect |= place.indexes_struct();
             self.guarded(guard, |g| {
                 g.w.text("let _ = exchange(mut ");
                 g.write_place(&place, &mut locals);
@@ -1235,7 +1235,7 @@ mod tests {
         search_seeds(2048, |n| {
             let data = seed(n);
             let mut g = gen_with_local(&data, Ty::I64, (0, 0), Adds::default());
-            g.mut_fn = true;
+            g.ctx.mut_fn = true;
             g.blocks = MAX_BLOCKS;
             (0..MAX_LOOPS).for_each(|_| g.cost.enter_loop(1));
             g.stmt();
@@ -1304,7 +1304,7 @@ mod tests {
             let mut g = gen_with_local(&data, Ty::I64, (0, 0), Adds::default());
             g.scope.funcs[0].params.push((Ty::I64, 0));
             g.scope.funcs[0].muts.push(None);
-            g.mut_fn = true;
+            g.ctx.mut_fn = true;
             g.statement(|g| g.mut_call_of(Some(0)));
             let (_, block) = g.w.out.program.split_once("({").unwrap_or_default();
             seen |= (block.split_once("f1(")).is_some_and(|(_, args)| args.contains("mut v1"));

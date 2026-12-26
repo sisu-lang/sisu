@@ -210,7 +210,7 @@ pub(crate) fn generate(data: &[u8]) -> Generated {
     // The value 5 keeps the seeds that the tests pin outside the gate. The weight of the `??`
     // jump in `coalesce` is tuned to the same seeds.
     let fold = data.iter().fold(0, |fold, byte| fold ^ byte);
-    g.leaves = fold % 8 == 5;
+    g.ctx.leaves = fold % 8 == 5;
     // The gate of `main_args` is `MAIN_ARGS_GATE`.
     let (cost, known, expected) = g.program(fold % 8 == MAIN_ARGS_GATE);
     let items = mistake::item_sites(&g.w.out.program);
@@ -299,11 +299,48 @@ pub(crate) struct OpenLocal {
     pub(crate) info: expr::Info,
 }
 
-/// The generator's state while it writes one program.
+/// Context flags and short-lived writer state for the point currently being generated.
+#[derive(Default)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "each flag is a separate fact about the point being written"
+    reason = "each flag is an independent generator context bit"
 )]
+struct GenContext {
+    /// Inside an interpolation, where a line break ends the string.
+    one_line: bool,
+    /// Inside the argument of `dbg`, whose text the rewrites leave as it is: the line it writes
+    /// holds that text.
+    frozen: bool,
+    /// Whether the next expression is in a position with no expected type, where a `u8` must
+    /// be one by its own type (`Gen::expr`).
+    synth: bool,
+    /// True below a later branch of an untyped `if`, or below an equality right side with an
+    /// untyped left side. The checker may give a value there no expected type.
+    untyped_branch: bool,
+    /// True for the value of a typed `let`. A `Result` there may use `Ok(..)` or `Err(..)`,
+    /// which take their type from the `let`.
+    typed: bool,
+    /// Whether the variant that `Gen::variant` writes next may be written as `Ok(..)` or `Err(..)`.
+    bare: bool,
+    /// Whether a `mut` call that is the argument of another is being written, so no call in it
+    /// holds another one.
+    nested: bool,
+    /// Whether the function being written has a `mut` parameter, so its body holds `mut` calls.
+    mut_fn: bool,
+    /// Whether the program holds `let ... else`, and `return`, `break` and `continue` after `??`.
+    leaves: bool,
+    /// True after an expression in the current statement has an effect or may panic.
+    /// Later expressions may not move before it (decision 2).
+    effect: bool,
+    /// Whether `main` holds a `return`.
+    returns: bool,
+    /// Where `program` holds the literal that `literal` wrote last, for `declared`.
+    last_literal: Option<std::ops::Range<usize>>,
+    /// Top-level helper declarations added lazily for open `let` forms.
+    open_helpers: writer::Piece,
+}
+
+/// The generator's state while it writes one program.
 struct Gen<'a> {
     u: Unstructured<'a>,
     w: Writer,
@@ -316,11 +353,6 @@ struct Gen<'a> {
     stdin: String,
     /// The cost of the function being written, or of `main`.
     cost: Cost,
-    /// Inside an interpolation, where a line break ends the string.
-    one_line: bool,
-    /// Inside the argument of `dbg`, whose text the rewrites leave as it is: the line it writes
-    /// holds that text.
-    frozen: bool,
     /// How many expressions `Gen::expr` has written.
     expressions: u64,
     /// What the calls `main` may still make may cost: the budget less what `main`'s own
@@ -340,18 +372,8 @@ struct Gen<'a> {
     /// The right operand of the equality that `Rule::Equal` wrote last, as text.
     #[cfg(test)]
     last_right: String,
-    /// Whether the next expression is in a position with no expected type, where a `u8` must
-    /// be one by its own type (`Gen::expr`).
-    synth: bool,
-    /// Whether the point being written is below a later branch of an `if` that has no expected
-    /// type, or below the right operand of an equality whose left operand has none. The checker
-    /// may give a value there no expected type, though the generator gives it one.
-    untyped_branch: bool,
-    /// Whether the next expression is the value of a `let` that writes its type, so that a
-    /// `Result` may be built as `Ok(..)` or `Err(..)`, which take their type from it.
-    typed: bool,
-    /// Whether the variant that `Gen::variant` writes next may be written as `Ok(..)` or `Err(..)`.
-    bare: bool,
+    /// Context flags, last literal range, and lazy helper declarations.
+    ctx: GenContext,
     /// What chooses the rewrites and the known sites, apart from `u`, so the program is the
     /// same whatever they are.
     ru: Unstructured<'a>,
@@ -367,8 +389,6 @@ struct Gen<'a> {
     /// How many calls of a `unit?` function the printed `unit` values hold. The program writes
     /// the functions `uq0`, `uq1` and so on after `main` (`Gen::optional_units`).
     optional_units: usize,
-    /// Top-level helper declarations added lazily for open `let` forms.
-    open_helpers: writer::Piece,
     /// What stands in for the streams, the budget and the count of expressions while a `mut`
     /// function or a `mut` call is written: no choice of any other rule moves for it.
     spare: Spare<'a>,
@@ -379,22 +399,8 @@ struct Gen<'a> {
     /// A `mut` call reads it to see whether a statement or a `mut` call ran in one of its
     /// arguments: either may change a local that the call passes.
     statements: u64,
-    /// Whether a `mut` call that is the argument of another is being written, so no call in it
-    /// holds another one.
-    nested: bool,
-    /// Whether the function being written has a `mut` parameter, so its body holds `mut` calls.
-    mut_fn: bool,
-    /// Whether the program holds `let ... else`, and `return`, `break` and `continue` after `??`.
-    leaves: bool,
-    /// Whether an expression of the statement being written so far has an effect or may
-    /// panic, so one after it may not move before the statement (decision 2).
-    effect: bool,
-    /// Whether `main` holds a `return`.
-    returns: bool,
     /// The bound sites of `program`, in order.
     bound_sites: Vec<BoundSite>,
-    /// Where `program` holds the literal that `literal` wrote last, for `declared`.
-    last_literal: Option<std::ops::Range<usize>>,
     /// Where `program` holds the text of the known sites and of the forms of `gap_forms`, in
     /// order.
     #[cfg(test)]
@@ -414,8 +420,6 @@ impl<'a> Gen<'a> {
             nesting: 0,
             stdin: String::new(),
             cost: Cost::default(),
-            one_line: false,
-            frozen: false,
             expressions: 0,
             budget: BUDGET - MUT_BUDGET - FUEL * STATEMENT_MOST,
             jumps: stmt::Jumps::default(),
@@ -426,27 +430,17 @@ impl<'a> Gen<'a> {
             last_arms: Vec::new(),
             #[cfg(test)]
             last_right: String::new(),
-            synth: false,
-            untyped_branch: false,
-            typed: false,
-            bare: false,
+            ctx: GenContext::default(),
             ru: Unstructured::new(&[]),
             au: Unstructured::new(&[]),
             cu: Unstructured::new(&[]),
             mu: Unstructured::new(&[]),
             nu: Unstructured::new(&[]),
             optional_units: 0,
-            open_helpers: writer::Piece::default(),
             spare: Spare::new([(); 4].map(|()| Unstructured::new(&[]))),
             own: Spare::new([(); 4].map(|()| Unstructured::new(&[]))),
             statements: 0,
-            nested: false,
-            mut_fn: false,
-            leaves: false,
-            effect: false,
-            returns: false,
             bound_sites: Vec::new(),
-            last_literal: None,
             #[cfg(test)]
             known_text: Vec::new(),
             #[cfg(test)]

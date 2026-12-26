@@ -523,6 +523,20 @@ impl Checker<'_> {
         typed(span, ty, false, kind)
     }
 
+    fn conversion_sources(
+        to: Type,
+        out: &mut [Type; crate::number::NumberType::COUNT + 1],
+    ) -> &[Type] {
+        let mut len = 0;
+        for rule in crate::number::CONVERSIONS {
+            if rule.to == to {
+                out[len] = rule.from;
+                len += 1;
+            }
+        }
+        &out[..len]
+    }
+
     /// `to(arg)`: `i64(x)` takes a `u8`, a `char` or an `f64`; `u8(x)`, `char(x)` and `f64(x)`
     /// take an `i64`; and `string(x)` takes a `[char]`. The argument of a scalar conversion
     /// expects no type, so a literal one is an `i64`; `string([])` is the empty string. `u8(x)`,
@@ -549,12 +563,9 @@ impl Checker<'_> {
         };
         self.refuse_mut(args, Callee::Unnamed(&self.source.text(name)));
         let chars = [Type::array(Type::CHAR)];
-        let derived: Vec<Type> = crate::number::CONVERSIONS
-            .iter()
-            .filter(|rule| rule.to == to)
-            .map(|rule| rule.from)
-            .collect();
-        let from: &[Type] = if to == Type::STRING { &chars } else { &derived };
+        let mut derived_buf = [Type::UNIT; crate::number::NumberType::COUNT + 1];
+        let derived = Self::conversion_sources(to, &mut derived_buf);
+        let from: &[Type] = if to == Type::STRING { &chars } else { derived };
         let expected = if to == Type::STRING {
             Expectation::Required(chars[0], Origin::None)
         } else {
