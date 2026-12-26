@@ -70,5 +70,6 @@ Note (2026-12-26, ADR 0055): Three consequences above are superseded for number
 types. Every pair of number types converts directly, not through `i64`. `char`
 stays with `i64` only. A literal argument of a plain number conversion takes
 the target type and gives the plain type. For example, `u8(65)` is `u8`, not
-`u8?`. In constants, legality depends only on the static return type. So
+`u8?`. A float literal never becomes an integer, so `i64(2.7)` stays `i64?`.
+In constants, legality depends only on the static return type. So
 `const B = u8(200)` is valid, and `const B = u8(300)` is E0040.

@@ -122,8 +122,9 @@ _Avoid_: width alone
 
 **Exact conversion**:
 A conversion between number types whose target holds every source value with no
-rounding or loss. That covers wider integers, `i8`/`u8`/`i16`/`u16` to `f32`,
-`i8..=i32`/`u8..=u32` to `f64`, and `f32` to `f64`.
+rounding or loss. That covers wider same-sign integers, unsigned to wider
+signed integers, `i8`/`u8`/`i16`/`u16` to `f32`, `i8..=i32`/`u8..=u32` to `f64`,
+and `f32` to `f64`.
 _Avoid_: widening, promotion, lossless conversion
 
 **Wrapping conversion**:

@@ -20,8 +20,8 @@ at the call site, so no value changes type or loses range silently.
 - **Explicit direct conversions.** Every pair of number types converts directly
   with `T(x)`. ADR 0018's "through `i64`" rule ends for number types. A
   conversion returns plain `To` when it is exact or rounds into a float,
-  including `f64` to `f32`. It returns `To?` when it narrows an integer or
-  converts a float to an integer. `char` converts only with `i64`.
+  including `f64` to `f32`. It returns `To?` for any other integer conversion
+  and for float-to-integer conversions. `char` converts only with `i64`.
 - **Wrapping conversions.** `T(wrapping: x)` converts between integer types by
   keeping the low bits of `x` with no failure and no panic. It returns plain
   `T` and works in constants. Its argument has no expected type, so a literal
@@ -31,7 +31,8 @@ at the call site, so no value changes type or loses range silently.
   example, `u32(5)`, `i8(-128)`, and `f32(0.1)` return plain `u32`, `i8`, and
   `f32`. Parentheses around the whole literal keep this rule, as in
   `i8((-128))`. Parentheses only around the digits after `-` do not, so
-  `i8(-(128))` returns `i8?`. This rule does not apply to wrapping conversions
+  `i8(-(128))` returns `i8?`. A float literal never becomes an integer, so
+  `i64(2.5)` stays `i64?`. This rule does not apply to wrapping conversions
   or `char(...)`. A literal argument that takes the target type is not E0054.
 
 ## Considered options
@@ -64,6 +65,6 @@ at the call site, so no value changes type or loses range silently.
 - A 32-bit target arrives and needs a size type.
 - Programs show real demand for `i128`, `u128`, or `f16`.
 - Milestone 10 lands operator interfaces, enabling an `Integer` interface over
-  widths.
+  integer widths.
 - Programs accumulate heavy `i64(...)` boilerplate at indices, lengths, or
   ranges.
