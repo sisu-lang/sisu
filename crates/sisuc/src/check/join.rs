@@ -130,7 +130,26 @@ enum Joined {
     Never,
 }
 
-/// How `settle_at_span_in` carries `in_some_payload` into an entered expression's children.
+/// How an enclosing join uses a settled expression's value, deciding which no-`else` `if`
+/// expressions report E0043.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SettleDemand {
+    /// The enclosing join is a dropped statement; a no-`else` `if` stays a statement.
+    Dropped,
+    /// The join requires a value (array element, `dbg` operand, or non-dropped join); a no-`else`
+    /// `if` with a branch value reports E0043.
+    Valued,
+    /// Inside `Some(...)`; any no-`else` `if`, even one whose branch gives `unit`, reports E0043.
+    SomePayload,
+}
+
+impl SettleDemand {
+    fn from_dropped(dropped: bool) -> Self {
+        if dropped { Self::Dropped } else { Self::Valued }
+    }
+}
+
+/// How `settle_at_span_in` updates `SettleDemand` when it enters an expression's children.
 #[derive(Clone, Copy)]
 enum Descent {
     Forward,
@@ -2671,7 +2690,8 @@ impl Checker<'_> {
         target: Type,
         at: Span,
     ) -> Result<(), Reported> {
-        self.settle_at_span_in(e, target, at, false, &mut SettleLeaf::Normal)
+        let demand = SettleDemand::from_dropped(self.body.dropped_join);
+        self.settle_at_span_in(e, target, at, demand, &mut SettleLeaf::Normal)
     }
 
     /// Settles a nested join expression against `target`, masking and deferring leaves that hold
@@ -2683,12 +2703,13 @@ impl Checker<'_> {
         origin: super::Origin,
         at: Span,
     ) -> Result<bool, Reported> {
+        let demand = SettleDemand::from_dropped(self.body.dropped_join);
         let mut deferred = false;
         let mut mode = SettleLeaf::DeferOpenAssoc {
             origin,
             deferred: &mut deferred,
         };
-        self.settle_at_span_in(e, target, at, false, &mut mode)?;
+        self.settle_at_span_in(e, target, at, demand, &mut mode)?;
         Ok(deferred)
     }
 
@@ -2698,7 +2719,7 @@ impl Checker<'_> {
         target: Type,
         origin: super::Origin,
         at: Span,
-        in_some_payload: bool,
+        demand: SettleDemand,
     ) -> Result<bool, Reported> {
         let leaf_ty = self.table.resolve(e.ty);
         if self.table.open_assoc_to_watch(leaf_ty).is_some() {
@@ -2715,7 +2736,7 @@ impl Checker<'_> {
                 let d = self.mismatch(e.span, None, shown_want, found, origin);
                 return Err(self.diagnostics.error(d));
             }
-            self.settle_at_span_in(e, masked, at, in_some_payload, &mut SettleLeaf::Normal)?;
+            self.settle_at_span_in(e, masked, at, demand, &mut SettleLeaf::Normal)?;
             let Some(settled_ty) = self.normalize_for_deferred(e.ty) else {
                 return Ok(false);
             };
@@ -2755,24 +2776,65 @@ impl Checker<'_> {
                 let d = self.mismatch(e.span, None, shown_want, found, origin);
                 return Err(self.diagnostics.error(d));
             }
-            self.settle_at_span_in(e, target, at, in_some_payload, &mut SettleLeaf::Normal)?;
+            self.settle_at_span_in(e, target, at, demand, &mut SettleLeaf::Normal)?;
             Ok(false)
         }
     }
 
-    /// Rejects a settled `unit` leaf inside `Some(...)` when an `if` without an `else` gives it.
-    fn reject_some_unlifted(
+    /// Enforces `demand` on a settled expression `e`. On the fast path, already-settled joins
+    /// and wrappers stop in `O(1)`; only no-`else` `if` nodes (through blocks) check `Valued`.
+    fn enforce_settle_demand(
         &mut self,
         e: &tir::Expr,
-        in_some_payload: bool,
+        demand: SettleDemand,
+        settled_fast_path: bool,
     ) -> Result<(), Reported> {
-        if in_some_payload
-            && self.table.resolve(e.ty) == Type::UNIT
-            && let Some((at, if_let)) = self.unlifted(e)
-        {
-            return Err(self.no_value(at, super::expr::no_else(if_let)));
+        match demand {
+            SettleDemand::Dropped => Ok(()),
+            SettleDemand::SomePayload => {
+                if self.table.resolve(e.ty) == Type::UNIT
+                    && let Some((at, if_let)) = self.unlifted(e)
+                {
+                    return Err(self.no_value(at, super::expr::no_else(if_let)));
+                }
+                Ok(())
+            }
+            SettleDemand::Valued => {
+                if settled_fast_path {
+                    let mut cur = e;
+                    while let ExprKind::Block(block) = &cur.kind {
+                        let Some(value) = block.value.as_deref() else {
+                            return Ok(());
+                        };
+                        cur = value;
+                    }
+                    let is_no_else = matches!(
+                        cur.kind,
+                        ExprKind::If {
+                            else_block: None,
+                            ..
+                        } | ExprKind::IfSome {
+                            else_block: None,
+                            ..
+                        }
+                    ) || matches!(
+                        &cur.kind,
+                        ExprKind::Match { arms, .. } if arms.iter().any(|arm| arm.made)
+                    );
+                    if !is_no_else {
+                        return Ok(());
+                    }
+                    if let Some((at, if_let)) = self.valueless(cur) {
+                        return Err(self.no_value(at, super::expr::no_else(if_let)));
+                    }
+                    return Ok(());
+                }
+                if let Some((at, if_let)) = self.valueless(e) {
+                    return Err(self.no_value(at, super::expr::no_else(if_let)));
+                }
+                Ok(())
+            }
         }
-        Ok(())
     }
 
     fn resolve_own_ty(
@@ -2798,7 +2860,7 @@ impl Checker<'_> {
         e: &mut tir::Expr,
         target: Type,
         at: Span,
-        in_some_payload: bool,
+        demand: SettleDemand,
         leaf_mode: &mut SettleLeaf<'_>,
     ) -> Result<(), Reported> {
         #[cfg(test)]
@@ -2809,31 +2871,35 @@ impl Checker<'_> {
         if matches!(leaf_mode, SettleLeaf::Normal)
             && (self.settled_as(e, target) || self.settled_join(e, target))
         {
-            return self.reject_some_unlifted(e, in_some_payload);
+            return self.enforce_settle_demand(e, demand, true);
         }
         self.open_target_at(e, target, at);
         ensure_stack(|| {
             if let Some((part, wrapped, descent)) = self.enter(e, target) {
                 let own = if wrapped { Type::array(part) } else { target };
-                let opened = if matches!(e.kind, ExprKind::Wrap(_))
+                let opened = matches!(e.kind, ExprKind::Wrap(_))
                     && !self.closed_wrap_converts(e, part, own)
-                {
-                    self.open_wrap_if_needed(e, own, WrapWaitMode::Settle)
-                        .is_some()
-                } else {
-                    false
-                };
-                let child_in_some = match descent {
-                    Descent::WrapPayload => true,
-                    Descent::ArrayElement => false,
-                    Descent::Forward => in_some_payload,
+                    && self
+                        .open_wrap_if_needed(e, own, WrapWaitMode::Settle)
+                        .is_some();
+                let child_demand = match descent {
+                    Descent::WrapPayload => SettleDemand::SomePayload,
+                    Descent::ArrayElement => SettleDemand::Valued,
+                    Descent::Forward if matches!(e.kind, ExprKind::Dbg { .. }) => {
+                        demand.max(SettleDemand::Valued)
+                    }
+                    Descent::Forward => demand,
                 };
                 let is_loop = matches!(e.kind, ExprKind::Loop { .. });
                 let mut loop_unlifted = None;
                 let mut first_child: Option<Type> = None;
                 let mut failed = Ok(());
+                let outer_dropped = std::mem::replace(
+                    &mut self.body.dropped_join,
+                    child_demand == SettleDemand::Dropped,
+                );
                 value_positions(e, &mut |child| {
-                    let settled = self.settle_at_span_in(child, part, at, child_in_some, leaf_mode);
+                    let settled = self.settle_at_span_in(child, part, at, child_demand, leaf_mode);
                     failed = failed.and(settled);
                     if part.holds_assoc_wild() && child.ty != Type::NEVER {
                         if let Some(prev) = first_child {
@@ -2842,16 +2908,11 @@ impl Checker<'_> {
                             first_child = Some(child.ty);
                         }
                     }
-                    if is_loop && failed.is_ok() {
-                        if !self.body.dropped_join
-                            && let Some((val_at, if_let)) = self.valueless(child)
-                        {
-                            failed = Err(self.no_value(val_at, super::expr::no_else(if_let)));
-                        } else if loop_unlifted.is_none() {
-                            loop_unlifted = self.unlifted(child);
-                        }
+                    if is_loop && failed.is_ok() && loop_unlifted.is_none() {
+                        loop_unlifted = self.unlifted(child);
                     }
                 });
+                self.body.dropped_join = outer_dropped;
                 let own_ty = self.resolve_own_ty(own, e.ty, first_child, descent);
                 if !opened {
                     let _ = self.unify_use(e.ty, own_ty, at);
@@ -2880,15 +2941,10 @@ impl Checker<'_> {
                 Ok(())
             } else {
                 match leaf_mode {
-                    SettleLeaf::Normal => self.settle_leaf(e, target, at, in_some_payload),
+                    SettleLeaf::Normal => self.settle_leaf(e, target, at, demand),
                     SettleLeaf::DeferOpenAssoc { origin, deferred } => {
-                        let child_deferred = self.settle_nested_open_assoc_leaf(
-                            e,
-                            target,
-                            *origin,
-                            at,
-                            in_some_payload,
-                        )?;
+                        let child_deferred =
+                            self.settle_nested_open_assoc_leaf(e, target, *origin, at, demand)?;
                         **deferred |= child_deferred;
                         Ok(())
                     }
@@ -2902,7 +2958,7 @@ impl Checker<'_> {
         e: &mut tir::Expr,
         target: Type,
         at: Span,
-        in_some_payload: bool,
+        demand: SettleDemand,
     ) -> Result<(), Reported> {
         match self.table.open_call(e) {
             // As `converts_at`: the closed form when it converts, else the open form.
@@ -2920,7 +2976,7 @@ impl Checker<'_> {
             None => match self.conversion_at(e.ty, target, at) {
                 Some(steps) => {
                     self.convert_in_place(e, &steps)?;
-                    self.reject_some_unlifted(e, in_some_payload)
+                    self.enforce_settle_demand(e, demand, false)
                 }
                 // `converts_at` took this value under the same bindings, so no value gets here.
                 None => Err(self.proof(e.span)),
@@ -3055,8 +3111,8 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// The part of `target` at the value positions of `e`, whether `e` itself then wraps, and how
-    /// `in_some_payload` descends into children; `None` when `e` converts at its top.
+    /// The part of `target` at the value positions of `e`, whether `e` wraps, and how
+    /// `SettleDemand` descends. Returns `None` when `e` converts at its top.
     fn enter(&self, e: &tir::Expr, target: Type) -> Option<(Type, bool, Descent)> {
         // Only the head of `target` counts: the part is the rest, as it stands.
         let target = self.table.shallow(target);

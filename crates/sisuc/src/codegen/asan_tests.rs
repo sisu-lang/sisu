@@ -16,8 +16,8 @@ use crate::{Allocator, Sanitizer, fresh_names, run};
 /// no `sanitize_address`, so that the test proves that `optimize` adds it to each function with a
 /// body.
 const PRELUDE: &str = "\
-declare noalias ptr @sisu_alloc(i64, i64) nounwind allockind(\"alloc,uninitialized\") \"alloc-family\"=\"sisu\"
-declare void @sisu_free(ptr allocptr captures(none), i64, i64) nounwind allockind(\"free\") \"alloc-family\"=\"sisu\"
+declare noalias nonnull ptr @sisu_alloc(i64, i64) nounwind allockind(\"alloc,uninitialized\") memory(inaccessiblemem: readwrite, errnomem: readwrite) \"alloc-family\"=\"sisu\"
+declare void @sisu_free(ptr allocptr captures(none), i64, i64) nounwind willreturn allockind(\"free\") memory(argmem: readwrite, inaccessiblemem: readwrite, errnomem: readwrite) \"alloc-family\"=\"sisu\"
 declare void @sisu_print_str(ptr, i64)
 ";
 

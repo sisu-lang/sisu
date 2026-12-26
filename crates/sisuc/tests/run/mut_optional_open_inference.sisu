@@ -1,0 +1,94 @@
+// GIVEN generic `mut` functions taking `T?` and `Box<T?>`, and generic optional type aliases
+// WHEN `main` passes open array elements, an open associated type, and matching optional alias patterns
+// THEN the program compiles without warnings and prints each expected value
+
+interface Has {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+struct Clash<T> {
+    n: T
+}
+
+extend Clash<i64>: Has {
+    type Item = i64
+    fn get(self) -> i64 { self.n }
+}
+
+extend Clash<u8>: Has {
+    type Item = string?
+    fn get(self) -> string? { Some("ok") }
+}
+
+struct Box<T> {
+    v: T
+}
+
+enum E<T> {
+    A(T)
+}
+
+type EOpt<T> = E<T?>
+type Opt2<T> = T??
+
+fn take_item<T: Has>(c: T) -> T.Item { c.get() }
+
+fn clear_opt<T>(mut x: T?) {
+    x = None
+}
+
+fn clear_box<T>(mut b: Box<T?>) {
+    b = Box(v: None)
+}
+
+fn take_box<T>(mut b: Box<T?>) -> T? {
+    let old = b.v
+    b = Box(v: None)
+    old
+}
+
+fn main() {
+    let mut a = []
+    if false {
+        clear_opt(mut a[0])
+    }
+    a.push(Some(1))
+    clear_opt(mut a[0])
+    print(a[0] == None) // true
+
+    let mut a2 = []
+    if false {
+        let mut b0 = Box(v: a2[0])
+        clear_box(mut b0)
+        let _ = b0
+    }
+    a2.push(Some(2))
+    let mut b2 = Box(v: a2[0])
+    clear_box(mut b2)
+    print(b2.v == None) // true
+
+    let n = 5
+    let mut b3 = Box(v: take_item(Clash(n: n)))
+    let r = take_box(mut b3)
+    let u: u8 = n
+    print(r ?? "none") // ok
+    print(u) // 5
+
+    let e: E<i64?> = E.A(Some(7))
+    match e {
+        EOpt.A(v) => print(v ?? 0) // 7
+    }
+
+    let y: i64?? = Some(Some(9))
+    match y {
+        Opt2.Some(v) => print(v ?? 0) // 9
+        Opt2.None => print(0) // not reached
+    }
+
+    let z: i64?? = None
+    match z {
+        Opt2.Some(v) => print(v ?? 0) // not reached
+        Opt2.None => print(0) // 0
+    }
+}

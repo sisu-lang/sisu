@@ -805,15 +805,62 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect("a TBAA tag should be a metadata node");
     }
 
-    /// The count of the counted block `object`: the `i64` at offset 0, tagged with `header_tag`.
-    pub(super) fn load_count(&self, object: PointerValue<'ctx>, name: &str) -> IntValue<'ctx> {
-        self.load_tagged(
-            self.context.i64_type().into(),
-            object,
-            name,
-            self.header_tag,
+    /// Marks `count`, a live block's count load, `!range [1, upper)` and `!noundef`. Skips
+    /// marking under `--rc-checks`, which tests whether a count fell below 1.
+    fn mark_count(&self, count: IntValue<'ctx>, upper: u64) {
+        if self.rc_fault.is_some() {
+            return;
+        }
+        let i64_type = self.context.i64_type();
+        let load = count
+            .as_instruction_value()
+            .expect("a load should be an instruction");
+        let range = self.context.metadata_node(&[
+            i64_type.const_int(1, false).into(),
+            i64_type.const_int(upper, false).into(),
+        ]);
+        load.set_metadata(range, self.context.get_kind_id("range"))
+            .expect("a range should be a metadata node");
+        load.set_metadata(
+            self.context.metadata_node(&[]),
+            self.context.get_kind_id("noundef"),
         )
-        .into_int_value()
+        .expect("an empty node should be a metadata node");
+    }
+
+    /// The count of the counted non-string block `object`: the `i64` at offset 0, tagged with
+    /// `header_tag` and marked `!range [1, 2^63)` and `!noundef` unless `--rc-checks` is on.
+    pub(super) fn load_count(&self, object: PointerValue<'ctx>, name: &str) -> IntValue<'ctx> {
+        let count = self
+            .load_tagged(
+                self.context.i64_type().into(),
+                object,
+                name,
+                self.header_tag,
+            )
+            .into_int_value();
+        self.mark_count(count, 1 << 63);
+        count
+    }
+
+    /// The count of string block `object` at offset 0, tagged with `header_tag`. Without
+    /// `--rc-checks`, marks wrapping `!range [1, STATIC_STRING_COUNT + 1)` and `!noundef` to
+    /// cover static string literals.
+    pub(super) fn load_string_count(
+        &self,
+        object: PointerValue<'ctx>,
+        name: &str,
+    ) -> IntValue<'ctx> {
+        let count = self
+            .load_tagged(
+                self.context.i64_type().into(),
+                object,
+                name,
+                self.header_tag,
+            )
+            .into_int_value();
+        self.mark_count(count, super::string::STATIC_STRING_COUNT.wrapping_add(1));
+        count
     }
 
     /// Stores `count` as the count of the counted block `object`, tagged with `header_tag`.
@@ -1098,6 +1145,22 @@ impl<'ctx> Codegen<'ctx, '_> {
         word
     }
 
+    /// Marks `ptr`, a load of a proven-live non-optional pointer, `!nonnull` and `!noundef`,
+    /// unless `--rc-checks` is on (where moved-slot checks test for `null`).
+    pub(super) fn mark_nonnull(&self, ptr: PointerValue<'ctx>) {
+        if self.rc_fault.is_some() {
+            return;
+        }
+        let load = ptr
+            .as_instruction_value()
+            .expect("a load should be an instruction");
+        let empty = self.context.metadata_node(&[]);
+        load.set_metadata(empty, self.context.get_kind_id("nonnull"))
+            .expect("an empty node should be a metadata node");
+        load.set_metadata(empty, self.context.get_kind_id("noundef"))
+            .expect("an empty node should be a metadata node");
+    }
+
     /// The array or string value at `place`, as three loads, so that its length carries `!range`
     /// and `!noundef`. Each load has the TBAA tag `tag`, when `place` has one.
     pub(super) fn load_words(
@@ -1111,8 +1174,23 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.make_value(block, data, len)
     }
 
+    /// Like `load_words`, for a proven-live non-optional array or string: marks the block load
+    /// `!nonnull` and `!noundef` unless `--rc-checks` is on.
+    pub(super) fn load_live_words(
+        &self,
+        place: PointerValue<'ctx>,
+        tag: Option<MetadataValue<'ctx>>,
+    ) -> BasicValueEnum<'ctx> {
+        let block = self.load_word(place, 0, "block", tag).into_pointer_value();
+        self.mark_nonnull(block);
+        let data = self.load_word(place, 1, "data", tag).into_pointer_value();
+        let len = self.load_word(place, 2, "len", tag).into_int_value();
+        self.make_value(block, data, len)
+    }
+
     /// The value of type `ty` at `place`, with the TBAA tag `tag` when given. An array or a string
-    /// is loaded by `load_words`.
+    /// is loaded by `load_words`. May read a zeroed slot (after a move or `take_apart`), so does
+    /// not mark `!nonnull`.
     pub(super) fn load_place(
         &self,
         ty: Type,
@@ -1134,4 +1212,38 @@ impl<'ctx> Codegen<'ctx, '_> {
             None => self.value_at(llvm_ty, place, name),
         }
     }
+
+    /// Like `load_place`, for a place that holds a live value (never a zeroed slot). Marks the
+    /// loaded object or block pointer `!nonnull` and `!noundef` when `ty` is a non-optional class,
+    /// array or string.
+    pub(super) fn load_live_place(
+        &self,
+        ty: Type,
+        place: PointerValue<'ctx>,
+        name: &str,
+        tag: Option<MetadataValue<'ctx>>,
+    ) -> BasicValueEnum<'ctx> {
+        if three_words(ty) {
+            return if is_nonnull_counted(ty) {
+                self.load_live_words(place, tag)
+            } else {
+                self.load_words(place, tag)
+            };
+        }
+        let value = self.load_place(ty, place, name, tag);
+        if is_nonnull_counted(ty) {
+            self.mark_nonnull(value.into_pointer_value());
+        }
+        value
+    }
+}
+
+/// Whether `ty` is a non-optional class, array or string: its object or block pointer is never
+/// `null` in a live value. Excludes optionals (`Class?`, `[T]?`, `string?`), whose `None` is
+/// `null`.
+pub(super) fn is_nonnull_counted(ty: Type) -> bool {
+    matches!(
+        ty.kind(),
+        TypeKind::Class(..) | TypeKind::Array(_) | TypeKind::String
+    )
 }

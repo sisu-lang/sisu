@@ -66,13 +66,17 @@ pub(super) struct Attrs {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Allocator {
     None,
-    /// Returns fresh, uninitialized memory that nothing else points to (`sisu_alloc`).
+    /// Returns fresh, non-null, uninitialized memory that nothing else points to (`sisu_alloc`).
     Alloc,
     /// Fast allocator entry (`sisu_alloc_small`, `sisu_alloc_fast`): fresh, non-null, 8-byte
     /// aligned, uninitialized memory of `param 0` bytes.
     AllocFast,
     /// Frees its first parameter in the given `alloc-family` and keeps no copy of it.
     Free(&'static str),
+    /// Grows or shrinks an existing block (`sisu_realloc`), returning fresh, non-null memory of
+    /// `param 3` bytes. Omits `allockind("realloc")` and `alloc-family`, because callers pass
+    /// blocks from both `sisu` and `sisu-fast`.
+    Realloc,
 }
 
 /// One function the runtime exports: its name, its parameters, its return value (`None` for
@@ -101,14 +105,25 @@ const NORETURN: Attrs = Attrs {
     noreturn: true,
     ..NONE
 };
-/// `sisu_alloc`: `NOUNWIND`, and the allocator that `sisu_free` frees.
+/// `sisu_alloc`: `NOUNWIND`, fresh non-null memory, touching only allocator state and `errno`
+/// (no `willreturn`, because OOM aborts).
 const ALLOC: Attrs = Attrs {
     allocator: Allocator::Alloc,
+    memory: Some(PRINT),
     ..NOUNWIND
 };
-/// `sisu_free`: `NOUNWIND`, and the free of what `sisu_alloc` returns.
+/// `sisu_free`: frees a pointer from `ALLOC` without aborting.
 const FREE: Attrs = Attrs {
     allocator: Allocator::Free("sisu"),
+    willreturn: true,
+    memory: Some(PRINT | ARGS),
+    ..NOUNWIND
+};
+/// `sisu_realloc`: grows or shrinks a block from either allocator family (no `willreturn`,
+/// because OOM aborts).
+const REALLOC: Attrs = Attrs {
+    allocator: Allocator::Realloc,
+    memory: Some(PRINT | ARGS),
     ..NOUNWIND
 };
 
@@ -116,6 +131,14 @@ const FREE: Attrs = Attrs {
 const fn returns_len(attrs: Attrs) -> Attrs {
     Attrs {
         returns_len: true,
+        ..attrs
+    }
+}
+
+/// `attrs`, for a function that always returns without aborting or looping forever.
+const fn willreturn(attrs: Attrs) -> Attrs {
+    Attrs {
+        willreturn: true,
         ..attrs
     }
 }
@@ -132,6 +155,8 @@ const fn nounwind_memory(memory: u64) -> Attrs {
 const NO_MEMORY: u64 = 0;
 /// Reads what its pointer arguments point to (`ArgMem` `Ref`), and no other memory.
 const READS_ARGS: u64 = 0b01;
+/// Writes what its pointer arguments point to (`ArgMem` `Mod`), and no other memory.
+const WRITES_ARGS: u64 = 0b10;
 /// Reads and writes what its pointer arguments point to (`ArgMem` `Ref` and `Mod`), and no
 /// other memory.
 const ARGS: u64 = 0b11;
@@ -222,13 +247,13 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         name: "sisu_write_f64",
         params: &[Abi::F64, Abi::Ptr],
         ret: Some(Abi::Ptr),
-        attrs: NONE,
+        attrs: willreturn(nounwind_memory(WRITES_ARGS)),
     },
     RuntimeFn {
         name: "sisu_write_f64_fixed",
         params: &[Abi::F64, Abi::U8, Abi::Ptr],
         ret: Some(Abi::Ptr),
-        attrs: NONE,
+        attrs: willreturn(nounwind_memory(WRITES_ARGS)),
     },
     // lib.rs
     RuntimeFn {
@@ -325,7 +350,7 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         name: "sisu_realloc",
         params: &[Abi::Ptr, Abi::I64, Abi::I64, Abi::I64],
         ret: Some(Abi::Ptr),
-        attrs: NONE,
+        attrs: REALLOC,
     },
     // show.rs: a sink is memory that the runtime reaches through its pointer argument, a buffer
     // sink keeps a block of its own and a pretty sink keeps a record, so these rows say no more
@@ -463,7 +488,7 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         name: "sisu_pad",
         params: &[Abi::Ptr, Abi::I64, Abi::I64, Abi::U8],
         ret: Some(Abi::Ptr),
-        attrs: NONE,
+        attrs: willreturn(nounwind_memory(ARGS)),
     },
     RuntimeFn {
         name: "sisu_print_char",
@@ -488,25 +513,25 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         name: "sisu_utf8_count",
         params: &[Abi::Ptr, Abi::I64],
         ret: Some(Abi::I64),
-        attrs: returns_len(NONE),
+        attrs: returns_len(nounwind_memory(READS_ARGS)),
     },
     RuntimeFn {
         name: "sisu_utf8_decode",
         params: &[Abi::Ptr, Abi::I64, Abi::Ptr],
         ret: None,
-        attrs: NONE,
+        attrs: nounwind_memory(ARGS),
     },
     RuntimeFn {
         name: "sisu_utf8_encode",
         params: &[Abi::Ptr, Abi::I64, Abi::Ptr],
         ret: None,
-        attrs: NONE,
+        attrs: nounwind_memory(ARGS),
     },
     RuntimeFn {
         name: "sisu_utf8_len",
         params: &[Abi::Ptr, Abi::I64],
         ret: Some(Abi::I64),
-        attrs: returns_len(NONE),
+        attrs: returns_len(nounwind_memory(READS_ARGS)),
     },
     // Reads the bytes, and writes the word's start.
     RuntimeFn {
@@ -531,25 +556,26 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         name: "sisu_write_bool",
         params: &[Abi::Bool, Abi::Ptr],
         ret: Some(Abi::Ptr),
-        attrs: NONE,
+        attrs: willreturn(nounwind_memory(WRITES_ARGS)),
     },
+    // No `willreturn`: `char_text` aborts on an invalid Unicode scalar value.
     RuntimeFn {
         name: "sisu_write_char",
         params: &[Abi::I32, Abi::Ptr],
         ret: Some(Abi::Ptr),
-        attrs: NONE,
+        attrs: nounwind_memory(WRITES_ARGS),
     },
     RuntimeFn {
         name: "sisu_write_int",
         params: &[Abi::I64, Abi::Ptr],
         ret: Some(Abi::Ptr),
-        attrs: NONE,
+        attrs: willreturn(nounwind_memory(WRITES_ARGS)),
     },
     RuntimeFn {
         name: "sisu_write_str",
         params: &[Abi::Ptr, Abi::I64, Abi::Ptr],
         ret: Some(Abi::Ptr),
-        attrs: NONE,
+        attrs: willreturn(nounwind_memory(ARGS)),
     },
 ];
 
@@ -728,7 +754,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 }
 
-/// The attribute `range(i64 0, 2^63)`: a value that is not negative. Inkwell at `c9d9734` has
+/// The attribute `range(i64 0, 2^63)`: a value that is not negative. Inkwell 0.11.0 has
 /// no constructor for a constant-range attribute, so this calls the `llvm-sys` that inkwell
 /// re-exports. Do not format the attribute with `{:?}`: inkwell's `Debug` of an `Attribute`
 /// panics for one that is not a string, enum or type attribute (`attributes.rs`).
@@ -820,12 +846,13 @@ pub(super) fn declare<'ctx>(module: &Module<'ctx>, row: &RuntimeFn) -> FunctionV
         function.add_attribute(AttributeLoc::Function, attribute("willreturn", 0));
     }
     let family = |name| context.create_string_attribute("alloc-family", name);
-    // LLVM 23 `packAllocSizeArgs(0, std::nullopt)`: `(0 << 32) | u32::MAX`.
-    let allocsize_0 = u64::from(u32::MAX);
+    // LLVM 23 `packAllocSizeArgs(elem, std::nullopt)`: `(elem << 32) | u32::MAX`.
+    let allocsize = |elem: u64| (elem << 32) | u64::from(u32::MAX);
     match row.attrs.allocator {
         Allocator::None => {}
         Allocator::Alloc => {
             function.add_attribute(AttributeLoc::Return, attribute("noalias", 0));
+            function.add_attribute(AttributeLoc::Return, attribute("nonnull", 0));
             // `AllocFnKind` `Alloc` 1 | `Uninitialized` 8.
             function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b1001));
             function.add_attribute(AttributeLoc::Function, family("sisu"));
@@ -836,7 +863,7 @@ pub(super) fn declare<'ctx>(module: &Module<'ctx>, row: &RuntimeFn) -> FunctionV
             function.add_attribute(AttributeLoc::Return, attribute("align", 8));
             // `AllocFnKind` `Alloc` 1 | `Uninitialized` 8.
             function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b1001));
-            function.add_attribute(AttributeLoc::Function, attribute("allocsize", allocsize_0));
+            function.add_attribute(AttributeLoc::Function, attribute("allocsize", allocsize(0)));
             function.add_attribute(AttributeLoc::Function, family("sisu-fast"));
         }
         Allocator::Free(name) => {
@@ -846,6 +873,11 @@ pub(super) fn declare<'ctx>(module: &Module<'ctx>, row: &RuntimeFn) -> FunctionV
             // `AllocFnKind` `Free` 4.
             function.add_attribute(AttributeLoc::Function, attribute("allockind", 0b100));
             function.add_attribute(AttributeLoc::Function, family(name));
+        }
+        Allocator::Realloc => {
+            function.add_attribute(AttributeLoc::Return, attribute("noalias", 0));
+            function.add_attribute(AttributeLoc::Return, attribute("nonnull", 0));
+            function.add_attribute(AttributeLoc::Function, attribute("allocsize", allocsize(3)));
         }
     }
     function
@@ -947,35 +979,39 @@ mod tests {
         );
     }
 
+    fn assert_row_matches_sig(sig: &syn::Signature, context: &str) {
+        let name = sig.ident.to_string();
+        let row = row(&name);
+        let params: Vec<Abi> = (1..)
+            .zip(&sig.inputs)
+            .map(|(position, input)| {
+                let syn::FnArg::Typed(input) = input else {
+                    panic!("{context}: {name}: parameter {position} is a `self` receiver");
+                };
+                abi_of(&input.ty).unwrap_or_else(|| {
+                    panic!("{context}: {name}: parameter {position} has a type with no Abi")
+                })
+            })
+            .collect();
+        let (ret, noreturn) = match &sig.output {
+            syn::ReturnType::Default => (None, false),
+            syn::ReturnType::Type(_, ty) if matches!(**ty, syn::Type::Never(_)) => (None, true),
+            syn::ReturnType::Type(_, ty) => {
+                let abi = abi_of(ty)
+                    .unwrap_or_else(|| panic!("{context}: {name}: the return type has no Abi"));
+                (Some(abi), false)
+            }
+        };
+        assert_eq!(row.params, params, "{context}: {name}: parameters");
+        assert_eq!(row.ret, ret, "{context}: {name}: return value");
+        assert_eq!(row.attrs.noreturn, noreturn, "{context}: {name}: noreturn");
+    }
+
     #[test]
-    fn each_row_matches_its_rust_signature() {
+    fn each_row_should_match_its_rust_signature() {
         let files = runtime_files();
         for sig in files.iter().flat_map(|file| runtime_exports(&file.items)) {
-            let name = sig.ident.to_string();
-            let row = row(&name);
-            let params: Vec<Abi> = (1..)
-                .zip(&sig.inputs)
-                .map(|(position, input)| {
-                    let syn::FnArg::Typed(input) = input else {
-                        panic!("{name}: parameter {position} is a `self` receiver");
-                    };
-                    abi_of(&input.ty).unwrap_or_else(|| {
-                        panic!("{name}: parameter {position} has a type with no Abi")
-                    })
-                })
-                .collect();
-            let (ret, noreturn) = match &sig.output {
-                syn::ReturnType::Default => (None, false),
-                syn::ReturnType::Type(_, ty) if matches!(**ty, syn::Type::Never(_)) => (None, true),
-                syn::ReturnType::Type(_, ty) => {
-                    let abi =
-                        abi_of(ty).unwrap_or_else(|| panic!("{name}: the return type has no Abi"));
-                    (Some(abi), false)
-                }
-            };
-            assert_eq!(row.params, params, "{name}: parameters");
-            assert_eq!(row.ret, ret, "{name}: return value");
-            assert_eq!(row.attrs.noreturn, noreturn, "{name}: noreturn");
+            assert_row_matches_sig(sig, "runtime");
         }
     }
 
@@ -1035,23 +1071,187 @@ mod tests {
         }
         let full = module.print_to_string().to_string();
         for name in ["sisu_alloc_small", "sisu_alloc_fast", "sisu_free_fast"] {
-            let decl = full
-                .lines()
-                .find(|line| line.starts_with("declare ") && line.contains(&format!("@{name}(")))
-                .unwrap_or_else(|| panic!("missing declaration for {name} in\n{full}"));
-            let group = decl
-                .split_whitespace()
-                .last()
-                .filter(|tok| tok.starts_with('#'))
-                .unwrap_or_else(|| panic!("missing attribute group on {decl}"));
-            let attrs = full
-                .lines()
-                .find(|line| line.starts_with(&format!("attributes {group} =")))
-                .unwrap_or_else(|| panic!("missing {group} body in\n{full}"));
+            let (_, attrs) = decl_and_attrs(&full, name);
             assert!(
                 attrs.contains("\"alloc-family\"=\"sisu-fast\""),
                 "{name}: missing alloc-family in {attrs}"
             );
+        }
+    }
+
+    /// Returns the declaration line and attribute group body for `name` in `ir`.
+    fn decl_and_attrs(ir: &str, name: &str) -> (String, String) {
+        let decl = ir
+            .lines()
+            .find(|line| line.starts_with("declare ") && line.contains(&format!("@{name}(")))
+            .unwrap_or_else(|| panic!("missing declaration for {name} in\n{ir}"));
+        let group = decl
+            .split_whitespace()
+            .last()
+            .filter(|tok| tok.starts_with('#'))
+            .unwrap_or_else(|| panic!("missing attribute group on {decl}"));
+        let attrs = ir
+            .lines()
+            .find(|line| line.starts_with(&format!("attributes {group} =")))
+            .unwrap_or_else(|| panic!("missing {group} body in\n{ir}"));
+        (decl.to_owned(), attrs.to_owned())
+    }
+
+    /// GIVEN the allocator runtime rows (`sisu_alloc`, `sisu_free`, `sisu_realloc`)
+    /// WHEN `declare` emits their LLVM declarations
+    /// THEN each carries its exact allocator and `memory` attributes and omits unsafe ones
+    #[test]
+    fn declare_should_emit_audited_allocator_attributes() {
+        let context = Context::create();
+        let module = context.create_module("abi_alloc");
+        for name in ["sisu_alloc", "sisu_free", "sisu_realloc"] {
+            declare(&module, row(name));
+        }
+        let full = module.print_to_string().to_string();
+
+        let (alloc_decl, alloc_attrs) = decl_and_attrs(&full, "sisu_alloc");
+        assert!(
+            alloc_decl.contains("noalias nonnull ptr @sisu_alloc("),
+            "{alloc_decl}"
+        );
+        for wanted in [
+            "nounwind",
+            "allockind(\"alloc,uninitialized\")",
+            "memory(inaccessiblemem: readwrite, errnomem: readwrite)",
+            "\"alloc-family\"=\"sisu\"",
+        ] {
+            assert!(
+                alloc_attrs.contains(wanted),
+                "sisu_alloc: missing {wanted:?} in {alloc_attrs}"
+            );
+        }
+        assert!(!alloc_attrs.contains("willreturn"), "{alloc_attrs}");
+
+        let (free_decl, free_attrs) = decl_and_attrs(&full, "sisu_free");
+        assert!(
+            free_decl.contains("ptr allocptr captures(none)"),
+            "{free_decl}"
+        );
+        for wanted in [
+            "nounwind",
+            "willreturn",
+            "allockind(\"free\")",
+            "memory(argmem: readwrite, inaccessiblemem: readwrite, errnomem: readwrite)",
+            "\"alloc-family\"=\"sisu\"",
+        ] {
+            assert!(
+                free_attrs.contains(wanted),
+                "sisu_free: missing {wanted:?} in {free_attrs}"
+            );
+        }
+
+        let (realloc_decl, realloc_attrs) = decl_and_attrs(&full, "sisu_realloc");
+        assert!(
+            realloc_decl.contains("noalias nonnull ptr @sisu_realloc(ptr, i64, i64, i64)"),
+            "{realloc_decl}"
+        );
+        for wanted in [
+            "nounwind",
+            "allocsize(3)",
+            "memory(argmem: readwrite, inaccessiblemem: readwrite, errnomem: readwrite)",
+        ] {
+            assert!(
+                realloc_attrs.contains(wanted),
+                "sisu_realloc: missing {wanted:?} in {realloc_attrs}"
+            );
+        }
+        for forbidden in ["willreturn", "allockind", "alloc-family"] {
+            assert!(
+                !realloc_attrs.contains(forbidden),
+                "sisu_realloc: must not carry {forbidden:?} in {realloc_attrs}"
+            );
+        }
+    }
+
+    /// GIVEN the format, pad and UTF-8 runtime rows
+    /// WHEN `declare` emits their LLVM declarations
+    /// THEN each carries its audited `memory`, `nounwind` and `willreturn` attributes
+    #[test]
+    fn declare_should_emit_audited_format_and_utf8_attributes() {
+        let context = Context::create();
+        let module = context.create_module("abi_format_utf8");
+        for name in [
+            "sisu_write_int",
+            "sisu_write_bool",
+            "sisu_write_f64",
+            "sisu_write_f64_fixed",
+            "sisu_write_char",
+            "sisu_write_str",
+            "sisu_pad",
+            "sisu_utf8_count",
+            "sisu_utf8_len",
+            "sisu_utf8_decode",
+            "sisu_utf8_encode",
+        ] {
+            declare(&module, row(name));
+        }
+        let full = module.print_to_string().to_string();
+
+        for name in [
+            "sisu_write_int",
+            "sisu_write_bool",
+            "sisu_write_f64",
+            "sisu_write_f64_fixed",
+        ] {
+            let (_, attrs) = decl_and_attrs(&full, name);
+            for wanted in ["nounwind", "willreturn", "memory(argmem: write)"] {
+                assert!(
+                    attrs.contains(wanted),
+                    "{name}: missing {wanted:?} in {attrs}"
+                );
+            }
+        }
+        let (_, write_char_attrs) = decl_and_attrs(&full, "sisu_write_char");
+        for wanted in ["nounwind", "memory(argmem: write)"] {
+            assert!(
+                write_char_attrs.contains(wanted),
+                "sisu_write_char: missing {wanted:?} in {write_char_attrs}"
+            );
+        }
+        assert!(
+            !write_char_attrs.contains("willreturn"),
+            "{write_char_attrs}"
+        );
+
+        for name in ["sisu_write_str", "sisu_pad"] {
+            let (_, attrs) = decl_and_attrs(&full, name);
+            for wanted in ["nounwind", "willreturn", "memory(argmem: readwrite)"] {
+                assert!(
+                    attrs.contains(wanted),
+                    "{name}: missing {wanted:?} in {attrs}"
+                );
+            }
+        }
+
+        for name in ["sisu_utf8_count", "sisu_utf8_len"] {
+            let (decl, attrs) = decl_and_attrs(&full, name);
+            assert!(
+                decl.contains("range(i64 0, -9223372036854775808)"),
+                "{name}: {decl}"
+            );
+            for wanted in ["nounwind", "memory(argmem: read)"] {
+                assert!(
+                    attrs.contains(wanted),
+                    "{name}: missing {wanted:?} in {attrs}"
+                );
+            }
+            assert!(!attrs.contains("willreturn"), "{name}: {attrs}");
+        }
+
+        for name in ["sisu_utf8_decode", "sisu_utf8_encode"] {
+            let (_, attrs) = decl_and_attrs(&full, name);
+            for wanted in ["nounwind", "memory(argmem: readwrite)"] {
+                assert!(
+                    attrs.contains(wanted),
+                    "{name}: missing {wanted:?} in {attrs}"
+                );
+            }
+            assert!(!attrs.contains("willreturn"), "{name}: {attrs}");
         }
     }
 
@@ -1076,34 +1276,97 @@ mod tests {
             let names: BTreeSet<String> = exports.iter().map(|sig| sig.ident.to_string()).collect();
             assert_eq!(names, rows, "{path}");
             for sig in exports {
-                let name = sig.ident.to_string();
-                let row = row(&name);
-                let params: Vec<Abi> = (1..)
-                    .zip(&sig.inputs)
-                    .map(|(position, input)| {
-                        let syn::FnArg::Typed(input) = input else {
-                            panic!("{name}: parameter {position} is a `self` receiver");
-                        };
-                        abi_of(&input.ty).unwrap_or_else(|| {
-                            panic!("{name}: parameter {position} has a type with no Abi")
-                        })
-                    })
-                    .collect();
-                let (ret, noreturn) = match &sig.output {
-                    syn::ReturnType::Default => (None, false),
-                    syn::ReturnType::Type(_, ty) if matches!(**ty, syn::Type::Never(_)) => {
-                        (None, true)
-                    }
-                    syn::ReturnType::Type(_, ty) => {
-                        let abi = abi_of(ty)
-                            .unwrap_or_else(|| panic!("{name}: the return type has no Abi"));
-                        (Some(abi), false)
-                    }
-                };
-                assert_eq!(row.params, params, "{path}: {name}: parameters");
-                assert_eq!(row.ret, ret, "{path}: {name}: return value");
-                assert_eq!(row.attrs.noreturn, noreturn, "{path}: {name}: noreturn");
+                assert_row_matches_sig(sig, path);
             }
+        }
+    }
+
+    fn is_size_of_usize(expr: &syn::Expr) -> bool {
+        let syn::Expr::Call(call) = expr else {
+            return false;
+        };
+        if !call.args.is_empty() {
+            return false;
+        }
+        let syn::Expr::Path(func) = &*call.func else {
+            return false;
+        };
+        if func.qself.is_some()
+            || func.path.leading_colon.is_some()
+            || func.path.segments.len() != 1
+        {
+            return false;
+        }
+        let Some(seg) = func.path.segments.first() else {
+            return false;
+        };
+        if seg.ident != "size_of" {
+            return false;
+        }
+        let syn::PathArguments::AngleBracketed(args) = &seg.arguments else {
+            return false;
+        };
+        args.args.len() == 1
+            && matches!(
+                args.args.first(),
+                Some(syn::GenericArgument::Type(syn::Type::Path(ty)))
+                    if ty.qself.is_none() && ty.path.is_ident("usize")
+            )
+    }
+
+    #[test]
+    fn small_alloc_words_should_match_allocator_archives() {
+        for path in [
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../runtime-mimalloc/src/lib.rs"
+            ),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../runtime-system/src/lib.rs"),
+        ] {
+            let source =
+                std::fs::read_to_string(path).expect("allocator archive source should read");
+            let file = syn::parse_file(&source).expect("allocator archive source should parse");
+            let item = file
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    syn::Item::Const(item) if item.ident == "SMALL_SIZE_MAX" => Some(item),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{path}: should define `const SMALL_SIZE_MAX: usize`"));
+            assert!(
+                matches!(
+                    &*item.ty,
+                    syn::Type::Path(ty) if ty.qself.is_none() && ty.path.is_ident("usize")
+                ),
+                "{path}: `SMALL_SIZE_MAX` should have type `usize`"
+            );
+            let syn::Expr::Binary(bin) = &*item.expr else {
+                panic!("{path}: `SMALL_SIZE_MAX` should be `<words> * size_of::<usize>()`");
+            };
+            assert!(
+                matches!(bin.op, syn::BinOp::Mul(_)),
+                "{path}: `SMALL_SIZE_MAX` should use `*`"
+            );
+            assert!(
+                is_size_of_usize(&bin.right),
+                "{path}: `SMALL_SIZE_MAX` right side should be `size_of::<usize>()`"
+            );
+            let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Int(number),
+                ..
+            }) = &*bin.left
+            else {
+                panic!("{path}: `SMALL_SIZE_MAX` left side should be an integer literal");
+            };
+            let words: u64 = number
+                .base10_parse()
+                .expect("SMALL_SIZE_MAX word count should parse");
+            assert_eq!(
+                words,
+                super::super::SMALL_ALLOC_WORDS,
+                "{path}: SMALL_SIZE_MAX word count"
+            );
         }
     }
 

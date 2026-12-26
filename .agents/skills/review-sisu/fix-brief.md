@@ -34,6 +34,8 @@ A change whose tests are in `scripts/test_*.py` has no separate test commit, bec
 
    Docs text: when the fix gives a sentence for a doc, probe each covered form and member (`CODING_STANDARDS.md`, Reviewing). Put each example in the table with its probe. When a probe contradicts the sentence, change the sentence and report the row.
 
+   Register and shortcuts: list any `docs/register.md` row or `shortcut:` comment that this fix touches, triggers, or resolves.
+
    Tests: <the fixture or the run case that holds each row, and the mutation each new test
    kills>. For each new loop or recursive walk over `Type`, `tir::Expr`, or tables, state its
    worst-case cost on N items and shared DAGs. Pin each non-trivial walk with a step counter. A fix that adds or changes a walk names a counter test for each shape of `SHAPES`

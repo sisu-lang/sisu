@@ -85,6 +85,7 @@ and the skill paths in the brief.
 
 - **Primary seat:** follow `Primary seat` in [launchers.md](launchers.md) for the active harness (`Agent` + `save-report` in Claude Code; `invoke_subagent` + direct `RUN/<stem>.md` in `agy`).
 - **Outside seat:** the command for its CLI in [launchers.md](launchers.md). Its report stem is the model's short name, such as `sol` or `fable`. When it fails, hits a usage limit or leaves no report, show the user the error it prints and ask how to go on. Do not put another model in its place without asking.
+- **Spec-axis seat (optional):** for a spec-backed feature diff or final branch diff, you may launch one fresh read-only seat with `--axis spec`. It checks spec fidelity, ADR and register alignment, and scope creep under `## Spec and design`. Keep single-pass review for small task diffs and `solve-issues` light flow.
 
 After the last reviewer ends and you saved each report, run `python3 <skill base>/scripts/review_round.py verify <repository root> RUN --round <round> --report <stem>`,
 with one `--report` for each reviewer, such as `--report sol --report opus`. With `--round`, give the plain stem, such as `opus`, not `opus-2`: the script adds the round. Run it before a fix commit.
@@ -121,10 +122,10 @@ Rules for ruling:
 
 1. Check a finding before you rule. Run its repro or read the source it cites. When the claim does not hold, reject it and say what you saw. Save each repro program you run as `RUN/probes/<round>/<reviewer>-<n>.sisu`.
    A fix that a reviewer suggests, or that you write yourself, is a claim too. Check its text, such as the wording of a comment, against the code before it goes into a brief or a commit.
-2. Severity follows "Reviewing" in `CODING_STANDARDS.md`. A blocking finding is fixed, or deferred with the user's agreement, except after the fix round of a diff (step 5). Accept a nit only in round 1, because its fix is code that the next round must review. A nit that names a surviving mutant and the test that kills it is the exception (`solve-issues`, Scope).
+2. Severity follows "Reviewing" in `CODING_STANDARDS.md`. Fix a blocking finding, or defer it with the user's agreement, except after the fix round of a diff (step 5). In round 1, defer style, comment, and polish nits by default. Accept a round-1 nit only when it kills a surviving mutant, deletes or simplifies code, or closes a clear test or safety gap. In later rounds, accept only a nit that names a surviving mutant and the test that kills it (`solve-issues`, Scope).
 3. A ruling must not break a rule in `CODING_STANDARDS.md`.
 4. When two reviewers disagree, rule on the evidence and record the disagreement.
-5. Ask the user instead of ruling when the fix would change the spec's intent, syntax, a diagnostic code, a public interface or the scope, or when you would reject a blocking finding.
+5. Ask the user instead of ruling when a fix changes spec intent, syntax, a diagnostic code, a public interface, or scope. Also ask before you reject a blocking finding; give the evidence when it misstates scope or its fix breaks ADR 0006 simplicity or duplicates an invariant.
 6. A ruling that deletes code as dead needs a named rule and a test; see [edge-cases.md](edge-cases.md) (Ruling special cases).
 
 ### 5. Fix and review again

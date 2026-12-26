@@ -58,6 +58,89 @@ class SentenceTests(unittest.TestCase):
         code = "`" + " ".join(["x"] * 30) + "`"
         self.assertEqual(found("a.md", f"Run {code} now.\n"), [])
 
+    def test_wrapped_code_span_should_stay_masked_in_long_sentences(self) -> None:
+        # Bullet-started 27-word sentence with a wrapped code span counts as 27 words.
+        head = " ".join(["word"] * 13)
+        tail = " ".join(["word"] * 13)
+        bullet = f"- {head} `Stdout\n  SHA-256:` {tail}.\n"
+        got = found("a.md", bullet)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(":1: a sentence has 27 words", got[0])
+
+        # A 3-line span whose middle line masks empty stays one sentence.
+        three_line = f"{head} `first\nmiddle\nlast` {tail}.\n"
+        got = found("a.md", three_line)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(":1: a sentence has 27 words", got[0])
+
+        # Editing only the middle line of a 3-line span still marks the sentence touched.
+        got = found("a.md", three_line, changed={2})
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(":1: a sentence has 27 words", got[0])
+
+        # Trailing `.` after a wrapped span ends the sentence instead of merging two sentences.
+        split_by_span = f"{head} `Stdout\n  SHA-256:`. {tail}.\n"
+        self.assertEqual(found("a.md", split_by_span), [])
+
+        # Editing only the continuation line of a wrapped span marks the sentence touched.
+        got = found("a.md", bullet, changed={2})
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(":1: a sentence has 27 words", got[0])
+
+        # Wrapped double-backtick span keeps nested single backticks inside one word.
+        double_span = f"{head} ``a `b`\nc d`` {tail}.\n"
+        got = found("a.md", double_span)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(":1: a sentence has 27 words", got[0])
+
+        # Backslash-escaped backtick outside a span stays literal; double backslash does not escape.
+        escaped = (
+            " ".join(["word"] * 10)
+            + r" \`one two three"
+            + "\n"
+            + " ".join(["word"] * 13)
+            + " end`.\n"
+        )
+        got = found("a.md", escaped)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(":1: a sentence has 27 words", got[0])
+        double_bs = f"{head} \\\\`a\nb c` {tail}.\n"
+        got = found("a.md", double_bs)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(":1: a sentence has 27 words", got[0])
+
+        # Unclosed backtick stays literal instead of swallowing the rest of the paragraph.
+        unclosed = f"{head} `unclosed\n{tail}.\n"
+        got = found("a.md", unclosed)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(":1: a sentence has 27 words", got[0])
+
+        # Continuation text starting with `- ` after a closing backtick does not split the sentence.
+        after_close = f"{head} `a\n` - {tail}.\n"
+        got = found("a.md", after_close)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(":1: a sentence has 27 words", got[0])
+
+    def test_wrapped_code_span_should_stay_masked_in_banned_phrases(self) -> None:
+        doc = (
+            "Check `leverage\nand utilise` here.\n"
+            "Check ``leverage\nutilise `foo` `` here.\n"
+            "Check `a ``\nleverage` here.\n"
+            "## Keep `leverage` out\n"
+            "| `Blast Radius` | ok |\n"
+        )
+        self.assertEqual(found("a.md", doc), [])
+
+        offending = "Check `foo\nbar` leverage here.\n"
+        got = found("a.md", offending)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("a.md:2: non-STE phrase 'leverage'", got[0])
+
+        unclosed = "See `unclosed\nleverage here.\n"
+        got = found("a.md", unclosed)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("a.md:2: non-STE phrase 'leverage'", got[0])
+
     def test_a_link_target_should_not_count(self) -> None:
         self.assertEqual(found("a.md", f"Read [the guide]({'a b ' * 30}) now.\n"), [])
 

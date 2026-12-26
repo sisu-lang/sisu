@@ -53,17 +53,22 @@ languages do, not by what Sisu did before.
    quadratic in the size of the source. Deep nesting, huge literals and
    long programs work or fail with a diagnostic. Between tasks, no
    reachable crash (see "Staging work across tasks" in `CODING_STANDARDS.md`).
-4. **Simplicity and readability.** The smallest design that does the job.
-   No option, layer, abstraction or generality that nothing needs yet.
-   New code does not duplicate an existing repository helper; name the
-   helper's path. Functions split by job, not by line count. Each invariant
-   lives in the module that owns it. Names match `GLOSSARY.md`.
-5. **Performance.** Of `sisu`: no clone, allocation or repeat pass
-   without a reason, anywhere. On a per-token, per-node or per-lookup
-   path, that reason is also measured or obvious. Each new walk, fixpoint
-   or worklist is linear in the program: build the worst input you can
-   find, and give its cost. Of the generated code: the IR after `-O2` does no avoidable work. A claim that
-   something is faster, or costs nothing, needs callgrind counts.
+4. **Simplicity and readability.** Use the smallest design that does the job.
+   Drop options, layers, or generality that nothing needs yet.
+   New code does not duplicate a repository helper; name the helper's path.
+   Split functions by job, not by line count. Keep each invariant in its owner
+   module, and match names to `GLOSSARY.md`. Report code smells as nits only
+   when they show a concrete cost, bug risk, or simplification: duplicated
+   logic, repeated switches on one kind, divergent change, shotgun surgery,
+   data clumps, primitive obsession, or speculative generality.
+5. **Performance.** Of `sisu`: no clone, allocation or repeat pass without a
+   reason, anywhere. On a per-token, per-node or per-lookup path, that reason is
+   measured or obvious. Each new walk, fixpoint or worklist is linear in the
+   program. Test adversarial shapes: deep nesting, shared type or AST DAGs, and
+   2D cross-products (`m` waiters by `n` roots, `m` declarations by `n` targets).
+   Also check `-O2` allocation elision when adding `noinline`. State the worst input
+   and its cost. Of generated code: `-O2` IR does no avoidable work. A speed
+   claim needs callgrind counts.
 6. **Tests.** Apply "Tests" in `CODING_STANDARDS.md` and `test-audit`.
    A unit test and an end-to-end case (`crates/sisuc/tests/run`, and the
    fixture of each diagnostic code) can prove different risks: ask for
@@ -80,49 +85,56 @@ languages do, not by what Sisu did before.
 9. **Decisions.** A choice that is hard to reverse (syntax, semantics, the
    runtime ABI, a diagnostic code) has an ADR, or the target says why it
    needs none. A new term is in `GLOSSARY.md`.
-10. **Structure.** A target that goes against a ruling in
-    `docs/register.md` blocks. A target that makes a debt row larger blocks,
-    unless the target or "Focus" names the row. A diff can also grow debt
-    that no row tracks:
-    - It adds a field to `Checker`, `Codegen` or `Gen`.
-    - It adds a `_` arm to a match over an IR enum outside a decision point. At a decision point over `tir`, `mir` or `Type`, `CODING_STANDARDS.md` forbids `_ =>` and blocks.
-    - It states a rule a second time.
+10. **Structure and future tolerance.** A target that breaks a `docs/register.md`
+    ruling blocks. A target that grows a debt row blocks unless the target or
+    "Focus" names the row. Flag hard-coded assumptions that amplify work for
+    upcoming work in `docs/register.md` (struct migration, closures, `T | E`,
+    `FixedArray`, or a new nominal kind). Respect a documented `shortcut:`
+    comment unless this diff crosses its upgrade trigger. Flag a `shortcut:`
+    whose trigger this diff crosses or whose limit is now stale. Flag a new
+    intentional limit that lacks a `shortcut:` tag. A diff also grows untracked
+    debt when it:
+    - adds a field to `Checker`, `Codegen` or `Gen`;
+    - adds a `_ =>` arm over an IR or `Type` enum outside a decision point (a
+      `_ =>` at a decision point blocks per `CODING_STANDARDS.md`);
+    - states a rule a second time.
 
-    Such a diff names the module that owns the rule, or the reason for the
-    growth. When it names neither, that is a nit, and the nit proposes a debt
-    row. A new entry in `BACK_EDGES` in `crates/sisuc/tests/architecture.rs`
-    is a nit unless its reason says why the item cannot move.
+    Such a diff names the owner module or the reason for the growth. Without
+    either, report a nit that proposes a debt row. A new `BACK_EDGES` entry in
+    `crates/sisuc/tests/architecture.rs` is a nit unless its reason says why
+    the item cannot move.
 
 # Diagnostics
 
 Follow `CODING_STANDARDS.md` (Reviewing, Diagnostics) and
 `docs/adr/0054-diagnostics-focus-on-first-error-repair.md`.
 
-Each new or changed diagnostic on common single-mistake code must:
+On common single-mistake code, block for a false Sisu rule, compiler jargon, or
+a span on an unrelated item. Also block for a spec mismatch or an unsound safe
+fix. Accepting an invalid program or rejecting a valid one is a correctness
+`bug`, not a diagnostic nit, and always blocks.
 
-- State a true Sisu rule in simple, clear technical English, with user names
-  and no compiler-internal terms.
-- Put its primary span on the broken code, never on an unrelated item.
-- Keep one code per rule, and add a new code only when its explanation
-  differs from every existing code's.
-- Offer an autofix only for trivial mechanical edits (such as `;` or unused
-  `mut`). Plain `help` text may show exact code.
-- Keep every safe fix sound: applied alone, it removes its own report and
-  adds no lexer or parser error.
+Drop every diagnostic nit in the ADR 0054 drop tier: constraint tie-breaks,
+cascades, hidden second errors, and safe fixes that clear or shift another
+diagnostic. Also drop missing autofixes, wording polish when the primary span is
+right, and rare multi-edge shapes.
 
-Drop and do not report:
+# Check, for a spec-axis review
 
-- Which error code or span wins when two or more constraints fail at once.
-- Multi-error cascades, hidden second errors, or a safe fix that clears or
-  shifts another diagnostic.
-- Missing autofixes, missing specialized codes where a general error is true,
-  or wording and secondary-label polish when the primary span is right.
-- Diagnostic quality on rare shapes (any combination of two or more edge
-  features). Examples are a failed branch, generic inference, a `unit` control
-  expression, and a duplicate declaration.
+Check only spec, plan, ADR, and register alignment for this target. Do not
+repeat low-level crash, memory-safety, or performance hunts that the main
+reviewers run. Put your numbered findings under a `## Spec and design` heading
+right after the `Verdict:` line.
 
-Accepting an invalid program or rejecting a valid one is a correctness `bug`,
-not a diagnostic nit, and always blocks.
+- **Requirements.** Quote each spec or plan requirement that is missing,
+  partial, or wrong in the diff.
+- **Scope.** Flag behavior in the diff that neither the spec nor "Focus" asked
+  for. Unrequested behavior alone is a nit; a defect or extra complexity in it
+  blocks.
+- **ADRs and register.** Flag any conflict with an ADR in `docs/adr/` or a
+  ruling in `docs/register.md`. Flag a debt row that grows unnamed.
+- **Composition.** Check that the diff composes with every relevant feature in
+  "What works today" in `docs/roadmap.md`.
 
 # Check, for a spec
 
@@ -303,29 +315,24 @@ ID>`. Then it has these parts, in this order:
    Where: <file:line, or the target's section heading and line>
    Problem: <what is wrong, in one or two sentences>
    Evidence: <the input or repro command and what it gives, or the source you cite>
-   Fix: <the smallest change that fixes it>
+   Fix: <the smallest change that fixes it; prefer deleting or unifying code>
+   If skipped: <concrete consequence if this finding stays unfixed>
    ```
 
-   A finding is blocking when it means wrong behavior, a crash, a leak or
-   unsound IR. It is also blocking when `sisu` accepts an invalid program
-   or rejects a valid one. It is also blocking when a diagnostic code or
-   text differs from the spec's, or a safe fix breaks its contract. On a
-   common single-mistake shape, a false Sisu rule, compiler jargon, or a
-   span on an unrelated item also blocks. Drop every rare-shape, cascade,
-   code-tie-break, missing-fix, and polish diagnostic nit per
-   `CODING_STANDARDS.md` and ADR 0054. It
-   is also blocking when it means semantics the target leaves undefined, or
-   a task no reviewer can check. It is also blocking when it means a broken
-   rule of `CODING_STANDARDS.md` that it does not itself call a nit. A
-   test over its time budget, text over the "Writing" limits, and a
-   departure from `rust-best-practices` are nits. A design clearly more complex than the
-   job needs is blocking when you can name the simpler design. Everything
-   else is a nit, and a nit names the input whose output, diagnostic or
-   cost changes, or says "comment only". Write no "consider" suggestion.
-   Each finding gives a repro, a broken rule or the path of a helper to
-   reuse. A nit also obeys the rule above.
+   Block on wrong behavior, crashes, leaks, unsound IR, accepted invalid code,
+   or rejected valid code. Also block on undefined spec semantics, uncheckable
+   tasks, ADR 0054 Tier 1 diagnostic defects, and broken `CODING_STANDARDS.md`
+   rules not marked as nits. A design clearly more complex than needed blocks
+   when you name the simpler design. Over-budget tests, Writing limit breaches,
+   `rust-best-practices` idiom departures, and code smells are nits. Every nit
+   names an observable input or says "comment only". Write no "consider"
+   suggestion. Each finding gives a repro, a broken rule, or a helper path.
 3. `Checked and clean:` one line per item of the checks above that found
    nothing, with what you looked at.
-4. `Unverified:` each claim you could not check, and why.
-5. In a re-review, `Outside this round:` each defect in code or text that
+4. `Worst-case shape checked:` for diffs with new walks, loops, worklists, or
+   codegen branches, name the adversarial input shape and cost, or write `none`.
+5. `Lean / debt delta:` possible line deletions (such as `-N lines possible`)
+   or structural delta (`+N fields / +N _ => / +N shortcut:`), or write `none`.
+6. `Unverified:` each claim you could not check, and why.
+7. In a re-review, `Outside this round:` each defect in code or text that
    this round did not change.

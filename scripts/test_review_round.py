@@ -223,6 +223,59 @@ class ReviewRound(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.script("prepare", "main~1..main").returncode, 0)
 
+    def test_a_grown_typed_field_count_should_stop_until_named(self) -> None:
+        row = (
+            "| Context lives in {} `bool` fields of `Gen`. "
+            "| `generate::coverage` (`CONVERSIONS`); `generate::Gen` | Number types |\n"
+        )
+        reordered = (
+            "| Context lives in {} `bool` fields of `Gen`. "
+            "| `generate::Gen`; `generate::coverage` (`CONVERSIONS`) | Number types |\n"
+        )
+        (self.repo / "docs").mkdir(exist_ok=True)
+        (self.repo / "docs/register.md").write_text(row.format(11))
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "reg1")
+        (self.repo / "docs/register.md").write_text(reordered.format(12))
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "reg2")
+        # Naming only an unrelated sibling module in the Where cell must still stop.
+        (self.run_dir / "focus.md").write_text("We did not touch `generate::coverage`.\n")
+        result = self.script("prepare", "main~1..main")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("`generate::Gen` row of docs/register.md from 11 to 12", result.stderr)
+        (self.run_dir / "focus.md").write_text("The diff grows `generate::Gen`.\n")
+        result = self.script("prepare", "main~1..main")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # A row starting with one struct name and counting fields of another picks the counted one.
+        multi = "| `Checker` stores slices of `Foo` in {} fields of `Body`. | `check::Checker`; `check::Body` | M9 |\n"
+        (self.repo / "docs/register.md").write_text(multi.format(12))
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "reg3")
+        (self.repo / "docs/register.md").write_text(multi.format(13))
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "reg4")
+        (self.run_dir / "focus.md").write_text("The diff touches `check::Checker`.\n")
+        result = self.script("prepare", "main~1..main")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("`check::Body` row of docs/register.md from 12 to 13", result.stderr)
+
+    def test_a_spec_axis_prepare_should_skip_build_and_not_pollute_later_rounds(self) -> None:
+        self.commit_file("crates/sisuc/src/a.rs", "fn a() {}\n")
+        result = self.script("prepare", "main~1..main", "--axis", "spec", "--doc", "spec.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.run_dir / "build-args").exists())
+        spec_brief = (self.run_dir / "spec-brief.md").read_text()
+        self.assertIn("--axis spec", spec_brief)
+        self.assertIn("--doc spec.md", spec_brief)
+        for name in ("rulings-1.md", "opus.md"):
+            (self.run_dir / name).write_text(name)
+        later = self.script("prepare", "main~1..main", "--round", "2")
+        self.assertEqual(later.returncode, 0, later.stderr)
+        brief2 = (self.run_dir / "brief-2.md").read_text()
+        self.assertNotIn("spec-brief.md", brief2)
+        self.assertIn(f"--prior {self.run_dir / 'opus.md'}", brief2)
+
     def test_verify_without_a_record_should_say_to_prepare(self) -> None:
         result = self.script("verify", "--report", "opus")
         self.assertNotEqual(result.returncode, 0)
@@ -1099,6 +1152,22 @@ class RunAgy(unittest.TestCase):
                 self.assertIn("agy exited 2", result.stderr)
                 self.assertIn("quota exceeded", result.stderr)
                 self.assertFalse((self.run_dir / "carbon.md").exists())
+
+    def test_run_agy_should_use_spec_brief_when_axis_is_spec(self) -> None:
+        (self.run_dir / "spec-brief.md").write_text("spec brief", encoding="utf-8")
+        result = self.run_agy(
+            "--model",
+            "gemini-4-carbon-medium",
+            "--stem",
+            "spec-axis",
+            "--axis",
+            "spec",
+            out="Model: gemini-4-carbon-medium\nVerdict: approve\n",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seen = json.loads(self.seen.read_text(encoding="utf-8"))
+        argv = seen["argv"]
+        self.assertIn(str((self.run_dir / "spec-brief.md").resolve()), argv[argv.index("-p") + 1])
 
     def test_run_agy_should_fail_before_launch_when_prepare_files_are_missing(self) -> None:
         (self.run_dir / "agy-settings.json").unlink()

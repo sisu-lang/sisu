@@ -242,7 +242,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             block("copy"),
             block("join"),
         );
-        let count = self.load_count(lhs, "count");
+        let count = self.load_string_count(lhs, "count");
         // `STATIC_STRING_COUNT` is negative, so `count == 1` sends static blocks to `copy`.
         let one = self.int_compare(IntPredicate::EQ, count, i64_type.const_int(1, false));
         self.builder
@@ -790,7 +790,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         done: BasicBlock<'ctx>,
     ) -> IntValue<'ctx> {
         let i64_type = self.context.i64_type();
-        let count = self.load_count(object, "count");
+        let count = self.load_string_count(object, "count");
         let is_static = if self.rc_fault.is_some() {
             self.int_compare(
                 IntPredicate::EQ,

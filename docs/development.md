@@ -522,7 +522,10 @@ coverage.
 
 Programs that the tests compile link an uninstrumented runtime, whose two
 archives are built in `target/llvm-cov-runtime` and copied next to the
-instrumented `sisu`. Runtime
+instrumented `sisu`. When `base` differs from `HEAD`, `FILTER` is unset, and
+no `.rs` file changed, `scripts/coverage.sh` skips the instrumented run and
+prints `changed lines: none`. It honors `CARGO_TARGET_DIR` for both the
+coverage output and the uninstrumented runtime directory. Runtime
 coverage therefore comes from the runtime's own unit tests. One of them,
 `print_panics_when_standard_output_cannot_be_duplicated`, is excluded under
 coverage: it exhausts file descriptors, and the profiler's error breaks its

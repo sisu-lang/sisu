@@ -29,8 +29,7 @@ from pathlib import Path
 SENTENCE = 25
 WIDTH = 100
 
-CODE_SPAN = re.compile(r"`[^`]*`")
-DOUBLE_CODE_SPAN = re.compile(r"``.*?``")
+NON_SPACE = re.compile(r"\S+")
 LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 # Each of these starts a new block, because the line before it often has no full stop.
 STARTS_BLOCK = re.compile(
@@ -285,6 +284,167 @@ def prose(path: str, lines: list[str]) -> list[tuple[int, str]]:
     return []
 
 
+def prose_paragraphs(
+    numbered: list[tuple[int, str]],
+) -> list[tuple[bool, list[tuple[int, str]]]]:
+    """Group lines into `(is_prose, lines)` paragraphs.
+
+    Blank lines, line-number gaps and `NOT_PROSE` lines end the current paragraph.
+    `NOT_PROSE` lines stay single-line non-prose blocks. `STARTS_BLOCK` starts a new prose block.
+    """
+    paragraphs: list[tuple[bool, list[tuple[int, str]]]] = []
+    current: list[tuple[int, str]] = []
+
+    def flush() -> None:
+        nonlocal current
+        if current:
+            paragraphs.append((True, current))
+            current = []
+
+    for n, text in numbered:
+        stripped = text.lstrip()
+        if stripped.startswith(NOT_PROSE):
+            flush()
+            paragraphs.append((False, [(n, text)]))
+        elif not text.strip():
+            flush()
+        elif not current or n != current[-1][0] + 1 or STARTS_BLOCK.match(stripped):
+            flush()
+            current = [(n, text)]
+        else:
+            current.append((n, text))
+    flush()
+    return paragraphs
+
+
+def join_with_line_numbers(lines: list[tuple[int, str]]) -> tuple[str, list[int]]:
+    """Join `(line_no, text)` pairs with newlines and return each character's line number."""
+    parts: list[str] = []
+    line_nos: list[int] = []
+    for idx, (n, text) in enumerate(lines):
+        if idx:
+            parts.append("\n")
+            line_nos.append(n)
+        parts.append(text)
+        line_nos.extend([n] * len(text))
+    return "".join(parts), line_nos
+
+
+def index_backtick_runs(text: str) -> dict[int, list[int]]:
+    """Return start indices of exact backtick runs in `text`, grouped by run length."""
+    runs: dict[int, list[int]] = {}
+    i, end = 0, len(text)
+    while i < end:
+        if text[i] != "`":
+            i += 1
+            continue
+        j = i
+        while j < end and text[j] == "`":
+            j += 1
+        runs.setdefault(j - i, []).append(i)
+        i = j
+    return runs
+
+
+def next_closing_tick(
+    runs: dict[int, list[int]], cursors: dict[int, int], ticks: int, after: int
+) -> int | None:
+    """Return the first run of `ticks` backticks at or after `after`, advancing `cursors`."""
+    positions = runs.get(ticks)
+    if not positions:
+        return None
+    pos = cursors.get(ticks, 0)
+    while pos < len(positions) and positions[pos] < after:
+        pos += 1
+    cursors[ticks] = pos
+    return positions[pos] if pos < len(positions) else None
+
+
+def mask_code_spans(
+    lines: list[tuple[int, str]],
+    *,
+    changed: set[int] | None = None,
+    replacement: str | None = None,
+) -> tuple[str, list[int], list[bool]]:
+    """Mask inline code spans across `lines` using exact backtick-run matching.
+
+    When `replacement` is None, non-newline characters in each span are removed to keep line
+    counts. Otherwise each span becomes `replacement`.
+    """
+    joined, line_nos = join_with_line_numbers(lines)
+    active = changed or set()
+    runs = index_backtick_runs(joined)
+    cursors: dict[int, int] = {}
+    out: list[str] = []
+    out_lines: list[int] = []
+    out_touched: list[bool] = []
+
+    def emit(start: int, stop: int) -> None:
+        out.append(joined[start:stop])
+        out_lines.extend(line_nos[start:stop])
+        out_touched.extend(ln in active for ln in line_nos[start:stop])
+
+    i, end = 0, len(joined)
+    while i < end:
+        if joined[i : i + 2] in ("\\\\", "\\`"):
+            emit(i, i + 2)
+            i += 2
+            continue
+        if joined[i] != "`":
+            emit(i, i + 1)
+            i += 1
+            continue
+        j = i
+        while j < end and joined[j] == "`":
+            j += 1
+        close = next_closing_tick(runs, cursors, j - i, j)
+        if close is None:
+            emit(i, j)
+            i = j
+            continue
+        span_end = close + (j - i)
+        if replacement is None:
+            newlines = joined[i:span_end].count("\n")
+            out.append("\n" * newlines)
+            out_lines.extend([line_nos[i]] * newlines)
+            out_touched.extend([False] * newlines)
+        else:
+            span_touched = any(line_nos[k] in active for k in range(i, span_end))
+            out.append(replacement)
+            out_lines.extend([line_nos[i]] * len(replacement))
+            out_touched.extend([span_touched] * len(replacement))
+        i = span_end
+    return "".join(out), out_lines, out_touched
+
+
+def strip_links(
+    text: str, line_nos: list[int], touched: list[bool]
+) -> tuple[str, list[int], list[bool]]:
+    """Replace Markdown links with their label text while keeping line metadata."""
+    out: list[str] = []
+    out_lines: list[int] = []
+    out_touched: list[bool] = []
+    pos = 0
+    for match in LINK.finditer(text):
+        start, end = match.span()
+        label_start, label_end = match.span(1)
+        out.append(text[pos:start])
+        out_lines.extend(line_nos[pos:start])
+        out_touched.extend(touched[pos:start])
+        link_touched = any(touched[start:end])
+        out.append(text[label_start:label_end])
+        out_lines.extend(line_nos[label_start:label_end])
+        if link_touched:
+            out_touched.extend([True] * (label_end - label_start))
+        else:
+            out_touched.extend(touched[label_start:label_end])
+        pos = end
+    out.append(text[pos:])
+    out_lines.extend(line_nos[pos:])
+    out_touched.extend(touched[pos:])
+    return "".join(out), out_lines, out_touched
+
+
 def long_sentences(numbered: list[tuple[int, str]], changed: set[int]) -> list[tuple[int, int]]:
     """Return each sentence over the limit with a changed line, as (first line, words).
 
@@ -292,40 +452,37 @@ def long_sentences(numbered: list[tuple[int, str]], changed: set[int]) -> list[t
     matches ends the sentence.
     """
     found = []
-    words = 0
-    first = 0
-    touched = False
-    parens = 0
-    last = None
-
-    def end() -> None:
-        nonlocal words, touched, parens
-        if words > SENTENCE and touched:
-            found.append((first, words))
+    for is_prose, paragraph in prose_paragraphs(numbered):
+        if not is_prose:
+            continue
+        masked, line_nos, touched_flags = mask_code_spans(
+            paragraph, changed=changed, replacement="code"
+        )
+        plain, line_nos, touched_flags = strip_links(masked, line_nos, touched_flags)
         words = 0
+        first = 0
         touched = False
         parens = 0
-
-    for n, text in numbered:
-        if text.lstrip().startswith(NOT_PROSE):
-            continue
-        if last is None or n != last + 1 or not text.strip() or STARTS_BLOCK.match(text.lstrip()):
-            end()
-        last = n
-        plain = LINK.sub(r"\1", CODE_SPAN.sub("code", text))
-        for word in plain.split():
+        for match in NON_SPACE.finditer(plain):
+            word = match.group()
+            start, stop = match.span()
             prefix = word.rstrip(")]\"'*_")
             parens_at_punct = max(0, parens + prefix.count("(") - prefix.count(")"))
             parens = max(0, parens + word.count("(") - word.count(")"))
             if not any(c.isalnum() for c in word):
                 continue
             if words == 0:
-                first = n
+                first = line_nos[start]
             words += 1
-            touched = touched or n in changed
+            touched = touched or any(touched_flags[start:stop])
             if ENDS_SENTENCE.search(word) or (parens_at_punct == 0 and ENDS_CLAUSE.search(word)):
-                end()
-    end()
+                if words > SENTENCE and touched:
+                    found.append((first, words))
+                words = 0
+                touched = False
+                parens = 0
+        if words > SENTENCE and touched:
+            found.append((first, words))
     return found
 
 
@@ -396,16 +553,19 @@ def has_escaped_backtick_in_code_span(line: str) -> bool:
 
 def banned_phrases(path: str, numbered: list[tuple[int, str]], changed: set[int]) -> list[str]:
     """Return one finding per banned non-STE phrase on a changed prose line."""
-    return [
-        f"{path}:{n}: non-STE phrase {match.group()!r}; {replacement}"
-        for n, text in numbered
-        if n in changed
-        for plain in (
-            QUOTED.sub("", LINK.sub(r"\1", CODE_SPAN.sub("", DOUBLE_CODE_SPAN.sub("", text)))),
-        )
-        for pattern, replacement in BANNED_PHRASES
-        for match in pattern.finditer(plain)
-    ]
+    out: list[str] = []
+    for _, paragraph in prose_paragraphs(numbered):
+        masked, _, _ = mask_code_spans(paragraph)
+        for (n, _), text in zip(paragraph, masked.split("\n"), strict=True):
+            if n not in changed:
+                continue
+            plain = QUOTED.sub("", LINK.sub(r"\1", text))
+            out.extend(
+                f"{path}:{n}: non-STE phrase {match.group()!r}; {replacement}"
+                for pattern, replacement in BANNED_PHRASES
+                for match in pattern.finditer(plain)
+            )
+    return out
 
 
 def findings(path: str, lines: list[str], changed: set[int]) -> list[str]:
