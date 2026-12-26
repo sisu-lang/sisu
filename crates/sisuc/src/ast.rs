@@ -830,6 +830,23 @@ pub(crate) enum BinaryOp {
     Ne,
 }
 
+impl BinaryOp {
+    /// The operator as the program writes it.
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            BinaryOp::Add => "+",
+            BinaryOp::Sub => "-",
+            BinaryOp::Mul => "*",
+            BinaryOp::Div => "/",
+            BinaryOp::Rem => "%",
+            BinaryOp::And => "&&",
+            BinaryOp::Or => "||",
+            BinaryOp::Eq => "==",
+            BinaryOp::Ne => "!=",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CompareOp {
     Lt,
@@ -866,17 +883,7 @@ impl fmt::Display for UnaryOp {
 
 impl fmt::Display for BinaryOp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            BinaryOp::Add => "+",
-            BinaryOp::Sub => "-",
-            BinaryOp::Mul => "*",
-            BinaryOp::Div => "/",
-            BinaryOp::Rem => "%",
-            BinaryOp::And => "&&",
-            BinaryOp::Or => "||",
-            BinaryOp::Eq => "==",
-            BinaryOp::Ne => "!=",
-        })
+        f.write_str(self.text())
     }
 }
 

@@ -13,12 +13,17 @@ use super::{
     block_expr, known_type, payload, type_of,
 };
 use crate::ast::{self, CompareOp, ExprKind};
-use crate::diagnostic::{Diagnostic, DiagnosticKind, Expected, PeelIs, PeelLayers};
+use crate::diagnostic::{Diagnostic, DiagnosticKind, Expected, JoinFormName, PeelIs, PeelLayers};
 use crate::lang::{self, Dispatch};
 use crate::source::Span;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
 
 impl Checker<'_> {
+    /// Whether `ty` is a top-level associated type that holds an open local variable.
+    fn is_open_local_assoc(&self, ty: Type) -> bool {
+        matches!(ty.kind(), TypeKind::Assoc(..)) && self.table.holds_local(ty)
+    }
+
     /// The type of unary `-`, its operand, `expected` passed down, and whether it was reported. A
     /// `u8` operand is an error; an `f64` keeps its type, and an `f64?` is checked against `f64`;
     /// any other is checked against `i64`. Unless `expected` is an `i64` or `i64?`, an operand that
@@ -89,10 +94,9 @@ impl Checker<'_> {
             }
         }
         if let Some(ty) = type_of(&checked)
-            && (matches!(ty.kind(), TypeKind::Infer(_))
-                || (ty.has_assoc() && self.table.holds_local(ty)))
+            && (matches!(ty.kind(), TypeKind::Infer(_)) || self.is_open_local_assoc(ty))
         {
-            let open_assoc = ty.has_assoc();
+            let open_assoc = self.is_open_local_assoc(ty);
             let number = (!open_assoc)
                 .then(|| expected.ty().map(payload))
                 .flatten()
@@ -174,7 +178,7 @@ impl Checker<'_> {
         };
         if expected.ty().map(|ty| self.table.default_open(payload(ty))) != Some(Type::I64)
             && let Some(got) = type_of(&checked)
-                .map(|got| self.table.default_open(got))
+                .map(|got| self.normalize_concrete(self.table.default_open(got)))
                 .filter(|&got| got != Type::CHAR && !NEGATABLE.contains(&payload(got)))
         {
             let d = self.takes_mismatch(operand.span, NEGATABLE, got);
@@ -372,7 +376,7 @@ impl Checker<'_> {
         ops: &[CompareOp],
     ) -> Checked {
         let operands: Vec<_> = operands.iter().collect();
-        let op = |i: usize| ops[i.saturating_sub(1)].to_string();
+        let op = |i: usize| ops[i.saturating_sub(1)].text();
         // The join reports at the first operator token.
         let gap = Span::new(operands[0].span.end(), operands[1].span.start());
         let text = ops[0].text();
@@ -539,7 +543,8 @@ impl Checker<'_> {
             Operator::Arithmetic { compound }
         };
         let start = self.diagnostics.len();
-        let op = |_| op.to_string();
+        let op_text = op.text();
+        let op = |_| op_text;
         let (checked, ty, mismatched) = self.integers(
             &[lhs, rhs],
             (span, op_span, expected),
@@ -643,7 +648,7 @@ impl Checker<'_> {
         operands: &[&ast::Expr],
         (expr_span, head, expected): (Span, Span, Expectation),
         operator: Operator,
-        (op, read): (&dyn Fn(usize) -> String, Option<Checked>),
+        (op, read): (&dyn Fn(usize) -> &'static str, Option<Checked>),
     ) -> (Vec<Checked>, Option<Type>, bool) {
         let arithmetic = operator != Operator::Compare;
         let whole =
@@ -763,7 +768,7 @@ impl Checker<'_> {
                     let d = self.missing_operator(
                         operands[typed[0]].span,
                         ty,
-                        &op(typed[0]),
+                        op(typed[0]),
                         self.lang.ord,
                     );
                     self.diagnostics.error(d);
@@ -795,6 +800,92 @@ impl Checker<'_> {
             self.poison_open(&checked);
             return (checked, None, true);
         }
+        if arithmetic
+            && operands.len() == 2
+            && let (Some(mut lt), Some(mut rt)) = (
+                type_of(&checked[0]).map(|ty| self.resolved(ty)),
+                type_of(&checked[1]).map(|ty| self.resolved(ty)),
+            )
+            && (self.is_open_local_assoc(lt) || self.is_open_local_assoc(rt))
+        {
+            for i in 0..2 {
+                let ty = [lt, rt][i];
+                if ty.holds_infer()
+                    && let Some((form, join_head)) = self.own_join(operands[i])
+                {
+                    let mut one = [std::mem::replace(
+                        &mut checked[i],
+                        Ok(unit_value(operands[i].span)),
+                    )];
+                    match self.join_operands(
+                        form,
+                        join_head,
+                        (&[operands[i]], &mut one),
+                        None,
+                        |_, _, _| None,
+                    ) {
+                        Ok(joined) => {
+                            self.unify(ty, joined);
+                            let [value] = one;
+                            checked[i] = value.map(|mut value| {
+                                value.ty = self.resolved(value.ty);
+                                value
+                            });
+                        }
+                        Err(reported) => {
+                            let [value] = one;
+                            checked[i] = value.and_then(|_| Err(Poisoned::untyped(reported)));
+                            self.poison_open(&checked);
+                            return (fail_all(checked, reported), None, true);
+                        }
+                    }
+                }
+            }
+            lt = type_of(&checked[0]).map_or(lt, |ty| self.resolved(ty));
+            rt = type_of(&checked[1]).map_or(rt, |ty| self.resolved(ty));
+            let can_defer = |ty: Type| {
+                self.is_open_local_assoc(ty)
+                    || self.table.is_open_var(ty)
+                    || operator.takes().contains(&ty)
+            };
+            if !self
+                .table
+                .open_at_span(operands[0].span)
+                .is_some_and(|call| self.table.open_entry(call).conflicts())
+                && !self
+                    .table
+                    .open_at_span(operands[1].span)
+                    .is_some_and(|call| self.table.open_entry(call).conflicts())
+                && can_defer(lt)
+                && can_defer(rt)
+            {
+                let mut pending = self.table.open_assocs_to_watch(lt, rt);
+                if let Some(watch) = pending.take_next(&self.table) {
+                    self.defer_binary_op(
+                        watch,
+                        DeferredBinaryOp {
+                            op_span: head,
+                            operator,
+                            op_text: op(0),
+                            lhs_span: operands[0].span,
+                            rhs_span: operands[1].span,
+                            lhs_ty: lt,
+                            rhs_ty: rt,
+                            pending,
+                        },
+                    );
+                    let result_ty = if operator.compound() || self.is_open_local_assoc(lt) {
+                        lt
+                    } else {
+                        rt
+                    };
+                    return match self.close_number(result_ty, (head, whole), expected) {
+                        Ok(ty) => (checked, Some(ty), false),
+                        Err(failed) => (fail_all(checked, failed.reported()), None, true),
+                    };
+                }
+            }
+        }
         let pre_pick: Vec<Option<Type>> = checked
             .iter()
             .map(|c| type_of(c).map(|t| self.table.pick_type(t)))
@@ -823,7 +914,7 @@ impl Checker<'_> {
         // `mk() + mk()` is a number, as `1 + 1` is. An open `Any` local stays open so a later
         // `string` or `f64` use settles it (`finish_deferred_ops` checks it and lowers `+`).
         // A comparison keeps an open `Any` open so it reports E0050 below instead of `i64`.
-        let open_assoc = ty.has_assoc() && self.table.holds_local(ty);
+        let open_assoc = self.is_open_local_assoc(ty);
         let ty = if arithmetic
             && (open_assoc
                 || (matches!(ty.kind(), TypeKind::Infer(_))
@@ -851,8 +942,7 @@ impl Checker<'_> {
         if arithmetic {
             let closed = self.normalize_concrete(self.table.default_open(ty));
             // A shape that no number has is the mistake, whatever its open parts are.
-            let open_closed = closed.has_assoc() && self.table.holds_local(closed);
-            if !open_closed
+            if !open_assoc
                 && !matches!(closed.kind(), TypeKind::Infer(_))
                 && !operator.takes().contains(&closed)
             {
@@ -914,7 +1004,7 @@ impl Checker<'_> {
             .or_else(|| (0..pre_pick.len()).find(|&i| pre_pick[i] == Some(ty_open)))
             .unwrap_or(0);
         let ord = self.lang.ord;
-        let d = self.missing_operator(operands[at].span, ty, &op(at), ord);
+        let d = self.missing_operator(operands[at].span, ty, op(at), ord);
         let reported = self.diagnostics.error(d);
         checked[at] = Err(Poisoned::untyped(reported));
         (checked, None, true)
@@ -1099,7 +1189,7 @@ impl Checker<'_> {
         operands: &[&ast::Expr],
         (checked, own): (&mut [Checked], &[Option<Type>]),
         operator: Operator,
-        op: &dyn Fn(usize) -> String,
+        op: &dyn Fn(usize) -> &'static str,
         conflict: bool,
     ) -> bool {
         let arithmetic = operator != Operator::Compare;
@@ -2037,6 +2127,19 @@ impl Checker<'_> {
     }
 }
 
+/// A deferred check of a binary arithmetic operator whose operands hold an open local associated
+/// type.
+pub(super) struct DeferredBinaryOp {
+    pub(super) op_span: Span,
+    pub(super) operator: Operator,
+    pub(super) op_text: &'static str,
+    pub(super) lhs_span: Span,
+    pub(super) rhs_span: Span,
+    pub(super) lhs_ty: Type,
+    pub(super) rhs_ty: Type,
+    pub(super) pending: super::infer::PendingWatches,
+}
+
 /// An arithmetic operator or unary `-` on open `Any` local operands whose type check and `+`
 /// string lowering wait for `with_table` write-back.
 #[derive(Clone, Copy)]
@@ -2055,6 +2158,173 @@ pub(super) enum DeferredOp {
 }
 
 impl Checker<'_> {
+    /// Queues a deferred binary arithmetic check watching `watch`.
+    fn defer_binary_op(&mut self, watch: Type, entry: DeferredBinaryOp) {
+        let id = super::infer::ObligationId(self.table_state.obligations.len());
+        self.table_state
+            .obligations
+            .push(super::generic::DeferredCheck::BinaryOp(entry));
+        let snapshot = self.table.snapshot();
+        self.table.obligation(watch, id);
+        self.keep_snapshot(snapshot);
+    }
+
+    /// Re-checks a deferred binary arithmetic operator once its watched open associated type
+    /// settles.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "settled operand validation mirrors `kind_rules` in one priority order"
+    )]
+    pub(super) fn report_binary_op(&mut self, id: super::infer::ObligationId) {
+        #[cfg(test)]
+        super::mut_args::DEFERRED_CHECK_STEPS.set(super::mut_args::DEFERRED_CHECK_STEPS.get() + 1);
+        if self.advance_deferred_watches(id) {
+            return;
+        }
+        let (op_span, operator, op_text, lhs_span, rhs_span, entry_lhs, entry_rhs) =
+            match self.table_state.obligations.get(id.0) {
+                Some(super::generic::DeferredCheck::BinaryOp(entry)) => (
+                    entry.op_span,
+                    entry.operator,
+                    entry.op_text,
+                    entry.lhs_span,
+                    entry.rhs_span,
+                    entry.lhs_ty,
+                    entry.rhs_ty,
+                ),
+                Some(
+                    super::generic::DeferredCheck::Bound(_)
+                    | super::generic::DeferredCheck::MutArg(_)
+                    | super::generic::DeferredCheck::TiedArg(_),
+                )
+                | None => return,
+            };
+        let Some(lhs) = self.normalize_for_deferred(entry_lhs) else {
+            return;
+        };
+        let Some(rhs) = self.normalize_for_deferred(entry_rhs) else {
+            return;
+        };
+        let mut pending = self.table.open_assocs_to_watch(lhs, rhs);
+        if let Some(watch) = pending.take_next(&self.table) {
+            if self.table.pair_reported_open(lhs, rhs) {
+                return;
+            }
+            if let Some(super::generic::DeferredCheck::BinaryOp(stored)) =
+                self.table_state.obligations.get_mut(id.0)
+            {
+                stored.lhs_ty = lhs;
+                stored.rhs_ty = rhs;
+                stored.pending = pending;
+            }
+            let snapshot = self.table.snapshot();
+            self.table.obligation(watch, id);
+            self.keep_snapshot(snapshot);
+            return;
+        }
+        if self.table.pair_reported_open(lhs, rhs) {
+            return;
+        }
+        let poison_pair = |c: &mut Self| {
+            if lhs.holds_infer() {
+                c.table.poison(lhs);
+            }
+            if rhs.holds_infer() {
+                c.table.poison(rhs);
+            }
+        };
+        if let Some((span, ty)) = [(lhs_span, lhs), (rhs_span, rhs)]
+            .into_iter()
+            .find(|(_, ty)| ty.has_param())
+        {
+            poison_pair(self);
+            let _ = self.param_lacks(span, ty, op_text);
+            return;
+        }
+        if on_char(operator, &[Some(lhs), Some(rhs)]) {
+            poison_pair(self);
+            self.error(DiagnosticKind::ArithmeticOnChar { at: op_span });
+            return;
+        }
+        if matches!(operator, Operator::Plus { .. }) && (lhs == Type::STRING || rhs == Type::STRING)
+        {
+            if self.unify_use(lhs, rhs, op_span).is_ok() {
+                self.table_state.deferred_ops.push(DeferredOp::Binary {
+                    op_span,
+                    operator,
+                    lhs_span,
+                    ty: Type::STRING,
+                });
+                return;
+            }
+            let l = self.table.default_open(lhs);
+            let r = self.table.default_open(rhs);
+            poison_pair(self);
+            let d = if operator.compound() {
+                if (Operator::Arithmetic { compound: false })
+                    .takes()
+                    .contains(&l)
+                {
+                    self.mismatch(rhs_span, None, l, Type::STRING, Origin::None)
+                } else if payload(l) != Type::STRING {
+                    self.takes_mismatch(lhs_span, operator.takes(), l)
+                } else if l != Type::STRING {
+                    self.mismatch(lhs_span, None, Type::STRING, l, Origin::None)
+                } else {
+                    self.mismatch(rhs_span, None, Type::STRING, r, Origin::None)
+                }
+            } else {
+                let (bad_span, bad_ty) = if l == Type::STRING {
+                    (rhs_span, r)
+                } else {
+                    (lhs_span, l)
+                };
+                self.mismatch(bad_span, None, Type::STRING, bad_ty, Origin::None)
+            };
+            self.diagnostics.error(d);
+            return;
+        }
+        for (span, ty) in [(lhs_span, lhs), (rhs_span, rhs)] {
+            if !self.table.is_open_var(ty) && !operator.takes().contains(&ty) {
+                poison_pair(self);
+                let base = payload(ty);
+                let d = if ty != base && operator.takes().contains(&base) {
+                    self.mismatch(span, None, base, ty, Origin::None)
+                } else {
+                    self.takes_mismatch(span, operator.takes(), ty)
+                };
+                self.diagnostics.error(d);
+                return;
+            }
+        }
+        if self.unify_use(lhs, rhs, op_span).is_ok() {
+            return;
+        }
+        let l = self.table.default_open(lhs);
+        let r = self.table.default_open(rhs);
+        poison_pair(self);
+        let shown_op = self.source.text(op_span).to_string();
+        let form = if operator.compound() {
+            JoinFormName::Compound(shown_op)
+        } else {
+            JoinFormName::Operator(shown_op)
+        };
+        let d = DiagnosticKind::JoinMismatch {
+            form,
+            head: op_span,
+            groups: vec![
+                (self.open_name(l), vec![lhs_span]),
+                (self.open_name(r), vec![rhs_span]),
+            ],
+            parts: Vec::new(),
+            uses: Vec::new(),
+            integer_literal: None,
+            interfaces: Vec::new(),
+            fix: None,
+        };
+        self.diagnostics.error(d);
+    }
+
     /// Validates deferred arithmetic operators after `write_back_with_locals` and rewrites
     /// `Binary::Add` on settled `string` operands to `Concat`.
     pub(super) fn finish_deferred_ops(

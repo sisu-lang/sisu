@@ -1506,6 +1506,7 @@ pub(super) enum DeferredCheck {
     Bound(BoundObligation),
     MutArg(super::mut_args::DeferredMutArg),
     TiedArg(TiedArgCheck),
+    BinaryOp(super::operator::DeferredBinaryOp),
 }
 
 impl DeferredCheck {
@@ -1515,6 +1516,7 @@ impl DeferredCheck {
         match self {
             Self::MutArg(entry) => Some((entry.arg_span, entry.want, entry.write)),
             Self::TiedArg(entry) => Some((entry.at, entry.want, entry.arg_ty)),
+            Self::BinaryOp(entry) => Some((entry.op_span, entry.lhs_ty, entry.rhs_ty)),
             Self::Bound(_) => None,
         }
     }
@@ -1524,6 +1526,7 @@ impl DeferredCheck {
         match self {
             Self::MutArg(entry) => Some(&mut entry.pending),
             Self::TiedArg(entry) => Some(&mut entry.pending),
+            Self::BinaryOp(entry) => Some(&mut entry.pending),
             Self::Bound(_) => None,
         }
     }
@@ -4851,7 +4854,10 @@ impl Checker<'_> {
                     entry.origin,
                     entry.wrapped,
                 ),
-                Some(DeferredCheck::Bound(_) | DeferredCheck::MutArg(_)) | None => return,
+                Some(
+                    DeferredCheck::Bound(_) | DeferredCheck::MutArg(_) | DeferredCheck::BinaryOp(_),
+                )
+                | None => return,
             };
         let Some(want) = self.normalize_for_deferred(entry_want) else {
             return;
@@ -4892,11 +4898,12 @@ impl Checker<'_> {
         self.diagnostics.error(d);
     }
 
-    /// Dispatches a deferred value check (`MutArg` or `TiedArg`) for `FinalKahn`.
+    /// Dispatches a deferred value check (`MutArg`, `TiedArg`, or `BinaryOp`) for `FinalKahn`.
     pub(super) fn report_deferred_check(&mut self, id: ObligationId) {
         match self.table_state.obligations.get(id.0) {
             Some(DeferredCheck::MutArg(_)) => self.report_mut_arg(id),
             Some(DeferredCheck::TiedArg(_)) => self.report_tied_arg(id),
+            Some(DeferredCheck::BinaryOp(_)) => self.report_binary_op(id),
             Some(DeferredCheck::Bound(_)) | None => {}
         }
     }
