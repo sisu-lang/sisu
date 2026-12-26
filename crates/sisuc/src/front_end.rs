@@ -236,8 +236,9 @@ pub(crate) fn sound_fixes(source: &str, diagnostics: &[Diagnostic]) -> Vec<Diagn
                     let after = syntax(&fix.apply(source));
                     if badness(&after) > before {
                         FixVerdict::Drop
-                    } else if changes_other_syntax_code(&before_counts, own_code, &after)
-                        || leaves_syntax_diagnostic(code, span, fix, &before_syntax, &after)
+                    } else if fix.safe()
+                        && (changes_other_syntax_code(&before_counts, own_code, &after)
+                            || leaves_syntax_diagnostic(code, span, fix, &before_syntax, &after))
                     {
                         FixVerdict::Demote
                     } else {
@@ -380,8 +381,53 @@ fn changes_other_syntax_code(
 
 #[cfg(test)]
 thread_local! {
-    /// How many edits `moved` visits on this thread.
+    /// How many edits `moved` and `EditShifts` visit on this thread.
     static EDIT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Cumulative byte shifts of one `Fix`, sorted by edit end for `O(log m)` queries.
+struct EditShifts {
+    entries: Vec<(usize, usize, usize)>,
+}
+
+impl EditShifts {
+    fn of(fix: &Fix) -> Self {
+        let mut entries: Vec<(usize, usize, usize)> = fix
+            .edits()
+            .iter()
+            .map(|e| {
+                #[cfg(test)]
+                EDIT_VISITS.set(EDIT_VISITS.get() + 1);
+                (
+                    e.span().end(),
+                    e.replacement().len(),
+                    e.span().range().len(),
+                )
+            })
+            .collect();
+        entries.sort_unstable_by_key(|&(end, _, _)| end);
+        let (mut added, mut removed) = (0, 0);
+        for (_, a, r) in &mut entries {
+            added += *a;
+            removed += *r;
+            *a = added;
+            *r = removed;
+        }
+        Self { entries }
+    }
+
+    fn moved(&self, at: usize) -> usize {
+        let idx = self.entries.partition_point(|&(end, _, _)| {
+            #[cfg(test)]
+            EDIT_VISITS.set(EDIT_VISITS.get() + 1);
+            end <= at
+        });
+        let Some(last) = idx.checked_sub(1) else {
+            return at;
+        };
+        let (_, added, removed) = self.entries[last];
+        at + added - removed
+    }
 }
 
 /// Whether `after` still reports `(code, span)` at its moved span, past any other diagnostic in
@@ -393,16 +439,15 @@ fn leaves_syntax_diagnostic(
     before: &Result<Vec<Diagnostic>, Diagnostic>,
     after: &Result<Vec<Diagnostic>, Diagnostic>,
 ) -> bool {
-    let place = (code, moved(fix, span.start()), moved(fix, span.end()));
+    let shifts = EditShifts::of(fix);
+    let place = (code, shifts.moved(span.start()), shifts.moved(span.end()));
     let moved_there = syntax_diagnostics(before)
         .iter()
         .filter(|e| {
-            e.span() != span
-                && (
-                    e.code(),
-                    moved(fix, e.span().start()),
-                    moved(fix, e.span().end()),
-                ) == place
+            e.code() == code
+                && e.span() != span
+                && (shifts.moved(e.span().start()), shifts.moved(e.span().end()))
+                    == (place.1, place.2)
         })
         .count();
     let found = syntax_diagnostics(after)
@@ -1407,6 +1452,56 @@ mod tests {
             count
         };
         assert_eq!(other_code_visits(1), other_code_visits(64));
+    }
+
+    /// Uses unsorted edits with an earlier deletion, two insertions at E0168, and a later edit.
+    #[test]
+    fn sound_fixes_should_handle_unsorted_and_same_offset_multi_edit_fixes() {
+        let src = "fn main() {\n    let x = 1\n    let  mut y = mut x\n}\n";
+        let double_space = src
+            .find("let  mut")
+            .expect("the source should contain two spaces after `let`")
+            + 3;
+        let mut_at = src
+            .find("= mut x")
+            .expect("the source should contain `= mut x`")
+            + 2;
+        let x_end = src
+            .find("mut x")
+            .expect("the source should contain `mut x`")
+            + 5;
+        let base = front_end(src)
+            .1
+            .into_iter()
+            .find(|d| d.code() == Code::MutNotArgument)
+            .expect("the misplaced `mut` should report E0168");
+
+        // Unsorted: later edit, first insertion at E0168, earlier deletion, second insertion at
+        // E0168.
+        let stays = base.clone().with_safe_fix_for_test(&[
+            (Span::new(x_end, x_end), " "),
+            (Span::new(mut_at, mut_at), " "),
+            (Span::new(double_space, double_space + 1), ""),
+            (Span::new(mut_at, mut_at), " "),
+        ]);
+        let shown = sound_fixes(src, std::slice::from_ref(&stays));
+        assert_eq!(
+            fix_edits(&shown[0]).map(|(safe, _)| safe),
+            Some(false),
+            "shifted multi-edit fix that leaves E0168 should demote"
+        );
+
+        // Removes `mut ` and adds a trailing space after `x`.
+        let removes = base.with_safe_fix_for_test(&[
+            (Span::new(x_end, x_end), " "),
+            (Span::new(mut_at, mut_at + 4), ""),
+        ]);
+        let shown = sound_fixes(src, std::slice::from_ref(&removes));
+        assert_eq!(
+            fix_edits(&shown[0]).map(|(safe, _)| safe),
+            Some(true),
+            "multi-edit fix that removes E0168 should stay safe"
+        );
     }
 
     #[test]
