@@ -6453,6 +6453,10 @@ impl Checker<'_> {
                 self.report_tied_arg(id);
                 return;
             }
+            super::generic::DeferredCheck::BinaryOp(_) => {
+                self.report_binary_op(id);
+                return;
+            }
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return;
@@ -6493,7 +6497,8 @@ impl Checker<'_> {
             let obligation = match entry {
                 super::generic::DeferredCheck::Bound(obligation) => obligation,
                 super::generic::DeferredCheck::MutArg(_)
-                | super::generic::DeferredCheck::TiedArg(_) => {
+                | super::generic::DeferredCheck::TiedArg(_)
+                | super::generic::DeferredCheck::BinaryOp(_) => {
                     if let Some((_, want, arg_ty)) = entry.deferred_pair() {
                         self.table.poison_non_local(want);
                         self.table.poison_non_local(arg_ty);
@@ -6652,7 +6657,8 @@ impl Checker<'_> {
         let obligation = match entry {
             super::generic::DeferredCheck::Bound(obligation) => obligation,
             super::generic::DeferredCheck::MutArg(_)
-            | super::generic::DeferredCheck::TiedArg(_) => return false,
+            | super::generic::DeferredCheck::TiedArg(_)
+            | super::generic::DeferredCheck::BinaryOp(_) => return false,
         };
         if obligation.call.is_some_and(|call| self.table.settled(call)) {
             return false;

@@ -20957,6 +20957,129 @@ fn main() {{\n\
             main_src("    let n = 5\n    let r = -Some(get(Clash(v: n)))\n    print(r)"),
             vec![(Code::Mismatch, (base + 2, 14))],
         ),
+        (
+            "two_stage_nested_assoc_rewatches_second_local",
+            "interface Inner<V> { type Out; fn out(self, _v: V) -> Self.Out }\n\
+struct Fixed {}\n\
+extend Fixed: Inner<i64> { type Out = string; fn out(self, _v: i64) -> string { \"no\" } }\n\
+extend Fixed: Inner<u8> { type Out = string; fn out(self, _v: u8) -> string { \"no\" } }\n\
+struct M {}\n\
+extend M: Inner<i64> { type Out = string; fn out(self, _v: i64) -> string { \"no\" } }\n\
+extend M: Inner<u8> { type Out = i64; fn out(self, _v: u8) -> i64 { 42 } }\n\
+interface Outer { type Mid; fn mid(self) -> Self.Mid }\n\
+struct Two<U> { u: U }\n\
+extend Two<i64>: Outer { type Mid = Fixed; fn mid(self) -> Fixed { Fixed() } }\n\
+extend Two<u8>: Outer { type Mid = M; fn mid(self) -> M { M() } }\n\
+fn step1<T: Outer>(t: T) -> T.Mid { t.mid() }\n\
+fn step2<X: Inner<V>, V>(x: X, v: V) -> X.Out { x.out(v) }\n\
+fn main() {\n\
+    let n = 5\n\
+    let m = 6\n\
+    let r = step2(step1(Two(u: n)), m) - 1\n\
+    let x: u8 = n\n\
+    let y: u8 = m\n\
+    print(r)\n\
+    print(x)\n\
+    print(y)\n\
+}\n"
+            .to_string(),
+            vec![],
+        ),
+        (
+            "two_stage_nested_assoc_quiet_after_reported_open_second_local",
+            "interface Inner<V> { type Out; fn out(self, _v: V) -> Self.Out }\n\
+struct M {}\n\
+extend M: Inner<i64?> { type Out = i64; fn out(self, _v: i64?) -> i64 { 42 } }\n\
+interface Outer { type Mid; fn mid(self) -> Self.Mid }\n\
+struct Two<U> { u: U }\n\
+extend Two<i64>: Outer { type Mid = M; fn mid(self) -> M { M() } }\n\
+extend Two<u8>: Outer { type Mid = M; fn mid(self) -> M { M() } }\n\
+fn step1<T: Outer>(t: T) -> T.Mid { t.mid() }\n\
+fn step2<X: Inner<V>, V>(x: X, v: V) -> X.Out { x.out(v) }\n\
+fn main() {\n\
+    let n = 5\n\
+    let m = None\n\
+    let _ = m?.foo()\n\
+    let r = step2(step1(Two(u: n)), m) - 1\n\
+    let x: u8 = n\n\
+    print(r)\n\
+    print(x)\n\
+}\n"
+            .to_string(),
+            vec![(Code::CannotInfer, (13, 9))],
+        ),
+        (
+            "partner_conflict_keeps_deferred_binary_op_quiet",
+            main_src(
+                "    let n = 5\n    let mut a = []\n    for x in a {\n        let _ = get(Clash(v: n)) - x\n    }\n    a.push(1)\n    a.push(\"hi\")\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 7, 12))],
+        ),
+        (
+            "compound_add_string_on_settled_bool_place",
+            "interface Source { type Item; fn get(self) -> Self.Item }\n\
+struct BoolBox<T> { v: T }\n\
+extend BoolBox<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }\n\
+extend BoolBox<u8>: Source { type Item = bool; fn get(self) -> bool { true } }\n\
+fn get<S: Source>(s: S) -> S.Item { s.get() }\n\
+fn main() {\n\
+    let n = 5\n\
+    let mut r = get(BoolBox(v: n))\n\
+    r += \"!\"\n\
+    let x: u8 = n\n\
+    print(r)\n\
+    print(x)\n\
+}\n"
+            .to_string(),
+            vec![(Code::Mismatch, (9, 1))],
+        ),
+        (
+            "compound_add_string_on_settled_optional_string_place",
+            "interface Source { type Item; fn get(self) -> Self.Item }\n\
+struct OptStr<T> { v: T }\n\
+extend OptStr<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }\n\
+extend OptStr<u8>: Source { type Item = string?; fn get(self) -> string? { Some(\"hi\") } }\n\
+fn get<S: Source>(s: S) -> S.Item { s.get() }\n\
+fn main() {\n\
+    let n = 5\n\
+    let mut r = get(OptStr(v: n))\n\
+    r += \"!\"\n\
+    let x: u8 = n\n\
+    let _ = r\n\
+    print(x)\n\
+}\n"
+            .to_string(),
+            vec![(Code::Mismatch, (9, 1))],
+        ),
+        (
+            "compound_add_int_on_defaulted_string_place",
+            main_src("    let n = 5\n    let mut r = get(Clash(v: n))\n    r += 1\n    print(r)"),
+            vec![(Code::Mismatch, (base + 3, 10))],
+        ),
+        (
+            "open_generic_call_partner_on_rhs",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) - mk()\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "non_deferrable_open_optional_partner_on_rhs",
+            main_src(
+                "    let n = 5\n    let o = Some(n)\n    let _a = get(Clash(v: n)) - o\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![
+                (Code::Mismatch, (base + 3, 14)),
+                (Code::Mismatch, (base + 3, 33)),
+            ],
+        ),
+        (
+            "non_deferrable_open_optional_partner_on_lhs",
+            main_src(
+                "    let n = 5\n    let o = Some(n)\n    let _b = o - get(Clash(v: n))\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 3, 14))],
+        ),
     ];
     for (row, src, expected) in rows {
         codes_row(row, &src, &expected);

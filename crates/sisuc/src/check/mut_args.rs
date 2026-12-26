@@ -778,7 +778,8 @@ impl Checker<'_> {
                 ),
                 Some(
                     super::generic::DeferredCheck::Bound(_)
-                    | super::generic::DeferredCheck::TiedArg(_),
+                    | super::generic::DeferredCheck::TiedArg(_)
+                    | super::generic::DeferredCheck::BinaryOp(_),
                 )
                 | None => return,
             };
@@ -838,7 +839,8 @@ impl Checker<'_> {
                 ),
                 Some(
                     super::generic::DeferredCheck::Bound(_)
-                    | super::generic::DeferredCheck::TiedArg(_),
+                    | super::generic::DeferredCheck::TiedArg(_)
+                    | super::generic::DeferredCheck::BinaryOp(_),
                 )
                 | None => return,
             };
