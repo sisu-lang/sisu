@@ -422,14 +422,18 @@ machine cannot back. An allocation can still fail at once with 134, when the
 kernel refuses a request far beyond RAM plus swap
 ([ADR 0031](adr/0031-compiled-programs-allocate-with-mimalloc.md)).
 
-`codegen/layout.rs` holds how a value sits in memory: the LLVM type of each
-Sisu type, the layouts of an object, an array block and a string block, the
-count word (`load_count`, `store_count`, `init_count`), the optional accessors
-(`empty`, `has_value`, `optional`, `optional_value`), the niche of an optional
-(`niche`): the spare payload value that holds its `None`, the three words of an
-array or string value (`value_block`, `value_data`, `value_len`, `make_value`,
-`load_words`), the size of every heap block (`heap_size`), and the TBAA tags with
-the tagged loads and stores that use them.
+`codegen/layout.rs` holds how a value sits in memory. It defines the LLVM type
+of each Sisu type, and the layouts of objects, array blocks and string blocks.
+It owns the count word (`load_count`, `load_string_count`, `store_count`,
+`init_count`), the optional accessors (`empty`, `has_value`, `optional`,
+`optional_value`), and the niche (`niche`) that holds `None`. It also holds the
+three words of an array or string value (`value_block`, `value_data`,
+`value_len`, `make_value`, `load_words`, `load_live_words`). Finally, it holds
+each heap block's size (`heap_size`) and the TBAA tags with their tagged loads
+and stores. Without `--rc-checks`, count loads carry `!range` and `!noundef`
+(`[1, 2^63)`, or wrapping to include `i64::MIN` for strings). Proven-live loads
+of non-optional class, array and string pointers carry `!nonnull` and
+`!noundef`.
 
 Objects live on the heap, with a reference count in front of their fields
 ([ADR 0005](adr/0005-reference-counting.md)). Codegen lays the fields out
@@ -535,7 +539,8 @@ writing an element changes none of them. A length load also carries `!range`
 and `!noundef`, so LLVM knows that a length is never negative; `xs.len()` reads
 the length word of the value, with no load. `alloc_array` and
 `array_push` are the only writers of a length. `array_push` stores `len + 1` only
-after it checks that this many elements fit.
+after it checks that this many elements fit. Equality on `[u8]`, `[i64]`,
+`[char]` and `[bool]` arrays compares their bytes with `memcmp`.
 
 A string is one counted block with a header of three `i64`s: the count, the
 length and the capacity, then the UTF-8 bytes. A string value is three words
