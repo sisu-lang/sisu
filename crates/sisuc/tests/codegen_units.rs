@@ -1227,3 +1227,80 @@ fn inline_chain_across_units_should_not_export_links() {
         "at least one `@inline` link should be copied across units:\n{ir}"
     );
 }
+
+/// GIVEN a pinned `@inline` method `S.m` used through `any I` in `main` and called directly from
+/// a second function across `--codegen-units 4`
+/// WHEN the program is built and `--emit ir-raw` is inspected
+/// THEN the program builds and prints the expected output
+/// AND no unit contains `internal hidden`
+/// AND the calling unit defines an `internal` copy of `S.m` without `hidden`
+#[test]
+fn pinned_inline_copy_should_not_be_internal_hidden() {
+    let src = "\
+interface I {
+    fn m(self) -> i64
+}
+
+struct S: I {
+    x: i64
+
+    @inline
+    fn m(self) -> i64 {
+        let mut acc = self.x
+        acc += 1
+        acc += 2
+        acc += 3
+        acc += 4
+        acc += 5
+        acc
+    }
+}
+
+fn via_any(v: any I) -> i64 {
+    v.m()
+}
+
+fn direct(s: S) -> i64 {
+    print(0)
+    print(1)
+    print(2)
+    print(3)
+    print(4)
+    print(5)
+    print(6)
+    print(7)
+    print(8)
+    print(9)
+    s.m() + s.m()
+}
+
+fn main() {
+    let s = S(x: 10)
+    print(via_any(s))
+    print(direct(s))
+}
+";
+    let dir = fixture(
+        "pinned_inline_copy_should_not_be_internal_hidden",
+        &[("case.sisu", src)],
+    );
+    let raw = emit(&dir, "case", &["--emit", "ir-raw", "--codegen-units", "4"]);
+    assert!(
+        !raw.contains("internal hidden"),
+        "raw IR must not contain `internal hidden`:\n{raw}"
+    );
+    let all = units(&raw);
+    let caller_unit = home(&all, "direct");
+    assert!(
+        defines_internal(all[caller_unit], "S.m"),
+        "the calling unit should define an `internal` copy of `S.m` without `hidden`:\n{}",
+        all[caller_unit]
+    );
+    let (exe, _) = build(&dir, "case", "split", &["--codegen-units", "4"]);
+    let out = run(&exe);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "25\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n50\n"
+    );
+}
