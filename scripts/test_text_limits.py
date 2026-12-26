@@ -73,6 +73,11 @@ class SentenceTests(unittest.TestCase):
         self.assertEqual(len(got), 1, got)
         self.assertIn(":1: a sentence has 27 words", got[0])
 
+        # Editing only the middle line of a 3-line span still marks the sentence touched.
+        got = found("a.md", three_line, changed={2})
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(":1: a sentence has 27 words", got[0])
+
         # Trailing `.` after a wrapped span ends the sentence instead of merging two sentences.
         split_by_span = f"{head} `Stdout\n  SHA-256:`. {tail}.\n"
         self.assertEqual(found("a.md", split_by_span), [])
@@ -119,7 +124,7 @@ class SentenceTests(unittest.TestCase):
     def test_wrapped_code_span_should_stay_masked_in_banned_phrases(self) -> None:
         doc = (
             "Check `leverage\nand utilise` here.\n"
-            "Check ``Blast\nRadius `leverage` `` here.\n"
+            "Check ``leverage\nutilise `foo` `` here.\n"
             "## Keep `leverage` out\n"
             "| `Blast Radius` | ok |\n"
         )

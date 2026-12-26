@@ -330,6 +330,36 @@ def join_with_line_numbers(lines: list[tuple[int, str]]) -> tuple[str, list[int]
     return "".join(parts), line_nos
 
 
+def index_backtick_runs(text: str) -> dict[int, list[int]]:
+    """Return start indices of exact backtick runs in `text`, grouped by run length."""
+    runs: dict[int, list[int]] = {}
+    i, end = 0, len(text)
+    while i < end:
+        if text[i] != "`":
+            i += 1
+            continue
+        j = i
+        while j < end and text[j] == "`":
+            j += 1
+        runs.setdefault(j - i, []).append(i)
+        i = j
+    return runs
+
+
+def next_closing_tick(
+    runs: dict[int, list[int]], cursors: dict[int, int], ticks: int, after: int
+) -> int | None:
+    """Return the first run of `ticks` backticks at or after `after`, advancing `cursors`."""
+    positions = runs.get(ticks)
+    if not positions:
+        return None
+    pos = cursors.get(ticks, 0)
+    while pos < len(positions) and positions[pos] < after:
+        pos += 1
+    cursors[ticks] = pos
+    return positions[pos] if pos < len(positions) else None
+
+
 def mask_code_spans(
     lines: list[tuple[int, str]],
     *,
@@ -343,6 +373,8 @@ def mask_code_spans(
     """
     joined, line_nos = join_with_line_numbers(lines)
     active = changed or set()
+    runs = index_backtick_runs(joined)
+    cursors: dict[int, int] = {}
     out: list[str] = []
     out_lines: list[int] = []
     out_touched: list[bool] = []
@@ -365,7 +397,7 @@ def mask_code_spans(
         j = i
         while j < end and joined[j] == "`":
             j += 1
-        close = find_closing_ticks(joined, j, j - i)
+        close = next_closing_tick(runs, cursors, j - i, j)
         if close is None:
             emit(i, j)
             i = j

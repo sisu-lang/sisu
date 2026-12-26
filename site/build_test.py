@@ -329,12 +329,14 @@ def ref_html(
 HAND_KEPT_COMMIT = re.compile(r"\bat commit ([0-9a-f]{7,40})\b")
 
 
-def check_hand_kept_commits(pages: list[Path], repo: Path) -> list[str]:
-    """Return problems for each `at commit <sha>` that is not an ancestor of HEAD."""
+def check_hand_kept_commits(pages: list[Path], repo: Path) -> tuple[int, list[str]]:
+    """Return `(checked_count, problems)` for `at commit <sha>` ancestors of HEAD."""
+    checked = 0
     found: list[str] = []
     for page in pages:
         text = page.read_text(encoding="utf-8")
         for match in HAND_KEPT_COMMIT.finditer(text):
+            checked += 1
             sha = match.group(1)
             result = subprocess.run(
                 ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, "HEAD"],
@@ -343,7 +345,7 @@ def check_hand_kept_commits(pages: list[Path], repo: Path) -> list[str]:
             )
             if result.returncode != 0:
                 found.append(f"{page.name}: commit {sha} is not an ancestor of HEAD")
-    return found
+    return checked, found
 
 
 def companion_blocks(markdown: str) -> int:
@@ -573,11 +575,14 @@ class Build(unittest.TestCase):
     def test_hand_kept_page_commits_should_be_ancestors_of_head(self) -> None:
         pages = sorted((build.SITE / "src").glob("*.html"))
         self.assertTrue(pages)
-        self.assertEqual(check_hand_kept_commits(pages, build.ROOT), [])
+        checked, found = check_hand_kept_commits(pages, build.ROOT)
+        self.assertGreaterEqual(checked, 6)
+        self.assertEqual(found, [])
 
     def test_hand_kept_commit_check_should_reject_unreachable_sha(self) -> None:
         page = temp_file(self, "<p>Checked at commit deadbeef.</p>\n")
-        found = check_hand_kept_commits([page], build.ROOT)
+        checked, found = check_hand_kept_commits([page], build.ROOT)
+        self.assertEqual(checked, 1)
         self.assertEqual(len(found), 1, found)
         self.assertIn("deadbeef", found[0])
 
