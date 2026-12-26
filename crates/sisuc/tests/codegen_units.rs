@@ -1156,3 +1156,64 @@ fn main() {
         assert_eq!(String::from_utf8_lossy(&out.stdout), "485\n", "{tag}");
     }
 }
+
+/// GIVEN an `@inline` chain whose links are split across two codegen units
+/// WHEN the program is built with `--emit ir --codegen-units 2` at `-O0`
+/// THEN no non-pinned `@inline` link is exported as `hidden`, each cross-unit copy is `internal`,
+/// AND after the pipeline neither unit keeps a definition of any `@inline` link
+#[test]
+fn inline_chain_across_units_should_not_export_links() {
+    let mut src = String::new();
+    let mut last = "x".to_string();
+    for i in 1..=6 {
+        let _ = writeln!(
+            src,
+            "@inline\nfn f{i}(x: i64) -> i64 {{\n    let mut a = {last}\n    a += {i}\n    a += {i}\n    a\n}}"
+        );
+        last = format!("f{i}(x)");
+    }
+    src.push_str("\nfn main() {\n");
+    for _ in 0..25 {
+        src.push_str("    print(0)\n");
+    }
+    src.push_str("    print(f6(1) + f6(2) + f5(3) + f4(4) + f3(5) + f2(6) + f1(7))\n}\n");
+    let dir = fixture(
+        "inline_chain_across_units_should_not_export_links",
+        &[("case.sisu", &src)],
+    );
+    let ir = emit(&dir, "case", &["--emit", "ir", "--codegen-units", "2"]);
+    let all = units(&ir);
+    assert_eq!(all.len(), 2, "{ir}");
+    let before: Vec<&str> = all.iter().copied().map(before_pipeline).collect();
+    let after: Vec<&str> = all.iter().copied().map(after_pipeline).collect();
+    let names = ["f1", "f2", "f3", "f4", "f5", "f6"];
+    let mut saw_cross_unit_copy = false;
+    for name in names {
+        let mut defined_in = 0;
+        for unit in &before {
+            if let Some(text) = support::function_text(unit, name) {
+                defined_in += 1;
+                let header = text.lines().next().expect("a function has a header line");
+                assert!(
+                    header.contains("internal")
+                        && !header.contains("hidden")
+                        && !header.contains("available_externally"),
+                    "`{name}` should be defined `internal`, not exported or `available_externally`:\n{header}"
+                );
+            }
+        }
+        if defined_in == 2 {
+            saw_cross_unit_copy = true;
+        }
+        for (idx, unit) in after.iter().enumerate() {
+            assert!(
+                support::function_text(unit, name).is_none(),
+                "unit {idx} should inline and delete `{name}` at -O0:\n{unit}"
+            );
+        }
+    }
+    assert!(
+        saw_cross_unit_copy,
+        "at least one `@inline` link should be copied across units:\n{ir}"
+    );
+}
