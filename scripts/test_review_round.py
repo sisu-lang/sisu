@@ -247,6 +247,18 @@ class ReviewRound(unittest.TestCase):
         (self.run_dir / "focus.md").write_text("The diff grows `generate::Gen`.\n")
         result = self.script("prepare", "main~1..main")
         self.assertEqual(result.returncode, 0, result.stderr)
+        # A row starting with one struct name and counting fields of another picks the counted one.
+        multi = "| `Checker` stores slices of `Foo` in {} fields of `Body`. | `check::Checker`; `check::Body` | M9 |\n"
+        (self.repo / "docs/register.md").write_text(multi.format(12))
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "reg3")
+        (self.repo / "docs/register.md").write_text(multi.format(13))
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "reg4")
+        (self.run_dir / "focus.md").write_text("The diff touches `check::Checker`.\n")
+        result = self.script("prepare", "main~1..main")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("`check::Body` row of docs/register.md from 12 to 13", result.stderr)
 
     def test_a_spec_axis_prepare_should_skip_build_and_not_pollute_later_rounds(self) -> None:
         self.commit_file("crates/sisuc/src/a.rs", "fn a() {}\n")

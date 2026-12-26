@@ -92,8 +92,9 @@ FIELD_ROW = re.compile(
 )
 # Backticked Rust module or type paths inside a register Where cell.
 WHERE_PATH = re.compile(r"`([A-Za-z_]\w*(?:::[A-Za-z_]\w*)+)`")
-# A struct name mentioned in a field-count row, such as "of `Gen`" or "`Body` holds".
-ROW_STRUCT = re.compile(r"(?:\bof\s+`([A-Z]\w*)`|^\s*`([A-Z]\w*)`)")
+# Struct names in a field-count row: prefer "in N [kind] fields of `Name`" over a leading name.
+ROW_FIELDS_OF = re.compile(r"\bin\s+\d+(?:\s+`?\w+`?)?\s+fields\s+of\s+`([A-Z]\w*)`")
+ROW_LEADING_STRUCT = re.compile(r"^\s*`([A-Z]\w*)`")
 # The Markdown files of a run directory that are not reports, by the stem of their name.
 NOT_REPORTS = {
     "brief",
@@ -247,8 +248,9 @@ def _row_label_and_names(problem: str, where: str) -> tuple[str, tuple[str, ...]
     paths = WHERE_PATH.findall(where)
     if paths:
         owner = paths[-1]
-        if match := ROW_STRUCT.search(problem):
-            struct_name = match.group(1) or match.group(2)
+        match = ROW_FIELDS_OF.search(problem) or ROW_LEADING_STRUCT.search(problem)
+        if match:
+            struct_name = match.group(1)
             for path in paths:
                 if path.rsplit("::", 1)[-1] == struct_name:
                     owner = path

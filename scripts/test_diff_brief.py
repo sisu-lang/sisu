@@ -625,12 +625,18 @@ class Brief(Repo):
     def test_a_diff_brief_should_surface_only_comment_and_docstring_shortcuts(self) -> None:
         self.commit_file(
             "crates/sisuc/src/sc.rs",
-            "// shortcut: old limit, upgrade on M10\n// shortcut: kept limit, upgrade on M11\n"
+            "//! shortcut: module doc limit, upgrade on M10\n"
+            "// shortcut: old limit, upgrade on M10\n"
+            "// shortcut: kept limit, upgrade on M11\n"
+            "/// shortcut: item doc limit, upgrade on M11\n"
             'const LIT: &str = "shortcut: ignored string";\nfn a() {}\n',
         )
         self.commit_file(
             "crates/sisuc/src/sc.rs",
-            "// shortcut: new limit, upgrade on M12\n// shortcut: kept limit, upgrade on M11\n"
+            "//! shortcut: module doc limit, upgrade on M12\n"
+            "// shortcut: new limit, upgrade on M12\n"
+            "// shortcut: kept limit, upgrade on M11\n"
+            "/// shortcut: item doc limit, upgrade on M12\n"
             'const LIT: &str = "shortcut: updated ignored string";\nfn a() {}\n',
         )
         self.commit_file(
@@ -641,13 +647,15 @@ class Brief(Repo):
         self.commit_file("install.sh", "# shortcut: shell limit, upgrade later\necho ok\n")
         focus = self.brief("HEAD~3..HEAD").split("# Focus", 1)[1]
         self.assertIn("Changed `shortcut:` comments", focus)
-        self.assertIn("+ crates/sisuc/src/sc.rs:1: // shortcut: new limit", focus)
-        self.assertIn("- crates/sisuc/src/sc.rs:1: // shortcut: old limit", focus)
+        self.assertIn("+ crates/sisuc/src/sc.rs:1: //! shortcut: module doc limit", focus)
+        self.assertIn("+ crates/sisuc/src/sc.rs:2: // shortcut: new limit", focus)
+        self.assertIn("- crates/sisuc/src/sc.rs:2: // shortcut: old limit", focus)
+        self.assertIn("+ crates/sisuc/src/sc.rs:4: /// shortcut: item doc limit", focus)
         self.assertIn("+ scripts/sc.py:3: shortcut: python docstring limit", focus)
         self.assertIn("+ install.sh:1: # shortcut: shell limit", focus)
         self.assertNotIn("ignored", focus)
         self.assertIn("Existing `shortcut:` comments in changed files", focus)
-        self.assertIn("- crates/sisuc/src/sc.rs:2: // shortcut: kept limit", focus)
+        self.assertIn("- crates/sisuc/src/sc.rs:3: // shortcut: kept limit", focus)
         existing_section = focus.split("Existing `shortcut:` comments", 1)[1]
         self.assertNotIn("new limit", existing_section)
 
@@ -659,7 +667,8 @@ class Brief(Repo):
             'fn f(x: i32, xs: Vec<i32>) {\n    // _ => ignored\n    let s = "_ => ignored";\n'
             "    let _ = xs.iter().map(|_| 1).count();\n    let g = |_, y: i32| y;\n"
             "    match x { foo_bar => 1, _ => 2 }\n"
-            "    match x { _ if x == 0 => 1, _ => 2 }\n"
+            "    match x { _ if x == 0 => 1, 0 => 2 }\n"
+            "    match x { _if => 1 }\n"
             "}\n",
         )
         self.commit_file(
@@ -674,6 +683,7 @@ class Brief(Repo):
         self.assertIn("Added wildcard match arms in compiler source", focus)
         self.assertIn("crates/sisuc/src/check/w.rs:6:", focus)
         self.assertIn("crates/sisuc/src/check/w.rs:7:", focus)
+        self.assertNotIn("_if =>", focus)
         self.assertNotIn("ignored", focus)
         self.assertNotIn("|_|", focus)
         self.assertNotIn("|_, y", focus)
@@ -686,15 +696,15 @@ class Brief(Repo):
             '        let s = "_ => ignored";\n'
             "        let _ = xs.iter().map(|_| 1).count();\n        let g = |_, y: i32| y;\n"
             "        match x { foo_bar => 1, _ => 2 }\n"
-            "        match x { _ if x == 0 => 1, _ => 2 }\n"
+            "        match x { _ if x == 0 => 1, 0 => 2 }\n"
+            "        match x { _if => 1 }\n"
             "    }\n}\n",
         )
         self.assertNotIn("Added wildcard match arms", self.brief("HEAD~1..HEAD"))
         # Removing one `_ => 2` must not hide two added `_ => 2` lines.
-        # A `-- ` body line inside a hunk must not hijack the diff header.
         self.commit_file(
             "crates/sisuc/src/check/w2.rs",
-            "fn a(x: i32) {\n    // -- fake header\n    match x { _ => 2 }\n}\n"
+            "fn a(x: i32) {\n    match x { _ => 2 }\n}\n"
             "fn mid() -> i32 { 1 }\n"
             "fn b(x: i32) -> i32 { x }\n"
             "fn c(x: i32) -> i32 { x }\n",
@@ -708,6 +718,24 @@ class Brief(Repo):
         )
         focus2 = self.brief("HEAD~1..HEAD").split("# Focus", 1)[1]
         self.assertIn("crates/sisuc/src/check/w2.rs:9: match x { _ => 2 }", focus2)
+
+    def test_iter_diff_hunks_should_ignore_header_like_lines_inside_hunk_bodies(self) -> None:
+        raw_diff = (
+            "diff --git a/real.rs b/real.rs\n"
+            "--- a/real.rs\n"
+            "+++ b/real.rs\n"
+            "@@ -1,2 +1,2 @@\n"
+            "--- a/fake.rs\n"
+            "+++ b/fake.rs\n"
+            "@@ -10,1 +10,1 @@\n"
+            "-old\n"
+            "+new\n"
+        )
+        hunks = diff_brief._iter_diff_hunks(raw_diff)
+        self.assertEqual(len(hunks), 2)
+        self.assertEqual(hunks[0][0], ("real.rs", 1, 2, "real.rs", 1, 2))
+        self.assertEqual(hunks[0][1], [("-", 1, "-- a/fake.rs"), ("+", 1, "++ b/fake.rs")])
+        self.assertEqual(hunks[1][0], ("real.rs", 10, 1, "real.rs", 10, 1))
 
     def test_a_diff_brief_should_surface_touched_state_structs(self) -> None:
         self.commit_file(

@@ -72,7 +72,7 @@ KINDS = ("spec", "plan", "diff")
 AXES = ("all", "spec")
 type RiskMode = Literal["all", "unsafe", "soundness"]
 SIGNAL_LIMIT = 15
-WILDCARD_ARM = re.compile(r"\b_\s*(?:if\b[^;]*?)?=>")
+WILDCARD_ARM = re.compile(r"\b_\b\s*(?:if\b[^;]*?)?=>")
 STRUCT_DEF = re.compile(r"\bstruct\s+(Checker|Body|Codegen|Gen)\b")
 TARGET_DATE = re.compile(
     r"(?:\*\*)?(?:Date|Decided|Approved)(?::\*\*|\*\*:|:)\s*(?:\*\*)?(\d{4}-\d{2}-\d{2})",
