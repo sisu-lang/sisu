@@ -68,6 +68,7 @@ fn main() {
 - A struct is declared at the top level. Its name follows the rules of a function name ([Functions](functions.md#declarations)).
 - A struct can have type parameters after its name, such as `struct Pair<T>`. It can list the interfaces that it conforms to after a `:`, and a type parameter can have a bound ([Generics](generics.md)). These work as they do for an [enum](enums.md#declarations).
 - A struct is not a pattern. `match`, `if let` and `while let` do not take a struct apart. [E0124](../diagnostics/E0124.md) [E0051](../diagnostics/E0051.md)
+- A struct can carry [`@deprecated`](attributes.md#deprecated) above its declaration. Its methods can carry `@inline`, `@noinline` or `@deprecated`. Its fields take no attribute.
 
 ## Constructors
 

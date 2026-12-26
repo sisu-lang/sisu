@@ -161,6 +161,12 @@ A comment in a test, `r[verify <id>@<hash>]`. It names the reference rule that t
 test proves. It also holds the hash of the rule's text when the test was last read.
 _Avoid_: marker (alone; the diagnostic markers of the examples have that name)
 
+**Attribute**:
+A marker on a declaration, `@name` or `@name(label: value)` on its own
+line above it. It changes how the program is built, checked or
+reported, never what it computes. Only the compiler defines attributes.
+_Avoid_: annotation, decorator, pragma; for LLVM's, say "LLVM attribute"
+
 ## Arrays
 
 **Array**:
@@ -487,7 +493,7 @@ interpolation. `Eq` is for `==` and `!=`. `Ord` is for `<`, `<=`, `>` and `>=`.
 side of `|` and for `main`. `Convert` is for `?`.
 
 **Requirement**:
-A method signature or associated type an interface declares, which each
+A method signature (a method requirement) or associated type an interface declares, which each
 conforming type meets: a method with the same signature, or a choice such as
 `type Item = i64`. The word appears in diagnostics as the missing parts of a
 conformance (E0152).

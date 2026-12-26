@@ -1540,6 +1540,79 @@ fn main_allocas(module: &Module<'_>) -> (usize, bool) {
     (allocas, is_optnone(main))
 }
 
+/// A `main` with `n` chained `@inline` functions, each with a `let mut` and a `while` loop
+/// around its one call of the previous function.
+fn inline_chain_program(n: usize) -> String {
+    let mut src = String::from("@inline\nfn h0(x: i64) -> i64 { x + 1 }\n");
+    for k in 1..=n {
+        let prev = k - 1;
+        writeln!(
+            src,
+            "@inline\nfn h{k}(x: i64) -> i64 {{\n    let mut acc = x\n    let mut i = 0\n    while i < 1 {{\n        acc += h{prev}(acc)\n        i += 1\n    }}\n    acc\n}}"
+        )
+        .expect("writing to a `String` should not fail");
+    }
+    writeln!(src, "fn main() {{\n    print(h{n}(0))\n}}")
+        .expect("writing to a `String` should not fail");
+    src
+}
+
+/// Each `hk` is well under `MEM2REG_LIMIT`, but inlining the whole chain into `sisu.main` pushes
+/// it past the limit. The second `-O0` size check must mark `sisu.main` `optnone` after
+/// `always-inline` and before `mem2reg`.
+#[test]
+fn inline_chain_over_the_limit_should_skip_mem2reg_at_o0() {
+    let context = Context::create();
+    let module = optimized_at(&context, &inline_chain_program(300), OptLevel::O0);
+    module.verify().expect("the module should verify");
+    let main = module
+        .get_function("sisu.main")
+        .expect("the module should define `sisu.main`");
+    assert!(is_optnone(main), "`sisu.main` should be `optnone`");
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.main(");
+    assert!(
+        !body
+            .lines()
+            .any(|line| line.contains("call ") && line.contains("@sisu.h")),
+        "`sisu.main` should hold no call of an `h` function:\n{body}"
+    );
+}
+
+/// A function over `MEM2REG_LIMIT` marked `@inline` keeps `optnone` and loses `alwaysinline` at
+/// `-O0`, so its call stays and the module verifies.
+#[test]
+fn large_inline_function_should_lose_alwaysinline_at_o0() {
+    let n = 2000;
+    let mut src = String::from("@inline\nfn big() -> i64 {\n");
+    for i in 0..n {
+        writeln!(src, "    let mut _x{i} = {i}").expect("writing to a `String` should not fail");
+    }
+    for i in 0..n {
+        writeln!(src, "    _x{i} += 1").expect("writing to a `String` should not fail");
+    }
+    src.push_str("    _x0\n}\nfn main() {\n    print(big())\n}\n");
+    let context = Context::create();
+    let module = optimized_at(&context, &src, OptLevel::O0);
+    module.verify().expect("the module should verify");
+    let alwaysinline = Attribute::get_named_enum_kind_id("alwaysinline");
+    let big = module
+        .get_function("sisu.big")
+        .expect("the module should define `sisu.big`");
+    assert!(is_optnone(big), "`sisu.big` should be `optnone`");
+    assert!(
+        big.get_enum_attribute(AttributeLoc::Function, alwaysinline)
+            .is_none(),
+        "`sisu.big` should lose `alwaysinline`"
+    );
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.main(");
+    assert!(
+        body.contains("@sisu.big("),
+        "`sisu.main` should keep the call to `sisu.big`:\n{body}"
+    );
+}
+
 /// The `main` of 2000 mutable locals has 4000 allocas and more than 4000 blocks. `mem2reg` would
 /// take time that grows with the allocas times the blocks, so at `-O0` the function is `optnone`.
 #[test]
@@ -2150,7 +2223,7 @@ fn niche_should_run_out_past_its_storage() {
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let machine = target_machine(OptLevel::O0).expect("the host is a target");
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, &src);
+    let analyses = Analyses::new(&program, &mir, &src);
     let unit = Unit::whole(mir.functions.len());
     let mut codegen = Codegen::new(
         &context,
@@ -3810,7 +3883,7 @@ fn binary_should_take_and_and_or_as_the_eager_operations_of_two_computed_bools()
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let machine = target_machine(OptLevel::O0).expect("the host is a target");
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, src);
+    let analyses = Analyses::new(&program, &mir, src);
     let unit = Unit::whole(mir.functions.len());
     let codegen = Codegen::new(
         &context,
@@ -5990,7 +6063,7 @@ fn with_codegen(src: &str, check: impl FnOnce(&Codegen<'_, '_>)) {
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let machine = target_machine(OptLevel::O0).expect("the host is a target");
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, src);
+    let analyses = Analyses::new(&program, &mir, src);
     let unit = Unit::whole(mir.functions.len());
     let codegen = Codegen::new(
         &context,
@@ -6809,7 +6882,7 @@ fn convention_should_give_one_type_per_part() {
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let machine = target_machine(OptLevel::O0).expect("the host is a target");
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, src);
+    let analyses = Analyses::new(&program, &mir, src);
     let unit = Unit::whole(mir.functions.len());
     let mut codegen = Codegen::new(
         &context,
@@ -7412,7 +7485,7 @@ fn compiled_units_at<'ctx>(
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let mir = mir::build(&program);
     let machine = target_machine(level).expect("the host is a target");
-    let analyses = Analyses::new(&program, src);
+    let analyses = Analyses::new(&program, &mir, src);
     units::split(&mir, &program, Some(count), level)
         .iter()
         .map(|unit| {
@@ -9089,7 +9162,7 @@ fn fast_alloc_should_fall_back_for_zero_size_or_high_alignment() {
     let program = program.unwrap_or_else(|| panic!("{diagnostics:?}"));
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
     let mir = mir::build(&program);
-    let analyses = Analyses::new(&program, "fn main() {}");
+    let analyses = Analyses::new(&program, &mir, "fn main() {}");
     let unit = Unit::whole(mir.functions.len());
     let machine = target_machine(OptLevel::O0).expect("host target");
     let codegen = Codegen::new(
@@ -9212,6 +9285,208 @@ fn main(args: [string]) {
         body.matches("load i64,").count(),
         1,
         "`a.x` should be loaded once across `sisu_alloc_small`:\n{body}"
+    );
+}
+
+fn has_enum_attr(function: FunctionValue<'_>, name: &str) -> bool {
+    let kind = Attribute::get_named_enum_kind_id(name);
+    function
+        .get_enum_attribute(AttributeLoc::Function, kind)
+        .is_some()
+}
+
+// r[verify attributes.inline.generic@994f]
+#[test]
+fn inline_attribute_should_reach_each_definition() {
+    let rows = [
+        (
+            "function",
+            "@inline\nfn twice(n: i64) -> i64 { n * 2 }\nfn main() { print(twice(3)) }",
+            &["sisu.twice"][..],
+            "alwaysinline",
+        ),
+        (
+            "method",
+            "struct S {\n    n: i64\n    @inline\n    fn get(self) -> i64 { self.n }\n}\nfn main() { print(S(n: 3).get()) }",
+            &["sisu.S.get"],
+            "alwaysinline",
+        ),
+        (
+            "generic",
+            "@inline\nfn id<T>(x: T) -> T { x }\nfn main() {\n    print(id(1))\n    print(id(\"a\"))\n}",
+            &["sisu.id<i64>", "sisu.id<string>"],
+            "alwaysinline",
+        ),
+        (
+            "noinline",
+            "@noinline\nfn twice(n: i64) -> i64 { n * 2 }\nfn main() { print(twice(3)) }",
+            &["sisu.twice"],
+            "noinline",
+        ),
+    ];
+    for (row, src, names, attr) in rows {
+        let context = Context::create();
+        let module = compiled(&context, src);
+        for name in names {
+            let function = module
+                .get_function(name)
+                .unwrap_or_else(|| panic!("row `{row}`: missing `{name}`"));
+            assert!(
+                has_enum_attr(function, attr),
+                "row `{row}`: `{name}` should have `{attr}` before passes"
+            );
+        }
+        if attr == "noinline" {
+            let context = Context::create();
+            let opt = optimized_at(&context, src, OptLevel::O0);
+            for name in names {
+                let function = opt
+                    .get_function(name)
+                    .unwrap_or_else(|| panic!("row `{row}`: missing `{name}` after -O0"));
+                assert!(
+                    has_enum_attr(function, attr),
+                    "row `{row}`: `{name}` should keep `{attr}` after -O0"
+                );
+            }
+        }
+    }
+}
+
+// r[verify attributes.inline.hint@642d]
+#[test]
+fn inline_call_should_be_gone_at_o0() {
+    let context = Context::create();
+    let src = "@inline\nfn twice(n: i64) -> i64 { n * 2 }\nfn main() { print(twice(3)) }";
+    let module = optimized_at(&context, src, OptLevel::O0);
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.main(");
+    assert!(
+        !body.contains("@sisu.twice("),
+        "`sisu.main` should not call `@sisu.twice`:\n{body}"
+    );
+}
+
+// r[verify attributes.inline.hint@642d]
+#[test]
+fn noinline_call_should_survive_o2() {
+    let marked = "@noinline\nfn twice(n: i64) -> i64 { n * 2 }\nfn main() { print(twice((read_line() ?? \"\").len())) }";
+    let control = "fn twice(n: i64) -> i64 { n * 2 }\nfn main() { print(twice((read_line() ?? \"\").len())) }";
+    let context = Context::create();
+    let marked_ir = optimized_at(&context, marked, OptLevel::O2)
+        .print_to_string()
+        .to_string();
+    assert!(
+        marked_ir
+            .lines()
+            .any(|line| line.contains("call ") && line.contains("@sisu.twice(")),
+        "`@noinline` call should survive -O2:\n{marked_ir}"
+    );
+    let control_context = Context::create();
+    let control_ir = optimized_at(&control_context, control, OptLevel::O2)
+        .print_to_string()
+        .to_string();
+    assert!(
+        !control_ir
+            .lines()
+            .any(|line| line.contains("call ") && line.contains("@sisu.twice(")),
+        "control call should be inlined at -O2:\n{control_ir}"
+    );
+}
+
+/// GIVEN a callees-first chain of `@inline` functions `f1`..`f4`
+/// WHEN codegen emits the module
+/// THEN `module.get_functions()` lists `sisu.f4` before `sisu.f1`
+#[test]
+fn inline_chain_should_be_declared_callers_first() {
+    let src = "\
+@inline
+fn f1(x: i64) -> i64 { x + 1 }
+@inline
+fn f2(x: i64) -> i64 { f1(x) + 1 }
+@inline
+fn f3(x: i64) -> i64 { f2(x) + 1 }
+@inline
+fn f4(x: i64) -> i64 { f3(x) + 1 }
+fn main() { print(f4(0)) }
+";
+    let context = Context::create();
+    let module = compiled_at(&context, src, OptLevel::O0);
+    let names: Vec<String> = module
+        .get_functions()
+        .map(|f| f.get_name().to_string_lossy().into_owned())
+        .collect();
+    let pos = |name: &str| {
+        names
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or_else(|| panic!("missing `{name}` in {names:?}"))
+    };
+    assert!(
+        pos("sisu.f4") < pos("sisu.f3")
+            && pos("sisu.f3") < pos("sisu.f2")
+            && pos("sisu.f2") < pos("sisu.f1"),
+        "expected callers-first declaration order in {names:?}"
+    );
+}
+
+#[test]
+fn inline_string_call_should_be_gone_at_o0() {
+    let context = Context::create();
+    let src =
+        "@inline\nfn shout(s: string) -> string { s + \"!\" }\nfn main() { print(shout(\"hi\")) }";
+    let module = optimized_at(&context, src, OptLevel::O0);
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.main(");
+    assert!(
+        !body.contains("@sisu.shout("),
+        "`sisu.main` should not call `@sisu.shout`:\n{body}"
+    );
+}
+
+#[test]
+fn keep_functions_should_skip_an_inline_function() {
+    let context = Context::create();
+    let src = "@inline\nfn twice(n: i64) -> i64 { n * 2 }\nfn other(n: i64) -> i64 { n + 1 }\nfn main() { print(twice(other(3))) }";
+    optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "twice,other");
+        let twice = module
+            .get_function("sisu.twice")
+            .expect("the module should define `sisu.twice`");
+        let other = module
+            .get_function("sisu.other")
+            .expect("the module should define `sisu.other`");
+        assert!(
+            !has_enum_attr(twice, "noinline"),
+            "`keep_functions` should skip `@inline` `sisu.twice`"
+        );
+        assert!(
+            has_enum_attr(other, "noinline"),
+            "`keep_functions` should mark `sisu.other` `noinline`"
+        );
+    });
+}
+
+#[test]
+fn always_inline_should_leave_a_module_without_inline_unchanged() {
+    let src = include_str!("../../tests/run/loops.sisu");
+    let machine = target_machine(OptLevel::O0).expect("the host is a target");
+    let ctx_a = Context::create();
+    let mod_a = compiled(&ctx_a, src);
+    mod_a
+        .run_passes("mem2reg", &machine, PassBuilderOptions::create())
+        .expect("mem2reg should run");
+    let ctx_b = Context::create();
+    let mod_b = compiled(&ctx_b, src);
+    mod_b
+        .run_passes(
+            "always-inline,mem2reg",
+            &machine,
+            PassBuilderOptions::create(),
+        )
+        .expect("always-inline,mem2reg should run");
+    assert_eq!(
+        mod_a.print_to_string().to_string(),
+        mod_b.print_to_string().to_string()
     );
 }
 

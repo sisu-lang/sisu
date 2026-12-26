@@ -1,0 +1,15 @@
+error[E0181]: `@inline` is already on `f`
+ --> E0181.sisu:2:1
+  |
+1 | @inline
+  | ------- first here
+2 | @inline
+  | ^^^^^^^ written again here
+  |
+help: remove the duplicate attribute
+  |
+2 - @inline
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0181

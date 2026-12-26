@@ -1,0 +1,6 @@
+// GIVEN `@inline(always)` above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at `(always)` with a safe fix that deletes it
+@inline(always)
+fn _f() {}
+fn main() {}

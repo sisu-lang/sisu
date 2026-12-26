@@ -470,7 +470,8 @@ fn each_unit<T: Send>(
     if let Err(message) = codegen::initialize_native_target() {
         return units.iter().map(|_| Err(message.clone())).collect();
     }
-    let analyses = (units.len() > 1).then(|| codegen::Analyses::new(input.program, input.source));
+    let analyses =
+        (units.len() > 1).then(|| codegen::Analyses::new(input.program, input.mir, input.source));
     let parent = &*timings;
     let built = codegen::units::schedule(
         units.len(),

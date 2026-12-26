@@ -1,0 +1,5 @@
+// GIVEN `@inline fn _f() {}` on one line
+// WHEN `sisu check` runs on it
+// THEN it reports E0176 at `@` with a safe fix that puts a line break after the attribute
+@inline fn _f() {}
+fn main() {}

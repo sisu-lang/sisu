@@ -280,9 +280,19 @@ impl Gen<'_> {
         let conditional = std::mem::take(&mut self.scope.conditional);
         let effect = std::mem::take(&mut self.effect);
         let start = self.w.begin();
+        let before = self
+            .scope
+            .func
+            .map_or(0, |f| self.scope.funcs[f].inline_calls);
         write(self);
-        // A statement is never after a block's last expression.
-        let dead = allowed(Rewrite::DeadIf, &Site::default()) && self.rewrite_pick(8) == 7;
+        let added_inline = self.scope.func.is_some_and(|f| {
+            self.scope.funcs[f].inline && self.scope.funcs[f].inline_calls > before
+        });
+        // A statement is never after a block's last expression. An `if false` copy must not add a
+        // second `@inline` call inside an `@inline` body (decision 15).
+        let dead = allowed(Rewrite::DeadIf, &Site::default())
+            && self.rewrite_pick(8) == 7
+            && !added_inline;
         self.w.end(start, dead);
         self.scope.conditional = conditional;
         self.effect = effect;

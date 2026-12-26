@@ -705,6 +705,7 @@ class ScalingTest(unittest.TestCase):
             ("open lets then closes", 250),
             ("string fills", 50),
             ("string words", 50),
+            ("inline chain", 300),
         ]
         self.assertEqual([(name, n) for name, (n, _) in sc.SHAPES.items()], sizes)
 
@@ -800,6 +801,7 @@ class ScalingTest(unittest.TestCase):
             ),
             "string fills": (lambda t: t.count("[s; n]"), 0),
             "string words": (lambda t: t.count("s.words()"), 0),
+            "inline chain": (lambda t: t.count("while i < 1"), 0),
         }
         self.assertEqual(list(parts), list(sc.SHAPES))
         for name, (_, make) in sc.SHAPES.items():

@@ -1,0 +1,12 @@
+error[E0180]: `@deprecated` cannot go on an `extend` block
+ --> E0180-extend.sisu:5:1
+  |
+5 | @deprecated(reason: "x")
+  | ^^^^^^^^^^^^^^^^^^^^^^^^ on an `extend` block
+6 | extend _S {}
+  |        -- this `extend` block
+  |
+  = help: `@deprecated` goes on a function, a method, a struct, an enum, a constant, an interface, a method requirement or a type alias
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0180

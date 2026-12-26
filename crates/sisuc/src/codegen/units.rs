@@ -131,8 +131,9 @@ pub(crate) fn groups(sizes: &[usize], callees: &[Vec<usize>], cap: usize) -> Vec
 pub(crate) enum Placement {
     /// The unit defines the function.
     Own,
-    /// The unit defines an `available_externally` copy of the function, so that LLVM can inline
-    /// it. Another unit defines the function.
+    /// The unit defines a copy so that LLVM can inline it: `internal` for an `@inline` function,
+    /// or `available_externally` for a small non-`@inline` function. Another unit defines the
+    /// function.
     Copy,
     /// The unit declares the function; another unit defines it.
     Other,
@@ -201,6 +202,7 @@ pub(crate) fn exported(
     unit_of: &[usize],
     copied: &[Vec<usize>],
     callees: &[Vec<usize>],
+    inlining: &[tir::Inlining],
     pinned: &[bool],
     main: Option<usize>,
 ) -> Vec<bool> {
@@ -210,10 +212,12 @@ pub(crate) fn exported(
     if let Some(main) = main {
         exported[main] |= unit_of[main] != 0;
     }
-    // A function that a unit emits calls `callee`, which another unit owns.
+    // A function that a unit emits calls `callee`, which another unit owns. An `@inline` callee
+    // gets an internal copy in every unit that calls it, so it stays internal unless pinned or
+    // `main` (which are marked above).
     let mut mark = |unit: usize, function: usize| {
         for &callee in &callees[function] {
-            if unit_of[callee] != unit {
+            if unit_of[callee] != unit && inlining[callee] != tir::Inlining::Always {
                 exported[callee] = true;
             }
         }
@@ -249,8 +253,9 @@ pub(crate) fn split(
 }
 
 /// The `count` units of `mir`, whose functions have the sizes `sizes`; `pinned` is from
-/// `helper_methods`. One unit is `Unit::whole`, with no assignment. With more, and `level` above
-/// `O0`, a unit also copies the small functions of the other units that it calls (see `copies`).
+/// `helper_methods`. One unit is `Unit::whole`, with no assignment. With more, a unit copies
+/// `@inline` callees at every level. Above `O0`, it also copies small callees from other units
+/// (see `copies`).
 ///
 /// A function with exactly one call site goes to the group of its caller, but only while the
 /// group stays at most `cap` in size (see `groups`). The cap is one unit's share of the program
@@ -301,12 +306,10 @@ pub(crate) fn partition(
     }
     let unit_of_group = assign(&totals, count);
     let owner: Vec<usize> = group.iter().map(|&root| unit_of_group[root]).collect();
-    let copied = if level == OptLevel::O0 {
-        vec![Vec::new(); count]
-    } else {
-        copies(sizes, &callees, &owner, count)
-    };
-    let exported: Arc<[bool]> = exported(&owner, &copied, &callees, pinned, mir.main).into();
+    let inlining: Vec<tir::Inlining> = mir.functions.iter().map(|f| f.inlining).collect();
+    let copied = copies(sizes, &inlining, &callees, &owner, count, level);
+    let exported: Arc<[bool]> =
+        exported(&owner, &copied, &callees, &inlining, pinned, mir.main).into();
     copied
         .into_iter()
         .enumerate()
@@ -337,22 +340,72 @@ pub(crate) fn partition(
 thread_local! {
     /// How many callee edges `copies` has visited on this thread.
     static COPY_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// How many stack pops and callee edges `inline_order` has visited on this thread.
+    static INLINE_ORDER_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
-/// For each of the `count` units, the functions it copies (C6). A unit copies a small function
-/// (`sizes` at most `SMALL`) that it does not own. It copies the ones that its functions call.
-/// It also copies the ones that its copies call. `callees[f]` lists the functions that `f` calls,
-/// in the order of its calls, and may repeat one. `unit_of[f]` is the unit that owns `f`. The
-/// copies of a unit depend only on these, never on a hash map.
+/// The declaration order of the functions of `mir`: each function without `Inlining::Always` in
+/// id order, then the `Always` functions callers first. LLVM's `always-inline` pass walks the
+/// module in order. It copies a callee into its caller first. Declaring callers first avoids
+/// quadratic work on a chain written callees first. Cycles terminate because visited functions
+/// are skipped.
+pub(crate) fn inline_order(mir: &mir::Program) -> Vec<usize> {
+    let n = mir.functions.len();
+    let is_always = |id: usize| mir.functions[id].inlining == tir::Inlining::Always;
+    let mut order: Vec<usize> = (0..n).filter(|&id| !is_always(id)).collect();
+    if order.len() == n {
+        return order;
+    }
+    let mut visited = vec![false; n];
+    let mut post = Vec::with_capacity(n - order.len());
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    for start in 0..n {
+        if !is_always(start) || visited[start] {
+            continue;
+        }
+        stack.push((start, false));
+        while let Some((node, exiting)) = stack.pop() {
+            #[cfg(test)]
+            INLINE_ORDER_STEPS.set(INLINE_ORDER_STEPS.get() + 1);
+            if exiting {
+                post.push(node);
+                continue;
+            }
+            if visited[node] {
+                continue;
+            }
+            visited[node] = true;
+            stack.push((node, true));
+            for callee in mir.functions[node].callees() {
+                #[cfg(test)]
+                INLINE_ORDER_STEPS.set(INLINE_ORDER_STEPS.get() + 1);
+                if is_always(callee) && !visited[callee] {
+                    stack.push((callee, false));
+                }
+            }
+        }
+    }
+    order.extend(post.into_iter().rev());
+    order
+}
+
+/// For each of the `count` units, the functions it copies (C6). A unit copies a function that it
+/// does not own in two cases. It copies a function marked `@inline` at any level and of any size.
+/// Above `O0`, it also copies a function not marked `@noinline` whose size is at most `SMALL`. It
+/// copies the ones that its functions call, and the ones that its copies call. `callees[f]` lists
+/// the functions that `f` calls, in the order of its calls, and may repeat one. `unit_of[f]` is
+/// the unit that owns `f`. The copies of a unit depend only on these, never on a hash map.
 ///
 /// A function is marked when it is pushed on the unit's work list, so each is expanded at most
 /// once for each unit. One list of marks serves every unit and is cleared through the unit's own
-/// list. The work is O(units * (small functions + their edges)) plus every edge once.
+/// list. The work is O(units * (copied functions + their edges)) plus every edge once.
 pub(crate) fn copies(
     sizes: &[usize],
+    inlining: &[tir::Inlining],
     callees: &[Vec<usize>],
     unit_of: &[usize],
     count: usize,
+    level: OptLevel,
 ) -> Vec<Vec<usize>> {
     let mut owned = vec![Vec::new(); count];
     for (function, &unit) in unit_of.iter().enumerate() {
@@ -362,12 +415,16 @@ pub(crate) fn copies(
     (0..count)
         .map(|unit| {
             let mut list: Vec<usize> = Vec::new();
-            // Pushes the small callees of `source` that `unit` does not own and has not met.
+            // Pushes the eligible callees of `source` that `unit` does not own and has not met.
             let mut expand = |source: usize, list: &mut Vec<usize>| {
                 for &callee in &callees[source] {
                     #[cfg(test)]
                     COPY_STEPS.set(COPY_STEPS.get() + 1);
-                    if sizes[callee] <= SMALL && unit_of[callee] != unit && !marked[callee] {
+                    let copyable = inlining[callee] == tir::Inlining::Always
+                        || (level != OptLevel::O0
+                            && inlining[callee] != tir::Inlining::Never
+                            && sizes[callee] <= SMALL);
+                    if copyable && unit_of[callee] != unit && !marked[callee] {
                         marked[callee] = true;
                         list.push(callee);
                     }
@@ -376,7 +433,7 @@ pub(crate) fn copies(
             for &function in &owned[unit] {
                 expand(function, &mut list);
             }
-            // The list grows while it is read: a copy's own small callees follow it.
+            // The list grows while it is read: a copy's own eligible callees follow it.
             let mut at = 0;
             while let Some(&function) = list.get(at) {
                 expand(function, &mut list);
@@ -523,7 +580,7 @@ pub(crate) fn schedule<T: Send>(
 mod tests {
     use super::*;
     use crate::front_end::{PRELUDE_SOURCE, prelude_program};
-    use crate::mir::tests::assert_near_linear;
+    use crate::mir::tests::{assert_near_linear, assert_near_linear_at};
     use crate::parser::parse_ok;
     use std::fmt::Write as _;
     use std::fs;
@@ -819,17 +876,63 @@ fn main() { print(e(1)) }";
     fn copies_should_close_over_small_callees() {
         // a -> b -> c -> d, each in its own unit; b and c are small, d is not.
         let callees = [vec![1], vec![2], vec![3], vec![]];
-        let copied = sorted(copies(&[S, S, S, L], &callees, &[0, 1, 2, 3], 4));
+        let copied = sorted(copies(
+            &[S, S, S, L],
+            &[tir::Inlining::Default; 4],
+            &callees,
+            &[0, 1, 2, 3],
+            4,
+            OptLevel::O2,
+        ));
         // `a` copies `b` and, through `b`, `c`, but not the large `d`. `b` copies `c`. No unit
         // copies a function it owns.
         assert_eq!(copied, [vec![1, 2], vec![2], vec![], vec![]]);
     }
 
     #[test]
+    fn copies_should_copy_an_inline_callee_of_any_size() {
+        // a -> b -> c, each in its own unit; b is large and `@inline`, c is small and default,
+        // and d is small and `@noinline` called by a.
+        let callees = [vec![1, 3], vec![2], vec![], vec![]];
+        let sizes = [S, L, S, S];
+        let inlining = [
+            tir::Inlining::Default,
+            tir::Inlining::Always,
+            tir::Inlining::Default,
+            tir::Inlining::Never,
+        ];
+        let at_o0 = sorted(copies(
+            &sizes,
+            &inlining,
+            &callees,
+            &[0, 1, 2, 3],
+            4,
+            OptLevel::O0,
+        ));
+        assert_eq!(at_o0, [vec![1], vec![], vec![], vec![]]);
+        let at_o2 = sorted(copies(
+            &sizes,
+            &inlining,
+            &callees,
+            &[0, 1, 2, 3],
+            4,
+            OptLevel::O2,
+        ));
+        assert_eq!(at_o2, [vec![1, 2], vec![2], vec![], vec![]]);
+    }
+
+    #[test]
     fn copies_should_end_on_a_cycle() {
         // a -> b <-> c, in three units, all small.
         let callees = [vec![1], vec![2], vec![1]];
-        let copied = sorted(copies(&[S, S, S], &callees, &[0, 1, 2], 3));
+        let copied = sorted(copies(
+            &[S, S, S],
+            &[tir::Inlining::Default; 3],
+            &callees,
+            &[0, 1, 2],
+            3,
+            OptLevel::O2,
+        ));
         assert_eq!(copied, [vec![1, 2], vec![2], vec![1]]);
     }
 
@@ -838,7 +941,14 @@ fn main() { print(e(1)) }";
         // a -> b, c; b -> d; c -> d; d -> e; each in its own unit, all small.
         let callees = [vec![1, 2], vec![3], vec![3], vec![4], vec![]];
         COPY_STEPS.set(0);
-        let copied = copies(&[S; 5], &callees, &[0, 1, 2, 3, 4], 5);
+        let copied = copies(
+            &[S; 5],
+            &[tir::Inlining::Default; 5],
+            &callees,
+            &[0, 1, 2, 3, 4],
+            5,
+            OptLevel::O2,
+        );
         assert_eq!(copied[0], [1, 2, 3, 4]);
         // The steps of each unit: `a` 5 (a->b, a->c, b->d, c->d, d->e), `b` 2 (b->d, d->e),
         // `c` 2 (c->d, d->e), `d` 1 (d->e), `e` 0. An expansion for each push gives 11.
@@ -849,8 +959,16 @@ fn main() { print(e(1)) }";
     /// robin.
     fn copy_steps(callees: &[Vec<usize>]) -> usize {
         let unit_of: Vec<usize> = (0..callees.len()).map(|function| function % 64).collect();
+        let inlining = vec![tir::Inlining::Default; callees.len()];
         COPY_STEPS.set(0);
-        copies(&vec![S; callees.len()], callees, &unit_of, 64);
+        copies(
+            &vec![S; callees.len()],
+            &inlining,
+            callees,
+            &unit_of,
+            64,
+            OptLevel::O2,
+        );
         COPY_STEPS.get()
     }
 
@@ -903,14 +1021,21 @@ fn main() { print(e(1)) }";
             .map(|f| if f + 1 < n { vec![f + 1] } else { vec![] })
             .collect();
         let unit_of: Vec<usize> = (0..n).map(|function| function % 64).collect();
-        let copied = copies(&vec![S; n], &callees, &unit_of, 64);
+        let copied = copies(
+            &vec![S; n],
+            &vec![tir::Inlining::Default; n],
+            &callees,
+            &unit_of,
+            64,
+            OptLevel::O2,
+        );
         // Unit 0 owns the functions 0, 64, 128 and so on, and copies all the others after 0.
         let owned_after_0 = (n - 1) / 64;
         assert_eq!(copied[0].len(), n - 1 - owned_after_0);
     }
 
     #[test]
-    fn partition_should_copy_nothing_at_o0() {
+    fn partition_should_copy_no_plain_callee_at_o0() {
         let mir = mir_of(CALLS_STEP);
         let units = partition(&mir, &sizes_of(&mir), 2, OptLevel::O0, &[]);
         assert!(
@@ -1044,14 +1169,30 @@ fn main() {
     fn exported_should_mark_a_function_called_from_another_unit() {
         // main (unit 0) calls a (unit 1); a calls b (unit 1). Only `a` is called across units.
         let callees = [vec![1], vec![2], vec![]];
-        let exported = exported(&[0, 1, 1], &[vec![], vec![]], &callees, &[], None);
+        let inlining = [tir::Inlining::Default; 3];
+        let exported = exported(
+            &[0, 1, 1],
+            &[vec![], vec![]],
+            &callees,
+            &inlining,
+            &[],
+            None,
+        );
         assert_eq!(exported, [false, true, false]);
     }
 
     #[test]
     fn exported_should_not_mark_a_function_called_only_from_its_own_unit() {
         let callees = [vec![1, 1], vec![], vec![]];
-        let exported = exported(&[0, 0, 1], &[vec![], vec![]], &callees, &[], None);
+        let inlining = [tir::Inlining::Default; 3];
+        let exported = exported(
+            &[0, 0, 1],
+            &[vec![], vec![]],
+            &callees,
+            &inlining,
+            &[],
+            None,
+        );
         assert_eq!(exported, [false, false, false]);
     }
 
@@ -1060,15 +1201,33 @@ fn main() {
         // Unit 1 owns `b` and copies `a` (unit 0), which calls `c` (unit 0): `a` and `c` are
         // referenced from unit 1 (the copy calls `c`, and `b` calls `a`).
         let callees = [vec![2], vec![0], vec![]];
-        let exported = exported(&[0, 1, 0], &[vec![], vec![0]], &callees, &[], None);
+        let inlining = [tir::Inlining::Default; 3];
+        let exported = exported(
+            &[0, 1, 0],
+            &[vec![], vec![0]],
+            &callees,
+            &inlining,
+            &[],
+            None,
+        );
         assert_eq!(exported, [true, false, true]);
     }
 
     #[test]
     fn exported_should_mark_main_when_the_c_main_is_in_another_unit() {
         let callees = [vec![], vec![]];
+        let inlining = [tir::Inlining::Default; 2];
         let unit_of = [0, 1];
-        let at = |main| exported(&unit_of, &[vec![], vec![]], &callees, &[], Some(main));
+        let at = |main| {
+            exported(
+                &unit_of,
+                &[vec![], vec![]],
+                &callees,
+                &inlining,
+                &[],
+                Some(main),
+            )
+        };
         // The C `main` is in unit 0.
         assert_eq!(at(0), [false, false]);
         assert_eq!(at(1), [false, true]);
@@ -1077,8 +1236,36 @@ fn main() {
     #[test]
     fn exported_should_mark_a_pinned_function() {
         let callees = [vec![], vec![]];
-        let exported = exported(&[0, 0], &[vec![]], &callees, &[false, true], None);
+        let inlining = [tir::Inlining::Default; 2];
+        let exported = exported(
+            &[0, 0],
+            &[vec![]],
+            &callees,
+            &inlining,
+            &[false, true],
+            None,
+        );
         assert_eq!(exported, [false, true]);
+    }
+
+    #[test]
+    fn exported_should_skip_an_inline_callee_unless_pinned() {
+        // Unit 0 calls `@inline` function 1 (unit 1) and pinned `@inline` function 2 (unit 1).
+        let callees = [vec![1, 2], vec![], vec![]];
+        let inlining = [
+            tir::Inlining::Default,
+            tir::Inlining::Always,
+            tir::Inlining::Always,
+        ];
+        let exported = exported(
+            &[0, 1, 1],
+            &[vec![1, 2], vec![]],
+            &callees,
+            &inlining,
+            &[false, false, true],
+            None,
+        );
+        assert_eq!(exported, [false, false, true]);
     }
 
     /// A program of three functions: `big` of 101 steps, `other` of 100, and `main`,
@@ -1244,5 +1431,168 @@ fn main() {
         assert_eq!(tag_methods.len(), 1);
         assert!(eq_methods.iter().all(|id| pinned[id.0]));
         assert!(tag_methods.iter().all(|id| !pinned[id.0]));
+    }
+
+    fn check_inline_order(row: &str, src: &str, acyclic: bool) {
+        let mir = mir_of(src);
+        let order = inline_order(&mir);
+        let n = mir.functions.len();
+        let mut sorted_order = order.clone();
+        sorted_order.sort_unstable();
+        assert_eq!(
+            sorted_order,
+            (0..n).collect::<Vec<_>>(),
+            "row `{row}`: result should be a permutation of ids: {order:?}"
+        );
+        let mut pos = vec![0; n];
+        for (at, &id) in order.iter().enumerate() {
+            pos[id] = at;
+        }
+        let non_always: Vec<usize> = (0..n)
+            .filter(|&id| mir.functions[id].inlining != tir::Inlining::Always)
+            .collect();
+        assert_eq!(
+            &order[..non_always.len()],
+            non_always.as_slice(),
+            "row `{row}`: non-inline functions should come first in id order: {order:?}"
+        );
+        if acyclic {
+            for (caller, function) in mir.functions.iter().enumerate() {
+                if function.inlining != tir::Inlining::Always {
+                    continue;
+                }
+                for callee in function.callees() {
+                    if mir.functions[callee].inlining == tir::Inlining::Always {
+                        assert!(
+                            pos[caller] < pos[callee],
+                            "row `{row}`: caller `{}` ({caller} at {}) should precede callee `{}` ({callee} at {}) in {order:?}",
+                            function.name,
+                            pos[caller],
+                            mir.functions[callee].name,
+                            pos[callee]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn inline_order_should_put_each_inline_caller_before_its_callee() {
+        check_inline_order(
+            "callees first",
+            "@inline\nfn f1(x: i64) -> i64 { x + 1 }\n\
+             @inline\nfn f2(x: i64) -> i64 { f1(x) + 1 }\n\
+             @inline\nfn f3(x: i64) -> i64 { f2(x) + 1 }\n\
+             @inline\nfn f4(x: i64) -> i64 { f3(x) + 1 }\n\
+             fn g() {}\n\
+             fn main() {\n    print(f4(0))\n    g()\n}\n",
+            true,
+        );
+        check_inline_order(
+            "callers first",
+            "@inline\nfn h3(x: i64) -> i64 { h2(x) + 1 }\n\
+             @inline\nfn h2(x: i64) -> i64 { h1(x) + 1 }\n\
+             @inline\nfn h1(x: i64) -> i64 { x + 1 }\n\
+             fn main() { print(h3(0)) }\n",
+            true,
+        );
+        check_inline_order(
+            "triangle",
+            "@inline\nfn a(x: i64) -> i64 { c(x) + b(x) }\n\
+             @inline\nfn b(x: i64) -> i64 { c(x) + 1 }\n\
+             @inline\nfn c(x: i64) -> i64 { x + 1 }\n\
+             fn main() { print(a(0)) }\n",
+            true,
+        );
+        check_inline_order(
+            "direct recursion",
+            "@inline\nfn r(n: i64) -> i64 { if n <= 0 { 0 } else { r(n - 1) } }\n\
+             fn main() { print(r(3)) }\n",
+            false,
+        );
+        check_inline_order(
+            "mutual recursion",
+            "@inline\nfn ea(n: i64) -> i64 { if n <= 0 { 0 } else { eb(n - 1) } }\n\
+             @inline\nfn eb(n: i64) -> i64 { if n <= 0 { 1 } else { ea(n - 1) } }\n\
+             fn main() { print(ea(3)) }\n",
+            false,
+        );
+    }
+
+    fn synthetic_inline_program(callees: &[Vec<usize>]) -> mir::Program {
+        let functions = callees
+            .iter()
+            .enumerate()
+            .map(|(id, list)| {
+                let stmts = list
+                    .iter()
+                    .map(|&callee| mir::Statement::Assign {
+                        dest: None,
+                        value: mir::Rvalue::Call {
+                            func: tir::FuncId(callee),
+                            args: Vec::new(),
+                            borrowed: Vec::new(),
+                            span: crate::source::Span::new(0, 0),
+                            quiet: false,
+                        },
+                    })
+                    .collect();
+                mir::Function {
+                    name: format!("f{id}"),
+                    params: 0,
+                    borrowed: Vec::new(),
+                    muts: Vec::new(),
+                    ret: tir::Type::UNIT,
+                    prelude: false,
+                    quiet: false,
+                    inlining: tir::Inlining::Always,
+                    locals: Vec::new(),
+                    blocks: vec![mir::Block {
+                        stmts,
+                        term: mir::Terminator::Return(None),
+                    }],
+                    loops: Vec::new(),
+                    owners: rustc_hash::FxHashMap::default(),
+                }
+            })
+            .collect();
+        mir::Program {
+            functions,
+            main: None,
+        }
+    }
+
+    #[test]
+    fn inline_order_should_take_linear_steps() {
+        assert_near_linear_at(256, |n| {
+            let callees: Vec<Vec<usize>> = (0..n)
+                .map(|f| if f + 1 < n { vec![f + 1] } else { vec![] })
+                .collect();
+            let mir = synthetic_inline_program(&callees);
+            INLINE_ORDER_STEPS.set(0);
+            let order = inline_order(&mir);
+            assert_eq!(order.len(), n);
+            INLINE_ORDER_STEPS.get()
+        });
+        assert_near_linear_at(256, |n| {
+            let callees: Vec<Vec<usize>> = (0..n)
+                .map(|f| {
+                    let next = (f / 2 + 1) * 2;
+                    if next + 1 < n {
+                        vec![next, next + 1]
+                    } else if next < n {
+                        vec![next]
+                    } else {
+                        vec![]
+                    }
+                })
+                .collect();
+            let mir = synthetic_inline_program(&callees);
+            INLINE_ORDER_STEPS.set(0);
+            let order = inline_order(&mir);
+            assert_eq!(order.len(), n);
+            INLINE_ORDER_STEPS.get()
+        });
     }
 }

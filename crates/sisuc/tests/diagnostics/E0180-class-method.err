@@ -1,0 +1,12 @@
+error[E0180]: `@inline` cannot go on a method of a class
+ --> E0180-class-method.sisu:5:5
+  |
+5 |     @inline
+  |     ^^^^^^^ on a method of a class
+6 |     fn m(self) {}
+  |        - this method of a class
+  |
+  = help: a class and its members take no attribute; use a struct
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0180

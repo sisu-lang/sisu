@@ -59,8 +59,8 @@ use crate::mir::{
 };
 use crate::source::{LineIndex, Span};
 use crate::tir::{
-    ClassId, EnumId, FuncId, Inline, InterfaceId, LocalId, Program, Stream, StructId, Type,
-    TypeArgs, TypeKind, UnaryOp,
+    ClassId, EnumId, FuncId, Inline, Inlining, InterfaceId, LocalId, Program, Stream, StructId,
+    Type, TypeArgs, TypeKind, UnaryOp,
 };
 
 /// An unsigned integer constant of `ty` for `index`.
@@ -230,7 +230,7 @@ pub(crate) fn compile<'ctx>(
         context,
         program,
         mir,
-        &Analyses::new(program, source),
+        &Analyses::new(program, mir, source),
         &Unit::whole(mir.functions.len()),
         path,
         source,
@@ -256,6 +256,8 @@ pub(crate) struct Analyses {
     any_layouts: FxHashMap<Type, Vec<(InterfaceId, TypeArgs)>>,
     /// The place of each `(type, any type)` pair in `program.any_tables`.
     any_table_index: FxHashMap<(Type, Type), usize>,
+    /// The declaration order of the functions of the module (`units::inline_order`).
+    inline_order: Vec<usize>,
     /// The line starts of the source, so that a panic site costs a binary search.
     lines: LineIndex,
 }
@@ -278,8 +280,8 @@ struct PlaceCursor<'ctx> {
 }
 
 impl Analyses {
-    /// The analyses of `program`, whose text is `source`.
-    pub(crate) fn new(program: &Program, source: &str) -> Analyses {
+    /// The analyses of `program`, whose mir is `mir` and whose text is `source`.
+    pub(crate) fn new(program: &Program, mir: &mir::Program, source: &str) -> Analyses {
         Analyses {
             unreflexive: rc::reaching_unreflexive(program),
             class_cycles: rc::class_cycles(program),
@@ -290,6 +292,7 @@ impl Analyses {
             any_table_index: (program.any_tables.iter().enumerate())
                 .map(|(index, table)| ((table.ty, table.any), index))
                 .collect(),
+            inline_order: units::inline_order(mir),
             lines: LineIndex::new(source),
         }
     }
@@ -299,8 +302,10 @@ impl Analyses {
 /// function is internal and the module is the whole program. In a split build, a function that
 /// another unit refers to (see `units::exported`) has external linkage and hidden visibility. The
 /// units link by name. Every other function is internal. A unit defines the functions that it
-/// owns. It defines an `available_externally` copy of each small function of another unit that it
-/// calls (see `units::copies`). It declares the other functions. Unit 0 holds the C
+/// owns. For a callee in another unit, it defines an `internal` copy of each `@inline` function.
+/// Above `O0`, it also defines an `available_externally` copy of each small non-`@inline` callee
+/// (see `units::copies`). It declares the other
+/// functions. Unit 0 holds the C
 /// `main` and the drop-depth state (`sisu_rc.depth`, `sisu_rc.deferred`), which the other units
 /// declare. A unit makes the release helpers and the `any` tables that its functions use, and no
 /// other.
@@ -338,9 +343,15 @@ pub(crate) fn compile_unit<'ctx>(
         }
     }
     // Declare every function first so that calls can refer to functions defined later.
-    for (i, f) in mir.functions.iter().enumerate() {
-        codegen.declare(i, f);
+    // `@inline` functions are declared callers first (`units::inline_order`).
+    let mut functions = vec![None; mir.functions.len()];
+    for &i in &analyses.inline_order {
+        functions[i] = Some(codegen.declare(i, &mir.functions[i]));
     }
+    codegen.functions = functions
+        .into_iter()
+        .map(|f| f.expect("`inline_order` should include every function id"))
+        .collect();
     for (i, f) in mir.functions.iter().enumerate() {
         if unit.placement[i] != Placement::Other {
             let function = codegen.functions[i];
@@ -773,6 +784,8 @@ impl<'ctx> Codegen<'ctx, '_> {
     fn refers_only_to_exported(&self, func: FuncId) -> bool {
         !self.unit.is_split()
             || self.unit.placement[func.0] == Placement::Own
+            || (self.unit.placement[func.0] == Placement::Copy
+                && self.mir.functions[func.0].inlining == Inlining::Always)
             || self.unit.exported[func.0]
     }
 
@@ -843,8 +856,9 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.optional(ty, some, value)
     }
 
-    /// Declares function `index`, `f`; a `Copy` of the unit gets a body for the optimizer only.
-    fn declare(&mut self, index: usize, f: &mir::Function) {
+    /// Declares function `index`, `f`; a `Copy` of the unit gets an `internal` body when
+    /// `f` is `@inline`, or an `available_externally` body for the optimizer otherwise.
+    fn declare(&self, index: usize, f: &mir::Function) -> FunctionValue<'ctx> {
         let ptr_type = self.context.ptr_type(AddressSpace::default());
         let mut params: Vec<BasicMetadataTypeEnum<'_>> = f.locals[..f.params]
             .iter()
@@ -860,11 +874,15 @@ impl<'ctx> Codegen<'ctx, '_> {
         // `mono` names a method of a conformance block with its interface (`C.Label.name`), so
         // two blocks that each hold `name` get two symbols.
         let placement = self.unit.placement[index];
+        // An `@inline` copy acts like C `static inline`: LLVM inlines and deletes it without
+        // forcing the owner unit to export the symbol.
+        let internal_copy = placement == Placement::Copy && f.inlining == Inlining::Always;
         // Only a function that another unit refers to is external; the others stay internal, so
         // that LLVM can inline, specialize and delete them as in a build of one unit.
         let exported = self.unit.is_split() && self.unit.exported[index];
         let linkage = match placement {
             Placement::Own if !exported => Linkage::Internal,
+            Placement::Copy if internal_copy => Linkage::Internal,
             // A body for the optimizer only: LLVM drops it, and the owner's unit has the symbol.
             Placement::Copy => Linkage::AvailableExternally,
             Placement::Own | Placement::Other => Linkage::External,
@@ -874,14 +892,30 @@ impl<'ctx> Codegen<'ctx, '_> {
                 .add_function(&format!("sisu.{}", f.name), fn_type, Some(linkage));
         // A hidden declaration is a symbol that the object file lists as undefined, even when
         // nothing uses it, so only an exported function gets one: its owner defines it.
-        if self.unit.is_split() && (placement == Placement::Copy || exported) {
+        if self.unit.is_split()
+            && linkage != Linkage::Internal
+            && (placement == Placement::Copy || exported)
+        {
             function
                 .as_global_value()
                 .set_visibility(GlobalVisibility::Hidden);
         }
+        if placement != Placement::Other {
+            let attr = match f.inlining {
+                Inlining::Default => None,
+                Inlining::Always => Some("alwaysinline"),
+                Inlining::Never => Some("noinline"),
+            };
+            if let Some(name) = attr {
+                let enum_attr = self
+                    .context
+                    .create_enum_attribute(Attribute::get_named_enum_kind_id(name), 0);
+                function.add_attribute(AttributeLoc::Function, enum_attr);
+            }
+        }
         let tys: Vec<Type> = f.locals[..f.params].iter().map(|p| p.ty).collect();
         self.mark_len_params(function, 0, &tys);
-        self.functions.push(function);
+        function
     }
 
     /// The body of `function` from `f`: one LLVM block per mir block, in mir's order and each
@@ -1962,7 +1996,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 }
 
-/// How hard LLVM optimizes: not at all (`mem2reg` only), `-O2` or `-O3`.
+/// How hard LLVM optimizes: not at all (`always-inline,mem2reg` only), `-O2` or `-O3`.
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum OptLevel {
     /// No `-O` flag names it.
@@ -2010,11 +2044,11 @@ pub(crate) fn create_target_machine(level: OptLevel) -> Result<TargetMachine, St
         .ok_or_else(|| "LLVM cannot create a target machine for this host".to_string())
 }
 
-/// The pass pipeline: `default<O2>` or `default<O3>`, else `mem2reg`, which turns each
-/// variable's `alloca` into SSA values.
+/// The pass pipeline: `default<O2>` or `default<O3>`, else `always-inline,mem2reg`, which inlines
+/// `@inline` calls and then turns each variable's `alloca` into SSA values.
 pub(crate) fn pipeline(level: OptLevel) -> &'static str {
     match level {
-        OptLevel::O0 => "mem2reg",
+        OptLevel::O0 => "always-inline,mem2reg",
         OptLevel::O2 => "default<O2>",
         OptLevel::O3 => "default<O3>",
     }
@@ -2024,20 +2058,25 @@ pub(crate) fn pipeline(level: OptLevel) -> &'static str {
 /// module pass, so the `-O0` pipeline wraps its `mem2reg` in `function(...)`.
 fn sanitized_pipeline(level: OptLevel) -> String {
     match level {
-        OptLevel::O0 => "function(mem2reg),asan".to_owned(),
+        OptLevel::O0 => "always-inline,function(mem2reg),asan".to_owned(),
         OptLevel::O2 | OptLevel::O3 => format!("{},asan", pipeline(level)),
     }
 }
 
 /// Marks each Sisu function in `names`, comma separated, `noinline` so that the optimizer keeps
 /// it. The `o2-calls` check uses this to read a caller's own calls; a name that is not a
-/// function is skipped.
+/// function or has `alwaysinline` is skipped.
 pub(crate) fn keep_functions(module: &Module<'_>, names: &str) {
+    let alwaysinline = Attribute::get_named_enum_kind_id("alwaysinline");
     let noinline = module
         .get_context()
         .create_enum_attribute(Attribute::get_named_enum_kind_id("noinline"), 0);
     for name in names.split(',') {
-        if let Some(function) = module.get_function(&format!("sisu.{name}")) {
+        if let Some(function) = module.get_function(&format!("sisu.{name}"))
+            && function
+                .get_enum_attribute(AttributeLoc::Function, alwaysinline)
+                .is_none()
+        {
             function.add_attribute(AttributeLoc::Function, noinline);
         }
     }
@@ -2174,12 +2213,14 @@ fn text_part(ty: Type) -> bool {
 }
 
 /// Verifies `module` in a debug build, then runs the pipeline. At `-O0`, it first makes each
-/// function that is too large for `mem2reg` `optnone` (see `MEM2REG_LIMIT`). With `sanitize`, it
-/// then marks each function with a body `sanitize_address` and runs `sanitized_pipeline`. A
-/// release build does not verify, because the verifier takes about 180 ms of a 143k-line build.
-/// The tests that run `sisu` run a debug build, so it verifies each module that they build. No
-/// verifier runs after the pipeline: a pass that broke the IR reaches instruction selection, which
-/// would be an LLVM bug.
+/// function that is too large for `mem2reg` `optnone` (see `MEM2REG_LIMIT`). If an `alwaysinline`
+/// definition stays at `-O0`, it runs `always-inline` alone. It then runs the size check again, so
+/// an inlined function over `MEM2REG_LIMIT` skips `mem2reg`. Then it runs the rest of the pipeline.
+/// With `sanitize`, it marks each function with a body `sanitize_address` and runs
+/// `sanitized_pipeline`. A release build does not verify, because the verifier takes about 180 ms
+/// of a 143k-line build. The tests that run `sisu` run a debug build, so it verifies each module
+/// that they build. No verifier runs after the pipeline: a pass that broke the IR reaches
+/// instruction selection, which would be an LLVM bug.
 pub(crate) fn optimize(
     module: &Module<'_>,
     machine: &TargetMachine,
@@ -2195,6 +2236,20 @@ pub(crate) fn optimize(
     if cfg!(debug_assertions) {
         module.verify().map_err(|e| e.to_string())?;
     }
+    if level == OptLevel::O0 && has_alwaysinline(module) {
+        module
+            .run_passes("always-inline", machine, PassBuilderOptions::create())
+            .map_err(|e| e.to_string())?;
+        skip_mem2reg_of_large_functions(module);
+        let rest = if sanitize.is_some() {
+            "function(mem2reg),asan"
+        } else {
+            "mem2reg"
+        };
+        return module
+            .run_passes(rest, machine, PassBuilderOptions::create())
+            .map_err(|e| e.to_string());
+    }
     let passes = if sanitize.is_some() {
         sanitized_pipeline(level)
     } else {
@@ -2205,6 +2260,17 @@ pub(crate) fn optimize(
         .map_err(|e| e.to_string())
 }
 
+/// Whether `module` defines any function with LLVM's `alwaysinline` attribute.
+fn has_alwaysinline(module: &Module<'_>) -> bool {
+    let alwaysinline = Attribute::get_named_enum_kind_id("alwaysinline");
+    module.get_functions().any(|function| {
+        function.count_basic_blocks() > 0
+            && function
+                .get_enum_attribute(AttributeLoc::Function, alwaysinline)
+                .is_some()
+    })
+}
+
 /// At `-O0`, a function is `optnone` when the allocas of its entry block times its blocks are
 /// more than this limit. `mem2reg` takes time that grows with that product. On a `main` with 8000
 /// mutable locals, it took 2.8 s, and at the limit it takes about 30 ms. A function over the limit
@@ -2212,9 +2278,10 @@ pub(crate) fn optimize(
 const MEM2REG_LIMIT: usize = 5_000_000;
 
 /// Marks each function of `module` over `MEM2REG_LIMIT` `optnone`, so that `mem2reg` skips it.
-/// LLVM requires `noinline` with `optnone`.
+/// LLVM requires `noinline` with `optnone`, and forbids `alwaysinline` with `noinline`.
 fn skip_mem2reg_of_large_functions(module: &Module<'_>) {
     let context = module.get_context();
+    let alwaysinline = Attribute::get_named_enum_kind_id("alwaysinline");
     let [optnone, noinline] = ["optnone", "noinline"]
         .map(|name| context.create_enum_attribute(Attribute::get_named_enum_kind_id(name), 0));
     for function in module.get_functions() {
@@ -2226,6 +2293,7 @@ fn skip_mem2reg_of_large_functions(module: &Module<'_>) {
                 .filter(|i| i.get_opcode() == InstructionOpcode::Alloca)
                 .count();
         if allocas * function.count_basic_blocks() as usize > MEM2REG_LIMIT {
+            function.remove_enum_attribute(AttributeLoc::Function, alwaysinline);
             function.add_attribute(AttributeLoc::Function, optnone);
             function.add_attribute(AttributeLoc::Function, noinline);
         }

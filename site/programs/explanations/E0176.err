@@ -1,0 +1,15 @@
+error[E0176]: empty `()` after an attribute
+ --> E0176.sisu:1:8
+  |
+1 | @inline()
+  |        ^^ no arguments
+  |
+  = help: remove the parentheses, or write the arguments inside them
+help: remove the parentheses
+  |
+1 - @inline()
+1 + @inline
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0176

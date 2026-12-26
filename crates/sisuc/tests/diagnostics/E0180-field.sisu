@@ -1,0 +1,8 @@
+// GIVEN `@deprecated(reason: "x")` on a field of a struct
+// WHEN `sisu check` runs on it
+// THEN it reports E0180 at `@deprecated` naming a field
+struct _S {
+    @deprecated(reason: "x")
+    a: i64
+}
+fn main() {}

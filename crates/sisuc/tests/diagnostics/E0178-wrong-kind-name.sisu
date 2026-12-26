@@ -1,0 +1,6 @@
+// GIVEN `@deprecated(reason: g)` above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at `g` with no help or fix
+@deprecated(reason: g)
+fn _f() {}
+fn main() {}

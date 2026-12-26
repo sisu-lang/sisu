@@ -1,0 +1,8 @@
+// GIVEN two attributes on one indented line above a method
+// WHEN `sisu check` runs on it
+// THEN it reports E0176 at the first `@` with a safe fix that keeps the indentation
+struct _S {
+    @inline @deprecated(reason: "r")
+    fn _m(self) {}
+}
+fn main() {}

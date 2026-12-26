@@ -1,0 +1,6 @@
+// GIVEN `@deprecated(3)` with an unlabelled integer above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at `3` with no fix
+@deprecated(3)
+fn _f() {}
+fn main() {}

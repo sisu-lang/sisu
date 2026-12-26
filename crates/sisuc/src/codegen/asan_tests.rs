@@ -172,3 +172,41 @@ fn sanitized_ir_should_report_each_kind_of_memory_error() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n---\n"));
 }
+
+/// GIVEN an LLVM module where `@main` calls an `alwaysinline` function
+/// WHEN `optimize` runs at `-O0` with `Some(Sanitizer::Address)`
+/// THEN `@main` holds no call of that function
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "ASan works only on Linux")]
+fn inline_call_should_be_gone_under_address_sanitizer() {
+    let ir = format!(
+        "define internal i64 @twice(i64 %n) alwaysinline {{\n  %r = mul i64 %n, 2\n  ret i64 %r\n}}\n{}",
+        main_of(
+            "  %x = call i64 @twice(i64 3)\n  %p = call ptr @sisu_alloc(i64 %x, i64 8)\n  call void @sisu_free(ptr %p, i64 %x, i64 8)"
+        )
+    );
+    let context = Context::create();
+    let buffer =
+        MemoryBuffer::create_from_memory_range_copy(format!("{PRELUDE}{ir}").as_bytes(), "asan");
+    let module = context
+        .create_module_from_ir(buffer)
+        .expect("the IR should parse");
+    let machine = target_machine(OptLevel::O0).expect("the host should have a target machine");
+    module.set_triple(&TargetMachine::get_default_triple());
+    module.set_data_layout(&machine.get_target_data().get_data_layout());
+    optimize(&module, &machine, OptLevel::O0, Some(Sanitizer::Address))
+        .expect("the module should optimize");
+    let text = module.print_to_string().to_string();
+    let main = text
+        .split_once("define i32 @main(")
+        .and_then(|(_, rest)| rest.split("\n}").next())
+        .expect("the module should define `@main`");
+    assert!(
+        !main.contains("call i64 @twice("),
+        "`@main` should not call `@twice`:\n{main}"
+    );
+    assert!(
+        text.contains("__asan_") || text.contains("asan.module_ctor"),
+        "the optimized module should be instrumented by ASan:\n{text}"
+    );
+}

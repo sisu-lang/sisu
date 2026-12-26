@@ -1,0 +1,10 @@
+error[E0178]: attribute argument that is not a literal
+ --> E0178-not-literal.sisu:4:7
+  |
+4 | @x(n: -1)
+  |       ^^ not a literal
+  |
+  = help: an attribute argument is a string, an integer, `true` or `false`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178

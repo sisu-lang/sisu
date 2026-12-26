@@ -1,0 +1,6 @@
+// GIVEN `@deprecated("use g")` without a label above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at `"use g"` with a safe fix that inserts `reason: `
+@deprecated("use g")
+fn _f() {}
+fn main() {}

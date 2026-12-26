@@ -1,0 +1,13 @@
+warning[W0017]: function `old` is deprecated: use "g"
+ --> W0017-escaped-reason.sisu:8:11
+  |
+8 |     print(old())
+  |           ^^^ used here
+  |
+ ::: W0017-escaped-reason.sisu:4:1
+  |
+4 | @deprecated(reason: "use \"g\"")
+  | -------------------------------- deprecated here
+
+sisu: 1 warning
+sisu: for more on a code, run `sisu explain <code>`: W0017

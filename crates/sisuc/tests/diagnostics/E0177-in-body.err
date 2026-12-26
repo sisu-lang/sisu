@@ -1,0 +1,10 @@
+error[E0177]: attribute that marks no declaration
+ --> E0177-in-body.sisu:5:5
+  |
+5 |     @inline fn _h() {}
+  |     ^^^^^^^ attributes go above a declaration
+  |
+  = help: move it above the function, struct or other declaration it is for, or remove it
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0177

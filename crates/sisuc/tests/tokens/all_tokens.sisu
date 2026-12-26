@@ -431,3 +431,8 @@ fn branches() {
     if a { }
     else { }
 }
+
+// Attributes: `@` is its own token.
+@inline
+@deprecated(reason: "x")
+fn attributed() { }

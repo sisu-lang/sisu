@@ -1,0 +1,16 @@
+error[E0181]: `@inline` is already on `main`
+ --> E0181-twice-semi.sisu:4:10
+  |
+4 | @inline; @inline; fn main() {}
+  | -------  ^^^^^^^ written again here
+  | |
+  | first here
+  |
+help: remove the duplicate attribute
+  |
+4 - @inline; @inline; fn main() {}
+4 + @inline; fn main() {}
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0181

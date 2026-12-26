@@ -183,6 +183,13 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0173](E0173.md) | error | value of a `let ... else` that ends in `}` |
 | [E0174](E0174.md) | error | `let` pattern with no `else` |
 | [E0175](E0175.md) | error | `mut` on a field of a struct |
+| [E0176](E0176.md) | error | attribute written another way |
+| [E0177](E0177.md) | error | attribute that marks no declaration |
+| [E0178](E0178.md) | error | attribute argument that does not fit |
+| [E0179](E0179.md) | error | unknown attribute |
+| [E0180](E0180.md) | error | attribute that cannot go on its declaration |
+| [E0181](E0181.md) | error | attribute written twice |
+| [E0182](E0182.md) | error | attributes that conflict |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |
@@ -199,6 +206,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [W0014](W0014.md) | warning | local or parameter that nothing reads |
 | [W0015](W0015.md) | warning | optional that `print` or an interpolation may write as `None` |
 | [W0016](W0016.md) | warning | write to a copy that nothing reads |
+| [W0017](W0017.md) | warning | use of a deprecated declaration |
 
 ## Explanations
 

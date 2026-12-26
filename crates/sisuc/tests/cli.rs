@@ -1072,7 +1072,7 @@ fn check_should_report_e0072_at_the_first_byte_of_an_encoded_surrogate() {
 
 /// GIVEN the program `loops.sisu`, which declares a `let mut` inside a loop body
 /// WHEN it is built with `--emit ir`
-/// THEN the module before `mem2reg` has an `alloca` and the module after it has none
+/// THEN the module before `always-inline,mem2reg` has an `alloca` and the module after it has none
 #[test]
 fn emit_ir_should_show_allocas_before_mem2reg_and_none_after() {
     // `loops.sisu` declares `let mut sq` inside the loop body: its `alloca` must still sit in the
@@ -1094,15 +1094,15 @@ fn emit_ir_should_show_allocas_before_mem2reg_and_none_after() {
     assert!(!after.contains("alloca"), "{after}");
 }
 
-/// Splits `--emit ir` output into the modules before and after `mem2reg`, and checks that
-/// each defines `main`.
+/// Splits `--emit ir` output into the modules before and after `always-inline,mem2reg`, and
+/// checks that each defines `main`.
 fn ir_sections(stdout: &str) -> (&str, &str) {
     let before = stdout
-        .strip_prefix("; before mem2reg\n")
-        .unwrap_or_else(|| panic!("no `; before mem2reg` header in\n{stdout}"));
+        .strip_prefix("; before always-inline,mem2reg\n")
+        .unwrap_or_else(|| panic!("no `; before always-inline,mem2reg` header in\n{stdout}"));
     let (before, after) = before
-        .split_once("\n; after mem2reg\n")
-        .unwrap_or_else(|| panic!("no `; after mem2reg` line in\n{stdout}"));
+        .split_once("\n; after always-inline,mem2reg\n")
+        .unwrap_or_else(|| panic!("no `; after always-inline,mem2reg` line in\n{stdout}"));
     for section in [before, after] {
         assert!(
             section.contains("define internal void @sisu.main()"),
@@ -4430,4 +4430,62 @@ fn cli_should_handle_help_missing_build_input_and_failed_raw_ir_emit() {
         .output()
         .expect("sisu starts");
     assert_eq!(missing.status.code(), Some(1));
+}
+
+/// GIVEN `@inline; fn f() -> i64 { 1 } fn main() { print(f()) }` and
+/// `fn _a() {} @inline; fn b() {} fn main() { b() }`
+/// WHEN `sisu run -e` runs each
+/// THEN both exit 0 and the first prints `1`
+#[test]
+fn sisu_run_e_should_accept_an_attribute_and_a_semicolon() {
+    let tmp = scratch_path::empty_dir("run_e_attribute_semicolon");
+    for (src, want) in [
+        (
+            "@inline; fn f() -> i64 { 1 } fn main() { print(f()) }",
+            "1\n",
+        ),
+        ("fn _a() {} @inline; fn b() {} fn main() { b() }", ""),
+    ] {
+        let out = sisu_run(&tmp)
+            .args(["-e", src])
+            .output()
+            .expect("sisu starts");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{src}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{src}");
+    }
+    assert_empty(&tmp);
+}
+
+/// GIVEN a program that calls a `@deprecated` function
+/// WHEN `sisu build` compiles it and the binary runs
+/// THEN the build exits 0 with the deprecation warning on stderr, and the binary prints the output
+#[test]
+fn build_should_warn_about_a_deprecated_call_and_run() {
+    let tmp = scratch_path::empty_dir("build_deprecated_call");
+    let src = tmp.join("deprecated.sisu");
+    let bin = tmp.join("deprecated");
+    fs::write(
+        &src,
+        "@deprecated(reason: \"use new_fn\")\nfn old_fn() -> i64 { 42 }\nfn main() { print(old_fn()) }\n",
+    )
+    .expect("writes source");
+    let build = Command::new(env!("CARGO_BIN_EXE_sisu"))
+        .arg("build")
+        .arg(&src)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .expect("sisu starts");
+    assert_eq!(build.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(stderr.contains("W0017"), "stderr: {stderr}");
+    assert!(stderr.contains("use new_fn"), "stderr: {stderr}");
+    let run = Command::new(&bin).output().expect("binary starts");
+    assert_eq!(run.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "42\n");
 }

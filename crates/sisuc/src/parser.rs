@@ -10,16 +10,16 @@ use std::ops::Range;
 use rustc_hash::FxHashMap;
 
 use crate::ast::{
-    AliasDecl, Align, Applied, Arg, Arm, AssocChoice, AssocType, BinaryOp, Block, Bound, Broken,
-    BrokenKind, Class, CompareOp, Const, Enum, Expr, ExprKind, Extend, FieldDecl, ForSource,
-    FormatSpec, Function, Ident, Interface, Item, Literal, Member, MutSelf, Param, Part, Pattern,
-    PatternKind, PayloadField, Program, Range as RangeExpr, Requirement, Stmt, StmtKind, Struct,
-    TypeExpr, TypeKind, TypeParam, UnaryOp, Variant,
+    AliasDecl, Align, Applied, Arg, Arm, AssocChoice, AssocType, AttrArg, AttrValue, Attribute,
+    BinaryOp, Block, Bound, Broken, BrokenKind, Class, CompareOp, Const, Enum, Expr, ExprKind,
+    Extend, FieldDecl, ForSource, FormatSpec, Function, Ident, Interface, Item, Literal, Member,
+    MutSelf, Param, Part, Pattern, PatternKind, PayloadField, Program, Range as RangeExpr,
+    Requirement, Stmt, StmtKind, Struct, TypeExpr, TypeKind, TypeParam, UnaryOp, Variant,
 };
 use crate::diagnostic::{
-    self, AnyFormKind, BuiltIn, ClashForm, ColonBound, Diagnostic, DiagnosticKind, ElseOf,
-    ForeignPattern, ForeignRange, InterfaceBodyForm, Join, LetField, MatchIdiomForm, NestingForm,
-    PowerFix, SpecForm, SpecLimit,
+    self, AnyFormKind, AttributeArgumentKind, AttributeFormKind, BuiltIn, ClashForm, ColonBound,
+    Diagnostic, DiagnosticKind, ElseOf, ForeignPattern, ForeignRange, InterfaceBodyForm, Join,
+    LetField, MatchIdiomForm, NestingForm, PowerFix, SpecForm, SpecLimit,
 };
 use crate::lexer::{Lexed, MIN_MAGNITUDE, Token, TokenKind, literal_too_large};
 use crate::source::{Source, Span, removal_end};
@@ -70,6 +70,10 @@ pub(crate) fn parse(lexed: Lexed<'_>, prelude: bool) -> Parsed {
         lexer: &diagnostics,
         comments: &comments,
         breaks: &breaks,
+        attrs: Vec::new(),
+        attribute_errors: Vec::new(),
+        attr_start: None,
+        checked_end: None,
         recovered: Vec::new(),
         header: false,
         pattern_site: PatternSite::Arm,
@@ -659,6 +663,14 @@ struct Parser<'a> {
     comments: &'a [usize],
     /// Where each line break is.
     breaks: &'a [usize],
+    /// The attribute list parsed before the current declaration; taken once by that declaration.
+    attrs: Vec<Attribute>,
+    /// Parser errors inside attribute lists, which survive a broken item.
+    attribute_errors: Vec<Diagnostic>,
+    /// The byte offset of the first `@` of the current item or member, for lexer checks.
+    attr_start: Option<usize>,
+    /// The exclusive end token index of the item or member being parsed, when inside one.
+    checked_end: Option<usize>,
     /// Recovered errors (format specs, `:` ranges, `E0015`, `E0122`, and `E0175`) that no broken
     /// item took. When a fatal error breaks an item, `resolve_broken` keeps those before it.
     recovered: Vec<Diagnostic>,
@@ -838,6 +850,512 @@ impl<'a> Parser<'a> {
         while self.eat(&TokenKind::Newline).is_some() {}
     }
 
+    /// Whether a source line break lies between byte `before` and byte `after`.
+    fn has_break(&self, before: usize, after: usize) -> bool {
+        self.breaks.partition_point(|&b| b < before) < self.breaks.partition_point(|&b| after > b)
+    }
+
+    /// Consumes a word (identifier, keyword, or reserved word) for an attribute.
+    fn word(&mut self) -> Option<Ident> {
+        let token = self.peek();
+        if !crate::lexer::is_word(&token.kind) {
+            return None;
+        }
+        let name = match token.kind {
+            TokenKind::Ident(name) => name,
+            _ => Symbol::intern(self.source.text(token.span)),
+        };
+        let span = self.bump().span;
+        Some(Ident { name, span })
+    }
+
+    /// Leading spaces and tabs of the line that holds byte `at`.
+    fn line_indent(&self, at: usize) -> String {
+        let line_start = match self.breaks.partition_point(|&b| b < at) {
+            0 => self.source.start(),
+            i => self.breaks[i - 1] + 1,
+        };
+        self.source
+            .text(Span::new(line_start, at))
+            .chars()
+            .take_while(|c| matches!(c, ' ' | '\t'))
+            .collect()
+    }
+
+    /// Empty span at the end of the line after byte `after`, before a `\r` of CRLF.
+    fn line_end_span(&self, after: usize) -> Span {
+        let brk = self.breaks[self.breaks.partition_point(|&b| b < after)];
+        let before = self.source.text(Span::new(self.source.start(), brk));
+        let end = brk - usize::from(before.ends_with('\r'));
+        Span::new(end, end)
+    }
+
+    /// The span of an attribute starting at token `start`, without checking its form.
+    fn attr_span_from(&self, start: usize) -> Span {
+        let mut last_end = self.tokens[start].span.end();
+        let mut i = start + 1;
+        if let Some(tok) = self.tokens.get(i)
+            && tok.span.start() == last_end
+            && crate::lexer::is_word(&tok.kind)
+        {
+            last_end = tok.span.end();
+            i += 1;
+            while let Some(dot) = self.tokens.get(i)
+                && dot.kind == TokenKind::Dot
+                && dot.span.start() == last_end
+                && let Some(seg) = self.tokens.get(i + 1)
+                && seg.span.start() == dot.span.end()
+                && crate::lexer::is_word(&seg.kind)
+            {
+                last_end = seg.span.end();
+                i += 2;
+            }
+        }
+        if let Some(open) = self.tokens.get(i)
+            && open.kind == TokenKind::LParen
+            && !self.has_break(last_end, open.span.start())
+        {
+            let mut depth = 1usize;
+            i += 1;
+            while depth > 0
+                && let Some(tok) = self.tokens.get(i)
+                && tok.kind != TokenKind::Eof
+            {
+                last_end = tok.span.end();
+                depth = nested(&tok.kind, depth).unwrap_or(0);
+                i += 1;
+            }
+        }
+        // A labelled span may not end with a line break (`diagnostic::render`).
+        self.line_span(self.tokens[start].span.start(), last_end)
+    }
+
+    /// Returns `start..end` without any trailing line break, as `diagnostic::render` requires of
+    /// labelled spans.
+    fn line_span(&self, start: usize, end: usize) -> Span {
+        let trimmed = self
+            .source
+            .text(Span::new(start, end))
+            .trim_end_matches('\n');
+        Span::new(start, start + trimmed.len())
+    }
+
+    /// Whether `kind` starts a declaration after an attribute on the same line.
+    fn starts_declaration(kind: &TokenKind, in_body: bool) -> bool {
+        matches!(
+            kind,
+            TokenKind::Fn
+                | TokenKind::Class
+                | TokenKind::Struct
+                | TokenKind::Enum
+                | TokenKind::Const
+                | TokenKind::Interface
+                | TokenKind::Extend
+                | TokenKind::Type
+        ) || (in_body
+            && matches!(
+                kind,
+                TokenKind::Ident(_) | TokenKind::Underscore | TokenKind::Mut
+            ))
+    }
+
+    /// Reads the attribute lines at `self.pos`.
+    fn attributes(&mut self, in_body: bool) -> Vec<Attribute> {
+        let outer_end = self.checked_end.take();
+        let mut attrs = Vec::new();
+        while self.at(&TokenKind::At) {
+            if let Some(attr) = self.parse_attribute(in_body) {
+                attrs.push(attr);
+            }
+        }
+        self.checked_end = outer_end;
+        attrs
+    }
+
+    /// Reads one attribute line starting at `@`. A malformed attribute is dropped and its parser
+    /// error goes to `self.attribute_errors` unless a lexer error starts inside it.
+    fn parse_attribute(&mut self, in_body: bool) -> Option<Attribute> {
+        let at_span = self.bump().span;
+        let first = self.attr_segment(at_span.start(), at_span.end(), true)?;
+        let mut last_end = first.span.end();
+        let mut path = vec![first];
+        while self.at(&TokenKind::Dot) && self.peek().span.start() == last_end {
+            let dot_span = self.bump().span;
+            last_end = dot_span.end();
+            let segment = self.attr_segment(at_span.start(), last_end, false)?;
+            last_end = segment.span.end();
+            path.push(segment);
+        }
+        let (args, parens) =
+            if !self.has_break(last_end, self.peek().span.start()) && self.at(&TokenKind::LParen) {
+                match self.parse_attr_args(at_span.start()) {
+                    Some((args, span)) => {
+                        last_end = span.end();
+                        (args, Some(span))
+                    }
+                    None => return None,
+                }
+            } else {
+                (Vec::new(), None)
+            };
+        let span = Span::new(at_span.start(), last_end);
+        if self.at(&TokenKind::Newline) {
+            self.skip_newlines();
+        } else if !self.at(&TokenKind::Eof)
+            && !self.at(&TokenKind::RBrace)
+            && !self.has_break(last_end, self.peek().span.start())
+        {
+            let found = self.peek();
+            if found.kind == TokenKind::At {
+                let gap = Span::new(last_end, found.span.start());
+                let indent = self.line_indent(at_span.start());
+                self.record_attr_error(
+                    at_span.start(),
+                    last_end,
+                    DiagnosticKind::AttributeForm {
+                        at: span,
+                        kind: AttributeFormKind::SameLineAttribute { gap, indent },
+                    }
+                    .into(),
+                );
+            } else if Self::starts_declaration(&found.kind, in_body) {
+                let gap = Span::new(last_end, found.span.start());
+                let next = self.source.text(found.span).to_string();
+                let indent = self.line_indent(at_span.start());
+                self.record_attr_error(
+                    at_span.start(),
+                    last_end,
+                    DiagnosticKind::AttributeForm {
+                        at: span,
+                        kind: AttributeFormKind::SameLine { next, gap, indent },
+                    }
+                    .into(),
+                );
+            } else {
+                let err: Diagnostic = DiagnosticKind::Expected {
+                    what: "the end of the line after the attribute".to_string(),
+                    found: if matches!(found.kind, TokenKind::Int(_)) {
+                        format!("`{}`", self.source.text(found.span))
+                    } else {
+                        found.kind.describe()
+                    },
+                    at: found.span,
+                }
+                .into();
+                let skip_end = self.skip_attr_line(last_end);
+                self.record_attr_error(at_span.start(), skip_end, err);
+                return None;
+            }
+        }
+        Some(Attribute {
+            path,
+            args,
+            parens,
+            span,
+        })
+    }
+
+    /// Reads one path segment touching byte `after`. On failure, skips the rest of the line and
+    /// records an error unless a lexer error started in `at_start..skip_end`.
+    fn attr_segment(&mut self, at_start: usize, after: usize, after_at: bool) -> Option<Ident> {
+        if self.peek().span.start() == after
+            && let Some(segment) = self.word()
+        {
+            return Some(segment);
+        }
+        if after_at
+            && !self.has_break(after, self.peek().span.start())
+            && crate::lexer::is_word(&self.peek().kind)
+        {
+            let space = Span::new(after, self.peek().span.start());
+            let segment = self
+                .word()
+                .expect("a word token should parse as an identifier");
+            self.record_attr_error(
+                at_start,
+                segment.span.end(),
+                DiagnosticKind::AttributeForm {
+                    at: space,
+                    kind: AttributeFormKind::SpaceAfterAt,
+                }
+                .into(),
+            );
+            return Some(segment);
+        }
+        let what = if after_at {
+            "an attribute name after `@`"
+        } else {
+            "an attribute name"
+        };
+        let err = if self.has_break(after, self.peek().span.start()) {
+            DiagnosticKind::Expected {
+                what: what.to_string(),
+                found: "end of line".to_string(),
+                at: self.line_end_span(after),
+            }
+            .into()
+        } else if self.at(&TokenKind::Eof) {
+            DiagnosticKind::Expected {
+                what: what.to_string(),
+                found: "end of file".to_string(),
+                at: self.peek().span,
+            }
+            .into()
+        } else {
+            self.expected(what)
+        };
+        let skip_end = self.skip_attr_line(after);
+        self.record_attr_error(at_start, skip_end, err);
+        None
+    }
+
+    /// Reads `(arg, ...)` of an attribute starting at `(`. Returns `None` after dropping a
+    /// malformed attribute and skipping through its closing `)`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each literal kind and recovery path reads in one loop"
+    )]
+    fn parse_attr_args(&mut self, at_start: usize) -> Option<(Vec<AttrArg>, Span)> {
+        let open = self.bump().span;
+        let mut last_end = open.end();
+        if self.at(&TokenKind::RParen) {
+            let close = self.bump().span;
+            let parens = self.line_span(open.start(), close.end());
+            self.record_attr_error(
+                at_start,
+                close.end(),
+                DiagnosticKind::AttributeForm {
+                    at: parens,
+                    kind: AttributeFormKind::EmptyParens,
+                }
+                .into(),
+            );
+            return Some((Vec::new(), parens));
+        }
+        let mut args = Vec::new();
+        let mut form_errors = Vec::new();
+        loop {
+            let arg_start = self.peek().span;
+            let label = self.attr_arg_label(&mut form_errors);
+            let value_start = self.peek().span.start();
+            let value = match &self.peek().kind {
+                TokenKind::Str(s) => {
+                    let s = s.clone();
+                    last_end = self.bump().span.end();
+                    AttrValue::Str(s)
+                }
+                TokenKind::StrHead(_) => {
+                    self.attr_interpolated_arg(at_start);
+                    return None;
+                }
+                TokenKind::Int(magnitude) => {
+                    let magnitude = *magnitude;
+                    let span = self.bump().span;
+                    last_end = span.end();
+                    if let Ok(n) = i64::try_from(magnitude) {
+                        AttrValue::Int(n)
+                    } else {
+                        let skip_end = self.skip_attr_args(last_end);
+                        self.record_attr_error(at_start, skip_end, literal_too_large(span));
+                        self.skip_newlines();
+                        return None;
+                    }
+                }
+                TokenKind::True => {
+                    last_end = self.bump().span.end();
+                    AttrValue::Bool(true)
+                }
+                TokenKind::False => {
+                    last_end = self.bump().span.end();
+                    AttrValue::Bool(false)
+                }
+                kind if crate::lexer::is_word(kind) => {
+                    let word = self
+                        .word()
+                        .expect("a word token should parse as an identifier");
+                    last_end = word.span.end();
+                    AttrValue::Word(word)
+                }
+                kind if !matches!(
+                    kind,
+                    TokenKind::Semicolon | TokenKind::Comma | TokenKind::RParen | TokenKind::Eof
+                ) =>
+                {
+                    self.attr_non_literal_arg(at_start);
+                    return None;
+                }
+                _ => {
+                    let err = self.expected("a string, an integer, `true`, `false` or a name");
+                    let skip_end = self.skip_attr_args(last_end);
+                    self.record_attr_error(at_start, skip_end, err);
+                    self.skip_newlines();
+                    return None;
+                }
+            };
+            let span = Span::new(arg_start.start(), last_end);
+            let value_span = Span::new(value_start, last_end);
+            args.push(AttrArg {
+                label,
+                value,
+                span,
+                value_span,
+            });
+            if let Some(comma) = self.eat(&TokenKind::Comma) {
+                last_end = comma.span.end();
+                if self.at(&TokenKind::RParen) {
+                    break;
+                }
+            } else if self.at(&TokenKind::RParen) {
+                break;
+            } else {
+                let err = self.expected("`,` or `)`");
+                let skip_end = self.skip_attr_args(last_end);
+                self.record_attr_error(at_start, skip_end, err);
+                self.skip_newlines();
+                return None;
+            }
+        }
+        let close = self.bump().span;
+        for err in form_errors {
+            self.record_attr_error(at_start, close.end(), err);
+        }
+        Some((args, self.line_span(open.start(), close.end())))
+    }
+
+    /// Reads an optional `label:` (or mistaken `label =`) before an attribute argument value.
+    fn attr_arg_label(&mut self, form_errors: &mut Vec<Diagnostic>) -> Option<Ident> {
+        if !crate::lexer::is_word(&self.peek().kind) {
+            return None;
+        }
+        match self.tokens.get(self.pos + 1).map(|t| &t.kind) {
+            Some(TokenKind::Colon) => {
+                let label = self
+                    .word()
+                    .expect("a word token should parse as an identifier");
+                self.bump();
+                Some(label)
+            }
+            Some(TokenKind::Eq) => {
+                let label = self
+                    .word()
+                    .expect("a word token should parse as an identifier");
+                let eq = self.bump().span;
+                form_errors.push(
+                    DiagnosticKind::AttributeForm {
+                        at: eq,
+                        kind: AttributeFormKind::EqualsAfterLabel,
+                    }
+                    .into(),
+                );
+                Some(label)
+            }
+            _ => None,
+        }
+    }
+
+    /// Skips an interpolated string in an attribute argument and reports `AttributeArgument`.
+    fn attr_interpolated_arg(&mut self, at_start: usize) {
+        let head = self.bump().span;
+        let interp_open = head.end() - 1;
+        let mut last_end = head.end();
+        let mut depth = 1usize;
+        let mut interp_span = None;
+        while depth > 0 && !self.at(&TokenKind::Eof) {
+            let tok = self.bump();
+            last_end = tok.span.end();
+            if depth == 1
+                && interp_span.is_none()
+                && matches!(tok.kind, TokenKind::StrMiddle(_) | TokenKind::StrTail(_))
+            {
+                interp_span = Some(Span::new(interp_open, tok.span.start() + 1));
+            }
+            depth = nested(&tok.kind, depth).unwrap_or(0);
+        }
+        let skip_end = self.skip_attr_args(last_end);
+        if let Some(at) = interp_span {
+            self.record_attr_error(
+                at_start,
+                skip_end,
+                DiagnosticKind::AttributeArgument {
+                    at,
+                    kind: AttributeArgumentKind::InterpolatedString,
+                }
+                .into(),
+            );
+        }
+        self.skip_newlines();
+    }
+
+    /// Skips a non-literal expression in an attribute argument and reports `AttributeArgument`.
+    fn attr_non_literal_arg(&mut self, at_start: usize) {
+        let start = self.peek().span.start();
+        let mut last_end = self.peek().span.end();
+        let mut depth = 0usize;
+        while !self.at(&TokenKind::Eof) {
+            let next = self.peek();
+            if depth == 0
+                && matches!(
+                    next.kind,
+                    TokenKind::Comma | TokenKind::RParen | TokenKind::Semicolon
+                )
+            {
+                break;
+            }
+            let tok = self.bump();
+            last_end = tok.span.end();
+            depth = nested(&tok.kind, depth).unwrap_or(0);
+        }
+        let err = DiagnosticKind::AttributeArgument {
+            at: Span::new(start, last_end),
+            kind: AttributeArgumentKind::NotLiteral,
+        }
+        .into();
+        let skip_end = self.skip_attr_args(last_end);
+        self.record_attr_error(at_start, skip_end, err);
+        self.skip_newlines();
+    }
+
+    /// Pushes `err` to `self.attribute_errors` when no lexer diagnostic starts in `start..end`.
+    fn record_attr_error(&mut self, start: usize, end: usize, err: Diagnostic) {
+        if self.lexer_in(start..end).next().is_none() {
+            self.attribute_errors.push(err);
+        }
+    }
+
+    /// Skips tokens through the matching `)` of an attribute argument list (depth 1).
+    fn skip_attr_args(&mut self, mut last_end: usize) -> usize {
+        let mut depth = 1usize;
+        while depth > 0 && !self.at(&TokenKind::Eof) {
+            let tok = self.bump();
+            last_end = tok.span.end();
+            depth = nested(&tok.kind, depth).unwrap_or(0);
+        }
+        if self.at(&TokenKind::Eof) {
+            last_end = last_end.max(self.peek().span.end());
+        }
+        last_end
+    }
+
+    /// Skips tokens through the end of the line after byte `last_end`, keeping bracket pairs
+    /// whole and stopping before a closing `}` at depth 0.
+    fn skip_attr_line(&mut self, mut last_end: usize) -> usize {
+        let mut depth = 0usize;
+        while !self.at(&TokenKind::Eof) {
+            let next = self.peek();
+            if depth == 0
+                && (matches!(next.kind, TokenKind::Newline | TokenKind::RBrace)
+                    || self.has_break(last_end, next.span.start()))
+            {
+                break;
+            }
+            let tok = self.bump();
+            last_end = tok.span.end();
+            depth = nested(&tok.kind, depth).unwrap_or(0);
+        }
+        self.skip_newlines();
+        last_end
+    }
+
     /// What must follow a statement or a class member: a line break, a `;` that stands in for
     /// one, or the closing `}`. The one place that says "expected end of line or `;`".
     fn end_of_line(&self) -> Diagnostic {
@@ -862,6 +1380,15 @@ impl<'a> Parser<'a> {
                 word,
                 at: found.span,
             },
+            TokenKind::At
+                if let Some(end) = self.checked_end
+                    && self.pos < end =>
+            {
+                DiagnosticKind::AttributeMisplaced {
+                    at: self.attr_span_from(self.pos),
+                    trailing: false,
+                }
+            }
             TokenKind::Amp => DiagnosticKind::UnexpectedCharacter {
                 c: '&',
                 at: found.span,
@@ -1300,6 +1827,10 @@ impl<'a> Parser<'a> {
     }
 
     /// The program, which keeps the lexer's `breaks`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "top-level item loop handles attributes, recovery, and covered spans together"
+    )]
     fn program(&mut self) -> Parsed {
         let mut items = Vec::new();
         let mut broken = Vec::new();
@@ -1310,9 +1841,23 @@ impl<'a> Parser<'a> {
         self.skip_newlines();
         while !self.at(&TokenKind::Eof) {
             self.depth = Height::default();
-            let start = self.pos;
             let tokens = self.tokens;
-            let previous = tokens[..start].last();
+            let previous = tokens[..self.pos].last();
+            let first_at = self.at(&TokenKind::At).then(|| self.peek().span.start());
+            self.attrs = self.attributes(false);
+            if self.at(&TokenKind::Eof) {
+                for attr in self.attrs.drain(..) {
+                    diagnostics.push(
+                        DiagnosticKind::AttributeMisplaced {
+                            at: attr.span,
+                            trailing: true,
+                        }
+                        .into(),
+                    );
+                }
+                break;
+            }
+            let start = self.pos;
             let header = self.header(start);
             // An `extend` block has no name of its own: its target may be no name at all, and
             // the block is intact.
@@ -1332,10 +1877,19 @@ impl<'a> Parser<'a> {
             // token is its own.
             let line = previous.map_or(0, |t| t.span.end());
             let mut bytes = self.bytes(start, end);
+            if let Some(at) = first_at {
+                bytes.start = at;
+            }
             let recovered = self.recovered.len();
+            self.attr_start = first_at;
             let parsed = self.item(end);
+            self.attr_start = None;
             match parsed {
                 Ok((item, errors)) => {
+                    debug_assert!(
+                        self.attrs.is_empty(),
+                        "the item should have taken its attributes"
+                    );
                     debug_assert!(
                         header.is_some() || extends,
                         "an unnamed item should hold an error"
@@ -1363,6 +1917,7 @@ impl<'a> Parser<'a> {
             covered.push(bytes);
             self.skip_newlines();
         }
+        diagnostics.append(&mut self.attribute_errors);
         diagnostics.append(&mut self.recovered);
         diagnostics.append(&mut self.warnings);
         // A broken unnamed item starts where its line does, inside the item before, so items may
@@ -1501,11 +2056,10 @@ impl<'a> Parser<'a> {
 
     /// The end, exclusive, of the item or member that starts at `start`: past the `}` that
     /// brings the depth back to where it started, or at a line break at that depth, which comes
-    /// before any `{`. A closer below that depth (a class's `}`) or `Eof` ends it first. So does
-    /// an `fn`, `class`, `const`, `enum`, `interface` or `extend` that starts a line at that
-    /// depth, also after a token
-    /// that cannot end a line. A constant is one line, as a statement is, so a `}` in its value
-    /// does not end it.
+    /// before any `{`. A closer below that depth (a class's `}`) or `Eof` ends it first.
+    /// So does `@` or an item keyword starting a line at that depth, even after a token that
+    /// cannot end a line. A constant or type alias is one line, as a statement is, so a `}` in its
+    /// value does not end it.
     fn item_end(&self, start: usize) -> usize {
         let line = matches!(self.tokens[start].kind, TokenKind::Const | TokenKind::Type);
         let mut depth = 0usize;
@@ -1532,15 +2086,16 @@ impl<'a> Parser<'a> {
         unreachable!("the tokens should end with `Eof`")
     }
 
-    /// Whether token `i` is `fn`, `class`, `struct`, `const`, `type`, `enum`, `interface` or
-    /// `extend` and the first token on its line. These words only start an item or a member. So
-    /// one at the start of a line starts the next one. This is true also when a token that cannot
-    /// end a line, such as `+`, leaves no `Newline` before it.
+    /// Whether token `i` is `@`, `fn`, `class`, `struct`, `const`, `type`, `enum`, `interface` or
+    /// `extend` and the first token on its line. These tokens only start an item, a member or an
+    /// attribute list. So one at the start of a line starts the next one. This is true also when
+    /// a token that cannot end a line, such as `+`, leaves no `Newline` before it.
     fn starts_item_line(&self, i: usize) -> bool {
         let (before, after) = (self.tokens[i - 1].span.end(), self.tokens[i].span.start());
         matches!(
             self.tokens[i].kind,
-            TokenKind::Fn
+            TokenKind::At
+                | TokenKind::Fn
                 | TokenKind::Class
                 | TokenKind::Struct
                 | TokenKind::Const
@@ -1548,13 +2103,11 @@ impl<'a> Parser<'a> {
                 | TokenKind::Enum
                 | TokenKind::Interface
                 | TokenKind::Extend
-        ) && self.breaks.partition_point(|&b| b < before)
-            < self.breaks.partition_point(|&b| after > b)
+        ) && self.has_break(before, after)
     }
 
-    /// The end, exclusive, of the unnamed item that starts at `start`: the next line whose first
-    /// token is `fn`, `class`, `const`, `enum`, `interface` or `extend` outside brackets, or
-    /// `Eof`.
+    /// The end, exclusive, of the unnamed item that starts at `start`. It stops at `Eof` or the
+    /// next line that starts with `@` or an item keyword outside brackets.
     fn next_line_item(&self, start: usize) -> usize {
         let mut depth = 0usize;
         for (i, token) in self.tokens.iter().enumerate().skip(start) {
@@ -1611,9 +2164,14 @@ impl<'a> Parser<'a> {
         end: usize,
         parse: impl FnOnce(&mut Self) -> Result<T, Diagnostic>,
     ) -> Result<T, Diagnostic> {
-        let bytes = self.bytes(self.pos, end);
+        let mut bytes = self.bytes(self.pos, end);
+        if let Some(at) = self.attr_start.take() {
+            bytes.start = at;
+        }
         let recovered = self.recovered.len();
+        let outer_end = self.checked_end.replace(end);
         let parsed = parse(self);
+        self.checked_end = outer_end;
         let lexed_end = if parsed.is_ok() && self.pos < end {
             self.tokens[self.pos].span.start().min(bytes.end)
         } else {
@@ -1646,11 +2204,16 @@ impl<'a> Parser<'a> {
             &mut Vec<Range<usize>>,
         ) -> Result<Item, Diagnostic>,
     ) -> Result<(Item, Vec<Diagnostic>), Diagnostic> {
-        let bytes = self.bytes(self.pos, end);
+        let mut bytes = self.bytes(self.pos, end);
+        if let Some(at) = self.attr_start.take() {
+            bytes.start = at;
+        }
         let recovered = self.recovered.len();
         let mut errors = Vec::new();
         let mut methods = Vec::new();
+        let outer_end = self.checked_end.replace(end);
         let parsed = body(self, &mut errors, &mut methods);
+        self.checked_end = outer_end;
         debug_assert!(rising(&methods), "the method spans should rise");
         let outside = self
             .lexer_in(bytes)
@@ -1687,21 +2250,50 @@ impl<'a> Parser<'a> {
         self.skip_newlines();
         while !self.at(&TokenKind::RBrace) {
             self.depth = Height::default();
+            let first_at = self.at(&TokenKind::At).then(|| self.peek().span.start());
+            self.attrs = self.attributes(true);
+            if self.at(&TokenKind::RBrace) {
+                for attr in self.attrs.drain(..) {
+                    errors.push(
+                        DiagnosticKind::AttributeMisplaced {
+                            at: attr.span,
+                            trailing: true,
+                        }
+                        .into(),
+                    );
+                }
+                break;
+            }
             let start = self.pos;
             if self.pos >= end || self.at(&TokenKind::Fn) {
                 end = self.item_end(start);
             }
-            if let Err(error) = line(self, end) {
-                let Some(Broken {
-                    name,
-                    kind: BrokenKind::Function,
-                }) = self.header(start)
-                else {
-                    return Err(error);
-                };
-                methods.push(self.bytes(start, end));
-                broken_methods.push(name);
-                errors.push(error);
+            self.attr_start = first_at;
+            let result = line(self, end);
+            self.attr_start = None;
+            match result {
+                Ok(()) => {
+                    debug_assert!(
+                        self.attrs.is_empty(),
+                        "the member should have taken its attributes"
+                    );
+                }
+                Err(error) => {
+                    let Some(Broken {
+                        name,
+                        kind: BrokenKind::Function,
+                    }) = self.header(start)
+                    else {
+                        return Err(error);
+                    };
+                    let mut bytes = self.bytes(start, end);
+                    if let Some(at) = first_at {
+                        bytes.start = at;
+                    }
+                    methods.push(bytes);
+                    broken_methods.push(name);
+                    errors.push(error);
+                }
             }
             self.skip_newlines();
         }
@@ -1716,6 +2308,7 @@ impl<'a> Parser<'a> {
         methods: &mut Vec<Range<usize>>,
     ) -> Result<Class, Diagnostic> {
         let Struct {
+            attrs,
             name,
             type_params,
             conforms,
@@ -1725,6 +2318,7 @@ impl<'a> Parser<'a> {
             ..
         } = self.type_body(errors, methods, &TokenKind::Class, "a class name")?;
         Ok(Class {
+            attrs,
             name,
             type_params,
             conforms,
@@ -1753,6 +2347,7 @@ impl<'a> Parser<'a> {
         word: &TokenKind,
         what: &str,
     ) -> Result<Struct, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let keyword = self.expect(word)?.span;
         let name = self.name(what)?;
         let type_params = self.type_params()?;
@@ -1779,6 +2374,7 @@ impl<'a> Parser<'a> {
         let broken_methods = broken_methods?;
         self.bump();
         Ok(Struct {
+            attrs,
             keyword,
             name,
             type_params,
@@ -1802,11 +2398,13 @@ impl<'a> Parser<'a> {
 
     /// `type Item = i64`, in a class, an enum or an `extend` block.
     fn assoc_choice(&mut self) -> Result<AssocChoice, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         self.bump();
         let name = self.name("an associated type name")?;
         self.expect(&TokenKind::Eq)?;
         self.depth = Height::default();
         Ok(AssocChoice {
+            attrs,
             name,
             ty: self.parse_type()?,
         })
@@ -1814,9 +2412,11 @@ impl<'a> Parser<'a> {
 
     /// `type Item` or `type Item: Same & Named`, in an interface.
     fn assoc_type(&mut self) -> Result<AssocType, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         self.bump();
         let name = self.name("an associated type name")?;
         Ok(AssocType {
+            attrs,
             name,
             bounds: self.bounds()?,
         })
@@ -1875,6 +2475,7 @@ impl<'a> Parser<'a> {
     fn member(&mut self, owner: Owner) -> Result<Member, Diagnostic> {
         match self.peek().kind {
             TokenKind::Ident(_) | TokenKind::Underscore | TokenKind::Mut => {
+                let attrs = mem::take(&mut self.attrs);
                 let word = self.eat(&TokenKind::Mut).map(|token| token.span);
                 let name = self.name("a field name")?;
                 // A struct field with `mut` parses with `mutable` false, so the checker sees a
@@ -1893,6 +2494,7 @@ impl<'a> Parser<'a> {
                 };
                 self.expect(&TokenKind::Colon)?;
                 Ok(Member::Field(FieldDecl {
+                    attrs,
                     mutable,
                     name,
                     ty: self.parse_type()?,
@@ -1932,6 +2534,7 @@ impl<'a> Parser<'a> {
         errors: &mut Vec<Diagnostic>,
         methods: &mut Vec<Range<usize>>,
     ) -> Result<Enum, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         self.expect(&TokenKind::Enum)?;
         // `class` is not `Eof`, so the token after it exists.
         if self.at(&TokenKind::Class)
@@ -1980,6 +2583,7 @@ impl<'a> Parser<'a> {
         let broken_methods = broken_methods?;
         self.bump();
         Ok(Enum {
+            attrs,
             name,
             type_params,
             conforms,
@@ -2024,6 +2628,7 @@ impl<'a> Parser<'a> {
 
     /// `Name`, or `Name(payload)`. Only the prelude names a variant `None`.
     fn variant(&mut self) -> Result<Variant, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let name = if self.prelude && self.at(&TokenKind::NoneKw) {
             Ident {
                 name: Symbol::NONE,
@@ -2043,7 +2648,11 @@ impl<'a> Parser<'a> {
             Some(_) => Some(self.payload()?),
             None => None,
         };
-        Ok(Variant { name, payload })
+        Ok(Variant {
+            attrs,
+            name,
+            payload,
+        })
     }
 
     /// The fields of a payload and its `)`; a trailing comma is allowed.
@@ -2084,6 +2693,10 @@ impl<'a> Parser<'a> {
             lexer: self.lexer,
             comments: self.comments,
             breaks: self.breaks,
+            attrs: Vec::new(),
+            attribute_errors: Vec::new(),
+            attr_start: None,
+            checked_end: None,
             recovered: Vec::new(),
             header: false,
             pattern_site: PatternSite::Arm,
@@ -2126,6 +2739,7 @@ impl<'a> Parser<'a> {
 
     /// `const name: T = value`, which ends the item at `end`.
     fn constant(&mut self, end: usize) -> Result<Const, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         self.bump();
         let name = self.name("a constant name")?;
         let ty = match self.eat(&TokenKind::Colon) {
@@ -2138,11 +2752,17 @@ impl<'a> Parser<'a> {
         if self.pos != end {
             return Err(self.end_of_line());
         }
-        Ok(Const { name, ty, value })
+        Ok(Const {
+            attrs,
+            name,
+            ty,
+            value,
+        })
     }
 
     /// `type Name<A, B> = T`, which ends the item at `end`.
     fn alias(&mut self, end: usize) -> Result<AliasDecl, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let keyword = self.bump().span;
         let name = self.name("a type alias name")?;
         let mut params = Vec::new();
@@ -2164,6 +2784,7 @@ impl<'a> Parser<'a> {
             return Err(self.end_of_line());
         }
         Ok(AliasDecl {
+            attrs,
             name,
             params,
             span: keyword.to(ty.span),
@@ -2174,6 +2795,7 @@ impl<'a> Parser<'a> {
     /// `receiver` says where the function stands, and so whether `self` may be its first
     /// parameter.
     fn function(&mut self, receiver: Receiver) -> Result<Function, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let Signature {
             fn_span,
             name,
@@ -2187,6 +2809,7 @@ impl<'a> Parser<'a> {
         self.depth = Height::default();
         let body = self.block()?;
         Ok(Function {
+            attrs,
             name,
             type_params,
             angles,
@@ -2300,6 +2923,7 @@ impl<'a> Parser<'a> {
         errors: &mut Vec<Diagnostic>,
         methods: &mut Vec<Range<usize>>,
     ) -> Result<Interface, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let keyword = self.bump().span;
         let name = self.name("an interface name")?;
         let type_params = self.type_params()?;
@@ -2316,6 +2940,7 @@ impl<'a> Parser<'a> {
         })?;
         let close = self.bump().span;
         Ok(Interface {
+            attrs,
             name,
             type_params,
             inherits,
@@ -2355,6 +2980,7 @@ impl<'a> Parser<'a> {
 
     /// A method signature of an interface, which must take `self` and has no body.
     fn requirement(&mut self) -> Result<Requirement, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let signature = self.signature(Receiver::Of(Owner::Interface))?;
         let Some(self_param) = signature.self_param else {
             return Err(DiagnosticKind::MethodNeedsSelf {
@@ -2370,6 +2996,7 @@ impl<'a> Parser<'a> {
             .into());
         }
         Ok(Requirement {
+            attrs,
             name: signature.name,
             type_params: signature.type_params,
             angles: signature.angles,
@@ -2388,6 +3015,7 @@ impl<'a> Parser<'a> {
         errors: &mut Vec<Diagnostic>,
         methods: &mut Vec<Range<usize>>,
     ) -> Result<Extend, Diagnostic> {
+        let attrs = mem::take(&mut self.attrs);
         let keyword = self.bump().span;
         let open = self.peek().span;
         let type_params = self.type_params()?;
@@ -2422,6 +3050,7 @@ impl<'a> Parser<'a> {
         let broken_methods = broken_methods?;
         let close = self.bump().span;
         Ok(Extend {
+            attrs,
             keyword,
             type_params,
             angles,
@@ -5156,14 +5785,24 @@ impl<'a> Parser<'a> {
     }
 
     /// E0168 for the `mut` at the next token, which no argument owns. `binding` is whether it
-    /// stands right after the `=` of a `let` that has no `mut`. The fix removes the keyword and
-    /// the spaces and tabs after it, and no comment or line break.
+    /// stands right after the `=` of a `let` that has no `mut`. The fix removes consecutive
+    /// same-line `mut` keywords separated only by spaces and tabs, plus trailing spaces and tabs.
+    /// It stops before any comment, line break, semicolon, or skipped lexer error.
     fn mut_not_argument(&self, binding: bool) -> Diagnostic {
         let at = self.peek().span;
-        // `mut` is never `Eof`, so the token after it exists.
-        let next = &self.tokens[self.pos + 1];
-        let gap = self.source.slice(at.end()..next.span.start());
-        let fix_end = at.end() + gap.len() - gap.trim_start_matches([' ', '\t']).len();
+        let mut end_pos = self.pos;
+        let mut cur = at;
+        // `mut` is never `Eof`, so the token after `end_pos` exists.
+        let fix_end = loop {
+            let next = &self.tokens[end_pos + 1];
+            let gap = self.source.slice(cur.end()..next.span.start());
+            if next.kind == TokenKind::Mut && gap.bytes().all(|b| matches!(b, b' ' | b'\t')) {
+                end_pos += 1;
+                cur = next.span;
+                continue;
+            }
+            break cur.end() + gap.len() - gap.trim_start_matches([' ', '\t']).len();
+        };
         DiagnosticKind::MutNotArgument {
             at,
             binding,
@@ -7780,6 +8419,10 @@ mod tests {
             lexer: &lexed.diagnostics,
             comments: &lexed.comments,
             breaks: &lexed.breaks,
+            attrs: Vec::new(),
+            attribute_errors: Vec::new(),
+            attr_start: None,
+            checked_end: None,
             recovered: Vec::new(),
             header: false,
             pattern_site: PatternSite::Arm,
@@ -11727,6 +12370,214 @@ mod tests {
         }
     }
 
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "one row of the table for each case")]
+    fn repeated_mut_outside_an_argument_should_be_removed_together() {
+        for (name, src, fixed, binding, marker) in [
+            (
+                "let mut initializer",
+                "fn main() {\n    let mut y = mut mut x\n}",
+                "fn main() {\n    let mut y = x\n}",
+                false,
+                "mut mut x",
+            ),
+            (
+                "let initializer",
+                "fn main() {\n    let y = mut mut x\n}",
+                "fn main() {\n    let y = x\n}",
+                true,
+                "mut mut x",
+            ),
+            (
+                "three muts with mixed tabs and spaces",
+                "fn main() {\n    let y = mut\t  mut   mut x\n}",
+                "fn main() {\n    let y = x\n}",
+                true,
+                "mut\t  mut",
+            ),
+            (
+                "tabs between and after repeated mut",
+                "fn main() {\n    let y = mut\tmut\tx\n}",
+                "fn main() {\n    let y = x\n}",
+                true,
+                "mut\tmut",
+            ),
+            (
+                "zero trailing gap before parenthesized operand",
+                "fn main() {\n    let y = mut mut(x)\n}",
+                "fn main() {\n    let y = (x)\n}",
+                true,
+                "mut mut(x)",
+            ),
+            (
+                "typed let initializer",
+                "fn main() {\n    let y: i64 = mut mut x\n}",
+                "fn main() {\n    let y: i64 = x\n}",
+                true,
+                "mut mut x",
+            ),
+            (
+                "let-else pattern initializer",
+                "fn main() {\n    let Some(y) = mut mut Some(1) else { return }\n}",
+                "fn main() {\n    let Some(y) = Some(1) else { return }\n}",
+                true,
+                "mut mut Some(1)",
+            ),
+            (
+                "if-let initializer",
+                "fn main() {\n    if let Some(y) = mut mut Some(1) { print(y) }\n}",
+                "fn main() {\n    if let Some(y) = Some(1) { print(y) }\n}",
+                false,
+                "mut mut Some(1)",
+            ),
+            (
+                "block const initializer",
+                "fn main() {\n    const X = mut mut 1\n}",
+                "fn main() {\n    const X = 1\n}",
+                false,
+                "mut mut 1",
+            ),
+            (
+                "top-level const initializer",
+                "const X = mut mut 1\n",
+                "const X = 1\n",
+                false,
+                "mut mut 1",
+            ),
+            (
+                "top-level const at end of file",
+                "fn main() {}\nconst X = mut mut",
+                "fn main() {}\nconst X = ",
+                false,
+                "mut mut",
+            ),
+            (
+                "return operand",
+                "fn main() {\n    return mut mut 1\n}",
+                "fn main() {\n    return 1\n}",
+                false,
+                "mut mut 1",
+            ),
+            (
+                "negated operand",
+                "fn main() {\n    let y = -mut mut x\n}",
+                "fn main() {\n    let y = -x\n}",
+                false,
+                "mut mut x",
+            ),
+            (
+                "array element operand",
+                "fn main() {\n    let y = [mut mut x]\n}",
+                "fn main() {\n    let y = [x]\n}",
+                false,
+                "mut mut x",
+            ),
+            (
+                "positional mut call argument",
+                "fn main() {\n    f(mut mut mut x)\n}",
+                "fn main() {\n    f(mut x)\n}",
+                false,
+                "mut mut x",
+            ),
+            (
+                "labeled mut call argument",
+                "fn main() {\n    f(a: mut mut mut x)\n}",
+                "fn main() {\n    f(a: mut x)\n}",
+                false,
+                "mut mut x",
+            ),
+            (
+                "mut before label and repeated mut value",
+                "fn main() {\n    f(mut a: mut mut x)\n}",
+                "fn main() {\n    f(mut a: x)\n}",
+                false,
+                "mut mut x",
+            ),
+            (
+                "repeated mut before newline",
+                "fn main() {\n    let y = mut mut\n}",
+                "fn main() {\n    let y = \n}",
+                true,
+                "mut mut\n",
+            ),
+            (
+                "repeated mut before comment",
+                "fn main() {\n    let mut y = mut mut // keep\n    mut x\n}",
+                "fn main() {\n    let mut y = // keep\n    mut x\n}",
+                false,
+                "mut mut //",
+            ),
+        ] {
+            let d = parse_diagnostic(src);
+            assert_eq!(d.code(), Code::MutNotArgument, "row `{name}`");
+            let keyword = src
+                .find(marker)
+                .unwrap_or_else(|| panic!("row `{name}`: marker `{marker}` not found"));
+            assert_eq!(d.span(), Span::new(keyword, keyword + 3), "row `{name}`");
+            assert_eq!(d.help().is_some(), binding, "row `{name}`");
+            assert_eq!(apply_fix(src, &d), fixed, "row `{name}`");
+            assert!(fix_edits(&d).is_some_and(|(safe, _)| safe), "row `{name}`");
+        }
+    }
+
+    #[test]
+    fn mut_outside_an_argument_should_keep_single_removal_outside_a_run() {
+        for (name, src, fixed, binding, marker) in [
+            (
+                "comment between mut keywords, unchanged",
+                "fn main() {\n    let y = mut // keep\n    mut x\n}",
+                "fn main() {\n    let y = // keep\n    mut x\n}",
+                true,
+                "mut //",
+            ),
+            (
+                "newline between mut keywords, unchanged",
+                "fn main() {\n    let y = mut\n    mut x\n}",
+                "fn main() {\n    let y = \n    mut x\n}",
+                true,
+                "mut\n",
+            ),
+            (
+                "lexer error between mut keywords, unchanged",
+                "fn main() {\n    let y = mut $ mut x\n}",
+                "fn main() {\n    let y = $ mut x\n}",
+                true,
+                "mut $",
+            ),
+            (
+                "semicolon between mut keywords, unchanged",
+                "fn main() {\n    let y = mut; mut x\n}",
+                "fn main() {\n    let y = ; mut x\n}",
+                true,
+                "mut;",
+            ),
+            (
+                "non-ASCII space between mut keywords, unchanged",
+                "fn main() {\n    let y = mut\u{00A0}mut x\n}",
+                "fn main() {\n    let y = \u{00A0}mut x\n}",
+                true,
+                "mut\u{00A0}",
+            ),
+            (
+                "call argument consumes first mut, unchanged",
+                "fn main() {\n    f(mut mut x)\n}",
+                "fn main() {\n    f(mut x)\n}",
+                false,
+                "mut x",
+            ),
+        ] {
+            let d = parse_diagnostic(src);
+            assert_eq!(d.code(), Code::MutNotArgument, "row `{name}`");
+            let keyword = src
+                .find(marker)
+                .unwrap_or_else(|| panic!("row `{name}`: marker `{marker}` not found"));
+            assert_eq!(d.span(), Span::new(keyword, keyword + 3), "row `{name}`");
+            assert_eq!(d.help().is_some(), binding, "row `{name}`");
+            assert_eq!(apply_fix(src, &d), fixed, "row `{name}`");
+            assert!(fix_edits(&d).is_some_and(|(safe, _)| safe), "row `{name}`");
+        }
+    }
+
     /// GIVEN a `mut` that starts a statement, in a function and in a block
     /// WHEN the parser reads it
     /// THEN it reports E0011 at the keyword, with no fix: it may be a declaration with no `let`
@@ -12048,60 +12899,60 @@ mod tests {
         };
         let rows = [
             (
-                "case @ x",
-                wrap_arm("case @ x => print(1)"),
+                "case $ x",
+                wrap_arm("case $ x => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (7, 14))],
-                Some((0, false, wrap_arm("@ x => print(1)"))),
+                Some((0, false, wrap_arm("$ x => print(1)"))),
             ),
             (
-                "case let @ x",
-                wrap_arm("case let @ x => print(1)"),
+                "case let $ x",
+                wrap_arm("case let $ x => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (7, 18))],
-                Some((0, false, wrap_arm("@ x => print(1)"))),
+                Some((0, false, wrap_arm("$ x => print(1)"))),
             ),
             (
-                "case let .@ A(x)",
-                wrap_arm("case let .@ A(x) => print(1)"),
+                "case let .$ A(x)",
+                wrap_arm("case let .$ A(x) => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (7, 19))],
-                Some((0, false, wrap_arm("@ A(x) => print(1)"))),
+                Some((0, false, wrap_arm("$ A(x) => print(1)"))),
             ),
             (
-                "case @ let x",
-                wrap_arm("case @ let x => print(1)"),
+                "case $ let x",
+                wrap_arm("case $ let x => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (7, 14))],
-                Some((0, false, wrap_arm("@ x => print(1)"))),
+                Some((0, false, wrap_arm("$ x => print(1)"))),
             ),
             (
-                "case @ .P(x, y)",
-                wrap_arm("case @ .P(x, y) => print(1)"),
+                "case $ .P(x, y)",
+                wrap_arm("case $ .P(x, y) => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (7, 14))],
-                Some((0, false, wrap_arm("@ P(x, y) => print(1)"))),
+                Some((0, false, wrap_arm("$ P(x, y) => print(1)"))),
             ),
             (
-                "case let @",
-                wrap_arm("case let @ => print(1)"),
+                "case let $",
+                wrap_arm("case let $ => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (7, 18))],
                 None,
             ),
             (
-                "case newline @ x",
-                wrap_arm("case\n        @ x => print(1)"),
+                "case newline $ x",
+                wrap_arm("case\n        $ x => print(1)"),
                 vec![(Code::MatchIdiom, (7, 9)), (Code::UnexpectedCharacter, (8, 9))],
-                Some((0, false, wrap_arm("@ x => print(1)"))),
+                Some((0, false, wrap_arm("$ x => print(1)"))),
             ),
             (
-                "case @ x in class method",
-                "enum E {\n    P(x: i64, y: i64)\n    Q\n}\nclass C {\n    fn f(self, e: E) {\n        match e {\n            case @ x => print(1)\n        }\n    }\n}\nfn main() {}".to_string(),
+                "case $ x in class method",
+                "enum E {\n    P(x: i64, y: i64)\n    Q\n}\nclass C {\n    fn f(self, e: E) {\n        match e {\n            case $ x => print(1)\n        }\n    }\n}\nfn main() {}".to_string(),
                 vec![(Code::MatchIdiom, (8, 13)), (Code::UnexpectedCharacter, (8, 18))],
                 Some((
                     0,
                     false,
-                    "enum E {\n    P(x: i64, y: i64)\n    Q\n}\nclass C {\n    fn f(self, e: E) {\n        match e {\n            @ x => print(1)\n        }\n    }\n}\nfn main() {}".to_string(),
+                    "enum E {\n    P(x: i64, y: i64)\n    Q\n}\nclass C {\n    fn f(self, e: E) {\n        match e {\n            $ x => print(1)\n        }\n    }\n}\nfn main() {}".to_string(),
                 )),
             ),
             (
-                "case @ binding, unchanged",
-                wrap_arm("case @ => print(1)"),
+                "case $ binding, unchanged",
+                wrap_arm("case $ => print(1)"),
                 vec![(Code::UnexpectedCharacter, (7, 14))],
                 None,
             ),
@@ -12113,25 +12964,25 @@ mod tests {
     fn removal_end_should_stop_before_a_lexer_error() {
         let rows = [
             (
-                "enum class @ E",
-                "enum class @ E {\n    A\n}".to_string(),
+                "enum class $ E",
+                "enum class $ E {\n    A\n}".to_string(),
                 vec![(Code::MatchIdiom, (1, 6))],
-                Some((0, true, "enum @ E {\n    A\n}".to_string())),
+                Some((0, true, "enum $ E {\n    A\n}".to_string())),
             ),
             (
-                "struct mut @ x",
-                "struct S {\n    mut @ x: i64\n}".to_string(),
+                "struct mut $ x",
+                "struct S {\n    mut $ x: i64\n}".to_string(),
                 vec![
                     (Code::StructFieldMut, (2, 5)),
                     (Code::UnexpectedCharacter, (2, 9)),
                 ],
-                Some((0, true, "struct S {\n    @ x: i64\n}".to_string())),
+                Some((0, true, "struct S {\n    $ x: i64\n}".to_string())),
             ),
             (
-                "fn mut @ self",
-                "class C {\n    fn f(mut @ self) {}\n}".to_string(),
+                "fn mut $ self",
+                "class C {\n    fn f(mut $ self) {}\n}".to_string(),
                 vec![(Code::MutSelf, (2, 10))],
-                Some((0, true, "class C {\n    fn f(@ self) {}\n}".to_string())),
+                Some((0, true, "class C {\n    fn f($ self) {}\n}".to_string())),
             ),
         ];
         assert_diagnostic_fix_table(&rows);
@@ -12176,14 +13027,14 @@ mod tests {
                 None,
             ),
             (
-                "with_methods comma after broken method parse error and outer @, unchanged",
-                "struct S {\n    fn f(self) { let = 1 }\n    x: i64,\n    @\n}".to_string(),
+                "with_methods comma after broken method parse error and outer $, unchanged",
+                "struct S {\n    fn f(self) { let = 1 }\n    x: i64,\n    $\n}".to_string(),
                 vec![(Code::Expected, (2, 22))],
                 None,
             ),
             (
-                "unnamed broken extend after @ with 123, unchanged",
-                "@\nextend [i64] {\n    fn f(self) { print(xs[:-1]) }\n    123\n}".to_string(),
+                "unnamed broken extend after $ with 123, unchanged",
+                "$\nextend [i64] {\n    fn f(self) { print(xs[:-1]) }\n    123\n}".to_string(),
                 vec![(Code::UnexpectedCharacter, (1, 1))],
                 None,
             ),
@@ -12261,8 +13112,8 @@ mod tests {
                 ],
             ),
             (
-                "two struct mut fields before broken method and outer @",
-                "struct S {\n    mut x: i64\n    mut y: i64\n    fn f(self) { let _ = 1.0[] }\n    @\n}",
+                "two struct mut fields before broken method and outer $",
+                "struct S {\n    mut x: i64\n    mut y: i64\n    fn f(self) { let _ = 1.0[] }\n    $\n}",
                 vec![
                     (Code::StructFieldMut, (2, 5)),
                     (Code::StructFieldMut, (3, 5)),
@@ -12353,43 +13204,43 @@ mod tests {
         };
         let rows = [
             (
-                "variant rest @ ..",
-                wrap_arm("E.P(x, rest @ ..) => print(x)"),
+                "variant rest $ ..",
+                wrap_arm("E.P(x, rest $ ..) => print(x)"),
             ),
             (
-                "variant rest @ ..=",
-                wrap_arm("E.P(x, rest @ ..=) => print(x)"),
+                "variant rest $ ..=",
+                wrap_arm("E.P(x, rest $ ..=) => print(x)"),
             ),
             (
-                "variant rest @ ..5, unchanged",
-                wrap_arm("E.P(x, rest @ ..5) => print(x)"),
+                "variant rest $ ..5, unchanged",
+                wrap_arm("E.P(x, rest $ ..5) => print(x)"),
             ),
             (
-                "variant rest @ ..., unchanged",
-                wrap_arm("E.P(x, rest @ ...) => print(x)"),
+                "variant rest $ ..., unchanged",
+                wrap_arm("E.P(x, rest $ ...) => print(x)"),
             ),
             (
-                "variant rest @ ..<, unchanged",
-                wrap_arm("E.P(x, rest @ ..<) => print(x)"),
+                "variant rest $ ..<, unchanged",
+                wrap_arm("E.P(x, rest $ ..<) => print(x)"),
             ),
             (
-                "let else rest @ ..",
-                wrap_fn("let E.P(x, rest @ ..) = e else { return }"),
+                "let else rest $ ..",
+                wrap_fn("let E.P(x, rest $ ..) = e else { return }"),
             ),
             (
-                "if let rest @ ..",
-                wrap_fn("if let E.P(x, rest @ ..) = e {}"),
+                "if let rest $ ..",
+                wrap_fn("if let E.P(x, rest $ ..) = e {}"),
             ),
-            ("arm rest @ ..", wrap_arm("rest @ .. => print(1)")),
-            ("arm 1 @ ..", wrap_arm("1 @ .. => print(1)")),
-            ("arm -1 @ ..", wrap_arm("-1 @ .. => print(1)")),
-            ("arm _ @ ..", wrap_arm("_ @ .. => print(1)")),
-            ("arm E.Q @ ..", wrap_arm("E.Q @ .. => print(1)")),
-            ("arm None @ ..", wrap_arm("None @ .. => print(1)")),
+            ("arm rest $ ..", wrap_arm("rest $ .. => print(1)")),
+            ("arm 1 $ ..", wrap_arm("1 $ .. => print(1)")),
+            ("arm -1 $ ..", wrap_arm("-1 $ .. => print(1)")),
+            ("arm _ $ ..", wrap_arm("_ $ .. => print(1)")),
+            ("arm E.Q $ ..", wrap_arm("E.Q $ .. => print(1)")),
+            ("arm None $ ..", wrap_arm("None $ .. => print(1)")),
         ];
         for (name, src) in rows {
             let ds = parsed(&src).diagnostics;
-            let at_pos = src.find('@').expect("row should contain `@`");
+            let at_pos = src.find('$').expect("row should contain `$`");
             let want_pos = line_col(&src, at_pos);
             let got: Vec<_> = ds
                 .iter()
@@ -12491,7 +13342,7 @@ mod tests {
             ),
             (
                 "struct same-line lexer error",
-                "struct S {\n    x: i64, fn f(self, @) {}\n}\nfn g(mut s: S) {\n    s.f()\n}\nfn main() {}",
+                "struct S {\n    x: i64, fn f(self, $) {}\n}\nfn g(mut s: S) {\n    s.f()\n}\nfn main() {}",
                 vec![
                     (Code::FieldComma, (2, 11)),
                     (Code::UnexpectedCharacter, (2, 24)),
@@ -12572,7 +13423,7 @@ mod tests {
             "enum E { A,; B }",
             "fn main() { match 1 { 0 => print(1),; _ => print(2) } }",
             "struct S { x: i64, fn f(self) { $ } }",
-            "struct S { x: i64, fn f(self, @) {} y: i64 }",
+            "struct S { x: i64, fn f(self, $) {} y: i64 }",
         ] {
             assert!(parsed(src).program.broken.is_empty(), "{src}");
         }
@@ -12580,8 +13431,8 @@ mod tests {
 
     #[test]
     fn trailing_lexer_error_after_open_range_const_should_not_be_dropped() {
-        // `..` cannot end a statement, so `Eof` sits before the trailing `@`.
-        let src = "const A = 1.. @";
+        // `..` cannot end a statement, so `Eof` sits before the trailing `$`.
+        let src = "const A = 1.. $";
         let out = parsed(src);
         let found: Vec<_> = out
             .diagnostics
@@ -12637,7 +13488,7 @@ mod tests {
     fn with_methods_should_keep_lexer_error_inside_broken_method_beside_outer_lexer_error() {
         let unchanged = [(
             "outer lexer error before broken method, unchanged",
-            "struct S {\n    x: i64,\n    @\n    fn f(self) { $ }\n    y: i64\n}",
+            "struct S {\n    x: i64,\n    $\n    fn f(self) { $ }\n    y: i64\n}",
             vec![
                 (Code::FieldComma, (2, 11)),
                 (Code::UnexpectedCharacter, (3, 5)),
@@ -12657,12 +13508,12 @@ mod tests {
         let rows = [
             (
                 "parse error in method with outer lexer error",
-                "struct S {\n    x: i64,\n    fn f(self) { let = 1 }\n    @\n    y: i64\n}",
+                "struct S {\n    x: i64,\n    fn f(self) { let = 1 }\n    $\n    y: i64\n}",
                 vec![(Code::FieldComma, (2, 11)), (Code::Expected, (3, 22))],
             ),
             (
                 "struct comma before broken method and outer lexer error",
-                "struct S {\n    x: i64,\n    fn f(self) { $ }\n    @\n    y: i64\n}",
+                "struct S {\n    x: i64,\n    fn f(self) { $ }\n    $\n    y: i64\n}",
                 vec![
                     (Code::FieldComma, (2, 11)),
                     (Code::UnexpectedCharacter, (3, 18)),
@@ -12670,7 +13521,7 @@ mod tests {
             ),
             (
                 "class comma before broken method and outer lexer error",
-                "class C {\n    x: i64,\n    fn f(self) { $ }\n    @\n    y: i64\n}",
+                "class C {\n    x: i64,\n    fn f(self) { $ }\n    $\n    y: i64\n}",
                 vec![
                     (Code::FieldComma, (2, 11)),
                     (Code::UnexpectedCharacter, (3, 18)),
@@ -12678,7 +13529,7 @@ mod tests {
             ),
             (
                 "enum comma before broken method and outer lexer error",
-                "enum E {\n    A,\n    fn f(self) { $ }\n    @\n    B\n}",
+                "enum E {\n    A,\n    fn f(self) { $ }\n    $\n    B\n}",
                 vec![
                     (Code::FieldComma, (2, 6)),
                     (Code::UnexpectedCharacter, (3, 18)),
@@ -12706,23 +13557,23 @@ mod tests {
         };
         let parsed_rows = [
             (
-                "@ before unnamed slice extend",
-                "@\nextend [i64] {}\nfn main() {}",
+                "$ before unnamed slice extend",
+                "$\nextend [i64] {}\nfn main() {}",
                 vec![(Code::UnexpectedCharacter, (1, 1))],
             ),
             (
-                "@ same line before unnamed slice extend",
-                "@ extend [i64] {}\nfn main() {}",
+                "$ same line before unnamed slice extend",
+                "$ extend [i64] {}\nfn main() {}",
                 vec![(Code::UnexpectedCharacter, (1, 1))],
             ),
             (
-                "@ before unnamed parenthesized extend",
-                "struct Foo {}\n@\nextend (Foo) {}\nfn main() {}",
+                "$ before unnamed parenthesized extend",
+                "struct Foo {}\n$\nextend (Foo) {}\nfn main() {}",
                 vec![(Code::UnexpectedCharacter, (2, 1))],
             ),
             (
-                "@ before broken unnamed extend with inner $",
-                "@\nextend [i64] {\n    fn f(self) { print(xs[:-1]) }\n    $\n}",
+                "$ before broken unnamed extend with inner $",
+                "$\nextend [i64] {\n    fn f(self) { print(xs[:-1]) }\n    $\n}",
                 vec![(Code::UnexpectedCharacter, (1, 1))],
             ),
         ];
@@ -12732,48 +13583,48 @@ mod tests {
 
         let front_end_rows = [
             (
-                "@ before unnamed slice extend",
-                "@\nextend [i64] {}\nfn main() {}",
+                "$ before unnamed slice extend",
+                "$\nextend [i64] {}\nfn main() {}",
                 vec![
                     (Code::UnexpectedCharacter, (1, 1)),
                     (Code::CannotExtend, (2, 8)),
                 ],
             ),
             (
-                "@ same line before unnamed slice extend",
-                "@ extend [i64] {}\nfn main() {}",
+                "$ same line before unnamed slice extend",
+                "$ extend [i64] {}\nfn main() {}",
                 vec![
                     (Code::UnexpectedCharacter, (1, 1)),
                     (Code::CannotExtend, (1, 10)),
                 ],
             ),
             (
-                "@ before unnamed parenthesized primitive extend",
-                "@\nextend (i64) {}\nfn main() {}",
+                "$ before unnamed parenthesized primitive extend",
+                "$\nextend (i64) {}\nfn main() {}",
                 vec![
                     (Code::UnexpectedCharacter, (1, 1)),
                     (Code::CannotExtend, (2, 9)),
                 ],
             ),
             (
-                "@ before unnamed Self extend",
-                "@\nextend Self {}\nfn main() {}",
+                "$ before unnamed Self extend",
+                "$\nextend Self {}\nfn main() {}",
                 vec![
                     (Code::UnexpectedCharacter, (1, 1)),
                     (Code::SelfOutside, (2, 8)),
                 ],
             ),
             (
-                "@ before generic unnamed extend",
-                "@\nextend<T> [T] {}\nfn main() {}",
+                "$ before generic unnamed extend",
+                "$\nextend<T> [T] {}\nfn main() {}",
                 vec![
                     (Code::UnexpectedCharacter, (1, 1)),
                     (Code::CannotExtend, (2, 11)),
                 ],
             ),
             (
-                "@ after struct before unnamed slice extend",
-                "struct S {}\n@\nextend [i64] {}\nfn main() {}",
+                "$ after struct before unnamed slice extend",
+                "struct S {}\n$\nextend [i64] {}\nfn main() {}",
                 vec![
                     (Code::UnexpectedCharacter, (2, 1)),
                     (Code::CannotExtend, (3, 8)),
@@ -12787,18 +13638,794 @@ mod tests {
 
         let unchanged = [
             (
-                "@ before broken unnamed extend with inner 123, unchanged",
-                "@\nextend [i64] {\n    fn f(self) { print(xs[:-1]) }\n    123\n}",
+                "$ before broken unnamed extend with inner 123, unchanged",
+                "$\nextend [i64] {\n    fn f(self) { print(xs[:-1]) }\n    123\n}",
                 vec![(Code::UnexpectedCharacter, (1, 1))],
             ),
             (
-                "@ inside unnamed extend header, unchanged",
-                "extend @ [i64] {}\nfn main() {}",
+                "$ inside unnamed extend header, unchanged",
+                "extend $ [i64] {}\nfn main() {}",
                 vec![(Code::UnexpectedCharacter, (1, 8))],
             ),
         ];
         for (row, src, want) in unchanged {
             assert_eq!(codes_of(src, &parsed(src).diagnostics), want, "row `{row}`");
+        }
+    }
+
+    #[test]
+    fn attributes_should_land_on_each_declaration_kind() {
+        let rows = [
+            (
+                "fn",
+                "@deprecated(reason: \"x\")\nfn f() {}",
+                "(@ (deprecated (reason \"x\")) (fn f () unit (block)))",
+            ),
+            (
+                "struct",
+                "@deprecated(reason: \"x\")\nstruct S {}",
+                "(@ (deprecated (reason \"x\")) (struct S))",
+            ),
+            (
+                "class",
+                "@deprecated(reason: \"x\")\nclass C {}",
+                "(@ (deprecated (reason \"x\")) (class C))",
+            ),
+            (
+                "enum",
+                "@deprecated(reason: \"x\")\nenum E { A }",
+                "(@ (deprecated (reason \"x\")) (enum E A))",
+            ),
+            (
+                "const",
+                "@deprecated(reason: \"x\")\nconst K: i64 = 1",
+                "(@ (deprecated (reason \"x\")) (const K i64 1))",
+            ),
+            (
+                "interface",
+                "@deprecated(reason: \"x\")\ninterface I {}",
+                "(@ (deprecated (reason \"x\")) (interface I))",
+            ),
+            (
+                "extend",
+                "@deprecated(reason: \"x\")\nextend S {}",
+                "(@ (deprecated (reason \"x\")) (extend S))",
+            ),
+            (
+                "alias",
+                "@deprecated(reason: \"x\")\ntype T = i64",
+                "(@ (deprecated (reason \"x\")) (type T i64))",
+            ),
+            (
+                "struct method",
+                "struct S {\n    @deprecated(reason: \"x\")\n    fn m(self) {}\n}",
+                "(@ (deprecated (reason \"x\")) (fn m (self) unit (block)))",
+            ),
+            (
+                "enum method",
+                "enum E {\n    A\n    @deprecated(reason: \"x\")\n    fn m(self) {}\n}",
+                "(@ (deprecated (reason \"x\")) (fn m (self) unit (block)))",
+            ),
+            (
+                "extend method",
+                "extend S {\n    @deprecated(reason: \"x\")\n    fn m(self) {}\n}",
+                "(@ (deprecated (reason \"x\")) (fn m (self) unit (block)))",
+            ),
+            (
+                "field",
+                "struct S {\n    @deprecated(reason: \"x\")\n    a: i64\n}",
+                "(@ (deprecated (reason \"x\")) (a i64))",
+            ),
+            (
+                "variant",
+                "enum E {\n    @deprecated(reason: \"x\")\n    A\n}",
+                "(@ (deprecated (reason \"x\")) A)",
+            ),
+            (
+                "requirement",
+                "interface I {\n    @deprecated(reason: \"x\")\n    fn m(self)\n}",
+                "(@ (deprecated (reason \"x\")) (fn m (self) unit))",
+            ),
+            (
+                "assoc type",
+                "interface I {\n    @deprecated(reason: \"x\")\n    type Item\n}",
+                "(@ (deprecated (reason \"x\")) (type Item))",
+            ),
+            (
+                "assoc choice",
+                "extend S: I {\n    @deprecated(reason: \"x\")\n    type Item = i64\n}",
+                "(@ (deprecated (reason \"x\")) (type Item i64))",
+            ),
+        ];
+        for (row, src, want) in rows {
+            let printed = program(src);
+            if row == "fn" {
+                assert_eq!(printed, want, "row `{row}`");
+            } else {
+                assert!(printed.contains(want), "row `{row}`: {printed}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_word_and_literal_kind_should_parse() {
+        let rows = [
+            (
+                "@json.derive\nfn _f() {}",
+                "(@ json.derive (fn _f () unit (block)))",
+            ),
+            ("@test\nfn _f() {}", "(@ test (fn _f () unit (block)))"),
+            ("@type\nfn _f() {}", "(@ type (fn _f () unit (block)))"),
+            ("@struct\nfn _f() {}", "(@ struct (fn _f () unit (block)))"),
+            (
+                "@x(type: \"a\", n: 3, on: true, off: false)\nfn _f() {}",
+                "(@ (x (type \"a\") (n 3) (on true) (off false)) (fn _f () unit (block)))",
+            ),
+        ];
+        for (src, want) in rows {
+            let parsed = parsed(src);
+            assert!(
+                parsed.diagnostics.is_empty() && parsed.checkable,
+                "{src}: {:?}",
+                parsed.diagnostics
+            );
+            assert_eq!(parsed.program.to_string(), want, "{src}");
+        }
+        let bools = parsed("@x(on: true, off: false)\nfn _f() {}");
+        let Item::Function(func) = &bools.program.items[0] else {
+            panic!("expected a function");
+        };
+        assert!(matches!(
+            func.attrs[0].args.as_slice(),
+            [
+                AttrArg {
+                    value: AttrValue::Bool(true),
+                    ..
+                },
+                AttrArg {
+                    value: AttrValue::Bool(false),
+                    ..
+                },
+            ]
+        ));
+    }
+
+    #[test]
+    fn line_break_after_a_keyword_should_end_the_attribute() {
+        for word in ["test", "type", "struct"] {
+            let src = format!("@{word}\nfn _f() {{}}");
+            let parsed = parsed(&src);
+            assert!(
+                parsed.diagnostics.is_empty() && parsed.checkable,
+                "{word}: {:?}",
+                parsed.diagnostics
+            );
+            assert_eq!(
+                parsed.program.to_string(),
+                format!("(@ {word} (fn _f () unit (block)))"),
+                "{word}"
+            );
+        }
+    }
+
+    #[test]
+    fn comments_and_blank_lines_between_attributes_should_keep_the_list() {
+        let src = "@inline\n// keep\n\n@deprecated(reason: \"r\")\n\n// also keep\nfn _f() {}";
+        assert_eq!(
+            program(src),
+            "(@ inline (deprecated (reason \"r\")) (fn _f () unit (block)))"
+        );
+    }
+
+    #[test]
+    fn crlf_line_ends_should_end_each_attribute() {
+        let src = "@type\r\n@test\r\n@inline\r\nfn _f() {}\r\n";
+        assert_eq!(program(src), "(@ type test inline (fn _f () unit (block)))");
+    }
+
+    // r[verify attributes.form.above@3595]
+    #[test]
+    fn two_attribute_lines_above_a_method_should_stay_with_it() {
+        let src = "struct _S {\n    @inline\n    @deprecated(reason: \"r\")\n    fn _a(self) {}\n    fn _b(self) {}\n}";
+        assert_eq!(
+            program(src),
+            "(struct _S (@ inline (deprecated (reason \"r\")) (fn _a (self) unit (block))) (fn _b (self) unit (block)))"
+        );
+    }
+
+    #[test]
+    fn attribute_above_a_line_that_starts_no_declaration_should_give_one_error() {
+        let rows = [
+            (
+                "@inline\nlet x = 1\nfn main() {}",
+                vec![(Code::Expected, (2, 1))],
+            ),
+            (
+                "interface _I {\n@inline\nlet\n}",
+                vec![(Code::FieldLet, (3, 1))],
+            ),
+        ];
+        for (src, want) in rows {
+            let found: Vec<_> = parsed(src)
+                .diagnostics
+                .iter()
+                .map(|d| (d.code(), line_col(src, d.span().start())))
+                .collect();
+            assert_eq!(found, want, "{src}");
+        }
+    }
+
+    #[test]
+    fn attribute_argument_forms_should_parse() {
+        let rows = [
+            (
+                "unlabelled argument",
+                "@deprecated(\"x\")\nfn _f() {}",
+                "(@ (deprecated \"x\") (fn _f () unit (block)))",
+            ),
+            (
+                "word value",
+                "@inline(always)\nfn _f() {}",
+                "(@ (inline always) (fn _f () unit (block)))",
+            ),
+            (
+                "space before parens and trailing comma",
+                "@deprecated (reason: \"x\",)\nfn _f() {}",
+                "(@ (deprecated (reason \"x\")) (fn _f () unit (block)))",
+            ),
+        ];
+        for (row, src, want) in rows {
+            let parsed = parsed(src);
+            assert!(
+                parsed.diagnostics.is_empty() && parsed.checkable,
+                "row `{row}`: {:?}",
+                parsed.diagnostics
+            );
+            assert_eq!(parsed.program.to_string(), want, "row `{row}`");
+        }
+    }
+
+    #[test]
+    fn trailing_attribute_list_should_end_cleanly() {
+        let rows = [
+            ("at EOF after newline", "@inline\n", ""),
+            ("at EOF without newline", "@inline", ""),
+            ("reserved word at EOF without newline", "@test", ""),
+            (
+                "before closing brace on next line",
+                "struct _S {\n    a: i64\n    @inline\n}",
+                "(struct _S (a i64))",
+            ),
+            (
+                "before closing brace on same line",
+                "struct _S { a: i64; @inline }",
+                "(struct _S (a i64))",
+            ),
+        ];
+        for (row, src, want) in rows {
+            let parsed = parsed(src);
+            assert_eq!(parsed.program.to_string(), want, "row `{row}`");
+        }
+        // Directly checks that `@test` at EOF without a `Newline` token is kept as an attribute.
+        parser_at("@test", 0, |p| {
+            let attrs = p.attributes(false);
+            assert_eq!(attrs.len(), 1, "row `reserved word at EOF`");
+            assert!(
+                p.attribute_errors.is_empty(),
+                "row `reserved word at EOF`: {:?}",
+                p.attribute_errors
+            );
+        });
+    }
+
+    #[test]
+    fn missing_attribute_name_should_report_at_the_gap() {
+        let rows = [
+            (
+                "lone @ before newline",
+                "@\nfn _f() {}",
+                vec![(Code::Expected, (1, 2))],
+            ),
+            ("lone @ before ;", "@;", vec![(Code::Expected, (1, 2))]),
+            ("lone @ at EOF", "@", vec![(Code::Expected, (1, 2))]),
+            (
+                "space after @",
+                "@ inline\nfn _f() {}",
+                vec![(Code::AttributeForm, (1, 2))],
+            ),
+            (
+                "non-word after @",
+                "@1\nfn _f() {}",
+                vec![(Code::Expected, (1, 2))],
+            ),
+            (
+                "trailing dot before newline",
+                "@a.\nfn _f() {}\nfn main() {}",
+                vec![(Code::Expected, (1, 4))],
+            ),
+            ("trailing dot at EOF", "@a.", vec![(Code::Expected, (1, 4))]),
+            (
+                "space after dot",
+                "@a. b\nfn _f() {}",
+                vec![(Code::Expected, (1, 5))],
+            ),
+            (
+                "space before dot",
+                "@a .b\nfn _f() {}",
+                vec![(Code::Expected, (1, 4))],
+            ),
+            (
+                "non-word after dot",
+                "@a.1\nfn _f() {}",
+                vec![(Code::Expected, (1, 4))],
+            ),
+        ];
+        for (row, src, want) in rows {
+            let found: Vec<_> = parsed(src)
+                .diagnostics
+                .iter()
+                .map(|d| (d.code(), line_col(src, d.span().start())))
+                .collect();
+            assert_eq!(found, want, "row `{row}`");
+        }
+        let trailing = parsed("@a.\nfn _f() {}\nfn main() {}");
+        assert_eq!(
+            trailing.program.to_string(),
+            "(fn _f () unit (block))\n(fn main () unit (block))",
+            "row `trailing dot keeps following declarations`"
+        );
+    }
+
+    #[test]
+    fn malformed_attribute_arguments_should_recover_to_the_declaration() {
+        let rows = [
+            (
+                "integer too large",
+                "@x(n: 9223372036854775808)\nfn _f() {}",
+                vec![(Code::IntegerTooLarge, (1, 7))],
+            ),
+            (
+                "non-literal value",
+                "@deprecated(reason: -1)\nfn _f() {}",
+                vec![(Code::AttributeArgument, (1, 21))],
+            ),
+            (
+                "missing comma",
+                "@deprecated(reason: \"x\" y: 1)\nfn _f() {}",
+                vec![(Code::Expected, (1, 25))],
+            ),
+            (
+                "missing value",
+                "@deprecated(reason: )\nfn _f() {}",
+                vec![(Code::Expected, (1, 21))],
+            ),
+        ];
+        for (row, src, want) in rows {
+            let parsed = parsed(src);
+            let found: Vec<_> = parsed
+                .diagnostics
+                .iter()
+                .map(|d| (d.code(), line_col(src, d.span().start())))
+                .collect();
+            assert_eq!(found, want, "row `{row}`");
+            assert_eq!(
+                parsed.program.to_string(),
+                "(fn _f () unit (block))",
+                "row `{row}`"
+            );
+        }
+    }
+
+    #[test]
+    fn stray_tokens_after_an_attribute_should_skip_the_rest_of_the_line() {
+        let rows = [
+            ("at EOF", "@inline 1", vec![(Code::Expected, (1, 9))]),
+            (
+                "with multi-line bracket pair",
+                "@inline true (a\nb)\nfn _f() {}",
+                vec![(Code::Expected, (1, 9))],
+            ),
+            (
+                "before closing brace",
+                "struct _S { a: i64; @inline 1 }",
+                vec![(Code::Expected, (1, 29))],
+            ),
+            (
+                "before line break without Newline token",
+                "@inline +\nfn _f() {}",
+                vec![(Code::Expected, (1, 9))],
+            ),
+        ];
+        for (row, src, want) in rows {
+            let found: Vec<_> = parsed(src)
+                .diagnostics
+                .iter()
+                .map(|d| (d.code(), line_col(src, d.span().start())))
+                .collect();
+            assert_eq!(found, want, "row `{row}`");
+        }
+    }
+
+    #[test]
+    fn lexer_error_inside_an_attribute_should_suppress_its_parser_error() {
+        let src = "@deprecated(reason: \"x";
+        let found: Vec<_> = parsed(src)
+            .diagnostics
+            .iter()
+            .map(|d| (d.code(), line_col(src, d.span().start())))
+            .collect();
+        assert_eq!(
+            found,
+            vec![(Code::LiteralNotClosed, (1, 21))],
+            "row `unclosed string inside attribute args`"
+        );
+    }
+
+    #[test]
+    fn attribute_after_an_incomplete_const_should_start_the_next_item() {
+        let src = "const _A = 1 +\n@inline\nfn _b() { let _x: i64 = \"s\" }\nfn main() {}";
+        let parsed = parsed(src);
+        let found: Vec<_> = parsed
+            .diagnostics
+            .iter()
+            .map(|d| (d.code(), line_col(src, d.span().start())))
+            .collect();
+        assert_eq!(
+            found,
+            vec![(Code::Expected, (2, 1))],
+            "row `incomplete const`"
+        );
+        assert_eq!(
+            parsed.program.to_string(),
+            "(@ inline (fn _b () unit (block (let _x i64 \"s\"))))\n(fn main () unit (block))",
+            "row `incomplete const keeps attribute on _b`"
+        );
+    }
+
+    // r[verify attributes.form.same-line@ae80]
+    #[test]
+    fn attribute_on_the_line_of_its_fn_should_get_a_line_break() {
+        let src = "@inline fn _f() {}\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::AttributeForm, 1, 1));
+        assert_eq!(fixed(src), "@inline\nfn _f() {}\nfn main() {}");
+    }
+
+    // r[verify attributes.form.same-line@ae80]
+    #[test]
+    fn two_attributes_on_one_line_should_get_a_line_break() {
+        let src = "struct _S {\n    @inline @deprecated(reason: \"r\")\n    fn _m(self) {}\n}\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::AttributeForm, 2, 5));
+        assert_eq!(
+            fixed(src),
+            "struct _S {\n    @inline\n    @deprecated(reason: \"r\")\n    fn _m(self) {}\n}\nfn main() {}"
+        );
+    }
+
+    #[test]
+    fn field_name_after_an_attribute_should_get_a_line_break() {
+        let src = "struct _S { @x a: i64 }\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::AttributeForm, 1, 13));
+        assert_eq!(fixed(src), "struct _S { @x\na: i64 }\nfn main() {}");
+    }
+
+    #[test]
+    fn empty_parens_should_be_deleted() {
+        let src = "@deprecated()\nfn _f() {}\nfn main() {}";
+        let parsed = parsed(src);
+        let [d] = parsed.diagnostics.as_slice() else {
+            panic!(
+                "{src}: expected one diagnostic, got {:?}",
+                parsed.diagnostics
+            );
+        };
+        assert_eq!(d.code(), Code::AttributeForm);
+        assert_eq!(line_col(src, d.span().start()), (1, 12));
+        assert_eq!(fixed(src), "@deprecated\nfn _f() {}\nfn main() {}");
+        assert_eq!(
+            parsed.program.to_string(),
+            "(@ (deprecated) (fn _f () unit (block)))\n(fn main () unit (block))"
+        );
+    }
+
+    #[test]
+    fn empty_parens_should_keep_following_attribute_checks() {
+        let same_line = "@inline() fn _f() {}\nfn main() {}";
+        let parsed_same = parsed(same_line);
+        let found_same: Vec<_> = parsed_same
+            .diagnostics
+            .iter()
+            .map(|d| (d.code(), line_col(same_line, d.span().start())))
+            .collect();
+        assert_eq!(
+            found_same,
+            vec![(Code::AttributeForm, (1, 1)), (Code::AttributeForm, (1, 8))]
+        );
+        assert_eq!(
+            parsed_same.program.to_string(),
+            "(@ (inline) (fn _f () unit (block)))\n(fn main () unit (block))"
+        );
+
+        let trailing = "fn main() {}\n@inline()";
+        let parsed_trailing = parsed(trailing);
+        let found_trailing: Vec<_> = parsed_trailing
+            .diagnostics
+            .iter()
+            .map(|d| (d.code(), line_col(trailing, d.span().start())))
+            .collect();
+        assert_eq!(
+            found_trailing,
+            vec![
+                (Code::AttributeMisplaced, (2, 1)),
+                (Code::AttributeForm, (2, 8)),
+            ]
+        );
+    }
+
+    #[test]
+    fn space_after_at_should_be_deleted() {
+        let src = "@ inline\nfn _f() {}\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::AttributeForm, 1, 2));
+        assert_eq!(fixed(src), "@inline\nfn _f() {}\nfn main() {}");
+    }
+
+    // r[verify attributes.form.label-colon@d17d]
+    #[test]
+    fn equals_after_a_label_should_become_a_colon() {
+        let src = "@deprecated(reason = \"x\")\nfn _f() {}\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::AttributeForm, 1, 20));
+        assert_eq!(
+            fixed(src),
+            "@deprecated(reason : \"x\")\nfn _f() {}\nfn main() {}"
+        );
+    }
+
+    #[test]
+    fn space_before_paren_should_be_allowed() {
+        let src = "@deprecated (reason: \"x\")\nfn _f() {}\nfn main() {}";
+        let parsed = parsed(src);
+        assert!(
+            parsed.diagnostics.is_empty() && parsed.checkable,
+            "{src}: {:?}",
+            parsed.diagnostics
+        );
+    }
+
+    #[test]
+    fn at_alone_on_its_line_should_expect_a_name() {
+        let rows = [
+            ("plain", "@\nfn _f() {}\nfn main() {}", (1, 2)),
+            (
+                "with comment",
+                "@   // note\nfn _f() {}\nfn main() {}",
+                (1, 12),
+            ),
+            ("crlf", "@\r\nfn _f() {}\r\nfn main() {}", (1, 2)),
+        ];
+        for (row, src, want) in rows {
+            let parsed = parsed(src);
+            let [d] = parsed.diagnostics.as_slice() else {
+                panic!("row `{row}`: {:?}", parsed.diagnostics);
+            };
+            assert_eq!(d.code(), Code::Expected, "row `{row}`");
+            assert_eq!(line_col(src, d.span().start()), want, "row `{row}`");
+            assert!(d.span().range().is_empty(), "row `{row}`");
+            assert!(d.fixes().is_empty(), "row `{row}`");
+            assert!(
+                parsed
+                    .program
+                    .to_string()
+                    .contains("(fn _f () unit (block))"),
+                "row `{row}`: {}",
+                parsed.program
+            );
+        }
+    }
+
+    #[test]
+    fn token_after_a_lone_at_should_be_found() {
+        let rows = [
+            (
+                "paren",
+                "@(reason: \"x\")\nfn _f() {}\nfn main() {}",
+                (1, 2),
+            ),
+            ("int", "@1\nfn _f() {}\nfn main() {}", (1, 2)),
+            ("string", "@\"x\"\nfn _f() {}\nfn main() {}", (1, 2)),
+            ("at", "@@inline\nfn _f() {}\nfn main() {}", (1, 2)),
+            (
+                "at inside struct",
+                "struct _S {\n    @@inline\n    a: i64\n}\nfn main() {}",
+                (2, 6),
+            ),
+        ];
+        for (row, src, want) in rows {
+            let parsed = parsed(src);
+            let [d] = parsed.diagnostics.as_slice() else {
+                panic!("row `{row}`: {:?}", parsed.diagnostics);
+            };
+            assert_eq!(d.code(), Code::Expected, "row `{row}`");
+            assert_eq!(line_col(src, d.span().start()), want, "row `{row}`");
+            assert!(d.fixes().is_empty(), "row `{row}`");
+            if row != "at inside struct" {
+                assert!(
+                    parsed
+                        .program
+                        .to_string()
+                        .contains("(fn _f () unit (block))"),
+                    "row `{row}`: {}",
+                    parsed.program
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn trailing_at_should_find_eof() {
+        let src = "fn main() {}@";
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::Expected);
+        assert_eq!(line_col(src, d.span().start()), (1, 14));
+        assert_eq!(d.fixes(), []);
+    }
+
+    #[test]
+    fn stray_token_after_an_attribute_should_have_no_fix() {
+        for (row, src) in [
+            ("int", "@inline 1\nfn _f() {}\nfn main() {}"),
+            (
+                "identifier at top level",
+                "@inline foo\nfn _f() {}\nfn main() {}",
+            ),
+        ] {
+            let d = parse_diagnostic(src);
+            assert_eq!(d.code(), Code::Expected, "row `{row}`");
+            assert_eq!(line_col(src, d.span().start()), (1, 9), "row `{row}`");
+            assert_eq!(d.fixes(), [], "row `{row}`");
+        }
+    }
+
+    // r[verify attributes.form.no-declaration@6491]
+    #[test]
+    fn attribute_in_a_body_should_mark_no_declaration() {
+        for (row, src, want_text) in [
+            ("plain", "fn main() {\n    @inline fn _h() {}\n}", "@inline"),
+            ("dotted", "fn main() {\n    @a.b fn _h() {}\n}", "@a.b"),
+            (
+                "with args",
+                "fn main() {\n    @deprecated(reason: \"x\") fn _h() {}\n}",
+                "@deprecated(reason: \"x\")",
+            ),
+            (
+                "dotted with args",
+                "fn main() {\n    @a.b(x: 1) fn _h() {}\n}",
+                "@a.b(x: 1)",
+            ),
+        ] {
+            let d = parse_diagnostic(src);
+            assert_eq!(d.code(), Code::AttributeMisplaced, "row `{row}`");
+            assert_eq!(line_col(src, d.span().start()), (2, 5), "row `{row}`");
+            assert_eq!(&src[d.span().range()], want_text, "row `{row}`");
+            assert_eq!(d.fixes(), [], "row `{row}`");
+        }
+    }
+
+    // r[verify attributes.form.no-declaration@6491]
+    #[test]
+    fn attribute_before_a_parameter_should_mark_no_declaration() {
+        let src = "fn _g(@inline _x: i64) {}\nfn main() {}";
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::AttributeMisplaced);
+        assert_eq!(line_col(src, d.span().start()), (1, 7));
+        assert_eq!(src[d.span().range()].to_string(), "@inline");
+        assert_eq!(d.fixes(), []);
+    }
+
+    // r[verify attributes.form.no-declaration@6491]
+    #[test]
+    fn attribute_in_an_expression_should_mark_no_declaration() {
+        let src = "fn main() {\n    let _x = @inline 1\n}";
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::AttributeMisplaced);
+        assert_eq!(line_col(src, d.span().start()), (2, 14));
+        assert_eq!(src[d.span().range()].to_string(), "@inline");
+        assert_eq!(d.fixes(), []);
+    }
+
+    #[test]
+    fn interpolated_reason_should_explain_plain_strings() {
+        for (row, src, pos, want_text) in [
+            (
+                "single",
+                "@deprecated(reason: \"use {g}\")\nfn _f() {}\nfn main() {}",
+                (1, 26),
+                "{g}",
+            ),
+            (
+                "multiple",
+                "@deprecated(reason: \"{a}{b}\")\nfn _f() {}\nfn main() {}",
+                (1, 22),
+                "{a}",
+            ),
+        ] {
+            let d = parse_diagnostic(src);
+            assert_eq!(d.code(), Code::AttributeArgument, "row `{row}`");
+            assert_eq!(line_col(src, d.span().start()), pos, "row `{row}`");
+            assert_eq!(&src[d.span().range()], want_text, "row `{row}`");
+            assert_eq!(d.fixes(), [], "row `{row}`");
+            assert!(d.help().is_some(), "row `{row}`");
+        }
+    }
+
+    #[test]
+    fn negative_argument_should_not_be_a_literal() {
+        let src = "@x(n: -1)\nfn _f() {}\nfn main() {}";
+        let d = parse_diagnostic(src);
+        assert_eq!(d.code(), Code::AttributeArgument);
+        assert_eq!(line_col(src, d.span().start()), (1, 7));
+        assert_eq!(d.fixes(), []);
+    }
+
+    #[test]
+    fn integer_above_i64_should_be_e0009() {
+        let src = "@x(n: 9223372036854775808)\nfn _f() {}\nfn main() {}";
+        assert_eq!(parse_err(src), (Code::IntegerTooLarge, 1, 7));
+    }
+
+    #[test]
+    fn unclosed_attribute_paren_should_be_e0003() {
+        let src = "@deprecated(reason: \"x\"\nfn _f() {}\nfn main() {}";
+        let ds = crate::on_compiler_stack(|| crate::front_end::front_end(src).1);
+        let [d] = ds.as_slice() else {
+            panic!("{src}: expected one diagnostic, got {ds:?}");
+        };
+        assert_eq!(d.code(), Code::UnclosedBracket);
+        assert_eq!(line_col(src, d.span().start()), (1, 12));
+    }
+
+    #[test]
+    fn semicolon_inside_parens_should_drop_the_attribute() {
+        for (row, src, want_col) in [
+            (
+                "colon",
+                "@deprecated(reason: \"x\"; ) fn _f() {}\nfn main() {}",
+                24,
+            ),
+            (
+                "equals",
+                "@deprecated(reason = \"x\"; ) fn _f() {}\nfn main() {}",
+                25,
+            ),
+        ] {
+            assert_eq!(parse_err(src), (Code::Expected, 1, want_col), "row `{row}`");
+        }
+    }
+
+    #[test]
+    fn open_literal_in_an_attribute_should_give_one_error() {
+        let src = "@deprecated(reason: \"x";
+        assert_eq!(parse_err(src), (Code::LiteralNotClosed, 1, 21));
+    }
+
+    /// GIVEN an attribute whose `(` stays open through a trailing line break
+    /// WHEN the front end checks and renders the diagnostics
+    /// THEN it does not panic on a labelled span ending with `\n`
+    #[test]
+    fn misplaced_unclosed_attribute_before_newline_should_render() {
+        let cases = [
+            "fn main() {\n    let xs = [n, 3]\n    p??r@nt(\"{x\"{xs:#\0\0\0<\n}\n",
+            "fn f() {\n    let mu@deprecated(reason: \"a\n    print(xs)\n}\nfn main() {}\n",
+            "struct S {\n    @deprecated(reason: \"a\n}\nfn main() {}\n",
+        ];
+        for src in cases {
+            let ds = crate::on_compiler_stack(|| crate::front_end::front_end(src).1);
+            let lines = crate::source::LineIndex::new(src);
+            assert!(!ds.is_empty(), "expected diagnostics for {src:?}");
+            for d in &ds {
+                assert!(
+                    !d.render("test.sisu", src, &lines, false).is_empty(),
+                    "rendered diagnostic should not be empty"
+                );
+            }
         }
     }
 }

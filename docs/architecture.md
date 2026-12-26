@@ -50,10 +50,11 @@ wall time of each stage that runs, and `report.rs` prints it to stderr.
 
 **Lexer** (`lexer/`). Turns source text into tokens. A line break that can
 end a statement becomes a `Newline` token, because statements end at
-newlines ([ADR 0001](adr/0001-newline-terminated-statements.md)). A `;`
-between two statements on one line becomes a `Newline` too, and an
-unnecessary one, such as a `;` at the end of a line, is dropped with W0007
-([ADR 0028](adr/0028-a-semicolon-stands-in-for-a-line-break.md)). A `>` at
+newlines ([ADR 0001](adr/0001-newline-terminated-statements.md)). A `;` between two statements on one line becomes a `Newline` too. An unnecessary one, such as a `;` at the end of a line, is dropped with W0007
+([ADR 0028](adr/0028-a-semicolon-stands-in-for-a-line-break.md)). A `;`
+after an attribute separates it from what follows. `@` also joins the item
+starters that make a `;` before it unnecessary
+([ADR 0055](adr/0055-attributes.md)). A `>` at
 a line's end ends the statement when it closes a type annotation, as in
 `b: Box<i64>`, or the type that `type Item = Box<T>` chooses. Any other `>`
 there lets the line go on: a comparison, a header's type parameters, or a
@@ -118,7 +119,9 @@ a keyword only there, so `xs.any(...)` still names a method; `any Shape?` and
 `any A & B` are E0165. In an expression, a `<` after a name starts type
 arguments only when the tokens up to its `>` read as types and a `(` or `.`
 follows, as in `first<i64>([])`; any other `<` compares. A `>=` that closes a
-list, as in `let s: Stack<i64>= x`, splits into the `>` and the `=`. It rejects an item that nests deeper than
+list, as in `let s: Stack<i64>= x`, splits into the `>` and the `=`. It reads
+attribute lists (`@name` or `@name(label: value)`) before every declaration at
+the top level and in a type body ([ADR 0055](adr/0055-attributes.md)). It rejects an item that nests deeper than
 256 levels, because every later stage walks the tree recursively.
 
 **Front end** (`front_end.rs`). Runs the lexer, parser and checker in order,
@@ -299,7 +302,11 @@ one mistake gives only true errors
 ([ADR 0049](adr/0049-one-name-resolver-and-one-poison-rule.md)). A call with a
 failed part keeps the result type of its callee in one case. The receiver or a written type
 argument must bind each parameter that the type names. Otherwise its result is untyped. Then
-the checker still checks the code that uses a typed value. A program with
+the checker still checks the code that uses a typed value. `check/attribute.rs`
+checks each declaration's attribute list against one table (`ATTRIBUTES`):
+unknown names, allowed declarations, duplicates, conflicts and arguments. It
+stores `@inline` and `@noinline` on the signature and warns with W0017 at each
+use of a `@deprecated` declaration. Deprecation does not reach `tir`. A program with
 no errors comes out as the typed tree, `tir`, which `mir` is built from. A type
 in `tir` is a 4-byte `Type` handle into one table (`types.rs`), as a name is a
 `Symbol`; its `kind()` gives the structure, and equal structures get the same
@@ -570,8 +577,12 @@ that the caller gives as the last argument (`codegen/abi.rs`).
 **LLVM 23**. When `sisu` builds an executable, the LLVM context of each
 unit discards the names of values, such as `%call`. Only the IR text shows
 them, so `--emit ir` and `--emit ir-raw` keep them. A debug build of `sisu` verifies the module first; a release
-build does not. Runs the `mem2reg` pass, which turns stack slots into registers,
-or with `-O2` or `-O3` the `default<O2>` or `default<O3>` pipeline. Then it
+build does not. Runs `always-inline,mem2reg` (`always-inline,function(mem2reg),asan`
+with `--sanitize address`). That pipeline inlines `@inline` functions and turns
+stack slots into registers. With `-O2` or `-O3`, it runs `default<O2>` or
+`default<O3>`. At `-O0`, after the first size check, it checks for any remaining
+`alwaysinline` definition. If it finds one, it runs `always-inline` alone, runs
+the size check again, and then runs the rest of the pipeline. Then it
 emits object code for the machine `sisu` runs on, x86-64 or ARM64. Four
 limits keep the build time linear in the size of a function. Without `-O`,
 codegen ends a block with a `br` after 256 statements. LLVM's fast instruction
@@ -590,7 +601,11 @@ only from the size of the program in `mir`, at most 8 by default.
 `--codegen-units` replaces that maximum with a number from 1 to 64. A function with one call site joins the group of its caller, up to a cap.
 Then the largest group goes to the unit with the least size. At `-O2` and
 `-O3`, a unit gets an `available_externally` copy of each small function of
-another unit that it calls. A function is external, with hidden visibility,
+another unit that it calls. At every level, a unit also gets an `internal` copy of each
+`@inline` function that it calls. LLVM inlines and deletes it without
+exporting the owner's link. Codegen declares each `@inline` function
+after its `@inline` callers, except in a cycle, so `always-inline` stays
+linear at `-O0`. A function is external, with hidden visibility,
 only when another unit refers to it; all others are internal. The units are
 named and linked in unit order, so the executable does not depend on the
 threads.
