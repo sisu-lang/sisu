@@ -1266,9 +1266,8 @@ pub(crate) fn clash(
 
 /// What the `params` parameters of `target` stand for when it is `ty`: the one-sided match of
 /// the structure. A parameter takes whatever stands in its place, and the same parameter must
-/// meet the same type. `T?` meets only an optional: `Bindings::unify` (`check/generic.rs`)
-/// would bind it to a plain `i64`, as an argument converts, and `extend<T> Box<T?>` must not
-/// cover `Box<i64>`. `None` when the structures differ, or a parameter stands for nothing.
+/// meet the same type. `T?` meets only an optional, so `extend<T> Box<T?>` does not cover
+/// `Box<i64>`. Returns `None` when the structures differ, or a parameter stands for nothing.
 pub(crate) fn bind(target: Type, params: usize, ty: Type) -> Option<TypeArgs> {
     let mut slots = vec![None; params];
     matches(target, ty, &mut slots)?;
