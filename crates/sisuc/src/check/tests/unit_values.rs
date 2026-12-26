@@ -2816,6 +2816,88 @@ fn main() {
 }
 
 #[test]
+fn valueless_and_unlifted_should_check_array_literal_and_fill_elements() {
+    // GIVEN synthetic `ArrayLit` and `ArrayFill` nodes holding either a valueless no-`else` `if`
+    //   (`then` type `i64`) or a `unit`-branch no-`else` `if` (`then` type `unit`)
+    let empty = "fn main() {}";
+    let program = parse_ok(empty);
+    let checker = Checker::new(&program, empty, "");
+    let span = Span::new(0, 1);
+    let make_no_else = |then_expr: tir::Expr, then_ty: Type| {
+        tir::Expr::new(
+            tir::ExprKind::If {
+                cond: Box::new(tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span)),
+                then_block: tir::Block {
+                    stmts: Vec::new(),
+                    value: Some(Box::new(then_expr)),
+                    ty: then_ty,
+                },
+                else_block: None,
+            },
+            Type::UNIT,
+            span,
+        )
+    };
+    let valueless_if = || {
+        make_no_else(
+            tir::Expr::new(tir::ExprKind::Int(1), Type::I64, span),
+            Type::I64,
+        )
+    };
+    let unit_if = || {
+        make_no_else(
+            tir::Expr::new(tir::ExprKind::Unit, Type::UNIT, span),
+            Type::UNIT,
+        )
+    };
+    let len = || Box::new(tir::Expr::new(tir::ExprKind::Int(2), Type::I64, span));
+    let array_ty = Type::array(Type::UNIT);
+
+    let bad_lit = tir::Expr::new(
+        tir::ExprKind::ArrayLit(vec![valueless_if()]),
+        array_ty,
+        span,
+    );
+    let bad_fill = tir::Expr::new(
+        tir::ExprKind::ArrayFill {
+            value: Box::new(valueless_if()),
+            len: len(),
+        },
+        array_ty,
+        span,
+    );
+    let ok_lit = tir::Expr::new(tir::ExprKind::ArrayLit(vec![unit_if()]), array_ty, span);
+    let ok_fill = tir::Expr::new(
+        tir::ExprKind::ArrayFill {
+            value: Box::new(unit_if()),
+            len: len(),
+        },
+        array_ty,
+        span,
+    );
+
+    // WHEN `valueless` and `unlifted` inspect each array node
+    // THEN both reject the valueless `if` element, and `unlifted` accepts the `unit`-branch `if`
+    //   because array elements switch from `Lifted` to `Valued`
+    for (row, expr) in [("ArrayLit", &bad_lit), ("ArrayFill", &bad_fill)] {
+        assert_eq!(
+            checker.valueless(expr),
+            Some((span, false)),
+            "{row} valueless"
+        );
+        assert_eq!(
+            checker.unlifted(expr),
+            Some((span, false)),
+            "{row} unlifted"
+        );
+    }
+    for (row, expr) in [("ArrayLit", &ok_lit), ("ArrayFill", &ok_fill)] {
+        assert_eq!(checker.valueless(expr), None, "{row} valueless");
+        assert_eq!(checker.unlifted(expr), None, "{row} unlifted");
+    }
+}
+
+#[test]
 fn own_join_should_descend_into_blocks_and_wrapped_args() {
     // GIVEN block and `Option.Some` expressions wrapping an `if`/`else`
     let src = "\
