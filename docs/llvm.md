@@ -31,27 +31,18 @@ once that release is out, in one pull request. Use an inkwell git dependency
 pinned to a commit only when a newer LLVM gives us something we need, and go
 back to crates.io when inkwell releases.
 
-LLVM 23 is such a case. The pinned Rust toolchain's `rustc` is on LLVM 23.1,
-so with LLVM 23 `sisu` can read the bitcode that toolchain writes, which
-linking the runtime as bitcode needs (Link-time optimization with the runtime
-in [Later and stretch goals](roadmap.md#later-and-stretch-goals)). inkwell's
-`master` has `llvm23-1`, so `crates/sisuc/Cargo.toml` pins a commit of it, and
-`deny.toml` allows the repository. Both go back to a crates.io version once an
-inkwell release has `llvm23-1`.
-
 ## Status
 
-Checked on 2026-10-18:
+Checked on 2026-12-26:
 
 | Component | Newest | Notes |
 | --- | --- | --- |
-| LLVM release | 23.1.3 | `main` is `24.0.0git` |
-| llvm-sys | `231.0.1` | no `241` yet |
-| inkwell on crates.io | `0.10.0`, up to `llvm22-1` | |
-| inkwell `master` | adds `llvm23-1` | unreleased; what Sisu uses |
+| LLVM release | 23.1.8 (23.1.5 on macOS) | `main` is `24.0.0git`; 23.1.6 through 23.1.8 omit macOS-ARM64 archives |
+| llvm-sys | `231.0.6` | no `240` or `241` yet |
+| inkwell on crates.io | `0.11.0`, up to `llvm23-1` | what Sisu uses |
 
-Sisu is on LLVM 23.1.3, inkwell `master` at `c9d9734a` with `llvm23-1`, and
-`llvm-sys 231`.
+Sisu is on LLVM 23.1.5, crates.io `inkwell 0.11.0` with `llvm23-1`, and
+`llvm-sys 231.0.6`.
 
 ## Checking for a new version
 

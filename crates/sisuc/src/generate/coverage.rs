@@ -6572,7 +6572,7 @@ fn a_fill_counts_each_copy() {
 }
 
 #[test]
-fn a_split_counts_what_its_parts_can_take() {
+fn a_split_should_count_what_its_parts_can_take() {
     // Of `n` chars, `chars` gives `n` chars, `bytes` up to `4 * n` bytes, `words` up to `n`
     // chars in `n + 1` words at most.
     type Size = fn(u64) -> u64;
@@ -6583,7 +6583,7 @@ fn a_split_counts_what_its_parts_can_take() {
     ];
     for (element, method, size_of) in splits {
         let mut seen = 0;
-        for (text, size, _) in written(&Ty::Array(Box::new(element.clone())), 100, 0) {
+        for (text, size, _) in written(&Ty::Array(Box::new(element)), 100, 0) {
             let suffix = format!(").{method}())");
             let split = text.strip_prefix("((").and_then(plain);
             if let Some((chars, rest)) = split.filter(|(chars, rest)| *chars > 0 && *rest == suffix)

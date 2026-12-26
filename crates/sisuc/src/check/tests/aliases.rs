@@ -4774,8 +4774,7 @@ fn main() {{
             .collect();
         let secondary_texts: Vec<&str> = errs
             .first()
-            .map(|d| d.secondary().iter().map(|(s, _)| &src[s.range()]).collect())
-            .unwrap_or_default();
+            .map_or_default(|d| d.secondary().iter().map(|(s, _)| &src[s.range()]).collect());
         if errs.len() != 1
             || errs[0].code() != expected_code
             || &src[errs[0].span().range()] != primary_text
@@ -5016,8 +5015,7 @@ fn main() {{
             .collect();
         let secondary_texts: Vec<&str> = errs
             .first()
-            .map(|d| d.secondary().iter().map(|(s, _)| &src[s.range()]).collect())
-            .unwrap_or_default();
+            .map_or_default(|d| d.secondary().iter().map(|(s, _)| &src[s.range()]).collect());
         if errs.len() != 1
             || errs[0].code() != expected_code
             || &src[errs[0].span().range()] != primary_text

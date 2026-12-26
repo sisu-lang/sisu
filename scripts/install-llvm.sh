@@ -7,19 +7,19 @@
 # with --audit, opt and clang), is already there.
 set -euo pipefail
 
-version=23.1.3
+version=23.1.5
 case "$(uname -s)-$(uname -m)" in
 Linux-x86_64)
     platform=Linux-X64
-    sha256=ca9fe385a5d9e2d88132dc0e23a00e9f87f38fa75f67207b5e457d208e71d013
+    sha256=f72edb0b36580ece7f52e23858f00c18fad4e87395ea7ad05d7e55c39f8fc78a
     ;;
 Linux-aarch64)
     platform=Linux-ARM64
-    sha256=56d005e339c979a696ed6c244e6472e16f3b1371e48987a07e6145bda7ee0d03
+    sha256=44f1e4b7a125b2763d56386a199928dd57ec32e151cc6042dce2f7b0da7bb651
     ;;
 Darwin-arm64)
     platform=macOS-ARM64
-    sha256=3dcfd88aec10be204a24037bcb0dc0ad777882e9dbe8ac60e2639060d8a794b1
+    sha256=aba592b4a15e8f90c634c5367b51ec8418b8bcd2829865db331a17dc9418dcff
     ;;
 *)
     echo "install-llvm.sh: no LLVM release for $(uname -s) $(uname -m); Sisu builds on x86-64 and aarch64 Linux and arm64 macOS" >&2
