@@ -9170,26 +9170,30 @@ mod tests {
         let v_args = TypeArgs::intern(&[Type::I64]);
         let pairs = [
             (
+                "Class",
                 Type::intern(TypeKind::Class(tir::ClassId(0), p_args)),
                 Type::intern(TypeKind::Class(tir::ClassId(1), v_args)),
             ),
             (
+                "Struct",
                 Type::intern(TypeKind::Struct(tir::StructId(0), p_args)),
                 Type::intern(TypeKind::Struct(tir::StructId(1), v_args)),
             ),
             (
+                "Enum",
                 Type::intern(TypeKind::Enum(tir::EnumId(0), p_args)),
                 Type::intern(TypeKind::Enum(tir::EnumId(1), v_args)),
             ),
             (
+                "Any",
                 Type::intern(TypeKind::Any(InterfaceId(0), p_args)),
                 Type::intern(TypeKind::Any(InterfaceId(1), v_args)),
             ),
         ];
-        for (pattern, value) in pairs {
+        for (kind, pattern, value) in pairs {
             let mut bindings = Bindings::new(1, &[]);
-            assert!(!bindings.unify(pattern, value));
-            assert_eq!(bindings.found, [None]);
+            assert!(!bindings.unify(pattern, value), "{kind}");
+            assert_eq!(bindings.found, [None], "{kind}");
         }
     }
 }
