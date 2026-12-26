@@ -23,8 +23,9 @@ use super::abi::{PAD_CENTER, PAD_LEFT, PAD_RIGHT, RC_FAULT_RELEASE, RC_FAULT_RET
 use super::layout::{BYTES, CAP, HeapBlock, LEN};
 use super::rc::{Helper, param};
 use super::{Codegen, OptLevel, POSITIONED, zeroext};
+use crate::number::{FloatType, IntType};
 use crate::source::Span;
-use crate::tir::{Align, Format, Pad, Stream, Type};
+use crate::tir::{Align, Format, Pad, Stream, Type, TypeKind};
 
 /// Maximum `(start, end)` byte-offset pairs buffered on the stack by `@sisu_words` so short lines
 /// scan in one pass with one runtime call.
@@ -387,6 +388,10 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// length written. Each writer returns the end of its text. The next part starts there. So
     /// no part has an offset that sums the parts before it. The result keeps none of the parts:
     /// the mir releases the ones it owns.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "size calculation and text emission share the same per-type dispatch"
+    )]
     pub(super) fn interpolate(
         &self,
         parts: &[(BasicValueEnum<'ctx>, Type)],
@@ -422,15 +427,15 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.cut_long_block();
                 let format = formats_in_order.next_if(|format| format.part == i);
                 let precision = format.and_then(|format| format.precision);
-                let text = match ty {
-                    Type::STRING => self.value_len(value),
-                    Type::I64 => bound(20),
-                    Type::U8 => bound(3),
-                    Type::BOOL => bound(5),
-                    Type::CHAR => bound(4),
-                    Type::F64 => {
-                        bound(precision.map_or(24, |precision| 311 + u64::from(precision)))
-                    }
+                let text = match ty.kind() {
+                    TypeKind::String => self.value_len(value),
+                    TypeKind::Int(int) => bound(int.decimal_bound()),
+                    TypeKind::Bool => bound(5),
+                    TypeKind::Char => bound(4),
+                    TypeKind::Float(float) => bound(precision.map_or_else(
+                        || float.shortest_bound(),
+                        |precision| float.fixed_bound(precision),
+                    )),
                     _ => unreachable!(
                         "the checker should accept only text, numbers, `bool` and `char`"
                     ),
@@ -448,8 +453,8 @@ impl<'ctx> Codegen<'ctx, '_> {
         for (i, &(value, ty)) in parts.iter().enumerate() {
             self.cut_long_block();
             let format = formats_in_order.next_if(|format| format.part == i);
-            let end = match ty {
-                Type::STRING => {
+            let end = match ty.kind() {
+                TypeKind::String => {
                     let args = [
                         self.value_data(value).into(),
                         self.value_len(value).into(),
@@ -457,23 +462,39 @@ impl<'ctx> Codegen<'ctx, '_> {
                     ];
                     self.write_text("sisu_write_str", &args)
                 }
-                Type::U8 => {
-                    let widened = self
-                        .builder
-                        .build_int_z_extend(value.into_int_value(), i64_type, "widened")
-                        .expect(POSITIONED);
-                    self.write_text("sisu_write_int", &[widened.into(), at.into()])
-                }
-                Type::I64 => self.write_text("sisu_write_int", &[value, at.into()]),
-                Type::F64 => match format.and_then(|format| format.precision) {
-                    Some(precision) => {
-                        let precision = self.context.i8_type().const_int(precision.into(), false);
-                        let args = [value, precision.into(), at.into()];
-                        self.write_text("sisu_write_f64_fixed", &args)
+                TypeKind::Int(int) => match int {
+                    IntType::U8 => {
+                        let widened = self
+                            .builder
+                            .build_int_z_extend(value.into_int_value(), i64_type, "widened")
+                            .expect(POSITIONED);
+                        self.write_text("sisu_write_int", &[widened.into(), at.into()])
                     }
-                    None => self.write_text("sisu_write_f64", &[value, at.into()]),
+                    IntType::I64 => self.write_text("sisu_write_int", &[value, at.into()]),
+                    IntType::I8
+                    | IntType::I16
+                    | IntType::I32
+                    | IntType::U16
+                    | IntType::U32
+                    | IntType::U64 => {
+                        unreachable!("inactive width interpolation lands in part 2 and part 3")
+                    }
                 },
-                Type::BOOL => self.write_text("sisu_write_bool", &[value, at.into()]),
+                TypeKind::Float(float) => match float {
+                    FloatType::F64 => match format.and_then(|format| format.precision) {
+                        Some(precision) => {
+                            let precision =
+                                self.context.i8_type().const_int(precision.into(), false);
+                            let args = [value, precision.into(), at.into()];
+                            self.write_text("sisu_write_f64_fixed", &args)
+                        }
+                        None => self.write_text("sisu_write_f64", &[value, at.into()]),
+                    },
+                    FloatType::F32 => {
+                        unreachable!("inactive width interpolation lands in part 2 and part 3")
+                    }
+                },
+                TypeKind::Bool => self.write_text("sisu_write_bool", &[value, at.into()]),
                 _ => self.write_text("sisu_write_char", &[value, at.into()]),
             };
             at = match format.and_then(|format| format.pad) {

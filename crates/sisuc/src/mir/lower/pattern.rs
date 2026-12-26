@@ -984,7 +984,7 @@ fn index_const(index: usize) -> Const {
 }
 
 /// The bound `n` of a range pattern on `ty`: a code point for `char`.
-fn bound(n: i64, ty: Type) -> Const {
+fn bound(n: i128, ty: Type) -> Const {
     if ty == Type::CHAR {
         let c = u32::try_from(n)
             .ok()
@@ -992,7 +992,7 @@ fn bound(n: i64, ty: Type) -> Const {
             .expect("the checker should give a `char` range code points");
         Const::Char(c)
     } else {
-        Const::Int(n, ty)
+        Const::Int(super::pack_i64(n), ty)
     }
 }
 

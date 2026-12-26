@@ -54,6 +54,9 @@ enum Idiom {
     Method(tir::FuncId, TypeArgs),
 }
 
+/// Failed `mut self` receiver check, boxed to keep `Result::Err` under clippy's size limit.
+pub(super) type FailedReceiver = Box<(Checked, Option<Reported>)>;
+
 impl Checker<'_> {
     /// `callee(args)`, which `site` writes with its type arguments.
     pub(super) fn call(&mut self, span: Span, site: Site<'_>, args: &[ast::Arg]) -> Checked {
@@ -1091,7 +1094,8 @@ impl Checker<'_> {
     ) -> Checked {
         match self.mut_self_receiver(dot, receiver, site.name, Some(func)) {
             Ok((temp, parts)) => self.invoke(span, func, Some(temp), site, args, parts),
-            Err((receiver, reported)) => {
+            Err(err) => {
+                let (receiver, reported) = *err;
                 let checked =
                     self.invoke(span, func, Some(receiver), site, args, MutParts::default());
                 match reported {
@@ -1117,7 +1121,7 @@ impl Checker<'_> {
         (receiver, receiver_expr, parked): (Checked, &ast::Expr, Option<CheckedPlace>),
         method: &ast::Ident,
         func: Option<tir::FuncId>,
-    ) -> Result<(Checked, MutParts), (Checked, Option<Reported>)> {
+    ) -> Result<(Checked, MutParts), FailedReceiver> {
         let errors = self.diagnostics.errors();
         // A receiver that failed has its own report, which the `?.` led to: E0062 would repeat
         // it. The payload of a `.` on an optional fails only when the optional did.
@@ -1165,7 +1169,7 @@ impl Checker<'_> {
         }
         let read = match receiver {
             Ok(read) if reported.is_none() => read,
-            receiver => return Err((receiver, reported)),
+            receiver => return Err(Box::new((receiver, reported))),
         };
         let ty = read.ty;
         let path = try_unread(read, receiver_expr)

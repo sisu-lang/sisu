@@ -63,16 +63,16 @@ fn widening(want: Type, got: Type) -> Option<(&'static str, Option<&'static str>
 }
 
 /// Whether the integer literal `value` fits `ty`, as E0032 and E0040 judge it.
-fn fits(ty: Type, value: i64) -> bool {
+fn fits(ty: Type, value: i128) -> bool {
     if let Some(int) = ty.int_type() {
-        int.contains(i128::from(value))
+        int.contains(value)
     } else if let Some(float) = ty.float_type() {
         // Keep the contiguous mantissa bound so Part 1 E0032 labels stay identical under S30.
         let bits = match float {
             FloatType::F32 => f32::MANTISSA_DIGITS,
             FloatType::F64 => f64::MANTISSA_DIGITS,
         };
-        value.unsigned_abs() <= 1_u64 << bits
+        value.unsigned_abs() <= 1_u128 << bits
     } else {
         ty.holds_infer()
     }

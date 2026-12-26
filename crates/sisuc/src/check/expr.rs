@@ -215,7 +215,11 @@ impl Checker<'_> {
                 value: value.unsigned_abs(),
                 negated: (value < 0).then_some(at),
             });
-            return Ok(tir::Expr::new(tir::ExprKind::Int(value), ty, at));
+            return Ok(tir::Expr::new(
+                tir::ExprKind::Int(i128::from(value)),
+                ty,
+                at,
+            ));
         }
         let ty = literal_type(expected.ty());
         if let Some(float) = ty.float_type() {
@@ -273,7 +277,11 @@ impl Checker<'_> {
                 ..mismatch_poison(reported)
             });
         }
-        Ok(tir::Expr::new(tir::ExprKind::Int(value), ty, at))
+        Ok(tir::Expr::new(
+            tir::ExprKind::Int(i128::from(value)),
+            ty,
+            at,
+        ))
     }
 
     /// A new `Int` variable, made at the literal of `check`, whose fit waits for its type.

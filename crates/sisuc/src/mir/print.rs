@@ -6,7 +6,8 @@ use super::{
     Block, BlockId, Const, Function, LocalId, Operand, Place, Program, Projection, Rvalue,
     Statement, Terminator, UniqueStart,
 };
-use crate::tir::{self, Type};
+use crate::number::{FloatType, IntType};
+use crate::tir;
 
 /// `text`, with ` [calls]` after it when the statement may call a written method.
 fn flagged(text: String, calls: bool) -> String {
@@ -426,15 +427,57 @@ fn with_otherwise(text: String, otherwise: Option<BlockId>) -> String {
 /// A constant as `--emit tir` prints it.
 fn constant(c: &Const) -> String {
     match c {
-        Const::Int(n, ty) if *ty == Type::U8 => format!("{n}u8"),
-        Const::Int(n, _) => format!("{n}"),
+        Const::Int(n, ty) => match ty.int_type() {
+            Some(IntType::U64) => format!("{}u64", n.cast_unsigned()),
+            Some(IntType::I64) | None => format!("{n}"),
+            Some(int) => format!("{n}{}", int.name()),
+        },
         // Rust's shortest text, which spells NaN `NaN`; Sisu spells it `nan`.
-        Const::Float(x) if x.is_nan() => "nan".to_owned(),
-        Const::Float(x) => format!("{x:?}"),
+        Const::Float(x, _) if x.is_nan() => "nan".to_owned(),
+        Const::Float(x, ty) => match ty.float_type() {
+            Some(FloatType::F32) => {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "an f32 value stored in f64 round-trips losslessly"
+                )]
+                let value = *x as f32;
+                format!("{value:?}f32")
+            }
+            Some(FloatType::F64) | None => format!("{x:?}"),
+        },
         Const::Bool(b) => format!("{b}"),
         Const::Char(c) => format!("{c:?}"),
         Const::None { .. } => "None".to_owned(),
         Const::Str(text) => format!("{text:?}"),
         Const::Unit => "()".to_owned(),
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+    use crate::tir::Type;
+
+    #[test]
+    fn mir_print_should_format_u64_narrow_ints_and_f32() {
+        // GIVEN packed MIR constants for u64, narrow signed ints, f32, and f64
+        let u64_max = Const::Int(
+            super::super::lower::pack_i64(i128::from(u64::MAX)),
+            Type::U64,
+        );
+        let neg_i8 = Const::Int(-5, Type::I8);
+        let f32_tenth = Const::Float(f64::from(0.1_f32), Type::F32);
+        let f64_tenth = Const::Float(0.1, Type::F64);
+
+        // WHEN formatted by the MIR constant printer
+        // THEN each width prints cleanly and Const stays 24 bytes
+        assert_eq!(size_of::<Const>(), 24);
+        assert_eq!(align_of::<Const>(), 8);
+        assert_eq!(constant(&u64_max), "18446744073709551615u64");
+        assert_eq!(constant(&neg_i8), "-5i8");
+        assert_eq!(constant(&f32_tenth), "0.1f32");
+        assert_eq!(constant(&f64_tenth), "0.1");
+        assert_eq!(constant(&Const::Float(f64::NAN, Type::F32)), "nan");
     }
 }

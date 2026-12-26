@@ -47,7 +47,7 @@ impl Checker<'_> {
                 value: value.unsigned_abs(),
                 negated: Some(span),
             });
-            let literal = tir::Expr::new(tir::ExprKind::Int(*value), ty, operand.span);
+            let literal = tir::Expr::new(tir::ExprKind::Int(i128::from(*value)), ty, operand.span);
             return Ok((ty, (Ok(literal), false)));
         }
         // The operand is a member: `-` converts at its top. A `None` expects an `i64`, as in

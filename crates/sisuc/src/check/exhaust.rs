@@ -148,7 +148,7 @@ pub(super) fn check(
         let top = solver.nodes[witness].pat;
         let partly = solver.partly(top, rows, &pats);
         let (pattern, gap) = match (col, result.gap) {
-            (Col::I64 | Col::U8 | Col::Char, Some((lo, hi))) => {
+            (Col::Int(_) | Col::Char, Some((lo, hi))) => {
                 (print_range(lo, hi, col == Col::Char), true)
             }
             (Col::Str, _) => (solver.print(top), true),
@@ -213,8 +213,7 @@ fn bottom(guarded: bool) -> StackId {
 enum Col {
     Enum(usize, TypeArgs),
     Optional(Type),
-    I64,
-    U8,
+    Int(IntType),
     Char,
     Bool,
     Str,
@@ -225,8 +224,7 @@ fn column(ty: Type) -> Col {
     match ty.kind() {
         TypeKind::Enum(id, args) => Col::Enum(id.0, args),
         TypeKind::Optional(payload) => Col::Optional(payload),
-        TypeKind::Int(IntType::I64) => Col::I64,
-        TypeKind::Int(IntType::U8) => Col::U8,
+        TypeKind::Int(int) => Col::Int(int),
         TypeKind::Char => Col::Char,
         TypeKind::Bool => Col::Bool,
         TypeKind::String => Col::Str,
@@ -245,8 +243,8 @@ enum Pat {
     Bool(bool),
     /// `lo..=hi`, of code points when `char`.
     Range {
-        lo: i64,
-        hi: i64,
+        lo: i128,
+        hi: i128,
         char: bool,
     },
     Str(std::sync::Arc<str>),
@@ -262,8 +260,8 @@ enum Pat {
 }
 
 /// `lo..=hi` as a pattern, of code points when `char`: one value alone, else a range.
-fn print_range(lo: i64, hi: i64, char: bool) -> String {
-    let one = |value: i64| {
+fn print_range(lo: i128, hi: i128, char: bool) -> String {
+    let one = |value: i128| {
         if !char {
             return value.to_string();
         }
@@ -341,7 +339,7 @@ struct Solved {
     /// For an integer or `char` first column some row names a range of, the witness's value
     /// there: the lowest interval that reaches the sentinel, joined with each next adjacent one
     /// that does too.
-    gap: Option<(i64, i64)>,
+    gap: Option<(i128, i128)>,
     /// The index in `Solver::taken` of this matrix, when its rows or its children's took an
     /// alternative's values.
     taken: Option<usize>,
@@ -384,7 +382,7 @@ struct Frame {
     col: Col,
     /// For an integer or `char` column, its intervals, which are its constructors in order; the
     /// ones no row names; and whether a row names one.
-    intervals: Vec<(i64, i64)>,
+    intervals: Vec<(i128, i128)>,
     unnamed: Vec<usize>,
     split: bool,
     children: Vec<Child>,
@@ -397,7 +395,7 @@ struct Frame {
     /// child's witness, and its `guarded`.
     best: Option<(usize, usize, StackId, bool)>,
     /// The intervals that reach the sentinel, with the `guarded` of their child.
-    gaps: Vec<(i64, i64, bool)>,
+    gaps: Vec<(i128, i128, bool)>,
 }
 
 impl Frame {
@@ -436,7 +434,7 @@ impl Frame {
 
     /// The gap: the lowest interval that reaches the sentinel, joined with each next one
     /// adjacent to it, and their `guarded`s together.
-    fn gap(&mut self) -> (Option<(i64, i64)>, bool) {
+    fn gap(&mut self) -> (Option<(i128, i128)>, bool) {
         let mut gaps = std::mem::take(&mut self.gaps);
         gaps.sort_unstable_by_key(|&(lo, ..)| lo);
         match gaps.split_first() {
@@ -991,7 +989,7 @@ impl Solver<'_> {
         let constructors = match col {
             Col::Enum(e, _) => Some(self.enums[e].variants.len()),
             Col::Bool | Col::Optional(_) => Some(2),
-            Col::I64 | Col::U8 | Col::Char => Some(intervals.len()),
+            Col::Int(_) | Col::Char => Some(intervals.len()),
             Col::Str | Col::Other => None,
         };
         if children.is_empty() || constructors.is_none_or(|count| children.len() < count) {
@@ -1027,35 +1025,29 @@ impl Solver<'_> {
 
     /// The disjoint intervals of a column of type `col` that hold its values, split at every
     /// bound of the ranges at the heads of `rows`, in order; none for a type that has no ranges.
-    fn intervals(&self, col: Col, rows: &[Expanded]) -> Vec<(i64, i64)> {
-        let domain: &[(i64, i64)] = match col {
-            Col::I64 => &[(i64::MIN, i64::MAX)],
-            Col::U8 => &[(0, 255)],
+    fn intervals(&self, col: Col, rows: &[Expanded]) -> Vec<(i128, i128)> {
+        let int_domain;
+        let domain: &[(i128, i128)] = match col {
+            Col::Int(int) => {
+                int_domain = [(int.min(), int.max())];
+                &int_domain
+            }
             // A `char` is never a surrogate.
             Col::Char => &[(0, 0xD7FF), (0xE000, 0x10_FFFF)],
             _ => return Vec::new(),
         };
-        // Each point starts an interval; `i128`, since one ends `i64::MAX`.
-        let mut points: Vec<i128> = domain
-            .iter()
-            .flat_map(|&(lo, hi)| [i128::from(lo), i128::from(hi) + 1])
-            .collect();
+        // Each point starts an interval; `i128` fits every integer width's `max + 1`.
+        let mut points: Vec<i128> = domain.iter().flat_map(|&(lo, hi)| [lo, hi + 1]).collect();
         for row in rows {
             if let Pat::Range { lo, hi, .. } = self.pats[row.head] {
-                points.extend([i128::from(lo), i128::from(hi) + 1]);
+                points.extend([lo, hi + 1]);
             }
         }
         points.sort_unstable();
         points.dedup();
         points
             .windows(2)
-            .map(|pair| {
-                let fits = "an interval in a domain should fit an `i64`";
-                (
-                    i64::try_from(pair[0]).expect(fits),
-                    i64::try_from(pair[1] - 1).expect(fits),
-                )
-            })
+            .map(|pair| (pair[0], pair[1] - 1))
             .filter(|&(lo, hi)| domain.iter().any(|&(start, end)| start <= lo && hi <= end))
             .collect()
     }
@@ -1452,5 +1444,45 @@ mod tests {
             assert_eq!(texts, partly, "{src}");
             assert_eq!(missing.guarded, guarded, "{src}");
         }
+    }
+
+    #[test]
+    fn intervals_should_split_and_cover_each_int_type_domain() {
+        // GIVEN an empty solver and helper to build expanded rows from inclusive ranges
+        let conformances = tir::Conformances::default();
+        let make_rows = |solver: &mut Solver<'_>, ranges: &[(i128, i128)]| -> Vec<Expanded> {
+            ranges
+                .iter()
+                .enumerate()
+                .map(|(origin, &(lo, hi))| Expanded {
+                    head: solver.pat(Pat::Range {
+                        lo,
+                        hi,
+                        char: false,
+                    }),
+                    tail: EMPTY,
+                    origin,
+                    alternative: None,
+                })
+                .collect()
+        };
+        let u64_max = i128::from(u64::MAX);
+
+        // WHEN intervals are computed for u64, i8, and i64 ranges
+        let mut solver = Solver::new(&[], &conformances, true);
+        let u64_full_rows = make_rows(&mut solver, &[(0, u64_max)]);
+        let u64_full = solver.intervals(Col::Int(IntType::U64), &u64_full_rows);
+        let u64_split_rows = make_rows(&mut solver, &[(0, u64_max - 1)]);
+        let u64_split = solver.intervals(Col::Int(IntType::U64), &u64_split_rows);
+        let i8_rows = make_rows(&mut solver, &[(-128, -1), (0, 127)]);
+        let i8_split = solver.intervals(Col::Int(IntType::I8), &i8_rows);
+        let i64_rows = make_rows(&mut solver, &[(i128::from(i64::MIN), i128::from(i64::MAX))]);
+        let i64_full = solver.intervals(Col::Int(IntType::I64), &i64_rows);
+
+        // THEN every domain splits and covers using exact i128 bounds
+        assert_eq!(u64_full, [(0, u64_max)]);
+        assert_eq!(u64_split, [(0, u64_max - 1), (u64_max, u64_max)]);
+        assert_eq!(i8_split, [(-128, -1), (0, 127)]);
+        assert_eq!(i64_full, [(i128::from(i64::MIN), i128::from(i64::MAX))]);
     }
 }

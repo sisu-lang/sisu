@@ -203,7 +203,7 @@ pub(super) enum RootKey {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Step {
     Field(usize),
-    Literal(i64),
+    Literal(i128),
     /// A `let` local or a plain parameter, which no argument can change.
     Local(LocalId),
     Unknown,

@@ -9846,7 +9846,7 @@ struct Lets<'f> {
     /// (see `PURE_PRELUDE`).
     pure_calls: &'f [bool],
     /// The values of the `r<n>` whose value is a known integer.
-    values: FxHashMap<usize, i64>,
+    values: FxHashMap<usize, i128>,
     /// While the use of an `r<n>` is sought: the local.
     sought: Option<tir::LocalId>,
     /// Where it was found: under a condition, after an effect.
@@ -10236,7 +10236,7 @@ impl<'f> Lets<'f> {
 
     /// The value of an integer `e` of literals, negations, arithmetic and the `r<n>` whose
     /// value is known, if no step overflows or divides by zero.
-    fn value(&self, e: &tir::Expr) -> Option<i64> {
+    fn value(&self, e: &tir::Expr) -> Option<i128> {
         let value = if let tir::ExprKind::Int(n) = &e.kind {
             Some(*n)
         } else if let tir::ExprKind::Local(local) = &e.kind {
@@ -10249,6 +10249,14 @@ impl<'f> Lets<'f> {
             self.value(operand)?.checked_neg()
         } else if let tir::ExprKind::Binary { op, lhs, rhs } = &e.kind {
             let (l, r) = (self.value(lhs)?, self.value(rhs)?);
+            if let Some(int) = e.ty.int_type()
+                && int.is_signed()
+                && matches!(op, tir::BinaryOp::Div | tir::BinaryOp::Rem)
+                && l == int.min()
+                && r == -1
+            {
+                return None;
+            }
             match op {
                 tir::BinaryOp::Add | tir::BinaryOp::AddUnchecked => l.checked_add(r),
                 tir::BinaryOp::Sub => l.checked_sub(r),
@@ -10264,8 +10272,38 @@ impl<'f> Lets<'f> {
         } else {
             None
         };
-        value.filter(|n| e.ty != Type::U8 || (0..=255).contains(n))
+        value.filter(|&n| e.ty.int_type().is_some_and(|int| int.contains(n)))
     }
+}
+
+#[test]
+fn lets_value_should_reject_each_overflowing_step() {
+    // GIVEN an empty Lets tracker and an i64 binary expression helper
+    let lets = Lets::new(&[], &[]);
+    let span = crate::source::Span::new(0, 1);
+    let bin = |op, lhs, rhs| {
+        tir::Expr::new(
+            tir::ExprKind::Binary {
+                op,
+                lhs: Box::new(tir::Expr::new(tir::ExprKind::Int(lhs), Type::I64, span)),
+                rhs: Box::new(tir::Expr::new(tir::ExprKind::Int(rhs), Type::I64, span)),
+            },
+            Type::I64,
+            span,
+        )
+    };
+    let i64_min = i128::from(i64::MIN);
+    let i64_max = i128::from(i64::MAX);
+
+    // WHEN evaluating overflowing and valid i64 steps
+    // THEN overflowing steps return None and valid remainder returns Some(0)
+    assert_eq!(lets.value(&bin(tir::BinaryOp::Rem, i64_min, -1)), None);
+    assert_eq!(lets.value(&bin(tir::BinaryOp::Div, i64_min, -1)), None);
+    assert_eq!(lets.value(&bin(tir::BinaryOp::Add, i64_max, 1)), None);
+    assert_eq!(
+        lets.value(&bin(tir::BinaryOp::Rem, i64_min + 1, -1)),
+        Some(0)
+    );
 }
 
 #[test]

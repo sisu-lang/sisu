@@ -8,6 +8,7 @@ use rustc_hash::FxHashMap;
 
 use crate::ast::angled;
 use crate::graph::components;
+use crate::number::{FloatType, IntType};
 use crate::source::Span;
 
 pub(crate) use crate::ast::{Align, CompareOp, UnaryOp};
@@ -703,7 +704,7 @@ impl fmt::Display for Format {
 
 #[derive(Clone, Debug)]
 pub(crate) enum ExprKind {
-    Int(i64),
+    Int(i128),
     Float(f64),
     Bool(bool),
     /// A `char` literal.
@@ -962,7 +963,7 @@ pub(crate) enum PatternKind {
     Bool(bool),
     /// An `i64`, `u8` or `char` from `lo` through `hi`, a `char` as its code point; a literal
     /// is the range of one value.
-    Range { lo: i64, hi: i64 },
+    Range { lo: i128, hi: i128 },
     /// The `string` literal.
     Str(Arc<str>),
     /// Any of the alternatives, tried in order; none of them is an `Or`.
@@ -1932,11 +1933,23 @@ impl Printer<'_> {
     )]
     fn expr(&self, f: &mut fmt::Formatter<'_>, expr: &Expr) -> fmt::Result {
         match &expr.kind {
-            ExprKind::Int(n) if expr.ty == Type::U8 => write!(f, "{n}u8"),
-            ExprKind::Int(n) => write!(f, "{n}"),
+            ExprKind::Int(n) => match expr.ty.int_type() {
+                Some(IntType::I64) | None => write!(f, "{n}"),
+                Some(int) => write!(f, "{n}{}", int.name()),
+            },
             // Rust's shortest text, which spells NaN `NaN`; Sisu spells it `nan`.
             ExprKind::Float(x) if x.is_nan() => f.write_str("nan"),
-            ExprKind::Float(x) => write!(f, "{x:?}"),
+            ExprKind::Float(x) => match expr.ty.float_type() {
+                Some(FloatType::F32) => {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "an f32 value stored in f64 round-trips losslessly"
+                    )]
+                    let value = *x as f32;
+                    write!(f, "{value:?}f32")
+                }
+                Some(FloatType::F64) | None => write!(f, "{x:?}"),
+            },
             ExprKind::Bool(b) => write!(f, "{b}"),
             ExprKind::Char(c) => write!(f, "{c:?}"),
             ExprKind::Str(s) => write!(f, "{s:?}"),
@@ -2171,7 +2184,7 @@ impl Printer<'_> {
             }
             PatternKind::Bool(value) => write!(f, "{value}"),
             PatternKind::Range { lo, hi } => {
-                let value = |f: &mut fmt::Formatter<'_>, v: i64| match ty {
+                let value = |f: &mut fmt::Formatter<'_>, v: i128| match ty {
                     Type::CHAR => {
                         let c = u32::try_from(v).ok().and_then(char::from_u32);
                         write!(f, "{:?}", c.unwrap_or(char::REPLACEMENT_CHARACTER))
@@ -2537,7 +2550,7 @@ mod tests {
     }
 
     fn int(n: i64) -> Expr {
-        expr(ExprKind::Int(n), Type::I64)
+        expr(ExprKind::Int(i128::from(n)), Type::I64)
     }
 
     fn local(id: usize) -> Expr {
@@ -4259,5 +4272,50 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn tir_display_should_format_int_suffixes_and_unwidened_f32() {
+        // GIVEN literals for active and inactive numeric widths
+        let program = Program::default();
+        let function = Function {
+            name: "t".to_owned(),
+            span: Span::new(0, 0),
+            owner: None,
+            conformance: None,
+            method: None,
+            type_params: Vec::new(),
+            owner_params: 0,
+            prelude: false,
+            params: Vec::new(),
+            ret: Type::UNIT,
+            locals: Vec::new(),
+            body: block(Vec::new()),
+        };
+        let printer = Printer {
+            program: &program,
+            function: &function,
+        };
+        let show = |kind, ty| {
+            let value = expr(kind, ty);
+            format!("{}", fmt::from_fn(|f| printer.expr(f, &value)))
+        };
+        let u64_max = i128::from(u64::MAX);
+
+        // WHEN formatted through the TIR printer
+        // THEN i64 and f64 print bare, other ints carry their width suffix, and f32 is unwidened
+        assert_eq!(show(ExprKind::Int(42), Type::I64), "42");
+        assert_eq!(show(ExprKind::Int(7), Type::U8), "7u8");
+        assert_eq!(show(ExprKind::Int(-5), Type::I16), "-5i16");
+        assert_eq!(
+            show(ExprKind::Int(u64_max), Type::U64),
+            "18446744073709551615u64"
+        );
+        assert_eq!(show(ExprKind::Float(0.1), Type::F64), "0.1");
+        assert_eq!(
+            show(ExprKind::Float(f64::from(0.1_f32)), Type::F32),
+            "0.1f32"
+        );
+        assert_eq!(show(ExprKind::Float(f64::NAN), Type::F32), "nan");
     }
 }

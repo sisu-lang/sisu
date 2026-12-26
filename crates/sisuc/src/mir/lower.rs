@@ -182,13 +182,21 @@ fn is_string_literal(mut e: &Expr) -> bool {
     matches!(e.kind, ExprKind::Str(_))
 }
 
+/// Packs the low 64 two's-complement bits of `n` into an `i64` payload for `Const::Int`.
+pub(super) const fn pack_i64(n: i128) -> i64 {
+    let bytes = n.to_le_bytes();
+    i64::from_le_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ])
+}
+
 /// The constant `e` is, if it is one; `counted` tells whether a type is counted.
 fn constant(e: &Expr, counted: impl Fn(Type) -> bool) -> Option<Const> {
     if let ExprKind::Int(n) = e.kind {
-        return Some(Const::Int(n, e.ty));
+        return Some(Const::Int(pack_i64(n), e.ty));
     }
     if let ExprKind::Float(x) = e.kind {
-        return Some(Const::Float(x));
+        return Some(Const::Float(x, e.ty));
     }
     if let ExprKind::Bool(b) = e.kind {
         return Some(Const::Bool(b));

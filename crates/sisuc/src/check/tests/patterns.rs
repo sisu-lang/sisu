@@ -1203,8 +1203,8 @@ fn variants_should_check_in_linear_time() {
 /// literals, given to `exhaust::check`. A split that rescans the column for each row, or finds a
 /// row's first interval by a search from the start, is quadratic in the literals and hangs. A
 /// counter cannot see these, as for `variants_should_check_in_linear_time`. At `opt-level = 1`
-/// on a developer machine the current code takes 0.20 s at a load average of 17 to 18. The search
-/// from the start takes 5.2 s at a load average of 15 to 17. The search of the buckets takes 21 s
+/// on a developer machine the current code takes 0.21 s at a load average of 10 to 11. The search
+/// from the start takes 10.6 s at a load average of 7 to 8. The search of the buckets takes 21 s
 /// at a load average of 7 to 14. The rescan of the whole column was not measured at
 /// `opt-level = 1`. The kill is 2 s. With 140,000 literals the search from the start took only
 /// 2.1 s, at a load average of 13 to 14: less than twice the kill.
@@ -1212,8 +1212,8 @@ fn variants_should_check_in_linear_time() {
 fn literal_arms_should_check_in_linear_time() {
     const LITERALS: usize = 220_000;
     let literal = |i: usize| tir::PatternKind::Range {
-        lo: i64::try_from(i).expect("a literal should fit an `i64`"),
-        hi: i64::try_from(i).expect("a literal should fit an `i64`"),
+        lo: i128::try_from(i).expect("a literal should fit an `i128`"),
+        hi: i128::try_from(i).expect("a literal should fit an `i128`"),
     };
     let rows: Vec<_> = (0..LITERALS)
         .map(|i| row_pattern(i, literal(i)))
@@ -1279,8 +1279,8 @@ fn long_or_row_should_check_in_linear_time() {
 /// arms below the first are in the bucket of each alternative, and the literal arms take the
 /// range arms. A list of every row that took a row's values costs alternatives times literals
 /// times ranges and hangs. A counter cannot see this, because the list is a new loop. At
-/// `opt-level = 1` on a developer machine the current code takes 0.16 s at a load average of 41
-/// to 53. The list takes 21 s at a load average of 5 to 7. The kill is 2 s.
+/// `opt-level = 1` on a developer machine the current code takes 0.13 s at a load average of 11.
+/// The list takes 30.7 s at a load average of 29 to 31. The kill is 2 s.
 #[test]
 fn takers_should_check_in_linear_time() {
     const ALTERNATIVES: usize = 2_400;
@@ -1289,7 +1289,7 @@ fn takers_should_check_in_linear_time() {
         enum_of(vec![Vec::new(); ALTERNATIVES]),
         enum_of(vec![vec![enum_type(0), Type::I64]]),
     ];
-    let range = |lo: i64, hi: i64| field_pattern(tir::PatternKind::Range { lo, hi });
+    let range = |lo: i128, hi: i128| field_pattern(tir::PatternKind::Range { lo, hi });
     let wild = || field_pattern(tir::PatternKind::Wild);
     let alternatives = (0..ALTERNATIVES)
         .map(|variant| {
@@ -1302,7 +1302,7 @@ fn takers_should_check_in_linear_time() {
     let q = |at: usize, fields: Vec<tir::Pattern>| {
         row_pattern(at, tir::PatternKind::Variant { variant: 0, fields })
     };
-    let last_literal = i64::try_from(TAKERS).expect("the takers should fit an `i64`") - 1;
+    let last_literal = i128::try_from(TAKERS).expect("the takers should fit an `i128`") - 1;
     let mut rows = vec![q(
         0,
         vec![

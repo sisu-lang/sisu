@@ -82,10 +82,6 @@ impl IntType {
     }
 
     /// Returns the maximum decimal text length in bytes, including a minus sign.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn decimal_bound(self) -> u64 {
         match self {
             IntType::U8 => 3,
@@ -144,10 +140,6 @@ impl FloatType {
     }
 
     /// Returns the maximum shortest-format text length in bytes.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn shortest_bound(self) -> u64 {
         match self {
             FloatType::F32 => 19,
@@ -156,10 +148,6 @@ impl FloatType {
     }
 
     /// Returns the maximum fixed-format text length in bytes for `precision`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn fixed_bound(self, precision: u8) -> u64 {
         let base = match self {
             FloatType::F32 => 41,

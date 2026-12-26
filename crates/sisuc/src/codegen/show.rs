@@ -110,11 +110,14 @@ impl<'ctx> Codegen<'ctx, '_> {
                     .basic()
                     .expect("`sisu_show_mark` should return the mark, as the runtime declares it")
             });
-            match (ty, format.and_then(|format| format.precision)) {
-                (Type::F64, Some(precision)) => {
+            match (ty.kind(), format.and_then(|format| format.precision)) {
+                (TypeKind::Float(crate::number::FloatType::F64), Some(precision)) => {
                     let precision = self.context.i8_type().const_int(precision.into(), false);
                     let args = [sink.into(), value.into(), precision.into()];
                     self.show_call("sisu_show_f64_fixed", &args);
+                }
+                (TypeKind::Float(crate::number::FloatType::F32), Some(_)) => {
+                    unreachable!("inactive width show lands in part 2 and part 3");
                 }
                 _ if format.is_some_and(|format| format.pretty) => {
                     // The layout starts at column 0, wherever the text of the parts before it
@@ -353,19 +356,38 @@ impl<'ctx> Codegen<'ctx, '_> {
     ) {
         let args = |value: BasicValueEnum<'ctx>| [sink.into(), value.into()];
         match ty.kind() {
-            TypeKind::Int(crate::number::IntType::I64) => {
-                self.show_call("sisu_show_int", &args(value));
-            }
-            TypeKind::Int(crate::number::IntType::U8) => {
-                let widened = self
-                    .builder
-                    .build_int_z_extend(value.into_int_value(), self.context.i64_type(), "widened")
-                    .expect(POSITIONED);
-                self.show_call("sisu_show_int", &args(widened.into()));
-            }
-            TypeKind::Float(crate::number::FloatType::F64) => {
-                self.show_call("sisu_show_f64", &args(value));
-            }
+            TypeKind::Int(int) => match int {
+                crate::number::IntType::I64 => {
+                    self.show_call("sisu_show_int", &args(value));
+                }
+                crate::number::IntType::U8 => {
+                    let widened = self
+                        .builder
+                        .build_int_z_extend(
+                            value.into_int_value(),
+                            self.context.i64_type(),
+                            "widened",
+                        )
+                        .expect(POSITIONED);
+                    self.show_call("sisu_show_int", &args(widened.into()));
+                }
+                crate::number::IntType::I8
+                | crate::number::IntType::I16
+                | crate::number::IntType::I32
+                | crate::number::IntType::U16
+                | crate::number::IntType::U32
+                | crate::number::IntType::U64 => {
+                    unreachable!("inactive width show lands in part 2 and part 3");
+                }
+            },
+            TypeKind::Float(float) => match float {
+                crate::number::FloatType::F64 => {
+                    self.show_call("sisu_show_f64", &args(value));
+                }
+                crate::number::FloatType::F32 => {
+                    unreachable!("inactive width show lands in part 2 and part 3");
+                }
+            },
             TypeKind::Bool => {
                 self.show_call("sisu_show_bool", &args(value));
             }

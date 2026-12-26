@@ -12,6 +12,7 @@ use super::unused_names::{Owner, Used};
 use super::{Body, Checked, Checker, Declared, Expectation, Origin, Poisoned, type_of};
 use crate::ast::{self, ExprKind};
 use crate::diagnostic::{Diagnostic, DiagnosticKind, Panic, RangePlace, TypedLiteral};
+use crate::number::{FloatType, IntType};
 use crate::source::Span;
 use crate::tir::{self, BinaryOp, CompareOp, Type, UnaryOp};
 
@@ -33,37 +34,37 @@ fn str_bytes_read() -> usize {
     STR_BYTES_READ.get()
 }
 
-/// A folded constant's value; the variant fixes the type.
+/// A folded constant's value; the payload fixes the numeric width.
 #[derive(Clone, PartialEq)]
 enum Constant {
-    Int(i64),
-    U8(u8),
+    Int(i128, IntType),
     /// Compared by the derived `PartialEq`, which is IEEE 754's `==`, as at run time.
-    F64(f64),
+    Float(f64, FloatType),
     Bool(bool),
     Char(char),
     Str(Arc<str>),
 }
 
 impl Constant {
-    /// The integer `n` as a value of the type `ty`, or `None` when it does not fit: a `u8`
-    /// holds `0..=255` and a `char` a Unicode scalar value.
-    fn of(n: i64, ty: Type) -> Option<Constant> {
-        match ty {
-            Type::U8 => u8::try_from(n).ok().map(Constant::U8),
-            Type::CHAR => u32::try_from(n)
+    /// The integer `n` as a value of the type `ty`, or `None` when it does not fit its width or
+    /// Unicode scalar range.
+    fn of(n: i128, ty: Type) -> Option<Constant> {
+        if let Some(int) = ty.int_type() {
+            return int.contains(n).then_some(Constant::Int(n, int));
+        }
+        if ty == Type::CHAR {
+            return u32::try_from(n)
                 .ok()
                 .and_then(char::from_u32)
-                .map(Constant::Char),
-            _ => Some(Constant::Int(n)),
+                .map(Constant::Char);
         }
+        None
     }
 
     fn ty(&self) -> Type {
         match self {
-            Constant::Int(_) => Type::I64,
-            Constant::U8(_) => Type::U8,
-            Constant::F64(_) => Type::F64,
+            Constant::Int(_, int) => int.ty(),
+            Constant::Float(_, float) => float.ty(),
             Constant::Bool(_) => Type::BOOL,
             Constant::Char(_) => Type::CHAR,
             Constant::Str(_) => Type::STRING,
@@ -73,9 +74,8 @@ impl Constant {
     /// The literal node that a use at `span` lowers to.
     fn lower(&self, span: Span) -> tir::Expr {
         let kind = match self {
-            Constant::Int(n) => tir::ExprKind::Int(*n),
-            Constant::U8(n) => tir::ExprKind::Int(i64::from(*n)),
-            Constant::F64(x) => tir::ExprKind::Float(*x),
+            Constant::Int(n, _) => tir::ExprKind::Int(*n),
+            Constant::Float(x, _) => tir::ExprKind::Float(*x),
             Constant::Bool(b) => tir::ExprKind::Bool(*b),
             Constant::Char(c) => tir::ExprKind::Char(*c),
             Constant::Str(s) => tir::ExprKind::Str(Arc::clone(s)),
@@ -83,14 +83,13 @@ impl Constant {
         tir::Expr::new(kind, self.ty(), span)
     }
 
-    /// The value of an `i64` or a `u8`, or the code point of a `char`, which comparisons and
-    /// `i64(c)` use.
-    fn int(&self) -> i64 {
+    /// The value of an integer constant, or the code point of a `char`, which comparisons and
+    /// integer conversions use.
+    fn int(&self) -> i128 {
         match self {
-            Constant::Int(n) => *n,
-            Constant::U8(n) => i64::from(*n),
-            Constant::Char(c) => i64::from(u32::from(*c)),
-            Constant::F64(_) | Constant::Bool(_) | Constant::Str(_) => {
+            Constant::Int(n, _) => *n,
+            Constant::Char(c) => i128::from(u32::from(*c)),
+            Constant::Float(..) | Constant::Bool(_) | Constant::Str(_) => {
                 unreachable!("the checker should give an integer operator integers")
             }
         }
@@ -98,13 +97,9 @@ impl Constant {
 
     fn float(&self) -> f64 {
         match self {
-            Constant::F64(x) => *x,
-            Constant::Int(_)
-            | Constant::U8(_)
-            | Constant::Bool(_)
-            | Constant::Char(_)
-            | Constant::Str(_) => {
-                unreachable!("the checker should give an `f64` operator `f64`s")
+            Constant::Float(x, _) => *x,
+            Constant::Int(..) | Constant::Bool(_) | Constant::Char(_) | Constant::Str(_) => {
+                unreachable!("the checker should give a float operator floats")
             }
         }
     }
@@ -112,11 +107,7 @@ impl Constant {
     fn bool(&self) -> bool {
         match self {
             Constant::Bool(b) => *b,
-            Constant::Int(_)
-            | Constant::U8(_)
-            | Constant::F64(_)
-            | Constant::Char(_)
-            | Constant::Str(_) => {
+            Constant::Int(..) | Constant::Float(..) | Constant::Char(_) | Constant::Str(_) => {
                 unreachable!("the checker should give a `bool` operator `bool`s")
             }
         }
@@ -129,11 +120,7 @@ impl Constant {
                 STR_BYTES_READ.set(STR_BYTES_READ.get() + s.len());
                 s
             }
-            Constant::Int(_)
-            | Constant::U8(_)
-            | Constant::F64(_)
-            | Constant::Bool(_)
-            | Constant::Char(_) => {
+            Constant::Int(..) | Constant::Float(..) | Constant::Bool(_) | Constant::Char(_) => {
                 unreachable!("the checker should give `+` over `string`s `string`s")
             }
         }
@@ -177,15 +164,14 @@ impl ConstantSite {
             return None;
         }
         let n = match evaluate(arg, &mut FxHashMap::default()).ok()? {
-            Constant::F64(x) => whole(x)?,
+            Constant::Float(x, _) => whole(x)?,
             value => value.int(),
         };
         let literal = match Constant::of(n, to)? {
             Constant::Char(c) if c.is_ascii_graphic() && !matches!(c, '\'' | '\\') => {
                 format!("'{c}'")
             }
-            Constant::U8(b) => b.to_string(),
-            Constant::Int(n) => n.to_string(),
+            Constant::Int(n, _) => n.to_string(),
             _ => return None,
         };
         Some(TypedLiteral {
@@ -233,14 +219,12 @@ impl Checker<'_> {
             None => None,
             Some(ty) => match self.resolve(ty) {
                 None => return (None, None),
-                Some(
-                    resolved @ (Type::I64
-                    | Type::U8
-                    | Type::F64
-                    | Type::BOOL
-                    | Type::CHAR
-                    | Type::STRING),
-                ) => Some(resolved),
+                Some(resolved)
+                    if resolved.is_number()
+                        || matches!(resolved, Type::BOOL | Type::CHAR | Type::STRING) =>
+                {
+                    Some(resolved)
+                }
                 Some(_) => {
                     self.error(DiagnosticKind::ConstantType { at: ty.span });
                     return (None, None);
@@ -319,10 +303,9 @@ impl Checker<'_> {
             }
             ExprKind::Call { callee, args, .. }
                 if matches!(callee.name.as_str(), "i64" | "u8" | "char" | "f64")
-                    || matches!(
-                        self.alias_type(callee.name),
-                        Some(Type::I64 | Type::U8 | Type::CHAR | Type::F64)
-                    ) =>
+                    || self
+                        .alias_type(callee.name)
+                        .is_some_and(|ty| ty.is_number() || ty == Type::CHAR) =>
             {
                 all(self, &mut args.iter().map(|arg| &arg.value))
             }
@@ -421,6 +404,10 @@ fn evaluate_concat(
 /// Runs a checked initializer as run time would: operands in order, `&&` and `||` and a
 /// comparison chain stopping where run time stops, and a panic as the error at its node.
 /// `locals` holds the values of the locals that a `string` chain binds.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match over each constant expression kind keeps the evaluation rules together"
+)]
 fn evaluate(
     e: &tir::Expr,
     locals: &mut FxHashMap<tir::LocalId, Constant>,
@@ -428,7 +415,7 @@ fn evaluate(
     let panic =
         |panic| -> Diagnostic { DiagnosticKind::ConstantPanics { panic, at: e.span }.into() };
     // An integer result in the node's type; one that does not fit overflows.
-    let int = |n: Option<i64>| {
+    let int = |n: Option<i128>| {
         n.and_then(|n| Constant::of(n, e.ty))
             .ok_or_else(|| panic(Panic::Overflow))
     };
@@ -436,7 +423,11 @@ fn evaluate(
         tir::ExprKind::Int(n) => {
             Constant::of(*n, e.ty).expect("the checker should fit a literal in its type")
         }
-        tir::ExprKind::Float(x) => Constant::F64(*x),
+        tir::ExprKind::Float(x) => match e.ty.float_type() {
+            Some(FloatType::F64) => Constant::Float(*x, FloatType::F64),
+            Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
+            None => unreachable!("the checker should give a float literal a float type"),
+        },
         tir::ExprKind::Bool(b) => Constant::Bool(*b),
         tir::ExprKind::Char(c) => Constant::Char(*c),
         tir::ExprKind::Str(s) => Constant::Str(Arc::clone(s)),
@@ -450,8 +441,11 @@ fn evaluate(
             let operand = evaluate(operand, locals)?;
             match op {
                 UnaryOp::Not => Constant::Bool(!operand.bool()),
-                UnaryOp::Neg if e.ty == Type::F64 => Constant::F64(-operand.float()),
-                UnaryOp::Neg => int(operand.int().checked_neg())?,
+                UnaryOp::Neg => match e.ty.float_type() {
+                    Some(FloatType::F64) => Constant::Float(-operand.float(), FloatType::F64),
+                    Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
+                    None => int(operand.int().checked_neg())?,
+                },
             }
         }
         tir::ExprKind::Binary {
@@ -464,16 +458,30 @@ fn evaluate(
             lhs,
             rhs,
         } => Constant::Bool(evaluate(lhs, locals)?.bool() || evaluate(rhs, locals)?.bool()),
-        tir::ExprKind::Binary { op, lhs, rhs } if e.ty == Type::F64 => {
-            let l = evaluate(lhs, locals)?.float();
-            Constant::F64(float_binary(*op, l, evaluate(rhs, locals)?.float()))
-        }
+        tir::ExprKind::Binary { op, lhs, rhs } if e.ty.is_float() => match e.ty.float_type() {
+            Some(FloatType::F64) => {
+                let l = evaluate(lhs, locals)?.float();
+                Constant::Float(
+                    float_binary(*op, l, evaluate(rhs, locals)?.float()),
+                    FloatType::F64,
+                )
+            }
+            Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
+            None => unreachable!("is_float should return a FloatType"),
+        },
         tir::ExprKind::Binary { op, lhs, rhs } => {
             let (l, r) = (evaluate(lhs, locals)?.int(), evaluate(rhs, locals)?.int());
             if matches!(op, BinaryOp::Div | BinaryOp::Rem) && r == 0 {
                 return Err(panic(Panic::DivisionByZero));
             }
-            // Each operand fits in an `i64`, so a `u8` result overflows only out of `u8`.
+            if let Some(int_ty) = e.ty.int_type()
+                && int_ty.is_signed()
+                && matches!(op, BinaryOp::Div | BinaryOp::Rem)
+                && l == int_ty.min()
+                && r == -1
+            {
+                return Err(panic(Panic::Overflow));
+            }
             int(match op {
                 BinaryOp::Add => l.checked_add(r),
                 BinaryOp::Sub => l.checked_sub(r),
@@ -498,7 +506,7 @@ fn evaluate(
                 // is unordered, so every comparison with it is false.
                 let order = match (&lhs, &rhs) {
                     (Constant::Str(l), Constant::Str(r)) => Some(l.cmp(r)),
-                    (Constant::F64(l), Constant::F64(r)) => l.partial_cmp(r),
+                    (Constant::Float(l, _), Constant::Float(r, _)) => l.partial_cmp(r),
                     _ => Some(lhs.int().cmp(&rhs.int())),
                 };
                 let holds = order.is_some_and(|order| match op {
@@ -517,12 +525,21 @@ fn evaluate(
         tir::ExprKind::Equal { negated, lhs, rhs } => {
             Constant::Bool((evaluate(lhs, locals)? == evaluate(rhs, locals)?) != *negated)
         }
-        // A conversion that can fail is an error in a constant, so only `i64(x)` from a `u8` or
-        // a `char`, and `f64(n)`, get here. `f64(n)` rounds to the nearest `f64`, as `sitofp`.
-        tir::ExprKind::Convert(operand) if e.ty == Type::F64 => {
-            Constant::F64(rounded(evaluate(operand, locals)?.int()))
+        // A conversion that can fail is an error in a constant, so only infallible conversions
+        // get here. `f64(n)` rounds to the nearest `f64`, as `sitofp`.
+        tir::ExprKind::Convert(operand) if e.ty.is_float() => match e.ty.float_type() {
+            Some(FloatType::F64) => {
+                Constant::Float(rounded(evaluate(operand, locals)?.int()), FloatType::F64)
+            }
+            Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
+            None => unreachable!("is_float should return a FloatType"),
+        },
+        tir::ExprKind::Convert(operand) => {
+            let int_ty =
+                e.ty.int_type()
+                    .expect("a constant conversion target should be an integer or float");
+            Constant::Int(evaluate(operand, locals)?.int(), int_ty)
         }
-        tir::ExprKind::Convert(operand) => Constant::Int(evaluate(operand, locals)?.int()),
         _ => unreachable!("the gate should let only literals, operators and conversions through"),
     })
 }
@@ -544,7 +561,7 @@ fn float_binary(op: BinaryOp, l: f64, r: f64) -> f64 {
 }
 
 /// `f64(n)`: the `f64` nearest `n`, as `sitofp` gives it.
-fn rounded(n: i64) -> f64 {
+fn rounded(n: i128) -> f64 {
     #[expect(
         clippy::cast_precision_loss,
         reason = "`f64(n)` rounds to the nearest `f64`, as the language defines it"
@@ -553,15 +570,15 @@ fn rounded(n: i64) -> f64 {
     x
 }
 
-/// `x` as an `i64` when it is a whole number in `i64`'s range, as `i64(x)` gives at run time.
-fn whole(x: f64) -> Option<i64> {
+/// `x` as an `i128` when it is a whole number in `i64`'s range, as `i64(x)` gives at run time.
+fn whole(x: f64) -> Option<i128> {
     // -2^63 and 2^63, exact as `f64`s; `nan` fails both comparisons.
     let bound = 9_223_372_036_854_775_808.0;
     #[expect(
         clippy::cast_possible_truncation,
         reason = "`x` is whole and in range, so the cast is exact"
     )]
-    (x >= -bound && x < bound && x.fract() == 0.0).then_some(x as i64)
+    (x >= -bound && x < bound && x.fract() == 0.0).then_some(x as i128)
 }
 
 #[cfg(test)]
@@ -569,7 +586,12 @@ fn whole(x: f64) -> Option<i64> {
 mod tests {
     use std::fmt::Write as _;
 
-    use super::{reset_str_bytes_read, str_bytes_read};
+    use super::{Constant, evaluate, reset_str_bytes_read, str_bytes_read};
+    use crate::diagnostic::Code;
+    use crate::number::IntType;
+    use crate::source::Span;
+    use crate::tir::{self, BinaryOp};
+    use rustc_hash::FxHashMap;
 
     #[test]
     fn constant_concat_should_read_string_bytes_in_linear_time() {
@@ -597,8 +619,8 @@ mod tests {
             for f in &program.functions {
                 if f.name == "main" {
                     f.body.visit_nodes(&mut |node| {
-                        if let crate::tir::Node::Expr(e) = node
-                            && let crate::tir::ExprKind::Str(s) = &e.kind
+                        if let tir::Node::Expr(e) = node
+                            && let tir::ExprKind::Str(s) = &e.kind
                         {
                             folded = Some(s.as_ref().to_string());
                         }
@@ -607,5 +629,70 @@ mod tests {
             }
             assert_eq!(folded.as_deref(), Some(expected.as_str()), "n={n}");
         }
+    }
+
+    #[test]
+    fn constant_of_and_arithmetic_should_check_each_int_type_range() {
+        // GIVEN integer width boundaries and binary expressions at span 1..2
+        let span = Span::new(1, 2);
+        let u64_max = i128::from(u64::MAX);
+        let bin = |op: BinaryOp, int: IntType, lhs: i128, rhs: i128| {
+            let ty = int.ty();
+            tir::Expr::new(
+                tir::ExprKind::Binary {
+                    op,
+                    lhs: Box::new(tir::Expr::new(tir::ExprKind::Int(lhs), ty, span)),
+                    rhs: Box::new(tir::Expr::new(tir::ExprKind::Int(rhs), ty, span)),
+                },
+                ty,
+                span,
+            )
+        };
+
+        // WHEN Constant::of checks range limits
+        // THEN values outside each width return None and limits return Some
+        assert!(Constant::of(128, IntType::I8.ty()).is_none());
+        assert!(Constant::of(-128, IntType::I8.ty()).is_some());
+        assert!(Constant::of(u64_max, IntType::U64.ty()).is_some());
+        assert!(Constant::of(u64_max + 1, IntType::U64.ty()).is_none());
+
+        // WHEN evaluate runs overflowing operations across integer widths
+        let cases = [
+            ("i8 127 + 1", bin(BinaryOp::Add, IntType::I8, 127, 1)),
+            ("u8 0 - 1", bin(BinaryOp::Sub, IntType::U8, 0, 1)),
+            ("u64 max + 1", bin(BinaryOp::Add, IntType::U64, u64_max, 1)),
+            (
+                "i64 min / -1",
+                bin(BinaryOp::Div, IntType::I64, i128::from(i64::MIN), -1),
+            ),
+            (
+                "i64 min % -1",
+                bin(BinaryOp::Rem, IntType::I64, i128::from(i64::MIN), -1),
+            ),
+            (
+                "i8 min % -1",
+                bin(BinaryOp::Rem, IntType::I8, i128::from(i8::MIN), -1),
+            ),
+        ];
+
+        // THEN every overflowing operation fails with E0088 at its span
+        for (label, expr) in cases {
+            let Err(err) = evaluate(&expr, &mut FxHashMap::default()) else {
+                panic!("{label} should overflow");
+            };
+            assert_eq!(err.code(), Code::ConstantPanics, "{label}");
+            assert_eq!(err.span(), span, "{label}");
+        }
+
+        // WHEN evaluate folds i64::MAX + 1 in u64
+        let folded = evaluate(
+            &bin(BinaryOp::Add, IntType::U64, i128::from(i64::MAX), 1),
+            &mut FxHashMap::default(),
+        );
+        // THEN the result fits in u64 as 9_223_372_036_854_775_808
+        assert!(matches!(
+            folded,
+            Ok(Constant::Int(9_223_372_036_854_775_808, IntType::U64))
+        ));
     }
 }

@@ -1492,8 +1492,8 @@ impl Checker<'_> {
                     text,
                     negative,
                 },
-                Type::I64 | Type::U8,
-            ) => {
+                ty,
+            ) if ty.is_int() => {
                 let value = self.int_value(value, text, negative, ty)?;
                 Ok(tir::PatternKind::Range {
                     lo: value,
@@ -1501,7 +1501,7 @@ impl Checker<'_> {
                 })
             }
             (&ast::Literal::Char(c), Type::CHAR) => {
-                let value = i64::from(u32::from(c));
+                let value = i128::from(u32::from(c));
                 Ok(tir::PatternKind::Range {
                     lo: value,
                     hi: value,
@@ -1529,31 +1529,35 @@ impl Checker<'_> {
     }
 
     /// The integer `value`, its digits at `text` after the `-` at `negative`, at a position of
-    /// type `ty`, `i64` or `u8`; the token of the error when `u8` cannot hold it.
+    /// integer type `ty`; returns the error token when `ty` cannot hold it.
     fn int_value(
         &mut self,
         value: i64,
         text: Span,
         negative: Option<Span>,
         ty: Type,
-    ) -> Result<i64, Reported> {
-        if ty == Type::U8 {
-            if let Some(minus) = negative {
-                return Err(self.error(DiagnosticKind::NegatedU8 {
-                    at: minus.to(text),
-                    convert: None,
-                    use_at: None,
-                }));
-            }
-            if value > i64::from(u8::MAX) {
-                return Err(self.error(DiagnosticKind::IntegerDoesNotFit {
-                    text: self.source.text(text).to_string(),
-                    at: text,
-                    use_at: None,
-                }));
-            }
+    ) -> Result<i128, Reported> {
+        let int = ty
+            .int_type()
+            .expect("pattern int_value should receive an integer type");
+        if let Some(minus) = negative
+            && !int.is_signed()
+        {
+            return Err(self.error(DiagnosticKind::NegatedU8 {
+                at: minus.to(text),
+                convert: None,
+                use_at: None,
+            }));
         }
-        Ok(value)
+        let wide = i128::from(value);
+        if !int.contains(wide) {
+            return Err(self.error(DiagnosticKind::IntegerDoesNotFit {
+                text: self.source.text(text).to_string(),
+                at: text,
+                use_at: None,
+            }));
+        }
+        Ok(wide)
     }
 
     /// The range `start..end`, or `start..=end` when `inclusive`, at `at`, at a position of
@@ -1600,7 +1604,7 @@ impl Checker<'_> {
         let text = |literal: &ast::Literal| {
             matches!(literal, ast::Literal::Str(_) | ast::Literal::Bool(_))
         };
-        if !matches!(ty, Type::I64 | Type::U8 | Type::CHAR) || text(lo) || text(hi) {
+        if !(ty.is_int() || ty == Type::CHAR) || text(lo) || text(hi) {
             return Err(self.error(DiagnosticKind::BadRange {
                 form: BadRange::Type,
                 at,
@@ -1618,15 +1622,15 @@ impl Checker<'_> {
                     text: hi_text,
                     negative: hi_negative,
                 },
-                Type::I64 | Type::U8,
-            ) => {
-                // Both bounds are checked, so each one that `u8` cannot hold is reported.
+                ty,
+            ) if ty.is_int() => {
+                // Both bounds are checked, so each one that `ty` cannot hold is reported.
                 let lo = self.int_value(lo, lo_text, lo_negative, ty);
                 let hi = self.int_value(hi, hi_text, hi_negative, ty);
                 (lo?, hi?)
             }
             (&ast::Literal::Char(lo), &ast::Literal::Char(hi), Type::CHAR) => {
-                (i64::from(u32::from(lo)), i64::from(u32::from(hi)))
+                (i128::from(u32::from(lo)), i128::from(u32::from(hi)))
             }
             _ => {
                 let range_ty = match lo {
