@@ -32,7 +32,7 @@ use inkwell::values::{
     BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PhiValue, PointerValue,
 };
 
-use super::layout::{HeapBlock, Niche, Storage, next_niche, three_words};
+use super::layout::{HeapBlock, Niche, Storage, is_nonnull_counted, next_niche, three_words};
 use super::rc::{Helper, param};
 use super::structs::StructLayout;
 use super::{Codegen, POSITIONED, enum_of};
@@ -771,7 +771,11 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         let (true, TypeKind::Optional(_)) = (payload.boxed, ty.kind()) else {
             let place = self.payload_place(value_addr, id, variant, field);
             if three_words(ty) {
-                return self.load_words(place, None);
+                return if is_nonnull_counted(ty) {
+                    self.load_live_words(place, None)
+                } else {
+                    self.load_words(place, None)
+                };
             }
             if let Inline::Enum(id) = id
                 && let layout = &self.enums[id.0]
@@ -779,9 +783,16 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
                 && !payload.boxed
             {
                 let stored = self.copied_at(layout.ty, place, "field");
+                if is_nonnull_counted(ty) {
+                    self.mark_nonnull(stored.into_pointer_value());
+                }
                 return self.narrow(ty, stored, "field");
             }
-            return self.copied_at(llvm_ty, place, "field");
+            let value = self.copied_at(llvm_ty, place, "field");
+            if is_nonnull_counted(ty) {
+                self.mark_nonnull(value.into_pointer_value());
+            }
+            return value;
         };
         self.boxed_value(self.field_slot(value_addr, id, variant, field), ty)
     }
@@ -1487,7 +1498,7 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
         for (binding, place) in bindings {
             let (address, _, value) = self.unboxed_at(scrutinee, &place.projections, &unboxed);
             let (slot, ty) = self.slot(*binding);
-            let moved = self.load_place(self.types[binding.0], address, "moved", None);
+            let moved = self.load_live_place(self.types[binding.0], address, "moved", None);
             self.store(slot, moved);
             if kept[value] {
                 self.store_zero(address, ty);

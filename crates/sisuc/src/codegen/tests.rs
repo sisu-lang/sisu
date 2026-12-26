@@ -9214,3 +9214,434 @@ fn main(args: [string]) {
         "`a.x` should be loaded once across `sisu_alloc_small`:\n{body}"
     );
 }
+
+/// GIVEN a program with class, array and string refcount operations
+/// WHEN the compiler emits IR without and with `--rc-checks`
+/// THEN without `--rc-checks`, non-string count loads carry `!range [1, 2^63)` and `!noundef`,
+/// and string count loads carry wrapping `!range [1, -9223372036854775807)` and `!noundef`
+/// AND with `--rc-checks`, count loads carry neither `!range` nor `!noundef`
+#[test]
+fn live_count_loads_should_carry_range_and_noundef_without_rc_checks() {
+    let context = Context::create();
+    let src = "\
+class Box {
+    x: i64
+}
+fn touch(b: Box, s: string, t: string) -> string {
+    let b2 = b
+    let s2 = s
+    print(b.x + b2.x)
+    s + s2 + t
+}
+fn main() {
+    print(touch(Box(x: 1), \"hi\", \"!\"))
+}
+";
+    let ir = compiled_with(&context, src, false)
+        .print_to_string()
+        .to_string();
+
+    let retain = function_body(&ir, "define internal void @sisu_rc.retain(");
+    let retain_load = retain
+        .lines()
+        .find(|line| line.contains("= load i64, ptr ") && line.contains("!tbaa "))
+        .unwrap_or_else(|| panic!("missing header count load in @sisu_rc.retain:\n{retain}"));
+    assert!(
+        retain_load.contains("!noundef "),
+        "non-string count load should carry `!noundef`: {retain_load}"
+    );
+    let range_id = retain_load
+        .split("!range ")
+        .nth(1)
+        .and_then(|rest| rest.split([',', ' ']).next())
+        .unwrap_or_else(|| panic!("non-string count load should carry `!range`: {retain_load}"));
+    let non_string_range = format!("{range_id} = !{{i64 1, i64 -9223372036854775808}}");
+    assert!(
+        ir.lines().any(|line| line.trim() == non_string_range),
+        "expected `{non_string_range}` for `{retain_load}` in\n{ir}"
+    );
+
+    for header in [
+        "define internal void @sisu_rc.retain.string(",
+        "define internal { ptr, ptr, i64 } @sisu_rc.concat.string(",
+    ] {
+        let body = function_body(&ir, header);
+        let load = body
+            .lines()
+            .find(|line| line.contains("= load i64, ptr ") && line.contains("!tbaa "))
+            .unwrap_or_else(|| panic!("missing header count load in {header}:\n{body}"));
+        assert!(
+            load.contains("!noundef "),
+            "string count load should carry `!noundef`: {load}"
+        );
+        let id = load
+            .split("!range ")
+            .nth(1)
+            .and_then(|rest| rest.split([',', ' ']).next())
+            .unwrap_or_else(|| panic!("string count load should carry `!range`: {load}"));
+        let wrapping = format!("{id} = !{{i64 1, i64 -9223372036854775807}}");
+        assert!(
+            ir.lines().any(|line| line.trim() == wrapping),
+            "expected wrapping `{wrapping}` for `{load}` in\n{ir}"
+        );
+    }
+
+    let checked_ir = compiled_with(&context, src, true)
+        .print_to_string()
+        .to_string();
+    for header in [
+        "define internal void @sisu_rc.retain(",
+        "define internal void @sisu_rc.retain.string(",
+    ] {
+        let body = function_body(&checked_ir, header);
+        for line in body.lines().filter(|line| line.contains("load i64, ptr")) {
+            assert!(
+                !line.contains("!range ") && !line.contains("!noundef "),
+                "`--rc-checks` must omit `!range` and `!noundef` on count loads: {line}"
+            );
+        }
+    }
+}
+
+/// GIVEN reads of non-optional counted values, optional counted values, and a `take_apart` move
+/// WHEN the compiler emits unoptimized IR without and with `--rc-checks`
+/// THEN proven-live non-optional loads carry `!nonnull` and `!noundef`, optional and `release_at`
+/// loads do not, and `--rc-checks` omits `!nonnull` everywhere
+#[test]
+fn proven_live_loads_should_mark_nonnull_only_for_non_optional_counted_types() {
+    fn nonnull_in(body: &str) -> Vec<&str> {
+        body.lines()
+            .filter(|line| line.contains("load ptr,") && line.contains("!nonnull "))
+            .collect()
+    }
+    let context = Context::create();
+    let src = "\
+class Leaf {
+    n: i64
+}
+class Holder {
+    live: Leaf
+    maybe: Leaf?
+    maybe_arr: [i64]?
+}
+enum OptLeaf {
+    Empty
+    Full(Leaf)
+}
+enum Pair {
+    Both(Leaf, Leaf)
+    Empty
+}
+fn read_live(h: Holder, grid: [[f64]], o: OptLeaf) -> i64 {
+    let a = h.live
+    let row = grid[0]
+    let from_enum = match o {
+        Full(x) => x.n
+        Empty => 0
+    }
+    a.n + row.len() + from_enum
+}
+fn read_optional(h: Holder) -> i64 {
+    let m = h.maybe
+    let ma = h.maybe_arr
+    (m?.n ?? 0) + (ma?.len() ?? 0)
+}
+fn take_one(p: Pair) -> Leaf {
+    match p {
+        Both(first, _) => first
+        Empty => Leaf(n: 0)
+    }
+}
+fn main() {
+    let l = Leaf(n: 7)
+    let h = Holder(live: l, maybe: l, maybe_arr: [1, 2])
+    print(read_live(h, [[1.0]], OptLeaf.Full(l)))
+    print(read_optional(h))
+    print(take_one(Pair.Both(Leaf(n: 1), Leaf(n: 2))).n)
+}
+";
+    let ir = compiled_with(&context, src, false)
+        .print_to_string()
+        .to_string();
+
+    let live_body = function_body(&ir, "define internal i64 @sisu.read_live(");
+    let nonnull_loads = nonnull_in(live_body);
+    // `h.live` (class), `grid[0]` (array block), and `OptLeaf.Full(x)` (option-shaped payload).
+    assert!(
+        nonnull_loads.len() >= 3 && nonnull_loads.iter().all(|line| line.contains("!noundef ")),
+        "expected >= 3 `!nonnull !noundef` loads in read_live, got {nonnull_loads:?}:\n{live_body}"
+    );
+
+    let opt_body = function_body(&ir, "define internal i64 @sisu.read_optional(");
+    assert!(
+        nonnull_in(opt_body).is_empty(),
+        "optional loads must never carry `!nonnull`:\n{opt_body}"
+    );
+
+    // `take_one` moves `first` with `!nonnull`, zeroes its slot, and releases the enum via
+    // `@sisu_rc.release.Pair`, whose `load_value` must NOT carry `!nonnull`.
+    let take_body = function_body(&ir, "define internal ptr @sisu.take_one(");
+    let zeroed_slot = take_body
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("store ptr null, ptr ")?
+                .split(',')
+                .next()
+        })
+        .unwrap_or_else(|| panic!("expected `store ptr null, ptr <slot>` in:\n{take_body}"));
+    assert!(
+        take_body.lines().any(|line| {
+            line.contains(&format!("= load ptr, ptr {zeroed_slot},"))
+                && line.contains("!nonnull ")
+                && line.contains("!noundef ")
+        }),
+        "binding move from `{zeroed_slot}` in `take_apart` should mark `!nonnull !noundef`:\n{take_body}"
+    );
+    let release_pair = function_body(&ir, "define internal void @sisu_rc.release.Pair(");
+    assert!(
+        nonnull_in(release_pair).is_empty(),
+        "`release_at` loads in `@sisu_rc.release.Pair` must not carry `!nonnull`:\n{release_pair}"
+    );
+
+    let checked_ir = compiled_with(&context, src, true)
+        .print_to_string()
+        .to_string();
+    let checked_live = function_body(&checked_ir, "define internal i64 @sisu.read_live(");
+    assert!(
+        !checked_live.contains("!nonnull "),
+        "`--rc-checks` must omit `!nonnull` on live loads:\n{checked_live}"
+    );
+}
+
+/// GIVEN a loop summing a nested `[[f64]]` array
+/// WHEN LLVM optimizes the module at `-O2`
+/// THEN the inner loop folds away retain, release, null checks and `sisu_free*` calls
+#[test]
+fn nested_array_loop_should_fold_retain_release_and_free_at_o2() {
+    let context = Context::create();
+    let src = "\
+fn sum_grid(g: [[f64]]) -> f64 {
+    let mut total = 0.0
+    for i in 0..g.len() {
+        let row = g[i]
+        for j in 0..row.len() {
+            total += row[j]
+        }
+    }
+    total
+}
+fn main(args: [string]) {
+    let last = if args.len() > 0 { 3.0 } else { 4.0 }
+    let row = [1.0, 2.0, last]
+    print(sum_grid([row, row]))
+}
+";
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "sum_grid");
+    });
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.sum_grid(");
+    for forbidden in [
+        "@sisu_rc.retain",
+        "@sisu_rc.release",
+        "@sisu_free",
+        "icmp eq ptr",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "`sum_grid` should fold away `{forbidden}` at -O2:\n{body}"
+        );
+    }
+}
+
+/// GIVEN a loop that retains and releases each element of `[string]` (which may hold static or
+/// heap-allocated strings)
+/// WHEN LLVM optimizes the module at `-O2`
+/// THEN the wrapping `!range [1, -9223372036854775807)` proves `count + 1 - 1 != 0` and deletes
+/// the `@sisu_rc.drop.string` / `@sisu_free*` call inside the loop
+#[test]
+fn string_retain_release_pair_should_fold_drop_at_o2() {
+    let context = Context::create();
+    let src = "\
+fn total_len(ss: [string]) -> i64 {
+    let mut total = 0
+    for i in 0..ss.len() {
+        let s = ss[i]
+        total += s.len()
+    }
+    total
+}
+fn main(args: [string]) {
+    print(total_len([\"static\", \"a\" + args.len().to_string()]))
+}
+";
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "total_len");
+    });
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.total_len(");
+    for forbidden in [
+        "@sisu_rc.drop.string",
+        "@sisu_free",
+        "@sisu_rc.retain.string",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "`total_len` should fold away `{forbidden}` at -O2:\n{body}"
+        );
+    }
+}
+
+/// GIVEN equality comparisons on `[u8]`, `[i64]`, `[char]`, `[bool]` and `[f64]`
+/// WHEN the compiler emits their `@sisu_rc.eq.[T]` helpers
+/// THEN the four flat scalar arrays call `@memcmp` (scaling `len` when size > 1), while `[f64]`
+/// keeps its `fcmp oeq` loop for `NaN` and `-0.0`
+#[test]
+fn flat_scalar_array_eq_should_call_memcmp_and_keep_f64_loop() {
+    let context = Context::create();
+    let src = "\
+fn eq_all(
+    a8: [u8], b8: [u8],
+    ai: [i64], bi: [i64],
+    ac: [char], bc: [char],
+    ab: [bool], bb: [bool],
+    af: [f64], bf: [f64]
+) -> bool {
+    a8 == b8 && ai == bi && ac == bc && ab == bb && af == bf
+}
+fn main() {
+    let b: [u8] = [1]
+    print(eq_all(b, b, [1], [1], ['a'], ['a'], [true], [true], [1.0], [1.0]))
+}
+";
+    let ir = compiled(&context, src).print_to_string().to_string();
+
+    for (ty, expected_mul) in [
+        ("[u8]", None),
+        ("[bool]", None),
+        ("[char]", Some(", 4")),
+        ("[i64]", Some(", 8")),
+    ] {
+        let header = format!("define internal i1 @\"sisu_rc.eq.{ty}\"(");
+        let body = function_body(&ir, &header);
+        assert!(
+            body.contains("call i32 @memcmp("),
+            "{ty} eq helper should call @memcmp:\n{body}"
+        );
+        if let Some(scale) = expected_mul {
+            assert!(
+                body.lines()
+                    .any(|line| line.contains("mul nuw i64 ") && line.trim_end().ends_with(scale)),
+                "{ty} eq helper should scale bytes with `mul nuw i64 ...{scale}`:\n{body}"
+            );
+        } else {
+            assert!(
+                !body.contains("mul "),
+                "{ty} eq helper should pass `len` directly:\n{body}"
+            );
+        }
+    }
+
+    let f64_body = function_body(&ir, "define internal i1 @\"sisu_rc.eq.[f64]\"(");
+    assert!(
+        !f64_body.contains("@memcmp("),
+        "`[f64]` eq helper must not call @memcmp:\n{f64_body}"
+    );
+    assert!(
+        f64_body.contains("fcmp oeq double"),
+        "`[f64]` eq helper should compare elements with `fcmp oeq double`:\n{f64_body}"
+    );
+}
+
+/// GIVEN a loop that reads a class field `cfg.step` across string formatting (`sisu_write_int`)
+/// and array growth (`sisu_realloc`)
+/// WHEN LLVM optimizes the module at `-O2`
+/// THEN the audited `memory(...)` attributes let LLVM keep `cfg.step` in a register instead of
+/// reloading it on every iteration
+#[test]
+fn runtime_memory_attrs_should_allow_cse_across_format_and_realloc_at_o2() {
+    let context = Context::create();
+    let src = "\
+class Cfg {
+    step: i64
+}
+fn grow_with_step(cfg: Cfg, n: i64) -> [i64] {
+    let mut out: [i64] = []
+    for i in 0..n {
+        out.push(i + cfg.step)
+    }
+    out
+}
+fn format_with_step(cfg: Cfg, x: i64) -> string {
+    let a = cfg.step
+    let s = \"{x}\"
+    let b = cfg.step
+    \"{s}:{a + b}\"
+}
+fn main(args: [string]) {
+    let cfg = Cfg(step: args.len() + 1)
+    let out = grow_with_step(cfg, args.len() + 5)
+    print(out.len())
+    print(format_with_step(cfg, out[0]))
+}
+";
+    let module = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "grow_with_step");
+        keep_functions(module, "format_with_step");
+    });
+    let ir = module.print_to_string().to_string();
+    let loads_of = |body: &str, ptr: &str| {
+        body.lines()
+            .filter(|line| line.contains(&format!("load i64, ptr {ptr},")))
+            .count()
+    };
+
+    let fmt_body = function_body(&ir, "@sisu.format_with_step(");
+    assert!(fmt_body.contains("@sisu_write_int("), "{fmt_body}");
+    // `cfg.step` is loaded once before `sisu_write_int` and that SSA value is reused for `a + b`.
+    let (lhs, rhs) = fmt_body
+        .lines()
+        .find_map(|line| {
+            let args = line
+                .split("@llvm.sadd.with.overflow.i64(")
+                .nth(1)?
+                .split(')')
+                .next()?;
+            let mut parts = args.split(',').map(|part| part.trim().strip_prefix("i64 "));
+            Some((parts.next()??, parts.next()??))
+        })
+        .unwrap_or_else(|| panic!("expected `sadd.with.overflow.i64` in:\n{fmt_body}"));
+    assert_eq!(lhs, rhs, "`a + b` should reuse one SSA value:\n{fmt_body}");
+    let step_ptr = fmt_body
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix(&format!("{lhs} = load i64, ptr "))?
+                .split(',')
+                .next()
+        })
+        .unwrap_or_else(|| panic!("expected `{lhs}` from `load i64` in:\n{fmt_body}"));
+    assert_eq!(loads_of(fmt_body, step_ptr), 1, "{fmt_body}");
+
+    let grow_body = function_body(&ir, "@sisu.grow_with_step(");
+    assert!(grow_body.contains("@sisu_realloc("), "{grow_body}");
+    let cfg_param = grow_body
+        .lines()
+        .next()
+        .and_then(|sig| sig.split(',').next()?.split_whitespace().last())
+        .unwrap_or_else(|| panic!("expected first parameter in:\n{grow_body}"));
+    // `cfg.step` is loaded once in the entry/preheader across `sisu_realloc`.
+    let cfg_geps: Vec<&str> = grow_body
+        .lines()
+        .filter(|line| {
+            line.contains("getelementptr ") && line.contains(&format!("ptr {cfg_param}, i64 8"))
+        })
+        .collect();
+    assert_eq!(cfg_geps.len(), 1, "{grow_body}");
+    let grow_step_ptr = cfg_geps[0]
+        .split_whitespace()
+        .next()
+        .expect("gep should bind an SSA name");
+    assert_eq!(loads_of(grow_body, grow_step_ptr), 1, "{grow_body}");
+}
