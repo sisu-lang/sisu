@@ -597,6 +597,7 @@ impl Checker<'_> {
         let mut masked = None;
         match self.own_method(ty, name.name) {
             Some(Declared::Known(func)) if self.plain_block_holds(func, ty) => {
+                self.deprecated_use(name.span, super::attribute::DeprecatedDecl::Func(func));
                 return Ok(Found::Func(func));
             }
             // A conformance that applies answers the call instead.
@@ -643,12 +644,18 @@ impl Checker<'_> {
                     ));
                 }
             }
-            [(func, ..)] => return Ok(Found::Func(func)),
+            [(func, ..)] => {
+                self.deprecated_use(name.span, super::attribute::DeprecatedDecl::Func(func));
+                return Ok(Found::Func(func));
+            }
             _ => {
                 // Taken while the call picks, so that the buffer is free to the calls it reads.
                 let candidates = std::mem::take(&mut self.candidates);
                 let picked = self.pick_conforming(ty, site, span, &candidates);
                 self.candidates = candidates;
+                if let Ok(func) = picked {
+                    self.deprecated_use(name.span, super::attribute::DeprecatedDecl::Func(func));
+                }
                 return picked.map(Found::Func).map_err(|reported| (reported, None));
             }
         }

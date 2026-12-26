@@ -1,0 +1,14 @@
+error[E0176]: `=` between an argument's label and its value
+ --> E0176-equals-after-label.sisu:4:20
+  |
+4 | @deprecated(reason = "x")
+  |                    ^ `:` goes here
+  |
+help: replace `=` with `:`
+  |
+4 - @deprecated(reason = "x")
+4 + @deprecated(reason : "x")
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0176

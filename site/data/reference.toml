@@ -31,6 +31,10 @@ file = "functions"
 description = "Declarations, parameters, return types, recursion, main, panic and todo."
 
 [[page]]
+file = "attributes"
+description = "Attribute form, placement, @inline, @noinline and @deprecated."
+
+[[page]]
 file = "classes"
 description = "Fields, mut fields, constructors, methods, self and object identity."
 

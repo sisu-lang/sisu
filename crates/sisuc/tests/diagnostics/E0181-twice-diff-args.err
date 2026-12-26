@@ -1,0 +1,12 @@
+error[E0181]: `@deprecated` is already on `_f`
+ --> E0181-twice-diff-args.sisu:5:1
+  |
+4 | @deprecated(reason: "a")
+  | ------------------------ first here
+5 | @deprecated(reason: "b")
+  | ^^^^^^^^^^^^^^^^^^^^^^^^ written again here
+  |
+  = help: remove one of the attributes
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0181

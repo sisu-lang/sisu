@@ -43,7 +43,8 @@ recorded here because later tasks and later specs cite them.
   `lang.sisu`.
 - **`@from` writes a `Convert` conformance.** On an enum variant with one
   payload, it lets `?` and `fail` convert the payload's type to the enum. The
-  attributes design (ADR 0041) is widened so that a variant can take an
+  attributes design ([ADR 0041](0041-special-cases-are-attributes-not-compiler-name-lists.md),
+  [ADR 0055](0055-attributes.md)) is widened so that a variant can take an
   attribute.
 - **A failing `main` can print an error return trace.** Each failure records
   the sites that it passed through, on Zig's model. The trace is printed when

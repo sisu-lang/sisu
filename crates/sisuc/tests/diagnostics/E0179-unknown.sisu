@@ -1,0 +1,6 @@
+// GIVEN `@cold` above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0179 at `cold` and lists the attributes
+@cold
+fn _f() {}
+fn main() {}

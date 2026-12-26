@@ -1,0 +1,6 @@
+// GIVEN `@deprecated(reason: "use {g}")` with an interpolated string
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at `{` with help and no fix
+@deprecated(reason: "use {g}")
+fn _f() {}
+fn main() {}

@@ -3,6 +3,7 @@
 
 use rustc_hash::FxHashMap;
 
+use super::attribute::Target;
 use super::generic::Site;
 use super::reports::Reported;
 use super::{Checked, Checker, ClassInfo, Declared, Definition, Holder, Poisoned};
@@ -21,11 +22,13 @@ impl Checker<'_> {
         rejected: &mut Vec<(Definition, Symbol, Reported)>,
     ) -> usize {
         let name = &s.name;
+        let facts = self.attributes(&s.attrs, Target::Struct, name);
         let type_params = self.type_params(&[], &s.type_params);
         let bounded = s.type_params.iter().any(|p| !p.bounds.is_empty());
         let id = StructId(self.structs.len());
-        self.structs
-            .push(ClassInfo::new(name.clone(), type_params, bounded));
+        let mut info = ClassInfo::new(name.clone(), type_params, bounded);
+        info.deprecated = facts.deprecated;
+        self.structs.push(info);
         if !self.built_in(name) && self.first_callable(first, rejected, Definition::Struct, name) {
             self.names.add_struct(name.name, id);
         }

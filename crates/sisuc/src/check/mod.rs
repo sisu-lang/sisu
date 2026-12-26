@@ -5,6 +5,7 @@ mod alias;
 mod any;
 mod array;
 mod assoc;
+mod attribute;
 mod bound;
 mod branch;
 mod call;
@@ -65,6 +66,7 @@ use crate::tir::{self, Type, TypeArgs, TypeKind};
 use crate::types::{Head, write_type};
 use alias::{AliasInfo, Aliases, FieldType, UseCheck};
 use assoc::{Choice, Choices, Named};
+use attribute::{Deprecation, Facts, Target};
 use constant::{ConstInfo, ConstantSite};
 use enums::{EnumInfo, HoldsTable, reserved_name};
 use expectation::{Expectation, Origin};
@@ -319,6 +321,8 @@ struct Signature {
     /// The place among `Checker.extensions` of the `extend` block that declares a method, if the
     /// checker takes the block: its target and bounds are the owner's.
     extension: Option<usize>,
+    /// What the checker extracted from the function's or method's attributes.
+    facts: Facts,
 }
 
 /// What a function, class, constant or method name stands for: the first intact item of that
@@ -379,6 +383,8 @@ struct ClassInfo {
     /// For a struct: where a type first names it, outside its own declaration
     /// (`Checker::note_struct_named`).
     named: Option<Span>,
+    /// For a struct: its `@deprecated` attribute, if valid. A class keeps `None`.
+    pub(super) deprecated: Option<Deprecation>,
 }
 
 impl ClassInfo {
@@ -395,6 +401,7 @@ impl ClassInfo {
             names_to_string: false,
             assoc: Rc::default(),
             named: None,
+            deprecated: None,
         }
     }
 
@@ -2256,6 +2263,7 @@ impl Checker<'_> {
             }
             match item {
                 ast::Item::Class(class) => {
+                    self.attributes(&class.attrs, Target::Class, &class.name);
                     let type_params = self.type_params(&[], &class.type_params);
                     let id = tir::ClassId(self.classes.len());
                     let bounded = class.type_params.iter().any(|p| !p.bounds.is_empty());
@@ -2291,6 +2299,7 @@ impl Checker<'_> {
                     next_function += 1;
                 }
                 ast::Item::Enum(e) => {
+                    let facts = self.attributes(&e.attrs, Target::Enum, &e.name);
                     let type_params = self.type_params(&[], &e.type_params);
                     let id = tir::EnumId(self.enums.len());
                     self.enums.push(EnumInfo {
@@ -2303,6 +2312,7 @@ impl Checker<'_> {
                         methods: FxHashMap::default(),
                         assoc: Rc::default(),
                         named: None,
+                        deprecated: facts.deprecated,
                     });
                     if !self.built_in(&e.name)
                         && self.first_callable(&mut first, &mut rejected, Definition::Enum, &e.name)
@@ -2312,8 +2322,10 @@ impl Checker<'_> {
                     next_function += e.methods.len();
                 }
                 ast::Item::Const(c) => {
+                    let facts = self.attributes(&c.attrs, Target::Const, &c.name);
                     let id = ConstantId(self.const_infos.len());
-                    self.const_infos.push(ConstInfo::new(c.name.span));
+                    self.const_infos
+                        .push(ConstInfo::new(c.name.span, facts.deprecated));
                     if !self.built_in(&c.name)
                         && self.first_callable(
                             &mut first,
@@ -2326,6 +2338,8 @@ impl Checker<'_> {
                     }
                 }
                 ast::Item::Interface(interface) => {
+                    let facts =
+                        self.attributes(&interface.attrs, Target::Interface, &interface.name);
                     let mut type_params = self.type_params(&[], &interface.type_params);
                     type_params.insert(0, Symbol::intern("Self"));
                     let id = tir::InterfaceId(self.interfaces.len());
@@ -2338,6 +2352,7 @@ impl Checker<'_> {
                         requirements: Vec::new(),
                         bounds: Vec::new(),
                         assoc: Vec::new(),
+                        deprecated: facts.deprecated,
                     });
                     self.index_assoc(interface, id);
                     let name = &interface.name;
@@ -2353,7 +2368,16 @@ impl Checker<'_> {
                     }
                 }
                 ast::Item::Alias(alias) => self.declare_alias(alias, &mut first, &mut rejected),
-                ast::Item::Extend(extend) => next_function += extend.methods.len(),
+                ast::Item::Extend(extend) => {
+                    if !extend.attrs.is_empty() {
+                        let decl = ast::Ident {
+                            name: Symbol::intern(&extend.target.to_string()),
+                            span: extend.target.bare,
+                        };
+                        self.attributes(&extend.attrs, Target::Extend, &decl);
+                    }
+                    next_function += extend.methods.len();
+                }
             }
         }
         if user_items == items.len() {
@@ -2376,8 +2400,11 @@ impl Checker<'_> {
         first: &mut FxHashMap<Symbol, (Span, Definition)>,
         rejected: &mut Vec<(Definition, Symbol, Reported)>,
     ) {
+        let facts = self.attributes(&alias.attrs, Target::Alias, &alias.name);
         let id = self.aliases.infos.len();
-        self.aliases.infos.push(AliasInfo::new(alias));
+        self.aliases
+            .infos
+            .push(AliasInfo::new(alias, facts.deprecated));
         // Its parameters are names of types, as a function's are.
         let mut params = FxHashMap::default();
         for param in &alias.params {
@@ -2573,7 +2600,13 @@ impl Checker<'_> {
         for item in items {
             let class = match item {
                 ast::Item::Function(f) => {
-                    self.signature(f, f.name.name.to_string(), &[], Vec::new());
+                    self.signature(
+                        f,
+                        f.name.name.to_string(),
+                        &[],
+                        Vec::new(),
+                        Target::Function,
+                    );
                     declared.push((f, SelfType::Absent));
                     continue;
                 }
@@ -2639,6 +2672,12 @@ impl Checker<'_> {
         for member in decl.members {
             match member {
                 ast::Member::Field(field) => {
+                    let target = if matches!(holder, Holder::Class(_)) {
+                        Target::ClassField
+                    } else {
+                        Target::Field
+                    };
+                    self.attributes(&field.attrs, target, &field.name);
                     // The parameters stay in scope from one field to the next, and a method takes
                     // them out.
                     if !scoped {
@@ -2696,7 +2735,12 @@ impl Checker<'_> {
                     }
                     let name = format!("{owner_name}.{}", method.name.name);
                     let bounds = self.holder_info(holder).bounds.clone();
-                    self.signature(method, name, decl.type_params, bounds);
+                    let target = if matches!(holder, Holder::Class(_)) {
+                        Target::ClassMethod
+                    } else {
+                        Target::Method
+                    };
+                    self.signature(method, name, decl.type_params, bounds, target);
                     declared.push((method, SelfType::Known(receiver)));
                 }
             }
@@ -2729,7 +2773,9 @@ impl Checker<'_> {
         name: String,
         owner: &[ast::TypeParam],
         owner_bounds: Vec<Bounds>,
+        target: Target,
     ) {
+        let facts = self.attributes(&f.attrs, target, &f.name);
         let type_params = self.type_params(owner, &f.type_params);
         self.body.set_type_scope(&type_params, owner_bounds);
         let bounds = self.declare_bounds(owner.len(), Vec::new(), &f.type_params);
@@ -2785,6 +2831,7 @@ impl Checker<'_> {
             header: Span::new(f.span.start(), f.body.span.start()),
             conformance: None,
             extension: None,
+            facts,
         });
     }
 
@@ -2952,7 +2999,9 @@ impl Checker<'_> {
             }
             c.type_args(&ident(), &[], args, angles).ok().map(|_| ty)
         };
-        match self.meaning(name, names::Site::new(Position::Type, false)) {
+        let answer = self.meaning(name, names::Site::new(Position::Type, false));
+        self.deprecated_item(ident().span, answer);
+        match answer {
             Resolved::TypeParam(i) => {
                 let i =
                     u32::try_from(i).expect("a declaration should have fewer than 2^32 parameters");
@@ -3092,6 +3141,7 @@ impl Checker<'_> {
         let (name, param_types, ret) = (sig.name.clone(), sig.params.clone(), sig.ret);
         let anys = sig.anys.clone();
         let (conformance, prelude) = (sig.conformance, sig.span.in_prelude());
+        let inlining = sig.facts.inlining;
         // The parameters of a method's owner: its class's, or its `extend` block's.
         let owner_params = sig.type_params.len() - sig.own;
         let ret_shown = sig.ret_shown.clone();
@@ -3274,6 +3324,7 @@ impl Checker<'_> {
             type_params,
             owner_params,
             prelude,
+            inlining,
             params,
             ret: ret?,
             locals: state.locals,

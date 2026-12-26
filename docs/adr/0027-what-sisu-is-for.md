@@ -70,7 +70,7 @@ budgets make those numbers a release gate.
 - A language reference and a stability policy.
 - An install that needs no clone of the repository.
 - The `sisu` binary with `run`, `build`, `check`, `test` and `fmt`.
-- `test` blocks (roadmap, scheduled after milestone 6) whose results repeat
+- `@test` on a function ([ADR 0055](0055-attributes.md)) whose results repeat
   when the test controls its inputs, seeds and clock.
 - A standard library large enough for the three acceptance programs.
 

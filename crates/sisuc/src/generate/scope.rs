@@ -514,6 +514,10 @@ pub(crate) struct Func {
     pub(crate) ret_size: u64,
     /// What a call costs at each `depth` it can pass (decision 5); set once the body is written.
     pub(crate) cost: [u64; DEPTHS],
+    /// Whether this function or method carries `@inline`.
+    pub(crate) inline: bool,
+    /// How many written calls of any `@inline` function or method this body holds.
+    pub(crate) inline_calls: usize,
 }
 
 impl Func {

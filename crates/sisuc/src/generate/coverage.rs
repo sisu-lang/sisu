@@ -82,6 +82,9 @@ const EXCLUDED: &[(&str, &str)] = &[
         "ast::Bound::Name",
         "a named range bound is an error (E0126)",
     ),
+    ("ast::AttrValue::Word", "only a mistake has one"),
+    ("ast::AttrValue::Int", "no attribute takes one yet"),
+    ("ast::AttrValue::Bool", "no attribute takes one yet"),
     (
         "ast::Part.bad_spec = true",
         "only a format spec with an error sets it",
@@ -1532,7 +1535,21 @@ impl Walk {
             .insert(f.name.name.as_str().to_string(), named.collect());
     }
 
+    fn ast_attrs(&mut self, attrs: &[ast::Attribute]) {
+        for attr in attrs {
+            for arg in &attr.args {
+                self.mark(match arg.value {
+                    ast::AttrValue::Str(_) => "ast::AttrValue::Str",
+                    ast::AttrValue::Int(_) => "ast::AttrValue::Int",
+                    ast::AttrValue::Bool(_) => "ast::AttrValue::Bool",
+                    ast::AttrValue::Word(_) => "ast::AttrValue::Word",
+                });
+            }
+        }
+    }
+
     fn ast_function(&mut self, f: &ast::Function) {
+        self.ast_attrs(&f.attrs);
         if self.mut_requirements.contains(f.name.name.as_str()) {
             self.mut_self_met[usize::from(f.mut_self.is_none())] = true;
             if self.mut_self_met == [true; 2] {
@@ -3054,6 +3071,11 @@ impl Walk {
         // The prelude's bodies are not walked: they are no generated code.
         for (at, function) in program.functions[..self.user_funcs].iter().enumerate() {
             self.tir_bounds.clone_from(&self.bounds_of[at]);
+            self.mark(match function.inlining {
+                tir::Inlining::Default => "tir::Inlining::Default",
+                tir::Inlining::Always => "tir::Inlining::Always",
+                tir::Inlining::Never => "tir::Inlining::Never",
+            });
             self.printed_params.clear();
             self.compared_params.clear();
             self.ty(function.ret);
@@ -4611,6 +4633,106 @@ fn every_variant_should_be_generated() {
     );
 }
 
+/// GIVEN the generator's fixed test seeds
+/// WHEN each program and its rewritten copy are checked
+/// THEN some seed holds an `@inline` function or method
+/// AND the body of each `@inline` function or method holds at most one written call of any
+/// `@inline` function or method (decision 15)
+fn inline_bodies_should_call_at_most_one_inline_function(first: u64) -> (usize, usize) {
+    const _: () = assert!(SEEDS == 64, "add or drop a test of 16 seeds");
+    let mut inline_funcs = 0_usize;
+    let mut inline_methods = 0_usize;
+    for n in first..first + 16 {
+        let g = generate(&seed(n));
+        for (label, source) in [("program", &g.program), ("rewritten", &g.rewritten)] {
+            let (_, tir) = checked(source);
+            let mut exprs = Vec::new();
+            for function in &tir.functions[..tir.prelude.funcs] {
+                if function.inlining != tir::Inlining::Always {
+                    continue;
+                }
+                if label == "program" {
+                    if function.owner.is_some() {
+                        inline_methods += 1;
+                    } else {
+                        inline_funcs += 1;
+                    }
+                }
+                exprs.clear();
+                function.body.exprs(&mut exprs);
+                let calls = exprs
+                    .iter()
+                    .filter(|e| {
+                        matches!(
+                            e.kind,
+                            tir::ExprKind::Call { func, .. }
+                                if tir.functions[func.0].inlining == tir::Inlining::Always
+                        )
+                    })
+                    .count();
+                assert!(
+                    calls <= 1,
+                    "seed {n} ({label}): `@inline` `{}` holds {calls} calls to `@inline` functions",
+                    function.name
+                );
+            }
+        }
+    }
+    (inline_funcs, inline_methods)
+}
+
+#[test]
+fn generated_inline_bodies_should_call_at_most_one_inline_function_in_the_first_seeds() {
+    let (funcs, methods) = inline_bodies_should_call_at_most_one_inline_function(0);
+    assert!(
+        funcs > 0,
+        "no generated program in 0..16 holds an `@inline` function"
+    );
+    assert!(
+        methods > 0,
+        "no generated program in 0..16 holds an `@inline` method"
+    );
+}
+
+#[test]
+fn generated_inline_bodies_should_call_at_most_one_inline_function_in_the_second_seeds() {
+    let (funcs, methods) = inline_bodies_should_call_at_most_one_inline_function(16);
+    assert!(
+        funcs > 0,
+        "no generated program in 16..32 holds an `@inline` function"
+    );
+    assert!(
+        methods > 0,
+        "no generated program in 16..32 holds an `@inline` method"
+    );
+}
+
+#[test]
+fn generated_inline_bodies_should_call_at_most_one_inline_function_in_the_third_seeds() {
+    let (funcs, methods) = inline_bodies_should_call_at_most_one_inline_function(32);
+    assert!(
+        funcs > 0,
+        "no generated program in 32..48 holds an `@inline` function"
+    );
+    assert!(
+        methods > 0,
+        "no generated program in 32..48 holds an `@inline` method"
+    );
+}
+
+#[test]
+fn generated_inline_bodies_should_call_at_most_one_inline_function_in_the_fourth_seeds() {
+    let (funcs, methods) = inline_bodies_should_call_at_most_one_inline_function(48);
+    assert!(
+        funcs > 0,
+        "no generated program in 48..64 holds an `@inline` function"
+    );
+    assert!(
+        methods > 0,
+        "no generated program in 48..64 holds an `@inline` method"
+    );
+}
+
 /// GIVEN a program that holds each form of `let ... else` and of a jump after `??`
 /// WHEN the walk reads it
 /// THEN it marks each of `JUMPS`
@@ -5264,6 +5386,8 @@ fn main_calls_should_fit_the_budget_left() {
         ret: Ty::Unit,
         ret_size: 0,
         cost: [1, 100_000, 300_000, 354_201, 1_000_000],
+        inline: false,
+        inline_calls: 0,
     });
     g.cost.enter_loop(2);
     g.call(&Ty::Unit, 0);
@@ -5289,6 +5413,8 @@ fn with_funcs(data: &[u8]) -> Gen<'_> {
             ret,
             ret_size: 0,
             cost: [1; DEPTHS],
+            inline: false,
+            inline_calls: 0,
         });
     }
     g
@@ -10935,7 +11061,11 @@ fn without_unused(source: &str) -> (String, usize) {
         .filter(|f| unused.contains(&f.name.span.start()))
         .chain(dead_methods)
     {
-        cuts.push(f.span.range());
+        let start = f
+            .attrs
+            .first()
+            .map_or_else(|| f.span.start(), |a| a.span.start());
+        cuts.push(start..f.span.end());
     }
     for item in &program.items {
         if let ast::Item::Extend(x) = item

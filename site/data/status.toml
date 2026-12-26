@@ -117,6 +117,11 @@ state = "works"
 notes = [["ADR 0029", "docs/adr/0029-parameters-are-borrowed-unless-consumed.md"], ["Roadmap: what works today", "docs/roadmap.md#what-works-today"]]
 
 [[area.feature]]
+text = "Attributes: <code>@inline</code>, <code>@noinline</code> and <code>@deprecated(reason:)</code>"
+state = "works"
+notes = [["ADR 0055", "docs/adr/0055-attributes.md"], ["Reference: attributes", "docs/reference/attributes.md"]]
+
+[[area.feature]]
 text = "<code>weak</code> fields, which do not keep an object alive"
 state = "next"
 notes = [["ADR 0008", "docs/adr/0008-weak-references.md"], ["Reference: weak fields", "docs/reference/values.md#weak-fields"]]

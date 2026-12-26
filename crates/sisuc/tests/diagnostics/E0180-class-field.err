@@ -1,0 +1,12 @@
+error[E0180]: `@deprecated` cannot go on a field of a class
+ --> E0180-class-field.sisu:5:5
+  |
+5 |     @deprecated(reason: "x")
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^ on a field of a class
+6 |     a: i64
+  |     - this field of a class
+  |
+  = help: a class and its members take no attribute; use a struct
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0180

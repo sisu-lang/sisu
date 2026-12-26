@@ -1,0 +1,12 @@
+error[E0180]: `@inline` cannot go on a type alias
+ --> E0180-alias.sisu:4:1
+  |
+4 | @inline
+  | ^^^^^^^ on a type alias
+5 | type _A = i64
+  |      -- this type alias
+  |
+  = help: `@inline` goes on a function or a method with a body
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0180

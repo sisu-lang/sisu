@@ -21,7 +21,7 @@ A call gives the arguments to the parameters in order ([Calls](expressions.md#ca
 
 ## Declarations
 
-A function declaration is `fn`, the name, the parameters in parentheses, an optional return type after `->`, and the body. A function is declared at the top level.
+A function declaration is `fn`, the name, the parameters in parentheses, an optional return type after `->`, and the body. A function is declared at the top level. A function, or a method of a struct or an enum, can carry [attributes](attributes.md), such as `@inline`, `@noinline` or `@deprecated`. A class and its members take no attribute.
 
 A function in the body of a class, a struct or an enum is a method ([Classes](classes.md#methods)). This page shows functions without type parameters. A generic function also has type parameters after its name ([Generics](generics.md#type-parameters)).
 

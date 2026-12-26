@@ -70,7 +70,8 @@ impl Checker<'_> {
             Resolved::BuiltinFunction => self
                 .prelude_call(span, callee, args, site.expected)
                 .expect("a prelude name should have a call"),
-            Resolved::Item(ItemId::Alias(_)) => {
+            Resolved::Item(ItemId::Alias(id)) => {
+                self.deprecated_use(callee.span, super::attribute::DeprecatedDecl::Alias(id));
                 match self.through_site(callee, site.written, site.angles) {
                     Via::To(through) => self.call_through(span, site, args, &through),
                     // A name that resolves to an alias is one: `Not` cannot come.
@@ -84,12 +85,15 @@ impl Checker<'_> {
                 self.construct_class(span, FieldOwner::Class(class), site, args, None)
             }
             Resolved::Item(ItemId::Struct(id)) => {
+                self.deprecated_use(callee.span, super::attribute::DeprecatedDecl::Struct(id));
                 self.construct_class(span, FieldOwner::Struct(id), site, args, None)
             }
             Resolved::Item(ItemId::Function(func)) => {
+                self.deprecated_use(callee.span, super::attribute::DeprecatedDecl::Func(func));
                 self.invoke(span, func, None, site, args, MutParts::default())
             }
-            Resolved::Item(ItemId::Interface(_)) => {
+            Resolved::Item(ItemId::Interface(id)) => {
+                self.deprecated_use(callee.span, super::attribute::DeprecatedDecl::Interface(id));
                 let kind = self.wrong_kind(callee.name, callee.span, at, answer);
                 let reported =
                     self.error(kind.expect("an interface callee should be the wrong kind"));

@@ -1,0 +1,8 @@
+// GIVEN `@inline` before the closing `}` of a struct body
+// WHEN `sisu check` runs on it
+// THEN it reports E0177 at `@` with no fix
+struct _C {
+    a: i64
+    @inline
+}
+fn main() {}

@@ -1127,33 +1127,33 @@ mod tests {
         for (name, src, code, kept) in [
             (
                 "enum class before skipped character",
-                "enum class @ Tray { A }\nfn main() {}",
+                "enum class $ Tray { A }\nfn main() {}",
                 Code::MatchIdiom,
-                "@",
+                "$",
             ),
             (
                 "mut self before skipped character",
-                "class C {\n    fn f(mut @ self) {}\n}\nfn main() {}",
+                "class C {\n    fn f(mut $ self) {}\n}\nfn main() {}",
                 Code::MutSelf,
-                "@",
+                "$",
             ),
             (
                 "struct let field before skipped character",
-                "struct S {\n    let @ x: i64\n}\nfn main() {}",
+                "struct S {\n    let $ x: i64\n}\nfn main() {}",
                 Code::FieldLet,
-                "@",
+                "$",
             ),
             (
                 "unnamed loop label before skipped character",
-                "fn main() {\n    _: @ loop { break }\n}",
+                "fn main() {\n    _: $ loop { break }\n}",
                 Code::LabelNotOnLoop,
-                "@",
+                "$",
             ),
             (
                 "enum class before a second skipped character",
-                "fn f() { @ }\nenum class @ Tray { A }\nfn main() {}",
+                "fn f() { $ }\nenum class $ Tray { A }\nfn main() {}",
                 Code::MatchIdiom,
-                "@",
+                "$",
             ),
         ] {
             let shown = sound_fixes(src, &front_end(src).1);
@@ -1200,8 +1200,8 @@ mod tests {
         for (name, src, target) in [
             (
                 "struct mut field before already-reported skipped character, unchanged",
-                "struct S {\n    mut @ x: i64\n}\nfn main() {}",
-                Some((Code::StructFieldMut, true, "@")),
+                "struct S {\n    mut $ x: i64\n}\nfn main() {}",
+                Some((Code::StructFieldMut, true, "$")),
             ),
             (
                 "enum class without skipped character, unchanged",
@@ -1220,7 +1220,7 @@ mod tests {
             ),
             (
                 "mut on underscore after skipped character reports skipped character, unchanged",
-                "fn main() {\n    let mut @ _ = 1\n}",
+                "fn main() {\n    let mut $ _ = 1\n}",
                 None,
             ),
         ] {
@@ -1367,7 +1367,7 @@ mod tests {
         let fields = vec!["a: _"; 64].join(",");
         let src = format!(
             "fn main() {{ match x {{ P({fields}) => 1 }} }}\n{}",
-            "@\n".repeat(64)
+            "$\n".repeat(64)
         );
         let ds = front_end(&src).1;
         EDIT_VISITS.set(0);
@@ -1387,14 +1387,14 @@ mod tests {
     fn leaves_syntax_diagnostic_should_scale_near_linearly_on_safe_multi_edit_fixes() {
         let visits = |n: usize| {
             let header = "fn main() {}\n";
-            let src = format!("{header}{}", "  @\n".repeat(n));
+            let src = format!("{header}{}", "  $\n".repeat(n));
             let mut ds = front_end(&src).1;
             assert_eq!(
                 ds.iter()
                     .filter(|d| d.code() == Code::UnexpectedCharacter)
                     .count(),
                 n,
-                "each top-level `@` line should report E0010"
+                "each top-level `$` line should report E0010"
             );
             let edits: Vec<(Span, &str)> = (0..n)
                 .map(|i| {
@@ -1422,14 +1422,14 @@ mod tests {
         crate::mir::tests::assert_subquadratic(visits(100), visits(200));
 
         let other_code_visits = |n: usize| {
-            let src = format!("fn main() {{\n    let y =  mut x\n}}\n{}", "@\n".repeat(n));
+            let src = format!("fn main() {{\n    let y =  mut x\n}}\n{}", "$\n".repeat(n));
             let mut ds = front_end(&src).1;
             assert_eq!(
                 ds.iter()
                     .filter(|d| d.code() == Code::UnexpectedCharacter)
                     .count(),
                 n,
-                "each top-level `@` line should report E0010"
+                "each top-level `$` line should report E0010"
             );
             let edit_at = src
                 .find("  mut")
@@ -1520,7 +1520,7 @@ mod tests {
             ),
             (
                 "two struct mut fields before broken method with float missing digits",
-                "struct S {\n    mut x: i64\n    mut y: i64\n    fn f(self) { let _ = 1.[] }\n    @\n}\n",
+                "struct S {\n    mut x: i64\n    mut y: i64\n    fn f(self) { let _ = 1.[] }\n    $\n}\n",
                 Code::FloatNeedsDigits,
             ),
             (
@@ -3970,13 +3970,13 @@ fn main() {
     /// Text skipped at the start of a top-level line lies in the unnamed segment after it, whose
     /// one error is the skip.
     #[test]
-    fn skip_before_an_unnamed_segment_is_its_error() {
+    fn skip_before_an_unnamed_segment_should_be_its_error() {
         for (src, line) in [
             (
                 "# total of the list\nfn main() {\n    let b: bool = 1\n}\n",
                 1,
             ),
-            ("@decorator\nfn main() {}\n", 1),
+            ("$decorator\nfn main() {}\n", 1),
             ("#[test]\nfn main() {}\n", 1),
             ("fn main() {}\n# the end\n", 2),
         ] {

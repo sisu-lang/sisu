@@ -67,9 +67,42 @@ pub(crate) struct TypeParam {
     pub(crate) bounds: Vec<TypeExpr>,
 }
 
+/// `@name` or `@name(label: value)` above a declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Attribute {
+    /// `json.derive` is two segments.
+    pub(crate) path: Vec<Ident>,
+    pub(crate) args: Vec<AttrArg>,
+    /// `(` through `)` when written: `@deprecated()` has `Some` and no args.
+    pub(crate) parens: Option<Span>,
+    /// `@` through the name, or through `)`.
+    pub(crate) span: Span,
+}
+
+/// One argument of an attribute.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AttrArg {
+    /// `None` only for the mistake `@deprecated("...")`.
+    pub(crate) label: Option<Ident>,
+    pub(crate) value: AttrValue,
+    pub(crate) span: Span,
+    pub(crate) value_span: Span,
+}
+
+/// The value of an attribute argument.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AttrValue {
+    Str(String),
+    Int(i64),
+    Bool(bool),
+    /// Only for the mistake `@inline(always)`; no attribute takes one.
+    Word(Ident),
+}
+
 /// `type Item = i64`, the choice of an associated type in a class, an enum or an `extend` block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AssocChoice {
+    pub(crate) attrs: Vec<Attribute>,
     pub(crate) name: Ident,
     pub(crate) ty: TypeExpr,
 }
@@ -77,6 +110,7 @@ pub(crate) struct AssocChoice {
 /// `type Item` or `type Item: Same & Named`, an associated type of an interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AssocType {
+    pub(crate) attrs: Vec<Attribute>,
     pub(crate) name: Ident,
     pub(crate) bounds: Vec<TypeExpr>,
 }
@@ -84,6 +118,7 @@ pub(crate) struct AssocType {
 /// `interface Name<T>: Inherited { type Item; fn name(self) -> T }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Interface {
+    pub(crate) attrs: Vec<Attribute>,
     pub(crate) name: Ident,
     /// `<T, U>` after the name; empty when the interface is not generic.
     pub(crate) type_params: Vec<TypeParam>,
@@ -100,6 +135,7 @@ pub(crate) struct Interface {
 /// `extend<T> Target: Interface { type Item = i64; fn name(self) {} }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Extend {
+    pub(crate) attrs: Vec<Attribute>,
     /// The `extend` keyword.
     pub(crate) keyword: Span,
     /// `<T, U>` after `extend`; empty when there are none.
@@ -121,6 +157,7 @@ pub(crate) struct Extend {
 /// `type Name<A, B> = T`, at the top level: another name for a type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AliasDecl {
+    pub(crate) attrs: Vec<Attribute>,
     pub(crate) name: Ident,
     /// The names in `<A, B>`; empty when the alias takes none. They take no bounds.
     pub(crate) params: Vec<Ident>,
@@ -132,6 +169,7 @@ pub(crate) struct AliasDecl {
 /// `const name: ty = value`, at the top level.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Const {
+    pub(crate) attrs: Vec<Attribute>,
     pub(crate) name: Ident,
     pub(crate) ty: Option<TypeExpr>,
     pub(crate) value: Expr,
@@ -139,6 +177,7 @@ pub(crate) struct Const {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Class {
+    pub(crate) attrs: Vec<Attribute>,
     pub(crate) name: Ident,
     /// `<T, U>` after the name; empty when the class is not generic.
     pub(crate) type_params: Vec<TypeParam>,
@@ -153,6 +192,7 @@ pub(crate) struct Class {
 /// `struct Name { members }`, which has the shape of a class.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Struct {
+    pub(crate) attrs: Vec<Attribute>,
     /// The `struct` keyword.
     pub(crate) keyword: Span,
     pub(crate) name: Ident,
@@ -169,6 +209,7 @@ pub(crate) struct Struct {
 /// `enum Name { variants, then methods }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Enum {
+    pub(crate) attrs: Vec<Attribute>,
     pub(crate) name: Ident,
     /// `<T, U>` after the name; empty when the enum is not generic.
     pub(crate) type_params: Vec<TypeParam>,
@@ -184,6 +225,7 @@ pub(crate) struct Enum {
 /// A variant and its payload, if it has parentheses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Variant {
+    pub(crate) attrs: Vec<Attribute>,
     pub(crate) name: Ident,
     pub(crate) payload: Option<Vec<PayloadField>>,
 }
@@ -203,6 +245,7 @@ pub(crate) enum Member {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FieldDecl {
+    pub(crate) attrs: Vec<Attribute>,
     pub(crate) mutable: bool,
     pub(crate) name: Ident,
     pub(crate) ty: TypeExpr,
@@ -210,6 +253,7 @@ pub(crate) struct FieldDecl {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Function {
+    pub(crate) attrs: Vec<Attribute>,
     pub(crate) name: Ident,
     /// `<T, U>` after the name; empty when the function is not generic.
     pub(crate) type_params: Vec<TypeParam>,
@@ -239,6 +283,7 @@ pub(crate) struct MutSelf {
 /// A method of an interface: a signature with no body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Requirement {
+    pub(crate) attrs: Vec<Attribute>,
     pub(crate) name: Ident,
     /// `<T, U>` after the name; empty when the requirement is not generic.
     pub(crate) type_params: Vec<TypeParam>,
@@ -918,61 +963,128 @@ impl fmt::Display for TypeParam {
     }
 }
 
+/// Writes a declaration node as `(@ <attr>... <node>)` when it carries attributes.
+fn write_with_attrs(
+    f: &mut fmt::Formatter<'_>,
+    attrs: &[Attribute],
+    write_node: impl FnOnce(&mut fmt::Formatter<'_>) -> fmt::Result,
+) -> fmt::Result {
+    if attrs.is_empty() {
+        return write_node(f);
+    }
+    f.write_str("(@")?;
+    spaced(f, attrs)?;
+    f.write_str(" ")?;
+    write_node(f)?;
+    f.write_str(")")
+}
+
+impl fmt::Display for Attribute {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let path = |f: &mut fmt::Formatter<'_>| {
+            for (i, segment) in self.path.iter().enumerate() {
+                if i > 0 {
+                    f.write_str(".")?;
+                }
+                f.write_str(segment.name.as_str())?;
+            }
+            Ok(())
+        };
+        if self.parens.is_none() {
+            return path(f);
+        }
+        f.write_str("(")?;
+        path(f)?;
+        spaced(f, &self.args)?;
+        f.write_str(")")
+    }
+}
+
+impl fmt::Display for AttrArg {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.label {
+            Some(label) => write!(f, "({} {})", label.name, self.value),
+            None => self.value.fmt(f),
+        }
+    }
+}
+
+impl fmt::Display for AttrValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AttrValue::Str(s) => write!(f, "{s:?}"),
+            AttrValue::Int(n) => write!(f, "{n}"),
+            AttrValue::Bool(b) => write!(f, "{b}"),
+            AttrValue::Word(w) => f.write_str(w.name.as_str()),
+        }
+    }
+}
+
 impl fmt::Display for AssocChoice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "(type {} {})", self.name.name, self.ty)
+        write_with_attrs(f, &self.attrs, |f| {
+            write!(f, "(type {} {})", self.name.name, self.ty)
+        })
     }
 }
 
 impl fmt::Display for AssocType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "(type {}{})", self.name.name, Bounds(&self.bounds))
+        write_with_attrs(f, &self.attrs, |f| {
+            write!(f, "(type {}{})", self.name.name, Bounds(&self.bounds))
+        })
     }
 }
 
 impl fmt::Display for Requirement {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "(fn {}{} (self",
-            self.name.name,
-            angled(&self.type_params)
-        )?;
-        for p in &self.params {
-            write!(f, " ({} {})", p.name.name, p.ty)?;
-        }
-        let ret = self
-            .ret
-            .as_ref()
-            .map_or_else(|| "unit".to_string(), ToString::to_string);
-        write!(f, ") {ret})")
+        write_with_attrs(f, &self.attrs, |f| {
+            write!(
+                f,
+                "(fn {}{} (self",
+                self.name.name,
+                angled(&self.type_params)
+            )?;
+            for p in &self.params {
+                write!(f, " ({} {})", p.name.name, p.ty)?;
+            }
+            let ret = self
+                .ret
+                .as_ref()
+                .map_or_else(|| "unit".to_string(), ToString::to_string);
+            write!(f, ") {ret})")
+        })
     }
 }
 
 impl fmt::Display for Interface {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "(interface {}{}{}",
-            self.name.name,
-            angled(&self.type_params),
-            Listed(&self.inherits)
-        )?;
-        spaced(f, &self.assoc)?;
-        spaced(f, &self.methods)?;
-        f.write_str(")")
+        write_with_attrs(f, &self.attrs, |f| {
+            write!(
+                f,
+                "(interface {}{}{}",
+                self.name.name,
+                angled(&self.type_params),
+                Listed(&self.inherits)
+            )?;
+            spaced(f, &self.assoc)?;
+            spaced(f, &self.methods)?;
+            f.write_str(")")
+        })
     }
 }
 
 impl fmt::Display for Extend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "(extend{} {}", angled(&self.type_params), self.target)?;
-        if let Some(interface) = &self.interface {
-            write!(f, ": {interface}")?;
-        }
-        spaced(f, &self.assoc)?;
-        spaced(f, &self.methods)?;
-        f.write_str(")")
+        write_with_attrs(f, &self.attrs, |f| {
+            write!(f, "(extend{} {}", angled(&self.type_params), self.target)?;
+            if let Some(interface) = &self.interface {
+                write!(f, ": {interface}")?;
+            }
+            spaced(f, &self.assoc)?;
+            spaced(f, &self.methods)?;
+            f.write_str(")")
+        })
     }
 }
 
@@ -996,13 +1108,13 @@ impl fmt::Display for Program {
                 Item::Interface(interface) => write!(f, "{interface}")?,
                 Item::Extend(extend) => write!(f, "{extend}")?,
                 Item::Alias(alias) => write!(f, "{alias}")?,
-                Item::Const(c) => {
+                Item::Const(c) => write_with_attrs(f, &c.attrs, |f| {
                     write!(f, "(const {}", c.name.name)?;
                     if let Some(ty) = &c.ty {
                         write!(f, " {ty}")?;
                     }
-                    write!(f, " {})", c.value)?;
-                }
+                    write!(f, " {})", c.value)
+                })?,
             }
         }
         Ok(())
@@ -1011,19 +1123,22 @@ impl fmt::Display for Program {
 
 impl fmt::Display for AliasDecl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "(type {}{} {})",
-            self.name.name,
-            angled(&self.params),
-            self.ty
-        )
+        write_with_attrs(f, &self.attrs, |f| {
+            write!(
+                f,
+                "(type {}{} {})",
+                self.name.name,
+                angled(&self.params),
+                self.ty
+            )
+        })
     }
 }
 
 impl fmt::Display for Class {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
+            attrs,
             name,
             type_params,
             conforms,
@@ -1031,13 +1146,16 @@ impl fmt::Display for Class {
             members,
             ..
         } = self;
-        write_type_item(f, "class", name, type_params, conforms, assoc, members)
+        write_with_attrs(f, attrs, |f| {
+            write_type_item(f, "class", name, type_params, conforms, assoc, members)
+        })
     }
 }
 
 impl fmt::Display for Struct {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
+            attrs,
             name,
             type_params,
             conforms,
@@ -1045,7 +1163,9 @@ impl fmt::Display for Struct {
             members,
             ..
         } = self;
-        write_type_item(f, "struct", name, type_params, conforms, assoc, members)
+        write_with_attrs(f, attrs, |f| {
+            write_type_item(f, "struct", name, type_params, conforms, assoc, members)
+        })
     }
 }
 
@@ -1070,8 +1190,11 @@ fn write_type_item(
     for member in members {
         match member {
             Member::Field(field) => {
-                let keyword = if field.mutable { "mut " } else { "" };
-                write!(f, " ({keyword}{} {})", field.name.name, field.ty)?;
+                f.write_str(" ")?;
+                write_with_attrs(f, &field.attrs, |f| {
+                    let keyword = if field.mutable { "mut " } else { "" };
+                    write!(f, "({keyword}{} {})", field.name.name, field.ty)
+                })?;
             }
             Member::Method(method) => write!(f, " {method}")?,
         }
@@ -1081,33 +1204,36 @@ fn write_type_item(
 
 impl fmt::Display for Enum {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "(enum {}{}{}",
-            self.name.name,
-            angled(&self.type_params),
-            Listed(&self.conforms)
-        )?;
-        spaced(f, &self.assoc)?;
-        for variant in &self.variants {
-            match &variant.payload {
-                None => write!(f, " {}", variant.name.name)?,
-                Some(fields) => {
-                    write!(f, " ({}", variant.name.name)?;
-                    for field in fields {
-                        match &field.label {
-                            Some(label) => write!(f, " ({} {})", label.name, field.ty)?,
-                            None => write!(f, " {}", field.ty)?,
+        write_with_attrs(f, &self.attrs, |f| {
+            write!(
+                f,
+                "(enum {}{}{}",
+                self.name.name,
+                angled(&self.type_params),
+                Listed(&self.conforms)
+            )?;
+            spaced(f, &self.assoc)?;
+            for variant in &self.variants {
+                f.write_str(" ")?;
+                write_with_attrs(f, &variant.attrs, |f| match &variant.payload {
+                    None => write!(f, "{}", variant.name.name),
+                    Some(fields) => {
+                        write!(f, "({}", variant.name.name)?;
+                        for field in fields {
+                            match &field.label {
+                                Some(label) => write!(f, " ({} {})", label.name, field.ty)?,
+                                None => write!(f, " {}", field.ty)?,
+                            }
                         }
+                        f.write_str(")")
                     }
-                    f.write_str(")")?;
-                }
+                })?;
             }
-        }
-        for method in &self.methods {
-            write!(f, " {method}")?;
-        }
-        f.write_str(")")
+            for method in &self.methods {
+                write!(f, " {method}")?;
+            }
+            f.write_str(")")
+        })
     }
 }
 
@@ -1210,23 +1336,25 @@ impl fmt::Display for Arg {
 
 impl fmt::Display for Function {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "(fn {}{} (", self.name.name, angled(&self.type_params))?;
-        let params = self
-            .params
-            .iter()
-            .map(|p| format!("({} {})", p.name.name, p.ty));
-        let all: Vec<String> = self
-            .self_param
-            .map(|_| "self".to_string())
-            .into_iter()
-            .chain(params)
-            .collect();
-        f.write_str(&all.join(" "))?;
-        let ret = self
-            .ret
-            .as_ref()
-            .map_or_else(|| "unit".to_string(), ToString::to_string);
-        write!(f, ") {ret} {})", self.body)
+        write_with_attrs(f, &self.attrs, |f| {
+            write!(f, "(fn {}{} (", self.name.name, angled(&self.type_params))?;
+            let params = self
+                .params
+                .iter()
+                .map(|p| format!("({} {})", p.name.name, p.ty));
+            let all: Vec<String> = self
+                .self_param
+                .map(|_| "self".to_string())
+                .into_iter()
+                .chain(params)
+                .collect();
+            f.write_str(&all.join(" "))?;
+            let ret = self
+                .ret
+                .as_ref()
+                .map_or_else(|| "unit".to_string(), ToString::to_string);
+            write!(f, ") {ret} {})", self.body)
+        })
     }
 }
 
@@ -1516,6 +1644,7 @@ mod tests {
 
     fn func(name: &str, params: Vec<Param>, ret: Option<TypeExpr>, body: Block) -> Function {
         Function {
+            attrs: Vec::new(),
             name: ident(name),
             type_params: Vec::new(),
             angles: sp(),
@@ -1569,6 +1698,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "builds a single fixture covering every AST node"
+    )]
     fn display_should_print_every_node() {
         let cmp = expr(ExprKind::Compare {
             operands: vec![name("a"), name("b"), name("c")],
@@ -1621,16 +1754,19 @@ mod tests {
         );
         let second = func("g", vec![], None, block(vec![]));
         let shape = Enum {
+            attrs: Vec::new(),
             name: ident("Shape"),
             type_params: Vec::new(),
             conforms: Vec::new(),
             assoc: Vec::new(),
             variants: vec![
                 Variant {
+                    attrs: Vec::new(),
                     name: ident("Dot"),
                     payload: None,
                 },
                 Variant {
+                    attrs: Vec::new(),
                     name: ident("Rect"),
                     payload: Some(vec![
                         PayloadField {

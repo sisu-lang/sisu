@@ -1,0 +1,6 @@
+// GIVEN `@deprecated(reason: "\u{1b}[2J")` with a control character above a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0178 at the string
+@deprecated(reason: "\u{1b}[2J")
+fn _f() {}
+fn main() {}

@@ -1,0 +1,10 @@
+error[E0178]: `@deprecated` has no argument `reasn`
+ --> E0178-unknown-label.sisu:4:13
+  |
+4 | @deprecated(reasn: "x")
+  |             ^^^^^ unknown label
+  |
+  = help: an argument with a similar name exists: `reason`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0178
