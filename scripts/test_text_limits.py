@@ -125,6 +125,7 @@ class SentenceTests(unittest.TestCase):
         doc = (
             "Check `leverage\nand utilise` here.\n"
             "Check ``leverage\nutilise `foo` `` here.\n"
+            "Check `a ``\nleverage` here.\n"
             "## Keep `leverage` out\n"
             "| `Blast Radius` | ok |\n"
         )
