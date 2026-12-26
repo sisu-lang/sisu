@@ -2877,14 +2877,11 @@ impl Checker<'_> {
         ensure_stack(|| {
             if let Some((part, wrapped, descent)) = self.enter(e, target) {
                 let own = if wrapped { Type::array(part) } else { target };
-                let opened = if matches!(e.kind, ExprKind::Wrap(_))
+                let opened = matches!(e.kind, ExprKind::Wrap(_))
                     && !self.closed_wrap_converts(e, part, own)
-                {
-                    self.open_wrap_if_needed(e, own, WrapWaitMode::Settle)
-                        .is_some()
-                } else {
-                    false
-                };
+                    && self
+                        .open_wrap_if_needed(e, own, WrapWaitMode::Settle)
+                        .is_some();
                 let child_demand = match descent {
                     Descent::WrapPayload => SettleDemand::SomePayload,
                     Descent::ArrayElement => SettleDemand::Valued,

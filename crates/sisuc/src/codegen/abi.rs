@@ -728,7 +728,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 }
 
-/// The attribute `range(i64 0, 2^63)`: a value that is not negative. Inkwell at `c9d9734` has
+/// The attribute `range(i64 0, 2^63)`: a value that is not negative. Inkwell 0.11.0 has
 /// no constructor for a constant-range attribute, so this calls the `llvm-sys` that inkwell
 /// re-exports. Do not format the attribute with `{:?}`: inkwell's `Debug` of an `Attribute`
 /// panics for one that is not a string, enum or type attribute (`attributes.rs`).

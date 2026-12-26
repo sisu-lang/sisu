@@ -690,7 +690,6 @@ crates/sisuc/src/generate/coverage.rs::a_panicking_index_builds_its_array_within
 crates/sisuc/src/generate/coverage.rs::a_part_holds_at_most_its_whole_or_a_class_its_own
 crates/sisuc/src/generate/coverage.rs::a_part_whose_spec_does_not_fit_is_written_without_it
 crates/sisuc/src/generate/coverage.rs::a_return_gives_a_value_where_its_function_returns_one
-crates/sisuc/src/generate/coverage.rs::a_split_counts_what_its_parts_can_take
 crates/sisuc/src/generate/coverage.rs::a_string_appends_itself_only_within_its_room
 crates/sisuc/src/generate/coverage.rs::a_string_at_half_the_cap_does_not_double
 crates/sisuc/src/generate/coverage.rs::a_variant_counts_its_node_and_fields

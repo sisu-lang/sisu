@@ -4774,8 +4774,7 @@ fn main() {{
             .collect();
         let secondary_texts: Vec<&str> = errs
             .first()
-            .map(|d| d.secondary().iter().map(|(s, _)| &src[s.range()]).collect())
-            .unwrap_or_default();
+            .map_or_default(|d| d.secondary().iter().map(|(s, _)| &src[s.range()]).collect());
         if errs.len() != 1
             || errs[0].code() != expected_code
             || &src[errs[0].span().range()] != primary_text
@@ -5016,8 +5015,7 @@ fn main() {{
             .collect();
         let secondary_texts: Vec<&str> = errs
             .first()
-            .map(|d| d.secondary().iter().map(|(s, _)| &src[s.range()]).collect())
-            .unwrap_or_default();
+            .map_or_default(|d| d.secondary().iter().map(|(s, _)| &src[s.range()]).collect());
         if errs.len() != 1
             || errs[0].code() != expected_code
             || &src[errs[0].span().range()] != primary_text
@@ -7415,4 +7413,415 @@ fn final_held_default_should_accept_depth_26_shared_dag_exact_conformances() {
         red.len(),
         red.join("\n")
     );
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn generic_alias_pattern_with_fewer_optional_layers_should_report_mismatch() {
+    for (row, src, expected) in [
+        (
+            "enum_alias_opt_on_plain",
+            concat!(
+                "enum E<T> { A(T) }\n",
+                "type EOpt<T> = E<T?>\n",
+                "fn main() {\n",
+                "    let x: E<i64> = E.A(1)\n",
+                "    match x {\n",
+                "        EOpt.A(v) => print(v)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (6, 9))],
+        ),
+        (
+            "opt2_alias_on_opt1",
+            concat!(
+                "type Opt2<T> = T??\n",
+                "fn main() {\n",
+                "    let y: i64? = Some(1)\n",
+                "    match y {\n",
+                "        Opt2.Some(v) => print(v)\n",
+                "        Opt2.None => print(0)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (5, 9)), (Code::Mismatch, (6, 9))],
+        ),
+        (
+            "opt3_alias_on_opt2",
+            concat!(
+                "type Opt3<T> = T???\n",
+                "fn main() {\n",
+                "    let y: i64?? = Some(Some(1))\n",
+                "    match y {\n",
+                "        Opt3.Some(v) => print(v == None)\n",
+                "        Opt3.None => print(false)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (5, 9)), (Code::Mismatch, (6, 9))],
+        ),
+        (
+            "array_opt_alias_on_plain",
+            concat!(
+                "enum E<T> { A(T) }\n",
+                "type EArrOpt<T> = E<[T?]>\n",
+                "fn main() {\n",
+                "    let x: E<[i64]> = E.A([1])\n",
+                "    match x {\n",
+                "        EArrOpt.A(v) => print(v)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (6, 9))],
+        ),
+        (
+            "struct_opt_alias_on_plain",
+            concat!(
+                "struct Box<T> { v: T }\n",
+                "enum E<T> { A(T) }\n",
+                "type EBoxOpt<T> = E<Box<T?>>\n",
+                "fn main() {\n",
+                "    let x: E<Box<i64>> = E.A(Box(v: 1))\n",
+                "    match x {\n",
+                "        EBoxOpt.A(v) => print(v.v)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (7, 9))],
+        ),
+        (
+            "class_opt_alias_on_plain",
+            concat!(
+                "class Box<T> { v: T }\n",
+                "enum E<T> { A(T) }\n",
+                "type EBoxOpt<T> = E<Box<T?>>\n",
+                "fn main() {\n",
+                "    let x: E<Box<i64>> = E.A(Box(v: 1))\n",
+                "    match x {\n",
+                "        EBoxOpt.A(v) => print(v.v)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (7, 9))],
+        ),
+        (
+            "any_opt_alias_on_plain",
+            concat!(
+                "interface I<T> { fn get(self) -> T }\n",
+                "class C: I<i64> { fn get(self) -> i64 { 1 } }\n",
+                "enum E<T> { A(T) }\n",
+                "type EAnyOpt<T> = E<any I<T?>>\n",
+                "fn main() {\n",
+                "    let x: E<any I<i64>> = E.A(C())\n",
+                "    match x {\n",
+                "        EAnyOpt.A(_) => print(1)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (8, 9))],
+        ),
+        (
+            "repeated_param_opt_alias_on_plain",
+            concat!(
+                "enum P<A, B> { Pair(A, B) }\n",
+                "type SameOpt<T> = P<T?, T>\n",
+                "fn main() {\n",
+                "    let x: P<i64, i64> = P.Pair(1, 2)\n",
+                "    match x {\n",
+                "        SameOpt.Pair(a, b) => print(a + b)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (6, 9))],
+        ),
+        (
+            "two_param_alias_one_opt_on_plain",
+            concat!(
+                "enum P<A, B> { Pair(A, B) }\n",
+                "type TwoOpt<A, B> = P<A?, B>\n",
+                "fn main() {\n",
+                "    let x: P<i64, string> = P.Pair(1, \"hi\")\n",
+                "    match x {\n",
+                "        TwoOpt.Pair(a, b) => {\n",
+                "            print(a)\n",
+                "            print(b)\n",
+                "        }\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (6, 9))],
+        ),
+        (
+            "chained_opt_aliases_on_opt1",
+            concat!(
+                "type A<T> = T?\n",
+                "type B<T> = A<T>?\n",
+                "fn main() {\n",
+                "    let y: i64? = Some(1)\n",
+                "    match y {\n",
+                "        B.Some(v) => print(v)\n",
+                "        B.None => print(0)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (6, 9)), (Code::Mismatch, (7, 9))],
+        ),
+        (
+            "or_pattern_eopt_on_plain",
+            concat!(
+                "enum E<T> { A(T); B(T) }\n",
+                "type EOpt<T> = E<T?>\n",
+                "fn main() {\n",
+                "    let x: E<i64> = E.A(1)\n",
+                "    match x {\n",
+                "        EOpt.A(v) | EOpt.B(v) => print(v)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (6, 9)), (Code::Mismatch, (6, 21))],
+        ),
+        (
+            "if_let_opt2_on_opt1",
+            concat!(
+                "type Opt2<T> = T??\n",
+                "fn main() {\n",
+                "    let y: i64? = Some(1)\n",
+                "    if let Opt2.Some(v) = y {\n",
+                "        print(v)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (4, 12))],
+        ),
+        (
+            "let_else_eopt_on_plain",
+            concat!(
+                "enum E<T> { A(T); B }\n",
+                "type EOpt<T> = E<T?>\n",
+                "fn main() {\n",
+                "    let x: E<i64> = E.A(1)\n",
+                "    let EOpt.A(v) = x else { return }\n",
+                "    print(v)\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (5, 9))],
+        ),
+        (
+            "while_let_eopt_on_plain",
+            concat!(
+                "enum E<T> { A(T); B }\n",
+                "type EOpt<T> = E<T?>\n",
+                "fn main() {\n",
+                "    let x: E<i64> = E.A(1)\n",
+                "    while let EOpt.A(v) = x {\n",
+                "        print(v)\n",
+                "        break\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (5, 15))],
+        ),
+        (
+            "nested_eopt_on_plain",
+            concat!(
+                "enum E<T> { A(T) }\n",
+                "type EOpt<T> = E<T?>\n",
+                "fn main() {\n",
+                "    let x: E<E<i64>> = E.A(E.A(1))\n",
+                "    match x {\n",
+                "        E.A(EOpt.A(v)) => print(v)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (6, 13))],
+        ),
+        (
+            "unit_variant_eopt_on_plain",
+            concat!(
+                "enum E<T> { A(T); B }\n",
+                "type EOpt<T> = E<T?>\n",
+                "fn main() {\n",
+                "    let x: E<i64> = E.A(1)\n",
+                "    match x {\n",
+                "        EOpt.B => print(0)\n",
+                "        E.A(v) => print(v)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (6, 9))],
+        ),
+        (
+            "open_int_eopt_on_plain",
+            concat!(
+                "enum E<T> { A(T) }\n",
+                "type EOpt<T> = E<T?>\n",
+                "fn main() {\n",
+                "    let n = 5\n",
+                "    let x = E.A(n)\n",
+                "    match x {\n",
+                "        EOpt.A(v) => print(v)\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (7, 9))],
+        ),
+    ] {
+        codes_row(row, src, &expected);
+    }
+}
+
+#[test]
+fn generic_alias_pattern_on_open_local_should_require_optional_layers() {
+    for (row, src, expected) in [
+        (
+            "open_local_eopt_rejects_plain_use",
+            concat!(
+                "enum E<T> { A(T) }\n",
+                "type EOpt<T> = E<T?>\n",
+                "fn main() {\n",
+                "    let a = []\n",
+                "    let x = E.A(a[0])\n",
+                "    match x {\n",
+                "        EOpt.A(v) => { let _: i64 = v }\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (7, 37))],
+        ),
+        (
+            "open_local_opt2_rejects_plain_use",
+            concat!(
+                "type Opt2<T> = T??\n",
+                "fn main() {\n",
+                "    let x = None\n",
+                "    match x {\n",
+                "        Opt2.Some(v) => { let _: i64 = v }\n",
+                "        Opt2.None => {}\n",
+                "    }\n",
+                "}\n",
+            ),
+            vec![(Code::Mismatch, (5, 40))],
+        ),
+    ] {
+        codes_row(row, src, &expected);
+    }
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn generic_alias_pattern_with_matching_layers_should_check_clean() {
+    for (row, src) in [
+        (
+            "unused_param_alias_pattern, unchanged",
+            concat!(
+                "enum E<T> { A(T) }\n",
+                "type Ignore<U> = E<i64>\n",
+                "fn main() {\n",
+                "    let x: E<i64> = E.A(1)\n",
+                "    match x {\n",
+                "        Ignore.A(v) => print(v)\n",
+                "    }\n",
+                "}\n",
+            ),
+        ),
+        (
+            "matching_eopt_pattern, unchanged",
+            concat!(
+                "enum E<T> { A(T) }\n",
+                "type EOpt<T> = E<T?>\n",
+                "fn main() {\n",
+                "    let x: E<i64?> = E.A(Some(1))\n",
+                "    match x {\n",
+                "        EOpt.A(v) => print(v ?? 0)\n",
+                "    }\n",
+                "}\n",
+            ),
+        ),
+        (
+            "matching_opt2_pattern, unchanged",
+            concat!(
+                "type Opt2<T> = T??\n",
+                "fn main() {\n",
+                "    let y: i64?? = Some(Some(1))\n",
+                "    match y {\n",
+                "        Opt2.Some(v) => print(v ?? 0)\n",
+                "        Opt2.None => print(0)\n",
+                "    }\n",
+                "}\n",
+            ),
+        ),
+        (
+            "matching_same_opt_pattern, unchanged",
+            concat!(
+                "enum P<A, B> { Pair(A, B) }\n",
+                "type SameOpt<T> = P<T?, T>\n",
+                "fn main() {\n",
+                "    let x: P<i64?, i64> = P.Pair(Some(1), 2)\n",
+                "    match x {\n",
+                "        SameOpt.Pair(a, b) => print((a ?? 0) + b)\n",
+                "    }\n",
+                "}\n",
+            ),
+        ),
+        (
+            "matching_two_param_alias_one_opt, unchanged",
+            concat!(
+                "enum P<A, B> { Pair(A, B) }\n",
+                "type TwoOpt<A, B> = P<A?, B>\n",
+                "fn main() {\n",
+                "    let x: P<i64?, string> = P.Pair(Some(1), \"hi\")\n",
+                "    match x {\n",
+                "        TwoOpt.Pair(a, b) => {\n",
+                "            print(a ?? 0)\n",
+                "            print(b)\n",
+                "        }\n",
+                "    }\n",
+                "}\n",
+            ),
+        ),
+        (
+            "matching_chained_opt_aliases, unchanged",
+            concat!(
+                "type A<T> = T?\n",
+                "type B<T> = A<T>?\n",
+                "fn main() {\n",
+                "    let y: i64?? = Some(Some(1))\n",
+                "    match y {\n",
+                "        B.Some(v) => print(v ?? 0)\n",
+                "        B.None => print(0)\n",
+                "    }\n",
+                "}\n",
+            ),
+        ),
+        (
+            "open_local_eopt_matching_use, unchanged",
+            concat!(
+                "enum E<T> { A(T) }\n",
+                "type EOpt<T> = E<T?>\n",
+                "fn main() {\n",
+                "    let a = []\n",
+                "    let x = E.A(a[0])\n",
+                "    match x {\n",
+                "        EOpt.A(v) => { let _: i64? = v }\n",
+                "    }\n",
+                "}\n",
+            ),
+        ),
+        (
+            "open_local_opt2_matching_use, unchanged",
+            concat!(
+                "type Opt2<T> = T??\n",
+                "fn main() {\n",
+                "    let x = None\n",
+                "    match x {\n",
+                "        Opt2.Some(v) => { let _: i64? = v }\n",
+                "        Opt2.None => {}\n",
+                "    }\n",
+                "}\n",
+            ),
+        ),
+    ] {
+        clean_row(row, src);
+    }
 }

@@ -921,23 +921,28 @@ impl Bindings {
         }
     }
 
-    /// Binds the parameters `pattern` names, the callee's, so that it is `value`, every
-    /// parameter of which is the caller's and a fixed type. A `T?` binds `T` to a value that is
-    /// not optional, which the call then wraps. `false`, binding nothing, when they cannot.
+    /// Binds the type parameters in `pattern` by exact structural match against `value`.
+    /// Optional layers must match with no implicit wrapping. Returns `false` and binds nothing on
+    /// mismatch.
     pub(super) fn unify(&mut self, pattern: Type, value: Type) -> bool {
         self.fresh.clear();
         self.walked.clear();
         let unified = self.bind(pattern, value);
         if !unified {
-            for &i in &self.fresh {
-                #[cfg(test)]
-                VISITS.set(VISITS.get() + 1);
-                self.found[i] = None;
-            }
-            self.kept -= self.fresh.len();
-            self.fresh.clear();
+            self.undo_fresh();
         }
         unified
+    }
+
+    /// Undoes the bindings that the last `unify` recorded in `fresh`.
+    pub(super) fn undo_fresh(&mut self) {
+        for &i in &self.fresh {
+            #[cfg(test)]
+            VISITS.set(VISITS.get() + 1);
+            self.found[i] = None;
+        }
+        self.kept -= self.fresh.len();
+        self.fresh.clear();
     }
 
     /// Binds each unbound parameter `pattern` names where it meets `value`, recording it in
@@ -968,7 +973,7 @@ impl Bindings {
         if memo && let Some(met) = self.walked.get(&(pattern, value)) {
             return met;
         }
-        let met = self.bind_kinds(kind, value);
+        let met = crate::conformance::ensure_stack(|| self.bind_kinds(kind, value));
         if memo {
             self.walked.put((pattern, value), met);
         }
@@ -990,10 +995,6 @@ impl Bindings {
             }
             (TypeKind::Array(p), TypeKind::Array(v))
             | (TypeKind::Optional(p), TypeKind::Optional(v)) => self.bind(p, v),
-            // A value converts through one `?` only.
-            (TypeKind::Optional(p), _) if !matches!(p.kind(), TypeKind::Optional(_)) => {
-                self.bind(p, value)
-            }
             (TypeKind::Class(a, p), TypeKind::Class(b, v)) if a == b => self.bind_all(p, v),
             (TypeKind::Struct(a, p), TypeKind::Struct(b, v)) if a == b => self.bind_all(p, v),
             (TypeKind::Enum(a, p), TypeKind::Enum(b, v)) if a == b => self.bind_all(p, v),
@@ -7002,11 +7003,11 @@ impl Checker<'_> {
         Some(self.diagnostics.error(d))
     }
 
-    /// Compares each `mut` argument's place with its parameter's type once inference is done,
-    /// associated types resolved: the types must be the same, as no conversion applies to a
-    /// `mut` argument, and the unification of the argument took a payload for an optional. A
-    /// place that goes through `?.` is reported here too: its label is picked from the final
-    /// type. `list` is the type arguments, when the call inferred them all.
+    /// Compares each `mut` argument's place with its parameter's type once inference and
+    /// associated types finish. The types must match exactly: no conversion applies, and open
+    /// inference variables or associated types can settle later. This pass also reports a place
+    /// that goes through `?.`, picking its label from the final type. `list` holds the type
+    /// arguments when the call inferred them all.
     fn mut_final(
         &mut self,
         call: &mut Inference<'_>,
@@ -9078,5 +9079,124 @@ mod tests {
         assert_eq!(origins.raw(0), saved);
         assert_eq!(origins.get(0), Some(original));
         assert_eq!(origins.arg(0), Some(3));
+    }
+
+    #[test]
+    fn bindings_bind_should_follow_a_deep_type_on_a_small_stack() {
+        const STACK: usize = 64 * 1024;
+        // Without `ensure_stack` in `Bindings::bind`, 318 alternating layers abort on this stack
+        // and 317 pass: 3,200 levels give about ten times the abort depth.
+        let levels = 3_200;
+        let mut pattern = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let mut value = Type::I64;
+        for i in 0..levels {
+            match i % 3 {
+                0 => {
+                    pattern = Type::optional(pattern);
+                    value = Type::optional(value);
+                }
+                1 => {
+                    pattern = Type::array(pattern);
+                    value = Type::array(value);
+                }
+                _ => {
+                    pattern = Type::intern(TypeKind::Class(
+                        tir::ClassId(0),
+                        TypeArgs::intern(&[pattern]),
+                    ));
+                    value =
+                        Type::intern(TypeKind::Class(tir::ClassId(0), TypeArgs::intern(&[value])));
+                }
+            }
+        }
+        let (unified, bound) = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(move || {
+                let mut bindings = Bindings::new(1, &[]);
+                let unified = bindings.unify(pattern, value);
+                (unified, bindings.found[0])
+            })
+            .expect("the test thread should spawn")
+            .join()
+            .expect("the test thread should not panic");
+        assert!(unified);
+        assert_eq!(bound, Some(Type::I64));
+    }
+
+    #[test]
+    fn bindings_undo_fresh_should_restore_found_kept_and_fresh() {
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("A"), 0));
+        let p1 = Type::intern(TypeKind::Param(Symbol::intern("B"), 1));
+        let pair_pat = Type::intern(TypeKind::Struct(
+            tir::StructId(0),
+            TypeArgs::intern(&[p0, p1]),
+        ));
+        let pair_val = Type::intern(TypeKind::Struct(
+            tir::StructId(0),
+            TypeArgs::intern(&[Type::I64, Type::STRING]),
+        ));
+
+        let mut bindings = Bindings::new(2, &[]);
+        assert_eq!(bindings.kept, 0);
+        assert!(bindings.unify(pair_pat, pair_val));
+        assert_eq!(bindings.kept, 2);
+        assert_eq!(bindings.fresh, [0, 1]);
+
+        let before = VISITS.get();
+        bindings.undo_fresh();
+        assert_eq!(bindings.found, [None, None]);
+        assert_eq!(bindings.kept, 0);
+        assert_eq!(bindings.fresh, Vec::<usize>::new());
+        assert_eq!(VISITS.get() - before, 2);
+
+        assert!(bindings.unify(p0, Type::I64));
+        assert_eq!(bindings.kept, 1);
+        assert!(bindings.unify(pair_pat, pair_val));
+        assert_eq!(bindings.kept, 2);
+        assert_eq!(bindings.fresh, [1]);
+
+        let before = VISITS.get();
+        bindings.undo_fresh();
+        assert_eq!(bindings.found, [Some(Type::I64), None]);
+        assert_eq!(bindings.kept, 1);
+        assert_eq!(bindings.fresh, Vec::<usize>::new());
+        assert_eq!(VISITS.get() - before, 1);
+    }
+
+    /// GIVEN two distinct classes, structs, enums, or interfaces with matching type-argument arity
+    /// WHEN `Bindings::unify` matches a pattern of the first against a value of the second
+    /// THEN it returns `false` and leaves the parameter unbound
+    #[test]
+    fn bindings_unify_should_reject_distinct_nominal_ids() {
+        let p0 = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
+        let p_args = TypeArgs::intern(&[p0]);
+        let v_args = TypeArgs::intern(&[Type::I64]);
+        let pairs = [
+            (
+                "Class",
+                Type::intern(TypeKind::Class(tir::ClassId(0), p_args)),
+                Type::intern(TypeKind::Class(tir::ClassId(1), v_args)),
+            ),
+            (
+                "Struct",
+                Type::intern(TypeKind::Struct(tir::StructId(0), p_args)),
+                Type::intern(TypeKind::Struct(tir::StructId(1), v_args)),
+            ),
+            (
+                "Enum",
+                Type::intern(TypeKind::Enum(tir::EnumId(0), p_args)),
+                Type::intern(TypeKind::Enum(tir::EnumId(1), v_args)),
+            ),
+            (
+                "Any",
+                Type::intern(TypeKind::Any(InterfaceId(0), p_args)),
+                Type::intern(TypeKind::Any(InterfaceId(1), v_args)),
+            ),
+        ];
+        for (kind, pattern, value) in pairs {
+            let mut bindings = Bindings::new(1, &[]);
+            assert!(!bindings.unify(pattern, value), "{kind}");
+            assert_eq!(bindings.found, [None], "{kind}");
+        }
     }
 }

@@ -1852,7 +1852,7 @@ fn a_call_should_keep_the_caller_type_parameter_of_the_same_name() {
         .filter_map(|(name, src, part)| {
             let src = format!("{src}fn main() {{}}\n");
             let (program, ds) = checked(&src);
-            let printed = program.map(|p| p.to_string()).unwrap_or_default();
+            let printed = program.map_or_default(|p| p.to_string());
             (!ds.is_empty() || !printed.contains(part))
                 .then(|| format!("row `{name}`: {ds:?}, `{part}` in {printed}"))
         })

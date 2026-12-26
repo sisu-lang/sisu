@@ -748,8 +748,7 @@ impl Checker<'_> {
         let pending_queued = self
             .pass1b
             .as_mut()
-            .map(|pass1b| std::mem::take(&mut pass1b.pending_queued[id.0]))
-            .unwrap_or_default();
+            .map_or_default(|pass1b| std::mem::take(&mut pass1b.pending_queued[id.0]));
         for range in pending_queued {
             self.rescope(range);
         }
@@ -1314,13 +1313,11 @@ impl Checker<'_> {
             let deferred = res
                 .deferred_self
                 .get_mut(idx)
-                .map(std::mem::take)
-                .unwrap_or_default();
+                .map_or_default(std::mem::take);
             let non_self = res
                 .pending_non_self
                 .get_mut(idx)
-                .map(std::mem::take)
-                .unwrap_or_default();
+                .map_or_default(std::mem::take);
             if deferred.is_empty() && non_self.is_empty() {
                 return false;
             }
