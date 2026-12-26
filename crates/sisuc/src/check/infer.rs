@@ -8907,6 +8907,74 @@ mod tests {
     }
 
     #[test]
+    fn open_waits_should_keep_unrelated_open_waits_and_prune_settled_waits() {
+        let header = "class Box<T> {\n    v: T\n}\n\
+            class Two<A, B> {\n    a: A\n    b: B\n}\n\
+            class Wrap<A, B, C> {\n    r: Two<A, B>\n    b: Box<C>\n}\n\
+            fn id<T>(x: T) -> T {\n    x\n}\n\
+            fn make<T>() -> T {\n    panic(\"\")\n}\n\
+            fn make_box<T>() -> Box<T> {\n    panic(\"\")\n}\n\
+            fn pair2<A, B>() -> Two<A, B> {\n    panic(\"\")\n}\n";
+        let span = Span::new(0, 1);
+        let run = |body: &str, check: &dyn Fn(&Checker<'_>)| {
+            let main_src = format!("fn main() {{\n    {body}\n}}\n");
+            let program = parse_ok(&main_src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            super::super::tests::joins::with_params(header, "", |c, _| {
+                c.body.ret = Some(Type::UNIT);
+                c.body.scopes.push(FxHashMap::default());
+                declare_open(
+                    c,
+                    "v",
+                    |t| Type::array(t.fresh(Kind::Any, span)),
+                    true,
+                    span,
+                );
+                drop(c.block(&main.body, Expectation::None));
+                check(c);
+            });
+        };
+
+        // `open_waits` keeps an unrelated local-root wait inside `within` when closing a
+        // non-local open value, and drops an already-settled wait in the same span.
+        run("return { let _u = id(v); make_box() }", &|c| {
+            let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert_eq!(codes, [Code::CannotInfer], "unrelated wait: {codes:?}");
+            assert_eq!(
+                c.table_state.waits.len(),
+                1,
+                "unrelated local wait should stay in `table_state.waits`"
+            );
+        });
+
+        run("return { let _s = [make(), \"x\"]; make_box() }", &|c| {
+            let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert_eq!(codes, [Code::CannotInfer], "settled wait: {codes:?}");
+            assert!(
+                c.table_state.waits.is_empty(),
+                "settled wait should be pruned from `table_state.waits`"
+            );
+        });
+
+        // Poisoning the second parameter of `pair2()` removes only `pair2`'s roots from `roots`,
+        // leaving `make_box()`'s root so `open_waits` still reports and drains `make_box()`.
+        run("return Wrap(r: pair2(), b: make_box())", &|c| {
+            let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert_eq!(
+                codes,
+                [Code::CannotInfer, Code::CannotInfer],
+                "multi-param sibling wait: {codes:?}"
+            );
+            assert!(
+                c.table_state.waits.is_empty(),
+                "sibling wait should be reported and drained from `table_state.waits`"
+            );
+        });
+    }
+
+    #[test]
     fn report_waiting_calls_should_leave_local_roots_unpoisoned() {
         let header = "class Box<T> {\n    v: T\n}\n\
             class Pair<A, B> {\n    a: A\n    b: B\n}\n\
