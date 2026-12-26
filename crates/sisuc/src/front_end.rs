@@ -165,9 +165,10 @@ fn internal_error(d: &Diagnostic) -> ! {
 }
 
 /// Filters and demotes fixes in `diagnostics`. Drops each syntax fix that makes `source` lex or
-/// parse worse. Marks a fix unsafe when it edits over a comment or another lexer error, adds a
-/// syntax diagnostic, or removes another syntax diagnostic. A shown fix never breaks syntax, and a
-/// safe fix never takes unrelated text.
+/// parse worse. Marks a fix unsafe when it edits over a comment or another lexer error. Also
+/// marks a syntax fix unsafe when it adds or removes another syntax diagnostic, or leaves its
+/// diagnostic at the moved span. A shown fix never breaks syntax, and a safe fix never takes
+/// unrelated text.
 /// A checker fix is not judged: the checker runs only on items that parse, and the fuzz target
 /// asserts that every fix shown keeps the syntax, the checker's included. Two cases are judged.
 /// One is a fix at the end of a line (`ends_a_line`), which can change where a statement ends. The
@@ -215,13 +216,15 @@ pub(crate) fn sound_fixes(source: &str, diagnostics: &[Diagnostic]) -> Vec<Diagn
             (start.zip(end)).is_some_and(|(start, end)| other_mark_in(&semicolons, own, start..end))
         };
         for d in sound.iter_mut().filter(|d| syntax_fix(d)) {
-            let own = d.span().start();
-            let reported = reported.contains(&(d.code(), d.span()));
+            let code = d.code();
+            let span = d.span();
+            let own = span.start();
+            let reported = reported.contains(&(code, span));
             let own_code = (reported
                 || before_syntax
                     .as_ref()
-                    .is_err_and(|e| (e.code(), e.span()) == (d.code(), d.span())))
-            .then_some(d.code());
+                    .is_err_and(|e| (e.code(), e.span()) == (code, span)))
+            .then_some(code);
             // A fix beside one that spans a `;` is judged too: that costs work and no result.
             let unsure = |fix: &Fix| around(fix, own) || ends_a_line(source, fix);
             if reported || d.fixes().iter().any(unsure) {
@@ -233,7 +236,9 @@ pub(crate) fn sound_fixes(source: &str, diagnostics: &[Diagnostic]) -> Vec<Diagn
                     let after = syntax(&fix.apply(source));
                     if badness(&after) > before {
                         FixVerdict::Drop
-                    } else if changes_other_syntax_code(&before_counts, own_code, &after) {
+                    } else if changes_other_syntax_code(&before_counts, own_code, &after)
+                        || leaves_syntax_diagnostic(code, span, fix, &before_syntax, &after)
+                    {
                         FixVerdict::Demote
                     } else {
                         FixVerdict::Keep
@@ -371,6 +376,34 @@ fn changes_other_syntax_code(
             let min_expected = count.saturating_sub(usize::from(own_code == Some(code)));
             after_counts.get(&code).copied().unwrap_or(0) < min_expected
         })
+}
+
+/// Whether `after` still reports `(code, span)` at its moved span, past any other diagnostic in
+/// `before` that `fix` moved there.
+fn leaves_syntax_diagnostic(
+    code: Code,
+    span: Span,
+    fix: &Fix,
+    before: &Result<Vec<Diagnostic>, Diagnostic>,
+    after: &Result<Vec<Diagnostic>, Diagnostic>,
+) -> bool {
+    let place = (code, moved(fix, span.start()), moved(fix, span.end()));
+    let moved_there = syntax_diagnostics(before)
+        .iter()
+        .filter(|e| {
+            e.span() != span
+                && (
+                    e.code(),
+                    moved(fix, e.span().start()),
+                    moved(fix, e.span().end()),
+                ) == place
+        })
+        .count();
+    let found = syntax_diagnostics(after)
+        .iter()
+        .filter(|a| (a.code(), a.span().start(), a.span().end()) == place)
+        .count();
+    found > moved_there
 }
 
 /// How badly a source fails to lex or to parse, given its `syntax`: a lexer error, which stops

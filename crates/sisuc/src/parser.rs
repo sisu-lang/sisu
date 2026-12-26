@@ -5156,14 +5156,24 @@ impl<'a> Parser<'a> {
     }
 
     /// E0168 for the `mut` at the next token, which no argument owns. `binding` is whether it
-    /// stands right after the `=` of a `let` that has no `mut`. The fix removes the keyword and
-    /// the spaces and tabs after it, and no comment or line break.
+    /// stands right after the `=` of a `let` that has no `mut`. The fix removes consecutive
+    /// same-line `mut` keywords separated only by spaces and tabs, plus trailing spaces and tabs.
+    /// It stops before any comment, line break, semicolon, or skipped lexer error.
     fn mut_not_argument(&self, binding: bool) -> Diagnostic {
         let at = self.peek().span;
-        // `mut` is never `Eof`, so the token after it exists.
-        let next = &self.tokens[self.pos + 1];
-        let gap = self.source.slice(at.end()..next.span.start());
-        let fix_end = at.end() + gap.len() - gap.trim_start_matches([' ', '\t']).len();
+        let mut end_pos = self.pos;
+        let mut cur = at;
+        // `mut` is never `Eof`, so the token after `end_pos` exists.
+        let fix_end = loop {
+            let next = &self.tokens[end_pos + 1];
+            let gap = self.source.slice(cur.end()..next.span.start());
+            if next.kind == TokenKind::Mut && gap.bytes().all(|b| matches!(b, b' ' | b'\t')) {
+                end_pos += 1;
+                cur = next.span;
+                continue;
+            }
+            break cur.end() + gap.len() - gap.trim_start_matches([' ', '\t']).len();
+        };
         DiagnosticKind::MutNotArgument {
             at,
             binding,
