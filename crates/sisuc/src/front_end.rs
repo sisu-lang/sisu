@@ -378,6 +378,12 @@ fn changes_other_syntax_code(
         })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many edits `moved` visits on this thread.
+    static EDIT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Whether `after` still reports `(code, span)` at its moved span, past any other diagnostic in
 /// `before` that `fix` moved there.
 fn leaves_syntax_diagnostic(
@@ -535,7 +541,11 @@ fn safe_fix_breaches_of(
 
 /// Where offset `at` of a source is after `fix`: the edits that end before it move it.
 pub(crate) fn moved(fix: &Fix, at: usize) -> usize {
-    let before = fix.edits().iter().filter(|e| e.span().end() <= at);
+    let before = fix.edits().iter().filter(|e| {
+        #[cfg(test)]
+        EDIT_VISITS.set(EDIT_VISITS.get() + 1);
+        e.span().end() <= at
+    });
     let (added, removed) = before.fold((0, 0), |(added, removed), e| {
         (
             added + e.replacement().len(),
@@ -1304,6 +1314,99 @@ mod tests {
             }
             assert_eq!(safe_fix_breaches(src), Vec::<String>::new(), "row `{name}`");
         }
+    }
+
+    /// Combines one unsafe 64-edit E0123 fix with 64 unrelated E0010 diagnostics.
+    #[test]
+    fn sound_fixes_should_skip_demotion_checks_for_unsafe_multi_edit_fixes() {
+        let fields = vec!["a: _"; 64].join(",");
+        let src = format!(
+            "fn main() {{ match x {{ P({fields}) => 1 }} }}\n{}",
+            "@\n".repeat(64)
+        );
+        let ds = front_end(&src).1;
+        EDIT_VISITS.set(0);
+        let shown = sound_fixes(&src, &ds);
+        let visits = EDIT_VISITS.get();
+        let d = shown
+            .iter()
+            .find(|d| d.code() == Code::PatternForm)
+            .expect("the labeled pattern should report E0123");
+        assert_eq!(fix_edits(d).map(|(safe, _)| safe), Some(false));
+        assert_eq!(visits, 0);
+    }
+
+    /// Pairs `n` top-level E0010 diagnostics with one safe `n`-edit fix.
+    /// Also pairs one E0168 fix with `n` unrelated E0010 diagnostics to check code filtering.
+    #[test]
+    fn leaves_syntax_diagnostic_should_scale_near_linearly_on_safe_multi_edit_fixes() {
+        let visits = |n: usize| {
+            let header = "fn main() {}\n";
+            let src = format!("{header}{}", "  @\n".repeat(n));
+            let mut ds = front_end(&src).1;
+            assert_eq!(
+                ds.iter()
+                    .filter(|d| d.code() == Code::UnexpectedCharacter)
+                    .count(),
+                n,
+                "each top-level `@` line should report E0010"
+            );
+            let edits: Vec<(Span, &str)> = (0..n)
+                .map(|i| {
+                    let at = header.len() + i * 4;
+                    (Span::new(at, at + 1), "")
+                })
+                .collect();
+            let last = ds
+                .iter_mut()
+                .rev()
+                .find(|d| d.code() == Code::UnexpectedCharacter)
+                .expect("the source should report E0010");
+            *last = last.clone().with_safe_fix_for_test(&edits);
+            EDIT_VISITS.set(0);
+            let shown = sound_fixes(&src, &ds);
+            let count = EDIT_VISITS.get();
+            let judged = shown
+                .iter()
+                .rev()
+                .find(|d| d.code() == Code::UnexpectedCharacter)
+                .expect("the last E0010 should stay in the output");
+            assert_eq!(fix_edits(judged).map(|(safe, _)| safe), Some(false));
+            count
+        };
+        crate::mir::tests::assert_subquadratic(visits(100), visits(200));
+
+        let other_code_visits = |n: usize| {
+            let src = format!("fn main() {{\n    let y =  mut x\n}}\n{}", "@\n".repeat(n));
+            let mut ds = front_end(&src).1;
+            assert_eq!(
+                ds.iter()
+                    .filter(|d| d.code() == Code::UnexpectedCharacter)
+                    .count(),
+                n,
+                "each top-level `@` line should report E0010"
+            );
+            let edit_at = src
+                .find("  mut")
+                .expect("the source should contain two spaces before `mut`");
+            let d = ds
+                .iter_mut()
+                .find(|d| d.code() == Code::MutNotArgument)
+                .expect("the misplaced `mut` should report E0168");
+            *d = d
+                .clone()
+                .with_safe_fix_for_test(&[(Span::new(edit_at, edit_at + 1), "")]);
+            EDIT_VISITS.set(0);
+            let shown = sound_fixes(&src, &ds);
+            let count = EDIT_VISITS.get();
+            let judged = shown
+                .iter()
+                .find(|d| d.code() == Code::MutNotArgument)
+                .expect("E0168 should stay in the output");
+            assert_eq!(fix_edits(judged).map(|(safe, _)| safe), Some(false));
+            count
+        };
+        assert_eq!(other_code_visits(1), other_code_visits(64));
     }
 
     #[test]
