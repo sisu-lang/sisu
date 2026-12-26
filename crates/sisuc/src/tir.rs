@@ -1010,9 +1010,10 @@ impl Type {
         }
     }
 
-    /// Whether a value of this type may be counted: it is, or a type argument may make it so.
+    /// Whether a value of this type may be counted: it is, a type argument may make it so, or an
+    /// open variable may settle to one.
     pub(crate) fn may_be_counted(self, enums: &[Enum], structs: &[Struct]) -> bool {
-        self.is_counted(enums, structs) || self.has_param()
+        self.is_counted(enums, structs) || self.has_param() || self.holds_infer()
     }
 
     /// Whether a value of this type is an array or a string, or one inside `?` at any depth:

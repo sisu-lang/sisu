@@ -848,9 +848,14 @@ impl Checker<'_> {
                     || self.table.is_open_var(ty)
                     || operator.takes().contains(&ty)
             };
-            if lt != rt
-                && self.table.open_at_span(operands[0].span).is_none()
-                && self.table.open_at_span(operands[1].span).is_none()
+            if !self
+                .table
+                .open_at_span(operands[0].span)
+                .is_some_and(|call| self.table.open_entry(call).conflicts())
+                && !self
+                    .table
+                    .open_at_span(operands[1].span)
+                    .is_some_and(|call| self.table.open_entry(call).conflicts())
                 && can_defer(lt)
                 && can_defer(rt)
             {
