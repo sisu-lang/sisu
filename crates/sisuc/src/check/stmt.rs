@@ -1683,7 +1683,9 @@ impl Checker<'_> {
             let errors = self.diagnostics.errors();
             let mut members = whole_members(&mut values, &labels);
             let required = Expectation::Required(Type::UNIT, Origin::BareBreak { at });
+            let outer = std::mem::replace(&mut self.body.dropped_join, dropped);
             let joined = self.join_form(JoinForm::Loop, heading, &mut members, required, None);
+            self.body.dropped_join = outer;
             match joined {
                 Err(poisoned) if self.diagnostics.errors() > errors => {
                     frame.failed = Some(poisoned.reported());
