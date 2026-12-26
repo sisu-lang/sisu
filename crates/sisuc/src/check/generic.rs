@@ -3425,7 +3425,8 @@ impl Checker<'_> {
             call.bindings.found[i] = Some(self.table.resolve(var));
         }
         let guided_with = if (expected == Expectation::Member
-            || expected.ty().is_some_and(Type::holds_infer))
+            || expected.ty().is_some_and(Type::holds_infer)
+            || self.open_let_call(&call, sig, expected))
             && failed.is_none()
             && let Some((guide, allow_opt)) = self.pick_guide(call.at)
         {
@@ -6478,7 +6479,7 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether an unannotated named `let` waits for this call's result.
+    /// Whether an untyped named `let` or a `unit`-function `return` waits for this call's result.
     fn open_let_call(
         &self,
         call: &Inference<'_>,
@@ -6491,7 +6492,8 @@ impl Checker<'_> {
             && sig.ret.is_some()
     }
 
-    /// Whether an outer join or an unannotated named `let` waits for this call's result.
+    /// Whether an outer join, an untyped named `let`, or a `unit`-function `return` waits for
+    /// this call's result.
     fn outer_waits(
         &self,
         call: &Inference<'_>,
@@ -6535,11 +6537,11 @@ impl Checker<'_> {
         }
     }
 
-    /// Closes the decided parameters of `call` at the top. When an outer join or named `let`
-    /// waits (`outer_waits`), result-named parameters stay open or poison on failure. Non-result
-    /// parameters still check now. Else each open `Int` takes `i64`, and an open parameter is
-    /// E0050. A result that misses a required type (`met`) stays for its caller, unless one member
-    /// (`lone`) owns it (S26b).
+    /// Closes the decided parameters of `call` at the top. When an outer join, named `let`, or
+    /// `unit`-function `return` waits (`outer_waits`), result-named parameters stay open or poison
+    /// on failure. Non-result parameters still check now. Else each open `Int` takes `i64`, and an
+    /// open parameter is E0050. A result that misses a required type (`met`) stays for its caller,
+    /// unless one member (`lone`) owns it (S26b).
     fn close_call(
         &mut self,
         call: &mut Inference<'_>,

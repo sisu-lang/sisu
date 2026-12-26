@@ -1942,13 +1942,13 @@ impl Checker<'_> {
                             {
                                 Some(c.table.resolve(want))
                             }
-                            Expectation::Member | Expectation::Required(..) => {
+                            Expectation::Member | Expectation::Required(..) | Expectation::None => {
                                 c.pick_guide(span).map(|(ty, _)| ty).or_else(|| {
                                     let closed = c.table.default_open(payload);
                                     (!closed.holds_infer()).then_some(closed)
                                 })
                             }
-                            Expectation::None | Expectation::Poisoned => {
+                            Expectation::Poisoned => {
                                 let closed = c.table.default_open(payload);
                                 (!closed.holds_infer()).then_some(closed)
                             }

@@ -8907,6 +8907,78 @@ mod tests {
     }
 
     #[test]
+    fn open_waits_should_keep_unrelated_open_waits_and_prune_settled_waits() {
+        let header = "class Box<T> {\n    v: T\n}\n\
+            class Two<A, B> {\n    a: A\n    b: B\n}\n\
+            class Wrap<A, B, C> {\n    r: Two<A, B>\n    b: Box<C>\n}\n\
+            fn id<T>(x: T) -> T {\n    x\n}\n\
+            fn make<T>() -> T {\n    panic(\"\")\n}\n\
+            fn make_box<T>() -> Box<T> {\n    panic(\"\")\n}\n";
+        let span = Span::new(0, 1);
+        let run = |body: &str, check: &dyn Fn(&Checker<'_>)| {
+            let main_src = format!("fn main() {{\n    {body}\n}}\n");
+            let program = parse_ok(&main_src);
+            let Some(ast::Item::Function(main)) = program.items.first() else {
+                panic!("the program should start with `main`");
+            };
+            super::super::tests::joins::with_params(header, "", |c, _| {
+                c.body.ret = Some(Type::UNIT);
+                c.body.scopes.push(FxHashMap::default());
+                declare_open(
+                    c,
+                    "v",
+                    |t| Type::array(t.fresh(Kind::Any, span)),
+                    true,
+                    span,
+                );
+                drop(c.block(&main.body, Expectation::None));
+                check(c);
+            });
+        };
+
+        // `open_waits` keeps an unrelated local-root wait inside `within` when closing a
+        // non-local open value, and drops an already-settled wait in the same span.
+        run("return { let _u = id(v); make_box() }", &|c| {
+            let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert_eq!(codes, [Code::CannotInfer], "unrelated wait: {codes:?}");
+            assert_eq!(
+                c.table_state.waits.len(),
+                1,
+                "unrelated local wait should stay in `table_state.waits`"
+            );
+        });
+
+        run("return { let _s = [make(), \"x\"]; make_box() }", &|c| {
+            let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+            assert_eq!(codes, [Code::CannotInfer], "settled wait: {codes:?}");
+            assert!(
+                c.table_state.waits.is_empty(),
+                "settled wait should be pruned from `table_state.waits`"
+            );
+        });
+
+        // Poisoning the second parameter of `Two(a: make(), b: make())` removes its root from
+        // `roots`, so inner `make()` does not cascade E0050. `make_box()` stays in `roots` and
+        // drains from `waits`, leaving only the two poisoned inner `make()` entries.
+        run(
+            "return Wrap(r: Two(a: make(), b: make()), b: make_box())",
+            &|c| {
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert_eq!(
+                    codes,
+                    [Code::CannotInfer, Code::CannotInfer],
+                    "multi-param sibling wait: {codes:?}"
+                );
+                assert_eq!(
+                    c.table_state.waits.len(),
+                    2,
+                    "only the two poisoned inner `make()` waits should remain in `table_state.waits`"
+                );
+            },
+        );
+    }
+
+    #[test]
     fn report_waiting_calls_should_leave_local_roots_unpoisoned() {
         let header = "class Box<T> {\n    v: T\n}\n\
             class Pair<A, B> {\n    a: A\n    b: B\n}\n\

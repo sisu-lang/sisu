@@ -482,10 +482,16 @@ impl Checker<'_> {
                 let checked = if e.span == block.span {
                     self.block(block, expected)
                 } else {
+                    let outer_open = self.table_state.open_let_span;
+                    if outer_open == Some(e.span) {
+                        self.table_state.open_let_span = Some(block.span);
+                    }
                     let guide = self
                         .pick_guide(e.span)
                         .map(|(ty, allow)| (block.span, ty, allow));
-                    self.with_pick_guide(guide, |c| c.block(block, expected))
+                    let checked = self.with_pick_guide(guide, |c| c.block(block, expected));
+                    self.table_state.open_let_span = outer_open;
+                    checked
                 };
                 checked.map(|block| {
                     let ty = block.ty;
@@ -1057,8 +1063,8 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `span` is the whole value of a `let` without a type that binds a name. There an
-    /// open value keeps its variables open for later uses of the local.
+    /// Whether `span` is the whole value of an untyped named `let` or a `unit`-function `return`.
+    /// There an open value keeps its variables open for later uses or `unit` unification.
     pub(super) fn open_let_value(&self, span: Span) -> bool {
         self.table_state.open_let_span == Some(span)
     }
