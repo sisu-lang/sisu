@@ -27,6 +27,7 @@ use crate::diagnostic::{
     Suggestion, TypeReceiver, alias, suggestion,
 };
 use crate::lang::{self, Dispatch};
+use crate::number::{FloatType, IntType};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
@@ -146,7 +147,7 @@ impl Checker<'_> {
             return self.construct_class(span, owner, site, args, Some(through));
         }
         match through.ty.kind() {
-            TypeKind::I64 | TypeKind::U8 | TypeKind::F64 | TypeKind::Char | TypeKind::String => {
+            TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char | TypeKind::String => {
                 let converted = self.convert(span, site.name.span, through.ty, args);
                 // The parameters of the alias bind to nothing: reported once the call checks.
                 if converted.is_ok() && !through.params.is_empty() {
@@ -369,7 +370,7 @@ impl Checker<'_> {
             | TypeKind::Struct(..)
             | TypeKind::Enum(..)
             | TypeKind::Array(_)
-            | TypeKind::I64 => {}
+            | TypeKind::Int(IntType::I64) => {}
             _ => return None,
         }
         match self.own_method(ty, name) {
@@ -615,7 +616,7 @@ impl Checker<'_> {
     /// The parameter count of the built-in method `name` of `ty`, if `ty` has one: a method of
     /// the prelude's `extend` of an array type or `i64`, or one the compiler writes.
     pub(super) fn built_in_arity(&self, ty: Type, name: &str) -> Option<usize> {
-        if matches!(ty.kind(), TypeKind::Array(_) | TypeKind::I64)
+        if matches!(ty.kind(), TypeKind::Array(_) | TypeKind::Int(IntType::I64))
             && let Some(Declared::Known(func)) = self.own_method(ty, Symbol::intern(name))
         {
             return Some(self.signatures[func.0].params.len());
@@ -627,7 +628,7 @@ impl Checker<'_> {
             TypeKind::String => (string::METHODS.iter())
                 .find(|(method, _)| *method == name)
                 .map(|&(_, params)| params),
-            TypeKind::F64 => number::method(ty, name).map(|(_, params)| params),
+            TypeKind::Float(FloatType::F64) => number::method(ty, name).map(|(_, params)| params),
             _ => None,
         }
     }
@@ -739,8 +740,8 @@ impl Checker<'_> {
                                 ty.kind(),
                                 TypeKind::Array(_)
                                     | TypeKind::String
-                                    | TypeKind::I64
-                                    | TypeKind::F64
+                                    | TypeKind::Int(IntType::I64)
+                                    | TypeKind::Float(FloatType::F64)
                             )
                         });
                     // A built-in's method takes no type arguments, so two that could be values
@@ -1961,9 +1962,8 @@ fn misplaced(
 fn generated_display_only(ty: Type) -> bool {
     matches!(
         ty.kind(),
-        TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+        TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String

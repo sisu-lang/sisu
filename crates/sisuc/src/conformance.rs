@@ -192,7 +192,7 @@ pub(crate) fn generated(lang: LangInterfaces, ty: Type, interface: InterfaceId) 
     }
     let number = matches!(
         kind,
-        TypeKind::I64 | TypeKind::U8 | TypeKind::F64 | TypeKind::Char | TypeKind::String
+        TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char | TypeKind::String
     );
     if interface == lang.ord {
         return holds(number || kind == TypeKind::Unit);
@@ -406,9 +406,8 @@ pub(crate) fn parts<P: Payloads + ?Sized, S: StructFields + ?Sized>(
                 each(part);
             }
         }),
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String
@@ -1293,9 +1292,8 @@ fn matches(pattern: Type, ty: Type, slots: &mut [Option<Type>]) -> Option<()> {
         (TypeKind::Enum(a, p), TypeKind::Enum(b, t)) if a == b => matches_all(p, t, slots),
         (TypeKind::Any(a, p), TypeKind::Any(b, t)) if a == b => matches_all(p, t, slots),
         (
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -1493,9 +1491,8 @@ impl Unifier {
                 }
                 TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, self.resolve_all(args)?)),
                 // An associated type is opaque here, as it is to `unify`.
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -1556,9 +1553,8 @@ impl Unifier {
                 self.join(left, right) || self.unify_all(l, r)
             }
             (
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String

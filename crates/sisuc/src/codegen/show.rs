@@ -353,17 +353,17 @@ impl<'ctx> Codegen<'ctx, '_> {
     ) {
         let args = |value: BasicValueEnum<'ctx>| [sink.into(), value.into()];
         match ty.kind() {
-            TypeKind::I64 => {
+            TypeKind::Int(crate::number::IntType::I64) => {
                 self.show_call("sisu_show_int", &args(value));
             }
-            TypeKind::U8 => {
+            TypeKind::Int(crate::number::IntType::U8) => {
                 let widened = self
                     .builder
                     .build_int_z_extend(value.into_int_value(), self.context.i64_type(), "widened")
                     .expect(POSITIONED);
                 self.show_call("sisu_show_int", &args(widened.into()));
             }
-            TypeKind::F64 => {
+            TypeKind::Float(crate::number::FloatType::F64) => {
                 self.show_call("sisu_show_f64", &args(value));
             }
             TypeKind::Bool => {

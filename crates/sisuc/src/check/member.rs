@@ -19,6 +19,7 @@ use crate::ast;
 use crate::diagnostic::{
     AmbiguousHelp, AmbiguousResult, Definition, Diagnostic, DiagnosticKind, Peel, UnwrapHelp,
 };
+use crate::number::IntType;
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, InterfaceId, Type, TypeArgs, TypeKind};
@@ -918,7 +919,7 @@ impl Checker<'_> {
     /// if any. The method of a class or an enum is `find_method`'s. A method whose block bounds
     /// fail for `ty` is none.
     pub(super) fn prelude_method(&mut self, ty: Type, name: Symbol) -> Option<tir::FuncId> {
-        if !matches!(ty.kind(), TypeKind::Array(_) | TypeKind::I64) {
+        if !matches!(ty.kind(), TypeKind::Array(_) | TypeKind::Int(IntType::I64)) {
             return None;
         }
         // A block of the prelude has no syntax error, so no method of it is broken.

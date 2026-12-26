@@ -11,6 +11,7 @@ use crate::ast;
 use crate::conformance::{bind, overlap};
 use crate::diagnostic::{BlockBound, BlockNeed, BoundLabel, CannotExtendForm, Earlier};
 use crate::lexer::{TokenKind, lex};
+use crate::number::IntType;
 use crate::source::{Span, removal_end};
 use crate::tir::{self, Type, TypeKind};
 
@@ -405,7 +406,7 @@ impl<'a> Checker<'_> {
                 self.cannot_extend_assoc(ty);
                 return None;
             }
-            TypeKind::Array(_) | TypeKind::I64
+            TypeKind::Array(_) | TypeKind::Int(IntType::I64)
                 if ty.bare.in_prelude()
                     && extend.interface.is_none()
                     && extend.methods.iter().all(|m| m.mut_self.is_none()) =>
@@ -577,7 +578,7 @@ pub(super) fn holder_of(ty: Type) -> Option<Holder> {
 pub(super) fn method_holder(ty: Type) -> Option<Holder> {
     match ty.kind() {
         TypeKind::Array(_) => Some(Holder::Array),
-        TypeKind::I64 => Some(Holder::I64),
+        TypeKind::Int(IntType::I64) => Some(Holder::I64),
         _ => holder_of(ty),
     }
 }

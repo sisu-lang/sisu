@@ -130,9 +130,8 @@ fn mark_params(ty: Type, named: &mut [bool], seen: &mut WalkMemo<Type, ()>) {
                 mark_params(arg, named, seen);
             }
         }
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String
@@ -631,9 +630,8 @@ fn holds_param(ty: Type, param: Type, seen: &mut WalkMemo<Type, ()>) -> bool {
         | TypeKind::Any(_, args) => {
             (args.get().iter()).any(|&arg| arg == param || holds_param(arg, param, seen))
         }
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String
@@ -1003,9 +1001,8 @@ impl Bindings {
             // bound, and the argument is then checked against it (see `Checker::known`).
             (TypeKind::Assoc(..), _) => true,
             (
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String

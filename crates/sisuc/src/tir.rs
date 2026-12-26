@@ -988,9 +988,8 @@ impl Type {
             TypeKind::Enum(id, _) => enums[id.0].counted,
             TypeKind::Struct(id, _) => structs[id.0].counted,
             TypeKind::Optional(_) => self.without_optionals().is_counted(enums, structs),
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::Unit
@@ -1820,9 +1819,8 @@ impl Pattern {
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self.kind() {
-            TypeKind::I64 => "i64",
-            TypeKind::U8 => "u8",
-            TypeKind::F64 => "f64",
+            TypeKind::Int(int) => int.name(),
+            TypeKind::Float(float) => float.name(),
             TypeKind::Bool => "bool",
             TypeKind::Char => "char",
             TypeKind::String => "string",
@@ -3639,7 +3637,7 @@ mod tests {
     }
 
     #[test]
-    fn types_print_their_source_names() {
+    fn types_should_print_their_source_names() {
         let class = Type::intern(TypeKind::Class(ClassId(3), TypeArgs::NONE));
         let nested = Type::optional(Type::array(Type::array(Type::optional(Type::I64))));
         let param = |name, i| Type::intern(TypeKind::Param(Symbol::intern(name), i));
@@ -3659,7 +3657,10 @@ mod tests {
             assert_eq!(ty.to_string(), text);
         }
         // Kept so that a failing test's message names the type, not a table index.
-        assert_eq!(format!("{:?}", Type::optional(Type::I64)), "Optional(I64)");
+        assert_eq!(
+            format!("{:?}", Type::optional(Type::I64)),
+            "Optional(Int(I64))"
+        );
     }
 
     #[test]

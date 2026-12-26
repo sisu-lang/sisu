@@ -30,6 +30,7 @@ use crate::diagnostic::Severity;
 use crate::front_end::{PRELUDE_SOURCE, front_end, prelude_program};
 use crate::lang::STRING_CHAIN_LINKS;
 use crate::mir::{COPIED_UNDER, TAIL_ARGUMENTS};
+use crate::number::{FloatType, IntType, NumberType};
 use crate::symbol::Symbol;
 use crate::types::{Type, TypeKind};
 use crate::{ast, lexer, parser, tir};
@@ -701,6 +702,13 @@ fn universe() -> FxHashSet<String> {
                 }
             }
         }
+    }
+    for num in NumberType::ACTIVE {
+        let key = match num {
+            NumberType::Int(int) => format!("types::TypeKind::Int({})", int.name()),
+            NumberType::Float(float) => format!("types::TypeKind::Float({})", float.name()),
+        };
+        universe.insert(key);
     }
     let ast = syn::parse_file(include_str!("../ast.rs")).expect("ast.rs should parse");
     for item in &ast.items {
@@ -3170,9 +3178,16 @@ impl Walk {
     /// Records `ty`'s kind, and the kinds inside it.
     fn ty(&mut self, ty: Type) {
         let (key, inner) = match ty.kind() {
-            TypeKind::I64 => ("types::TypeKind::I64", None),
-            TypeKind::U8 => ("types::TypeKind::U8", None),
-            TypeKind::F64 => ("types::TypeKind::F64", None),
+            TypeKind::Int(int) => {
+                self.mark("types::TypeKind::Int");
+                self.mark(&format!("types::TypeKind::Int({})", int.name()));
+                return;
+            }
+            TypeKind::Float(float) => {
+                self.mark("types::TypeKind::Float");
+                self.mark(&format!("types::TypeKind::Float({})", float.name()));
+                return;
+            }
             TypeKind::Bool => ("types::TypeKind::Bool", None),
             TypeKind::Char => ("types::TypeKind::Char", None),
             TypeKind::String => ("types::TypeKind::String", None),
@@ -3361,9 +3376,8 @@ impl Walk {
                         .any(|field| self.holds_class(field.subst(args), seen))
                 }
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -3403,9 +3417,8 @@ impl Walk {
             | TypeKind::Param(..)
             | TypeKind::Assoc(..)
             | TypeKind::Any(..)
-            | TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            | TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -3450,7 +3463,7 @@ impl Walk {
         let (left, right) = (!literal(text(lhs)), !literal(text(rhs)));
         if written || self.compounds.contains(&e.span.start()) {
             match e.ty.kind() {
-                TypeKind::F64 => {
+                TypeKind::Float(FloatType::F64) => {
                     self.f64_rights[usize::from(right)] += 1;
                     if right {
                         self.mark(
@@ -3458,11 +3471,11 @@ impl Walk {
                         );
                     }
                 }
-                TypeKind::I64 if right => self.mark(
+                TypeKind::Int(IntType::I64) if right => self.mark(
                     "reach: `i64` arithmetic or `op=` takes a right operand that is not a literal",
                 ),
-                TypeKind::I64
-                | TypeKind::U8
+                TypeKind::Int(_)
+                | TypeKind::Float(FloatType::F32)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -3481,7 +3494,7 @@ impl Walk {
                 }
             }
         }
-        if written && left && matches!(e.ty.kind(), TypeKind::I64 | TypeKind::U8) {
+        if written && left && matches!(e.ty.kind(), TypeKind::Int(IntType::I64 | IntType::U8)) {
             self.mark("reach: `i64` or `u8` arithmetic takes a left operand that is not a literal");
         }
     }
@@ -4080,9 +4093,20 @@ impl Walk {
 /// A type's kind, as `RECEIVERS` and `CONVERSIONS` write it.
 fn kind_name(ty: Type) -> &'static str {
     match ty.kind() {
-        TypeKind::I64 => "I64",
-        TypeKind::U8 => "U8",
-        TypeKind::F64 => "F64",
+        TypeKind::Int(int) => match int {
+            IntType::I8 => "I8",
+            IntType::I16 => "I16",
+            IntType::I32 => "I32",
+            IntType::I64 => "I64",
+            IntType::U8 => "U8",
+            IntType::U16 => "U16",
+            IntType::U32 => "U32",
+            IntType::U64 => "U64",
+        },
+        TypeKind::Float(float) => match float {
+            FloatType::F32 => "F32",
+            FloatType::F64 => "F64",
+        },
         TypeKind::Bool => "Bool",
         TypeKind::Char => "Char",
         TypeKind::String => "String",
@@ -10108,7 +10132,7 @@ impl<'f> Lets<'f> {
     /// Whether `e` has no effect and cannot panic; and, unless `reads`, reads no field and no
     /// mutable local either.
     fn pure(&self, e: &tir::Expr, reads: bool) -> bool {
-        let int = matches!(e.ty.kind(), TypeKind::I64 | TypeKind::U8);
+        let int = matches!(e.ty.kind(), TypeKind::Int(IntType::I64 | IntType::U8));
         let all = |parts: &[tir::Expr]| parts.iter().all(|part| self.pure(part, reads));
         match &e.kind {
             tir::ExprKind::Int(_)
@@ -10521,7 +10545,7 @@ fn known_answers_should_be_integer() {
             let types = f.locals.iter().map(|local| local.ty).chain([f.ret]);
             for ty in types {
                 assert!(
-                    matches!(ty.kind(), TypeKind::I64 | TypeKind::U8),
+                    matches!(ty.kind(), TypeKind::Int(IntType::I64 | IntType::U8)),
                     "`{}` holds a {ty:?}",
                     f.name
                 );
@@ -12400,5 +12424,37 @@ fn open_let_coverage_keys_should_reject_non_matching_shapes() {
             OPEN_RECEIVER_LEN,
         ),
         "len before settling should mark OPEN_RECEIVER_LEN"
+    );
+}
+
+#[test]
+fn coverage_should_track_each_active_number_type_independently() {
+    let keys = universe();
+    for key in [
+        "types::TypeKind::Int(i64)",
+        "types::TypeKind::Int(u8)",
+        "types::TypeKind::Float(f64)",
+    ] {
+        assert!(keys.contains(key), "missing coverage feature `{key}`");
+    }
+    let source = "fn main() {\n    let x = 1\n    print(x)\n}\n";
+    let (ast, tir) = checked(source);
+    let mut walk = Walk {
+        source: source.to_string(),
+        ..Walk::default()
+    };
+    walk.ast(&ast);
+    walk.tir(&tir);
+    assert!(
+        walk.seen.contains("types::TypeKind::Int(i64)"),
+        "expected i64 coverage key"
+    );
+    assert!(
+        !walk.seen.contains("types::TypeKind::Int(u8)"),
+        "unexpected u8 coverage key"
+    );
+    assert!(
+        !walk.seen.contains("types::TypeKind::Float(f64)"),
+        "unexpected f64 coverage key"
     );
 }

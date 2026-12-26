@@ -1275,8 +1275,6 @@ crates/sisuc/src/symbol.rs::equal_texts_share_a_symbol
 crates/sisuc/src/tir.rs::exits_finds_a_jump_at_any_depth
 crates/sisuc/src/tir.rs::prints_an_enum_type_by_its_id
 crates/sisuc/src/tir.rs::prints_every_binary_operator
-crates/sisuc/src/tir.rs::types_print_their_source_names
-crates/sisuc/src/types.rs::constants_are_their_kinds
 crates/sisuc/src/types.rs::equal_structures_share_a_handle
 crates/sisuc/src/types.rs::slots_fill_each_segment_in_order
 crates/sisuc/src/types.rs::threads_share_handles

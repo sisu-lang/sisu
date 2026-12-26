@@ -788,9 +788,8 @@ impl Mono {
                 TypeKind::Infer(_) => {
                     unreachable!("the checker's write_back should leave no inference variable")
                 }
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -1082,9 +1081,8 @@ impl Mono {
             TypeKind::Infer(_) => {
                 unreachable!("the checker's write_back should leave no inference variable")
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -1326,9 +1324,8 @@ impl Mono {
             | TypeKind::Any(..)
             | TypeKind::Array(_)
             | TypeKind::Optional(_)
-            | TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            | TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -2395,9 +2392,8 @@ impl Mono {
                 | TypeKind::Any(..)
                 | TypeKind::Array(_)
                 | TypeKind::Optional(_)
-                | TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                | TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -2675,9 +2671,8 @@ fn concrete(ty: Type) -> bool {
         }
         TypeKind::Any(_, args) => args.get().iter().all(|&arg| concrete(arg)),
         TypeKind::Array(inner) | TypeKind::Optional(inner) => concrete(inner),
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String

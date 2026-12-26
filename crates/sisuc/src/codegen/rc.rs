@@ -21,6 +21,7 @@ use super::layout::{HeapBlock, three_words};
 use super::{Codegen, POSITIONED};
 use crate::conformance::find;
 use crate::graph::components;
+use crate::number::FloatType;
 use crate::tir::{
     ClassId, EnumId, FuncId, Inline, InterfaceId, LocalId, Program, StructId, Type, TypeArgs,
     TypeKind,
@@ -906,7 +907,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     pub(super) fn reflexive(&self, ty: Type) -> bool {
         let unreflexive = |node: usize| self.analyses.unreflexive[node];
         match unwrapped(ty).kind() {
-            TypeKind::F64 => false,
+            TypeKind::Float(FloatType::F64) => false,
             TypeKind::Class(id, _) => !unreflexive(id.0),
             TypeKind::Enum(id, _) => !unreflexive(enum_node(self.program, id)),
             TypeKind::Struct(id, _) => !unreflexive(struct_node(self.program, id)),
@@ -1307,7 +1308,7 @@ pub(super) fn reaching_unreflexive(program: &Program) -> Vec<bool> {
         #[cfg(test)]
         super::TYPE_READS.set(super::TYPE_READS.get() + 1);
         match unwrapped(ty).kind() {
-            TypeKind::F64 => reaches[node] = true,
+            TypeKind::Float(FloatType::F64) => reaches[node] = true,
             TypeKind::Class(id, _) => holders[id.0].push(node),
             TypeKind::Enum(id, _) => holders[enum_node(program, id)].push(node),
             TypeKind::Struct(id, _) => holders[struct_node(program, id)].push(node),

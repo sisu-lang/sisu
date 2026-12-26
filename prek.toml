@@ -136,7 +136,7 @@ files = '^crates/[^/]+/src/.*\.rs$'
 id = "number-lists"
 name = "duplicated numeric-type lists do not grow"
 language = "system"
-entry = "python3 -I .agents/skills/audit-sisu/scripts/number_lists.py --ratchet 46 ."
+entry = "python3 -I .agents/skills/audit-sisu/scripts/number_lists.py --ratchet 33 ."
 files = '^(crates/sisuc/src/.*\.rs|\.agents/skills/audit-sisu/scripts/number_lists\.py|prek\.toml)$'
 pass_filenames = false
 

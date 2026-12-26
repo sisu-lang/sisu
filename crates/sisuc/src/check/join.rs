@@ -2257,9 +2257,8 @@ impl Checker<'_> {
                     }
                 }
                 (
-                    TypeKind::I64
-                    | TypeKind::U8
-                    | TypeKind::F64
+                    TypeKind::Int(_)
+                    | TypeKind::Float(_)
                     | TypeKind::Bool
                     | TypeKind::Char
                     | TypeKind::String
@@ -2348,9 +2347,8 @@ impl Checker<'_> {
                 Some(intern_nominal(h1, self.fill_clash_args(xs, ys, memo)?))
             }
             (
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -3782,9 +3780,8 @@ fn any_seed_key_memo(mut ty: Type, memo: &mut FxHashMap<Type, Type>) -> Type {
                     k,
                 ))
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String

@@ -33,6 +33,7 @@ use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::number::IntType;
 use crate::source::Span;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
 
@@ -224,8 +225,8 @@ fn column(ty: Type) -> Col {
     match ty.kind() {
         TypeKind::Enum(id, args) => Col::Enum(id.0, args),
         TypeKind::Optional(payload) => Col::Optional(payload),
-        TypeKind::I64 => Col::I64,
-        TypeKind::U8 => Col::U8,
+        TypeKind::Int(IntType::I64) => Col::I64,
+        TypeKind::Int(IntType::U8) => Col::U8,
         TypeKind::Char => Col::Char,
         TypeKind::Bool => Col::Bool,
         TypeKind::String => Col::Str,

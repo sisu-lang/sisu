@@ -1767,9 +1767,8 @@ impl<'ctx> Codegen<'ctx, '_> {
     fn print(&self, stream: Stream, ty: Type, value: BasicValueEnum<'ctx>) {
         if !matches!(
             ty.kind(),
-            TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+            TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -2166,12 +2165,7 @@ fn tail_return<'f>(
 fn text_part(ty: Type) -> bool {
     matches!(
         ty.kind(),
-        TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
-            | TypeKind::Bool
-            | TypeKind::Char
-            | TypeKind::String
+        TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Bool | TypeKind::Char | TypeKind::String
     )
 }
 

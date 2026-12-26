@@ -7,6 +7,7 @@ use inkwell::{FloatPredicate, IntPredicate};
 
 use super::{Codegen, POSITIONED};
 use crate::diagnostic::Panic;
+use crate::number::{FloatType, IntType};
 use crate::source::Span;
 use crate::tir::{BinaryOp, CompareOp, Type, TypeKind};
 
@@ -260,14 +261,14 @@ impl<'ctx> Codegen<'ctx, '_> {
         }
         let value = value.into_int_value();
         let (fits, payload) = match kind {
-            TypeKind::F64 => {
+            TypeKind::Float(FloatType::F64) => {
                 return self
                     .builder
                     .build_signed_int_to_float(value, self.context.f64_type(), "float")
                     .expect(POSITIONED)
                     .into();
             }
-            TypeKind::I64 => {
+            TypeKind::Int(IntType::I64) => {
                 return self
                     .builder
                     .build_int_z_extend(value, self.context.i64_type(), "widened")

@@ -22,6 +22,7 @@ use crate::diagnostic::{
     Unwrap, suggestion,
 };
 use crate::lexer::{self, TokenKind};
+use crate::number::IntType;
 use crate::source::{Span, removal_end};
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
@@ -144,8 +145,7 @@ pub(super) fn matchable(ty: Type) -> bool {
     matches!(
         ty.kind(),
         TypeKind::Enum(..)
-            | TypeKind::I64
-            | TypeKind::U8
+            | TypeKind::Int(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -176,7 +176,7 @@ pub(super) fn arm_key(arm: &ast::Arm) -> Span {
 /// type, and for a `u8` one that is 0 through 255 with no `-`, as `-0` is no `u8` literal.
 fn literal_fits(literal: &ast::Literal, kind: TypeKind) -> bool {
     match (literal, kind) {
-        (ast::Literal::Int { .. }, TypeKind::I64)
+        (ast::Literal::Int { .. }, TypeKind::Int(IntType::I64))
         | (ast::Literal::Bool(_), TypeKind::Bool)
         | (ast::Literal::Str(_), TypeKind::String)
         | (ast::Literal::Char(_), TypeKind::Char) => true,
@@ -184,7 +184,7 @@ fn literal_fits(literal: &ast::Literal, kind: TypeKind) -> bool {
             ast::Literal::Int {
                 value, negative, ..
             },
-            TypeKind::U8,
+            TypeKind::Int(IntType::U8),
         ) => negative.is_none() && u8::try_from(*value).is_ok(),
         _ => false,
     }

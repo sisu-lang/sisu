@@ -24,7 +24,7 @@ const LAYERS: &[&[&str]] = &[
     &["ast"],
     &["parser"],
     // `types` names the ids of `tir`, and `tir` holds types.
-    &["tir", "types"],
+    &["tir", "types", "number"],
     &["lang", "conformance", "payload_limit"],
     &["check"],
     &["mono"],
