@@ -2996,11 +2996,11 @@ fn settled_loop_break_controls_should_keep_existing_behavior() {
     some_dbg_rows(&rows);
 }
 
-/// Shared declarations for the settled `Member`-mode `dbg`, array, and dropped-join tables.
-/// `stmt` starts on line 15, column 5.
+/// Shared declarations for the settled `Member`-mode `dbg`, array, open-call, and dropped-join
+/// tables. `stmt` starts on line 15, column 5.
 fn with_settled_member_context(stmt: &str) -> String {
     format!(
-        "enum ValuedEnum {{\n    A(i64)\n    B\n}}\nfn g() {{}}\nfn id<T>(x: T) -> T {{ x }}\nfn main() {{\n    let a = true\n    let b = true\n    let c = true\n    let d = true\n    let oi: i64? = Some(1)\n    let o: unit? = None\n    let e = ValuedEnum.A(1)\n    {stmt}\n}}"
+        "enum ValuedEnum {{\n    A(i64)\n    B\n}}\nfn g() {{}}\nfn id<T>(x: T) -> T {{ x }}\nfn main() {{\n    let a = true\n    let b = true\n    let c = true\n    let d = true\n    let oi: i64? = Some(1)\n    let o: unit? = None\n    let e = ValuedEnum.A(1)\n    {stmt}\n}}\nstruct BoxT<T> {{\n    _v: T\n}}\nenum WrapT<T> {{\n    One(T)\n}}\nclass Cell<T> {{\n    _v: T\n}}\nfn make<T>(x: T) -> BoxT<T> {{ BoxT(_v: x) }}"
     )
 }
 
@@ -3403,6 +3403,38 @@ fn dropped_join_dbg_and_arrays_should_reject_lifted_no_else_if() {
 }
 
 #[test]
+fn dropped_join_open_calls_should_reject_lifted_no_else_if() {
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "dropped if generic struct lift no-else unit if",
+            "if c { BoxT(_v: if c { g() }) } else { BoxT(_v: None) }",
+            &[(Code::NoValue, (15, 21))],
+        ),
+        (
+            "dropped if reversed generic struct lift no-else unit if",
+            "if c { BoxT(_v: None) } else { BoxT(_v: if c { g() }) }",
+            &[(Code::NoValue, (15, 45))],
+        ),
+        (
+            "dropped if generic enum variant lift no-else unit if",
+            "if c { WrapT.One(if c { g() }) } else { WrapT.One(None) }",
+            &[(Code::NoValue, (15, 22))],
+        ),
+        (
+            "dropped if generic class lift no-else unit if",
+            "if c { Cell(_v: if c { g() }) } else { Cell(_v: None) }",
+            &[(Code::NoValue, (15, 21))],
+        ),
+        (
+            "dropped if generic call lift no-else unit if",
+            "if c { make(if c { g() }) } else { make(None) }",
+            &[(Code::NoValue, (15, 17))],
+        ),
+    ];
+    run_settled_codes_rows(rows);
+}
+
+#[test]
 fn valid_no_else_unit_if_and_dropped_joins_should_stay_accepted() {
     with_prelude();
     let clean_rows = [
@@ -3475,6 +3507,11 @@ fn valid_no_else_unit_if_and_dropped_joins_should_stay_accepted() {
             "bare dropped if with if let enum branch, unchanged",
             "if c { if let ValuedEnum.A(n) = e { n } } else { g() }",
             &[(Code::UnusedValue, (15, 41))],
+        ),
+        (
+            "dropped if generic struct of no-else unit if beside unit, unchanged",
+            "if c { BoxT(_v: if c { g() }) } else { BoxT(_v: g()) }",
+            &[(Code::UnusedValue, (15, 12)), (Code::UnusedValue, (15, 44))],
         ),
     ];
     run_settled_codes_rows(warning_rows);
