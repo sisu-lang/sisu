@@ -51,7 +51,7 @@ pub(crate) enum TypeKind {
     Param(Symbol, u32),
     /// `[T]`.
     Array(Type),
-    /// Holds `I64`, `U8`, `F64`, `Bool`, `Char`, `String`, `Class`, `Struct`, `Enum`, `Param`,
+    /// Holds `Int`, `Float`, `Bool`, `Char`, `String`, `Unit`, `Class`, `Struct`, `Enum`, `Param`,
     /// `Assoc`, `Any`, `Array` or `Infer`.
     Optional(Type),
     /// An associated type of a base: `S.Item`. It is the type at the index of the associated type

@@ -370,7 +370,7 @@ impl Checker<'_> {
             | TypeKind::Struct(..)
             | TypeKind::Enum(..)
             | TypeKind::Array(_)
-            | TypeKind::Int(IntType::I64) => {}
+            | TypeKind::Int(_) => {}
             _ => return None,
         }
         match self.own_method(ty, name) {
@@ -616,7 +616,7 @@ impl Checker<'_> {
     /// The parameter count of the built-in method `name` of `ty`, if `ty` has one: a method of
     /// the prelude's `extend` of an array type or `i64`, or one the compiler writes.
     pub(super) fn built_in_arity(&self, ty: Type, name: &str) -> Option<usize> {
-        if matches!(ty.kind(), TypeKind::Array(_) | TypeKind::Int(IntType::I64))
+        if matches!(ty.kind(), TypeKind::Array(_) | TypeKind::Int(_))
             && let Some(Declared::Known(func)) = self.own_method(ty, Symbol::intern(name))
         {
             return Some(self.signatures[func.0].params.len());
@@ -628,7 +628,7 @@ impl Checker<'_> {
             TypeKind::String => (string::METHODS.iter())
                 .find(|(method, _)| *method == name)
                 .map(|&(_, params)| params),
-            TypeKind::Float(FloatType::F64) => number::method(ty, name).map(|(_, params)| params),
+            TypeKind::Float(_) => number::method(ty, name).map(|(_, params)| params),
             _ => None,
         }
     }

@@ -405,7 +405,7 @@ pub(crate) fn suggested_conversion(
     Some((conversion_name(target)?, Some(first.to.int_type()?.name())))
 }
 
-/// Returns a lossless widening conversion from `got` to `want`.
+/// Returns an exact conversion from `got` to `want`.
 ///
 /// Excludes optional targets and `i64` to `f64`.
 #[cfg_attr(
@@ -633,81 +633,76 @@ mod tests {
         assert_eq!(active_by_name("i32"), None, "i32 inactive in Part 1");
         assert_eq!(active_by_name("f32"), None, "f32 inactive in Part 1");
 
-        assert_eq!(
-            suggested_conversion(Type::I64, Type::U8),
-            Some(("i64", None)),
-            "u8 -> i64"
-        );
-        assert_eq!(
-            suggested_conversion(Type::I64, Type::CHAR),
-            Some(("i64", None)),
-            "char -> i64"
-        );
-        assert_eq!(
-            suggested_conversion(Type::F64, Type::I64),
-            Some(("f64", None)),
-            "i64 -> f64"
-        );
-        assert_eq!(
-            suggested_conversion(Type::F64, Type::U8),
-            Some(("f64", Some("i64"))),
-            "u8 -> f64 via i64"
-        );
-        assert_eq!(
-            suggested_conversion(Type::F64, Type::CHAR),
-            Some(("f64", Some("i64"))),
-            "char -> f64 via i64"
-        );
-        assert_eq!(
-            suggested_conversion(Type::optional(Type::U8), Type::I64),
-            Some(("u8", None)),
-            "i64 -> u8?"
-        );
-        assert_eq!(
-            suggested_conversion(Type::U8, Type::I64),
-            None,
-            "i64 -> u8 requires optional"
-        );
-        assert_eq!(
-            suggested_conversion(Type::optional(Type::CHAR), Type::I64),
-            Some(("char", None)),
-            "i64 -> char?"
-        );
-        assert_eq!(
-            suggested_conversion(Type::optional(Type::U8), Type::CHAR),
-            Some(("u8", Some("i64"))),
-            "char -> u8? via i64"
-        );
-        assert_eq!(
-            suggested_conversion(Type::optional(Type::CHAR), Type::U8),
-            Some(("char", Some("i64"))),
-            "u8 -> char? via i64"
-        );
-        assert_eq!(
-            suggested_conversion(Type::optional(Type::I64), Type::F64),
-            None,
-            "f64 -> i64? is not suggested"
-        );
-
-        assert_eq!(
-            widening_conversion(Type::I64, Type::U8),
-            Some(("i64", None)),
-            "u8 widens to i64"
-        );
-        assert_eq!(
-            widening_conversion(Type::F64, Type::U8),
-            Some(("f64", Some("i64"))),
-            "u8 widens to f64 via i64"
-        );
-        assert_eq!(
-            widening_conversion(Type::F64, Type::I64),
-            None,
-            "i64 does not widen to f64"
-        );
-        assert_eq!(
-            widening_conversion(Type::optional(Type::U8), Type::I64),
-            None,
-            "optional target is not widening"
-        );
+        let opt = Type::optional;
+        for (want, got, want_fix, label) in [
+            (Type::I64, Type::U8, Some(("i64", None)), "u8 -> i64"),
+            (Type::I64, Type::CHAR, Some(("i64", None)), "char -> i64"),
+            (Type::F64, Type::I64, Some(("f64", None)), "i64 -> f64"),
+            (
+                Type::F64,
+                Type::U8,
+                Some(("f64", Some("i64"))),
+                "u8 -> f64 via i64",
+            ),
+            (
+                Type::F64,
+                Type::CHAR,
+                Some(("f64", Some("i64"))),
+                "char -> f64 via i64",
+            ),
+            (opt(Type::U8), Type::I64, Some(("u8", None)), "i64 -> u8?"),
+            (Type::U8, Type::I64, None, "i64 -> u8 requires optional"),
+            (
+                opt(Type::CHAR),
+                Type::I64,
+                Some(("char", None)),
+                "i64 -> char?",
+            ),
+            (
+                opt(Type::U8),
+                Type::CHAR,
+                Some(("u8", Some("i64"))),
+                "char -> u8? via i64",
+            ),
+            (
+                opt(Type::CHAR),
+                Type::U8,
+                Some(("char", Some("i64"))),
+                "u8 -> char? via i64",
+            ),
+            (
+                opt(Type::I64),
+                Type::F64,
+                None,
+                "f64 -> i64? is not suggested",
+            ),
+            (opt(Type::U8), Type::U8, None, "u8 -> u8? is not suggested"),
+            (
+                opt(Type::CHAR),
+                Type::CHAR,
+                None,
+                "char -> char? is not suggested",
+            ),
+            (Type::U8, Type::CHAR, None, "char -> u8 requires optional"),
+            (Type::CHAR, Type::U8, None, "u8 -> char requires optional"),
+            (Type::U8, Type::BOOL, None, "bool -> u8 is not suggested"),
+            (Type::BOOL, Type::U8, None, "u8 -> bool is not suggested"),
+        ] {
+            assert_eq!(suggested_conversion(want, got), want_fix, "{label}");
+        }
+        for (want, got, want_fix, label) in [
+            (Type::I64, Type::U8, Some(("i64", None)), "u8 to i64"),
+            (
+                Type::F64,
+                Type::U8,
+                Some(("f64", Some("i64"))),
+                "u8 to f64 via i64",
+            ),
+            (Type::F64, Type::I64, None, "i64 to f64 is excluded"),
+            (Type::U8, Type::CHAR, None, "char to u8 is not exact"),
+            (opt(Type::U8), Type::I64, None, "optional target excluded"),
+        ] {
+            assert_eq!(widening_conversion(want, got), want_fix, "{label}");
+        }
     }
 }

@@ -10132,7 +10132,7 @@ impl<'f> Lets<'f> {
     /// Whether `e` has no effect and cannot panic; and, unless `reads`, reads no field and no
     /// mutable local either.
     fn pure(&self, e: &tir::Expr, reads: bool) -> bool {
-        let int = matches!(e.ty.kind(), TypeKind::Int(IntType::I64 | IntType::U8));
+        let int = matches!(e.ty.kind(), TypeKind::Int(_));
         let all = |parts: &[tir::Expr]| parts.iter().all(|part| self.pure(part, reads));
         match &e.kind {
             tir::ExprKind::Int(_)
@@ -10545,7 +10545,7 @@ fn known_answers_should_be_integer() {
             let types = f.locals.iter().map(|local| local.ty).chain([f.ret]);
             for ty in types {
                 assert!(
-                    matches!(ty.kind(), TypeKind::Int(IntType::I64 | IntType::U8)),
+                    matches!(ty.kind(), TypeKind::Int(_)),
                     "`{}` holds a {ty:?}",
                     f.name
                 );
