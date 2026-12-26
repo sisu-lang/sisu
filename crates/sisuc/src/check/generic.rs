@@ -4752,6 +4752,8 @@ impl Checker<'_> {
         let (ret, members) = (entry.ret, entry.members.clone());
         let mut outcome = Ok(());
         let mut args = ArgumentsAt::of(e);
+        // Arguments of an open call require values, even inside a dropped join.
+        let outer_dropped = std::mem::replace(&mut self.body.dropped_join, false);
         for (at, param, exact_only) in members {
             if exact_only {
                 continue;
@@ -4767,6 +4769,7 @@ impl Checker<'_> {
                 outcome = outcome.and(done);
             }
         }
+        self.body.dropped_join = outer_dropped;
         let ty = if ret.has_assoc() {
             self.subst_open(ret, &with)
                 .unwrap_or_else(|| ret.subst(&with))

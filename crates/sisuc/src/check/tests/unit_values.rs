@@ -2816,6 +2816,88 @@ fn main() {
 }
 
 #[test]
+fn valueless_and_unlifted_should_check_array_literal_and_fill_elements() {
+    // GIVEN synthetic `ArrayLit` and `ArrayFill` nodes holding either a valueless no-`else` `if`
+    //   (`then` type `i64`) or a `unit`-branch no-`else` `if` (`then` type `unit`)
+    let empty = "fn main() {}";
+    let program = parse_ok(empty);
+    let checker = Checker::new(&program, empty, "");
+    let span = Span::new(0, 1);
+    let make_no_else = |then_expr: tir::Expr, then_ty: Type| {
+        tir::Expr::new(
+            tir::ExprKind::If {
+                cond: Box::new(tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span)),
+                then_block: tir::Block {
+                    stmts: Vec::new(),
+                    value: Some(Box::new(then_expr)),
+                    ty: then_ty,
+                },
+                else_block: None,
+            },
+            Type::UNIT,
+            span,
+        )
+    };
+    let valueless_if = || {
+        make_no_else(
+            tir::Expr::new(tir::ExprKind::Int(1), Type::I64, span),
+            Type::I64,
+        )
+    };
+    let unit_if = || {
+        make_no_else(
+            tir::Expr::new(tir::ExprKind::Unit, Type::UNIT, span),
+            Type::UNIT,
+        )
+    };
+    let len = || Box::new(tir::Expr::new(tir::ExprKind::Int(2), Type::I64, span));
+    let array_ty = Type::array(Type::UNIT);
+
+    let bad_lit = tir::Expr::new(
+        tir::ExprKind::ArrayLit(vec![valueless_if()]),
+        array_ty,
+        span,
+    );
+    let bad_fill = tir::Expr::new(
+        tir::ExprKind::ArrayFill {
+            value: Box::new(valueless_if()),
+            len: len(),
+        },
+        array_ty,
+        span,
+    );
+    let ok_lit = tir::Expr::new(tir::ExprKind::ArrayLit(vec![unit_if()]), array_ty, span);
+    let ok_fill = tir::Expr::new(
+        tir::ExprKind::ArrayFill {
+            value: Box::new(unit_if()),
+            len: len(),
+        },
+        array_ty,
+        span,
+    );
+
+    // WHEN `valueless` and `unlifted` inspect each array node
+    // THEN both reject the valueless `if` element, and `unlifted` accepts the `unit`-branch `if`
+    //   because array elements switch from `Lifted` to `Valued`
+    for (row, expr) in [("ArrayLit", &bad_lit), ("ArrayFill", &bad_fill)] {
+        assert_eq!(
+            checker.valueless(expr),
+            Some((span, false)),
+            "{row} valueless"
+        );
+        assert_eq!(
+            checker.unlifted(expr),
+            Some((span, false)),
+            "{row} unlifted"
+        );
+    }
+    for (row, expr) in [("ArrayLit", &ok_lit), ("ArrayFill", &ok_fill)] {
+        assert_eq!(checker.valueless(expr), None, "{row} valueless");
+        assert_eq!(checker.unlifted(expr), None, "{row} unlifted");
+    }
+}
+
+#[test]
 fn own_join_should_descend_into_blocks_and_wrapped_args() {
     // GIVEN block and `Option.Some` expressions wrapping an `if`/`else`
     let src = "\
@@ -2994,6 +3076,527 @@ fn settled_loop_break_controls_should_keep_existing_behavior() {
         ),
     ];
     some_dbg_rows(&rows);
+}
+
+/// Shared declarations for the settled `Member`-mode `dbg`, array, open-call, and dropped-join
+/// tables. `stmt` starts on line 15, column 5.
+fn with_settled_member_context(stmt: &str) -> String {
+    format!(
+        "enum ValuedEnum {{\n    A(i64)\n    B\n}}\nfn g() {{}}\nfn id<T>(x: T) -> T {{ x }}\nfn main() {{\n    let a = true\n    let b = true\n    let c = true\n    let d = true\n    let oi: i64? = Some(1)\n    let o: unit? = None\n    let e = ValuedEnum.A(1)\n    {stmt}\n}}\nstruct BoxT<T> {{\n    _v: T\n}}\nenum WrapT<T> {{\n    One(T)\n}}\nclass Cell<T> {{\n    _v: T\n}}\nfn make<T>(x: T) -> BoxT<T> {{ BoxT(_v: x) }}"
+    )
+}
+
+/// Runs `codes_row` for every row and reports all failing rows together.
+fn run_settled_codes_rows(rows: &[(&str, &str, &[Wanted])]) {
+    with_prelude();
+    let mut red = Vec::new();
+    for &(row, stmt, expected) in rows {
+        let src = with_settled_member_context(stmt);
+        if let Err(err) = std::panic::catch_unwind(|| codes_row(row, &src, expected)) {
+            let msg = (err.downcast_ref::<String>().map(String::as_str))
+                .or_else(|| err.downcast_ref::<&str>().copied())
+                .unwrap_or("row failed");
+            red.push(msg.to_string());
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every failing settled Member-mode dbg, array, and coalesce shape"
+)]
+fn settled_member_dbg_and_arrays_should_reject_valueless_if() {
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "dbg array inner dbg open if",
+            "dbg([dbg(if c { if d { 1 } } else { g() })])",
+            &[(Code::NoValue, (15, 21))],
+        ),
+        (
+            "dbg array inner dbg open if beside unit",
+            "dbg([dbg(if c { if d { 1 } } else { g() }), g()])",
+            &[(Code::NoValue, (15, 21))],
+        ),
+        (
+            "dbg array unit beside inner dbg open if",
+            "dbg([g(), dbg(if c { if d { 1 } } else { g() })])",
+            &[(Code::NoValue, (15, 26))],
+        ),
+        (
+            "dbg nested array inner dbg open if",
+            "dbg([dbg([if c { if d { 1 } } else { g() }]), [g()]])",
+            &[(Code::NoValue, (15, 22))],
+        ),
+        (
+            "dbg nested array unit beside inner dbg open if",
+            "dbg([[g()], dbg([if c { if d { 1 } } else { g() }])])",
+            &[(Code::NoValue, (15, 29))],
+        ),
+        (
+            "dbg nested array fill inner dbg open if",
+            "dbg([dbg([if c { if d { 1 } } else { g() }; 2]), [g(); 2]])",
+            &[(Code::NoValue, (15, 22))],
+        ),
+        (
+            "dbg nested array fill unit beside inner dbg open if",
+            "dbg([[g(); 2], dbg([if c { if d { 1 } } else { g() }; 2])])",
+            &[(Code::NoValue, (15, 32))],
+        ),
+        (
+            "dbg array double inner dbg open if",
+            "dbg([dbg(dbg(if c { if d { 1 } } else { g() }))])",
+            &[(Code::NoValue, (15, 25))],
+        ),
+        (
+            "double outer dbg array inner dbg open if",
+            "dbg(dbg([dbg(if c { if d { 1 } } else { g() })]))",
+            &[(Code::NoValue, (15, 25))],
+        ),
+        (
+            "dbg array inner dbg nested no-else if wrapping open if",
+            "dbg([dbg(if a { if b { if c { if d { 1 } } else { g() } } } else { g() })])",
+            &[(Code::NoValue, (15, 35))],
+        ),
+        (
+            "dbg if then inner dbg open if",
+            "dbg(if c { dbg(if c { if d { 1 } } else { g() }) } else { g() })",
+            &[(Code::NoValue, (15, 27))],
+        ),
+        (
+            "dbg if else inner dbg open if",
+            "dbg(if c { g() } else { dbg(if c { if d { 1 } } else { g() }) })",
+            &[(Code::NoValue, (15, 40))],
+        ),
+        (
+            "dbg match first arm inner dbg open if",
+            "dbg(match c { true => dbg(if c { if d { 1 } } else { g() }); false => g() })",
+            &[(Code::NoValue, (15, 38))],
+        ),
+        (
+            "dbg match second arm inner dbg open if",
+            "dbg(match c { true => g(); false => dbg(if c { if d { 1 } } else { g() }) })",
+            &[(Code::NoValue, (15, 52))],
+        ),
+        (
+            "dbg array inner dbg open if with if let Some",
+            "dbg([dbg(if c { if let Some(n) = oi { n } } else { g() })])",
+            &[(Code::NoValue, (15, 21))],
+        ),
+        (
+            "dbg array inner dbg open if with if let enum",
+            "dbg([dbg(if c { if let ValuedEnum.A(n) = e { n } } else { g() })])",
+            &[(Code::NoValue, (15, 21))],
+        ),
+        (
+            "dbg array inner dbg match with valueless if",
+            "dbg([dbg(match c { true => if d { 1 }; false => g() })])",
+            &[(Code::NoValue, (15, 32))],
+        ),
+        (
+            "dbg array inner dbg block-wrapped valueless if",
+            "dbg([dbg(if c { ({ if d { 1 } }) } else { g() })])",
+            &[(Code::NoValue, (15, 24))],
+        ),
+        (
+            "bare array single open if",
+            "[if c { if d { 1 } } else { g() }]",
+            &[(Code::NoValue, (15, 13))],
+        ),
+        (
+            "bare array open if beside unit",
+            "[if c { if d { 1 } } else { g() }, g()]",
+            &[(Code::NoValue, (15, 13))],
+        ),
+        (
+            "bare array unit beside open if",
+            "[g(), if c { if d { 1 } } else { g() }]",
+            &[(Code::NoValue, (15, 18))],
+        ),
+        (
+            "bare if then inner dbg open if",
+            "if c { dbg(if c { if d { 1 } } else { g() }) } else { g() }",
+            &[(Code::NoValue, (15, 23))],
+        ),
+        (
+            "bare if else inner dbg open if",
+            "if c { g() } else { dbg(if c { if d { 1 } } else { g() }) }",
+            &[(Code::NoValue, (15, 36))],
+        ),
+        (
+            "bare match first arm inner dbg open if",
+            "match c { true => dbg(if c { if d { 1 } } else { g() }); false => g() }",
+            &[(Code::NoValue, (15, 34))],
+        ),
+        (
+            "bare match second arm inner dbg open if",
+            "match c { true => g(); false => dbg(if c { if d { 1 } } else { g() }) }",
+            &[(Code::NoValue, (15, 48))],
+        ),
+        (
+            "bare loop first break inner dbg open if",
+            "loop { if c { break dbg(if c { if d { 1 } } else { g() }) } else { break g() } }",
+            &[(Code::NoValue, (15, 36))],
+        ),
+        (
+            "bare loop second break inner dbg open if",
+            "loop { if c { break g() } else { break dbg(if c { if d { 1 } } else { g() }) } }",
+            &[(Code::NoValue, (15, 55))],
+        ),
+        (
+            "bare loop dbg break beside bare break",
+            "loop { if c { break dbg(if c { if d { 1 } } else { g() }) } else { break } }",
+            &[(Code::NoValue, (15, 36))],
+        ),
+        (
+            "bare loop bare break beside dbg break",
+            "loop { if c { break } else { break dbg(if c { if d { 1 } } else { g() }) } }",
+            &[(Code::NoValue, (15, 51))],
+        ),
+        (
+            "bare loop breaking array of open if",
+            "loop { if c { break [if c { if d { 1 } } else { g() }] } else { break [g()] } }",
+            &[(Code::UnusedValue, (15, 5)), (Code::NoValue, (15, 33))],
+        ),
+        (
+            "bare if array of open if",
+            "if c { [if c { if d { 1 } } else { g() }] } else { [g()] }",
+            &[(Code::NoValue, (15, 20))],
+        ),
+        (
+            "bare if reversed array of open if",
+            "if c { [g()] } else { [if c { if d { 1 } } else { g() }] }",
+            &[(Code::NoValue, (15, 35))],
+        ),
+        (
+            "bare if array fill of open if",
+            "if c { [if c { if d { 1 } } else { g() }; 2] } else { [g(); 2] }",
+            &[(Code::NoValue, (15, 20))],
+        ),
+        (
+            "bare if reversed array fill of open if",
+            "if c { [g(); 2] } else { [if c { if d { 1 } } else { g() }; 2] }",
+            &[(Code::NoValue, (15, 38))],
+        ),
+        (
+            "bare if Some array of open if",
+            "if c { Some([if c { if d { 1 } } else { g() }]) } else { None }",
+            &[(Code::NoValue, (15, 25))],
+        ),
+        (
+            "bare if reversed Some array of open if",
+            "if c { None } else { Some([if c { if d { 1 } } else { g() }]) }",
+            &[(Code::NoValue, (15, 39))],
+        ),
+        (
+            "dropped if lifting array of open if beside None",
+            "if c { [if c { if d { 1 } } else { g() }] } else { None }",
+            &[(Code::NoValue, (15, 20))],
+        ),
+        (
+            "dropped if lifting array fill of open if beside None",
+            "if c { [if c { if d { 1 } } else { g() }; 2] } else { None }",
+            &[(Code::NoValue, (15, 20))],
+        ),
+        (
+            "dropped if lifting dbg array of open if beside None",
+            "if c { dbg([if c { if d { 1 } } else { g() }]) } else { None }",
+            &[(Code::NoValue, (15, 24))],
+        ),
+        (
+            "coalesce rhs dbg open if",
+            "o ?? dbg(if c { if d { 1 } } else { g() })",
+            &[(Code::NoValue, (15, 21))],
+        ),
+        (
+            "dbg coalesce rhs dbg open if",
+            "dbg(o ?? dbg(if c { if d { 1 } } else { g() }))",
+            &[(Code::NoValue, (15, 25))],
+        ),
+        (
+            "coalesce rhs bare open if",
+            "o ?? (if c { if d { 1 } } else { g() })",
+            &[(Code::NoValue, (15, 18))],
+        ),
+        (
+            "dropped if wrapping coalesce bare open if",
+            "if c { o ?? (if c { if d { 1 } } else { g() }) } else { g() }",
+            &[(Code::NoValue, (15, 25))],
+        ),
+        (
+            "dropped if wrapping coalesce dbg open if",
+            "if c { o ?? dbg(if c { if d { 1 } } else { g() }) } else { g() }",
+            &[(Code::NoValue, (15, 28))],
+        ),
+        (
+            "coalesce lhs Some array of open if",
+            "(if c { Some([if c { if d { 1 } } else { g() }]) } else { None }) ?? [g()]",
+            &[(Code::NoValue, (15, 26))],
+        ),
+        (
+            "dbg coalesce lhs Some array of open if",
+            "dbg((if c { Some([if c { if d { 1 } } else { g() }]) } else { None }) ?? [g()])",
+            &[(Code::NoValue, (15, 30))],
+        ),
+        (
+            "dbg array inner dbg block-wrapped if let Some",
+            "dbg([dbg(if c { ({ if let Some(n) = oi { n } }) } else { g() })])",
+            &[(Code::NoValue, (15, 24))],
+        ),
+        (
+            "dbg array inner dbg block-wrapped if let enum",
+            "dbg([dbg(if c { ({ if let ValuedEnum.A(n) = e { n } }) } else { g() })])",
+            &[(Code::NoValue, (15, 24))],
+        ),
+        (
+            "dropped if wrapping no-else if wrapping array of open if",
+            "if c { if d { [if c { if d { 1 } } else { g() }] } } else { g() }",
+            &[(Code::NoValue, (15, 27))],
+        ),
+        (
+            "dropped if wrapping generic id Some array of open if",
+            "if c { id(Some([if c { if d { 1 } } else { g() }])) } else { None }",
+            &[(Code::NoValue, (15, 28))],
+        ),
+    ];
+    run_settled_codes_rows(rows);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every failing dropped-join lift through dbg, array, and Some"
+)]
+fn dropped_join_dbg_and_arrays_should_reject_lifted_no_else_if() {
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "dropped if array lift no-else unit if",
+            "if c { [if c { g() }, None] } else { [None] }",
+            &[(Code::NoValue, (15, 13))],
+        ),
+        (
+            "dropped if reversed array lift no-else unit if",
+            "if c { [None] } else { [if c { g() }, None] }",
+            &[(Code::NoValue, (15, 29))],
+        ),
+        (
+            "dropped if array lift None before no-else unit if",
+            "if c { [None, if c { g() }] } else { [None] }",
+            &[(Code::NoValue, (15, 19))],
+        ),
+        (
+            "dropped if dbg array lift no-else unit if",
+            "if c { dbg([if c { g() }, None]) } else { [None] }",
+            &[(Code::NoValue, (15, 17))],
+        ),
+        (
+            "dropped if array lift dbg no-else unit if",
+            "if c { [dbg(if c { g() }), None] } else { [None] }",
+            &[(Code::NoValue, (15, 17))],
+        ),
+        (
+            "dropped if array lift None before dbg no-else unit if",
+            "if c { [None, dbg(if c { g() })] } else { [None] }",
+            &[(Code::NoValue, (15, 23))],
+        ),
+        (
+            "dropped if dbg lift no-else unit if",
+            "if c { dbg(if c { g() }) } else { None }",
+            &[(Code::NoValue, (15, 16))],
+        ),
+        (
+            "dropped if reversed dbg lift no-else unit if",
+            "if c { None } else { dbg(if c { g() }) }",
+            &[(Code::NoValue, (15, 30))],
+        ),
+        (
+            "dropped if single-element array lift against None array",
+            "if c { [if c { g() }] } else { [None] }",
+            &[(Code::NoValue, (15, 13))],
+        ),
+        (
+            "dropped if reversed single-element array lift against None array",
+            "if c { [None] } else { [if c { g() }] }",
+            &[(Code::NoValue, (15, 29))],
+        ),
+        (
+            "dropped if array fill lift against None fill",
+            "if c { [if c { g() }; 2] } else { [None; 2] }",
+            &[(Code::NoValue, (15, 13))],
+        ),
+        (
+            "dropped if dbg array fill lift against None fill",
+            "if c { [dbg(if c { g() }); 2] } else { [None; 2] }",
+            &[(Code::NoValue, (15, 17))],
+        ),
+        (
+            "dropped match array lift no-else unit if",
+            "match c { true => [if c { g() }, None]; false => [None] }",
+            &[(Code::NoValue, (15, 24))],
+        ),
+        (
+            "dropped match dbg lift no-else unit if",
+            "match c { true => dbg(if c { g() }); false => None }",
+            &[(Code::NoValue, (15, 27))],
+        ),
+        (
+            "dropped loop array lift no-else unit if",
+            "loop { if c { break [if c { g() }, None] } else { break [None] } }",
+            &[(Code::UnusedValue, (15, 5)), (Code::NoValue, (15, 26))],
+        ),
+        (
+            "dropped loop dbg lift no-else unit if",
+            "loop { if c { break dbg(if c { g() }) } else { break None } }",
+            &[(Code::NoValue, (15, 29))],
+        ),
+        (
+            "dropped if Some array lift no-else unit if",
+            "if c { Some([if c { g() }, None]) } else { None }",
+            &[(Code::NoValue, (15, 18))],
+        ),
+        (
+            "dropped if Some lifted no-else unit if beside None",
+            "if c { Some(if c { if c { g() } } else { None }) } else { None }",
+            &[(Code::NoValue, (15, 24))],
+        ),
+        (
+            "dropped if Some lifted valueless if beside None",
+            "if c { Some(if c { if d { 1 } } else { None }) } else { None }",
+            &[(Code::NoValue, (15, 24))],
+        ),
+        (
+            "dropped if Some dbg lifted valueless if beside None",
+            "if c { Some(dbg(if c { if d { 1 } } else { None })) } else { None }",
+            &[(Code::NoValue, (15, 28))],
+        ),
+        (
+            "dropped if generic id array lift against None array",
+            "if c { id([if c { g() }]) } else { [None] }",
+            &[(Code::NoValue, (15, 16))],
+        ),
+    ];
+    run_settled_codes_rows(rows);
+}
+
+#[test]
+fn dropped_join_open_calls_should_reject_lifted_no_else_if() {
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "dropped if generic struct lift no-else unit if",
+            "if c { BoxT(_v: if c { g() }) } else { BoxT(_v: None) }",
+            &[(Code::NoValue, (15, 21))],
+        ),
+        (
+            "dropped if reversed generic struct lift no-else unit if",
+            "if c { BoxT(_v: None) } else { BoxT(_v: if c { g() }) }",
+            &[(Code::NoValue, (15, 45))],
+        ),
+        (
+            "dropped if generic enum variant lift no-else unit if",
+            "if c { WrapT.One(if c { g() }) } else { WrapT.One(None) }",
+            &[(Code::NoValue, (15, 22))],
+        ),
+        (
+            "dropped if generic class lift no-else unit if",
+            "if c { Cell(_v: if c { g() }) } else { Cell(_v: None) }",
+            &[(Code::NoValue, (15, 21))],
+        ),
+        (
+            "dropped if generic call lift no-else unit if",
+            "if c { make(if c { g() }) } else { make(None) }",
+            &[(Code::NoValue, (15, 17))],
+        ),
+    ];
+    run_settled_codes_rows(rows);
+}
+
+#[test]
+fn valid_no_else_unit_if_and_dropped_joins_should_stay_accepted() {
+    with_prelude();
+    let clean_rows = [
+        (
+            "dbg array inner dbg no-else unit if, unchanged",
+            "dbg([dbg(if c { g() })])",
+        ),
+        (
+            "bare dropped if lifting no-else unit if beside None, unchanged",
+            "if c { if c { g() } } else { None }",
+        ),
+        (
+            "dropped loop with bare break beside no-else unit if, unchanged",
+            "loop { if c { break if c { g() } } else { break } }",
+        ),
+        (
+            "dropped loop with bare break beside open valueless if, unchanged",
+            "loop { if c { break if c { if d { 1 } } else { g() } } else { break } }",
+        ),
+        (
+            "dropped if wrapping loop with bare break beside open valueless if, unchanged",
+            "if c { loop { if c { break if c { if d { 1 } } else { g() } } else { break } } } else { g() }",
+        ),
+        (
+            "dbg array inner dbg block without value, unchanged",
+            "dbg([dbg(if c { ({ let _z = 1 }) } else { g() })])",
+        ),
+    ];
+    for (row, stmt) in clean_rows {
+        clean_row(row, &with_settled_member_context(stmt));
+    }
+
+    let warning_rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "bare dropped if with valueless branch, unchanged",
+            "if c { if d { 1 } } else { g() }",
+            &[(Code::UnusedValue, (15, 19))],
+        ),
+        (
+            "bare dropped if with Some array of no-else unit if, unchanged",
+            "if c { Some([if c { g() }]) } else { None }",
+            &[(Code::UnusedValue, (15, 12)), (Code::UnusedValue, (15, 42))],
+        ),
+        (
+            "dropped if lifting array of no-else unit if beside None, unchanged",
+            "if c { [if c { g() }] } else { None }",
+            &[(Code::UnusedValue, (15, 12)), (Code::UnusedValue, (15, 36))],
+        ),
+        (
+            "dropped if lifting array fill of no-else unit if beside None, unchanged",
+            "if c { [if c { g() }; 2] } else { None }",
+            &[(Code::UnusedValue, (15, 12)), (Code::UnusedValue, (15, 39))],
+        ),
+        (
+            "dropped if lifting dbg array of no-else unit if beside None, unchanged",
+            "if c { dbg([if c { g() }]) } else { None }",
+            &[(Code::UnusedValue, (15, 41))],
+        ),
+        (
+            "dbg array inner dbg never block before valueless if, unchanged",
+            "dbg([dbg(if c { ({ return; if d { 1 } }) } else { g() })])",
+            &[(Code::UnreachableCode, (15, 32))],
+        ),
+        (
+            "bare dropped if with if let Some branch, unchanged",
+            "if c { if let Some(n) = oi { n } } else { g() }",
+            &[(Code::UnusedValue, (15, 34))],
+        ),
+        (
+            "bare dropped if with if let enum branch, unchanged",
+            "if c { if let ValuedEnum.A(n) = e { n } } else { g() }",
+            &[(Code::UnusedValue, (15, 41))],
+        ),
+        (
+            "dropped if generic struct of no-else unit if beside unit, unchanged",
+            "if c { BoxT(_v: if c { g() }) } else { BoxT(_v: g()) }",
+            &[(Code::UnusedValue, (15, 12)), (Code::UnusedValue, (15, 44))],
+        ),
+    ];
+    run_settled_codes_rows(warning_rows);
 }
 
 /// Shared declarations for generic `unit`-return inference tests.
