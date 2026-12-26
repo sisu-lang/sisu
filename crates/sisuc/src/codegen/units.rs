@@ -131,8 +131,9 @@ pub(crate) fn groups(sizes: &[usize], callees: &[Vec<usize>], cap: usize) -> Vec
 pub(crate) enum Placement {
     /// The unit defines the function.
     Own,
-    /// The unit defines an `available_externally` copy of the function, so that LLVM can inline
-    /// it. Another unit defines the function.
+    /// The unit defines a copy so that LLVM can inline it: `internal` for an `@inline` function,
+    /// or `available_externally` for a small non-`@inline` function. Another unit defines the
+    /// function.
     Copy,
     /// The unit declares the function; another unit defines it.
     Other,

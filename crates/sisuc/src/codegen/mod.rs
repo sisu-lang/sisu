@@ -302,8 +302,9 @@ impl Analyses {
 /// function is internal and the module is the whole program. In a split build, a function that
 /// another unit refers to (see `units::exported`) has external linkage and hidden visibility. The
 /// units link by name. Every other function is internal. A unit defines the functions that it
-/// owns. It defines an `available_externally` copy of each `@inline` function, and above `O0` each
-/// small function, of another unit that it calls (see `units::copies`). It declares the other
+/// owns. For a callee in another unit, it defines an `internal` copy of each `@inline` function.
+/// Above `O0`, it also defines an `available_externally` copy of each small non-`@inline` callee
+/// (see `units::copies`). It declares the other
 /// functions. Unit 0 holds the C
 /// `main` and the drop-depth state (`sisu_rc.depth`, `sisu_rc.deferred`), which the other units
 /// declare. A unit makes the release helpers and the `any` tables that its functions use, and no
@@ -891,7 +892,10 @@ impl<'ctx> Codegen<'ctx, '_> {
                 .add_function(&format!("sisu.{}", f.name), fn_type, Some(linkage));
         // A hidden declaration is a symbol that the object file lists as undefined, even when
         // nothing uses it, so only an exported function gets one: its owner defines it.
-        if self.unit.is_split() && ((placement == Placement::Copy && !internal_copy) || exported) {
+        if self.unit.is_split()
+            && linkage != Linkage::Internal
+            && (placement == Placement::Copy || exported)
+        {
             function
                 .as_global_value()
                 .set_visibility(GlobalVisibility::Hidden);
