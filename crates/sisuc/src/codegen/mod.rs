@@ -1014,7 +1014,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 let value = if boxed {
                     self.take_boxed(address, ty)
                 } else {
-                    self.load_place(ty, address, "load", tag)
+                    self.load_live_place(ty, address, "load", tag)
                 };
                 self.store(self.slot(*dest).0, value);
             }
@@ -1431,7 +1431,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 let value = if boxed {
                     self.boxed_value(address, ty)
                 } else {
-                    self.load_place(ty, address, "load", None)
+                    self.load_live_place(ty, address, "load", None)
                 };
                 (value, ty)
             }
@@ -1445,7 +1445,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             // A field or an element has a TBAA tag, and the value in a box has none.
             Some((Projection::Field { .. } | Projection::Index { .. } | Projection::Box, _)) => {
                 let (address, ty, tag) = self.address(local, projections, checked);
-                (self.load_place(ty, address, "load", tag), ty)
+                (self.load_live_place(ty, address, "load", tag), ty)
             }
         }
     }
@@ -1720,16 +1720,14 @@ impl<'ctx> Codegen<'ctx, '_> {
         lhs: BasicValueEnum<'ctx>,
         rhs: BasicValueEnum<'ctx>,
     ) -> IntValue<'ctx> {
-        match ty {
-            Type::I64 | Type::U8 | Type::BOOL | Type::CHAR if negated => {
-                self.int_compare(IntPredicate::NE, lhs.into_int_value(), rhs.into_int_value())
-            }
-            _ if negated => {
-                let equal = self.equal(ty, lhs, rhs);
-                self.builder.build_not(equal, "not").expect(POSITIONED)
-            }
-            _ => self.equal(ty, lhs, rhs),
+        if negated && is_bitwise_eq_scalar(ty) {
+            return self.int_compare(IntPredicate::NE, lhs.into_int_value(), rhs.into_int_value());
         }
+        if negated {
+            let equal = self.equal(ty, lhs, rhs);
+            return self.builder.build_not(equal, "not").expect(POSITIONED);
+        }
+        self.equal(ty, lhs, rhs)
     }
 
     /// An `alloca` at the start of the function's entry block, wherever the variable sits:
@@ -2245,6 +2243,12 @@ fn mark_sanitize_address(module: &Module<'_>) {
             function.add_attribute(AttributeLoc::Function, attribute);
         }
     }
+}
+
+/// Whether `ty` is a flat scalar whose `==` is exact bitwise equality (no `NaN` or `-0.0`
+/// special cases).
+pub(super) fn is_bitwise_eq_scalar(ty: Type) -> bool {
+    matches!(ty, Type::I64 | Type::U8 | Type::BOOL | Type::CHAR)
 }
 
 /// Compiles `module`, which `optimize` ran, to object code for `machine`, in memory.
