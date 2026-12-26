@@ -533,8 +533,8 @@ pub(crate) enum DiagnosticKind {
         form: NotMutForm,
     },
     /// A `mut` at `at` before an expression that is no argument. `binding` is whether the
-    /// expression is the value of a `let` that has no `mut`. `fix_end` is the end of the spaces
-    /// and tabs after the keyword, for the fix that removes them with it.
+    /// expression is the value of a `let` that has no `mut`. `fix_end` ends consecutive same-line
+    /// `mut` keywords separated only by spaces and tabs, plus trailing spaces and tabs.
     MutNotArgument {
         at: Span,
         binding: bool,
