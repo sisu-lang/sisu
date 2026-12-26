@@ -1062,8 +1062,8 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `span` is the whole value of a `let` without a type that binds a name. There an
-    /// open value keeps its variables open for later uses of the local.
+    /// Whether `span` is the whole value of an untyped named `let` or a `unit`-function `return`.
+    /// There an open value keeps its variables open for later uses or `unit` unification.
     pub(super) fn open_let_value(&self, span: Span) -> bool {
         self.table_state.open_let_span == Some(span)
     }

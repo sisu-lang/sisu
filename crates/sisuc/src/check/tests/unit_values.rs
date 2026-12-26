@@ -3538,8 +3538,13 @@ fn id_show<T: Show>(x: T) -> T { x }
             &[(Code::NotConform, "1")],
         ),
         (
-            "return block with settled generic array before make_box, unchanged",
+            "return block with open local Int array before make_box, unchanged",
             "fn f() -> unit { return { let _a = [make(), 1]; make_box() } }",
+            &[(Code::CannotInfer, "make_box")],
+        ),
+        (
+            "return block with settled string array before make_box, unchanged",
+            "fn f() -> unit { return { let _a = [make(), \"x\"]; make_box() } }",
             &[(Code::CannotInfer, "make_box")],
         ),
         (

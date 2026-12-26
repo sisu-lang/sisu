@@ -1167,14 +1167,10 @@ impl Checker<'_> {
                         Some(Box::new(expr))
                     }
                     Ok(expr) => {
-                        let orig = expr.ty;
                         let expr = match self.close_open(Ok(expr), Expectation::None) {
                             Ok(expr) => expr,
                             Err(failed) => return Err(never(failed.reported())),
                         };
-                        if orig != expr.ty {
-                            let _ = self.unify(orig, expr.ty);
-                        }
                         let function = self.no_return(expr.ty);
                         let reported = self.error(DiagnosticKind::UnexpectedReturnValue {
                             at: value.span,
