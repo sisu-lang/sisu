@@ -1071,19 +1071,7 @@ mod tests {
         }
         let full = module.print_to_string().to_string();
         for name in ["sisu_alloc_small", "sisu_alloc_fast", "sisu_free_fast"] {
-            let decl = full
-                .lines()
-                .find(|line| line.starts_with("declare ") && line.contains(&format!("@{name}(")))
-                .unwrap_or_else(|| panic!("missing declaration for {name} in\n{full}"));
-            let group = decl
-                .split_whitespace()
-                .last()
-                .filter(|tok| tok.starts_with('#'))
-                .unwrap_or_else(|| panic!("missing attribute group on {decl}"));
-            let attrs = full
-                .lines()
-                .find(|line| line.starts_with(&format!("attributes {group} =")))
-                .unwrap_or_else(|| panic!("missing {group} body in\n{full}"));
+            let (_, attrs) = decl_and_attrs(&full, name);
             assert!(
                 attrs.contains("\"alloc-family\"=\"sisu-fast\""),
                 "{name}: missing alloc-family in {attrs}"

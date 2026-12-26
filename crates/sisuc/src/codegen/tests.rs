@@ -9244,8 +9244,8 @@ fn main() {
     let retain = function_body(&ir, "define internal void @sisu_rc.retain(");
     let retain_load = retain
         .lines()
-        .find(|line| line.trim().starts_with("%count = load i64,"))
-        .unwrap_or_else(|| panic!("missing count load in @sisu_rc.retain:\n{retain}"));
+        .find(|line| line.contains("= load i64, ptr ") && line.contains("!tbaa "))
+        .unwrap_or_else(|| panic!("missing header count load in @sisu_rc.retain:\n{retain}"));
     assert!(
         retain_load.contains("!noundef "),
         "non-string count load should carry `!noundef`: {retain_load}"
@@ -9268,8 +9268,8 @@ fn main() {
         let body = function_body(&ir, header);
         let load = body
             .lines()
-            .find(|line| line.trim().starts_with("%count = load i64,"))
-            .unwrap_or_else(|| panic!("missing count load in {header}:\n{body}"));
+            .find(|line| line.contains("= load i64, ptr ") && line.contains("!tbaa "))
+            .unwrap_or_else(|| panic!("missing header count load in {header}:\n{body}"));
         assert!(
             load.contains("!noundef "),
             "string count load should carry `!noundef`: {load}"
@@ -9309,6 +9309,11 @@ fn main() {
 /// loads do not, and `--rc-checks` omits `!nonnull` everywhere
 #[test]
 fn proven_live_loads_should_mark_nonnull_only_for_non_optional_counted_types() {
+    fn nonnull_in(body: &str) -> Vec<&str> {
+        body.lines()
+            .filter(|line| line.contains("load ptr,") && line.contains("!nonnull "))
+            .collect()
+    }
     let context = Context::create();
     let src = "\
 class Leaf {
@@ -9360,52 +9365,43 @@ fn main() {
         .to_string();
 
     let live_body = function_body(&ir, "define internal i64 @sisu.read_live(");
-    let nonnull_loads: Vec<&str> = live_body
-        .lines()
-        .filter(|line| line.contains("load ptr,") && line.contains("!nonnull "))
-        .collect();
+    let nonnull_loads = nonnull_in(live_body);
     // `h.live` (class), `grid[0]` (array block), and `OptLeaf.Full(x)` (option-shaped payload).
     assert!(
-        nonnull_loads.len() >= 3,
-        "expected >= 3 `!nonnull` loads in read_live, got {nonnull_loads:?}:\n{live_body}"
+        nonnull_loads.len() >= 3 && nonnull_loads.iter().all(|line| line.contains("!noundef ")),
+        "expected >= 3 `!nonnull !noundef` loads in read_live, got {nonnull_loads:?}:\n{live_body}"
     );
-    for line in &nonnull_loads {
-        assert!(
-            line.contains("!noundef "),
-            "every `!nonnull` load should also carry `!noundef`: {line}"
-        );
-    }
 
     let opt_body = function_body(&ir, "define internal i64 @sisu.read_optional(");
-    let opt_nonnull: Vec<&str> = opt_body
-        .lines()
-        .filter(|line| line.contains("load ptr,") && line.contains("!nonnull "))
-        .collect();
     assert!(
-        opt_nonnull.is_empty(),
-        "optional loads must never carry `!nonnull`, got {opt_nonnull:?}:\n{opt_body}"
+        nonnull_in(opt_body).is_empty(),
+        "optional loads must never carry `!nonnull`:\n{opt_body}"
     );
 
     // `take_one` moves `first` with `!nonnull`, zeroes its slot, and releases the enum via
     // `@sisu_rc.release.Pair`, whose `load_value` must NOT carry `!nonnull`.
     let take_body = function_body(&ir, "define internal ptr @sisu.take_one(");
+    let zeroed_slot = take_body
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("store ptr null, ptr ")?
+                .split(',')
+                .next()
+        })
+        .unwrap_or_else(|| panic!("expected `store ptr null, ptr <slot>` in:\n{take_body}"));
     assert!(
         take_body.lines().any(|line| {
-            let trimmed = line.trim();
-            trimmed.starts_with("%moved")
-                && trimmed.contains("= load ptr,")
-                && trimmed.contains("!nonnull ")
+            line.contains(&format!("= load ptr, ptr {zeroed_slot},"))
+                && line.contains("!nonnull ")
+                && line.contains("!noundef ")
         }),
-        "binding move in `take_apart` should mark `!nonnull`:\n{take_body}"
+        "binding move from `{zeroed_slot}` in `take_apart` should mark `!nonnull !noundef`:\n{take_body}"
     );
     let release_pair = function_body(&ir, "define internal void @sisu_rc.release.Pair(");
-    let release_nonnull: Vec<&str> = release_pair
-        .lines()
-        .filter(|line| line.contains("load ptr,") && line.contains("!nonnull "))
-        .collect();
     assert!(
-        release_nonnull.is_empty(),
-        "`release_at` loads in `@sisu_rc.release.Pair` may read zeroed slots and must not carry `!nonnull`:\n{release_pair}"
+        nonnull_in(release_pair).is_empty(),
+        "`release_at` loads in `@sisu_rc.release.Pair` must not carry `!nonnull`:\n{release_pair}"
     );
 
     let checked_ir = compiled_with(&context, src, true)
@@ -9595,59 +9591,57 @@ fn main(args: [string]) {
         keep_functions(module, "format_with_step");
     });
     let ir = module.print_to_string().to_string();
+    let loads_of = |body: &str, ptr: &str| {
+        body.lines()
+            .filter(|line| line.contains(&format!("load i64, ptr {ptr},")))
+            .count()
+    };
 
     let fmt_body = function_body(&ir, "@sisu.format_with_step(");
-    assert!(
-        fmt_body.contains("@sisu_write_int("),
-        "expected @sisu_write_int in format_with_step:\n{fmt_body}"
-    );
+    assert!(fmt_body.contains("@sisu_write_int("), "{fmt_body}");
     // `cfg.step` is loaded once before `sisu_write_int` and that SSA value is reused for `a + b`.
-    let step_load = fmt_body
+    let (lhs, rhs) = fmt_body
         .lines()
-        .find(|line| line.contains("= load i64, ptr %field,"))
-        .unwrap_or_else(|| panic!("expected load of `cfg.step` in format_with_step:\n{fmt_body}"));
-    let step_var = step_load
-        .split_whitespace()
-        .next()
-        .expect("load should bind an SSA name");
-    assert!(
-        fmt_body.contains(&format!(
-            "@llvm.sadd.with.overflow.i64(i64 {step_var}, i64 {step_var})"
-        )),
-        "`a + b` should reuse `{step_var}` across `sisu_write_int` without reloading:\n{fmt_body}"
-    );
-    assert_eq!(
-        fmt_body.matches("load i64, ptr %field").count(),
-        1,
-        "`cfg.step` should be loaded once across `sisu_write_int`:\n{fmt_body}"
-    );
+        .find_map(|line| {
+            let args = line
+                .split("@llvm.sadd.with.overflow.i64(")
+                .nth(1)?
+                .split(')')
+                .next()?;
+            let mut parts = args.split(',').map(|part| part.trim().strip_prefix("i64 "));
+            Some((parts.next()??, parts.next()??))
+        })
+        .unwrap_or_else(|| panic!("expected `sadd.with.overflow.i64` in:\n{fmt_body}"));
+    assert_eq!(lhs, rhs, "`a + b` should reuse one SSA value:\n{fmt_body}");
+    let step_ptr = fmt_body
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix(&format!("{lhs} = load i64, ptr "))?
+                .split(',')
+                .next()
+        })
+        .unwrap_or_else(|| panic!("expected `{lhs}` from `load i64` in:\n{fmt_body}"));
+    assert_eq!(loads_of(fmt_body, step_ptr), 1, "{fmt_body}");
 
     let grow_body = function_body(&ir, "@sisu.grow_with_step(");
-    assert!(
-        grow_body.contains("@sisu_realloc("),
-        "expected @sisu_realloc in grow_with_step:\n{grow_body}"
-    );
-    // `cfg.step` is loaded once in the entry/preheader (not reloaded per iteration across
-    // `sisu_realloc`).
-    let cfg_gep_loads: Vec<&str> = grow_body
+    assert!(grow_body.contains("@sisu_realloc("), "{grow_body}");
+    let cfg_param = grow_body
         .lines()
-        .filter(|line| line.contains("getelementptr inbounds nuw i8, ptr %0, i64 8"))
+        .next()
+        .and_then(|sig| sig.split(',').next()?.split_whitespace().last())
+        .unwrap_or_else(|| panic!("expected first parameter in:\n{grow_body}"));
+    // `cfg.step` is loaded once in the entry/preheader across `sisu_realloc`.
+    let cfg_geps: Vec<&str> = grow_body
+        .lines()
+        .filter(|line| {
+            line.contains("getelementptr ") && line.contains(&format!("ptr {cfg_param}, i64 8"))
+        })
         .collect();
-    assert_eq!(
-        cfg_gep_loads.len(),
-        1,
-        "`cfg.step` address should be computed once in grow_with_step:\n{grow_body}"
-    );
-    let step_ptr = cfg_gep_loads[0]
+    assert_eq!(cfg_geps.len(), 1, "{grow_body}");
+    let grow_step_ptr = cfg_geps[0]
         .split_whitespace()
         .next()
         .expect("gep should bind an SSA name");
-    assert_eq!(
-        grow_body
-            .lines()
-            .filter(|line| line.contains(&format!("load i64, ptr {step_ptr},")))
-            .count(),
-        1,
-        "`cfg.step` should be loaded once outside the `push`/`sisu_realloc` loop:\n{grow_body}"
-    );
+    assert_eq!(loads_of(grow_body, grow_step_ptr), 1, "{grow_body}");
 }
