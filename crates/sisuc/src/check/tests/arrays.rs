@@ -1384,6 +1384,112 @@ fn nested_some_and_dbg_should_cost_linear_value_walk_steps() {
     );
 }
 
+/// Counts `VALUE_WALK_STEPS`, `BRANCH_FREE_STEPS`, and `join::SETTLED` for one clean check.
+fn settled_demand_steps(row: &str, n: usize, src: &str) -> (usize, usize, usize) {
+    VALUE_WALK_STEPS.set(0);
+    BRANCH_FREE_STEPS.set(0);
+    join::SETTLED.set(0);
+    let (_, ds) = checked_with(PRELUDE_SOURCE, src);
+    assert!(errors(src, &ds).is_empty(), "row `{row}` at depth {n}");
+    (
+        VALUE_WALK_STEPS.get(),
+        BRANCH_FREE_STEPS.get(),
+        join::SETTLED.get(),
+    )
+}
+
+#[test]
+fn settled_demand_chains_should_cost_linear_value_walk_steps() {
+    type DepthSource = fn(usize) -> String;
+    // Smallest depth showing repeated fast-exit or descent is 2.
+    // Depths [16, 32, 48] give an 8x to 24x margin for 1-level-per-step chains.
+    // Depths [8, 16, 24] give a 4x to 12x margin for 2-level-per-step alternating chains while
+    // staying below the parser nesting cap.
+    let rows: [(&str, [usize; 3], bool, DepthSource); 5] = [
+        ("else-if chain of unit", [16, 32, 48], false, |n| {
+            let mut expr = "if c { g() }".to_string();
+            for _ in 1..n {
+                expr.push_str(" else if c { g() }");
+            }
+            expr.push_str(" else { g() }");
+            format!("fn g() {{}}\nfn main() {{\n    let c = true\n    let _u: unit = {expr}\n}}\n")
+        }),
+        (
+            "else block-wrapped if chain of unit",
+            [16, 32, 48],
+            false,
+            |n| {
+                let mut expr = "g()".to_string();
+                for _ in 0..n {
+                    expr = format!("if c {{ g() }} else {{ ({{ {expr} }}) }}");
+                }
+                format!(
+                    "fn g() {{}}\nfn main() {{\n    let c = true\n    let _u: unit = {expr}\n}}\n"
+                )
+            },
+        ),
+        ("alternating dbg array", [16, 32, 48], true, |n| {
+            let expr = format!("{}g(){}", "dbg([".repeat(n), "])".repeat(n));
+            format!("fn g() {{}}\nfn main() {{\n    let _a = {expr}\n}}\n")
+        }),
+        ("alternating no-else dbg if-else", [8, 16, 24], false, |n| {
+            let mut expr = "g()".to_string();
+            for _ in 0..n {
+                expr = format!("if c {{ dbg(if c {{ {expr} }} else {{ g() }}) }}");
+            }
+            format!("fn g() {{}}\nfn main() {{\n    let c = true\n    let _u: unit = {expr}\n}}\n")
+        }),
+        (
+            "alternating no-else coalesce if-else",
+            [8, 16, 24],
+            false,
+            |n| {
+                let mut expr = "g()".to_string();
+                for _ in 0..n {
+                    expr = format!("if c {{ o ?? (if c {{ {expr} }} else {{ g() }}) }}");
+                }
+                format!(
+                    "fn g() {{}}\nfn main() {{\n    let c = true\n    let o: unit? = None\n    let _u: unit = {expr}\n}}\n"
+                )
+            },
+        ),
+    ];
+    let mut red = Vec::new();
+    let mut check = |label: String, counts: [usize; 3]| {
+        if let Err(err) = std::panic::catch_unwind(|| {
+            assert_near_linear_for(&label, counts[0], counts[1], counts[2]);
+        }) {
+            let msg = (err.downcast_ref::<String>().map(String::as_str))
+                .or_else(|| err.downcast_ref::<&str>().copied())
+                .unwrap_or("non-linear count");
+            red.push(msg.to_string());
+        }
+    };
+    for (row, depths, has_array, build) in rows {
+        let steps = depths.map(|n| settled_demand_steps(row, n, &build(n)));
+        check(
+            format!("row `{row}` (VALUE_WALK_STEPS): "),
+            [steps[0].0, steps[1].0, steps[2].0],
+        );
+        if has_array {
+            check(
+                format!("row `{row}` (BRANCH_FREE_STEPS): "),
+                [steps[0].1, steps[1].1, steps[2].1],
+            );
+        }
+        check(
+            format!("row `{row}` (join::SETTLED): "),
+            [steps[0].2, steps[1].2, steps[2].2],
+        );
+    }
+    assert!(
+        red.is_empty(),
+        "{} red rows:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
 /// The value positions that `converts_at` visits when `main` is checked, whose `let` takes `n`
 /// nested layers around `[1]`, each beside a `[]`.
 fn beside_empty_converts_steps(n: usize) -> usize {
