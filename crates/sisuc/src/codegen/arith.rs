@@ -7,7 +7,7 @@ use inkwell::{FloatPredicate, IntPredicate};
 
 use super::{Codegen, POSITIONED};
 use crate::diagnostic::Panic;
-use crate::number::{FloatType, IntType};
+use crate::number::{FloatType, IntType, NumberType};
 use crate::source::Span;
 use crate::tir::{BinaryOp, CompareOp, Type, TypeKind};
 
@@ -46,14 +46,16 @@ impl<'ctx> Codegen<'ctx, '_> {
             | BinaryOp::Div
             | BinaryOp::Rem => {}
         }
-        let int = match ty.kind() {
-            TypeKind::Float(_) => {
+        let int = match ty
+            .number_type()
+            .expect("the checker should emit binary arithmetic only on numbers")
+        {
+            NumberType::Float(_) => {
                 return self
                     .float_binary(op, lhs.into_float_value(), rhs.into_float_value())
                     .into();
             }
-            TypeKind::Int(int) => int,
-            _ => unreachable!("the checker should emit binary arithmetic only on numbers"),
+            NumberType::Int(int) => int,
         };
         let (l, r) = (lhs.into_int_value(), rhs.into_int_value());
         let signed = int.is_signed();
@@ -324,7 +326,39 @@ impl<'ctx> Codegen<'ctx, '_> {
                 TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char,
                 TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char | TypeKind::Optional(_),
             ) => unreachable!("inactive width conversions land in part 2 and part 3"),
-            _ => unreachable!("the checker should give no conversion from `{from}` to `{to}`"),
+            (TypeKind::Infer(_), _)
+            | (TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char, TypeKind::Infer(_)) => {
+                unreachable!("the checker's write_back should leave no inference variable")
+            }
+            (
+                TypeKind::Bool
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Class(..)
+                | TypeKind::Struct(..)
+                | TypeKind::Array(_)
+                | TypeKind::Enum(..)
+                | TypeKind::Optional(_)
+                | TypeKind::Any(..)
+                | TypeKind::Param(..)
+                | TypeKind::Assoc(..),
+                _,
+            )
+            | (
+                TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char,
+                TypeKind::Bool
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Class(..)
+                | TypeKind::Struct(..)
+                | TypeKind::Array(_)
+                | TypeKind::Enum(..)
+                | TypeKind::Any(..)
+                | TypeKind::Param(..)
+                | TypeKind::Assoc(..),
+            ) => unreachable!("the checker should give no conversion from `{from}` to `{to}`"),
         };
         let narrowed = self
             .builder

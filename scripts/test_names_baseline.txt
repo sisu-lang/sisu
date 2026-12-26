@@ -108,7 +108,6 @@ crates/sisuc/src/check/tests/chars.rs::optional_char_arithmetic
 crates/sisuc/src/check/tests/constants.rs::const_char
 crates/sisuc/src/check/tests/constants.rs::const_diagnostics
 crates/sisuc/src/check/tests/constants.rs::const_string
-crates/sisuc/src/check/tests/constants.rs::conversion_in_constant
 crates/sisuc/src/check/tests/constants.rs::fold_errors
 crates/sisuc/src/check/tests/constants.rs::folds
 crates/sisuc/src/check/tests/constants.rs::gate_errors

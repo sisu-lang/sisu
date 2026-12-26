@@ -1773,23 +1773,12 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     /// `print` or `eprint` of an evaluated operand of type `ty`, which it borrows.
     fn print(&self, stream: Stream, ty: Type, value: BasicValueEnum<'ctx>) {
-        if !matches!(
-            ty.kind(),
-            TypeKind::Int(_)
-                | TypeKind::Float(_)
-                | TypeKind::Bool
-                | TypeKind::Char
-                | TypeKind::String
-        ) {
-            self.print_compound(stream, ty, value);
-            return;
-        }
-        if ty == Type::STRING {
-            self.print_string(stream, value);
-            return;
-        }
         let printers = self.printers[stream.index()];
         let (print, arg, is_bool) = match ty.kind() {
+            TypeKind::String => {
+                self.print_string(stream, value);
+                return;
+            }
             TypeKind::Float(float) => match float {
                 number::FloatType::F64 => {
                     self.builder
@@ -1825,7 +1814,22 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             TypeKind::Bool => (printers.bool, value.into_int_value(), true),
             TypeKind::Char => (printers.char, value.into_int_value(), false),
-            _ => unreachable!("non-scalar types should go to print_compound above"),
+            TypeKind::Infer(_) => {
+                unreachable!("the checker's write_back should leave no inference variable")
+            }
+            TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Class(..)
+            | TypeKind::Struct(..)
+            | TypeKind::Array(_)
+            | TypeKind::Enum(..)
+            | TypeKind::Optional(_)
+            | TypeKind::Any(..)
+            | TypeKind::Param(..)
+            | TypeKind::Assoc(..) => {
+                self.print_compound(stream, ty, value);
+                return;
+            }
         };
         let call = self
             .builder
