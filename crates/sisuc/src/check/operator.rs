@@ -56,8 +56,14 @@ impl Checker<'_> {
         } else {
             Expectation::Member
         };
+        let guide = expected
+            .ty()
+            .map(payload)
+            .filter(|ty| NEGATABLE.contains(ty))
+            .or_else(|| self.pick_guide(span).map(|(ty, _)| payload(ty)))
+            .map(|ty| (operand.span, ty, false));
         let before = self.diagnostics.mark();
-        let checked = self.value(operand, given);
+        let checked = self.with_pick_guide(guide, |c| c.value(operand, given));
         // No `-` takes a `unit`, and the operand may have no expected type.
         let checked = self.refuse_unit(operand, checked);
         // An open operand under a required number takes it, and is then checked as a closed one.

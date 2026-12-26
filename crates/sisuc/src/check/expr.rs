@@ -390,12 +390,7 @@ impl Checker<'_> {
             ExprKind::Is { lhs, rhs } => self.is(e.span, lhs, rhs),
             ExprKind::Unary { op, operand } => {
                 let (want, (operand, mismatched)) = match op {
-                    UnaryOp::Neg => {
-                        let guide = self
-                            .pick_guide(e.span)
-                            .map(|(ty, _)| (operand.span, payload(ty), false));
-                        self.with_pick_guide(guide, |c| c.negated(e.span, operand, expected))?
-                    }
+                    UnaryOp::Neg => self.negated(e.span, operand, expected)?,
                     UnaryOp::Not => (
                         Type::BOOL,
                         self.operand(operand, Expectation::Required(Type::BOOL, Origin::None)),
