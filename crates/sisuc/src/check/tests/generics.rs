@@ -20420,3 +20420,945 @@ fn main() {{
         &clean_deferred,
     );
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of deferred arithmetic cases for open local associated types"
+)]
+fn open_assoc_arithmetic_should_defer_until_locals_settle() {
+    const COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+extend Clash<i64?>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+struct U8Clash<T> { v: T }
+extend U8Clash<i64>: Source { type Item = string; fn get(self) -> string { \"no\" } }
+extend U8Clash<u8>: Source { type Item = u8; fn get(self) -> u8 { 10 } }
+struct F64Clash<T> { v: T }
+extend F64Clash<i64>: Source { type Item = string; fn get(self) -> string { \"no\" } }
+extend F64Clash<u8>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+struct F64Def<T> { v: T }
+extend F64Def<i64>: Source { type Item = f64; fn get(self) -> f64 { 1.5 } }
+extend F64Def<u8>: Source { type Item = string; fn get(self) -> string { \"no\" } }
+struct CharClash<T> { v: T }
+extend CharClash<i64>: Source { type Item = i64; fn get(self) -> i64 { 1 } }
+extend CharClash<u8>: Source { type Item = char; fn get(self) -> char { 'a' } }
+struct Box<T> { f: T }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn side(s: string) -> string { print(s); s }
+fn mk<T>() -> T { panic(\"mk\") }
+fn id<T>(x: T) -> T { x }
+";
+    let base = COMMON.lines().count() + 1;
+    let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
+    let rows: Vec<(&str, String, Vec<Wanted>)> = vec![
+        (
+            "primary_repro_sub",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) - 1\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "reversed_operands_sub",
+            main_src(
+                "    let n = 5\n    let r = 1 - get(Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "add_with_literal_settled",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) + 1\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "mul_with_literal_settled",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) * 2\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "div_with_literal_settled",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) / 2\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "rem_with_literal_settled",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) % 5\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "u8_item_sub_literal",
+            main_src(
+                "    let n = 5\n    let r = get(U8Clash(v: n)) - 1\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "u8_item_reversed_sub",
+            main_src(
+                "    let n = 5\n    let r = 20 - get(U8Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "u8_item_literal_overflow",
+            main_src(
+                "    let n = 5\n    let r = get(U8Clash(v: n)) - 256\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::IntegerDoesNotFit, (base + 2, 34))],
+        ),
+        (
+            "u8_item_open_local_overflow",
+            main_src(
+                "    let n = 5\n    let a = 256\n    let r = get(U8Clash(v: n)) - a\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::IntegerDoesNotFit, (base + 2, 13))],
+        ),
+        (
+            "u8_item_compound_overflow",
+            main_src(
+                "    let n = 5\n    let mut r = get(U8Clash(v: n))\n    r += 256\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::IntegerDoesNotFit, (base + 3, 10))],
+        ),
+        (
+            "f64_item_settled_sub_int",
+            main_src(
+                "    let n = 5\n    let r = get(F64Clash(v: n)) - 1\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "f64_item_settled_int_sub",
+            main_src(
+                "    let n = 5\n    let r = 1 - get(F64Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "f64_item_settled_float_sub",
+            main_src(
+                "    let n = 5\n    let r = 1.5 - get(F64Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "f64_item_defaulted_via_final_kahn",
+            main_src(
+                "    let n = 5\n    let r1 = get(F64Def(v: n)) - 1\n    let r2 = 1 - get(F64Def(v: n))\n    print(r1)\n    print(r2)",
+            ),
+            vec![],
+        ),
+        (
+            "f64_item_inexact_literal",
+            main_src(
+                "    let n = 5\n    let r = get(F64Clash(v: n)) - 9007199254740993\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::NotExactlyF64, (base + 2, 35))],
+        ),
+        (
+            "i64_item_with_float_literal",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) - 1.5\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 30))],
+        ),
+        (
+            "string_default_add_rhs",
+            main_src("    let n = 5\n    let r = get(Clash(v: n)) + \"!\"\n    print(r)"),
+            vec![],
+        ),
+        (
+            "string_default_add_lhs",
+            main_src("    let n = 5\n    let r = \"!\" + get(Clash(v: n))\n    print(r)"),
+            vec![],
+        ),
+        (
+            "string_default_chained_add",
+            main_src("    let n = 5\n    let r = (get(Clash(v: n)) + \"a\") + \"b\"\n    print(r)"),
+            vec![],
+        ),
+        (
+            "string_default_side_effect_add",
+            main_src("    let n = 5\n    let r = get(Clash(v: n)) + side(\"!\")\n    print(r)"),
+            vec![],
+        ),
+        (
+            "same_assoc_both_sides_settled",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) - get(Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "same_assoc_both_sides_defaulted_single_error",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) - get(Clash(v: n))\n    print(r)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+        (
+            "two_distinct_locals_numeric",
+            main_src(
+                "    let n = 5\n    let m = 6\n    let r = get(Clash(v: n)) - get(Clash(v: m))\n    let x: u8 = n\n    let y: u8 = m\n    print(r)\n    print(x)\n    print(y)",
+            ),
+            vec![],
+        ),
+        (
+            "two_distinct_locals_string_add",
+            main_src(
+                "    let n = 5\n    let m = 6\n    let r = get(Clash(v: n)) + get(Clash(v: m))\n    print(r)",
+            ),
+            vec![],
+        ),
+        (
+            "two_distinct_locals_second_defaults_string",
+            main_src(
+                "    let n = 5\n    let m = 6\n    let r = get(Clash(v: n)) - get(Clash(v: m))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 3, 32))],
+        ),
+        (
+            "defaulted_string_add_int",
+            main_src("    let n = 5\n    let r = get(Clash(v: n)) + 1\n    print(r)"),
+            vec![(Code::Mismatch, (base + 2, 32))],
+        ),
+        (
+            "defaulted_int_add_string",
+            main_src("    let n = 5\n    let r = 1 + get(Clash(v: n))\n    print(r)"),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+        (
+            "settled_u8_i64_mismatch",
+            main_src(
+                "    let n = 5\n    let a: u8 = 1\n    let r = get(Clash(v: n)) - a\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 3, 30))],
+        ),
+        (
+            "settled_compound_mismatch",
+            main_src(
+                "    let n = 5\n    let mut r = get(Clash(v: n))\n    let a: u8 = 1\n    r -= a\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 4, 7))],
+        ),
+        (
+            "settled_char_arithmetic",
+            main_src(
+                "    let n = 5\n    let r = get(CharClash(v: n)) - 1\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::ArithmeticOnChar, (base + 2, 34))],
+        ),
+        (
+            "generic_fn_positive_default_i64",
+            format!(
+                "{COMMON}\
+struct GenClash<T, P> {{ v: T; p: P }}\n\
+extend<P> GenClash<i64, P>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend<P> GenClash<u8, P>: Source {{ type Item = P; fn get(self) -> P {{ self.p }} }}\n\
+fn f<P>(p: P) {{\n\
+    let n = 5\n\
+    let r = get(GenClash(v: n, p: p)) - 1\n\
+    print(r)\n\
+}}\n\
+fn main() {{ f(1) }}\n"
+            ),
+            vec![],
+        ),
+        (
+            "compound_lhs_local_sub",
+            main_src(
+                "    let n = 5\n    let mut r = get(Clash(v: n))\n    r -= 1\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "compound_lhs_local_str_add",
+            main_src(
+                "    let n = 5\n    let mut r = get(Clash(v: n))\n    r += \"!\"\n    print(r)",
+            ),
+            vec![],
+        ),
+        (
+            "compound_lhs_field_sub",
+            main_src(
+                "    let n = 5\n    let mut b = Box(f: get(Clash(v: n)))\n    b.f -= 1\n    let x: u8 = n\n    print(b.f)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "compound_lhs_field_str_add",
+            main_src(
+                "    let n = 5\n    let mut b = Box(f: get(Clash(v: n)))\n    b.f += \"!\"\n    print(b.f)",
+            ),
+            vec![],
+        ),
+        (
+            "compound_lhs_index_sub",
+            main_src(
+                "    let n = 5\n    let mut arr = [get(Clash(v: n))]\n    arr[0] -= 1\n    let x: u8 = n\n    print(arr[0])\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "compound_lhs_index_str_add",
+            main_src(
+                "    let n = 5\n    let mut arr = [get(Clash(v: n))]\n    arr[0] += \"!\"\n    print(arr[0])",
+            ),
+            vec![],
+        ),
+        (
+            "compound_rhs_open_int_add",
+            main_src(
+                "    let n = 5\n    let mut r = 1\n    r += get(Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "compound_rhs_closed_i64_sub",
+            main_src(
+                "    let n = 5\n    let mut r: i64 = 100\n    r -= get(Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "compound_rhs_closed_str_add",
+            main_src(
+                "    let n = 5\n    let mut r: string = \"a\"\n    r += get(Clash(v: n))\n    print(r)",
+            ),
+            vec![],
+        ),
+        (
+            "compound_rhs_field_sub",
+            main_src(
+                "    let n = 5\n    let mut b = Box(f: 100)\n    b.f -= get(Clash(v: n))\n    let x: u8 = n\n    print(b.f)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "compound_rhs_index_add",
+            main_src(
+                "    let n = 5\n    let mut arr: [i64] = [100]\n    arr[0] += get(Clash(v: n))\n    let x: u8 = n\n    print(arr[0])\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "compound_i64_add_string_error",
+            main_src(
+                "    let n = 5\n    let mut r = get(Clash(v: n))\n    r += \"!\"\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 3, 10))],
+        ),
+        (
+            "any_local_none_settled",
+            main_src(
+                "    let n = None\n    let r = get(Clash(v: n)) - 1\n    let x: i64? = n\n    print(r)\n    print(x ?? 0)",
+            ),
+            vec![],
+        ),
+        (
+            "any_local_none_unsettled",
+            main_src("    let n = None\n    let r = get(Clash(v: n)) - 1\n    print(r)"),
+            vec![(Code::CannotInfer, (base + 2, 17))],
+        ),
+        (
+            "open_local_partner_n_before_a",
+            main_src(
+                "    let n = 5\n    let a = 1\n    let r = get(U8Clash(v: n)) - a\n    let x: u8 = n\n    let y: u8 = a\n    print(r)\n    print(x)\n    print(y)",
+            ),
+            vec![],
+        ),
+        (
+            "open_local_partner_a_before_n",
+            main_src(
+                "    let n = 5\n    let a = 1\n    let r = get(U8Clash(v: n)) - a\n    let y: u8 = a\n    let x: u8 = n\n    print(r)\n    print(x)\n    print(y)",
+            ),
+            vec![],
+        ),
+        (
+            "open_local_partner_conflict",
+            main_src(
+                "    let n = 5\n    let a = 1\n    let r = get(U8Clash(v: n)) - a\n    let x: u8 = n\n    let y: i64 = a\n    print(r)\n    print(x)\n    print(y)",
+            ),
+            vec![(Code::Mismatch, (base + 5, 18))],
+        ),
+        (
+            "for_any_local_numeric_n_before_a",
+            main_src(
+                "    let n = 5\n    let a = []\n    for x in a {\n        let r = x - get(Clash(v: n))\n        print(r)\n    }\n    let u: u8 = n\n    let _k: [i64] = a\n    print(u)",
+            ),
+            vec![],
+        ),
+        (
+            "for_any_local_numeric_a_before_n",
+            main_src(
+                "    let n = 5\n    let a = []\n    for x in a {\n        let r = x - get(Clash(v: n))\n        print(r)\n    }\n    let _k: [i64] = a\n    let u: u8 = n\n    print(u)",
+            ),
+            vec![],
+        ),
+        (
+            "for_any_local_string_add",
+            main_src(
+                "    let n = 5\n    let a = []\n    for x in a {\n        let r = x + get(Clash(v: n))\n        print(r)\n    }\n    let _k: [string] = a",
+            ),
+            vec![],
+        ),
+        (
+            "open_generic_call_partner",
+            main_src(
+                "    let n = 5\n    let r = mk() - get(Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "chained_deferred_arithmetic",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) - 1\n    let r2 = r + 2\n    let x: u8 = n\n    print(r2)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "nested_if_partner_valid",
+            main_src(
+                "    let n = 5\n    let r = (if true { 1 } else { 2 }) - get(Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "nested_match_partner_valid",
+            main_src(
+                "    let n = 5\n    let r = (match 0 { 0 => 1; _ => 2 }) - get(Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "nested_if_partner_f64",
+            main_src(
+                "    let n = 5\n    let r = (if true { 1 } else { 2 }) - get(F64Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "nested_if_partner_u8_overflow",
+            main_src(
+                "    let n = 5\n    let r = (if true { 1 } else { 256 }) - get(U8Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::IntegerDoesNotFit, (base + 2, 35))],
+        ),
+        (
+            "nested_if_return_branch_partner",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) - (if true { return } else { 1 })\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "nested_if_partner_conflicting",
+            main_src(
+                "    let n = 5\n    let r = (if true { 1 } else { \"no\" }) - get(Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 14))],
+        ),
+        (
+            "nested_match_partner_conflicting",
+            main_src(
+                "    let n = 5\n    let r = (match 0 { 0 => 1; _ => \"no\" }) - get(Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 14))],
+        ),
+        (
+            "concrete_base_open_interface_arg",
+            "\
+interface Has<U> { type Item; fn item(self, _u: U) -> Self.Item }
+struct A {}
+extend A: Has<i64> { type Item = string; fn item(self, _u: i64) -> string { \"hi\" } }
+extend A: Has<u8> { type Item = i64; fn item(self, _u: u8) -> i64 { 42 } }
+fn get_item<T: Has<U>, U>(t: T, u: U) -> T.Item { t.item(u) }
+fn main() {
+    let n = 5
+    let r = get_item(A(), n) - 1
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+"
+            .to_string(),
+            vec![],
+        ),
+        (
+            "nested_assoc_projection",
+            "\
+interface Inner { type Out; fn out(self) -> Self.Out }
+interface Outer { type Mid: Inner; fn mid(self) -> Self.Mid }
+struct SStr {}
+struct SInt {}
+extend SStr: Inner { type Out = string; fn out(self) -> string { \"hi\" } }
+extend SInt: Inner { type Out = i64; fn out(self) -> i64 { 42 } }
+struct OuterBox<T> { v: T }
+extend OuterBox<i64>: Outer { type Mid = SStr; fn mid(self) -> SStr { SStr() } }
+extend OuterBox<u8>: Outer { type Mid = SInt; fn mid(self) -> SInt { SInt() } }
+fn get_out<T: Outer>(t: T) -> T.Mid.Out { t.mid().out() }
+fn main() {
+    let n = 5
+    let r = get_out(OuterBox(v: n)) - 1
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+"
+            .to_string(),
+            vec![],
+        ),
+        (
+            "ambiguous_method_in_scope",
+            format!(
+                "{COMMON}\
+interface A1 {{ fn dup(self) -> i64 }}\n\
+interface B1 {{ fn dup(self) -> string }}\n\
+struct Dup {{}}\n\
+extend Dup: A1 {{ fn dup(self) -> i64 {{ 1 }} }}\n\
+extend Dup: B1 {{ fn dup(self) -> string {{ \"a\" }} }}\n\
+fn main() {{\n\
+    let n = 5\n\
+    let m = 6\n\
+    let r1 = get(Clash(v: n)) - 1\n\
+    let r2 = 1 - get(Clash(v: n))\n\
+    let r3 = get(Clash(v: m)) + \"!\"\n\
+    let x: u8 = n\n\
+    print(r1)\n\
+    print(r2)\n\
+    print(r3)\n\
+    print(x)\n\
+}}\n"
+            ),
+            vec![],
+        ),
+        (
+            "compound_array_shape_single_error",
+            main_src(
+                "    let n = 5\n    let r = [get(Clash(v: n))] + [get(Clash(v: n))]\n    print(r)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+        (
+            "unary_neg_some_no_warning",
+            main_src("    let n = 5\n    let r = -Some(get(Clash(v: n)))\n    print(r)"),
+            vec![(Code::Mismatch, (base + 2, 14))],
+        ),
+        (
+            "two_stage_nested_assoc_rewatches_second_local",
+            "interface Inner<V> { type Out; fn out(self, _v: V) -> Self.Out }\n\
+struct Fixed {}\n\
+extend Fixed: Inner<i64> { type Out = string; fn out(self, _v: i64) -> string { \"no\" } }\n\
+extend Fixed: Inner<u8> { type Out = string; fn out(self, _v: u8) -> string { \"no\" } }\n\
+struct M {}\n\
+extend M: Inner<i64> { type Out = string; fn out(self, _v: i64) -> string { \"no\" } }\n\
+extend M: Inner<u8> { type Out = i64; fn out(self, _v: u8) -> i64 { 42 } }\n\
+interface Outer { type Mid; fn mid(self) -> Self.Mid }\n\
+struct Two<U> { u: U }\n\
+extend Two<i64>: Outer { type Mid = Fixed; fn mid(self) -> Fixed { Fixed() } }\n\
+extend Two<u8>: Outer { type Mid = M; fn mid(self) -> M { M() } }\n\
+fn step1<T: Outer>(t: T) -> T.Mid { t.mid() }\n\
+fn step2<X: Inner<V>, V>(x: X, v: V) -> X.Out { x.out(v) }\n\
+fn main() {\n\
+    let n = 5\n\
+    let m = 6\n\
+    let r = step2(step1(Two(u: n)), m) - 1\n\
+    let x: u8 = n\n\
+    let y: u8 = m\n\
+    print(r)\n\
+    print(x)\n\
+    print(y)\n\
+}\n"
+            .to_string(),
+            vec![],
+        ),
+        (
+            "partner_conflict_keeps_deferred_binary_op_quiet",
+            main_src(
+                "    let n = 5\n    let mut a = []\n    for x in a {\n        let _ = get(Clash(v: n)) - x\n    }\n    a.push(1)\n    a.push(\"hi\")\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 7, 12))],
+        ),
+        (
+            "compound_add_int_on_defaulted_string_place",
+            main_src("    let n = 5\n    let mut r = get(Clash(v: n))\n    r += 1\n    print(r)"),
+            vec![(Code::Mismatch, (base + 3, 10))],
+        ),
+        (
+            "open_generic_call_partner_on_rhs",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) - mk()\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "id_open_assoc_sub_literal",
+            main_src(
+                "    let n = 5\n    let r = id(get(Clash(v: n))) - 1\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "id_literal_sub_open_assoc_i64",
+            main_src(
+                "    let n = 5\n    let r = id(1) - get(Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "id_literal_sub_open_assoc_u8",
+            main_src(
+                "    let n = 5\n    let r = id(20) - get(U8Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "id_literal_sub_open_assoc_f64",
+            main_src(
+                "    let n = 5\n    let r = id(1) - get(F64Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "id_open_assoc_defaulted_str_add",
+            main_src("    let n = 5\n    let r = id(get(Clash(v: n))) + \"!\"\n    print(r)"),
+            vec![],
+        ),
+        (
+            "same_assoc_type_param_reports_e0139",
+            format!(
+                "{COMMON}\
+struct GenClash<T, P> {{ v: T; p: P }}\n\
+extend<P> GenClash<i64, P>: Source {{ type Item = i64; fn get(self) -> i64 {{ 1 }} }}\n\
+extend<P> GenClash<u8, P>: Source {{ type Item = P; fn get(self) -> P {{ self.p }} }}\n\
+fn f<P>(p: P) {{\n\
+    let n = 5\n\
+    let r = get(GenClash(v: n, p: p)) - get(GenClash(v: n, p: p))\n\
+    let x: u8 = n\n\
+    print(x)\n\
+    let _ = r\n\
+}}\n\
+fn main() {{ f(1) }}\n"
+            ),
+            vec![(Code::ParamLacks, (base + 5, 9))],
+        ),
+        (
+            "same_if_assoc",
+            main_src(
+                "    let n = 5\n    let r = (if true { get(Clash(v: n)) } else { get(Clash(v: n)) }) - (if true { get(Clash(v: n)) } else { get(Clash(v: n)) })\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        codes_row(row, &src, &expected);
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of unchanged control cases for open local associated types in operators"
+)]
+fn open_assoc_arithmetic_controls_should_keep_existing_behavior() {
+    const COMMON: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+fn pair<T>(a: T, _b: T) -> T { a }
+interface A1 { fn dup(self) -> i64 }
+interface B1 { fn dup(self) -> string }
+struct S {}
+extend S: A1 { fn dup(self) -> i64 { 1 } }
+extend S: B1 { fn dup(self) -> string { \"a\" } }
+";
+    let base = COMMON.lines().count() + 1;
+    let main_src = |body: &str| format!("{COMMON}fn main() {{\n{body}\n}}\n");
+    let rows: Vec<(&str, String, Vec<Wanted>)> = vec![
+        (
+            "neg_settled, unchanged",
+            main_src(
+                "    let n = 5\n    let r = -get(Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![],
+        ),
+        (
+            "neg_defaulted, unchanged",
+            main_src("    let n = 5\n    let r = -get(Clash(v: n))\n    print(r)"),
+            vec![(Code::Mismatch, (base + 2, 14))],
+        ),
+        (
+            "non_local_literal, unchanged",
+            main_src("    let r = get(Clash(v: 5)) - 1\n    print(r)"),
+            vec![(Code::Mismatch, (base + 1, 13))],
+        ),
+        (
+            "sub_bool, unchanged",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) - true\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 32))],
+        ),
+        (
+            "sub_string, unchanged",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) - \"!\"\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 32))],
+        ),
+        (
+            "sub_none_rhs, unchanged",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) - None\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 32))],
+        ),
+        (
+            "sub_none_lhs, unchanged",
+            main_src(
+                "    let n = 5\n    let r = None - get(Clash(v: n))\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+        (
+            "sub_return, unchanged",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) - return\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::NoValue, (base + 2, 32))],
+        ),
+        (
+            "compare_lt, unchanged",
+            main_src(
+                "    let n = 5\n    let r = get(Clash(v: n)) < 1\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 30))],
+        ),
+        (
+            "add_ambiguous_method, unchanged",
+            main_src(
+                "    let n = 5\n    let _r = get(Clash(v: n)) + S().dup()\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![(Code::Ambiguous, (base + 2, 37))],
+        ),
+        (
+            "annotated_let_i64, unchanged",
+            main_src(
+                "    let n = 5\n    let r: i64 = get(Clash(v: n)) - 1\n    let x: u8 = n\n    print(r)\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 18))],
+        ),
+        (
+            "annotated_let_i64_opt, unchanged",
+            main_src(
+                "    let n = 5\n    let _r: i64? = get(Clash(v: n)) - 1\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 20))],
+        ),
+        (
+            "annotated_let_string_opt, unchanged",
+            main_src("    let n = 5\n    let _r: string? = get(Clash(v: n)) + \"!\""),
+            vec![(Code::Mismatch, (base + 2, 23))],
+        ),
+        (
+            "annotated_let_i64_double_opt, unchanged",
+            main_src(
+                "    let n = 5\n    let _r: i64?? = get(Clash(v: n)) - 1\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 2, 21))],
+        ),
+        (
+            "annotated_let_open_interface_arg, unchanged",
+            "\
+interface Has<U> { type Item; fn item(self, _u: U) -> Self.Item }
+struct A {}
+extend A: Has<i64> { type Item = string; fn item(self, _u: i64) -> string { \"hi\" } }
+extend A: Has<u8> { type Item = i64; fn item(self, _u: u8) -> i64 { 42 } }
+fn get_item<T: Has<U>, U>(t: T, u: U) -> T.Item { t.item(u) }
+fn main() {
+    let n = 5
+    let _x: i64 = get_item(A(), n)
+    let u: u8 = n
+    print(u)
+}
+"
+            .to_string(),
+            vec![(Code::Mismatch, (8, 19))],
+        ),
+        (
+            "two_stage_nested_assoc_quiet_after_reported_open_second_local, unchanged",
+            "interface Inner<V> { type Out; fn out(self, _v: V) -> Self.Out }\n\
+struct M {}\n\
+extend M: Inner<i64?> { type Out = i64; fn out(self, _v: i64?) -> i64 { 42 } }\n\
+interface Outer { type Mid; fn mid(self) -> Self.Mid }\n\
+struct Two<U> { u: U }\n\
+extend Two<i64>: Outer { type Mid = M; fn mid(self) -> M { M() } }\n\
+extend Two<u8>: Outer { type Mid = M; fn mid(self) -> M { M() } }\n\
+fn step1<T: Outer>(t: T) -> T.Mid { t.mid() }\n\
+fn step2<X: Inner<V>, V>(x: X, v: V) -> X.Out { x.out(v) }\n\
+fn main() {\n\
+    let n = 5\n\
+    let m = None\n\
+    let _ = m?.foo()\n\
+    let r = step2(step1(Two(u: n)), m) - 1\n\
+    let x: u8 = n\n\
+    print(r)\n\
+    print(x)\n\
+}\n"
+            .to_string(),
+            vec![(Code::CannotInfer, (13, 9))],
+        ),
+        (
+            "non_deferrable_open_optional_partner_on_rhs, unchanged",
+            main_src(
+                "    let n = 5\n    let o = Some(n)\n    let _a = get(Clash(v: n)) - o\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![
+                (Code::Mismatch, (base + 3, 14)),
+                (Code::Mismatch, (base + 3, 33)),
+            ],
+        ),
+        (
+            "non_deferrable_open_optional_partner_on_lhs, unchanged",
+            main_src(
+                "    let n = 5\n    let o = Some(n)\n    let _b = o - get(Clash(v: n))\n    let x: u8 = n\n    print(x)",
+            ),
+            vec![(Code::Mismatch, (base + 3, 14))],
+        ),
+        (
+            "pair_conflict_lhs_open_assoc_rhs, unchanged",
+            main_src("    let n = 5\n    let r = pair(1, \"a\") - get(Clash(v: n))\n    print(r)"),
+            vec![(Code::Mismatch, (base + 2, 13))],
+        ),
+        (
+            "open_assoc_lhs_pair_conflict_rhs, unchanged",
+            main_src("    let n = 5\n    let r = get(Clash(v: n)) - pair(1, \"a\")\n    print(r)"),
+            vec![(Code::Mismatch, (base + 2, 32))],
+        ),
+    ];
+    for (row, src, expected) in rows {
+        codes_row(row, &src, &expected);
+    }
+}
+
+#[test]
+fn open_assoc_arithmetic_should_scale_linearly_in_deferred_check_steps() {
+    use std::fmt::Write;
+
+    use crate::check::mut_args::DEFERRED_CHECK_STEPS;
+
+    const DECLS: &str = "\
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+struct Clash<T> { v: T }
+extend Clash<i64>: Source { type Item = string; fn get(self) -> string { \"hi\" } }
+extend Clash<u8>: Source { type Item = i64; fn get(self) -> i64 { 42 } }
+fn get<S: Source>(s: S) -> S.Item { s.get() }
+";
+
+    // Base 16 checks n = 16, 32, and 48, 8x above the 2-op base case for linear wakeups.
+    let measure_chain = |n: usize| {
+        let mut src = format!("{DECLS}fn main() {{\n    let k = 5\n");
+        let _ = writeln!(src, "    let v0 = get(Clash(v: k)) - 1");
+        for i in 1..n {
+            let prev = i - 1;
+            let _ = writeln!(src, "    let v{i} = v{prev} + 1");
+        }
+        let last = n - 1;
+        let _ = writeln!(
+            src,
+            "    let x: u8 = k\n    print(v{last})\n    print(x)\n}}"
+        );
+        DEFERRED_CHECK_STEPS.set(0);
+        clean(&src);
+        DEFERRED_CHECK_STEPS.get()
+    };
+    assert!(
+        measure_chain(16) > 0,
+        "deferred chain should tick DEFERRED_CHECK_STEPS"
+    );
+    assert_near_linear_for_at(
+        "deferred binary chain DEFERRED_CHECK_STEPS: ",
+        16,
+        measure_chain,
+    );
+
+    // Base 16 checks n = 16, 32, and 48, 8x above the 2-local base case for FinalKahn fallback.
+    let measure_independent = |n: usize| {
+        let mut src = format!("{DECLS}fn main() {{\n");
+        for i in 0..n {
+            let _ = writeln!(src, "    let k{i} = 5");
+            let _ = writeln!(src, "    let s{i} = get(Clash(v: k{i})) + \"!\"");
+            let _ = writeln!(src, "    print(s{i})");
+        }
+        src.push_str("}\n");
+        DEFERRED_CHECK_STEPS.set(0);
+        clean(&src);
+        DEFERRED_CHECK_STEPS.get()
+    };
+    assert!(
+        measure_independent(16) > 0,
+        "independent deferred ops should tick DEFERRED_CHECK_STEPS"
+    );
+    assert_near_linear_for_at(
+        "independent deferred binary DEFERRED_CHECK_STEPS: ",
+        16,
+        measure_independent,
+    );
+}
+
+/// GIVEN a queued `DeferredCheck::BinaryOp` with incompatible settled operands
+/// WHEN `report_deferred_check` dispatches it directly
+/// THEN `report_binary_op` runs and emits one E0032 diagnostic
+#[test]
+fn report_deferred_check_should_dispatch_binary_op_and_report_mismatch() {
+    use super::super::generic::DeferredCheck;
+    use super::super::infer::{ObligationId, PendingWatches};
+    use super::super::operator::{DeferredBinaryOp, Operator};
+    use crate::source::Span;
+
+    let src = "fn main() {}\n";
+    let program = crate::parser::parse(
+        crate::lexer::lex(src).expect("empty main should lex"),
+        false,
+    )
+    .program;
+    let mut checker = Checker::new(&program, src, "");
+    let id = ObligationId(checker.table_state.obligations.len());
+    checker
+        .table_state
+        .obligations
+        .push(DeferredCheck::BinaryOp(DeferredBinaryOp {
+            op_span: Span::new(0, 1),
+            operator: Operator::Arithmetic { compound: false },
+            op_text: "-",
+            lhs_span: Span::new(0, 1),
+            rhs_span: Span::new(1, 2),
+            lhs_ty: Type::STRING,
+            rhs_ty: Type::I64,
+            pending: PendingWatches::default(),
+        }));
+    checker.report_deferred_check(id);
+    assert_eq!(checker.diagnostics.errors(), 1);
+}

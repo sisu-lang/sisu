@@ -1,0 +1,14 @@
+error[E0139]: `P` has no `-`
+  --> E0139-open-assoc-arithmetic.sisu:28:13
+   |
+28 |     let r = get(GenClash(v: n, p: p)) - 1
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^ this has type `P`
+
+error[E0139]: `P` has no `-`
+  --> E0139-open-assoc-arithmetic.sisu:36:13
+   |
+36 |     let r = get(GenClash(v: n, p: p)) - get(GenClash(v: n, p: p))
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^ this has type `P`
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0139
