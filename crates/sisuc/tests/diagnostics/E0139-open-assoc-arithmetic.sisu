@@ -1,0 +1,36 @@
+// GIVEN a generic function whose open local associated type settles to its type parameter `P`
+// WHEN `sisu check` runs on it
+// THEN it reports E0139 at 28:13
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+struct GenClash<T, P> {
+    v: T
+    p: P
+}
+extend<P> GenClash<i64, P>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend<P> GenClash<u8, P>: Source {
+    type Item = P
+    fn get(self) -> P { self.p }
+}
+
+fn get<S: Source>(s: S) -> S.Item {
+    s.get()
+}
+
+fn sub_param<P>(p: P) {
+    let n = 5
+    let r = get(GenClash(v: n, p: p)) - 1
+    let x: u8 = n
+    print(x)
+    let _ = r
+}
+
+fn main() {
+    sub_param(1)
+}

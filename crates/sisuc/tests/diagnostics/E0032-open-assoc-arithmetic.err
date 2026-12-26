@@ -1,0 +1,78 @@
+error[E0032]: expected `i64`, `u8` or `f64`, found `string`
+  --> E0032-open-assoc-arithmetic.sisu:64:13
+   |
+64 |     let r = get(StrInt(v: n)) - 1
+   |             ^^^^^^^^^^^^^^^^^
+
+error[E0032]: the two sides of `-` have different types
+  --> E0032-open-assoc-arithmetic.sisu:71:31
+   |
+71 |     let r = get(StrInt(v: n)) - a
+   |             ----------------- ^ - `u8`
+   |             |
+   |             `i64`
+
+error[E0032]: the two sides of `-=` have different types
+  --> E0032-open-assoc-arithmetic.sisu:81:7
+   |
+81 |     r -= a
+   |     - ^^ - `u8`
+   |     |
+   |     `i64`
+
+error[E0032]: expected `string`, found `i64`
+  --> E0032-open-assoc-arithmetic.sisu:89:33
+   |
+89 |     let r = get(StrInt(v: n)) + 1
+   |                                 ^
+
+error[E0032]: expected `string`, found `i64`
+  --> E0032-open-assoc-arithmetic.sisu:95:13
+   |
+95 |     let r = get(StrInt(v: n)) + "!"
+   |             ^^^^^^^^^^^^^^^^^
+
+error[E0032]: expected `i64`, found `string`
+   --> E0032-open-assoc-arithmetic.sisu:104:10
+    |
+104 |     r += "!"
+    |          ^^^
+
+error[E0032]: expected `string`, found `char`
+   --> E0032-open-assoc-arithmetic.sisu:112:13
+    |
+112 |     let r = get(CharBox(v: n)) + "!"
+    |             ^^^^^^^^^^^^^^^^^^
+
+error[E0032]: expected `string`, found `bool`
+   --> E0032-open-assoc-arithmetic.sisu:120:13
+    |
+120 |     let r = get(BoolBox(v: n)) + "!"
+    |             ^^^^^^^^^^^^^^^^^^
+
+error[E0032]: expected `string`, found `i64?`
+   --> E0032-open-assoc-arithmetic.sisu:128:13
+    |
+128 |     let r = get(OptBox(v: n)) + "!"
+    |             ^^^^^^^^^^^^^^^^^
+
+error[E0032]: expected `i64`, found `i64?`
+   --> E0032-open-assoc-arithmetic.sisu:136:13
+    |
+136 |     let r = get(OptBox(v: n)) - 1
+    |             ^^^^^^^^^^^^^^^^^
+
+error[E0032]: expected `i64` or `f64`, found `[string]`
+   --> E0032-open-assoc-arithmetic.sisu:145:14
+    |
+145 |     let _ = -a
+    |              ^
+
+error[E0032]: expected `i64` or `f64`, found `string?`
+   --> E0032-open-assoc-arithmetic.sisu:147:14
+    |
+147 |     let r = -Some(get(StrInt(v: n2)))
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^
+
+sisu: 12 errors
+sisu: for more on a code, run `sisu explain <code>`: E0032

@@ -1,0 +1,171 @@
+// GIVEN open local associated types in binary arithmetic, compound assignments, and string concatenation
+// WHEN `main` settles each local to `i64`, `u8`, `f64`, or defaulted `string`
+// THEN the compiled program runs and prints each expected result
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+struct Clash<T> {
+    v: T
+}
+extend Clash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "hi" }
+}
+extend Clash<u8>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 42 }
+}
+
+struct U8Clash<T> {
+    v: T
+}
+extend U8Clash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "no" }
+}
+extend U8Clash<u8>: Source {
+    type Item = u8
+    fn get(self) -> u8 { 10 }
+}
+
+struct F64Clash<T> {
+    v: T
+}
+extend F64Clash<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "no" }
+}
+extend F64Clash<u8>: Source {
+    type Item = f64
+    fn get(self) -> f64 { 1.5 }
+}
+
+struct F64Def<T> {
+    v: T
+}
+extend F64Def<i64>: Source {
+    type Item = f64
+    fn get(self) -> f64 { 1.5 }
+}
+extend F64Def<u8>: Source {
+    type Item = string
+    fn get(self) -> string { "no" }
+}
+
+struct Box<T> {
+    f: T
+}
+
+fn get<S: Source>(s: S) -> S.Item {
+    s.get()
+}
+
+fn side(s: string) -> string {
+    print("side:" + s)
+    s
+}
+
+fn run_i64() {
+    let n = 5
+    let m = 6
+    let r = get(Clash(v: n)) - 1
+    let rev = 1 - get(Clash(v: n))
+    let chained = r + 2
+    let mut comp = get(Clash(v: n))
+    comp -= 1
+    let mut b = Box(f: get(Clash(v: n)))
+    b.f -= 1
+    let mut a = 1
+    a += get(Clash(v: n))
+    let mut c: i64 = 100
+    c -= get(Clash(v: n))
+    let mut b2 = Box(f: c)
+    b2.f -= get(Clash(v: n))
+    let diff = get(Clash(v: n)) - get(Clash(v: m))
+    let from_if = (if true { 1 } else { 2 }) - get(Clash(v: n))
+    let from_match = (match 1 { 0 => 1; _ => 2 }) - get(Clash(v: n))
+    let x: u8 = n
+    let y: u8 = m
+    print(r) // 41
+    print(rev) // -41
+    print(chained) // 43
+    print(comp) // 41
+    print(b.f) // 41
+    print(a) // 43
+    print(c) // 58
+    print(b2.f) // 16
+    print(diff) // 0
+    print(from_if) // -41
+    print(from_match) // -40
+    print(x) // 5
+    print(y) // 6
+}
+
+fn run_u8() {
+    let n = 5
+    let r = get(U8Clash(v: n)) - 1
+    let rev = 20 - get(U8Clash(v: n))
+    let mut arr: [u8] = [100]
+    arr[0] += get(U8Clash(v: n))
+    let x: u8 = n
+    print(r) // 9
+    print(rev) // 10
+    print(arr[0]) // 110
+    print(x) // 5
+}
+
+fn run_f64() {
+    let n = 5
+    let r = get(F64Clash(v: n)) - 1
+    let rev = 1 - get(F64Clash(v: n))
+    let zero = 1.5 - get(F64Clash(v: n))
+    let x: u8 = n
+    print(r) // 0.5
+    print(rev) // -0.5
+    print(zero) // 0.0
+    print(x) // 5
+
+    let d = 5
+    let dr = get(F64Def(v: d)) - 1
+    let drev = 1 - get(F64Def(v: d))
+    print(dr) // 0.5
+    print(drev) // -0.5
+}
+
+fn run_string() {
+    let n = 5
+    let m = 6
+    let s1 = get(Clash(v: n)) + "!"
+    let s2 = "!" + get(Clash(v: n))
+    let s3 = (get(Clash(v: n)) + "a") + "b"
+    let s4 = get(Clash(v: n)) + side("!") // side:!
+    let s5 = side("?") + get(Clash(v: n)) // side:?
+    let s6 = get(Clash(v: n)) + get(Clash(v: m))
+    let mut s7 = get(Clash(v: n))
+    s7 += "!"
+    let mut p: string = "a"
+    p += get(Clash(v: n))
+    let mut bs = Box(f: get(Clash(v: n)))
+    bs.f += "!"
+    let mut arr = [get(Clash(v: n))]
+    arr[0] += "!"
+    print(s1) // hi!
+    print(s2) // !hi
+    print(s3) // hiab
+    print(s4) // hi!
+    print(s5) // ?hi
+    print(s6) // hihi
+    print(s7) // hi!
+    print(p) // ahi
+    print(bs.f) // hi!
+    print(arr[0]) // hi!
+}
+
+fn main() {
+    run_i64()
+    run_u8()
+    run_f64()
+    run_string()
+}

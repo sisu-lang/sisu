@@ -1,0 +1,163 @@
+// GIVEN functions with open local associated types in arithmetic and unary negation
+// WHEN `sisu check` runs on them
+// THEN it reports E0032 at 64:13, 71:31, 81:7, 89:33, 95:13, and 104:10
+// AND it reports E0032 at 112:13, 120:13, 128:13, 136:13, 145:14, and 147:14 with no warning
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+struct StrInt<T> {
+    v: T
+}
+extend StrInt<i64>: Source {
+    type Item = string
+    fn get(self) -> string { "hi" }
+}
+extend StrInt<u8>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 42 }
+}
+
+struct CharBox<T> {
+    v: T
+}
+extend CharBox<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend CharBox<u8>: Source {
+    type Item = char
+    fn get(self) -> char { 'a' }
+}
+
+struct BoolBox<T> {
+    v: T
+}
+extend BoolBox<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend BoolBox<u8>: Source {
+    type Item = bool
+    fn get(self) -> bool { true }
+}
+
+struct OptBox<T> {
+    v: T
+}
+extend OptBox<i64>: Source {
+    type Item = i64
+    fn get(self) -> i64 { 1 }
+}
+extend OptBox<u8>: Source {
+    type Item = i64?
+    fn get(self) -> i64? { Some(1) }
+}
+
+fn get<S: Source>(s: S) -> S.Item {
+    s.get()
+}
+
+fn defaulted_sub() {
+    let n = 5
+    let r = get(StrInt(v: n)) - 1
+    print(r)
+}
+
+fn settled_numeric_mismatch() {
+    let n = 5
+    let a: u8 = 1
+    let r = get(StrInt(v: n)) - a
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+fn settled_compound_mismatch() {
+    let n = 5
+    let mut r = get(StrInt(v: n))
+    let a: u8 = 1
+    r -= a
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+fn defaulted_string_add_int() {
+    let n = 5
+    let r = get(StrInt(v: n)) + 1
+    print(r)
+}
+
+fn settled_i64_add_string() {
+    let n = 5
+    let r = get(StrInt(v: n)) + "!"
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+fn settled_i64_compound_add_string() {
+    let n = 5
+    let mut r = get(StrInt(v: n))
+    r += "!"
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+fn settled_char_add_string() {
+    let n = 5
+    let r = get(CharBox(v: n)) + "!"
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+fn settled_bool_add_string() {
+    let n = 5
+    let r = get(BoolBox(v: n)) + "!"
+    let x: u8 = n
+    print(r)
+    print(x)
+}
+
+fn settled_opt_add_string() {
+    let n = 5
+    let r = get(OptBox(v: n)) + "!"
+    let x: u8 = n
+    let _ = r
+    print(x)
+}
+
+fn settled_opt_sub_int() {
+    let n = 5
+    let r = get(OptBox(v: n)) - 1
+    let x: u8 = n
+    let _ = r
+    print(x)
+}
+
+fn neg_array_and_some() {
+    let n1 = 5
+    let a = [get(StrInt(v: n1))]
+    let _ = -a
+    let n2 = 5
+    let r = -Some(get(StrInt(v: n2)))
+    print(r)
+}
+
+fn main() {
+    defaulted_sub()
+    settled_numeric_mismatch()
+    settled_compound_mismatch()
+    defaulted_string_add_int()
+    settled_i64_add_string()
+    settled_i64_compound_add_string()
+    settled_char_add_string()
+    settled_bool_add_string()
+    settled_opt_add_string()
+    settled_opt_sub_int()
+    neg_array_and_some()
+}
