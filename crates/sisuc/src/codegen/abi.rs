@@ -947,35 +947,39 @@ mod tests {
         );
     }
 
+    fn assert_row_matches_sig(sig: &syn::Signature, context: &str) {
+        let name = sig.ident.to_string();
+        let row = row(&name);
+        let params: Vec<Abi> = (1..)
+            .zip(&sig.inputs)
+            .map(|(position, input)| {
+                let syn::FnArg::Typed(input) = input else {
+                    panic!("{context}: {name}: parameter {position} is a `self` receiver");
+                };
+                abi_of(&input.ty).unwrap_or_else(|| {
+                    panic!("{context}: {name}: parameter {position} has a type with no Abi")
+                })
+            })
+            .collect();
+        let (ret, noreturn) = match &sig.output {
+            syn::ReturnType::Default => (None, false),
+            syn::ReturnType::Type(_, ty) if matches!(**ty, syn::Type::Never(_)) => (None, true),
+            syn::ReturnType::Type(_, ty) => {
+                let abi = abi_of(ty)
+                    .unwrap_or_else(|| panic!("{context}: {name}: the return type has no Abi"));
+                (Some(abi), false)
+            }
+        };
+        assert_eq!(row.params, params, "{context}: {name}: parameters");
+        assert_eq!(row.ret, ret, "{context}: {name}: return value");
+        assert_eq!(row.attrs.noreturn, noreturn, "{context}: {name}: noreturn");
+    }
+
     #[test]
-    fn each_row_matches_its_rust_signature() {
+    fn each_row_should_match_its_rust_signature() {
         let files = runtime_files();
         for sig in files.iter().flat_map(|file| runtime_exports(&file.items)) {
-            let name = sig.ident.to_string();
-            let row = row(&name);
-            let params: Vec<Abi> = (1..)
-                .zip(&sig.inputs)
-                .map(|(position, input)| {
-                    let syn::FnArg::Typed(input) = input else {
-                        panic!("{name}: parameter {position} is a `self` receiver");
-                    };
-                    abi_of(&input.ty).unwrap_or_else(|| {
-                        panic!("{name}: parameter {position} has a type with no Abi")
-                    })
-                })
-                .collect();
-            let (ret, noreturn) = match &sig.output {
-                syn::ReturnType::Default => (None, false),
-                syn::ReturnType::Type(_, ty) if matches!(**ty, syn::Type::Never(_)) => (None, true),
-                syn::ReturnType::Type(_, ty) => {
-                    let abi =
-                        abi_of(ty).unwrap_or_else(|| panic!("{name}: the return type has no Abi"));
-                    (Some(abi), false)
-                }
-            };
-            assert_eq!(row.params, params, "{name}: parameters");
-            assert_eq!(row.ret, ret, "{name}: return value");
-            assert_eq!(row.attrs.noreturn, noreturn, "{name}: noreturn");
+            assert_row_matches_sig(sig, "runtime");
         }
     }
 
@@ -1076,34 +1080,97 @@ mod tests {
             let names: BTreeSet<String> = exports.iter().map(|sig| sig.ident.to_string()).collect();
             assert_eq!(names, rows, "{path}");
             for sig in exports {
-                let name = sig.ident.to_string();
-                let row = row(&name);
-                let params: Vec<Abi> = (1..)
-                    .zip(&sig.inputs)
-                    .map(|(position, input)| {
-                        let syn::FnArg::Typed(input) = input else {
-                            panic!("{name}: parameter {position} is a `self` receiver");
-                        };
-                        abi_of(&input.ty).unwrap_or_else(|| {
-                            panic!("{name}: parameter {position} has a type with no Abi")
-                        })
-                    })
-                    .collect();
-                let (ret, noreturn) = match &sig.output {
-                    syn::ReturnType::Default => (None, false),
-                    syn::ReturnType::Type(_, ty) if matches!(**ty, syn::Type::Never(_)) => {
-                        (None, true)
-                    }
-                    syn::ReturnType::Type(_, ty) => {
-                        let abi = abi_of(ty)
-                            .unwrap_or_else(|| panic!("{name}: the return type has no Abi"));
-                        (Some(abi), false)
-                    }
-                };
-                assert_eq!(row.params, params, "{path}: {name}: parameters");
-                assert_eq!(row.ret, ret, "{path}: {name}: return value");
-                assert_eq!(row.attrs.noreturn, noreturn, "{path}: {name}: noreturn");
+                assert_row_matches_sig(sig, path);
             }
+        }
+    }
+
+    fn is_size_of_usize(expr: &syn::Expr) -> bool {
+        let syn::Expr::Call(call) = expr else {
+            return false;
+        };
+        if !call.args.is_empty() {
+            return false;
+        }
+        let syn::Expr::Path(func) = &*call.func else {
+            return false;
+        };
+        if func.qself.is_some()
+            || func.path.leading_colon.is_some()
+            || func.path.segments.len() != 1
+        {
+            return false;
+        }
+        let Some(seg) = func.path.segments.first() else {
+            return false;
+        };
+        if seg.ident != "size_of" {
+            return false;
+        }
+        let syn::PathArguments::AngleBracketed(args) = &seg.arguments else {
+            return false;
+        };
+        args.args.len() == 1
+            && matches!(
+                args.args.first(),
+                Some(syn::GenericArgument::Type(syn::Type::Path(ty)))
+                    if ty.qself.is_none() && ty.path.is_ident("usize")
+            )
+    }
+
+    #[test]
+    fn small_alloc_words_should_match_allocator_archives() {
+        for path in [
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../runtime-mimalloc/src/lib.rs"
+            ),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../runtime-system/src/lib.rs"),
+        ] {
+            let source =
+                std::fs::read_to_string(path).expect("allocator archive source should read");
+            let file = syn::parse_file(&source).expect("allocator archive source should parse");
+            let item = file
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    syn::Item::Const(item) if item.ident == "SMALL_SIZE_MAX" => Some(item),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{path}: should define `const SMALL_SIZE_MAX: usize`"));
+            assert!(
+                matches!(
+                    &*item.ty,
+                    syn::Type::Path(ty) if ty.qself.is_none() && ty.path.is_ident("usize")
+                ),
+                "{path}: `SMALL_SIZE_MAX` should have type `usize`"
+            );
+            let syn::Expr::Binary(bin) = &*item.expr else {
+                panic!("{path}: `SMALL_SIZE_MAX` should be `<words> * size_of::<usize>()`");
+            };
+            assert!(
+                matches!(bin.op, syn::BinOp::Mul(_)),
+                "{path}: `SMALL_SIZE_MAX` should use `*`"
+            );
+            assert!(
+                is_size_of_usize(&bin.right),
+                "{path}: `SMALL_SIZE_MAX` right side should be `size_of::<usize>()`"
+            );
+            let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Int(number),
+                ..
+            }) = &*bin.left
+            else {
+                panic!("{path}: `SMALL_SIZE_MAX` left side should be an integer literal");
+            };
+            let words: u64 = number
+                .base10_parse()
+                .expect("SMALL_SIZE_MAX word count should parse");
+            assert_eq!(
+                words,
+                super::super::SMALL_ALLOC_WORDS,
+                "{path}: SMALL_SIZE_MAX word count"
+            );
         }
     }
 

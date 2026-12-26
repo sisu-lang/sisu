@@ -6,7 +6,6 @@ crates/runtime/src/float.rs::fixed_fills_its_bound
 crates/runtime/src/float.rs::fixed_precision
 crates/runtime/src/float.rs::shortest_matches_the_spec
 crates/runtime/src/float.rs::shortest_reads_back
-crates/runtime/src/lib.rs::abort_child
 crates/runtime/src/lib.rs::alloc_aborts_on_invalid_alignment
 crates/runtime/src/lib.rs::alloc_aborts_on_zero_size
 crates/runtime/src/lib.rs::alloc_aborts_when_layout_overflows
@@ -543,7 +542,6 @@ crates/sisuc/src/check/tests/unused.rs::unused_value_fix_edits_every_branch
 crates/sisuc/src/check/tests/unused.rs::unused_value_fix_is_shared_up_to_a_cap
 crates/sisuc/src/check/tests/unused.rs::unused_value_fix_stays_within_its_statement
 crates/sisuc/src/check/tests/unused.rs::unused_value_skips_errors
-crates/sisuc/src/codegen/abi.rs::each_row_matches_its_rust_signature
 crates/sisuc/src/codegen/abi.rs::every_runtime_export_has_a_row_and_every_row_an_export
 crates/sisuc/src/codegen/tests.rs::args_declarations_carry_memory_effects
 crates/sisuc/src/codegen/tests.rs::arithmetic_calls_overflow_intrinsics

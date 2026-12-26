@@ -12,8 +12,8 @@ cross-check. stats counts the rounds, the rulings and the retro classes of kept 
 Run this file from any checkout. It runs origin/main's build_sisu.sh and diff_brief.py, so a
 branch that started before a change to the criteria gets the current ones.
 
-Prepare: python3 review_round.py prepare REPO RUN TARGET [--round N] [--old-main] [--pr-body FILE]
-    [OPTION]...
+Prepare: python3 review_round.py prepare REPO RUN TARGET [--round N] [--old-main]
+    [--axis all|spec] [--pr-body FILE] [OPTION]...
 
 Verify: python3 review_round.py verify REPO RUN --report STEM [--report STEM]... [--round N]
 
@@ -53,9 +53,9 @@ through, such as task 1 of a branch, whose base is where the branch left main.
 --pr-body FILE goes to diff_brief.py as one more --doc. prepare first checks each of its lines with
 origin/main's scripts/text_limits.py, and stops when a line breaks a limit.
 
-prepare also stops when a diff makes an "in N fields" count of docs/register.md larger. The Focus
-or the pull request body must name the row by its Where cell, such as check::Body. A diff that
-grows a debt row names the row (docs/register.md, How to use it).
+prepare also stops when a diff makes an "in N [kind] fields" count of docs/register.md larger.
+The Focus or the pull request body must name the row, such as check::Body or generate::Gen. A
+diff that grows a debt row names the row (docs/register.md, How to use it).
 
 verify also fails on a report whose first line does not start with "Model:".
 
@@ -86,11 +86,19 @@ from pathlib import Path
 
 SCRIPTS = ".agents/skills/review-sisu/scripts"
 REGISTER = "docs/register.md"
-# A debt row with a field count: its count, then its Where cell without the backticks.
-FIELD_ROW = re.compile(r"^\|[^|]* in (\d+) fields[^|]*\|\s*`?([^|`]*?)`?\s*\|", re.MULTILINE)
+# A debt row with a field count: its problem text, its count, then its Where cell.
+FIELD_ROW = re.compile(
+    r"^\|([^|]* in (\d+)(?:\s+`?\w+`?)? fields[^|]*)\|\s*([^|\n]+?)\s*\|", re.MULTILINE
+)
+# Backticked Rust module or type paths inside a register Where cell.
+WHERE_PATH = re.compile(r"`([A-Za-z_]\w*(?:::[A-Za-z_]\w*)+)`")
+# Struct names in a field-count row: prefer "in N [kind] fields of `Name`" over a leading name.
+ROW_FIELDS_OF = re.compile(r"\bin\s+\d+(?:\s+`?\w+`?)?\s+fields\s+of\s+`([A-Z]\w*)`")
+ROW_LEADING_STRUCT = re.compile(r"^\s*`([A-Z]\w*)`")
 # The Markdown files of a run directory that are not reports, by the stem of their name.
 NOT_REPORTS = {
     "brief",
+    "spec-brief",
     "focus",
     "rulings",
     "target",
@@ -235,9 +243,35 @@ def check_main(repo: Path, target: str) -> None:
         )
 
 
+def _row_label_and_names(problem: str, where: str) -> tuple[str, tuple[str, ...]]:
+    """Return `(owner_path, accepted_names)` for a register field-count row."""
+    paths = WHERE_PATH.findall(where)
+    if paths:
+        owner = paths[-1]
+        match = ROW_FIELDS_OF.search(problem) or ROW_LEADING_STRUCT.search(problem)
+        if match:
+            struct_name = match.group(1)
+            for path in paths:
+                if path.rsplit("::", 1)[-1] == struct_name:
+                    owner = path
+                    break
+        return owner, (owner, where)
+    cleaned = where.strip("`").strip()
+    return cleaned, (cleaned, where)
+
+
+def _field_rows(register: str) -> dict[str, tuple[int, tuple[str, ...]]]:
+    """Return `{owner_path: (count, accepted_names)}` for each field-count row."""
+    rows: dict[str, tuple[int, tuple[str, ...]]] = {}
+    for problem, count, where in FIELD_ROW.findall(register):
+        label, names = _row_label_and_names(problem, where)
+        rows[label] = (int(count), names)
+    return rows
+
+
 def field_counts(register: str) -> dict[str, int]:
-    """Return the count of each "in N fields" row of the register, by its Where cell."""
-    return {place: int(count) for count, place in FIELD_ROW.findall(register)}
+    """Return the count of each "in N [kind] fields" row of the register, by its owner item."""
+    return {place: count for place, (count, _) in _field_rows(register).items()}
 
 
 def check_debt(repo: Path, run: Path, target: str, round_number: int, body: Path | None) -> None:
@@ -252,9 +286,9 @@ def check_debt(repo: Path, run: Path, target: str, round_number: int, body: Path
         if path is not None and path.exists()
     )
     before = field_counts(show(repo, base, REGISTER))
-    for place, count in field_counts(show(repo, head, REGISTER)).items():
+    for place, (count, accepted) in _field_rows(show(repo, head, REGISTER)).items():
         old = before.get(place)
-        if old is not None and count > old and place not in named:
+        if old is not None and count > old and not any(name in named for name in accepted):
             raise SystemExit(
                 f"review_round: the diff grows the `{place}` row of {REGISTER} from {old} to"
                 f" {count} fields. Name the row and the reason in the Focus or the pull request"
@@ -301,7 +335,11 @@ def write_agy_settings(repo: Path, run: Path) -> None:
         directory = str(candidate.resolve())
         if directory not in read_dirs:
             read_dirs.append(directory)
-    for path, _ in sorted(by_round(run_abs, "brief"), key=lambda item: item[1]):
+    brief_paths = [
+        *by_round(run_abs, "brief"),
+        *by_round(run_abs, "spec-brief"),
+    ]
+    for path, _ in sorted(brief_paths, key=lambda item: (item[1], item[0].name)):
         for match in re.findall(r"`(/[^`\n]+/SKILL\.md)`", path.read_text(encoding="utf-8")):
             directory = str(Path(match).parent)
             if directory not in read_dirs:
@@ -372,10 +410,17 @@ def build_tier(repo: Path, base: str, head: str) -> BuildTier:
     return BuildTier.NONE
 
 
-def prepare(repo: Path, run: Path, target: str, round_number: int, extra: list[str]) -> None:
+def prepare(args: argparse.Namespace, extra: list[str]) -> None:
     """Build needed ends of a diff, write the brief and agy settings, and record the checkout."""
+    repo, run, target, round_number, axis = (
+        args.repo,
+        args.run,
+        args.target,
+        args.round,
+        args.axis,
+    )
     build_args: list[str] = []
-    if ends := diff_ends(target):
+    if axis == "all" and (ends := diff_ends(target)):
         base, head = ends
         tier = build_tier(repo, base, head)
         if tier != BuildTier.NONE:
@@ -394,7 +439,9 @@ def prepare(repo: Path, run: Path, target: str, round_number: int, extra: list[s
             note = BUILD_NOTES.get(tier)
         if note:
             build_args = ["--build-note", note]
-    brief = run / numbered("brief", round_number)
+    brief_stem = "spec-brief" if axis == "spec" else "brief"
+    axis_args = ["--axis", axis] if axis != "all" else []
+    brief = run / numbered(brief_stem, round_number)
     subprocess.run(
         [
             "python3",
@@ -403,6 +450,7 @@ def prepare(repo: Path, run: Path, target: str, round_number: int, extra: list[s
             target,
             brief,
             *round_options(run, round_number),
+            *axis_args,
             *build_args,
             *extra,
         ],
@@ -643,18 +691,19 @@ def agy_prompt(repo: Path, brief: Path, scratch: Path, settings: Path) -> str:
     )
 
 
-def run_agy(repo: Path, run: Path, model: str, stem: str, round_number: int) -> int:
+def run_agy(args: argparse.Namespace) -> int:
     """Launch an outside agy reviewer in its sandbox and write its stripped report."""
-    repo_abs = repo.resolve()
-    run_abs = run.resolve()
-    brief = run_abs / numbered("brief", round_number)
+    repo_abs = args.repo.resolve()
+    run_abs = args.run.resolve()
+    brief_stem = "spec-brief" if args.axis == "spec" else "brief"
+    brief = run_abs / numbered(brief_stem, args.round)
     settings = run_abs / "agy-settings.json"
     for required in (brief, settings):
         if not required.exists():
             raise SystemExit(f"review_round: {required} not found; run prepare first")
-    clean_stem = stem_of(stem, run_abs, round_number)
-    report = run_abs / numbered(clean_stem, round_number)
-    log_stem = clean_stem if round_number == 1 else f"{clean_stem}-{round_number}"
+    clean_stem = stem_of(args.stem, run_abs, args.round)
+    report = run_abs / numbered(clean_stem, args.round)
+    log_stem = clean_stem if args.round == 1 else f"{clean_stem}-{args.round}"
     agy_log = run_abs / f"{log_stem}-agy.log"
     cli_log = run_abs / f"{log_stem}-cli.log"
     scratch = run_abs / "outside-scratch"
@@ -667,7 +716,7 @@ def run_agy(repo: Path, run: Path, model: str, stem: str, round_number: int) -> 
         str(settings),
         "--sandbox",
         "--model",
-        model,
+        args.model,
         "--log-file",
         str(agy_log),
     ]
@@ -739,10 +788,12 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("run", type=Path)
     prepare_parser.add_argument("target")
     prepare_parser.add_argument("--old-main", action="store_true")
+    prepare_parser.add_argument("--axis", choices=("all", "spec"), default="all")
     prepare_parser.add_argument("--pr-body", type=Path, metavar="FILE")
     verify_parser.add_argument("--report", action="append", required=True, metavar="STEM")
     run_agy_parser.add_argument("--model", required=True)
     run_agy_parser.add_argument("--stem", required=True, metavar="STEM")
+    run_agy_parser.add_argument("--axis", choices=("all", "spec"), default="all")
     save_parser.add_argument("run", type=Path, nargs="?")
     save_parser.add_argument("stem", nargs="?")
     save_parser.add_argument("--out", type=Path, metavar="FILE")
@@ -784,7 +835,7 @@ def main() -> int:
         "verify": lambda: verify(args.repo, args.run, args.round, stems(args)),
         "rulings": lambda: rulings(args.run, args.round, stems(args)),
         "record": lambda: run_record(args),
-        "run-agy": lambda: run_agy(args.repo, args.run, args.model, args.stem, args.round),
+        "run-agy": lambda: run_agy(args),
         "save-report": lambda: save_report(save_path(parser, args), args.agent, args.transcripts),
     }
     return handlers[args.command]()
@@ -797,7 +848,7 @@ def run_prepare(args: argparse.Namespace, extra: list[str]) -> int:
         check_main(args.repo, args.target)
     extra += check_body(args.repo, args.pr_body)
     check_debt(args.repo, args.run, args.target, args.round, args.pr_body)
-    prepare(args.repo, args.run, args.target, args.round, extra)
+    prepare(args, extra)
     return 0
 
 

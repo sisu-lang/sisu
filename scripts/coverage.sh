@@ -25,14 +25,36 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 # origin/main, not main: a local main falls behind, and then the range takes in merged work.
 base=${1:-$(git merge-base origin/main HEAD)}
+base_sha=$(git rev-parse --verify "${base}^{commit}")
 head=$(git rev-parse HEAD)
 dirty=
 [[ -z $(git status --porcelain) ]] || dirty=' with uncommitted changes'
 
+target_dir=${CARGO_TARGET_DIR:-$PWD/target}
+[[ $target_dir == /* ]] || target_dir="$PWD/$target_dir"
+
 # cargo-llvm-cov passes its target directory to cargo as an argument, so tell
 # the nextest setup script (scripts/build-runtime.sh) where sisu will look.
-export SISU_COVERAGE_TARGET_DIR="$PWD/target/llvm-cov-target"
+export SISU_COVERAGE_TARGET_DIR="$target_dir/llvm-cov-target"
 export NEXTEST_PROFILE="${NEXTEST_PROFILE:-ci}"
+out="$target_dir/llvm-cov"
+
+partial=
+[[ -n ${FILTER:-} || -n ${NO_CLEAN:-} ]] && partial=yes
+
+if [[ $base_sha != "$head" && -z ${FILTER:-} \
+	&& -z $(git diff --no-ext-diff --name-only "$base" -- '*.rs') \
+	&& -z $(git ls-files --others --exclude-standard -- '*.rs') ]]; then
+	if [[ -n $partial ]]; then
+		echo "coverage: partial (FILTER/NO_CLEAN; not for review)"
+	else
+		[[ $(git rev-parse HEAD) == "$head" ]] || dirty=' with uncommitted changes'
+		[[ -z $(git status --porcelain) ]] || dirty=' with uncommitted changes'
+		echo "coverage: measured (HEAD $head$dirty)"
+	fi
+	echo "changed lines: none"
+	exit 0
+fi
 
 branch=()
 # RUSTUP_AUTO_INSTALL=0: rustup must not install the toolchain by itself with its default profile.
@@ -46,9 +68,6 @@ else
 		"--profile minimal --component llvm-tools-preview\` to measure it" >&2
 fi
 
-partial=
-[[ -n ${FILTER:-} || -n ${NO_CLEAN:-} ]] && partial=yes
-
 [[ -n ${NO_CLEAN:-} ]] || cargo llvm-cov clean --workspace
 filter='not (package(sisu-runtime) & test(=tests::print_panics_when_standard_output_cannot_be_duplicated))'
 [[ -z ${FILTER:-} ]] || filter="(${FILTER}) & $filter"
@@ -58,7 +77,6 @@ cargo llvm-cov nextest --workspace --locked --no-report "${branch[@]}" \
 	--status-level fail \
 	-E "$filter"
 
-out=target/llvm-cov
 mkdir -p "$out"
 cargo llvm-cov report "${branch[@]}" --json --output-path "$out/coverage.json"
 cargo llvm-cov report "${branch[@]}" --lcov --output-path "$out/lcov.info"
@@ -75,4 +93,4 @@ else
 	[[ -z $(git status --porcelain) ]] || dirty=' with uncommitted changes'
 	echo "coverage: measured (HEAD $head$dirty)"
 fi
-python3 scripts/coverage_report.py target/llvm-cov/coverage.json target/llvm-cov/lcov.info target/llvm-cov/changes.diff
+python3 scripts/coverage_report.py "$out/coverage.json" "$out/lcov.info" "$out/changes.diff"
