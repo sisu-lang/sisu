@@ -65,7 +65,11 @@ summarize() {
 verify_stdout() {
     local dir=$1 ref=$2 bench=$3 lang=$4
     if ! cmp -s "$dir/stdout" "$ref"; then
-        echo "$bench/$lang printed something other than the Sisu version:" >&2
+        if [[ $lang == sisu* ]]; then
+            echo "$bench/$lang printed something other than the reference output:" >&2
+        else
+            echo "$bench/$lang printed something other than the Sisu version:" >&2
+        fi
         diff "$ref" "$dir/stdout" >&2
         exit 1
     fi

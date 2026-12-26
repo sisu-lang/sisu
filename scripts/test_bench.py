@@ -544,14 +544,27 @@ chmod +x "$out"
 
     def test_bench_should_fail_when_reversed_round_or_sisu_stdout_differs(self) -> None:
         write_exec(self.bin_dir / "clang", CLANG_STUB)
-        for label, extra, expected_lang in (
-            ("clang_round_2", {"CLANG_BAD_RUN": "3"}, "hello/c"),
-            ("sisu_round_2", {"SISU_BAD_RUN": "3"}, "hello/sisu"),
+        for label, extra, expected in (
+            (
+                "clang_round_2",
+                {"CLANG_BAD_RUN": "3"},
+                "hello/c printed something other than the Sisu version",
+            ),
+            (
+                "sisu_round_2",
+                {"SISU_BAD_RUN": "3"},
+                "hello/sisu printed something other than the reference output",
+            ),
+            (
+                "sisu_system_round_2",
+                {"ALLOCATORS": "system", "SISU_BAD_RUN": "3"},
+                "hello/sisu_system printed something other than the reference output",
+            ),
         ):
             with self.subTest(case=label):
                 res = self.run_bench("hello", extra={"RUNS": "3", **extra})
                 self.assertEqual(res.returncode, 1)
-                self.assertIn(expected_lang, res.stderr)
+                self.assertIn(expected, res.stderr)
 
     def test_bench_should_generate_and_feed_stdin_fixture(self) -> None:
         write_exec(self.bin_dir / "clang", CLANG_STUB)

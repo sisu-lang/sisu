@@ -19,7 +19,8 @@ SCRIPT = Path(__file__).absolute().parent / "coverage.sh"
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if not k.startswith("GIT_") and k not in {"NEXTEST_PROFILE", "RUSTC", "FILTER", "NO_CLEAN"}
+    if not k.startswith("GIT_")
+    and k not in {"NEXTEST_PROFILE", "RUSTC", "FILTER", "NO_CLEAN", "CARGO_TARGET_DIR"}
 }
 # The fake cargo does nothing, except that `nextest` writes its NEXTEST_PROFILE to PROFILE_LOG
 # and runs the action that the test names in FAKE_ACTION: it edits the tracked file or it makes
@@ -231,6 +232,179 @@ class CoverageSh(unittest.TestCase):
         self.assertFalse(any(c.startswith("llvm-cov clean ") for c in calls))
         nextest = next(c for c in calls if c.split()[1] == "nextest")
         self.assertIn(f"-E (test(foo)) & {base_filter}", nextest)
+
+    def run_raw(
+        self, base: str, extra: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", "scripts/coverage.sh", base],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            env=dict(self.env, **(extra or {})),
+            check=False,
+        )
+
+    def commit_file(self, name: str, text: str, message: str) -> str:
+        Path(self.repo, name).write_text(text, encoding="utf-8")
+        subprocess.run([*self.git, "add", name], check=True, env=ENV)
+        subprocess.run([*self.git, "commit", "-q", "-m", message], check=True, env=ENV)
+        return self.rev_parse()
+
+    def test_coverage_should_fast_exit_when_no_rust_files_changed(self) -> None:
+        # GIVEN a branch whose commits and edits touch only non-Rust files
+        new_head = self.commit_file("a.txt", "docs\n", "non-rust")
+
+        # WHEN run against the base commit with a clean tree THEN cargo does not run
+        clean = self.run_raw(self.head)
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+        self.assertFalse(self.cargo_log.exists())
+        self.assertEqual(
+            clean.stdout.splitlines(),
+            [f"coverage: measured (HEAD {new_head})", "changed lines: none"],
+        )
+
+        # WHEN a non-Rust file is dirty THEN cargo does not run and marker is dirty
+        self.write_tracked("dirty\n")
+        dirty = self.run_raw(self.head)
+        self.assertEqual(dirty.returncode, 0, dirty.stderr)
+        self.assertFalse(self.cargo_log.exists())
+        self.assertEqual(
+            dirty.stdout.splitlines(),
+            [
+                f"coverage: measured (HEAD {new_head} with uncommitted changes)",
+                "changed lines: none",
+            ],
+        )
+
+        # WHEN NO_CLEAN is set THEN cargo does not run and marker is partial
+        partial = self.run_raw(self.head, extra={"NO_CLEAN": "1"})
+        self.assertEqual(partial.returncode, 0, partial.stderr)
+        self.assertFalse(self.cargo_log.exists())
+        self.assertEqual(
+            partial.stdout.splitlines(),
+            ["coverage: partial (FILTER/NO_CLEAN; not for review)", "changed lines: none"],
+        )
+
+    def test_coverage_should_not_fast_exit_on_head_or_rust_changes(self) -> None:
+        # GIVEN a branch with a non-Rust commit on top of self.head
+        self.commit_file("a.txt", "docs\n", "non-rust")
+
+        # WHEN BASE is HEAD THEN cargo runs even without .rs changes
+        head_run = self.run_script()
+        self.assertEqual(head_run.returncode, 0, head_run.stderr)
+        self.assertTrue(self.cargo_log.exists())
+
+        # WHEN FILTER is set THEN cargo runs even without .rs changes
+        self.cargo_log.unlink()
+        filtered = self.run_raw(self.head, extra={"FILTER": "package(sisuc)"})
+        self.assertEqual(filtered.returncode, 0, filtered.stderr)
+        self.assertTrue(self.cargo_log.exists())
+
+        # WHEN an untracked .rs file exists THEN cargo runs
+        self.cargo_log.unlink()
+        untracked_rs = Path(self.repo, "new.rs")
+        untracked_rs.write_text("fn f() {}\n", encoding="utf-8")
+        untracked_run = self.run_raw(self.head)
+        self.assertEqual(untracked_run.returncode, 0, untracked_run.stderr)
+        self.assertTrue(self.cargo_log.exists())
+
+        # WHEN a tracked .rs file changed since base THEN cargo runs
+        untracked_rs.unlink()
+        self.commit_file("lib.rs", "pub fn f() {}\n", "add rust")
+        self.cargo_log.unlink()
+        tracked_run = self.run_raw(self.head)
+        self.assertEqual(tracked_run.returncode, 0, tracked_run.stderr)
+        self.assertTrue(self.cargo_log.exists())
+
+    def test_coverage_and_build_runtime_should_honor_cargo_target_dir(self) -> None:
+        scripts = Path(self.repo, "scripts")
+        shutil.copy(SCRIPT.with_name("build-runtime.sh"), scripts)
+        report_log = Path(self.repo, "bin", "report.args")
+        (scripts / "coverage_report.py").write_text(
+            "import pathlib, sys\n"
+            f"pathlib.Path({str(report_log)!r}).write_text('\\n'.join(sys.argv[1:]) + '\\n')\n"
+            "print('Coverage: stub')\n",
+            encoding="utf-8",
+        )
+        cargo_env_log = Path(self.repo, "bin", "cargo.env")
+        cargo = Path(self.repo, "bin", "cargo")
+        cargo.write_text(
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            f"printf '%s|%s\\n' \"$*\" \"${{SISU_COVERAGE_TARGET_DIR-unset}}\" >>'{cargo_env_log}'\n"
+            "target=''\n"
+            'args=("$@")\n'
+            "for ((i = 0; i < ${#args[@]}; i++)); do\n"
+            "  [[ ${args[i]} == --target-dir ]] && target=${args[i + 1]}\n"
+            "done\n"
+            "if [[ -n $target ]]; then\n"
+            '  mkdir -p "$target/debug"\n'
+            "  printf 'm' >\"$target/debug/libsisu_runtime_mimalloc.a\"\n"
+            "  printf 's' >\"$target/debug/libsisu_runtime_system.a\"\n"
+            "fi\n",
+            encoding="utf-8",
+        )
+        cargo.chmod(cargo.stat().st_mode | stat.S_IXUSR)
+
+        repo_path = Path(self.repo).resolve()
+        abs_target = repo_path / "abs-target"
+        for raw_target, resolved in (
+            ("rel-target", repo_path / "rel-target"),
+            (str(abs_target), abs_target),
+        ):
+            with self.subTest(target=raw_target):
+                if cargo_env_log.exists():
+                    cargo_env_log.unlink()
+                run = self.run_script(extra={"CARGO_TARGET_DIR": raw_target})
+                expected_out = resolved / "llvm-cov"
+                expected_cov_target = resolved / "llvm-cov-target"
+                self.assertEqual(
+                    report_log.read_text(encoding="utf-8").splitlines(),
+                    [
+                        str(expected_out / "coverage.json"),
+                        str(expected_out / "lcov.info"),
+                        str(expected_out / "changes.diff"),
+                    ],
+                )
+                logged = cargo_env_log.read_text(encoding="utf-8").splitlines()
+                self.assertTrue(
+                    all(line.endswith(f"|{expected_cov_target}") for line in logged),
+                    logged,
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+
+                # Verify build-runtime.sh builds into $resolved/llvm-cov-runtime and copies out.
+                cargo_env_log.unlink()
+                (expected_cov_target / "debug").mkdir(parents=True, exist_ok=True)
+                br = subprocess.run(
+                    ["bash", "scripts/build-runtime.sh"],
+                    cwd=self.repo,
+                    capture_output=True,
+                    text=True,
+                    env=dict(
+                        self.env,
+                        CARGO_TARGET_DIR=raw_target,
+                        SISU_COVERAGE_TARGET_DIR=str(expected_cov_target),
+                    ),
+                    check=False,
+                )
+                self.assertEqual(br.returncode, 0, br.stderr)
+                expected_rt = resolved / "llvm-cov-runtime"
+                br_log = cargo_env_log.read_text(encoding="utf-8")
+                self.assertIn(f"--target-dir {expected_rt}", br_log)
+                self.assertEqual(
+                    (expected_cov_target / "debug" / "libsisu_runtime_mimalloc.a").read_text(
+                        encoding="utf-8"
+                    ),
+                    "m",
+                )
+                self.assertEqual(
+                    (expected_cov_target / "debug" / "libsisu_runtime_system.a").read_text(
+                        encoding="utf-8"
+                    ),
+                    "s",
+                )
 
 
 if __name__ == "__main__":

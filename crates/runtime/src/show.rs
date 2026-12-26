@@ -1596,6 +1596,7 @@ mod tests {
         let Ok(case) = std::env::var(PAD_VAR) else {
             return;
         };
+        crate::tests::disable_core_dumps();
         let mut slot = MaybeUninit::<Sink>::uninit();
         let sink = slot.as_mut_ptr();
         let mark = if case == "stdout" {
@@ -1661,6 +1662,7 @@ mod tests {
         if std::env::var(CHAR_VAR).is_err() {
             return;
         }
+        crate::tests::disable_core_dumps();
         let mut slot = MaybeUninit::<Sink>::uninit();
         let sink = slot.as_mut_ptr();
         // SAFETY: `sink` is writable for one sink.

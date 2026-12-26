@@ -703,6 +703,50 @@ mod tests {
         unsafe { sisu_free(grown, 4096, 8) };
     }
 
+    /// Disables core dumps in an abort-test child so signals return at once.
+    #[cfg(all(unix, not(miri)))]
+    pub(crate) fn disable_core_dumps() {
+        #[expect(
+            unsafe_code,
+            reason = "declares libc `setrlimit` to disable core dumps in abort-test child"
+        )]
+        unsafe extern "C" {
+            fn setrlimit(resource: i32, limit: *const [u64; 2]) -> i32;
+        }
+        // `RLIMIT_CORE` is 4 on Linux (x86-64 and ARM64) and on macOS.
+        const RLIMIT_CORE: i32 = 4;
+        #[expect(
+            unsafe_code,
+            reason = "calls libc `setrlimit` to disable core dumps in abort-test child"
+        )]
+        // SAFETY: `limit` points to a valid `rlimit` (two `u64`s).
+        let res = unsafe { setrlimit(RLIMIT_CORE, &[0, 0]) };
+        assert_eq!(res, 0, "setrlimit should disable core dumps");
+
+        #[cfg(target_os = "linux")]
+        {
+            #[expect(
+                unsafe_code,
+                reason = "declares libc `prctl` to disable pipe-based core dumps in abort-test child"
+            )]
+            unsafe extern "C" {
+                fn prctl(option: i32, ...) -> i32;
+            }
+            const PR_SET_DUMPABLE: i32 = 4;
+            #[expect(
+                unsafe_code,
+                reason = "calls libc `prctl` to disable core dumps in abort-test child"
+            )]
+            // SAFETY: `PR_SET_DUMPABLE` takes four `unsigned long` arguments; `0usize` has the
+            // same width on Linux.
+            let dumpable = unsafe { prctl(PR_SET_DUMPABLE, 0usize, 0usize, 0usize, 0usize) };
+            assert_eq!(dumpable, 0, "prctl should disable core dumps");
+        }
+    }
+
+    #[cfg(not(all(unix, not(miri))))]
+    pub(crate) fn disable_core_dumps() {}
+
     /// Child entry point for the `alloc_aborts_*` and `realloc_aborts_*` tests. It returns at
     /// once unless the parent set the env var, so a normal test run ignores it.
     #[expect(
@@ -710,10 +754,11 @@ mod tests {
         reason = "the `realloc` cases call an unsafe extern function"
     )]
     #[test]
-    fn abort_child() {
+    fn abort_child_should_abort_when_selected() {
         let Ok(case) = std::env::var(ABORT_CASE_VAR) else {
             return;
         };
+        disable_core_dumps();
         let (size, align) = match case.as_str() {
             "zero" => (0, 8),
             "invalid_align" => (8, 3),
@@ -1022,7 +1067,11 @@ mod tests {
     fn assert_child_aborts(case: &str) {
         let exe = std::env::current_exe().expect("test binary path");
         let status = Command::new(exe)
-            .args(["--exact", "tests::abort_child", "--nocapture"])
+            .args([
+                "--exact",
+                "tests::abort_child_should_abort_when_selected",
+                "--nocapture",
+            ])
             .env(ABORT_CASE_VAR, case)
             .status()
             .expect("spawn child test");
@@ -1459,6 +1508,7 @@ mod tests {
         let Ok(case) = std::env::var(OOM_CASE_VAR) else {
             return;
         };
+        disable_core_dumps();
         match case.as_str() {
             "valid" => alloc_oom(8, 8),
             "zero" => alloc_oom(0, 8),
