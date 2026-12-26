@@ -11727,6 +11727,214 @@ mod tests {
         }
     }
 
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "one row of the table for each case")]
+    fn repeated_mut_outside_an_argument_should_be_removed_together() {
+        for (name, src, fixed, binding, marker) in [
+            (
+                "let mut initializer",
+                "fn main() {\n    let mut y = mut mut x\n}",
+                "fn main() {\n    let mut y = x\n}",
+                false,
+                "mut mut x",
+            ),
+            (
+                "let initializer",
+                "fn main() {\n    let y = mut mut x\n}",
+                "fn main() {\n    let y = x\n}",
+                true,
+                "mut mut x",
+            ),
+            (
+                "three muts with mixed tabs and spaces",
+                "fn main() {\n    let y = mut\t  mut   mut x\n}",
+                "fn main() {\n    let y = x\n}",
+                true,
+                "mut\t  mut",
+            ),
+            (
+                "tabs between and after repeated mut",
+                "fn main() {\n    let y = mut\tmut\tx\n}",
+                "fn main() {\n    let y = x\n}",
+                true,
+                "mut\tmut",
+            ),
+            (
+                "zero trailing gap before parenthesized operand",
+                "fn main() {\n    let y = mut mut(x)\n}",
+                "fn main() {\n    let y = (x)\n}",
+                true,
+                "mut mut(x)",
+            ),
+            (
+                "typed let initializer",
+                "fn main() {\n    let y: i64 = mut mut x\n}",
+                "fn main() {\n    let y: i64 = x\n}",
+                true,
+                "mut mut x",
+            ),
+            (
+                "let-else pattern initializer",
+                "fn main() {\n    let Some(y) = mut mut Some(1) else { return }\n}",
+                "fn main() {\n    let Some(y) = Some(1) else { return }\n}",
+                true,
+                "mut mut Some(1)",
+            ),
+            (
+                "if-let initializer",
+                "fn main() {\n    if let Some(y) = mut mut Some(1) { print(y) }\n}",
+                "fn main() {\n    if let Some(y) = Some(1) { print(y) }\n}",
+                false,
+                "mut mut Some(1)",
+            ),
+            (
+                "block const initializer",
+                "fn main() {\n    const X = mut mut 1\n}",
+                "fn main() {\n    const X = 1\n}",
+                false,
+                "mut mut 1",
+            ),
+            (
+                "top-level const initializer",
+                "const X = mut mut 1\n",
+                "const X = 1\n",
+                false,
+                "mut mut 1",
+            ),
+            (
+                "top-level const at end of file",
+                "fn main() {}\nconst X = mut mut",
+                "fn main() {}\nconst X = ",
+                false,
+                "mut mut",
+            ),
+            (
+                "return operand",
+                "fn main() {\n    return mut mut 1\n}",
+                "fn main() {\n    return 1\n}",
+                false,
+                "mut mut 1",
+            ),
+            (
+                "negated operand",
+                "fn main() {\n    let y = -mut mut x\n}",
+                "fn main() {\n    let y = -x\n}",
+                false,
+                "mut mut x",
+            ),
+            (
+                "array element operand",
+                "fn main() {\n    let y = [mut mut x]\n}",
+                "fn main() {\n    let y = [x]\n}",
+                false,
+                "mut mut x",
+            ),
+            (
+                "positional mut call argument",
+                "fn main() {\n    f(mut mut mut x)\n}",
+                "fn main() {\n    f(mut x)\n}",
+                false,
+                "mut mut x",
+            ),
+            (
+                "labeled mut call argument",
+                "fn main() {\n    f(a: mut mut mut x)\n}",
+                "fn main() {\n    f(a: mut x)\n}",
+                false,
+                "mut mut x",
+            ),
+            (
+                "mut before label and repeated mut value",
+                "fn main() {\n    f(mut a: mut mut x)\n}",
+                "fn main() {\n    f(mut a: x)\n}",
+                false,
+                "mut mut x",
+            ),
+            (
+                "repeated mut before newline",
+                "fn main() {\n    let y = mut mut\n}",
+                "fn main() {\n    let y = \n}",
+                true,
+                "mut mut\n",
+            ),
+            (
+                "repeated mut before comment",
+                "fn main() {\n    let mut y = mut mut // keep\n    mut x\n}",
+                "fn main() {\n    let mut y = // keep\n    mut x\n}",
+                false,
+                "mut mut //",
+            ),
+        ] {
+            let d = parse_diagnostic(src);
+            assert_eq!(d.code(), Code::MutNotArgument, "row `{name}`");
+            let keyword = src
+                .find(marker)
+                .unwrap_or_else(|| panic!("row `{name}`: marker `{marker}` not found"));
+            assert_eq!(d.span(), Span::new(keyword, keyword + 3), "row `{name}`");
+            assert_eq!(d.help().is_some(), binding, "row `{name}`");
+            assert_eq!(apply_fix(src, &d), fixed, "row `{name}`");
+            assert!(fix_edits(&d).is_some_and(|(safe, _)| safe), "row `{name}`");
+        }
+    }
+
+    #[test]
+    fn mut_outside_an_argument_should_keep_single_removal_outside_a_run() {
+        for (name, src, fixed, binding, marker) in [
+            (
+                "comment between mut keywords, unchanged",
+                "fn main() {\n    let y = mut // keep\n    mut x\n}",
+                "fn main() {\n    let y = // keep\n    mut x\n}",
+                true,
+                "mut //",
+            ),
+            (
+                "newline between mut keywords, unchanged",
+                "fn main() {\n    let y = mut\n    mut x\n}",
+                "fn main() {\n    let y = \n    mut x\n}",
+                true,
+                "mut\n",
+            ),
+            (
+                "lexer error between mut keywords, unchanged",
+                "fn main() {\n    let y = mut $ mut x\n}",
+                "fn main() {\n    let y = $ mut x\n}",
+                true,
+                "mut $",
+            ),
+            (
+                "semicolon between mut keywords, unchanged",
+                "fn main() {\n    let y = mut; mut x\n}",
+                "fn main() {\n    let y = ; mut x\n}",
+                true,
+                "mut;",
+            ),
+            (
+                "non-ASCII space between mut keywords, unchanged",
+                "fn main() {\n    let y = mut\u{00A0}mut x\n}",
+                "fn main() {\n    let y = \u{00A0}mut x\n}",
+                true,
+                "mut\u{00A0}",
+            ),
+            (
+                "call argument consumes first mut, unchanged",
+                "fn main() {\n    f(mut mut x)\n}",
+                "fn main() {\n    f(mut x)\n}",
+                false,
+                "mut x",
+            ),
+        ] {
+            let d = parse_diagnostic(src);
+            assert_eq!(d.code(), Code::MutNotArgument, "row `{name}`");
+            let keyword = src
+                .find(marker)
+                .unwrap_or_else(|| panic!("row `{name}`: marker `{marker}` not found"));
+            assert_eq!(d.span(), Span::new(keyword, keyword + 3), "row `{name}`");
+            assert_eq!(d.help().is_some(), binding, "row `{name}`");
+            assert_eq!(apply_fix(src, &d), fixed, "row `{name}`");
+            assert!(fix_edits(&d).is_some_and(|(safe, _)| safe), "row `{name}`");
+        }
+    }
+
     /// GIVEN a `mut` that starts a statement, in a function and in a block
     /// WHEN the parser reads it
     /// THEN it reports E0011 at the keyword, with no fix: it may be a declaration with no `let`

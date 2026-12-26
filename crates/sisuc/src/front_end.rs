@@ -1032,7 +1032,7 @@ mod tests {
     }
 
     /// A syntax fix that reveals a new or extra syntax diagnostic becomes unsafe and leaves no
-    /// safe-fix breach. A fix that adds no syntax diagnostic count stays safe.
+    /// safe-fix breach.
     #[test]
     #[expect(clippy::too_many_lines, reason = "one row of the table for each case")]
     fn sound_fixes_should_demote_a_syntax_fix_that_reveals_another_syntax_diagnostic() {
@@ -1081,14 +1081,13 @@ mod tests {
             assert_eq!(safe_fix_breaches(src), Vec::<String>::new(), "row `{name}`");
         }
 
-        for (name, src, code, edit, replacement, want_safe) in [
+        for (name, src, code, edit, replacement) in [
             (
                 "fix that reveals a redundant semicolon",
                 "fn main() {\n    let x = 1 + ;\n}\n",
                 Code::Expected,
                 Span::new(26, 28),
                 "",
-                false,
             ),
             (
                 "fix that changes a lexer bracket error code",
@@ -1096,15 +1095,6 @@ mod tests {
                 Code::UnexpectedClosingBracket,
                 Span::new(18, 19),
                 "",
-                false,
-            ),
-            (
-                "fix that keeps the same lexer bracket error code, unchanged",
-                "fn main() {\n    (\n}\n",
-                Code::UnexpectedClosingBracket,
-                Span::new(16, 17),
-                "[",
-                true,
             ),
         ] {
             let d = (front_end(src).1.into_iter())
@@ -1114,7 +1104,7 @@ mod tests {
             let sound = sound_fixes(src, std::slice::from_ref(&d));
             assert_eq!(
                 fix_edits(&sound[0]).map(|(safe, _)| safe),
-                Some(want_safe),
+                Some(false),
                 "row `{name}`"
             );
         }
@@ -1162,6 +1152,124 @@ mod tests {
                 let codes: Vec<_> = shown.iter().map(Diagnostic::code).collect();
                 assert_eq!(codes, [Code::UnexpectedCharacter], "row `{name}`");
             }
+        }
+    }
+
+    #[test]
+    fn sound_fixes_should_demote_a_syntax_fix_that_leaves_its_diagnostic() {
+        for (name, src, code, edit, replacement) in [
+            (
+                "single-mut edit on repeated mut mut leaves E0168 at same span",
+                "fn main() {\n    let x = 1\n    let mut y = mut mut x\n}\n",
+                Code::MutNotArgument,
+                Span::new(42, 46),
+                "",
+            ),
+            (
+                "shifted parser edit leaves E0168 at moved span",
+                "fn main() {\n    let x = 1\n    let mut y =  mut x\n    y += 1\n    print(y)\n}\n",
+                Code::MutNotArgument,
+                Span::new(42, 43),
+                "",
+            ),
+            (
+                "bracket swap leaves UnexpectedClosingBracket at same span",
+                "fn main() {\n    (\n}\n",
+                Code::UnexpectedClosingBracket,
+                Span::new(16, 17),
+                "[",
+            ),
+            (
+                "shifted bracket swap leaves UnexpectedClosingBracket at moved span",
+                "fn main() {\n    (\n}\n",
+                Code::UnexpectedClosingBracket,
+                Span::new(12, 17),
+                "[",
+            ),
+        ] {
+            let d = (front_end(src).1.into_iter())
+                .find(|d| d.code() == code)
+                .unwrap_or_else(|| panic!("row `{name}`: missing {code:?}"))
+                .with_safe_fix_for_test(&[(edit, replacement)]);
+            let sound = sound_fixes(src, std::slice::from_ref(&d));
+            assert_eq!(
+                fix_edits(&sound[0]).map(|(safe, _)| safe),
+                Some(false),
+                "row `{name}`"
+            );
+        }
+
+        let name = "repeated mut at end of let demotes after removing both";
+        let src = "fn main() {\n    let y = mut mut\n}\n";
+        let shown = sound_fixes(src, &front_end(src).1);
+        let d = (shown.iter())
+            .find(|d| d.code() == Code::MutNotArgument)
+            .unwrap_or_else(|| panic!("row `{name}`: missing E0168"));
+        assert_eq!(
+            fix_edits(d).map(|(safe, _)| safe),
+            Some(false),
+            "row `{name}`"
+        );
+        assert_eq!(
+            apply_fix(src, d),
+            "fn main() {\n    let y = \n}\n",
+            "row `{name}`"
+        );
+        assert_eq!(safe_fix_breaches(src), Vec::<String>::new(), "row `{name}`");
+    }
+
+    #[test]
+    fn sound_fixes_should_keep_collapsed_repeated_mut_fix_safe() {
+        let src =
+            "fn main() {\n    let x = 1\n    let mut y = mut mut x\n    y += 1\n    print(y)\n}\n";
+        let shown = sound_fixes(src, &front_end(src).1);
+        let d = (shown.iter())
+            .find(|d| d.code() == Code::MutNotArgument)
+            .expect("the repeated `mut` should report E0168");
+        assert_eq!(fix_edits(d).map(|(safe, _)| safe), Some(true));
+        let fixed = apply_fix(src, d);
+        assert_eq!(
+            fixed,
+            "fn main() {\n    let x = 1\n    let mut y = x\n    y += 1\n    print(y)\n}\n"
+        );
+        let codes: Vec<_> = front_end(&fixed).1.iter().map(Diagnostic::code).collect();
+        assert_eq!(codes, []);
+        assert_eq!(safe_fix_breaches(src), Vec::<String>::new());
+    }
+
+    #[test]
+    fn sound_fixes_should_keep_fixes_when_no_syntax_diagnostic_is_left() {
+        for (name, src, code, want_count) in [
+            (
+                "two adjacent colon slices keep both fixes safe, unchanged",
+                "fn main() {\n    let a = [1, 2]\n    let _ = a[:][:]\n}\n",
+                Code::ForeignRange,
+                2,
+            ),
+            (
+                "comment between repeated mut keywords keeps first fix safe, unchanged",
+                "fn main() {\n    let x = 1\n    let mut y = mut // keep\n    mut x\n}\n",
+                Code::MutNotArgument,
+                1,
+            ),
+            (
+                "checker fix at end of line stays safe, unchanged",
+                "enum E {\n    A\n}\nfn main() {\n    let _ = E<i64>\n    .A\n}\n",
+                Code::TypeArguments,
+                1,
+            ),
+        ] {
+            let shown = sound_fixes(src, &front_end(src).1);
+            let matched: Vec<_> = shown.iter().filter(|d| d.code() == code).collect();
+            assert_eq!(matched.len(), want_count, "row `{name}`");
+            for d in matched {
+                assert_eq!(
+                    fix_edits(d).map(|(safe, _)| safe),
+                    Some(true),
+                    "row `{name}`"
+                );
+            }
+            assert_eq!(safe_fix_breaches(src), Vec::<String>::new(), "row `{name}`");
         }
     }
 
