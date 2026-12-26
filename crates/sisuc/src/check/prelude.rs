@@ -317,10 +317,7 @@ impl Checker<'_> {
             Some(Type::STRING) | None => return checked,
             Some(got) => got,
         };
-        let printed = matches!(
-            got,
-            Type::I64 | Type::U8 | Type::F64 | Type::BOOL | Type::CHAR
-        );
+        let printed = got.is_number() || matches!(got, Type::BOOL | Type::CHAR);
         let reported = self.error(DiagnosticKind::Mismatch {
             want: Expected::Types(vec![self.type_name(Type::STRING)]),
             got: self.type_name(got),

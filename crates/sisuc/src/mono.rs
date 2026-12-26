@@ -1946,7 +1946,7 @@ impl Mono {
                         if self.failed() {
                             return;
                         }
-                        pad.align = if matches!(ty, Type::I64 | Type::U8 | Type::F64) {
+                        pad.align = if ty.is_number() {
                             Align::Right
                         } else {
                             Align::Left

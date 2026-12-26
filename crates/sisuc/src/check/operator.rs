@@ -15,6 +15,7 @@ use super::{
 use crate::ast::{self, CompareOp, ExprKind};
 use crate::diagnostic::{Diagnostic, DiagnosticKind, Expected, PeelIs, PeelLayers};
 use crate::lang::{self, Dispatch};
+use crate::number::{FloatType, IntType, NumberType};
 use crate::source::Span;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
 
@@ -96,7 +97,7 @@ impl Checker<'_> {
             let number = (!open_assoc)
                 .then(|| expected.ty().map(payload))
                 .flatten()
-                .filter(|&t| matches!(t, Type::I64 | Type::U8 | Type::F64));
+                .filter(|t| t.is_number());
             // The operand of `-(-x)` already waits with the check of its own `-`.
             let negation = matches!(
                 operand.kind,
@@ -267,7 +268,7 @@ impl Checker<'_> {
         }
         // Operands of one closed number type and open `Int`s, as `i + 1`, join as they unify. A
         // literal that does not fit reports when its variable settles, as in the join.
-        let closed = |ty: &Option<Type>| matches!(*ty, Some(Type::I64 | Type::U8 | Type::F64));
+        let closed = |ty: &Option<Type>| ty.is_some_and(Type::is_number);
         let int = |c: &Self, ty: &Option<Type>, target: Type| {
             ty.is_some_and(|ty| {
                 matches!(ty.kind(), TypeKind::Infer(_))
@@ -484,8 +485,8 @@ impl Checker<'_> {
         self.operation(ty, interface)
     }
 
-    /// Whether reading each open `Int` (and `Integer` for `u8`) root of `ty` as `u8` or `f64`
-    /// gives `closed_dispatch`, without mutating the inference table.
+    /// Whether reading each open `Int` (and `Integer` for integer alternatives) root of `ty` as
+    /// each non-`i64` active numeric type gives `closed_dispatch`, without mutating the table.
     fn same_dispatch_for_alternatives(
         &mut self,
         ty: Type,
@@ -493,7 +494,10 @@ impl Checker<'_> {
         closed_dispatch: Dispatch,
     ) -> bool {
         let default_ty = self.table.default_open(ty);
-        for alt in [Type::U8, Type::F64] {
+        for &alt in NumberType::ACTIVE {
+            if alt == NumberType::Int(IntType::I64) {
+                continue;
+            }
             let alt_ty = self.table.default_open_as(ty, alt);
             if alt_ty == default_ty {
                 continue;
@@ -651,9 +655,7 @@ impl Checker<'_> {
         // A compound assignment's conflict reports at its operator: its place does not convert.
         let number = match expected {
             Expectation::Required(ty, origin)
-                if arithmetic
-                    && !operator.compound()
-                    && matches!(payload(ty), Type::I64 | Type::U8 | Type::F64) =>
+                if arithmetic && !operator.compound() && payload(ty).is_number() =>
             {
                 Some((payload(ty), origin))
             }
@@ -1053,9 +1055,7 @@ impl Checker<'_> {
     /// Any other operand is a member.
     fn beside_closed(&self, e: &ast::Expr, beside: Option<Type>) -> Expectation {
         match beside.map(|ty| self.table.resolve(ty)) {
-            Some(ty @ (Type::I64 | Type::U8 | Type::F64))
-                if matches!(e.kind, ExprKind::Int { .. }) =>
-            {
+            Some(ty) if ty.is_number() && matches!(e.kind, ExprKind::Int { .. }) => {
                 Expectation::Required(ty, Origin::None)
             }
             _ => Expectation::Member,
@@ -1118,7 +1118,7 @@ impl Checker<'_> {
         let mut reported = false;
         if matches!(operator, Operator::Plus { .. }) && own.contains(&Some(Type::STRING)) {
             // A compound assignment's number place does not convert: its value is the mistake.
-            let number = |t: Type| matches!(payload(t), Type::I64 | Type::U8 | Type::F64);
+            let number = |t: Type| payload(t).is_number();
             if let Some(place) = typed(0).filter(|&t| operator.compound() && number(t)) {
                 self.operand_mismatch(operands[1], &mut checked[1], (place, Type::STRING));
                 return true;
@@ -1154,7 +1154,7 @@ impl Checker<'_> {
             }
             return reported;
         }
-        let number = |t: Type| matches!(t, Type::I64 | Type::U8 | Type::F64);
+        let number = Type::is_number;
         if !arithmetic && own.contains(&Some(Type::CHAR)) {
             let numbers: Vec<bool> = (0..own.len())
                 .map(|i| {
@@ -1462,7 +1462,7 @@ impl Checker<'_> {
             return Err(Poisoned::untyped(reported));
         }
         // A number beside a `char` is the mistake, as in a comparison.
-        let number = |ty: Type| matches!(ty, Type::I64 | Type::U8 | Type::F64);
+        let number = Type::is_number;
         if let [Some(a), Some(b)] = types.map(|t| t.map(payload))
             && (a == Type::CHAR || b == Type::CHAR)
             && let Some(i) = [a, b].iter().position(|&t| number(t))
@@ -2185,16 +2185,30 @@ impl Operator {
 
     /// The types the operator takes, in the order a mismatch lists them.
     pub(super) fn takes(self) -> &'static [Type] {
+        const COMPARE: &[Type] = &[
+            IntType::I64.ty(),
+            IntType::U8.ty(),
+            FloatType::F64.ty(),
+            Type::CHAR,
+            Type::STRING,
+        ];
+        const PLUS: &[Type] = &[
+            IntType::I64.ty(),
+            IntType::U8.ty(),
+            FloatType::F64.ty(),
+            Type::STRING,
+        ];
+        const ARITHMETIC: &[Type] = &[IntType::I64.ty(), IntType::U8.ty(), FloatType::F64.ty()];
         match self {
-            Operator::Compare => &[Type::I64, Type::U8, Type::F64, Type::CHAR, Type::STRING],
-            Operator::Plus { .. } => &[Type::I64, Type::U8, Type::F64, Type::STRING],
-            Operator::Arithmetic { .. } => &[Type::I64, Type::U8, Type::F64],
+            Operator::Compare => COMPARE,
+            Operator::Plus { .. } => PLUS,
+            Operator::Arithmetic { .. } => ARITHMETIC,
         }
     }
 }
 
 /// The types unary `-` takes. A `u8` is its own error: it cannot be negative.
-pub(super) const NEGATABLE: &[Type] = &[Type::I64, Type::F64];
+pub(super) const NEGATABLE: &[Type] = &[IntType::I64.ty(), FloatType::F64.ty()];
 
 /// The span of the operator token `text` between the operands at `left` and `right`: the head of
 /// their join. The gap holds no other token, but it can hold a comment after the token.

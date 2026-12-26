@@ -566,7 +566,8 @@ impl Checker<'_> {
         }
         // `bool` has no conversion: it comes after a local's name, and gives E0105.
         let built_in = built_in_type(name.as_str());
-        if let Some(ty @ (Type::I64 | Type::U8 | Type::F64 | Type::CHAR | Type::STRING)) = built_in
+        if let Some(ty) = built_in
+            && (ty.is_number() || matches!(ty, Type::CHAR | Type::STRING))
         {
             return Resolved::BuiltinType(ty);
         }

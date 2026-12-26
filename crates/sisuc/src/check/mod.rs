@@ -231,14 +231,14 @@ type Checked = Result<tir::Expr, Poisoned>;
 type CheckedBlock = Result<tir::Block, Poisoned>;
 
 /// What holds methods: a class or an enum, or, for the prelude's `extend` blocks, every array
-/// type together, or `i64`.
+/// type together, or a numeric type.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Holder {
     Class(tir::ClassId),
     Struct(tir::StructId),
     Enum(tir::EnumId),
     Array,
-    I64,
+    Number(crate::number::NumberType),
 }
 
 /// The parts of a class or a struct declaration that pass 2 reads.
@@ -2621,7 +2621,7 @@ impl Checker<'_> {
         let receiver = Type::intern(match holder {
             Holder::Class(id) => TypeKind::Class(id, own_args(&owner)),
             Holder::Struct(id) => TypeKind::Struct(id, own_args(&owner)),
-            Holder::Enum(_) | Holder::Array | Holder::I64 => {
+            Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
                 unreachable!("`collect_signatures` should pass only a class or a struct")
             }
         });
@@ -2659,7 +2659,7 @@ impl Checker<'_> {
                         let slot = match holder {
                             Holder::Struct(id) => Slot::StructField(id, at),
                             Holder::Class(id) => Slot::Field(id, at),
-                            Holder::Enum(_) | Holder::Array | Holder::I64 => {
+                            Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
                                 unreachable!(
                                     "`collect_signatures` should pass only a class or a struct"
                                 )
@@ -2715,7 +2715,7 @@ impl Checker<'_> {
         match holder {
             Holder::Class(id) => &mut self.classes[id.0],
             Holder::Struct(id) => &mut self.structs[id.0],
-            Holder::Enum(_) | Holder::Array | Holder::I64 => {
+            Holder::Enum(_) | Holder::Array | Holder::Number(_) => {
                 unreachable!("`collect_signatures` should pass only a class or a struct")
             }
         }
@@ -3422,11 +3422,12 @@ impl Checker<'_> {
         let ast::ExprKind::Call { callee, .. } = &e.kind else {
             return false;
         };
-        matches!(callee.name.as_str(), "u8" | "char" | "i64")
-            || matches!(
-                self.alias_type(callee.name),
-                Some(Type::U8 | Type::CHAR | Type::I64)
-            )
+        let is_target = |ty: Type| ty == Type::CHAR || ty.is_number();
+        built_in_type(callee.name.as_str())
+            .is_some_and(|ty| is_target(ty) && crate::number::can_fail_to(ty))
+            || self
+                .alias_type(callee.name)
+                .is_some_and(|ty| is_target(ty) && crate::number::can_fail_to(ty))
     }
 
     fn type_name(&self, ty: Type) -> String {
@@ -3493,7 +3494,7 @@ impl Checker<'_> {
             got: self.type_name(got),
             at: span,
             origin: self.origin_fact(origin),
-            fix: number_conversion(want, got)
+            fix: crate::number::suggested_conversion(want, got)
                 .zip(source.filter(|e| {
                     !matches!(
                         e.kind,
@@ -3527,10 +3528,10 @@ fn own_args(params: &[Symbol]) -> TypeArgs {
 
 /// The type a built-in type name names.
 pub(crate) fn built_in_type(name: &str) -> Option<Type> {
+    if let Some(ty) = crate::number::active_by_name(name) {
+        return Some(ty);
+    }
     match name {
-        "i64" => Some(Type::I64),
-        "u8" => Some(Type::U8),
-        "f64" => Some(Type::F64),
         "bool" => Some(Type::BOOL),
         "char" => Some(Type::CHAR),
         "string" => Some(Type::STRING),
@@ -3550,23 +3551,6 @@ fn is_language_interface(name: &str) -> bool {
 /// redeclaration.
 fn redeclares(first: &FxHashMap<Symbol, (Span, Definition)>, name: &ast::Ident) -> bool {
     first.contains_key(&name.name) && !name.span.in_prelude()
-}
-
-/// The conversion that turns a `got` into `want`: the type to convert to, and the type to go
-/// through. `u8` and `char` convert into each other through `i64`, and into `f64` through it.
-/// A conversion to `u8` or `char` gives an optional, so it is offered only where one is expected.
-fn number_conversion(want: Type, got: Type) -> Option<(&'static str, Option<&'static str>)> {
-    let optional = matches!(want.kind(), TypeKind::Optional(_));
-    match (payload(want), got) {
-        (Type::I64, Type::U8 | Type::CHAR) => Some(("i64", None)),
-        (Type::F64, Type::I64) => Some(("f64", None)),
-        (Type::F64, Type::U8 | Type::CHAR) => Some(("f64", Some("i64"))),
-        (Type::U8, Type::I64) if optional => Some(("u8", None)),
-        (Type::CHAR, Type::I64) if optional => Some(("char", None)),
-        (Type::U8, Type::CHAR) if optional => Some(("u8", Some("i64"))),
-        (Type::CHAR, Type::U8) if optional => Some(("char", Some("i64"))),
-        _ => None,
-    }
 }
 
 /// `T` for a `T?`, else `ty`.

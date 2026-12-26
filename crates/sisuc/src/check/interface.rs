@@ -2367,7 +2367,7 @@ impl Checker<'_> {
             Holder::Class(id) => &self.classes[id.0].name,
             Holder::Enum(id) => &self.enums[id.0].name,
             Holder::Struct(id) => &self.structs[id.0].name,
-            Holder::Array | Holder::I64 => {
+            Holder::Array | Holder::Number(_) => {
                 unreachable!("a conforms query keys a class, a struct or an enum")
             }
         };
@@ -2516,7 +2516,7 @@ impl Checker<'_> {
             Holder::Class(id) => self.growing_classes[id.0],
             Holder::Enum(id) => self.marked[id.0],
             Holder::Struct(id) => self.marked[self.enums.len() + id.0],
-            Holder::Array | Holder::I64 => {
+            Holder::Array | Holder::Number(_) => {
                 unreachable!("a conforms query keys a class, a struct or an enum")
             }
         };

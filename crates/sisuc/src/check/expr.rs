@@ -22,6 +22,7 @@ use crate::diagnostic::{
     Code, Definition, Diagnostic, DiagnosticKind, Expected, Literal, NoValueCause, RangePlace,
     suggestion,
 };
+use crate::number::FloatType;
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeKind};
@@ -217,18 +218,30 @@ impl Checker<'_> {
             return Ok(tir::Expr::new(tir::ExprKind::Int(value), ty, at));
         }
         let ty = literal_type(expected.ty());
-        if ty == Type::F64 {
-            // Through `i128`: 2^63, the nearest `f64` to `i64::MAX`, saturates back to it.
+        if let Some(float) = ty.float_type() {
             #[expect(
                 clippy::cast_precision_loss,
-                clippy::cast_possible_truncation,
-                reason = "the round trip is the check that the `f64` is exact"
+                reason = "the cast produces the float literal or the nearest value for E0104"
             )]
-            let (x, exact) = (value as f64, (value as f64) as i128 == i128::from(value));
-            if !exact {
+            let x = match float {
+                FloatType::F32 => f64::from(value as f32),
+                FloatType::F64 => value as f64,
+            };
+            if !float.holds_value_exactly(i128::from(value)) {
+                let nearest = match float {
+                    FloatType::F32 => {
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            reason = "the nearest f32 value is what the diagnostic prints"
+                        )]
+                        let f = x as f32;
+                        format!("{f:?}")
+                    }
+                    FloatType::F64 => format!("{x:?}"),
+                };
                 let reported = self.error(DiagnosticKind::NotExactlyF64 {
                     text: self.source.text(literal).to_string(),
-                    nearest: format!("{x:?}"),
+                    nearest,
                     at,
                 });
                 return Err(Poisoned {
@@ -238,9 +251,11 @@ impl Checker<'_> {
             }
             return Ok(tir::Expr::new(tir::ExprKind::Float(x), ty, at));
         }
-        if ty == Type::U8 && !(0..=i64::from(u8::MAX)).contains(&value) {
+        if let Some(int) = ty.int_type()
+            && !int.contains(i128::from(value))
+        {
             // Only `-9223372036854775808` parses to a negative literal.
-            let reported = self.diagnostics.error(if value < 0 {
+            let reported = self.diagnostics.error(if value < 0 && !int.is_signed() {
                 DiagnosticKind::NegatedU8 {
                     at,
                     convert: None,
@@ -1107,14 +1122,12 @@ pub(super) fn operator(op: ast::BinaryOp) -> Option<(tir::BinaryOp, Type)> {
     })
 }
 
-/// The type literals take beside a value of type `ty`: `u8` if `ty` is `u8` or `u8?`, `f64` if
-/// it is `f64` or `f64?`, else `i64`.
+/// The type literals take beside a value of type `ty`: `ty` when it (or its optional payload) is
+/// a numeric type, else `i64`.
 pub(super) fn literal_type(ty: Option<Type>) -> Type {
-    match ty.map(payload) {
-        Some(Type::U8) => Type::U8,
-        Some(Type::F64) => Type::F64,
-        _ => Type::I64,
-    }
+    ty.map(payload)
+        .filter(|t| t.is_number())
+        .unwrap_or(Type::I64)
 }
 
 /// Whether `e` is the empty optional, as `None`, `Option.None` or `Option<T>.None`.

@@ -30,10 +30,6 @@ impl IntType {
     }
 
     /// Returns whether this integer type accepts negative values.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn is_signed(self) -> bool {
         match self {
             IntType::I8 | IntType::I16 | IntType::I32 | IntType::I64 => true,
@@ -56,10 +52,6 @@ impl IntType {
     }
 
     /// Returns the smallest value that fits in this integer type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn min(self) -> i128 {
         match self {
             IntType::I8 => i8::MIN as i128,
@@ -71,10 +63,6 @@ impl IntType {
     }
 
     /// Returns the largest value that fits in this integer type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn max(self) -> i128 {
         match self {
             IntType::I8 => i8::MAX as i128,
@@ -89,10 +77,6 @@ impl IntType {
     }
 
     /// Returns whether `value` fits in this integer type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn contains(self, value: i128) -> bool {
         value >= self.min() && value <= self.max()
     }
@@ -115,19 +99,11 @@ impl IntType {
     }
 
     /// Returns the dense table index `0..8` for this integer type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn index(self) -> usize {
         self as usize
     }
 
     /// Returns the interned seed `Type` for this integer type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn ty(self) -> Type {
         match self {
             IntType::I8 => Type::I8,
@@ -195,10 +171,6 @@ impl FloatType {
     /// Returns whether `value` converts to this float type with no rounding.
     ///
     /// Uses the integer bit-span so `i128::MAX` does not saturate in float casts.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn holds_value_exactly(self, value: i128) -> bool {
         let mag = value.unsigned_abs();
         if mag == 0 {
@@ -213,19 +185,11 @@ impl FloatType {
     }
 
     /// Returns the dense table index `0..2` for this float type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn index(self) -> usize {
         self as usize
     }
 
     /// Returns the interned seed `Type` for this float type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn ty(self) -> Type {
         match self {
             FloatType::F32 => Type::F32,
@@ -243,10 +207,6 @@ pub(crate) enum NumberType {
 
 impl NumberType {
     /// Total number of integer and floating-point widths.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const COUNT: usize = 10;
 
     /// The numeric types enabled in Part 1.
@@ -257,10 +217,6 @@ impl NumberType {
     ];
 
     /// Returns the dense table index `0..COUNT` for this numeric type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn index(self) -> usize {
         match self {
             NumberType::Int(int) => int.index(),
@@ -269,10 +225,6 @@ impl NumberType {
     }
 
     /// Returns the source name of this numeric type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn name(self) -> &'static str {
         match self {
             NumberType::Int(int) => int.name(),
@@ -281,10 +233,6 @@ impl NumberType {
     }
 
     /// Returns the interned seed `Type` for this numeric type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const fn ty(self) -> Type {
         match self {
             NumberType::Int(int) => int.ty(),
@@ -294,11 +242,6 @@ impl NumberType {
 }
 
 /// One allowed scalar conversion pair and whether it returns an optional.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired in later number-types tasks")
-)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ConversionRule {
     pub(crate) from: Type,
     pub(crate) to: Type,
@@ -306,10 +249,6 @@ pub(crate) struct ConversionRule {
 }
 
 /// The active Part 1 scalar conversions in `U8, CHAR, F64 -> I64` and `I64 -> U8, CHAR, F64` order.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired in later number-types tasks")
-)]
 pub(crate) const CONVERSIONS: &[ConversionRule] = &[
     ConversionRule {
         from: Type::U8,
@@ -344,10 +283,6 @@ pub(crate) const CONVERSIONS: &[ConversionRule] = &[
 ];
 
 /// Returns whether any active conversion into `to` can fail.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired in later number-types tasks")
-)]
 pub(crate) fn can_fail_to(to: Type) -> bool {
     CONVERSIONS
         .iter()
@@ -355,10 +290,6 @@ pub(crate) fn can_fail_to(to: Type) -> bool {
 }
 
 /// Returns the conversion name for a scalar conversion target.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired in later number-types tasks")
-)]
 fn conversion_name(ty: Type) -> Option<&'static str> {
     ty.number_type()
         .map(NumberType::name)
@@ -368,10 +299,6 @@ fn conversion_name(ty: Type) -> Option<&'static str> {
 /// Returns the conversion call that turns `got` into `want`, and any intermediate type.
 ///
 /// Fallible conversions into `u8` or `char` apply only when `want` is optional.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired in later number-types tasks")
-)]
 pub(crate) fn suggested_conversion(
     want: Type,
     got: Type,
@@ -408,10 +335,6 @@ pub(crate) fn suggested_conversion(
 /// Returns an exact conversion from `got` to `want`.
 ///
 /// Excludes optional targets and `i64` to `f64`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired in later number-types tasks")
-)]
 pub(crate) fn widening_conversion(
     want: Type,
     got: Type,
@@ -423,10 +346,6 @@ pub(crate) fn widening_conversion(
 }
 
 /// Returns the active numeric `Type` with the given source name.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired in later number-types tasks")
-)]
 pub(crate) fn active_by_name(name: &str) -> Option<Type> {
     NumberType::ACTIVE
         .iter()
@@ -604,6 +523,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the conversion table assertions read together in one test"
+    )]
     fn conversion_tables_should_match_part_one_rules() {
         // GIVEN the Part 1 active conversions
         let expected = [
@@ -675,6 +598,18 @@ mod tests {
                 Type::F64,
                 None,
                 "f64 -> i64? is not suggested",
+            ),
+            (
+                opt(Type::U8),
+                Type::F64,
+                None,
+                "f64 -> u8? is not suggested",
+            ),
+            (
+                opt(Type::CHAR),
+                Type::F64,
+                None,
+                "f64 -> char? is not suggested",
             ),
             (opt(Type::U8), Type::U8, None, "u8 -> u8? is not suggested"),
             (

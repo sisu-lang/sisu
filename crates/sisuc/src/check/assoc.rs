@@ -230,7 +230,7 @@ impl Checker<'_> {
                 Some(Holder::Class(c)) => Rc::clone(&self.classes[c.0].assoc),
                 Some(Holder::Struct(id)) => Rc::clone(&self.structs[id.0].assoc),
                 Some(Holder::Enum(e)) => Rc::clone(&self.enums[e.0].assoc),
-                Some(Holder::Array | Holder::I64) | None => Rc::default(),
+                Some(Holder::Array | Holder::Number(_)) | None => Rc::default(),
             },
         }
     }

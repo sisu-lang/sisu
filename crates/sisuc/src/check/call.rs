@@ -287,7 +287,12 @@ impl Checker<'_> {
         let functions = (self.names.function_names())
             .map(Symbol::as_str)
             .chain(PRELUDE.iter().copied())
-            .chain(["i64", "u8", "f64", "char", "string"])
+            .chain(
+                crate::number::NumberType::ACTIVE
+                    .iter()
+                    .map(|n| n.name())
+                    .chain(["char", "string"]),
+            )
             .filter(|function| !(at_start && self.is_open_label(function)))
             .map(|function| (function, Definition::Function));
         match alias(name).filter(|p| !(at_start && self.is_open_label(p))) {
@@ -655,7 +660,7 @@ impl Checker<'_> {
         {
             return variant(self, id);
         }
-        self.built_in_of(name) == Some(Type::F64)
+        self.built_in_of(name).is_some_and(Type::is_float)
             && number::constant_named(member.name.as_str()).is_some()
     }
 
@@ -967,7 +972,7 @@ impl Checker<'_> {
                     self.refuse_builtin(receiver_expr, Type::STRING, method, args);
                     return self.string_method(span, dot, (receiver, receiver_expr), method, args);
                 }
-                Some(ty @ (Type::I64 | Type::F64)) => {
+                Some(ty) if ty.is_number() => {
                     self.refuse_builtin(receiver_expr, ty, method, args);
                     let result = self.number_method(span, receiver, ty, method, args);
                     self.finish_defaulted(defaulted, result.is_ok(), span);

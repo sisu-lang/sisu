@@ -527,7 +527,7 @@ impl Checker<'_> {
             Holder::Class(c) => self.classes[c.0].methods.get(&name),
             Holder::Struct(s) => self.structs[s.0].methods.get(&name),
             Holder::Enum(e) => self.enums[e.0].methods.get(&name),
-            Holder::Array | Holder::I64 => None,
+            Holder::Array | Holder::Number(_) => None,
         };
         if let Some(&body) = body {
             return Some(body);

@@ -759,40 +759,12 @@ impl Type {
     pub(crate) const STRING: Type = Type(5);
     pub(crate) const UNIT: Type = Type(6);
     pub(crate) const NEVER: Type = Type(7);
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const I8: Type = Type(8);
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const I16: Type = Type(9);
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const I32: Type = Type(10);
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const U16: Type = Type(11);
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const U32: Type = Type(12);
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const U64: Type = Type(13);
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) const F32: Type = Type(14);
 
     pub(crate) fn intern(kind: TypeKind) -> Type {
@@ -822,10 +794,6 @@ impl Type {
     }
 
     /// The integer width when this type is an integer type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) fn int_type(self) -> Option<IntType> {
         if let TypeKind::Int(int) = self.kind() {
             Some(int)
@@ -835,10 +803,6 @@ impl Type {
     }
 
     /// The floating-point width when this type is a float type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) fn float_type(self) -> Option<FloatType> {
         if let TypeKind::Float(float) = self.kind() {
             Some(float)
@@ -848,10 +812,6 @@ impl Type {
     }
 
     /// The numeric width when this type is an integer or float type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) fn number_type(self) -> Option<NumberType> {
         if let TypeKind::Int(int) = self.kind() {
             Some(NumberType::Int(int))
@@ -863,28 +823,16 @@ impl Type {
     }
 
     /// Whether this type is any integer type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) fn is_int(self) -> bool {
         self.int_type().is_some()
     }
 
     /// Whether this type is any floating-point type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) fn is_float(self) -> bool {
         self.float_type().is_some()
     }
 
     /// Whether this type is any integer or floating-point type.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wired in later number-types tasks")
-    )]
     pub(crate) fn is_number(self) -> bool {
         self.number_type().is_some()
     }

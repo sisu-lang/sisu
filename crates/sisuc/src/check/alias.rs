@@ -591,10 +591,7 @@ impl Checker<'_> {
     pub(super) fn built_in_of(&self, name: Symbol) -> Option<Type> {
         built_in_type(name.as_str()).or_else(|| {
             self.alias_type(name).filter(|ty| {
-                matches!(
-                    *ty,
-                    Type::I64 | Type::U8 | Type::F64 | Type::BOOL | Type::CHAR | Type::STRING
-                )
+                ty.is_number() || matches!(*ty, Type::BOOL | Type::CHAR | Type::STRING)
             })
         })
     }

@@ -325,7 +325,7 @@ impl Checker<'_> {
                         Type::intern(TypeKind::Enum(id, own_args(&info.type_params))),
                     )
                 }
-                Holder::Array | Holder::I64 => {
+                Holder::Array | Holder::Number(_) => {
                     unreachable!("only the body of a class, a struct or an enum lists conformances")
                 }
             };
@@ -368,7 +368,7 @@ impl Checker<'_> {
                 let info = &self.enums[e.0];
                 (info.type_params.clone(), info.bounds.clone())
             }
-            Source::Body(Holder::Array | Holder::I64) => {
+            Source::Body(Holder::Array | Holder::Number(_)) => {
                 unreachable!("only the body of a class, a struct or an enum lists conformances")
             }
             Source::Block(b) => {
@@ -563,7 +563,7 @@ impl Checker<'_> {
                     Holder::Class(c) => &self.classes[c.0].methods,
                     Holder::Struct(s) => &self.structs[s.0].methods,
                     Holder::Enum(e) => &self.enums[e.0].methods,
-                    Holder::Array | Holder::I64 => {
+                    Holder::Array | Holder::Number(_) => {
                         unreachable!(
                             "only the body of a class, a struct or an enum lists conformances"
                         )
@@ -703,7 +703,7 @@ impl Checker<'_> {
             Source::Body(Holder::Class(c)) => self.classes[c.0].methods.get(&name).copied(),
             Source::Body(Holder::Struct(s)) => self.structs[s.0].methods.get(&name).copied(),
             Source::Body(Holder::Enum(e)) => self.enums[e.0].methods.get(&name).copied(),
-            Source::Body(Holder::Array | Holder::I64) => {
+            Source::Body(Holder::Array | Holder::Number(_)) => {
                 unreachable!("only the body of a class, a struct or an enum lists conformances")
             }
             Source::Block(b) => {
@@ -865,7 +865,7 @@ impl Checker<'_> {
             Source::Body(Holder::Class(c)) => &self.classes[c.0].assoc,
             Source::Body(Holder::Struct(s)) => &self.structs[s.0].assoc,
             Source::Body(Holder::Enum(e)) => &self.enums[e.0].assoc,
-            Source::Body(Holder::Array | Holder::I64) => {
+            Source::Body(Holder::Array | Holder::Number(_)) => {
                 unreachable!("only the body of a class, a struct or an enum lists conformances")
             }
             Source::Block(b) => &self.extensions[b].assoc,
