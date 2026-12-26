@@ -3424,10 +3424,12 @@ fn unit_return_error_controls_should_keep_existing_diagnostics() {
 struct Box<T> { v: T }
 struct Pair<A, B> { a: A; b: B }
 interface Has { type Item }
+interface Show { fn show(self) }
 fn make_box<T>() -> Box<T> { panic(\"\") }
 fn pair2<A, B>() -> Pair<A, B> { panic(\"\") }
 fn get_ab<A, B>() -> B { panic(\"\") }
 fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic(\"\") }
+fn id_show<T: Show>(x: T) -> T { x }
 ";
     let rows: &[ControlRow<'_>] = &[
         (
@@ -3529,6 +3531,16 @@ fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic(\"\") }
             "return if with failed sibling branch, unchanged",
             "fn f(c: bool) -> unit { return if c { nope } else { make() } }",
             &[(Code::BindingNotFound, "nope")],
+        ),
+        (
+            "return generic bounded integer failing Show, unchanged",
+            "fn f() -> unit { return id_show(1) }",
+            &[(Code::NotConform, "1")],
+        ),
+        (
+            "return block with settled generic array before make_box, unchanged",
+            "fn f() -> unit { return { let _a = [make(), 1]; make_box() } }",
+            &[(Code::CannotInfer, "make_box")],
         ),
         (
             "return if with failed head and integer branches, unchanged",

@@ -1780,20 +1780,28 @@ impl Checker<'_> {
             let Some(mut waits) = self.table_state.waits.remove(&key) else {
                 continue;
             };
+            let mut reported_call = false;
             waits.retain(|&(var, ref open)| {
                 #[cfg(test)]
                 WAITS_READ.set(WAITS_READ.get() + 1);
                 let open_here = self.table.open_roots(var);
-                if open_here.iter().any(|r| roots.contains(r)) {
+                if !reported_call && open_here.iter().any(|r| roots.contains(r)) {
                     let reported = self.error(open.kind(true));
                     self.table.poison_non_local(var);
                     roots.retain(|r| !open_here.contains(r));
                     first.get_or_insert(reported);
+                    reported_call = true;
                     return false;
                 }
                 !open_here.is_empty()
             });
-            if !waits.is_empty() {
+            if reported_call {
+                for (var, _) in waits {
+                    let open_here = self.table.open_roots(var);
+                    self.table.poison_non_local(var);
+                    roots.retain(|r| !open_here.contains(r));
+                }
+            } else if !waits.is_empty() {
                 self.table_state.waits.insert(key, waits);
             }
         }

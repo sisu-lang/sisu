@@ -3425,7 +3425,8 @@ impl Checker<'_> {
             call.bindings.found[i] = Some(self.table.resolve(var));
         }
         let guided_with = if (expected == Expectation::Member
-            || expected.ty().is_some_and(Type::holds_infer))
+            || expected.ty().is_some_and(Type::holds_infer)
+            || self.open_let_call(&call, sig, expected))
             && failed.is_none()
             && let Some((guide, allow_opt)) = self.pick_guide(call.at)
         {

@@ -1001,7 +1001,8 @@ struct TableState {
     /// (see `Misfit`). A report that uses the result takes its entry. `with_table` reports each
     /// entry left, for the table of a function or of a constant, when its code ends.
     misfits: Vec<Option<Diagnostic>>,
-    /// The span of the expression that an untyped `let` currently allows to keep open variables.
+    /// The span of the expression that an untyped `let` or a `unit`-function `return` currently
+    /// allows to keep open variables.
     open_let_span: Option<Span>,
     /// The binding text (`x` or `mut x`) for each open untyped `let` initializer span, so an
     /// unsettled E0050 at end of function still names the binding.
