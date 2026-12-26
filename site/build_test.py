@@ -5,6 +5,7 @@ import html
 import io
 import json
 import re
+import subprocess
 import tempfile
 import unittest
 from collections.abc import Mapping
@@ -325,6 +326,26 @@ def ref_html(
     return build.reference_html(markdown, temp_file(test, markdown), proofs=proofs)
 
 
+HAND_KEPT_COMMIT = re.compile(r"\bat commit ([0-9a-f]{7,40})\b")
+
+
+def check_hand_kept_commits(pages: list[Path], repo: Path) -> list[str]:
+    """Return problems for each `at commit <sha>` that is not an ancestor of HEAD."""
+    found: list[str] = []
+    for page in pages:
+        text = page.read_text(encoding="utf-8")
+        for match in HAND_KEPT_COMMIT.finditer(text):
+            sha = match.group(1)
+            result = subprocess.run(
+                ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, "HEAD"],
+                capture_output=True,
+                check=False,
+            )
+            if result.returncode != 0:
+                found.append(f"{page.name}: commit {sha} is not an ancestor of HEAD")
+    return found
+
+
 def companion_blocks(markdown: str) -> int:
     """The `output`, `input` and `stderr` fences of a page, read line by line apart from markdown-it."""
     count, fence = 0, None
@@ -548,6 +569,17 @@ class Build(unittest.TestCase):
             with self.subTest(src.name):
                 self.assertTrue(description.strip(), "description is empty")
                 self.assertLess(len(description), 160)
+
+    def test_hand_kept_page_commits_should_be_ancestors_of_head(self) -> None:
+        pages = sorted((build.SITE / "src").glob("*.html"))
+        self.assertTrue(pages)
+        self.assertEqual(check_hand_kept_commits(pages, build.ROOT), [])
+
+    def test_hand_kept_commit_check_should_reject_unreachable_sha(self) -> None:
+        page = temp_file(self, "<p>Checked at commit deadbeef.</p>\n")
+        found = check_hand_kept_commits([page], build.ROOT)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("deadbeef", found[0])
 
     def test_forbid_tk(self) -> None:
         files = {"contribute.html": PAGE.format("<p>[TK: x]</p>")}
