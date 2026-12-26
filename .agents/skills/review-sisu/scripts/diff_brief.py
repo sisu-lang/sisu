@@ -60,19 +60,27 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "brief.md"
 MAIN_TEMPLATE = "origin/main:.agents/skills/review-sisu/brief.md"
 STANDARDS = "CODING_STANDARDS.md"
 KINDS = ("spec", "plan", "diff")
 AXES = ("all", "spec")
+type RiskMode = Literal["all", "unsafe", "soundness"]
 SIGNAL_LIMIT = 15
-STATE_STRUCTS = frozenset({"Checker", "Body", "Codegen", "Gen"})
-WILDCARD_ARM = re.compile(r"(?:\b_\s*=>|\|\s*_\b)")
+WILDCARD_ARM = re.compile(r"\b_\s*(?:if\b[^;]*?)?=>")
 STRUCT_DEF = re.compile(r"\bstruct\s+(Checker|Body|Codegen|Gen)\b")
-TARGET_DATE = re.compile(r"(?:Date|Decided|Approved):\s*(\d{4}-\d{2}-\d{2})", re.IGNORECASE)
+TARGET_DATE = re.compile(
+    r"(?:\*\*)?(?:Date|Decided|Approved)(?::\*\*|\*\*:|:)\s*(?:\*\*)?(\d{4}-\d{2}-\d{2})",
+    re.IGNORECASE,
+)
+SHORTCUT_RUST = re.compile(r"^\s*//[/!]?\s*shortcut:")
+SHORTCUT_SHELL = re.compile(r"^\s*#\s*shortcut:")
+SHORTCUT_PY = re.compile(r"^\s*(?:#\s*)?shortcut:")
 # A full SHA-1 or SHA-256 commit name.
 FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
@@ -857,7 +865,7 @@ def _has_risky_keyword(
     return "Error" in text or (crate_lib and "pub" in text)
 
 
-def _rust_scope_lines(text: str, *, crate_lib: bool = False, mode: str = "all") -> set[int]:
+def _rust_scope_lines(text: str, *, crate_lib: bool = False, mode: RiskMode = "all") -> set[int]:
     """Return 1-based line numbers inside risky Rust items or `unsafe` blocks."""
     unsafe_only = mode == "unsafe"
     soundness_only = mode == "soundness"
@@ -896,7 +904,7 @@ def file_scope_lines(
     path: str | None,
     cache: dict[tuple[str, str], set[int]],
     *,
-    mode: str = "all",
+    mode: RiskMode = "all",
 ) -> set[int]:
     """Return cached risky Rust scope lines for `path` at `rev`."""
     if path is None:
@@ -937,7 +945,7 @@ def _hunk_hits_risky(
     hunk: tuple[str | None, int, int, str | None, int, int],
     cache: dict[tuple[str, str], set[int]],
     *,
-    mode: str = "all",
+    mode: RiskMode = "all",
 ) -> bool:
     """Tell whether `hunk`'s old or new lines fall inside a risky Rust item or block."""
     base, head = revs
@@ -982,33 +990,51 @@ def _zero_context_diff(repo: Path | str, base: str, head: str, pathspecs: list[s
     )
 
 
+def _iter_diff_hunks(
+    diff: str,
+) -> list[tuple[tuple[str | None, int, int, str | None, int, int], list[tuple[str, int, str]]]]:
+    """Return `(hunk_header, line_events)` with gated headers so body lines never hijack paths."""
+    old_path: str | None = None
+    new_path: str | None = None
+    in_header = True
+    hunks: list[
+        tuple[tuple[str | None, int, int, str | None, int, int], list[tuple[str, int, str]]]
+    ] = []
+    old_line = new_line = 0
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            old_path = new_path = None
+            in_header = True
+        elif in_header and line.startswith("--- "):
+            old_path = _diff_path(line, "a/")
+        elif in_header and line.startswith("+++ "):
+            new_path = _diff_path(line, "b/")
+        elif match := HUNK_HEADER.match(line):
+            in_header = False
+            old_line, new_line = int(match.group(1)), int(match.group(3))
+            header = (
+                old_path,
+                old_line,
+                int(match.group(2) or 1),
+                new_path,
+                new_line,
+                int(match.group(4) or 1),
+            )
+            hunks.append((header, []))
+        elif not in_header and line.startswith("+"):
+            hunks[-1][1].append(("+", new_line, line[1:]))
+            new_line += 1
+        elif not in_header and line.startswith("-"):
+            hunks[-1][1].append(("-", old_line, line[1:]))
+            old_line += 1
+    return hunks
+
+
 def _diff_hunks(
     repo: Path | str, base: str, head: str, pathspecs: list[str]
 ) -> list[tuple[str | None, int, int, str | None, int, int]]:
     """Return `(old_path, old_start, old_count, new_path, new_start, new_count)` hunks."""
-    diff = _zero_context_diff(repo, base, head, pathspecs)
-    hunks: list[tuple[str | None, int, int, str | None, int, int]] = []
-    old_path: str | None = None
-    new_path: str | None = None
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            old_path = new_path = None
-        elif line.startswith("--- "):
-            old_path = _diff_path(line, "a/")
-        elif line.startswith("+++ "):
-            new_path = _diff_path(line, "b/")
-        elif match := HUNK_HEADER.match(line):
-            hunks.append(
-                (
-                    old_path,
-                    int(match.group(1)),
-                    int(match.group(2) or 1),
-                    new_path,
-                    int(match.group(3)),
-                    int(match.group(4) or 1),
-                )
-            )
-    return hunks
+    return [hunk for hunk, _ in _iter_diff_hunks(_zero_context_diff(repo, base, head, pathspecs))]
 
 
 def needs_rust_best_practices(
@@ -1028,7 +1054,7 @@ def needs_rust_best_practices(
         return True
     if not any(path.endswith(".rs") for path in changed_files):
         return False
-    mode = "soundness" if soundness_only else "all"
+    mode: RiskMode = "soundness" if soundness_only else "all"
     cache: dict[tuple[str, str], set[int]] = {}
     return any(
         _hunk_hits_risky(repo, (base, head), hunk, cache, mode=mode)
@@ -1054,33 +1080,29 @@ def _show_text(repo: Path | str, rev: str, path: str) -> str | None:
     return result.stdout.decode(errors="replace")
 
 
+def _is_shortcut_line(path: str, line: str) -> bool:
+    """Tell whether `line` in `path` is a `shortcut:` comment or docstring marker."""
+    if path.endswith(".rs"):
+        return bool(SHORTCUT_RUST.match(line))
+    if path.endswith(".sh"):
+        return bool(SHORTCUT_SHELL.match(line))
+    if path.endswith(".py"):
+        return bool(SHORTCUT_PY.match(line))
+    return False
+
+
 def _changed_shortcut_lines(diff: str) -> tuple[list[str], set[tuple[str, int]]]:
     """Extract added and removed `shortcut:` lines and newly touched `(path, line)` pairs."""
     changed: list[str] = []
     touched_new: set[tuple[str, int]] = set()
-    old_path: str | None = None
-    new_path: str | None = None
-    old_line = new_line = 0
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            old_path = new_path = None
-        elif line.startswith("--- "):
-            old_path = _diff_path(line, "a/")
-        elif line.startswith("+++ "):
-            new_path = _diff_path(line, "b/")
-        elif match := HUNK_HEADER.match(line):
-            old_line, new_line = int(match.group(1)), int(match.group(3))
-        elif line.startswith("+"):
-            text = line[1:].strip()
-            if "shortcut:" in text and new_path is not None:
-                changed.append(f"+ {new_path}:{new_line}: {text[:100]}")
-                touched_new.add((new_path, new_line))
-            new_line += 1
-        elif line.startswith("-"):
-            text = line[1:].strip()
-            if "shortcut:" in text and old_path is not None:
-                changed.append(f"- {old_path}:{old_line}: {text[:100]}")
-            old_line += 1
+    for (old_path, _, _, new_path, _, _), events in _iter_diff_hunks(diff):
+        for sign, lineno, raw in events:
+            path = new_path if sign == "+" else old_path
+            if path is None or not _is_shortcut_line(path, raw):
+                continue
+            changed.append(f"{sign} {path}:{lineno}: {raw.strip()[:100]}")
+            if sign == "+":
+                touched_new.add((path, lineno))
     return changed, touched_new
 
 
@@ -1094,7 +1116,7 @@ def _existing_shortcut_lines(
         if raw is None or "shortcut:" not in raw:
             continue
         for lineno, line in enumerate(raw.splitlines(), 1):
-            if "shortcut:" in line and (path, lineno) not in touched_new:
+            if _is_shortcut_line(path, line) and (path, lineno) not in touched_new:
                 existing.append(f"{path}:{lineno}: {line.strip()[:100]}")
     return existing
 
@@ -1103,7 +1125,7 @@ def diff_shortcuts(
     repo: Path | str, base: str, head: str, changed_files: list[str]
 ) -> tuple[list[str], list[str]]:
     """Return changed `shortcut:` lines and untouched `shortcut:` lines in changed files."""
-    code_files = [p for p in changed_files if p.endswith((".rs", ".py"))]
+    code_files = [p for p in changed_files if p.endswith((".rs", ".py", ".sh"))]
     if not code_files:
         return [], []
     diff = _zero_context_diff(repo, base, head, code_files)
@@ -1113,31 +1135,20 @@ def diff_shortcuts(
 
 def _added_line_numbers(
     repo: Path | str, base: str, head: str, files: list[str]
-) -> tuple[dict[str, list[int]], dict[str, set[str]]]:
-    """Return 1-based added line numbers and removed stripped lines per path in `base..head`."""
+) -> tuple[dict[str, list[int]], dict[str, Counter[str]]]:
+    """Return 1-based added line numbers and removed line counts per path in `base..head`."""
     if not files:
         return {}, {}
-    diff = _zero_context_diff(repo, base, head, files)
     added: dict[str, list[int]] = {}
-    removed: dict[str, set[str]] = {}
-    old_path: str | None = None
-    new_path: str | None = None
-    new_line = 0
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            old_path = new_path = None
-        elif line.startswith("--- "):
-            old_path = _diff_path(line, "a/")
-        elif line.startswith("+++ "):
-            new_path = _diff_path(line, "b/")
-        elif match := HUNK_HEADER.match(line):
-            new_line = int(match.group(3))
-        elif line.startswith("+"):
-            if new_path is not None:
-                added.setdefault(new_path, []).append(new_line)
-            new_line += 1
-        elif line.startswith("-") and old_path is not None:
-            removed.setdefault(old_path, set()).add(line[1:].strip())
+    removed: dict[str, Counter[str]] = {}
+    for (old_path, _, _, new_path, _, _), events in _iter_diff_hunks(
+        _zero_context_diff(repo, base, head, files)
+    ):
+        for sign, lineno, raw in events:
+            if sign == "+" and new_path is not None:
+                added.setdefault(new_path, []).append(lineno)
+            elif sign == "-" and old_path is not None:
+                removed.setdefault(old_path, Counter())[raw.strip()] += 1
     return added, removed
 
 
@@ -1154,13 +1165,16 @@ def added_ir_wildcards(
             continue
         raw_lines = raw.splitlines()
         cleaned_lines = strip_rust_preserving_lines(raw).splitlines()
-        old_lines = removed.get(path, set())
+        old_counts = removed.get(path, Counter())
         for lineno in lines:
             idx = lineno - 1
             if idx >= len(cleaned_lines):
                 continue
             stripped = raw_lines[idx].strip()
-            if stripped not in old_lines and WILDCARD_ARM.search(cleaned_lines[idx]):
+            if old_counts[stripped] > 0:
+                old_counts[stripped] -= 1
+                continue
+            if WILDCARD_ARM.search(cleaned_lines[idx]):
                 hits.append(f"{path}:{lineno}: {stripped[:100]}")
     return hits
 
@@ -1497,7 +1511,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915  one linear pass: a branch f
                     f", measured at {ran[:8]}. Commits after it: {' '.join(c[:8] for c in later)}"
                 )
             focus_lines.append(f"Memory-safety log: {log}: {word}{note}")
-        if changes(repo, ran, shas[1], *MEMORY_PATHS):
+        if a.axis == "all" and changes(repo, ran, shas[1], *MEMORY_PATHS):
             after = " on the commits after the log" if a.memory_safety_log else ""
             focus_lines.append(
                 f"Memory tests: not run{after}. CI runs `make memory-safety` only after the merge. "

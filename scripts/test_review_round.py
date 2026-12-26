@@ -228,13 +228,19 @@ class ReviewRound(unittest.TestCase):
             "| Context lives in {} `bool` fields of `Gen`. "
             "| `generate::coverage` (`CONVERSIONS`); `generate::Gen` | Number types |\n"
         )
+        reordered = (
+            "| Context lives in {} `bool` fields of `Gen`. "
+            "| `generate::Gen`; `generate::coverage` (`CONVERSIONS`) | Number types |\n"
+        )
         (self.repo / "docs").mkdir(exist_ok=True)
         (self.repo / "docs/register.md").write_text(row.format(11))
         self.git("add", ".")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "reg1")
-        (self.repo / "docs/register.md").write_text(row.format(12))
+        (self.repo / "docs/register.md").write_text(reordered.format(12))
         self.git("add", ".")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "reg2")
+        # Naming only an unrelated sibling module in the Where cell must still stop.
+        (self.run_dir / "focus.md").write_text("We did not touch `generate::coverage`.\n")
         result = self.script("prepare", "main~1..main")
         self.assertEqual(result.returncode, 1)
         self.assertIn("`generate::Gen` row of docs/register.md from 11 to 12", result.stderr)
@@ -1134,6 +1140,22 @@ class RunAgy(unittest.TestCase):
                 self.assertIn("agy exited 2", result.stderr)
                 self.assertIn("quota exceeded", result.stderr)
                 self.assertFalse((self.run_dir / "carbon.md").exists())
+
+    def test_run_agy_should_use_spec_brief_when_axis_is_spec(self) -> None:
+        (self.run_dir / "spec-brief.md").write_text("spec brief", encoding="utf-8")
+        result = self.run_agy(
+            "--model",
+            "gemini-4-carbon-medium",
+            "--stem",
+            "spec-axis",
+            "--axis",
+            "spec",
+            out="Model: gemini-4-carbon-medium\nVerdict: approve\n",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seen = json.loads(self.seen.read_text(encoding="utf-8"))
+        argv = seen["argv"]
+        self.assertIn(str((self.run_dir / "spec-brief.md").resolve()), argv[argv.index("-p") + 1])
 
     def test_run_agy_should_fail_before_launch_when_prepare_files_are_missing(self) -> None:
         (self.run_dir / "agy-settings.json").unlink()

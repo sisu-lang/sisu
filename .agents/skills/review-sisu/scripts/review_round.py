@@ -86,12 +86,14 @@ from pathlib import Path
 
 SCRIPTS = ".agents/skills/review-sisu/scripts"
 REGISTER = "docs/register.md"
-# A debt row with a field count: its count, then its Where cell.
+# A debt row with a field count: its problem text, its count, then its Where cell.
 FIELD_ROW = re.compile(
-    r"^\|[^|]* in (\d+)(?:\s+`?\w+`?)? fields[^|]*\|\s*([^|\n]+?)\s*\|", re.MULTILINE
+    r"^\|([^|]* in (\d+)(?:\s+`?\w+`?)? fields[^|]*)\|\s*([^|\n]+?)\s*\|", re.MULTILINE
 )
 # Backticked Rust module or type paths inside a register Where cell.
 WHERE_PATH = re.compile(r"`([A-Za-z_]\w*(?:::[A-Za-z_]\w*)+)`")
+# A struct name mentioned in a field-count row, such as "of `Gen`" or "`Body` holds".
+ROW_STRUCT = re.compile(r"(?:\bof\s+`([A-Z]\w*)`|^\s*`([A-Z]\w*)`)")
 # The Markdown files of a run directory that are not reports, by the stem of their name.
 NOT_REPORTS = {
     "brief",
@@ -240,29 +242,34 @@ def check_main(repo: Path, target: str) -> None:
         )
 
 
-def _row_label_and_names(where: str) -> tuple[str, tuple[str, ...]]:
-    """Return `(primary_label, accepted_names)` for a register Where cell."""
+def _row_label_and_names(problem: str, where: str) -> tuple[str, tuple[str, ...]]:
+    """Return `(owner_path, accepted_names)` for a register field-count row."""
     paths = WHERE_PATH.findall(where)
     if paths:
-        return paths[-1], (*paths, where)
+        owner = paths[-1]
+        if match := ROW_STRUCT.search(problem):
+            struct_name = match.group(1) or match.group(2)
+            for path in paths:
+                if path.rsplit("::", 1)[-1] == struct_name:
+                    owner = path
+                    break
+        return owner, (owner, where)
     cleaned = where.strip("`").strip()
     return cleaned, (cleaned, where)
 
 
-def field_counts(register: str) -> dict[str, int]:
-    """Return the count of each "in N [kind] fields" row of the register, by its primary item."""
-    return {
-        _row_label_and_names(where)[0]: int(count) for count, where in FIELD_ROW.findall(register)
-    }
-
-
 def _field_rows(register: str) -> dict[str, tuple[int, tuple[str, ...]]]:
-    """Return `{primary_label: (count, accepted_names)}` for each field-count row."""
+    """Return `{owner_path: (count, accepted_names)}` for each field-count row."""
     rows: dict[str, tuple[int, tuple[str, ...]]] = {}
-    for count, where in FIELD_ROW.findall(register):
-        label, names = _row_label_and_names(where)
+    for problem, count, where in FIELD_ROW.findall(register):
+        label, names = _row_label_and_names(problem, where)
         rows[label] = (int(count), names)
     return rows
+
+
+def field_counts(register: str) -> dict[str, int]:
+    """Return the count of each "in N [kind] fields" row of the register, by its owner item."""
+    return {place: count for place, (count, _) in _field_rows(register).items()}
 
 
 def check_debt(repo: Path, run: Path, target: str, round_number: int, body: Path | None) -> None:
@@ -682,18 +689,19 @@ def agy_prompt(repo: Path, brief: Path, scratch: Path, settings: Path) -> str:
     )
 
 
-def run_agy(repo: Path, run: Path, model: str, stem: str, round_number: int) -> int:
+def run_agy(args: argparse.Namespace) -> int:
     """Launch an outside agy reviewer in its sandbox and write its stripped report."""
-    repo_abs = repo.resolve()
-    run_abs = run.resolve()
-    brief = run_abs / numbered("brief", round_number)
+    repo_abs = args.repo.resolve()
+    run_abs = args.run.resolve()
+    brief_stem = "spec-brief" if args.axis == "spec" else "brief"
+    brief = run_abs / numbered(brief_stem, args.round)
     settings = run_abs / "agy-settings.json"
     for required in (brief, settings):
         if not required.exists():
             raise SystemExit(f"review_round: {required} not found; run prepare first")
-    clean_stem = stem_of(stem, run_abs, round_number)
-    report = run_abs / numbered(clean_stem, round_number)
-    log_stem = clean_stem if round_number == 1 else f"{clean_stem}-{round_number}"
+    clean_stem = stem_of(args.stem, run_abs, args.round)
+    report = run_abs / numbered(clean_stem, args.round)
+    log_stem = clean_stem if args.round == 1 else f"{clean_stem}-{args.round}"
     agy_log = run_abs / f"{log_stem}-agy.log"
     cli_log = run_abs / f"{log_stem}-cli.log"
     scratch = run_abs / "outside-scratch"
@@ -706,7 +714,7 @@ def run_agy(repo: Path, run: Path, model: str, stem: str, round_number: int) -> 
         str(settings),
         "--sandbox",
         "--model",
-        model,
+        args.model,
         "--log-file",
         str(agy_log),
     ]
@@ -783,6 +791,7 @@ def build_parser() -> argparse.ArgumentParser:
     verify_parser.add_argument("--report", action="append", required=True, metavar="STEM")
     run_agy_parser.add_argument("--model", required=True)
     run_agy_parser.add_argument("--stem", required=True, metavar="STEM")
+    run_agy_parser.add_argument("--axis", choices=("all", "spec"), default="all")
     save_parser.add_argument("run", type=Path, nargs="?")
     save_parser.add_argument("stem", nargs="?")
     save_parser.add_argument("--out", type=Path, metavar="FILE")
@@ -824,7 +833,7 @@ def main() -> int:
         "verify": lambda: verify(args.repo, args.run, args.round, stems(args)),
         "rulings": lambda: rulings(args.run, args.round, stems(args)),
         "record": lambda: run_record(args),
-        "run-agy": lambda: run_agy(args.repo, args.run, args.model, args.stem, args.round),
+        "run-agy": lambda: run_agy(args),
         "save-report": lambda: save_report(save_path(parser, args), args.agent, args.transcripts),
     }
     return handlers[args.command]()

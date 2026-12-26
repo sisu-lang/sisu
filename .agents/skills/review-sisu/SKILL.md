@@ -125,7 +125,7 @@ Rules for ruling:
 2. Severity follows "Reviewing" in `CODING_STANDARDS.md`. Fix a blocking finding, or defer it with the user's agreement, except after the fix round of a diff (step 5). In round 1, defer style, comment, and polish nits by default. Accept a round-1 nit only when it kills a surviving mutant, deletes or simplifies code, or closes a clear test or safety gap. In later rounds, accept only a nit that names a surviving mutant and the test that kills it (`solve-issues`, Scope).
 3. A ruling must not break a rule in `CODING_STANDARDS.md`.
 4. When two reviewers disagree, rule on the evidence and record the disagreement.
-5. Ask the user instead of ruling when a fix changes spec intent, syntax, a diagnostic code, a public interface, or scope. Also ask when you would reject a blocking finding. Rejecting a blocking finding that misstates scope, hurts ADR 0006 simplicity, or duplicates an invariant is valid; give the evidence.
+5. Ask the user instead of ruling when a fix changes spec intent, syntax, a diagnostic code, a public interface, or scope. Also ask before you reject a blocking finding; give the evidence when it misstates scope or its fix breaks ADR 0006 simplicity or duplicates an invariant.
 6. A ruling that deletes code as dead needs a named rule and a test; see [edge-cases.md](edge-cases.md) (Ruling special cases).
 
 ### 5. Fix and review again

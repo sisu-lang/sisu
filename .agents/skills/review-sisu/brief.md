@@ -57,18 +57,18 @@ languages do, not by what Sisu did before.
    Drop options, layers, or generality that nothing needs yet.
    New code does not duplicate a repository helper; name the helper's path.
    Split functions by job, not by line count. Keep each invariant in its owner
-   module, and match names to `GLOSSARY.md`. Report code smells as judgement-call
-   nits when no repo rule overrides them: duplicated logic, repeated switches on
-   one kind, divergent change, shotgun surgery, data clumps, primitive obsession,
-   or speculative generality.
+   module, and match names to `GLOSSARY.md`. Report code smells as nits only
+   when they show a concrete cost, bug risk, or simplification: duplicated
+   logic, repeated switches on one kind, divergent change, shotgun surgery,
+   data clumps, primitive obsession, or speculative generality.
 5. **Performance.** Of `sisu`: no clone, allocation or repeat pass without a
    reason, anywhere. On a per-token, per-node or per-lookup path, that reason is
    measured or obvious. Each new walk, fixpoint or worklist is linear in the
-   program. Test adversarial shapes: deep nesting, shared type or AST DAGs,
-   2D cross-products (`m` waiters by `n` roots, `m` declarations by `n` targets),
-   and `-O2` allocation elision under `noinline`. State the worst input and its
-   cost. Of generated code: `-O2` IR does no avoidable work. A speed claim needs
-   callgrind counts.
+   program. Test adversarial shapes: deep nesting, shared type or AST DAGs, and
+   2D cross-products (`m` waiters by `n` roots, `m` declarations by `n` targets).
+   Also check `-O2` allocation elision when adding `noinline`. State the worst input
+   and its cost. Of generated code: `-O2` IR does no avoidable work. A speed
+   claim needs callgrind counts.
 6. **Tests.** Apply "Tests" in `CODING_STANDARDS.md` and `test-audit`.
    A unit test and an end-to-end case (`crates/sisuc/tests/run`, and the
    fixture of each diagnostic code) can prove different risks: ask for
@@ -88,13 +88,13 @@ languages do, not by what Sisu did before.
 10. **Structure and future tolerance.** A target that breaks a `docs/register.md`
     ruling blocks. A target that grows a debt row blocks unless the target or
     "Focus" names the row. Flag hard-coded assumptions that amplify work for
-    upcoming `docs/register.md` rulings (struct migration, closures, `T | E`,
+    upcoming work in `docs/register.md` (struct migration, closures, `T | E`,
     `FixedArray`, or a new nominal kind). Respect a documented `shortcut:`
     comment unless this diff crosses its upgrade trigger. Flag a `shortcut:`
     whose trigger this diff crosses or whose limit is now stale. Flag a new
-    workaround that lacks a `shortcut:` tag. A diff also grows untracked debt
-    when it:
-    - adds a field to `Checker`, `Body`, `Codegen` or `Gen`;
+    intentional limit that lacks a `shortcut:` tag. A diff also grows untracked
+    debt when it:
+    - adds a field to `Checker`, `Codegen` or `Gen`;
     - adds a `_ =>` arm over an IR or `Type` enum outside a decision point (a
       `_ =>` at a decision point blocks per `CODING_STANDARDS.md`);
     - states a rule a second time.
@@ -114,15 +114,17 @@ a span on an unrelated item. Also block for a spec mismatch or an unsound safe
 fix. Accepting an invalid program or rejecting a valid one is a correctness
 `bug`, not a diagnostic nit, and always blocks.
 
-Drop every diagnostic nit in the ADR 0054 drop tier: tie-breaks between two
-failed constraints, cascades, hidden second errors, missing autofixes, wording
-polish when the primary span is right, and rare multi-edge shapes.
+Drop every diagnostic nit in the ADR 0054 drop tier: constraint tie-breaks,
+cascades, hidden second errors, and safe fixes that clear or shift another
+diagnostic. Also drop missing autofixes, wording polish when the primary span is
+right, and rare multi-edge shapes.
 
 # Check, for a spec-axis review
 
 Check only spec, plan, ADR, and register alignment for this target. Do not
 repeat low-level crash, memory-safety, or performance hunts that the main
-reviewers run. Report your findings under `## Spec and design` in the report.
+reviewers run. Put your numbered findings under a `## Spec and design` heading
+right after the `Verdict:` line.
 
 - **Requirements.** Quote each spec or plan requirement that is missing,
   partial, or wrong in the diff.
