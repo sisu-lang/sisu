@@ -3598,3 +3598,614 @@ fn valid_no_else_unit_if_and_dropped_joins_should_stay_accepted() {
     ];
     run_settled_codes_rows(warning_rows);
 }
+
+/// Shared declarations for generic `unit`-return inference tests.
+const UNIT_RETURN_GENERIC_DECLS: &str = "\
+class C {
+    fn get<T>(self) -> T { panic(\"\") }
+}
+struct S {
+    n: i64
+    fn get<T>(self) -> T { panic(\"\") }
+}
+enum E {
+    A
+    fn get<T>(self) -> T { panic(\"\") }
+}
+interface I {
+    fn get<T>(self) -> T
+}
+fn make<T>() -> T { panic(\"\") }
+fn make_eq<T: Eq>() -> T { panic(\"\") }
+fn id<T>(x: T) -> T { x }
+fn from_opt<T>(_x: T?) -> T { panic(\"\") }
+fn from_arr<T>(_xs: [T]) -> T { panic(\"\") }
+fn from_mut<T>(mut x: T) -> T { x = make(); x }
+fn pair<T>(_a: T, _b: T) -> T { panic(\"\") }
+";
+
+/// Returns the `(line, col)` of the last occurrence of `needle` in `src`.
+fn line_and_col_of(src: &str, needle: &str) -> (usize, usize) {
+    let offset = src
+        .rfind(needle)
+        .unwrap_or_else(|| panic!("`{needle}` should appear in {src}"));
+    line_col(src, offset)
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every accepting generic unit-return shape"
+)]
+fn unit_return_should_guide_generic_calls_and_methods() {
+    with_prelude();
+    let rows: &[(&str, &str, bool)] = &[
+        (
+            "class generic method in unit return",
+            "fn f(c: C) -> unit { return c.get() }",
+            true,
+        ),
+        (
+            "free generic function in unit return",
+            "fn f() -> unit { return make() }",
+            true,
+        ),
+        ("omitted return type", "fn f() { return make() }", true),
+        (
+            "main without return type",
+            "fn main() { return make() }",
+            false,
+        ),
+        (
+            "unit type alias",
+            "type U = unit\nfn f() -> U { return make() }",
+            true,
+        ),
+        (
+            "struct generic method",
+            "fn f(s: S) -> unit { return s.get() }",
+            true,
+        ),
+        (
+            "enum generic method",
+            "fn f(e: E) -> unit { return e.get() }",
+            true,
+        ),
+        (
+            "interface bound generic method",
+            "fn f<X: I>(x: X) -> unit { return x.get() }",
+            true,
+        ),
+        (
+            "nested generic calls",
+            "fn f() -> unit { return id(make()) }",
+            true,
+        ),
+        (
+            "generic taking None",
+            "fn f() -> unit { return from_opt(None) }",
+            true,
+        ),
+        (
+            "generic taking empty array",
+            "fn f() -> unit { return from_arr([]) }",
+            true,
+        ),
+        (
+            "generic taking Some of generic call",
+            "fn f() -> unit { return from_opt(Some(make())) }",
+            true,
+        ),
+        (
+            "generic taking two calls",
+            "fn f() -> unit { return pair(make(), make()) }",
+            true,
+        ),
+        (
+            "if else of generic calls",
+            "fn f(c: bool) -> unit { return if c { make() } else { make() } }",
+            true,
+        ),
+        (
+            "if let else of generic calls",
+            "fn f(o: i64?) -> unit { return if let Some(_v) = o { make() } else { make() } }",
+            true,
+        ),
+        (
+            "match of generic calls",
+            "fn f(c: bool) -> unit { return match c { true => make(); false => make() } }",
+            true,
+        ),
+        (
+            "loop break of generic call",
+            "fn f() -> unit { return loop { break make() } }",
+            true,
+        ),
+        (
+            "dbg of generic call",
+            "fn f() -> unit { return dbg(make()) }",
+            true,
+        ),
+        (
+            "block of generic call",
+            "fn f() -> unit { return { make() } }",
+            true,
+        ),
+        (
+            "parenthesized block of generic call",
+            "fn f() -> unit { return ({ make() }) }",
+            true,
+        ),
+        (
+            "coalesce with None",
+            "fn f() -> unit { return None ?? make() }",
+            true,
+        ),
+        (
+            "optional chain with coalesce",
+            "fn f(opt_c: C?) -> unit { return opt_c?.get() ?? make() }",
+            true,
+        ),
+        (
+            "nested return inside if",
+            "fn f(c: bool) -> unit { return if c { return make() } else { make() } }",
+            true,
+        ),
+        (
+            "return inside let block",
+            "fn f(c: bool) -> unit { let _x = { if c { return make() }; 1 } }",
+            true,
+        ),
+        (
+            "return inside open let block",
+            "fn f(c: bool) -> unit { let x = { if c { return make() }; None }; let _: i64? = x }",
+            true,
+        ),
+        (
+            "return inside open let coalesce restores open let span",
+            "fn f() -> unit { let x = None ?? return make(); let _: i64 = x }",
+            true,
+        ),
+        (
+            "generic call satisfying Eq bound",
+            "fn f() -> unit { return make_eq() }",
+            true,
+        ),
+    ];
+    for &(row, body, add_main) in rows {
+        let src = if add_main {
+            format!("{UNIT_RETURN_GENERIC_DECLS}{body}\nfn main() {{}}")
+        } else {
+            format!("{UNIT_RETURN_GENERIC_DECLS}{body}")
+        };
+        clean_row(row, &src);
+    }
+}
+
+#[test]
+fn unit_return_should_disambiguate_bound_methods_via_pick_guide() {
+    with_prelude();
+    let decls = "\
+interface A {
+    fn m(self) -> unit
+}
+interface B {
+    fn m(self) -> i64
+}
+interface AU {
+    fn m(self) -> unit?
+}
+fn id<T>(x: T) -> T { x }
+fn make<T>() -> T { panic(\"\") }
+";
+    for (row, body) in [
+        (
+            "direct bound method",
+            "fn f<X: A & B>(x: X) -> unit { return x.m() }",
+        ),
+        (
+            "bound method in generic call",
+            "fn f<X: A & B>(x: X) -> unit { return id(x.m()) }",
+        ),
+        (
+            "bound method in coalesce with open local",
+            "fn f<X: A & B>(x: X) -> unit { let o = None; return o ?? x.m() }",
+        ),
+        (
+            "bound method in coalesce with None",
+            "fn f<X: A & B>(x: X) -> unit { return None ?? x.m() }",
+        ),
+        (
+            "bound method in if else with generic call",
+            "fn f<X: A & B>(x: X, c: bool) -> unit { return if c { x.m() } else { make() } }",
+        ),
+        (
+            "bound method in match with generic call",
+            "fn f<X: A & B>(x: X, c: bool) -> unit { return match c { true => x.m(); false => make() } }",
+        ),
+        (
+            "bound method in dbg",
+            "fn f<X: A & B>(x: X) -> unit { return dbg(x.m()) }",
+        ),
+        (
+            "bound method in block",
+            "fn f<X: A & B>(x: X) -> unit { return { x.m() } }",
+        ),
+        (
+            "bound method prefers unit over optional unit",
+            "fn f<X: A & AU>(x: X) -> unit { return x.m() }",
+        ),
+    ] {
+        let src = format!("{decls}{body}\nfn main() {{}}");
+        clean_row(row, &src);
+    }
+}
+
+#[test]
+fn unit_return_should_check_bounds_when_inferred_as_unit() {
+    with_prelude();
+    let decls = "\
+interface Show {
+    fn show(self)
+}
+interface Has {
+    type Item
+}
+fn make_show<T: Show>() -> T { panic(\"\") }
+fn id<T>(x: T) -> T { x }
+fn from_opt_show<T: Show>(_x: T?) -> T { panic(\"\") }
+fn take_assoc<T: Has>(_x: T.Item) -> T { panic(\"\") }
+";
+    for (row, body, needles) in [
+        (
+            "direct make_show",
+            "fn f() -> unit { return make_show() }",
+            &["make_show()"][..],
+        ),
+        (
+            "nested id of make_show",
+            "fn f() -> unit { return id(make_show()) }",
+            &["make_show()"],
+        ),
+        (
+            "dbg of make_show",
+            "fn f() -> unit { return dbg(make_show()) }",
+            &["make_show()"],
+        ),
+        (
+            "from_opt_show of None",
+            "fn f() -> unit { return from_opt_show(None) }",
+            &["from_opt_show(None)"],
+        ),
+        (
+            "take_assoc with Has bound",
+            "fn f() -> unit { return take_assoc(1) }",
+            &["take_assoc(1)"],
+        ),
+    ] {
+        let src = format!("{decls}{body}\nfn main() {{}}");
+        let wanted: Vec<Wanted> = needles
+            .iter()
+            .map(|needle| (Code::NotConform, line_and_col_of(&src, needle)))
+            .collect();
+        codes_row(row, &src, &wanted);
+    }
+    let if_src = format!(
+        "{decls}fn f(c: bool) -> unit {{ return if c {{ make_show() }} else {{ make_show() }} }}\nfn main() {{}}"
+    );
+    let first = if_src
+        .find("make_show()")
+        .expect("first make_show call should exist");
+    let second = if_src
+        .rfind("make_show()")
+        .expect("second make_show call should exist");
+    codes_row(
+        "if else of make_show",
+        &if_src,
+        &[
+            (Code::NotConform, line_col(&if_src, first)),
+            (Code::NotConform, line_col(&if_src, second)),
+        ],
+    );
+}
+
+#[test]
+fn unit_return_failed_head_open_joins_should_report_only_head_error() {
+    with_prelude();
+    for (row, body) in [
+        (
+            "if failed head with generic calls",
+            "fn f() -> unit { return if nope { make() } else { make() } }",
+        ),
+        (
+            "if failed head with None",
+            "fn f() -> unit { return if nope { None } else { None } }",
+        ),
+        (
+            "match failed head with generic call",
+            "fn f() -> unit { return match nope { _ => make() } }",
+        ),
+        (
+            "if let failed head with generic calls",
+            "fn f() -> unit { return if let Some(_v) = nope { make() } else { make() } }",
+        ),
+    ] {
+        let src = format!("{UNIT_RETURN_GENERIC_DECLS}{body}\nfn main() {{}}");
+        let pos = line_and_col_of(&src, "nope");
+        codes_row(row, &src, &[(Code::BindingNotFound, pos)]);
+    }
+}
+
+#[test]
+fn unit_return_clean_controls_should_stay_clean() {
+    with_prelude();
+    for (row, body) in [
+        (
+            "coalesce with open local, unchanged",
+            "fn f() -> unit { let o = None; return o ?? make() }",
+        ),
+        (
+            "generic from_mut on unit binding, unchanged",
+            "fn f(mut u: unit) -> unit { return from_mut(mut u) }",
+        ),
+    ] {
+        let src = format!("{UNIT_RETURN_GENERIC_DECLS}{body}\nfn main() {{}}");
+        clean_row(row, &src);
+    }
+}
+
+#[test]
+fn unit_return_non_unit_controls_should_keep_e0037_and_fixes() {
+    with_prelude();
+    let unit_fix = |id: &'static str, body: &'static str, expr: &'static str| FixRow {
+        id,
+        src: format!("{UNIT_RETURN_GENERIC_DECLS}{body}\nfn main() {{}}"),
+        reports: vec![
+            Report::new(Code::UnexpectedReturnValue, ("return ", expr))
+                .secondary(&[("-> ", "unit")])
+                .fix(false, 1, ("-> unit {", "-> i64 {")),
+        ],
+    };
+    fix_rows(&[
+        unit_fix(
+            "generic id of integer, unchanged",
+            "fn f() -> unit { return id(5) }",
+            "id(5)",
+        ),
+        unit_fix(
+            "if else of integers, unchanged",
+            "fn f(c: bool) -> unit { return if c { 1 } else { 2 } }",
+            "if c { 1 } else { 2 }",
+        ),
+        unit_fix(
+            "match of integers, unchanged",
+            "fn f(c: bool) -> unit { return match c { true => 1; false => 2 } }",
+            "match c { true => 1; false => 2 }",
+        ),
+        unit_fix(
+            "loop break of integer, unchanged",
+            "fn f() -> unit { return loop { break 1 } }",
+            "loop { break 1 }",
+        ),
+        unit_fix(
+            "coalesce with integer, unchanged",
+            "fn f(o: i64?) -> unit { return o ?? 1 }",
+            "o ?? 1",
+        ),
+        unit_fix(
+            "from_mut of integer binding, unchanged",
+            "fn f() -> unit { let mut n = 1; return from_mut(mut n) }",
+            "from_mut(mut n)",
+        ),
+        unit_fix(
+            "pair of generic call and integer, unchanged",
+            "fn f() -> unit { return pair(make(), 1) }",
+            "pair(make(), 1)",
+        ),
+        unit_fix(
+            "valid i64 min literal, unchanged",
+            "fn f() -> unit { return -9223372036854775808 }",
+            "-9223372036854775808",
+        ),
+        FixRow {
+            id: "local open integer then u8 annotation, unchanged",
+            src: "fn f(c: bool) { let n = 1; if c { return n }; let _: u8 = n }\nfn main() {}"
+                .to_owned(),
+            reports: vec![
+                Report::new(Code::UnexpectedReturnValue, ("return ", "n"))
+                    .secondary(&[("fn ", "f")])
+                    .fix(false, 1, ("f(c: bool) {", "f(c: bool) -> i64 {")),
+            ],
+        },
+    ]);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table pins each unchanged error control on unit returns"
+)]
+fn unit_return_error_controls_should_keep_existing_diagnostics() {
+    type ControlRow<'a> = (&'a str, &'a str, &'a [(Code, &'a str)]);
+    with_prelude();
+    let extra = "\
+struct Box<T> { v: T }
+struct Pair<A, B> { a: A; b: B }
+interface Has { type Item }
+interface Show { fn show(self) }
+fn make_box<T>() -> Box<T> { panic(\"\") }
+fn pair2<A, B>() -> Pair<A, B> { panic(\"\") }
+fn get_ab<A, B>() -> B { panic(\"\") }
+fn take_assoc_proj<T: Has>(_x: i64) -> T.Item { panic(\"\") }
+fn id_show<T: Show>(x: T) -> T { x }
+";
+    let rows: &[ControlRow<'_>] = &[
+        (
+            "return None, unchanged",
+            "fn f() -> unit { return None }",
+            &[(Code::CannotInfer, "None")],
+        ),
+        (
+            "return empty array, unchanged",
+            "fn f() -> unit { return [] }",
+            &[(Code::CannotInfer, "[]")],
+        ),
+        (
+            "return Option.None, unchanged",
+            "fn f() -> unit { return Option.None }",
+            &[(Code::CannotInfer, "Option.None")],
+        ),
+        (
+            "return make_box, unchanged",
+            "fn f() -> unit { return make_box() }",
+            &[(Code::CannotInfer, "make_box")],
+        ),
+        (
+            "return Some of generic call, unchanged",
+            "fn f() -> unit { return Some(make()) }",
+            &[(Code::CannotInfer, "Some")],
+        ),
+        (
+            "return Option.Some of generic call, unchanged",
+            "fn f() -> unit { return Option.Some(make()) }",
+            &[(Code::CannotInfer, "Option.Some")],
+        ),
+        (
+            "return array of generic call, unchanged",
+            "fn f() -> unit { return [make()] }",
+            &[(Code::CannotInfer, "make")],
+        ),
+        (
+            "return if else with make and None, unchanged",
+            "fn f(c: bool) -> unit { return if c { make() } else { None } }",
+            &[(Code::CannotInfer, "make")],
+        ),
+        (
+            "return optional chain generic method, unchanged",
+            "fn f(opt_c: C?) -> unit { return opt_c?.get() }",
+            &[(Code::CannotInfer, "get")],
+        ),
+        (
+            "return Ok of generic call, unchanged",
+            "fn f() -> unit { return Ok(make()) }",
+            &[(Code::CannotInfer, "Ok")],
+        ),
+        (
+            "return two-parameter generic pair, unchanged",
+            "fn f() -> unit { return pair2() }",
+            &[(Code::CannotInfer, "pair2")],
+        ),
+        (
+            "return generic with non-result parameter, unchanged",
+            "fn f() -> unit { return get_ab() }",
+            &[(Code::CannotInfer, "get_ab")],
+        ),
+        (
+            "return generic with associated type projection, unchanged",
+            "fn f() -> unit { return take_assoc_proj(1) }",
+            &[(Code::CannotInfer, "take_assoc_proj")],
+        ),
+        (
+            "discarded generic call tail in unit return, unchanged",
+            "fn f() -> unit { make() }",
+            &[(Code::CannotInfer, "make")],
+        ),
+        (
+            "discarded generic call tail in omitted return, unchanged",
+            "fn f() { make() }",
+            &[(Code::CannotInfer, "make")],
+        ),
+        (
+            "return if without else of generic call, unchanged",
+            "fn f(c: bool) -> unit { return if c { make() } }",
+            &[(Code::CannotInfer, "make")],
+        ),
+        (
+            "return if without else of integer, unchanged",
+            "fn f(c: bool) -> unit { return if c { 1 } }",
+            &[(Code::NoValue, "if c { 1 }")],
+        ),
+        (
+            "return dbg of if without else, unchanged",
+            "fn f(c: bool) -> unit { return dbg(if c { 1 }) }",
+            &[(Code::NoValue, "if c { 1 }")],
+        ),
+        (
+            "return conflicting generic pair arguments, unchanged",
+            "fn f() -> unit { return pair(1, \"hi\") }",
+            &[(Code::Mismatch, "pair")],
+        ),
+        (
+            "return if with failed sibling branch, unchanged",
+            "fn f(c: bool) -> unit { return if c { nope } else { make() } }",
+            &[(Code::BindingNotFound, "nope")],
+        ),
+        (
+            "return generic bounded integer failing Show, unchanged",
+            "fn f() -> unit { return id_show(1) }",
+            &[(Code::NotConform, "1")],
+        ),
+        (
+            "return block with open local Int array before make_box, unchanged",
+            "fn f() -> unit { return { let _a = [make(), 1]; make_box() } }",
+            &[(Code::CannotInfer, "make_box")],
+        ),
+        (
+            "return block with settled string array before make_box, unchanged",
+            "fn f() -> unit { return { let _a = [make(), \"x\"]; make_box() } }",
+            &[(Code::CannotInfer, "make_box")],
+        ),
+        (
+            "return if with failed head and integer branches, unchanged",
+            "fn f() -> unit { return if nope { 1 } else { 2 } }",
+            &[
+                (Code::UnexpectedReturnValue, "if nope { 1 } else { 2 }"),
+                (Code::BindingNotFound, "nope"),
+            ],
+        ),
+    ];
+    for &(row, body, wanted) in rows {
+        let src = format!("{UNIT_RETURN_GENERIC_DECLS}{extra}{body}\nfn main() {{}}");
+        let expected: Vec<Wanted> = wanted
+            .iter()
+            .map(|&(code, needle)| (code, line_and_col_of(&src, needle)))
+            .collect();
+        codes_row(row, &src, &expected);
+    }
+    // Overflow literals fail in lexing or parsing, so run through the full front end.
+    let overflow_rows: Vec<ErrorRow<'_>> = [
+        (
+            "return overflow positive literal, unchanged",
+            "fn f() -> unit { return 99999999999999999999999999 }",
+            "99999999999999999999999999",
+        ),
+        (
+            "return overflow negative literal, unchanged",
+            "fn f() -> unit { return -9223372036854775809 }",
+            "9223372036854775809",
+        ),
+        (
+            "return overflow literal in addition, unchanged",
+            "fn f() -> unit { return 1 + 99999999999999999999999999 }",
+            "99999999999999999999999999",
+        ),
+        (
+            "return overflow literal in array, unchanged",
+            "fn f() -> unit { return [99999999999999999999999999] }",
+            "99999999999999999999999999",
+        ),
+        (
+            "return overflow literal in Some, unchanged",
+            "fn f() -> unit { return Some(99999999999999999999999999) }",
+            "99999999999999999999999999",
+        ),
+    ]
+    .into_iter()
+    .map(|(row, body, needle)| {
+        let src = format!("{body}\nfn main() {{}}");
+        let pos = line_and_col_of(&src, needle);
+        (row, src, vec![(Code::IntegerTooLarge, pos)])
+    })
+    .collect();
+    error_rows(&overflow_rows);
+}

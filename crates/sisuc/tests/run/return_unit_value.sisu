@@ -46,6 +46,53 @@ fn held(early: bool) {
     let _: i64? = n
 }
 
+class C {
+    fn get<T>(self) -> T {
+        panic("unreachable")
+    }
+}
+
+fn make<T>() -> T {
+    panic("unreachable")
+}
+
+fn id<T>(x: T) -> T {
+    x
+}
+
+fn from_opt<T>(x: T?) -> T {
+    if let v = x {
+        return v
+    }
+    panic("none")
+}
+
+fn generic_explicit(c: C) -> unit {
+    if false {
+        return c.get()
+    }
+    if false {
+        return make()
+    }
+    if false {
+        return from_opt(None)
+    }
+    return from_opt(Some(log("generic")))
+}
+
+fn generic_omitted(c: C) {
+    if false {
+        return c.get()
+    }
+    if false {
+        return make()
+    }
+    if false {
+        return from_opt(None)
+    }
+    return id(log("id"))
+}
+
 fn main() {
     let mut v = 1
     f()                 // f
@@ -55,5 +102,8 @@ fn main() {
     m(mut v, true)      // owned
     print(v)            // 7
     held(true)          // held
+    let c = C()
+    generic_explicit(c) // generic
+    generic_omitted(c)  // id
     return log("end")   // end
 }
