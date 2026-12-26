@@ -30,7 +30,7 @@ Only the compiler defines attributes. The three attributes today are `@inline`, 
 
 An attribute starts with `@` and a name, then optional labelled arguments in parentheses. Comments and blank lines can stand between attributes, or between the last attribute and the declaration.
 
-Attributes come before any modifier such as `pub` (reserved for a later version). Dotted names, keywords and reserved words parse as attribute names and labels, but dotted names such as `@json.derive` are reserved for later. Inside `( )`, a `;` is an error ([E0011](../diagnostics/E0011.md)).
+Attributes come before any modifier such as `pub` (reserved for a later version). Keywords and reserved words parse as attribute names and labels. A dotted name such as `@json.derive` parses as a name, and dotted names are reserved for later. Inside `( )`, a `;` is an error ([E0011](../diagnostics/E0011.md)).
 
 ```sisu
 @inline; fn add(a: i64, b: i64) -> i64 { a + b }
@@ -50,7 +50,7 @@ fn main() {}
 
 - {#attributes.form.above} Each attribute goes on its own line above a declaration. A declaration can have any number of attributes, in any order.
 - {#attributes.form.same-line} An attribute on the same line as a declaration or another attribute, with no `;` between them, is an error. [E0176](../diagnostics/E0176.md)
-- {#attributes.form.semicolon} A `;` after an attribute separates it from what follows on the same line. A `;` at the end of an attribute's line, or between an item and an attribute, is unnecessary. [W0007](../diagnostics/W0007.md)
+- {#attributes.form.semicolon} A `;` after an attribute separates it from what follows on the same line. A `;` is unnecessary at an attribute's line end, or between an item that ends in `}` and an attribute on the same line. [W0007](../diagnostics/W0007.md)
 - {#attributes.form.space} A space before `(` is allowed. A space after `@` is an error. [E0176](../diagnostics/E0176.md)
 - {#attributes.form.empty-parens} Empty parentheses after an attribute name, as in `@inline()`, are an error. [E0176](../diagnostics/E0176.md)
 - {#attributes.form.label-colon} A label and its value are separated by `:`, not `=`. [E0176](../diagnostics/E0176.md)
@@ -75,7 +75,7 @@ A method can be in a struct, an enum or an `extend` block. A method requirement 
 
 ## `@inline` and `@noinline`
 
-`@inline` sets LLVM's `alwaysinline` attribute on the function or method. `@noinline` sets LLVM's `noinline` attribute. Without `-O2`, `sisu` runs LLVM's `always-inline` pass before `mem2reg`, and copies an `@inline` callee into each codegen unit that calls it.
+`@inline` sets LLVM's `alwaysinline` attribute on the function or method. `@noinline` sets LLVM's `noinline` attribute. Without `-O2`, `sisu` runs LLVM's `always-inline` pass before `mem2reg`. At every level, `sisu` copies an `@inline` callee into each codegen unit that calls it with internal linkage.
 
 ```sisu
 @inline
@@ -94,7 +94,7 @@ fn main() {
 }
 ```
 
-An `@inline` function may not be inlined when it calls itself directly or through an `any` value. At `-O0`, it also stays a call when it passes the `mem2reg` size limit. A chain of `@inline` functions that each call the next twice can grow LLVM IR exponentially ([ADR 0055](../adr/0055-attributes.md)).
+An `@inline` function may not be inlined when it calls itself directly or when a call goes through an `any` value. At `-O0`, it also stays a call when it passes the `mem2reg` size limit. A chain of `@inline` functions that each call the next twice can grow LLVM IR exponentially ([ADR 0055](../adr/0055-attributes.md)).
 
 **Rules**
 
@@ -131,7 +131,7 @@ Written names that warn include calls, constructors, type annotations, type argu
 - {#attributes.deprecated.uses} A written name that resolves to a deprecated declaration warns once per place it is written. [W0017](../diagnostics/W0017.md)
 - {#attributes.deprecated.member-on-value} A method call or field read on a value of a deprecated struct does not warn. The type annotation or constructor that named the struct warned.
 - {#attributes.deprecated.self-use} A use inside the deprecated declaration itself does not warn. A use inside another deprecated declaration does warn.
-- {#attributes.deprecated.not-uses} Patterns, bare variants, an `extend` header for a deprecated type, implicit calls such as `print`, and poisoned declarations do not warn.
+- {#attributes.deprecated.not-uses} Patterns, an `extend` header for a deprecated type, implicit calls such as `print`, and poisoned declarations do not warn.
 - {#attributes.deprecated.requirement} A deprecated method requirement warns at calls through a generic bound or an `any` value. It does not deprecate a conforming type's own method.
 - {#attributes.deprecated.generic-once} A use inside a generic body warns once at its definition, not once per instantiation.
 - {#attributes.deprecated.main} `@deprecated` on `main` is allowed and never warns.

@@ -201,6 +201,7 @@ pub(crate) fn exported(
     unit_of: &[usize],
     copied: &[Vec<usize>],
     callees: &[Vec<usize>],
+    inlining: &[tir::Inlining],
     pinned: &[bool],
     main: Option<usize>,
 ) -> Vec<bool> {
@@ -210,10 +211,12 @@ pub(crate) fn exported(
     if let Some(main) = main {
         exported[main] |= unit_of[main] != 0;
     }
-    // A function that a unit emits calls `callee`, which another unit owns.
+    // A function that a unit emits calls `callee`, which another unit owns. An `@inline` callee
+    // gets an internal copy in every unit that calls it, so it stays internal unless pinned or
+    // `main` (which are marked above).
     let mut mark = |unit: usize, function: usize| {
         for &callee in &callees[function] {
-            if unit_of[callee] != unit {
+            if unit_of[callee] != unit && inlining[callee] != tir::Inlining::Always {
                 exported[callee] = true;
             }
         }
@@ -304,7 +307,8 @@ pub(crate) fn partition(
     let owner: Vec<usize> = group.iter().map(|&root| unit_of_group[root]).collect();
     let inlining: Vec<tir::Inlining> = mir.functions.iter().map(|f| f.inlining).collect();
     let copied = copies(sizes, &inlining, &callees, &owner, count, level);
-    let exported: Arc<[bool]> = exported(&owner, &copied, &callees, pinned, mir.main).into();
+    let exported: Arc<[bool]> =
+        exported(&owner, &copied, &callees, &inlining, pinned, mir.main).into();
     copied
         .into_iter()
         .enumerate()
@@ -1030,7 +1034,7 @@ fn main() { print(e(1)) }";
     }
 
     #[test]
-    fn partition_should_copy_nothing_at_o0() {
+    fn partition_should_copy_no_plain_callee_at_o0() {
         let mir = mir_of(CALLS_STEP);
         let units = partition(&mir, &sizes_of(&mir), 2, OptLevel::O0, &[]);
         assert!(
@@ -1164,14 +1168,30 @@ fn main() {
     fn exported_should_mark_a_function_called_from_another_unit() {
         // main (unit 0) calls a (unit 1); a calls b (unit 1). Only `a` is called across units.
         let callees = [vec![1], vec![2], vec![]];
-        let exported = exported(&[0, 1, 1], &[vec![], vec![]], &callees, &[], None);
+        let inlining = [tir::Inlining::Default; 3];
+        let exported = exported(
+            &[0, 1, 1],
+            &[vec![], vec![]],
+            &callees,
+            &inlining,
+            &[],
+            None,
+        );
         assert_eq!(exported, [false, true, false]);
     }
 
     #[test]
     fn exported_should_not_mark_a_function_called_only_from_its_own_unit() {
         let callees = [vec![1, 1], vec![], vec![]];
-        let exported = exported(&[0, 0, 1], &[vec![], vec![]], &callees, &[], None);
+        let inlining = [tir::Inlining::Default; 3];
+        let exported = exported(
+            &[0, 0, 1],
+            &[vec![], vec![]],
+            &callees,
+            &inlining,
+            &[],
+            None,
+        );
         assert_eq!(exported, [false, false, false]);
     }
 
@@ -1180,15 +1200,33 @@ fn main() {
         // Unit 1 owns `b` and copies `a` (unit 0), which calls `c` (unit 0): `a` and `c` are
         // referenced from unit 1 (the copy calls `c`, and `b` calls `a`).
         let callees = [vec![2], vec![0], vec![]];
-        let exported = exported(&[0, 1, 0], &[vec![], vec![0]], &callees, &[], None);
+        let inlining = [tir::Inlining::Default; 3];
+        let exported = exported(
+            &[0, 1, 0],
+            &[vec![], vec![0]],
+            &callees,
+            &inlining,
+            &[],
+            None,
+        );
         assert_eq!(exported, [true, false, true]);
     }
 
     #[test]
     fn exported_should_mark_main_when_the_c_main_is_in_another_unit() {
         let callees = [vec![], vec![]];
+        let inlining = [tir::Inlining::Default; 2];
         let unit_of = [0, 1];
-        let at = |main| exported(&unit_of, &[vec![], vec![]], &callees, &[], Some(main));
+        let at = |main| {
+            exported(
+                &unit_of,
+                &[vec![], vec![]],
+                &callees,
+                &inlining,
+                &[],
+                Some(main),
+            )
+        };
         // The C `main` is in unit 0.
         assert_eq!(at(0), [false, false]);
         assert_eq!(at(1), [false, true]);
@@ -1197,8 +1235,36 @@ fn main() {
     #[test]
     fn exported_should_mark_a_pinned_function() {
         let callees = [vec![], vec![]];
-        let exported = exported(&[0, 0], &[vec![]], &callees, &[false, true], None);
+        let inlining = [tir::Inlining::Default; 2];
+        let exported = exported(
+            &[0, 0],
+            &[vec![]],
+            &callees,
+            &inlining,
+            &[false, true],
+            None,
+        );
         assert_eq!(exported, [false, true]);
+    }
+
+    #[test]
+    fn exported_should_skip_an_inline_callee_unless_pinned() {
+        // Unit 0 calls `@inline` function 1 (unit 1) and pinned `@inline` function 2 (unit 1).
+        let callees = [vec![1, 2], vec![], vec![]];
+        let inlining = [
+            tir::Inlining::Default,
+            tir::Inlining::Always,
+            tir::Inlining::Always,
+        ];
+        let exported = exported(
+            &[0, 1, 1],
+            &[vec![1, 2], vec![]],
+            &callees,
+            &inlining,
+            &[false, false, true],
+            None,
+        );
+        assert_eq!(exported, [false, false, true]);
     }
 
     /// A program of three functions: `big` of 101 steps, `other` of 100, and `main`,

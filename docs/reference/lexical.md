@@ -276,7 +276,7 @@ fn main() {
 **Rules**
 
 - After a top-level `const`, a `;` separates it from an item after it on the same line: `const X = 1; fn main() {}`.
-- After an [attribute](attributes.md), a `;` separates it from what follows on the same line: `@inline; fn main() {}`. A `;` at the end of an attribute's line, or between an item and an attribute on the same line, is unnecessary. [W0007](../diagnostics/W0007.md)
+- After an [attribute](attributes.md), a `;` separates it from what follows on the same line: `@inline; fn main() {}`. A `;` is unnecessary at an attribute's line end. It is also unnecessary between an item that ends in `}` and an attribute on the same line. [W0007](../diagnostics/W0007.md)
 - Inside `(` and `[`, a `;` is an error. The `;` in `[value; length]` is part of the [array syntax](arrays.md#filled-arrays). [E0011](../diagnostics/E0011.md)
 - When removing a `;` would join two lines into a different statement, the `;` is an error, not a warning. [E0011](../diagnostics/E0011.md)
 

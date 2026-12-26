@@ -783,6 +783,8 @@ impl<'ctx> Codegen<'ctx, '_> {
     fn refers_only_to_exported(&self, func: FuncId) -> bool {
         !self.unit.is_split()
             || self.unit.placement[func.0] == Placement::Own
+            || (self.unit.placement[func.0] == Placement::Copy
+                && self.mir.functions[func.0].inlining == Inlining::Always)
             || self.unit.exported[func.0]
     }
 
@@ -853,7 +855,8 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.optional(ty, some, value)
     }
 
-    /// Declares function `index`, `f`; a `Copy` of the unit gets a body for the optimizer only.
+    /// Declares function `index`, `f`; a `Copy` of the unit gets an `internal` body when
+    /// `f` is `@inline`, or an `available_externally` body for the optimizer otherwise.
     fn declare(&self, index: usize, f: &mir::Function) -> FunctionValue<'ctx> {
         let ptr_type = self.context.ptr_type(AddressSpace::default());
         let mut params: Vec<BasicMetadataTypeEnum<'_>> = f.locals[..f.params]
@@ -870,11 +873,15 @@ impl<'ctx> Codegen<'ctx, '_> {
         // `mono` names a method of a conformance block with its interface (`C.Label.name`), so
         // two blocks that each hold `name` get two symbols.
         let placement = self.unit.placement[index];
+        // An `@inline` copy acts like C `static inline`: LLVM inlines and deletes it without
+        // forcing the owner unit to export the symbol.
+        let internal_copy = placement == Placement::Copy && f.inlining == Inlining::Always;
         // Only a function that another unit refers to is external; the others stay internal, so
         // that LLVM can inline, specialize and delete them as in a build of one unit.
         let exported = self.unit.is_split() && self.unit.exported[index];
         let linkage = match placement {
             Placement::Own if !exported => Linkage::Internal,
+            Placement::Copy if internal_copy => Linkage::Internal,
             // A body for the optimizer only: LLVM drops it, and the owner's unit has the symbol.
             Placement::Copy => Linkage::AvailableExternally,
             Placement::Own | Placement::Other => Linkage::External,
@@ -884,7 +891,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 .add_function(&format!("sisu.{}", f.name), fn_type, Some(linkage));
         // A hidden declaration is a symbol that the object file lists as undefined, even when
         // nothing uses it, so only an exported function gets one: its owner defines it.
-        if self.unit.is_split() && (placement == Placement::Copy || exported) {
+        if self.unit.is_split() && ((placement == Placement::Copy && !internal_copy) || exported) {
             function
                 .as_global_value()
                 .set_visibility(GlobalVisibility::Hidden);

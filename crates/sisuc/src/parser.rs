@@ -1382,11 +1382,7 @@ impl<'a> Parser<'a> {
             },
             TokenKind::At
                 if let Some(end) = self.checked_end
-                    && self.pos < end
-                    && self
-                        .tokens
-                        .get(self.pos)
-                        .is_some_and(|t| std::ptr::eq(t, found)) =>
+                    && self.pos < end =>
             {
                 DiagnosticKind::AttributeMisplaced {
                     at: self.attr_span_from(self.pos),
@@ -1902,7 +1898,6 @@ impl<'a> Parser<'a> {
                     diagnostics.extend(errors);
                 }
                 Err(error) => {
-                    self.attrs.clear();
                     if let Some(header) = header {
                         diagnostics.push(error);
                         broken.push(header);
@@ -2284,7 +2279,6 @@ impl<'a> Parser<'a> {
                     );
                 }
                 Err(error) => {
-                    self.attrs.clear();
                     let Some(Broken {
                         name,
                         kind: BrokenKind::Function,
@@ -13673,7 +13667,6 @@ mod tests {
         }
     }
 
-    // r[verify attributes.form.no-declaration@6491]
     #[test]
     fn trailing_attribute_list_should_end_cleanly() {
         let rows = [

@@ -24,7 +24,7 @@ It also closes the roadmap's open decision "Attribute syntax".
   A `;` at the end of an attribute's line is redundant (W0007).
   When the lexer judges a `;`, the last token of an attribute ends a statement.
   This rule covers `;` only: a line break after a reserved word or keyword still emits no `Newline` token.
-  `@` joins the item starters of `between_items`, so a `;` between an item and an attribute on one line is redundant.
+  `@` joins the item starters of `between_items`. So a `;` between an item that ends in `}` and an attribute on the same line is redundant.
   `selfhost/lexer.sisu` keeps the same two rules.
   These rules and the attribute statement-reset rule grow the lexer-layout debt row in [docs/register.md](../register.md).
 - **Closed set and reserved dotted names.**

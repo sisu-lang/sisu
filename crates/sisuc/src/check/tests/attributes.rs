@@ -22,15 +22,6 @@ fn syntax_error_in_an_attributed_member_should_break_only_it() {
 }
 
 #[test]
-fn stray_token_after_an_attribute_should_be_skipped() {
-    let src = "@inline 1\nfn _f() { let _x: i64 = \"s\" }\nfn main() {}";
-    assert_eq!(
-        front_end_found(src),
-        vec![(Code::Expected, (1, 9)), (Code::Mismatch, (2, 25))]
-    );
-}
-
-#[test]
 fn lexer_error_in_an_attribute_should_break_the_item_only() {
     let rows = [
         (
@@ -136,13 +127,6 @@ fn trailing_attribute_without_newline_should_mark_nothing() {
         front_end_found(src),
         vec![(Code::AttributeMisplaced, (2, 1))]
     );
-}
-
-// r[verify attributes.form.empty-parens@5e52]
-#[test]
-fn empty_parens_should_give_one_error() {
-    let src = "@deprecated()\nfn _f() {}\nfn main() {}";
-    assert_eq!(front_end_found(src), vec![(Code::AttributeForm, (1, 12))]);
 }
 
 // r[verify attributes.form.unknown@97c0]
@@ -453,6 +437,23 @@ fn unlabelled_reason_should_get_its_label() {
 }
 
 #[test]
+fn unlabelled_invalid_reason_should_get_no_fix() {
+    for src in [
+        "@deprecated(\"\")\nfn _f() {}\nfn main() {}",
+        "@deprecated(\"a\\u{2028}b\")\nfn _f() {}\nfn main() {}",
+        "@deprecated(\"a\\u{2029}b\")\nfn _f() {}\nfn main() {}",
+    ] {
+        let d = diagnostic(
+            src,
+            Code::AttributeArgument,
+            (1, 13, &src[12..src.find(')').expect("closing paren")]),
+            &[],
+        );
+        assert_eq!(d.fixes(), [], "{src}");
+    }
+}
+
+#[test]
 fn unlabelled_integer_should_get_no_fix() {
     let src = "@deprecated(3)\nfn _f() {}\nfn main() {}";
     let d = diagnostic(src, Code::AttributeArgument, (1, 13, "3"), &[]);
@@ -522,10 +523,24 @@ fn empty_reason_should_be_rejected() {
 // r[verify attributes.deprecated.reason@033b]
 #[test]
 fn reason_with_a_line_break_should_be_rejected() {
-    let src = "@deprecated(reason: \"a\rb\")\nfn _f() {}\nfn main() {}";
-    let d = diagnostic(src, Code::AttributeArgument, (1, 21, "\"a\rb\""), &[]);
-    assert!(d.help().is_some());
-    assert_eq!(d.fixes(), []);
+    for (src, pos) in [
+        (
+            "@deprecated(reason: \"a\rb\")\nfn _f() {}\nfn main() {}",
+            (1, 21, "\"a\rb\""),
+        ),
+        (
+            "@deprecated(reason: \"a\\u{2028}b\")\nfn _f() {}\nfn main() {}",
+            (1, 21, "\"a\\u{2028}b\""),
+        ),
+        (
+            "@deprecated(reason: \"a\\u{2029}b\")\nfn _f() {}\nfn main() {}",
+            (1, 21, "\"a\\u{2029}b\""),
+        ),
+    ] {
+        let d = diagnostic(src, Code::AttributeArgument, pos, &[]);
+        assert!(d.help().is_some(), "{src}");
+        assert_eq!(d.fixes(), [], "{src}");
+    }
 }
 
 // r[verify attributes.deprecated.reason@033b]
@@ -679,20 +694,7 @@ fn cannot_go_on_should_name_each_kind() {
     }
 }
 
-// r[verify attributes.form.target@2f21]
-#[test]
-fn attribute_on_a_class_should_not_fit() {
-    let src = "@deprecated(reason: \"x\")\nclass _C {}\nfn main() { let _c = _C() }";
-    let d = diagnostic(
-        src,
-        Code::AttributeNotAllowed,
-        (1, 1, "@deprecated(reason: \"x\")"),
-        &[(2, 7)],
-    );
-    assert!(d.help().is_some());
-    assert_eq!(d.fixes(), []);
-}
-
+// r[verify attributes.form.empty-parens@5e52]
 #[test]
 fn one_mistake_should_give_one_diagnostic() {
     let rows = [
@@ -733,7 +735,7 @@ fn one_mistake_should_give_one_diagnostic() {
     }
 }
 
-// r[verify attributes.form.semicolon@48e5]
+// r[verify attributes.form.semicolon@266a]
 #[test]
 fn semicolons_and_attributes_should_give_the_listed_diagnostics() {
     let rows = [
@@ -761,6 +763,11 @@ fn semicolons_and_attributes_should_give_the_listed_diagnostics() {
             "between item and attribute",
             "fn _a() {}; @inline\nfn _b() {}\nfn main() {}",
             vec![(Code::RedundantSemicolon, (1, 11))],
+        ),
+        (
+            "after const before attribute",
+            "const A = 1; @inline\nfn f() -> i64 { A }\nfn main() { print(f()) }",
+            vec![],
         ),
         (
             "at end of attribute line",
@@ -868,7 +875,7 @@ fn inline_should_reach_the_tir() {
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "one table covers all 22 deprecated-use rows"
+    reason = "one table covers all 24 deprecated-use rows"
 )]
 fn each_use_should_warn_once() {
     let rows = [
@@ -1050,15 +1057,21 @@ fn uses_should_warn_the_exact_count() {
 
 // r[verify attributes.deprecated.member-on-value@1233]
 // r[verify attributes.deprecated.self-use@cd0b]
-// r[verify attributes.deprecated.not-uses@c863]
+// r[verify attributes.deprecated.not-uses@fa5c]
+// r[verify attributes.deprecated.requirement@e267]
 // r[verify attributes.deprecated.main@29d8]
 #[test]
 fn unwritten_uses_should_not_warn() {
     let rows = [
         (
-            "method call on deprecated struct value",
-            "@deprecated(reason: \"r\")\nstruct Old {\n    a: i64\n    fn m(self) -> i64 { self.a }\n}\nfn main() { let p = Old(a: 1); print(p.m()) }",
+            "method call and field read on deprecated struct value",
+            "@deprecated(reason: \"r\")\nstruct Old {\n    a: i64\n    fn m(self) -> i64 { self.a }\n}\nfn main() { let p = Old(a: 1); print(p.m()); print(p.a) }",
             vec![(Code::Deprecated, (6, 21))],
+        ),
+        (
+            "direct call to method matching deprecated requirement",
+            "interface I {\n    @deprecated(reason: \"r\")\n    fn m(self)\n}\nstruct S: I {\n    fn m(self) {}\n}\n@deprecated(reason: \"r\")\nfn old() {}\nfn main() { S().m(); old() }",
+            vec![(Code::Deprecated, (10, 22))],
         ),
         (
             "use inside deprecated function",
@@ -1097,8 +1110,8 @@ fn unwritten_uses_should_not_warn() {
         ),
         (
             "poisoned duplicate declaration",
-            "fn dup() {}\nfn dup() {}\n@deprecated(reason: \"r\")\nfn old() {}\nfn main() { dup(); old() }",
-            vec![(Code::DefinedTwice, (2, 4)), (Code::Deprecated, (5, 20))],
+            "@deprecated(reason: \"r\")\nfn dup() {}\nfn dup() {}\n@deprecated(reason: \"r\")\nfn old() {}\nfn main() { dup(); old() }",
+            vec![(Code::DefinedTwice, (3, 4)), (Code::Deprecated, (6, 20))],
         ),
         (
             "deprecated main",

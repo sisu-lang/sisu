@@ -50,6 +50,10 @@ struct _S: Source {
     type Item = Box<i64>; a: i64
 }
 
+// A non-word after `@` does not complete an attribute, so a following `;` stays a `;`.
+@+;
+fn _f() {}
+
 // Dotted attribute names, nested parens, and multi-line argument lists.
 @json.derive; fn f() {}
 const A = 1

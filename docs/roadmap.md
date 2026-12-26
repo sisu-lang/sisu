@@ -1491,7 +1491,7 @@ These do not make code nicer to write, so they wait:
     reflection" in "Open decisions".
 - `@inline` and `@noinline` on functions. They set LLVM's `alwaysinline` and
   `noinline` attributes, as codegen already sets `noreturn` on `sisu_panic`.
-  An attribute alone changes nothing: without `-O2`, `sisu` must run
+  An attribute alone changes nothing: without `-O2`, `sisu` runs
   `always-inline` before `mem2reg`. `default<O2>` inlines `alwaysinline`
   functions and respects `noinline`. Avoid an `inline fn` keyword, which in
   Kotlin inlines lambda arguments. `@inline` on a recursive function is not an

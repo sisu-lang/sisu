@@ -205,4 +205,8 @@ fn inline_call_should_be_gone_under_address_sanitizer() {
         !main.contains("call i64 @twice("),
         "`@main` should not call `@twice`:\n{main}"
     );
+    assert!(
+        text.contains("__asan_") || text.contains("asan.module_ctor"),
+        "the optimized module should be instrumented by ASan:\n{text}"
+    );
 }

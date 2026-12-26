@@ -4198,6 +4198,8 @@ mod tests {
             ("fn a() {}; @inline\nfn b() {}", vec![Gone(1, 10)]),
             // A `;` at the end of an attribute's line is redundant.
             ("@inline;\nfn f() {}", vec![Gone(1, 8)]),
+            // A non-word after `@` does not complete an attribute, so a `;` stays.
+            ("@+;\nfn _f() {}\nfn main() {}", vec![Kept]),
             // A `;` inside an attribute's argument list stays.
             ("@deprecated(reason: \"x\"; ) fn f() {}", vec![Kept]),
             // A `;` after a word attribute in a type body separates.
@@ -4513,21 +4515,6 @@ mod tests {
                 .map(|d| at(semi_after, d))
                 .collect::<Vec<_>>(),
             [(Code::RedundantSemicolon, 3, 2)]
-        );
-    }
-
-    /// A non-word after `@` does not complete an attribute, so a following `;` stays a `;`.
-    #[test]
-    fn non_word_after_at_should_keep_semicolon() {
-        let src = "@+;\nfn _f() {}\nfn main() {}";
-        let semi = src.find(';').expect("should contain `;`");
-        let lexed = lex(src).expect("the lexer recovers");
-        assert_eq!(lexed.warnings, Vec::new());
-        assert!(
-            lexed
-                .tokens
-                .iter()
-                .any(|t| t.span == Span::new(semi, semi + 1) && t.kind == TokenKind::Semicolon)
         );
     }
 

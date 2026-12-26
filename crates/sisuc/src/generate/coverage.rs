@@ -4638,9 +4638,10 @@ fn every_variant_should_be_generated() {
 /// THEN some seed holds an `@inline` function or method
 /// AND the body of each `@inline` function or method holds at most one written call of any
 /// `@inline` function or method (decision 15)
-fn inline_bodies_should_call_at_most_one_inline_function(first: u64) -> usize {
+fn inline_bodies_should_call_at_most_one_inline_function(first: u64) -> (usize, usize) {
     const _: () = assert!(SEEDS == 64, "add or drop a test of 16 seeds");
     let mut inline_funcs = 0_usize;
+    let mut inline_methods = 0_usize;
     for n in first..first + 16 {
         let g = generate(&seed(n));
         for (label, source) in [("program", &g.program), ("rewritten", &g.rewritten)] {
@@ -4651,7 +4652,11 @@ fn inline_bodies_should_call_at_most_one_inline_function(first: u64) -> usize {
                     continue;
                 }
                 if label == "program" {
-                    inline_funcs += 1;
+                    if function.owner.is_some() {
+                        inline_methods += 1;
+                    } else {
+                        inline_funcs += 1;
+                    }
                 }
                 exprs.clear();
                 function.body.exprs(&mut exprs);
@@ -4673,38 +4678,58 @@ fn inline_bodies_should_call_at_most_one_inline_function(first: u64) -> usize {
             }
         }
     }
-    inline_funcs
+    (inline_funcs, inline_methods)
 }
 
 #[test]
 fn generated_inline_bodies_should_call_at_most_one_inline_function_in_the_first_seeds() {
+    let (funcs, methods) = inline_bodies_should_call_at_most_one_inline_function(0);
     assert!(
-        inline_bodies_should_call_at_most_one_inline_function(0) > 0,
-        "no generated program in 0..16 holds an `@inline` function or method"
+        funcs > 0,
+        "no generated program in 0..16 holds an `@inline` function"
+    );
+    assert!(
+        methods > 0,
+        "no generated program in 0..16 holds an `@inline` method"
     );
 }
 
 #[test]
 fn generated_inline_bodies_should_call_at_most_one_inline_function_in_the_second_seeds() {
+    let (funcs, methods) = inline_bodies_should_call_at_most_one_inline_function(16);
     assert!(
-        inline_bodies_should_call_at_most_one_inline_function(16) > 0,
-        "no generated program in 16..32 holds an `@inline` function or method"
+        funcs > 0,
+        "no generated program in 16..32 holds an `@inline` function"
+    );
+    assert!(
+        methods > 0,
+        "no generated program in 16..32 holds an `@inline` method"
     );
 }
 
 #[test]
 fn generated_inline_bodies_should_call_at_most_one_inline_function_in_the_third_seeds() {
+    let (funcs, methods) = inline_bodies_should_call_at_most_one_inline_function(32);
     assert!(
-        inline_bodies_should_call_at_most_one_inline_function(32) > 0,
-        "no generated program in 32..48 holds an `@inline` function or method"
+        funcs > 0,
+        "no generated program in 32..48 holds an `@inline` function"
+    );
+    assert!(
+        methods > 0,
+        "no generated program in 32..48 holds an `@inline` method"
     );
 }
 
 #[test]
 fn generated_inline_bodies_should_call_at_most_one_inline_function_in_the_fourth_seeds() {
+    let (funcs, methods) = inline_bodies_should_call_at_most_one_inline_function(48);
     assert!(
-        inline_bodies_should_call_at_most_one_inline_function(48) > 0,
-        "no generated program in 48..64 holds an `@inline` function or method"
+        funcs > 0,
+        "no generated program in 48..64 holds an `@inline` function"
+    );
+    assert!(
+        methods > 0,
+        "no generated program in 48..64 holds an `@inline` method"
     );
 }
 

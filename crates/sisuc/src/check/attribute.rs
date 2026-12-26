@@ -173,6 +173,28 @@ pub(super) struct Facts {
     pub(super) deprecated: Option<Deprecation>,
 }
 
+fn can_fix_missing_label(only: Option<&Param>, arg_count: usize, value: &AttrValue) -> bool {
+    only.is_some_and(|param| {
+        arg_count == 1
+            && value_matches_kind(value, param.kind)
+            && !(param.label == "reason"
+                && matches!(value, AttrValue::Str(s) if reason_problem(s).is_some()))
+    })
+}
+
+/// The argument error for an invalid deprecation `reason`, if any.
+fn reason_problem(reason: &str) -> Option<AttributeArgumentKind> {
+    if reason.trim().is_empty() {
+        Some(AttributeArgumentKind::EmptyReason)
+    } else if reason.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+        Some(AttributeArgumentKind::LineBreakInReason)
+    } else if reason.chars().any(char::is_control) {
+        Some(AttributeArgumentKind::ControlCharInReason)
+    } else {
+        None
+    }
+}
+
 /// Formats the allowed declaration kinds for an attribute's help message.
 fn allowed_targets(targets: &[Target]) -> Vec<String> {
     let has_requirement = targets.contains(&Target::Requirement);
@@ -414,9 +436,7 @@ impl Checker<'_> {
             let Some(label) = &arg.label else {
                 any_error = true;
                 let only = (def.params.len() == 1).then_some(&def.params[0]);
-                let fix = only.is_some_and(|param| {
-                    attr.args.len() == 1 && value_matches_kind(&arg.value, param.kind)
-                });
+                let fix = can_fix_missing_label(only, attr.args.len(), &arg.value);
                 self.error(DiagnosticKind::AttributeArgument {
                     at: arg.span,
                     kind: AttributeArgumentKind::MissingLabel {
@@ -469,18 +489,18 @@ impl Checker<'_> {
                 });
                 continue;
             }
-            if def.name == "deprecated"
-                && param.label == "reason"
+            if param.label == "reason"
                 && let AttrValue::Str(reason) = &arg.value
-                && !self.check_reason(reason, val_span)
+                && let Some(kind) = reason_problem(reason)
             {
                 any_error = true;
+                self.error(DiagnosticKind::AttributeArgument { at: val_span, kind });
                 continue;
             }
             values[param_idx] = Some(&arg.value);
         }
         // Empty `()` was already reported by the parser; wait for other argument errors too.
-        if !any_error && attr.parens.is_none() {
+        if !any_error && (attr.parens.is_none() || !attr.args.is_empty()) {
             for (param_idx, param) in def.params.iter().enumerate() {
                 if param.required && seen[param_idx].is_none() {
                     self.error(DiagnosticKind::AttributeArgument {
@@ -494,8 +514,8 @@ impl Checker<'_> {
             }
         }
         if !any_error
-            && def.name == "deprecated"
-            && let Some(AttrValue::Str(reason)) = values[0]
+            && let Some(param_idx) = def.params.iter().position(|p| p.label == "reason")
+            && let Some(AttrValue::Str(reason)) = values[param_idx]
         {
             facts.deprecated = Some(Deprecation {
                 reason: reason.as_str().into(),
@@ -519,20 +539,6 @@ impl Checker<'_> {
             "noinline" => facts.inlining = Inlining::Never,
             _ => {}
         }
-    }
-
-    fn check_reason(&mut self, reason: &str, val_span: Span) -> bool {
-        let kind = if reason.trim().is_empty() {
-            AttributeArgumentKind::EmptyReason
-        } else if reason.contains(['\n', '\r']) {
-            AttributeArgumentKind::LineBreakInReason
-        } else if reason.chars().any(char::is_control) {
-            AttributeArgumentKind::ControlCharInReason
-        } else {
-            return true;
-        };
-        self.error(DiagnosticKind::AttributeArgument { at: val_span, kind });
-        false
     }
 
     /// Warns at `at` if `resolved` is a deprecated declaration.

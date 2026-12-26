@@ -596,8 +596,9 @@ only from the size of the program in `mir`, at most 8 by default.
 `--codegen-units` replaces that maximum with a number from 1 to 64. A function with one call site joins the group of its caller, up to a cap.
 Then the largest group goes to the unit with the least size. At `-O2` and
 `-O3`, a unit gets an `available_externally` copy of each small function of
-another unit that it calls. At every level, a unit also gets a copy of each
-`@inline` function that it calls. Codegen declares each `@inline` function
+another unit that it calls. At every level, a unit also gets an `internal` copy of each
+`@inline` function that it calls. LLVM inlines and deletes it without
+exporting the owner's link. Codegen declares each `@inline` function
 after its `@inline` callers, except in a cycle, so `always-inline` stays
 linear at `-O0`. A function is external, with hidden visibility,
 only when another unit refers to it; all others are internal. The units are

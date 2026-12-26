@@ -9393,6 +9393,42 @@ fn noinline_call_should_survive_o2() {
     );
 }
 
+/// GIVEN a callees-first chain of `@inline` functions `f1`..`f4`
+/// WHEN codegen emits the module
+/// THEN `module.get_functions()` lists `sisu.f4` before `sisu.f1`
+#[test]
+fn inline_chain_should_be_declared_callers_first() {
+    let src = "\
+@inline
+fn f1(x: i64) -> i64 { x + 1 }
+@inline
+fn f2(x: i64) -> i64 { f1(x) + 1 }
+@inline
+fn f3(x: i64) -> i64 { f2(x) + 1 }
+@inline
+fn f4(x: i64) -> i64 { f3(x) + 1 }
+fn main() { print(f4(0)) }
+";
+    let context = Context::create();
+    let module = compiled_at(&context, src, OptLevel::O0);
+    let names: Vec<String> = module
+        .get_functions()
+        .map(|f| f.get_name().to_string_lossy().into_owned())
+        .collect();
+    let pos = |name: &str| {
+        names
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or_else(|| panic!("missing `{name}` in {names:?}"))
+    };
+    assert!(
+        pos("sisu.f4") < pos("sisu.f3")
+            && pos("sisu.f3") < pos("sisu.f2")
+            && pos("sisu.f2") < pos("sisu.f1"),
+        "expected callers-first declaration order in {names:?}"
+    );
+}
+
 #[test]
 fn inline_string_call_should_be_gone_at_o0() {
     let context = Context::create();
