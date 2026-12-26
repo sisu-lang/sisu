@@ -10192,12 +10192,22 @@ extend [f32] { fn sum(self) -> f32 { let mut t = 0.0; for x in self { t += x }; 
 extend [f64] { fn bad(self, n: i64) -> i64 { n + 1 } }
 extend<T> [T] { fn same(self) -> [T] { self } }
 extend [f32] { fn bad2(self, xs: [i64]) -> i64 { xs.sum() } }
+extend [f32] {
+    fn ints(self, xs: [i64]) -> [i64] { xs }
+    fn bad_chain(self, xs: [i64]) -> i64 { self.ints(xs).sum() }
+}
 ";
     // WHEN pure_prelude_names inspects the synthetic AST
     let got = pure_prelude_names(&prelude_program(synthetic).program.items);
     // THEN only [f32].sum is accepted
     assert!(got.contains("[f32].sum"), "expected [f32].sum in {got:?}");
-    for excluded in ["i64.abs", "[f64].bad", "[T].same", "[f32].bad2"] {
+    for excluded in [
+        "i64.abs",
+        "[f64].bad",
+        "[T].same",
+        "[f32].bad2",
+        "[f32].bad_chain",
+    ] {
         assert!(!got.contains(excluded), "unexpected {excluded} in {got:?}");
     }
 }

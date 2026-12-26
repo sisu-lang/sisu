@@ -12511,6 +12511,8 @@ mod tests {
         let mut table = Table::default();
         let v_int = table.fresh(Kind::Int, at(1));
         let v_closed = table.fresh(Kind::Integer, at(2));
+        let v_local = table.fresh(Kind::Int, at(3));
+        table.mark_local(v_local);
         let all_ints = [
             IntType::I8,
             IntType::I16,
@@ -12532,6 +12534,16 @@ mod tests {
                 table.default_non_local(v_int),
                 Type::I64,
                 "Open::DefaultNonLocal"
+            );
+            assert_eq!(
+                table.default_open(v_local),
+                Type::I64,
+                "Open::Default on local"
+            );
+            assert_eq!(
+                table.default_non_local(v_local),
+                v_local,
+                "Open::DefaultNonLocal on local"
             );
             assert_eq!(
                 table.key(v_int),

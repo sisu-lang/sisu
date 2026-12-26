@@ -23,6 +23,6 @@ panics".
 - Hashing and random number generation will need explicit wrapping
   operations, added in the milestone that first needs them.
 
-Note (2026-12-26, ADR 0055): This rule applies to all eight integer widths.
+Note (2026-12-26, ADR 0056): This rule applies to all eight integer widths.
 Overflow covers out-of-range results, `T.min / -1`, `T.min % -1`, `-T.min`, and
 `T.min.abs()` on signed types.

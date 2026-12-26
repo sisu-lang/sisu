@@ -66,7 +66,7 @@ Note (2026-11-14, ADR 0051): The table gains the `string` to `i64` row. Parsing 
 several reasons (empty, a bad character, overflow) and still returns an
 optional, as Swift's `Int("x")` does.
 
-Note (2026-12-26, ADR 0055): Three consequences above are superseded for number
+Note (2026-12-26, ADR 0056): Three consequences above are superseded for number
 types. Every pair of number types converts directly, not through `i64`. `char`
 stays with `i64` only. A literal argument of a plain number conversion takes
 the target type and gives the plain type. For example, `u8(65)` is `u8`, not
