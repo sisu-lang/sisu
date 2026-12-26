@@ -62,7 +62,7 @@ check/infer.rs	<sisuc::check::infer::Table>::wake_dirty_assoc
 check/infer.rs	sisuc::check::infer::assoc_side_key
 ## Only a held associated-type argument that settles after its join reaches this helper. The generator's `gap_put` settles inside its join. `open_assoc_inference.sisu` and `held_assoc_optional_wrap.sisu` reach it.
 check/join.rs	sisuc::check::join::put_back_many
-## Only a deferred `mut` or tied associated-type check and producer-ordered final settlement reach these helpers. The generator does not emit deferred associated-type checks or `Int`-only producer-consumer chains. `deferred_mut_assoc.sisu`, `deferred_tied_assoc.sisu` and `final_held_default_settlement_should_run_chained_and_nested_values.sisu` reach them.
+## Only a deferred `mut`, tied, or binary-arithmetic associated-type check and producer-ordered final settlement reach these helpers. The generator does not emit deferred associated-type checks or `Int`-only producer-consumer chains. `deferred_mut_assoc.sisu`, `deferred_tied_assoc.sisu`, `open_assoc_arithmetic_settles.sisu` and `final_held_default_settlement_should_run_chained_and_nested_values.sisu` reach them.
 check/assoc.rs	sisuc::check::assoc::pick_open_assoc_pair
 check/generic.rs	<sisuc::check::Checker>::advance_deferred_watches
 check/generic.rs	<sisuc::check::Checker>::defer_tied_arg
@@ -141,6 +141,8 @@ check/join.rs	sisuc::check::join::wrap_descent
 check/mut_args.rs	<sisuc::check::Checker>::defer_mut_arg
 check/mut_args.rs	<sisuc::check::Checker>::report_mut_arg
 check/mut_args.rs	<sisuc::check::mut_args::DeferredMutArg>::from_site
+check/operator.rs	<sisuc::check::Checker>::defer_binary_op
+check/operator.rs	<sisuc::check::Checker>::report_binary_op
 conformance.rs	sisuc::conformance::normalize_with
 types.rs	<sisuc::types::Type>::assoc_wild
 ## Only an openable call with a dependent late argument (such as an associated-type or context-picked method parameter) reaches these helpers. The generator does not emit that shape. `deferred_tied_assoc.sisu` reaches them.
@@ -160,3 +162,5 @@ check/generic.rs	<sisuc::check::Checker>::is_pure_pick_wait
 check/generic.rs	<sisuc::check::Checker>::meets_late
 check/generic.rs	<sisuc::check::Checker>::meets_whole
 check/generic.rs	<sisuc::check::generic::Ranked>::or_literal_if_waiting
+## Only printing an open-local field path reaches `ast::dot` on valid programs. The generator prints plain names. `open_assoc_arithmetic_settles.sisu` reaches it.
+ast.rs	sisuc::ast::dot
