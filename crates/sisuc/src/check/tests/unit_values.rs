@@ -3757,8 +3757,13 @@ fn unit_return_should_guide_generic_calls_and_methods() {
             true,
         ),
         (
-            "return inside open let block restores open let span",
+            "return inside open let block",
             "fn f(c: bool) -> unit { let x = { if c { return make() }; None }; let _: i64? = x }",
+            true,
+        ),
+        (
+            "return inside open let coalesce restores open let span",
+            "fn f() -> unit { let x = None ?? return make(); let _: i64 = x }",
             true,
         ),
         (

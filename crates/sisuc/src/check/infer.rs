@@ -8913,8 +8913,7 @@ mod tests {
             class Wrap<A, B, C> {\n    r: Two<A, B>\n    b: Box<C>\n}\n\
             fn id<T>(x: T) -> T {\n    x\n}\n\
             fn make<T>() -> T {\n    panic(\"\")\n}\n\
-            fn make_box<T>() -> Box<T> {\n    panic(\"\")\n}\n\
-            fn pair2<A, B>() -> Two<A, B> {\n    panic(\"\")\n}\n";
+            fn make_box<T>() -> Box<T> {\n    panic(\"\")\n}\n";
         let span = Span::new(0, 1);
         let run = |body: &str, check: &dyn Fn(&Checker<'_>)| {
             let main_src = format!("fn main() {{\n    {body}\n}}\n");
@@ -8958,20 +8957,25 @@ mod tests {
             );
         });
 
-        // Poisoning the second parameter of `pair2()` removes only `pair2`'s roots from `roots`,
-        // leaving `make_box()`'s root so `open_waits` still reports and drains `make_box()`.
-        run("return Wrap(r: pair2(), b: make_box())", &|c| {
-            let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
-            assert_eq!(
-                codes,
-                [Code::CannotInfer, Code::CannotInfer],
-                "multi-param sibling wait: {codes:?}"
-            );
-            assert!(
-                c.table_state.waits.is_empty(),
-                "sibling wait should be reported and drained from `table_state.waits`"
-            );
-        });
+        // Poisoning the second parameter of `Two(a: make(), b: make())` removes its root from
+        // `roots`, so inner `make()` does not cascade E0050. `make_box()` stays in `roots` and
+        // drains from `waits`, leaving only the two poisoned inner `make()` entries.
+        run(
+            "return Wrap(r: Two(a: make(), b: make()), b: make_box())",
+            &|c| {
+                let codes: Vec<_> = c.diagnostics.iter().map(Diagnostic::code).collect();
+                assert_eq!(
+                    codes,
+                    [Code::CannotInfer, Code::CannotInfer],
+                    "multi-param sibling wait: {codes:?}"
+                );
+                assert_eq!(
+                    c.table_state.waits.len(),
+                    2,
+                    "only the two poisoned inner `make()` waits should remain in `table_state.waits`"
+                );
+            },
+        );
     }
 
     #[test]
