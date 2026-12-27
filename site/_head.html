@@ -5,13 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{title}}</title>
 <meta name="description" content="{{description}}">
-<script>try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
+<meta name="theme-color" content="#2f4fd8">
+{{social-meta}}
+<script>document.documentElement.classList.add('js');try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t;}catch{}</script>
 <link rel="icon" href="{{root}}assets/sisu-mark.png">
 <link rel="stylesheet" href="{{root}}assets/site.css">
 </head>
-<body>
+<body data-root="{{root}}">
+<a class="skip" href="#main">Skip to content</a>
 <header class="site"><div class="w">
-  <a class="brand" href="{{root}}index.html"><img src="{{root}}assets/sisu-mark.png" alt="">Sisu</a>
-  <nav aria-label="Site"><a href="{{root}}tour.html">Tour</a><a href="{{root}}reference/index.html">Reference</a><a href="{{root}}status.html">Status</a><a href="{{root}}contribute.html">Contribute</a><a href="https://github.com/sisu-lang/sisu">GitHub</a></nav>
-  <button class="theme" type="button" aria-label="Use dark theme"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a7 7 0 1 0 0 14V3z" fill="currentColor"/><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+  <a class="brand" href="{{root}}index.html"><img src="{{root}}assets/sisu-mark.png" alt="" width="34" height="34">Sisu</a>
+  <nav id="site-nav" aria-label="Site"><a href="{{root}}tour.html">Tour</a><a href="{{root}}reference/index.html">Reference</a><a href="{{root}}diagnostics.html">Diagnostics</a><a href="{{root}}benchmarks.html">Benchmarks</a><a href="{{root}}status.html">Status</a><a href="https://github.com/sisu-lang/sisu">GitHub</a></nav>
+  <div class="hd-acts">
+    <button class="search-btn" type="button" aria-label="Search site"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13.5 13.5L17 17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Search</span><kbd aria-hidden="true">Ctrl+K</kbd></button>
+    <button class="theme" type="button" aria-label="Use dark theme"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a7 7 0 1 0 0 14V3z" fill="currentColor"/><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+    <button class="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="site-nav"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+  </div>
 </div></header>
