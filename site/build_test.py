@@ -367,6 +367,112 @@ class Build(unittest.TestCase):
         self.assertEqual(len(found), 1, found)
         self.assertIn(page, found[0])
 
+    def test_diag_json_and_diag_fix_should_apply_compiler_edits(self) -> None:
+        text = "// ä\nfn main() {\n    let x = 1\n    x = 2\n}\n"
+        source = temp_file(self, text)
+        raw = text.encode("utf-8")
+        first = raw.index(b"x = 1")
+        second = raw.index(b"2")
+        record = json.dumps(
+            {
+                "kind": "diagnostic",
+                "code": "E0001",
+                "fixes": [
+                    {
+                        "safe": True,
+                        "edits": [
+                            {"start": first, "end": first, "replacement": "mut "},
+                            {"start": second, "end": second + 1, "replacement": "3"},
+                        ],
+                    }
+                ],
+            }
+        )
+        diag = temp_file(self, record + "\n")
+        self.assertIn('"code": "E0001"', build.expand(f"{{{{diag-json {diag}}}}}", {}))
+        self.assertEqual(
+            build.expand(f"{{{{diag-fix {source} {diag}}}}}", {}),
+            "// ä\nfn main() {\n    let mut x = 1\n    x = 3\n}\n",
+        )
+
+    def test_build_should_write_search_index_and_sitemap(self) -> None:
+        site = fake_site(
+            self,
+            {
+                "index.html": 'Sisu\nDesc.\n<h1>Sisu</h1><h2 id="copy">Copy</h2>\n',
+                "404.html": "Missing\nDesc.\n<h1>Missing</h1>\n",
+            },
+            {
+                "docs/diagnostics/E0001.md": "# E0001: test\n\nRule.\n\n## Fixed\n\nOk.\n",
+                "site/programs/explanations/E0001.err": "error[E0001]: x\n",
+                "site/programs/explanations/E0001.json": json.dumps(
+                    {"kind": "diagnostic", "code": "E0001", "severity": "error", "fixes": []}
+                )
+                + "\n",
+                "site/_code.html": "<h1>{{code}}</h1>",
+                "site/_reference.html": "<h1>{{heading}}</h1>",
+                "site/data/categories.toml": '[[category]]\nid = "a"\nname = "A"\ncodes = ["E0001"]\n',
+                "site/data/reference.toml": '[[page]]\nfile = "README"\ndescription = "Ref."\n',
+                "docs/reference/README.md": "# Language reference\n\n## Rules\n\nText.\n",
+            },
+        )
+        out = site / "_site"
+        build.build(out)
+        entries = json.loads((out / "assets/search.json").read_text(encoding="utf-8"))
+        self.assertIn({"t": "Copy", "u": "index.html#copy", "k": "Sisu", "d": ""}, entries)
+        self.assertIn(
+            {"t": "E0001: Test", "u": "diagnostics/E0001.html", "k": "Diagnostic", "d": ""},
+            entries,
+        )
+        self.assertIn(
+            {"t": "Language reference", "u": "reference/index.html", "k": "Reference", "d": "Ref."},
+            entries,
+        )
+        self.assertFalse(any(e["u"] == "404.html" for e in entries))
+        sitemap = (out / "sitemap.xml").read_text(encoding="utf-8")
+        for url in (
+            build.SITE_URL,
+            f"{build.SITE_URL}diagnostics/E0001.html",
+            f"{build.SITE_URL}reference/index.html",
+        ):
+            self.assertIn(f"<loc>{url}</loc>", sitemap)
+        self.assertNotIn("404.html", sitemap)
+
+    def test_canonical_and_social_meta_should_match_each_page_kind(self) -> None:
+        cases = [
+            ("index.html", None, build.SITE_URL),
+            ("tour.html", None, f"{build.SITE_URL}tour.html"),
+            (
+                "diagnostics.html",
+                "diagnostics/E0001.html",
+                f"{build.SITE_URL}diagnostics/E0001.html",
+            ),
+            (
+                "reference/index.html",
+                "reference/types.html",
+                f"{build.SITE_URL}reference/types.html",
+            ),
+            ("404.html", None, None),
+        ]
+        for page_name, canonical_path, expected in cases:
+            with self.subTest(page_name):
+                built = build.assemble(
+                    "",
+                    title="T",
+                    description="D",
+                    page=page_name,
+                    depth=1 if canonical_path else 0,
+                    context={},
+                    canonical_path=canonical_path,
+                )
+                self.assertIn('property="og:image"', built)
+                if expected is None:
+                    self.assertNotIn('rel="canonical"', built)
+                    self.assertNotIn('property="og:url"', built)
+                else:
+                    self.assertIn(f'<link rel="canonical" href="{expected}">', built)
+                    self.assertIn(f'<meta property="og:url" content="{expected}">', built)
+
     def test_text_and_diag_escape_markup(self) -> None:
         path = temp_file(self, "a < b && c > d")
         self.assertEqual(build.expand(f"{{{{text {path}}}}}", {}), "a &lt; b &amp;&amp; c &gt; d")
@@ -448,6 +554,7 @@ class Build(unittest.TestCase):
                 '<a href="https://github.com/sisu-lang/sisu/blob/main/docs/development.md">dev</a>',
                 True,
             ),
+            ('<link rel="canonical" href="https://sisu-lang.github.io/sisu/tour.html">', True),
             ('<link rel="stylesheet" href="assets/site.css">', False),
             ('<a href="#missing">x</a>', False),
             ('<a href="#">x</a>', False),
@@ -2087,7 +2194,7 @@ class Pages(unittest.TestCase):
                 title_match = re.search("<title>(.*?)</title>", page)
                 assert title_match is not None
                 title = title_match[1]
-                self.assertEqual(title, f"{code}: {plain}")
+                self.assertEqual(title, f"{code}: {plain} — Sisu")
                 self.assertNotIn("`", title + heading)
 
     def test_example_panels_should_match_companion_blocks(self) -> None:

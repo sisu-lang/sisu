@@ -452,6 +452,7 @@ def code_page(code: str) -> str:
         page="diagnostics.html",
         depth=1,
         context=context,
+        canonical_path=f"diagnostics/{code}.html",
     )
 
 
@@ -908,6 +909,7 @@ def reference_page(index: int, pages: list[dict[str, Any]]) -> str:
         page="reference/index.html",
         depth=1,
         context=context,
+        canonical_path=f"reference/{href(index)}",
     )
 
 
@@ -1174,12 +1176,46 @@ def results_note(markdown: str) -> str:
     raise BuildError(f'{BENCHMARKS} has no paragraph between "## Results" and the first "###"')
 
 
+SITE_URL = "https://sisu-lang.github.io/sisu/"
+
+
+def first_diagnostic(path: str) -> dict[str, Any]:
+    """Return the first `diagnostic` JSON record from `path`."""
+    for line in read(path).splitlines():
+        if line.strip():
+            record = json.loads(line)
+            if record.get("kind") == "diagnostic":
+                return record
+    raise BuildError(f"{path} has no diagnostic record")
+
+
+def diag_json(path: str) -> str:
+    """Return the first diagnostic JSON record of `path`, formatted and escaped."""
+    return escape(json.dumps(first_diagnostic(path), indent=2))
+
+
+def diag_fix(source_path: str, json_path: str) -> str:
+    """Apply the first fix of `json_path` to `source_path` and return the escaped source."""
+    record = first_diagnostic(json_path)
+    fixes_list = record.get("fixes") or []
+    if not fixes_list:
+        raise BuildError(f"{json_path} has no fix")
+    raw = read(source_path).encode("utf-8")
+    edits = sorted(fixes_list[0]["edits"], key=lambda e: e["start"], reverse=True)
+    for edit in edits:
+        start, end = int(edit["start"]), int(edit["end"])
+        raw = raw[:start] + edit["replacement"].encode("utf-8") + raw[end:]
+    return escape(raw.decode("utf-8"))
+
+
 DIRECTIVES: dict[str, Callable[..., str]] = {
     "commit": commit,
     # pyrefly: ignore[implicit-any-lambda]  `Callable[..., str]` gives the parameter no type
     "text": lambda path: escape(read(path)),
     # pyrefly: ignore[implicit-any-lambda]  as for "text"
     "diag": lambda path: diag_html(read(path)),
+    "diag-json": diag_json,
+    "diag-fix": diag_fix,
     "help": help_line,
     "status-board": status_board,
     "status-tables": status_tables,
@@ -1224,8 +1260,50 @@ def split_source(text: str) -> tuple[str, str, str]:
     )
 
 
+def page_title(title: str, page: str) -> str:
+    """Return the browser title of a page."""
+    if page == "index.html":
+        return "Sisu — Simple to write. Easy to verify."
+    if title.startswith("Sisu —"):
+        return title
+    return f"{title} — Sisu"
+
+
+def social_meta(title: str, description: str, canonical: str | None) -> str:
+    """Return canonical, Open Graph and Twitter metadata tags for a page."""
+    esc_title = html.escape(title)
+    esc_desc = html.escape(description)
+    og_image = f"{SITE_URL}assets/og-card.png"
+    lines: list[str] = []
+    if canonical is not None:
+        esc_url = html.escape(canonical)
+        lines.append(f'<link rel="canonical" href="{esc_url}">')
+        lines.append(f'<meta property="og:url" content="{esc_url}">')
+    lines.extend(
+        [
+            '<meta property="og:type" content="website">',
+            '<meta property="og:site_name" content="Sisu">',
+            f'<meta property="og:title" content="{esc_title}">',
+            f'<meta property="og:description" content="{esc_desc}">',
+            f'<meta property="og:image" content="{og_image}">',
+            '<meta name="twitter:card" content="summary_large_image">',
+            f'<meta name="twitter:title" content="{esc_title}">',
+            f'<meta name="twitter:description" content="{esc_desc}">',
+            f'<meta name="twitter:image" content="{og_image}">',
+        ]
+    )
+    return "\n".join(lines)
+
+
 def assemble(  # noqa: PLR0913  one call site per page, and the keywords name each part
-    body: str, *, title: str, description: str, page: str, depth: int, context: dict[str, str]
+    body: str,
+    *,
+    title: str,
+    description: str,
+    page: str,
+    depth: int,
+    context: dict[str, str],
+    canonical_path: str | None = None,
 ) -> str:
     """Return the head, the body and the foot, with `page`'s nav link marked current."""
     # 404.html is served at any depth, so its links start at the site root.
@@ -1235,10 +1313,16 @@ def assemble(  # noqa: PLR0913  one call site per page, and the keywords name ea
         read(part).replace(link, link[:-1] + ' aria-current="page">')
         for part in ("_head.html", "_foot.html")
     )
+    full_title = page_title(title, page)
+    rel_url = page if canonical_path is None else canonical_path
+    canonical: str | None = None
+    if page != "404.html":
+        canonical = SITE_URL if rel_url == "index.html" else f"{SITE_URL}{rel_url}"
     names = context | {
         "root": root,
-        "title": html.escape(title),
+        "title": html.escape(full_title),
         "description": html.escape(description),
+        "social-meta": social_meta(full_title, description, canonical),
     }
     return expand(head + body + foot, names)
 
@@ -1248,8 +1332,76 @@ COMMENT_LINE = re.compile(r" *<!--.*-->")
 MARKER = ".built-by-build-py"
 
 
-def build(out: Path) -> None:
-    """Build the site into `out`."""
+H2_ANCHOR = re.compile(r'<h2\b[^>]*\bid="([^"]+)"[^>]*>(.*?)</h2>', re.DOTALL)
+
+
+def _plain_text(fragment: str) -> str:
+    """Strip HTML tags and unescape entities in a short heading fragment."""
+    return html.unescape(re.sub(r"<[^>]+>", "", fragment)).strip()
+
+
+def _src_search_entries(src_pages: list[tuple[str, str, str, str]]) -> list[dict[str, str]]:
+    """Build search entries for top-level pages and their section headings."""
+    entries: list[dict[str, str]] = []
+    for filename, title_text, description, rendered in src_pages:
+        if filename == "404.html":
+            continue
+        entries.append({"t": title_text, "u": filename, "k": "Page", "d": description})
+        if filename == "diagnostics.html":
+            continue
+        for slug, raw_heading in H2_ANCHOR.findall(rendered):
+            if heading := _plain_text(raw_heading):
+                entries.append({"t": heading, "u": f"{filename}#{slug}", "k": title_text, "d": ""})
+    return entries
+
+
+def _ref_search_entries(ref_pages: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Build search entries for language reference pages and their H2 sections."""
+    entries: list[dict[str, str]] = []
+    for page in ref_pages:
+        url = (
+            "reference/index.html" if page["file"] == "README" else f"reference/{page['file']}.html"
+        )
+        ref_title = plain(MD.parseInline(page["title"])[0])
+        entries.append({"t": ref_title, "u": url, "k": "Reference", "d": page["description"]})
+        for level, slug, inline_html, _ in page["headings"]:
+            if level == 2 and (heading := _plain_text(inline_html)):  # noqa: PLR2004  top-level sections keep the index compact
+                entries.append(
+                    {"t": heading, "u": f"{url}#{slug}", "k": f"Ref · {ref_title}", "d": ""}
+                )
+    return entries
+
+
+def search_entries(
+    src_pages: list[tuple[str, str, str, str]],
+    ref_pages: list[dict[str, Any]],
+) -> list[dict[str, str]]:
+    """Build compact search entries for pages, headings, reference topics and diagnostics."""
+    diag_entries = [
+        {
+            "t": f"{code}: {plain(MD.parseInline(title(code, explanation(code)))[0])}",
+            "u": f"diagnostics/{code}.html",
+            "k": "Diagnostic",
+            "d": "",
+        }
+        for code in explanation_codes()
+    ]
+    return [*_src_search_entries(src_pages), *_ref_search_entries(ref_pages), *diag_entries]
+
+
+def sitemap_xml(urls: list[str]) -> str:
+    """Return a sitemap.xml listing every public URL."""
+    rows = "\n".join(f"  <url><loc>{html.escape(url)}</loc></url>" for url in urls)
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{rows}\n"
+        "</urlset>\n"
+    )
+
+
+def _prepare_out_dir(out: Path) -> None:
+    """Reset `out` after checking that it is safe to replace."""
     dest = out.resolve()
     if SITE.is_relative_to(dest) or (
         dest.is_relative_to(SITE) and not dest.is_relative_to(SITE / "_site")
@@ -1265,6 +1417,13 @@ def build(out: Path) -> None:
     (out / MARKER).write_text(
         "site/build.py built this directory and replaces it on the next build.\n", encoding="utf-8"
     )
+
+
+def build(out: Path) -> None:
+    """Build the site into `out`."""
+    _prepare_out_dir(out)
+    src_pages: list[tuple[str, str, str, str]] = []
+    sitemap_urls: list[str] = []
     for src in sorted((SITE / "src").glob("*.html")):
         text = src.read_text(encoding="utf-8")
         try:
@@ -1275,6 +1434,9 @@ def build(out: Path) -> None:
         except BuildError as e:
             raise BuildError(f"{src.relative_to(ROOT)}: {e}") from e
         (out / src.name).write_text(page, encoding="utf-8")
+        src_pages.append((src.name, name, description, page))
+        if src.name != "404.html":
+            sitemap_urls.append(SITE_URL if src.name == "index.html" else f"{SITE_URL}{src.name}")
     (out / "diagnostics").mkdir()
     for code in explanation_codes():
         try:
@@ -1282,6 +1444,7 @@ def build(out: Path) -> None:
         except BuildError as e:
             raise BuildError(f"docs/diagnostics/{code}.md: {e}") from e
         (out / "diagnostics" / f"{code}.html").write_text(page, encoding="utf-8")
+        sitemap_urls.append(f"{SITE_URL}diagnostics/{code}.html")
     pages = reference_list()
     if found := reference_list_problems(
         [page["file"] for page in pages], sorted(p.stem for p in REFERENCE.glob("*.md"))
@@ -1292,6 +1455,11 @@ def build(out: Path) -> None:
     for i, page in enumerate(pages):
         name = "index.html" if page["file"] == "README" else f"{page['file']}.html"
         (out / "reference" / name).write_text(reference_page(i, pages), encoding="utf-8")
+        sitemap_urls.append(f"{SITE_URL}reference/{name}")
+    (out / "assets" / "search.json").write_text(
+        json.dumps(search_entries(src_pages, pages), separators=(",", ":")), encoding="utf-8"
+    )
+    (out / "sitemap.xml").write_text(sitemap_xml(sitemap_urls), encoding="utf-8")
 
 
 SCHEME = re.compile(r"[a-z][a-z0-9+.-]*:|//")
@@ -1319,6 +1487,7 @@ class Tags(HTMLParser):
     def __init__(self, text: str) -> None:
         super().__init__()
         self.links: list[tuple[str, str]] = []
+        self.resources: list[tuple[str, str]] = []
         self.ids: set[str] = set()
         self.styles: list[str] = []
         self.in_style = False
@@ -1327,9 +1496,12 @@ class Tags(HTMLParser):
 
     @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        rel = dict(attrs).get("rel")
         for name, value in attrs:
             if name in ("href", "src") and value is not None:
                 self.links.append((tag, value))
+                if tag in ("script", "img") or (tag == "link" and rel != "canonical"):
+                    self.resources.append((tag, value))
             elif name == "id" and value is not None:
                 self.ids.add(value)
             elif name == "style" and value:
@@ -1385,8 +1557,8 @@ def page_problems(  # noqa: C901, PLR0913  one check after the other, as the pag
 ) -> Iterator[str]:
     """Yield the problems of one built page."""
     yield from link_problems(out, page, tags.links, ids)
-    for tag, url in tags.links:
-        if tag in ("link", "script", "img") and FOREIGN.match(url):
+    for _tag, url in tags.resources:
+        if FOREIGN.match(url):
             yield f"loads {url} from another host"
     for style in tags.styles:
         yield from css_problems(out, page.parent, style)
