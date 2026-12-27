@@ -1,0 +1,15 @@
+// GIVEN a `main` that calls `min`, `max`, `clamp`, and `abs` on integer widths
+// WHEN it runs
+// THEN it prints each method's result
+fn main() {
+    let a: u8 = 200
+    print(a.min(100)) // 100
+    let b: i16 = -5
+    print(b.clamp(0, 10)) // 0
+    let c: u32 = 7
+    print(c.max(9)) // 9
+    let d: i8 = -5
+    print(d.abs()) // 5
+    let e: i64 = -5
+    print(e.abs()) // 5
+}

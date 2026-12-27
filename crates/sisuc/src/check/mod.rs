@@ -55,7 +55,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ast;
 use crate::conformance::{self, StuckChoices};
 use crate::diagnostic::{
-    BuiltIn, Code, Conversion, Definition, Diagnostic, DiagnosticKind, Earlier, Expected, MainForm,
+    BuiltIn, Code, Definition, Diagnostic, DiagnosticKind, Earlier, Expected, MainForm,
     MismatchFix, Severity, Unbuilt, UnknownForm, suggestion,
 };
 use crate::front_end::PreludeProgram;
@@ -601,7 +601,7 @@ struct DeferredAsType {
 
 /// The program's text and the positions the lexer and parser found in it; never changes.
 #[derive(Clone, Copy)]
-struct Source<'src> {
+pub(in crate::check) struct Source<'src> {
     /// The text the user's spans index.
     user: source::Source<'src>,
     /// The text the prelude's spans index.
@@ -664,6 +664,12 @@ impl<'src> Source<'src> {
     /// The text between the offsets of `range`, which lie in one text.
     fn slice(&self, range: Range<usize>) -> &'src str {
         self.holding(range.start).slice(range)
+    }
+
+    /// Returns the text between `range`, or `None` when `range` lies outside the backing source.
+    pub(in crate::check) fn try_slice(&self, range: Range<usize>) -> Option<&'src str> {
+        let holder = self.holding(range.start);
+        holder.try_slice(range)
     }
 
     /// Whether `span` holds no line break, which a string literal cannot hold. A comment inside
@@ -3547,7 +3553,7 @@ impl Checker<'_> {
             got: self.type_name(got),
             at: span,
             origin: self.origin_fact(origin),
-            fix: crate::number::suggested_conversion(want, got)
+            fix: crate::number::widening_conversion(want, got)
                 .zip(source.filter(|e| {
                     !matches!(
                         e.kind,
@@ -3557,11 +3563,7 @@ impl Checker<'_> {
                     )
                 }))
                 .map(|((to, through), e)| {
-                    MismatchFix::Convert(Conversion {
-                        to,
-                        through,
-                        operand: e.span,
-                    })
+                    MismatchFix::Convert(format_conversion(self.source, to, through, e.span))
                 }),
             conversion,
             layers: beyond_one_layer(want, got),
@@ -3577,6 +3579,20 @@ fn own_args(params: &[Symbol]) -> TypeArgs {
         .map(|(i, &name)| Type::intern(TypeKind::Param(name, i)))
         .collect();
     TypeArgs::intern(&list)
+}
+
+/// Formats a conversion call around the operand text at `operand`.
+pub(in crate::check) fn format_conversion(
+    source: Source<'_>,
+    to: &str,
+    through: Option<&str>,
+    operand: Span,
+) -> String {
+    let text = source.try_slice(operand.range()).unwrap_or("...");
+    match through {
+        Some(mid) => format!("{to}({mid}({text}))"),
+        None => format!("{to}({text})"),
+    }
 }
 
 /// The type a built-in type name names.

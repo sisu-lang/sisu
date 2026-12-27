@@ -367,20 +367,19 @@ fn const_diagnostics() {
     );
 }
 
-/// E0032's unsafe fix wraps the constant in the conversion, as it does a local.
+/// E0032 on a constant reports without an autofix under ADR 0054.
 #[test]
-fn mismatch_unsafe_fix_wraps_the_constant() {
-    for (src, wrapped) in [
-        ("const A: u8 = 1\nfn main() { let b: i64 = A }", "i64(A)"),
-        ("const A = 1\nfn main() { let b: u8? = A }", "u8(A)"),
+fn mismatch_on_constant_should_report_without_autofix() {
+    for src in [
+        "const A: u8 = 1\nfn main() { let b: i64 = A }",
+        "const A = 1\nfn main() { let b: u8? = A }",
     ] {
         let ds = diags(src);
         let [d] = ds.as_slice() else {
             panic!("{src}: {ds:?}");
         };
         assert_eq!(d.code(), Code::Mismatch);
-        assert!(applied(src, d).contains(wrapped), "{src}");
-        assert!(d.fixes().iter().all(|f| !f.safe()), "{src}");
+        assert!(d.fixes().is_empty(), "{src}");
     }
 }
 

@@ -1987,18 +1987,12 @@ pub(crate) struct NanFix {
     pub(crate) wrap: bool,
 }
 
-/// What replaces a `math` idiom written at `written`.
+/// What replaces or explains a `math` idiom written at `written`.
 pub(crate) enum MathFix {
     /// The constant `f64.<name>`.
     Constant { name: &'static str },
-    /// The method call `receiver.<name>(next...)` for `written(receiver, next...)`. `receiver`
-    /// holds the text that the fix deletes, and whether the receiver needs parentheses to take
-    /// the call. `form` is the call as it reads.
-    Method {
-        name: &'static str,
-        form: String,
-        receiver: ReceiverArgument,
-    },
+    /// The method call `receiver.<name>(next...)`, shown as plain help text.
+    Method { form: String },
 }
 
 /// The operands of a `**`, which `left.pow(right)` replaces.
@@ -2103,31 +2097,6 @@ fn join_items(items: &[String], last: &str) -> String {
 fn listed(names: &[String], last: &str) -> String {
     let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
     join_items(&quoted, last)
-}
-
-/// The message of a fix that converts a value to the type `to`.
-fn convert_message(to: &str) -> String {
-    format!("if the types are right, convert it with `{to}(...)`")
-}
-
-/// The edits that wrap the operand of `conversion` in its call.
-fn convert_edits(conversion: Conversion) -> Vec<Edit> {
-    let Conversion {
-        to,
-        through,
-        operand,
-    } = conversion;
-    vec![
-        Edit {
-            span: Span::new(operand.start(), operand.start()),
-            replacement: through
-                .map_or_else(|| format!("{to}("), |through| format!("{to}({through}(")),
-        },
-        Edit {
-            span: Span::new(operand.end(), operand.end()),
-            replacement: ")".repeat(1 + usize::from(through.is_some())),
-        },
-    ]
 }
 
 /// The most entries of a cycle that a diagnostic shows. A cycle of one more entry shows all, as
@@ -2440,15 +2409,6 @@ pub(crate) enum Earlier {
     BuiltIn,
 }
 
-/// Converting the expression at `operand` to the type `to`: `u8`, `i64` or `char`. `u8` and
-/// `char` convert into each other `through` `i64`.
-#[derive(Clone, Copy)]
-pub(crate) struct Conversion {
-    pub(crate) to: &'static str,
-    pub(crate) through: Option<&'static str>,
-    pub(crate) operand: Span,
-}
-
 /// What a mismatch expected.
 pub(crate) enum Expected {
     /// One of these types.
@@ -2604,13 +2564,13 @@ pub(crate) enum NegatedHelp {
     None,
 }
 
-/// What helps a precision on a part that is not an `f64`.
+/// What helps a precision on a part that is not a float.
 #[derive(Clone)]
 pub(crate) enum PrecisionHelp {
-    /// An `i64` part, which `f64(...)` converts: the part.
-    Convert(Span),
-    /// An `f64?` part, which `??` can give a default: the part and the spec, with its `:`, as
-    /// written; the part has parentheses when `??` needs them.
+    /// An integer part, shown as `f64(<part>)` in plain help text.
+    Convert(String),
+    /// A float optional part, which `??` can give a default: the part and the spec, with its `:`,
+    /// as written; the part has parentheses when `??` needs them.
     Default { part: String, spec: String },
 }
 
@@ -2649,20 +2609,20 @@ impl JoinFormName {
     }
 }
 
-/// A rewrite that would join the members of a join.
+/// A rewrite or help that would join the members of a join.
 pub(crate) enum JoinFix {
-    /// Convert each of these values to one type of the other values.
-    Convert(Vec<Conversion>),
+    /// Convert expression shown as plain help text.
+    Convert(String),
     /// Write the type `ty` after the name of a `let` that is at `name`.
     Declare { name: Span, ty: String },
     /// Write the integer literal at `at` as the float literal `text`.
     FloatLiteral { at: Span, text: String },
 }
 
-/// A rewrite that would give a mismatched value the type expected.
-#[derive(Clone, Copy)]
+/// A rewrite or help that would give a mismatched value the type expected.
+#[derive(Clone)]
 pub(crate) enum MismatchFix {
-    Convert(Conversion),
+    Convert(String),
     /// A `string` `+` a value that is not one, as one interpolated literal of both operands.
     Interpolate {
         lhs: Operand,
@@ -5466,7 +5426,7 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::UnknownType { name, at, form } => match form {
                 UnknownForm::Name { suggestion } => similar(
                     Diagnostic::coded(code, at, format!("cannot find type `{name}`")).with_help(
-                        "the types are `i64`, `u8`, `f64`, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`",
+                        "the types are number types, `bool`, `char`, `string`, `unit`, classes, enums, structs and arrays such as `[i64]`",
                     ),
                     at,
                     suggestion,
@@ -5587,11 +5547,9 @@ impl From<DiagnosticKind> for Diagnostic {
                     );
                 }
                 match fix {
-                    Some(MismatchFix::Convert(conversion)) => d.with_fix(Fix {
-                        message: convert_message(conversion.to),
-                        safe: false,
-                        edits: convert_edits(conversion),
-                    }),
+                    Some(MismatchFix::Convert(text)) => {
+                        d.with_help(format!("if the types are right, convert it with `{text}`"))
+                    }
                     Some(MismatchFix::Interpolate { lhs, rhs }) => {
                         // The text between the operands goes, with a literal's quote beside it;
                         // any other operand is wrapped in braces, and the outer ones get quotes.
@@ -5713,13 +5671,8 @@ impl From<DiagnosticKind> for Diagnostic {
                     });
                 }
                 match fix {
-                    Some(JoinFix::Convert(conversions)) => {
-                        let to = conversions.first().map_or("the type", |c| c.to);
-                        d.with_fix(Fix {
-                            message: convert_message(to),
-                            safe: false,
-                            edits: conversions.into_iter().flat_map(convert_edits).collect(),
-                        })
+                    Some(JoinFix::Convert(text)) => {
+                        d.with_help(format!("if the types are right, convert it with `{text}`"))
                     }
                     Some(JoinFix::Declare { name, ty }) => d.with_fix(Fix {
                         message: format!("if the values should share the type `{ty}`, write it"),
@@ -6763,9 +6716,11 @@ impl From<DiagnosticKind> for Diagnostic {
                     }],
                 })
             }
-            DiagnosticKind::ConstantType { at } => {
-                Diagnostic::coded(code, at, "a constant is `i64`, `u8`, `f64`, `bool`, `char` or `string`")
-            }
+            DiagnosticKind::ConstantType { at } => Diagnostic::coded(
+                code,
+                at,
+                "a constant is a number type, `bool`, `char` or `string`",
+            ),
             DiagnosticKind::ConstantNotKnown { at, interpolation } => if interpolation {
                 Diagnostic::coded(code, at, "a constant's value cannot use interpolation")
                     .with_help("join `string` constants with `+`, or use a `let` in a function")
@@ -7027,28 +6982,23 @@ impl From<DiagnosticKind> for Diagnostic {
                 let d = Diagnostic::coded(
                     code,
                     written,
-                    "math in Sisu is methods and constants on `f64`",
+                    "math in Sisu is methods and constants on the number types",
                 );
                 let Some(fix) = fix else { return d };
-                let (form, edits) = match fix {
-                    MathFix::Constant { name } => (
-                        format!("f64.{name}"),
-                        vec![Edit {
-                            span: written,
-                            replacement: format!("f64.{name}"),
-                        }],
-                    ),
-                    MathFix::Method {
-                        name,
-                        form,
-                        receiver,
-                    } => (form, receiver.edits(&format!(".{name}("))),
-                };
-                d.with_fix(Fix {
-                    message: format!("write `{form}`"),
-                    safe: true,
-                    edits,
-                })
+                match fix {
+                    MathFix::Constant { name } => {
+                        let form = format!("f64.{name}");
+                        d.with_fix(Fix {
+                            message: format!("write `{form}`"),
+                            safe: true,
+                            edits: vec![Edit {
+                                span: written,
+                                replacement: form,
+                            }],
+                        })
+                    }
+                    MathFix::Method { form } => d.with_help(format!("write `{form}`")),
+                }
             }
             DiagnosticKind::PowerOperator { at, fix } => {
                 let d = Diagnostic::coded(code, at, "Sisu has no `**`").with_help("use `x.pow(y)`");
@@ -7128,26 +7078,15 @@ impl From<DiagnosticKind> for Diagnostic {
                 },
             ),
             DiagnosticKind::PrecisionNeedsF64 { ty, at, help } => {
-                let d = Diagnostic::coded(code, at, "precision needs an `f64`")
+                let d = Diagnostic::coded(code, at, "needs a float")
                     .with_label(format!("the value is `{ty}`"));
                 match help {
                     Some(PrecisionHelp::Default { part, spec }) => d.with_help(format!(
                         "give a default with `??` first, for example `{{{part} ?? 0.0{spec}}}`"
                     )),
-                    Some(PrecisionHelp::Convert(operand)) => d.with_fix(Fix {
-                        message: "convert it with `f64(...)`".to_string(),
-                        safe: true,
-                        edits: vec![
-                            Edit {
-                                span: Span::new(operand.start(), operand.start()),
-                                replacement: "f64(".to_string(),
-                            },
-                            Edit {
-                                span: Span::new(operand.end(), operand.end()),
-                                replacement: ")".to_string(),
-                            },
-                        ],
-                    }),
+                    Some(PrecisionHelp::Convert(part)) => {
+                        d.with_help(format!("convert it with `f64({part})`"))
+                    }
                     None => d,
                 }
             }
@@ -7622,7 +7561,7 @@ impl From<DiagnosticKind> for Diagnostic {
             }
             DiagnosticKind::BadRange { form, at } => match form {
                 BadRange::Type => {
-                    Diagnostic::coded(code, at, "a range pattern takes `i64`, `u8` or `char`")
+                    Diagnostic::coded(code, at, "a range pattern takes an integer type or `char`")
                 }
                 BadRange::Empty => Diagnostic::coded(code, at, "this range matches no value"),
             },

@@ -68,11 +68,6 @@ error[E0032]: expected `i64`, found `char`
    |            ---    ^^^
    |            |
    |            declared as `i64` here
-   |
-help: if the types are right, convert it with `i64(...)`
-   |
-43 |     let b: i64 = -i64('c')
-   |                   ++++   +
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-negated.sisu:48:19

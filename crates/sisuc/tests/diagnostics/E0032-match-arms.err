@@ -8,10 +8,7 @@ error[E0032]: the arms of this `match` have different types
 7 |         false => b
   |                  - `i64`
   |
-help: if the types are right, convert it with `i64(...)`
-  |
-6 |         true => i64(a)
-  |                 ++++ +
+  = help: if the types are right, convert it with `i64(a)`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0032

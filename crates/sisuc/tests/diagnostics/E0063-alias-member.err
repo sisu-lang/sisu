@@ -10,11 +10,13 @@ error[E0063]: `f64` has no constant `nope`
 12 |     print(F<i64>.nope)
    |                  ^^^^
 
-error[E0063]: `i64` has no constant `max`
-  --> E0063-alias-member.sisu:13:13
+error[E0050]: cannot infer `T` for `N.max`
+  --> E0063-alias-member.sisu:13:11
    |
 13 |     print(N.max)
-   |             ^^^
+   |           ^^^^^
+   |
+   = help: write the type: `N<...>.max`
 
 error[E0063]: `string` has no constant `len`
   --> E0063-alias-member.sisu:14:13
@@ -59,4 +61,4 @@ error[E0032]: a conversion to `i64` takes a number or a `char`, found `string`
    |             ^^^
 
 sisu: 9 errors
-sisu: for more on a code, run `sisu explain <code>`: E0032, E0053, E0063, E0118, E0119
+sisu: for more on a code, run `sisu explain <code>`: E0032, E0050, E0053, E0063, E0118, E0119

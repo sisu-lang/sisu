@@ -277,18 +277,7 @@ fn format_spec_should_default_its_alignment_by_type_and_take_a_precision_for_an_
     }
     let src = body(params, "print(\"{n:.2}\")");
     let d = diagnostic(&src, Code::PrecisionNeedsF64, (2, 14, ":.2"), &[]);
-    assert_eq!(
-        fixes(&src, &d),
-        [(
-            true,
-            vec![
-                (2, 13, "", "f64(".to_string()),
-                (2, 14, "", ")".to_string())
-            ]
-        )]
-    );
-    assert_eq!(applied(&src, &d), body(params, "print(\"{f64(n):.2}\")"));
-    fix_removes_its_code(&src, &d);
+    assert_eq!(fixes(&src, &d), []);
     for statement in [
         "print(\"{s:.2}\")",
         "print(\"{b:.2}\")",

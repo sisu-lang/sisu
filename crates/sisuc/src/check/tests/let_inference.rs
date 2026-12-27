@@ -2,9 +2,7 @@
 //! use settles them, or reports at the value when no use settles them.
 
 use super::*;
-use crate::diagnostic::{
-    CannotInferUseHelp, Conversion, Expected, Literal, MismatchFix, MismatchOrigin,
-};
+use crate::diagnostic::{CannotInferUseHelp, Expected, Literal, MismatchOrigin};
 
 /// Checks `src` with no error diagnostics and finds `function` in the typed tree. Returns the
 /// type of the first local named `name`, formatted as diagnostics write types.
@@ -306,26 +304,13 @@ fn closed_int_should_stay_rejected() {
             at: origin_at,
             ty: "f64".to_string(),
         }),
-        fix: Some(MismatchFix::Convert(Conversion {
-            to: "f64",
-            through: None,
-            operand: d.span(),
-        })),
+        fix: None,
         conversion: false,
         layers: false,
     }
     .into();
     assert_eq!(d, expected);
-    assert_eq!(
-        fixes(division_then_float, &d),
-        [(
-            false,
-            vec![
-                (4, 18, "", "f64(".to_string()),
-                (4, 19, "", ")".to_string())
-            ]
-        )]
-    );
+    assert_eq!(fixes(division_then_float, &d), []);
 }
 
 #[test]
@@ -4022,9 +4007,9 @@ fn format_specs_on_open_locals_should_resolve_after_settlement() {
     let want: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
         ty: "i64".to_string(),
         at: span_at(wrong_int, 6, 25, ":.2"),
-        help: Some(crate::diagnostic::PrecisionHelp::Convert(span_at(
-            wrong_int, 6, 21, "v[0]",
-        ))),
+        help: Some(crate::diagnostic::PrecisionHelp::Convert(
+            "v[0]".to_string(),
+        )),
     }
     .into();
     assert_eq!(errors[0], &want);
@@ -4663,7 +4648,7 @@ fn precision_spec_on_open_int_local_should_wait_for_settlement() {
     let want_u8: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
         ty: "u8".to_string(),
         at: span_at(u8_src, 3, 14, ":.2"),
-        help: None,
+        help: Some(crate::diagnostic::PrecisionHelp::Convert("n".to_string())),
     }
     .into();
     assert_eq!(errors[0], &want_u8);
@@ -4677,7 +4662,9 @@ fn precision_spec_on_open_int_local_should_wait_for_settlement() {
     let want_arith_u8: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
         ty: "u8".to_string(),
         at: span_at(arith_u8_src, 3, 18, ":.2"),
-        help: None,
+        help: Some(crate::diagnostic::PrecisionHelp::Convert(
+            "n + 1".to_string(),
+        )),
     }
     .into();
     assert_eq!(errors[0], &want_arith_u8);
@@ -4703,9 +4690,7 @@ fn precision_spec_on_open_int_local_should_wait_for_settlement() {
     let want_i64: Diagnostic = DiagnosticKind::PrecisionNeedsF64 {
         ty: "i64".to_string(),
         at: span_at(i64_src, 3, 14, ":.2"),
-        help: Some(crate::diagnostic::PrecisionHelp::Convert(span_at(
-            i64_src, 3, 13, "n",
-        ))),
+        help: Some(crate::diagnostic::PrecisionHelp::Convert("n".to_string())),
     }
     .into();
     assert_eq!(errors[0], &want_i64);

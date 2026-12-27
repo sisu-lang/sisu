@@ -1,0 +1,9 @@
+fn main() {
+    let a: i16 = -32768
+    print(-a)
+}
+
+// GIVEN a `main` that runs `let a: i16 = -32768` on line 2 and `print(-a)` on line 3
+// WHEN it runs
+// THEN it stops with "integer overflow" at 3:11
+// AND the exit code is 101

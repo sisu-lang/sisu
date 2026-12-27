@@ -282,8 +282,10 @@ impl Checker<'_> {
         needs_parens: bool,
     ) -> Option<PrecisionHelp> {
         match ty.kind() {
-            _ if ty == Type::I64 => Some(PrecisionHelp::Convert(part_span)),
-            TypeKind::Optional(inner) if inner == Type::F64 => {
+            _ if ty.is_int() => Some(PrecisionHelp::Convert(
+                self.source.slice(part_span.range()).to_string(),
+            )),
+            TypeKind::Optional(inner) if inner.is_float() => {
                 let written = self.source.slice(part_span.range());
                 Some(PrecisionHelp::Default {
                     // `??` binds looser than a call, a field or an index; any other part
@@ -317,7 +319,7 @@ impl Checker<'_> {
             {
                 continue;
             }
-            let precision_bad = item.precision.is_some() && resolved != Type::F64;
+            let precision_bad = item.precision.is_some() && !resolved.is_float();
             if precision_bad {
                 let help = self.precision_help(
                     resolved,

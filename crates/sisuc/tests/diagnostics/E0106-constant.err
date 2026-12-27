@@ -1,4 +1,4 @@
-error[E0106]: math in Sisu is methods and constants on `f64`
+error[E0106]: math in Sisu is methods and constants on the number types
  --> E0106-constant.sisu:2:11
   |
 2 |     print(Math.PI)

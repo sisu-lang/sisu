@@ -137,3 +137,9 @@ fn wrapping_conversion_with_mut_should_report_e0167_with_safe_fix() {
         clean(fixed);
     }
 }
+
+#[test]
+fn bare_wrapping_literal_above_i64_should_report_e0040() {
+    let src = "fn main() {\n    let x = u32(wrapping: 0xFFFF_FFFF_FFFF_FFFF)\n    print(x)\n}\n";
+    codes(src, &[(Code::IntegerDoesNotFit, (2, 27))]);
+}

@@ -413,7 +413,7 @@ impl Gen<'_> {
                 Rule::Len,
                 Rule::Sum,
             ],
-            Ty::U8 => &[Rule::Arithmetic, Rule::Fallible],
+            Ty::U8 => &[Rule::Arithmetic, Rule::Fallible, Rule::Math, Rule::Sum],
             Ty::F64 => &[
                 Rule::Negate,
                 Rule::Arithmetic,
@@ -1806,16 +1806,24 @@ impl Gen<'_> {
         Info::of(&[operand, default], 0, true)
     }
 
-    /// An exact method of an `i64` or an `f64`.
+    /// An exact method of an `i64`, `u8`, or `f64`, or `i64.abs` (which can panic).
     fn math(&mut self, ty: &Ty) -> Info {
-        let rounding = if *ty == Ty::F64 { ROUNDING.len() } else { 0 };
-        let choice = self.pick(rounding + BOUNDS.len());
+        let unary: &[&str] = match ty {
+            Ty::F64 => ROUNDING,
+            Ty::I64 => &["abs"],
+            _ => &[],
+        };
+        let choice = self.pick(unary.len() + BOUNDS.len());
         self.w.text("(");
+        if *ty == Ty::U8 {
+            // A receiver has no expected type, so a bare literal would default to `i64`.
+            self.ctx.synth = true;
+        }
         let mut parts = vec![self.expr(ty, 0)];
-        if choice < rounding {
-            self.w.text(&format!(").{}()", ROUNDING[choice]));
+        if choice < unary.len() {
+            self.w.text(&format!(").{}()", unary[choice]));
         } else {
-            let (method, args) = BOUNDS[choice - rounding];
+            let (method, args) = BOUNDS[choice - unary.len()];
             self.w.text(&format!(").{method}("));
             for arg in 0..args {
                 if arg > 0 {
@@ -1825,7 +1833,8 @@ impl Gen<'_> {
             }
             self.w.text(")");
         }
-        Info::of(&parts, 0, true)
+        // `i64.abs` can panic on `i64.min`.
+        Info::of(&parts, 0, !(*ty == Ty::I64 && choice < unary.len()))
     }
 
     /// An inexact `f64` (decision 11): a libm method of an exact `f64` or of another inexact

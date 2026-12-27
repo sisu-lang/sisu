@@ -985,7 +985,7 @@ fn a_value_position_should_report_each_mistake_of_its_alias_once() {
             vec![
                 (Code::NoMember, (11, 13)),
                 (Code::NoMember, (12, 18)),
-                (Code::NoMember, (13, 13)),
+                (Code::CannotInfer, (13, 11)),
                 (Code::NoMember, (14, 13)),
                 (Code::UnknownVariant, (15, 14)),
                 (Code::VariantForm, (16, 15)),

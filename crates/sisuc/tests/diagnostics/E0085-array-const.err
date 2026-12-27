@@ -1,0 +1,8 @@
+error[E0085]: a constant is a number type, `bool`, `char` or `string`
+ --> E0085-array-const.sisu:1:10
+  |
+1 | const P: [i32] = [1]
+  |          ^^^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0085

@@ -2295,11 +2295,17 @@ fn a_method_written_as_a_function_should_report_the_array_that_lacks_it() {
             "an array of u8",
             "xs: [u8]",
             "sum(xs)",
-            Code::SumNeedsNumbers,
+            Code::MethodAsFunction,
         ),
         (
             "an optional array",
             "xs: [u8]?",
+            "sum(xs)",
+            Code::MethodAsFunction,
+        ),
+        (
+            "an array of bool",
+            "xs: [bool]",
             "sum(xs)",
             Code::SumNeedsNumbers,
         ),
@@ -2322,7 +2328,7 @@ fn a_method_written_as_a_function_should_report_the_array_that_lacks_it() {
     }
     // The other arguments are still checked, once.
     codes(
-        &body("xs: [u8]", "let _ = sum(xs, missing)"),
+        &body("xs: [bool]", "let _ = sum(xs, missing)"),
         &[
             (Code::SumNeedsNumbers, (2, 13)),
             (Code::BindingNotFound, (2, 21)),
@@ -2497,4 +2503,33 @@ fn a_print_of_several_values_should_offer_one_string() {
             join("print((1), (2))", "(1), (2)", "\"{(1)} {(2)}\""),
         ),
     ]);
+}
+
+#[test]
+fn unsigned_abs_should_report_e0063() {
+    let src = "fn main() {\n    let u: u32 = 5\n    print(u.abs())\n}\n";
+    codes(src, &[(Code::NoMember, (3, 13))]);
+}
+
+#[test]
+fn user_type_with_integer_width_name_should_report_e0026() {
+    for (name, src, col) in [
+        ("i32", "struct i32 { x: i64 }\nfn main() {}\n", 8),
+        ("u64", "enum u64 { A }\nfn main() {}\n", 6),
+    ] {
+        codes_row(name, src, &[(Code::BuiltInName, (1, col))]);
+    }
+}
+
+#[test]
+fn const_int_abs_should_report_e0086() {
+    let src = "const C: i8 = (-5).abs()\nfn main() {\n    print(C)\n}\n";
+    codes(src, &[(Code::ConstantNotKnown, (1, 15))]);
+}
+
+#[test]
+fn integer_constant_before_less_than_should_report_e0137() {
+    let src =
+        "fn h(_b: bool) {}\nfn main() {\n    let x: i32 = 1\n    h(i32.max < x, x > (1))\n}\n";
+    codes(src, &[(Code::TypeArguments, (4, 7))]);
 }

@@ -2862,12 +2862,10 @@ impl Walk {
                     }
                 }
                 self.ast_expr(cond);
-                let guard = length_guard(cond);
-                self.guarded.extend(guard.clone());
+                let guards = self.guarded.len();
+                length_guards(cond, &mut self.guarded);
                 self.ast_block(then_block);
-                if guard.is_some() {
-                    self.guarded.pop();
-                }
+                self.guarded.truncate(guards);
                 if let Some(block) = else_block {
                     let added: Vec<String> = pushed_then
                         .into_iter()
@@ -4296,15 +4294,27 @@ fn enum_name(receiver: &ast::Expr) -> Option<&str> {
     }
 }
 
-/// The place `p` and the number `k` of a guard `p.len() > k`, which keeps `p[0..=k]` in bounds.
-fn length_guard(cond: &ast::Expr) -> Option<(String, i128)> {
-    let ast::ExprKind::Compare { operands, ops } = &cond.kind else {
-        return None;
-    };
-    let ([len, bound], [ast::CompareOp::Gt]) = (&operands[..], &ops[..]) else {
-        return None;
-    };
-    Some((length_guard_target(len)?, int(bound)?))
+/// Collects every `p.len() > k` guard joined by `&&` in `cond`.
+fn length_guards(cond: &ast::Expr, out: &mut Vec<(String, i128)>) {
+    match &cond.kind {
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::And,
+            lhs,
+            rhs,
+            op_span: _,
+        } => {
+            length_guards(lhs, out);
+            length_guards(rhs, out);
+        }
+        ast::ExprKind::Compare { operands, ops } => {
+            if let ([len, bound], [ast::CompareOp::Gt]) = (&operands[..], &ops[..])
+                && let (Some(target), Some(k)) = (length_guard_target(len), int(bound))
+            {
+                out.push((target, k));
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The place `p` of `p.len()`.
@@ -10240,10 +10250,36 @@ fn pure_calls(program: &tir::Program) -> Vec<bool> {
 fn pure_prelude_names_should_derive_only_non_panicking_prelude_methods() {
     // GIVEN the real prelude source
     let real = pure_prelude_names(&prelude_program(PRELUDE_SOURCE).program.items);
-    let expected_real: FxHashSet<String> = ["i64.min", "i64.max", "i64.clamp", "[f64].sum"]
-        .into_iter()
-        .map(String::from)
-        .collect();
+    let expected_real: FxHashSet<String> = [
+        "i8.min",
+        "i8.max",
+        "i8.clamp",
+        "i16.min",
+        "i16.max",
+        "i16.clamp",
+        "i32.min",
+        "i32.max",
+        "i32.clamp",
+        "i64.min",
+        "i64.max",
+        "i64.clamp",
+        "u8.min",
+        "u8.max",
+        "u8.clamp",
+        "u16.min",
+        "u16.max",
+        "u16.clamp",
+        "u32.min",
+        "u32.max",
+        "u32.clamp",
+        "u64.min",
+        "u64.max",
+        "u64.clamp",
+        "[f64].sum",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
     // THEN only the non-panicking prelude methods are pure
     assert_eq!(real, expected_real);
 

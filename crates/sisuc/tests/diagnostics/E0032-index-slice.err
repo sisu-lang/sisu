@@ -1,0 +1,10 @@
+error[E0032]: expected `i64`, found `u32`
+ --> E0032-index-slice.sisu:4:17
+  |
+4 |     print(xs[0..i])
+  |                 ^
+  |
+  = help: if the types are right, convert it with `i64(i)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

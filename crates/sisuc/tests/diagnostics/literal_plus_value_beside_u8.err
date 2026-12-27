@@ -6,10 +6,7 @@ error[E0032]: the operands of this comparison have different types
   |           |
   |           `i64`
   |
-help: if the types are right, convert it with `i64(...)`
-  |
-4 |     print(1 + n == i64(b))
-  |                    ++++ +
+  = help: if the types are right, convert it with `1 + n == i64(b)`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0032

@@ -666,8 +666,10 @@ impl Checker<'_> {
         {
             return variant(self, id);
         }
-        self.built_in_of(name).is_some_and(Type::is_float)
-            && number::constant_named(member.name.as_str()).is_some()
+        self.built_in_of(name).is_some_and(|ty| {
+            (ty.is_float() && number::constant_named(member.name.as_str()).is_some())
+                || (ty.is_int() && matches!(member.name.as_str(), "min" | "max"))
+        })
     }
 
     /// `receiver.method<types>(args)` as written, the type arguments in `angles`, `(args)` at

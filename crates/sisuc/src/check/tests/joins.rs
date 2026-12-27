@@ -1268,13 +1268,10 @@ fn conflict_should_name_each_member() {
             &[(1, 16), (1, 29)],
         ),
     ]);
-    // AND the conflict of a `u8` and an `i64` converts the `u8`
+    // AND the conflict of a `u8` and an `i64` attaches no autofix under ADR 0054
     assert_eq!(
         fixes_of("let bi: i64 = 4\nlet x = if c { a } else { bi }"),
-        vec![vec![
-            (2, 16, String::new(), "i64(".to_owned()),
-            (2, 17, String::new(), ")".to_owned()),
-        ]]
+        Vec::<Vec<_>>::new()
     );
 }
 
@@ -1648,10 +1645,7 @@ fn compound_fix_should_convert_only_the_right_side() {
     );
     assert_eq!(
         fixes_of("let mut s: i64 = 0\ns += a\nprint(s)"),
-        vec![vec![
-            (2, 6, String::new(), "i64(".to_owned()),
-            (2, 7, String::new(), ")".to_owned())
-        ]]
+        Vec::<Vec<_>>::new()
     );
     assert_eq!(
         fixes_of("let bi: i64 = 300\nlet s = o ?? bi\nprint(s)"),

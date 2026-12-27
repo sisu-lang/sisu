@@ -206,7 +206,7 @@ error[E0050]: cannot infer `U` for `mk`
    |
    = help: annotate the result, or write the type: `mk<...>(...)`
 
-error[E0069]: `sum` needs an `[i64]` or an `[f64]`, found `[string]`
+error[E0069]: `sum` needs an `[i8]`, an `[i16]`, an `[i32]`, an `[i64]`, an `[u8]`, an `[u16]`, an `[u32]`, an `[u64]` or an `[f64]`, found `[string]`
   --> E0062-member-ambiguous-on-payload.sisu:81:14
    |
 81 |     print(xs.sum())

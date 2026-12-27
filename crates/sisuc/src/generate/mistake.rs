@@ -481,6 +481,22 @@ mod tests {
         })
     }
 
+    /// Returns the receiver text before a call's opening `(`, skipping balanced brackets.
+    fn call_head(s: &str) -> Option<&str> {
+        let (mut parens, mut brackets) = (0usize, 0usize);
+        for (i, b) in s.bytes().enumerate() {
+            match b {
+                b'[' => brackets += 1,
+                b']' => brackets = brackets.saturating_sub(1),
+                b'(' if brackets == 0 && parens == 0 => return Some(&s[..i]),
+                b'(' => parens += 1,
+                b')' => parens = parens.saturating_sub(1),
+                _ => {}
+            }
+        }
+        None
+    }
+
     fn check_text_of_kind(n: u64) {
         let g = generate(&coverage::seed(n));
         let tokens = tokens(&g.program);
@@ -514,10 +530,10 @@ mod tests {
                             .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
                     };
                     // A method that takes `mut self` starts with its receiver, a place, then
-                    // `.m<n>(`.
-                    let on_place = call
-                        .split_once('(')
-                        .and_then(|(head, _)| head.rsplit_once('.'))
+                    // `.m<n>(`. Skip balanced brackets so an index like `a[0 % a.len()].m1(`
+                    // does not split at `.len(`.
+                    let on_place = call_head(call)
+                        .and_then(|head| head.rsplit_once('.'))
                         .is_some_and(|(_, name)| numbered(name, 'm'));
                     let callee = numbered(call, 'f') || on_place;
                     (text.starts_with(", ")

@@ -1,0 +1,8 @@
+// GIVEN a file with `const LIMIT: u16 = u16.max` and `fn main() { print(LIMIT) }`
+// WHEN it runs
+// THEN it prints "65535"
+const LIMIT: u16 = u16.max
+
+fn main() {
+    print(LIMIT) // 65535
+}
