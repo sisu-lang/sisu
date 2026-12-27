@@ -4556,8 +4556,8 @@ fn pick_join_nesting_and_width_should_scale_near_linearly() {
 fn member_walk_should_survive_deep_nesting_on_small_stack() {
     let run_on_small_stack = |expr: &str, classify: bool| {
         let src = context_pick_program(expr);
-        // Parse on the compiler stack because debug builds exceed 2 MiB at depth 200.
-        let program = crate::on_compiler_stack(|| parse_ok(&src));
+        // Parse on the main thread because the parser uses more than 64 KiB at depth 200.
+        let program = parse_ok(&src);
         let handle = std::thread::Builder::new()
             .stack_size(64 * 1024)
             .spawn(move || {

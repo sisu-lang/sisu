@@ -1328,8 +1328,6 @@ pub(super) struct Table {
     final_added: Vec<usize>,
     /// `(small, big)` root merges recorded while `track_final` is true.
     final_unions: Vec<(u32, u32)>,
-    /// Spans of open `-0` integer literals so float lowering preserves `-0.0`.
-    negative_zero_literals: FxHashSet<Span>,
 }
 
 /// The memo of `Table::rebuilt`, and the entries that it held before each write inside a snapshot,
@@ -2504,11 +2502,6 @@ impl Table {
 
     /// Keeps `check` for the `Int` variable `var`, which has no type yet: it reports when the
     /// variable gets one, and once however many variables unify with it.
-    /// Records an open `-0` integer literal span so float lowering preserves `-0.0`.
-    pub(super) fn record_negative_zero(&mut self, span: Span) {
-        self.negative_zero_literals.insert(span);
-    }
-
     pub(super) fn literal(&mut self, var: Type, check: LiteralCheck) {
         let TypeKind::Infer(id) = var.kind() else {
             debug_assert!(false, "a literal check should wait for a variable");
@@ -5742,12 +5735,7 @@ pub(super) trait WriteBack {
             }
             self.each_type_mut(&mut |ty| each(ty));
         });
-        let negative_zeros = &table.negative_zero_literals;
-        if negative_zeros.is_empty() {
-            self.each_root_mut(&mut float_literals_plain);
-        } else {
-            self.each_root_mut(&mut |e| float_literals(e, negative_zeros));
-        }
+        self.each_root_mut(&mut float_literals);
         written
     }
 
@@ -5761,8 +5749,9 @@ pub(super) trait WriteBack {
     }
 }
 
-/// Fast path when no open `-0` integer literal appeared in the body.
-fn float_literals_plain(e: &mut tir::Expr) {
+/// Each `Int` node whose type is `f64` becomes a `Float`, as the checker makes it for a literal
+/// that the context types `f64`.
+fn float_literals(e: &mut tir::Expr) {
     if let ExprKind::Int(value) = e.kind
         && e.ty == Type::F64
     {
@@ -5773,27 +5762,7 @@ fn float_literals_plain(e: &mut tir::Expr) {
         let x = value as f64;
         e.kind = ExprKind::Float(x);
     }
-    e.each_child_mut(&mut float_literals_plain);
-}
-
-/// Each `Int` node whose type is `f64` becomes a `Float`, as the checker makes it for a literal
-/// that the context types `f64`. Preserves `-0.0` for spans recorded in `negative_zeros`.
-fn float_literals(e: &mut tir::Expr, negative_zeros: &FxHashSet<Span>) {
-    if let ExprKind::Int(value) = e.kind
-        && e.ty == Type::F64
-    {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "E0104 has checked that the literal is exact when its variable settled"
-        )]
-        let x = if value == 0 && negative_zeros.contains(&e.span) {
-            -0.0
-        } else {
-            value as f64
-        };
-        e.kind = ExprKind::Float(x);
-    }
-    ensure_stack(|| e.each_child_mut(&mut |child| float_literals(child, negative_zeros)));
+    e.each_child_mut(&mut float_literals);
 }
 
 impl WriteBack for tir::Expr {

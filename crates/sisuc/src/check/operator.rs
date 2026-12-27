@@ -151,16 +151,17 @@ impl Checker<'_> {
                 // The operator gives a new poisoned value, so no value outlives the cut reports.
                 self.diagnostics.drop_since(before);
             }
-            let operand_text = self.source.text(operand.span).to_string();
             let help = if literal {
                 NegatedHelp::Range
             } else if expected == Expectation::Member {
                 NegatedHelp::None
             } else if int == IntType::U64 {
                 if matches!(expected.ty(), None | Some(Type::I64)) {
-                    NegatedHelp::ConvertU64 {
-                        operand: operand_text,
-                    }
+                    self.source
+                        .quote(operand.span)
+                        .map_or(NegatedHelp::None, |operand| NegatedHelp::ConvertU64 {
+                            operand,
+                        })
                 } else {
                     NegatedHelp::None
                 }
@@ -172,10 +173,14 @@ impl Checker<'_> {
                         .filter(|t| t.is_signed() && t.min() <= int.min() && t.max() >= int.max()),
                 };
                 match signed {
-                    Some(signed) => NegatedHelp::ConvertSigned {
-                        operand: operand_text,
-                        signed: signed.name(),
-                    },
+                    Some(signed) => {
+                        self.source
+                            .quote(operand.span)
+                            .map_or(NegatedHelp::None, |operand| NegatedHelp::ConvertSigned {
+                                operand,
+                                signed: signed.name(),
+                            })
+                    }
                     None => NegatedHelp::None,
                 }
             };

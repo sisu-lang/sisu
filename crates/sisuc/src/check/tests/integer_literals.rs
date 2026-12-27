@@ -159,3 +159,46 @@ fn const_error_initializer_should_not_panic() {
         codes(src, want);
     }
 }
+
+#[test]
+fn e0009_float_help_should_handle_negative_and_non_finite_f64() {
+    // GIVEN a negative E0009 literal under `f64` and a non-finite decimal literal under `f64`
+    let neg_src = "fn main() {\n    let x: f64 = -100000000000000000000\n}";
+    let huge = format!("1{}", "0".repeat(310));
+    let huge_src = format!("fn main() {{\n    let x: f64 = {huge}\n}}");
+
+    // WHEN `sisu check` runs on each
+    // THEN the finite negative literal gets help and the non-finite literal gets no help
+    let neg = diags(neg_src);
+    let [neg_d] = neg.as_slice() else {
+        panic!("expected one diagnostic, got {neg:?}");
+    };
+    assert_eq!(neg_d.code(), Code::IntegerTooLarge);
+    assert_eq!(line_col(neg_src, neg_d.span().start()), (2, 18));
+    assert!(neg_d.help().is_some(), "finite negative literal needs help");
+
+    let big = diags(&huge_src);
+    let [big_d] = big.as_slice() else {
+        panic!("expected one diagnostic, got {big:?}");
+    };
+    assert_eq!(big_d.code(), Code::IntegerTooLarge);
+    assert_eq!(line_col(&huge_src, big_d.span().start()), (2, 18));
+    assert_eq!(big_d.help(), None, "non-finite f64 literal gets no help");
+}
+
+#[test]
+fn negated_unsigned_multiline_operand_should_report_e0042() {
+    // GIVEN unary `-` on a multiline `u16` operand
+    let src = "fn main() {\n    let y: u16 = 5\n    print(-(y +\n        y))\n}";
+
+    // WHEN `sisu check` runs on it
+    // THEN it reports E0042 with help and no autofix
+    let ds = diags(src);
+    let [d] = ds.as_slice() else {
+        panic!("expected one diagnostic, got {ds:?}");
+    };
+    assert_eq!(d.code(), Code::NegatedU8);
+    assert_eq!(line_col(src, d.span().start()), (3, 11));
+    assert!(d.help().is_some());
+    assert_eq!(d.fixes(), []);
+}

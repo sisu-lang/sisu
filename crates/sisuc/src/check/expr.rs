@@ -227,11 +227,7 @@ impl Checker<'_> {
                 return false;
             }
             let clean = lexer::without_separators(digits);
-            let candidate = if negative.is_some() {
-                format!("-{clean}.0")
-            } else {
-                format!("{clean}.0")
-            };
+            let candidate = format!("{clean}.0");
             match float {
                 FloatType::F32 => candidate.parse::<f32>().is_ok_and(f32::is_finite),
                 FloatType::F64 => candidate.parse::<f64>().is_ok_and(f64::is_finite),
@@ -245,18 +241,18 @@ impl Checker<'_> {
         })
     }
 
-    /// The integer literal `value` at `at`, whose digits token is `literal` and optional `-` is
-    /// `negative`, typed by `expected`. `value` is `None` when outside `-2^63..=2^64-1`.
+    /// The integer literal `magnitude` at `at`, whose digits token is `literal` and optional `-`
+    /// is `negative`, typed by `expected`.
     fn integer(
         &mut self,
         at: Span,
-        value: Option<i128>,
+        magnitude: Option<u64>,
         literal: Span,
         negative: Option<Span>,
         expected: Expectation,
     ) -> Checked {
         let ty_for_help = expected.ty().map(payload);
-        let Some(value) = value.filter(|&v| v >= i128::from(i64::MIN)) else {
+        let Some(value) = ast::signed_int(magnitude, negative) else {
             let float_expected = ty_for_help.and_then(Type::float_type);
             let reported = self.report_integer_too_large(at, literal, negative, float_expected);
             return Err(Poisoned {
@@ -270,9 +266,6 @@ impl Checker<'_> {
             || (expected == Expectation::None && self.open_let_value(at))
             || expected.ty().is_some_and(|want| self.bare_variable(want))
         {
-            if negative.is_some() && value == 0 {
-                self.table.record_negative_zero(at);
-            }
             let ty = self.int_variable(LiteralCheck {
                 span: at,
                 literal,
@@ -287,13 +280,9 @@ impl Checker<'_> {
                 clippy::cast_precision_loss,
                 reason = "the cast produces the float literal or the nearest value for E0104"
             )]
-            let x = if negative.is_some() && value == 0 {
-                -0.0
-            } else {
-                match float {
-                    FloatType::F32 => f64::from(value as f32),
-                    FloatType::F64 => value as f64,
-                }
+            let x = match float {
+                FloatType::F32 => f64::from(value as f32),
+                FloatType::F64 => value as f64,
             };
             if !float.holds_value_exactly(value) {
                 let mag = value.unsigned_abs();
@@ -371,10 +360,10 @@ impl Checker<'_> {
         let node = |kind, ty| Ok(tir::Expr::new(kind, ty, e.span));
         match &e.kind {
             ExprKind::Int {
-                value,
+                magnitude,
                 literal,
                 negative,
-            } => self.integer(e.span, *value, *literal, *negative, expected),
+            } => self.integer(e.span, *magnitude, *literal, *negative, expected),
             ExprKind::Float(x) => node(tir::ExprKind::Float(x.0), Type::F64),
             ExprKind::Bool(b) => node(tir::ExprKind::Bool(*b), Type::BOOL),
             ExprKind::Char(c) => node(tir::ExprKind::Char(*c), Type::CHAR),

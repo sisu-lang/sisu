@@ -445,7 +445,7 @@ fn starts_postfix(kind: &TokenKind) -> bool {
 /// Whether an end follows the `..` or `..=` that was just read, when the next token is `kind`:
 /// an operand does. So does a `{`, a block expression, except in the head of a `for`, `if`,
 /// `while` or `match`, where `header` holds and the `{` opens the body. An integer literal does
-/// too, so that one too large for an `i64` gets its own error, not a range with no end.
+/// too, so that one too large for any integer type gets its own error, not a range with no end.
 fn range_end_starts(kind: &TokenKind, header: bool) -> bool {
     starts_operand(kind)
         || (*kind == TokenKind::LBrace && !header)
@@ -4155,13 +4155,7 @@ impl<'a> Parser<'a> {
         let token = self.peek();
         let literal = match (&token.kind, minus) {
             (&TokenKind::Int(magnitude), _) => Literal::Int {
-                value: magnitude.map(|m| {
-                    if minus.is_some() {
-                        -i128::from(m)
-                    } else {
-                        i128::from(m)
-                    }
-                }),
+                magnitude,
                 text: token.span,
                 negative: minus,
             },
@@ -5328,7 +5322,7 @@ impl<'a> Parser<'a> {
             return Ok(Expr {
                 span: start.to(literal),
                 kind: ExprKind::Int {
-                    value: magnitude.map(|m| -i128::from(m)),
+                    magnitude,
                     literal,
                     negative: Some(start),
                 },
@@ -5485,7 +5479,7 @@ impl<'a> Parser<'a> {
             TokenKind::Int(magnitude) => {
                 self.bump();
                 ExprKind::Int {
-                    value: magnitude.map(i128::from),
+                    magnitude,
                     literal: token.span,
                     negative: None,
                 }
@@ -6603,7 +6597,7 @@ mod tests {
             matches!(
                 &rhs.kind,
                 ExprKind::Break { label: Some(label), value: Some(value), .. }
-                    if label.name.as_str() == "outer" && matches!(value.kind, ExprKind::Int { value: Some(2), .. })
+                    if label.name.as_str() == "outer" && matches!(value.kind, ExprKind::Int { magnitude: Some(2), negative: None, .. })
             ),
             "{rhs:?}"
         );
@@ -10689,7 +10683,7 @@ mod tests {
             .iter()
             .map(|p| {
                 let PatternKind::Literal(Literal::Int {
-                    value,
+                    magnitude,
                     text,
                     negative,
                 }) = &p.kind
@@ -10697,7 +10691,7 @@ mod tests {
                     panic!("expected an integer literal");
                 };
                 (
-                    *value,
+                    crate::ast::signed_int(*magnitude, *negative),
                     &src[text.range()],
                     negative.map(|minus| &src[minus.range()]),
                 )
@@ -11258,8 +11252,8 @@ mod tests {
     #[test]
     fn range_end_should_keep_the_literal_error() {
         assert_eq!(
-            expr("f(0..9223372036854775808)"),
-            "(call f (.. 0 9223372036854775808))"
+            expr("f(0..18446744073709551616)"),
+            "(call f (.. 0 <overflow>))"
         );
     }
 

@@ -166,7 +166,11 @@ const SAMPLE_LENS: usize = 12;
 /// any other expression, and for a division by zero.
 fn bound_value(e: &ast::Expr, len: usize, offsets: &FxHashMap<String, Vec<i128>>) -> Option<i128> {
     match &e.kind {
-        ast::ExprKind::Int { value, .. } => *value,
+        ast::ExprKind::Int {
+            magnitude,
+            negative,
+            ..
+        } => ast::signed_int(*magnitude, *negative),
         ast::ExprKind::Name(name) => offsets.get(name.as_str())?.get(len).copied(),
         ast::ExprKind::MethodCall {
             method,
@@ -2085,7 +2089,7 @@ impl Walk {
             (
                 Some(label),
                 ast::ExprKind::Int {
-                    value: Some(-1),
+                    magnitude: Some(1),
                     negative: Some(_),
                     ..
                 },
@@ -4194,8 +4198,13 @@ fn kind_name(ty: Type) -> &'static str {
 
 /// The value of an integer literal, negated or not.
 fn int(e: &ast::Expr) -> Option<i128> {
-    if let ast::ExprKind::Int { value, .. } = &e.kind {
-        *value
+    if let ast::ExprKind::Int {
+        magnitude,
+        negative,
+        ..
+    } = &e.kind
+    {
+        ast::signed_int(*magnitude, *negative)
     } else if let ast::ExprKind::Unary {
         op: ast::UnaryOp::Neg,
         operand,

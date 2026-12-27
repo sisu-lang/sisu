@@ -486,10 +486,6 @@ pub(crate) enum StmtKind {
 
 /// What a `for` walks: an array, or a range, which the checker takes only with both bounds.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "Expr grew past the 200-byte difference with Option<i128> integer literals"
-)]
 pub(crate) enum ForSource {
     Array(Expr),
     Range(Range),
@@ -523,13 +519,24 @@ impl Expr {
     }
 }
 
+/// Signed value of an integer literal in `i64::MIN..=u64::MAX`, or `None` when outside that range.
+pub(crate) fn signed_int(magnitude: Option<u64>, negative: Option<Span>) -> Option<i128> {
+    let mag = i128::from(magnitude?);
+    if negative.is_some() {
+        let value = -mag;
+        (value >= i128::from(i64::MIN)).then_some(value)
+    } else {
+        Some(mag)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ExprKind {
-    /// An integer literal: its signed value (`None` when outside `-2^63..=2^64-1`), the span of
-    /// its digits token, and the span of the leading `-` when negative. The expression's span can
-    /// be wider: a parenthesized literal's starts at `(`, and a negative literal's at the `-`.
+    /// An integer literal: its magnitude (`None` above `u64::MAX`), the span of its digits token,
+    /// and the span of the leading `-` when negative. The expression's span can be wider: a
+    /// parenthesized literal's starts at `(`, and a negative literal's at the `-`.
     Int {
-        value: Option<i128>,
+        magnitude: Option<u64>,
         literal: Span,
         negative: Option<Span>,
     },
@@ -723,11 +730,10 @@ pub(crate) enum PatternKind {
 /// A literal in a pattern, or at the end of a range pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Literal {
-    /// `value` is signed (`None` outside `-2^63..=2^64-1`), so `-5` holds `Some(-5)`. `text` spans
-    /// the digits as written. `negative` spans the leading `-` when present, so `-0` holds
-    /// `Some(0)` and `Some(-)`.
+    /// `magnitude` is unsigned (`None` above `u64::MAX`). `text` spans the digits as written.
+    /// `negative` spans the leading `-` when present, so `-0` holds `Some(0)` and `Some(-)`.
     Int {
-        value: Option<i128>,
+        magnitude: Option<u64>,
         text: Span,
         negative: Option<Span>,
     },
@@ -1263,10 +1269,12 @@ impl fmt::Display for Literal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Literal::Int {
-                value, negative, ..
+                magnitude,
+                negative,
+                ..
             } => {
                 let sign = if negative.is_some() { "-" } else { "" };
-                match value {
+                match signed_int(*magnitude, *negative) {
                     Some(value) => write!(f, "{sign}{}", value.unsigned_abs()),
                     None => write!(f, "{sign}<overflow>"),
                 }
@@ -1484,8 +1492,13 @@ impl fmt::Display for Expr {
     )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
-            ExprKind::Int { value, .. } => match value {
+            ExprKind::Int {
+                magnitude,
+                negative,
+                ..
+            } => match signed_int(*magnitude, *negative) {
                 Some(value) => write!(f, "{value}"),
+                None if negative.is_some() => f.write_str("-<overflow>"),
                 None => f.write_str("<overflow>"),
             },
             ExprKind::Float(x) => write!(f, "{x}"),
@@ -1639,7 +1652,7 @@ mod tests {
 
     fn int(n: i64) -> Expr {
         expr(ExprKind::Int {
-            value: Some(i128::from(n)),
+            magnitude: Some(n.unsigned_abs()),
             literal: sp(),
             negative: (n < 0).then(sp),
         })
