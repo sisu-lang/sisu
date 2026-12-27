@@ -9,6 +9,7 @@ use super::scope::{Field, Nodes, RESULT, Scope, Ty, Var};
 use super::stmt::MAX_BLOCKS;
 use super::writer::{Mark, Rewrite, Site, allowed};
 use super::{Gen, LINE, MAX_BOUND, MAX_LOOPS, MAX_NESTING, MAX_SIZE, PART_SIZE};
+use crate::number::{CONVERSIONS, IntType, NumberType};
 
 /// What a rule wrote.
 #[derive(Clone, Copy)]
@@ -22,8 +23,8 @@ pub(crate) struct Info {
     pub(crate) len: u64,
     /// Whether `check/constant.rs` folds it, with no step that overflows or divides by zero.
     pub(crate) folds: bool,
-    /// The value of an `i64` or a `u8` the generator knows.
-    pub(crate) value: Option<i64>,
+    /// The value of an integer the generator knows.
+    pub(crate) value: Option<i128>,
 }
 
 impl Info {
@@ -38,7 +39,7 @@ impl Info {
     }
 
     /// A literal, or a constant's name, of the value `value` if an integer.
-    pub(crate) fn literal(size: u64, value: Option<i64>) -> Info {
+    pub(crate) fn literal(size: u64, value: Option<i128>) -> Info {
         Info {
             folds: true,
             value,
@@ -68,11 +69,17 @@ impl Info {
 /// The arithmetic operators, as written.
 pub(crate) const OPS: &[&str] = &[" + ", " - ", " * ", " / ", " % "];
 
-/// `l OPS[op] r` on a `ty`, an `i64` or a `u8`, as the run time has it: the value, or the
-/// message it panics with.
-pub(crate) fn arithmetic_value(ty: &Ty, op: usize, l: i64, r: i64) -> Result<i64, &'static str> {
+/// `l OPS[op] r` on an integer `ty`, as the run time has it: the value, or the message it panics
+/// with.
+pub(crate) fn arithmetic_value(ty: &Ty, op: usize, l: i128, r: i128) -> Result<i128, &'static str> {
+    let Ty::Int(int) = *ty else {
+        unreachable!("arithmetic_value expects an integer type");
+    };
     if op >= 3 && r == 0 {
         return Err("division by zero");
+    }
+    if op >= 3 && l == int.min() && r == -1 {
+        return Err("integer overflow");
     }
     let value = match op {
         0 => l.checked_add(r),
@@ -81,9 +88,7 @@ pub(crate) fn arithmetic_value(ty: &Ty, op: usize, l: i64, r: i64) -> Result<i64
         3 => l.checked_div(r),
         _ => l.checked_rem(r),
     };
-    value
-        .filter(|n| *ty != Ty::U8 || (0..=255).contains(n))
-        .ok_or("integer overflow")
+    value.filter(|&n| int.contains(n)).ok_or("integer overflow")
 }
 
 /// Every this many expressions, the value of one goes through `dbg`.
@@ -123,9 +128,11 @@ enum Rule {
     Logic,
     Equal,
     Order,
-    /// `i64(e)` of a `u8` or a `char`, or `f64(e)` of an `i64`.
+    /// An exact conversion from `crate::number::CONVERSIONS`, e.g. `i64(e)` or `f64(e)`.
     Convert,
-    /// `(i64(e) ?? d)` of an `f64`, `(u8(e) ?? d)` or `(char(e) ?? d)` of an `i64`.
+    /// `T(wrapping: e)` between two distinct active integer types.
+    Wrapping,
+    /// `(T(e) ?? d)` for a fallible conversion in `crate::number::CONVERSIONS`.
     Fallible,
     /// A method of `check/number.rs` with an exact result.
     Math,
@@ -248,7 +255,19 @@ pub(crate) const CHARS: &[(&str, char)] = &[
     ("'}'", '}'),
 ];
 /// The types a `match` tests by value, besides enums.
-const MATCHED: &[Ty] = &[Ty::Bool, Ty::I64, Ty::U8, Ty::Char, Ty::String];
+const MATCHED: &[Ty] = &[
+    Ty::Bool,
+    Ty::Int(IntType::I8),
+    Ty::Int(IntType::I16),
+    Ty::Int(IntType::I32),
+    Ty::Int(IntType::I64),
+    Ty::Int(IntType::U8),
+    Ty::Int(IntType::U16),
+    Ty::Int(IntType::U32),
+    Ty::Int(IntType::U64),
+    Ty::Char,
+    Ty::String,
+];
 /// The strings a `match` on a `string` tests.
 const WORDS: [&str; 5] = ["\"\"", "\"a\"", "\"b\"", "\"ab\"", "\"é\""];
 /// How deep a variant pattern nests in another.
@@ -288,9 +307,9 @@ impl Gen<'_> {
         }
         debug_assert!(!synth || ty.least() <= max, "no {ty} fits {max}");
         debug_assert!(ty.floor() <= max, "no {ty} fits {max}");
-        let u8 = synth && *ty == Ty::U8;
-        // `(u8(e) ?? d)` is the smallest `u8` of its own type.
-        let mut rules = vec![if u8 { Rule::Fallible } else { Rule::Literal }];
+        // For a non-`i64` integer with no expected type, `Rule::Literal` writes `T(lit)` or
+        // `T.min`/`T.max`, which are self-typed and pure.
+        let mut rules = vec![Rule::Literal];
         if self.has_name(ty, max) {
             rules.push(Rule::Name);
         }
@@ -299,10 +318,6 @@ impl Gen<'_> {
         }
         if self.nesting < MAX_NESTING && self.spend(1) {
             self.compound_rules(ty, max, synth, &mut rules);
-        }
-        if u8 {
-            rules.retain(|rule| !matches!(rule, Rule::Fallible));
-            rules.insert(0, Rule::Fallible);
         }
         let mut rule = rules[self.pick(rules.len())];
         // Now and then an array is a range of an array, and a string a substring. The turn comes
@@ -402,21 +417,34 @@ impl Gen<'_> {
             && !(self_typed && ty.least() > max)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per type kind keeps the rule weights in one place"
+    )]
     fn compound_rules(&self, ty: &Ty, max: u64, synth: bool, rules: &mut Vec<Rule>) {
         let own: &[Rule] = match ty {
-            Ty::I64 => &[
-                Rule::Negate,
-                Rule::Arithmetic,
-                Rule::Convert,
-                Rule::Fallible,
-                Rule::Math,
-                Rule::Len,
-                Rule::Sum,
-            ],
-            Ty::U8 => &[Rule::Arithmetic, Rule::Fallible, Rule::Math, Rule::Sum],
+            Ty::Int(int) => {
+                if int.is_signed() {
+                    rules.push(Rule::Negate);
+                }
+                rules.push(Rule::Arithmetic);
+                if !exact_sources(ty).is_empty() {
+                    rules.extend([Rule::Convert, Rule::Convert]);
+                }
+                rules.extend([Rule::Wrapping, Rule::Wrapping, Rule::Wrapping]);
+                if !fallible_sources(ty).is_empty() {
+                    rules.extend([Rule::Fallible, Rule::Fallible]);
+                }
+                rules.extend([Rule::Math, Rule::Math, Rule::Sum]);
+                if *int == IntType::I64 {
+                    rules.push(Rule::Len);
+                }
+                &[]
+            }
             Ty::F64 => &[
                 Rule::Negate,
                 Rule::Arithmetic,
+                Rule::Convert,
                 Rule::Convert,
                 Rule::Math,
                 Rule::Sum,
@@ -436,11 +464,13 @@ impl Gen<'_> {
                     rules.push(Rule::Fill);
                 }
                 // `words` gives at most one more than its chars.
-                if matches!(**element, Ty::Char | Ty::U8) || **element == Ty::String && max > 0 {
+                if matches!(**element, Ty::Char | Ty::Int(IntType::U8))
+                    || **element == Ty::String && max > 0
+                {
                     rules.push(Rule::Split);
                 }
                 // `bytes` is the one way to a `[u8]` but literals and fills, so it comes more.
-                if **element == Ty::U8 {
+                if **element == Ty::Int(IntType::U8) {
                     rules.extend([Rule::Split, Rule::Split]);
                 }
                 &[]
@@ -465,7 +495,7 @@ impl Gen<'_> {
                 if self.has_name(&Ty::Optional(Box::new(ty.clone())), max) {
                     rules.extend([Rule::Coalesce; 4]);
                 }
-                if matches!(**payload, Ty::U8 | Ty::Char | Ty::I64)
+                if matches!(**payload, Ty::Int(_) | Ty::Char)
                     || **payload == Ty::String && max >= LINE
                 {
                     rules.push(Rule::Raw);
@@ -514,18 +544,26 @@ impl Gen<'_> {
                 Ty::Array(element) => self.array_literal(element, max, synth),
                 Ty::Optional(payload) if synth => self.maybe(payload, max),
                 Ty::Optional(payload) => self.none(payload),
-                _ => self.literal(ty, max),
+                _ => self.literal_with(ty, max, synth),
             },
             Rule::Name => self.name(ty, max),
             Rule::Negate | Rule::Not => {
                 self.w.text(if *ty == Ty::Bool { "(!(" } else { "(-(" });
+                self.ctx.synth = synth;
                 let operand = self.expr(ty, max);
                 self.w.text("))");
-                // Only the negation of the smallest `i64` overflows.
-                let value = operand.value.and_then(i64::checked_neg);
+                // Only the negation of the smallest value of a signed integer overflows.
+                let value = match ty {
+                    Ty::Int(int) => operand
+                        .value
+                        .and_then(i128::checked_neg)
+                        .filter(|&n| int.contains(n)),
+                    _ => None,
+                };
+                let pure = !matches!(ty, Ty::Int(int) if int.is_signed()) || value.is_some();
                 Info {
                     value,
-                    ..Info::folding(&[operand], 0, *ty != Ty::I64 || value.is_some())
+                    ..Info::folding(&[operand], 0, pure)
                 }
             }
             Rule::Arithmetic => self.arithmetic(ty, synth),
@@ -540,6 +578,7 @@ impl Gen<'_> {
             Rule::Equal => self.equal(),
             Rule::Order => self.order(),
             Rule::Convert => self.convert(ty),
+            Rule::Wrapping => self.wrapping_convert(ty),
             Rule::Fallible => self.fallible(ty),
             Rule::Math => self.math(ty),
             Rule::Classify => {
@@ -995,13 +1034,19 @@ impl Gen<'_> {
             }
             Ty::Array(element) => {
                 let fill_none = matches!(&**element, Ty::Optional(payload) if !payload.shared());
-                let fill_int = matches!(&**element, Ty::U8 | Ty::I64);
+                let fill_int = matches!(&**element, Ty::Int(_));
                 if (fill_none || fill_int) && self.pick(3) == 0 {
                     let len = self.upto(max.min(MAX_BOUND));
                     self.w.text("[");
                     let val_info = if fill_none {
                         self.w.text("None");
                         Info::leaf(0)
+                    } else if let Ty::Int(int) = **element
+                        && int.is_signed()
+                    {
+                        let n = self.int(0, 127);
+                        self.w.text(&n.to_string());
+                        Info::literal(0, Some(i128::from(n)))
                     } else {
                         let (text, value) = self.u8_literal();
                         self.w.text(&text);
@@ -1017,8 +1062,13 @@ impl Gen<'_> {
                     Some(Info::leaf(0))
                 }
             }
-            Ty::U8 | Ty::I64 => {
-                let (text, value) = self.u8_literal();
+            Ty::Int(int) => {
+                let (text, value) = if int.is_signed() {
+                    let n = self.int(0, 127);
+                    (n.to_string(), i128::from(n))
+                } else {
+                    self.u8_literal()
+                };
                 self.w.text(&text);
                 Some(Info::literal(0, Some(value)))
             }
@@ -1026,18 +1076,18 @@ impl Gen<'_> {
         }
     }
 
-    /// Writes a small integer literal in `0..=15` so addition or multiplication with a `u8` stays
-    /// within `u8`.
+    /// Writes a small integer literal in `0..=15` so addition or multiplication with any integer
+    /// width stays within range.
     pub(crate) fn open_int_small(&mut self) -> Info {
-        let value = self.int(0, 15);
+        let value = self.int(0, 11);
         self.w.text(&value.to_string());
-        Info::literal(0, Some(value))
+        Info::literal(0, Some(i128::from(value)))
     }
 
     /// A literal pattern for `ty` (`i64`, `bool`, `char`, or `string`).
     pub(crate) fn open_match_literal(&mut self, ty: &Ty) -> String {
         match ty {
-            Ty::I64 => self.int(-3, 9).to_string(),
+            Ty::Int(IntType::I64) => self.int(-3, 9).to_string(),
             Ty::Bool => if self.pick(2) == 0 { "true" } else { "false" }.to_string(),
             Ty::Char => CHARS[self.pick(CHARS.len())].0.to_string(),
             Ty::String => WORDS[self.pick(WORDS.len())].to_string(),
@@ -1058,8 +1108,7 @@ impl Gen<'_> {
         Info::of(&[cond, value], value.size, true)
     }
 
-    /// `read_line()`, `u8(e)` or `char(e)` of an `i64`, or `i64(e)` of an `f64`: the optional
-    /// they give.
+    /// `read_line()` or a fallible conversion of `CONVERSIONS` as the optional it gives.
     fn raw(&mut self, ty: &Ty) -> Info {
         let Ty::Optional(payload) = ty else {
             unreachable!("only an optional is raw")
@@ -1068,15 +1117,13 @@ impl Gen<'_> {
             self.w.text("read_line()");
             return Info::of(&[], LINE, false);
         }
-        let source = if **payload == Ty::I64 {
-            Ty::F64
-        } else {
-            Ty::I64
-        };
+        let sources = fallible_sources(payload);
+        let source = sources[self.pick(sources.len())].clone();
         self.w.text(&format!("{payload}("));
-        if **payload == Ty::U8 {
+        if matches!(source, Ty::Int(_)) {
             self.w.text("0 + ");
         }
+        self.ctx.synth = true;
         let operand = self.expr(&source, 0);
         self.w.text(")");
         Info::of(&[operand], 0, true)
@@ -1142,7 +1189,7 @@ impl Gen<'_> {
         // A char is at most 4 bytes, and the words of `n` chars at most `n + 1` in size.
         let (method, chars) = match **element {
             Ty::Char => ("chars", max),
-            Ty::U8 => ("bytes", max / 4),
+            Ty::Int(IntType::U8) => ("bytes", max / 4),
             _ => ("words", max - 1),
         };
         self.w.text("((");
@@ -1150,7 +1197,7 @@ impl Gen<'_> {
         self.w.text(&format!(").{method}())"));
         let size = match **element {
             Ty::Char => receiver.size,
-            Ty::U8 => 4 * receiver.size,
+            Ty::Int(IntType::U8) => 4 * receiver.size,
             _ => receiver.size + 1,
         };
         Info::of(&[receiver], size, true)
@@ -1333,8 +1380,32 @@ impl Gen<'_> {
     }
 
     /// A value type, the smallest first.
+    ///
+    /// Keeps `i64` in slot 0 and shares slot 1 across the seven other active integer widths so
+    /// non-integer types keep their share of draws.
     pub(crate) fn value_type(&mut self) -> Ty {
-        Ty::VALUES[self.pick(Ty::VALUES.len())].clone()
+        let slot = self.pick(6);
+        self.pick_value_slot(slot)
+    }
+
+    fn pick_value_slot(&mut self, slot: usize) -> Ty {
+        const OTHER_INTS: &[IntType] = &[
+            IntType::U8,
+            IntType::I8,
+            IntType::I16,
+            IntType::I32,
+            IntType::U16,
+            IntType::U32,
+            IntType::U64,
+        ];
+        match slot {
+            0 => Ty::Int(IntType::I64),
+            1 => Ty::Int(OTHER_INTS[self.pick(OTHER_INTS.len())]),
+            2 => Ty::F64,
+            3 => Ty::Bool,
+            4 => Ty::Char,
+            _ => Ty::String,
+        }
     }
 
     /// A value type, an array or an optional, nested at most twice.
@@ -1361,31 +1432,31 @@ impl Gen<'_> {
 
     /// With `nest`, an optional may be the payload of an optional.
     fn type_within(&mut self, nesting: u32, nest: bool) -> Ty {
-        let values = Ty::VALUES.len();
+        const VALUES: usize = 6;
         // The declared types share one choice, so they take no more of the values' as they grow;
         // so do the instances of generic types, whose number does not crowd out the declared.
         let declared = usize::from(!self.scope.types.is_empty());
         let generic = usize::from(!self.scope.generic_types.is_empty());
-        let choice = self.pick(values + declared + generic + if nesting > 0 { 2 } else { 0 });
-        if choice < values {
-            return Ty::VALUES[choice].clone();
+        let choice = self.pick(VALUES + declared + generic + if nesting > 0 { 2 } else { 0 });
+        if choice < VALUES {
+            return self.pick_value_slot(choice);
         }
-        if choice < values + declared {
+        if choice < VALUES + declared {
             let pick = self.pick(self.scope.types.len());
             return self.scope.types[pick].clone();
         }
-        if choice < values + declared + generic {
+        if choice < VALUES + declared + generic {
             let pick = self.pick(self.scope.generic_types.len());
             return self.scope.generic_types[pick].clone();
         }
         let choice = choice - declared - generic;
         // Arrays of strings, whose elements `+=` may grow, come more often.
-        let inner = if choice == values && self.pick(2) == 0 {
+        let inner = if choice == VALUES && self.pick(2) == 0 {
             Ty::String
         } else {
             self.type_within(nesting - 1, nest)
         };
-        match (choice - values, inner) {
+        match (choice - VALUES, inner) {
             (0, inner) => Ty::Array(Box::new(inner)),
             (_, Ty::Optional(payload)) if !nest => Ty::Optional(payload),
             (_, inner) => Ty::Optional(Box::new(inner)),
@@ -1411,10 +1482,10 @@ impl Gen<'_> {
     }
 
     /// `expr`, for a place that requires the type `ty`, which a literal of another type breaks.
-    /// If `ty` is `i64`, `u8`, `bool`, `char` or `string`, and the value is one literal, this
+    /// If `ty` is an integer, `bool`, `char` or `string`, and the value is one literal, this
     /// records the site (the single-mistake check).
     pub(crate) fn declared(&mut self, ty: &Ty, max: u64) -> Info {
-        if !matches!(ty, Ty::I64 | Ty::U8 | Ty::Bool | Ty::Char | Ty::String) {
+        if !matches!(ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::String) {
             return self.expr(ty, max);
         }
         let start = self.here();
@@ -1439,47 +1510,50 @@ impl Gen<'_> {
     }
 
     pub(crate) fn literal(&mut self, ty: &Ty, max: u64) -> Info {
+        self.literal_with(ty, max, false)
+    }
+
+    fn literal_with(&mut self, ty: &Ty, max: u64, synth: bool) -> Info {
         let start = self.here();
-        let info = self.written_literal(ty, max);
-        self.ctx.last_literal = Some(start..self.here());
+        let (info, bare) = self.written_literal(ty, max, synth);
+        if bare {
+            self.ctx.last_literal = Some(start..self.here());
+        }
         info
     }
 
-    fn written_literal(&mut self, ty: &Ty, max: u64) -> Info {
+    fn written_literal(&mut self, ty: &Ty, max: u64, synth: bool) -> (Info, bool) {
         match ty {
-            Ty::I64 => {
-                let (text, value) = self.int_literal();
+            Ty::Int(int) => {
+                // `T.min`, `T.max`, and SE-0213 `T(lit)` are self-typed.
+                let typed = !self.ctx.bare && (synth && *int != IntType::I64 || self.pick(6) == 5);
+                let (text, value) = self.int_literal_for(*int, typed);
                 self.w.text(&text);
-                Info::literal(0, Some(value))
-            }
-            Ty::U8 => {
-                let (text, value) = self.u8_literal();
-                self.w.text(&text);
-                Info::literal(0, Some(value))
+                (Info::literal(0, Some(value)), !typed)
             }
             Ty::F64 => {
                 let text = self.float_literal();
                 self.w.text(&text);
-                Info::literal(0, None)
+                (Info::literal(0, None), true)
             }
             Ty::Bool => {
                 let text = if self.pick(2) == 0 { "false" } else { "true" };
                 self.w.text(text);
-                Info::literal(0, None)
+                (Info::literal(0, None), true)
             }
             Ty::Char => {
                 let (text, _) = CHARS[self.pick(CHARS.len())];
                 self.w.text(text);
-                Info::literal(0, None)
+                (Info::literal(0, None), true)
             }
             Ty::String => {
                 let len = self.upto(max.min(8));
                 let text = self.string_text(len, STRING_CHARS.len());
                 self.w.text(&format!("\"{text}\""));
-                Info::literal(len, None)
+                (Info::literal(len, None), true)
             }
-            Ty::Class { .. } | Ty::Struct { .. } => self.object(ty),
-            Ty::Enum { .. } => self.variant(ty, max, None),
+            Ty::Class { .. } | Ty::Struct { .. } => (self.object(ty), false),
+            Ty::Enum { .. } => (self.variant(ty, max, None), false),
             Ty::Unit | Ty::Array(_) | Ty::Optional(_) => {
                 unreachable!("`Rule::Literal` writes a literal of a scalar only")
             }
@@ -1488,10 +1562,10 @@ impl Gen<'_> {
 
     /// An `i64` literal in one of its written forms, a negative one in parentheses, and its
     /// value.
-    pub(crate) fn int_literal(&mut self) -> (String, i64) {
+    pub(crate) fn int_literal(&mut self) -> (String, i128) {
         // Arithmetic over a value near either end of `i64` overflows, so those come 4 in 64.
         let form = self.pick(64);
-        match form {
+        let (text, value) = match form {
             60 => {
                 let n = self.int(100_000, i64::MAX);
                 (separated(n), n)
@@ -1532,18 +1606,80 @@ impl Gen<'_> {
                     (format!("(-{n})"), -n)
                 }
             },
-        }
+        };
+        (text, i128::from(value))
     }
 
     /// A `u8` literal in one of its written forms, and its value.
-    pub(crate) fn u8_literal(&mut self) -> (String, i64) {
+    pub(crate) fn u8_literal(&mut self) -> (String, i128) {
         let n = self.int(0, 255);
         let text = match self.pick(3) {
             0 => n.to_string(),
             1 => format!("{n:#x}"),
             _ => format!("{n:#b}"),
         };
-        (text, n)
+        (text, i128::from(n))
+    }
+
+    /// A literal of integer width `int`, optionally wrapped as SE-0213 `T(lit)` or `T.min`/`T.max`.
+    pub(crate) fn int_literal_for(&mut self, int: IntType, typed: bool) -> (String, i128) {
+        if typed {
+            match self.pick(6) {
+                4 => return (format!("{}.min", int.name()), int.min()),
+                5 => return (format!("{}.max", int.name()), int.max()),
+                _ => {}
+            }
+        }
+        let (text, value) = match int {
+            IntType::I64 => self.int_literal(),
+            IntType::U8 => self.u8_literal(),
+            IntType::I8 | IntType::I16 | IntType::I32 => {
+                let n = self.int_in_i128(int.min(), int.max());
+                let text = if n < 0 {
+                    format!("(-{})", n.unsigned_abs())
+                } else {
+                    match self.pick(4) {
+                        0 => n.to_string(),
+                        1 => format!("{n:#x}"),
+                        2 => format!("{n:#b}"),
+                        _ => format!("{n:#o}"),
+                    }
+                };
+                (text, n)
+            }
+            IntType::U16 | IntType::U32 | IntType::U64 => {
+                let n = self.int_in_i128(0, int.max());
+                let text = match self.pick(4) {
+                    0 => n.to_string(),
+                    1 => format!("{n:#x}"),
+                    2 => format!("{n:#b}"),
+                    _ => format!("{n:#o}"),
+                };
+                (text, n)
+            }
+        };
+        if !typed {
+            return (text, value);
+        }
+        // SE-0213 rejects parens around a negative literal: write `i8(-5)`, not `i8((-5))`.
+        let inner = text
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
+            .unwrap_or(&text);
+        (format!("{}({inner})", int.name()), value)
+    }
+
+    fn int_in_i128(&mut self, lo: i128, hi: i128) -> i128 {
+        match self.pick(4) {
+            0 => 0,
+            1 if lo < 0 => lo,
+            1 => hi,
+            2 if lo < 0 => self
+                .ru
+                .int_in_range(lo.max(-100)..=hi.min(100))
+                .unwrap_or(0),
+            _ => self.ru.int_in_range(lo..=hi).unwrap_or(0),
+        }
     }
 
     /// An `f64` literal in one of its written forms, a negative one in parentheses, or one of
@@ -1664,14 +1800,12 @@ impl Gen<'_> {
         let open_side = self.pick(2);
         let op = [0, 2][self.pick(2)];
         let n = self.int(1, 9);
-        let literal_info = if *ty == Ty::U8 {
-            Info::leaf(0)
-        } else {
-            Info::literal(0, Some(n))
-        };
+        let literal_info = Info::literal(0, Some(i128::from(n)));
         let write_typed = |g: &mut Self| {
-            if *ty == Ty::U8 {
-                g.w.text(&format!("u8({n})"));
+            if let Ty::Int(int) = *ty
+                && int != IntType::I64
+            {
+                g.w.text(&format!("{}({n})", int.name()));
             } else {
                 g.w.text(&n.to_string());
             }
@@ -1701,17 +1835,20 @@ impl Gen<'_> {
 
     pub(crate) fn arithmetic(&mut self, ty: &Ty, synth: bool) -> Info {
         self.w.text("(");
-        // `a op b` of `a` in `10..=28` and `b` in `1..=9` fits a `u8` and divides by no zero.
-        let lhs = if matches!(ty, Ty::I64 | Ty::U8) && self.pick(8) != 0 {
-            let n = self.int(10, 28);
-            // With no expected type, a `u8` must be one by its own type (`Gen::expr`).
-            if synth && *ty == Ty::U8 {
-                self.w.text(&format!("u8({n})"));
-                Info::leaf(0)
+        // `a op b` of `a` in `10..=14` and `b` in `1..=9` fits even `i8` (`14 * 9 = 126`) and
+        // divides by no zero.
+        let lhs = if let Ty::Int(int) = *ty
+            && self.pick(8) != 0
+        {
+            let hi = if int == IntType::I8 { 14 } else { 28 };
+            let n = self.int(10, hi);
+            // With no expected type, a non-`i64` integer must be one by its own type (`Gen::expr`).
+            if synth && int != IntType::I64 {
+                self.w.text(&format!("{}({n})", int.name()));
             } else {
                 self.w.text(&n.to_string());
-                Info::literal(0, Some(n))
             }
+            Info::literal(0, Some(i128::from(n)))
         } else {
             self.ctx.synth = synth;
             self.expr(ty, 0)
@@ -1732,21 +1869,35 @@ impl Gen<'_> {
         }
     }
 
-    /// The right operand of arithmetic of `ty`: for an `i64`, mostly, and for a `u8`, always,
-    /// a literal in `1..=9`, so the arithmetic rarely overflows or divides by zero; else any
-    /// expression. Any other `u8` is as likely as not to overflow.
+    /// The right operand of arithmetic of `ty`: for an `i64`, mostly, and for other integer
+    /// widths, always, a literal in `1..=9`, so the arithmetic rarely overflows or divides by
+    /// zero; else any expression.
     pub(crate) fn right_operand(&mut self, ty: &Ty) -> Info {
-        if *ty == Ty::U8 || *ty == Ty::I64 && self.pick(8) != 0 {
+        if let Ty::Int(int) = *ty
+            && (int != IntType::I64 || self.pick(8) != 0)
+        {
             let n = self.int(1, 9);
             self.w.text(&n.to_string());
-            return Info::literal(0, Some(n));
+            return Info::literal(0, Some(i128::from(n)));
         }
         self.expr(ty, 0)
     }
 
     /// A chain `a < b <= c` or `a > b >= c` of two or three operands of one ordered type.
     fn order(&mut self) -> Info {
-        const ORDERED: &[Ty] = &[Ty::I64, Ty::U8, Ty::F64, Ty::Char, Ty::String];
+        const ORDERED: &[Ty] = &[
+            Ty::Int(IntType::I8),
+            Ty::Int(IntType::I16),
+            Ty::Int(IntType::I32),
+            Ty::Int(IntType::I64),
+            Ty::Int(IntType::U8),
+            Ty::Int(IntType::U16),
+            Ty::Int(IntType::U32),
+            Ty::Int(IntType::U64),
+            Ty::F64,
+            Ty::Char,
+            Ty::String,
+        ];
         let operand = ORDERED[self.pick(ORDERED.len())].clone();
         let ops = if self.pick(2) == 0 {
             [" < ", " <= "]
@@ -1772,33 +1923,48 @@ impl Gen<'_> {
     }
 
     fn convert(&mut self, ty: &Ty) -> Info {
-        let operand = match ty {
-            Ty::F64 => {
-                // Keep the argument non-literal so SE-0213 does not reject inexact `i64` literals.
-                self.w.text("f64(0 + ");
-                self.expr(&Ty::I64, 0)
-            }
-            _ if self.pick(2) == 0 => {
-                self.w.text("i64(");
-                self.expr(&Ty::Char, 0)
-            }
-            _ => {
-                self.w.text("i64(");
-                self.ctx.synth = true;
-                self.expr(&Ty::U8, 0)
-            }
-        };
+        let sources = exact_sources(ty);
+        let source = sources[self.pick(sources.len())].clone();
+        self.w.text(&format!("{ty}("));
+        if matches!(source, Ty::Int(_)) {
+            // Keep the argument non-literal so SE-0213 does not erase the conversion node.
+            self.w.text("0 + ");
+        }
+        self.ctx.synth = true;
+        let operand = self.expr(&source, 0);
         self.w.text(")");
         Info::folding(&[operand], 0, true)
     }
 
-    /// `(u8(e) ?? d)`, `(char(e) ?? d)` or `(i64(e) ?? d)`.
+    /// `T(wrapping: e)` from any other active integer width.
+    fn wrapping_convert(&mut self, ty: &Ty) -> Info {
+        let Ty::Int(to) = *ty else {
+            unreachable!("wrapping conversions only target integer types")
+        };
+        let sources: Vec<IntType> = NumberType::ACTIVE
+            .iter()
+            .filter_map(|num| match num {
+                NumberType::Int(from) if *from != to => Some(*from),
+                _ => None,
+            })
+            .collect();
+        let from = sources[self.pick(sources.len())];
+        self.w.text(&format!("{}(wrapping: ", to.name()));
+        self.ctx.synth = true;
+        let operand = self.expr(&Ty::Int(from), 0);
+        self.w.text(")");
+        Info::folding(&[operand], 0, true)
+    }
+
+    /// `(T(e) ?? d)` for a fallible conversion in `CONVERSIONS`.
     fn fallible(&mut self, ty: &Ty) -> Info {
-        let source = if *ty == Ty::I64 { Ty::F64 } else { Ty::I64 };
+        let sources = fallible_sources(ty);
+        let source = sources[self.pick(sources.len())].clone();
         self.w.text(&format!("({ty}("));
-        if *ty == Ty::U8 {
+        if matches!(source, Ty::Int(_)) {
             self.w.text("0 + ");
         }
+        self.ctx.synth = true;
         let operand = self.expr(&source, 0);
         self.w.text(") ?? ");
         let default = self.conditionally(|g| g.expr(ty, 0));
@@ -1806,16 +1972,16 @@ impl Gen<'_> {
         Info::of(&[operand, default], 0, true)
     }
 
-    /// An exact method of an `i64`, `u8`, or `f64`, or `i64.abs` (which can panic).
+    /// An exact method of an integer width or `f64`, or signed `abs` (which can panic).
     fn math(&mut self, ty: &Ty) -> Info {
         let unary: &[&str] = match ty {
             Ty::F64 => ROUNDING,
-            Ty::I64 => &["abs"],
+            Ty::Int(int) if int.is_signed() => &["abs"],
             _ => &[],
         };
         let choice = self.pick(unary.len() + BOUNDS.len());
         self.w.text("(");
-        if *ty == Ty::U8 {
+        if matches!(ty, Ty::Int(int) if *int != IntType::I64) {
             // A receiver has no expected type, so a bare literal would default to `i64`.
             self.ctx.synth = true;
         }
@@ -1833,8 +1999,9 @@ impl Gen<'_> {
             }
             self.w.text(")");
         }
-        // `i64.abs` can panic on `i64.min`.
-        Info::of(&parts, 0, !(*ty == Ty::I64 && choice < unary.len()))
+        // Signed `abs` can panic on `T.min`.
+        let panics_on_min = matches!(ty, Ty::Int(int) if int.is_signed()) && choice < unary.len();
+        Info::of(&parts, 0, !panics_on_min)
     }
 
     /// An inexact `f64` (decision 11): a libm method of an exact `f64` or of another inexact
@@ -1888,18 +2055,37 @@ impl Gen<'_> {
                 parts.push(info);
                 continue;
             }
-            // A `string` always fits.
-            let mut fitting: Vec<Ty> = Ty::VALUES
+            // Keep the six scalar slots (with slot 1 sharing the non-`i64` integer widths).
+            let room = max - size;
+            let other_ints: Vec<IntType> = NumberType::ACTIVE
                 .iter()
-                .filter(|ty| ty.printed(0, None, Nodes::default()) <= max - size)
-                .cloned()
+                .filter_map(|num| match num {
+                    NumberType::Int(int) if *int != IntType::I64 && int.decimal_bound() <= room => {
+                        Some(*int)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let mut fitting: Vec<usize> = (0..6)
+                .filter(|&slot| match slot {
+                    0 => IntType::I64.decimal_bound() <= room,
+                    1 => !other_ints.is_empty(),
+                    2 => Ty::F64.printed(0, None, Nodes::default()) <= room,
+                    3 => Ty::Bool.printed(0, None, Nodes::default()) <= room,
+                    4 => Ty::Char.printed(0, None, Nodes::default()) <= room,
+                    _ => true,
+                })
                 .collect();
             // An `f64` comes twice: only it takes every part of a spec.
-            if fitting.contains(&Ty::F64) {
-                fitting.push(Ty::F64);
+            if fitting.contains(&2) {
+                fitting.push(2);
             }
-            let ty = fitting[self.pick(fitting.len())].clone();
-            let room = max - size;
+            let slot = fitting[self.pick(fitting.len())];
+            let ty = if slot == 1 {
+                Ty::Int(other_ints[self.pick(other_ints.len())])
+            } else {
+                self.pick_value_slot(slot)
+            };
             self.w.text("{");
             self.ctx.synth = true;
             let info = self.expr(&ty, room);
@@ -2655,12 +2841,12 @@ impl Gen<'_> {
         arms
     }
 
-    /// Arms of an `i64`, a `u8` or a `char`: literals, ranges and alternatives of literals, each
+    /// Arms of an integer type or a `char`: literals, ranges and alternatives of literals, each
     /// past the one before, so no two overlap.
     fn range_arms(&mut self, ty: &Ty) -> Vec<Arm> {
         let mut next = match ty {
-            Ty::I64 => self.int(-3, 3),
-            Ty::U8 => self.int(0, 3),
+            Ty::Int(int) if int.is_signed() => self.int(-3, 3),
+            Ty::Int(_) => self.int(0, 3),
             _ => i64::from(b'a') + self.int(0, 3),
         };
         let mut arms = Vec::new();
@@ -2866,12 +3052,16 @@ impl Gen<'_> {
     /// only names and `_` match.
     fn refutable(&mut self, ty: &Ty, depth: u32) -> Option<String> {
         match ty {
-            Ty::I64 | Ty::U8 | Ty::Char => {
-                let lo = match ty {
-                    Ty::I64 => self.int(-3, 9),
-                    Ty::U8 => self.int(0, 9),
-                    _ => i64::from(b'a') + self.int(0, 9),
+            Ty::Int(int) => {
+                let lo = if int.is_signed() {
+                    self.int(-3, 9)
+                } else {
+                    self.int(0, 9)
                 };
+                Some(self.range_pattern(ty, lo, false).0)
+            }
+            Ty::Char => {
+                let lo = i64::from(b'a') + self.int(0, 9);
                 Some(self.range_pattern(ty, lo, false).0)
             }
             Ty::Bool => Some(if self.pick(2) == 0 { "false" } else { "true" }.to_string()),
@@ -2924,10 +3114,50 @@ fn names<'s>(
         .iter()
         .filter(move |c| c.ty == *ty && c.size <= max)
         .map(|c| {
-            let value = matches!(c.ty, Ty::I64 | Ty::U8).then_some(c.value);
+            let value = matches!(c.ty, Ty::Int(_)).then_some(c.value);
             (c.name.as_str(), Info::literal(c.size, value), false)
         });
     vars.chain(consts)
+}
+
+fn ty_to_seed_type(ty: &Ty) -> Option<crate::types::Type> {
+    match ty {
+        Ty::Int(int) => Some(int.ty()),
+        Ty::F64 => Some(crate::types::Type::F64),
+        Ty::Char => Some(crate::types::Type::CHAR),
+        _ => None,
+    }
+}
+
+fn seed_type_to_ty(ty: crate::types::Type) -> Option<Ty> {
+    match ty.number_type() {
+        Some(NumberType::Int(int)) => Some(Ty::Int(int)),
+        Some(NumberType::Float(crate::number::FloatType::F64)) => Some(Ty::F64),
+        _ if ty == crate::types::Type::CHAR => Some(Ty::Char),
+        _ => None,
+    }
+}
+
+fn exact_sources(ty: &Ty) -> Vec<Ty> {
+    let Some(to) = ty_to_seed_type(ty) else {
+        return Vec::new();
+    };
+    CONVERSIONS
+        .iter()
+        .filter(|rule| rule.to == to && !rule.fallible)
+        .filter_map(|rule| seed_type_to_ty(rule.from))
+        .collect()
+}
+
+fn fallible_sources(ty: &Ty) -> Vec<Ty> {
+    let Some(to) = ty_to_seed_type(ty) else {
+        return Vec::new();
+    };
+    CONVERSIONS
+        .iter()
+        .filter(|rule| rule.to == to && rule.fallible)
+        .filter_map(|rule| seed_type_to_ty(rule.from))
+        .collect()
 }
 
 /// The type of the member that `o?.m` reads to give `ty`, an optional: its payload, or `ty`
@@ -2968,34 +3198,59 @@ mod tests {
     use arbitrary::Unstructured;
 
     use super::{
-        Gen, MAX_BLOCKS, MAX_NESTING, MAX_SIZE, Rule, SAFE_ELEMENT_EVERY, SLICE_EVERY,
+        Gen, IntType, MAX_BLOCKS, MAX_NESTING, MAX_SIZE, Rule, SAFE_ELEMENT_EVERY, SLICE_EVERY,
         SLICE_LEN_EVERY, Ty, Var, arithmetic_value,
     };
     use crate::generate::writer::Rewrite;
 
     #[test]
-    fn arithmetic_values_are_the_run_time_s() {
-        // Each as `sisu build` runs it, checked 2026-10-22: division truncates, and a `u8`
-        // that leaves `0..=255` overflows.
-        let (i64, u8) = (&Ty::I64, &Ty::U8);
+    fn arithmetic_values_should_match_the_run_time() {
+        // Each as `sisu build` runs it: division truncates, and a value outside its integer
+        // width overflows.
+        let (i8_ty, i32_ty, i64_ty) = (
+            &Ty::Int(IntType::I8),
+            &Ty::Int(IntType::I32),
+            &Ty::Int(IntType::I64),
+        );
+        let (u8_ty, u16_ty, u64_ty) = (
+            &Ty::Int(IntType::U8),
+            &Ty::Int(IntType::U16),
+            &Ty::Int(IntType::U64),
+        );
         let overflow = Err("integer overflow");
         let cases = [
-            (i64, " + ", 2, 3, Ok(5)),
-            (i64, " - ", 2, 3, Ok(-1)),
-            (i64, " * ", 2, 3, Ok(6)),
-            (i64, " / ", -7, 2, Ok(-3)),
-            (i64, " % ", -7, 2, Ok(-1)),
-            (i64, " % ", 7, -2, Ok(1)),
-            (i64, " + ", i64::MAX, 1, overflow),
-            (i64, " / ", i64::MIN, -1, overflow),
-            (i64, " % ", i64::MIN, -1, overflow),
-            (i64, " / ", 0, 0, Err("division by zero")),
-            (i64, " % ", 5, 0, Err("division by zero")),
-            (u8, " - ", 0, 1, overflow),
-            (u8, " + ", 255, 1, overflow),
-            (u8, " * ", 16, 16, overflow),
-            (u8, " / ", 7, 2, Ok(3)),
-            (u8, " + ", 254, 1, Ok(255)),
+            (i64_ty, " + ", 2, 3, Ok(5)),
+            (i64_ty, " - ", 2, 3, Ok(-1)),
+            (i64_ty, " * ", 2, 3, Ok(6)),
+            (i64_ty, " / ", -7, 2, Ok(-3)),
+            (i64_ty, " % ", -7, 2, Ok(-1)),
+            (i64_ty, " % ", 7, -2, Ok(1)),
+            (i64_ty, " + ", i128::from(i64::MAX), 1, overflow),
+            (i64_ty, " / ", i128::from(i64::MIN), -1, overflow),
+            (i64_ty, " % ", i128::from(i64::MIN), -1, overflow),
+            (i64_ty, " / ", 0, 0, Err("division by zero")),
+            (i64_ty, " % ", 5, 0, Err("division by zero")),
+            (u8_ty, " - ", 0, 1, overflow),
+            (u8_ty, " + ", 255, 1, overflow),
+            (u8_ty, " * ", 16, 16, overflow),
+            (u8_ty, " / ", 7, 2, Ok(3)),
+            (u8_ty, " + ", 254, 1, Ok(255)),
+            (i8_ty, " + ", 127, 1, overflow),
+            (i8_ty, " / ", -128, -1, overflow),
+            (i8_ty, " % ", -128, -1, overflow),
+            (u16_ty, " - ", 0, 1, overflow),
+            (u16_ty, " + ", 65_535, 1, overflow),
+            (u64_ty, " + ", i128::from(u64::MAX), 1, overflow),
+            (
+                u64_ty,
+                " * ",
+                i128::from(u64::MAX),
+                i128::from(u64::MAX),
+                overflow,
+            ),
+            (i32_ty, " + ", i128::from(i32::MAX), 1, overflow),
+            (i32_ty, " / ", i128::from(i32::MIN), -1, overflow),
+            (i32_ty, " - ", 10, 25, Ok(-15)),
         ];
         for (ty, op, l, r, value) in cases {
             let at = super::OPS.iter().position(|o| *o == op);
@@ -3078,7 +3333,7 @@ mod tests {
     /// THEN each of the five forms of range comes up, and each has `a` as its start or in its end
     #[test]
     fn a_slice_should_be_written_in_each_form_of_range() {
-        let ty = Ty::Array(Box::new(Ty::I64));
+        let ty = Ty::Array(Box::new(Ty::Int(IntType::I64)));
         let forms = ["[a..a + ", "[a..=a + ", "[a..]", "[..a + ", "[..=a + "];
         let mut seen = [false; 5];
         for bytes in byte_patterns() {
@@ -3098,7 +3353,7 @@ mod tests {
     /// THEN it writes no range, which opens a block and holds an expression of its own
     #[test]
     fn a_slice_should_not_be_written_at_the_deepest_nesting() {
-        let ty = Ty::Array(Box::new(Ty::I64));
+        let ty = Ty::Array(Box::new(Ty::Int(IntType::I64)));
         for nesting in [0, MAX_NESTING] {
             let mut g = Gen::new(&[0; 32]);
             g.nesting = nesting;
@@ -3118,7 +3373,7 @@ mod tests {
     /// THEN the block counts as one, so no range comes inside it, and it is closed afterwards
     #[test]
     fn a_slice_should_count_its_block() {
-        let ty = Ty::Array(Box::new(Ty::Array(Box::new(Ty::I64))));
+        let ty = Ty::Array(Box::new(Ty::Array(Box::new(Ty::Int(IntType::I64)))));
         let mut g = Gen::new(&[1; 64]);
         g.blocks = MAX_BLOCKS - 1;
         g.expressions = SLICE_EVERY - 1;
@@ -3151,14 +3406,14 @@ mod tests {
         let (mut seen, mut ints, mut strings) = ([false; 5], false, false);
         for bytes in byte_patterns() {
             let mut g = Gen::new(&bytes);
-            for (name, element) in [("xs", Ty::I64), ("ys", Ty::String)] {
+            for (name, element) in [("xs", Ty::Int(IntType::I64)), ("ys", Ty::String)] {
                 let ty = Ty::Array(Box::new(element));
                 g.scope
                     .vars
                     .push(Var::new(name.to_string(), ty, false, 4, 0, 0));
             }
             g.expressions = SLICE_LEN_EVERY;
-            let info = g.rule(Rule::Len, &Ty::I64, MAX_SIZE, false);
+            let info = g.rule(Rule::Len, &Ty::Int(IntType::I64), MAX_SIZE, false);
             let text = &g.w.out.program;
             assert!(
                 text.starts_with(LEN_OF_SLICE) && text.ends_with("] })).len())"),
@@ -3189,14 +3444,14 @@ mod tests {
     fn len_should_not_slice_off_its_turn() {
         for bytes in byte_patterns() {
             let mut g = Gen::new(&bytes);
-            for (name, element) in [("xs", Ty::I64), ("ys", Ty::String)] {
+            for (name, element) in [("xs", Ty::Int(IntType::I64)), ("ys", Ty::String)] {
                 let ty = Ty::Array(Box::new(element));
                 g.scope
                     .vars
                     .push(Var::new(name.to_string(), ty, false, 4, 0, 0));
             }
             g.expressions = SLICE_LEN_EVERY + 1;
-            g.rule(Rule::Len, &Ty::I64, MAX_SIZE, false);
+            g.rule(Rule::Len, &Ty::Int(IntType::I64), MAX_SIZE, false);
             let text = &g.w.out.program;
             assert!(!text.starts_with(LEN_OF_SLICE), "{text}");
         }
@@ -3211,14 +3466,18 @@ mod tests {
         let mut of_s = false;
         for bytes in byte_patterns() {
             let mut g = Gen::new(&bytes);
-            let optional = Ty::Optional(Box::new(Ty::Array(Box::new(Ty::I64))));
-            for (name, ty) in [("s", Ty::String), ("n", Ty::I64), ("o", optional)] {
+            let optional = Ty::Optional(Box::new(Ty::Array(Box::new(Ty::Int(IntType::I64)))));
+            for (name, ty) in [
+                ("s", Ty::String),
+                ("n", Ty::Int(IntType::I64)),
+                ("o", optional),
+            ] {
                 g.scope
                     .vars
                     .push(Var::new(name.to_string(), ty, false, 4, 0, 0));
             }
             g.expressions = SLICE_LEN_EVERY;
-            g.rule(Rule::Len, &Ty::I64, MAX_SIZE, false);
+            g.rule(Rule::Len, &Ty::Int(IntType::I64), MAX_SIZE, false);
             let text = &g.w.out.program;
             assert!(!text.starts_with(LEN_OF_SLICE), "{text}");
             of_s |= text == "((s).len())";
@@ -3232,7 +3491,7 @@ mod tests {
     /// THEN a receiver is a range with nothing set, and none is in the other three
     #[test]
     fn len_should_not_slice_in_one_line_at_the_deepest_nesting_or_at_the_block_limit() {
-        let ty = Ty::Array(Box::new(Ty::I64));
+        let ty = Ty::Array(Box::new(Ty::Int(IntType::I64)));
         let limits = ["nothing", "one line", "nesting", "blocks"];
         for limit in limits {
             let mut sliced = false;
@@ -3248,7 +3507,7 @@ mod tests {
                     "blocks" => g.blocks = MAX_BLOCKS,
                     _ => {}
                 }
-                g.rule(Rule::Len, &Ty::I64, MAX_SIZE, false);
+                g.rule(Rule::Len, &Ty::Int(IntType::I64), MAX_SIZE, false);
                 sliced |= g.w.out.program.starts_with(LEN_OF_SLICE);
             }
             assert_eq!(sliced, limit == "nothing", "{limit}");
@@ -3261,7 +3520,7 @@ mod tests {
     /// `% (xs.len() + 1); `. Some range starts so.
     #[test]
     fn a_slice_of_a_local_should_be_one_block_that_binds_a() {
-        let ty = Ty::Array(Box::new(Ty::I64));
+        let ty = Ty::Array(Box::new(Ty::Int(IntType::I64)));
         let mut of_xs = false;
         for bytes in byte_patterns() {
             let mut g = Gen::new(&bytes);
@@ -3288,7 +3547,7 @@ mod tests {
     /// through `len + 1`
     #[test]
     fn a_safe_element_should_use_first_last_or_get_with_a_default() {
-        let ty = Ty::Array(Box::new(Ty::I64));
+        let ty = Ty::Array(Box::new(Ty::Int(IntType::I64)));
         let (mut first, mut last, mut gets) = (false, false, [false; 6]);
         for bytes in byte_patterns() {
             let mut g = Gen::new(&bytes);
@@ -3298,7 +3557,7 @@ mod tests {
             g.scope.vars[0].len = 3;
             g.scope.vars[0].elem = 1;
             g.expressions = SAFE_ELEMENT_EVERY - 1;
-            g.expr(&Ty::I64, MAX_SIZE);
+            g.expr(&Ty::Int(IntType::I64), MAX_SIZE);
             let text = &g.w.out.program;
             assert!(text.starts_with("(xs.") && text.contains(" ?? "), "{text}");
             first |= text.starts_with("(xs.first() ?? ");
@@ -3316,7 +3575,7 @@ mod tests {
     /// THEN it reads `xs` through `first`, `last` or `get` below the deepest nesting only
     #[test]
     fn a_safe_element_should_not_be_written_at_the_deepest_nesting() {
-        let ty = Ty::Array(Box::new(Ty::I64));
+        let ty = Ty::Array(Box::new(Ty::Int(IntType::I64)));
         for nesting in [0, MAX_NESTING] {
             let mut g = Gen::new(&[0; 32]);
             g.scope
@@ -3324,7 +3583,7 @@ mod tests {
                 .push(Var::new("xs".to_string(), ty.clone(), false, 4, 0, 0));
             g.nesting = nesting;
             g.expressions = SAFE_ELEMENT_EVERY - 1;
-            g.expr(&Ty::I64, MAX_SIZE);
+            g.expr(&Ty::Int(IntType::I64), MAX_SIZE);
             let text = &g.w.out.program;
             assert_eq!(
                 text.starts_with("(xs.") && text.contains(" ?? "),
@@ -3341,7 +3600,7 @@ mod tests {
     /// There `xs` fits exactly. None does with room for 3.
     #[test]
     fn a_slice_should_take_a_local_only_when_it_fits() {
-        let ty = Ty::Array(Box::new(Ty::I64));
+        let ty = Ty::Array(Box::new(Ty::Int(IntType::I64)));
         for (max, expected) in [(4, true), (3, false)] {
             let mut of_xs = false;
             for bytes in byte_patterns() {
@@ -3442,9 +3701,9 @@ mod tests {
     }
 
     #[test]
-    fn arithmetic_of_literals_is_known_and_folds() {
+    fn arithmetic_of_literals_should_be_known_and_fold() {
         let mut g = Gen::new(&[1, 5, 3, 2, 9, 4]);
-        let info = g.rule(Rule::Arithmetic, &Ty::I64, MAX_SIZE, false);
+        let info = g.rule(Rule::Arithmetic, &Ty::Int(IntType::I64), MAX_SIZE, false);
         assert_eq!(g.w.out.program, "(15 / 1)");
         assert_eq!((info.value, info.pure, info.folds), (Some(15), true, true));
     }
@@ -3454,7 +3713,7 @@ mod tests {
         // With no expected type, `u8(n)` is a `u8` by its own type; with one, a bare literal is.
         for (synth, text) in [(false, "(15 / 1)"), (true, "(u8(15) / 1)")] {
             let mut g = Gen::new(&[1, 5, 3, 0]);
-            let info = g.rule(Rule::Arithmetic, &Ty::U8, MAX_SIZE, synth);
+            let info = g.rule(Rule::Arithmetic, &Ty::Int(IntType::U8), MAX_SIZE, synth);
             assert_eq!(g.w.out.program, text);
             if !synth {
                 assert_eq!(info.value, Some(15));
@@ -3463,9 +3722,9 @@ mod tests {
     }
 
     #[test]
-    fn a_negated_literal_is_known_and_folds() {
+    fn a_negated_literal_should_be_known_and_fold() {
         let mut g = Gen::new(&[]);
-        let info = g.rule(Rule::Negate, &Ty::I64, MAX_SIZE, false);
+        let info = g.rule(Rule::Negate, &Ty::Int(IntType::I64), MAX_SIZE, false);
         assert_eq!(g.w.out.program, "(-(0))");
         assert_eq!((info.value, info.pure, info.folds), (Some(0), true, true));
     }
@@ -3481,12 +3740,12 @@ mod tests {
     }
 
     #[test]
-    fn a_wrapped_literal_does_not_fold() {
+    fn a_wrapped_literal_should_not_fold() {
         // `0` where an `i64?` is expected: a constant of an optional type does not fold.
         let mut g = Gen::new(&[]);
         let info = g.rule(
             Rule::Wrap,
-            &Ty::Optional(Box::new(Ty::I64)),
+            &Ty::Optional(Box::new(Ty::Int(IntType::I64))),
             MAX_SIZE,
             false,
         );
@@ -3497,7 +3756,7 @@ mod tests {
     #[test]
     fn a_wrap_should_be_written_with_or_without_some() {
         // The first byte picks the spelling.
-        let ty = Ty::Optional(Box::new(Ty::I64));
+        let ty = Ty::Optional(Box::new(Ty::Int(IntType::I64)));
         for (byte, text) in [(0, "0"), (1, "Some(0)"), (2, "Option.Some(0)")] {
             let bytes = [byte];
             let mut g = Gen::new(&bytes);
@@ -3511,7 +3770,7 @@ mod tests {
         for (byte, text) in [(0, "None"), (1, "Option.None"), (2, "Option<i64>.None")] {
             let bytes = [byte];
             let mut g = Gen::new(&bytes);
-            g.none(&Ty::I64);
+            g.none(&Ty::Int(IntType::I64));
             assert_eq!(g.w.out.program, text);
         }
     }
@@ -3520,7 +3779,7 @@ mod tests {
     fn a_type_should_be_spelled_with_a_question_mark_or_with_option() {
         // The first byte picks the spelling of the inner optional, the second the outer's.
         let ty = Ty::Array(Box::new(Ty::Optional(Box::new(Ty::Optional(Box::new(
-            Ty::I64,
+            Ty::Int(IntType::I64),
         ))))));
         for (bytes, text) in [
             ([0, 0], "[i64??]"),
@@ -3537,8 +3796,8 @@ mod tests {
     fn a_wrapped_optional_of_an_optional_should_be_a_name_of_its_payload() {
         // The generator builds no `i64?` from nothing, so an `i64??` wraps only a name.
         let (payload, nested) = (
-            Ty::Optional(Box::new(Ty::I64)),
-            Ty::Optional(Box::new(Ty::Optional(Box::new(Ty::I64)))),
+            Ty::Optional(Box::new(Ty::Int(IntType::I64))),
+            Ty::Optional(Box::new(Ty::Optional(Box::new(Ty::Int(IntType::I64))))),
         );
         let mut g = Gen::new(&[]);
         let wraps = |g: &mut Gen<'_>| {
@@ -3559,12 +3818,12 @@ mod tests {
     fn a_panicking_branch_should_take_each_form_but_index_no_optional_of_an_optional() {
         // A first byte of 63 makes the branch panic; the second picks the form, and the third
         // picks a `loop` around a `panic` when it is odd.
-        let nested = Ty::Optional(Box::new(Ty::Optional(Box::new(Ty::I64))));
+        let nested = Ty::Optional(Box::new(Ty::Optional(Box::new(Ty::Int(IntType::I64)))));
         for (ty, form, looped, text) in [
-            (&Ty::I64, 0, 0, "panic(\"\")"),
-            (&Ty::I64, 0, 1, "loop { panic(\"\") }"),
-            (&Ty::I64, 1, 0, "todo"),
-            (&Ty::I64, 2, 0, "([0][1])"),
+            (&Ty::Int(IntType::I64), 0, 0, "panic(\"\")"),
+            (&Ty::Int(IntType::I64), 0, 1, "loop { panic(\"\") }"),
+            (&Ty::Int(IntType::I64), 1, 0, "todo"),
+            (&Ty::Int(IntType::I64), 2, 0, "([0][1])"),
             (&nested, 2, 0, "panic(\"\")"),
             (&nested, 2, 1, "loop { panic(\"\") }"),
         ] {
@@ -3580,21 +3839,21 @@ mod tests {
 
     #[test]
     fn a_safe_member_should_take_a_layer_off_one_layer_only() {
-        let payload = Ty::Optional(Box::new(Ty::I64));
+        let payload = Ty::Optional(Box::new(Ty::Int(IntType::I64)));
         let nested = Ty::Optional(Box::new(payload.clone()));
-        assert_eq!(super::safe_member(&payload), &Ty::I64);
+        assert_eq!(super::safe_member(&payload), &Ty::Int(IntType::I64));
         assert_eq!(super::safe_member(&nested), &nested);
     }
 
     #[test]
-    fn an_if_typed_by_its_first_arm_is_not_swapped() {
+    fn an_if_typed_by_its_first_arm_should_not_swap() {
         // With no expected type, `(if false { (u8(0) ?? 0) } else { 0 })` is a `u8` by its first
         // arm; swapped, the bare `0` would make it an `i64`. Where the arms' type is not
         // inferred, or an expected type gives it, the arms swap.
         for (ty, synth, swaps) in [
-            (Ty::U8, true, false),
-            (Ty::I64, true, true),
-            (Ty::U8, false, true),
+            (Ty::Int(IntType::U8), true, false),
+            (Ty::Int(IntType::I64), true, true),
+            (Ty::Int(IntType::U8), false, true),
         ] {
             let mut g = Gen::new(&[]);
             g.ru = Unstructured::new(&[7; 64]);
@@ -3654,7 +3913,7 @@ mod tests {
     #[test]
     fn a_loop_value_under_a_later_branch_of_an_untyped_if_should_give_typed_breaks() {
         // Seed 1224 once wrote `else if (!(true)) { ({ let mut v6 = 5 loop { ... break None ...`.
-        let ty = Ty::Optional(Box::new(Ty::I64));
+        let ty = Ty::Optional(Box::new(Ty::Int(IntType::I64)));
         let mut loops = 0;
         for n in std::iter::once(1224).chain(0..64) {
             // The first arm and the conditions do not count.
@@ -3694,11 +3953,11 @@ mod tests {
     }
 
     #[test]
-    fn a_panicking_step_of_literals_does_not_fold() {
+    fn a_panicking_step_of_literals_should_not_fold() {
         // Its parts fold, but a `const` lifted over it would not check (E0088), so the Const
         // rewrite must not take it.
         let mut g = Gen::new(&[1, 5, 3, 0, 0, 0]);
-        let info = g.rule(Rule::Arithmetic, &Ty::I64, MAX_SIZE, false);
+        let info = g.rule(Rule::Arithmetic, &Ty::Int(IntType::I64), MAX_SIZE, false);
         assert_eq!(g.w.out.program, "(15 / 0)");
         assert_eq!((info.value, info.pure, info.folds), (None, false, false));
     }
@@ -3751,7 +4010,7 @@ mod tests {
         ];
         for (bytes, none, pattern, bound) in rows {
             let mut g = Gen::new(bytes);
-            let (found, name) = g.let_pattern(&Ty::I64, none);
+            let (found, name) = g.let_pattern(&Ty::Int(IntType::I64), none);
             assert_eq!(
                 (found.as_str(), name.as_deref()),
                 (pattern, bound),
@@ -3767,12 +4026,22 @@ mod tests {
         // `MAX_PATTERN_DEPTH` layers, `_` stands for the rest.
         let opt = |ty: Ty| Ty::Optional(Box::new(ty));
         let rows = [
-            (opt(Ty::I64), 0, &[0][..], Some("None")),
-            (opt(Ty::I64), 0, &[1], Some("Some(-3)")),
-            (opt(Ty::I64), 0, &[2], Some("-3")),
-            (opt(opt(Ty::I64)), 0, &[2], Some("Some(None)")),
-            (opt(opt(opt(Ty::I64))), 0, &[1, 1], Some("Some(Some(_))")),
-            (opt(Ty::I64), super::MAX_PATTERN_DEPTH, &[1], None),
+            (opt(Ty::Int(IntType::I64)), 0, &[0][..], Some("None")),
+            (opt(Ty::Int(IntType::I64)), 0, &[1], Some("Some(-3)")),
+            (opt(Ty::Int(IntType::I64)), 0, &[2], Some("-3")),
+            (opt(opt(Ty::Int(IntType::I64))), 0, &[2], Some("Some(None)")),
+            (
+                opt(opt(opt(Ty::Int(IntType::I64)))),
+                0,
+                &[1, 1],
+                Some("Some(Some(_))"),
+            ),
+            (
+                opt(Ty::Int(IntType::I64)),
+                super::MAX_PATTERN_DEPTH,
+                &[1],
+                None,
+            ),
         ];
         for (ty, depth, bytes, expected) in rows {
             let mut g = Gen::new(bytes);
@@ -3800,7 +4069,7 @@ mod tests {
                     .vars
                     .push(Var::new("w".to_string(), nested.clone(), false, 0, 0, 0));
             }
-            g.match_expr(&Ty::I64, MAX_SIZE, false);
+            g.match_expr(&Ty::Int(IntType::I64), MAX_SIZE, false);
             let program = &g.w.out.program;
             assert!(program.starts_with(start), "{bytes:?}: {program}");
         }
@@ -3845,10 +4114,10 @@ mod tests {
             });
             let open = OpenLocal {
                 name: "v0".to_string(),
-                ty: Ty::I64,
+                ty: Ty::Int(IntType::I64),
                 info: super::Info::leaf(0),
             };
-            g.match_expr_open(&Ty::I64, MAX_SIZE, true, open);
+            g.match_expr_open(&Ty::Int(IntType::I64), MAX_SIZE, true, open);
             let expr_text = std::mem::take(&mut g.w.out.program);
             g.optional_units();
             let helpers = g.w.out.program;

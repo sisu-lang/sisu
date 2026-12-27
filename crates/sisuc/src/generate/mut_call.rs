@@ -16,6 +16,7 @@ use super::Gen;
 use super::expr::Info;
 use super::scope::{Adds, Ty};
 use super::stmt::{MUT_FUEL, StructPath};
+use crate::number::IntType;
 
 /// What a place is, besides its local.
 #[derive(Clone, PartialEq, Eq)]
@@ -558,7 +559,8 @@ impl Gen<'_> {
     /// `i64` two structs deep. It comes if the program has such a struct and no local has the
     /// array yet. So the call may name an element of it, as in `mut a.b.g[i]`.
     fn deep_element_local(&mut self, callee: usize) {
-        let takes_int = (self.mut_wants(callee).iter()).any(|want| want.ty == Ty::I64);
+        let takes_int =
+            (self.mut_wants(callee).iter()).any(|want| want.ty == Ty::Int(IntType::I64));
         let held = (self.mut_places().iter())
             .any(|p| matches!(&p.kind, Kind::PathElement(path) if path.steps.len() >= 2));
         if !takes_int || held {
@@ -569,7 +571,7 @@ impl Gen<'_> {
             g.field_paths(0, false, &mut vec![(id, 0)], &mut paths);
             paths.iter().any(|path| {
                 path.steps.len() >= 2
-                    && matches!(&path.field(&g.scope).ty, Ty::Array(e) if *e.as_ref() == Ty::I64)
+                    && matches!(&path.field(&g.scope).ty, Ty::Array(e) if *e.as_ref() == Ty::Int(IntType::I64))
             })
         };
         let found = (0..self.scope.structs.len())
@@ -703,6 +705,7 @@ mod tests {
     use crate::generate::coverage::{search_seeds, seed};
     use crate::generate::scope::{Class, Field, Func, Var};
     use crate::generate::stmt::{MAX_BLOCKS, MutUse};
+    use crate::number::IntType;
     use arbitrary::Unstructured;
 
     fn place(root: usize, ty: Ty, size: u64) -> Place {
@@ -732,10 +735,19 @@ mod tests {
     /// THEN none can, because two arguments of a call may not overlap (E0171)
     #[test]
     fn placeable_should_refuse_two_places_of_one_local() {
-        let wants = [want(Ty::I64, 0), want(Ty::I64, 0)];
-        let one = [place(0, Ty::I64, 0), place(0, Ty::I64, 0)];
+        let wants = [
+            want(Ty::Int(IntType::I64), 0),
+            want(Ty::Int(IntType::I64), 0),
+        ];
+        let one = [
+            place(0, Ty::Int(IntType::I64), 0),
+            place(0, Ty::Int(IntType::I64), 0),
+        ];
         assert!(!placeable(&wants, &one, &[]));
-        let two = [place(0, Ty::I64, 0), place(1, Ty::I64, 0)];
+        let two = [
+            place(0, Ty::Int(IntType::I64), 0),
+            place(1, Ty::Int(IntType::I64), 0),
+        ];
         assert!(placeable(&wants, &two, &[]));
     }
 
@@ -756,11 +768,11 @@ mod tests {
     /// the first local is used
     #[test]
     fn placeable_should_match_each_parameter_to_a_local_of_its_own() {
-        let wants = [want(Ty::I64, 0), want(Ty::String, 0)];
+        let wants = [want(Ty::Int(IntType::I64), 0), want(Ty::String, 0)];
         let places = [
-            place(0, Ty::I64, 0),
+            place(0, Ty::Int(IntType::I64), 0),
             place(0, Ty::String, 0),
-            place(1, Ty::I64, 0),
+            place(1, Ty::Int(IntType::I64), 0),
         ];
         assert!(placeable(&wants, &places, &[]));
         assert!(!placeable(&wants, &places, &[0]));
@@ -853,7 +865,7 @@ mod tests {
     /// AND the same holds for the growth of an array
     #[test]
     fn a_mut_call_should_take_what_its_parameter_adds_from_the_local() {
-        let array = Ty::Array(Box::new(Ty::I64));
+        let array = Ty::Array(Box::new(Ty::Int(IntType::I64)));
         let rows = [
             (
                 Ty::String,
@@ -893,9 +905,9 @@ mod tests {
         let (mut assigns, mut kept) = (0, 0);
         search_seeds(256, |n| {
             let data = seed(n);
-            let mut g = gen_with_local(&data, Ty::I64, (0, 0), Adds::default());
+            let mut g = gen_with_local(&data, Ty::Int(IntType::I64), (0, 0), Adds::default());
             g.scope.vars[0].name = "outer".to_string();
-            g.scope.funcs[0].params.push((Ty::I64, 0));
+            g.scope.funcs[0].params.push((Ty::Int(IntType::I64), 0));
             g.scope.funcs[0].muts.push(None);
             g.statement(|g| g.mut_call_of(Some(0)));
             let copied = g.w.out.rewritten.contains("let mut w");
@@ -922,9 +934,15 @@ mod tests {
     /// over the places. The sizes are 10 times the 2 places that show the search.
     #[test]
     fn placeable_should_read_the_places_linearly() {
-        let wants = [want(Ty::I64, 0), want(Ty::I64, 0), want(Ty::String, 0)];
+        let wants = [
+            want(Ty::Int(IntType::I64), 0),
+            want(Ty::Int(IntType::I64), 0),
+            want(Ty::String, 0),
+        ];
         let reads = |n: usize| {
-            let places: Vec<Place> = (0..n).map(|root| place(root, Ty::I64, 0)).collect();
+            let places: Vec<Place> = (0..n)
+                .map(|root| place(root, Ty::Int(IntType::I64), 0))
+                .collect();
             PLACE_STEPS.set(0);
             assert!(!placeable(&wants, &places, &[]));
             PLACE_STEPS.get()
@@ -938,9 +956,15 @@ mod tests {
     /// THEN its work grows in proportion to `n` too: it does not ask `placeable` about each place
     #[test]
     fn choose_places_should_read_the_places_linearly() {
-        let wants = [want(Ty::I64, 0), want(Ty::I64, 0), want(Ty::String, 0)];
+        let wants = [
+            want(Ty::Int(IntType::I64), 0),
+            want(Ty::Int(IntType::I64), 0),
+            want(Ty::String, 0),
+        ];
         let reads = |n: usize| {
-            let mut places: Vec<Place> = (0..n).map(|root| place(root, Ty::I64, 0)).collect();
+            let mut places: Vec<Place> = (0..n)
+                .map(|root| place(root, Ty::Int(IntType::I64), 0))
+                .collect();
             places.push(place(n, Ty::String, 0));
             let mut g = Gen::new(&[]);
             PLACE_STEPS.set(0);
@@ -955,14 +979,14 @@ mod tests {
     /// THEN it may into all but the array local, which no write may change
     #[test]
     fn exchangeable_should_refuse_only_an_array_local() {
-        let array = Ty::Array(Box::new(Ty::I64));
+        let array = Ty::Array(Box::new(Ty::Int(IntType::I64)));
         let of = |kind, ty| Place {
             kind,
             ..place(0, ty, 0)
         };
-        assert!(of(Kind::Local, Ty::I64).exchangeable());
+        assert!(of(Kind::Local, Ty::Int(IntType::I64)).exchangeable());
         assert!(!of(Kind::Local, array.clone()).exchangeable());
-        assert!(of(Kind::Element, Ty::I64).exchangeable());
+        assert!(of(Kind::Element, Ty::Int(IntType::I64)).exchangeable());
         assert!(of(Kind::Field(0, 0), Ty::String).exchangeable());
         // The kind decides, not the type: an element of an array of arrays, and an array field.
         assert!(of(Kind::Element, array.clone()).exchangeable());
@@ -977,31 +1001,37 @@ mod tests {
     /// THEN a parameter never takes the local that a later one needs
     #[test]
     fn choose_places_should_leave_each_later_parameter_a_place() {
-        let int = |root| place(root, Ty::I64, 0);
+        let int = |root| place(root, Ty::Int(IntType::I64), 0);
         let text = |root| place(root, Ty::String, 0);
         let rows = [
             // The `string` needs the local 0, so the first `i64` must take the local 1.
-            (vec![int(0), text(0), int(1)], vec![Ty::I64, Ty::String]),
+            (
+                vec![int(0), text(0), int(1)],
+                vec![Ty::Int(IntType::I64), Ty::String],
+            ),
             // The `string` needs the local 1, so the `i64` must take the local 0.
-            (vec![int(0), int(1), text(1)], vec![Ty::I64, Ty::String]),
+            (
+                vec![int(0), int(1), text(1)],
+                vec![Ty::Int(IntType::I64), Ty::String],
+            ),
             // The `string` needs the local 1, in the middle of three.
             (
                 vec![int(0), int(1), text(1), int(2)],
-                vec![Ty::I64, Ty::I64, Ty::String],
+                vec![Ty::Int(IntType::I64), Ty::Int(IntType::I64), Ty::String],
             ),
             // The same, with the `string` first.
             (
                 vec![int(0), int(1), text(1), int(2)],
-                vec![Ty::String, Ty::I64, Ty::I64],
+                vec![Ty::String, Ty::Int(IntType::I64), Ty::Int(IntType::I64)],
             ),
             // Three locals that serve three parameters, and the `string` at the last.
             (
                 vec![int(0), int(1), int(2), text(2)],
-                vec![Ty::I64, Ty::I64, Ty::String],
+                vec![Ty::Int(IntType::I64), Ty::Int(IntType::I64), Ty::String],
             ),
             (
                 vec![text(0), int(0), int(1), int(2)],
-                vec![Ty::I64, Ty::I64, Ty::String],
+                vec![Ty::Int(IntType::I64), Ty::Int(IntType::I64), Ty::String],
             ),
         ];
         for (row, (places, types)) in rows.into_iter().enumerate() {
@@ -1057,14 +1087,25 @@ mod tests {
             len: 2,
             ..Adds::default()
         };
-        let mut g = gen_with_local(&[], Ty::Array(Box::new(Ty::I64)), (0, 0), adds);
+        let mut g = gen_with_local(
+            &[],
+            Ty::Array(Box::new(Ty::Int(IntType::I64))),
+            (0, 0),
+            adds,
+        );
         g.scope.vars[0].elem = 7;
         let places = g.mut_places();
         assert_eq!(places.len(), 2);
-        assert!(places[0].kind == Kind::Local && places[0].ty == Ty::Array(Box::new(Ty::I64)));
+        assert!(
+            places[0].kind == Kind::Local
+                && places[0].ty == Ty::Array(Box::new(Ty::Int(IntType::I64)))
+        );
         let element = &places[1];
         assert!(element.kind == Kind::Element);
-        assert_eq!((&element.ty, element.size, element.root), (&Ty::I64, 7, 0));
+        assert_eq!(
+            (&element.ty, element.size, element.root),
+            (&Ty::Int(IntType::I64), 7, 0)
+        );
     }
 
     /// GIVEN a local `i64` and a function whose `mut` parameter takes an `i64`
@@ -1072,7 +1113,7 @@ mod tests {
     /// THEN the function is one, and none is when the place is a `string`
     #[test]
     fn mut_callees_should_list_the_functions_that_have_a_place_for_each_parameter() {
-        let g = gen_with_local(&[], Ty::I64, (0, 0), Adds::default());
+        let g = gen_with_local(&[], Ty::Int(IntType::I64), (0, 0), Adds::default());
         assert_eq!(g.mut_callees(&g.mut_places()), [0]);
         let strings = [place(0, Ty::String, 0)];
         assert_eq!(g.mut_callees(&strings), Vec::<usize>::new());
@@ -1090,7 +1131,12 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for n in 0..64 {
             let data = seed(n);
-            let mut g = gen_with_local(&data, Ty::Array(Box::new(Ty::I64)), (0, 0), adds);
+            let mut g = gen_with_local(
+                &data,
+                Ty::Array(Box::new(Ty::Int(IntType::I64))),
+                (0, 0),
+                adds,
+            );
             let element = g.mut_places().remove(1);
             g.write_place(&element, &mut Vec::new());
             seen.insert(g.w.out.program);
@@ -1115,7 +1161,7 @@ mod tests {
                 },
             ),
             (
-                Ty::Array(Box::new(Ty::I64)),
+                Ty::Array(Box::new(Ty::Int(IntType::I64))),
                 (0, 64),
                 Adds {
                     grow: 32,
@@ -1143,13 +1189,13 @@ mod tests {
         let (mut called, mut skipped, mut skipped_any) = (0, 0, false);
         search_seeds(64, |n| {
             let data = seed(n);
-            let mut g = gen_with_local(&data, Ty::I64, (0, 0), Adds::default());
+            let mut g = gen_with_local(&data, Ty::Int(IntType::I64), (0, 0), Adds::default());
             g.mu = Unstructured::new(&data);
             g.scope.funcs.push(Func {
                 name: "f2".to_string(),
                 owner: None,
                 mut_self: None,
-                params: vec![(Ty::I64, 0)],
+                params: vec![(Ty::Int(IntType::I64), 0)],
                 muts: vec![None],
                 ret: Ty::Unit,
                 ret_size: 0,
@@ -1183,7 +1229,12 @@ mod tests {
         };
         for n in 0..64 {
             let data = seed(n);
-            let mut g = gen_with_local(&data, Ty::Array(Box::new(Ty::I64)), (0, 64), adds);
+            let mut g = gen_with_local(
+                &data,
+                Ty::Array(Box::new(Ty::Int(IntType::I64))),
+                (0, 64),
+                adds,
+            );
             g.mut_call();
             let program = &g.w.out.program;
             // The depth is a draw: `f1(<depth>, mut v1)`.
@@ -1204,7 +1255,7 @@ mod tests {
         let (mut written, total, mut written_any) = (0_u64, 192, false);
         search_seeds(total, |n| {
             let data = seed(n);
-            let mut g = gen_with_local(&[], Ty::I64, (0, 0), Adds::default());
+            let mut g = gen_with_local(&[], Ty::Int(IntType::I64), (0, 0), Adds::default());
             g.mu = Unstructured::new(&data);
             g.mut_statement();
             let is_written = !g.w.out.program.is_empty();
@@ -1238,7 +1289,7 @@ mod tests {
         let (mut calls, mut prints) = (0_u64, 0_u64);
         search_seeds(2048, |n| {
             let data = seed(n);
-            let mut g = gen_with_local(&data, Ty::I64, (0, 0), Adds::default());
+            let mut g = gen_with_local(&data, Ty::Int(IntType::I64), (0, 0), Adds::default());
             g.ctx.mut_fn = true;
             g.blocks = MAX_BLOCKS;
             (0..MAX_LOOPS).for_each(|_| g.cost.enter_loop(1));
@@ -1256,16 +1307,16 @@ mod tests {
     /// `gen_with_local` of an `i64` local `v1`, with `f1`, which has a `mut` parameter and a plain
     /// `i64` parameter, and `f2`, which has a `mut` parameter and an `i64` result.
     fn gen_with_nested_callees(data: &[u8]) -> Gen<'_> {
-        let mut g = gen_with_local(data, Ty::I64, (0, 0), Adds::default());
-        g.scope.funcs[0].params.push((Ty::I64, 0));
+        let mut g = gen_with_local(data, Ty::Int(IntType::I64), (0, 0), Adds::default());
+        g.scope.funcs[0].params.push((Ty::Int(IntType::I64), 0));
         g.scope.funcs[0].muts.push(None);
         g.scope.funcs.push(Func {
             name: "f2".to_string(),
             owner: None,
             mut_self: None,
-            params: vec![(Ty::I64, 100)],
+            params: vec![(Ty::Int(IntType::I64), 100)],
             muts: vec![Some(Adds::default())],
-            ret: Ty::I64,
+            ret: Ty::Int(IntType::I64),
             ret_size: 0,
             cost: [1; DEPTHS],
             inline: false,
@@ -1307,8 +1358,8 @@ mod tests {
         let mut seen = false;
         search_seeds(256, |n| {
             let data = seed(n);
-            let mut g = gen_with_local(&data, Ty::I64, (0, 0), Adds::default());
-            g.scope.funcs[0].params.push((Ty::I64, 0));
+            let mut g = gen_with_local(&data, Ty::Int(IntType::I64), (0, 0), Adds::default());
+            g.scope.funcs[0].params.push((Ty::Int(IntType::I64), 0));
             g.scope.funcs[0].muts.push(None);
             g.ctx.mut_fn = true;
             g.statement(|g| g.mut_call_of(Some(0)));
@@ -1339,8 +1390,8 @@ mod tests {
         let mut g = Gen::new(data);
         g.scope.classes.push(class(
             vec![
-                field("g2", Ty::I64, true, 0),
-                field("g3", Ty::I64, false, 0),
+                field("g2", Ty::Int(IntType::I64), true, 0),
+                field("g3", Ty::Int(IntType::I64), false, 0),
             ],
             1,
         ));
@@ -1375,7 +1426,7 @@ mod tests {
         assert_eq!(nested.len(), 1);
         assert_eq!(
             (nested[0].root, &nested[0].ty, nested[0].bound),
-            (0, &Ty::I64, 0)
+            (0, &Ty::Int(IntType::I64), 0)
         );
         g.write_place(&nested[0], &mut Vec::new());
         assert_eq!(g.w.out.program, "v1.g1.g2");
@@ -1396,7 +1447,7 @@ mod tests {
                 name: "f1".to_string(),
                 owner: None,
                 mut_self: None,
-                params: vec![(Ty::I64, 100)],
+                params: vec![(Ty::Int(IntType::I64), 100)],
                 muts: vec![Some(Adds::default())],
                 ret: Ty::Unit,
                 ret_size: 0,
@@ -1427,9 +1478,14 @@ mod tests {
         search_seeds(256, |n| {
             let data = seed(n);
             let mut g = gen_with_nested_callees(&data);
-            g.scope
-                .vars
-                .push(Var::new("v2".to_string(), Ty::I64, true, 0, 0, 0));
+            g.scope.vars.push(Var::new(
+                "v2".to_string(),
+                Ty::Int(IntType::I64),
+                true,
+                0,
+                0,
+                0,
+            ));
             g.statement(|g| g.mut_call_of(Some(0)));
             let program = &g.w.out.program;
             if let Some((outer, inner)) = program.split_once(", f2(")

@@ -5,6 +5,7 @@ use crate::generate::scope::{RESULT, Ty};
 use crate::generate::{
     BUDGET, FUEL, Gen, MAX_NESTING, MAX_SIZE, MUT_BUDGET, STATEMENT_MOST, generate,
 };
+use crate::number::IntType;
 use crate::tir::Rank;
 
 /// No generic function.
@@ -90,17 +91,29 @@ fn declare(g: &mut Gen<'_>, generics: Vec<Generic>) {
 #[test]
 fn unify_should_bind_a_parameter_to_the_type_it_stands_for() {
     let pattern = GTy::Applied(0, vec![param(0), array(param(1))]);
-    let target = GTy::Applied(0, vec![plain(Ty::I64), array(plain(Ty::String))]);
+    let target = GTy::Applied(
+        0,
+        vec![plain(Ty::Int(IntType::I64)), array(plain(Ty::String))],
+    );
     let mut binds = vec![None, None];
     assert!(unify(&pattern, &target, &mut binds));
-    assert_eq!(binds, [Some(plain(Ty::I64)), Some(plain(Ty::String))]);
+    assert_eq!(
+        binds,
+        [Some(plain(Ty::Int(IntType::I64))), Some(plain(Ty::String))]
+    );
 }
 
 #[test]
 fn unify_should_refuse_a_parameter_bound_to_two_types() {
     let pattern = GTy::Applied(0, vec![param(0), param(0)]);
-    let same = GTy::Applied(0, vec![plain(Ty::I64), plain(Ty::I64)]);
-    let other = GTy::Applied(0, vec![plain(Ty::I64), plain(Ty::U8)]);
+    let same = GTy::Applied(
+        0,
+        vec![plain(Ty::Int(IntType::I64)), plain(Ty::Int(IntType::I64))],
+    );
+    let other = GTy::Applied(
+        0,
+        vec![plain(Ty::Int(IntType::I64)), plain(Ty::Int(IntType::U8))],
+    );
     assert!(unify(&pattern, &same, &mut [None]));
     assert!(!unify(&pattern, &other, &mut [None]));
 }
@@ -109,21 +122,25 @@ fn unify_should_refuse_a_parameter_bound_to_two_types() {
 fn unify_should_bind_an_optional_to_a_parameter() {
     // An optional is a type argument like any other type.
     let mut binds = [None];
-    assert!(unify(&param(0), &optional(plain(Ty::I64)), &mut binds));
-    assert_eq!(binds, [Some(optional(plain(Ty::I64)))]);
+    assert!(unify(
+        &param(0),
+        &optional(plain(Ty::Int(IntType::I64))),
+        &mut binds
+    ));
+    assert_eq!(binds, [Some(optional(plain(Ty::Int(IntType::I64))))]);
     // `T?` against `i64?` takes the one layer off: `T` is `i64`.
     let mut binds = [None];
     assert!(unify(
         &optional(param(0)),
-        &optional(plain(Ty::I64)),
+        &optional(plain(Ty::Int(IntType::I64))),
         &mut binds
     ));
-    assert_eq!(binds, [Some(plain(Ty::I64))]);
+    assert_eq!(binds, [Some(plain(Ty::Int(IntType::I64)))]);
 }
 
 #[test]
 fn unify_should_refuse_another_generic_or_another_shape() {
-    let target = GTy::Applied(0, vec![plain(Ty::I64)]);
+    let target = GTy::Applied(0, vec![plain(Ty::Int(IntType::I64))]);
     let mut binds = [None];
     assert!(!unify(
         &GTy::Applied(1, vec![param(0)]),
@@ -131,8 +148,12 @@ fn unify_should_refuse_another_generic_or_another_shape() {
         &mut binds
     ));
     assert!(!unify(&array(param(0)), &target, &mut binds));
-    assert!(!unify(&plain(Ty::I64), &target, &mut binds));
-    assert!(!unify(&plain(Ty::I64), &plain(Ty::U8), &mut binds));
+    assert!(!unify(&plain(Ty::Int(IntType::I64)), &target, &mut binds));
+    assert!(!unify(
+        &plain(Ty::Int(IntType::I64)),
+        &plain(Ty::Int(IntType::U8)),
+        &mut binds
+    ));
     assert_eq!(binds, [None]);
 }
 
@@ -140,9 +161,9 @@ fn unify_should_refuse_another_generic_or_another_shape() {
 fn lift_should_give_an_instance_its_generic_and_arguments() {
     let mut g = Gen::new(&[]);
     g.scope.generics.push(pair_class());
-    let ty = g.instance(0, &[Ty::I64, Ty::String]);
+    let ty = g.instance(0, &[Ty::Int(IntType::I64), Ty::String]);
     let lifted = GTy::lift(&Ty::Array(Box::new(Ty::Optional(Box::new(ty)))));
-    let applied = GTy::Applied(0, vec![plain(Ty::I64), plain(Ty::String)]);
+    let applied = GTy::Applied(0, vec![plain(Ty::Int(IntType::I64)), plain(Ty::String)]);
     assert_eq!(lifted, array(optional(applied)));
     assert_eq!(GTy::lift(&Ty::class(0, 9)), plain(Ty::class(0, 9)));
 }
@@ -150,10 +171,16 @@ fn lift_should_give_an_instance_its_generic_and_arguments() {
 #[test]
 fn subst_should_put_the_arguments_in_every_position() {
     let ty = GTy::Applied(1, vec![param(1), array(param(0))]);
-    let args = [plain(Ty::I64), plain(Ty::Bool)];
-    let want = GTy::Applied(1, vec![plain(Ty::Bool), array(plain(Ty::I64))]);
+    let args = [plain(Ty::Int(IntType::I64)), plain(Ty::Bool)];
+    let want = GTy::Applied(
+        1,
+        vec![plain(Ty::Bool), array(plain(Ty::Int(IntType::I64)))],
+    );
     assert_eq!(optional(ty).subst(&args), optional(want));
-    assert_eq!(plain(Ty::U8).subst(&args), plain(Ty::U8));
+    assert_eq!(
+        plain(Ty::Int(IntType::U8)).subst(&args),
+        plain(Ty::Int(IntType::U8))
+    );
 }
 
 #[test]
@@ -161,7 +188,10 @@ fn name_all_should_find_a_parameter_in_every_position() {
     let nested = GTy::Applied(0, vec![array(param(1))]);
     assert!(GTy::name_all([&param(0), &nested], 2));
     assert!(GTy::name_all([&optional(param(0))], 1));
-    assert!(!GTy::name_all([&param(0), &plain(Ty::I64)], 2));
+    assert!(!GTy::name_all(
+        [&param(0), &plain(Ty::Int(IntType::I64))],
+        2
+    ));
     assert!(!GTy::name_all([&array(param(1))], 2));
 }
 
@@ -169,7 +199,7 @@ fn name_all_should_find_a_parameter_in_every_position() {
 fn an_instance_should_put_its_arguments_into_its_fields() {
     let mut g = Gen::new(&[]);
     declare(&mut g, vec![pair_class()]);
-    let ty = g.instance(0, &[Ty::I64, Ty::String]);
+    let ty = g.instance(0, &[Ty::Int(IntType::I64), Ty::String]);
     assert_eq!(ty.to_string(), "G0<i64, string>");
     let class = &g.scope.classes[0];
     let types: Vec<String> = class.fields.iter().map(|f| f.ty.to_string()).collect();
@@ -182,9 +212,9 @@ fn an_instance_should_put_its_arguments_into_its_fields() {
     assert_eq!(mutable, [false, true, false]);
     assert_eq!(ty, g.scope.class_ty(0));
     // The same arguments name the same class; others, another.
-    assert_eq!(g.instance(0, &[Ty::I64, Ty::String]), ty);
+    assert_eq!(g.instance(0, &[Ty::Int(IntType::I64), Ty::String]), ty);
     assert_eq!(g.scope.classes.len(), 1);
-    assert_ne!(g.instance(0, &[Ty::U8, Ty::String]), ty);
+    assert_ne!(g.instance(0, &[Ty::Int(IntType::U8), Ty::String]), ty);
     assert_eq!(g.scope.classes.len(), 2);
 }
 
@@ -225,7 +255,7 @@ fn an_enum_instance_should_know_whether_it_may_hold_a_class() {
         inferable: false,
     });
     drop(g.instance(0, &[Ty::class(0, 1)]));
-    drop(g.instance(0, &[Ty::I64]));
+    drop(g.instance(0, &[Ty::Int(IntType::I64)]));
     assert!(g.scope.enums[0].has_class);
     assert!(!g.scope.enums[1].has_class);
 }
@@ -235,7 +265,7 @@ fn the_instances_of_an_open_pair_should_name_each_other() {
     let mut g = Gen::new(&[]);
     declare(&mut g, vec![wrapper()]);
     g.open_pair(&[0]);
-    let m = g.instance(1, &[Ty::I64]);
+    let m = g.instance(1, &[Ty::Int(IntType::I64)]);
     // `M<i64>` holds `G0<G2<i64>>`, which holds `N<i64>`, which holds `M<i64>` again.
     let names: Vec<String> = g
         .scope
@@ -266,7 +296,7 @@ fn the_instances_of_an_open_pair_should_name_each_other() {
 fn a_variant_should_be_inferable_when_its_fields_name_every_parameter() {
     let mut g = Gen::new(&[]);
     declare(&mut g, vec![wrapper()]);
-    drop(g.instance(0, &[Ty::I64]));
+    drop(g.instance(0, &[Ty::Int(IntType::I64)]));
     let variants = &g.scope.enums[0].variants;
     assert!(!variants[0].inferable, "`V1` has no field");
     assert!(variants[1].inferable);
@@ -280,8 +310,8 @@ fn a_class_should_be_inferable_when_its_fields_name_every_parameter() {
         params: 2,
         body: Body::Class(vec![field("g1", param(0), false)]),
     });
-    let first = g.instance(0, &[Ty::I64, Ty::I64]);
-    let second = g.instance(1, &[Ty::I64, Ty::I64]);
+    let first = g.instance(0, &[Ty::Int(IntType::I64), Ty::Int(IntType::I64)]);
+    let second = g.instance(1, &[Ty::Int(IntType::I64), Ty::Int(IntType::I64)]);
     assert!(g.scope.classes[0].inferable);
     assert!(!g.scope.classes[1].inferable, "`U` is named nowhere");
     assert_eq!((first, second), (g.scope.class_ty(0), g.scope.class_ty(1)));
@@ -334,7 +364,7 @@ fn a_body_that_fails_should_leave_the_arguments_unused() {
 #[test]
 fn a_body_should_write_a_scalar_that_is_of_its_own_type() {
     let mut g = Gen::new(&[3, 0, 5]);
-    let text = g.scalar(&plain(Ty::U8)).unwrap().text;
+    let text = g.scalar(&plain(Ty::Int(IntType::U8))).unwrap().text;
     assert!(text.starts_with("u8(") && text.ends_with(')'), "{text}");
     assert!(g.scalar(&plain(Ty::class(0, 1))).is_none());
     assert!(g.scalar(&param(0)).is_none());
@@ -417,7 +447,10 @@ fn a_parameter_or_a_scalar_should_not_be_built() {
     let mut g = Gen::new(&[]);
     let mut env = vec![("a".to_string(), param(0), false)];
     assert!(g.build(&param(0), &mut env, 0).is_none());
-    assert!(g.build(&plain(Ty::I64), &mut env, 0).is_none());
+    assert!(
+        g.build(&plain(Ty::Int(IntType::I64)), &mut env, 0)
+            .is_none()
+    );
     assert!(!env[0].2);
 }
 
@@ -434,25 +467,25 @@ fn a_type_with_a_parameter_should_name_no_closed_type() {
         assert!(!g.small(&ty), "{ty}");
     }
     assert_eq!(
-        g.closed(&array(plain(Ty::U8))),
-        Some(Ty::Array(Box::new(Ty::U8)))
+        g.closed(&array(plain(Ty::Int(IntType::U8)))),
+        Some(Ty::Array(Box::new(Ty::Int(IntType::U8))))
     );
     let optional_string = optional(plain(Ty::String));
     assert_eq!(
         g.closed(&optional_string),
         Some(Ty::Optional(Box::new(Ty::String)))
     );
-    assert!(g.small(&plain(Ty::I64)));
+    assert!(g.small(&plain(Ty::Int(IntType::I64))));
 }
 
 #[test]
 fn a_type_argument_should_not_be_small_when_its_instance_does_not_exist() {
     let mut g = Gen::new(&[]);
     g.scope.generics.push(wrapper());
-    let applied = GTy::Applied(0, vec![plain(Ty::I64)]);
+    let applied = GTy::Applied(0, vec![plain(Ty::Int(IntType::I64))]);
     assert_eq!(g.closed(&applied), None);
     assert!(!g.small(&applied));
-    let ty = g.instance(0, &[Ty::I64]);
+    let ty = g.instance(0, &[Ty::Int(IntType::I64)]);
     assert_eq!(g.closed(&applied), Some(ty));
     assert!(g.small(&applied));
 }
@@ -462,13 +495,13 @@ fn a_call_in_main_should_need_the_budget_for_its_cost() {
     let mut g = Gen::new(&[]);
     g.scope.gfuncs.push(identity(4));
     g.budget = 3;
-    assert_eq!(g.gcallees(&Ty::I64, 0), NONE);
+    assert_eq!(g.gcallees(&Ty::Int(IntType::I64), 0), NONE);
     g.budget = 4;
-    assert_eq!(g.gcallees(&Ty::I64, 0), [0]);
+    assert_eq!(g.gcallees(&Ty::Int(IntType::I64), 0), [0]);
     // In a function the cost goes into the function's own.
     g.budget = 0;
     g.scope.func = Some(0);
-    assert_eq!(g.gcallees(&Ty::I64, 0), [0]);
+    assert_eq!(g.gcallees(&Ty::Int(IntType::I64), 0), [0]);
 }
 
 #[test]
@@ -490,12 +523,12 @@ fn a_call_should_need_room_for_the_size_it_adds_to_a_sized_result() {
         cost: 1,
         extra: 10,
     });
-    let ty = Ty::Array(Box::new(Ty::I64));
+    let ty = Ty::Array(Box::new(Ty::Int(IntType::I64)));
     assert_eq!(g.gcallees(&ty, 10 + super::GARG - 1), NONE);
     assert_eq!(g.gcallees(&ty, 10 + super::GARG), [0]);
     // A result without a size needs no room.
     g.scope.gfuncs[0].ret = param(0);
-    assert_eq!(g.gcallees(&Ty::I64, 0), [0]);
+    assert_eq!(g.gcallees(&Ty::Int(IntType::I64), 0), [0]);
     assert_eq!(g.gcallees(&Ty::Unit, 100), NONE);
 }
 
@@ -525,13 +558,13 @@ fn a_call_should_leave_the_type_arguments_to_the_arguments_that_name_them() {
     // Byte 0 chooses to infer, and the argument is then of its own type.
     let mut g = Gen::new(&[]);
     g.scope.gfuncs.push(identity(1));
-    g.gcall(&Ty::U8, MAX_SIZE);
+    g.gcall(&Ty::Int(IntType::U8), MAX_SIZE);
     assert!(g.w.out.program.starts_with("h1("), "{}", g.w.out.program);
     assert!(g.w.out.program.contains("u8("), "{}", g.w.out.program);
     // Another byte writes them out, and the argument takes its type from them.
     let mut g = Gen::new(&[1]);
     g.scope.gfuncs.push(identity(1));
-    g.gcall(&Ty::U8, MAX_SIZE);
+    g.gcall(&Ty::Int(IntType::U8), MAX_SIZE);
     assert!(
         g.w.out.program.starts_with("h1<u8>("),
         "{}",
@@ -544,7 +577,7 @@ fn a_call_in_a_loop_should_cost_the_cost_of_the_callee_each_run() {
     let mut g = Gen::new(&[]);
     g.scope.gfuncs.push(identity(7));
     g.cost.enter_loop(3);
-    g.gcall(&Ty::I64, MAX_SIZE);
+    g.gcall(&Ty::Int(IntType::I64), MAX_SIZE);
     // Three runs of a call that costs 7, and a literal argument.
     assert_eq!(g.cost.statements, 21);
 }
@@ -553,7 +586,7 @@ fn a_call_in_a_loop_should_cost_the_cost_of_the_callee_each_run() {
 fn a_class_result_should_count_the_size_of_its_class() {
     let mut g = Gen::new(&[]);
     g.scope.generics.push(pair_class());
-    let ty = g.instance(0, &[Ty::I64, Ty::I64]);
+    let ty = g.instance(0, &[Ty::Int(IntType::I64), Ty::Int(IntType::I64)]);
     g.scope.gfuncs.push(GFunc {
         name: "h1".to_string(),
         params: 2,
@@ -571,7 +604,7 @@ fn a_class_should_be_built_with_its_type_arguments_unless_they_can_be_left_out()
     for (bytes, start) in [(&[0u8][..], "G0("), (&[1][..], "G0<i64, string>(")] {
         let mut g = Gen::new(bytes);
         g.scope.generics.push(pair_class());
-        let ty = g.instance(0, &[Ty::I64, Ty::String]);
+        let ty = g.instance(0, &[Ty::Int(IntType::I64), Ty::String]);
         g.object(&ty);
         assert!(g.w.out.program.starts_with(start), "{}", g.w.out.program);
     }
@@ -581,20 +614,20 @@ fn a_class_should_be_built_with_its_type_arguments_unless_they_can_be_left_out()
 fn a_variant_should_leave_out_its_type_arguments_only_with_fields_that_name_them() {
     let mut g = Gen::new(&[]);
     declare(&mut g, vec![wrapper()]);
-    let ty = g.instance(0, &[Ty::I64]);
+    let ty = g.instance(0, &[Ty::Int(IntType::I64)]);
     g.w.out.program.clear();
     // `V1` has no field, so its type arguments stay.
     g.variant(&ty, 1, None);
     assert_eq!(g.w.out.program, "G0<i64>.V1");
     let mut g = Gen::new(&[]);
     declare(&mut g, vec![wrapper()]);
-    let ty = g.instance(0, &[Ty::I64]);
+    let ty = g.instance(0, &[Ty::Int(IntType::I64)]);
     g.w.out.program.clear();
     g.variant(&ty, 3, Some(0));
     assert!(g.w.out.program.starts_with("G0.V2("), "{}", g.w.out.program);
     let mut g = Gen::new(&[1]);
     declare(&mut g, vec![wrapper()]);
-    let ty = g.instance(0, &[Ty::I64]);
+    let ty = g.instance(0, &[Ty::Int(IntType::I64)]);
     g.w.out.program.clear();
     g.variant(&ty, 3, Some(0));
     assert!(
@@ -610,7 +643,7 @@ fn a_variant_should_leave_out_its_type_arguments_only_with_fields_that_name_them
 fn a_result_should_be_written_by_the_prelude_names() {
     let write = |bytes: &[u8], bare: bool, max: u64, except: Option<usize>| {
         let mut g = Gen::new(bytes);
-        let ty = g.instance(RESULT, &[Ty::I64, Ty::String]);
+        let ty = g.instance(RESULT, &[Ty::Int(IntType::I64), Ty::String]);
         assert_eq!(ty.to_string(), "Result<i64, string>");
         g.ctx.bare = bare;
         g.variant(&ty, max, except);
@@ -634,7 +667,7 @@ fn a_class_should_leave_out_type_arguments_only_if_each_field_fits_its_own_type(
             params: 1,
             body: Body::Class(vec![field("g1", array(param(0)), false)]),
         });
-        let ty = g.instance(0, &[Ty::I64]);
+        let ty = g.instance(0, &[Ty::Int(IntType::I64)]);
         g.scope.classes[0].fields[0].cap = cap;
         g.object(&ty);
         assert!(g.w.out.program.starts_with(start), "{}", g.w.out.program);
@@ -657,7 +690,7 @@ fn a_variant_should_leave_out_type_arguments_only_if_its_fields_fit_their_own_ty
                 ]),
             }],
         );
-        let ty = g.instance(0, &[Ty::I64]);
+        let ty = g.instance(0, &[Ty::Int(IntType::I64)]);
         g.w.out.program.clear();
         g.variant(&ty, max, Some(0));
         assert!(g.w.out.program.starts_with(start), "{}", g.w.out.program);
@@ -666,10 +699,13 @@ fn a_variant_should_leave_out_type_arguments_only_if_its_fields_fit_their_own_ty
 
 #[test]
 fn a_generic_type_should_be_written_as_the_program_writes_it() {
-    let ty = GTy::Applied(1, vec![array(param(0)), plain(Ty::I64)]);
+    let ty = GTy::Applied(1, vec![array(param(0)), plain(Ty::Int(IntType::I64))]);
     assert_eq!(optional(ty).to_string(), "G1<[T], i64>?");
     assert_eq!(array(param(1)).to_string(), "[U]");
-    assert_eq!(super::angled(&[Ty::I64, Ty::Bool]), "<i64, bool>");
+    assert_eq!(
+        super::angled(&[Ty::Int(IntType::I64), Ty::Bool]),
+        "<i64, bool>"
+    );
 }
 
 #[test]
@@ -696,9 +732,12 @@ fn a_type_parameter_list_should_be_written_on_one_line_or_over_lines() {
 
 #[test]
 fn unify_should_refuse_applied_types_of_other_arguments_or_other_counts() {
-    let one = GTy::Applied(0, vec![plain(Ty::I64)]);
-    let two = GTy::Applied(0, vec![plain(Ty::I64), plain(Ty::I64)]);
-    let other = GTy::Applied(0, vec![plain(Ty::U8)]);
+    let one = GTy::Applied(0, vec![plain(Ty::Int(IntType::I64))]);
+    let two = GTy::Applied(
+        0,
+        vec![plain(Ty::Int(IntType::I64)), plain(Ty::Int(IntType::I64))],
+    );
+    let other = GTy::Applied(0, vec![plain(Ty::Int(IntType::U8))]);
     assert!(!unify(&one, &two, &mut []));
     assert!(!unify(&two, &one, &mut []));
     assert!(!unify(&one, &other, &mut []));
@@ -860,12 +899,20 @@ fn an_applied_generic_should_take_a_parameter_an_array_of_one_or_a_scalar() {
 
 #[test]
 fn a_type_should_follow_the_choices_of_values_declared_types_instances_arrays_and_optionals() {
-    // The choices, in order: the 6 values, a declared type, an instance, an array, an
-    // optional. Each is present only when it can be made.
+    // The choices, in order: the 6 value slots (with slot 1 holding any non-`i64` active integer
+    // width), a declared type, an instance, an array, an optional. Each is present only when it
+    // can be made.
     for (declared, instances) in [(false, false), (true, false), (false, true), (true, true)] {
         for byte in 0..=u8::MAX {
             let data = [byte; 8];
-            let mut kinds = Ty::VALUES.to_vec();
+            let mut kinds = vec![
+                Ty::Int(IntType::I64),
+                Ty::Int(IntType::U8),
+                Ty::F64,
+                Ty::Bool,
+                Ty::Char,
+                Ty::String,
+            ];
             let mut g = Gen::new(&data);
             if declared {
                 g.scope.types.push(Ty::class(0, 1));
@@ -878,6 +925,12 @@ fn a_type_should_follow_the_choices_of_values_declared_types_instances_arrays_an
             let choice = Gen::new(&data).pick(kinds.len() + 2);
             let ty = g.any_type();
             match kinds.get(choice) {
+                Some(_) if choice == 1 => {
+                    assert!(
+                        matches!(ty, Ty::Int(int) if int != IntType::I64),
+                        "choice {choice}: {ty}"
+                    );
+                }
                 Some(kind) => assert_eq!(ty, *kind, "choice {choice}"),
                 None if choice == kinds.len() => assert!(matches!(ty, Ty::Array(_))),
                 None => assert!(matches!(ty, Ty::Optional(_))),
@@ -894,7 +947,7 @@ fn a_declared_class_should_be_built_with_fields_typed_by_the_class() {
     g.scope.classes.push(crate::generate::scope::Class {
         fields: vec![crate::generate::scope::Field {
             name: "g1".to_string(),
-            ty: Ty::U8,
+            ty: Ty::Int(IntType::U8),
             mutable: false,
             cap: 0,
         }],
@@ -929,7 +982,7 @@ fn a_generic_enum_value_should_end_in_a_variant_that_holds_no_enum() {
         );
         let mut env = Vec::new();
         let solved = g
-            .construct(0, &[plain(Ty::I64)], &mut env, nesting)
+            .construct(0, &[plain(Ty::Int(IntType::I64))], &mut env, nesting)
             .unwrap();
         assert!(solved.text.starts_with(start), "{}", solved.text);
     }
@@ -1018,8 +1071,12 @@ fn a_scalar_should_be_written_as_its_literal() {
         let mut g = Gen::new(&data);
         g.scalar(&plain(ty)).unwrap().text
     };
-    assert_eq!(text(Ty::I64, 0), "3");
-    assert_eq!(text(Ty::U8, 0), "u8(0)");
+    assert_eq!(text(Ty::Int(IntType::I64), 0), "3");
+    let u8_text = text(Ty::Int(IntType::U8), 0);
+    assert!(
+        u8_text.starts_with("u8(") && u8_text.ends_with(')'),
+        "{u8_text}"
+    );
     assert_eq!(text(Ty::Bool, 0), "false");
     assert_eq!(text(Ty::Bool, 1), "true");
     assert_eq!(text(Ty::Char, 0), "'a'");
@@ -1100,7 +1157,11 @@ fn a_match_should_leave_the_other_fields_of_its_variant_unnamed() {
         1,
         vec![
             variant("V1", Vec::new(), false),
-            variant("V2", vec![plain(Ty::I64), param(0), plain(Ty::Bool)], false),
+            variant(
+                "V2",
+                vec![plain(Ty::Int(IntType::I64)), param(0), plain(Ty::Bool)],
+                false,
+            ),
         ],
     );
     let mut env = vec![
@@ -1118,9 +1179,9 @@ fn a_call_should_skip_a_function_that_does_not_give_the_type() {
         ret: array(param(0)),
         ..identity(1)
     });
-    assert_eq!(g.gcallees(&Ty::I64, 0), NONE);
+    assert_eq!(g.gcallees(&Ty::Int(IntType::I64), 0), NONE);
     g.scope.gfuncs.push(identity(1));
-    assert_eq!(g.gcallees(&Ty::I64, 0), [1]);
+    assert_eq!(g.gcallees(&Ty::Int(IntType::I64), 0), [1]);
 }
 
 #[test]
@@ -1130,7 +1191,7 @@ fn a_call_should_separate_its_arguments_with_commas() {
         args: vec![param(0), param(0)],
         ..identity(1)
     });
-    g.gcall(&Ty::I64, MAX_SIZE);
+    g.gcall(&Ty::Int(IntType::I64), MAX_SIZE);
     assert_eq!(g.w.out.program, "h1(0, 0)");
 }
 
@@ -1176,7 +1237,7 @@ fn an_enum_instance_should_count_its_first_variant_as_its_least_value() {
         0,
         1,
         vec![
-            variant("V1", vec![param(0), plain(Ty::I64)], false),
+            variant("V1", vec![param(0), plain(Ty::Int(IntType::I64))], false),
             variant("V2", Vec::new(), false),
         ],
     );
@@ -1205,7 +1266,7 @@ fn a_value_of_a_recursive_enum_should_take_the_recursive_variant_only_while_fuel
                 ]),
             }],
         );
-        let ty = g.instance(0, &[Ty::I64]);
+        let ty = g.instance(0, &[Ty::Int(IntType::I64)]);
         g.w.out.program.clear();
         g.fuel = fuel;
         g.nesting = nesting;
@@ -1237,7 +1298,7 @@ fn generics_should_name_each_instance_once_among_the_types() {
 fn an_optional_of_an_optional_should_be_built_with_some() {
     // An `if` over an optional takes one `?` layer, so a second layer needs `Some`.
     let mut g = Gen::new(&[]);
-    let target = optional(optional(plain(Ty::I64)));
+    let target = optional(optional(plain(Ty::Int(IntType::I64))));
     let text = g.solve(&target, &mut Vec::new(), 0).unwrap().text;
     assert!(text.starts_with("Some("), "{text}");
 }
@@ -1388,7 +1449,7 @@ fn an_optional_in_a_signature_should_hold_a_type_one_level_shallower() {
 fn a_pattern_should_name_a_generic_enum_without_its_type_arguments() {
     let mut g = Gen::new(&[1]);
     declare(&mut g, vec![wrapper()]);
-    let ty = g.instance(0, &[Ty::I64]);
+    let ty = g.instance(0, &[Ty::Int(IntType::I64)]);
     let (pattern, _) = g.variant_pattern(&ty, 0, None, 0);
     assert_eq!(pattern, "G0.V1");
     assert_eq!(ty.bare(), "G0");

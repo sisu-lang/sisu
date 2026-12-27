@@ -16,6 +16,7 @@ use super::item::MAX_FIELDS;
 use super::item::payload;
 use super::scope::{Applied, Class, Enum, Field, RESULT, Struct, Ty, Variant, generic_name};
 use super::stmt::MUT_FUEL;
+use crate::number::IntType;
 
 /// The names of a generic declaration's type parameters, by index.
 const PARAMS: [&str; 2] = ["T", "U"];
@@ -302,7 +303,7 @@ impl Gen<'_> {
             },
             GVariant {
                 name: self.scope.fresh("V"),
-                fields: vec![GTy::Plain(Ty::I64)],
+                fields: vec![GTy::Plain(Ty::Int(IntType::I64))],
                 recursive: false,
             },
         ];
@@ -423,7 +424,7 @@ impl Gen<'_> {
                 }
                 Shape::Late => {
                     let p = others[self.pick(others.len())];
-                    let own_at = GTy::Applied(id, vec![GTy::Plain(Ty::I64)]);
+                    let own_at = GTy::Applied(id, vec![GTy::Plain(Ty::Int(IntType::I64))]);
                     fields.push(GTy::Applied(p, vec![GTy::Param(0), own_at]));
                 }
                 _ => {}
@@ -733,7 +734,7 @@ impl Gen<'_> {
             let second = if params == 2 {
                 GTy::Param(1)
             } else {
-                GTy::Plain(Ty::I64)
+                GTy::Plain(Ty::Int(IntType::I64))
             };
             let targs = [GTy::Param(0), second];
             let n = self.scope.generics[e].params;
@@ -858,11 +859,7 @@ impl Gen<'_> {
     fn scalar(&mut self, target: &GTy) -> Option<Solved> {
         let GTy::Plain(ty) = target else { return None };
         let text = match ty {
-            Ty::I64 => self.int_literal().0,
-            Ty::U8 => {
-                let n = self.int(0, 255);
-                format!("u8({n})")
-            }
+            Ty::Int(int) => self.int_literal_for(*int, *int != IntType::I64).0,
             Ty::F64 => self.float_literal(),
             Ty::Bool => if self.pick(2) == 0 { "false" } else { "true" }.to_string(),
             Ty::Char => CHARS[self.pick(CHARS.len())].0.to_string(),
@@ -1008,7 +1005,7 @@ impl Gen<'_> {
             // A parameter that the result does not name is an `i64`.
             let targs: Vec<GTy> = binds
                 .into_iter()
-                .map(|b| b.unwrap_or(GTy::Plain(Ty::I64)))
+                .map(|b| b.unwrap_or(GTy::Plain(Ty::Int(IntType::I64))))
                 .collect();
             let used: Vec<bool> = env.iter().map(|e| e.2).collect();
             let mut parts = Vec::new();
@@ -1354,8 +1351,8 @@ impl Gen<'_> {
             GTy::Param(0) => match self.pick(4) {
                 0 => Ty::Optional(Box::new(self.eq_type())),
                 1 => Ty::Array(Box::new(self.eq_type())),
-                2 => Ty::U8,
-                _ => Ty::I64,
+                2 => Ty::Int(IntType::U8),
+                _ => Ty::Int(IntType::I64),
             },
             _ => self.class_free_type_arg(),
         };

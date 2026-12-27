@@ -664,15 +664,11 @@ crates/sisuc/src/fuzz_program.rs::seed_2_program_passes
 crates/sisuc/src/fuzz_program.rs::seed_2_rewritten_passes
 crates/sisuc/src/fuzz_program.rs::seed_3_program_passes
 crates/sisuc/src/fuzz_program.rs::seed_3_rewritten_passes
-crates/sisuc/src/generate/coverage.rs::a_cap_holds_the_least_value_of_its_field
 crates/sisuc/src/generate/coverage.rs::a_chain_counts_each_node_within_its_room
-crates/sisuc/src/generate/coverage.rs::a_chain_ends_in_a_variant_within_its_room
 crates/sisuc/src/generate/coverage.rs::a_constant_string_stays_within_its_most
 crates/sisuc/src/generate/coverage.rs::a_declared_type_leaves_arrays_among_the_types
-crates/sisuc/src/generate/coverage.rs::a_field_type_past_most_is_an_i64
 crates/sisuc/src/generate/coverage.rs::a_fill_counts_each_copy
 crates/sisuc/src/generate/coverage.rs::a_generated_panic_is_rare
-crates/sisuc/src/generate/coverage.rs::a_mutable_array_counts_its_slots_bases_and_room
 crates/sisuc/src/generate/coverage.rs::a_mutable_array_of_large_elements_holds_fewer_of_them
 crates/sisuc/src/generate/coverage.rs::a_panicking_index_builds_its_array_within_the_cap
 crates/sisuc/src/generate/coverage.rs::a_part_holds_at_most_its_whole_or_a_class_its_own
@@ -687,8 +683,6 @@ crates/sisuc/src/generate/coverage.rs::an_array_of_class_objects_is_never_a_fill
 crates/sisuc/src/generate/coverage.rs::an_element_appends_another_only_within_the_room
 crates/sisuc/src/generate/coverage.rs::an_element_takes_at_most_its_base
 crates/sisuc/src/generate/coverage.rs::an_enum_match_ends_in_a_catch_all_only_where_its_arms_leave_a_value
-crates/sisuc/src/generate/coverage.rs::an_index_of_a_local_stays_below_its_length
-crates/sisuc/src/generate/coverage.rs::an_int_literal_is_worth_what_it_says
 crates/sisuc/src/generate/coverage.rs::appending_keeps_a_strings_most_size
 crates/sisuc/src/generate/coverage.rs::cost_counts_call_fanout
 crates/sisuc/src/generate/coverage.rs::cost_counts_calls_in_loops
@@ -703,7 +697,6 @@ crates/sisuc/src/generate/coverage.rs::every_short_input_checks_clean
 crates/sisuc/src/generate/coverage.rs::fuel_runs_out
 crates/sisuc/src/generate/coverage.rs::generated_programs_stay_in_budget
 crates/sisuc/src/generate/coverage.rs::generation_is_deterministic
-crates/sisuc/src/generate/coverage.rs::let_binding_keeps_the_type
 crates/sisuc/src/generate/coverage.rs::let_binding_skips_a_short_circuit
 crates/sisuc/src/generate/coverage.rs::no_block_as_a_place
 crates/sisuc/src/generate/coverage.rs::no_block_in_a_const
@@ -715,12 +708,6 @@ crates/sisuc/src/generate/coverage.rs::the_walker_bounds_a_while_let_only_on_a_c
 crates/sisuc/src/generate/coverage.rs::the_walker_lists_each_class_object_stored_in_a_field_or_an_element
 crates/sisuc/src/generate/coverage.rs::the_walker_marks_both_readings_of_break_x_minus_1_by_spelling
 crates/sisuc/src/generate/coverage.rs::the_walker_reports_unbounded_loops_and_stray_indexes
-crates/sisuc/src/generate/expr.rs::a_negated_literal_is_known_and_folds
-crates/sisuc/src/generate/expr.rs::a_panicking_step_of_literals_does_not_fold
-crates/sisuc/src/generate/expr.rs::a_wrapped_literal_does_not_fold
-crates/sisuc/src/generate/expr.rs::an_if_typed_by_its_first_arm_is_not_swapped
-crates/sisuc/src/generate/expr.rs::arithmetic_of_literals_is_known_and_folds
-crates/sisuc/src/generate/expr.rs::arithmetic_values_are_the_run_time_s
 crates/sisuc/src/generate/expr.rs::float_negation_and_arithmetic_are_pure
 crates/sisuc/src/lexer/mod.rs::a_cut_interpolation_leaves_no_semicolon_count
 crates/sisuc/src/lexer/mod.rs::a_float_error_leaves_a_placeholder

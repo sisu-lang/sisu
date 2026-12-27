@@ -6,6 +6,7 @@ use super::mistake::Kind;
 use super::scope::{Field, Ty, Var};
 use super::writer::{Rewrite, Site, allowed};
 use super::{Gen, MAX_BOUND, MAX_LOOPS, MAX_SIZE};
+use crate::number::{IntType, NumberType};
 
 /// What each `break` of a `loop` value gives: a value of `ty` of at most `max`, written with
 /// `synth` (`Gen::expr`).
@@ -602,8 +603,17 @@ impl Gen<'_> {
                 Ty::Optional(Box::new(payload))
             }
             1 => Ty::Array(Box::new(self.bare_type())),
-            2 => Ty::U8,
-            _ => Ty::I64,
+            2 => {
+                let ints: Vec<IntType> = NumberType::ACTIVE
+                    .iter()
+                    .filter_map(|num| match num {
+                        NumberType::Int(int) if *int != IntType::I64 => Some(*int),
+                        _ => None,
+                    })
+                    .collect();
+                Ty::Int(ints[self.pick(ints.len())])
+            }
+            _ => Ty::Int(IntType::I64),
         };
         let use_kind = self.pick_open_use(&ty);
         // Prevent `Rewrite::Let` from hoisting the settling use above the open declaration.
@@ -675,6 +685,12 @@ impl Gen<'_> {
                 let val_info = if matches!(&**element, Ty::Optional(_)) {
                     self.w.text("None");
                     Info::leaf(0)
+                } else if let Ty::Int(int) = **element
+                    && int.is_signed()
+                {
+                    let n = self.int(0, 127);
+                    self.w.text(&n.to_string());
+                    Info::literal(0, Some(i128::from(n)))
                 } else {
                     let (text, value) = self.u8_literal();
                     self.w.text(&text);
@@ -696,7 +712,7 @@ impl Gen<'_> {
                 }
             }
             OpenUse::Binary => {
-                if matches!(ty, Ty::U8 | Ty::I64) {
+                if matches!(ty, Ty::Int(_)) {
                     self.open_int_small()
                 } else {
                     self.open_value(ty, MAX_SIZE)
@@ -749,7 +765,7 @@ impl Gen<'_> {
             }
             OpenUse::Binary => {
                 self.w.text("let _ = ");
-                if matches!(ty, Ty::U8 | Ty::I64) && self.pick(2) == 0 {
+                if matches!(ty, Ty::Int(_)) && self.pick(2) == 0 {
                     self.arithmetic_open(ty, &open());
                 } else {
                     self.equal_open(open());
@@ -912,11 +928,11 @@ impl Gen<'_> {
             if self.loop_fits(ty, MAX_SIZE) {
                 uses.push(OpenUse::Break);
             }
-            if matches!(ty, Ty::I64)
+            if matches!(ty, Ty::Int(IntType::I64))
                 || matches!(
                     ty,
                     Ty::Optional(inner)
-                        if matches!(&**inner, Ty::I64 | Ty::Bool | Ty::Char | Ty::String)
+                        if matches!(&**inner, Ty::Int(IntType::I64) | Ty::Bool | Ty::Char | Ty::String)
                 )
             {
                 uses.push(OpenUse::MatchLiteral);
@@ -951,9 +967,7 @@ impl Gen<'_> {
                 OpenUse::ReceiverLen,
                 OpenUse::ReceiverContains,
             ]);
-            if !self.scope.contains_class(elem)
-                && matches!(&**elem, Ty::Optional(_) | Ty::U8 | Ty::I64)
-            {
+            if !self.scope.contains_class(elem) && matches!(&**elem, Ty::Optional(_) | Ty::Int(_)) {
                 uses.push(OpenUse::WriteElement);
             }
         }
@@ -961,7 +975,7 @@ impl Gen<'_> {
             uses.extend([OpenUse::WriteField, OpenUse::WriteField]);
         }
         uses.push(OpenUse::MutArg);
-        if matches!(ty, Ty::I64) {
+        if matches!(ty, Ty::Int(IntType::I64)) {
             uses.push(OpenUse::ToAny);
         }
         uses[self.pick(uses.len())]
@@ -1313,7 +1327,7 @@ impl Gen<'_> {
             field.name
         ));
         let write = |g: &mut Self| {
-            if matches!(ty, Ty::I64 | Ty::U8 | Ty::F64) && g.pick(3) != 0 {
+            if matches!(ty, Ty::Int(_) | Ty::F64) && g.pick(3) != 0 {
                 g.compound_by(&ty);
             } else {
                 g.w.text(" = ");
@@ -1461,7 +1475,7 @@ impl Gen<'_> {
             }
             _ => {
                 self.w.text(&text);
-                if matches!(ty, Ty::I64 | Ty::U8 | Ty::F64) && self.pick(3) != 0 {
+                if matches!(ty, Ty::Int(_) | Ty::F64) && self.pick(3) != 0 {
                     self.compound_by(&ty);
                 } else {
                     self.w.text(" = ");
@@ -1598,7 +1612,7 @@ impl Gen<'_> {
         self.cost.statement();
         let label = self.label();
         self.w.text(&format!("while {counter} > 0"));
-        let var = counter_var(counter.clone(), Ty::I64, 0, self.cost.depth());
+        let var = counter_var(counter.clone(), Ty::Int(IntType::I64), 0, self.cost.depth());
         self.scope.vars.push(var);
         self.conditionally(|g| {
             // Now and then, as another condition may end the loop before its body runs.
@@ -1627,7 +1641,7 @@ impl Gen<'_> {
         self.cost.statement();
         let label = self.label();
         self.w.text("loop ");
-        let var = counter_var(counter.clone(), Ty::I64, 0, self.cost.depth());
+        let var = counter_var(counter.clone(), Ty::Int(IntType::I64), 0, self.cost.depth());
         self.scope.vars.push(var);
         self.conditionally(|g| {
             g.open_loop(label, value);
@@ -1660,7 +1674,7 @@ impl Gen<'_> {
         self.cost.statement();
         self.w.text("loop ");
         let open_break = self.pick(2);
-        let var = counter_var(counter.clone(), Ty::I64, 0, self.cost.depth());
+        let var = counter_var(counter.clone(), Ty::Int(IntType::I64), 0, self.cost.depth());
         self.scope.vars.push(var);
         let mut size = 0;
         self.conditionally(|g| {
@@ -1710,7 +1724,7 @@ impl Gen<'_> {
             max,
             // Below a later branch of an untyped `if`, the checker may give no expected type to a
             // `break` of an optional: `break None` needs one, so the value is self-typed.
-            synth: synth || (self.ctx.untyped_branch && matches!(ty, Ty::Optional(_))),
+            synth: synth || (self.ctx.untyped_branch && matches!(ty, Ty::Optional(_) | Ty::Int(_))),
         }));
         self.close_block();
         self.w.text(")");
@@ -1782,7 +1796,7 @@ impl Gen<'_> {
         let label = self.label();
         self.w
             .text(&format!("while let {pattern} = (if {counter} > 0 {{ "));
-        let var = counter_var(counter.clone(), Ty::I64, 0, self.cost.depth());
+        let var = counter_var(counter.clone(), Ty::Int(IntType::I64), 0, self.cost.depth());
         self.scope.vars.push(var);
         self.conditionally(|g| {
             g.cost.enter_condition(bound);
@@ -1925,7 +1939,14 @@ impl Gen<'_> {
         let label = self.label();
         self.w
             .text(&format!("for {name} in {start}{dots}{} ", start + span));
-        let var = Var::new(name, Ty::I64, false, 0, 0, self.cost.depth() + 1);
+        let var = Var::new(
+            name,
+            Ty::Int(IntType::I64),
+            false,
+            0,
+            0,
+            self.cost.depth() + 1,
+        );
         self.conditionally(|g| {
             g.cost.enter_loop(count);
             g.loop_body(label, "", Some(var));
@@ -2030,12 +2051,12 @@ impl Gen<'_> {
             // The two readings of `break x -1`, without the parentheses `expr` writes: a label
             // and the value `-1`, or, with no label, the value `x - 1`.
             let jumps = std::mem::take(&mut self.jumps);
-            let size = if value.ty == Ty::I64
+            let size = if value.ty == Ty::Int(IntType::I64)
                 && self.pick(3) == 2
-                && (named || self.has_name(&Ty::I64, 0))
+                && (named || self.has_name(&Ty::Int(IntType::I64), 0))
             {
                 if !named {
-                    self.name(&Ty::I64, 0);
+                    self.name(&Ty::Int(IntType::I64), 0);
                     self.w.text(" ");
                 }
                 self.w.text("-1");
@@ -2315,8 +2336,8 @@ fn has_elements(var: &Var) -> bool {
 /// it: a number, or a `string`.
 fn compoundable(ty: &Ty) -> bool {
     match ty {
-        Ty::Array(element) => matches!(**element, Ty::I64 | Ty::U8 | Ty::F64 | Ty::String),
-        _ => matches!(ty, Ty::I64 | Ty::U8 | Ty::F64 | Ty::String),
+        Ty::Array(element) => matches!(**element, Ty::Int(_) | Ty::F64 | Ty::String),
+        _ => matches!(ty, Ty::Int(_) | Ty::F64 | Ty::String),
     }
 }
 
