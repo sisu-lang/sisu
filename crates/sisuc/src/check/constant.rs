@@ -59,12 +59,6 @@ impl Constant {
                 .and_then(char::from_u32)
                 .map(Constant::Char);
         }
-        // `ConstantSite::literal` folds an argument before `write_back` settles `Infer` vars.
-        if ty.holds_infer() {
-            return IntType::I64
-                .contains(n)
-                .then_some(Constant::Int(n, IntType::I64));
-        }
         None
     }
 

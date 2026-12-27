@@ -666,12 +666,6 @@ impl<'src> Source<'src> {
         self.holding(range.start).slice(range)
     }
 
-    /// Returns the text between `range`, or `None` when `range` lies outside the backing source.
-    pub(in crate::check) fn try_slice(&self, range: Range<usize>) -> Option<&'src str> {
-        let holder = self.holding(range.start);
-        holder.try_slice(range)
-    }
-
     /// Whether `span` holds no line break, which a string literal cannot hold. A comment inside
     /// it would end at one, so it holds no comment either, and fits inside `{}`.
     fn one_line(&self, span: Span) -> bool {
@@ -3562,7 +3556,9 @@ impl Checker<'_> {
                             | ast::ExprKind::Match { .. }
                     )
                 }))
-                .map(|(to, e)| MismatchFix::Convert(format_conversion(self.source, to, e.span))),
+                .and_then(|(to, e)| {
+                    format_conversion(self.source, to, e.span).map(MismatchFix::Convert)
+                }),
             conversion,
             layers: beyond_one_layer(want, got),
         }
@@ -3579,10 +3575,14 @@ fn own_args(params: &[Symbol]) -> TypeArgs {
     TypeArgs::intern(&list)
 }
 
-/// Formats a conversion call around the operand text at `operand`.
-pub(in crate::check) fn format_conversion(source: Source<'_>, to: &str, operand: Span) -> String {
-    let text = source.try_slice(operand.range()).unwrap_or("...");
-    format!("{to}({text})")
+/// Formats a conversion call around the one-line operand text at `operand`.
+pub(in crate::check) fn format_conversion(
+    source: Source<'_>,
+    to: &str,
+    operand: Span,
+) -> Option<String> {
+    let text = source.quote(operand)?;
+    Some(format!("{to}({text})"))
 }
 
 /// The type a built-in type name names.

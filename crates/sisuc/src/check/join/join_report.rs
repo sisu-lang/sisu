@@ -66,14 +66,10 @@ fn format_join_conversion(
     whole: Span,
     to: &str,
     operands: &[Span],
-) -> String {
-    let fits = source
-        .try_slice(whole.range())
-        .is_some_and(|text| !text.contains('\n'))
+) -> Option<String> {
+    let fits = !source.slice(whole.range()).contains('\n')
         && operands.iter().all(|op| {
-            op.start() >= whole.start()
-                && op.end() <= whole.end()
-                && source.try_slice(op.range()).is_some()
+            op.start() >= whole.start() && op.end() <= whole.end() && source.quote(*op).is_some()
         })
         && operands.windows(2).all(|w| w[0].end() <= w[1].start());
     if fits && !operands.is_empty() {
@@ -81,17 +77,17 @@ fn format_join_conversion(
         let mut cursor = whole.start();
         for &op in operands {
             out.push_str(source.slice(cursor..op.start()));
-            out.push_str(&crate::check::format_conversion(source, to, op));
+            out.push_str(&crate::check::format_conversion(source, to, op)?);
             cursor = op.end();
         }
         out.push_str(source.slice(cursor..whole.end()));
-        return out;
+        return Some(out);
     }
-    operands
-        .iter()
-        .map(|&op| crate::check::format_conversion(source, to, op))
-        .collect::<Vec<_>>()
-        .join(", ")
+    let mut parts = Vec::with_capacity(operands.len());
+    for &op in operands {
+        parts.push(crate::check::format_conversion(source, to, op)?);
+    }
+    Some(parts.join(", "))
 }
 
 /// Whether the integer literal `value` fits `ty`, as E0032 and E0040 judge it.
@@ -595,7 +591,7 @@ impl Checker<'_> {
         let fix = (convertible
             .then(|| widening_conversion(want, got))
             .flatten())
-        .map(|to| crate::check::format_conversion(self.source, to, at));
+        .and_then(|to| crate::check::format_conversion(self.source, to, at));
         let conversion = matches!(got.kind(), TypeKind::Optional(p) if p == want)
             && matches!(e.kind, ExprKind::Convert { .. });
         self.directed(at, (want, got), origin, fix, conversion)
@@ -927,14 +923,12 @@ impl Checker<'_> {
                 let (want, got) = (&shown[want], &shown[1 - want]);
                 let to = widening_conversion(want.ty, got.ty)?;
                 // A value that is no whole value, such as a leaf of a nested join, has no wrap.
-                (got.whole.len() == got.leaves.len()).then(|| {
-                    JoinFix::Convert(format_join_conversion(
-                        self.source,
-                        site.heading.whole,
-                        to,
-                        &got.whole,
-                    ))
-                })
+                (got.whole.len() == got.leaves.len())
+                    .then(|| {
+                        format_join_conversion(self.source, site.heading.whole, to, &got.whole)
+                    })
+                    .flatten()
+                    .map(JoinFix::Convert)
             })
         } else {
             None

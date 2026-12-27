@@ -314,11 +314,13 @@ impl Checker<'_> {
         }
         let wrap = !postfix(&first.value);
         let (open, close) = if wrap { ("(", ")") } else { ("", "") };
-        let text = self.source.slice(receiver.range());
-        let tail = rest.last().map_or("", |last| {
-            self.source
-                .slice(rest[0].value.span.start()..last.value.span.end())
-        });
+        let text = self.source.quote(receiver)?;
+        let tail = match rest.last() {
+            Some(last) => self
+                .source
+                .quote(Span::new(rest[0].value.span.start(), last.value.span.end()))?,
+            None => String::new(),
+        };
         Some(MathFix::Method {
             form: format!("{open}{text}{close}.{name}({tail})"),
         })

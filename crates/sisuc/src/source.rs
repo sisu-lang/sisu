@@ -147,13 +147,6 @@ impl<'a> Source<'a> {
         self.slice(span.range())
     }
 
-    /// Returns the text in `range`, or `None` when `range` lies outside this source.
-    pub(crate) fn try_slice(&self, range: std::ops::Range<usize>) -> Option<&'a str> {
-        let start = range.start.checked_sub(self.base)?;
-        let end = range.end.checked_sub(self.base)?;
-        self.text.get(start..end)
-    }
-
     /// The type that `span` covers, as one line for a diagnostic. A type holds no string, so
     /// every `//` in it is a comment. A run of white space with a line break goes after `<`, `(`,
     /// `[` or `.` and before `<`, `>`, `)`, `]`, `.`, `?` or `,`, and is one space elsewhere.

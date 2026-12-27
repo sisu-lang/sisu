@@ -173,14 +173,13 @@ before milestone 9.
 - `selfhost/lexer.sisu`, Sisu's lexer written in Sisu, which uses generics and
   interfaces. The tests check that it prints the same tokens as
   `sisu build --emit tokens` for every test program that lexes without errors
-- `match` on an enum, `i64`, `u8`, `bool`, `char` or `string`, as an
-  expression or a statement, with one arm per line or a `;` between arms; a
-  pattern is a variant, bare or through its enum (`Num(n)`, `Expr.Num(n)`),
-  whose sub-patterns nest, or a name that binds, or `_`; a pattern is also a
-  literal (`0`, `'a'`,
-  `"x"`, `true`) on `i64`, `u8`, `char`, `bool` and `string`,
-  or a range (`'A'..='Z'`, `0..10`) on `i64`, `u8` and `char`, while at a
-  class or array position it is only a name or `_`; at an optional position,
+- `match` on an enum, any of the eight integer types, `bool`, `char` or `string`.
+  It works as an expression or a statement, with one arm per line or a `;` between arms.
+  A pattern is a variant, bare or through its enum (`Num(n)`, `Expr.Num(n)`),
+  whose sub-patterns nest, or a name that binds, or `_`.
+  A pattern is also a literal (`0`, `'a'`, `"x"`, `true`) on any integer type, `char`, `bool` or `string`.
+  It can be a range (`'A'..='Z'`, `0..10`) on any integer type or `char`.
+  At a class or array position, it is only a name or `_`. At an optional position,
   `Some(p)` and `None` match the optional, and a variant, a literal or a
   range matches the value inside; patterns may
   be alternatives
@@ -513,11 +512,12 @@ how to avoid it. Each milestone keeps the table current.
 
 | Operation | Panics when | Without the panic |
 | --- | --- | --- |
-| `+ - *`, unary `-` on `i64` or `u8` | the result overflows | check the range first; checked arithmetic is a gap |
-| `/` and `%` on `i64` or `u8` | the divisor is zero, or `i64` minimum divided by `-1` | check the divisor first |
+| `+ - *`, unary `-` on any integer type | the result overflows | check the range first; checked arithmetic is a gap |
+| `/` and `%` on any integer type | the divisor is zero, or a signed minimum divided by `-1` | check the divisor first |
+| `x.abs()` on a signed integer type | `x` is the type's minimum | check `x != T.min` first |
 | `xs[i]`, `xs[i] = v` | `i` is outside the array | check `0 <= i < xs.len()`, or call `xs.get(i)`, which gives `None` |
 | `[v; n]` | `n` is negative, or the array would be too large to allocate (`[0; 9223372036854775807]`) | check `n` first, and keep it to a size the program can use |
-| `xs.sum()` on `[i64]` | the sum overflows | gap |
+| `xs.sum()` on an integer array | the sum overflows | gap |
 | `panic(msg)`, `todo` | always | they are the deliberate panics |
 | `print`, `eprint`, `read_line` | the write or read fails | none for these; file functions return results (milestone 12) |
 | Conversions | never | they return an optional |

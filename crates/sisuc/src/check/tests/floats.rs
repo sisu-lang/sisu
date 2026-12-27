@@ -85,8 +85,7 @@ fn exactness() {
 /// GIVEN an `i64` or a `u8` beside an `f64`, as the operands of one operator
 /// WHEN the program is checked
 /// THEN the operands join, and the conflict reports at the operator, with a label at each
-///   operand (Task 5d-2). An `i64` has no conversion fix, and a `u8` has the fix of the join
-///   report, `f64(b)`.
+///   operand (Task 5d-2). Neither operand gets an autofix (ADR 0054).
 #[test]
 fn mixing_should_report_the_join_at_the_operator() {
     let rows = [
@@ -122,7 +121,7 @@ fn int_to_float_should_convert_integers_directly() {
         &["(f64 n#0)"],
     );
     contains(&scalars("f64(b)"), &["(f64 b#2)"]);
-    // `f64(c)` reports E0032 with no single-source autofix until prose help lands.
+    // `f64(c)` reports E0032 with help and no autofix.
     let rows = [("f64(c)", (17, "c"), None), ("f64(s)", (17, "s"), None)];
     for (expr, (col, found), fixed) in rows {
         let src = scalars(expr);
@@ -847,4 +846,84 @@ fn math_is_a_name_like_any_other() {
             &[(Code::BindingNotFound, (2, 13))],
         );
     }
+}
+
+/// GIVEN multiline operands in E0032 and E0106 diagnostics
+/// WHEN the program is checked
+/// THEN collapsible operands quote on one line without newlines, and statement blocks omit help
+#[test]
+fn multiline_help_should_not_contain_raw_newlines() {
+    let cases = [
+        (
+            "fn id(b: u8) -> u8 { b }\nfn f(b: u8) {\n    let _: i64 = id(\n        b\n    )\n}\nfn main() {}",
+            Code::Mismatch,
+            true,
+        ),
+        (
+            "fn f(b: u8) {\n    let _: i64 = {\n        let t = b\n        t\n    }\n}\nfn main() {}",
+            Code::Mismatch,
+            false,
+        ),
+        (
+            "fn id(b: u8) -> u8 { b }\nfn f(b: u8, n: i64) {\n    let _ = id(\n        b\n    ) + n\n}\nfn main() {}",
+            Code::Mismatch,
+            true,
+        ),
+        (
+            "fn f(b: u8, n: i64) {\n    let _ = {\n        let t = b\n        t\n    } + n\n}\nfn main() {}",
+            Code::Mismatch,
+            true,
+        ),
+        (
+            "fn f(x: f64, y: f64) {\n    let _ = math.min(\n        x,\n        y\n    )\n}\nfn main() {}",
+            Code::MathIdiom,
+            true,
+        ),
+        (
+            "fn f(x: f64, y: f64) {\n    let _ = math.min(\n        {\n            let t = x\n            t\n        },\n        y\n    )\n}\nfn main() {}",
+            Code::MathIdiom,
+            false,
+        ),
+        (
+            "fn f(x: f64, y: f64) {\n    let _ = math.min(\n        x,\n        {\n            let t = y\n            t\n        }\n    )\n}\nfn main() {}",
+            Code::MathIdiom,
+            false,
+        ),
+    ];
+    for (src, code, has_help) in cases {
+        let (_, ds) = checked(src);
+        let matches: Vec<_> = ds.iter().filter(|d| d.code() == code).collect();
+        assert_eq!(matches.len(), 1, "{src}\n{ds:?}");
+        assert_eq!(matches[0].help().is_some(), has_help, "{src}\n{ds:?}");
+    }
+
+    let parens = FxHashMap::default();
+    let call_text = "id(\n    b\n)";
+    let call_source = Source {
+        user: source::Source::new(call_text, 0),
+        prelude: source::Source::new("", source::PRELUDE_BASE as usize),
+        comments: &[],
+        quotes: &[],
+        breaks: &[3, 9],
+        newlines: &[],
+        parens: &parens,
+    };
+    assert_eq!(
+        format_conversion(call_source, "i64", Span::new(0, call_text.len())),
+        Some("i64(id(b))".to_string())
+    );
+    let block_text = "{\n    let t = b\n    t\n}";
+    let block_source = Source {
+        user: source::Source::new(block_text, 0),
+        prelude: source::Source::new("", source::PRELUDE_BASE as usize),
+        comments: &[],
+        quotes: &[],
+        breaks: &[1, 15, 21],
+        newlines: &[15],
+        parens: &parens,
+    };
+    assert_eq!(
+        format_conversion(block_source, "i64", Span::new(0, block_text.len())),
+        None
+    );
 }

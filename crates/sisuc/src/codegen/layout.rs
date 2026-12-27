@@ -804,6 +804,9 @@ impl<'ctx> Codegen<'ctx, '_> {
         value
     }
 
+    // shortcut: splits <= 8-byte struct stores field-by-field to avoid LLVM 23.1
+    // SLPVectorizerPass crash; remove once an LLVM upgrade passes optional_narrow_int_array.sisu
+    // at -O2 without splitting.
     /// Stores `value` at `ptr`, tagged with `tag` when present. Structs up to 8 bytes store
     /// field-by-field. This avoids an LLVM 23.1 `SLPVectorizerPass::vectorizeStores` crash on
     /// consecutive small aggregate stores (`{ i1, i8 }`, `{ i1, i16 }`, `{ i8, ... }`).

@@ -1,6 +1,10 @@
 // GIVEN arrays of optional narrow integers (`i8?`, `u8?`, `i16?`, `u16?`) with consecutive stores
 // WHEN compiled and run (including at `-O2`)
 // THEN each element stores and prints without triggering LLVM 23.1's SLPVectorizerPass crash
+fn four(a: i16?, b: i16?, c: i16?, d: i16?) -> [i16?] {
+    [a, b, c, d]
+}
+
 fn main() {
     let mut ys: [i8?] = [None, None, None, None, None, None, None, None]
     let mut us: [u8?] = [None, None, None, None, None, None, None, None]
@@ -34,4 +38,5 @@ fn main() {
     print(us)
     print(hs)
     print(ws)
+    print(four(Some(1), None, Some(3), Some(4)))
 }

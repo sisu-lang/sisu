@@ -153,8 +153,8 @@ value that is not an `f64` is an error. A method on an `f64`, such as
 `x.sqrt()` or `x.max(y)`, becomes a `Math` node, and a constant such as
 `f64.pi` becomes a literal. The prelude file may extend a built-in type, and a
 user's file may not (E0155). So the integer types' `min`, `max`, `clamp` and
-signed `abs` are Sisu functions in the prelude. The `sum` of an `[i64]` or an
-`[f64]` and the `contains` of a `[T]` with `T: Eq` are too. A call of one is
+signed `abs` are Sisu functions in the prelude. The `sum` of `[T]` for any
+integer type or `f64`, and `contains` on `[T]` for `T: Eq`, are too. A call of one is
 a call of that function. `check/enums.rs` declares each enum and rejects an
 enum, a class or a struct that no value can be built of. `check/structs.rs` declares each struct
 with the table of a class, indexed by `StructId`. A struct name goes through the
