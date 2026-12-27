@@ -18,7 +18,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::generic::OpenEntry;
 use super::reports::Reported;
 use super::{Checked, Checker, Poisoned};
-use crate::conformance::ensure_stack;
+use crate::conformance::{BudgetExhausted, ensure_stack, spend_budget};
 use crate::diagnostic::{DiagnosticKind, Literal};
 use crate::number::{FloatType, IntType, NumberType};
 use crate::source::Span;
@@ -2725,7 +2725,21 @@ impl Table {
     /// `ty` with each variable that has a type replaced by it. An open variable stays, as the
     /// variable of its root, so two types that name unified variables are the same type.
     pub(super) fn resolve(&self, ty: Type) -> Type {
-        self.rebuild(ty, Open::Keep)
+        self.resolve_budgeted(ty, &mut None)
+            .expect("unbounded resolve should not hit a budget")
+    }
+
+    /// `resolve`, charging visited nodes and argument lists to `budget`.
+    fn resolve_budgeted(
+        &self,
+        ty: Type,
+        budget: &mut Option<&mut usize>,
+    ) -> Result<Type, UnifyStop> {
+        if !ty.holds_infer() {
+            return Ok(ty);
+        }
+        let mut rebuilt = self.rebuilt.borrow_mut();
+        Ok(self.rebuild_in(ty, Open::Keep, &mut rebuilt, budget)?.0)
     }
 
     /// `resolve`, with each open `Int` variable as `i64`: the type as a diagnostic shows it. An
@@ -2801,7 +2815,14 @@ impl Table {
             return if a == b { Ok(Vec::new()) } else { Err(None) };
         }
         let snapshot = self.snapshot();
-        match self.unify_pairs(a, b, at, &normalize, &can_normalize_open, None) {
+        match self.unify_pairs(
+            a,
+            b,
+            at,
+            &|ty, _| Ok(normalize(ty)),
+            &can_normalize_open,
+            None,
+        ) {
             Ok(()) => Ok(self.keep(snapshot)),
             Err(UnifyStop::Conflict(conflict)) => {
                 self.rollback(snapshot);
@@ -2820,12 +2841,12 @@ impl Table {
     /// Speculatively tests whether `a` and `b` unify within `budget`, then always rolls back.
     /// Returns `Some(true)` on success, `Some(false)` on conflict, and `None` when `budget` runs
     /// out.
-    pub(super) fn unify_speculative(
+    fn unify_speculative(
         &mut self,
         a: Type,
         b: Type,
         budget: &mut usize,
-        normalize: impl Fn(Type) -> Option<Type>,
+        normalize: impl Fn(Type, &mut Option<&mut usize>) -> Result<Option<Type>, UnifyStop>,
         can_normalize_open: impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
     ) -> Option<bool> {
         #[cfg(test)]
@@ -4079,95 +4100,110 @@ impl Table {
             return ty;
         }
         let mut rebuilt = self.rebuilt.borrow_mut();
-        self.rebuild_in(ty, open, &mut rebuilt).0
+        self.rebuild_in(ty, open, &mut rebuilt, &mut None)
+            .expect("unbounded rebuild should not hit a budget")
+            .0
     }
 
     /// `rebuild`, with the types it has met, so that each distinct type is rebuilt once while the
     /// variables that it reads do not change. It also gives the ids of the roots that it read.
-    fn rebuild_in(&self, ty: Type, open: Open, memo: &mut Memo) -> (Type, Option<Reads>) {
+    fn rebuild_in(
+        &self,
+        ty: Type,
+        open: Open,
+        memo: &mut Memo,
+        budget: &mut Option<&mut usize>,
+    ) -> Result<(Type, Option<Reads>), UnifyStop> {
         if !ty.holds_infer() {
-            return (ty, None);
+            return Ok((ty, None));
         }
+        spend_budget(budget, 1).map_err(|BudgetExhausted| UnifyStop::Budget)?;
         #[cfg(test)]
         VISITS.set(VISITS.get() + 1);
         if let Some(&entry) = memo.maps[open.slot()].get(&ty)
             && self.sets.newest(entry.reads.lo, entry.reads.hi) <= entry.made
         {
-            return (entry.done, Some(entry.reads));
+            return Ok((entry.done, Some(entry.reads)));
         }
         #[cfg(test)]
         REBUILDS.set(REBUILDS.get() + 1);
-        let (done, reads) = ensure_stack(|| match ty.kind() {
-            TypeKind::Infer(id) => {
-                let root = self.find(id.0);
-                let known = self.sets.root(root);
-                let (done, reads) = match known.bound {
-                    Some(bound) => self.rebuild_in(bound, open, memo),
-                    None => match (open, known.kind) {
-                        (Open::Default, Kind::Int | Kind::Integer)
-                        | (Open::Pick | Open::DefaultAs(NumberType::Float(_)), Kind::Integer) => {
-                            (Type::I64, None)
-                        }
-                        (Open::DefaultAs(NumberType::Int(int)), Kind::Integer) => (int.ty(), None),
-                        (Open::DefaultAs(alt), Kind::Int) => (alt.ty(), None),
-                        (Open::DefaultNonLocal, Kind::Int | Kind::Integer) if !known.of_local => {
-                            (Type::I64, None)
-                        }
-                        (Open::Key, Kind::Int) => {
-                            (Type::intern(TypeKind::Infer(InferId(u32::MAX))), None)
-                        }
-                        (Open::Key, Kind::Integer) => {
-                            (Type::intern(TypeKind::Infer(InferId(u32::MAX - 2))), None)
-                        }
-                        (Open::Key, Kind::Any) => {
-                            (Type::intern(TypeKind::Infer(InferId(u32::MAX - 1))), None)
-                        }
-                        _ => (Type::intern(TypeKind::Infer(InferId(root))), None),
-                    },
-                };
-                (done, Reads::or(Some(Reads::of(root)), reads))
-            }
-            TypeKind::Array(inner) => {
-                let (inner, reads) = self.rebuild_in(inner, open, memo);
-                (Type::array(inner), reads)
-            }
-            TypeKind::Optional(inner) => {
-                let (inner, reads) = self.rebuild_in(inner, open, memo);
-                (Type::optional(inner), reads)
-            }
-            TypeKind::Class(id, args) => {
-                let (args, reads) = self.rebuild_args(args, open, memo);
-                (Type::intern(TypeKind::Class(id, args)), reads)
-            }
-            TypeKind::Struct(id, args) => {
-                let (args, reads) = self.rebuild_args(args, open, memo);
-                (Type::intern(TypeKind::Struct(id, args)), reads)
-            }
-            TypeKind::Enum(id, args) => {
-                let (args, reads) = self.rebuild_args(args, open, memo);
-                (Type::intern(TypeKind::Enum(id, args)), reads)
-            }
-            TypeKind::Any(id, args) => {
-                let (args, reads) = self.rebuild_args(args, open, memo);
-                (Type::intern(TypeKind::Any(id, args)), reads)
-            }
-            TypeKind::Assoc(base, interface, args, k) => {
-                let (base, base_reads) = self.rebuild_in(base, open, memo);
-                let (args, reads) = self.rebuild_args(args, open, memo);
-                (
-                    Type::intern(TypeKind::Assoc(base, interface, args, k)),
-                    Reads::or(base_reads, reads),
-                )
-            }
-            TypeKind::Int(_)
-            | TypeKind::Float(_)
-            | TypeKind::Bool
-            | TypeKind::Char
-            | TypeKind::String
-            | TypeKind::Unit
-            | TypeKind::Never
-            | TypeKind::Param(..) => (ty, None),
-        });
+        let (done, reads) = ensure_stack(|| -> Result<(Type, Option<Reads>), UnifyStop> {
+            Ok(match ty.kind() {
+                TypeKind::Infer(id) => {
+                    let root = self.find(id.0);
+                    let known = self.sets.root(root);
+                    let (done, reads) = match known.bound {
+                        Some(bound) => self.rebuild_in(bound, open, memo, budget)?,
+                        None => match (open, known.kind) {
+                            (Open::Default, Kind::Int | Kind::Integer)
+                            | (Open::Pick | Open::DefaultAs(NumberType::Float(_)), Kind::Integer) => {
+                                (Type::I64, None)
+                            }
+                            (Open::DefaultAs(NumberType::Int(int)), Kind::Integer) => {
+                                (int.ty(), None)
+                            }
+                            (Open::DefaultAs(alt), Kind::Int) => (alt.ty(), None),
+                            (Open::DefaultNonLocal, Kind::Int | Kind::Integer)
+                                if !known.of_local =>
+                            {
+                                (Type::I64, None)
+                            }
+                            (Open::Key, Kind::Int) => {
+                                (Type::intern(TypeKind::Infer(InferId(u32::MAX))), None)
+                            }
+                            (Open::Key, Kind::Integer) => {
+                                (Type::intern(TypeKind::Infer(InferId(u32::MAX - 2))), None)
+                            }
+                            (Open::Key, Kind::Any) => {
+                                (Type::intern(TypeKind::Infer(InferId(u32::MAX - 1))), None)
+                            }
+                            _ => (Type::intern(TypeKind::Infer(InferId(root))), None),
+                        },
+                    };
+                    (done, Reads::or(Some(Reads::of(root)), reads))
+                }
+                TypeKind::Array(inner) => {
+                    let (inner, reads) = self.rebuild_in(inner, open, memo, budget)?;
+                    (Type::array(inner), reads)
+                }
+                TypeKind::Optional(inner) => {
+                    let (inner, reads) = self.rebuild_in(inner, open, memo, budget)?;
+                    (Type::optional(inner), reads)
+                }
+                TypeKind::Class(id, args) => {
+                    let (args, reads) = self.rebuild_args(args, open, memo, budget)?;
+                    (Type::intern(TypeKind::Class(id, args)), reads)
+                }
+                TypeKind::Struct(id, args) => {
+                    let (args, reads) = self.rebuild_args(args, open, memo, budget)?;
+                    (Type::intern(TypeKind::Struct(id, args)), reads)
+                }
+                TypeKind::Enum(id, args) => {
+                    let (args, reads) = self.rebuild_args(args, open, memo, budget)?;
+                    (Type::intern(TypeKind::Enum(id, args)), reads)
+                }
+                TypeKind::Any(id, args) => {
+                    let (args, reads) = self.rebuild_args(args, open, memo, budget)?;
+                    (Type::intern(TypeKind::Any(id, args)), reads)
+                }
+                TypeKind::Assoc(base, interface, args, k) => {
+                    let (base, base_reads) = self.rebuild_in(base, open, memo, budget)?;
+                    let (args, reads) = self.rebuild_args(args, open, memo, budget)?;
+                    (
+                        Type::intern(TypeKind::Assoc(base, interface, args, k)),
+                        Reads::or(base_reads, reads),
+                    )
+                }
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Param(..) => (ty, None),
+            })
+        })?;
         if let Some(reads) = reads {
             let made = self.sets.changes();
             let was = memo.maps[open.slot()].insert(ty, Entry { done, reads, made });
@@ -4175,7 +4211,7 @@ impl Table {
                 memo.log.push((open.slot(), ty, was));
             }
         }
-        (done, reads)
+        Ok((done, reads))
     }
 
     fn rebuild_args(
@@ -4183,21 +4219,22 @@ impl Table {
         args: TypeArgs,
         open: Open,
         memo: &mut Memo,
-    ) -> (TypeArgs, Option<Reads>) {
+        budget: &mut Option<&mut usize>,
+    ) -> Result<(TypeArgs, Option<Reads>), UnifyStop> {
         if !args.holds_infer() {
-            return (args, None);
+            return Ok((args, None));
         }
+        spend_budget(budget, args.get().len()).map_err(|BudgetExhausted| UnifyStop::Budget)?;
         let mut reads = None;
-        let list: Vec<Type> = (args.get().iter())
-            .map(|&arg| {
-                #[cfg(test)]
-                REBUILD_ARG_STEPS.set(REBUILD_ARG_STEPS.get() + 1);
-                let (done, read) = self.rebuild_in(arg, open, memo);
-                reads = Reads::or(reads, read);
-                done
-            })
-            .collect();
-        (TypeArgs::intern(&list), reads)
+        let mut list = Vec::with_capacity(args.get().len());
+        for &arg in args.get() {
+            #[cfg(test)]
+            REBUILD_ARG_STEPS.set(REBUILD_ARG_STEPS.get() + 1);
+            let (done, read) = self.rebuild_in(arg, open, memo, budget)?;
+            reads = Reads::or(reads, read);
+            list.push(done);
+        }
+        Ok((TypeArgs::intern(&list), reads))
     }
 
     /// Whether `left` and `right` unify, by the pairs of their parts. A pair is met once, and a
@@ -4213,7 +4250,7 @@ impl Table {
         left: Type,
         right: Type,
         at: Span,
-        normalize: &impl Fn(Type) -> Option<Type>,
+        normalize: &impl Fn(Type, &mut Option<&mut usize>) -> Result<Option<Type>, UnifyStop>,
         can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
         budget: Option<&mut usize>,
     ) -> Result<(), UnifyStop> {
@@ -4247,7 +4284,7 @@ impl Table {
             self.wake_deferred_assoc(log_cursor, log_end, can_normalize_open, &mut state)?;
             log_cursor = log_end;
             if state.work.is_empty() && !state.dirty_open.is_empty() {
-                self.wake_dirty_assoc(normalize, &mut state);
+                self.wake_dirty_assoc(normalize, &mut state)?;
             }
             if state.work.is_empty() {
                 let Some((raw_left, raw_right, outer)) =
@@ -4255,8 +4292,8 @@ impl Table {
                 else {
                     return Ok(());
                 };
-                let left = self.resolve(raw_left);
-                let right = self.resolve(raw_right);
+                let left = self.resolve_budgeted(raw_left, &mut state.budget)?;
+                let right = self.resolve_budgeted(raw_right, &mut state.budget)?;
                 let local = self.conflict_pair(left, right, left, right);
                 return Err(UnifyStop::Conflict(self.pick_conflict(outer, local)));
             }
@@ -4268,7 +4305,7 @@ impl Table {
         &self,
         keys: impl IntoIterator<Item = AssocKey>,
         state: &mut UnifyState<'_>,
-    ) {
+    ) -> Result<(), UnifyStop> {
         let mut woken = Vec::new();
         for key in keys {
             if let Some(slots) = state.key_waiters.remove(&key) {
@@ -4277,16 +4314,20 @@ impl Table {
         }
         woken.sort_unstable();
         for idx in woken.into_iter().rev() {
+            state.spend(1)?;
             #[cfg(test)]
             UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
             let (l, r, o) = state.deferred[idx]
                 .take()
                 .expect("woken slot should hold a deferred pair");
+            let left = self.resolve_budgeted(l, &mut state.budget)?;
+            let right = self.resolve_budgeted(r, &mut state.budget)?;
             state.work.push(WorkItem {
-                pair: (self.resolve(l), self.resolve(r), o),
+                pair: (left, right, o),
                 slot: Some(idx),
             });
         }
+        Ok(())
     }
 
     fn decrement_open_parent(
@@ -4314,7 +4355,7 @@ impl Table {
                 continue;
             }
             let mut rem = 0usize;
-            try_for_each_open_child(t, |child| {
+            for_each_open_child_budgeted(t, &mut state.budget, |child| {
                 let inserted = if let TypeKind::Infer(v) = child.kind() {
                     let root = self.find(v.0);
                     state.root_parents.entry(root).or_default().insert(t)
@@ -4328,10 +4369,8 @@ impl Table {
                 if inserted {
                     #[cfg(test)]
                     UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
-                    state.spend(1)?;
                     rem += 1;
                 }
-                Ok(())
             })?;
             state.remaining.insert(t, rem);
         }
@@ -4345,13 +4384,11 @@ impl Table {
             if !state.phase2_watch.insert(t) {
                 continue;
             }
-            try_for_each_open_child(t, |child| {
+            for_each_open_child_budgeted(t, &mut state.budget, |child| {
                 if !matches!(child.kind(), TypeKind::Infer(_)) {
-                    state.spend(1)?;
                     state.phase2_parents.entry(child).or_default().insert(t);
                     stack.push(child);
                 }
-                Ok(())
             })?;
         }
         Ok(())
@@ -4383,6 +4420,8 @@ impl Table {
                     } else {
                         child_set
                     };
+                    spend_budget(&mut state.budget, smaller.len())
+                        .map_err(|BudgetExhausted| UnifyStop::Budget)?;
                     for parent in smaller {
                         #[cfg(test)]
                         UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
@@ -4404,11 +4443,12 @@ impl Table {
                         continue;
                     };
                     let root_ty = Type::intern(TypeKind::Infer(InferId(root)));
-                    let bound = self.resolve(root_ty);
+                    let bound = self.resolve_budgeted(root_ty, &mut state.budget)?;
                     if bound.holds_infer() {
                         self.register_open_type(bound, state)?;
                         let mut watch_bound = false;
                         for parent in parents {
+                            state.spend(1)?;
                             #[cfg(test)]
                             UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
                             if state.phase2_watch.contains(&parent) {
@@ -4444,6 +4484,7 @@ impl Table {
                         }
                     } else {
                         for parent in parents {
+                            state.spend(1)?;
                             #[cfg(test)]
                             UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
                             Self::decrement_open_parent(parent, state, &mut closed_queue);
@@ -4479,19 +4520,21 @@ impl Table {
         }
         let mut ready_keys = FxHashSet::default();
         while let Some(node) = closed_queue.pop_front() {
+            state.spend(1)?;
             state.phase2_parents.remove(&node);
             if let Some(keys) = state.assoc_keys.get(&node) {
                 ready_keys.extend(keys.iter().copied());
             }
             if let Some(parents) = state.type_parents.remove(&node) {
                 for parent in parents {
+                    state.spend(1)?;
                     #[cfg(test)]
                     UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
                     Self::decrement_open_parent(parent, state, &mut closed_queue);
                 }
             }
         }
-        self.queue_woken_keys(ready_keys, state);
+        self.queue_woken_keys(ready_keys, state)?;
         Ok(())
     }
 
@@ -4499,9 +4542,9 @@ impl Table {
     /// make progress.
     fn wake_dirty_assoc(
         &self,
-        normalize: &impl Fn(Type) -> Option<Type>,
+        normalize: &impl Fn(Type, &mut Option<&mut usize>) -> Result<Option<Type>, UnifyStop>,
         state: &mut UnifyState<'_>,
-    ) {
+    ) -> Result<(), UnifyStop> {
         let mut visited = FxHashSet::default();
         let mut queue = VecDeque::new();
         for node in state.dirty_open.drain() {
@@ -4510,9 +4553,12 @@ impl Table {
         }
         let mut candidate_keys = FxHashSet::default();
         while let Some(node) = queue.pop_front() {
+            state.spend(1)?;
             #[cfg(test)]
             UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
             if let Some(keys) = state.assoc_keys.get(&node) {
+                spend_budget(&mut state.budget, keys.len())
+                    .map_err(|BudgetExhausted| UnifyStop::Budget)?;
                 for &key in keys {
                     if state.key_waiters.contains_key(&key) {
                         candidate_keys.insert(key);
@@ -4520,6 +4566,8 @@ impl Table {
                 }
             }
             if let Some(parents) = state.phase2_parents.get(&node) {
+                spend_budget(&mut state.budget, parents.len())
+                    .map_err(|BudgetExhausted| UnifyStop::Budget)?;
                 for &parent in parents {
                     if visited.insert(parent) {
                         queue.push_back(parent);
@@ -4528,25 +4576,37 @@ impl Table {
             }
         }
         let mut side_cache: FxHashMap<Type, bool> = FxHashMap::default();
-        let mut side_progress = |side: Option<Type>| {
-            side.is_some_and(|s| {
-                *side_cache.entry(s).or_insert_with(|| {
-                    let resolved = self.resolve(s);
-                    normalize(resolved).is_some_and(|n| n != resolved)
-                })
-            })
-        };
+        let mut side_progress =
+            |side: Option<Type>, budget: &mut Option<&mut usize>| -> Result<bool, UnifyStop> {
+                let Some(s) = side else {
+                    return Ok(false);
+                };
+                if let Some(&cached) = side_cache.get(&s) {
+                    return Ok(cached);
+                }
+                let resolved = self.resolve_budgeted(s, budget)?;
+                let progress = normalize(resolved, budget)?.is_some_and(|n| n != resolved);
+                side_cache.insert(s, progress);
+                Ok(progress)
+            };
         let mut ready_keys = Vec::new();
         for key in candidate_keys {
+            state.spend(1)?;
             let eq_progress = match key {
-                (Some(l), Some(r)) => self.resolve(l) == self.resolve(r),
+                (Some(l), Some(r)) => {
+                    self.resolve_budgeted(l, &mut state.budget)?
+                        == self.resolve_budgeted(r, &mut state.budget)?
+                }
                 _ => false,
             };
-            if side_progress(key.0) || side_progress(key.1) || eq_progress {
+            if eq_progress
+                || side_progress(key.0, &mut state.budget)?
+                || side_progress(key.1, &mut state.budget)?
+            {
                 ready_keys.push(key);
             }
         }
-        self.queue_woken_keys(ready_keys, state);
+        self.queue_woken_keys(ready_keys, state)
     }
 
     fn defer_assoc(
@@ -4591,22 +4651,23 @@ impl Table {
     fn normalize_assoc_side(
         &self,
         mut ty: Type,
-        normalize: &impl Fn(Type) -> Option<Type>,
-    ) -> Type {
+        normalize: &impl Fn(Type, &mut Option<&mut usize>) -> Result<Option<Type>, UnifyStop>,
+        budget: &mut Option<&mut usize>,
+    ) -> Result<Type, UnifyStop> {
         while matches!(ty.kind(), TypeKind::Assoc(..)) {
             #[cfg(test)]
             UNIFY_ASSOC_STEPS.set(UNIFY_ASSOC_STEPS.get() + 1);
-            let resolved = self.resolve(ty);
-            let Some(normal) = normalize(resolved) else {
-                return resolved;
+            let resolved = self.resolve_budgeted(ty, budget)?;
+            let Some(normal) = normalize(resolved, budget)? else {
+                return Ok(resolved);
             };
             let next = self.shallow(normal);
             if next == resolved {
-                return resolved;
+                return Ok(resolved);
             }
             ty = next;
         }
-        ty
+        Ok(ty)
     }
 
     fn unify_work_item(
@@ -4616,15 +4677,14 @@ impl Table {
             slot,
         }: WorkItem,
         at: Span,
-        normalize: &impl Fn(Type) -> Option<Type>,
+        normalize: &impl Fn(Type, &mut Option<&mut usize>) -> Result<Option<Type>, UnifyStop>,
         can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
         state: &mut UnifyState<'_>,
     ) -> Result<(), UnifyStop> {
-        let memo_before = self.rebuilt.borrow().log.len();
-        let left = self.normalize_assoc_side(self.shallow(raw_left), normalize);
-        let right = self.normalize_assoc_side(self.shallow(raw_right), normalize);
-        let memo_delta = self.rebuilt.borrow().log.len().saturating_sub(memo_before);
-        state.spend(memo_delta)?;
+        let left =
+            self.normalize_assoc_side(self.shallow(raw_left), normalize, &mut state.budget)?;
+        let right =
+            self.normalize_assoc_side(self.shallow(raw_right), normalize, &mut state.budget)?;
         if left == right || left.is_assoc_wild() || right.is_assoc_wild() {
             return Ok(());
         }
@@ -5557,7 +5617,7 @@ fn spans_overlap(a: Span, b: Span) -> bool {
 }
 
 /// A candidate variable and opposing type kept across nested `unify_pairs` unwraps.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct ConflictHint {
     var: InferId,
     ty: Type,
@@ -5572,30 +5632,42 @@ fn assoc_side_key(ty: Type) -> Option<Type> {
     (matches!(ty.kind(), TypeKind::Assoc(..)) && ty.holds_infer()).then_some(ty)
 }
 
-/// Calls `visit` for every direct child of `ty` that holds an inference variable, stopping on the
-/// first `Err`.
-fn try_for_each_open_child<E>(
+/// Calls `visit` for every direct child of `ty` that holds an inference variable, charging
+/// direct-child arity to `budget` before iterating.
+fn for_each_open_child_budgeted(
     ty: Type,
-    mut visit: impl FnMut(Type) -> Result<(), E>,
-) -> Result<(), E> {
+    budget: &mut Option<&mut usize>,
+    mut visit: impl FnMut(Type),
+) -> Result<(), UnifyStop> {
     let mut check = |child: Type| {
         #[cfg(test)]
         OPEN_CHILD_STEPS.set(OPEN_CHILD_STEPS.get() + 1);
         if child.holds_infer() {
-            visit(child)
-        } else {
-            Ok(())
+            visit(child);
         }
     };
     match ty.kind() {
-        TypeKind::Array(inner) | TypeKind::Optional(inner) => check(inner),
+        TypeKind::Array(inner) | TypeKind::Optional(inner) => {
+            spend_budget(budget, 1).map_err(|BudgetExhausted| UnifyStop::Budget)?;
+            check(inner);
+        }
         TypeKind::Class(_, args)
         | TypeKind::Struct(_, args)
         | TypeKind::Enum(_, args)
-        | TypeKind::Any(_, args) => args.get().iter().copied().try_for_each(check),
-        TypeKind::Assoc(base, _, args, _) => std::iter::once(base)
-            .chain(args.get().iter().copied())
-            .try_for_each(check),
+        | TypeKind::Any(_, args) => {
+            spend_budget(budget, args.get().len()).map_err(|BudgetExhausted| UnifyStop::Budget)?;
+            for &arg in args.get() {
+                check(arg);
+            }
+        }
+        TypeKind::Assoc(base, _, args, _) => {
+            spend_budget(budget, 1 + args.get().len())
+                .map_err(|BudgetExhausted| UnifyStop::Budget)?;
+            check(base);
+            for &arg in args.get() {
+                check(arg);
+            }
+        }
         TypeKind::Infer(_)
         | TypeKind::Int(_)
         | TypeKind::Float(_)
@@ -5604,18 +5676,18 @@ fn try_for_each_open_child<E>(
         | TypeKind::String
         | TypeKind::Unit
         | TypeKind::Never
-        | TypeKind::Param(..) => Ok(()),
+        | TypeKind::Param(..) => {}
     }
+    Ok(())
 }
 
 /// Calls `visit` for every direct child of `ty` that holds an inference variable.
-fn for_each_open_child(ty: Type, mut visit: impl FnMut(Type)) {
-    let Ok(()) = try_for_each_open_child::<std::convert::Infallible>(ty, |child| {
-        visit(child);
-        Ok(())
-    });
+fn for_each_open_child(ty: Type, visit: impl FnMut(Type)) {
+    for_each_open_child_budgeted(ty, &mut None, visit)
+        .expect("unbounded open-child walk should not hit a budget");
 }
 
+#[derive(Debug)]
 enum UnifyStop {
     Conflict(Option<ConflictHint>),
     Budget,
@@ -5648,14 +5720,7 @@ impl UnifyState<'_> {
     }
 
     fn spend(&mut self, cost: usize) -> Result<(), UnifyStop> {
-        if let Some(rem) = self.budget.as_deref_mut() {
-            if *rem < cost {
-                *rem = 0;
-                return Err(UnifyStop::Budget);
-            }
-            *rem -= cost;
-        }
-        Ok(())
+        spend_budget(&mut self.budget, cost).map_err(|BudgetExhausted| UnifyStop::Budget)
     }
 }
 
@@ -6681,7 +6746,10 @@ impl Checker<'_> {
             a,
             b,
             budget,
-            |ty| super::assoc::normalize_unify_with(&self.conformances, &self.loops, ty),
+            |ty, budget| {
+                super::assoc::normalize_unify_budgeted(&self.conformances, &self.loops, ty, budget)
+                    .map_err(|BudgetExhausted| UnifyStop::Budget)
+            },
             |base, iface, args| {
                 super::assoc::assoc_may_normalize_open(&self.conformances, base, iface, args)
             },
@@ -7313,7 +7381,10 @@ mod tests {
                         (Open::Key, table.key(ty)),
                         (Open::Pick, table.pick_type(ty)),
                     ] {
-                        let fresh = table.rebuild_in(ty, open, &mut Memo::default()).0;
+                        let fresh = table
+                            .rebuild_in(ty, open, &mut Memo::default(), &mut None)
+                            .expect("unbounded rebuild should not hit a budget")
+                            .0;
                         assert_eq!(read, fresh, "seed {seed}, step {step}");
                     }
                     let holds = table.holds_local(ty);
@@ -14766,7 +14837,7 @@ mod tests {
             pair(vars[0], v_ok),
             pair(Type::U8, Type::U8),
             &mut budget,
-            |_| None,
+            |_, _| Ok(None),
             |_, _, _| true,
         );
         assert_eq!(ok, Some(true), "matching speculative trial should succeed");
@@ -14792,7 +14863,7 @@ mod tests {
             pair(Type::STRING, vars[0]),
             pair(Type::BOOL, Type::U8),
             &mut budget,
-            |_| None,
+            |_, _| Ok(None),
             |_, _, _| true,
         );
         assert_eq!(
@@ -14833,7 +14904,13 @@ mod tests {
         let v = table.fresh(Kind::Int, at(0));
         let mut zero_budget = 0;
         assert_eq!(
-            table.unify_speculative(v, Type::U8, &mut zero_budget, |_| None, |_, _, _| true),
+            table.unify_speculative(
+                v,
+                Type::U8,
+                &mut zero_budget,
+                |_, _| Ok(None),
+                |_, _, _| true
+            ),
             None,
             "zero budget should stop immediately"
         );
@@ -14841,7 +14918,13 @@ mod tests {
 
         let mut exact_budget = 1;
         assert_eq!(
-            table.unify_speculative(v, Type::U8, &mut exact_budget, |_| None, |_, _, _| true),
+            table.unify_speculative(
+                v,
+                Type::U8,
+                &mut exact_budget,
+                |_, _| Ok(None),
+                |_, _, _| true
+            ),
             Some(true),
             "exact budget of one should succeed for a single work item"
         );
@@ -14857,7 +14940,7 @@ mod tests {
                 wide_open,
                 wide_closed,
                 &mut budget,
-                |_| None,
+                |_, _| Ok(None),
                 |_, _, _| true,
             ),
             None,
@@ -14879,7 +14962,7 @@ mod tests {
                 wide_assoc,
                 Type::STRING,
                 &mut budget,
-                |_| None,
+                |_, _| Ok(None),
                 |_, _, _| true,
             ),
             None,
@@ -14904,7 +14987,7 @@ mod tests {
             UNIFY_WAKE_STEPS.set(0);
             let mut b = start_budget;
             assert_eq!(
-                table.unify_speculative(left, right, &mut b, |_| None, |_, _, _| true),
+                table.unify_speculative(left, right, &mut b, |_, _| Ok(None), |_, _, _| true),
                 None,
                 "row `{row}` should stop when defer_assoc exhausts budget"
             );
@@ -14943,7 +15026,7 @@ mod tests {
         // Budget 10 exhausts inside `wake_deferred_assoc -> register_open_type` (needs 18).
         let mut reg_budget = 10;
         assert_eq!(
-            table.unify_speculative(lhs, rhs, &mut reg_budget, |_| None, |_, _, _| true),
+            table.unify_speculative(lhs, rhs, &mut reg_budget, |_, _| Ok(None), |_, _, _| true),
             None,
             "budget 10 should stop inside wake_deferred_assoc register_open_type"
         );
@@ -14957,7 +15040,13 @@ mod tests {
         // Budget 20 passes `register_open_type` (18) and stops inside `mark_phase2` (needs 24).
         let mut phase2_budget = 20;
         assert_eq!(
-            table.unify_speculative(lhs, rhs, &mut phase2_budget, |_| None, |_, _, _| true),
+            table.unify_speculative(
+                lhs,
+                rhs,
+                &mut phase2_budget,
+                |_, _| Ok(None),
+                |_, _, _| true
+            ),
             None,
             "budget 20 should stop inside wake_deferred_assoc mark_phase2"
         );
@@ -14970,7 +15059,7 @@ mod tests {
 
         let mut full_budget = 64;
         assert_eq!(
-            table.unify_speculative(lhs, rhs, &mut full_budget, |_| None, |_, _, _| true),
+            table.unify_speculative(lhs, rhs, &mut full_budget, |_, _| Ok(None), |_, _, _| true),
             Some(false),
             "sufficient budget should finish wake_deferred_assoc and report conflict"
         );
@@ -14980,6 +15069,367 @@ mod tests {
             root_var,
             "completed speculative trial should leave root_var unbound"
         );
+    }
+
+    #[test]
+    fn for_each_open_child_budgeted_should_charge_arity_before_iterating() {
+        let wide_id = tir::StructId(0);
+        let iface = tir::InterfaceId(0);
+        let wide = |xs: &[Type]| Type::intern(TypeKind::Struct(wide_id, TypeArgs::intern(xs)));
+
+        let mut table = Table::default();
+        let x0 = table.fresh(Kind::Int, at(0));
+        let dup_wide = wide(&[x0; 8]);
+        let closed_wide = wide(&[
+            Type::I64,
+            Type::I64,
+            Type::I64,
+            Type::I64,
+            Type::I64,
+            Type::I64,
+            Type::I64,
+            x0,
+        ]);
+        for (row, ty) in [("dup_open", dup_wide), ("mostly_closed", closed_wide)] {
+            OPEN_CHILD_STEPS.set(0);
+            let mut rem = 7;
+            assert!(
+                for_each_open_child_budgeted(ty, &mut Some(&mut rem), |_| {}).is_err(),
+                "row `{row}` should stop before iterating eight children"
+            );
+            assert_eq!(rem, 0, "row `{row}` should drain budget");
+            assert_eq!(
+                OPEN_CHILD_STEPS.get(),
+                0,
+                "row `{row}` should inspect zero children when budget is short"
+            );
+            let mut rem = 8;
+            let mut seen = 0usize;
+            assert!(
+                for_each_open_child_budgeted(ty, &mut Some(&mut rem), |_| seen += 1).is_ok(),
+                "row `{row}` should succeed with exact arity budget"
+            );
+            assert_eq!(rem, 0);
+            assert_eq!(OPEN_CHILD_STEPS.get(), 8);
+            assert!(seen > 0);
+        }
+
+        let assoc_ty = Type::intern(TypeKind::Assoc(
+            x0,
+            iface,
+            TypeArgs::intern(&[Type::I64, Type::I64, Type::I64]),
+            0,
+        ));
+        OPEN_CHILD_STEPS.set(0);
+        let mut rem = 3;
+        assert!(for_each_open_child_budgeted(assoc_ty, &mut Some(&mut rem), |_| {}).is_err());
+        assert_eq!(OPEN_CHILD_STEPS.get(), 0);
+        let mut rem = 4;
+        assert!(for_each_open_child_budgeted(assoc_ty, &mut Some(&mut rem), |_| {}).is_ok());
+        assert_eq!(rem, 0);
+        assert_eq!(OPEN_CHILD_STEPS.get(), 4);
+
+        for ty in [Type::array(x0), Type::optional(x0)] {
+            let mut rem = 0;
+            assert!(for_each_open_child_budgeted(ty, &mut Some(&mut rem), |_| {}).is_err());
+            let mut rem = 1;
+            assert!(for_each_open_child_budgeted(ty, &mut Some(&mut rem), |_| {}).is_ok());
+            assert_eq!(rem, 0);
+        }
+        let mut rem = 0;
+        assert!(for_each_open_child_budgeted(Type::I64, &mut Some(&mut rem), |_| {}).is_ok());
+    }
+
+    #[test]
+    fn resolve_budgeted_should_charge_arity_and_memo_hits() {
+        let wide_id = tir::StructId(0);
+        let wide = |xs: &[Type]| Type::intern(TypeKind::Struct(wide_id, TypeArgs::intern(xs)));
+
+        let mut table = Table::default();
+        let mut rem = 0;
+        assert_eq!(
+            table
+                .resolve_budgeted(Type::I64, &mut Some(&mut rem))
+                .expect("closed resolve should not hit a budget"),
+            Type::I64,
+        );
+
+        let vars: Vec<Type> = (1..=8).map(|i| table.fresh(Kind::Int, at(i))).collect();
+        let cold_wide = wide(&vars);
+        REBUILD_ARG_STEPS.set(0);
+        let mut rem = 8;
+        assert!(
+            table
+                .resolve_budgeted(cold_wide, &mut Some(&mut rem))
+                .is_err()
+        );
+        assert_eq!(rem, 0);
+        assert_eq!(REBUILD_ARG_STEPS.get(), 0);
+        let mut rem = 17;
+        assert_eq!(
+            table
+                .resolve_budgeted(cold_wide, &mut Some(&mut rem))
+                .expect("exact resolve budget should succeed"),
+            cold_wide,
+        );
+        assert_eq!(rem, 0);
+        assert_eq!(REBUILD_ARG_STEPS.get(), 8);
+
+        // Memo hit on `cold_wide` still charges 1 step before returning.
+        VISITS.set(0);
+        REBUILD_ARG_STEPS.set(0);
+        let mut rem = 0;
+        assert!(
+            table
+                .resolve_budgeted(cold_wide, &mut Some(&mut rem))
+                .is_err()
+        );
+        assert_eq!(VISITS.get(), 0);
+        let mut rem = 1;
+        assert_eq!(
+            table
+                .resolve_budgeted(cold_wide, &mut Some(&mut rem))
+                .expect("budget of one should pay for a memo hit"),
+            cold_wide,
+        );
+        assert_eq!(rem, 0);
+        assert_eq!(VISITS.get(), 1);
+        assert_eq!(REBUILD_ARG_STEPS.get(), 0);
+    }
+
+    #[test]
+    fn resolve_and_normalize_budgeted_should_propagate_exhaustion_through_wrappers() {
+        let wide_id = tir::StructId(0);
+        let iface = tir::InterfaceId(0);
+        let mut table = Table::default();
+        let bound_var = table.fresh(Kind::Any, at(20));
+        let bound_target = table.fresh(Kind::Int, at(21));
+        assert!(table.unify(bound_var, Type::array(bound_target)).is_some());
+        let inner_var = table.fresh(Kind::Int, at(22));
+        for (row, ty) in [
+            ("bound_var", bound_var),
+            ("array", Type::array(inner_var)),
+            ("optional", Type::optional(inner_var)),
+            (
+                "class",
+                Type::intern(TypeKind::Class(
+                    tir::ClassId(0),
+                    TypeArgs::intern(&[inner_var]),
+                )),
+            ),
+            (
+                "struct",
+                Type::intern(TypeKind::Struct(wide_id, TypeArgs::intern(&[inner_var]))),
+            ),
+            (
+                "enum",
+                Type::intern(TypeKind::Enum(
+                    tir::EnumId(0),
+                    TypeArgs::intern(&[inner_var]),
+                )),
+            ),
+            (
+                "any",
+                Type::intern(TypeKind::Any(iface, TypeArgs::intern(&[inner_var]))),
+            ),
+            (
+                "assoc_base",
+                Type::intern(TypeKind::Assoc(inner_var, iface, TypeArgs::NONE, 0)),
+            ),
+            (
+                "assoc_args",
+                Type::intern(TypeKind::Assoc(
+                    Type::I64,
+                    iface,
+                    TypeArgs::intern(&[inner_var]),
+                    0,
+                )),
+            ),
+        ] {
+            let mut rem = 1;
+            let res = table.resolve_budgeted(ty, &mut Some(&mut rem));
+            assert!(res.is_err(), "row `{row}` should stop on budget: {res:?}");
+            assert_eq!(rem, 0, "row `{row}` should drain budget");
+        }
+
+        let loops = RefCell::new(super::super::StuckChoices::default());
+        let conformances = tir::Conformances::default();
+        for ty in [
+            Type::intern(TypeKind::Assoc(inner_var, iface, TypeArgs::NONE, 0)),
+            Type::intern(TypeKind::Assoc(Type::I64, iface, TypeArgs::NONE, 0)),
+        ] {
+            let mut rem = 0;
+            assert_eq!(
+                super::super::assoc::normalize_unify_budgeted(
+                    &conformances,
+                    &loops,
+                    ty,
+                    &mut Some(&mut rem),
+                ),
+                Err(BudgetExhausted),
+            );
+        }
+    }
+
+    #[test]
+    fn unify_speculative_should_stop_on_union_bind_closed_and_queue_wake_budget() {
+        let pair_id = tir::StructId(0);
+        let box_id = tir::StructId(1);
+        let iface = tir::InterfaceId(0);
+        let pair = |a, b| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[a, b])));
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let assoc_k = |base, k| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, k));
+
+        // Closed bind + `closed_queue` + `queue_woken_keys` sweep across every stop point.
+        let mut table = Table::default();
+        let v0 = table.fresh(Kind::Int, at(0));
+        let wrapped = boxed(v0);
+        let target = assoc_k(boxed(Type::U8), 0);
+        let a = assoc_k(wrapped, 0);
+        let lhs = pair(v0, a);
+        let rhs = pair(Type::U8, Type::STRING);
+        let norm =
+            |ty: Type, _: &mut Option<&mut usize>| Ok((ty == target).then_some(Type::STRING));
+        let mut full = 256;
+        assert_eq!(
+            table.unify_speculative(lhs, rhs, &mut full, norm, |_, _, _| false),
+            Some(true),
+        );
+        let exact = 256 - full;
+        for start in 0..exact {
+            let mut rem = start;
+            assert_eq!(
+                table.unify_speculative(lhs, rhs, &mut rem, norm, |_, _, _| false),
+                None,
+                "closed-wake budget {start} (exact {exact}) should stop cleanly"
+            );
+            assert_eq!(rem, 0);
+            assert_eq!(table.resolve(v0), v0);
+        }
+        let mut rem = exact;
+        assert_eq!(
+            table.unify_speculative(lhs, rhs, &mut rem, norm, |_, _, _| false),
+            Some(true),
+        );
+        assert_eq!(rem, 0);
+        assert_eq!(table.resolve(v0), v0);
+
+        // `Undo::Union` merging deferred parents across every stop point.
+        let u0 = table.fresh(Kind::Any, at(1));
+        let u1 = table.fresh(Kind::Any, at(2));
+        let u_lhs = pair(
+            u0,
+            pair(
+                pair(assoc_k(u0, 0), assoc_k(u0, 1)),
+                pair(assoc_k(u1, 0), assoc_k(u1, 1)),
+            ),
+        );
+        let u_rhs = pair(
+            u1,
+            pair(
+                pair(Type::STRING, Type::STRING),
+                pair(Type::STRING, Type::STRING),
+            ),
+        );
+        let mut full = 256;
+        assert_eq!(
+            table.unify_speculative(u_lhs, u_rhs, &mut full, |_, _| Ok(None), |_, _, _| true),
+            Some(false),
+        );
+        let exact = 256 - full;
+        for start in 0..exact {
+            let mut rem = start;
+            assert_eq!(
+                table.unify_speculative(u_lhs, u_rhs, &mut rem, |_, _| Ok(None), |_, _, _| true),
+                None,
+                "union-wake budget {start} (exact {exact}) should stop cleanly"
+            );
+            assert_eq!(rem, 0);
+            assert_ne!(table.resolve(u0), table.resolve(u1));
+        }
+    }
+
+    #[test]
+    fn unify_speculative_should_stop_on_wake_dirty_assoc_and_final_conflict_budget() {
+        let pair_id = tir::StructId(0);
+        let iface = tir::InterfaceId(0);
+        let pair = |a, b| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[a, b])));
+        let assoc = |base| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+
+        // Phase-2 dirty wakeup through `queue`, `phase2_parents`, `assoc_keys`, `candidate_keys`,
+        // `side_progress`, and budgeted `normalize`.
+        let mut table = Table::default();
+        let v0 = table.fresh(Kind::Int, at(0));
+        let v1 = table.fresh(Kind::Int, at(1));
+        let a = assoc(pair(v0, v1));
+        let partial = assoc(pair(Type::U8, v1));
+        let lhs = pair(v0, a);
+        let rhs = pair(Type::U8, Type::STRING);
+        let norm = |ty: Type, budget: &mut Option<&mut usize>| {
+            spend_budget(budget, 1).map_err(|BudgetExhausted| UnifyStop::Budget)?;
+            Ok((ty == partial).then_some(Type::STRING))
+        };
+        let mut full = 256;
+        assert_eq!(
+            table.unify_speculative(lhs, rhs, &mut full, norm, |_, _, _| true),
+            Some(true),
+        );
+        let exact = 256 - full;
+        for start in 0..exact {
+            let mut rem = start;
+            assert_eq!(
+                table.unify_speculative(lhs, rhs, &mut rem, norm, |_, _, _| true),
+                None,
+                "dirty-wake budget {start} (exact {exact}) should stop cleanly"
+            );
+            assert_eq!(rem, 0);
+            assert_eq!(table.resolve(v0), v0);
+        }
+        let mut rem = exact;
+        assert_eq!(
+            table.unify_speculative(lhs, rhs, &mut rem, norm, |_, _, _| true),
+            Some(true),
+        );
+        assert_eq!(rem, 0);
+
+        // Two-sided `eq_progress` in `wake_dirty_assoc` (`Undo::Union` makes both sides equal).
+        let w0 = table.fresh(Kind::Int, at(2));
+        let w1 = table.fresh(Kind::Int, at(3));
+        let w2 = table.fresh(Kind::Int, at(4));
+        let eq_lhs = pair(w0, assoc(pair(w0, w2)));
+        let eq_rhs = pair(w1, assoc(pair(w1, w2)));
+        let mut full = 256;
+        assert_eq!(
+            table.unify_speculative(eq_lhs, eq_rhs, &mut full, |_, _| Ok(None), |_, _, _| true),
+            Some(true),
+        );
+        let exact = 256 - full;
+        for start in 0..exact {
+            let mut rem = start;
+            assert_eq!(
+                table.unify_speculative(eq_lhs, eq_rhs, &mut rem, |_, _| Ok(None), |_, _, _| true),
+                None,
+                "eq-progress budget {start} (exact {exact}) should stop cleanly"
+            );
+            assert_eq!(rem, 0);
+            assert_ne!(table.resolve(w0), table.resolve(w1));
+        }
+
+        // Deferred conflict exit resolves both deferred sides under budget.
+        let mut full = 256;
+        assert_eq!(
+            table.unify_speculative(lhs, rhs, &mut full, |_, _| Ok(None), |_, _, _| false),
+            Some(false),
+        );
+        let exact = 256 - full;
+        let mut rem = exact - 1;
+        assert_eq!(
+            table.unify_speculative(lhs, rhs, &mut rem, |_, _| Ok(None), |_, _, _| false),
+            None,
+            "deferred conflict resolve should stop cleanly one step short"
+        );
+        assert_eq!(rem, 0);
+        assert_eq!(table.resolve(v0), v0);
     }
 
     #[test]
