@@ -1,5 +1,7 @@
 //! The registry: every diagnostic code, and the message, labels, help and fixes of each.
 
+use std::fmt::Write as _;
+
 use rustc_hash::FxHashSet;
 
 use super::{Diagnostic, Edit, Fix, Severity, Suggestion};
@@ -390,8 +392,15 @@ pub(crate) enum DiagnosticKind {
     },
     /// A `_` at `at` that is not between digits.
     DigitSeparator { at: Span },
-    /// An integer literal at `at` that does not fit `i64`.
-    IntegerTooLarge { at: Span },
+    /// An integer literal whose text as written, `text`, at `at` (starting at `-` when negative),
+    /// no integer type holds. `float_help` is true when a decimal literal is finite in an expected
+    /// float type.
+    IntegerTooLarge {
+        text: String,
+        at: Span,
+        negative: bool,
+        float_help: bool,
+    },
     /// The `.` at `at` of a float with no digit on one side of it: `1.` or `.5`. `fix` is where
     /// the missing `0` goes, after the `.` in the first form and before it in the second.
     FloatNeedsDigits { at: Span, fix: Span },
@@ -897,12 +906,18 @@ pub(crate) enum DiagnosticKind {
     JumpOutsideLoop { keyword: &'static str, at: Span },
     /// The parameter `name`, at `at`, which an earlier parameter at `first` already has.
     AlreadyDeclared { name: String, at: Span, first: Span },
-    /// The integer literal `text` as written, at `at`, which does not fit the `u8` its position
-    /// expects. `use_at` is the later use that gave an open local the type `u8`, if any.
+    /// The integer literal `text` as written, at `at` (starting at `-` when negative), which does
+    /// not fit the integer type `ty` (`min` to `max`). `use_at` is the later use that gave an open
+    /// local the type `ty`, if any. `extra_help` adds a second help sentence when appropriate.
     IntegerDoesNotFit {
         text: String,
+        ty: &'static str,
+        min: i128,
+        max: i128,
+        signed: bool,
         at: Span,
         use_at: Option<Span>,
+        extra_help: Option<IntegerFitHelp>,
     },
     /// The integer literal `text` as written, at `at`, which the `f64` its position expects
     /// does not hold exactly; `nearest` is the text of the `f64` it rounds to.
@@ -913,12 +928,14 @@ pub(crate) enum DiagnosticKind {
     },
     /// A `self` at `at`, outside a method.
     SelfOutsideMethod { at: Span },
-    /// A unary `-` at `at` on a `u8`. `convert` is the operand, when `i64(` and `)` around it make
-    /// an `i64` that the context accepts. `use_at` is the later use that gave an open local the
-    /// type `u8`, if any.
+    /// A unary `-` at `at` on an unsigned integer of type `ty` (up to `max`). `help` names the
+    /// guidance matching the operand and expected type, with no autofix (ADR 0054). `use_at` is the
+    /// later use that gave an open local the type `ty`, if any.
     NegatedU8 {
+        ty: &'static str,
+        max: i128,
         at: Span,
-        convert: Option<Span>,
+        help: NegatedHelp,
         use_at: Option<Span>,
     },
     /// An expression at `at` that has no value, for the reason `cause`.
@@ -2538,6 +2555,31 @@ pub(crate) enum SpecLimit {
     Both,
 }
 
+/// Extra help attached to E0040 (`IntegerDoesNotFit`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IntegerFitHelp {
+    /// A literal above `i64::MAX` that fits in `u64`.
+    U64Holds,
+    /// A prefixed literal in a pattern whose low bits fit a narrow signed type.
+    PatternValue(i128),
+}
+
+/// Help text attached to E0042 (`NegatedU8`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NegatedHelp {
+    /// A negative literal where an unsigned integer type is expected.
+    Range,
+    /// Unary `-` on `u8`/`u16`/`u32` where none or a holding signed type is expected.
+    ConvertSigned {
+        operand: String,
+        signed: &'static str,
+    },
+    /// Unary `-` on `u64` where none or `i64` is expected.
+    ConvertU64 { operand: String },
+    /// No conversion help fits the expected type or deferred context.
+    None,
+}
+
 /// What helps a precision on a part that is not an `f64`.
 #[derive(Clone)]
 pub(crate) enum PrecisionHelp {
@@ -3891,8 +3933,23 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::DigitSeparator { at } => {
                 Diagnostic::coded(code, at, "`_` must sit between digits")
             }
-            DiagnosticKind::IntegerTooLarge { at } => {
-                Diagnostic::coded(code, at, "integer literal is too large for `i64`")
+            DiagnosticKind::IntegerTooLarge {
+                text,
+                at,
+                negative,
+                float_help,
+            } => {
+                let word = if negative { "small" } else { "large" };
+                let d = Diagnostic::coded(
+                    code,
+                    at,
+                    format!("`{text}` is too {word} for any integer type"),
+                );
+                if float_help {
+                    d.with_help(format!("write it as a float literal: `{text}.0`"))
+                } else {
+                    d
+                }
             }
             DiagnosticKind::FloatNeedsDigits { at, fix } => {
                 let side = if fix.start() > at.start() { "after" } else { "before" };
@@ -5793,12 +5850,30 @@ impl From<DiagnosticKind> for Diagnostic {
                 format!("`{name}` is already declared in this scope"),
             )
             .with_secondary(first, "first declared here"),
-            DiagnosticKind::IntegerDoesNotFit { text, at, use_at } => {
-                let d = Diagnostic::coded(code, at, format!("`{text}` does not fit in `u8`"));
-                match use_at {
-                    Some(use_at) => d.with_secondary(use_at, "this use makes it a `u8`"),
-                    None => d,
+            DiagnosticKind::IntegerDoesNotFit {
+                text,
+                ty,
+                min,
+                max,
+                signed,
+                at,
+                use_at,
+                extra_help,
+            } => {
+                let mut d = Diagnostic::coded(code, at, format!("`{text}` does not fit in `{ty}`"));
+                if let Some(use_at) = use_at {
+                    let article = if signed { "an" } else { "a" };
+                    d = d.with_secondary(use_at, format!("this use makes it {article} `{ty}`"));
                 }
+                let mut help = format!("`{ty}` holds {min} to {max}");
+                match extra_help {
+                    Some(IntegerFitHelp::U64Holds) => help.push_str("; a `u64` holds it"),
+                    Some(IntegerFitHelp::PatternValue(signed_val)) => {
+                        let _ = write!(help, "; `{text}` as an `{ty}` is `{signed_val}`");
+                    }
+                    None => {}
+                }
+                d.with_help(help)
             }
             DiagnosticKind::NotExactlyF64 { text, nearest, at } => {
                 Diagnostic::coded(code, at, format!("`{text}` is not exactly an `f64`")).with_fix(
@@ -5816,30 +5891,25 @@ impl From<DiagnosticKind> for Diagnostic {
                 Diagnostic::coded(code, at, "`self` is only available in a method")
             }
             DiagnosticKind::NegatedU8 {
+                ty,
+                max,
                 at,
-                convert,
+                help,
                 use_at,
             } => {
-                let mut d = Diagnostic::coded(code, at, "`u8` cannot be negative");
+                let mut d = Diagnostic::coded(code, at, format!("`{ty}` cannot be negative"));
                 if let Some(use_at) = use_at {
-                    d = d.with_secondary(use_at, "this use makes it a `u8`");
+                    d = d.with_secondary(use_at, format!("this use makes it a `{ty}`"));
                 }
-                match convert {
-                    Some(operand) => d.with_fix(Fix {
-                        message: "convert the value to `i64` first".to_owned(),
-                        safe: false,
-                        edits: vec![
-                            Edit {
-                                span: Span::new(operand.start(), operand.start()),
-                                replacement: "i64(".to_owned(),
-                            },
-                            Edit {
-                                span: Span::new(operand.end(), operand.end()),
-                                replacement: ")".to_owned(),
-                            },
-                        ],
-                    }),
-                    None => d,
+                match help {
+                    NegatedHelp::Range => d.with_help(format!("`{ty}` holds 0 to {max}")),
+                    NegatedHelp::ConvertSigned { operand, signed } => d.with_help(format!(
+                        "convert it to a signed type first, such as `-{signed}({operand})`"
+                    )),
+                    NegatedHelp::ConvertU64 { operand } => d.with_help(format!(
+                        "`i64({operand})` gives an `i64?`: convert it, then negate the value"
+                    )),
+                    NegatedHelp::None => d,
                 }
             }
             DiagnosticKind::NoValue { at, cause } => {

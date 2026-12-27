@@ -859,8 +859,10 @@ fn open_set_shared_with_a_failed_context_should_close_quietly_under_no_type() {
             )
         };
         c.diagnostics.error(DiagnosticKind::NegatedU8 {
+            ty: "u8",
+            max: 255,
             at: first,
-            convert: None,
+            help: crate::diagnostic::NegatedHelp::None,
             use_at: None,
         });
         let (e, value) = none(first);
@@ -4554,8 +4556,8 @@ fn pick_join_nesting_and_width_should_scale_near_linearly() {
 fn member_walk_should_survive_deep_nesting_on_small_stack() {
     let run_on_small_stack = |expr: &str, classify: bool| {
         let src = context_pick_program(expr);
-        // Parse on the main thread because the parser uses more than 64 KiB at depth 200.
-        let program = parse_ok(&src);
+        // Parse on the compiler stack because debug builds exceed 2 MiB at depth 200.
+        let program = crate::on_compiler_stack(|| parse_ok(&src));
         let handle = std::thread::Builder::new()
             .stack_size(64 * 1024)
             .spawn(move || {

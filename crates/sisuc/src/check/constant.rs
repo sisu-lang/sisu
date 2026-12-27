@@ -251,6 +251,7 @@ impl Checker<'_> {
             name_end: c.name.span.end(),
             declared,
         };
+        let errors_before = self.diagnostics.errors();
         let (checked, _) = self.with_body_table(
             Body {
                 owner: Some(Owner::Const(order)),
@@ -277,6 +278,9 @@ impl Checker<'_> {
         let Ok(checked) = checked else {
             return (ty, None);
         };
+        if self.diagnostics.errors() > errors_before {
+            return (ty, None);
+        }
         match evaluate(&checked, &mut FxHashMap::default()) {
             Ok(value) => (ty, Some(value)),
             Err(d) => {

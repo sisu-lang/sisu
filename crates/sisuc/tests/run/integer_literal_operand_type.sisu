@@ -1,0 +1,7 @@
+// GIVEN a `u16` local multiplied by a literal-only operand
+// WHEN the program runs
+// THEN the literal operand takes `u16` and prints 5000
+fn main() {
+    let a: u16 = 1000
+    print((2 + 3) * a)
+}

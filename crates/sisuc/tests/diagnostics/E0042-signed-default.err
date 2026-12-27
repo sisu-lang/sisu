@@ -1,0 +1,10 @@
+error[E0042]: `u16` cannot be negative
+ --> E0042-signed-default.sisu:6:11
+  |
+6 |     print(-y)
+  |           ^^
+  |
+  = help: convert it to a signed type first, such as `-i64(y)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0042

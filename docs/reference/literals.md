@@ -86,7 +86,7 @@ The value of an integer literal must fit in an `i64`. The largest literal is `92
 
 ```sisu
 fn main() {
-    print(9223372036854775808)    // error[E0009]
+    print(9223372036854775808)    // error[E0040]
 }
 ```
 
@@ -100,7 +100,7 @@ fn main() {
 
 ```sisu
 fn main() {
-    print(-(9223372036854775808))  // error[E0009]
+    print(-(9223372036854775808))  // error[E0040]
 }
 ```
 

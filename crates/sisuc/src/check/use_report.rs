@@ -604,7 +604,9 @@ impl Checker<'_> {
             let Some(check) = self.table.closed_int_literal(raw) else {
                 continue;
             };
-            let label = check.negated.unwrap_or(check.span);
+            let label = check
+                .negative
+                .map_or(check.span, |neg| neg.to(check.literal));
             if label.end() <= whole.start() && !leaves.contains(&label) {
                 return Some((label, self.decimal_float_fix(check)));
             }
@@ -620,11 +622,10 @@ impl Checker<'_> {
         if !digits.bytes().all(|b| b.is_ascii_digit() || b == b'_') {
             return None;
         }
-        if let Some(neg) = check.negated
+        if let Some(neg) = check.negative
             && !lit.starts_with('-')
-            && self.source.text(neg).strip_prefix('-') == Some(lit)
         {
-            return Some((neg, format!("-{lit}.0")));
+            return Some((neg.to(check.literal), format!("-{lit}.0")));
         }
         Some((check.literal, format!("{lit}.0")))
     }

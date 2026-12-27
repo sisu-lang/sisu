@@ -1018,7 +1018,7 @@ fn a_default_of_a_value_that_is_not_optional_should_offer_its_removal() {
             "print(a ?? { let z: u8 = 300; 1 })",
             vec![
                 none(("print(", "a")),
-                Report::new(Code::IntegerDoesNotFit, ("z: u8 = ", "300")),
+                Report::new(Code::IntegerDoesNotFit, ("z: u8 = ", "300")).help(true),
             ],
         ),
         // The fix stays inside a group.

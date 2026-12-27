@@ -1,0 +1,10 @@
+error[E0009]: `18_446_744_073_709_551_616` is too large for any integer type
+ --> E0009-float-help-underscore.sisu:5:18
+  |
+5 |     let x: f64 = 18_446_744_073_709_551_616
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: write it as a float literal: `18_446_744_073_709_551_616.0`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0009

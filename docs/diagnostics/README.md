@@ -22,7 +22,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0006](E0006.md) | error | `else` on a line of its own |
 | [E0007](E0007.md) | error | closing bracket that does not match |
 | [E0008](E0008.md) | error | `_` outside digits |
-| [E0009](E0009.md) | error | integer literal too large for `i64` |
+| [E0009](E0009.md) | error | integer literal too large for any integer type |
 | [E0010](E0010.md) | error | character that Sisu does not use |
 | [E0011](E0011.md) | error | token where something else belongs |
 | [E0013](E0013.md) | error | `var` instead of `let mut` |

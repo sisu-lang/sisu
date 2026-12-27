@@ -166,7 +166,7 @@ const SAMPLE_LENS: usize = 12;
 /// any other expression, and for a division by zero.
 fn bound_value(e: &ast::Expr, len: usize, offsets: &FxHashMap<String, Vec<i128>>) -> Option<i128> {
     match &e.kind {
-        ast::ExprKind::Int { value, .. } => Some(i128::from(*value)),
+        ast::ExprKind::Int { value, .. } => *value,
         ast::ExprKind::Name(name) => offsets.get(name.as_str())?.get(len).copied(),
         ast::ExprKind::MethodCall {
             method,
@@ -2082,6 +2082,16 @@ impl Walk {
     fn break_reading(&mut self, jump: &ast::Expr, label: Option<&ast::Ident>, value: &ast::Expr) {
         let text = &self.source[jump.span.range()];
         match (label, &value.kind) {
+            (
+                Some(label),
+                ast::ExprKind::Int {
+                    value: Some(-1),
+                    negative: Some(_),
+                    ..
+                },
+            ) if text == format!("break {} -1", label.name) => {
+                self.mark("reach: `break l -1` is a label and `-1`");
+            }
             (
                 Some(label),
                 ast::ExprKind::Unary {
@@ -4185,7 +4195,7 @@ fn kind_name(ty: Type) -> &'static str {
 /// The value of an integer literal, negated or not.
 fn int(e: &ast::Expr) -> Option<i128> {
     if let ast::ExprKind::Int { value, .. } = &e.kind {
-        Some(i128::from(*value))
+        *value
     } else if let ast::ExprKind::Unary {
         op: ast::UnaryOp::Neg,
         operand,

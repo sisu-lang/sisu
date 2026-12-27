@@ -4,7 +4,6 @@ use super::branch::whole_members;
 use super::expr::{fits, if_some, local, open_any, operator, path, takes_unit, typed};
 use super::generic::{PickWait, mismatched};
 use super::infer::Kind;
-use super::infer::LiteralCheck;
 use super::interface::Operation;
 use super::join::{Heading, JoinForm, JoinMember, Place};
 use super::reports::Reported;
@@ -13,7 +12,9 @@ use super::{
     block_expr, known_type, payload, type_of,
 };
 use crate::ast::{self, CompareOp, ExprKind};
-use crate::diagnostic::{Diagnostic, DiagnosticKind, Expected, JoinFormName, PeelIs, PeelLayers};
+use crate::diagnostic::{
+    Diagnostic, DiagnosticKind, Expected, JoinFormName, NegatedHelp, PeelIs, PeelLayers,
+};
 use crate::lang::{self, Dispatch};
 use crate::number::{IntType, NumberType};
 use crate::source::Span;
@@ -40,21 +41,6 @@ impl Checker<'_> {
         operand: &ast::Expr,
         expected: Expectation,
     ) -> Result<(Type, (Checked, bool)), Poisoned> {
-        // A member's `-` of a literal is a literal of an `Int` variable, as `integer` makes.
-        if (matches!(expected, Expectation::Member)
-            || (expected == Expectation::None && self.open_let_value(span))
-            || expected.ty().is_some_and(|want| self.bare_variable(want)))
-            && let ExprKind::Int { value, literal } = &operand.kind
-        {
-            let ty = self.int_variable(LiteralCheck {
-                span: operand.span,
-                literal: *literal,
-                value: value.unsigned_abs(),
-                negated: Some(span),
-            });
-            let literal = tir::Expr::new(tir::ExprKind::Int(i128::from(*value)), ty, operand.span);
-            return Ok((ty, (Ok(literal), false)));
-        }
         // The operand is a member: `-` converts at its top. A `None` expects an `i64`, as in
         // `None + 1`.
         let given = if self.none_written(operand) {
@@ -155,22 +141,49 @@ impl Checker<'_> {
         if let Some(ty) = type_of(&checked).filter(|ty| ty.has_param()) {
             return Err(Poisoned::untyped(self.param_lacks(operand.span, ty, "-")));
         }
-        if type_of(&checked) == Some(Type::U8) {
+        if let Some(int) = type_of(&checked).and_then(Type::int_type)
+            && !int.is_signed()
+        {
             // A literal's "does not fit" is moot once its negation is an error. That literal is
-            // a `u8` only because the context wants one, which the negation rejects.
+            // unsigned only because the context wants one, which the negation rejects.
             let literal = matches!(operand.kind, ExprKind::Int { .. });
             if literal {
                 // The operator gives a new poisoned value, so no value outlives the cut reports.
                 self.diagnostics.drop_since(before);
             }
-            // `i64(` and `)` give an `i64`, so the context must expect one or nothing.
-            let convert = (!literal
-                && expected != Expectation::Member
-                && matches!(expected.ty(), None | Some(Type::I64)))
-            .then_some(operand.span);
+            let operand_text = self.source.text(operand.span).to_string();
+            let help = if literal {
+                NegatedHelp::Range
+            } else if expected == Expectation::Member {
+                NegatedHelp::None
+            } else if int == IntType::U64 {
+                if matches!(expected.ty(), None | Some(Type::I64)) {
+                    NegatedHelp::ConvertU64 {
+                        operand: operand_text,
+                    }
+                } else {
+                    NegatedHelp::None
+                }
+            } else {
+                let signed = match expected.ty() {
+                    None => Some(IntType::I64),
+                    Some(ty) => ty
+                        .int_type()
+                        .filter(|t| t.is_signed() && t.min() <= int.min() && t.max() >= int.max()),
+                };
+                match signed {
+                    Some(signed) => NegatedHelp::ConvertSigned {
+                        operand: operand_text,
+                        signed: signed.name(),
+                    },
+                    None => NegatedHelp::None,
+                }
+            };
             let reported = self.diagnostics.error(DiagnosticKind::NegatedU8 {
+                ty: int.name(),
+                max: int.max(),
                 at: span,
-                convert,
+                help,
                 use_at: None,
             });
             return Err(Poisoned {
@@ -2381,11 +2394,15 @@ impl Checker<'_> {
                     {
                         continue;
                     }
-                    if resolved == Type::U8 {
+                    if let Some(int) = resolved.int_type()
+                        && !int.is_signed()
+                    {
                         let use_at = table.first_use_of(ty);
                         self.error(DiagnosticKind::NegatedU8 {
+                            ty: int.name(),
+                            max: int.max(),
                             at: op_span,
-                            convert: None,
+                            help: NegatedHelp::None,
                             use_at,
                         });
                     } else if !NEGATABLE.contains(&resolved) {

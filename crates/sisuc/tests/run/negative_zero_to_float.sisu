@@ -1,0 +1,11 @@
+// GIVEN `-0` settling to `f64` directly and in array joins in either order
+// WHEN dividing `1.0` by each result
+// THEN each preserves `-0.0` and prints `-inf`
+fn main() {
+    let x: f64 = -0
+    let a = [-0, 0.0]
+    let b = [0.0, -0]
+    print(1.0 / x)
+    print(1.0 / a[0])
+    print(1.0 / b[1])
+}

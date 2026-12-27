@@ -503,7 +503,9 @@ impl Checker<'_> {
         let text = self.source.line_text(end.span);
         match end.kind {
             _ if !range.inclusive => text,
-            ExprKind::Int { value, .. } if value < i64::MAX => (value + 1).to_string(),
+            ExprKind::Int {
+                value: Some(value), ..
+            } if value < i128::from(i64::MAX) => (value + 1).to_string(),
             _ if single_term(end) => format!("{text} + 1"),
             _ => format!("({text}) + 1"),
         }

@@ -19,10 +19,11 @@ use super::{
 use crate::ast::{self, ExprKind, UnaryOp};
 use crate::conformance::ensure_stack;
 use crate::diagnostic::{
-    Code, Definition, Diagnostic, DiagnosticKind, Expected, Literal, NoValueCause, RangePlace,
-    suggestion,
+    Code, Definition, Diagnostic, DiagnosticKind, Expected, IntegerFitHelp, Literal, NegatedHelp,
+    NoValueCause, RangePlace, suggestion,
 };
-use crate::number::FloatType;
+use crate::lexer;
+use crate::number::{FloatType, IntType};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeKind};
@@ -200,26 +201,85 @@ impl Checker<'_> {
         found
     }
 
-    /// The integer literal `value` at `at`, whose token is `literal`, typed by `expected`. An
-    /// `f64` must hold it exactly.
-    fn integer(&mut self, at: Span, value: i64, literal: Span, expected: Expectation) -> Checked {
+    /// Formats an integer literal's text as written, prepending `-` when `negative` is set.
+    pub(super) fn literal_text(&self, literal: Span, negative: Option<Span>) -> String {
+        let digits = self.source.text(literal);
+        if negative.is_some() {
+            format!("-{digits}")
+        } else {
+            digits.to_string()
+        }
+    }
+
+    /// Reports E0009 for an integer literal that no integer type holds.
+    pub(super) fn report_integer_too_large(
+        &mut self,
+        at: Span,
+        literal: Span,
+        negative: Option<Span>,
+        float_expected: Option<FloatType>,
+    ) -> Reported {
+        let digits = self.source.text(literal);
+        let text = self.literal_text(literal, negative);
+        let float_help = float_expected.is_some_and(|float| {
+            let is_decimal = digits.bytes().all(|b| b.is_ascii_digit() || b == b'_');
+            if !is_decimal {
+                return false;
+            }
+            let clean = lexer::without_separators(digits);
+            let candidate = if negative.is_some() {
+                format!("-{clean}.0")
+            } else {
+                format!("{clean}.0")
+            };
+            match float {
+                FloatType::F32 => candidate.parse::<f32>().is_ok_and(f32::is_finite),
+                FloatType::F64 => candidate.parse::<f64>().is_ok_and(f64::is_finite),
+            }
+        });
+        self.error(DiagnosticKind::IntegerTooLarge {
+            text,
+            at,
+            negative: negative.is_some(),
+            float_help,
+        })
+    }
+
+    /// The integer literal `value` at `at`, whose digits token is `literal` and optional `-` is
+    /// `negative`, typed by `expected`. `value` is `None` when outside `-2^63..=2^64-1`.
+    fn integer(
+        &mut self,
+        at: Span,
+        value: Option<i128>,
+        literal: Span,
+        negative: Option<Span>,
+        expected: Expectation,
+    ) -> Checked {
+        let ty_for_help = expected.ty().map(payload);
+        let Some(value) = value.filter(|&v| v >= i128::from(i64::MIN)) else {
+            let float_expected = ty_for_help.and_then(Type::float_type);
+            let reported = self.report_integer_too_large(at, literal, negative, float_expected);
+            return Err(Poisoned {
+                ty: ty_for_help,
+                ..mismatch_poison(reported)
+            });
+        };
         // A member's literal is an `Int` variable: its fit waits for the type that the join gives.
         // So is the whole value of a `let` without a type, or a literal under an open variable.
         if matches!(expected, Expectation::Member)
             || (expected == Expectation::None && self.open_let_value(at))
             || expected.ty().is_some_and(|want| self.bare_variable(want))
         {
+            if negative.is_some() && value == 0 {
+                self.table.record_negative_zero(at);
+            }
             let ty = self.int_variable(LiteralCheck {
                 span: at,
                 literal,
-                value: value.unsigned_abs(),
-                negated: (value < 0).then_some(at),
+                value,
+                negative,
             });
-            return Ok(tir::Expr::new(
-                tir::ExprKind::Int(i128::from(value)),
-                ty,
-                at,
-            ));
+            return Ok(tir::Expr::new(tir::ExprKind::Int(value), ty, at));
         }
         let ty = literal_type(expected.ty());
         if let Some(float) = ty.float_type() {
@@ -227,26 +287,28 @@ impl Checker<'_> {
                 clippy::cast_precision_loss,
                 reason = "the cast produces the float literal or the nearest value for E0104"
             )]
-            let x = match float {
-                FloatType::F32 => f64::from(value as f32),
-                FloatType::F64 => value as f64,
+            let x = if negative.is_some() && value == 0 {
+                -0.0
+            } else {
+                match float {
+                    FloatType::F32 => f64::from(value as f32),
+                    FloatType::F64 => value as f64,
+                }
             };
-            if !float.holds_value_exactly(i128::from(value)) {
+            if !float.holds_value_exactly(value) {
+                let mag = value.unsigned_abs();
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "the nearest float value is what the diagnostic prints"
+                )]
                 let nearest = match float {
-                    FloatType::F32 => {
-                        #[expect(
-                            clippy::cast_possible_truncation,
-                            reason = "the nearest f32 value is what the diagnostic prints"
-                        )]
-                        let f = x as f32;
-                        format!("{f:?}")
-                    }
-                    FloatType::F64 => format!("{x:?}"),
+                    FloatType::F32 => format!("{:?}", mag as f32),
+                    FloatType::F64 => format!("{:?}", mag as f64),
                 };
                 let reported = self.error(DiagnosticKind::NotExactlyF64 {
                     text: self.source.text(literal).to_string(),
                     nearest,
-                    at,
+                    at: literal,
                 });
                 return Err(Poisoned {
                     ty: Some(ty),
@@ -255,33 +317,40 @@ impl Checker<'_> {
             }
             return Ok(tir::Expr::new(tir::ExprKind::Float(x), ty, at));
         }
-        if let Some(int) = ty.int_type()
-            && !int.contains(i128::from(value))
-        {
-            // Only `-9223372036854775808` parses to a negative literal.
-            let reported = self.diagnostics.error(if value < 0 && !int.is_signed() {
-                DiagnosticKind::NegatedU8 {
+        if let Some(int) = ty.int_type() {
+            if negative.is_some() && !int.is_signed() {
+                let reported = self.diagnostics.error(DiagnosticKind::NegatedU8 {
+                    ty: int.name(),
+                    max: int.max(),
                     at,
-                    convert: None,
+                    help: NegatedHelp::Range,
                     use_at: None,
-                }
-            } else {
-                DiagnosticKind::IntegerDoesNotFit {
-                    text: self.source.text(literal).to_string(),
+                });
+                return Err(Poisoned {
+                    ty: Some(ty),
+                    ..mismatch_poison(reported)
+                });
+            }
+            if !int.contains(value) {
+                let extra_help =
+                    (int == IntType::I64 && value > int.max()).then_some(IntegerFitHelp::U64Holds);
+                let reported = self.diagnostics.error(DiagnosticKind::IntegerDoesNotFit {
+                    text: self.literal_text(literal, negative),
+                    ty: int.name(),
+                    min: int.min(),
+                    max: int.max(),
+                    signed: int.is_signed(),
                     at,
                     use_at: None,
-                }
-            });
-            return Err(Poisoned {
-                ty: Some(ty),
-                ..mismatch_poison(reported)
-            });
+                    extra_help,
+                });
+                return Err(Poisoned {
+                    ty: Some(ty),
+                    ..mismatch_poison(reported)
+                });
+            }
         }
-        Ok(tir::Expr::new(
-            tir::ExprKind::Int(i128::from(value)),
-            ty,
-            at,
-        ))
+        Ok(tir::Expr::new(tir::ExprKind::Int(value), ty, at))
     }
 
     /// A new `Int` variable, made at the literal of `check`, whose fit waits for its type.
@@ -301,7 +370,11 @@ impl Checker<'_> {
     fn expr_kind(&mut self, e: &ast::Expr, expected: Expectation, use_: Use) -> Checked {
         let node = |kind, ty| Ok(tir::Expr::new(kind, ty, e.span));
         match &e.kind {
-            ExprKind::Int { value, literal } => self.integer(e.span, *value, *literal, expected),
+            ExprKind::Int {
+                value,
+                literal,
+                negative,
+            } => self.integer(e.span, *value, *literal, *negative, expected),
             ExprKind::Float(x) => node(tir::ExprKind::Float(x.0), Type::F64),
             ExprKind::Bool(b) => node(tir::ExprKind::Bool(*b), Type::BOOL),
             ExprKind::Char(c) => node(tir::ExprKind::Char(*c), Type::CHAR),

@@ -1,0 +1,15 @@
+// GIVEN negative decimal, negative hex, large `u64`, and exact `f64` hex literals
+// WHEN the program runs
+// THEN each prints its exact value
+fn main() {
+    let a: i8 = -128
+    print(a)
+    let b: i8 = -0x80
+    print(b)
+    let c: u64 = 18446744073709551615
+    print(c)
+    let d: u64 = 0xFFFF_FFFF_FFFF_FFFF
+    print(d)
+    let e: f64 = 0x8000_0000_0000_0000
+    print(e)
+}

@@ -1847,6 +1847,10 @@ impl<'src> Checker<'src> {
     /// it. A misfit that no report used gives its E0050. A top-level function, a method and the
     /// value of a constant call it. No other code takes the table, and each of them has its own
     /// variables.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "table teardown and deferred diagnostics read together in one place"
+    )]
     fn with_table<R: WriteBack>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::take(&mut self.table);
         let outer_state = std::mem::take(&mut self.table_state);
@@ -1890,6 +1894,7 @@ impl<'src> Checker<'src> {
         let deferred_ops = std::mem::take(&mut self.table_state.deferred_ops);
         if !table.is_empty() {
             let written = result.write_back_with_locals(&mut table, &mut self.body.locals);
+            self.drain_waiting(written.waiting);
             let mut unsettled = written.unsettled;
             let drained = table.drain_unsettled_locals();
             if !drained.is_empty() {

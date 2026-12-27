@@ -1,0 +1,6 @@
+// GIVEN a negative integer literal below `i64` minimum
+// WHEN `sisu check` runs on it
+// THEN it reports E0009 at `-` with the message that it is too small for any integer type
+fn main() {
+    let x = -9223372036854775809
+}

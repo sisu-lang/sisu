@@ -25,6 +25,7 @@ mod failed_calls;
 mod floats;
 mod for_loops;
 mod generics;
+mod integer_literals;
 pub(crate) mod interfaces;
 pub(super) mod joins;
 mod let_else;
@@ -2059,7 +2060,7 @@ fn deep_inline_stashed_chain_should_walk_linearly() {
         lowered(&src);
         VALUE_STEPS.get()
     };
-    assert_near_linear(steps(20), steps(40), steps(60));
+    crate::on_compiler_stack(|| assert_near_linear(steps(20), steps(40), steps(60)));
 }
 
 /// `??` expects a `T` or a `T?` of its right side, so the loop keeps its values' `i64`.

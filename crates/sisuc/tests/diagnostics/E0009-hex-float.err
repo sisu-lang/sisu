@@ -1,0 +1,8 @@
+error[E0009]: `0x1_0000_0000_0000_0000` is too large for any integer type
+ --> E0009-hex-float.sisu:5:18
+  |
+5 |     let x: f64 = 0x1_0000_0000_0000_0000
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0009

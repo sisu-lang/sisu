@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use super::{Chars, MIN_MAGNITUDE, Token, TokenKind, literal_too_large, take_while};
+use super::{Chars, Token, TokenKind, take_while};
 use crate::diagnostic::{Diagnostic, DiagnosticKind, LiteralKind};
 use crate::source::Span;
 
@@ -26,7 +26,10 @@ pub(super) fn token(
             .iter()
             .rfind(|t| t.kind != TokenKind::Semicolon)
             .is_some_and(|t| matches!(t.kind, TokenKind::Dot | TokenKind::QuestionDot));
-        (number(source, start, chars, after_dot), TokenKind::Int(0))
+        (
+            number(source, start, chars, after_dot),
+            TokenKind::Int(Some(0)),
+        )
     };
     literal.unwrap_or_else(|d| {
         diagnostics.push(d);
@@ -99,18 +102,10 @@ fn number(
         return Ok(float);
     }
     let digits = &source[digits_at..end];
-    let value = u64::from_str_radix(&without_separators(digits), radix)
-        .ok()
-        .filter(|&n| n <= MIN_MAGNITUDE);
-    // Digits right after a `.` are a float's fraction or a field name, never an integer's value,
-    // and the parser reports both, so a run too large for one is no error here.
-    // shortcut: the token holds 0, so element access (`t.0`) must report a too-large index itself.
-    if value.is_none() && !after_dot {
-        return Err(literal_too_large(whole));
-    }
-    // Reported last, so that its fix leaves a literal that lexes. A bare 2^63 still fails to
-    // parse; only a `-` before it makes it valid, which the lexer cannot see. After a `.` the
-    // parser takes only a name, so no change of the prefix gives a clean program: no fix.
+    let value = u64::from_str_radix(&without_separators(digits), radix).ok();
+    // Reported last, so that its fix leaves a literal that lexes. A literal above `i64::MAX` may
+    // still fail to settle as `i64` or any integer type, which the lexer cannot see. After a `.`
+    // the parser takes only a name, so no change of the prefix gives a clean program: no fix.
     // shortcut: no fix after a `.` while the parser takes only a name there; give it back when
     // element access by position (`t.0`) lands.
     if let Some((_, p)) = prefix.filter(|(_, p)| p.is_ascii_uppercase()) {
@@ -118,7 +113,7 @@ fn number(
         let safe = if after_dot {
             None
         } else {
-            Some(value != Some(MIN_MAGNITUDE))
+            Some(value.is_some_and(|v| v <= i64::MAX.cast_unsigned()))
         };
         return Err(DiagnosticKind::BasePrefixUpperCase {
             prefix: p,
@@ -127,7 +122,7 @@ fn number(
         }
         .into());
     }
-    Ok(TokenKind::Int(value.unwrap_or(0)))
+    Ok(TokenKind::Int(value))
 }
 
 fn is_digit_or_separator(c: char) -> bool {
@@ -229,7 +224,7 @@ fn float_rest(
 }
 
 /// `digits` without its `_` separators. Most literals have none, and keep their text uncopied.
-fn without_separators(digits: &str) -> Cow<'_, str> {
+pub(crate) fn without_separators(digits: &str) -> Cow<'_, str> {
     if digits.contains('_') {
         Cow::Owned(digits.replace('_', ""))
     } else {
