@@ -56,8 +56,6 @@ fn place(span: Span) -> (usize, usize) {
     (span.start(), span.end())
 }
 
-/// The conversion that widens `got` to `want` with no loss: a `u8` or a `char` to an `i64` or an
-/// `f64`. A conversion that can fail, and an `i64` to an `f64`, are no such conversion.
 /// Formats a join conversion help snippet from `source`.
 ///
 /// When `whole` is a single-line span that contains every converted operand without overlap,
@@ -67,7 +65,6 @@ fn format_join_conversion(
     source: crate::check::Source<'_>,
     whole: Span,
     to: &str,
-    through: Option<&str>,
     operands: &[Span],
 ) -> String {
     let fits = source
@@ -84,7 +81,7 @@ fn format_join_conversion(
         let mut cursor = whole.start();
         for &op in operands {
             out.push_str(source.slice(cursor..op.start()));
-            out.push_str(&crate::check::format_conversion(source, to, through, op));
+            out.push_str(&crate::check::format_conversion(source, to, op));
             cursor = op.end();
         }
         out.push_str(source.slice(cursor..whole.end()));
@@ -92,13 +89,9 @@ fn format_join_conversion(
     }
     operands
         .iter()
-        .map(|&op| crate::check::format_conversion(source, to, through, op))
+        .map(|&op| crate::check::format_conversion(source, to, op))
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-fn widening(want: Type, got: Type) -> Option<(&'static str, Option<&'static str>)> {
-    widening_conversion(want, got)
 }
 
 /// Whether the integer literal `value` fits `ty`, as E0032 and E0040 judge it.
@@ -602,7 +595,7 @@ impl Checker<'_> {
         let fix = (convertible
             .then(|| widening_conversion(want, got))
             .flatten())
-        .map(|(to, through)| crate::check::format_conversion(self.source, to, through, at));
+        .map(|to| crate::check::format_conversion(self.source, to, at));
         let conversion = matches!(got.kind(), TypeKind::Optional(p) if p == want)
             && matches!(e.kind, ExprKind::Convert { .. });
         self.directed(at, (want, got), origin, fix, conversion)
@@ -932,14 +925,13 @@ impl Checker<'_> {
         let conversion = if shown.len() == 2 && parts.is_empty() {
             (0..2).find_map(|want| {
                 let (want, got) = (&shown[want], &shown[1 - want]);
-                let (to, through) = widening(want.ty, got.ty)?;
+                let to = widening_conversion(want.ty, got.ty)?;
                 // A value that is no whole value, such as a leaf of a nested join, has no wrap.
                 (got.whole.len() == got.leaves.len()).then(|| {
                     JoinFix::Convert(format_join_conversion(
                         self.source,
                         site.heading.whole,
                         to,
-                        through,
                         &got.whole,
                     ))
                 })
@@ -1275,7 +1267,7 @@ mod tests {
     }
 
     #[test]
-    fn conversion_fix_should_widen_u8_to_i64() {
+    fn widening_join_should_not_attach_an_autofix() {
         // GIVEN `if c { a } else { b }` with `a: u8` and `b: i64` or `b: f64`
         // WHEN the branches do not join, in each order
         // THEN no autofix is attached because ADR 0054 renders prose help instead
@@ -1291,7 +1283,7 @@ mod tests {
     }
 
     #[test]
-    fn conversion_fix_should_skip_the_assigned_side() {
+    fn compound_join_should_not_attach_an_autofix() {
         let compound = |params: &str| {
             with_params("", params, |c, types| {
                 // GIVEN `s += a`, where the member `s` is the place it writes to

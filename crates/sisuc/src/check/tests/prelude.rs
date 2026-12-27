@@ -2507,8 +2507,16 @@ fn a_print_of_several_values_should_offer_one_string() {
 
 #[test]
 fn unsigned_abs_should_report_e0063() {
-    let src = "fn main() {\n    let u: u32 = 5\n    print(u.abs())\n}\n";
-    codes(src, &[(Code::NoMember, (3, 13))]);
+    with_prelude();
+    for ty in ["u8", "u16", "u32", "u64"] {
+        let src = format!("fn main() {{\n    let u: {ty} = 5\n    print(u.abs())\n}}\n");
+        codes_row(ty, &src, &[(Code::NoMember, (3, 13))]);
+        // Confirm the prelude is loaded for each unsigned width.
+        clean(&format!(
+            "fn main() {{\n    let u: {ty} = 5\n    print(u.min(1))\n}}\n"
+        ));
+    }
+    clean("fn main() {\n    let s: i32 = -5\n    print(s.abs())\n}\n");
 }
 
 #[test]
@@ -2523,6 +2531,7 @@ fn user_type_with_integer_width_name_should_report_e0026() {
 
 #[test]
 fn const_int_abs_should_report_e0086() {
+    with_prelude();
     let src = "const C: i8 = (-5).abs()\nfn main() {\n    print(C)\n}\n";
     codes(src, &[(Code::ConstantNotKnown, (1, 15))]);
 }

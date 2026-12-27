@@ -475,7 +475,7 @@ fn char_built_in_names() {
 }
 
 #[test]
-fn a_char_mismatch_should_offer_an_unsafe_conversion() {
+fn char_mismatch_should_not_attach_an_autofix() {
     let rows = [
         ("let x: char? = b", 20),
         ("let y: u8? = c", 18),

@@ -3562,9 +3562,7 @@ impl Checker<'_> {
                             | ast::ExprKind::Match { .. }
                     )
                 }))
-                .map(|((to, through), e)| {
-                    MismatchFix::Convert(format_conversion(self.source, to, through, e.span))
-                }),
+                .map(|(to, e)| MismatchFix::Convert(format_conversion(self.source, to, e.span))),
             conversion,
             layers: beyond_one_layer(want, got),
         }
@@ -3582,17 +3580,9 @@ fn own_args(params: &[Symbol]) -> TypeArgs {
 }
 
 /// Formats a conversion call around the operand text at `operand`.
-pub(in crate::check) fn format_conversion(
-    source: Source<'_>,
-    to: &str,
-    through: Option<&str>,
-    operand: Span,
-) -> String {
+pub(in crate::check) fn format_conversion(source: Source<'_>, to: &str, operand: Span) -> String {
     let text = source.try_slice(operand.range()).unwrap_or("...");
-    match through {
-        Some(mid) => format!("{to}({mid}({text}))"),
-        None => format!("{to}({text})"),
-    }
+    format!("{to}({text})")
 }
 
 /// The type a built-in type name names.

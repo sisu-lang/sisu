@@ -2,7 +2,7 @@
 //!
 //! Each width keeps its byte size, sign, name, range, and output bound here.
 
-use crate::types::{Type, TypeKind};
+use crate::types::Type;
 
 /// The eight integer type widths in Sisu's type representation.
 #[repr(u8)]
@@ -337,62 +337,11 @@ pub(crate) fn can_fail_to(to: Type) -> bool {
         .any(|rule| rule.to == to && rule.fallible)
 }
 
-/// Returns the conversion name for a scalar conversion target.
-fn conversion_name(ty: Type) -> Option<&'static str> {
-    ty.number_type()
-        .map(NumberType::name)
-        .or_else(|| (ty == Type::CHAR).then_some("char"))
-}
-
-/// Returns the conversion call that turns `got` into `want`, and any intermediate type.
-///
-/// Number pairs convert directly. Two-step suggestions through `i64` apply only to `char`.
-/// Fallible conversions apply only when `want` is optional, and float-to-integer is not suggested.
-pub(crate) fn suggested_conversion(
-    want: Type,
-    got: Type,
-) -> Option<(&'static str, Option<&'static str>)> {
-    let (target, optional) = match want.kind() {
-        TypeKind::Optional(inner) => (inner, true),
-        _ => (want, false),
-    };
-    if target == got {
-        return None;
-    }
-    if let Some(direct) = CONVERSIONS
-        .iter()
-        .find(|rule| rule.from == got && rule.to == target)
-    {
-        if direct.fallible && (!optional || got.is_float()) {
-            return None;
-        }
-        return Some((conversion_name(target)?, None));
-    }
-    // Only `char` uses a two-step conversion through `i64`.
-    if got != Type::CHAR && target != Type::CHAR {
-        return None;
-    }
-    let first = CONVERSIONS
-        .iter()
-        .find(|rule| rule.from == got && rule.to == Type::I64 && !rule.fallible)?;
-    let second = CONVERSIONS
-        .iter()
-        .find(|rule| rule.from == first.to && rule.to == target)?;
-    if second.fallible && !optional {
-        return None;
-    }
-    Some((conversion_name(target)?, Some(first.to.int_type()?.name())))
-}
-
-/// Returns an exact number conversion from `got` to `want`.
-pub(crate) fn widening_conversion(
-    want: Type,
-    got: Type,
-) -> Option<(&'static str, Option<&'static str>)> {
-    if !is_exact_conversion(got, want) {
-        return None;
-    }
-    suggested_conversion(want, got)
+/// Returns the exact conversion target name from `got` to `want`.
+pub(crate) fn widening_conversion(want: Type, got: Type) -> Option<&'static str> {
+    is_exact_conversion(got, want)
+        .then(|| want.number_type().map(NumberType::name))
+        .flatten()
 }
 
 /// Returns the active numeric `Type` with the given source name.
@@ -689,116 +638,13 @@ mod tests {
 
         let opt = Type::optional;
         for (want, got, want_fix, label) in [
-            (Type::I64, Type::U8, Some(("i64", None)), "u8 -> i64"),
-            (Type::I64, Type::CHAR, Some(("i64", None)), "char -> i64"),
-            (Type::F64, Type::I64, Some(("f64", None)), "i64 -> f64"),
-            (Type::F64, Type::U8, Some(("f64", None)), "u8 -> f64 direct"),
-            (
-                Type::F64,
-                Type::U64,
-                Some(("f64", None)),
-                "u64 -> f64 direct",
-            ),
-            (
-                Type::F64,
-                Type::CHAR,
-                Some(("f64", Some("i64"))),
-                "char -> f64 via i64",
-            ),
-            (opt(Type::U8), Type::I64, Some(("u8", None)), "i64 -> u8?"),
-            (Type::U8, Type::I64, None, "i64 -> u8 requires optional"),
-            (
-                opt(Type::U64),
-                Type::I64,
-                Some(("u64", None)),
-                "i64 -> u64?",
-            ),
-            (
-                opt(Type::I64),
-                Type::U64,
-                Some(("i64", None)),
-                "u64 -> i64?",
-            ),
-            (
-                opt(Type::I32),
-                Type::I64,
-                Some(("i32", None)),
-                "i64 -> i32?",
-            ),
-            (
-                opt(Type::U16),
-                Type::I8,
-                Some(("u16", None)),
-                "i8 -> u16? direct",
-            ),
-            (
-                opt(Type::CHAR),
-                Type::I64,
-                Some(("char", None)),
-                "i64 -> char?",
-            ),
-            (
-                opt(Type::U8),
-                Type::CHAR,
-                Some(("u8", Some("i64"))),
-                "char -> u8? via i64",
-            ),
-            (
-                opt(Type::CHAR),
-                Type::U8,
-                Some(("char", Some("i64"))),
-                "u8 -> char? via i64",
-            ),
-            (
-                opt(Type::I64),
-                Type::F64,
-                None,
-                "f64 -> i64? is not suggested",
-            ),
-            (
-                opt(Type::U8),
-                Type::F64,
-                None,
-                "f64 -> u8? is not suggested",
-            ),
-            (
-                opt(Type::CHAR),
-                Type::F64,
-                None,
-                "f64 -> char? is not suggested",
-            ),
-            (opt(Type::U8), Type::U8, None, "u8 -> u8? is not suggested"),
-            (
-                opt(Type::CHAR),
-                Type::CHAR,
-                None,
-                "char -> char? is not suggested",
-            ),
-            (Type::U8, Type::CHAR, None, "char -> u8 requires optional"),
-            (Type::CHAR, Type::U8, None, "u8 -> char requires optional"),
-            (Type::U8, Type::BOOL, None, "bool -> u8 is not suggested"),
-            (Type::BOOL, Type::U8, None, "u8 -> bool is not suggested"),
-        ] {
-            assert_eq!(suggested_conversion(want, got), want_fix, "{label}");
-        }
-        for (want, got, want_fix, label) in [
-            (Type::I64, Type::U8, Some(("i64", None)), "u8 to i64"),
-            (Type::I64, Type::I32, Some(("i64", None)), "i32 to i64"),
-            (Type::U32, Type::U16, Some(("u32", None)), "u16 to u32"),
-            (Type::I64, Type::U32, Some(("i64", None)), "u32 to i64"),
-            (Type::F64, Type::U8, Some(("f64", None)), "u8 to f64 direct"),
-            (
-                Type::F64,
-                Type::I32,
-                Some(("f64", None)),
-                "i32 to f64 direct",
-            ),
-            (
-                Type::F64,
-                Type::U32,
-                Some(("f64", None)),
-                "u32 to f64 direct",
-            ),
+            (Type::I64, Type::U8, Some("i64"), "u8 to i64"),
+            (Type::I64, Type::I32, Some("i64"), "i32 to i64"),
+            (Type::U32, Type::U16, Some("u32"), "u16 to u32"),
+            (Type::I64, Type::U32, Some("i64"), "u32 to i64"),
+            (Type::F64, Type::U8, Some("f64"), "u8 to f64 direct"),
+            (Type::F64, Type::I32, Some("f64"), "i32 to f64 direct"),
+            (Type::F64, Type::U32, Some("f64"), "u32 to f64 direct"),
             (Type::F64, Type::I64, None, "i64 to f64 is excluded"),
             (Type::F64, Type::U64, None, "u64 to f64 is excluded"),
             (Type::U64, Type::I64, None, "i64 to u64 is not exact"),

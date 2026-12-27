@@ -141,9 +141,9 @@ fn literal_argument_should_give_plain_type() {
     clean("fn main() {\n    let b = u8(65)\n    let c: u8 = b\n    print(c)\n}");
 }
 
-/// `u8(...)` and `char(...)` give an optional, so they are offered only where one fits.
+/// Optional and narrowing mismatches report E0032 without attaching an autofix.
 #[test]
-fn a_conversion_fix_should_be_offered_only_where_an_optional_fits() {
+fn optional_and_narrowing_mismatches_should_not_attach_an_autofix() {
     let program =
         |line: &str| format!("fn main() {{\n    let n: i64 = 1\n    let k = 'a'\n    {line}\n}}");
     for declared in [
@@ -234,77 +234,30 @@ fn integer_operands_of_two_types_should_report_at_the_operator() {
     );
 }
 
-/// Each row: the program, the expression found, and its conversion. The rows cover each
-/// `mismatch` call that can offer one: an expected type, a comparison, `??`, a branch with
-/// none expected, an array element.
+/// Each row covers a mismatch site: argument, return value, field, annotated binding, branch,
+/// range bound, comparison, or array element. None attach an autofix under ADR 0054.
 #[test]
-fn mismatch_fix_should_convert_the_expression_found() {
+fn mismatch_forms_should_not_attach_an_autofix() {
     let rows = [
         // `u8` found where `i64` is wanted: an argument, a return value, a field.
-        (
-            "fn g(n: i64) {}\nfn f(b: u8) {\n    g(b)\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
-        (
-            "fn f(b: u8) -> i64 {\n    return b\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
-        (
-            "class P {\n    v: i64\n}\nfn f(b: u8) -> P {\n    P(v: b)\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
-        // An optional `u8` wants the conversion to `u8`, which gives one.
-        (
-            "fn f(n: i64) {\n    let b: u8? = n\n}\nfn main() {}",
-            "n",
-            "u8",
-        ),
-        // A longer expression is wrapped whole.
-        (
-            "fn n() -> i64 { 1 }\nfn f() {\n    let b: u8? = n()\n}\nfn main() {}",
-            "n()",
-            "u8",
-        ),
-        // Offsets are bytes, and an earlier line holds a multibyte char.
-        (
-            "// ä\nfn f(n: i64) {\n    let b: u8? = n\n}\nfn main() {}",
-            "n",
-            "u8",
-        ),
+        "fn g(n: i64) {}\nfn f(b: u8) {\n    g(b)\n}\nfn main() {}",
+        "fn f(b: u8) -> i64 {\n    return b\n}\nfn main() {}",
+        "class P {\n    v: i64\n}\nfn f(b: u8) -> P {\n    P(v: b)\n}\nfn main() {}",
+        // An optional `u8` with an `i64`.
+        "fn f(n: i64) {\n    let b: u8? = n\n}\nfn main() {}",
+        // A call expression.
+        "fn n() -> i64 { 1 }\nfn f() {\n    let b: u8? = n()\n}\nfn main() {}",
+        // An earlier line holds a multibyte char.
+        "// ä\nfn f(n: i64) {\n    let b: u8? = n\n}\nfn main() {}",
         // A branch with a type expected, a range bound.
-        (
-            "fn f(c: bool, x: i64) -> u8? {\n    if c { x } else { 1 }\n}\nfn main() {}",
-            "x",
-            "u8",
-        ),
-        (
-            "fn f(b: u8) {\n    for i in 0..b {}\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
-        // No type is expected: the second operand, the second branch, the second element.
-        (
-            "fn f(n: i64, b: u8) {\n    print(n == b)\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
-        (
-            // The fix converts toward the type that holds the other (spec, Diagnostics).
-            "fn f(c: bool, b: u8, n: i64) {\n    let x = if c { n } else { b }\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
-        (
-            // The elements join as the branches of an `if` do (ADR 0052).
-            "fn f(b: u8, n: i64) {\n    let xs = [b, n]\n}\nfn main() {}",
-            "b",
-            "i64",
-        ),
+        "fn f(c: bool, x: i64) -> u8? {\n    if c { x } else { 1 }\n}\nfn main() {}",
+        "fn f(b: u8) {\n    for i in 0..b {}\n}\nfn main() {}",
+        // No type is expected: comparison, branch, array element.
+        "fn f(n: i64, b: u8) {\n    print(n == b)\n}\nfn main() {}",
+        "fn f(c: bool, b: u8, n: i64) {\n    let x = if c { n } else { b }\n}\nfn main() {}",
+        "fn f(b: u8, n: i64) {\n    let xs = [b, n]\n}\nfn main() {}",
     ];
-    for (src, _found, _to) in rows {
+    for src in rows {
         let ds = diags(src);
         let [d] = ds.as_slice() else {
             panic!("{src}: {ds:?}")

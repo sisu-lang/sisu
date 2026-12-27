@@ -1630,10 +1630,10 @@ fn operator_join_should_give_one_report_in_each_order() {
 }
 
 #[test]
-fn compound_fix_should_convert_only_the_right_side() {
+fn compound_and_coalesce_conflicts_should_not_attach_an_autofix() {
     // GIVEN `+=` and `??` whose two sides have different types
     // WHEN each is checked
-    // THEN each reports one E0032, and only a whole right side gets a fix
+    // THEN each reports one E0032 without an autofix
     one_conflict_rows(&[(
         "let mut s: u8 = 0\nlet bi: i64 = 300\ns += bi\nprint(s)",
         (3, 3),

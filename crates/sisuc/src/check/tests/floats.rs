@@ -535,12 +535,18 @@ fn f64_constants() {
 }
 
 #[test]
-fn constant_errors_should_suggest_case_for_f64_only() {
+fn constant_errors_should_suggest_similar_constant_name() {
     let src = "fn main() {\n    let _ = f64.PI\n}";
     let d = diagnostic(src, Code::NoMember, (2, 17, "PI"), &[]);
     assert_eq!(
         fixes(src, &d),
         [(false, vec![(2, 17, "PI", "pi".to_owned())])]
+    );
+    let src = "fn main() {\n    let _ = i64.MAX\n}";
+    let d = diagnostic(src, Code::NoMember, (2, 17, "MAX"), &[]);
+    assert_eq!(
+        fixes(src, &d),
+        [(false, vec![(2, 17, "MAX", "max".to_owned())])]
     );
     // An `i64` has only `min` and `max`, so an unknown constant has no fix.
     let src = "fn main() {\n    let _ = i64.pi\n}";
@@ -754,19 +760,13 @@ fn math_written_another_way_should_be_reported_with_a_fix_where_it_checks() {
 }
 
 /// GIVEN `math.pow` called with a comment before the first argument, or after its comma
-/// WHEN the fix is applied
-/// THEN the comment stays, and the receiver gets parentheses when the comment comes before it
+/// WHEN it is checked
+/// THEN it reports E0106 without an autofix
 #[test]
-fn a_math_idiom_fix_should_keep_each_comment_in_a_call() {
-    for (body, _fixed) in [
-        (
-            "print(math.pow(x, // c\n        2.0))",
-            "print(x.pow( // c\n        2.0))",
-        ),
-        (
-            "print(math.pow(// c\n        x, 2.0))",
-            "print((// c\n        x).pow(2.0))",
-        ),
+fn math_idiom_call_with_comment_should_not_attach_an_autofix() {
+    for body in [
+        "print(math.pow(x, // c\n        2.0))",
+        "print(math.pow(// c\n        x, 2.0))",
     ] {
         let program = |body: &str| format!("fn f(x: f64) {{\n    {body}\n}}\nfn main() {{}}");
         let src = program(body);

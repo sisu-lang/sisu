@@ -281,15 +281,14 @@ impl Checker<'_> {
         target: Option<Type>,
     ) -> Option<Checked> {
         let name = method_name(member.name.as_str())?;
-        let fix = self.method_fix(written, name, args, target);
+        let fix = self.method_fix(name, args, target);
         Some(Err(Poisoned::untyped(self.report_math(written, fix))))
     }
 
-    /// The help of `written(args)`, the call of the method `name`, or `None` where it is no
-    /// sure rewrite. Checks each argument once.
+    /// The help of a call to `name` with `args`, or `None` where it is no sure rewrite.
+    /// Checks each argument once.
     fn method_fix(
         &mut self,
-        written: Span,
         name: &'static str,
         args: &[ast::Arg],
         target: Option<Type>,
@@ -310,12 +309,10 @@ impl Checker<'_> {
             return None;
         };
         let receiver = first.value.span;
-        let head = Span::new(written.start(), receiver.start());
         if !self.number_arguments(ty, params, rest) {
             return None;
         }
-        // A comment before the receiver keeps its line break, which must stay in brackets.
-        let wrap = !postfix(&first.value) || self.comment_in(&[head.range()]);
+        let wrap = !postfix(&first.value);
         let (open, close) = if wrap { ("(", ")") } else { ("", "") };
         let text = self.source.slice(receiver.range());
         let tail = rest.last().map_or("", |last| {
