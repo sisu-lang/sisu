@@ -461,16 +461,6 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.optional(optional_ty, fits, converted.into())
     }
 
-    fn int_llvm_type(&self, int: IntType) -> inkwell::types::IntType<'ctx> {
-        match int.bytes() {
-            1 => self.context.i8_type(),
-            2 => self.context.i16_type(),
-            4 => self.context.i32_type(),
-            8 => self.context.i64_type(),
-            _ => unreachable!("integer types are 1, 2, 4, or 8 bytes"),
-        }
-    }
-
     /// Whether `x` is a whole number in `target`'s range, and that number, with no branch.
     /// Saturating `fptosi`/`fptoui` avoids poison on NaN and out-of-range inputs; the range
     /// compares reject NaN and out-of-range values, and converting back rejects fractions.

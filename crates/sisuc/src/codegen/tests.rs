@@ -9934,9 +9934,23 @@ fn i32_array_should_load_i32_with_four_byte_stride() {
     let body = function_body(&ir, "@sisu.at(");
 
     // THEN the load reads an `i32` indexed by `i32` elements (4-byte stride)
-    assert!(body.contains("load i32,"), "{body}");
+    let index_param = body
+        .lines()
+        .next()
+        .and_then(|sig| sig.rsplit_once(')')?.0.split_whitespace().last())
+        .unwrap_or_else(|| panic!("expected index parameter in:\n{body}"));
+    let load_ptr = body
+        .lines()
+        .find_map(|line| line.split("load i32, ptr ").nth(1)?.split(',').next())
+        .unwrap_or_else(|| panic!("expected `load i32` in:\n{body}"));
+    let gep = body
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with(&format!("{load_ptr} = getelementptr ")))
+        .unwrap_or_else(|| panic!("expected GEP defining `{load_ptr}` in:\n{body}"));
     assert!(
-        body.contains("getelementptr inbounds nuw [4 x i8], ptr %0, i64 %1"),
-        "{body}"
+        (gep.contains("[4 x i8],") || gep.contains("i32,"))
+            && gep.ends_with(&format!(", i64 {index_param}")),
+        "expected 4-byte stride GEP by `{index_param}`, got `{gep}`\n{body}"
     );
 }

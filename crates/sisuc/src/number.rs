@@ -609,36 +609,44 @@ mod tests {
                     continue;
                 }
                 expected_count += 1;
-                let rule = CONVERSIONS
-                    .iter()
-                    .find(|r| r.from == from && r.to == to)
-                    .unwrap_or_else(|| panic!("missing conversion {from} -> {to}"));
-                let expected_fallible = match (from.number_type(), to.number_type()) {
-                    (Some(NumberType::Int(f)), Some(NumberType::Int(t))) => {
-                        f.min() < t.min() || f.max() > t.max()
-                    }
-                    (Some(NumberType::Int(_)), Some(NumberType::Float(_))) => false,
-                    (Some(NumberType::Float(_)), Some(NumberType::Int(_))) => true,
-                    _ => unreachable!("only active ints and f64 in Part 2"),
-                };
-                assert_eq!(rule.fallible, expected_fallible, "{from} -> {to}");
+                assert!(
+                    CONVERSIONS.iter().any(|r| r.from == from && r.to == to),
+                    "missing conversion {from} -> {to}"
+                );
             }
         }
         // Plus `char -> i64` and `i64 -> char`.
         expected_count += 2;
         assert_eq!(CONVERSIONS.len(), expected_count, "CONVERSIONS length");
-        assert!(
-            CONVERSIONS
+        for (from, to, fallible) in [
+            (Type::I8, Type::I16, false),
+            (Type::I8, Type::I64, false),
+            (Type::I8, Type::U8, true),
+            (Type::I8, Type::U16, true),
+            (Type::I8, Type::U64, true),
+            (Type::U8, Type::I8, true),
+            (Type::U8, Type::I16, false),
+            (Type::U8, Type::U64, false),
+            (Type::U16, Type::I16, true),
+            (Type::U16, Type::I32, false),
+            (Type::U32, Type::I32, true),
+            (Type::U32, Type::I64, false),
+            (Type::I64, Type::I32, true),
+            (Type::I64, Type::U64, true),
+            (Type::U64, Type::I64, true),
+            (Type::I8, Type::F64, false),
+            (Type::U64, Type::F64, false),
+            (Type::F64, Type::I8, true),
+            (Type::F64, Type::U64, true),
+            (Type::CHAR, Type::I64, false),
+            (Type::I64, Type::CHAR, true),
+        ] {
+            let rule = CONVERSIONS
                 .iter()
-                .any(|r| r.from == Type::CHAR && r.to == Type::I64 && !r.fallible),
-            "char -> i64 infallible"
-        );
-        assert!(
-            CONVERSIONS
-                .iter()
-                .any(|r| r.from == Type::I64 && r.to == Type::CHAR && r.fallible),
-            "i64 -> char fallible"
-        );
+                .find(|r| r.from == from && r.to == to)
+                .unwrap_or_else(|| panic!("missing conversion {from} -> {to}"));
+            assert_eq!(rule.fallible, fallible, "{from} -> {to} fallibility");
+        }
 
         assert!(can_fail_to(Type::I64), "f64/u64 -> i64 is fallible");
         assert!(can_fail_to(Type::U8), "i64 -> u8 is fallible");

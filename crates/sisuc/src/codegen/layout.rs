@@ -291,19 +291,21 @@ impl<'ctx> Codegen<'ctx, '_> {
         slot
     }
 
+    /// The LLVM integer type for `int`.
+    pub(super) fn int_llvm_type(&self, int: IntType) -> inkwell::types::IntType<'ctx> {
+        match int {
+            IntType::I8 | IntType::U8 => self.context.i8_type(),
+            IntType::I16 | IntType::U16 => self.context.i16_type(),
+            IntType::I32 | IntType::U32 => self.context.i32_type(),
+            IntType::I64 | IntType::U64 => self.context.i64_type(),
+        }
+    }
+
     /// The LLVM type of a value of `ty`; `None` for `never`, which has no value. A `unit` value
     /// is the empty struct `{}`, which has no bytes.
     pub(super) fn llvm_type(&self, ty: Type) -> Option<BasicTypeEnum<'ctx>> {
         match ty.kind() {
-            TypeKind::Int(int) => Some(
-                match int {
-                    IntType::I8 | IntType::U8 => self.context.i8_type(),
-                    IntType::I16 | IntType::U16 => self.context.i16_type(),
-                    IntType::I32 | IntType::U32 => self.context.i32_type(),
-                    IntType::I64 | IntType::U64 => self.context.i64_type(),
-                }
-                .into(),
-            ),
+            TypeKind::Int(int) => Some(self.int_llvm_type(int).into()),
             TypeKind::Float(float) => Some(
                 match float {
                     FloatType::F64 => self.context.f64_type(),
