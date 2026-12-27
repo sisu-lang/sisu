@@ -18229,6 +18229,134 @@ fn broken_member_should_scale_linearly_on_wide_open_assoc_composites() {
     );
 }
 
+#[derive(Clone, Copy)]
+enum WideSubstAssocShape {
+    ChosenErrManyCalls,
+    CArgsValidOneCall,
+}
+
+fn wide_subst_assoc_program(shape: WideSubstAssocShape, n: usize) -> String {
+    let width = match shape {
+        WideSubstAssocShape::ChosenErrManyCalls => n,
+        WideSubstAssocShape::CArgsValidOneCall => 8 * n,
+    };
+    let tparams = (0..width)
+        .map(|i| format!("T{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let fields = (0..width)
+        .map(|i| format!("x{i}: T{i}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    match shape {
+        WideSubstAssocShape::ChosenErrManyCalls => {
+            let bs = vec!["B"; width].join(", ");
+            let calls = vec!["    f(C(a: t, b: 1), p)"; n].join("\n");
+            format!(
+                "class NoEq {{}}\n\
+                 interface Source {{ type Item; fn get(self) -> Self.Item }}\n\
+                 struct _Wide<{tparams}> {{ {fields} }}\n\
+                 struct Box<A, B> {{ a: A; b: B }}\n\
+                 class C<A, B> {{ a: A; b: B }}\n\
+                 struct Pair<A, B> {{ x: A; y: B }}\n\
+                 extend<B> Box<i64, B>: Source {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq() }} }}\n\
+                 extend<B> Box<u8, B>: Source {{ type Item = _Wide<{bs}>; fn get(self) -> _Wide<{bs}> {{ panic(\"no\") }} }}\n\
+                 fn get_item<S: Source>(s: S) -> S.Item {{ s.get() }}\n\
+                 fn f<T: Eq>(_a: T, _b: T) {{}}\n\
+                 fn main() {{\n\
+                     let x0 = 1\n\
+                     let b = Box(a: x0, b: \"k\")\n\
+                     let t = Pair(x: x0, y: get_item(b))\n\
+                     let p: C<Pair<u8, string>, u8>? = None\n\
+                 {calls}\n\
+                 }}\n",
+            )
+        }
+        WideSubstAssocShape::CArgsValidOneCall => {
+            let as_list = vec!["A"; width].join(", ");
+            let params = (0..n)
+                .map(|i| format!("_p{i}: T"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut args = vec!["Pair(x: t, y: 1)"; n];
+            args.push("p");
+            format!(
+                "class NoEq {{}}\n\
+                 interface Source<U> {{ type Item; fn get(self) -> Self.Item }}\n\
+                 struct _Wide<{tparams}> {{ {fields} }}\n\
+                 struct Box<A> {{ a: A }}\n\
+                 struct Pair<A, B> {{ x: A; y: B }}\n\
+                 extend<A> Box<A>: Source<_Wide<{as_list}>> {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq() }} }}\n\
+                 extend Box<i64>: Source<string> {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq() }} }}\n\
+                 extend Box<u8>: Source<string> {{ type Item = string; fn get(self) -> string {{ \"ok\" }} }}\n\
+                 fn get_item<S: Source<string>>(s: S) -> S.Item {{ s.get() }}\n\
+                 fn f<T: Eq>({params}, _p: T) {{}}\n\
+                 fn main() {{\n\
+                     let x0 = 1\n\
+                     let b = Box(a: x0)\n\
+                     let t = Pair(x: x0, y: get_item(b))\n\
+                     let p: Pair<Pair<u8, string>, u8>? = None\n\
+                     f({})\n\
+                 }}\n",
+                args.join(", "),
+            )
+        }
+    }
+}
+
+fn measure_wide_subst_assoc(
+    row: &str,
+    shape: WideSubstAssocShape,
+    n: usize,
+    want_errors: usize,
+) -> usize {
+    let src = wide_subst_assoc_program(shape, n);
+    infer::SPECULATIVE_SUBST_STEPS.set(0);
+    let (_, ds) = checked(&src);
+    assert_eq!(
+        ds.len(),
+        want_errors,
+        "row `{row}` at n = {n} should report {want_errors} diagnostic(s): {ds:?}"
+    );
+    assert!(
+        ds.iter().all(|d| d.code() == Code::NotConform),
+        "row `{row}` at n = {n} should report only E0154: {ds:?}"
+    );
+    infer::SPECULATIVE_SUBST_STEPS.get()
+}
+
+#[test]
+fn broken_member_should_scale_linearly_on_wide_chosen_assoc_substitution() {
+    let chosen = |n: usize| {
+        measure_wide_subst_assoc(
+            "chosen_err_many_calls",
+            WideSubstAssocShape::ChosenErrManyCalls,
+            n,
+            n,
+        )
+    };
+    // Each 2-arg call has a 128 budget, so n >= 128 stops before walking wide args.
+    let (s128, s256) = (chosen(128), chosen(256));
+    assert!(
+        s128 > 0 && s128 <= 128 && s256 <= 256,
+        "chosen_err_many_calls speculative_subst: n=128 had {s128}, n=256 had {s256}"
+    );
+}
+
+#[test]
+fn broken_member_should_scale_linearly_on_wide_interface_arg_substitution() {
+    let c_args = |n: usize| {
+        measure_wide_subst_assoc(
+            "c_args_valid_one_call",
+            WideSubstAssocShape::CArgsValidOneCall,
+            n,
+            0,
+        )
+    };
+    // Width 8 * n starts at 128 slots at base 16, past the fixed per-call overhead knee.
+    assert_near_linear_for_at("c_args_valid_one_call speculative_subst: ", 16, c_args);
+}
+
 #[test]
 fn broken_member_should_cache_defaulted_bounds_and_repeated_open_unifications() {
     // 4 vs 32 gives an 8x spread when a cache is disabled while keeping test time under 50 ms.

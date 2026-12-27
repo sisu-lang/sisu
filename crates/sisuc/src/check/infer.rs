@@ -94,6 +94,8 @@ thread_local! {
     pub(super) static OPEN_CHILD_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The conformance `MATCH_STEPS` spent inside `Table::unify_speculative`.
     pub(super) static SPECULATIVE_MATCH_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The type substitution steps spent inside `Table::unify_speculative`.
+    pub(super) static SPECULATIVE_SUBST_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a variable stands for.
@@ -2851,6 +2853,8 @@ impl Table {
     ) -> Option<bool> {
         #[cfg(test)]
         let match_before = crate::conformance::MATCH_STEPS.get();
+        #[cfg(test)]
+        let subst_before = crate::types::subst_steps();
         let snapshot = self.snapshot();
         let res = self.unify_pairs(
             a,
@@ -2862,12 +2866,18 @@ impl Table {
         );
         self.rollback(snapshot);
         #[cfg(test)]
-        SPECULATIVE_MATCH_STEPS.set(
-            SPECULATIVE_MATCH_STEPS.get()
-                + crate::conformance::MATCH_STEPS
-                    .get()
-                    .saturating_sub(match_before),
-        );
+        {
+            SPECULATIVE_MATCH_STEPS.set(
+                SPECULATIVE_MATCH_STEPS.get()
+                    + crate::conformance::MATCH_STEPS
+                        .get()
+                        .saturating_sub(match_before),
+            );
+            SPECULATIVE_SUBST_STEPS.set(
+                SPECULATIVE_SUBST_STEPS.get()
+                    + crate::types::subst_steps().saturating_sub(subst_before),
+            );
+        }
         match res {
             Ok(()) => Some(true),
             Err(UnifyStop::Conflict(_)) => Some(false),

@@ -304,6 +304,8 @@ impl TypeArgs {
             if memo.over() {
                 return TypeArgs::NONE;
             }
+            #[cfg(test)]
+            SUBST_ARG_STEPS.set(SUBST_ARG_STEPS.get() + 1);
             list.push(ty.subst_in(with, memo));
         }
         if memo.over() {
@@ -338,6 +340,8 @@ pub(crate) enum Head {
 thread_local! {
     /// The types `Type::subst` has substituted on this thread: those that name a parameter.
     static SUBSTITUTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The argument slots that `TypeArgs::subst_in` has walked on this thread.
+    static SUBST_ARG_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The kinds `TypeKind::names` has looked at on this thread, one for each type interned.
     static NAMED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The entries `Type::entry` reads on this thread: each read of a kind, a flag, or
@@ -357,6 +361,13 @@ thread_local! {
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub(crate) fn substituted() -> usize {
     SUBSTITUTED.get()
+}
+
+/// How many substituted types and argument slots `subst` has walked on this thread.
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub(crate) fn subst_steps() -> usize {
+    SUBSTITUTED.get() + SUBST_ARG_STEPS.get()
 }
 
 /// Sets the count of `substituted` to 0, and the budget after which a substitution panics.
