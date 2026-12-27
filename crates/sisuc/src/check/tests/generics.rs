@@ -18173,9 +18173,7 @@ fn broken_member_controls_should_report_self_bound_before_cross_parameter_bound_
     );
 }
 
-#[test]
-fn broken_member_should_keep_assoc_one_wrap_and_no_closed_controls_unchanged() {
-    const DECLS: &str = "\
+const BROKEN_MEMBER_ASSOC_DECLS: &str = "\
 class NoEq {}
 interface Source { type Item; fn get(self) -> Self.Item }
 struct Box<A> { v: A }
@@ -18184,6 +18182,9 @@ extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq() } }
 extend Box<u8>: Source { type Item = string; fn get(self) -> string { \"ok\" } }
 fn get_item<S: Source>(s: S) -> S.Item { s.get() }
 ";
+
+#[test]
+fn broken_member_should_keep_assoc_one_wrap_and_no_closed_controls_unchanged() {
     for (row, body) in [
         (
             "open_assoc_composite_one_wrap_first, unchanged",
@@ -18204,10 +18205,10 @@ fn get_item<S: Source>(s: S) -> S.Item { s.get() }
              }\n",
         ),
     ] {
-        clean_row(row, &format!("{DECLS}{body}"));
+        clean_row(row, &format!("{BROKEN_MEMBER_ASSOC_DECLS}{body}"));
     }
     let no_closed = format!(
-        "{DECLS}\
+        "{BROKEN_MEMBER_ASSOC_DECLS}\
          fn f_eq<T: Eq>(_x: T, _y: T) -> i64 {{ 1 }}\n\
          fn main() {{\n\
              let b = Box(v: 1)\n\
@@ -18285,15 +18286,6 @@ fn broken_member_should_keep_any_join_and_closed_cap_controls_unchanged() {
 
 #[test]
 fn broken_member_should_allow_open_composite_with_assoc_type_meeting_closed_sibling() {
-    const DECLS: &str = "\
-class NoEq {}
-interface Source { type Item; fn get(self) -> Self.Item }
-struct Box<A> { v: A }
-struct Pair<X, Y> { x: X; y: Y }
-extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq() } }
-extend Box<u8>: Source { type Item = string; fn get(self) -> string { \"ok\" } }
-fn get_item<S: Source>(s: S) -> S.Item { s.get() }
-";
     let rows = [
         (
             "open_assoc_composite_first",
@@ -18342,20 +18334,10 @@ fn get_item<S: Source>(s: S) -> S.Item { s.get() }
         ),
     ];
     for (row, body) in rows {
-        let src = format!("{DECLS}{body}");
+        let src = format!("{BROKEN_MEMBER_ASSOC_DECLS}{body}");
         clean_row(row, &src);
     }
 }
-
-const ASSOC_OPEN_OPT_DECLS: &str = "\
-class NoEq {}
-interface Source { type Item; fn get(self) -> Self.Item }
-struct Box<A> { v: A }
-struct Pair<X, Y> { x: X; y: Y }
-extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq() } }
-extend Box<u8>: Source { type Item = string; fn get(self) -> string { \"ok\" } }
-fn get_item<S: Source>(s: S) -> S.Item { s.get() }
-";
 
 #[test]
 fn broken_member_should_allow_open_composite_meeting_optional_closed_sibling() {
@@ -18454,7 +18436,7 @@ fn broken_member_should_allow_open_composite_meeting_optional_closed_sibling() {
         ),
     ];
     for (row, body) in rows {
-        let src = format!("{ASSOC_OPEN_OPT_DECLS}{body}");
+        let src = format!("{BROKEN_MEMBER_ASSOC_DECLS}{body}");
         clean_row(row, &src);
     }
 }
@@ -18462,7 +18444,7 @@ fn broken_member_should_allow_open_composite_meeting_optional_closed_sibling() {
 #[test]
 fn broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict() {
     let ord_src = format!(
-        "{ASSOC_OPEN_OPT_DECLS}\
+        "{BROKEN_MEMBER_ASSOC_DECLS}\
          fn f_ord<T: Ord>(_x: T, _y: T) -> i64 {{ 1 }}\n\
          fn main() {{\n\
              let b = Box(v: 1)\n\
@@ -18479,8 +18461,8 @@ fn broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict(
         ),
         (
             "non_conforming_closed_optional_sibling_reports_closed_arg",
-            "interface Tag {}\nstruct Box<A> { v: A }\nextend Box<u8>: Tag {}\nfn f_tag<T: Tag>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\n    let p: Box<u8>? = Some(Box(v: 2))\n    print(f_tag(Box(v: 1), p))\n}\n",
-            (7, 28, "p"),
+            "interface Tag {}\nstruct Box<A> { v: A }\nextend Box<u8>: Tag {}\nfn f_tag<T: Tag>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\n    let p: Box<u8>? = Some(Box(v: 2))\n    let b = Box(v: 1)\n    print(f_tag(b, p))\n    let v: i64 = b.v\n    print(v)\n}\n",
+            (8, 20, "p"),
             &[(4, 13)],
         ),
         (
@@ -18501,7 +18483,7 @@ fn broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict(
     }
 
     let inv_src = format!(
-        "{ASSOC_OPEN_OPT_DECLS}\
+        "{BROKEN_MEMBER_ASSOC_DECLS}\
          fn f_eq_box<T: Eq>(_x: Box<T>, _y: Box<T>) -> i64 {{ 1 }}\n\
          fn main() {{\n\
              let b = Box(v: 1)\n\
@@ -18511,7 +18493,7 @@ fn broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict(
          }}\n"
     );
     let mix_src = format!(
-        "{ASSOC_OPEN_OPT_DECLS}\
+        "{BROKEN_MEMBER_ASSOC_DECLS}\
          fn f_mix<T: Eq>(_x: T, _y: T?) -> i64 {{ 1 }}\n\
          fn main() {{\n\
              let b = Box(v: 1)\n\
@@ -18520,7 +18502,7 @@ fn broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict(
          }}\n"
     );
     let three_src = format!(
-        "{ASSOC_OPEN_OPT_DECLS}\
+        "{BROKEN_MEMBER_ASSOC_DECLS}\
          fn f_eq3<T: Eq>(_x: T, _y: T, _z: T) -> i64 {{ 1 }}\n\
          fn main() {{\n\
              let b = Box(v: 1)\n\
@@ -18555,7 +18537,7 @@ fn broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict(
 
 #[test]
 fn broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged() {
-    let with_decls = |body: &str| format!("{ASSOC_OPEN_OPT_DECLS}{body}");
+    let with_decls = |body: &str| format!("{BROKEN_MEMBER_ASSOC_DECLS}{body}");
     let two_wrap_plain_src = with_decls(
         "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\nlet b = Box(v: 1)\nlet p2: Pair<string, Box<u8>>?? = Some(Some(Pair(x: \"hi\", y: Box(v: 2))))\nprint(f_eq(Pair(x: get_item(b), y: b), p2))\n}\n",
     );
@@ -18648,12 +18630,12 @@ fn broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged()
 #[test]
 fn broken_member_should_cache_repeated_one_wrap_optional_open_unifications() {
     // 4 vs 32 gives an 8x spread when seen_open is disabled while keeping test time under 50 ms.
-    let measure = |open_let: &str, closed_let: &str, n: usize| {
+    let measure = |row: &str, open_let: &str, closed_let: &str, n: usize| {
         let params: Vec<String> = (0..=n).map(|i| format!("_p{i}: T")).collect();
         let mut args: Vec<&str> = vec!["x"; n];
         args.push("p");
         let src = format!(
-            "{ASSOC_OPEN_OPT_DECLS}\
+            "{BROKEN_MEMBER_ASSOC_DECLS}\
              fn f<T: Eq>({}) -> i64 {{ 1 }}\n\
              fn main() {{\n\
                  let b = Box(v: 1)\n\
@@ -18665,7 +18647,7 @@ fn broken_member_should_cache_repeated_one_wrap_optional_open_unifications() {
             args.join(", "),
         );
         infer::BROKEN_MEMBER_STEPS.set(0);
-        clean(&src);
+        clean_row(row, &src);
         infer::BROKEN_MEMBER_STEPS.get()
     };
 
@@ -18681,8 +18663,8 @@ fn broken_member_should_cache_repeated_one_wrap_optional_open_unifications() {
             "let p: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2))",
         ),
     ] {
-        let open_4 = measure(open_let, closed_let, 4);
-        let open_32 = measure(open_let, closed_let, 32);
+        let open_4 = measure(row, open_let, closed_let, 4);
+        let open_32 = measure(row, open_let, closed_let, 32);
         assert!(
             open_4 > 0,
             "row `{row}`: BROKEN_MEMBER_STEPS should count one-wrap open unifications"
