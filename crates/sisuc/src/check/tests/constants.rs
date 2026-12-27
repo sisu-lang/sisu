@@ -392,7 +392,7 @@ fn conversion_in_constant_should_report_and_offer_safe_literal_fixes() {
     // The source, the codes it reports, and the program the fix gives, if there is one.
     type Case<'a> = (&'a str, &'a [(Code, (usize, usize))], Option<&'a str>);
     let error = |col| (Code::ConversionInConstant, (1, col));
-    let rows: [Case<'_>; 19] = [
+    let rows: [Case<'_>; 22] = [
         // SE-0213 literal arguments return the plain type and are valid in constants.
         ("const B = u8(200)", &[], None),
         (
@@ -434,6 +434,19 @@ fn conversion_in_constant_should_report_and_offer_safe_literal_fixes() {
             None,
         ),
         ("const B = u8(200) + 1", &[], None),
+        // Non-literal fallible conversions still enforce E0100 guards on target, whole value,
+        // and short-circuited `&&` operands.
+        (
+            "const C: char = u8(1 + 0)",
+            &[error(17), (Code::Mismatch, (1, 17))],
+            None,
+        ),
+        ("const B = u8(1 + 0) + 1", &[error(11)], None),
+        (
+            "const B = false && u8(1 + 0) == u8(2 + 0)",
+            &[error(20), error(33)],
+            None,
+        ),
         // A fallible conversion of another constant reports E0100 even when the value fits.
         (
             "const A: i64 = 5\nconst B = u8(A)\nfn main() { let x: u8 = B }",

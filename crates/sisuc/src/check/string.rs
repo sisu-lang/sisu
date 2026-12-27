@@ -581,9 +581,11 @@ impl Checker<'_> {
             self.stray(args);
             return Err(Poisoned::untyped(reported));
         };
-        self.refuse_mut(args, Callee::Unnamed(&self.source.text(name)));
         let label = arg.label.as_ref();
         let wrapping_label = label.is_some_and(|l| l.name.as_str() == "wrapping");
+        if label.is_none() {
+            self.refuse_mut(args, Callee::Unnamed(&self.source.text(name)));
+        }
         let chars = [Type::array(Type::CHAR)];
         let mut derived_buf = [Type::UNIT; crate::number::NumberType::COUNT + 1];
         let derived = Self::conversion_sources(to, &mut derived_buf);
@@ -610,6 +612,7 @@ impl Checker<'_> {
         let wrapping_int = wrapping_label && to.is_int() && arg_ty.is_some_and(Type::is_int);
         let labeled = if let Some(label) = label {
             if wrapping_int || (wrapping_label && to.is_int() && arg_ty.is_none()) {
+                self.refuse_mut(args, Callee::Wrapping(&self.source.text(name)));
                 None
             } else {
                 let kind = if wrapping_label {

@@ -74,7 +74,7 @@ fn typed_literal_conversion_should_handle_negative_floats_aliases_and_constants(
     clean("fn main() { print(f64(-0)) }\n");
     clean("fn main() { let x: i64? = i64(-2.5); print(x ?? 0) }\n");
     clean(
-        "type U = u32\ntype F = f64\nfn main() {\n    let u = U(5)\n    let f = F(-2.5)\n    let w = U(wrapping: -1)\n    print(u)\n    print(f)\n    print(w)\n}\n",
+        "type U = u32\ntype F = f64\nconst B: U = U(5)\nfn main() {\n    let u = U(5)\n    let f = F(-2.5)\n    let w = U(wrapping: -1)\n    print(B)\n    print(u)\n    print(f)\n    print(w)\n}\n",
     );
 
     codes(
@@ -104,4 +104,36 @@ fn non_number_conversion_char_should_report_e0032_without_autofix() {
     codes(src, &[(Code::Mismatch, (3, 17))]);
     let ds = diags(src);
     assert!(fixes(src, &ds[0]).is_empty(), "{src}");
+}
+
+#[test]
+fn wrapping_conversion_with_mut_should_report_e0167_with_safe_fix() {
+    // GIVEN wrapping conversions with `mut` before or after the `wrapping:` label
+    // WHEN each program is checked
+    // THEN each reports E0167 with a safe fix that removes `mut `
+    let rows = [
+        (
+            "fn main() { let mut a: i64 = 300; print(u8(wrapping: mut a)); a += 1; print(a) }\n",
+            (1, 54),
+            "fn main() { let mut a: i64 = 300; print(u8(wrapping: a)); a += 1; print(a) }\n",
+        ),
+        (
+            "fn main() { let mut a: i64 = 300; print(u8(mut wrapping: a)); a += 1; print(a) }\n",
+            (1, 44),
+            "fn main() { let mut a: i64 = 300; print(u8(wrapping: a)); a += 1; print(a) }\n",
+        ),
+        (
+            "const C: u8 = u8(wrapping: mut 300)\nfn main() { print(C) }\n",
+            (1, 28),
+            "const C: u8 = u8(wrapping: 300)\nfn main() { print(C) }\n",
+        ),
+    ];
+
+    for (src, pos, fixed) in rows {
+        codes(src, &[(Code::MutMarkerNotMut, pos)]);
+        let ds = diags(src);
+        assert!(ds[0].fixes().iter().all(Fix::safe), "{src}");
+        assert_eq!(applied(src, &ds[0]), fixed, "{src}");
+        clean(fixed);
+    }
 }
