@@ -286,7 +286,24 @@ impl TypeArgs {
     /// The list with `Type::subst` applied to each element. A list without a parameter comes
     /// back as it is.
     pub(crate) fn subst(self, with: &[Type]) -> TypeArgs {
-        self.subst_in(with, &mut FxHashMap::<Type, Type>::default())
+        self.subst_budgeted(with, &mut None)
+            .expect("unbounded substitution should not hit a budget")
+    }
+
+    /// `subst`, charging each substituted type and argument slot against `budget`.
+    /// Returns `None` when `budget` runs out.
+    pub(crate) fn subst_budgeted(
+        self,
+        with: &[Type],
+        budget: &mut Option<&mut usize>,
+    ) -> Option<TypeArgs> {
+        let mut memo = LocalMemo {
+            memo: FxHashMap::default(),
+            budget: budget.as_deref_mut(),
+            exhausted: false,
+        };
+        let done = self.subst_in(with, &mut memo);
+        (!memo.exhausted).then_some(done)
     }
 
     /// `subst`, sharing `memo` with the walk that called it.
@@ -397,6 +414,38 @@ impl Memo for FxHashMap<Type, Type> {
 
     fn put(&mut self, ty: Type, done: Type) {
         self.insert(ty, done);
+    }
+}
+
+/// A per-call substitution memo that charges work against an optional caller budget.
+struct LocalMemo<'a> {
+    memo: FxHashMap<Type, Type>,
+    budget: Option<&'a mut usize>,
+    exhausted: bool,
+}
+
+impl Memo for LocalMemo<'_> {
+    fn get(&self, ty: Type) -> Option<Type> {
+        self.memo.get(&ty).copied()
+    }
+
+    fn put(&mut self, ty: Type, done: Type) {
+        self.memo.insert(ty, done);
+    }
+
+    fn over(&self) -> bool {
+        self.exhausted
+    }
+
+    fn charge(&mut self, n: usize) {
+        if let Some(rem) = self.budget.as_deref_mut() {
+            if *rem < n {
+                *rem = 0;
+                self.exhausted = true;
+            } else {
+                *rem -= n;
+            }
+        }
     }
 }
 
@@ -989,7 +1038,24 @@ impl Type {
     /// back as it is. An optional is rebuilt with `Type::optional`, so it never flattens. Each
     /// distinct type inside this one is substituted once, however many paths lead to it.
     pub(crate) fn subst(self, args: &[Type]) -> Type {
-        self.subst_in(args, &mut FxHashMap::<Type, Type>::default())
+        self.subst_budgeted(args, &mut None)
+            .expect("unbounded substitution should not hit a budget")
+    }
+
+    /// `subst`, charging each substituted type and argument slot against `budget`.
+    /// Returns `None` when `budget` runs out.
+    pub(crate) fn subst_budgeted(
+        self,
+        args: &[Type],
+        budget: &mut Option<&mut usize>,
+    ) -> Option<Type> {
+        let mut memo = LocalMemo {
+            memo: FxHashMap::default(),
+            budget: budget.as_deref_mut(),
+            exhausted: false,
+        };
+        let done = self.subst_in(args, &mut memo);
+        (!memo.exhausted).then_some(done)
     }
 
     /// `subst` for the list `with`, through `memo`, which the caller keeps from one call to the
@@ -1941,5 +2007,105 @@ mod tests {
             wide_any.subst_shared_budgeted(with, &mut exact, 0),
             Some((expected, 0))
         );
+    }
+
+    #[test]
+    fn subst_budgeted_should_enforce_exact_boundaries_and_charge_wide_args() {
+        let param = Type::intern(TypeKind::Param(Symbol::intern("A"), 0));
+        let wide_args = TypeArgs::intern(&[param; 10]);
+        let wide_struct = Type::intern(TypeKind::Struct(StructId(0), wide_args));
+        let expected_args = TypeArgs::intern(&[Type::I64; 10]);
+        let expected_struct = Type::intern(TypeKind::Struct(StructId(0), expected_args));
+
+        let mut zero = 0;
+        assert_eq!(
+            Type::I64.subst_budgeted(&[Type::U8], &mut Some(&mut zero)),
+            Some(Type::I64)
+        );
+        assert_eq!(
+            expected_args.subst_budgeted(&[Type::U8], &mut Some(&mut zero)),
+            Some(expected_args)
+        );
+
+        let mut rem = 0;
+        assert_eq!(
+            param.subst_budgeted(&[Type::I64], &mut Some(&mut rem)),
+            None
+        );
+        assert_eq!(rem, 0);
+        let mut rem = 1;
+        assert_eq!(
+            param.subst_budgeted(&[Type::I64], &mut Some(&mut rem)),
+            Some(Type::I64)
+        );
+        assert_eq!(rem, 0);
+
+        SUBSTITUTED.set(0);
+        let mut rem = 5;
+        assert_eq!(
+            wide_args.subst_budgeted(&[Type::I64], &mut Some(&mut rem)),
+            None
+        );
+        assert_eq!((rem, substituted()), (0, 0));
+
+        let mut rem = 10;
+        assert_eq!(
+            wide_args.subst_budgeted(&[Type::I64], &mut Some(&mut rem)),
+            None
+        );
+        assert_eq!(rem, 0);
+        SUBSTITUTED.set(0);
+        let mut rem = 11;
+        assert_eq!(
+            wide_args.subst_budgeted(&[Type::I64], &mut Some(&mut rem)),
+            Some(expected_args)
+        );
+        assert_eq!((rem, substituted()), (0, 1));
+
+        SUBSTITUTED.set(0);
+        let mut rem = 5;
+        assert_eq!(
+            wide_struct.subst_budgeted(&[Type::I64], &mut Some(&mut rem)),
+            None
+        );
+        assert_eq!((rem, substituted()), (0, 1));
+
+        let mut rem = 11;
+        assert_eq!(
+            wide_struct.subst_budgeted(&[Type::I64], &mut Some(&mut rem)),
+            None
+        );
+        assert_eq!(rem, 0);
+        SUBSTITUTED.set(0);
+        let mut rem = 12;
+        assert_eq!(
+            wide_struct.subst_budgeted(&[Type::I64], &mut Some(&mut rem)),
+            Some(expected_struct)
+        );
+        assert_eq!((rem, substituted()), (0, 2));
+
+        // Repeated optional child reuses `LocalMemo` so `Struct(1, [A?, A?])` costs 5, not 6.
+        let opt_param = Type::optional(param);
+        let pair_opt = Type::intern(TypeKind::Struct(
+            StructId(1),
+            TypeArgs::intern(&[opt_param, opt_param]),
+        ));
+        let expected_pair = Type::intern(TypeKind::Struct(
+            StructId(1),
+            TypeArgs::intern(&[Type::optional(Type::I64); 2]),
+        ));
+        let mut rem = 4;
+        assert_eq!(
+            pair_opt.subst_budgeted(&[Type::I64], &mut Some(&mut rem)),
+            None
+        );
+        assert_eq!(rem, 0);
+        SUBSTITUTED.set(0);
+        let mut rem = 5;
+        assert_eq!(
+            pair_opt.subst_budgeted(&[Type::I64], &mut Some(&mut rem)),
+            Some(expected_pair)
+        );
+        assert_eq!((rem, substituted()), (0, 3));
     }
 }

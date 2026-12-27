@@ -120,8 +120,10 @@ pub(crate) fn find_with_budget(
         let Some(bound) = bind_budgeted(c.target, c.type_params, ty, budget)? else {
             continue;
         };
-        spend_budget(budget, c.args.get().len())?;
-        if c.args.subst(bound.get()) == args && accept(c) {
+        let Some(sub_args) = c.args.subst_budgeted(bound.get(), budget) else {
+            return Err(BudgetExhausted);
+        };
+        if sub_args == args && accept(c) {
             return Ok(Some((k, bound)));
         }
     }
@@ -1307,8 +1309,9 @@ impl Normalizer<'_> {
         else {
             return Ok(None);
         };
-        self.spend(stands.get().len())?;
-        let chosen = chosen.subst(stands.get());
+        let Some(chosen) = chosen.subst_budgeted(stands.get(), &mut self.budget) else {
+            return Err(BudgetExhausted);
+        };
         let k = k as usize;
         if chosen.has_assoc() && self.active.len() >= CHOICE_DEPTH_LIMIT {
             let cause = Cause::TooDeep;
@@ -3700,8 +3703,8 @@ mod tests {
             ),
             Err(BudgetExhausted),
         );
-        // 1 candidate + 4 bind steps leaves 2 < 3 for `c.args.subst`.
-        let mut rem = 7;
+        // 1 candidate + 4 bind steps + 3 arg slots + 1 param = 9.
+        let mut rem = 8;
         assert_eq!(
             find_with_budget(
                 &gen_all,
@@ -3713,13 +3716,45 @@ mod tests {
             ),
             Err(BudgetExhausted),
         );
-        let mut rem = 8;
+        assert_eq!(rem, 0);
+        let mut rem = 9;
         assert_eq!(
             find_with_budget(
                 &gen_all,
                 InterfaceId(0),
                 boxed(Type::I64),
                 gen_args,
+                |_| true,
+                &mut Some(&mut rem),
+            ),
+            Ok(Some((0, TypeArgs::intern(&[Type::I64])))),
+        );
+        assert_eq!(rem, 0);
+
+        // 1 candidate + 4 bind + 1 outer slot + 1 `Wide` + 10 wide slots + 1 param = 18.
+        let wide_pat = class(PILE, &[param(0); 10]);
+        let wide_arg = class(PILE, &[Type::I64; 10]);
+        let wide_all = conformances(&[(boxed(param(0)), 1, &[wide_pat])]);
+        let mut rem = 17;
+        assert_eq!(
+            find_with_budget(
+                &wide_all,
+                InterfaceId(0),
+                boxed(Type::I64),
+                TypeArgs::intern(&[wide_arg]),
+                |_| true,
+                &mut Some(&mut rem),
+            ),
+            Err(BudgetExhausted),
+        );
+        assert_eq!(rem, 0);
+        let mut rem = 18;
+        assert_eq!(
+            find_with_budget(
+                &wide_all,
+                InterfaceId(0),
+                boxed(Type::I64),
+                TypeArgs::intern(&[wide_arg]),
                 |_| true,
                 &mut Some(&mut rem),
             ),
@@ -3804,14 +3839,15 @@ mod tests {
         );
         assert_eq!(NORMALIZED.get(), 1);
 
-        // `Normalizer::choice` charges `stands.len()` (4) after walk(1) + cand(1) + bind(13) = 15.
+        // `Normalizer::choice` charges 1 for `param(0)` after walk(1) + cand(1) + bind(13) = 15.
         let closed_pile = assoc(class(PILE, &[Type::I64; 4]));
-        let mut rem = 18;
+        let mut rem = 15;
         assert_eq!(
             normalize_failing_budgeted(&all, closed_pile, None, &mut stuck, &mut Some(&mut rem)),
             Err(BudgetExhausted),
         );
-        let mut rem = 19;
+        assert_eq!(rem, 0);
+        let mut rem = 16;
         assert_eq!(
             normalize_failing_budgeted(&all, closed_pile, None, &mut stuck, &mut Some(&mut rem)),
             Ok(Some(Type::I64)),
@@ -3820,15 +3856,65 @@ mod tests {
 
         let infer0 = Type::intern(TypeKind::Infer(crate::types::InferId(0)));
         let open_pile = assoc(class(PILE, &[infer0, Type::I64, Type::I64, Type::I64]));
-        let mut rem = 18;
+        let mut rem = 15;
         assert_eq!(
             normalize_open_budgeted(&all, open_pile, &mut stuck, &mut Some(&mut rem)),
             Err(BudgetExhausted),
         );
-        let mut rem = 19;
+        assert_eq!(rem, 0);
+        let mut rem = 16;
         assert_eq!(
             normalize_open_budgeted(&all, open_pile, &mut stuck, &mut Some(&mut rem)),
             Ok(Some(infer0)),
+        );
+        assert_eq!(rem, 0);
+    }
+
+    #[test]
+    fn normalize_budgeted_should_charge_wide_chosen_substitution() {
+        // Wide 1-param `chosen`: walk(1) + cand(1) + bind(4) + subst(1 + 10 + 1) = 18.
+        let wide_iface = InterfaceId(1);
+        let mut wide_all = Conformances::default();
+        wide_all.add(
+            wide_iface,
+            Conformance {
+                type_params: 1,
+                target: boxed(param(0)),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(class(PILE, &[param(0); 10]))],
+                bounds: Vec::new(),
+            },
+        );
+        let wide_assoc = Type::intern(TypeKind::Assoc(
+            boxed(Type::U8),
+            wide_iface,
+            TypeArgs::NONE,
+            0,
+        ));
+        let mut stuck = Vec::new();
+        let mut rem = 17;
+        assert_eq!(
+            normalize_failing_budgeted(
+                &wide_all,
+                wide_assoc,
+                None,
+                &mut stuck,
+                &mut Some(&mut rem)
+            ),
+            Err(BudgetExhausted),
+        );
+        assert_eq!(rem, 0);
+        let mut rem = 18;
+        assert_eq!(
+            normalize_failing_budgeted(
+                &wide_all,
+                wide_assoc,
+                None,
+                &mut stuck,
+                &mut Some(&mut rem)
+            ),
+            Ok(Some(class(PILE, &[Type::U8; 10]))),
         );
         assert_eq!(rem, 0);
     }
