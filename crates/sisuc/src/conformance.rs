@@ -32,6 +32,8 @@ thread_local! {
     pub(crate) static CALLS_KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times `Unifier::resolve_all` has run on this thread.
     pub(crate) static RESOLVE_ALL_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many pattern nodes `matches` has inspected on this thread.
+    pub(crate) static MATCH_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) use crate::types::ensure_stack;
@@ -1276,6 +1278,8 @@ pub(crate) fn bind(target: Type, params: usize, ty: Type) -> Option<TypeArgs> {
 
 /// Records in `slots` what each parameter of `pattern` stands for in `ty`.
 fn matches(pattern: Type, ty: Type, slots: &mut [Option<Type>]) -> Option<()> {
+    #[cfg(test)]
+    MATCH_STEPS.set(MATCH_STEPS.get() + 1);
     ensure_stack(|| match (pattern.kind(), ty.kind()) {
         (TypeKind::Param(_, i), _) => {
             let slot = &mut slots[i as usize];

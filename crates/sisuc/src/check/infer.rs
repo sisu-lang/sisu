@@ -88,6 +88,12 @@ thread_local! {
     pub(super) static HOLE_PLACES_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The bound conformance checks and open-part unification trials made by `broken_member`.
     pub(super) static BROKEN_MEMBER_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The type arguments that `Table::rebuild_args` has inspected.
+    pub(super) static REBUILD_ARG_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The direct children that `for_each_open_child` has inspected.
+    pub(super) static OPEN_CHILD_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The conformance `MATCH_STEPS` spent inside `Table::unify_speculative`.
+    pub(super) static SPECULATIVE_MATCH_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What a variable stands for.
@@ -2822,6 +2828,8 @@ impl Table {
         normalize: impl Fn(Type) -> Option<Type>,
         can_normalize_open: impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
     ) -> Option<bool> {
+        #[cfg(test)]
+        let match_before = crate::conformance::MATCH_STEPS.get();
         let snapshot = self.snapshot();
         let res = self.unify_pairs(
             a,
@@ -2832,6 +2840,13 @@ impl Table {
             Some(budget),
         );
         self.rollback(snapshot);
+        #[cfg(test)]
+        SPECULATIVE_MATCH_STEPS.set(
+            SPECULATIVE_MATCH_STEPS.get()
+                + crate::conformance::MATCH_STEPS
+                    .get()
+                    .saturating_sub(match_before),
+        );
         match res {
             Ok(()) => Some(true),
             Err(UnifyStop::Conflict(_)) => Some(false),
@@ -4175,6 +4190,8 @@ impl Table {
         let mut reads = None;
         let list: Vec<Type> = (args.get().iter())
             .map(|&arg| {
+                #[cfg(test)]
+                REBUILD_ARG_STEPS.set(REBUILD_ARG_STEPS.get() + 1);
                 let (done, read) = self.rebuild_in(arg, open, memo);
                 reads = Reads::or(reads, read);
                 done
@@ -5562,6 +5579,8 @@ fn try_for_each_open_child<E>(
     mut visit: impl FnMut(Type) -> Result<(), E>,
 ) -> Result<(), E> {
     let mut check = |child: Type| {
+        #[cfg(test)]
+        OPEN_CHILD_STEPS.set(OPEN_CHILD_STEPS.get() + 1);
         if child.holds_infer() {
             visit(child)
         } else {

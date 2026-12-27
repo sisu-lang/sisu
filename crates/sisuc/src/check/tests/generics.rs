@@ -18042,6 +18042,193 @@ fn broken_member_should_scale_linearly_on_shared_root_and_wide_open_composites()
     assert_near_linear_for_at("many_calls_shared_circle bind_circle: ", 16, many_calls);
 }
 
+#[derive(Clone, Copy)]
+enum WideOpenAssocShape {
+    SameVarDeferSucceeds,
+    ValidEqOneCall,
+    ColdManyCalls,
+    LastArgManyCalls,
+}
+
+fn wide_open_assoc_program(shape: WideOpenAssocShape, n: usize) -> String {
+    let tparams: Vec<String> = (0..n).map(|i| format!("T{i}")).collect();
+    let fields: Vec<String> = (0..n).map(|i| format!("f{i}: T{i}")).collect();
+    let i64s = vec!["i64"; n].join(", ");
+    let u8_ext = match shape {
+        WideOpenAssocShape::SameVarDeferSucceeds | WideOpenAssocShape::ColdManyCalls => {
+            format!("extend Wide<{}>: Source", vec!["u8"; n].join(", "))
+        }
+        WideOpenAssocShape::ValidEqOneCall => {
+            let rest = (1..n)
+                .map(|i| format!("T{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("extend<{rest}> Wide<u8, {rest}>: Source")
+        }
+        WideOpenAssocShape::LastArgManyCalls => {
+            let init = (0..n - 1)
+                .map(|i| format!("T{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("extend<{init}> Wide<{init}, u8>: Source")
+        }
+    };
+    let inits = (0..n)
+        .map(|i| {
+            let is_x0 = match shape {
+                WideOpenAssocShape::SameVarDeferSucceeds | WideOpenAssocShape::ColdManyCalls => {
+                    true
+                }
+                WideOpenAssocShape::ValidEqOneCall => i == 0,
+                WideOpenAssocShape::LastArgManyCalls => i + 1 == n,
+            };
+            format!("f{i}: {}", if is_x0 { "x0" } else { "x1" })
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let x1_let = match shape {
+        WideOpenAssocShape::ValidEqOneCall | WideOpenAssocShape::LastArgManyCalls => {
+            "    let x1 = 1\n"
+        }
+        WideOpenAssocShape::SameVarDeferSucceeds | WideOpenAssocShape::ColdManyCalls => "",
+    };
+    let common = format!(
+        "class NoEq {{}}\n\
+         interface Source {{ type Item; fn get(self) -> Self.Item }}\n\
+         struct Wide<{}> {{ {} }}\n\
+         struct Pair<X, Y> {{ x: X; y: Y }}\n\
+         extend Wide<{i64s}>: Source {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq() }} }}\n\
+         {u8_ext} {{ type Item = string; fn get(self) -> string {{ \"ok\" }} }}\n\
+         fn get_item<S: Source>(s: S) -> S.Item {{ s.get() }}\n",
+        tparams.join(", "),
+        fields.join("; "),
+    );
+    match shape {
+        WideOpenAssocShape::SameVarDeferSucceeds | WideOpenAssocShape::ValidEqOneCall => {
+            let params = (0..n)
+                .map(|i| format!("_p{i}: T"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut args = vec!["Pair(x: t, y: 1)"; n];
+            args.push("p");
+            format!(
+                "{common}\
+                 fn f<T: Eq>({params}, _p: T) {{}}\n\
+                 fn main() {{\n    let x0 = 1\n{x1_let}    let s = Wide({inits})\n\
+                     let t = Pair(x: x0, y: get_item(s))\n\
+                     let p: Pair<Pair<u8, string>, u8>? = None\n    f({})\n}}\n",
+                args.join(", "),
+            )
+        }
+        WideOpenAssocShape::ColdManyCalls | WideOpenAssocShape::LastArgManyCalls => {
+            let calls = vec!["    f(C(a: t, b: 1), p)"; n].join("\n");
+            format!(
+                "{common}\
+                 class C<A, B> {{ a: A; b: B }}\n\
+                 fn f<T: Eq>(_a: T, _b: T) {{}}\n\
+                 fn main() {{\n    let x0 = 1\n{x1_let}    let s = Wide({inits})\n\
+                     let t = Pair(x: x0, y: get_item(s))\n\
+                     let p: C<Pair<u8, string>, u8>? = None\n{calls}\n}}\n",
+            )
+        }
+    }
+}
+
+fn measure_wide_open_assoc(
+    row: &str,
+    shape: WideOpenAssocShape,
+    n: usize,
+    want_errors: usize,
+) -> (usize, usize, usize) {
+    let src = wide_open_assoc_program(shape, n);
+    infer::REBUILD_ARG_STEPS.set(0);
+    infer::OPEN_CHILD_STEPS.set(0);
+    infer::SPECULATIVE_MATCH_STEPS.set(0);
+    conformance::MATCH_STEPS.set(0);
+    let (_, ds) = checked(&src);
+    assert_eq!(
+        ds.len(),
+        want_errors,
+        "row `{row}` at n = {n} should report {want_errors} diagnostic(s): {ds:?}"
+    );
+    assert!(
+        ds.iter()
+            .all(|d| d.code() == Code::NotConform && &src[d.span().range()] == "p"),
+        "row `{row}` at n = {n} should report E0154 on `p`: {ds:?}"
+    );
+    (
+        infer::REBUILD_ARG_STEPS.get(),
+        infer::OPEN_CHILD_STEPS.get(),
+        infer::SPECULATIVE_MATCH_STEPS.get(),
+    )
+}
+
+#[test]
+fn broken_member_should_scale_linearly_on_wide_open_assoc_composites() {
+    let mut same_var_cache: FxHashMap<usize, (usize, usize, usize)> = FxHashMap::default();
+    let mut same_var = |n: usize| {
+        *same_var_cache.entry(n).or_insert_with(|| {
+            measure_wide_open_assoc(
+                "same_var_defer_succeeds",
+                WideOpenAssocShape::SameVarDeferSucceeds,
+                n,
+                0,
+            )
+        })
+    };
+    // Base 32 puts total speculative steps above the 64 * (n + 1) budget knee.
+    assert_near_linear_for_at("same_var_defer_succeeds rebuild_args: ", 32, |n| {
+        same_var(n).0
+    });
+    assert_near_linear_for_at("same_var_defer_succeeds open_children: ", 32, |n| {
+        same_var(n).1
+    });
+
+    let mut valid_eq_cache: FxHashMap<usize, (usize, usize, usize)> = FxHashMap::default();
+    let mut valid_eq = |n: usize| {
+        *valid_eq_cache.entry(n).or_insert_with(|| {
+            measure_wide_open_assoc(
+                "valid_eq_one_call",
+                WideOpenAssocShape::ValidEqOneCall,
+                n,
+                0,
+            )
+        })
+    };
+    // Base 32 puts generic conformance matching above the 64 * (n + 1) budget knee.
+    assert_near_linear_for_at("valid_eq_one_call rebuild_args: ", 32, |n| valid_eq(n).0);
+    assert_near_linear_for_at("valid_eq_one_call speculative_match: ", 32, |n| {
+        valid_eq(n).2
+    });
+
+    let cold = |n: usize| {
+        measure_wide_open_assoc("cold_many_calls", WideOpenAssocShape::ColdManyCalls, n, n).0
+    };
+    // At n = 32, each 2-arg call's 128 budget still fits rebuild_args.
+    // Base 64 starts cleanly past the budget knee.
+    assert_near_linear_for_at("cold_many_calls rebuild_args: ", 64, cold);
+
+    let mut last_arg_cache: FxHashMap<usize, (usize, usize, usize)> = FxHashMap::default();
+    let mut last_arg = |n: usize| {
+        *last_arg_cache.entry(n).or_insert_with(|| {
+            measure_wide_open_assoc(
+                "last_arg_many_calls",
+                WideOpenAssocShape::LastArgManyCalls,
+                n,
+                n,
+            )
+        })
+    };
+    // Base 32 checks rebuild_args across n = 32..512 when last-arg normalization stops early.
+    assert_near_linear_for_at("last_arg_many_calls rebuild_args: ", 32, |n| last_arg(n).0);
+    // n = 64 pins matches_all_budgeted (at most 1 match per call); n = 128 pins bind_budgeted.
+    let (m64, m128) = (last_arg(64).2, last_arg(128).2);
+    assert!(
+        m64 <= 64 && m128 <= 128,
+        "last_arg_many_calls speculative_match: n=64 had {m64}, n=128 had {m128}"
+    );
+}
+
 #[test]
 fn broken_member_should_cache_defaulted_bounds_and_repeated_open_unifications() {
     // 4 vs 32 gives an 8x spread when a cache is disabled while keeping test time under 50 ms.
