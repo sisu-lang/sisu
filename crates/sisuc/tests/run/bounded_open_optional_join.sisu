@@ -1,0 +1,55 @@
+// GIVEN an open composite with an associated type and an optional closed sibling
+// WHEN a bounded generic function joins them in both optional wrap directions
+// THEN the compiled program settles both calls and prints the selected fields
+class NoEq {}
+
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+struct Box<A> {
+    v: A
+}
+
+struct Pair<X, Y> {
+    x: X
+    y: Y
+}
+
+extend Box<i64>: Source {
+    type Item = NoEq
+    fn get(self) -> NoEq { NoEq() }
+}
+
+extend Box<u8>: Source {
+    type Item = string
+    fn get(self) -> string { "ok" }
+}
+
+fn get_item<S: Source>(s: S) -> S.Item {
+    s.get()
+}
+
+fn pick<T: Eq>(a: T, b: T) -> T {
+    if a == b { a } else { b }
+}
+
+fn main() {
+    let b1 = Box(v: 1)
+    let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: "hi", y: Box(v: 2)))
+    let r1 = pick(Pair(x: get_item(b1), y: b1), p_opt)
+    if let Some(v) = r1 {
+        print(v.x) // hi
+        print(v.y.v) // 2
+    }
+
+    let b2 = Box(v: 1)
+    let p_plain: Pair<string, Box<u8>> = Pair(x: "ok", y: Box(v: 1))
+    let r2 = pick(Some(Pair(x: get_item(b2), y: b2)), p_plain)
+    print(r2 == Some(p_plain)) // true
+    if let Some(v) = r2 {
+        print(v.x) // ok
+        print(v.y.v) // 1
+    }
+}
