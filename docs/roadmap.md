@@ -192,10 +192,11 @@ before milestone 9.
   comparisons (`nan` is not equal to itself, and `-0.0` equals `0.0`);
   `i64(x)`, an `i64?` that is `None` unless `x` is a whole number in range,
   and `f64(n)`; `[f64]` with `sum`, `==` and `contains`; `f64` in constants
-  and interpolation; methods such as `sqrt`, `pow`, `sin`, `is_nan` and
-  `hypot` on `f64`, `min`, `max` and `clamp` on `f64` and `i64`, and the
+  and interpolation. `f64` has methods such as `sqrt`, `pow`, `sin`, `is_nan`,
+  `hypot`, `min`, `max` and `clamp`. All eight integer widths have `min`, `max`
+  and `clamp` too (below). `f64` also has the
   constants `f64.pi`, `f64.tau`, `f64.e`, `f64.infinity`, `f64.nan`,
-  `f64.max`, `f64.min_positive` and `f64.epsilon`; `print` and
+  `f64.max`, `f64.min_positive` and `f64.epsilon`. `print` and
   interpolation show an `f64` as the shortest text that reads back the same
   (`1.0`, `1e16`, `inf`, `nan`)
 - format specs in interpolation, `{x:>8.2}`: an alignment (`<`, `>`, `^`), a

@@ -152,10 +152,10 @@ has its own rule, and `panic(msg)` and
 value that is not an `f64` is an error. A method on an `f64`, such as
 `x.sqrt()` or `x.max(y)`, becomes a `Math` node, and a constant such as
 `f64.pi` becomes a literal. The prelude file may extend a built-in type, and a
-user's file may not (E0155). So `i64`'s `min`, `max` and `clamp`, the `sum` of
-an `[i64]` or an `[f64]`, and the `contains` of a `[T]` with `T: Eq` are
-functions that the prelude writes in Sisu, and a call of one is a call of that
-function. `check/enums.rs` declares each enum and rejects an
+user's file may not (E0155). So the integer types' `min`, `max`, `clamp` and
+signed `abs` are Sisu functions in the prelude. The `sum` of an `[i64]` or an
+`[f64]` and the `contains` of a `[T]` with `T: Eq` are too. A call of one is
+a call of that function. `check/enums.rs` declares each enum and rejects an
 enum, a class or a struct that no value can be built of. `check/structs.rs` declares each struct
 with the table of a class, indexed by `StructId`. A struct name goes through the
 same name maps as a class name. One rule checks a write to a field, to an
@@ -637,8 +637,8 @@ temporary files are removed whether or not the link succeeds.
 archives `sisu-runtime-mimalloc` and `sisu-runtime-system` link it, and every
 program links one of them. Generated code calls it to print values, to read
 lines, to panic and to allocate and free objects, arrays and strings:
-`sisu_print_int`, `sisu_print_f64`, `sisu_print_bool`, `sisu_eprint_int`,
-`sisu_eprint_f64`, `sisu_eprint_bool`,
+`sisu_print_int`, `sisu_print_u64`, `sisu_print_f64`, `sisu_print_bool`,
+`sisu_eprint_int`, `sisu_eprint_u64`, `sisu_eprint_f64`, `sisu_eprint_bool`,
 `sisu_flush_stdout`, `sisu_panic`, `sisu_panic_message`, `sisu_panic_bounds`,
 `sisu_alloc`, `sisu_realloc` and `sisu_free`. Each allocator archive also
 exports `sisu_alloc_small`, `sisu_alloc_fast`, and `sisu_free_fast` for the
@@ -646,7 +646,7 @@ default fast path: `sisu-runtime-mimalloc` forwards them to `mi_malloc_small`,
 `mi_malloc`, and `mi_free`, and `sisu-runtime-system` forwards them to `malloc`
 and `free`. Text lives in `text.rs`:
 `sisu_print_char`, `sisu_print_str`, `sisu_eprint_char`, `sisu_eprint_str` and
-`sisu_str_compare`. Interpolation calls `sisu_write_int`, `sisu_write_bool`,
+`sisu_str_compare`. Interpolation calls `sisu_write_int`, `sisu_write_u64`, `sisu_write_bool`,
 `sisu_write_char` and `sisu_write_str` (`float.rs` adds `sisu_write_f64` for an
 `f64`, and `sisu_write_f64_fixed` for one with a precision). `sisu_pad` pads a
 part with a width in place. Each of these writers and `sisu_pad` returns the
@@ -668,7 +668,7 @@ in order until the queue is empty.
 `print(x)` and `"{x}"` share one formatter per
 type. The text of an array, a class, an enum or an optional goes through a
 sink in `show.rs`: generated `sisu_show.<type>` helpers call `sisu_show_int`,
-`sisu_show_str`, `sisu_show_quoted`, `sisu_show_open`, `sisu_show_sep`,
+`sisu_show_u64`, `sisu_show_str`, `sisu_show_quoted`, `sisu_show_open`, `sisu_show_sep`,
 `sisu_show_close` and the other `sisu_show_*` functions. One sink writes into
 the buffer of standard output, and another builds the block that becomes a
 string. `sisu_show_pretty` starts a pretty sink over one of them, for
