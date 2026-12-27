@@ -6220,7 +6220,8 @@ impl Checker<'_> {
     }
 
     /// Whether an open numeric `part` meets `closed`, or yields to a join with more than two
-    /// distinct closed types (`closed == None`).
+    /// distinct closed types (`closed == None`). Checks exact unification or one optional layer on
+    /// either side.
     fn open_part_meets_closed(
         &mut self,
         part: Type,
@@ -6236,13 +6237,29 @@ impl Checker<'_> {
         if seen_open.contains(&part) {
             return true;
         }
-        let meets = closed.iter().any(|&other| {
+        let try_unify = |c: &mut Self, a: Type, b: Type| {
             #[cfg(test)]
             super::infer::BROKEN_MEMBER_STEPS.set(super::infer::BROKEN_MEMBER_STEPS.get() + 1);
-            let snapshot = self.table.snapshot();
-            let ok = self.unify(part, other);
-            self.table.rollback(snapshot);
+            let snapshot = c.table.snapshot();
+            let ok = c.unify(a, b);
+            c.table.rollback(snapshot);
             ok
+        };
+        let meets = closed.iter().any(|&other| {
+            if try_unify(self, part, other) {
+                return true;
+            }
+            if let TypeKind::Optional(inner) = other.kind()
+                && try_unify(self, part, inner)
+            {
+                return true;
+            }
+            if let TypeKind::Optional(inner) = part.kind()
+                && try_unify(self, inner, other)
+            {
+                return true;
+            }
+            false
         });
         if meets {
             seen_open.insert(part);
