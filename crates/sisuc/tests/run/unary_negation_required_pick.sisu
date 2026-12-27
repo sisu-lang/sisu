@@ -1,0 +1,48 @@
+// GIVEN a struct with ambiguous interface methods that return numeric and string types
+// WHEN `main` negates those calls under required `i64`, `i64?`, `f64`, and `f64?` types
+// THEN each call picks the matching numeric interface and prints its negated value
+interface IntVal {
+    fn name(self) -> i64
+    fn num(self) -> i64
+}
+
+interface StrVal {
+    fn name(self) -> string
+}
+
+interface FloatVal {
+    fn num(self) -> f64
+}
+
+struct S {}
+
+extend S: IntVal {
+    fn name(self) -> i64 { 7 }
+    fn num(self) -> i64 { 3 }
+}
+
+extend S: StrVal {
+    fn name(self) -> string { "ok" }
+}
+
+extend S: FloatVal {
+    fn num(self) -> f64 { 2.5 }
+}
+
+fn main() {
+    let s = S()
+    let g: string = s.name()
+    print(g) // ok
+    let a: i64 = -s.name()
+    print(a) // -7
+    let b: i64? = -s.name()
+    print(b ?? 0) // -7
+    let c: i64 = -s.num()
+    print(c) // -3
+    let d: f64 = -s.num()
+    print(d) // -2.5
+    let e: f64? = -s.num()
+    print(e ?? 0.0) // -2.5
+    let f: i64 = -(-s.name())
+    print(f) // 7
+}

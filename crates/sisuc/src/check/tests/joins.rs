@@ -6245,3 +6245,647 @@ fn diverging_and_compound_neutral_forms_should_stay_pure_waiting() {
         "row `{todo_row}`: expected `(call S.Label.name` in {printed}"
     );
 }
+
+const UNARY_NEGATION_PICK_DECLS: &str = "\
+interface AI {
+    fn name(self) -> i64
+    fn num(self) -> i64
+    fn neg_iu(self) -> i64
+    fn tri(self) -> i64
+    fn inum(self) -> i64
+}
+interface AS {
+    fn name(self) -> string
+    fn fnum(self) -> string
+    fn tri(self) -> string
+    fn opti(self) -> string
+}
+interface AF {
+    fn fnum(self) -> f64
+    fn num(self) -> f64
+    fn tri(self) -> f64
+}
+interface AU {
+    fn neg_iu(self) -> u8
+}
+interface AO {
+    fn inum(self) -> i64?
+    fn opti(self) -> i64?
+}
+interface Both: AI, AS {}
+interface MutI {
+    fn mname(mut self) -> i64
+}
+interface MutS {
+    fn mname(mut self) -> string
+}
+struct S {}
+extend S: AI {
+    fn name(self) -> i64 { 1 }
+    fn num(self) -> i64 { 2 }
+    fn neg_iu(self) -> i64 { 3 }
+    fn tri(self) -> i64 { 4 }
+    fn inum(self) -> i64 { 5 }
+}
+extend S: AS {
+    fn name(self) -> string { \"a\" }
+    fn fnum(self) -> string { \"b\" }
+    fn tri(self) -> string { \"c\" }
+    fn opti(self) -> string { \"d\" }
+}
+extend S: AF {
+    fn fnum(self) -> f64 { 1.5 }
+    fn num(self) -> f64 { 2.5 }
+    fn tri(self) -> f64 { 3.5 }
+}
+extend S: AU {
+    fn neg_iu(self) -> u8 { 3 }
+}
+extend S: AO {
+    fn inum(self) -> i64? { Some(5) }
+    fn opti(self) -> i64? { Some(6) }
+}
+extend S: Both {}
+extend S: MutI {
+    fn mname(mut self) -> i64 { 7 }
+}
+extend S: MutS {
+    fn mname(mut self) -> string { \"m\" }
+}
+struct NegBox {
+    x: i64
+    y: i64?
+    z: f64
+    w: f64?
+}
+enum NegE {
+    One(i64)
+    Opt(i64?)
+}
+fn id<T>(x: T) -> T { x }
+fn take_i64(x: i64) -> i64 { x }
+fn take_opt_i64(x: i64?) -> i64? { x }
+fn take_f64(x: f64) -> f64 { x }
+fn take_opt_f64(x: f64?) -> f64? { x }
+";
+
+fn unary_negation_pick_program(extra: &str, body: &str) -> String {
+    let body = body.replace('\n', "\n    ");
+    format!(
+        "{UNARY_NEGATION_PICK_DECLS}{extra}fn main() {{\n    let s = S()\n    let os: S? = Some(s)\n    let oi: i64? = Some(1)\n    let u: u8 = 1\n    let k: i64 = 7\n    let nums: [i64] = [1, 2]\n    let c = [1].len() == 1\n    {body}\n}}\n"
+    )
+}
+
+const UNARY_NEGATION_PICK_ROWS: &[(&str, &str, &str, &str)] = &[
+    (
+        "i64 let picks i64 over string",
+        "",
+        "let _x: i64 = -s.name()",
+        "(call S.AI.name",
+    ),
+    (
+        "optional i64 let picks i64 over string",
+        "",
+        "let _y: i64? = -s.name()",
+        "(call S.AI.name",
+    ),
+    (
+        "f64 let picks f64 over string",
+        "",
+        "let _z: f64 = -s.fnum()",
+        "(call S.AF.fnum",
+    ),
+    (
+        "optional f64 let picks f64 over string",
+        "",
+        "let _w: f64? = -s.fnum()",
+        "(call S.AF.fnum",
+    ),
+    (
+        "i64 let picks i64 over f64",
+        "",
+        "let _x: i64 = -s.num()",
+        "(call S.AI.num",
+    ),
+    (
+        "optional i64 let picks i64 over f64",
+        "",
+        "let _y: i64? = -s.num()",
+        "(call S.AI.num",
+    ),
+    (
+        "f64 let picks f64 over i64",
+        "",
+        "let _z: f64 = -s.num()",
+        "(call S.AF.num",
+    ),
+    (
+        "optional f64 let picks f64 over i64",
+        "",
+        "let _w: f64? = -s.num()",
+        "(call S.AF.num",
+    ),
+    (
+        "i64 let picks plain i64 over optional i64",
+        "",
+        "let _x: i64 = -s.inum()",
+        "(call S.AI.inum",
+    ),
+    (
+        "optional i64 let picks plain i64 over optional i64",
+        "",
+        "let _y: i64? = -s.inum()",
+        "(call S.AI.inum",
+    ),
+    (
+        "double negation under optional i64 picks plain i64 over optional i64",
+        "",
+        "let _z: i64? = -(-s.inum())",
+        "(call S.AI.inum",
+    ),
+    (
+        "i64 let picks i64 over u8",
+        "",
+        "let _x: i64 = -s.neg_iu()",
+        "(call S.AI.neg_iu",
+    ),
+    (
+        "optional i64 let picks i64 over u8",
+        "",
+        "let _y: i64? = -s.neg_iu()",
+        "(call S.AI.neg_iu",
+    ),
+    (
+        "i64 let resolves three-way ambiguity to i64",
+        "",
+        "let _x: i64 = -s.tri()",
+        "(call S.AI.tri",
+    ),
+    (
+        "f64 let resolves three-way ambiguity to f64",
+        "",
+        "let _z: f64 = -s.tri()",
+        "(call S.AF.tri",
+    ),
+    (
+        "mut self struct method picks i64",
+        "",
+        "let mut ms = S()\nlet _x: i64 = -ms.mname()",
+        "(call S.MutI.mname",
+    ),
+    (
+        "double negation under i64",
+        "",
+        "let _x: i64 = -(-s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "double negation under optional i64",
+        "",
+        "let _y: i64? = -(-s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "triple negation under i64",
+        "",
+        "let _x: i64 = -(-(-s.name()))",
+        "(call S.AI.name",
+    ),
+    (
+        "parenthesized operand under i64",
+        "",
+        "let _x: i64 = -(s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "call argument expecting i64",
+        "",
+        "let _ = take_i64(-s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "call argument expecting optional i64",
+        "",
+        "let _ = take_opt_i64(-s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "call argument expecting f64",
+        "",
+        "let _ = take_f64(-s.fnum())",
+        "(call S.AF.fnum",
+    ),
+    (
+        "call argument expecting optional f64",
+        "",
+        "let _ = take_opt_f64(-s.fnum())",
+        "(call S.AF.fnum",
+    ),
+    (
+        "function return expecting i64",
+        "fn ret_i64(s: S) -> i64 { -s.name() }\n",
+        "let _ = ret_i64(s)",
+        "(call S.AI.name",
+    ),
+    (
+        "function return expecting optional i64",
+        "fn ret_opt_i64(s: S) -> i64? { -s.name() }\n",
+        "let _ = ret_opt_i64(s)",
+        "(call S.AI.name",
+    ),
+    (
+        "function return expecting f64",
+        "fn ret_f64(s: S) -> f64 { -s.fnum() }\n",
+        "let _ = ret_f64(s)",
+        "(call S.AF.fnum",
+    ),
+    (
+        "assignment to i64 local",
+        "",
+        "let mut x: i64 = 0\nx = -s.name()",
+        "(call S.AI.name",
+    ),
+    (
+        "assignment to optional i64 local",
+        "",
+        "let mut x: i64? = None\nx = -s.name()",
+        "(call S.AI.name",
+    ),
+    (
+        "settled open optional local",
+        "",
+        "let mut x = None\nlet n: i64 = 1\nx = Some(n)\nx = -s.name()",
+        "(call S.AI.name",
+    ),
+    (
+        "settled open array local push",
+        "",
+        "let mut xs = []\nlet n: i64 = 1\nxs.push(n)\nxs.push(-s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "struct fields expecting i64 and optional i64",
+        "",
+        "let _ = NegBox(x: -s.name(), y: -s.name(), z: 1.0, w: 1.0)",
+        "(call S.AI.name",
+    ),
+    (
+        "struct fields expecting f64 and optional f64",
+        "",
+        "let _ = NegBox(x: 1, y: 1, z: -s.fnum(), w: -s.fnum())",
+        "(call S.AF.fnum",
+    ),
+    (
+        "enum payload expecting i64",
+        "",
+        "let _ = NegE.One(-s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "enum payload expecting optional i64",
+        "",
+        "let _ = NegE.Opt(-s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "bounded type parameter returning i64",
+        "fn gen_i64<T: AI & AS>(t: T) -> i64 { -t.name() }\n",
+        "let _ = gen_i64(s)",
+        "(call AI.name",
+    ),
+    (
+        "bounded type parameter returning optional i64",
+        "fn gen_opt_i64<T: AI & AS>(t: T) -> i64? { -t.name() }\n",
+        "let _ = gen_opt_i64(s)",
+        "(call AI.name",
+    ),
+    (
+        "dynamic any Both under i64",
+        "",
+        "let a: any Both = s\nlet _x: i64 = -a.name()",
+        "(call AI.name",
+    ),
+    (
+        "dynamic any Both under optional i64",
+        "",
+        "let a: any Both = s\nlet _y: i64? = -a.name()",
+        "(call AI.name",
+    ),
+    (
+        "negated if with method before open int literal under f64",
+        "",
+        "let _z: f64 = -(if c { s.num() } else { 1 })",
+        "(call S.AF.num",
+    ),
+    (
+        "negated if with open int literal before method under f64",
+        "",
+        "let _z: f64 = -(if c { 1 } else { s.num() })",
+        "(call S.AF.num",
+    ),
+    (
+        "negated sum with open int literal under f64",
+        "",
+        "let _z: f64 = -(s.num() + 1)",
+        "(call S.AF.num",
+    ),
+    (
+        "negated if under i64",
+        "",
+        "let _x: i64 = -(if c { s.name() } else { s.name() })",
+        "(call S.AI.name",
+    ),
+    (
+        "negated if under optional i64",
+        "",
+        "let _y: i64? = -(if c { s.name() } else { s.name() })",
+        "(call S.AI.name",
+    ),
+    (
+        "negated if let under i64",
+        "",
+        "let _x: i64 = -(if let Some(r) = os { r.name() } else { s.name() })",
+        "(call S.AI.name",
+    ),
+    (
+        "negated if let under optional i64",
+        "",
+        "let _y: i64? = -(if let Some(r) = os { r.name() } else { s.name() })",
+        "(call S.AI.name",
+    ),
+    (
+        "negated match under i64",
+        "",
+        "let _x: i64 = -(match k { 0 => s.name(); _ => s.name() })",
+        "(call S.AI.name",
+    ),
+    (
+        "negated match under optional i64",
+        "",
+        "let _y: i64? = -(match k { 0 => s.name(); _ => s.name() })",
+        "(call S.AI.name",
+    ),
+    (
+        "negated block under i64",
+        "",
+        "let _x: i64 = -{ s.name() }",
+        "(call S.AI.name",
+    ),
+    (
+        "negated block under optional i64",
+        "",
+        "let _y: i64? = -{ s.name() }",
+        "(call S.AI.name",
+    ),
+    (
+        "negated None coalesce under i64",
+        "",
+        "let _x: i64 = -(None ?? s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "negated None coalesce under optional i64",
+        "",
+        "let _y: i64? = -(None ?? s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "negated dbg under i64",
+        "",
+        "let _x: i64 = -dbg(s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "negated dbg under optional i64",
+        "",
+        "let _y: i64? = -dbg(s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "negated id under i64",
+        "",
+        "let _x: i64 = -id(s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "negated id under optional i64",
+        "",
+        "let _y: i64? = -id(s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "negated sum under i64",
+        "",
+        "let _x: i64 = -(s.name() + s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "negated sum under optional i64",
+        "",
+        "let _y: i64? = -(s.name() + s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "array literal expecting i64 elements",
+        "",
+        "let _x: [i64] = [-s.name()]",
+        "(call S.AI.name",
+    ),
+    (
+        "array literal expecting optional i64 elements",
+        "",
+        "let _x: [i64?] = [-s.name()]",
+        "(call S.AI.name",
+    ),
+    (
+        "array fill expecting i64 elements",
+        "",
+        "let _x: [i64] = [-s.name(); 2]",
+        "(call S.AI.name",
+    ),
+    (
+        "Some wrapper expecting optional i64",
+        "",
+        "let _x: i64? = Some(-s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "Option.Some wrapper expecting optional i64",
+        "",
+        "let _x: i64? = Option.Some(-s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "id wrapper expecting i64",
+        "",
+        "let _x: i64 = id(-s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "id wrapper expecting optional i64",
+        "",
+        "let _x: i64? = id(-s.name())",
+        "(call S.AI.name",
+    ),
+    (
+        "if wrapper expecting i64",
+        "",
+        "let _x: i64 = if c { -s.name() } else { -s.name() }",
+        "(call S.AI.name",
+    ),
+    (
+        "if wrapper expecting optional i64",
+        "",
+        "let _x: i64? = if c { -s.name() } else { -s.name() }",
+        "(call S.AI.name",
+    ),
+    (
+        "loop break wrapper expecting i64",
+        "",
+        "let _x: i64 = loop { break -s.name() }",
+        "(call S.AI.name",
+    ),
+    (
+        "array index consumer expecting i64",
+        "",
+        "let _ = nums[-s.name()]",
+        "(call S.AI.name",
+    ),
+    (
+        "for range bound consumer expecting i64",
+        "",
+        "for _i in -s.name()..1 {}",
+        "(call S.AI.name",
+    ),
+    (
+        "array fill count consumer expecting i64",
+        "",
+        "let _ = [1; -s.name()]",
+        "(call S.AI.name",
+    ),
+];
+
+#[test]
+fn unary_negation_should_forward_required_outer_type_to_pick_method() {
+    with_prelude();
+    let built: Vec<(&str, String, &str)> = UNARY_NEGATION_PICK_ROWS
+        .iter()
+        .map(|&(row, extra, body, call)| (row, unary_negation_pick_program(extra, body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
+
+#[test]
+fn unary_negation_on_safe_call_should_pick_before_rejecting_optional() {
+    with_prelude();
+    let body_line = unary_negation_pick_program("", "").lines().count() - 1;
+    let rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "safe call under i64 picks i64 and reports optional mismatch",
+            "let _x: i64 = -os?.name()",
+            &[(Code::Mismatch, (body_line, 20))],
+        ),
+        (
+            "safe call under optional i64 picks i64 and reports optional mismatch",
+            "let _y: i64? = -os?.name()",
+            &[(Code::Mismatch, (body_line, 21))],
+        ),
+    ];
+    for &(row, body, expected) in rows {
+        codes_row(row, &unary_negation_pick_program("", body), expected);
+    }
+}
+
+#[test]
+fn unary_negation_pick_controls_should_stay_unchanged() {
+    with_prelude();
+    let body_line = unary_negation_pick_program("", "").lines().count() - 1;
+    let err_rows: &[(&str, &str, &[Wanted])] = &[
+        (
+            "optional-returning candidate under i64 stays ambiguous, unchanged",
+            "let _x: i64 = -s.opti()",
+            &[(Code::Ambiguous, (body_line, 22))],
+        ),
+        (
+            "optional-returning candidate under optional i64 stays ambiguous, unchanged",
+            "let _y: i64? = -s.opti()",
+            &[(Code::Ambiguous, (body_line, 23))],
+        ),
+        (
+            "u8 required type stays ambiguous, unchanged",
+            "let _x: u8 = -s.neg_iu()",
+            &[(Code::Ambiguous, (body_line, 21))],
+        ),
+        (
+            "optional u8 required type stays ambiguous, unchanged",
+            "let _x: u8? = -s.neg_iu()",
+            &[(Code::Ambiguous, (body_line, 22))],
+        ),
+        (
+            "string required type stays ambiguous, unchanged",
+            "let _x: string = -s.name()",
+            &[(Code::Ambiguous, (body_line, 25))],
+        ),
+        (
+            "string required type on three-way ambiguity stays ambiguous, unchanged",
+            "let _x: string = -s.tri()",
+            &[(Code::Ambiguous, (body_line, 25))],
+        ),
+        (
+            "bool required type stays ambiguous, unchanged",
+            "let _x: bool = -s.name()",
+            &[(Code::Ambiguous, (body_line, 23))],
+        ),
+        (
+            "double optional i64 required type stays ambiguous, unchanged",
+            "let _x: i64?? = -s.name()",
+            &[(Code::Ambiguous, (body_line, 24))],
+        ),
+        (
+            "double optional f64 required type stays ambiguous, unchanged",
+            "let _x: f64?? = -s.fnum()",
+            &[(Code::Ambiguous, (body_line, 24))],
+        ),
+        (
+            "unsettled open int local stays ambiguous, unchanged",
+            "let mut x = None\nx = Some(1)\nx = -s.name()",
+            &[(Code::Ambiguous, (body_line + 2, 12))],
+        ),
+        (
+            "outer join u8 guide keeps E0042, unchanged",
+            "let _ = [-s.neg_iu(), u]",
+            &[(Code::NegatedU8, (body_line, 14))],
+        ),
+    ];
+    for &(row, body, expected) in err_rows {
+        codes_row(row, &unary_negation_pick_program("", body), expected);
+    }
+
+    let clean_rows: &[(&str, &str, &str)] = &[
+        (
+            "outer join with int literal picks i64, unchanged",
+            "let _ = [-s.name(), 1]",
+            "(call S.AI.name",
+        ),
+        (
+            "outer join with optional i64 picks plain i64, unchanged",
+            "let _ = [-s.inum(), oi]",
+            "(call S.AI.inum",
+        ),
+        (
+            "sum of negated calls under i64 picks i64, unchanged",
+            "let _x: i64 = -s.name() + -s.name()",
+            "(call S.AI.name",
+        ),
+        (
+            "sum of negated calls under optional i64 picks i64, unchanged",
+            "let _x: i64? = -s.name() + -s.name()",
+            "(call S.AI.name",
+        ),
+    ];
+    let built: Vec<(&str, String, &str)> = clean_rows
+        .iter()
+        .map(|&(row, body, call)| (row, unary_negation_pick_program("", body), call))
+        .collect();
+    assert_pick_clean_rows(&built);
+}
