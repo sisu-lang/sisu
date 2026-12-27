@@ -190,6 +190,82 @@ class ReviewRound(unittest.TestCase):
         self.assertIn(f"{body}:3: a sentence has 26 words", result.stderr)
         self.assertFalse((self.run_dir / "build-args").exists())
 
+    def test_pr_body_should_reject_origin_main_with_sha_and_allow_branch_sha(self) -> None:
+        self.commit("branch-commit")
+        branch_sha = subprocess.run(
+            ["git", "-C", self.repo, "rev-parse", "--short=7", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=ENV,
+        ).stdout.strip()
+        body = self.root / "body.md"
+        for label, line in (
+            ("backticks and parens", "Base is `origin/main` (`1a2b3c4`).\n"),
+            ("parens", "Base is origin/main (1a2b3c4).\n"),
+            ("at sign", "Base is origin/main @ 1a2b3c4.\n"),
+            ("space", "Base is origin/main 1a2b3c4.\n"),
+        ):
+            with self.subTest(rejected=label):
+                body.write_text(f"Title: Fix\n\n{line}")
+                result = self.script("prepare", "main~1..main", "--pr-body", str(body))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f"{body}:3:", result.stderr)
+                self.assertIn(".agents/skills/review-sisu/edge-cases.md", result.stderr)
+                self.assertFalse((self.run_dir / "build-args").exists())
+
+        for label, line in (
+            ("plain origin/main", "Compare with origin/main.\n"),
+            (
+                "same-line branch sha",
+                f"Compare with origin/main; branch commit {branch_sha} fixes it.\n",
+            ),
+            ("range with branch sha", f"Target is origin/main..{branch_sha}.\n"),
+            ("english hex word", "The branch against origin/main defaced nothing.\n"),
+        ):
+            with self.subTest(allowed=label):
+                body.write_text(f"Title: Fix\n\n{line}")
+                result = self.script("prepare", "main~1..main", "--pr-body", str(body))
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_pr_body_should_reject_base_origin_main_sha_without_crashing_on_unknown_sha(
+        self,
+    ) -> None:
+        main_sha = subprocess.run(
+            ["git", "-C", self.repo, "rev-parse", "--short=7", "main"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=ENV,
+        ).stdout.strip()
+        self.git("switch", "-q", "-c", "feat")
+        self.commit("branch-only")
+        branch_sha = subprocess.run(
+            ["git", "-C", self.repo, "rev-parse", "--short=7", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=ENV,
+        ).stdout.strip()
+        body = self.root / "body.md"
+        body.write_text(f"Title: Fix\n\nRun `make coverage BASE={main_sha}`.\n")
+        rejected = self.script("prepare", "main..feat", "--pr-body", str(body))
+        self.assertEqual(rejected.returncode, 1, rejected.stderr)
+        self.assertIn(f"{body}:3:", rejected.stderr)
+        self.assertIn(f"BASE={main_sha}", rejected.stderr)
+        self.assertIn(".agents/skills/review-sisu/edge-cases.md", rejected.stderr)
+        self.assertFalse((self.run_dir / "build-args").exists())
+
+        for label, value in (
+            ("symbolic origin/main", "origin/main"),
+            ("branch sha", branch_sha),
+            ("unknown sha", "deadbeef"),
+        ):
+            with self.subTest(allowed=label):
+                body.write_text(f"Title: Fix\n\nRun `make coverage BASE={value}`.\n")
+                result = self.script("prepare", "main..feat", "--pr-body", str(body))
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_a_pr_body_that_is_not_markdown_should_stop(self) -> None:
         body = self.root / "body.txt"
         body.write_text(f"{LONG}\n")
