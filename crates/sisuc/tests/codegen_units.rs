@@ -37,6 +37,12 @@ fn units(ir: &str) -> Vec<&str> {
     for (at, part) in parts.iter().enumerate() {
         let header = format!("; codegen unit {at} of {count}\n");
         assert!(part.starts_with(&header), "unit {at} of {count}:\n{part}");
+        for invalid in ["internal hidden", "private hidden"] {
+            assert!(
+                !part.contains(invalid),
+                "unit {at} of {count} contains invalid visibility header `{invalid}`:\n{part}"
+            );
+        }
     }
     parts
 }
@@ -1303,4 +1309,33 @@ fn main() {
         String::from_utf8_lossy(&out.stdout),
         "25\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n50\n"
     );
+}
+
+/// GIVEN synthetic split IR with valid and invalid local visibility headers
+/// WHEN `units` parses each split unit
+/// THEN it rejects `internal hidden` and `private hidden` and accepts plain headers
+#[test]
+fn units_should_reject_internal_or_private_hidden_headers() {
+    for invalid in ["internal hidden", "private hidden"] {
+        let ir =
+            format!("; codegen unit 0 of 1\ndefine {invalid} void @sisu.f() {{\n  ret void\n}}\n");
+        let err = std::panic::catch_unwind(|| units(&ir))
+            .expect_err("invalid visibility header should panic");
+        let msg = err
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| err.downcast_ref::<&str>().copied())
+            .expect("panic payload should be a string");
+        assert!(
+            msg.contains(invalid) && msg.contains("invalid visibility header"),
+            "unexpected panic message for `{invalid}`: {msg}"
+        );
+    }
+
+    let valid = "; codegen unit 0 of 1\n\
+                 define internal void @sisu.a() {\n  ret void\n}\n\
+                 define private void @sisu.b() {\n  ret void\n}\n";
+    let parsed = std::panic::catch_unwind(|| units(valid))
+        .expect("plain internal and private headers should pass");
+    assert_eq!(parsed.len(), 1);
 }
