@@ -14820,6 +14820,14 @@ mod tests {
         );
         assert_eq!(table.resolve(v), v, "zero budget should leave v unbound");
 
+        let mut exact_budget = 1;
+        assert_eq!(
+            table.unify_speculative(v, Type::U8, &mut exact_budget, |_| None, |_, _, _| true),
+            Some(true),
+            "exact budget of one should succeed for a single work item"
+        );
+        assert_eq!(exact_budget, 0, "exact budget should drain cleanly to zero");
+
         let vars: Vec<Type> = (0..10).map(|i| table.fresh(Kind::Int, at(i + 1))).collect();
         let wide_open = wide(&vars);
         let wide_closed = wide(&[Type::U8; 10]);
