@@ -804,6 +804,51 @@ impl<'ctx> Codegen<'ctx, '_> {
         value
     }
 
+    /// Stores `value` at `ptr`, tagged with `tag` when present. Structs up to 8 bytes store
+    /// field-by-field. This avoids an LLVM 23.1 `SLPVectorizerPass::vectorizeStores` crash on
+    /// consecutive small aggregate stores (`{ i1, i8 }`, `{ i1, i16 }`, `{ i8, ... }`).
+    pub(super) fn store_value(
+        &self,
+        ptr: PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        tag: Option<MetadataValue<'ctx>>,
+    ) {
+        if let Some(ty) = self.memory_type(value) {
+            self.copy_memory(ptr, value.into_pointer_value(), ty);
+            return;
+        }
+        let ty = value.get_type();
+        if self.is_empty(ty) {
+            return;
+        }
+        if let BasicValueEnum::StructValue(struct_val) = value {
+            let struct_ty = struct_val.get_type();
+            if self.target_data.get_abi_size(&struct_ty) <= 8 {
+                for index in 0..struct_ty.count_fields() {
+                    let field_val = self
+                        .builder
+                        .build_extract_value(struct_val, index, "field")
+                        .expect("a struct index should be in range");
+                    if self.is_empty(field_val.get_type()) {
+                        continue;
+                    }
+                    let field_ptr = self
+                        .builder
+                        .build_struct_gep(struct_ty, ptr, index, "field")
+                        .expect("a struct index should be in range");
+                    self.store_value(field_ptr, field_val, tag);
+                }
+                return;
+            }
+        }
+        let store = self.builder.build_store(ptr, value).expect(POSITIONED);
+        if let Some(tag) = tag {
+            store
+                .set_metadata(tag, self.tbaa_kind)
+                .expect("a TBAA tag should be a metadata node");
+        }
+    }
+
     /// `store`, tagged with `tag`: `header_tag`, `element_tag` or a field's tag.
     pub(super) fn store_tagged(
         &self,
@@ -811,14 +856,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
         tag: MetadataValue<'ctx>,
     ) {
-        if self.memory_type(value).is_some() || self.is_empty(value.get_type()) {
-            self.store(ptr, value);
-            return;
-        }
-        let store = self.builder.build_store(ptr, value).expect(POSITIONED);
-        store
-            .set_metadata(tag, self.tbaa_kind)
-            .expect("a TBAA tag should be a metadata node");
+        self.store_value(ptr, value, Some(tag));
     }
 
     /// Marks `count`, a live block's count load, `!range [1, upper)` and `!noundef`. Skips

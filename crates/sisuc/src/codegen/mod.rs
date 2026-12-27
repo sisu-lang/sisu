@@ -1801,14 +1801,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     fn store(&self, ptr: PointerValue<'ctx>, value: BasicValueEnum<'ctx>) {
-        if let Some(ty) = self.memory_type(value) {
-            self.copy_memory(ptr, value.into_pointer_value(), ty);
-            return;
-        }
-        if self.is_empty(value.get_type()) {
-            return;
-        }
-        self.builder.build_store(ptr, value).expect(POSITIONED);
+        self.store_value(ptr, value, None);
     }
 
     /// Widens an integer value for the runtime's decimal formatting ABI.

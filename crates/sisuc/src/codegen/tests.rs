@@ -2300,12 +2300,7 @@ fn niche_layouts_should_follow_the_payload() {
             "{ i1, i64 }",
             Some("{ i1, i64 } zeroinitializer"),
         ),
-        (
-            "u8?",
-            "None",
-            "{ i1, i8 }",
-            Some("{ i1, i8 } zeroinitializer"),
-        ),
+        ("u8?", "None", "{ i1, i8 }", None),
         (
             "f64?",
             "None",
@@ -2366,7 +2361,59 @@ fn niche_layouts_should_follow_the_payload() {
         {
             argument = operand_of(part, 0);
         }
-        let (initial, slot) = stored_trail(&code, argument);
+        let (_, slot) = if let Some(first) = first {
+            let (initial, slot) = stored_trail(&code, argument);
+            assert_eq!(
+                &initial.print_to_string().to_string(),
+                first,
+                "the first value of {ty}"
+            );
+            (initial, slot)
+        } else if *ty == "u8?" {
+            // Small structs up to 8 bytes store field-by-field to avoid an LLVM 23.1 SLP crash.
+            let load = argument
+                .as_instruction_value()
+                .expect("the argument of `take` should be a load");
+            let slot = operand_of(load, 0)
+                .into_pointer_value()
+                .as_instruction()
+                .expect("the load should read an alloca");
+            let mut field_stores = Vec::new();
+            for instr in &code {
+                if instr.get_opcode() == InstructionOpcode::Store
+                    && let Some(gep) = operand_of(*instr, 1)
+                        .into_pointer_value()
+                        .as_instruction()
+                        .filter(|g| {
+                            g.get_opcode() == InstructionOpcode::GetElementPtr
+                                && operand_of(*g, 0) == operand_of(load, 0)
+                        })
+                {
+                    let idx = operand_of(gep, 2).print_to_string().to_string();
+                    let val = operand_of(*instr, 0).print_to_string().to_string();
+                    field_stores.push((idx, val));
+                }
+            }
+            assert_eq!(
+                field_stores,
+                [
+                    ("i32 0".to_string(), "i1 false".to_string()),
+                    ("i32 1".to_string(), "i8 0".to_string()),
+                ],
+                "u8? None should store zero into both fields"
+            );
+            (argument, Some(slot))
+        } else {
+            let load = argument
+                .as_instruction_value()
+                .filter(|i| i.get_opcode() == InstructionOpcode::Load)
+                .expect("the argument of `take` should be a load");
+            let slot = operand_of(load, 0)
+                .into_pointer_value()
+                .as_instruction()
+                .expect("the load should read an alloca");
+            (argument, Some(slot))
+        };
         let slot = slot.unwrap_or_else(|| panic!("the argument of `take{i}` should be a load"));
         let allocated = slot
             .get_allocated_type()
@@ -2376,13 +2423,6 @@ fn niche_layouts_should_follow_the_payload() {
         // A named struct prints as its definition: `%sisu.E = type { .. }`.
         let allocated = allocated.split(" = type ").next().unwrap_or(&allocated);
         assert_eq!(allocated, *llvm, "{ty} should be {llvm}");
-        if let Some(first) = first {
-            assert_eq!(
-                &initial.print_to_string().to_string(),
-                first,
-                "the first value of {ty}"
-            );
-        }
     }
 }
 
