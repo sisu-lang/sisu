@@ -3919,7 +3919,7 @@ fn failed_sibling_or_poisoned_context_should_not_cascade_e0050_on_open_local() {
     let rows: [(&str, &str, &[Code]); 15] = [
         (
             "callee parameter with unknown type poisons open array without panic",
-            "fn wants_optional(_p: i32?) -> i64 { 0 }\nfn main() {\n    let wrong = []\n    print(wants_optional(wrong))\n}\n",
+            "fn wants_optional(_p: NoSuchType?) -> i64 { 0 }\nfn main() {\n    let wrong = []\n    print(wants_optional(wrong))\n}\n",
             &[Code::UnknownType],
         ),
         (

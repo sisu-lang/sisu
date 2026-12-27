@@ -1,4 +1,4 @@
-error[E0032]: expected `u8`, `char` or `f64`, found `bool`
+error[E0032]: expected `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `u64`, `f64` or `char`, found `bool`
  --> E0032-alternatives.sisu:3:15
   |
 3 |     print(i64(ok))

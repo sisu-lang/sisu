@@ -1243,16 +1243,16 @@ mod tests {
 
     #[test]
     fn conversion_fix_should_widen_u8_to_i64() {
-        // GIVEN `if c { a } else { b }` with `a: u8` and `b: i64`
+        // GIVEN `if c { a } else { b }` with `a: u8` and `b: i64` or `b: f64`
         // WHEN the branches do not join, in each order
-        // THEN the fix converts `a`, and `u8` to `f64` goes through `i64`
+        // THEN the fix converts `a` directly
         assert_eq!(
             fixed_text("a: u8, b: i64").as_deref(),
             Some("if c { i64(a) } else { b }")
         );
         assert_eq!(
             fixed_text("a: u8, b: f64").as_deref(),
-            Some("if c { f64(i64(a)) } else { b }")
+            Some("if c { f64(a) } else { b }")
         );
     }
 

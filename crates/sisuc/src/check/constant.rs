@@ -312,7 +312,9 @@ impl Checker<'_> {
                 false
             }
             ExprKind::Call { callee, args, .. }
-                if matches!(callee.name.as_str(), "i64" | "u8" | "char" | "f64")
+                if self
+                    .built_in_of(callee.name)
+                    .is_some_and(|ty| ty.is_number() || ty == Type::CHAR)
                     || self
                         .alias_type(callee.name)
                         .is_some_and(|ty| ty.is_number() || ty == Type::CHAR) =>

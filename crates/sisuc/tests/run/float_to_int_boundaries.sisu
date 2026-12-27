@@ -1,0 +1,137 @@
+// GIVEN opaque run-time `f64` boundary inputs and `u64` inputs near `2^63`
+// WHEN each converts to its target integer type
+// THEN in-range whole values succeed and all others return `none`
+// args: a
+fn same_f64(x: f64, depth: i64) -> f64 {
+    if depth == 0 { x } else { -same_f64(-x, depth - 1) }
+}
+
+fn same_u64(u: u64, depth: i64) -> u64 {
+    if depth == 0 { u } else { same_u64(u, depth - 1) }
+}
+
+fn show_i8(v: i8?) {
+    if let x = v { print(x) } else { print("none") }
+}
+
+fn show_i16(v: i16?) {
+    if let x = v { print(x) } else { print("none") }
+}
+
+fn show_i32(v: i32?) {
+    if let x = v { print(x) } else { print("none") }
+}
+
+fn show_i64(v: i64?) {
+    if let x = v { print(x) } else { print("none") }
+}
+
+fn show_u8(v: u8?) {
+    if let x = v { print(x) } else { print("none") }
+}
+
+fn show_u16(v: u16?) {
+    if let x = v { print(x) } else { print("none") }
+}
+
+fn show_u32(v: u32?) {
+    if let x = v { print(x) } else { print("none") }
+}
+
+fn show_u64(v: u64?) {
+    if let x = v { print(x) } else { print("none") }
+}
+
+fn main(args: [string]) {
+    let d = args.len()
+    let zero = same_f64(0.0, d)
+    let neg_zero = same_f64(-0.0, d)
+    let nan = zero / zero
+    let inf = 1.0 / zero
+    let ninf = -1.0 / zero
+
+    show_i8(i8(same_f64(-128.0, d)))
+    show_i8(i8(same_f64(-129.0, d)))
+    show_i8(i8(same_f64(127.0, d)))
+    show_i8(i8(same_f64(128.0, d)))
+    show_i8(i8(same_f64(12.5, d)))
+    show_i8(i8(neg_zero))
+    show_i8(i8(nan))
+    show_i8(i8(inf))
+    show_i8(i8(ninf))
+
+    show_i16(i16(same_f64(-32768.0, d)))
+    show_i16(i16(same_f64(-32769.0, d)))
+    show_i16(i16(same_f64(32767.0, d)))
+    show_i16(i16(same_f64(32768.0, d)))
+    show_i16(i16(same_f64(-3.25, d)))
+    show_i16(i16(neg_zero))
+    show_i16(i16(nan))
+    show_i16(i16(inf))
+    show_i16(i16(ninf))
+
+    show_i32(i32(same_f64(-2147483648.0, d)))
+    show_i32(i32(same_f64(-2147483649.0, d)))
+    show_i32(i32(same_f64(2147483647.0, d)))
+    show_i32(i32(same_f64(2147483648.0, d)))
+    show_i32(i32(same_f64(1.5, d)))
+    show_i32(i32(neg_zero))
+    show_i32(i32(nan))
+    show_i32(i32(inf))
+    show_i32(i32(ninf))
+
+    show_i64(i64(same_f64(-9223372036854775808.0, d)))
+    show_i64(i64(same_f64(-9223372036854777856.0, d)))
+    show_i64(i64(same_f64(9223372036854774784.0, d)))
+    show_i64(i64(same_f64(9223372036854775808.0, d)))
+    show_i64(i64(same_f64(2.5, d)))
+    show_i64(i64(neg_zero))
+    show_i64(i64(nan))
+    show_i64(i64(inf))
+    show_i64(i64(ninf))
+
+    show_u8(u8(same_f64(0.0, d)))
+    show_u8(u8(same_f64(-1.0, d)))
+    show_u8(u8(same_f64(255.0, d)))
+    show_u8(u8(same_f64(256.0, d)))
+    show_u8(u8(same_f64(0.5, d)))
+    show_u8(u8(neg_zero))
+    show_u8(u8(nan))
+    show_u8(u8(inf))
+    show_u8(u8(ninf))
+
+    show_u16(u16(same_f64(0.0, d)))
+    show_u16(u16(same_f64(-1.0, d)))
+    show_u16(u16(same_f64(65535.0, d)))
+    show_u16(u16(same_f64(65536.0, d)))
+    show_u16(u16(same_f64(1.25, d)))
+    show_u16(u16(neg_zero))
+    show_u16(u16(nan))
+    show_u16(u16(inf))
+    show_u16(u16(ninf))
+
+    show_u32(u32(same_f64(0.0, d)))
+    show_u32(u32(same_f64(-1.0, d)))
+    show_u32(u32(same_f64(4294967295.0, d)))
+    show_u32(u32(same_f64(4294967296.0, d)))
+    show_u32(u32(same_f64(10.5, d)))
+    show_u32(u32(neg_zero))
+    show_u32(u32(nan))
+    show_u32(u32(inf))
+    show_u32(u32(ninf))
+
+    show_u64(u64(same_f64(0.0, d)))
+    show_u64(u64(same_f64(-1.0, d)))
+    show_u64(u64(same_f64(18446744073709549568.0, d)))
+    show_u64(u64(same_f64(18446744073709551616.0, d)))
+    show_u64(u64(same_f64(1.5, d)))
+    show_u64(u64(neg_zero))
+    show_u64(u64(nan))
+    show_u64(u64(inf))
+    show_u64(u64(ninf))
+
+    let max_i64_u: u64 = 9223372036854775807
+    let two_63_u = u64(same_f64(9223372036854775808.0, d)) ?? 0
+    show_i64(i64(same_u64(max_i64_u, d)))
+    show_i64(i64(same_u64(two_63_u, d)))
+}

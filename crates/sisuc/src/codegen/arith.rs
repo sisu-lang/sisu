@@ -279,9 +279,12 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.int_compare(predicate, lhs.into_int_value(), rhs.into_int_value())
     }
 
-    /// Converts `value` from `from` to `to` for the six active Part 1 scalar pairs.
-    /// Fallible targets return an optional with no branch; inactive widths panic until Parts 2
-    /// and 3 land.
+    /// Converts `value` from `from` to `to` for active integer, `f64`, and `char` pairs.
+    /// Fallible targets return an optional with no branch; `f32` panics until Part 3 lands.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive scalar conversion dispatch keeps every pair in one match"
+    )]
     pub(super) fn convert(
         &self,
         from: Type,
@@ -289,43 +292,81 @@ impl<'ctx> Codegen<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
     ) -> BasicValueEnum<'ctx> {
         let (fits, payload) = match (from.kind(), to.kind()) {
-            (TypeKind::Float(FloatType::F64), TypeKind::Optional(inner)) if inner == Type::I64 => {
-                let (fits, n) = self.float_to_int(value.into_float_value());
-                return self.optional(to, fits, n.into());
+            (TypeKind::Float(FloatType::F64), TypeKind::Optional(inner)) => {
+                if let Some(to_int) = inner.int_type() {
+                    let (fits, n) = self.float_to_int(value.into_float_value(), to_int);
+                    return self.optional(to, fits, n.into());
+                }
+                unreachable!("the checker should give no conversion from `{from}` to `{to}`");
             }
-            (TypeKind::Int(IntType::I64), TypeKind::Float(FloatType::F64)) => {
-                return self
-                    .builder
-                    .build_signed_int_to_float(
-                        value.into_int_value(),
-                        self.context.f64_type(),
-                        "float",
-                    )
-                    .expect(POSITIONED)
-                    .into();
+            (TypeKind::Int(from_int), TypeKind::Float(FloatType::F64)) => {
+                let int_value = value.into_int_value();
+                let f64_type = self.context.f64_type();
+                return if from_int.is_signed() {
+                    self.builder
+                        .build_signed_int_to_float(int_value, f64_type, "float")
+                } else {
+                    self.builder
+                        .build_unsigned_int_to_float(int_value, f64_type, "float")
+                }
+                .expect(POSITIONED)
+                .into();
             }
-            (TypeKind::Int(IntType::U8) | TypeKind::Char, TypeKind::Int(IntType::I64)) => {
+            (TypeKind::Char, TypeKind::Int(IntType::I64)) => {
                 return self
                     .builder
                     .build_int_z_extend(value.into_int_value(), self.context.i64_type(), "widened")
                     .expect(POSITIONED)
                     .into();
             }
+            (TypeKind::Int(from_int), TypeKind::Int(to_int)) => {
+                debug_assert!(
+                    from_int.min() >= to_int.min() && from_int.max() <= to_int.max(),
+                    "infallible conversion from `{from}` to `{to}` should be exact"
+                );
+                let int_value = value.into_int_value();
+                let to_llvm = self.int_llvm_type(to_int);
+                if from_int.bytes() == to_int.bytes() {
+                    return int_value.into();
+                }
+                return if from_int.is_signed() {
+                    self.builder
+                        .build_int_s_extend(int_value, to_llvm, "widened")
+                } else {
+                    self.builder
+                        .build_int_z_extend(int_value, to_llvm, "widened")
+                }
+                .expect(POSITIONED)
+                .into();
+            }
             (TypeKind::Int(IntType::I64), TypeKind::Optional(inner)) if inner == Type::CHAR => {
                 (self.scalar(value.into_int_value()), self.context.i32_type())
             }
-            (TypeKind::Int(IntType::I64), TypeKind::Optional(inner)) if inner == Type::U8 => {
-                let int_value = value.into_int_value();
-                let max = int_value.get_type().const_int(u64::from(u8::MAX), false);
-                (
-                    self.int_compare(IntPredicate::ULE, int_value, max),
-                    self.context.i8_type(),
-                )
+            (TypeKind::Int(from_int), TypeKind::Optional(inner)) => {
+                let Some(to_int) = inner.int_type() else {
+                    unreachable!("the checker should give no conversion from `{from}` to `{to}`");
+                };
+                return self.int_to_int_fallible(from_int, to_int, to, value.into_int_value());
             }
-            (
+            (TypeKind::Float(FloatType::F32), _)
+            | (
                 TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char,
-                TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char | TypeKind::Optional(_),
-            ) => unreachable!("inactive width conversions land in part 2 and part 3"),
+                TypeKind::Float(FloatType::F32),
+            ) => unreachable!("f32 conversions land in part 3"),
+            (
+                TypeKind::Char,
+                TypeKind::Int(_)
+                | TypeKind::Optional(_)
+                | TypeKind::Char
+                | TypeKind::Float(FloatType::F64),
+            )
+            | (TypeKind::Int(_) | TypeKind::Float(FloatType::F64), TypeKind::Char)
+            | (
+                TypeKind::Float(FloatType::F64),
+                TypeKind::Int(_) | TypeKind::Float(FloatType::F64),
+            ) => {
+                unreachable!("the checker should give no conversion from `{from}` to `{to}`")
+            }
             (TypeKind::Infer(_), _)
             | (TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char, TypeKind::Infer(_)) => {
                 unreachable!("the checker's write_back should leave no inference variable")
@@ -367,32 +408,112 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.optional(to, fits, narrowed.into())
     }
 
-    /// Whether `x` is a whole number in `i64`'s range, and that number, with no branch.
-    /// `llvm.fptosi.sat` gives `0` for NaN and saturates out of range, where `fptosi` would be
-    /// poison; the range compares fail for NaN, and converting back finds a fractional part.
-    fn float_to_int(&self, x: FloatValue<'ctx>) -> (IntValue<'ctx>, IntValue<'ctx>) {
-        let i64_type = self.context.i64_type();
+    fn int_to_int_fallible(
+        &self,
+        from_int: IntType,
+        to_int: IntType,
+        optional_ty: Type,
+        int_value: IntValue<'ctx>,
+    ) -> BasicValueEnum<'ctx> {
+        let from_llvm = int_value.get_type();
+        let to_llvm = self.int_llvm_type(to_int);
+        let mut fits: Option<IntValue<'ctx>> = None;
+        if from_int.min() < to_int.min() {
+            let min_i64 =
+                i64::try_from(to_int.min()).expect("target integer min should fit in i64");
+            let min = from_llvm.const_int(min_i64.cast_unsigned(), true);
+            fits = Some(self.int_compare(IntPredicate::SGE, int_value, min));
+        }
+        if from_int.max() > to_int.max() {
+            let max_u64 =
+                u64::try_from(to_int.max()).expect("target integer max should fit in u64");
+            let max = from_llvm.const_int(max_u64, false);
+            let pred = if from_int.is_signed() {
+                IntPredicate::SLE
+            } else {
+                IntPredicate::ULE
+            };
+            let below = self.int_compare(pred, int_value, max);
+            fits = Some(match fits {
+                Some(above) => self
+                    .builder
+                    .build_and(above, below, "fits")
+                    .expect(POSITIONED),
+                None => below,
+            });
+        }
+        let fits = fits.expect("fallible int-to-int conversion should check a bound");
+        let converted = match from_int.bytes().cmp(&to_int.bytes()) {
+            std::cmp::Ordering::Greater => self
+                .builder
+                .build_int_truncate(int_value, to_llvm, "narrowed")
+                .expect(POSITIONED),
+            std::cmp::Ordering::Less if from_int.is_signed() => self
+                .builder
+                .build_int_s_extend(int_value, to_llvm, "widened")
+                .expect(POSITIONED),
+            std::cmp::Ordering::Less => self
+                .builder
+                .build_int_z_extend(int_value, to_llvm, "widened")
+                .expect(POSITIONED),
+            std::cmp::Ordering::Equal => int_value,
+        };
+        self.optional(optional_ty, fits, converted.into())
+    }
+
+    fn int_llvm_type(&self, int: IntType) -> inkwell::types::IntType<'ctx> {
+        match int.bytes() {
+            1 => self.context.i8_type(),
+            2 => self.context.i16_type(),
+            4 => self.context.i32_type(),
+            8 => self.context.i64_type(),
+            _ => unreachable!("integer types are 1, 2, 4, or 8 bytes"),
+        }
+    }
+
+    /// Whether `x` is a whole number in `target`'s range, and that number, with no branch.
+    /// Saturating `fptosi`/`fptoui` avoids poison on NaN and out-of-range inputs; the range
+    /// compares reject NaN and out-of-range values, and converting back rejects fractions.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "powers of two up to 2^64 are exact in f64"
+    )]
+    fn float_to_int(
+        &self,
+        x: FloatValue<'ctx>,
+        target: IntType,
+    ) -> (IntValue<'ctx>, IntValue<'ctx>) {
+        let target_type = self.int_llvm_type(target);
         let f64_type = self.context.f64_type();
-        // -2^63 and 2^63, exact as `f64`s.
-        let bound = 9_223_372_036_854_775_808.0;
-        let above = self.float_compare(FloatPredicate::OGE, x, f64_type.const_float(-bound));
-        let below = self.float_compare(FloatPredicate::OLT, x, f64_type.const_float(bound)); // spellchecker:disable-line
-        let saturating = Intrinsic::find("llvm.fptosi.sat")
-            .expect("LLVM should provide `llvm.fptosi.sat` by name")
-            .get_declaration(&self.module, &[i64_type.into(), f64_type.into()])
-            .expect("`llvm.fptosi.sat` should be overloaded on its result and operand types");
+        let bits = target.bytes() * 8;
+        let (lo, hi, intrinsic) = if target.is_signed() {
+            let bound = (1_u128 << (bits - 1)) as f64;
+            (-bound, bound, "llvm.fptosi.sat")
+        } else {
+            let bound = (1_u128 << bits) as f64;
+            (0.0, bound, "llvm.fptoui.sat")
+        };
+        let above = self.float_compare(FloatPredicate::OGE, x, f64_type.const_float(lo));
+        let below = self.float_compare(FloatPredicate::OLT, x, f64_type.const_float(hi)); // spellchecker:disable-line
+        let saturating = Intrinsic::find(intrinsic)
+            .expect("LLVM should provide `llvm.fpto*i.sat` by name")
+            .get_declaration(&self.module, &[target_type.into(), f64_type.into()])
+            .expect("`llvm.fpto*i.sat` should be overloaded on its result and operand types");
         let n = self
             .builder
             .build_call(saturating, &[x.into()], "truncated")
             .expect(POSITIONED)
             .try_as_basic_value()
             .basic()
-            .expect("`llvm.fptosi.sat` should return an integer")
+            .expect("`llvm.fpto*i.sat` should return an integer")
             .into_int_value();
-        let back = self
-            .builder
-            .build_signed_int_to_float(n, f64_type, "back")
-            .expect(POSITIONED);
+        let back = if target.is_signed() {
+            self.builder.build_signed_int_to_float(n, f64_type, "back")
+        } else {
+            self.builder
+                .build_unsigned_int_to_float(n, f64_type, "back")
+        }
+        .expect(POSITIONED);
         let whole = self.float_compare(FloatPredicate::OEQ, back, x);
         let b = &self.builder;
         let in_range = b.build_and(above, below, "in_range").expect(POSITIONED);

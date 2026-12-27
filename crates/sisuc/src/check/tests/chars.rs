@@ -237,7 +237,7 @@ fn arithmetic_on_a_char_should_be_reported_once() {
 }
 
 #[test]
-fn char_conversions() {
+fn char_conversions_should_require_i64_or_remove_redundant_calls() {
     let edit = |col, replaced, replacement: &str| (2, col, replaced, replacement.to_owned());
     // Where the conversion is reported, and its fix.
     let rows: [(_, _, _, Vec<FixAt<'_>>); 6] = [
@@ -253,12 +253,7 @@ fn char_conversions() {
             "let _ = char(i64(b))",
             vec![(false, vec![edit(18, "", "i64("), edit(19, "", ")")])],
         ),
-        (
-            "let _ = u8(c)",
-            (Code::Mismatch, (2, 16, "c")),
-            "let _ = u8(i64(c))",
-            vec![(false, vec![edit(16, "", "i64("), edit(17, "", ")")])],
-        ),
+        ("let _ = u8(c)", (Code::Mismatch, (2, 16, "c")), "", vec![]),
         ("print(i64(x))", (Code::Mismatch, (2, 15, "x")), "", vec![]),
         (
             "print(i64(n + 1) * 2)",

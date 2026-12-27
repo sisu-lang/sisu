@@ -22,7 +22,6 @@ use crate::diagnostic::{
     Unwrap, suggestion,
 };
 use crate::lexer::{self, TokenKind};
-use crate::number::IntType;
 use crate::source::{Span, removal_end};
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
@@ -173,19 +172,24 @@ pub(super) fn arm_key(arm: &ast::Arm) -> Span {
 }
 
 /// Whether `literal` is a value that `==` compares with a value of type `kind`: a literal of that
-/// type, and for a `u8` one that is 0 through 255 with no `-`, as `-0` is no `u8` literal.
+/// type, and for an unsigned integer one inside its range with no `-`.
 fn literal_fits(literal: &ast::Literal, kind: TypeKind) -> bool {
     match (literal, kind) {
-        (ast::Literal::Int { .. }, TypeKind::Int(IntType::I64))
-        | (ast::Literal::Bool(_), TypeKind::Bool)
+        (ast::Literal::Bool(_), TypeKind::Bool)
         | (ast::Literal::Str(_), TypeKind::String)
         | (ast::Literal::Char(_), TypeKind::Char) => true,
         (
             ast::Literal::Int {
                 value, negative, ..
             },
-            TypeKind::Int(IntType::U8),
-        ) => negative.is_none() && u8::try_from(*value).is_ok(),
+            TypeKind::Int(int),
+        ) => {
+            if int.is_signed() {
+                int.contains(i128::from(*value))
+            } else {
+                negative.is_none() && int.contains(i128::from(*value))
+            }
+        }
         _ => false,
     }
 }

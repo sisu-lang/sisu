@@ -52,7 +52,7 @@ error[E0053]: `string` takes 1 argument, found 0
 18 |     print(S())
    |           ^^^
 
-error[E0032]: expected `u8`, `char` or `f64`, found `string`
+error[E0032]: expected `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `u64`, `f64` or `char`, found `string`
   --> E0063-alias-member.sisu:19:13
    |
 19 |     print(N("a"))

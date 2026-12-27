@@ -86,7 +86,7 @@ fn exactness() {
 /// WHEN the program is checked
 /// THEN the operands join, and the conflict reports at the operator, with a label at each
 ///   operand (Task 5d-2). An `i64` has no conversion fix, and a `u8` has the fix of the join
-///   report, `f64(i64(b))`.
+///   report, `f64(b)`.
 #[test]
 fn mixing_should_report_the_join_at_the_operator() {
     let rows = [
@@ -104,7 +104,7 @@ fn mixing_should_report_the_join_at_the_operator() {
     }
     let src = scalars("b * x");
     let d = diagnostic(&src, Code::Mismatch, (2, 15, "*"), &[(2, 13), (2, 17)]);
-    let fixed = scalars("f64(i64(b)) * x");
+    let fixed = scalars("f64(b) * x");
     assert_eq!(applied(&src, &d), fixed);
     clean(&fixed);
     // The `string` drives `+`, as beside any other type, and is the secondary label.
@@ -117,17 +117,15 @@ fn mixing_should_report_the_join_at_the_operator() {
 }
 
 #[test]
-fn int_to_float() {
+fn int_to_float_should_convert_integers_directly() {
     // An `f64`, which the function returns.
     contains(
         "fn g(n: i64) -> f64 { f64(n) }\nfn main() {}",
         &["(f64 n#0)"],
     );
-    let rows = [
-        ("f64(b)", (17, "b"), Some("f64(i64(b))")),
-        ("f64(c)", (17, "c"), Some("f64(i64(c))")),
-        ("f64(s)", (17, "s"), None),
-    ];
+    contains(&scalars("f64(b)"), &["(f64 b#2)"]);
+    // `f64(c)` reports E0032 with no single-source autofix until prose help lands.
+    let rows = [("f64(c)", (17, "c"), None), ("f64(s)", (17, "s"), None)];
     for (expr, (col, found), fixed) in rows {
         let src = scalars(expr);
         let d = diagnostic(&src, Code::Mismatch, (2, col, found), &[]);
@@ -297,11 +295,10 @@ fn a_conversion_from_f64_should_give_an_optional_or_no_fix() {
     let src = "fn f(x: f64) -> i64 { i64(x) }\nfn main() {}";
     let d = diagnostic(src, Code::Mismatch, (1, 23, "i64(x)"), &[(1, 17)]);
     assert_eq!(fixes(src, &d), [], "{src}");
-    for (expr, col) in [("u8(x)", 16), ("char(x)", 18)] {
-        let src = scalars(expr);
-        let d = diagnostic(&src, Code::Mismatch, (2, col, "x"), &[]);
-        assert_eq!(fixes(&src, &d), [], "{src}");
-    }
+    clean(&scalars("u8(x)"));
+    let src = scalars("char(x)");
+    let d = diagnostic(&src, Code::Mismatch, (2, 18, "x"), &[]);
+    assert_eq!(fixes(&src, &d), [], "{src}");
 }
 
 /// `f64` constants fold with Rust's `f64`, which never fails, and their uses lower to the

@@ -9920,3 +9920,23 @@ fn main(args: [string]) {
         .expect("gep should bind an SSA name");
     assert_eq!(loads_of(grow_body, grow_step_ptr), 1, "{grow_body}");
 }
+
+#[test]
+fn i32_array_should_load_i32_with_four_byte_stride() {
+    // GIVEN a function indexing `[i32]` and a caller with a run-time index
+    let src = "@noinline\nfn at(xs: [i32], i: i64) -> i32 { xs[i] }\n\
+               fn main(args: [string]) { print(at([1, 2, 3], args.len() - 1)) }";
+    let context = Context::create();
+
+    // WHEN the module is compiled and optimized at -O2
+    let module = optimized_at(&context, src, OptLevel::O2);
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.at(");
+
+    // THEN the load reads an `i32` indexed by `i32` elements (4-byte stride)
+    assert!(body.contains("load i32,"), "{body}");
+    assert!(
+        body.contains("getelementptr inbounds nuw [4 x i8], ptr %0, i64 %1"),
+        "{body}"
+    );
+}

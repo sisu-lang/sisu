@@ -27,7 +27,6 @@ use crate::diagnostic::{
     Suggestion, TypeReceiver, alias, suggestion,
 };
 use crate::lang::{self, Dispatch};
-use crate::number::{FloatType, IntType};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
@@ -752,8 +751,8 @@ impl Checker<'_> {
                                 ty.kind(),
                                 TypeKind::Array(_)
                                     | TypeKind::String
-                                    | TypeKind::Int(IntType::I64)
-                                    | TypeKind::Float(FloatType::F64)
+                                    | TypeKind::Int(_)
+                                    | TypeKind::Float(_)
                             )
                         });
                     // A built-in's method takes no type arguments, so two that could be values

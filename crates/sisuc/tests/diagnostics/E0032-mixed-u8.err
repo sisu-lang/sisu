@@ -8,8 +8,8 @@ error[E0032]: the two sides of `*` have different types
   |
 help: if the types are right, convert it with `f64(...)`
   |
-4 |     print(f64(i64(b)) * x)
-  |           ++++++++ ++
+4 |     print(f64(b) * x)
+  |           ++++ +
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0032

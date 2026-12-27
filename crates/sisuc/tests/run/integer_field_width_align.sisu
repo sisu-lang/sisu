@@ -1,0 +1,7 @@
+// GIVEN a `u16` value formatted with an unaligned field width
+// WHEN it runs
+// THEN it right-aligns the decimal value inside the brackets
+fn main() {
+    let x: u16 = 42
+    print("[{x:5}]")
+}

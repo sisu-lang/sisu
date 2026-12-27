@@ -35,6 +35,17 @@ pub extern "C" fn sisu_print_int(value: i64) {
     print_bytes(text::int_text(value, &mut [0; 20]));
 }
 
+/// Prints `value` and a newline to standard output. Sisu's `print` calls this for a `u64`
+/// argument.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn sisu_print_u64(value: u64) {
+    print_bytes(text::u64_text(value, &mut [0; 20]));
+}
+
 /// Prints `value` and a newline to standard output. Sisu's `print` calls this for an `f64`
 /// argument.
 #[expect(
@@ -68,6 +79,17 @@ pub extern "C" fn sisu_eprint_int(value: i64) {
     eprint_bytes(text::int_text(value, &mut [0; 20]));
 }
 
+/// Writes `value` and a newline to standard error. Sisu's `eprint` calls this for a `u64`
+/// argument.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn sisu_eprint_u64(value: u64) {
+    eprint_bytes(text::u64_text(value, &mut [0; 20]));
+}
+
 /// Writes `value` and a newline to standard error. Sisu's `eprint` calls this for an `f64`
 /// argument.
 #[expect(
@@ -93,7 +115,7 @@ pub extern "C" fn sisu_eprint_bool(value: bool) {
 /// Bytes `print` collects before it writes them out, when standard output is not a terminal.
 const BUFFER_CAPACITY: usize = 8192;
 
-/// The longest line `print` writes: `-9223372036854775808` and a newline.
+/// The longest line `print` writes: an `i64` or a `u64` (20 bytes) and a newline.
 const LONGEST_LINE: usize = 21;
 
 // The same on Linux and macOS; check it when adding another target.

@@ -298,10 +298,9 @@ impl<'ctx> Codegen<'ctx, '_> {
             TypeKind::Int(int) => Some(
                 match int {
                     IntType::I8 | IntType::U8 => self.context.i8_type(),
+                    IntType::I16 | IntType::U16 => self.context.i16_type(),
+                    IntType::I32 | IntType::U32 => self.context.i32_type(),
                     IntType::I64 | IntType::U64 => self.context.i64_type(),
-                    IntType::I16 | IntType::U16 | IntType::I32 | IntType::U32 => {
-                        unreachable!("16-bit and 32-bit integer widths land in part 2")
-                    }
                 }
                 .into(),
             ),

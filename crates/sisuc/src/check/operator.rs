@@ -15,7 +15,7 @@ use super::{
 use crate::ast::{self, CompareOp, ExprKind};
 use crate::diagnostic::{Diagnostic, DiagnosticKind, Expected, JoinFormName, PeelIs, PeelLayers};
 use crate::lang::{self, Dispatch};
-use crate::number::{FloatType, IntType, NumberType};
+use crate::number::{IntType, NumberType};
 use crate::source::Span;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
 
@@ -178,11 +178,10 @@ impl Checker<'_> {
                 ..Poisoned::untyped(reported)
             });
         }
-        let want = if type_of(&checked).map(payload) == Some(Type::F64) {
-            Type::F64
-        } else {
-            Type::I64
-        };
+        let want = type_of(&checked)
+            .map(payload)
+            .filter(|ty| NEGATABLE.contains(ty))
+            .unwrap_or(Type::I64);
         if expected.ty().map(|ty| self.table.default_open(payload(ty))) != Some(Type::I64)
             && let Some(got) = type_of(&checked)
                 .map(|got| self.normalize_concrete(self.table.default_open(got)))
@@ -2461,30 +2460,71 @@ impl Operator {
 
     /// The types the operator takes, in the order a mismatch lists them.
     pub(super) fn takes(self) -> &'static [Type] {
-        const COMPARE: &[Type] = &[
-            IntType::I64.ty(),
-            IntType::U8.ty(),
-            FloatType::F64.ty(),
-            Type::CHAR,
-            Type::STRING,
-        ];
-        const PLUS: &[Type] = &[
-            IntType::I64.ty(),
-            IntType::U8.ty(),
-            FloatType::F64.ty(),
-            Type::STRING,
-        ];
-        const ARITHMETIC: &[Type] = &[IntType::I64.ty(), IntType::U8.ty(), FloatType::F64.ty()];
+        const COMPARE_TYPES: [Type; NumberType::ACTIVE.len() + 2] =
+            active_with(&[Type::CHAR, Type::STRING]);
+        const PLUS_TYPES: [Type; NumberType::ACTIVE.len() + 1] = active_with(&[Type::STRING]);
+        const ARITHMETIC_TYPES: [Type; NumberType::ACTIVE.len()] = active_with(&[]);
         match self {
-            Operator::Compare => COMPARE,
-            Operator::Plus { .. } => PLUS,
-            Operator::Arithmetic { .. } => ARITHMETIC,
+            Operator::Compare => &COMPARE_TYPES,
+            Operator::Plus { .. } => &PLUS_TYPES,
+            Operator::Arithmetic { .. } => &ARITHMETIC_TYPES,
         }
     }
 }
 
-/// The types unary `-` takes. A `u8` is its own error: it cannot be negative.
-pub(super) const NEGATABLE: &[Type] = &[IntType::I64.ty(), FloatType::F64.ty()];
+/// Collects `NumberType::ACTIVE` followed by `extras`.
+const fn active_with<const N: usize>(extras: &[Type]) -> [Type; N] {
+    let mut out = [Type::UNIT; N];
+    let mut i = 0;
+    while i < NumberType::ACTIVE.len() {
+        out[i] = NumberType::ACTIVE[i].ty();
+        i += 1;
+    }
+    let mut j = 0;
+    while j < extras.len() {
+        out[i + j] = extras[j];
+        j += 1;
+    }
+    assert!(i + j == N, "operator type table length mismatch");
+    out
+}
+
+const fn is_negatable(number: NumberType) -> bool {
+    match number {
+        NumberType::Int(int) => int.is_signed(),
+        NumberType::Float(_) => true,
+    }
+}
+
+const NEGATABLE_COUNT: usize = {
+    let mut count = 0;
+    let mut i = 0;
+    while i < NumberType::ACTIVE.len() {
+        if is_negatable(NumberType::ACTIVE[i]) {
+            count += 1;
+        }
+        i += 1;
+    }
+    count
+};
+
+const NEGATABLE_TYPES: [Type; NEGATABLE_COUNT] = {
+    let mut out = [Type::UNIT; NEGATABLE_COUNT];
+    let mut i = 0;
+    let mut w = 0;
+    while i < NumberType::ACTIVE.len() {
+        if is_negatable(NumberType::ACTIVE[i]) {
+            out[w] = NumberType::ACTIVE[i].ty();
+            w += 1;
+        }
+        i += 1;
+    }
+    assert!(w == NEGATABLE_COUNT, "negatable type table length mismatch");
+    out
+};
+
+/// The types unary `-` takes. Unsigned integers are their own error: they cannot be negative.
+pub(super) const NEGATABLE: &[Type] = &NEGATABLE_TYPES;
 
 /// The span of the operator token `text` between the operands at `left` and `right`: the head of
 /// their join. The gap holds no other token, but it can hold a comment after the token.

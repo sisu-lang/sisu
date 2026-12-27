@@ -494,3 +494,17 @@ fn main_beside_a_constant_named_main_is_not_missing() {
         &[(1, 4)],
     );
 }
+
+#[test]
+fn integer_width_constant_overflow_should_be_e0088() {
+    rows(&[
+        (
+            "const C: i8 = 100 + 100\nfn main() { print(C) }",
+            &[(Code::ConstantPanics, (1, 15))],
+        ),
+        (
+            "const C: u32 = 0 - 1\nfn main() { print(C) }",
+            &[(Code::ConstantPanics, (1, 16))],
+        ),
+    ]);
+}

@@ -1,4 +1,4 @@
-//! Numeric type metadata and the Part 1 scalar conversion table.
+//! Numeric type metadata and the scalar conversion table.
 //!
 //! Each width keeps its byte size, sign, name, range, and output bound here.
 
@@ -197,10 +197,16 @@ impl NumberType {
     /// Total number of integer and floating-point widths.
     pub(crate) const COUNT: usize = 10;
 
-    /// The numeric types enabled in Part 1.
+    /// The numeric types enabled in Part 2: all eight integer widths plus `f64`.
     pub(crate) const ACTIVE: &[NumberType] = &[
+        NumberType::Int(IntType::I8),
+        NumberType::Int(IntType::I16),
+        NumberType::Int(IntType::I32),
         NumberType::Int(IntType::I64),
         NumberType::Int(IntType::U8),
+        NumberType::Int(IntType::U16),
+        NumberType::Int(IntType::U32),
+        NumberType::Int(IntType::U64),
         NumberType::Float(FloatType::F64),
     ];
 
@@ -236,39 +242,93 @@ pub(crate) struct ConversionRule {
     pub(crate) fallible: bool,
 }
 
-/// The active Part 1 scalar conversions in `U8, CHAR, F64 -> I64` and `I64 -> U8, CHAR, F64` order.
-pub(crate) const CONVERSIONS: &[ConversionRule] = &[
-    ConversionRule {
-        from: Type::U8,
-        to: Type::I64,
-        fallible: false,
-    },
-    ConversionRule {
+/// Number of active scalar conversions: all ordered active number pairs plus `char <-> i64`.
+const CONVERSION_COUNT: usize = NumberType::ACTIVE.len() * (NumberType::ACTIVE.len() - 1) + 2;
+
+const EMPTY_RULE: ConversionRule = ConversionRule {
+    from: Type::UNIT,
+    to: Type::UNIT,
+    fallible: false,
+};
+
+const ACTIVE_CONVERSIONS: [ConversionRule; CONVERSION_COUNT] = {
+    let mut rules = [EMPTY_RULE; CONVERSION_COUNT];
+    let mut out = 0;
+    let mut i = 0;
+    while i < NumberType::ACTIVE.len() {
+        let from = NumberType::ACTIVE[i];
+        let mut j = 0;
+        while j < NumberType::ACTIVE.len() {
+            let to = NumberType::ACTIVE[j];
+            if from.index() != to.index() {
+                let fallible = match (from, to) {
+                    (NumberType::Int(f), NumberType::Int(t)) => {
+                        f.min() < t.min() || f.max() > t.max()
+                    }
+                    (NumberType::Float(_), NumberType::Int(_)) => true,
+                    (NumberType::Int(_), NumberType::Float(_))
+                    | (NumberType::Float(FloatType::F32), NumberType::Float(FloatType::F64))
+                    | (NumberType::Float(FloatType::F64), NumberType::Float(FloatType::F32)) => {
+                        false
+                    }
+                    (NumberType::Float(FloatType::F32), NumberType::Float(FloatType::F32))
+                    | (NumberType::Float(FloatType::F64), NumberType::Float(FloatType::F64)) => {
+                        unreachable!()
+                    }
+                };
+                rules[out] = ConversionRule {
+                    from: from.ty(),
+                    to: to.ty(),
+                    fallible,
+                };
+                out += 1;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    rules[out] = ConversionRule {
         from: Type::CHAR,
         to: Type::I64,
         fallible: false,
-    },
-    ConversionRule {
-        from: Type::F64,
-        to: Type::I64,
-        fallible: true,
-    },
-    ConversionRule {
-        from: Type::I64,
-        to: Type::U8,
-        fallible: true,
-    },
-    ConversionRule {
+    };
+    out += 1;
+    rules[out] = ConversionRule {
         from: Type::I64,
         to: Type::CHAR,
         fallible: true,
-    },
-    ConversionRule {
-        from: Type::I64,
-        to: Type::F64,
-        fallible: false,
-    },
-];
+    };
+    out += 1;
+    assert!(out == CONVERSION_COUNT, "conversion table length mismatch");
+    rules
+};
+
+/// The active scalar conversions: every active number pair plus `char <-> i64`.
+pub(crate) const CONVERSIONS: &[ConversionRule] = &ACTIVE_CONVERSIONS;
+
+/// Returns whether converting `from` to `to` is an exact number conversion.
+pub(crate) fn is_exact_conversion(from: Type, to: Type) -> bool {
+    if from == to {
+        return false;
+    }
+    match (from.number_type(), to.number_type()) {
+        (Some(NumberType::Int(f)), Some(NumberType::Int(t))) => {
+            f.min() >= t.min() && f.max() <= t.max()
+        }
+        (Some(NumberType::Int(f)), Some(NumberType::Float(t))) => {
+            t.holds_value_exactly(f.min()) && t.holds_value_exactly(f.max())
+        }
+        (Some(NumberType::Float(FloatType::F32)), Some(NumberType::Float(FloatType::F64))) => true,
+        (Some(NumberType::Float(_)), Some(NumberType::Int(_)))
+        | (
+            Some(NumberType::Float(FloatType::F32 | FloatType::F64)),
+            Some(NumberType::Float(FloatType::F32)),
+        )
+        | (Some(NumberType::Float(FloatType::F64)), Some(NumberType::Float(FloatType::F64)))
+        | (None, _)
+        | (_, None) => false,
+    }
+}
 
 /// Returns whether any active conversion into `to` can fail.
 pub(crate) fn can_fail_to(to: Type) -> bool {
@@ -286,7 +346,8 @@ fn conversion_name(ty: Type) -> Option<&'static str> {
 
 /// Returns the conversion call that turns `got` into `want`, and any intermediate type.
 ///
-/// Fallible conversions into `u8` or `char` apply only when `want` is optional.
+/// Number pairs convert directly. Two-step suggestions through `i64` apply only to `char`.
+/// Fallible conversions apply only when `want` is optional, and float-to-integer is not suggested.
 pub(crate) fn suggested_conversion(
     want: Type,
     got: Type,
@@ -302,12 +363,15 @@ pub(crate) fn suggested_conversion(
         .iter()
         .find(|rule| rule.from == got && rule.to == target)
     {
-        if direct.fallible && (!optional || target == Type::I64) {
+        if direct.fallible && (!optional || got.is_float()) {
             return None;
         }
         return Some((conversion_name(target)?, None));
     }
-    // Two-step conversions go through `i64` in Part 1.
+    // Only `char` uses a two-step conversion through `i64`.
+    if got != Type::CHAR && target != Type::CHAR {
+        return None;
+    }
     let first = CONVERSIONS
         .iter()
         .find(|rule| rule.from == got && rule.to == Type::I64 && !rule.fallible)?;
@@ -320,14 +384,12 @@ pub(crate) fn suggested_conversion(
     Some((conversion_name(target)?, Some(first.to.int_type()?.name())))
 }
 
-/// Returns an exact conversion from `got` to `want`.
-///
-/// Excludes optional targets and `i64` to `f64`.
+/// Returns an exact number conversion from `got` to `want`.
 pub(crate) fn widening_conversion(
     want: Type,
     got: Type,
 ) -> Option<(&'static str, Option<&'static str>)> {
-    if matches!(want.kind(), TypeKind::Optional(_)) || (want == Type::F64 && got == Type::I64) {
+    if !is_exact_conversion(got, want) {
         return None;
     }
     suggested_conversion(want, got)
@@ -515,45 +577,119 @@ mod tests {
         clippy::too_many_lines,
         reason = "the conversion table assertions read together in one test"
     )]
-    fn conversion_tables_should_match_part_one_rules() {
-        // GIVEN the Part 1 active conversions
-        let expected = [
-            (Type::U8, Type::I64, false),
-            (Type::CHAR, Type::I64, false),
-            (Type::F64, Type::I64, true),
-            (Type::I64, Type::U8, true),
-            (Type::I64, Type::CHAR, true),
-            (Type::I64, Type::F64, false),
-        ];
+    fn conversion_tables_should_match_part_two_rules() {
+        // GIVEN all eight integer widths plus f64 active in Part 2
+        let active_numbers: Vec<Type> = ALL_INTS
+            .into_iter()
+            .map(IntType::ty)
+            .chain([Type::F64])
+            .collect();
 
         // WHEN the conversion table and helper functions are queried
-        // THEN the order, fallibility, active names, and suggestions match Part 1
-        let actual: Vec<(Type, Type, bool)> = CONVERSIONS
-            .iter()
-            .map(|r| (r.from, r.to, r.fallible))
-            .collect();
-        assert_eq!(actual, expected, "CONVERSIONS order and flags");
-        assert!(can_fail_to(Type::I64), "f64 -> i64 is fallible");
-        assert!(can_fail_to(Type::U8), "i64 -> u8 is fallible");
-        assert!(can_fail_to(Type::CHAR), "i64 -> char is fallible");
-        assert!(!can_fail_to(Type::F64), "i64 -> f64 is infallible");
-
-        assert_eq!(active_by_name("i64"), Some(Type::I64), "i64 active");
-        assert_eq!(active_by_name("u8"), Some(Type::U8), "u8 active");
+        // THEN every active number pair and char <-> i64 has the right fallibility and exactness
+        for int in ALL_INTS {
+            assert_eq!(
+                active_by_name(int.name()),
+                Some(int.ty()),
+                "{} active",
+                int.name()
+            );
+        }
         assert_eq!(active_by_name("f64"), Some(Type::F64), "f64 active");
-        assert_eq!(active_by_name("i32"), None, "i32 inactive in Part 1");
-        assert_eq!(active_by_name("f32"), None, "f32 inactive in Part 1");
+        assert_eq!(active_by_name("f32"), None, "f32 inactive in Part 2");
+
+        let mut expected_count = 0;
+        for &from in &active_numbers {
+            for &to in &active_numbers {
+                if from == to {
+                    assert!(
+                        !CONVERSIONS.iter().any(|r| r.from == from && r.to == to),
+                        "no self conversion for {from}"
+                    );
+                    continue;
+                }
+                expected_count += 1;
+                let rule = CONVERSIONS
+                    .iter()
+                    .find(|r| r.from == from && r.to == to)
+                    .unwrap_or_else(|| panic!("missing conversion {from} -> {to}"));
+                let expected_fallible = match (from.number_type(), to.number_type()) {
+                    (Some(NumberType::Int(f)), Some(NumberType::Int(t))) => {
+                        f.min() < t.min() || f.max() > t.max()
+                    }
+                    (Some(NumberType::Int(_)), Some(NumberType::Float(_))) => false,
+                    (Some(NumberType::Float(_)), Some(NumberType::Int(_))) => true,
+                    _ => unreachable!("only active ints and f64 in Part 2"),
+                };
+                assert_eq!(rule.fallible, expected_fallible, "{from} -> {to}");
+            }
+        }
+        // Plus `char -> i64` and `i64 -> char`.
+        expected_count += 2;
+        assert_eq!(CONVERSIONS.len(), expected_count, "CONVERSIONS length");
+        assert!(
+            CONVERSIONS
+                .iter()
+                .any(|r| r.from == Type::CHAR && r.to == Type::I64 && !r.fallible),
+            "char -> i64 infallible"
+        );
+        assert!(
+            CONVERSIONS
+                .iter()
+                .any(|r| r.from == Type::I64 && r.to == Type::CHAR && r.fallible),
+            "i64 -> char fallible"
+        );
+
+        assert!(can_fail_to(Type::I64), "f64/u64 -> i64 is fallible");
+        assert!(can_fail_to(Type::U8), "i64 -> u8 is fallible");
+        assert!(can_fail_to(Type::U64), "i64 -> u64 is fallible");
+        assert!(can_fail_to(Type::CHAR), "i64 -> char is fallible");
+        assert!(!can_fail_to(Type::F64), "int -> f64 is infallible");
+
+        for (from, to, exact) in [
+            (Type::I8, Type::I16, true),
+            (Type::I8, Type::U8, false),
+            (Type::U8, Type::I16, true),
+            (Type::U8, Type::I8, false),
+            (Type::I32, Type::I64, true),
+            (Type::U32, Type::I64, true),
+            (Type::U32, Type::U64, true),
+            (Type::I64, Type::U64, false),
+            (Type::U64, Type::I64, false),
+            (Type::I8, Type::F64, true),
+            (Type::U8, Type::F64, true),
+            (Type::I32, Type::F64, true),
+            (Type::U32, Type::F64, true),
+            (Type::I64, Type::F64, false),
+            (Type::U64, Type::F64, false),
+            (Type::F64, Type::I64, false),
+            (Type::F32, Type::F64, true),
+            (Type::F64, Type::F32, false),
+            (Type::I16, Type::F32, true),
+            (Type::U16, Type::F32, true),
+            (Type::I32, Type::F32, false),
+            (Type::U32, Type::F32, false),
+            (Type::CHAR, Type::I64, false),
+            (Type::I64, Type::I64, false),
+        ] {
+            assert_eq!(
+                is_exact_conversion(from, to),
+                exact,
+                "is_exact_conversion({from}, {to})"
+            );
+        }
 
         let opt = Type::optional;
         for (want, got, want_fix, label) in [
             (Type::I64, Type::U8, Some(("i64", None)), "u8 -> i64"),
             (Type::I64, Type::CHAR, Some(("i64", None)), "char -> i64"),
             (Type::F64, Type::I64, Some(("f64", None)), "i64 -> f64"),
+            (Type::F64, Type::U8, Some(("f64", None)), "u8 -> f64 direct"),
             (
                 Type::F64,
-                Type::U8,
-                Some(("f64", Some("i64"))),
-                "u8 -> f64 via i64",
+                Type::U64,
+                Some(("f64", None)),
+                "u64 -> f64 direct",
             ),
             (
                 Type::F64,
@@ -563,6 +699,30 @@ mod tests {
             ),
             (opt(Type::U8), Type::I64, Some(("u8", None)), "i64 -> u8?"),
             (Type::U8, Type::I64, None, "i64 -> u8 requires optional"),
+            (
+                opt(Type::U64),
+                Type::I64,
+                Some(("u64", None)),
+                "i64 -> u64?",
+            ),
+            (
+                opt(Type::I64),
+                Type::U64,
+                Some(("i64", None)),
+                "u64 -> i64?",
+            ),
+            (
+                opt(Type::I32),
+                Type::I64,
+                Some(("i32", None)),
+                "i64 -> i32?",
+            ),
+            (
+                opt(Type::U16),
+                Type::I8,
+                Some(("u16", None)),
+                "i8 -> u16? direct",
+            ),
             (
                 opt(Type::CHAR),
                 Type::I64,
@@ -615,15 +775,40 @@ mod tests {
         }
         for (want, got, want_fix, label) in [
             (Type::I64, Type::U8, Some(("i64", None)), "u8 to i64"),
+            (Type::I64, Type::I32, Some(("i64", None)), "i32 to i64"),
+            (Type::U32, Type::U16, Some(("u32", None)), "u16 to u32"),
+            (Type::I64, Type::U32, Some(("i64", None)), "u32 to i64"),
+            (Type::F64, Type::U8, Some(("f64", None)), "u8 to f64 direct"),
             (
                 Type::F64,
-                Type::U8,
-                Some(("f64", Some("i64"))),
-                "u8 to f64 via i64",
+                Type::I32,
+                Some(("f64", None)),
+                "i32 to f64 direct",
+            ),
+            (
+                Type::F64,
+                Type::U32,
+                Some(("f64", None)),
+                "u32 to f64 direct",
             ),
             (Type::F64, Type::I64, None, "i64 to f64 is excluded"),
+            (Type::F64, Type::U64, None, "u64 to f64 is excluded"),
+            (Type::U64, Type::I64, None, "i64 to u64 is not exact"),
+            (Type::I64, Type::U64, None, "u64 to i64 is not exact"),
             (Type::U8, Type::CHAR, None, "char to u8 is not exact"),
             (opt(Type::U8), Type::I64, None, "optional target excluded"),
+            (
+                Type::F64,
+                Type::CHAR,
+                None,
+                "char to f64 is excluded from exact",
+            ),
+            (
+                Type::I64,
+                Type::CHAR,
+                None,
+                "char to i64 is not an exact number conversion",
+            ),
         ] {
             assert_eq!(widening_conversion(want, got), want_fix, "{label}");
         }

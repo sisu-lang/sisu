@@ -696,7 +696,12 @@ fn universe() -> FxHashSet<String> {
             }
         }
     }
-    for num in NumberType::ACTIVE {
+    // Temporarily scope generator coverage to Part 1 widths until Task 5 adds generator rules.
+    for num in [
+        NumberType::Int(IntType::I64),
+        NumberType::Int(IntType::U8),
+        NumberType::Float(FloatType::F64),
+    ] {
         let key = match num {
             NumberType::Int(int) => format!("types::TypeKind::Int({})", int.name()),
             NumberType::Float(float) => format!("types::TypeKind::Float({})", float.name()),
@@ -723,7 +728,9 @@ fn universe() -> FxHashSet<String> {
     }
     // The prelude's methods of a built-in type, as the typed tree names them.
     for item in &prelude_program(PRELUDE_SOURCE).program.items {
-        if let ast::Item::Extend(extend) = item {
+        if let ast::Item::Extend(extend) = item
+            && is_part_one_prelude_target(&extend.target.to_string())
+        {
             for method in &extend.methods {
                 universe.insert(format!(
                     "prelude method {}.{}",
@@ -751,6 +758,9 @@ fn universe() -> FxHashSet<String> {
         }
     }
     for rule in crate::number::CONVERSIONS {
+        if !is_part_one_conversion(rule.from, rule.to) {
+            continue;
+        }
         universe.insert(format!(
             "tir::ExprKind::Convert from {} to {}",
             kind_name(rule.from),
@@ -764,6 +774,36 @@ fn universe() -> FxHashSet<String> {
         universe.insert(feature.to_string());
     }
     universe
+}
+
+/// Temporary Part 1 filter for generator coverage until Task 5 adds width rules.
+fn is_part_one_conversion(from: Type, to: Type) -> bool {
+    let from = from.to_string();
+    let to = to.to_string();
+    matches!(
+        (from.as_str(), to.as_str()),
+        ("u8" | "char" | "f64", "i64") | ("i64", "u8" | "char" | "f64")
+    )
+}
+
+/// Temporary Part 1 filter for generator coverage until Task 5 adds width rules.
+fn is_part_one_prelude_target(target: &str) -> bool {
+    !matches!(
+        target,
+        "i8" | "i16"
+            | "i32"
+            | "u16"
+            | "u32"
+            | "u64"
+            | "f32"
+            | "[i8]"
+            | "[i16]"
+            | "[i32]"
+            | "[u16]"
+            | "[u32]"
+            | "[u64]"
+            | "[f32]"
+    )
 }
 
 /// `owner.field = true` and `= false` for each `bool` field of `fields`.

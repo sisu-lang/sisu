@@ -751,6 +751,21 @@ pub unsafe extern "C" fn sisu_show_int(sink: *mut Sink, value: i64) {
     unsafe { sink_at(sink) }.put(text::int_text(value, &mut [0; 20]));
 }
 
+/// Writes unsigned `value` in decimal, as `print` writes it.
+///
+/// # Safety
+///
+/// `sink` is a started sink.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name and passes a raw pointer"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sisu_show_u64(sink: *mut Sink, value: u64) {
+    // SAFETY: the caller promises that `sink` is started.
+    unsafe { sink_at(sink) }.put(text::u64_text(value, &mut [0; 20]));
+}
+
 /// Writes `x` as `print` writes it.
 ///
 /// # Safety
@@ -1037,12 +1052,18 @@ mod tests {
             // SAFETY: `s` is a started sink; each call is one unsafe operation.
             let int = |value| unsafe { sisu_show_int(s, value) };
             // SAFETY: as above.
+            let uint = |value| unsafe { sisu_show_u64(s, value) };
+            // SAFETY: as above.
             let float = |x| unsafe { sisu_show_f64(s, x) };
             // SAFETY: as above, and 2 is below the largest precision.
             let fixed = |x, precision| unsafe { sisu_show_f64_fixed(s, x, precision) };
             // SAFETY: as above.
             let boolean = |value| unsafe { sisu_show_bool(s, value) };
             int(i64::MIN);
+            sep(s);
+            uint(0);
+            sep(s);
+            uint(u64::MAX);
             sep(s);
             float(0.5);
             sep(s);
@@ -1054,7 +1075,10 @@ mod tests {
             sep(s);
             boolean(false);
         });
-        assert_eq!(text, "-9223372036854775808, 0.5, nan, 2.00, true, false");
+        assert_eq!(
+            text,
+            "-9223372036854775808, 0, 18446744073709551615, 0.5, nan, 2.00, true, false"
+        );
     }
 
     /// A new buffer has room for 64 bytes. The 65th byte doubles the room, then the 129th does,
