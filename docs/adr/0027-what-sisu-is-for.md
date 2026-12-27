@@ -22,11 +22,10 @@ three tiers:
 - **Fits with a specific design:** single-owner or sharded storage engines,
   data pipelines, simple games, WASI modules, and 64-bit embedded Linux
   programs. These use flat arrays with ids and keep few counted values in
-  hot loops.
+  hot loops. WASI modules also need 32-bit target work.
 - **Unproven (possible, no design yet):** desktop and mobile GUIs, browser
-  front ends, large game engines, shared-memory databases, and parallel
-  numerical compute. These need foreign-thread callback rules, SIMD, or
-  32-bit target work.
+  front ends, large game engines, and parallel numerical compute. These need
+  foreign-thread callback rules, SIMD or browser bindings.
 
 Value semantics moves costs instead of removing them. Programs with large
 shared mutable state, or that run inside a host framework, fit Sisu less
@@ -104,8 +103,8 @@ network proxy is a strong first candidate. Each tests FFI, move-only handles,
 memory limits and tail latency without a GUI framework.
 
 The ten number types ([ADR 0056](0056-number-types-convert-only-when-written.md))
-and `FixedArray<T, N>` (milestone 9) are already accepted or scheduled
-independently of this list.
+and `FixedArray<T, N>` ([docs/register.md](../register.md)) are already
+recorded independently of this list.
 
 - **More platforms:** Windows, WebAssembly (`wasm32-wasip1`), mobile targets
   and embedded Linux.
@@ -132,7 +131,9 @@ independently of this list.
 These hold beyond 1.0:
 
 - **Threads that share mutable heap objects.** Tasks share no objects; only
-  channel and task handles are shared (ADR 0010, proposed).
+  channel and task handles are shared (ADR 0010, proposed). Databases whose
+  threads share one mutable buffer pool are out of scope; a sharded engine is
+  the alternative.
 - **Freestanding targets.** Bare-metal kernels, OS drivers, bootloaders and
   `no_std` targets are out of scope. They require fallible domain-specific
   allocators, raw memory control and no hidden allocations or panics.
