@@ -578,7 +578,7 @@ fn main() {
 **What a conversion takes**
 
 - A conversion takes only the types in its row of the table. A `char` converts to another integer type through `i64`, such as `u32(i64(c))`.
-- A plain number conversion with a direct literal argument gives that literal the target type and returns the plain type: `u8(200)` is `u8`, `i8(-128)` is `i8`, and `i64(5)` is `i64`. Parentheses around the whole literal are allowed (`i8((-128))`), but `i8(-(128))` and `f64(-(2.5))` are not literal arguments.
+- A plain number conversion with a direct literal argument gives that literal the target type and returns the plain type: `u8(200)` is `u8`, `i8(-128)` is `i8`, and `i64(5)` is `i64`. Parentheses around the whole literal are allowed (`i8((-128))`), but `i8(-(128))` and `f64(-(2.5))` are not literal arguments. A float literal never becomes an integer, so `i64(2.5)` stays `i64?`.
 - A wrapping conversion `T(wrapping: x)` between two integer types keeps the low bits of `x`, never fails, and expects no type on its argument.
 - `T(wrapping: x)` when `x` already has type `T` is an error ([E0054](../diagnostics/E0054.md)).
 - A `wrapping:` label on a non-integer conversion is an error ([E0055](../diagnostics/E0055.md)).
