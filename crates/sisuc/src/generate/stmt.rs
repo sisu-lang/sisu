@@ -608,7 +608,7 @@ impl Gen<'_> {
                     .iter()
                     .filter_map(|num| match num {
                         NumberType::Int(int) if *int != IntType::I64 => Some(*int),
-                        _ => None,
+                        NumberType::Int(_) | NumberType::Float(_) => None,
                     })
                     .collect();
                 Ty::Int(ints[self.pick(ints.len())])

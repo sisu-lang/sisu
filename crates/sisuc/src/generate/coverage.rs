@@ -6284,25 +6284,64 @@ fn an_int_literal_should_equal_its_written_value() {
         ("0".to_string(), 0),
         "the smallest choice"
     );
+    let parse_literal = |text: &str| -> i128 {
+        let digits = text.trim_matches(['(', ')']).replace('_', "");
+        let (negative, digits) = match digits.strip_prefix('-') {
+            Some(digits) => (true, digits),
+            None => (false, digits.as_str()),
+        };
+        let (radix, digits) = match digits.get(..2) {
+            Some("0x") => (16, &digits[2..]),
+            Some("0b") => (2, &digits[2..]),
+            Some("0o") => (8, &digits[2..]),
+            _ => (10, digits),
+        };
+        let magnitude = i128::from_str_radix(digits, radix).expect("a literal should parse");
+        if negative { -magnitude } else { magnitude }
+    };
     for form in 0..=u8::MAX {
         for rest in [&[][..], &[1], &[7, 200, 3, 99, 250, 18, 77, 5]] {
             let data = [&[form][..], rest].concat();
             let (text, value) = Gen::new(&data).int_literal();
-            let digits = text.trim_matches(['(', ')']).replace('_', "");
-            let (negative, digits) = match digits.strip_prefix('-') {
-                Some(digits) => (true, digits),
-                None => (false, digits.as_str()),
-            };
-            let (radix, digits) = match digits.get(..2) {
-                Some("0x") => (16, &digits[2..]),
-                Some("0b") => (2, &digits[2..]),
-                Some("0o") => (8, &digits[2..]),
-                _ => (10, digits),
-            };
-            let magnitude = i128::from_str_radix(digits, radix).expect("a literal should parse");
-            let said = if negative { -magnitude } else { magnitude };
-            assert_eq!(said, value, "{text} on {data:?}");
+            assert_eq!(parse_literal(&text), value, "{text} on {data:?}");
         }
+    }
+    for num in NumberType::ACTIVE {
+        let NumberType::Int(int) = num else {
+            continue;
+        };
+        let mut seen = FxHashSet::default();
+        for form in [0_u8, 1, 2, 3, 4, 5, 6, 7, 60, 61, 62, 63] {
+            for rest in [
+                &[][..],
+                &[1, 17, 23, 31],
+                &[7, 200, 3, 99, 250, 18, 77, 5],
+                &[42, 13, 199, 88, 201, 55, 144, 233],
+                &[255, 128, 64, 32, 16, 8, 4, 2],
+            ] {
+                let data = [&[form][..], rest].concat();
+                let mut g = Gen::new(&data);
+                g.ru = Unstructured::new(&[]);
+                let (text, value) = g.int_literal_for(*int, false);
+                assert!(
+                    int.contains(value),
+                    "{} value {value} out of range for `{text}` on {data:?}",
+                    int.name()
+                );
+                assert_eq!(
+                    parse_literal(&text),
+                    value,
+                    "{} `{text}` on {data:?}",
+                    int.name()
+                );
+                seen.insert(value);
+            }
+        }
+        assert!(
+            seen.len() > 3,
+            "{} produced too few distinct values across inputs: {seen:?}",
+            int.name()
+        );
     }
 }
 

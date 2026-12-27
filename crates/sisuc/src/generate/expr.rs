@@ -428,11 +428,11 @@ impl Gen<'_> {
                     rules.push(Rule::Negate);
                 }
                 rules.push(Rule::Arithmetic);
-                if !exact_sources(ty).is_empty() {
+                if has_conversion_source(ty, false) {
                     rules.extend([Rule::Convert, Rule::Convert]);
                 }
                 rules.extend([Rule::Wrapping, Rule::Wrapping, Rule::Wrapping]);
-                if !fallible_sources(ty).is_empty() {
+                if has_conversion_source(ty, true) {
                     rules.extend([Rule::Fallible, Rule::Fallible]);
                 }
                 rules.extend([Rule::Math, Rule::Math, Rule::Sum]);
@@ -1076,7 +1076,7 @@ impl Gen<'_> {
         }
     }
 
-    /// Writes a small integer literal in `0..=15` so addition or multiplication with any integer
+    /// Writes a small integer literal in `0..=11` so addition or multiplication with any integer
     /// width stays within range.
     pub(crate) fn open_int_small(&mut self) -> Info {
         let value = self.int(0, 11);
@@ -1661,7 +1661,7 @@ impl Gen<'_> {
         if !typed {
             return (text, value);
         }
-        // SE-0213 rejects parens around a negative literal: write `i8(-5)`, not `i8((-5))`.
+        // Drop outer parens on negative literals so typed literals write `i8(-5)`, not `i8((-5))`.
         let inner = text
             .strip_prefix('(')
             .and_then(|s| s.strip_suffix(')'))
@@ -1674,11 +1674,8 @@ impl Gen<'_> {
             0 => 0,
             1 if lo < 0 => lo,
             1 => hi,
-            2 if lo < 0 => self
-                .ru
-                .int_in_range(lo.max(-100)..=hi.min(100))
-                .unwrap_or(0),
-            _ => self.ru.int_in_range(lo..=hi).unwrap_or(0),
+            2 if lo < 0 => self.u.int_in_range(lo.max(-100)..=hi.min(100)).unwrap_or(0),
+            _ => self.u.int_in_range(lo..=hi).unwrap_or(0),
         }
     }
 
@@ -1945,7 +1942,7 @@ impl Gen<'_> {
             .iter()
             .filter_map(|num| match num {
                 NumberType::Int(from) if *from != to => Some(*from),
-                _ => None,
+                NumberType::Int(_) | NumberType::Float(_) => None,
             })
             .collect();
         let from = sources[self.pick(sources.len())];
@@ -2063,7 +2060,7 @@ impl Gen<'_> {
                     NumberType::Int(int) if *int != IntType::I64 && int.decimal_bound() <= room => {
                         Some(*int)
                     }
-                    _ => None,
+                    NumberType::Int(_) | NumberType::Float(_) => None,
                 })
                 .collect();
             let mut fitting: Vec<usize> = (0..6)
@@ -3133,9 +3130,18 @@ fn seed_type_to_ty(ty: crate::types::Type) -> Option<Ty> {
     match ty.number_type() {
         Some(NumberType::Int(int)) => Some(Ty::Int(int)),
         Some(NumberType::Float(crate::number::FloatType::F64)) => Some(Ty::F64),
-        _ if ty == crate::types::Type::CHAR => Some(Ty::Char),
-        _ => None,
+        None if ty == crate::types::Type::CHAR => Some(Ty::Char),
+        Some(NumberType::Float(crate::number::FloatType::F32)) | None => None,
     }
+}
+
+fn has_conversion_source(ty: &Ty, fallible: bool) -> bool {
+    let Some(to) = ty_to_seed_type(ty) else {
+        return false;
+    };
+    CONVERSIONS.iter().any(|rule| {
+        rule.to == to && rule.fallible == fallible && seed_type_to_ty(rule.from).is_some()
+    })
 }
 
 fn exact_sources(ty: &Ty) -> Vec<Ty> {
@@ -3915,7 +3921,7 @@ mod tests {
         // Seed 1224 once wrote `else if (!(true)) { ({ let mut v6 = 5 loop { ... break None ...`.
         let ty = Ty::Optional(Box::new(Ty::Int(IntType::I64)));
         let mut loops = 0;
-        for n in std::iter::once(1224).chain(0..64) {
+        for n in std::iter::once(1224).chain(0..512) {
             // The first arm and the conditions do not count.
             let later = |g: &Gen<'_>| g.last_arms[1..].concat();
             let (text, later, untyped) = untyped_breaks(Rule::If, &ty, n, later);

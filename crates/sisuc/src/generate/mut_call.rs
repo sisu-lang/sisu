@@ -468,6 +468,7 @@ impl Gen<'_> {
             self.deep_element_local(callee);
             self.class_field_local(callee);
             self.struct_array_local(callee);
+            self.owner_array_local(callee);
             // The calls before it may have taken the budget that a call at depth 0 needs.
             let fits = self.cost.times() <= self.budget;
             if fits && placeable(&self.mut_wants(callee), &self.mut_places(), &[]) {
@@ -553,6 +554,26 @@ impl Gen<'_> {
             self.cost.statement();
             self.statement(|g| g.let_typed(ty, true));
         }
+    }
+
+    /// For a method that takes `mut self`: a mutable array local of its receiver's type, if no
+    /// element place holds one yet. So the call may name an element, as in `xs[i].m()`.
+    fn owner_array_local(&mut self, callee: usize) {
+        let func = &self.scope.funcs[callee];
+        let (Some(_), Some(owner)) = (func.mut_self, func.owner.clone()) else {
+            return;
+        };
+        let held = self
+            .mut_places()
+            .iter()
+            .any(|p| matches!(p.kind, Kind::Element) && p.ty == owner);
+        if held || self.pick(2) != 0 {
+            return;
+        }
+        let ty = Ty::Array(Box::new(owner));
+        self.w.line();
+        self.cost.statement();
+        self.statement(|g| g.let_typed(ty, true));
     }
 
     /// For a callee with a `mut` parameter of `i64`: a local of a struct that holds an array of
