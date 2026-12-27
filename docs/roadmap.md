@@ -1516,10 +1516,10 @@ stretch goals" with no date. Each gap gets a milestone once a definition of
 1.0 says it is needed.
 
 - **Target domain.** [ADR 0027](adr/0027-what-sisu-is-for.md) (proposed)
-  answers it: command-line tools and scripts, and server-side software. Its
-  three acceptance programs, a file-processing tool, a script that drives
-  other programs and a small service, order the gaps below, and its "Still to
-  decide" lists the choices they need.
+  answers it: general-purpose native software above the OS kernel, with a lean
+  1.0 gate. Its three acceptance programs order the 1.0 gaps below: a
+  file-processing tool, a script that drives other programs, and a small
+  service. Its "Still to decide" lists the choices they need.
 - **A language reference.** Milestone specs are not published, so the
   compiler and its tests define the language today. Users and tool authors
   need a reference that says what a program means, apart from what `sisu`
