@@ -16,8 +16,8 @@ use super::{Checked, Checker, Expectation, Origin, Poisoned, block_expr, is_jump
 use crate::ast::{self, CompareOp, ExprKind};
 use crate::conformance::makes_group;
 use crate::diagnostic::{
-    Code, Definition, Diagnostic, DiagnosticKind, Expected, MismatchFix, MismatchOrigin, Operand,
-    PrecisionHelp, invisible,
+    Code, ConversionLabelKind, Definition, Diagnostic, DiagnosticKind, Expected, MismatchFix,
+    MismatchOrigin, Operand, PrecisionHelp, invisible,
 };
 use crate::lexer::{TokenKind, lex};
 use crate::source::Span;
@@ -537,12 +537,32 @@ impl Checker<'_> {
         &out[..len]
     }
 
-    /// `to(arg)`: `i64(x)` takes a `u8`, a `char` or an `f64`; `u8(x)`, `char(x)` and `f64(x)`
-    /// take an `i64`; and `string(x)` takes a `[char]`. The argument of a scalar conversion
-    /// expects no type, so a literal one is an `i64`; `string([])` is the empty string. `u8(x)`,
-    /// `char(x)` and `i64(x)` from an `f64` can fail, so they give an optional, and in a constant
-    /// they are an error, typed as `to`. A failed argument with no type leaves `i64(x)` untyped,
-    /// because `x` can be an `f64`.
+    /// Returns whether `expr` is a direct SE-0213 typed literal argument for `to`.
+    ///
+    /// Accepts an integer literal with optional leading `-`.
+    /// For float targets, accepts a float literal with optional `-` and no inner parens.
+    fn is_typed_literal_arg(&self, expr: &ast::Expr, to: Type) -> bool {
+        match &expr.kind {
+            ExprKind::Int { .. } => to.is_number(),
+            ExprKind::Float(_) => to.is_float(),
+            ExprKind::Unary {
+                op: ast::UnaryOp::Neg,
+                operand,
+            } if matches!(operand.kind, ExprKind::Float(_)) => {
+                to.is_float() && !self.source.parens.contains_key(&operand.span.start())
+            }
+            _ => false,
+        }
+    }
+
+    /// `to(arg)` or `to(wrapping: arg)`: converts between number types, `i64` and `char`, or
+    /// `[char]` and `string`. A plain number conversion with a direct literal argument types that
+    /// literal as `to` (SE-0213). `wrapping:` keeps the low bits between integer types and never
+    /// fails. A failed argument with no type leaves an integer conversion untyped.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "conversion typing, wrapping labels, SE-0213 literals, and diagnostics share one flow"
+    )]
     pub(super) fn convert(
         &mut self,
         span: Span,
@@ -550,8 +570,8 @@ impl Checker<'_> {
         to: Type,
         args: &[ast::Arg],
     ) -> Checked {
-        let labeled = self.labels(args);
         let [arg] = args else {
+            let _ = self.labels(args);
             let reported = self.error(DiagnosticKind::ArgumentCount {
                 name: to.to_string(),
                 want: 1,
@@ -562,40 +582,75 @@ impl Checker<'_> {
             return Err(Poisoned::untyped(reported));
         };
         self.refuse_mut(args, Callee::Unnamed(&self.source.text(name)));
+        let label = arg.label.as_ref();
+        let wrapping_label = label.is_some_and(|l| l.name.as_str() == "wrapping");
         let chars = [Type::array(Type::CHAR)];
         let mut derived_buf = [Type::UNIT; crate::number::NumberType::COUNT + 1];
         let derived = Self::conversion_sources(to, &mut derived_buf);
         let from: &[Type] = if to == Type::STRING { &chars } else { derived };
+        let typed_literal =
+            label.is_none() && to.is_number() && self.is_typed_literal_arg(&arg.value, to);
         let expected = if to == Type::STRING {
             Expectation::Required(chars[0], Origin::None)
+        } else if typed_literal {
+            Expectation::Required(to, Origin::None)
         } else {
             Expectation::None
         };
         let mut checked = self.value(&arg.value, expected);
-        // No conversion takes a `unit`, and a scalar one expects no type.
+        // No conversion takes a `unit`, and a scalar one expects no type unless SE-0213 applies.
         checked = self.refuse_unit(&arg.value, checked);
-        if let Some(ty) = type_of(&checked)
+        if !typed_literal
+            && let Some(ty) = type_of(&checked)
             && ty.holds_infer()
         {
             self.settle_convert_arg(&mut checked, ty, from, to, arg.value.span)?;
         }
-        let fails = match type_of(&checked) {
-            Some(from_ty) => crate::number::CONVERSIONS
-                .iter()
-                .any(|r| r.to == to && r.from == from_ty && r.fallible),
-            None => {
-                !derived.is_empty()
-                    && crate::number::CONVERSIONS
-                        .iter()
-                        .filter(|r| r.to == to)
-                        .all(|r| r.fallible)
+        let arg_ty = type_of(&checked);
+        let wrapping_int = wrapping_label && to.is_int() && arg_ty.is_some_and(Type::is_int);
+        let labeled = if let Some(label) = label {
+            if wrapping_int || (wrapping_label && to.is_int() && arg_ty.is_none()) {
+                None
+            } else {
+                let kind = if wrapping_label {
+                    ConversionLabelKind::WrappingNonInt
+                } else if to.is_int() && arg_ty.is_some_and(Type::is_int) {
+                    ConversionLabelKind::IntOther {
+                        to: self.type_name(to),
+                        label: label.name.to_string(),
+                    }
+                } else {
+                    ConversionLabelKind::NonIntOther
+                };
+                Some(self.error(DiagnosticKind::ConversionLabel {
+                    at: label.span,
+                    kind,
+                }))
+            }
+        } else {
+            None
+        };
+        let fails = if wrapping_int || typed_literal {
+            false
+        } else {
+            match arg_ty {
+                Some(from_ty) => crate::number::CONVERSIONS
+                    .iter()
+                    .any(|r| r.to == to && r.from == from_ty && r.fallible),
+                None => {
+                    !derived.is_empty()
+                        && crate::number::CONVERSIONS
+                            .iter()
+                            .filter(|r| r.to == to)
+                            .all(|r| r.fallible)
+                }
             }
         };
         // The head, `to(`, and the tail, `)`, are the text a rewrite of the call deletes.
         let head = span.start()..arg.value.span.start();
         let tail = arg.value.span.end()..span.end();
-        let d = match type_of(&checked) {
-            Some(ty) if ty == to => {
+        let d = match arg_ty {
+            Some(ty) if ty == to && !typed_literal => {
                 // A comment in the head or the tail keeps its line break, which must stay in
                 // brackets: the value stays grouped.
                 let grouped = !single_term(&arg.value) || self.comment_in(&[head.clone(), tail]);
@@ -605,18 +660,29 @@ impl Checker<'_> {
                     at: arg.value.span,
                     conversion: span,
                     grouped,
-                    labeled: labeled.is_some(),
+                    labeled: label.is_some(),
                     head: self.source.removal_parts(Span::new(name.start(), head.end)),
                 }
                 .into()
             }
             // The one type `x` should have is offered a conversion to it, or for a `string`,
             // interpolation of the value.
-            Some(ty) if !from.contains(&ty) => match *from {
+            Some(ty) if !typed_literal && !from.contains(&ty) => match *from {
                 [only] if to == Type::STRING => {
                     self.string_call_mismatch(span, &arg.value, ty, only, &[head, tail])
                 }
                 [only] => self.mismatch(arg.value.span, Some(&arg.value), only, ty, Origin::None),
+                _ if to.is_number() => DiagnosticKind::ConvertMismatch {
+                    to: self.type_name(to),
+                    got: self.type_name(ty),
+                    takes_char: to == Type::I64,
+                    at: arg.value.span,
+                    char_through_i64: (ty == Type::CHAR
+                        && to != Type::I64
+                        && self.one_line(arg.value.span))
+                    .then(|| self.source.line_text(arg.value.span)),
+                }
+                .into(),
                 _ => DiagnosticKind::Mismatch {
                     want: Expected::Types(from.iter().map(|&ty| self.type_name(ty)).collect()),
                     got: self.type_name(ty),
@@ -641,14 +707,26 @@ impl Checker<'_> {
                 return Err(Poisoned::typed(to, reported));
             }
             _ => {
-                let node = if to == Type::STRING {
-                    tir::ExprKind::FromChars
-                } else {
-                    tir::ExprKind::Convert
-                };
-                // `i64(x)` is `i64?` for an `f64` `x`, so an untyped `x` leaves the call untyped.
-                let unknown = to == Type::I64 && type_of(&checked).is_none();
-                let kind = unlabeled(checked, labeled).map(|arg| node(Box::new(arg)));
+                if typed_literal {
+                    return typed(
+                        span,
+                        to,
+                        labeled.is_some(),
+                        unlabeled(checked, labeled).map(|expr| expr.kind),
+                    );
+                }
+                // A fallible integer conversion leaves an untyped failed argument untyped.
+                let unknown = !wrapping_int && to.is_int() && arg_ty.is_none();
+                let kind = unlabeled(checked, labeled).map(|arg| {
+                    if to == Type::STRING {
+                        tir::ExprKind::FromChars(Box::new(arg))
+                    } else {
+                        tir::ExprKind::Convert {
+                            operand: Box::new(arg),
+                            wrapping: wrapping_int,
+                        }
+                    }
+                });
                 let ty = if fails { Type::optional(to) } else { to };
                 return typed(span, ty, labeled.is_some() || unknown, kind);
             }

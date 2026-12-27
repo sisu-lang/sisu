@@ -692,7 +692,7 @@ error[E0055]: this call takes no labels on its arguments
 268 |     let _s: string = b.pow(n: 1.0)
     |                            ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0032]: expected `string`, found `f64`
    --> E0032-failed-call-result.sisu:271:22
@@ -734,7 +734,7 @@ error[E0055]: this call takes no labels on its arguments
 277 |     let _s: string = print(n: 1)
     |                            ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0043]: expression has no value
    --> E0032-failed-call-result.sisu:280:22
@@ -748,7 +748,7 @@ error[E0055]: this call takes no labels on its arguments
 280 |     let _s: string = panic(n: "x")
     |                            ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 warning[W0003]: `todo` panics when it runs
    --> E0032-failed-call-result.sisu:283:22
@@ -768,7 +768,7 @@ error[E0055]: this call takes no labels on its arguments
 283 |     let _s: string = todo(n: "x")
     |                           ^
     |
-    = help: remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments
+    = help: remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments
 
 error[E0043]: `print` returns `unit`
    --> E0032-failed-call-result.sisu:286:22

@@ -16,6 +16,7 @@ mod attributes;
 mod chars;
 mod conformances;
 mod constants;
+mod conversions;
 mod enums;
 mod expectation;
 mod extend;

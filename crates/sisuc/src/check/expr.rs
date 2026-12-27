@@ -321,8 +321,13 @@ impl Checker<'_> {
                 });
             }
             if !int.contains(value) {
-                let extra_help =
-                    (int == IntType::I64 && value > int.max()).then_some(IntegerFitHelp::U64Holds);
+                let extra_help = Self::integer_fit_help(
+                    self.source.text(literal),
+                    int,
+                    value,
+                    negative.is_some(),
+                    false,
+                );
                 let reported = self.diagnostics.error(DiagnosticKind::IntegerDoesNotFit {
                     text: self.literal_text(literal, negative),
                     ty: int.name(),
@@ -340,6 +345,35 @@ impl Checker<'_> {
             }
         }
         Ok(tir::Expr::new(tir::ExprKind::Int(value), ty, at))
+    }
+
+    /// Extra E0040 help for literals above `i64::MAX` or narrow signed prefixed literals.
+    pub(super) fn integer_fit_help(
+        digits: &str,
+        int: IntType,
+        value: i128,
+        negative: bool,
+        in_pattern: bool,
+    ) -> Option<IntegerFitHelp> {
+        if int == IntType::I64 && value > int.max() {
+            return Some(IntegerFitHelp::U64Holds);
+        }
+        let is_prefixed =
+            digits.starts_with("0x") || digits.starts_with("0b") || digits.starts_with("0o");
+        if int.is_signed()
+            && int.bytes() < 8
+            && !negative
+            && is_prefixed
+            && value > int.max()
+            && value < (1_i128 << (int.bytes() * 8))
+        {
+            return Some(if in_pattern {
+                IntegerFitHelp::PatternValue(value - (1_i128 << (int.bytes() * 8)))
+            } else {
+                IntegerFitHelp::Wrapping
+            });
+        }
+        None
     }
 
     /// A new `Int` variable, made at the literal of `check`, whose fit waits for its type.
@@ -1499,7 +1533,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::StructField { .. }
         | tir::ExprKind::ToAny(_)
         | tir::ExprKind::DynCall { .. }
-        | tir::ExprKind::Convert(_)
+        | tir::ExprKind::Convert { .. }
         | tir::ExprKind::Print { .. }
         | tir::ExprKind::Dbg { .. }
         | tir::ExprKind::Panic(_)
@@ -1650,7 +1684,7 @@ pub(super) fn array_branches(
             | tir::ExprKind::StructField { .. }
             | tir::ExprKind::ToAny(_)
             | tir::ExprKind::DynCall { .. }
-            | tir::ExprKind::Convert(_)
+            | tir::ExprKind::Convert { .. }
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::ReadLine

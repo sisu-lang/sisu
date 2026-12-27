@@ -1,0 +1,8 @@
+// GIVEN an unannotated local initialized with a literal above `i64` max
+// WHEN a later use settles it to `u64`
+// THEN it compiles and prints the `u64` value
+fn main() {
+    let x = 9223372036854775808
+    let y: u64 = x
+    print(y)
+}

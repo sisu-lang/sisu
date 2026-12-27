@@ -228,7 +228,7 @@ impl Checker<'_> {
             | ExprKind::Struct { .. }
             | ExprKind::ToAny(_)
             | ExprKind::DynCall { .. }
-            | ExprKind::Convert(_)
+            | ExprKind::Convert { .. }
             | ExprKind::Print { .. }
             | ExprKind::Dbg { .. }
             | ExprKind::Panic(_)
@@ -674,7 +674,7 @@ impl Checker<'_> {
             | ExprKind::StructField { .. }
             | ExprKind::ToAny(_)
             | ExprKind::DynCall { .. }
-            | ExprKind::Convert(_)
+            | ExprKind::Convert { .. }
             | ExprKind::Print { .. }
             | ExprKind::Dbg { .. }
             | ExprKind::Panic(_)

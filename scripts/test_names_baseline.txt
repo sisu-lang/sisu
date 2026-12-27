@@ -514,7 +514,6 @@ crates/sisuc/src/check/tests/strings.rs::string_methods
 crates/sisuc/src/check/tests/strings.rs::string_values
 crates/sisuc/src/check/tests/strings.rs::words_lowers
 crates/sisuc/src/check/tests/strings.rs::words_takes_no_arguments
-crates/sisuc/src/check/tests/u8.rs::already_that_type
 crates/sisuc/src/check/tests/u8.rs::branch_order
 crates/sisuc/src/check/tests/u8.rs::built_in_names
 crates/sisuc/src/check/tests/u8.rs::compound_assign_types_literal
@@ -524,7 +523,6 @@ crates/sisuc/src/check/tests/u8.rs::conversion_types
 crates/sisuc/src/check/tests/u8.rs::conversions
 crates/sisuc/src/check/tests/u8.rs::expected_flows_into_arithmetic
 crates/sisuc/src/check/tests/u8.rs::hex_literal_follows_the_u8_rules
-crates/sisuc/src/check/tests/u8.rs::literal_argument_is_optional
 crates/sisuc/src/check/tests/u8.rs::literal_does_not_fit
 crates/sisuc/src/check/tests/u8.rs::literal_from_each_source
 crates/sisuc/src/check/tests/u8.rs::literal_typed_by_sibling
@@ -722,7 +720,6 @@ crates/sisuc/src/generate/coverage.rs::the_walker_marks_both_readings_of_break_x
 crates/sisuc/src/generate/coverage.rs::the_walker_reports_unbounded_loops_and_stray_indexes
 crates/sisuc/src/generate/expr.rs::a_negated_literal_is_known_and_folds
 crates/sisuc/src/generate/expr.rs::a_panicking_step_of_literals_does_not_fold
-crates/sisuc/src/generate/expr.rs::a_u8_left_literal_is_bare_where_its_type_is_expected
 crates/sisuc/src/generate/expr.rs::a_wrapped_literal_does_not_fold
 crates/sisuc/src/generate/expr.rs::an_if_typed_by_its_first_arm_is_not_swapped
 crates/sisuc/src/generate/expr.rs::arithmetic_of_literals_is_known_and_folds

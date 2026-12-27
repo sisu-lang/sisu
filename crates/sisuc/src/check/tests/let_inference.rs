@@ -4718,6 +4718,19 @@ fn precision_spec_on_open_int_local_should_wait_for_settlement() {
 }
 
 #[test]
+fn convert_arg_should_settle_open_int_to_i64() {
+    // GIVEN an unannotated integer local passed to a plain or wrapping conversion
+    // WHEN a later binding requires a different integer width
+    // THEN the conversion settles the local to `i64` and the later binding reports E0032
+    let plain =
+        "fn main() {\n    let n = 5\n    let _ = u32(n)\n    let k: u16 = n\n    print(k)\n}\n";
+    codes(plain, &[(Code::Mismatch, (4, 18))]);
+
+    let wrapping = "fn main() {\n    let n = 5\n    let _ = u32(wrapping: n)\n    let k: u16 = n\n    print(k)\n}\n";
+    codes(wrapping, &[(Code::Mismatch, (4, 18))]);
+}
+
+#[test]
 fn nested_join_open_arg_should_report_occurs_conflict_without_panicking() {
     // GIVEN a generic call whose open argument is a nested join whose leaves form an occurs cycle
     // WHEN the checker settles the nested join against the parameter's target type
@@ -8282,7 +8295,7 @@ fn deferred_formats_blocks_joins_patterns_interfaces_and_calls_should_cover_edge
             (Code::UnwrapNeedsOptional, (31, 14)),
             (Code::CannotInfer, (34, 12)),
             (Code::TypeAsValue, (35, 11)),
-            (Code::AlreadyConverted, (36, 15)),
+            (Code::CannotInfer, (36, 11)),
             (Code::PrecisionNeedsF64, (38, 20)),
         ],
     )];

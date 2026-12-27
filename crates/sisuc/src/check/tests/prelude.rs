@@ -452,8 +452,8 @@ fn a_generic_call_of_a_poisoned_name_should_give_no_second_error() {
         "enum i64 { A }\n\nfn main() {\n    i64<i64>(1)\n}",
         &[
             (Code::BuiltInName, (1, 6)),
+            (Code::UnusedValue, (4, 5)),
             (Code::TypeArguments, (4, 8)),
-            (Code::AlreadyConverted, (4, 14)),
         ],
     );
     front_end_row(

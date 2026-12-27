@@ -18,8 +18,8 @@ use super::use_kind::Use;
 use super::{Checked, CheckedBlock, Checker, Declared, Expectation, Origin, Poisoned, type_of};
 use crate::ast;
 use crate::diagnostic::{
-    BadRange, Definition, DiagnosticKind, Expected, GuardHelp, IntegerFitHelp, LowerName,
-    MismatchOrigin, NegatedHelp, Plain, Unwrap, suggestion,
+    BadRange, Definition, DiagnosticKind, Expected, GuardHelp, LowerName, MismatchOrigin,
+    NegatedHelp, Plain, Unwrap, suggestion,
 };
 use crate::lexer::{self, TokenKind};
 use crate::source::{Span, removal_end};
@@ -1564,24 +1564,13 @@ impl Checker<'_> {
             }));
         }
         if !int.contains(value) {
-            let digits = self.source.text(text);
-            let is_prefixed =
-                digits.starts_with("0x") || digits.starts_with("0b") || digits.starts_with("0o");
-            let extra_help = if int == crate::number::IntType::I64 && value > int.max() {
-                Some(IntegerFitHelp::U64Holds)
-            } else if int.is_signed()
-                && int.bytes() < 8
-                && negative.is_none()
-                && is_prefixed
-                && value > int.max()
-                && value < (1_i128 << (int.bytes() * 8))
-            {
-                Some(IntegerFitHelp::PatternValue(
-                    value - (1_i128 << (int.bytes() * 8)),
-                ))
-            } else {
-                None
-            };
+            let extra_help = Self::integer_fit_help(
+                self.source.text(text),
+                int,
+                value,
+                negative.is_some(),
+                true,
+            );
             return Err(self.error(DiagnosticKind::IntegerDoesNotFit {
                 text: self.literal_text(text, negative),
                 ty: int.name(),

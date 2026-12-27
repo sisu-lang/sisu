@@ -19,7 +19,7 @@ use super::generic::OpenEntry;
 use super::reports::Reported;
 use super::{Checked, Checker, Poisoned};
 use crate::conformance::ensure_stack;
-use crate::diagnostic::{DiagnosticKind, IntegerFitHelp, Literal, NegatedHelp};
+use crate::diagnostic::{DiagnosticKind, Literal, NegatedHelp};
 use crate::number::{FloatType, IntType, NumberType};
 use crate::source::Span;
 use crate::symbol::Symbol;
@@ -5974,7 +5974,7 @@ impl Checker<'_> {
             | ExprKind::StructField { .. }
             | ExprKind::ToAny(_)
             | ExprKind::DynCall { .. }
-            | ExprKind::Convert(_)
+            | ExprKind::Convert { .. }
             | ExprKind::Print { .. }
             | ExprKind::Panic(_)
             | ExprKind::ReadLine
@@ -6414,8 +6414,13 @@ impl Checker<'_> {
                     use_at,
                 });
             } else if !int.contains(value) {
-                let extra_help =
-                    (int == IntType::I64 && value > int.max()).then_some(IntegerFitHelp::U64Holds);
+                let extra_help = Self::integer_fit_help(
+                    self.source.text(literal),
+                    int,
+                    value,
+                    negative.is_some(),
+                    false,
+                );
                 self.error(DiagnosticKind::IntegerDoesNotFit {
                     text: self.literal_text(literal, negative),
                     ty: int.name(),

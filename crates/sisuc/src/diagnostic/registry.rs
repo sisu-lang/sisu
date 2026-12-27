@@ -90,7 +90,7 @@ codes! {
     MainSignature = "E0029",
     UnknownType = "E0030",
     BodyHasNoValue = "E0031",
-    Mismatch | PatternMismatch | StringGetNeedsRange | ArrayGetTakesIndex | JoinMismatch | UsesDisagree | TypeContainsItself = "E0032",
+    Mismatch | PatternMismatch | ConvertMismatch | StringGetNeedsRange | ArrayGetTakesIndex | JoinMismatch | UsesDisagree | TypeContainsItself = "E0032",
     BindingNotFound = "E0033",
     DefinedTwice | InheritedRequirement = "E0034",
     ForNeedsArray = "E0035",
@@ -113,7 +113,7 @@ codes! {
     FunctionNotFound | NotAFunction = "E0052",
     ArgumentCount = "E0053",
     AlreadyConverted = "E0054",
-    LabeledArgument = "E0055",
+    LabeledArgument | ConversionLabel = "E0055",
     MissingField = "E0056",
     MethodNotField = "E0057",
     FieldNotMethod = "E0058",
@@ -1069,12 +1069,23 @@ pub(crate) enum DiagnosticKind {
         labeled: bool,
         head: Vec<Span>,
     },
+    /// A non-number (or unsupported `char`) argument passed to a number conversion.
+    ConvertMismatch {
+        to: String,
+        got: String,
+        takes_char: bool,
+        at: Span,
+        /// Plain help showing `<to>(i64(<expr>))` for a `char` argument, with no autofix.
+        char_through_i64: Option<String>,
+    },
     /// A label at `at` on an argument of a call that is not a constructor. A call of a variant
     /// that declares no labels is reported once, at its first label: `variant` holds them all.
     LabeledArgument {
         at: Span,
         variant: Option<VariantLabels>,
     },
+    /// A label at `at` on a conversion call (`T(label: x)`).
+    ConversionLabel { at: Span, kind: ConversionLabelKind },
     /// A constructor at `at` without the field `field`; `fields` are its class's, in order.
     MissingField {
         field: String,
@@ -2562,6 +2573,19 @@ pub(crate) enum IntegerFitHelp {
     U64Holds,
     /// A prefixed literal in a pattern whose low bits fit a narrow signed type.
     PatternValue(i128),
+    /// A prefixed literal in an expression whose low bits fit a narrow signed type.
+    Wrapping,
+}
+
+/// Which label mistake a conversion call made (E0055).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ConversionLabelKind {
+    /// `wrapping:` on a conversion where the target or source is not an integer type.
+    WrappingNonInt,
+    /// Another label on a conversion between integer types.
+    IntOther { to: String, label: String },
+    /// A non-`wrapping:` label on any other conversion.
+    NonIntOther,
 }
 
 /// Help text attached to E0042 (`NegatedU8`).
@@ -5871,6 +5895,12 @@ impl From<DiagnosticKind> for Diagnostic {
                     Some(IntegerFitHelp::PatternValue(signed_val)) => {
                         let _ = write!(help, "; `{text}` as an `{ty}` is `{signed_val}`");
                     }
+                    Some(IntegerFitHelp::Wrapping) => {
+                        let _ = write!(
+                            help,
+                            "; `{ty}(wrapping: {text})` gives the `{ty}` with these bits"
+                        );
+                    }
                     None => {}
                 }
                 d.with_help(help)
@@ -6192,11 +6222,50 @@ impl From<DiagnosticKind> for Diagnostic {
                     edits,
                 })
             }
+            DiagnosticKind::ConvertMismatch {
+                to,
+                got,
+                takes_char,
+                at,
+                char_through_i64,
+            } => {
+                let accepted = if takes_char {
+                    "a number or a `char`"
+                } else {
+                    "a number"
+                };
+                let d = Diagnostic::coded(
+                    code,
+                    at,
+                    format!("a conversion to `{to}` takes {accepted}, found `{got}`"),
+                );
+                match char_through_i64 {
+                    Some(expr) => {
+                        d.with_help(format!("convert it through `i64`: `{to}(i64({expr}))`"))
+                    }
+                    None => d,
+                }
+            }
             DiagnosticKind::LabeledArgument { at, variant: None } => {
                 Diagnostic::coded(code, at, "this call takes no labels on its arguments").with_help(
-                    "remove the labels: only a constructor, or a variant that declares labels, takes labeled arguments",
+                    "remove the labels: only a constructor, a variant that declares labels, or a conversion between integer types, which takes `wrapping:`, takes labeled arguments",
                 )
             }
+            DiagnosticKind::ConversionLabel { at, kind } => match kind {
+                ConversionLabelKind::WrappingNonInt => Diagnostic::coded(
+                    code,
+                    at,
+                    "only a conversion between integer types takes `wrapping:`",
+                ),
+                ConversionLabelKind::IntOther { to, label } => {
+                    Diagnostic::coded(code, at, format!("`{to}(...)` takes no label `{label}:`"))
+                        .with_help("a conversion between integer types takes `wrapping:`")
+                }
+                ConversionLabelKind::NonIntOther => {
+                    Diagnostic::coded(code, at, "this call takes no labels on its arguments")
+                        .with_help("a conversion takes no labels")
+                }
+            },
             DiagnosticKind::LabeledArgument {
                 at,
                 variant: Some(VariantLabels { path, labels }),
@@ -6855,12 +6924,10 @@ impl From<DiagnosticKind> for Diagnostic {
                 }],
             }),
             DiagnosticKind::ConversionInConstant { to, at, fix } => {
-                let d = Diagnostic::coded(code, at, "a constant cannot use a conversion that can fail")
-                    .with_label(format!(
-                        "`{to}(...)` gives {} `{to}?`",
-                        if to == "i64" { "an" } else { "a" }
-                    ))
-                    .with_help("write the literal with its type: `const B: u8 = 200`");
+                let article = if to.starts_with('i') { "an" } else { "a" };
+                let d =
+                    Diagnostic::coded(code, at, "a constant cannot use a conversion that can fail")
+                        .with_label(format!("`{to}(...)` gives {article} `{to}?`"));
                 match fix {
                     Some(TypedLiteral {
                         call,

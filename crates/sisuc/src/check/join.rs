@@ -3171,7 +3171,7 @@ impl Checker<'_> {
             | ExprKind::StructField { .. }
             | ExprKind::ToAny(_)
             | ExprKind::DynCall { .. }
-            | ExprKind::Convert(_)
+            | ExprKind::Convert { .. }
             | ExprKind::Print { .. }
             | ExprKind::Panic(_)
             | ExprKind::ReadLine
@@ -3503,7 +3503,7 @@ fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
         | ExprKind::StructField { .. }
         | ExprKind::ToAny(_)
         | ExprKind::DynCall { .. }
-        | ExprKind::Convert(_)
+        | ExprKind::Convert { .. }
         | ExprKind::Print { .. }
         | ExprKind::Panic(_)
         | ExprKind::ReadLine

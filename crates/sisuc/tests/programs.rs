@@ -4330,7 +4330,7 @@ mod arithmetic {
         fn render(&self) -> String {
             match self {
                 Expr::Lit(Value::I64(n)) if *n < 0 => format!("(-{})", n.unsigned_abs()),
-                Expr::Lit(Value::U8(n)) => format!("(u8({n}) ?? 0)"),
+                Expr::Lit(Value::U8(n)) => format!("u8({n})"),
                 Expr::Lit(v) => v.to_string(),
                 Expr::Neg(e) => format!("(-{})", e.render()),
                 Expr::Arith(op, l, r) | Expr::Compare(op, l, r) | Expr::Logic(op, l, r) => {

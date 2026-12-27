@@ -324,20 +324,14 @@ impl<'ctx> Codegen<'ctx, '_> {
                     from_int.min() >= to_int.min() && from_int.max() <= to_int.max(),
                     "infallible conversion from `{from}` to `{to}` should be exact"
                 );
-                let int_value = value.into_int_value();
-                let to_llvm = self.int_llvm_type(to_int);
-                if from_int.bytes() == to_int.bytes() {
-                    return int_value.into();
-                }
-                return if from_int.is_signed() {
-                    self.builder
-                        .build_int_s_extend(int_value, to_llvm, "widened")
-                } else {
-                    self.builder
-                        .build_int_z_extend(int_value, to_llvm, "widened")
-                }
-                .expect(POSITIONED)
-                .into();
+                let converted = self.resize_int(
+                    from_int,
+                    to_int,
+                    value.into_int_value(),
+                    "widened",
+                    "widened",
+                );
+                return converted.into();
             }
             (TypeKind::Int(IntType::I64), TypeKind::Optional(inner)) if inner == Type::CHAR => {
                 (self.scalar(value.into_int_value()), self.context.i32_type())
@@ -416,7 +410,6 @@ impl<'ctx> Codegen<'ctx, '_> {
         int_value: IntValue<'ctx>,
     ) -> BasicValueEnum<'ctx> {
         let from_llvm = int_value.get_type();
-        let to_llvm = self.int_llvm_type(to_int);
         let mut fits: Option<IntValue<'ctx>> = None;
         if from_int.min() < to_int.min() {
             let min_i64 =
@@ -443,22 +436,55 @@ impl<'ctx> Codegen<'ctx, '_> {
             });
         }
         let fits = fits.expect("fallible int-to-int conversion should check a bound");
-        let converted = match from_int.bytes().cmp(&to_int.bytes()) {
-            std::cmp::Ordering::Greater => self
-                .builder
-                .build_int_truncate(int_value, to_llvm, "narrowed")
-                .expect(POSITIONED),
-            std::cmp::Ordering::Less if from_int.is_signed() => self
-                .builder
-                .build_int_s_extend(int_value, to_llvm, "widened")
-                .expect(POSITIONED),
+        let converted = self.resize_int(from_int, to_int, int_value, "widened", "narrowed");
+        self.optional(optional_ty, fits, converted.into())
+    }
+
+    /// Reinterprets `value` as `to` by truncating, extending, or keeping the low bits.
+    pub(super) fn wrap_convert(
+        &self,
+        from: Type,
+        to: Type,
+        value: BasicValueEnum<'ctx>,
+    ) -> BasicValueEnum<'ctx> {
+        let (Some(from_int), Some(to_int)) = (from.int_type(), to.int_type()) else {
+            unreachable!("the checker should allow `wrapping:` only between integer types");
+        };
+        self.resize_int(
+            from_int,
+            to_int,
+            value.into_int_value(),
+            "wrapped",
+            "wrapped",
+        )
+        .into()
+    }
+
+    /// Truncates, sign-extends, zero-extends, or passes through `int_value` to `to_int`.
+    fn resize_int(
+        &self,
+        from_int: IntType,
+        to_int: IntType,
+        int_value: IntValue<'ctx>,
+        extend_name: &str,
+        trunc_name: &str,
+    ) -> IntValue<'ctx> {
+        let to_llvm = self.int_llvm_type(to_int);
+        match to_int.bytes().cmp(&from_int.bytes()) {
             std::cmp::Ordering::Less => self
                 .builder
-                .build_int_z_extend(int_value, to_llvm, "widened")
+                .build_int_truncate(int_value, to_llvm, trunc_name)
+                .expect(POSITIONED),
+            std::cmp::Ordering::Greater if from_int.is_signed() => self
+                .builder
+                .build_int_s_extend(int_value, to_llvm, extend_name)
+                .expect(POSITIONED),
+            std::cmp::Ordering::Greater => self
+                .builder
+                .build_int_z_extend(int_value, to_llvm, extend_name)
                 .expect(POSITIONED),
             std::cmp::Ordering::Equal => int_value,
-        };
-        self.optional(optional_ty, fits, converted.into())
+        }
     }
 
     /// Whether `x` is a whole number in `target`'s range, and that number, with no branch.

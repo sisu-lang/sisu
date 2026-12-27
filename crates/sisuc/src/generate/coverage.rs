@@ -3699,8 +3699,11 @@ impl Walk {
             }
             // Only `mono` makes it; `built` marks it.
             tir::ExprKind::DynCall { args, .. } => self.tir_exprs(args),
-            tir::ExprKind::Convert(operand) => {
+            tir::ExprKind::Convert { operand, wrapping } => {
                 self.mark("tir::ExprKind::Convert");
+                if *wrapping {
+                    self.mark("tir::ExprKind::Convert wrapping");
+                }
                 // A conversion that can fail gives an optional.
                 let to = if let TypeKind::Optional(to) = e.ty.kind() {
                     to
@@ -10460,7 +10463,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::StructField { base: x, .. }
             | tir::ExprKind::Wrap(x)
             | tir::ExprKind::ToAny(x)
-            | tir::ExprKind::Convert(x)
+            | tir::ExprKind::Convert { operand: x, .. }
             | tir::ExprKind::Print { operand: x, .. }
             | tir::ExprKind::Dbg { operand: x, .. }
             | tir::ExprKind::Panic(x)
@@ -10598,8 +10601,12 @@ impl<'f> Lets<'f> {
                 (!int || *op == tir::UnaryOp::Not || self.value(e).is_some())
                     && self.pure(operand, reads)
             }
-            tir::ExprKind::Binary { lhs, rhs, .. } => {
-                (!int || self.value(e).is_some()) && self.pure(lhs, reads) && self.pure(rhs, reads)
+            tir::ExprKind::Binary { op, lhs, rhs } => {
+                (!int
+                    || (*op == tir::BinaryOp::Add && matches!(lhs.kind, tir::ExprKind::Int(0)))
+                    || self.value(e).is_some())
+                    && self.pure(lhs, reads)
+                    && self.pure(rhs, reads)
             }
             tir::ExprKind::Math { op, operands } => {
                 !(int && *op == tir::MathOp::Abs) && all(operands)
@@ -10615,7 +10622,7 @@ impl<'f> Lets<'f> {
             | tir::ExprKind::Compare { operands: args, .. } => all(args),
             tir::ExprKind::Wrap(x)
             | tir::ExprKind::ToAny(x)
-            | tir::ExprKind::Convert(x)
+            | tir::ExprKind::Convert { operand: x, .. }
             | tir::ExprKind::Len(x)
             | tir::ExprKind::Chars(x)
             | tir::ExprKind::Bytes(x)

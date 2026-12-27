@@ -1,0 +1,7 @@
+// GIVEN a label on a float conversion
+// WHEN `sisu check` runs on it
+// THEN it reports E0055 with no wrapping help
+fn main() {
+    let x = f64(bits: 5)
+    print(x)
+}

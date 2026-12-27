@@ -173,6 +173,15 @@ impl ConstantSite {
         if call != self.value || self.declared.is_some_and(|ty| ty != to) {
             return None;
         }
+        let mut has_infer = false;
+        arg.visit_nodes(&mut |node| {
+            if let tir::Node::Expr(expr) = node {
+                has_infer |= expr.ty.holds_infer();
+            }
+        });
+        if has_infer {
+            return None;
+        }
         let n = match evaluate(arg, &mut FxHashMap::default()).ok()? {
             Constant::Float(x, _) => whole(x)?,
             value => value.int(),
@@ -546,14 +555,20 @@ fn evaluate(
         }
         // A conversion that can fail is an error in a constant, so only infallible conversions
         // get here. `f64(n)` rounds to the nearest `f64`, as `sitofp`.
-        tir::ExprKind::Convert(operand) if e.ty.is_float() => match e.ty.float_type() {
+        tir::ExprKind::Convert { operand, wrapping } if *wrapping => {
+            let int_ty =
+                e.ty.int_type()
+                    .expect("a wrapping conversion target should be an integer");
+            Constant::Int(wrap_int(evaluate(operand, locals)?.int(), int_ty), int_ty)
+        }
+        tir::ExprKind::Convert { operand, .. } if e.ty.is_float() => match e.ty.float_type() {
             Some(FloatType::F64) => {
                 Constant::Float(rounded(evaluate(operand, locals)?.int()), FloatType::F64)
             }
             Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
             None => unreachable!("is_float should return a FloatType"),
         },
-        tir::ExprKind::Convert(operand) => {
+        tir::ExprKind::Convert { operand, .. } => {
             let int_ty =
                 e.ty.int_type()
                     .expect("a constant conversion target should be an integer or float");
@@ -575,6 +590,37 @@ fn float_binary(op: BinaryOp, l: f64, r: f64) -> f64 {
         BinaryOp::AddUnchecked => unreachable!("the checker should step only `i64` counters"),
         BinaryOp::And | BinaryOp::Or => {
             unreachable!("`&&` and `||` should take the `bool` arms of `evaluate`")
+        }
+    }
+}
+
+/// Keeps the low bits of `value` for `to`, sign-extending when `to` is signed.
+fn wrap_int(value: i128, to: IntType) -> i128 {
+    let bits = to.bytes() * 8;
+    let mask = (1_u128 << bits) - 1;
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "two's-complement bits are masked to the target width"
+    )]
+    let low = (value as u128) & mask;
+    if to.is_signed() {
+        let sign = 1_u128 << (bits - 1);
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "sign-extending into i128 fits the target signed width"
+        )]
+        if low & sign != 0 {
+            (low | !mask) as i128
+        } else {
+            low as i128
+        }
+    } else {
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "target unsigned width is at most 64 bits, fitting in i128"
+        )]
+        {
+            low as i128
         }
     }
 }

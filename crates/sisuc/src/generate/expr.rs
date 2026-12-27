@@ -1074,6 +1074,9 @@ impl Gen<'_> {
             Ty::I64
         };
         self.w.text(&format!("{payload}("));
+        if **payload == Ty::U8 {
+            self.w.text("0 + ");
+        }
         let operand = self.expr(&source, 0);
         self.w.text(")");
         Info::of(&[operand], 0, true)
@@ -1668,7 +1671,7 @@ impl Gen<'_> {
         };
         let write_typed = |g: &mut Self| {
             if *ty == Ty::U8 {
-                g.w.text(&format!("(u8({n}) ?? {n})"));
+                g.w.text(&format!("u8({n})"));
             } else {
                 g.w.text(&n.to_string());
             }
@@ -1703,7 +1706,7 @@ impl Gen<'_> {
             let n = self.int(10, 28);
             // With no expected type, a `u8` must be one by its own type (`Gen::expr`).
             if synth && *ty == Ty::U8 {
-                self.w.text(&format!("(u8({n}) ?? {n})"));
+                self.w.text(&format!("u8({n})"));
                 Info::leaf(0)
             } else {
                 self.w.text(&n.to_string());
@@ -1771,7 +1774,8 @@ impl Gen<'_> {
     fn convert(&mut self, ty: &Ty) -> Info {
         let operand = match ty {
             Ty::F64 => {
-                self.w.text("f64(");
+                // Keep the argument non-literal so SE-0213 does not reject inexact `i64` literals.
+                self.w.text("f64(0 + ");
                 self.expr(&Ty::I64, 0)
             }
             _ if self.pick(2) == 0 => {
@@ -1792,6 +1796,9 @@ impl Gen<'_> {
     fn fallible(&mut self, ty: &Ty) -> Info {
         let source = if *ty == Ty::I64 { Ty::F64 } else { Ty::I64 };
         self.w.text(&format!("({ty}("));
+        if *ty == Ty::U8 {
+            self.w.text("0 + ");
+        }
         let operand = self.expr(&source, 0);
         self.w.text(") ?? ");
         let default = self.conditionally(|g| g.expr(ty, 0));
@@ -3434,11 +3441,9 @@ mod tests {
     }
 
     #[test]
-    fn a_u8_left_literal_is_bare_where_its_type_is_expected() {
-        // Byte by byte: a literal on the left, 15, `/`, and on the right 1. With no expected
-        // type, `(u8(n) ?? n)` is a `u8` by its own type; with one, a bare literal is, and its
-        // value is known.
-        for (synth, text) in [(false, "(15 / 1)"), (true, "((u8(15) ?? 15) / 1)")] {
+    fn u8_left_literal_should_be_bare_where_expected() {
+        // With no expected type, `u8(n)` is a `u8` by its own type; with one, a bare literal is.
+        for (synth, text) in [(false, "(15 / 1)"), (true, "(u8(15) / 1)")] {
             let mut g = Gen::new(&[1, 5, 3, 0]);
             let info = g.rule(Rule::Arithmetic, &Ty::U8, MAX_SIZE, synth);
             assert_eq!(g.w.out.program, text);

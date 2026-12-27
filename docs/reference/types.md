@@ -535,7 +535,8 @@ A conversion that can fail returns an optional. It never panics. To round an `f6
 fn main() {
     print(i64(2.7) ?? -1)          // -1
     print(i64(2.7.round()) ?? -1)  // 3
-    print(u8(300) ?? 0)            // 0
+    let n = 300
+    print(u8(n) ?? 0)              // 0
     print(char(228) ?? '?')        // ä
     print(string(['o', 'k']))      // ok
 }
@@ -544,7 +545,9 @@ fn main() {
 **What a conversion takes**
 
 - A conversion takes only the types in its row of the table. A `u8` converts to an `f64` or a `char` through an `i64`, such as `f64(i64(b))`.
-- The argument of `f64`, `i64`, `u8` or `char` has no expected type. So an integer literal in it is an `i64`: `f64(3)` is `3.0`, and `u8(300)` is `None`.
+- A plain number conversion with a direct literal argument gives that literal the target type and returns the plain type: `u8(200)` is `u8`, `i8(-128)` is `i8`, and `i64(5)` is `i64`. Parentheses around the whole literal are allowed (`i8((-128))`), but `i8(-(128))` and `f64(-(2.5))` are not literal arguments.
+- A wrapping conversion `T(wrapping: x)` between two integer types keeps the low bits of `x`, never fails, and expects no type on its argument.
+- The argument of `char(x)` expects no type, so a literal argument is an `i64`.
 - The argument of `string` expects a `[char]`, so `string([])` is the empty string.
 
 **Other rules**

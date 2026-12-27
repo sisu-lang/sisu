@@ -1,14 +1,13 @@
 error[E0100]: a constant cannot use a conversion that can fail
- --> E0100.sisu:1:15
+ --> E0100.sisu:1:16
   |
-1 | const LIMIT = u8(200)
-  |               ^^^^^^^ `u8(...)` gives a `u8?`
+1 | const C: i32 = i32(5 + 0)
+  |                ^^^^^^^^^^ `i32(...)` gives an `i32?`
   |
-  = help: write the literal with its type: `const B: u8 = 200`
 help: write the literal with its type
   |
-1 - const LIMIT = u8(200)
-1 + const LIMIT: u8 = 200
+1 - const C: i32 = i32(5 + 0)
+1 + const C: i32 = 5
   |
 
 sisu: 1 error

@@ -1,5 +1,8 @@
-const B = u8(300)
+// GIVEN a float literal passed to `i64(...)` in a constant
+// WHEN `sisu check` runs on it
+// THEN it reports E0100 because a float literal stays `f64`
+const C: i64 = i64(2.5)
 
 fn main() {
-    print(B)
+    print(C)
 }

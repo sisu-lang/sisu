@@ -335,7 +335,7 @@ fn a_body_that_fails_should_leave_the_arguments_unused() {
 fn a_body_should_write_a_scalar_that_is_of_its_own_type() {
     let mut g = Gen::new(&[3, 0, 5]);
     let text = g.scalar(&plain(Ty::U8)).unwrap().text;
-    assert!(text.starts_with("(u8(") && text.contains(") ?? "), "{text}");
+    assert!(text.starts_with("u8(") && text.ends_with(')'), "{text}");
     assert!(g.scalar(&plain(Ty::class(0, 1))).is_none());
     assert!(g.scalar(&param(0)).is_none());
 }
@@ -1019,7 +1019,7 @@ fn a_scalar_should_be_written_as_its_literal() {
         g.scalar(&plain(ty)).unwrap().text
     };
     assert_eq!(text(Ty::I64, 0), "3");
-    assert_eq!(text(Ty::U8, 0), "(u8(0) ?? 0)");
+    assert_eq!(text(Ty::U8, 0), "u8(0)");
     assert_eq!(text(Ty::Bool, 0), "false");
     assert_eq!(text(Ty::Bool, 1), "true");
     assert_eq!(text(Ty::Char, 0), "'a'");

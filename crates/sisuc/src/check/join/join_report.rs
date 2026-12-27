@@ -569,7 +569,7 @@ impl Checker<'_> {
             operand: at,
         });
         let conversion = matches!(got.kind(), TypeKind::Optional(p) if p == want)
-            && matches!(e.kind, ExprKind::Convert(_));
+            && matches!(e.kind, ExprKind::Convert { .. });
         self.directed(at, (want, got), origin, fix, conversion)
     }
 

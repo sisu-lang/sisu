@@ -1299,9 +1299,13 @@ impl<'ctx> Codegen<'ctx, '_> {
             Rvalue::FromChars(op) => self.string_from_chars(self.operand(op).0),
             Rvalue::Len(op) => self.value_len(self.operand(op).0).into(),
             Rvalue::LenWords(op) => self.len_words(self.operand(op).0).into(),
-            Rvalue::Convert(op) => {
-                let (value, from) = self.operand(op);
-                self.convert(from, ty(), value)
+            Rvalue::Convert { operand, wrapping } => {
+                let (value, from) = self.operand(operand);
+                if *wrapping {
+                    self.wrap_convert(from, ty(), value)
+                } else {
+                    self.convert(from, ty(), value)
+                }
             }
             Rvalue::Math { op, operands } => {
                 let values: Vec<_> = operands.iter().map(|o| self.operand(o).0).collect();

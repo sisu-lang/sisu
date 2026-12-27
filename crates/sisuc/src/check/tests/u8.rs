@@ -135,13 +135,10 @@ fn a_conversion_as_its_payload_should_get_help_and_no_fix() {
     }
 }
 
-/// A literal argument is no special case: the conversion is still an optional.
+/// Under SE-0213, a direct literal argument gives the plain target type.
 #[test]
-fn literal_argument_is_optional() {
-    codes(
-        "fn main() {\n    let b = u8(65)\n    let c: u8 = b\n}",
-        &[(Code::Mismatch, (3, 17))],
-    );
+fn literal_argument_should_give_plain_type() {
+    clean("fn main() {\n    let b = u8(65)\n    let c: u8 = b\n    print(c)\n}");
 }
 
 /// `u8(...)` and `char(...)` give an optional, so they are offered only where one fits.
@@ -384,18 +381,17 @@ fn a_mismatch_of_an_else_if_should_have_no_fix() {
 }
 
 #[test]
-fn already_that_type() {
-    let src = "fn f(x: i64, b: u8) {\n    print(i64(x))\n    print(u8(b))\n    print(i64(5))\n}\nfn main() {}";
+fn same_type_conversion_should_report_e0054() {
+    let src = "fn f(x: i64, b: u8) {\n    print(i64(x))\n    print(u8(b))\n}\nfn main() {}";
     codes(
         src,
         &[
             (Code::AlreadyConverted, (2, 15)),
             (Code::AlreadyConverted, (3, 14)),
-            (Code::AlreadyConverted, (4, 15)),
         ],
     );
     // Each gains the safe fix that removes the conversion.
-    for (conversion, fixed) in [("i64(x)", "x"), ("u8(b)", "b"), ("i64(5)", "5")] {
+    for (conversion, fixed) in [("i64(x)", "x"), ("u8(b)", "b")] {
         let src = format!("fn f(x: i64, b: u8) {{\n    print({conversion})\n}}\nfn main() {{}}");
         let d = &diags(&src)[0];
         let edits: Vec<_> = d.fixes().iter().flat_map(Fix::edits).collect();
@@ -403,6 +399,7 @@ fn already_that_type() {
         assert!(apply(&src, &edits).contains(&format!("print({fixed})")));
         fix_removes_its_code(&src, d);
     }
+    clean("fn main() { print(i64(5)) }\n");
 }
 
 #[test]

@@ -861,7 +861,7 @@ impl Gen<'_> {
             Ty::I64 => self.int_literal().0,
             Ty::U8 => {
                 let n = self.int(0, 255);
-                format!("(u8({n}) ?? {n})")
+                format!("u8({n})")
             }
             Ty::F64 => self.float_literal(),
             Ty::Bool => if self.pick(2) == 0 { "false" } else { "true" }.to_string(),
