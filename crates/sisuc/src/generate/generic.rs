@@ -280,13 +280,13 @@ impl Gen<'_> {
         }
     }
 
-    /// Writes top-level helper declarations into `self.open_helpers` at column 0.
+    /// Writes top-level helper declarations into `self.ctx.open_helpers` at column 0.
     pub(crate) fn with_open_helpers(&mut self, write: impl FnOnce(&mut Self)) {
         let indent = self.w.take_indent(0);
         let func = self.scope.func.take();
-        let saved = self.w.swap(std::mem::take(&mut self.open_helpers));
+        let saved = self.w.swap(std::mem::take(&mut self.ctx.open_helpers));
         write(self);
-        self.open_helpers = self.w.swap(saved);
+        self.ctx.open_helpers = self.w.swap(saved);
         self.scope.func = func;
         self.w.take_indent(indent);
     }
@@ -1177,7 +1177,7 @@ impl Gen<'_> {
             } else {
                 0
             };
-            self.synth = infer;
+            self.ctx.synth = infer;
             parts.push(self.expr(&arg, room));
         }
         self.w.text(")");
@@ -1274,7 +1274,7 @@ impl Gen<'_> {
                 } else {
                     0
                 };
-                self.synth = true;
+                self.ctx.synth = true;
                 parts.push(self.expr(&arg, room));
             }
         }
@@ -1375,7 +1375,7 @@ impl Gen<'_> {
                 let GTy::Plain(plain_ty) = &field.ty else {
                     unreachable!("other fields of open field target should be plain");
                 };
-                self.synth = true;
+                self.ctx.synth = true;
                 self.expr(plain_ty, super::MAX_SIZE);
             }
         }
@@ -1384,7 +1384,7 @@ impl Gen<'_> {
         self.cost.statement();
         let field_name = &fields[target_idx].name;
         self.w.text(&format!("{local}.{field_name} = "));
-        self.synth = true;
+        self.ctx.synth = true;
         if let Ty::Optional(payload) = &lowered_field {
             self.w.text("Some(");
             self.expr(payload, super::MAX_SIZE);
@@ -1459,7 +1459,7 @@ impl Gen<'_> {
             let GTy::Plain(ty) = field else {
                 unreachable!("plain variant fields should be plain");
             };
-            self.synth = true;
+            self.ctx.synth = true;
             self.expr(ty, super::MAX_SIZE);
         }
         self.w.text(")");

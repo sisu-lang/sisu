@@ -39,3 +39,6 @@ Two rules follow from IEEE 754 and are worth stating.
   less nor greater than anything. `f64` gets no `Hash`.
 - A NaN can travel a long way before it shows up as a wrong answer. Printing
   it as `nan` is what makes it visible.
+
+Note (2026-12-26, ADR 0056): These IEEE 754 rules extend to `f32`. `f32`
+conforms to `Eq` and `Ord` with IEEE semantics and gets no `Hash`.

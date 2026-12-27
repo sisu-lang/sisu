@@ -27,6 +27,7 @@ use crate::diagnostic::{
     Suggestion, TypeReceiver, alias, suggestion,
 };
 use crate::lang::{self, Dispatch};
+use crate::number::{FloatType, IntType};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
@@ -52,6 +53,9 @@ enum Idiom {
     /// With the type arguments of the receiver's class or enum.
     Method(tir::FuncId, TypeArgs),
 }
+
+/// Failed `mut self` receiver check, boxed to keep `Result::Err` under clippy's size limit.
+pub(super) type FailedReceiver = Box<(Checked, Option<Reported>)>;
 
 impl Checker<'_> {
     /// `callee(args)`, which `site` writes with its type arguments.
@@ -150,7 +154,7 @@ impl Checker<'_> {
             return self.construct_class(span, owner, site, args, Some(through));
         }
         match through.ty.kind() {
-            TypeKind::I64 | TypeKind::U8 | TypeKind::F64 | TypeKind::Char | TypeKind::String => {
+            TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char | TypeKind::String => {
                 let converted = self.convert(span, site.name.span, through.ty, args);
                 // The parameters of the alias bind to nothing: reported once the call checks.
                 if converted.is_ok() && !through.params.is_empty() {
@@ -290,7 +294,12 @@ impl Checker<'_> {
         let functions = (self.names.function_names())
             .map(Symbol::as_str)
             .chain(PRELUDE.iter().copied())
-            .chain(["i64", "u8", "f64", "char", "string"])
+            .chain(
+                crate::number::NumberType::ACTIVE
+                    .iter()
+                    .map(|n| n.name())
+                    .chain(["char", "string"]),
+            )
             .filter(|function| !(at_start && self.is_open_label(function)))
             .map(|function| (function, Definition::Function));
         match alias(name).filter(|p| !(at_start && self.is_open_label(p))) {
@@ -373,7 +382,7 @@ impl Checker<'_> {
             | TypeKind::Struct(..)
             | TypeKind::Enum(..)
             | TypeKind::Array(_)
-            | TypeKind::I64 => {}
+            | TypeKind::Int(_) => {}
             _ => return None,
         }
         match self.own_method(ty, name) {
@@ -619,7 +628,7 @@ impl Checker<'_> {
     /// The parameter count of the built-in method `name` of `ty`, if `ty` has one: a method of
     /// the prelude's `extend` of an array type or `i64`, or one the compiler writes.
     pub(super) fn built_in_arity(&self, ty: Type, name: &str) -> Option<usize> {
-        if matches!(ty.kind(), TypeKind::Array(_) | TypeKind::I64)
+        if matches!(ty.kind(), TypeKind::Array(_) | TypeKind::Int(_))
             && let Some(Declared::Known(func)) = self.own_method(ty, Symbol::intern(name))
         {
             return Some(self.signatures[func.0].params.len());
@@ -631,7 +640,7 @@ impl Checker<'_> {
             TypeKind::String => (string::METHODS.iter())
                 .find(|(method, _)| *method == name)
                 .map(|&(_, params)| params),
-            TypeKind::F64 => number::method(ty, name).map(|(_, params)| params),
+            TypeKind::Float(_) => number::method(ty, name).map(|(_, params)| params),
             _ => None,
         }
     }
@@ -658,7 +667,7 @@ impl Checker<'_> {
         {
             return variant(self, id);
         }
-        self.built_in_of(name) == Some(Type::F64)
+        self.built_in_of(name).is_some_and(Type::is_float)
             && number::constant_named(member.name.as_str()).is_some()
     }
 
@@ -743,8 +752,8 @@ impl Checker<'_> {
                                 ty.kind(),
                                 TypeKind::Array(_)
                                     | TypeKind::String
-                                    | TypeKind::I64
-                                    | TypeKind::F64
+                                    | TypeKind::Int(IntType::I64)
+                                    | TypeKind::Float(FloatType::F64)
                             )
                         });
                     // A built-in's method takes no type arguments, so two that could be values
@@ -970,7 +979,7 @@ impl Checker<'_> {
                     self.refuse_builtin(receiver_expr, Type::STRING, method, args);
                     return self.string_method(span, dot, (receiver, receiver_expr), method, args);
                 }
-                Some(ty @ (Type::I64 | Type::F64)) => {
+                Some(ty) if ty.is_number() => {
                     self.refuse_builtin(receiver_expr, ty, method, args);
                     let result = self.number_method(span, receiver, ty, method, args);
                     self.finish_defaulted(defaulted, result.is_ok(), span);
@@ -1089,7 +1098,8 @@ impl Checker<'_> {
     ) -> Checked {
         match self.mut_self_receiver(dot, receiver, site.name, Some(func)) {
             Ok((temp, parts)) => self.invoke(span, func, Some(temp), site, args, parts),
-            Err((receiver, reported)) => {
+            Err(err) => {
+                let (receiver, reported) = *err;
                 let checked =
                     self.invoke(span, func, Some(receiver), site, args, MutParts::default());
                 match reported {
@@ -1115,7 +1125,7 @@ impl Checker<'_> {
         (receiver, receiver_expr, parked): (Checked, &ast::Expr, Option<CheckedPlace>),
         method: &ast::Ident,
         func: Option<tir::FuncId>,
-    ) -> Result<(Checked, MutParts), (Checked, Option<Reported>)> {
+    ) -> Result<(Checked, MutParts), FailedReceiver> {
         let errors = self.diagnostics.errors();
         // A receiver that failed has its own report, which the `?.` led to: E0062 would repeat
         // it. The payload of a `.` on an optional fails only when the optional did.
@@ -1163,7 +1173,7 @@ impl Checker<'_> {
         }
         let read = match receiver {
             Ok(read) if reported.is_none() => read,
-            receiver => return Err((receiver, reported)),
+            receiver => return Err(Box::new((receiver, reported))),
         };
         let ty = read.ty;
         let path = try_unread(read, receiver_expr)
@@ -1965,9 +1975,8 @@ fn misplaced(
 fn generated_display_only(ty: Type) -> bool {
     matches!(
         ty.kind(),
-        TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+        TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String

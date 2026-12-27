@@ -388,11 +388,11 @@ fn mismatch_unsafe_fix_wraps_the_constant() {
 /// call is typed as its payload. The safe fix writes the literal, when the call is the whole
 /// value and the argument converts to a value the literal can show without an escape.
 #[test]
-fn conversion_in_constant() {
+fn conversion_in_constant_should_report_and_offer_safe_literal_fixes() {
     // The source, the codes it reports, and the program the fix gives, if there is one.
     type Case<'a> = (&'a str, &'a [(Code, (usize, usize))], Option<&'a str>);
     let error = |col| (Code::ConversionInConstant, (1, col));
-    let rows: [Case<'_>; 19] = [
+    let rows: [Case<'_>; 20] = [
         ("const B = u8(200)", &[error(11)], Some("const B: u8 = 200")),
         (
             "const C = char(65)",
@@ -419,6 +419,11 @@ fn conversion_in_constant() {
             None,
         ),
         ("const B = u8(-1)", &[error(11)], None),
+        (
+            "const B = u8(-(-9223372036854775808 % -1))",
+            &[error(11)],
+            None,
+        ),
         ("const C = char(0xD800)", &[error(11)], None),
         ("const C = char(0x110000)", &[error(11)], None),
         // A declared type other than the target, or a call that is not the whole value.

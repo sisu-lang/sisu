@@ -20,6 +20,7 @@ use super::reports::Reported;
 use super::{Checked, Checker, Poisoned};
 use crate::conformance::ensure_stack;
 use crate::diagnostic::{DiagnosticKind, Literal};
+use crate::number::{FloatType, IntType, NumberType};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, ExprKind, Type, TypeArgs, TypeKind};
@@ -114,9 +115,8 @@ pub(super) fn nominal(ty: Type) -> Option<(Nominal, TypeArgs)> {
         TypeKind::Enum(id, args) => Some((Nominal::Enum(id), args)),
         TypeKind::Class(id, args) => Some((Nominal::Class(id), args)),
         TypeKind::Any(id, args) => Some((Nominal::Any(id), args)),
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String
@@ -180,9 +180,8 @@ impl LiveAnyDag {
             return count > 0;
         }
         let live = match ty.kind() {
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -358,9 +357,8 @@ impl GenericPatTrie {
                     node = node.nominal.entry((head, args.get().len())).or_default();
                 }
                 TypeKind::Assoc(..)
-                | TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                | TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -417,9 +415,8 @@ impl GenericPatTrie {
                         pending.truncate(saved);
                     }
                 }
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -529,9 +526,8 @@ fn subst_sparse_in(
                 .collect();
             intern_nominal(head, TypeArgs::intern(&mapped))
         }
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String
@@ -589,9 +585,8 @@ pub(super) fn strip_optionals(
             intern_nominal(head, TypeArgs::intern(&args))
         }
         TypeKind::Infer(_) => infer_as.unwrap_or(ty),
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String
@@ -635,9 +630,8 @@ pub(super) fn open_infer_mask(ty: Type, hole: Type, memo: &mut FxHashMap<Type, T
             intern_nominal(head, TypeArgs::intern(&args))
         }
         TypeKind::Infer(_) => hole,
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String
@@ -665,9 +659,8 @@ pub(super) fn leaf_part(
         TypeKind::Param(name, MARK_INDEX) if name == hole => Some(ty),
         TypeKind::Array(ours) => match ty.kind() {
             TypeKind::Array(theirs) => leaf_part(table, ours, hole, theirs, depth - 1),
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -687,9 +680,8 @@ pub(super) fn leaf_part(
             TypeKind::Array(theirs) => match ours.kind() {
                 TypeKind::Param(name, MARK_INDEX) if name == hole => Some(ty),
                 TypeKind::Array(elem) => leaf_part(table, elem, hole, theirs, depth - 1),
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -704,9 +696,8 @@ pub(super) fn leaf_part(
                 | TypeKind::Assoc(..)
                 | TypeKind::Infer(_) => None,
             },
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -720,9 +711,8 @@ pub(super) fn leaf_part(
             | TypeKind::Assoc(..)
             | TypeKind::Infer(_) => None,
         },
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String
@@ -756,9 +746,8 @@ fn leaf_fits_exact(place: Type, ty: Type) -> bool {
         TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => nominal(place)
             .zip(nominal(ty))
             .is_some_and(|((p, _), (t, _))| p == t),
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String
@@ -787,9 +776,8 @@ pub(super) fn leaf_fits(place: Type, ty: Type, depth: usize) -> bool {
             TypeKind::Array(theirs) => match ours.kind() {
                 TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..) => true,
                 TypeKind::Array(elem) => leaf_fits(elem, theirs, depth - 1),
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -801,9 +789,8 @@ pub(super) fn leaf_fits(place: Type, ty: Type, depth: usize) -> bool {
                 | TypeKind::Enum(..)
                 | TypeKind::Infer(_) => false,
             },
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -820,9 +807,8 @@ pub(super) fn leaf_fits(place: Type, ty: Type, depth: usize) -> bool {
         TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => nominal(place)
             .zip(nominal(ty))
             .is_some_and(|((p, _), (t, _))| p == t),
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String
@@ -864,9 +850,8 @@ fn hole_places_capped(place: Type, hole: Symbol, memo: &mut FxHashMap<Type, u8>)
             }
             total
         }
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String
@@ -931,9 +916,8 @@ pub(super) fn can_fill_clash(
                 false
             }
         }
-        TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String
@@ -952,6 +936,9 @@ pub(crate) fn test_infer_type(id: u32) -> Type {
     Type::intern(TypeKind::Infer(InferId(id)))
 }
 
+/// Number of slots in `Memo::maps`: five fixed `Open` variants plus one per `NumberType`.
+const OPEN_SLOTS: usize = 5 + NumberType::COUNT;
+
 /// What `rebuild` makes of an open variable.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Open {
@@ -965,10 +952,22 @@ enum Open {
     Key,
     /// `i64` for a closed `Int` (`Kind::Integer`); the root for any other variable.
     Pick,
-    /// `u8` for an `Int` or `Integer`; the root for an `Any`.
-    DefaultU8,
-    /// `f64` for an `Int`, `i64` for a closed `Integer`; the root for an `Any`.
-    DefaultF64,
+    /// `alt` for an `Int`; `alt` if integer or `i64` if float for a closed `Integer`; the root for
+    /// an `Any`.
+    DefaultAs(NumberType),
+}
+
+impl Open {
+    const fn slot(self) -> usize {
+        match self {
+            Open::Keep => 0,
+            Open::Default => 1,
+            Open::DefaultNonLocal => 2,
+            Open::Key => 3,
+            Open::Pick => 4,
+            Open::DefaultAs(alt) => 5 + alt.index(),
+        }
+    }
 }
 
 /// The value and sign of an integer literal in an `Int` variable, which E0040, E0042 and E0104
@@ -1335,7 +1334,7 @@ pub(super) struct Table {
 /// which a rollback puts back.
 #[derive(Default)]
 struct Memo {
-    maps: [FxHashMap<Type, Entry>; 7],
+    maps: [FxHashMap<Type, Entry>; OPEN_SLOTS],
     log: Vec<(usize, Type, Option<Entry>)>,
 }
 
@@ -1532,9 +1531,8 @@ impl Table {
                     stack.push(base);
                     stack.extend(args.get());
                 }
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -1616,9 +1614,8 @@ impl Table {
                 let (arg_flags, arg_reads) = self.open_flags_args(args, memo);
                 (base_flags | arg_flags, Reads::or(base_reads, arg_reads))
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -1709,9 +1706,8 @@ impl Table {
                     stack.push(base);
                     stack.extend(args.get());
                 }
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -1786,9 +1782,8 @@ impl Table {
                 }
                 None
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -1864,9 +1859,8 @@ impl Table {
                     self.collect_open_assocs_in(arg, seen, seen_watches, pending);
                 }
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -1909,9 +1903,8 @@ impl Table {
                     .collect();
                 intern_nominal(head, TypeArgs::intern(&opened))
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -2029,9 +2022,8 @@ impl Table {
                     .collect();
                 intern_nominal(head, TypeArgs::intern(&mapped))
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -2130,9 +2122,8 @@ impl Table {
                     self.walk_assoc_roots(arg, in_assoc, seen, inside, outside);
                 }
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -3279,9 +3270,8 @@ impl Table {
                 };
                 (out, false, any_open_assoc)
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -3454,9 +3444,8 @@ impl Table {
                         && (p_args.get().iter().zip(g_args.get()))
                             .all(|(&p, &g)| self.match_defaulting_type(p, g, state))
                 }
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -3484,7 +3473,8 @@ impl Table {
             return true;
         }
         ensure_stack(|| match (a.kind(), b.kind()) {
-            (TypeKind::Infer(id), TypeKind::I64) | (TypeKind::I64, TypeKind::Infer(id))
+            (TypeKind::Infer(id), TypeKind::Int(IntType::I64))
+            | (TypeKind::Int(IntType::I64), TypeKind::Infer(id))
                 if self.is_open_int(id.0) =>
             {
                 state.used.push(self.find(id.0));
@@ -3523,9 +3513,8 @@ impl Table {
                         .all(|(&x, &y)| self.types_match_defaulting(x, y, state))
             }
             (
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -3761,9 +3750,8 @@ impl Table {
                         stack.push(base);
                         stack.extend(args.get());
                     }
-                    TypeKind::I64
-                    | TypeKind::U8
-                    | TypeKind::F64
+                    TypeKind::Int(_)
+                    | TypeKind::Float(_)
                     | TypeKind::Bool
                     | TypeKind::Char
                     | TypeKind::String
@@ -3872,9 +3860,8 @@ impl Table {
             TypeKind::Array(_) => "[...]",
             TypeKind::Optional(_) => "...?",
             TypeKind::Infer(_)
-            | TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            | TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -3895,9 +3882,8 @@ impl Table {
             TypeKind::Array(_) => Some(Literal::EmptyArray),
             TypeKind::Optional(_) => Some(Literal::None),
             TypeKind::Infer(_)
-            | TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            | TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -3928,14 +3914,10 @@ impl Table {
         !roots.is_empty() && (roots.iter()).all(|&root| self.sets.root(root).poisoned)
     }
 
-    /// `default_open`, reading each open `Int` (and `Integer` for `u8`) as `alt` without mutating
-    /// the table.
-    pub(super) fn default_open_as(&self, ty: Type, alt: Type) -> Type {
-        match alt {
-            Type::U8 => self.rebuild(ty, Open::DefaultU8),
-            Type::F64 => self.rebuild(ty, Open::DefaultF64),
-            _ => self.default_open(ty),
-        }
+    /// `default_open`, reading each open `Int` (and `Integer` when `alt` is an integer) as `alt`
+    /// without mutating the table.
+    pub(super) fn default_open_as(&self, ty: Type, alt: NumberType) -> Type {
+        self.rebuild(ty, Open::DefaultAs(alt))
     }
 
     fn poison_root(&mut self, root: u32) {
@@ -4031,9 +4013,8 @@ impl Table {
                     stack.push(base);
                     stack.extend(args.get());
                 }
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -4061,7 +4042,7 @@ impl Table {
         }
         #[cfg(test)]
         VISITS.set(VISITS.get() + 1);
-        if let Some(&entry) = memo.maps[open as usize].get(&ty)
+        if let Some(&entry) = memo.maps[open.slot()].get(&ty)
             && self.sets.newest(entry.reads.lo, entry.reads.hi) <= entry.made
         {
             return (entry.done, Some(entry.reads));
@@ -4076,9 +4057,11 @@ impl Table {
                     Some(bound) => self.rebuild_in(bound, open, memo),
                     None => match (open, known.kind) {
                         (Open::Default, Kind::Int | Kind::Integer)
-                        | (Open::Pick | Open::DefaultF64, Kind::Integer) => (Type::I64, None),
-                        (Open::DefaultU8, Kind::Int | Kind::Integer) => (Type::U8, None),
-                        (Open::DefaultF64, Kind::Int) => (Type::F64, None),
+                        | (Open::Pick | Open::DefaultAs(NumberType::Float(_)), Kind::Integer) => {
+                            (Type::I64, None)
+                        }
+                        (Open::DefaultAs(NumberType::Int(int)), Kind::Integer) => (int.ty(), None),
+                        (Open::DefaultAs(alt), Kind::Int) => (alt.ty(), None),
                         (Open::DefaultNonLocal, Kind::Int | Kind::Integer) if !known.of_local => {
                             (Type::I64, None)
                         }
@@ -4128,9 +4111,8 @@ impl Table {
                     Reads::or(base_reads, reads),
                 )
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -4140,9 +4122,9 @@ impl Table {
         });
         if let Some(reads) = reads {
             let made = self.sets.changes();
-            let was = memo.maps[open as usize].insert(ty, Entry { done, reads, made });
+            let was = memo.maps[open.slot()].insert(ty, Entry { done, reads, made });
             if self.open.get() > 0 {
-                memo.log.push((open as usize, ty, was));
+                memo.log.push((open.slot(), ty, was));
             }
         }
         (done, reads)
@@ -4844,10 +4826,10 @@ impl Table {
             return false;
         }
         match known.kind {
-            Kind::Int if !matches!(ty.kind(), TypeKind::I64 | TypeKind::U8 | TypeKind::F64) => {
+            Kind::Int if !ty.is_number() => {
                 return false;
             }
-            Kind::Integer if !matches!(ty.kind(), TypeKind::I64 | TypeKind::U8) => {
+            Kind::Integer if !ty.is_int() => {
                 return false;
             }
             Kind::Any if self.occurs(root, ty) => return false,
@@ -5136,9 +5118,8 @@ impl Table {
                 self.substitute_args(args, replace, with, memo),
                 k,
             )),
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -5250,9 +5231,8 @@ impl Table {
                     stack.push(base);
                     stack.extend(args.get());
                 }
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -5327,9 +5307,8 @@ impl Table {
                     _ => None,
                 },
                 TypeKind::Infer(_)
-                | TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                | TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -5446,9 +5425,8 @@ impl Table {
                 _ => None,
             },
             TypeKind::Infer(_)
-            | TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            | TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -5535,9 +5513,8 @@ fn for_each_open_child(ty: Type, mut visit: impl FnMut(Type)) {
             }
         }
         TypeKind::Infer(_)
-        | TypeKind::I64
-        | TypeKind::U8
-        | TypeKind::F64
+        | TypeKind::Int(_)
+        | TypeKind::Float(_)
         | TypeKind::Bool
         | TypeKind::Char
         | TypeKind::String
@@ -6120,9 +6097,8 @@ impl Checker<'_> {
                     .collect();
                 intern_nominal(p_head, TypeArgs::intern(&mapped))
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -6268,9 +6244,8 @@ impl Checker<'_> {
                     .collect();
                 intern_nominal(p_head, TypeArgs::intern(&mapped))
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -6361,9 +6336,8 @@ impl Checker<'_> {
                         place
                     }
                 }
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -6384,7 +6358,7 @@ impl Checker<'_> {
         let (check, ty, use_at) = match waiting {
             Waiting::Literal { check, ty, use_at } => (check, ty, use_at),
             Waiting::Negation { at, ty, use_at } => {
-                if ty == Type::U8 {
+                if ty.int_type().is_some_and(|int| !int.is_signed()) {
                     self.error(DiagnosticKind::NegatedU8 {
                         at,
                         convert: None,
@@ -6404,37 +6378,46 @@ impl Checker<'_> {
             value,
             negated,
         } = check;
-        if ty == Type::U8 {
-            if let Some(at) = negated {
+        if let Some(int) = ty.int_type() {
+            if let Some(at) = negated
+                && !int.is_signed()
+            {
                 self.error(DiagnosticKind::NegatedU8 {
                     at,
                     convert: None,
                     use_at,
                 });
-            } else if value > u64::from(u8::MAX) {
-                self.error(DiagnosticKind::IntegerDoesNotFit {
-                    text: self.source.text(literal).to_string(),
-                    at: span,
-                    use_at,
-                });
+            } else {
+                let signed_value = if negated.is_some() {
+                    -i128::from(value)
+                } else {
+                    i128::from(value)
+                };
+                if !int.contains(signed_value) {
+                    self.error(DiagnosticKind::IntegerDoesNotFit {
+                        text: self.source.text(literal).to_string(),
+                        at: span,
+                        use_at,
+                    });
+                }
             }
-        } else if ty == Type::F64 {
-            // The literal is exact when it survives the trip through `f64`, as `integer` checks.
+        } else if let Some(float) = ty.float_type()
+            && !float.holds_value_exactly(i128::from(value))
+        {
             #[expect(
                 clippy::cast_precision_loss,
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "the round trip is the check that the `f64` is exact"
+                reason = "the nearest float value is what the diagnostic prints"
             )]
-            let (x, exact) = (value as f64, (value as f64) as u128 == u128::from(value));
+            let nearest = match float {
+                FloatType::F32 => format!("{:?}", value as f32),
+                FloatType::F64 => format!("{:?}", value as f64),
+            };
             // E0104 and its fix stand at the operand of a `-`, so `nearest` has no sign.
-            if !exact {
-                self.error(DiagnosticKind::NotExactlyF64 {
-                    text: self.source.text(literal).to_string(),
-                    nearest: format!("{x:?}"),
-                    at: span,
-                });
-            }
+            self.error(DiagnosticKind::NotExactlyF64 {
+                text: self.source.text(literal).to_string(),
+                nearest,
+                at: span,
+            });
         }
     }
 
@@ -12522,7 +12505,93 @@ mod tests {
         );
         let param = Type::intern(TypeKind::Param(Symbol::intern("T"), 0));
         assert_eq!(table.substitute_root(param, v_root, Type::STRING), param);
-        assert_eq!(table.default_open_as(Type::I64, Type::I64), Type::I64);
+        assert_eq!(
+            table.default_open_as(Type::I64, NumberType::Int(IntType::I64)),
+            Type::I64
+        );
+    }
+
+    #[test]
+    fn default_open_as_should_respect_rule_j_and_isolate_memo_slots() {
+        // GIVEN an open Int variable, a closed Integer variable, and all ten NumberTypes
+        let mut table = Table::default();
+        let v_int = table.fresh(Kind::Int, at(1));
+        let v_closed = table.fresh(Kind::Integer, at(2));
+        let v_local = table.fresh(Kind::Int, at(3));
+        table.mark_local(v_local);
+        let all_ints = [
+            IntType::I8,
+            IntType::I16,
+            IntType::I32,
+            IntType::I64,
+            IntType::U8,
+            IntType::U16,
+            IntType::U32,
+            IntType::U64,
+        ];
+        let all_floats = [FloatType::F32, FloatType::F64];
+
+        // WHEN every NumberType and fixed Open slot is queried twice across both variables
+        // THEN each slot returns its own type without cross-slot memo pollution
+        for _ in 0..2 {
+            assert_eq!(table.resolve(v_int), v_int, "Open::Keep");
+            assert_eq!(table.default_open(v_int), Type::I64, "Open::Default");
+            assert_eq!(
+                table.default_non_local(v_int),
+                Type::I64,
+                "Open::DefaultNonLocal"
+            );
+            assert_eq!(
+                table.default_open(v_local),
+                Type::I64,
+                "Open::Default on local"
+            );
+            assert_eq!(
+                table.default_non_local(v_local),
+                v_local,
+                "Open::DefaultNonLocal on local"
+            );
+            assert_eq!(
+                table.key(v_int),
+                Type::intern(TypeKind::Infer(InferId(u32::MAX))),
+                "Open::Key on Int"
+            );
+            assert_eq!(
+                table.key(v_closed),
+                Type::intern(TypeKind::Infer(InferId(u32::MAX - 2))),
+                "Open::Key on Integer"
+            );
+            assert_eq!(table.pick_type(v_int), v_int, "Open::Pick on Int");
+            assert_eq!(
+                table.pick_type(v_closed),
+                Type::I64,
+                "Open::Pick on Integer"
+            );
+            for int in all_ints {
+                assert_eq!(
+                    table.default_open_as(v_int, NumberType::Int(int)),
+                    int.ty(),
+                    "v_int as {int:?}"
+                );
+                assert_eq!(
+                    table.default_open_as(v_closed, NumberType::Int(int)),
+                    int.ty(),
+                    "v_closed as {int:?}"
+                );
+            }
+            for float in all_floats {
+                assert_eq!(
+                    table.default_open_as(v_int, NumberType::Float(float)),
+                    float.ty(),
+                    "v_int as {float:?}"
+                );
+                assert_eq!(
+                    table.default_open_as(v_closed, NumberType::Float(float)),
+                    Type::I64,
+                    "v_closed as {float:?} must stay i64 under Rule J"
+                );
+            }
+        }
     }
 
     #[test]

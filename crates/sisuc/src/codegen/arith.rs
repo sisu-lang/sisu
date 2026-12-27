@@ -7,14 +7,15 @@ use inkwell::{FloatPredicate, IntPredicate};
 
 use super::{Codegen, POSITIONED};
 use crate::diagnostic::Panic;
+use crate::number::{FloatType, IntType, NumberType};
 use crate::source::Span;
 use crate::tir::{BinaryOp, CompareOp, Type, TypeKind};
 
 impl<'ctx> Codegen<'ctx, '_> {
-    /// `lhs op rhs` on two evaluated operands of type `ty`: an `i64` or `u8` op that panics at
-    /// `span` on overflow or a zero divisor, or an `f64` op to IEEE 754, with no such check
-    /// and no fast-math flag. `&&` and `||` here are the eager `and` and `or` of two computed
-    /// `bool`s: lowering branches for the source's short-circuit.
+    /// Emits `lhs op rhs` for two evaluated operands of type `ty`.
+    /// Integer ops panic at `span` on overflow or a zero divisor.
+    /// Float ops follow IEEE 754 with no fast-math flag.
+    /// `&&` and `||` are eager on two `bool` values.
     pub(super) fn binary(
         &self,
         op: BinaryOp,
@@ -23,13 +24,41 @@ impl<'ctx> Codegen<'ctx, '_> {
         rhs: BasicValueEnum<'ctx>,
         span: Span,
     ) -> BasicValueEnum<'ctx> {
-        if ty == Type::F64 {
-            return self
-                .float_binary(op, lhs.into_float_value(), rhs.into_float_value())
-                .into();
+        match op {
+            BinaryOp::And => {
+                return self
+                    .builder
+                    .build_and(lhs.into_int_value(), rhs.into_int_value(), "and")
+                    .expect(POSITIONED)
+                    .into();
+            }
+            BinaryOp::Or => {
+                return self
+                    .builder
+                    .build_or(lhs.into_int_value(), rhs.into_int_value(), "or")
+                    .expect(POSITIONED)
+                    .into();
+            }
+            BinaryOp::Add
+            | BinaryOp::AddUnchecked
+            | BinaryOp::Sub
+            | BinaryOp::Mul
+            | BinaryOp::Div
+            | BinaryOp::Rem => {}
         }
+        let int = match ty
+            .number_type()
+            .expect("the checker should emit binary arithmetic only on numbers")
+        {
+            NumberType::Float(_) => {
+                return self
+                    .float_binary(op, lhs.into_float_value(), rhs.into_float_value())
+                    .into();
+            }
+            NumberType::Int(int) => int,
+        };
         let (l, r) = (lhs.into_int_value(), rhs.into_int_value());
-        let signed = ty != Type::U8;
+        let signed = int.is_signed();
         let intrinsic = |name| {
             format!(
                 "llvm.{}{name}.with.overflow",
@@ -45,8 +74,9 @@ impl<'ctx> Codegen<'ctx, '_> {
             BinaryOp::Sub => self.checked(&intrinsic("sub"), l, r, span),
             BinaryOp::Mul => self.checked(&intrinsic("mul"), l, r, span),
             BinaryOp::Div | BinaryOp::Rem => self.division(op == BinaryOp::Rem, signed, l, r, span),
-            BinaryOp::And => self.builder.build_and(l, r, "and").expect(POSITIONED),
-            BinaryOp::Or => self.builder.build_or(l, r, "or").expect(POSITIONED),
+            BinaryOp::And | BinaryOp::Or => {
+                unreachable!("`&&` and `||` should be handled above")
+            }
         }
         .into()
     }
@@ -155,7 +185,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// `lhs / rhs` or `lhs % rhs`: panics on a zero divisor, then, when `signed`, on
-    /// `i64::MIN / -1`, whose quotient does not fit (`sdiv` and `srem` are undefined for both).
+    /// `MIN / -1`, whose quotient does not fit (`sdiv` and `srem` are undefined for both).
     /// An unsigned division has no other failure.
     fn division(
         &self,
@@ -165,7 +195,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         rhs: IntValue<'ctx>,
         span: Span,
     ) -> IntValue<'ctx> {
-        let i64_type = self.context.i64_type();
+        let int_type = lhs.get_type();
         let zero = self.int_compare(IntPredicate::EQ, rhs, rhs.get_type().const_zero());
         self.panic_if(zero, span, Panic::DivisionByZero.message());
         if !signed {
@@ -176,8 +206,9 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             .expect(POSITIONED);
         }
-        let min = i64_type.const_int(i64::MIN.cast_unsigned(), false);
-        let minus_one = i64_type.const_int((-1_i64).cast_unsigned(), false);
+        let width = int_type.get_bit_width();
+        let min = int_type.const_int(1_u64 << (width - 1), false);
+        let minus_one = int_type.const_int(u64::MAX, false);
         let overflow = self
             .builder
             .build_and(
@@ -214,7 +245,7 @@ impl<'ctx> Codegen<'ctx, '_> {
             let zero = self.context.i64_type().const_zero();
             return self.compare_pair(op, true, order.into(), zero.into());
         }
-        self.compare_pair(op, !matches!(ty, Type::U8 | Type::CHAR), lhs, rhs)
+        self.compare_pair(op, ty.int_type().is_some_and(IntType::is_signed), lhs, rhs)
     }
 
     /// `lhs op rhs` on two integers, `signed` or not, or on two `f64`s, ordered: false beside a
@@ -248,50 +279,92 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.int_compare(predicate, lhs.into_int_value(), rhs.into_int_value())
     }
 
-    /// `i64(u8)`, `i64(char)`, `i64(f64)`, `u8(i64)`, `char(i64)` and `f64(i64)`, the type
-    /// `ty` saying which. A `u8?` or `char?` is built from whether the value fits and the value
-    /// truncated, with no branch: `u8` fits `0..=255`, and `char` a scalar value.
-    /// One unsigned compare also catches the negatives. An `i64?` comes from an `f64`.
-    pub(super) fn convert(&self, ty: Type, value: BasicValueEnum<'ctx>) -> BasicValueEnum<'ctx> {
-        let kind = ty.kind();
-        if kind == TypeKind::Optional(Type::I64) {
-            let (fits, n) = self.float_to_int(value.into_float_value());
-            return self.optional(ty, fits, n.into());
-        }
-        let value = value.into_int_value();
-        let (fits, payload) = match kind {
-            TypeKind::F64 => {
+    /// Converts `value` from `from` to `to` for the six active Part 1 scalar pairs.
+    /// Fallible targets return an optional with no branch; inactive widths panic until Parts 2
+    /// and 3 land.
+    pub(super) fn convert(
+        &self,
+        from: Type,
+        to: Type,
+        value: BasicValueEnum<'ctx>,
+    ) -> BasicValueEnum<'ctx> {
+        let (fits, payload) = match (from.kind(), to.kind()) {
+            (TypeKind::Float(FloatType::F64), TypeKind::Optional(inner)) if inner == Type::I64 => {
+                let (fits, n) = self.float_to_int(value.into_float_value());
+                return self.optional(to, fits, n.into());
+            }
+            (TypeKind::Int(IntType::I64), TypeKind::Float(FloatType::F64)) => {
                 return self
                     .builder
-                    .build_signed_int_to_float(value, self.context.f64_type(), "float")
-                    .expect(POSITIONED)
-                    .into();
-            }
-            TypeKind::I64 => {
-                return self
-                    .builder
-                    .build_int_z_extend(value, self.context.i64_type(), "widened")
-                    .expect(POSITIONED)
-                    .into();
-            }
-            TypeKind::Optional(payload) => match payload {
-                Type::CHAR => (self.scalar(value), self.context.i32_type()),
-                Type::U8 => {
-                    let max = value.get_type().const_int(u64::from(u8::MAX), false);
-                    (
-                        self.int_compare(IntPredicate::ULE, value, max),
-                        self.context.i8_type(),
+                    .build_signed_int_to_float(
+                        value.into_int_value(),
+                        self.context.f64_type(),
+                        "float",
                     )
-                }
-                ty => unreachable!("the checker should give no conversion to `{ty}?`"),
-            },
-            _ => unreachable!("the checker should give no conversion to `{ty}`"),
+                    .expect(POSITIONED)
+                    .into();
+            }
+            (TypeKind::Int(IntType::U8) | TypeKind::Char, TypeKind::Int(IntType::I64)) => {
+                return self
+                    .builder
+                    .build_int_z_extend(value.into_int_value(), self.context.i64_type(), "widened")
+                    .expect(POSITIONED)
+                    .into();
+            }
+            (TypeKind::Int(IntType::I64), TypeKind::Optional(inner)) if inner == Type::CHAR => {
+                (self.scalar(value.into_int_value()), self.context.i32_type())
+            }
+            (TypeKind::Int(IntType::I64), TypeKind::Optional(inner)) if inner == Type::U8 => {
+                let int_value = value.into_int_value();
+                let max = int_value.get_type().const_int(u64::from(u8::MAX), false);
+                (
+                    self.int_compare(IntPredicate::ULE, int_value, max),
+                    self.context.i8_type(),
+                )
+            }
+            (
+                TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char,
+                TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char | TypeKind::Optional(_),
+            ) => unreachable!("inactive width conversions land in part 2 and part 3"),
+            (TypeKind::Infer(_), _)
+            | (TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char, TypeKind::Infer(_)) => {
+                unreachable!("the checker's write_back should leave no inference variable")
+            }
+            (
+                TypeKind::Bool
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Class(..)
+                | TypeKind::Struct(..)
+                | TypeKind::Array(_)
+                | TypeKind::Enum(..)
+                | TypeKind::Optional(_)
+                | TypeKind::Any(..)
+                | TypeKind::Param(..)
+                | TypeKind::Assoc(..),
+                _,
+            )
+            | (
+                TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char,
+                TypeKind::Bool
+                | TypeKind::String
+                | TypeKind::Unit
+                | TypeKind::Never
+                | TypeKind::Class(..)
+                | TypeKind::Struct(..)
+                | TypeKind::Array(_)
+                | TypeKind::Enum(..)
+                | TypeKind::Any(..)
+                | TypeKind::Param(..)
+                | TypeKind::Assoc(..),
+            ) => unreachable!("the checker should give no conversion from `{from}` to `{to}`"),
         };
         let narrowed = self
             .builder
-            .build_int_truncate(value, payload, "narrowed")
+            .build_int_truncate(value.into_int_value(), payload, "narrowed")
             .expect(POSITIONED);
-        self.optional(ty, fits, narrowed.into())
+        self.optional(to, fits, narrowed.into())
     }
 
     /// Whether `x` is a whole number in `i64`'s range, and that number, with no branch.

@@ -527,7 +527,7 @@ impl Checker<'_> {
             Holder::Class(c) => self.classes[c.0].methods.get(&name),
             Holder::Struct(s) => self.structs[s.0].methods.get(&name),
             Holder::Enum(e) => self.enums[e.0].methods.get(&name),
-            Holder::Array | Holder::I64 => None,
+            Holder::Array | Holder::Number(_) => None,
         };
         if let Some(&body) = body {
             return Some(body);
@@ -925,7 +925,7 @@ impl Checker<'_> {
     /// if any. The method of a class or an enum is `find_method`'s. A method whose block bounds
     /// fail for `ty` is none.
     pub(super) fn prelude_method(&mut self, ty: Type, name: Symbol) -> Option<tir::FuncId> {
-        if !matches!(ty.kind(), TypeKind::Array(_) | TypeKind::I64) {
+        if !matches!(ty.kind(), TypeKind::Array(_) | TypeKind::Int(_)) {
             return None;
         }
         // A block of the prelude has no syntax error, so no method of it is broken.

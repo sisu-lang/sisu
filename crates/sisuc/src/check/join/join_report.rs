@@ -13,12 +13,13 @@ use super::{
     part_at, target, tir, value_positions,
 };
 use crate::check::any::{any_target, can_convert};
+use crate::check::beyond_one_layer;
 use crate::check::expectation::{Origin, own_name};
 use crate::check::expr::{callee, takes_unit};
-use crate::check::{beyond_one_layer, number_conversion};
 use crate::diagnostic::{
     Conversion, DiagnosticKind, Expected, JoinFix, JoinFormName, MismatchFix, NoValueCause,
 };
+use crate::number::{FloatType, suggested_conversion, widening_conversion};
 use crate::tir::InterfaceId;
 
 /// What the leaves of a value are, as far as `unit` goes.
@@ -58,19 +59,22 @@ fn place(span: Span) -> (usize, usize) {
 /// The conversion that widens `got` to `want` with no loss: a `u8` or a `char` to an `i64` or an
 /// `f64`. A conversion that can fail, and an `i64` to an `f64`, are no such conversion.
 fn widening(want: Type, got: Type) -> Option<(&'static str, Option<&'static str>)> {
-    if matches!(want.kind(), TypeKind::Optional(_)) || (want == Type::F64 && got == Type::I64) {
-        return None;
-    }
-    number_conversion(want, got)
+    widening_conversion(want, got)
 }
 
-/// Whether the integer literal `value` fits `ty`, as E0040 judges it.
-fn fits(ty: Type, value: i64) -> bool {
-    match ty {
-        Type::U8 => u8::try_from(value).is_ok(),
-        Type::F64 => value.unsigned_abs() <= 1_u64 << f64::MANTISSA_DIGITS,
-        Type::I64 => true,
-        other => other.holds_infer(),
+/// Whether the integer literal `value` fits `ty`, as E0032 and E0040 judge it.
+fn fits(ty: Type, value: i128) -> bool {
+    if let Some(int) = ty.int_type() {
+        int.contains(value)
+    } else if let Some(float) = ty.float_type() {
+        // Keep the contiguous mantissa bound so Part 1 E0032 labels stay identical.
+        let bits = match float {
+            FloatType::F32 => f32::MANTISSA_DIGITS,
+            FloatType::F64 => f64::MANTISSA_DIGITS,
+        };
+        value.unsigned_abs() <= 1_u128 << bits
+    } else {
+        ty.holds_infer()
     }
 }
 
@@ -556,14 +560,14 @@ impl Checker<'_> {
         {
             return reported;
         }
-        let fix =
-            (convertible.then(|| number_conversion(want, got)).flatten()).map(|(to, through)| {
-                Conversion {
-                    to,
-                    through,
-                    operand: at,
-                }
-            });
+        let fix = (convertible
+            .then(|| suggested_conversion(want, got))
+            .flatten())
+        .map(|(to, through)| Conversion {
+            to,
+            through,
+            operand: at,
+        });
         let conversion = matches!(got.kind(), TypeKind::Optional(p) if p == want)
             && matches!(e.kind, ExprKind::Convert(_));
         self.directed(at, (want, got), origin, fix, conversion)

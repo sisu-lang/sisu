@@ -19,6 +19,7 @@ mod lexer;
 mod link;
 mod mir;
 mod mono;
+mod number;
 mod parser;
 mod payload_limit;
 mod report;

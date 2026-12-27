@@ -107,3 +107,9 @@ type only.
 
 - Milestone 9 adds closures. A closure's body shares the inference table of the
   function around it, so a use inside a closure can settle an outer `let`.
+
+Note (2026-12-26, ADR 0056): Rule J covers all eight integer widths. Closed
+`Kind::Integer` never settles to `f32` or `f64`. Float literals start as open
+`Kind::Float`, stay open across arithmetic, comparisons, and compound
+assignment, and settle to `f32` or `f64`. They default to `f64`. Every use that
+settles an open `Int` to `i64` settles an open `Float` to `f64`.

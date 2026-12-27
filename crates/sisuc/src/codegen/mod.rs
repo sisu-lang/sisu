@@ -57,6 +57,7 @@ use crate::conformance::Written;
 use crate::mir::{
     self, BlockId, Const, Operand, Place, Projection, Rvalue, Side, Statement, Terminator,
 };
+use crate::number;
 use crate::source::{LineIndex, Span};
 use crate::tir::{
     ClassId, EnumId, FuncId, Inline, Inlining, InterfaceId, LocalId, Program, Stream, StructId,
@@ -833,7 +834,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         operand: BasicValueEnum<'ctx>,
         span: Span,
     ) -> BasicValueEnum<'ctx> {
-        if ty == Type::F64 {
+        if ty.is_float() {
             let negated = self
                 .builder
                 .build_float_neg(operand.into_float_value(), "neg");
@@ -842,7 +843,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         let operand = operand.into_int_value();
         match op {
             UnaryOp::Neg => {
-                let zero = self.context.i64_type().const_zero();
+                let zero = operand.get_type().const_zero();
                 self.checked("llvm.ssub.with.overflow", zero, operand, span)
             }
             UnaryOp::Not => self.builder.build_not(operand, "not").expect(POSITIONED),
@@ -1296,7 +1297,10 @@ impl<'ctx> Codegen<'ctx, '_> {
             Rvalue::FromChars(op) => self.string_from_chars(self.operand(op).0),
             Rvalue::Len(op) => self.value_len(self.operand(op).0).into(),
             Rvalue::LenWords(op) => self.len_words(self.operand(op).0).into(),
-            Rvalue::Convert(op) => self.convert(ty(), self.operand(op).0),
+            Rvalue::Convert(op) => {
+                let (value, from) = self.operand(op);
+                self.convert(from, ty(), value)
+            }
             Rvalue::Math { op, operands } => {
                 let values: Vec<_> = operands.iter().map(|o| self.operand(o).0).collect();
                 self.math(*op, &values)
@@ -1409,7 +1413,13 @@ impl<'ctx> Codegen<'ctx, '_> {
                     .into_int_type();
                 (int.const_int(n.cast_unsigned(), false).into(), *ty)
             }
-            Const::Float(x) => (self.context.f64_type().const_float(*x).into(), Type::F64),
+            Const::Float(x, ty) => {
+                let float = self
+                    .llvm_type(*ty)
+                    .expect("lowering should give a float constant a float type, which has an LLVM type")
+                    .into_float_type();
+                (float.const_float(*x).into(), *ty)
+            }
             Const::Bool(b) => (
                 self.context
                     .bool_type()
@@ -1797,41 +1807,63 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     /// `print` or `eprint` of an evaluated operand of type `ty`, which it borrows.
     fn print(&self, stream: Stream, ty: Type, value: BasicValueEnum<'ctx>) {
-        if !matches!(
-            ty.kind(),
-            TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
-                | TypeKind::Bool
-                | TypeKind::Char
-                | TypeKind::String
-        ) {
-            self.print_compound(stream, ty, value);
-            return;
-        }
-        if ty == Type::STRING {
-            self.print_string(stream, value);
-            return;
-        }
         let printers = self.printers[stream.index()];
-        if ty == Type::F64 {
-            self.builder
-                .build_call(printers.f64, &[value.into_float_value().into()], "")
-                .expect(POSITIONED);
-            return;
-        }
-        let mut arg = value.into_int_value();
-        if ty == Type::U8 {
-            arg = self
-                .builder
-                .build_int_z_extend(arg, self.context.i64_type(), "widened")
-                .expect(POSITIONED);
-        }
-        let is_bool = ty == Type::BOOL;
-        let print = match ty {
-            Type::BOOL => printers.bool,
-            Type::CHAR => printers.char,
-            _ => printers.int,
+        let (print, arg, is_bool) = match ty.kind() {
+            TypeKind::String => {
+                self.print_string(stream, value);
+                return;
+            }
+            TypeKind::Float(float) => match float {
+                number::FloatType::F64 => {
+                    self.builder
+                        .build_call(printers.f64, &[value.into_float_value().into()], "")
+                        .expect(POSITIONED);
+                    return;
+                }
+                number::FloatType::F32 => {
+                    unreachable!("inactive width printing lands in part 2 and part 3")
+                }
+            },
+            TypeKind::Int(int) => {
+                let arg = match int {
+                    number::IntType::I64 => value.into_int_value(),
+                    number::IntType::U8 => self
+                        .builder
+                        .build_int_z_extend(
+                            value.into_int_value(),
+                            self.context.i64_type(),
+                            "widened",
+                        )
+                        .expect(POSITIONED),
+                    number::IntType::I8
+                    | number::IntType::I16
+                    | number::IntType::I32
+                    | number::IntType::U16
+                    | number::IntType::U32
+                    | number::IntType::U64 => {
+                        unreachable!("inactive width printing lands in part 2 and part 3")
+                    }
+                };
+                (printers.int, arg, false)
+            }
+            TypeKind::Bool => (printers.bool, value.into_int_value(), true),
+            TypeKind::Char => (printers.char, value.into_int_value(), false),
+            TypeKind::Infer(_) => {
+                unreachable!("the checker's write_back should leave no inference variable")
+            }
+            TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Class(..)
+            | TypeKind::Struct(..)
+            | TypeKind::Array(_)
+            | TypeKind::Enum(..)
+            | TypeKind::Optional(_)
+            | TypeKind::Any(..)
+            | TypeKind::Param(..)
+            | TypeKind::Assoc(..) => {
+                self.print_compound(stream, ty, value);
+                return;
+            }
         };
         let call = self
             .builder
@@ -2203,12 +2235,7 @@ fn tail_return<'f>(
 fn text_part(ty: Type) -> bool {
     matches!(
         ty.kind(),
-        TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
-            | TypeKind::Bool
-            | TypeKind::Char
-            | TypeKind::String
+        TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Bool | TypeKind::Char | TypeKind::String
     )
 }
 
@@ -2316,7 +2343,7 @@ fn mark_sanitize_address(module: &Module<'_>) {
 /// Whether `ty` is a flat scalar whose `==` is exact bitwise equality (no `NaN` or `-0.0`
 /// special cases).
 pub(super) fn is_bitwise_eq_scalar(ty: Type) -> bool {
-    matches!(ty, Type::I64 | Type::U8 | Type::BOOL | Type::CHAR)
+    ty.is_int() || matches!(ty.kind(), TypeKind::Bool | TypeKind::Char)
 }
 
 /// Compiles `module`, which `optimize` ran, to object code for `machine`, in memory.

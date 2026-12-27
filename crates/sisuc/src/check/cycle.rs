@@ -612,9 +612,8 @@ impl Graph {
                 };
                 (Some(base), args.get(), growth)
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String

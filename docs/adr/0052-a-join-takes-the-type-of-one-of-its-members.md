@@ -86,3 +86,8 @@ decision.
 - Milestone 9 adds closures. A closure's body shares the inference table of
   the function around it. So a join inside a closure can settle a type of the
   outer body.
+
+Note (2026-12-26, ADR 0056): Number types add open `Kind::Float`, which settles
+to `f32` or `f64` and defaults to `f64`. Unifying open `Kind::Int` with open
+`Kind::Float` narrows the join to open `Kind::Float`. A closed `Kind::Integer`
+never unifies with `Kind::Float`.

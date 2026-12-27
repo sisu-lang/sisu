@@ -242,7 +242,7 @@ impl Gen<'_> {
         if self.blocks < MAX_BLOCKS {
             rules.push(Rule::If);
             // A block that ends in a panic only ends a run, so one needs a jump that leaves.
-            if self.leaves && self.can_jump() {
+            if self.ctx.leaves && self.can_jump() {
                 rules.extend([Rule::LetElse; 3]);
             }
             if self.cost.depth() < MAX_LOOPS {
@@ -258,7 +258,7 @@ impl Gen<'_> {
             rules.push(Rule::Call);
         }
         // Only in a `mut` function, whose streams are its own.
-        if self.mut_fn && self.pick(4) == 0 && self.mut_call_possible() {
+        if self.ctx.mut_fn && self.pick(4) == 0 && self.mut_call_possible() {
             rules.push(Rule::MutCall);
         }
         if self.fuel >= 1 {
@@ -278,7 +278,7 @@ impl Gen<'_> {
     pub(crate) fn statement(&mut self, write: impl FnOnce(&mut Self)) {
         self.statements += 1;
         let conditional = std::mem::take(&mut self.scope.conditional);
-        let effect = std::mem::take(&mut self.effect);
+        let effect = std::mem::take(&mut self.ctx.effect);
         let start = self.w.begin();
         let before = self
             .scope
@@ -295,7 +295,7 @@ impl Gen<'_> {
             && !added_inline;
         self.w.end(start, dead);
         self.scope.conditional = conditional;
-        self.effect = effect;
+        self.ctx.effect = effect;
     }
 
     /// A `unit` value: half the time a call of a `unit` function, when there is one, and else `{}`.
@@ -400,7 +400,7 @@ impl Gen<'_> {
     /// gives it as `Some(())`. The functions come after `main` and draw only from `nu`, so no
     /// other choice moves.
     pub(crate) fn optional_units(&mut self) {
-        let helpers = std::mem::take(&mut self.open_helpers);
+        let helpers = std::mem::take(&mut self.ctx.open_helpers);
         self.w.paste(&helpers);
         let bodies = [
             "u",
@@ -427,20 +427,20 @@ impl Gen<'_> {
         if form == 3 {
             let ty = self.bare_type();
             self.w.text("(");
-            self.synth = true;
+            self.ctx.synth = true;
             self.expr(&ty, MAX_SIZE);
             self.w.text(").to_string()");
             return;
         }
         let ty = self.bare_type();
         if form == 0 {
-            self.synth = true;
+            self.ctx.synth = true;
             self.expr(&ty, MAX_SIZE);
             return;
         }
-        let one_line = std::mem::replace(&mut self.one_line, true);
+        let one_line = std::mem::replace(&mut self.ctx.one_line, true);
         self.w.text("\"{");
-        self.synth = true;
+        self.ctx.synth = true;
         self.expr(&ty, MAX_SIZE);
         if form == 2 {
             let align = ["", "<", ">", "^"][self.pick(4)];
@@ -448,7 +448,7 @@ impl Gen<'_> {
             self.w.text(&format!(":{align}{width}"));
         }
         self.w.text("}\"");
-        self.one_line = one_line;
+        self.ctx.one_line = one_line;
     }
 
     fn stmt_rule(&mut self, rule: Rule) {
@@ -466,7 +466,7 @@ impl Gen<'_> {
             Rule::Discard => {
                 self.w.text("let _ = ");
                 let ty = self.bare_type();
-                self.synth = true;
+                self.ctx.synth = true;
                 self.expr(&ty, MAX_SIZE);
             }
             Rule::Inexact => {
@@ -607,7 +607,7 @@ impl Gen<'_> {
         };
         let use_kind = self.pick_open_use(&ty);
         // Prevent `Rewrite::Let` from hoisting the settling use above the open declaration.
-        self.effect = true;
+        self.ctx.effect = true;
         match use_kind {
             OpenUse::WriteField => {
                 self.open_field_write_stmt();
@@ -766,7 +766,7 @@ impl Gen<'_> {
                     unreachable!("`OpenUse::WritePush` should only run on arrays")
                 };
                 self.w.text(&format!("{name}.push("));
-                self.synth = true;
+                self.ctx.synth = true;
                 self.expr(element, MAX_SIZE);
                 self.w.text(")");
             }
@@ -785,13 +785,13 @@ impl Gen<'_> {
                     unreachable!("`OpenUse::ReceiverContains` should only run on arrays")
                 };
                 self.w.text(&format!("let _ = {name}.contains("));
-                self.synth = true;
+                self.ctx.synth = true;
                 self.expr(element, MAX_SIZE);
                 self.w.text(")");
                 self.w.line();
                 self.cost.statement();
                 self.w.text(&format!("{name}.push("));
-                self.synth = true;
+                self.ctx.synth = true;
                 self.expr(element, MAX_SIZE);
                 self.w.text(")");
             }
@@ -806,7 +806,7 @@ impl Gen<'_> {
 
     fn open_write_assign(&mut self, ty: &Ty, name: &str) {
         self.w.text(&format!("{name} = "));
-        self.synth = true;
+        self.ctx.synth = true;
         if let Ty::Optional(payload) = ty {
             if !matches!(&**payload, Ty::Optional(_)) && self.pick(2) == 0 {
                 self.expr(payload, MAX_SIZE);
@@ -825,7 +825,7 @@ impl Gen<'_> {
             unreachable!("`OpenUse::WriteElement` should only run on arrays")
         };
         self.w.text(&format!("{name}[0] = "));
-        self.synth = true;
+        self.ctx.synth = true;
         if let Ty::Optional(payload) = &**element {
             if !matches!(&**payload, Ty::Optional(_)) && self.pick(2) == 0 {
                 self.expr(payload, MAX_SIZE);
@@ -905,7 +905,7 @@ impl Gen<'_> {
             return OpenUse::DependentIf;
         }
         let mut uses = vec![OpenUse::Required, OpenUse::If, OpenUse::WriteAssign];
-        if !self.one_line && self.blocks < MAX_BLOCKS {
+        if !self.ctx.one_line && self.blocks < MAX_BLOCKS {
             if self.nesting < 3 {
                 uses.push(OpenUse::Match);
             }
@@ -990,7 +990,7 @@ impl Gen<'_> {
             return self.array_let(name, ty, &element);
         }
         let (base, room, grow) = self.local_sizes(&ty, mutable);
-        self.typed = written;
+        self.ctx.typed = written;
         let init = if written {
             self.declared(&ty, base)
         } else {
@@ -1509,7 +1509,7 @@ impl Gen<'_> {
             }
             // The checker reads the element before the right operand, unless it is an append of
             // an operand that cannot exit, and that read may panic.
-            self.effect = true;
+            self.ctx.effect = true;
         }
         if ty == Ty::String {
             let times = self.cost.times_since(loops);
@@ -1673,7 +1673,7 @@ impl Gen<'_> {
                 g.w.text(&open.name);
                 size = size.max(open.info.size);
             } else {
-                g.synth = true;
+                g.ctx.synth = true;
                 size = size.max(g.expr(&value.ty, value.max).size);
             }
             g.w.text(" }");
@@ -1689,7 +1689,7 @@ impl Gen<'_> {
                 g.w.text(&open.name);
                 size = size.max(open.info.size);
             } else {
-                g.synth = true;
+                g.ctx.synth = true;
                 size = size.max(g.expr(&value.ty, value.max).size);
             }
             g.cost.exit_loop();
@@ -1710,7 +1710,7 @@ impl Gen<'_> {
             max,
             // Below a later branch of an untyped `if`, the checker may give no expected type to a
             // `break` of an optional: `break None` needs one, so the value is self-typed.
-            synth: synth || (self.untyped_branch && matches!(ty, Ty::Optional(_))),
+            synth: synth || (self.ctx.untyped_branch && matches!(ty, Ty::Optional(_))),
         }));
         self.close_block();
         self.w.text(")");
@@ -1787,7 +1787,7 @@ impl Gen<'_> {
         self.conditionally(|g| {
             g.cost.enter_condition(bound);
             // The value has no expected type, and an `if` takes the type of its first branch.
-            g.synth = true;
+            g.ctx.synth = true;
             let value = g.in_header(|g| g.expr(&payload, MAX_SIZE));
             g.cost.exit_loop();
             g.w.text(" } else { None }) ");
@@ -2041,7 +2041,7 @@ impl Gen<'_> {
                 self.w.text("-1");
                 0
             } else {
-                self.synth = value.synth;
+                self.ctx.synth = value.synth;
                 self.expr(&value.ty, value.max).size
             };
             self.jumps = jumps;
@@ -2074,7 +2074,7 @@ impl Gen<'_> {
         self.open_block();
         self.stmts(false);
         self.w.line();
-        self.synth = synth;
+        self.ctx.synth = synth;
         let info = self.expr(ty, max);
         self.close_block();
         self.jumps = jumps;
@@ -2159,7 +2159,7 @@ impl Gen<'_> {
         if kind == "return" {
             self.w.text("return");
             // A known panic site after it would not be reached (decision 3).
-            self.returns |= self.scope.func.is_none();
+            self.ctx.returns |= self.scope.func.is_none();
             let func = self.scope.func.map(|f| &self.scope.funcs[f]);
             if let Some(func) = func.filter(|func| func.ret != Ty::Unit) {
                 let (ty, max) = (func.ret.clone(), func.ret_size);
@@ -2229,14 +2229,14 @@ impl Gen<'_> {
                 let name = self.scope.fresh("v");
                 self.w.text(&format!("let mut {name} = "));
                 let sizes = self.local_sizes(&payload, true);
-                self.synth = true;
+                self.ctx.synth = true;
                 let value = self.expr(&Ty::Optional(Box::new(payload.clone())), sizes.0);
                 local = Some(Self::sized_var(name, payload, true, sizes, loops));
                 value
             } else {
                 let (pattern, name) = self.let_pattern(&payload, false);
                 self.w.text(&format!("let {pattern} = "));
-                self.synth = true;
+                self.ctx.synth = true;
                 let value = self.expr(&Ty::Optional(Box::new(payload.clone())), MAX_SIZE);
                 binds.extend(name.map(|name| (name, payload)));
                 value

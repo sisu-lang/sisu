@@ -12,6 +12,7 @@ use crate::ast;
 use crate::conformance::{bind, overlap};
 use crate::diagnostic::{BlockBound, BlockNeed, BoundLabel, CannotExtendForm, Earlier};
 use crate::lexer::{TokenKind, lex};
+use crate::number::NumberType;
 use crate::source::{Span, removal_end};
 use crate::tir::{self, Type, TypeKind};
 
@@ -117,7 +118,7 @@ impl<'a> Checker<'_> {
                     .entry((holder, method.name.name))
                     .or_default()
                     .push((at, func));
-                if matches!(holder, Holder::Array | Holder::I64) {
+                if matches!(holder, Holder::Array | Holder::Number(_)) {
                     self.builtin_methods.push((holder, method.name.name, at));
                 }
             }
@@ -418,7 +419,7 @@ impl<'a> Checker<'_> {
                 self.cannot_extend_assoc(ty);
                 return None;
             }
-            TypeKind::Array(_) | TypeKind::I64
+            TypeKind::Array(_) | TypeKind::Int(_)
                 if ty.bare.in_prelude()
                     && extend.interface.is_none()
                     && extend.methods.iter().all(|m| m.mut_self.is_none()) =>
@@ -450,7 +451,7 @@ impl<'a> Checker<'_> {
             Holder::Struct(s) => self.structs[s.0].name.name,
             Holder::Enum(e) => self.enums[e.0].name.name,
             Holder::Array => Symbol::intern("[]"),
-            Holder::I64 => Symbol::intern("i64"),
+            Holder::Number(num) => Symbol::intern(num.name()),
         }
     }
 
@@ -542,7 +543,7 @@ impl<'a> Checker<'_> {
     /// The method, field or variant `name` of `holder`'s own declaration, and where its name is.
     fn body_definition(&self, holder: Holder, name: Symbol) -> Option<(Span, Definition)> {
         match holder {
-            Holder::Array | Holder::I64 => None,
+            Holder::Array | Holder::Number(_) => None,
             Holder::Class(_) | Holder::Struct(_) => {
                 let info = match holder {
                     Holder::Struct(s) => &self.structs[s.0],
@@ -585,12 +586,12 @@ pub(super) fn holder_of(ty: Type) -> Option<Holder> {
     }
 }
 
-/// `holder_of`, or the array or `i64` that `ty` is: what holds its methods, which the prelude's
-/// `extend` blocks give.
+/// `holder_of`, or the array or integer type that `ty` is: what holds its methods, which the
+/// prelude's `extend` blocks give.
 pub(super) fn method_holder(ty: Type) -> Option<Holder> {
     match ty.kind() {
         TypeKind::Array(_) => Some(Holder::Array),
-        TypeKind::I64 => Some(Holder::I64),
+        TypeKind::Int(i) => Some(Holder::Number(NumberType::Int(i))),
         _ => holder_of(ty),
     }
 }

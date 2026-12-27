@@ -115,8 +115,9 @@ type Known = [Option<Option<Measured>>];
 /// holds are measured; `None` for a type that is not final. `enums` is the number of enums.
 fn layout_of(ty: Type, known: &Known, enums: usize) -> Option<Layout> {
     match ty.kind() {
-        TypeKind::I64 | TypeKind::F64 => Some(Layout::new(8, 8)),
-        TypeKind::U8 | TypeKind::Bool => Some(Layout::new(1, 1)),
+        TypeKind::Int(int) => Some(Layout::new(int.bytes(), int.bytes())),
+        TypeKind::Float(float) => Some(Layout::new(float.bytes(), float.bytes())),
+        TypeKind::Bool => Some(Layout::new(1, 1)),
         TypeKind::Char => Some(Layout::new(4, 4)),
         TypeKind::Unit | TypeKind::Never => Some(Layout::EMPTY),
         // An object is a pointer to its block.

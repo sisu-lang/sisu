@@ -17,6 +17,7 @@ use inkwell::{AddressSpace, IntPredicate};
 
 use super::enums::tag_bits;
 use super::{Codegen, POSITIONED};
+use crate::number::{FloatType, IntType};
 use crate::source::Span;
 use crate::tir::{Class, ClassId, EnumId, Inline, Program, Type, TypeKind};
 
@@ -294,9 +295,23 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// is the empty struct `{}`, which has no bytes.
     pub(super) fn llvm_type(&self, ty: Type) -> Option<BasicTypeEnum<'ctx>> {
         match ty.kind() {
-            TypeKind::I64 => Some(self.context.i64_type().into()),
-            TypeKind::U8 => Some(self.context.i8_type().into()),
-            TypeKind::F64 => Some(self.context.f64_type().into()),
+            TypeKind::Int(int) => Some(
+                match int {
+                    IntType::I8 | IntType::U8 => self.context.i8_type(),
+                    IntType::I64 | IntType::U64 => self.context.i64_type(),
+                    IntType::I16 | IntType::U16 | IntType::I32 | IntType::U32 => {
+                        unreachable!("16-bit and 32-bit integer widths land in part 2")
+                    }
+                }
+                .into(),
+            ),
+            TypeKind::Float(float) => Some(
+                match float {
+                    FloatType::F64 => self.context.f64_type(),
+                    FloatType::F32 => unreachable!("f32 lands in part 3"),
+                }
+                .into(),
+            ),
             TypeKind::Bool => Some(self.context.bool_type().into()),
             TypeKind::Char => Some(self.context.i32_type().into()),
             TypeKind::Unit => Some(self.context.struct_type(&[], false).into()),

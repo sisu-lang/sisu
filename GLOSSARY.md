@@ -100,11 +100,37 @@ The type of an expression that does not finish, such as `return`, or a
 `loop` or `while true` with no `break`; it matches any type.
 
 **Conversion**:
-A call written with a type's name, `T(x)`, that turns a value into an
-adjacent type, such as `u8(n)`, `i64(c)` or `f64(n)`. A conversion that can fail
+A call written with a type's name, `T(x)`, that turns a value into another
+type, such as `u8(n)`, `i64(c)` or `f64(n)`. A conversion that can fail
 returns `T?`. Parsing a string, `i64(s)`, is a conversion. The `Convert`
 interface that `?` and `fail` use is separate from `T(x)`.
 _Avoid_: cast, fallible conversion, `as`
+
+**Integer type**:
+`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32` or `u64`. Signed names start with
+`i`, unsigned with `u`.
+
+**Float type**:
+`f32` or `f64`.
+
+**Number type**:
+An integer type or a float type.
+
+**Bit width**:
+The number of bits of a number type (8 for `i8`, 32 for `f32`, 64 for `u64`).
+_Avoid_: width alone
+
+**Exact conversion**:
+A conversion between number types whose target holds every source value with no
+rounding or loss. That covers wider same-sign integers, unsigned to wider
+signed integers, `i8`/`u8`/`i16`/`u16` to `f32`, `i8..=i32`/`u8..=u32` to `f64`,
+and `f32` to `f64`.
+_Avoid_: widening, promotion, lossless conversion
+
+**Wrapping conversion**:
+An integer-to-integer conversion written with `wrapping:`, such as
+`u32(wrapping: h)`. It keeps the low bits and never fails.
+_Avoid_: truncation, bit cast, `as`
 
 **Panic**:
 The program stopping at runtime with `sisu: panic at <file>:<line>:<col>:

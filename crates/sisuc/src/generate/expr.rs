@@ -268,23 +268,23 @@ impl Gen<'_> {
     /// Writes an expression of type `ty`, a value type, holding at most `max` chars if a
     /// `string`.
     ///
-    /// After `self.synth` is set, a `u8`, an array or an optional is one of its own type, for a
+    /// After `self.ctx.synth` is set, a `u8`, an array or an optional is one of its own type, for a
     /// position with no expected type: the checker types an integer literal there by the other
     /// operands, and an operand made only of literals, as `({ 5 })` is, as an `i64`; it cannot
     /// type `None` or `[]` at all. Such a value is at least `ty.least()`, which `max` holds.
     pub(crate) fn expr(&mut self, ty: &Ty, max: u64) -> Info {
-        let synth = std::mem::take(&mut self.synth) && ty.inferred();
-        let typed = std::mem::take(&mut self.typed);
+        let synth = std::mem::take(&mut self.ctx.synth) && ty.inferred();
+        let typed = std::mem::take(&mut self.ctx.typed);
         // Now and then the value goes through `dbg`. The count reads no byte of the data, so no
         // other choice of any seed moves. `dbg` has the type of its argument, which is on one
         // line and which no rewrite changes. So the line `dbg` writes is the same in the program
         // and in its rewritten copy.
         self.expressions += 1;
         let debugged = self.expressions.is_multiple_of(DBG_EVERY) && *ty != Ty::Unit;
-        let (one_line, frozen) = (self.one_line, self.frozen);
+        let (one_line, frozen) = (self.ctx.one_line, self.ctx.frozen);
         if debugged {
-            self.one_line = true;
-            self.frozen = true;
+            self.ctx.one_line = true;
+            self.ctx.frozen = true;
         }
         debug_assert!(!synth || ty.least() <= max, "no {ty} fits {max}");
         debug_assert!(ty.floor() <= max, "no {ty} fits {max}");
@@ -308,7 +308,7 @@ impl Gen<'_> {
         // Now and then an array is a range of an array, and a string a substring. The turn comes
         // by count, as `dbg`'s does, so that it moves no byte of the data in a program that has
         // none.
-        if !self.one_line && self.nesting < MAX_NESTING && self.blocks < MAX_BLOCKS {
+        if !self.ctx.one_line && self.nesting < MAX_NESTING && self.blocks < MAX_BLOCKS {
             if matches!(ty, Ty::Array(_)) && self.expressions.is_multiple_of(SLICE_EVERY) {
                 rule = Rule::Slice;
             } else if *ty == Ty::String && self.expressions.is_multiple_of(SUBSTRING_EVERY) {
@@ -329,13 +329,13 @@ impl Gen<'_> {
             self.w.text("dbg(");
         }
         self.nesting += 1;
-        self.bare = typed && matches!(rule, Rule::Literal);
+        self.ctx.bare = typed && matches!(rule, Rule::Literal);
         let mut info = self.rule(rule, ty, max, synth);
-        self.bare = false;
+        self.ctx.bare = false;
         self.nesting -= 1;
         if debugged {
             self.w.text(")");
-            (self.one_line, self.frozen) = (one_line, frozen);
+            (self.ctx.one_line, self.ctx.frozen) = (one_line, frozen);
             // It writes to standard error.
             info = Info::of(&[info], info.size, false);
         }
@@ -350,7 +350,7 @@ impl Gen<'_> {
         );
         self.rewrite(start, ty, &info);
         // A later operand runs after this one's effect.
-        self.effect |= !info.pure;
+        self.ctx.effect |= !info.pure;
         info
     }
 
@@ -359,7 +359,7 @@ impl Gen<'_> {
     fn rewrite(&mut self, start: Mark, ty: &Ty, info: &Info) {
         let site = Site {
             pure: info.pure,
-            unconditional: self.scope.conditional == 0 && !self.effect,
+            unconditional: self.scope.conditional == 0 && !self.ctx.effect,
             folds: info.folds && CONSTANT.contains(ty),
             ..Site::default()
         };
@@ -375,7 +375,7 @@ impl Gen<'_> {
         let pick = self.rewrite_pick(count);
         // `dbg` writes its argument's text, which no rewrite may change. The picks above are
         // made all the same, so the rewrites after it stay where they were.
-        if self.frozen {
+        if self.ctx.frozen {
             return;
         }
         match rewrites
@@ -395,7 +395,7 @@ impl Gen<'_> {
     /// one (E0043), and the `loop` counts toward `MAX_LOOPS`. Below a later branch of an untyped
     /// `if`, the `break` value of an optional is self-typed (`loop_value`), so it must fit `max`.
     pub(crate) fn loop_fits(&self, ty: &Ty, max: u64) -> bool {
-        let self_typed = self.untyped_branch && matches!(ty, Ty::Optional(_));
+        let self_typed = self.ctx.untyped_branch && matches!(ty, Ty::Optional(_));
         *ty != Ty::Unit
             && self.cost.depth() < MAX_LOOPS
             && self.fuel >= 2
@@ -495,7 +495,7 @@ impl Gen<'_> {
             rules.push(Rule::Generic);
         }
         rules.push(Rule::If);
-        if !self.one_line && self.blocks < MAX_BLOCKS {
+        if !self.ctx.one_line && self.blocks < MAX_BLOCKS {
             rules.push(Rule::Block);
             if self.loop_fits(ty, max) {
                 rules.push(Rule::Loop);
@@ -665,7 +665,7 @@ impl Gen<'_> {
     fn receiver(&mut self, holder: &Ty, safe: bool) -> Info {
         let size = holder.floor();
         if safe {
-            self.synth = true;
+            self.ctx.synth = true;
             self.expr(&Ty::Optional(Box::new(holder.clone())), size)
         } else {
             self.expr(holder, size)
@@ -725,7 +725,7 @@ impl Gen<'_> {
                 self.w.text(", ");
             }
             self.w.text(&format!("{name}: "));
-            self.synth = infer;
+            self.ctx.synth = infer;
             if let Some((partner, link)) = cycle {
                 let partner = self.scope.struct_ty(partner);
                 if link == Some(f) {
@@ -794,7 +794,7 @@ impl Gen<'_> {
         };
         // `Ok(..)` and `Err(..)` take their `Result` from the type that the `let` writes.
         let is_result = matches!(ty, Ty::Enum { applied: Some(a), .. } if a.generic == RESULT);
-        if is_result && std::mem::take(&mut self.bare) && self.pick(2) == 0 {
+        if is_result && std::mem::take(&mut self.ctx.bare) && self.pick(2) == 0 {
             self.w.text(&name);
         } else {
             self.w.text(&format!("{enum_name}.{name}"));
@@ -816,7 +816,7 @@ impl Gen<'_> {
                 .iter()
                 .map(|ty| if infer { ty.least() } else { ty.floor() })
                 .sum();
-            self.synth = infer;
+            self.ctx.synth = infer;
             let part = self.expr(field, left - later);
             left -= part.size;
             parts.push(part);
@@ -830,7 +830,7 @@ impl Gen<'_> {
     /// again, so the range reads it in place.
     fn len(&mut self) -> Info {
         self.w.text("((");
-        if !self.one_line
+        if !self.ctx.one_line
             && self.nesting < MAX_NESTING
             && self.blocks < MAX_BLOCKS
             && self.expressions.is_multiple_of(SLICE_LEN_EVERY)
@@ -847,7 +847,7 @@ impl Gen<'_> {
                 return Info::of(&[receiver], 0, true);
             }
         }
-        self.synth = true;
+        self.ctx.synth = true;
         let receiver = if self.pick(2) == 0 {
             self.expr(&Ty::String, MAX_SIZE)
         } else {
@@ -861,7 +861,7 @@ impl Gen<'_> {
     /// `((a).sum())` of an array of `ty`.
     fn sum(&mut self, ty: &Ty) -> Info {
         self.w.text("((");
-        self.synth = true;
+        self.ctx.synth = true;
         let receiver = self.expr(&Ty::Array(Box::new(ty.clone())), MAX_SIZE);
         self.w.text(").sum())");
         // An `i64` sum may overflow.
@@ -872,13 +872,13 @@ impl Gen<'_> {
     fn contains(&mut self) -> Info {
         let element = self.eq_type();
         self.w.text("((");
-        self.synth = true;
+        self.ctx.synth = true;
         let receiver = self.expr(&Ty::Array(Box::new(element.clone())), MAX_SIZE);
         self.w.text(").contains(");
         let value = self.expr(&element, MAX_SIZE);
         self.w.text("))");
         // A call of the prelude's `contains`, which runs the element's `eq`: not pure for every
-        // type (see `PURE_PRELUDE`).
+        // type (see `pure_prelude_names`).
         Info::of(&[receiver, value], 0, false)
     }
 
@@ -935,7 +935,7 @@ impl Gen<'_> {
                 self.w.text(&open.name);
                 parts.push(open.info);
             } else {
-                self.synth = synth || open_at.is_some();
+                self.ctx.synth = synth || open_at.is_some();
                 parts.push(self.expr(element, each));
             }
         }
@@ -959,7 +959,7 @@ impl Gen<'_> {
         };
         let len = self.upto((max / (1 + least)).min(MAX_BOUND));
         self.w.text("[");
-        self.synth = synth;
+        self.ctx.synth = synth;
         let value = self.expr(element, (max - len).checked_div(len).unwrap_or(max));
         self.w.text(&format!("; {len}]"));
         Info {
@@ -1052,7 +1052,7 @@ impl Gen<'_> {
         self.w.text("(if ");
         let cond = self.expr(&Ty::Bool, 0);
         self.w.text(" { ");
-        self.synth = true;
+        self.ctx.synth = true;
         let value = self.conditionally(|g| g.expr(payload, max));
         self.w.text(" } else { None })");
         Info::of(&[cond, value], value.size, true)
@@ -1083,9 +1083,10 @@ impl Gen<'_> {
     /// named `T??` `a` and a `T?` `b` for a `T?`: `??` takes one layer off. Now and then, for a
     /// `ty` that is no optional, `b` is a `return`, `break` or `continue`, where one can go.
     pub(crate) fn coalesce(&mut self, ty: &Ty, max: u64) -> Info {
-        if self.leaves && !matches!(ty, Ty::Optional(_)) && self.can_jump() && self.pick(4) == 0 {
+        if self.ctx.leaves && !matches!(ty, Ty::Optional(_)) && self.can_jump() && self.pick(4) == 0
+        {
             self.w.text("(");
-            self.synth = true;
+            self.ctx.synth = true;
             let lhs = self.expr(&Ty::Optional(Box::new(ty.clone())), max);
             self.w.text(" ?? ");
             self.conditionally(Self::jump_operand);
@@ -1102,13 +1103,13 @@ impl Gen<'_> {
         let lhs = if named {
             self.name(&nested, max)
         } else {
-            self.synth = true;
+            self.ctx.synth = true;
             self.expr(&optional, max)
         };
         self.w.text(" ?? ");
         // The `T?` the right side gives must be one: a `T` there would make the result a `T`.
         // After a `T??`, the right side has the `T?` it gives as its expected type.
-        self.synth = optional == *ty && !named;
+        self.ctx.synth = optional == *ty && !named;
         let rhs = self.conditionally(|g| g.expr(ty, max));
         self.w.text(")");
         Info::of(&[lhs, rhs], lhs.size.max(rhs.size), true)
@@ -1124,7 +1125,7 @@ impl Gen<'_> {
         self.w.text("(");
         self.w.text(&open.name);
         self.w.text(" ?? ");
-        self.synth = true;
+        self.ctx.synth = true;
         let rhs = self.conditionally(|g| g.expr(ty, max));
         self.w.text(")");
         Info::of(&[open.info, rhs], open.info.size.max(rhs.size), true)
@@ -1414,10 +1415,10 @@ impl Gen<'_> {
             return self.expr(ty, max);
         }
         let start = self.here();
-        self.last_literal = None;
+        self.ctx.last_literal = None;
         let info = self.expr(ty, max);
         let at = start..self.here();
-        if self.last_literal.as_ref() == Some(&at) {
+        if self.ctx.last_literal.as_ref() == Some(&at) {
             self.record(Kind::Literal, at, start);
         }
         info
@@ -1437,7 +1438,7 @@ impl Gen<'_> {
     pub(crate) fn literal(&mut self, ty: &Ty, max: u64) -> Info {
         let start = self.here();
         let info = self.written_literal(ty, max);
-        self.last_literal = Some(start..self.here());
+        self.ctx.last_literal = Some(start..self.here());
         info
     }
 
@@ -1620,16 +1621,16 @@ impl Gen<'_> {
             self.w.text(&open.name);
             open.info
         } else {
-            self.synth = true;
+            self.ctx.synth = true;
             self.expr(&operand, MAX_SIZE)
         };
         self.one_of(&[" == ", " != "]);
         #[cfg(test)]
         let right = self.w.at();
         // After a left operand that a join types, the right one has no expected type.
-        let outer = self.untyped_branch;
+        let outer = self.ctx.untyped_branch;
         if open_side.is_none() {
-            self.untyped_branch |= operand.inferred();
+            self.ctx.untyped_branch |= operand.inferred();
         }
         let rhs = if open_side == Some(1) {
             let open = open
@@ -1639,11 +1640,11 @@ impl Gen<'_> {
             open.info
         } else {
             if open_side.is_some() {
-                self.synth = true;
+                self.ctx.synth = true;
             }
             self.expr(&operand, MAX_SIZE)
         };
-        self.untyped_branch = outer;
+        self.ctx.untyped_branch = outer;
         #[cfg(test)]
         {
             self.last_right = self.w.out.rewritten[right..].to_string();
@@ -1709,7 +1710,7 @@ impl Gen<'_> {
                 Info::literal(0, Some(n))
             }
         } else {
-            self.synth = synth;
+            self.ctx.synth = synth;
             self.expr(ty, 0)
         };
         let op = self.pick(OPS.len());
@@ -1750,7 +1751,7 @@ impl Gen<'_> {
             [" > ", " >= "]
         };
         self.w.text("(");
-        self.synth = true;
+        self.ctx.synth = true;
         let mut parts = vec![self.expr(&operand, MAX_SIZE)];
         for i in 0..=self.pick(2) {
             self.one_of(&ops);
@@ -1779,7 +1780,7 @@ impl Gen<'_> {
             }
             _ => {
                 self.w.text("i64(");
-                self.synth = true;
+                self.ctx.synth = true;
                 self.expr(&Ty::U8, 0)
             }
         };
@@ -1845,7 +1846,7 @@ impl Gen<'_> {
 
     /// `"text{part:spec}..."`, the parts' printed lengths summed within `max`.
     pub(crate) fn interpolate(&mut self, max: u64) -> Info {
-        let one_line = std::mem::replace(&mut self.one_line, true);
+        let one_line = std::mem::replace(&mut self.ctx.one_line, true);
         self.w.text("\"");
         let mut size = 0;
         let mut parts = Vec::new();
@@ -1856,7 +1857,7 @@ impl Gen<'_> {
             size += text_len;
             if let Some((ty, most, nodes)) = self.compound_part(max - size) {
                 self.w.text("{");
-                self.synth = true;
+                self.ctx.synth = true;
                 let info = self.expr(&ty, most);
                 // No width, no alignment, no precision: no spec, or `#`, one time in two. `nodes`
                 // is from before `expr`: the part's type and every type in it exist before `expr`
@@ -1884,7 +1885,7 @@ impl Gen<'_> {
             let ty = fitting[self.pick(fitting.len())].clone();
             let room = max - size;
             self.w.text("{");
-            self.synth = true;
+            self.ctx.synth = true;
             let info = self.expr(&ty, room);
             let (spec, width, precision) = self.format_spec(&ty);
             let printed = ty
@@ -1901,7 +1902,7 @@ impl Gen<'_> {
             parts.push(info);
         }
         self.w.text("\"");
-        self.one_line = one_line;
+        self.ctx.one_line = one_line;
         Info::of(&parts, size, true)
     }
 
@@ -2066,7 +2067,7 @@ impl Gen<'_> {
         let mut remaining = places.iter();
         // A call with `mut` arguments runs the places of the `mut` arguments and spills the other
         // arguments first, and the receiver last (`tir::ExprKind::MutCall`): no rewrite moves it.
-        self.effect |= !places.is_empty();
+        self.ctx.effect |= !places.is_empty();
         // Where the call starts: before `((` of a method, else before its name.
         let call = self.here();
         if mut_self {
@@ -2090,10 +2091,10 @@ impl Gen<'_> {
             self.record(Kind::Callee, name_at..name_at + name.len(), name_at);
         }
         // `depth - 1` is arithmetic the generator does not know the value of (decision 2).
-        self.effect |= self.scope.func.is_some();
+        self.ctx.effect |= self.scope.func.is_some();
         let params = self.scope.funcs[callee].params.clone();
         let muts = self.scope.funcs[callee].muts.clone();
-        let nests = !places.is_empty() && !self.nested;
+        let nests = !places.is_empty() && !self.ctx.nested;
         let plain = self.plain_owner(owner.as_ref());
         // Where the last `, ` of the arguments starts.
         let mut last_comma = None;
@@ -2182,7 +2183,7 @@ impl Gen<'_> {
                 } else if parts.len() == 1 {
                     let vars = g.scope.vars.len();
                     g.scope.vars.extend(binding.take());
-                    g.synth = synth || open_arm.is_some();
+                    g.ctx.synth = synth || open_arm.is_some();
                     let branch = g.expr(ty, max);
                     g.scope.vars.truncate(vars);
                     branch
@@ -2208,7 +2209,7 @@ impl Gen<'_> {
                 g.w.text(&open.name);
                 open.info
             } else if open_arm.is_some() {
-                g.synth = true;
+                g.ctx.synth = true;
                 g.expr(ty, max)
             } else {
                 g.later_branch(ty, max, untyped)
@@ -2266,7 +2267,7 @@ impl Gen<'_> {
         if plain
             && allowed(Rewrite::Swap, &Site::default())
             && self.rewrite_pick(8) == 7
-            && !self.frozen
+            && !self.ctx.frozen
         {
             self.w.swap_arms(cond, a.clone(), b.clone());
         }
@@ -2284,7 +2285,7 @@ impl Gen<'_> {
         };
         let (pattern, name) = self.let_pattern(&payload, true);
         self.w.text(&format!("let {pattern} = "));
-        self.synth = true;
+        self.ctx.synth = true;
         let value = self.expr(&Ty::Optional(Box::new(payload.clone())), MAX_SIZE);
         let loops = self.cost.depth();
         let binding = name.map(|name| Var::new(name, payload, false, value.size, 0, loops));
@@ -2293,10 +2294,10 @@ impl Gen<'_> {
 
     /// `branch`, written below a later branch of an `if` that has no expected type if `untyped`.
     fn later_branch(&mut self, ty: &Ty, max: u64, untyped: bool) -> Info {
-        let outer = self.untyped_branch;
-        self.untyped_branch |= untyped;
+        let outer = self.ctx.untyped_branch;
+        self.ctx.untyped_branch |= untyped;
         let branch = self.branch(ty, max);
-        self.untyped_branch = outer;
+        self.ctx.untyped_branch = outer;
         branch
     }
 
@@ -2333,7 +2334,7 @@ impl Gen<'_> {
             _ => {
                 // `[e][1]`: index 1 out of bounds for length 1.
                 self.w.text("([");
-                self.synth = true;
+                self.ctx.synth = true;
                 self.expr(ty, MAX_SIZE - 1);
                 self.w.text("][1])");
             }
@@ -2452,7 +2453,7 @@ impl Gen<'_> {
                     g.w.text(&open.name);
                     open.info
                 } else {
-                    g.synth = synth || open_arm.is_some();
+                    g.ctx.synth = synth || open_arm.is_some();
                     g.expr(ty, max)
                 };
                 size = size.max(body.size);
@@ -2475,14 +2476,14 @@ impl Gen<'_> {
                     self.name(tested, MAX_SIZE)
                 } else {
                     self.w.text("Some(");
-                    self.synth = true;
+                    self.ctx.synth = true;
                     let value = self.expr(optional, MAX_SIZE);
                     self.w.text(")");
                     value
                 }
             }
             _ => {
-                self.synth = true;
+                self.ctx.synth = true;
                 self.expr(tested, MAX_SIZE)
             }
         }
@@ -3158,7 +3159,7 @@ mod tests {
             }
             assert!(!info.pure, "{text}");
             assert_eq!(g.blocks, 0, "{text}");
-            assert!(!g.synth, "{text}");
+            assert!(!g.ctx.synth, "{text}");
         }
         assert!(ints && strings, "xs {ints}, ys {strings}");
         assert_eq!(seen, [true; 5], "forms {forms:?}");
@@ -3226,7 +3227,7 @@ mod tests {
                     .push(Var::new("xs".to_string(), ty.clone(), false, 4, 0, 0));
                 g.expressions = SLICE_LEN_EVERY;
                 match limit {
-                    "one line" => g.one_line = true,
+                    "one line" => g.ctx.one_line = true,
                     "nesting" => g.nesting = MAX_NESTING,
                     "blocks" => g.blocks = MAX_BLOCKS,
                     _ => {}

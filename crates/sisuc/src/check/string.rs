@@ -70,7 +70,7 @@ fn patch_deferred_formats(expr: &mut tir::Expr, updates: &DeferredFormatUpdates)
             let Some(&(resolved, explicit_align, pretty)) = parts.get(&fmt.part) else {
                 continue;
             };
-            let numeric = matches!(resolved, Type::I64 | Type::U8 | Type::F64);
+            let numeric = resolved.is_number();
             let by_type = !explicit_align
                 && matches!(resolved.kind(), TypeKind::Param(..) | TypeKind::Assoc(..));
             if let Some(pad) = &mut fmt.pad
@@ -235,7 +235,7 @@ impl Checker<'_> {
             };
             return (format, spec.precision.is_some());
         }
-        let numeric = matches!(ty, Type::I64 | Type::U8 | Type::F64);
+        let numeric = ty.is_number();
         let by_type =
             spec.align.is_none() && matches!(ty.kind(), TypeKind::Param(..) | TypeKind::Assoc(..));
         let pad = spec.width.map(|width| tir::Pad {
@@ -248,7 +248,7 @@ impl Checker<'_> {
             by_type,
         });
         let mut precision = spec.precision;
-        let error = precision.is_some() && ty != Type::F64;
+        let error = precision.is_some() && !ty.is_float();
         if error {
             let help = self.precision_help(
                 ty,
@@ -358,10 +358,7 @@ impl Checker<'_> {
         compound: bool,
         beside: Option<Type>,
     ) -> Diagnostic {
-        let printed = matches!(
-            got,
-            Type::I64 | Type::U8 | Type::F64 | Type::BOOL | Type::CHAR | Type::STRING
-        );
+        let printed = got.is_number() || matches!(got, Type::BOOL | Type::CHAR | Type::STRING);
         let [lhs, rhs] = operands else {
             unreachable!("`+` should have two operands");
         };
@@ -526,6 +523,20 @@ impl Checker<'_> {
         typed(span, ty, false, kind)
     }
 
+    fn conversion_sources(
+        to: Type,
+        out: &mut [Type; crate::number::NumberType::COUNT + 1],
+    ) -> &[Type] {
+        let mut len = 0;
+        for rule in crate::number::CONVERSIONS {
+            if rule.to == to {
+                out[len] = rule.from;
+                len += 1;
+            }
+        }
+        &out[..len]
+    }
+
     /// `to(arg)`: `i64(x)` takes a `u8`, a `char` or an `f64`; `u8(x)`, `char(x)` and `f64(x)`
     /// take an `i64`; and `string(x)` takes a `[char]`. The argument of a scalar conversion
     /// expects no type, so a literal one is an `i64`; `string([])` is the empty string. `u8(x)`,
@@ -552,11 +563,9 @@ impl Checker<'_> {
         };
         self.refuse_mut(args, Callee::Unnamed(&self.source.text(name)));
         let chars = [Type::array(Type::CHAR)];
-        let from: &[Type] = match to {
-            Type::I64 => &[Type::U8, Type::CHAR, Type::F64],
-            Type::STRING => &chars,
-            _ => &[Type::I64],
-        };
+        let mut derived_buf = [Type::UNIT; crate::number::NumberType::COUNT + 1];
+        let derived = Self::conversion_sources(to, &mut derived_buf);
+        let from: &[Type] = if to == Type::STRING { &chars } else { derived };
         let expected = if to == Type::STRING {
             Expectation::Required(chars[0], Origin::None)
         } else {
@@ -570,8 +579,18 @@ impl Checker<'_> {
         {
             self.settle_convert_arg(&mut checked, ty, from, to, arg.value.span)?;
         }
-        let fails = matches!(to, Type::U8 | Type::CHAR)
-            || (to == Type::I64 && type_of(&checked) == Some(Type::F64));
+        let fails = match type_of(&checked) {
+            Some(from_ty) => crate::number::CONVERSIONS
+                .iter()
+                .any(|r| r.to == to && r.from == from_ty && r.fallible),
+            None => {
+                !derived.is_empty()
+                    && crate::number::CONVERSIONS
+                        .iter()
+                        .filter(|r| r.to == to)
+                        .all(|r| r.fallible)
+            }
+        };
         // The head, `to(`, and the tail, `)`, are the text a rewrite of the call deletes.
         let head = span.start()..arg.value.span.start();
         let tail = arg.value.span.end()..span.end();
@@ -684,10 +703,7 @@ impl Checker<'_> {
         want: Type,
         deleted: &[std::ops::Range<usize>],
     ) -> Diagnostic {
-        let printed = matches!(
-            got,
-            Type::I64 | Type::U8 | Type::F64 | Type::BOOL | Type::CHAR
-        );
+        let printed = got.is_number() || matches!(got, Type::BOOL | Type::CHAR);
         let commented = self.comment_in(deleted);
         if !printed || commented || !self.one_line(arg.span) {
             return self.mismatch(arg.span, Some(arg), want, got, Origin::None);

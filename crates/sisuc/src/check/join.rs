@@ -176,7 +176,7 @@ struct Group {
     /// compound assignment, and not an `if` or a `match`.
     whole: Vec<Span>,
     /// The type and the value of each leaf that is an integer literal.
-    literals: Vec<(Type, i64)>,
+    literals: Vec<(Type, i128)>,
 }
 
 /// Where a join stands in the source.
@@ -215,7 +215,7 @@ struct Leaf {
     /// The number of elements and payloads around the leaf: the layers that `around` adds.
     depth: usize,
     /// The value of an integer literal that the leaf is.
-    literal: Option<i64>,
+    literal: Option<i128>,
 }
 
 impl Leaf {
@@ -2284,9 +2284,8 @@ impl Checker<'_> {
                     }
                 }
                 (
-                    TypeKind::I64
-                    | TypeKind::U8
-                    | TypeKind::F64
+                    TypeKind::Int(_)
+                    | TypeKind::Float(_)
                     | TypeKind::Bool
                     | TypeKind::Char
                     | TypeKind::String
@@ -2375,9 +2374,8 @@ impl Checker<'_> {
                 Some(intern_nominal(h1, self.fill_clash_args(xs, ys, memo)?))
             }
             (
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -3849,9 +3847,8 @@ fn any_seed_key_memo(mut ty: Type, memo: &mut FxHashMap<Type, Type>) -> Type {
                     k,
                 ))
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -3911,7 +3908,7 @@ mod tests {
             negated: None,
         };
         c.table.literal(ty, check);
-        let value = i64::try_from(value).expect("the test literal should fit i64");
+        let value = i128::from(value);
         tir::Expr::new(ExprKind::Int(value), ty, at(n))
     }
 

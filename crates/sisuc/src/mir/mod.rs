@@ -274,7 +274,7 @@ impl Projection {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Const {
     Int(i64, Type),
-    Float(f64),
+    Float(f64, Type),
     Bool(bool),
     Char(char),
     /// `counted` when `ty` is counted, so a store of the `None` into a place holding a reference

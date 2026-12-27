@@ -6,6 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt;
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use crate::number::{FloatType, IntType, NumberType};
 use crate::symbol::Symbol;
 use crate::tir::{ClassId, EnumId, InterfaceId, StructId};
 
@@ -33,9 +34,8 @@ const _: () = assert!(size_of::<Type>() == 4, "a type should be 4 bytes");
 /// A type's structure, one level deep: a nested type is a `Type`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum TypeKind {
-    I64,
-    U8,
-    F64,
+    Int(IntType),
+    Float(FloatType),
     Bool,
     Char,
     String,
@@ -51,7 +51,7 @@ pub(crate) enum TypeKind {
     Param(Symbol, u32),
     /// `[T]`.
     Array(Type),
-    /// Holds `I64`, `U8`, `F64`, `Bool`, `Char`, `String`, `Class`, `Struct`, `Enum`, `Param`,
+    /// Holds `Int`, `Float`, `Bool`, `Char`, `String`, `Unit`, `Class`, `Struct`, `Enum`, `Param`,
     /// `Assoc`, `Any`, `Array` or `Infer`.
     Optional(Type),
     /// An associated type of a base: `S.Item`. It is the type at the index of the associated type
@@ -206,9 +206,8 @@ impl TypeKind {
             TypeKind::Class(_, args) | TypeKind::Struct(_, args) | TypeKind::Enum(_, args) => {
                 args.names().deeper()
             }
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -672,15 +671,22 @@ fn push_args<'a>(out: &mut String, steps: &mut Vec<Step<'a>>, args: &'a [Type]) 
 }
 
 /// The kinds without a payload, at the indices of `Type`'s constants.
-const SEEDS: [TypeKind; 8] = [
-    TypeKind::I64,
-    TypeKind::U8,
-    TypeKind::F64,
+const SEEDS: [TypeKind; 15] = [
+    TypeKind::Int(IntType::I64),
+    TypeKind::Int(IntType::U8),
+    TypeKind::Float(FloatType::F64),
     TypeKind::Bool,
     TypeKind::Char,
     TypeKind::String,
     TypeKind::Unit,
     TypeKind::Never,
+    TypeKind::Int(IntType::I8),
+    TypeKind::Int(IntType::I16),
+    TypeKind::Int(IntType::I32),
+    TypeKind::Int(IntType::U16),
+    TypeKind::Int(IntType::U32),
+    TypeKind::Int(IntType::U64),
+    TypeKind::Float(FloatType::F32),
 ];
 
 struct Interner {
@@ -753,6 +759,13 @@ impl Type {
     pub(crate) const STRING: Type = Type(5);
     pub(crate) const UNIT: Type = Type(6);
     pub(crate) const NEVER: Type = Type(7);
+    pub(crate) const I8: Type = Type(8);
+    pub(crate) const I16: Type = Type(9);
+    pub(crate) const I32: Type = Type(10);
+    pub(crate) const U16: Type = Type(11);
+    pub(crate) const U32: Type = Type(12);
+    pub(crate) const U64: Type = Type(13);
+    pub(crate) const F32: Type = Type(14);
 
     pub(crate) fn intern(kind: TypeKind) -> Type {
         let mut types = types();
@@ -778,6 +791,50 @@ impl Type {
         types.len += 1;
         types.ids.insert(kind, ty);
         ty
+    }
+
+    /// The integer width when this type is an integer type.
+    pub(crate) fn int_type(self) -> Option<IntType> {
+        if let TypeKind::Int(int) = self.kind() {
+            Some(int)
+        } else {
+            None
+        }
+    }
+
+    /// The floating-point width when this type is a float type.
+    pub(crate) fn float_type(self) -> Option<FloatType> {
+        if let TypeKind::Float(float) = self.kind() {
+            Some(float)
+        } else {
+            None
+        }
+    }
+
+    /// The numeric width when this type is an integer or float type.
+    pub(crate) fn number_type(self) -> Option<NumberType> {
+        if let TypeKind::Int(int) = self.kind() {
+            Some(NumberType::Int(int))
+        } else if let TypeKind::Float(float) = self.kind() {
+            Some(NumberType::Float(float))
+        } else {
+            None
+        }
+    }
+
+    /// Whether this type is any integer type.
+    pub(crate) fn is_int(self) -> bool {
+        self.int_type().is_some()
+    }
+
+    /// Whether this type is any floating-point type.
+    pub(crate) fn is_float(self) -> bool {
+        self.float_type().is_some()
+    }
+
+    /// Whether this type is any integer or floating-point type.
+    pub(crate) fn is_number(self) -> bool {
+        self.number_type().is_some()
     }
 
     /// The structure, read without the lock.
@@ -880,9 +937,8 @@ impl Type {
                     }
                     stack.extend(args.get());
                 }
-                TypeKind::I64
-                | TypeKind::U8
-                | TypeKind::F64
+                TypeKind::Int(_)
+                | TypeKind::Float(_)
                 | TypeKind::Bool
                 | TypeKind::Char
                 | TypeKind::String
@@ -1031,9 +1087,8 @@ impl Type {
                 list.subst_in(args, memo),
                 k,
             )),
-            TypeKind::I64
-            | TypeKind::U8
-            | TypeKind::F64
+            TypeKind::Int(_)
+            | TypeKind::Float(_)
             | TypeKind::Bool
             | TypeKind::Char
             | TypeKind::String
@@ -1100,7 +1155,7 @@ mod tests {
         assert_ne!(one, TypeArgs::NONE);
         assert_eq!(one.get(), &[Type::I64]);
         // Kept so that a failing test's message names the types, not a table index.
-        assert_eq!(format!("{pair:?}"), "[I64, String]");
+        assert_eq!(format!("{pair:?}"), "[Int(I64), String]");
         let stack = |args| Type::intern(TypeKind::Class(ClassId(0), args));
         assert_ne!(stack(pair), stack(TypeArgs::NONE));
     }
@@ -1474,11 +1529,21 @@ mod tests {
     }
 
     #[test]
-    fn constants_are_their_kinds() {
+    fn constants_should_be_their_kinds() {
+        // GIVEN the built-in type constants and their expected TypeKind values
+        // WHEN each kind is interned and read back
+        // THEN each constant round-trips with its exact kind
         for (ty, kind) in [
-            (Type::I64, TypeKind::I64),
-            (Type::U8, TypeKind::U8),
-            (Type::F64, TypeKind::F64),
+            (Type::I64, TypeKind::Int(IntType::I64)),
+            (Type::U8, TypeKind::Int(IntType::U8)),
+            (Type::F64, TypeKind::Float(FloatType::F64)),
+            (Type::I8, TypeKind::Int(IntType::I8)),
+            (Type::I16, TypeKind::Int(IntType::I16)),
+            (Type::I32, TypeKind::Int(IntType::I32)),
+            (Type::U16, TypeKind::Int(IntType::U16)),
+            (Type::U32, TypeKind::Int(IntType::U32)),
+            (Type::U64, TypeKind::Int(IntType::U64)),
+            (Type::F32, TypeKind::Float(FloatType::F32)),
             (Type::BOOL, TypeKind::Bool),
             (Type::CHAR, TypeKind::Char),
             (Type::STRING, TypeKind::String),
