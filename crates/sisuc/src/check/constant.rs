@@ -334,7 +334,7 @@ impl Checker<'_> {
             {
                 all(self, &mut args.iter().map(|arg| &arg.value))
             }
-            // `f64.pi`; `f64.PI` and `i64.max` pass too, and the checker reports them.
+            // `f64.pi` and `i64.max`; `f64.PI` passes too, and the checker reports it.
             ExprKind::Field { base, .. } if self.names_built_in(base) => true,
             ExprKind::Name(name) => {
                 let declared = if *name == user.name {

@@ -188,17 +188,21 @@ fn e0009_float_help_should_handle_negative_and_non_finite_f64() {
 
 #[test]
 fn negated_unsigned_multiline_operand_should_report_e0042() {
-    // GIVEN unary `-` on a multiline `u16` operand
-    let src = "fn main() {\n    let y: u16 = 5\n    print(-(y +\n        y))\n}";
+    // GIVEN unary `-` on a statement-bearing block operand for `u16` and `u64`
+    for ty in ["u16", "u64"] {
+        let src = format!(
+            "fn main() {{\n    let y: {ty} = 5\n    print(-{{\n        let z = y + 1\n        z\n    }})\n}}"
+        );
 
-    // WHEN `sisu check` runs on it
-    // THEN it reports E0042 with help and no autofix
-    let ds = diags(src);
-    let [d] = ds.as_slice() else {
-        panic!("expected one diagnostic, got {ds:?}");
-    };
-    assert_eq!(d.code(), Code::NegatedU8);
-    assert_eq!(line_col(src, d.span().start()), (3, 11));
-    assert!(d.help().is_some());
-    assert_eq!(d.fixes(), []);
+        // WHEN `sisu check` runs on it
+        // THEN it reports E0042 with no help and no autofix
+        let ds = diags(&src);
+        let [d] = ds.as_slice() else {
+            panic!("{ty}: expected one diagnostic, got {ds:?}");
+        };
+        assert_eq!(d.code(), Code::NegatedU8, "{ty}");
+        assert_eq!(line_col(&src, d.span().start()), (3, 11), "{ty}");
+        assert_eq!(d.help(), None, "{ty}");
+        assert_eq!(d.fixes(), [], "{ty}");
+    }
 }
