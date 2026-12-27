@@ -70,9 +70,10 @@ reference counting and optionals from Swift. Programs read top to
 bottom, the compiler catches mistakes before a program runs, and memory is
 freed without a garbage collector.
 
-Sisu targets fast, small, reliable native software above the OS kernel. It
-serves command-line tools, servers, databases, apps, games and WebAssembly,
-for code that agents write and people must verify.
+Sisu's long-term target is fast, small, reliable native software above the OS
+kernel. Version 1.0 targets command-line tools, scripts and small services.
+Databases, apps, games and WebAssembly come later. Sisu is also for code that
+agents write and people must verify.
 [ADR 0027](docs/adr/0027-what-sisu-is-for.md) (proposed) records what Sisu is
 for and proposes what 1.0 means.
 

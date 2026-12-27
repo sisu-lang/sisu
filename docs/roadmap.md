@@ -1528,8 +1528,10 @@ stretch goals" with no date. Each gap gets a milestone once a definition of
   tutorial by example; a reference that shows each feature with an example
   the tests compile and run, linked to the rule it shows; and a specification
   with the exact rules and a list of what is still open and what was
-  resolved. The first two layers exist: the Tour on the site, and
-  `docs/reference/`. The specification does not.
+  resolved. The Tour and `docs/reference/` exist today. Under
+  [ADR 0027](adr/0027-what-sisu-is-for.md), `docs/reference/` becomes the 1.0
+  specification once every page joins [ADR 0050](adr/0050-reference-rules-have-ids-that-tests-name.md)
+  rule IDs and a grammar page lands.
 - **A stability promise.** Nothing says which programs keep compiling from
   one version to the next, how a feature is deprecated, or whether Sisu has
   editions as Rust does. Sisu has no users yet, so this costs little now and
