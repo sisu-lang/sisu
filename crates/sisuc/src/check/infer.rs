@@ -15433,6 +15433,30 @@ mod tests {
     }
 
     #[test]
+    fn table_key_should_canonicalize_distinct_any_roots_apart_from_int_and_integer() {
+        let mut table = Table::default();
+        let any_a = table.fresh(Kind::Any, at(0));
+        let any_b = table.fresh(Kind::Any, at(1));
+        let int_v = table.fresh(Kind::Int, at(2));
+        let integer_v = table.fresh(Kind::Integer, at(3));
+        assert_eq!(
+            table.key(any_a),
+            table.key(any_b),
+            "distinct Kind::Any roots should share one canonical key"
+        );
+        assert_ne!(
+            table.key(any_a),
+            table.key(int_v),
+            "Kind::Any key should stay distinct from Kind::Int key"
+        );
+        assert_ne!(
+            table.key(any_a),
+            table.key(integer_v),
+            "Kind::Any key should stay distinct from Kind::Integer key"
+        );
+    }
+
+    #[test]
     #[should_panic(expected = "a nested snapshot should end before its outer snapshot")]
     fn rollback_should_panic_when_a_nested_snapshot_is_still_open() {
         let mut table = Table::default();
