@@ -2795,9 +2795,9 @@ impl Table {
             return if a == b { Ok(Vec::new()) } else { Err(None) };
         }
         let snapshot = self.snapshot();
-        match self.unify_pairs(a, b, at, &normalize, &can_normalize_open) {
+        match self.unify_pairs(a, b, at, &normalize, &can_normalize_open, None) {
             Ok(()) => Ok(self.keep(snapshot)),
-            Err(conflict) => {
+            Err(UnifyStop::Conflict(conflict)) => {
                 self.rollback(snapshot);
                 Err(conflict.map(|hint| UseConflict {
                     var: InferId(self.find(hint.var.0)),
@@ -2805,6 +2805,37 @@ impl Table {
                     ty: self.resolve(hint.ty),
                 }))
             }
+            Err(UnifyStop::Budget) => {
+                unreachable!("unbounded unification should not hit a budget")
+            }
+        }
+    }
+
+    /// Speculatively tests whether `a` and `b` unify within `budget`, then always rolls back.
+    /// Returns `Some(true)` on success, `Some(false)` on conflict, and `None` when `budget` runs
+    /// out.
+    pub(super) fn unify_speculative(
+        &mut self,
+        a: Type,
+        b: Type,
+        budget: &mut usize,
+        normalize: impl Fn(Type) -> Option<Type>,
+        can_normalize_open: impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
+    ) -> Option<bool> {
+        let snapshot = self.snapshot();
+        let res = self.unify_pairs(
+            a,
+            b,
+            Span::new(0, 0),
+            &normalize,
+            &can_normalize_open,
+            Some(budget),
+        );
+        self.rollback(snapshot);
+        match res {
+            Ok(()) => Some(true),
+            Err(UnifyStop::Conflict(_)) => Some(false),
+            Err(UnifyStop::Budget) => None,
         }
     }
 
@@ -4167,7 +4198,8 @@ impl Table {
         at: Span,
         normalize: &impl Fn(Type) -> Option<Type>,
         can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
-    ) -> Result<(), Option<ConflictHint>> {
+        budget: Option<&mut usize>,
+    ) -> Result<(), UnifyStop> {
         let mut state = UnifyState {
             work: vec![WorkItem {
                 pair: (left, right, None),
@@ -4184,16 +4216,18 @@ impl Table {
             assoc_keys: FxHashMap::default(),
             dirty_open: FxHashSet::default(),
             met: FxHashSet::default(),
+            budget,
         };
         let mut log_cursor = self.log.len();
         loop {
             while let Some(item) = state.work.pop() {
                 #[cfg(test)]
                 UNIFY_WORK_STEPS.set(UNIFY_WORK_STEPS.get() + 1);
+                state.spend(1)?;
                 self.unify_work_item(item, at, normalize, can_normalize_open, &mut state)?;
             }
             let log_end = self.log.len();
-            self.wake_deferred_assoc(log_cursor, log_end, can_normalize_open, &mut state);
+            self.wake_deferred_assoc(log_cursor, log_end, can_normalize_open, &mut state)?;
             log_cursor = log_end;
             if state.work.is_empty() && !state.dirty_open.is_empty() {
                 self.wake_dirty_assoc(normalize, &mut state);
@@ -4207,13 +4241,17 @@ impl Table {
                 let left = self.resolve(raw_left);
                 let right = self.resolve(raw_right);
                 let local = self.conflict_pair(left, right, left, right);
-                return Err(self.pick_conflict(outer, local));
+                return Err(UnifyStop::Conflict(self.pick_conflict(outer, local)));
             }
         }
     }
 
     /// Re-queues every slot waiting on `keys` in deterministic slot order.
-    fn queue_woken_keys(&self, keys: impl IntoIterator<Item = AssocKey>, state: &mut UnifyState) {
+    fn queue_woken_keys(
+        &self,
+        keys: impl IntoIterator<Item = AssocKey>,
+        state: &mut UnifyState<'_>,
+    ) {
         let mut woken = Vec::new();
         for key in keys {
             if let Some(slots) = state.key_waiters.remove(&key) {
@@ -4236,7 +4274,7 @@ impl Table {
 
     fn decrement_open_parent(
         parent: Type,
-        state: &mut UnifyState,
+        state: &mut UnifyState<'_>,
         closed_queue: &mut VecDeque<Type>,
     ) {
         let rem = state
@@ -4252,46 +4290,54 @@ impl Table {
     }
 
     /// Registers an open compound type and its open descendants in the dependency DAG once.
-    fn register_open_type(&self, ty: Type, state: &mut UnifyState) {
+    fn register_open_type(&self, ty: Type, state: &mut UnifyState<'_>) -> Result<(), UnifyStop> {
         let mut stack = vec![ty];
         while let Some(t) = stack.pop() {
             if !state.registered.insert(t) {
                 continue;
             }
             let mut rem = 0usize;
-            for_each_open_child(t, |child| {
-                if let TypeKind::Infer(v) = child.kind() {
+            try_for_each_open_child(t, |child| {
+                let inserted = if let TypeKind::Infer(v) = child.kind() {
                     let root = self.find(v.0);
-                    if state.root_parents.entry(root).or_default().insert(t) {
-                        #[cfg(test)]
-                        UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
-                        rem += 1;
+                    state.root_parents.entry(root).or_default().insert(t)
+                } else {
+                    let added = state.type_parents.entry(child).or_default().insert(t);
+                    if added {
+                        stack.push(child);
                     }
-                } else if state.type_parents.entry(child).or_default().insert(t) {
+                    added
+                };
+                if inserted {
                     #[cfg(test)]
                     UNIFY_WAKE_STEPS.set(UNIFY_WAKE_STEPS.get() + 1);
+                    state.spend(1)?;
                     rem += 1;
-                    stack.push(child);
                 }
-            });
+                Ok(())
+            })?;
             state.remaining.insert(t, rem);
         }
+        Ok(())
     }
 
     /// Marks `ty` and its open non-`Infer` descendants as Phase-2-watched in the DAG once.
-    fn mark_phase2(ty: Type, state: &mut UnifyState) {
+    fn mark_phase2(ty: Type, state: &mut UnifyState<'_>) -> Result<(), UnifyStop> {
         let mut stack = vec![ty];
         while let Some(t) = stack.pop() {
             if !state.phase2_watch.insert(t) {
                 continue;
             }
-            for_each_open_child(t, |child| {
+            try_for_each_open_child(t, |child| {
                 if !matches!(child.kind(), TypeKind::Infer(_)) {
+                    state.spend(1)?;
                     state.phase2_parents.entry(child).or_default().insert(t);
                     stack.push(child);
                 }
-            });
+                Ok(())
+            })?;
         }
+        Ok(())
     }
 
     /// Replays `self.log[log_cursor..log_end]` on the open-type DAG and wakes every `AssocKey`
@@ -4305,8 +4351,8 @@ impl Table {
         log_cursor: usize,
         log_end: usize,
         can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
-        state: &mut UnifyState,
-    ) {
+        state: &mut UnifyState<'_>,
+    ) -> Result<(), UnifyStop> {
         let mut closed_queue = VecDeque::new();
         for index in log_cursor..log_end {
             match self.log[index] {
@@ -4343,7 +4389,7 @@ impl Table {
                     let root_ty = Type::intern(TypeKind::Infer(InferId(root)));
                     let bound = self.resolve(root_ty);
                     if bound.holds_infer() {
-                        self.register_open_type(bound, state);
+                        self.register_open_type(bound, state)?;
                         let mut watch_bound = false;
                         for parent in parents {
                             #[cfg(test)]
@@ -4377,7 +4423,7 @@ impl Table {
                             }
                         }
                         if watch_bound {
-                            Self::mark_phase2(bound, state);
+                            Self::mark_phase2(bound, state)?;
                         }
                     } else {
                         for parent in parents {
@@ -4429,11 +4475,16 @@ impl Table {
             }
         }
         self.queue_woken_keys(ready_keys, state);
+        Ok(())
     }
 
     /// Phase 2 wakeup: walks dirty Phase-2-watched types once `work` drains and wakes keys that now
     /// make progress.
-    fn wake_dirty_assoc(&self, normalize: &impl Fn(Type) -> Option<Type>, state: &mut UnifyState) {
+    fn wake_dirty_assoc(
+        &self,
+        normalize: &impl Fn(Type) -> Option<Type>,
+        state: &mut UnifyState<'_>,
+    ) {
         let mut visited = FxHashSet::default();
         let mut queue = VecDeque::new();
         for node in state.dirty_open.drain() {
@@ -4486,8 +4537,8 @@ impl Table {
         pair: UnifyPair,
         slot: Option<usize>,
         can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
-        state: &mut UnifyState,
-    ) {
+        state: &mut UnifyState<'_>,
+    ) -> Result<(), UnifyStop> {
         let idx = if let Some(idx) = slot {
             idx
         } else {
@@ -4511,12 +4562,13 @@ impl Table {
                 });
             for side in [key.0, key.1].into_iter().flatten() {
                 state.assoc_keys.entry(side).or_default().push(key);
-                self.register_open_type(side, state);
+                self.register_open_type(side, state)?;
                 if watch_phase2 {
-                    Self::mark_phase2(side, state);
+                    Self::mark_phase2(side, state)?;
                 }
             }
         }
+        Ok(())
     }
 
     fn normalize_assoc_side(
@@ -4549,10 +4601,13 @@ impl Table {
         at: Span,
         normalize: &impl Fn(Type) -> Option<Type>,
         can_normalize_open: &impl Fn(Type, tir::InterfaceId, TypeArgs) -> bool,
-        state: &mut UnifyState,
-    ) -> Result<(), Option<ConflictHint>> {
+        state: &mut UnifyState<'_>,
+    ) -> Result<(), UnifyStop> {
+        let memo_before = self.rebuilt.borrow().log.len();
         let left = self.normalize_assoc_side(self.shallow(raw_left), normalize);
         let right = self.normalize_assoc_side(self.shallow(raw_right), normalize);
+        let memo_delta = self.rebuilt.borrow().log.len().saturating_sub(memo_before);
+        state.spend(memo_delta)?;
         if left == right || left.is_assoc_wild() || right.is_assoc_wild() {
             return Ok(());
         }
@@ -4565,36 +4620,39 @@ impl Table {
             && !right.holds_assoc_wild()
         {
             let local = self.conflict_pair(raw_left, raw_right, left, right);
-            return Err(self.pick_conflict(outer, local));
+            return Err(UnifyStop::Conflict(self.pick_conflict(outer, local)));
         }
         match (left.kind(), right.kind()) {
             (TypeKind::Infer(x), TypeKind::Infer(y)) => {
                 let (xk, yk) = (self.sets.root(x.0), self.sets.root(y.0));
                 if xk.conflict.is_some() && (yk.kind != Kind::Any || yk.conflict.is_some()) {
-                    return Err(Some(ConflictHint { var: x, ty: right }));
+                    return Err(UnifyStop::Conflict(Some(ConflictHint {
+                        var: x,
+                        ty: right,
+                    })));
                 }
                 if yk.conflict.is_some() && xk.kind != Kind::Any {
-                    return Err(Some(ConflictHint { var: y, ty: left }));
+                    return Err(UnifyStop::Conflict(Some(ConflictHint { var: y, ty: left })));
                 }
                 self.union(x.0, y.0, at);
             }
             (TypeKind::Infer(var), _) => {
-                if !self.bind_work_var(var.0, right, at) {
+                if !self.bind_work_var(var.0, right, at, state.speculative()) {
                     if matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer() {
-                        self.defer_assoc((left, right, outer), slot, can_normalize_open, state);
+                        self.defer_assoc((left, right, outer), slot, can_normalize_open, state)?;
                     } else {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
-                        return Err(self.pick_conflict(outer, local));
+                        return Err(UnifyStop::Conflict(self.pick_conflict(outer, local)));
                     }
                 }
             }
             (_, TypeKind::Infer(var)) => {
-                if !self.bind_work_var(var.0, left, at) {
+                if !self.bind_work_var(var.0, left, at, state.speculative()) {
                     if matches!(left.kind(), TypeKind::Assoc(..)) && left.holds_infer() {
-                        self.defer_assoc((left, right, outer), slot, can_normalize_open, state);
+                        self.defer_assoc((left, right, outer), slot, can_normalize_open, state)?;
                     } else {
                         let local = self.conflict_pair(raw_left, raw_right, left, right);
-                        return Err(self.pick_conflict(outer, local));
+                        return Err(UnifyStop::Conflict(self.pick_conflict(outer, local)));
                     }
                 }
             }
@@ -4602,7 +4660,7 @@ impl Table {
                 || (matches!(right.kind(), TypeKind::Assoc(..)) && right.holds_infer()) =>
             {
                 // Defer an unresolved `Assoc` before `state.met` so root wakeups re-check it.
-                self.defer_assoc((left, right, outer), slot, can_normalize_open, state);
+                self.defer_assoc((left, right, outer), slot, can_normalize_open, state)?;
             }
             _ if !state.met.insert((left, right)) => {}
             (TypeKind::Array(ours), TypeKind::Array(theirs))
@@ -4619,13 +4677,14 @@ impl Table {
             ) if let (Some((from, ours)), Some((to, theirs))) = (nominal(left), nominal(right))
                 && from == to =>
             {
+                state.spend(ours.get().len())?;
                 let local = self.conflict_pair(raw_left, raw_right, left, right);
                 let next = self.pick_conflict(outer, local);
                 pair_args(&mut state.work, ours, theirs, next);
             }
             _ => {
                 let local = self.conflict_pair(raw_left, raw_right, left, right);
-                return Err(self.pick_conflict(outer, local));
+                return Err(UnifyStop::Conflict(self.pick_conflict(outer, local)));
             }
         }
         Ok(())
@@ -4809,18 +4868,18 @@ impl Table {
 
     /// Binds `root` to `other`, or verifies compatibility without binding when `other` holds
     /// `ASSOC_WILD`.
-    fn bind_work_var(&mut self, root: u32, other: Type, at: Span) -> bool {
+    fn bind_work_var(&mut self, root: u32, other: Type, at: Span, speculative: bool) -> bool {
         if other.holds_assoc_wild() {
             let known = self.sets.root(root);
             known.conflict.is_none() && known.kind == Kind::Any && !self.occurs(root, other)
         } else {
-            self.bind(root, other, at)
+            self.bind(root, other, at, speculative)
         }
     }
 
     /// Gives the open root `root` the type `ty`, which is no open variable. It fails when the kind
     /// of the root does not take `ty`, or `ty` holds the root. The checks that wait are ready then.
-    fn bind(&mut self, root: u32, ty: Type, at: Span) -> bool {
+    fn bind(&mut self, root: u32, ty: Type, at: Span, speculative: bool) -> bool {
         debug_assert!(
             !ty.holds_assoc_wild(),
             "ASSOC_WILD should never be bound into the table"
@@ -4840,6 +4899,9 @@ impl Table {
             Kind::Int | Kind::Integer | Kind::Any => {}
         }
         self.bind_raw(root, ty);
+        if speculative {
+            return true;
+        }
         self.set_bound_use(root, at);
         if known.of_local {
             let owner = self.slots[root as usize].owner;
@@ -5493,11 +5555,17 @@ fn assoc_side_key(ty: Type) -> Option<Type> {
     (matches!(ty.kind(), TypeKind::Assoc(..)) && ty.holds_infer()).then_some(ty)
 }
 
-/// Calls `visit` for every direct child of `ty` that holds an inference variable.
-fn for_each_open_child(ty: Type, mut visit: impl FnMut(Type)) {
+/// Calls `visit` for every direct child of `ty` that holds an inference variable, stopping on the
+/// first `Err`.
+fn try_for_each_open_child<E>(
+    ty: Type,
+    mut visit: impl FnMut(Type) -> Result<(), E>,
+) -> Result<(), E> {
     let mut check = |child: Type| {
         if child.holds_infer() {
-            visit(child);
+            visit(child)
+        } else {
+            Ok(())
         }
     };
     match ty.kind() {
@@ -5505,17 +5573,10 @@ fn for_each_open_child(ty: Type, mut visit: impl FnMut(Type)) {
         TypeKind::Class(_, args)
         | TypeKind::Struct(_, args)
         | TypeKind::Enum(_, args)
-        | TypeKind::Any(_, args) => {
-            for &arg in args.get() {
-                check(arg);
-            }
-        }
-        TypeKind::Assoc(base, _, args, _) => {
-            check(base);
-            for &arg in args.get() {
-                check(arg);
-            }
-        }
+        | TypeKind::Any(_, args) => args.get().iter().copied().try_for_each(check),
+        TypeKind::Assoc(base, _, args, _) => std::iter::once(base)
+            .chain(args.get().iter().copied())
+            .try_for_each(check),
         TypeKind::Infer(_)
         | TypeKind::Int(_)
         | TypeKind::Float(_)
@@ -5524,8 +5585,21 @@ fn for_each_open_child(ty: Type, mut visit: impl FnMut(Type)) {
         | TypeKind::String
         | TypeKind::Unit
         | TypeKind::Never
-        | TypeKind::Param(..) => {}
+        | TypeKind::Param(..) => Ok(()),
     }
+}
+
+/// Calls `visit` for every direct child of `ty` that holds an inference variable.
+fn for_each_open_child(ty: Type, mut visit: impl FnMut(Type)) {
+    let Ok(()) = try_for_each_open_child::<std::convert::Infallible>(ty, |child| {
+        visit(child);
+        Ok(())
+    });
+}
+
+enum UnifyStop {
+    Conflict(Option<ConflictHint>),
+    Budget,
 }
 
 struct WorkItem {
@@ -5533,7 +5607,7 @@ struct WorkItem {
     slot: Option<usize>,
 }
 
-struct UnifyState {
+struct UnifyState<'a> {
     work: Vec<WorkItem>,
     deferred: Vec<Option<UnifyPair>>,
     key_waiters: FxHashMap<AssocKey, Vec<usize>>,
@@ -5546,6 +5620,24 @@ struct UnifyState {
     assoc_keys: FxHashMap<Type, Vec<AssocKey>>,
     dirty_open: FxHashSet<Type>,
     met: FxHashSet<(Type, Type)>,
+    budget: Option<&'a mut usize>,
+}
+
+impl UnifyState<'_> {
+    fn speculative(&self) -> bool {
+        self.budget.is_some()
+    }
+
+    fn spend(&mut self, cost: usize) -> Result<(), UnifyStop> {
+        if let Some(rem) = self.budget.as_deref_mut() {
+            if *rem < cost {
+                *rem = 0;
+                return Err(UnifyStop::Budget);
+            }
+            *rem -= cost;
+        }
+        Ok(())
+    }
 }
 
 /// Queues the pairs of the arguments `ours` and `theirs`, which share one nominal type.
@@ -6556,6 +6648,25 @@ impl Checker<'_> {
     /// table gives back.
     pub(super) fn unify(&mut self, a: Type, b: Type) -> bool {
         self.unify_use(a, b, Span::new(0, 0)).is_ok()
+    }
+
+    /// Speculatively tests whether `a` and `b` unify within `budget`, then rolls back. Returns
+    /// `None` when `budget` runs out.
+    pub(super) fn try_unify_speculative(
+        &mut self,
+        a: Type,
+        b: Type,
+        budget: &mut usize,
+    ) -> Option<bool> {
+        self.table.unify_speculative(
+            a,
+            b,
+            budget,
+            |ty| super::assoc::normalize_unify_with(&self.conformances, &self.loops, ty),
+            |base, iface, args| {
+                super::assoc::assoc_may_normalize_open(&self.conformances, base, iface, args)
+            },
+        )
     }
 
     /// `unify` for a settling use at `at`: reports waiting checks on success, or returns the
@@ -14614,6 +14725,234 @@ mod tests {
             .expect("the walk should not panic");
         assert_eq!(done, want);
         assert_eq!(count, levels);
+    }
+
+    #[test]
+    fn unify_speculative_should_roll_back_and_skip_binding_circle() {
+        let pair_id = tir::StructId(0);
+        let pair = |a, b| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[a, b])));
+        let mut table = Table::default();
+        let vars: Vec<Type> = (0..5).map(|i| table.fresh(Kind::Int, at(i))).collect();
+        for &v in &vars[1..] {
+            assert!(
+                table.unify(vars[0], v).is_some(),
+                "unioning open int variables should succeed"
+            );
+        }
+        let v_ok = table.fresh(Kind::Int, at(10));
+
+        BIND_CIRCLE_STEPS.set(0);
+        let mut budget = 64;
+        let ok = table.unify_speculative(
+            pair(vars[0], v_ok),
+            pair(Type::U8, Type::U8),
+            &mut budget,
+            |_| None,
+            |_, _, _| true,
+        );
+        assert_eq!(ok, Some(true), "matching speculative trial should succeed");
+        assert_eq!(
+            BIND_CIRCLE_STEPS.get(),
+            0,
+            "speculative bind should skip the union-find circle"
+        );
+        assert!(
+            table.resolve(vars[0]).holds_infer(),
+            "successful speculative trial should roll back the shared root"
+        );
+        assert_eq!(
+            table.resolve(v_ok),
+            v_ok,
+            "successful speculative trial should roll back the second variable"
+        );
+
+        // Arg 1 pops first (LIFO) and binds `vars[0] = u8` before arg 0 conflicts.
+        BIND_CIRCLE_STEPS.set(0);
+        let mut budget = 64;
+        let conflict = table.unify_speculative(
+            pair(Type::STRING, vars[0]),
+            pair(Type::BOOL, Type::U8),
+            &mut budget,
+            |_| None,
+            |_, _, _| true,
+        );
+        assert_eq!(
+            conflict,
+            Some(false),
+            "conflicting speculative trial should return Some(false)"
+        );
+        assert_eq!(
+            BIND_CIRCLE_STEPS.get(),
+            0,
+            "conflicting speculative bind should skip the union-find circle"
+        );
+        assert!(
+            table.resolve(vars[0]).holds_infer(),
+            "conflicting speculative trial should roll back partial binds"
+        );
+
+        BIND_CIRCLE_STEPS.set(0);
+        assert!(
+            table.unify(vars[0], Type::U8).is_some(),
+            "normal unify should bind the shared circle"
+        );
+        assert_eq!(
+            BIND_CIRCLE_STEPS.get(),
+            5,
+            "normal bind should walk all five circle nodes"
+        );
+    }
+
+    #[test]
+    fn unify_speculative_should_stop_when_budget_runs_out() {
+        let wide_id = tir::StructId(0);
+        let iface = tir::InterfaceId(0);
+        let wide = |xs: &[Type]| Type::intern(TypeKind::Struct(wide_id, TypeArgs::intern(xs)));
+        let assoc = |base| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+
+        let mut table = Table::default();
+        let v = table.fresh(Kind::Int, at(0));
+        let mut zero_budget = 0;
+        assert_eq!(
+            table.unify_speculative(v, Type::U8, &mut zero_budget, |_| None, |_, _, _| true),
+            None,
+            "zero budget should stop immediately"
+        );
+        assert_eq!(table.resolve(v), v, "zero budget should leave v unbound");
+
+        let vars: Vec<Type> = (0..10).map(|i| table.fresh(Kind::Int, at(i + 1))).collect();
+        let wide_open = wide(&vars);
+        let wide_closed = wide(&[Type::U8; 10]);
+        UNIFY_WORK_STEPS.set(0);
+        let mut budget = 5;
+        assert_eq!(
+            table.unify_speculative(
+                wide_open,
+                wide_closed,
+                &mut budget,
+                |_| None,
+                |_, _, _| true,
+            ),
+            None,
+            "wide nominal arguments should exhaust small budget before pairing"
+        );
+        assert_eq!(budget, 0, "exhausted nominal budget should reach zero");
+        assert_eq!(
+            UNIFY_WORK_STEPS.get(),
+            1,
+            "nominal budget check should stop after the outer pop"
+        );
+
+        // Unmemoized `assoc(wide_open)` misses `rebuilt` across all ten variables in `resolve`.
+        let wide_assoc = assoc(wide_open);
+        UNIFY_WAKE_STEPS.set(0);
+        let mut budget = 5;
+        assert_eq!(
+            table.unify_speculative(
+                wide_assoc,
+                Type::STRING,
+                &mut budget,
+                |_| None,
+                |_, _, _| true,
+            ),
+            None,
+            "unmemoized assoc normalization should charge memo misses against budget"
+        );
+        assert_eq!(
+            UNIFY_WAKE_STEPS.get(),
+            0,
+            "memo budget exhaustion should stop before defer_assoc registers waiters"
+        );
+
+        // Pre-resolve outside the snapshot so `memo_delta == 0` and all three `defer_assoc` sites
+        // hit the `register_open_type` and `mark_phase2` budget checks.
+        let _ = table.resolve(wide_assoc);
+        let v_int = table.fresh(Kind::Int, at(20));
+        for (row, left, right, start_budget) in [
+            ("assoc_vs_string", wide_assoc, Type::STRING, 5usize),
+            ("var_vs_assoc", v_int, wide_assoc, 5),
+            ("assoc_vs_var", wide_assoc, v_int, 5),
+            ("defer_mark_phase2", wide_assoc, Type::STRING, 12),
+        ] {
+            UNIFY_WAKE_STEPS.set(0);
+            let mut b = start_budget;
+            assert_eq!(
+                table.unify_speculative(left, right, &mut b, |_| None, |_, _, _| true),
+                None,
+                "row `{row}` should stop when defer_assoc exhausts budget"
+            );
+            assert_eq!(b, 0, "row `{row}` should drain budget to zero");
+            assert!(
+                UNIFY_WAKE_STEPS.get() > 0,
+                "row `{row}` should reach register_open_type before stopping"
+            );
+        }
+    }
+
+    #[test]
+    fn unify_speculative_should_stop_on_phase_two_and_wake_budget() {
+        let pair_id = tir::StructId(0);
+        let box_id = tir::StructId(1);
+        let wide_id = tir::StructId(2);
+        let iface = tir::InterfaceId(0);
+        let pair = |a, b| Type::intern(TypeKind::Struct(pair_id, TypeArgs::intern(&[a, b])));
+        let boxed = |x| Type::intern(TypeKind::Struct(box_id, TypeArgs::intern(&[x])));
+        let wide = |xs: &[Type]| Type::intern(TypeKind::Struct(wide_id, TypeArgs::intern(xs)));
+        let assoc = |base| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+
+        let mut table = Table::default();
+        let root_var = table.fresh(Kind::Any, at(0));
+        let root_assoc = assoc(root_var);
+        let leaves: Vec<Type> = (0..6).map(|i| table.fresh(Kind::Int, at(i + 1))).collect();
+        let wrapped: Vec<Type> = leaves.iter().copied().map(boxed).collect();
+        let nested_open = wide(&wrapped);
+        let _ = table.resolve(root_assoc);
+        let _ = table.resolve(nested_open);
+
+        // Arg 1 (`root_assoc`) pops first (LIFO) and defers before arg 0 binds `root_var`.
+        let lhs = pair(root_var, root_assoc);
+        let rhs = pair(nested_open, Type::STRING);
+
+        // Budget 10 exhausts inside `wake_deferred_assoc -> register_open_type` (needs 18).
+        let mut reg_budget = 10;
+        assert_eq!(
+            table.unify_speculative(lhs, rhs, &mut reg_budget, |_| None, |_, _, _| true),
+            None,
+            "budget 10 should stop inside wake_deferred_assoc register_open_type"
+        );
+        assert_eq!(reg_budget, 0, "register_open_type stop should drain budget");
+        assert_eq!(
+            table.resolve(root_var),
+            root_var,
+            "register_open_type stop should roll back root_var"
+        );
+
+        // Budget 20 passes `register_open_type` (18) and stops inside `mark_phase2` (needs 24).
+        let mut phase2_budget = 20;
+        assert_eq!(
+            table.unify_speculative(lhs, rhs, &mut phase2_budget, |_| None, |_, _, _| true),
+            None,
+            "budget 20 should stop inside wake_deferred_assoc mark_phase2"
+        );
+        assert_eq!(phase2_budget, 0, "mark_phase2 stop should drain budget");
+        assert_eq!(
+            table.resolve(root_var),
+            root_var,
+            "mark_phase2 stop should roll back root_var"
+        );
+
+        let mut full_budget = 64;
+        assert_eq!(
+            table.unify_speculative(lhs, rhs, &mut full_budget, |_| None, |_, _, _| true),
+            Some(false),
+            "sufficient budget should finish wake_deferred_assoc and report conflict"
+        );
+        assert!(full_budget > 0, "sufficient budget should keep remainder");
+        assert_eq!(
+            table.resolve(root_var),
+            root_var,
+            "completed speculative trial should leave root_var unbound"
+        );
     }
 
     #[test]

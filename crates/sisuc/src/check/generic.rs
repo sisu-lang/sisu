@@ -41,6 +41,9 @@ use crate::types::{HOLE_INDEX, MARK_INDEX, REJECTED_INDEX};
 /// are small, so such a walk makes no entry and does no hashing.
 const MEMO_AFTER: usize = 64;
 
+/// Work budget per call part for speculative unification inside `broken_member`.
+const SPECULATIVE_UNIFY_BUDGET_PER_PART: usize = 64;
+
 /// Wait tier of a join member that may depend on a context-provided pick guide.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) enum PickWait {
@@ -6179,12 +6182,17 @@ impl Checker<'_> {
             .collect();
         let mut checked = SmallTypes::Empty;
         let mut seen_open: FxHashSet<Type> = FxHashSet::default();
+        let mut budget = parts
+            .len()
+            .saturating_mul(SPECULATIVE_UNIFY_BUDGET_PER_PART);
         for &(part, at) in &parts {
             let defaulted = self.table.default_open(part);
             if defaulted.holds_infer() || checked.as_slice().contains(&defaulted) {
                 continue;
             }
-            if part.holds_infer() && self.open_part_meets_closed(part, closed, &mut seen_open) {
+            if part.holds_infer()
+                && self.open_part_meets_closed(part, closed, &mut seen_open, &mut budget)
+            {
                 continue;
             }
             with[t] = defaulted;
@@ -6219,15 +6227,19 @@ impl Checker<'_> {
         None
     }
 
-    /// Whether an open numeric `part` meets `closed`, or yields to a join with more than two
-    /// distinct closed types (`closed == None`). Checks exact unification or one optional layer on
-    /// either side.
+    /// Whether an open numeric `part` meets `closed`, or yields to the join. It also yields when
+    /// `closed` is `None` or the speculative `budget` runs out. Checks exact unification or one
+    /// optional layer on either side.
     fn open_part_meets_closed(
         &mut self,
         part: Type,
         closed: Option<&[Type]>,
         seen_open: &mut FxHashSet<Type>,
+        budget: &mut usize,
     ) -> bool {
+        if *budget == 0 {
+            return true;
+        }
         if self.table.is_open_var(part) {
             return closed.is_none_or(|items| !items.is_empty());
         }
@@ -6237,34 +6249,36 @@ impl Checker<'_> {
         if seen_open.contains(&part) {
             return true;
         }
-        let try_unify = |c: &mut Self, a: Type, b: Type| {
-            #[cfg(test)]
-            super::infer::BROKEN_MEMBER_STEPS.set(super::infer::BROKEN_MEMBER_STEPS.get() + 1);
-            let snapshot = c.table.snapshot();
-            let ok = c.unify(a, b);
-            c.table.rollback(snapshot);
-            ok
+        let optional_part = if let TypeKind::Optional(inner) = part.kind() {
+            Some(inner)
+        } else {
+            None
         };
-        let meets = closed.iter().any(|&other| {
-            if try_unify(self, part, other) {
-                return true;
+        for &other in closed {
+            let optional_other = if let TypeKind::Optional(inner) = other.kind() {
+                Some((part, inner))
+            } else {
+                None
+            };
+            let pairs = [
+                Some((part, other)),
+                optional_other,
+                optional_part.map(|inner| (inner, other)),
+            ];
+            for (a, b) in pairs.into_iter().flatten() {
+                #[cfg(test)]
+                super::infer::BROKEN_MEMBER_STEPS.set(super::infer::BROKEN_MEMBER_STEPS.get() + 1);
+                match self.try_unify_speculative(a, b, budget) {
+                    Some(true) => {
+                        seen_open.insert(part);
+                        return true;
+                    }
+                    None => return true,
+                    Some(false) => {}
+                }
             }
-            if let TypeKind::Optional(inner) = other.kind()
-                && try_unify(self, part, inner)
-            {
-                return true;
-            }
-            if let TypeKind::Optional(inner) = part.kind()
-                && try_unify(self, inner, other)
-            {
-                return true;
-            }
-            false
-        });
-        if meets {
-            seen_open.insert(part);
         }
-        meets
+        false
     }
 
     /// Checks each bound of a decided parameter of `call` whose type is closed, and gives the
