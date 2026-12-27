@@ -14,7 +14,7 @@ fn main() {
 
 | Literal | Examples | Type |
 | --- | --- | --- |
-| Integer | `42`, `1_000_000`, `0xff`, `0b1010`, `0o17` | `i64`, or `u8` or `f64` when the context expects one |
+| Integer | `42`, `1_000_000`, `0xff`, `0b1010`, `0o17` | `i64`, or another integer type or `f64` when the context expects one |
 | Float | `2.5`, `1e-3`, `6.674e-11` | `f64` |
 | Character | `'a'`, `'ä'`, `'\n'`, `'\u{1F600}'` | `char` |
 | String | `"sauna"`, `"n = {n}"` | `string` |
@@ -31,7 +31,7 @@ fn main() {
 }
 ```
 
-A `-` before a literal is the [unary minus operator](operators.md#unary-operators). It is not part of the literal.
+A `-` directly before an integer literal makes one negative literal ([Range](#range)).
 
 ### Bases
 
@@ -82,7 +82,9 @@ fn main() {
 
 ### Range
 
-The value of an integer literal must fit in an `i64`. The largest literal is `9223372036854775807`. A larger one is an error ([E0009](../diagnostics/E0009.md)).
+An integer literal must fit in at least one integer type, from `-9223372036854775808` (`i64.min`) to `18446744073709551615` (`u64.max`). A value outside that range, or of more than 64 bits in any base, is an error ([E0009](../diagnostics/E0009.md)).
+
+When a literal fits in `u64` but not in its settled integer type `T`, it is an error ([E0040](../diagnostics/E0040.md)). That includes `i64`: a bare `9223372036854775808` defaults to `i64` and reports E0040.
 
 ```sisu
 fn main() {
@@ -90,7 +92,7 @@ fn main() {
 }
 ```
 
-The one exception is the smallest `i64`. Its magnitude, `9223372036854775808`, is a literal only directly after a unary `-`. Spaces, tabs, line breaks and comments can come between the `-` and the digits. No other token can come between them, so parentheses cannot.
+A unary `-` directly before an integer literal makes one negative literal, checked as a whole against every signed type. So `let x: i8 = -128` and `let x: i64 = -9223372036854775808` are valid. Spaces, tabs, line breaks and comments can come between `-` and the digits. No other token can come between them, so parentheses split them.
 
 ```sisu
 fn main() {
@@ -104,19 +106,23 @@ fn main() {
 }
 ```
 
-The same rule applies in other bases, such as `-0x8000000000000000`.
+After `-`, a literal in any base is a magnitude. So `let x: i8 = -0x80` is `-128`, and `let x: i8 = -0xFF` is E0040.
+
+A negative literal where an unsigned type is expected is an error ([E0042](../diagnostics/E0042.md)). That includes `-0`. An integer `-0` that settles to `f64` produces `+0.0`. The float literal `-0.0` produces `-0.0`.
 
 A `.`, `?.` or `[` after the literal applies before the `-` does ([Precedence](operators.md#precedence)). So `-9223372036854775808.max(0)` is an error.
 
 ### The type of an integer literal
 
-An integer literal is an `i64`, unless its context makes it a `u8` or an `f64`.
+An integer literal defaults to `i64`, unless its context or a later use settles it to another integer type or `f64`.
 
 ```sisu
 fn main() {
     let b: u8 = 250
+    let s: i16 = -500
     let x = 2.5
     print(b + 5)       // 255
+    print(s - 10)      // -510
     print(x * 2)       // 5.0
     print(7 / 2)       // 3
 }
@@ -124,14 +130,14 @@ fn main() {
 
 **Step 1: an expected type**
 
-- When the context expects a `u8` or a `u8?`, the literal is a `u8`.
+- When the context expects an integer type `T` or `T?`, the literal is a `T`.
 - When the context expects an `f64` or an `f64?`, the literal is an `f64`.
 
 **Step 2: a group of operands**
 
 In a group of operands, the operands that are not integer literals decide the type of its integer literals.
 
-- If one of them is a `u8` or a `u8?`, the literals in the group are `u8`s.
+- If one of them is an integer type `T` or `T?`, the literals in the group are `T`s.
 - If one is an `f64`, an `f64?` or a float literal, the literals in the group are `f64`s.
 
 **The groups of step 2**
@@ -176,9 +182,10 @@ fn main() {
 
 **Step 3: nothing else applies**
 
-- An integer literal with no expected type and no group is an integer.
-- On a `let` without a type name, a later use can make it an `i64` or a `u8`, never an `f64`.
-- With no such use, it is an `i64`.
+- An integer literal with no expected type and no group is an open integer.
+- On a `let` without a type name, a later use can settle it to any integer type, never an `f64`.
+- The range check runs when the variable settles. So `let x = 9223372036854775808; let y: u64 = x` is valid.
+- With no settling use, it defaults to `i64`.
 
 These places give an expected type:
 
@@ -221,7 +228,7 @@ fn main() {
 }
 ```
 
-A `u8` literal must be 255 or less ([E0040](../diagnostics/E0040.md)). An integer literal that becomes an `f64` must have a value that an `f64` holds exactly ([E0104](../diagnostics/E0104.md)). Every integer up to 2^53 is such a value.
+A literal must fit in its settled integer type `T` ([E0040](../diagnostics/E0040.md)). An integer literal that becomes an `f64` must have a value that an `f64` holds exactly ([E0104](../diagnostics/E0104.md)). Every integer up to 2^53 is such a value. `0x8000_0000_0000_0000` is exact 2^63 in `f64`.
 
 ```sisu
 fn main() {

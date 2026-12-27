@@ -27,8 +27,10 @@ before milestone 9.
 
 `sisu` compiles:
 
-- `i64` and `bool`, with `let` for immutable bindings, `let mut` for
-  variables, and inferred types
+- `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` and `bool`, with `let` for
+  immutable bindings, `let mut` for variables, and inferred types. `f32`
+  follows in Part 3 of number types
+  ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
 - functions and recursion
 - statements, fields, variants and arms that end at a line break, or at a `;`
   before the next one on the same line; an unnecessary `;` warns (`W0007`)
@@ -199,9 +201,12 @@ before milestone 9.
 - format specs in interpolation, `{x:>8.2}`: an alignment (`<`, `>`, `^`), a
   width in code points, and a precision of decimals on an `f64`; a spec is
   `[align][width][.precision]`, and the interpolation still allocates once
-- `u8`, a byte whose arithmetic panics on overflow like `i64`'s, and the
-  conversions `i64(...)` and `u8(n)`, which is a `u8?` that is `None` when
-  `n` does not fit, with no panic
+- all eight integer widths (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`,
+  `u64`). Their arithmetic panics on overflow like `i64`'s. They have
+  `min`/`max` constants, `min`/`max`/`clamp` methods and signed `abs`. They
+  also have direct conversions, wrapping conversions (`T(wrapping: x)`), and
+  typed literal arguments (`u32(5)`). `f32` follows in Part 3
+  ([ADR 0056](adr/0056-number-types-convert-only-when-written.md))
 - arrays such as `[i64]` and `[[bool]]`, built with `[1, 2, 3]` or `[0; n]`,
   read and written by index, compared with `==`, and walked with `for x in xs`
   or `for i in 0..n` (`..=` includes the end); `len`, `sum`, `contains`, `push`,
@@ -1603,10 +1608,10 @@ stretch goals" with no date. Each gap gets a milestone once a definition of
     FFI.
   - Before libraries ship: re-exports, project-level visibility, and enums
     that may gain variants without breaking users. Workspaces are open.
-- **Number types.** Sisu has `i64` and `u8`, and milestone 6 added `f64`.
-  The C FFI, binary file formats and hashing need `i32`, `u32`, `u64` and
-  `f32`. "Integer widths and wrapping" in "Open decisions" covers only part of
-  this.
+- **Number types.** Done for all eight integer widths (`i8`, `i16`, `i32`,
+  `i64`, `u8`, `u16`, `u32`, `u64`) and `f64`
+  ([ADR 0056](adr/0056-number-types-convert-only-when-written.md)). `f32`
+  follows in Part 3. A size type moves to the C FFI design.
 - **Distributing `sisu`.** One line installs the newest nightly build on x86-64
   and ARM64 Linux and ARM64 macOS ([The nightly
   build](development.md#the-nightly-build)). The tarball holds `sisu`, the two
@@ -1947,10 +1952,12 @@ accepted.
     `interface Hash: Eq { fn hash(self, h: mut Hasher) }`.
   - Function values: whether they have `==` and `print`, and so what a
     record or class that holds one gets.
-- **Integer widths and wrapping.** `Hash` no longer needs a width or wrapping
-  arithmetic in the language, since the runtime's `Hasher` holds it. `u64` and
-  wrapping operators wait for the first Sisu code that needs them (ADR 0003),
-  and other widths, such as `i32`, for the FFI.
+- **Integer widths and wrapping.** Closed by
+  [ADR 0056](adr/0056-number-types-convert-only-when-written.md). All eight
+  integer widths are implemented, with explicit direct conversions and
+  `T(wrapping: x)` wrapping conversions. `f32` follows in Part 3.
+  `wrapping_add`, `wrapping_sub` and `wrapping_mul` wait for the bitwise
+  operators spec.
 - **Comprehensions.** Open again (the user's decision, 2026-10-27);
   milestone 3 had ruled them out. A form that fits the map literal is
   `[w: w.len() for w in words if w.len() > 3]`, sugar for an iterator chain

@@ -18,8 +18,14 @@ These are the built-in types:
 
 | Type | Values |
 | --- | --- |
+| `i8` | The integers from -128 to 127 |
+| `i16` | The integers from -32768 to 32767 |
+| `i32` | The integers from -2147483648 to 2147483647 |
 | `i64` | The integers from -9223372036854775808 to 9223372036854775807 |
 | `u8` | The integers from 0 to 255 |
+| `u16` | The integers from 0 to 65535 |
+| `u32` | The integers from 0 to 4294967295 |
+| `u64` | The integers from 0 to 18446744073709551615 |
 | `f64` | 64-bit floating-point numbers, as IEEE 754 defines them |
 | `bool` | `true` and `false` |
 | `char` | One Unicode scalar value |
@@ -74,14 +80,20 @@ fn main() {
 
 ## Integers
 
-An `i64` is a signed 64-bit integer. A `u8` is an unsigned 8-bit integer, a byte. An integer literal is an `i64`, unless its context makes it a `u8` or an `f64` ([Literals](literals.md#the-type-of-an-integer-literal)).
+Sisu has four signed integer types (`i8`, `i16`, `i32`, `i64`) and four unsigned integer types (`u8`, `u16`, `u32`, `u64`). The number in the name is the bit width. A value takes that many bits in memory, in locals, arrays, structs, classes, enums, results and `any` boxes.
+
+An integer literal defaults to `i64`. Its context or a later use can settle it to any integer type or to `f64` ([Literals](literals.md#the-type-of-an-integer-literal)).
 
 ```sisu
 fn main() {
     let n = 1000
     let b: u8 = 200
+    let s: i16 = -500
+    let h: u64 = 0xcbf29ce484222325
     print(n * 3)               // 3000
     print(b + 55)              // 255
+    print(s - 10)              // -510
+    print(h)                   // 14695981039346656037
 }
 ```
 
@@ -89,8 +101,9 @@ fn main() {
 
 - When the result of integer arithmetic is outside the range of its type, the program stops with a panic ([Operators](operators.md#overflow)).
 - In a [constant](statements.md#constants), this is an error when the program builds. [E0088](../diagnostics/E0088.md)
-- A `u8` cannot be negative, so a unary `-` on a `u8` is an error. [E0042](../diagnostics/E0042.md)
-- An `i64` and a `u8` do not mix in one operation. Convert one of them first ([Conversions](#conversions)).
+- An unsigned integer cannot be negative, so a unary `-` on one is an error. [E0042](../diagnostics/E0042.md)
+- Two different integer types do not mix in one operation. Convert one of them first ([Conversions](#conversions)).
+- Array indices, `len()`, range bounds, slice bounds and `[v; n]` counts stay `i64`.
 
 ```sisu
 fn main() {
@@ -150,18 +163,31 @@ fn main() {
 | `f64.min_positive` | The smallest positive normal `f64`, 2.2250738585072014e-308 |
 | `f64.epsilon` | The difference between 1.0 and the next larger `f64`, 2.220446049250313e-16 |
 
-`i64` and `u8` have no constants.
+Every integer type has `min` and `max` constants:
+
+| Type | `min` | `max` |
+| --- | --- | --- |
+| `i8` | -128 | 127 |
+| `i16` | -32768 | 32767 |
+| `i32` | -2147483648 | 2147483647 |
+| `i64` | -9223372036854775808 | 9223372036854775807 |
+| `u8` | 0 | 255 |
+| `u16` | 0 | 65535 |
+| `u32` | 0 | 4294967295 |
+| `u64` | 0 | 18446744073709551615 |
+
+Write them after the type name, such as `i32.min` or `u64.max`. They work in constants too.
 
 ## Methods on numbers
 
-`i64` and `f64` have these methods. Each parameter has the type of the receiver. `u8` has no methods.
+Every integer type and `f64` have methods. Each parameter has the type of the receiver.
 
 | Method | Receivers | Result |
 | --- | --- | --- |
-| `x.min(y)` | `i64`, `f64` | The smaller of `x` and `y` |
-| `x.max(y)` | `i64`, `f64` | The larger of `x` and `y` |
-| `x.clamp(lo, hi)` | `i64`, `f64` | `x.max(lo).min(hi)`: `x` moved into the range from `lo` to `hi` |
-| `x.abs()` | `f64` | The absolute value |
+| `x.min(y)` | every integer type, `f64` | The smaller of `x` and `y` |
+| `x.max(y)` | every integer type, `f64` | The larger of `x` and `y` |
+| `x.clamp(lo, hi)` | every integer type, `f64` | `x.max(lo).min(hi)`: `x` moved into the range from `lo` to `hi` |
+| `x.abs()` | `i8`, `i16`, `i32`, `i64`, `f64` | The absolute value |
 | `x.sqrt()` | `f64` | The square root |
 | `x.pow(y)` | `f64` | `x` to the power `y` |
 | `x.exp()` | `f64` | e to the power `x` |
@@ -177,9 +203,9 @@ fn main() {
 | `x.is_finite()` | `f64` | `true` when `x` is not an infinity and not NaN |
 | `x.is_infinite()` | `f64` | `true` when `x` is an infinity |
 
-The `f64` methods return an `f64`, except the three `is_` methods, which return a `bool`. `min`, `max` and `clamp` return the type of the receiver.
+The `f64` methods return an `f64`, except the three `is_` methods, which return a `bool`. `min`, `max`, `clamp` and `abs` return the type of the receiver.
 
-The prelude writes `min`, `max` and `clamp` of `i64` in Sisu, in an `extend i64` block. The compiler writes the methods of `f64`. A program cannot write an `extend` block for `i64`: only the prelude can.
+The prelude writes `min`, `max`, `clamp` and signed `abs` in Sisu. Calling `abs()` on an unsigned integer is an error ([E0063](../diagnostics/E0063.md)). Calling `abs()` on a signed type's minimum value panics with `integer overflow` at the caller's line. The compiler writes the methods of `f64`. A program cannot write an `extend` block for a built-in number type.
 
 ```sisu
 fn main() {
@@ -519,17 +545,21 @@ fn main() {
 }
 ```
 
-| Conversion | From | Result | `None` when |
+| From | To | Result | `None` when |
 | --- | --- | --- | --- |
-| `f64(n)` | `i64` | `f64` | Never. Above 2^53, it gives the nearest `f64` |
-| `i64(x)` | `f64` | `i64?` | `x` is not a whole number, is NaN or an infinity, or is outside the range of `i64` |
-| `i64(b)` | `u8` | `i64` | Never |
-| `i64(c)` | `char` | `i64` | Never. The result is the code point |
-| `u8(n)` | `i64` | `u8?` | `n` is outside 0 to 255 |
-| `char(n)` | `i64` | `char?` | `n` is not a Unicode scalar value |
-| `string(cs)` | `[char]` | `string` | Never |
+| an integer type | an integer type that holds all its values | `To` | Never |
+| an integer type | any other integer type | `To?` | The value is outside `To`'s range |
+| an integer type | `f64` | `f64` | Never. Rounds to nearest, ties to even |
+| `f64` | an integer type | `To?` | Not a whole number, NaN, infinity, or outside `To`'s range |
+| `char` | `i64` | `i64` | Never. The result is the code point |
+| `i64` | `char` | `char?` | The value is not a Unicode scalar value |
+| `[char]` | `string` | `string` | Never |
 
-A conversion that can fail returns an optional. It never panics. To round an `f64` to an `i64`, round it first, for example `i64(x.round())`.
+Every pair of number types converts directly. Only `char` converts through `i64`, such as `u32(i64(c))`.
+
+A conversion that can fail returns an optional. It never panics. To round an `f64` to an integer, round it first, for example `i64(x.round())`.
+
+A wrapping conversion `T(wrapping: x)` works between any two integer types. It reads `x` with sign extension for signed types and zero extension for unsigned types. It keeps the low bits for `T`, never fails, and returns plain `T`. It works in constants too, such as `const M: u8 = u8(wrapping: 300)`. Its argument has no expected type, so a literal argument is an `i64`.
 
 ```sisu
 fn main() {
@@ -537,6 +567,9 @@ fn main() {
     print(i64(2.7.round()) ?? -1)  // 3
     let n = 300
     print(u8(n) ?? 0)              // 0
+    print(u8(wrapping: n))         // 44
+    print(i8(wrapping: 200))       // -56
+    print(u64(wrapping: -1))       // 18446744073709551615
     print(char(228) ?? '?')        // ä
     print(string(['o', 'k']))      // ok
 }
@@ -544,17 +577,19 @@ fn main() {
 
 **What a conversion takes**
 
-- A conversion takes only the types in its row of the table. A `u8` converts to an `f64` or a `char` through an `i64`, such as `f64(i64(b))`.
+- A conversion takes only the types in its row of the table. A `char` converts to another integer type through `i64`, such as `u32(i64(c))`.
 - A plain number conversion with a direct literal argument gives that literal the target type and returns the plain type: `u8(200)` is `u8`, `i8(-128)` is `i8`, and `i64(5)` is `i64`. Parentheses around the whole literal are allowed (`i8((-128))`), but `i8(-(128))` and `f64(-(2.5))` are not literal arguments.
 - A wrapping conversion `T(wrapping: x)` between two integer types keeps the low bits of `x`, never fails, and expects no type on its argument.
+- `T(wrapping: x)` when `x` already has type `T` is an error ([E0054](../diagnostics/E0054.md)).
+- A `wrapping:` label on a non-integer conversion is an error ([E0055](../diagnostics/E0055.md)).
 - The argument of `char(x)` expects no type, so a literal argument is an `i64`.
 - The argument of `string` expects a `[char]`, so `string([])` is the empty string.
 
 **Other rules**
 
-- `i64(-0.0)` is `0`.
-- A conversion to the type that the value already has is an error. [E0054](../diagnostics/E0054.md)
-- In a constant, a conversion that can fail is an error. [E0100](../diagnostics/E0100.md)
+- For every integer type `T`, `T(-0.0)` gives `Some(0)`.
+- A conversion of a non-literal value to the type it already has is an error. [E0054](../diagnostics/E0054.md)
+- In a constant, legality depends only on the return type. Any conversion returning plain `T` is allowed; any conversion returning `T?` is an error. [E0100](../diagnostics/E0100.md)
 
 ```sisu
 fn main() {

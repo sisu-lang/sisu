@@ -49,9 +49,9 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0037](E0037.md) | error | `return` with a non-`unit` value in a `unit` function |
 | [E0038](E0038.md) | error | `break` or `continue` outside a loop |
 | [E0039](E0039.md) | error | parameter name used twice |
-| [E0040](E0040.md) | error | integer literal too large for `u8` |
+| [E0040](E0040.md) | error | integer literal does not fit in its type |
 | [E0041](E0041.md) | error | `self` outside a method |
-| [E0042](E0042.md) | error | `u8` that is negated |
+| [E0042](E0042.md) | error | unsigned integer that is negated |
 | [E0043](E0043.md) | error | expression without a value |
 | [E0044](E0044.md) | error | comparison of a value that is never `None` with `None` |
 | [E0045](E0045.md) | error | `is` used to test for `None` |
@@ -77,7 +77,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0066](E0066.md) | error | constructor that names its fields out of order |
 | [E0067](E0067.md) | error | array filled with one object |
 | [E0068](E0068.md) | error | index of a value that is not an array, or a single index of a string |
-| [E0069](E0069.md) | error | `sum` of an array that is not `[i64]` or `[f64]` |
+| [E0069](E0069.md) | error | `sum` of an array that is not a number array |
 | [E0070](E0070.md) | error | method called as a function |
 | [E0071](E0071.md) | error | nesting too deep |
 | [E0072](E0072.md) | error | source that is not valid UTF-8 |
@@ -118,7 +118,7 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0108](E0108.md) | error | malformed format spec |
 | [E0109](E0109.md) | error | unsupported format spec |
 | [E0110](E0110.md) | error | format spec width or precision above its limit |
-| [E0111](E0111.md) | error | precision on a value that is not an `f64` |
+| [E0111](E0111.md) | error | precision on a value that is not a float |
 | [E0112](E0112.md) | error | variant after a method |
 | [E0113](E0113.md) | error | variant name not capitalized |
 | [E0114](E0114.md) | error | payload labels mixed |

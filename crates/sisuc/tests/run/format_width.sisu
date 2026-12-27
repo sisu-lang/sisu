@@ -2,7 +2,7 @@
 // numbers right, `bool`, `char` and `string` left. Each padded part sits between brackets or
 // other text, so a wrong offset after the padding shows.
 // r[verify strings.spec.pad@ba75]
-// r[verify strings.spec.number-right@9f0c]
+// r[verify strings.spec.number-right@5812]
 // r[verify strings.spec.other-left@d704]
 // r[verify strings.spec.characters@120c]
 // r[verify strings.spec.centre@4085]
@@ -37,6 +37,13 @@ fn main() {
     print("[{n:5}][{x:7}][{b:6}][{c:3}]")    // [   42][   -2.5][true  ][ä  ]
     let u: u8 = 200
     print("[{u:5}][{name:7}]")               // [  200][Väinö  ]
+    let n8: i8 = -5
+    let n16: i16 = -42
+    let n32: i32 = 7
+    let u16v: u16 = 42
+    let u32v: u32 = 99
+    let u64v: u64 = 123
+    print("[{n8:5}][{n16:5}][{n32:5}][{u16v:5}][{u32v:5}][{u64v:5}]")
     print("[{b:>6}][{c:^5}][{name:^9}]")      // [  true][  ä  ][  Väinö  ]
 
     // Parts run left to right, and each is written at its own offset.

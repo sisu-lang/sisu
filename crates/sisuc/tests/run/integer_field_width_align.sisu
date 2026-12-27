@@ -1,7 +1,12 @@
-// GIVEN a `u16` value formatted with an unaligned field width
+// GIVEN values of each new integer width formatted with an unaligned field width
 // WHEN it runs
-// THEN it right-aligns the decimal value inside the brackets
+// THEN each decimal value is right-aligned inside its brackets
 fn main() {
-    let x: u16 = 42
-    print("[{x:5}]")
+    let a: i8 = -5
+    let b: i16 = -42
+    let c: i32 = 123
+    let d: u16 = 42
+    let e: u32 = 99
+    let f: u64 = 1000
+    print("[{a:5}][{b:5}][{c:5}][{d:5}][{e:5}][{f:5}]")
 }
