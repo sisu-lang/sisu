@@ -66,6 +66,8 @@ thread_local! {
     pub(super) static UNIFY_ASSOC_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The waiter edges inserted or inspected by deferred `Assoc` wakeups.
     pub(super) static UNIFY_WAKE_STEPS: Cell<usize> = const { Cell::new(0) };
+    /// The work items that `Table::unify_pairs` has popped.
+    pub(super) static UNIFY_WORK_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The type visits made by `assoc_open` / `open_all_assocs`, memo hits included.
     pub(super) static ASSOC_OPEN_STEPS: Cell<usize> = const { Cell::new(0) };
     /// The recursive calls made by `normalize_place_against_all`, memo hits included.
@@ -4186,6 +4188,8 @@ impl Table {
         let mut log_cursor = self.log.len();
         loop {
             while let Some(item) = state.work.pop() {
+                #[cfg(test)]
+                UNIFY_WORK_STEPS.set(UNIFY_WORK_STEPS.get() + 1);
                 self.unify_work_item(item, at, normalize, can_normalize_open, &mut state)?;
             }
             let log_end = self.log.len();

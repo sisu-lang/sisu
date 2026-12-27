@@ -17944,6 +17944,104 @@ fn broken_member_should_scale_linearly_on_open_composite_and_distinct_closed_par
     });
 }
 
+fn measure_not_conform_on_p(row: &str, src: &str, want_count: usize) -> (usize, usize) {
+    infer::BIND_CIRCLE_STEPS.set(0);
+    infer::UNIFY_WORK_STEPS.set(0);
+    let (_, ds) = checked(src);
+    assert_eq!(
+        ds.len(),
+        want_count,
+        "row `{row}` should report {want_count} E0154 diagnostic(s): {ds:?}"
+    );
+    assert!(
+        ds.iter()
+            .all(|d| d.code() == Code::NotConform && &src[d.span().range()] == "p"),
+        "row `{row}` should report E0154 on `p`: {ds:?}"
+    );
+    (
+        infer::BIND_CIRCLE_STEPS.get(),
+        infer::UNIFY_WORK_STEPS.get(),
+    )
+}
+
+#[test]
+fn broken_member_should_scale_linearly_on_shared_root_and_wide_open_composites() {
+    let mut circle_cache: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
+    let mut circle = |n: usize| {
+        *circle_cache.entry(n).or_insert_with(|| {
+            let params: Vec<String> = (0..n).map(|i| format!("_p{i}: T")).collect();
+            let elems = vec!["1"; n];
+            let mut args = vec!["C(a: w, b: 1)"; n];
+            args.push("p");
+            let src = format!(
+                "class C<A, B> {{ a: A; b: B }}\n\
+                 fn f<T: Eq>({}, _p: T) {{}}\n\
+                 fn main() {{\n\
+                     let w = [{}]\n\
+                     let p: C<[u8], u8>? = None\n\
+                     f({})\n\
+                 }}\n",
+                params.join(", "),
+                elems.join(", "),
+                args.join(", "),
+            );
+            measure_not_conform_on_p("shared_array_circle", &src, 1)
+        })
+    };
+    // Base 16 checks n = 16..256 so shared-root circle growth fails cleanly above linear.
+    assert_near_linear_for_at("shared_array_circle bind_circle: ", 16, |n| circle(n).0);
+    assert_near_linear_for_at("shared_array_circle unify_work: ", 16, |n| circle(n).1);
+
+    let wide = |n: usize| {
+        let tparams: Vec<String> = (0..n).map(|i| format!("T{i}")).collect();
+        let fields: Vec<String> = (0..n).map(|i| format!("x{i}: T{i}")).collect();
+        let inits: Vec<String> = (0..n).map(|i| format!("x{i}: 1")).collect();
+        let u8s = vec!["u8"; n];
+        let params: Vec<String> = (0..n).map(|i| format!("_p{i}: T")).collect();
+        let mut args = vec!["C(a: s, b: 1)"; n];
+        args.push("p");
+        let src = format!(
+            "class Wide<{}> {{ {} }}\n\
+             class C<A, B> {{ a: A; b: B }}\n\
+             fn f<T: Eq>({}, _p: T) {{}}\n\
+             fn main() {{\n\
+                 let s = Wide({})\n\
+                 let p: C<Wide<{}>, u8>? = None\n\
+                 f({})\n\
+             }}\n",
+            tparams.join(", "),
+            fields.join("; "),
+            params.join(", "),
+            inits.join(", "),
+            u8s.join(", "),
+            args.join(", "),
+        );
+        measure_not_conform_on_p("shared_wide_open_struct", &src, 1).1
+    };
+    // Base 32 puts 32 * 70 = 2240 above the 33 * 64 = 2112 budget knee.
+    // All measured sizes then cap linearly at 64 * (n + 1).
+    assert_near_linear_for_at("shared_wide_open_struct unify_work: ", 32, wide);
+
+    let many_calls = |n: usize| {
+        let elems = vec!["1"; n];
+        let calls = vec!["    f(C(a: w, b: 1), p)"; n];
+        let src = format!(
+            "class C<A, B> {{ a: A; b: B }}\n\
+             fn f<T: Eq>(_a: T, _b: T) {{}}\n\
+             fn main() {{\n\
+                 let w = [{}]\n\
+                 let p: C<[u8], u8>? = None\n\
+             {}\n\
+             }}\n",
+            elems.join(", "),
+            calls.join("\n"),
+        );
+        measure_not_conform_on_p("many_calls_shared_circle", &src, n).0
+    };
+    // Base 16 checks n = 16..256 across separate calls sharing one array root.
+    assert_near_linear_for_at("many_calls_shared_circle bind_circle: ", 16, many_calls);
+}
+
 #[test]
 fn broken_member_should_cache_defaulted_bounds_and_repeated_open_unifications() {
     // 4 vs 32 gives an 8x spread when a cache is disabled while keeping test time under 50 ms.
