@@ -4,13 +4,12 @@
 //! is assigned to a destination local on each path to the join.
 //!
 //! Lowering (`lower.rs`) evaluates operands in source order and writes the count work that the
-//! source implies as statements: a `copy` of every string literal, a `release` of every temporary
-//! that a borrowing statement read, a scope release (`release?`) of each source local on every edge
-//! that leaves its scope, and `check`, `make_unique` and `take` for each write through a place. A
-//! `match` arm on an owned enum commits with a `take_apart` (ADR 0030), whose reuse tokens get a
-//! `free` on every edge that leaves their scope. Two forms are left for a later pass to decide:
-//! `Use`, a consuming read of a whole counted local, and a borrow site, a place whose root a
-//! statement reads in place.
+//! source implies as statements. It emits a `copy` for each string literal and a `release` for
+//! each temporary that a borrowing statement read. It emits a scope release (`release?`) for each
+//! move-only non-token local on every edge leaving its scope. It also emits `check`, `make_unique`
+//! and `take` for each write through a place. A `match` arm on an owned enum commits with a
+//! `take_apart` (ADR 0030). Two forms are left for a later pass to decide: `Use`, a consuming read
+//! of a whole counted local, and a borrow site, a place whose root a statement reads in place.
 //!
 //! Inference (`params.rs`) then decides which counted parameters are borrowed: those their
 //! function never consumes, across the whole program's calls (ADR 0029). Each function is lowered
@@ -45,10 +44,15 @@
 //! The hoist (`hoist.rs`) then moves the `make_unique` of an array that a loop writes, and never
 //! shares or replaces, to the loop's pre-header (ADR 0021).
 //!
-//! Elaboration (`elaborate.rs`) then decides each scope release by the set of states that the
-//! certifier's dataflow says reaches it: it removes one where the local is empty on every path,
-//! makes one where it is owned on every path a plain `release`, and keeps every other one as
-//! `release?`.
+//! Precise drops (`drops.rs`) insert `release` for copyable counted locals and `free` for reuse
+//! tokens at exact liveness points. It drops dead owned parameters at entry, unused definitions
+//! and last non-consuming reads after their statements, and dead values on branch edges. It skips
+//! open-borrow regions and `always_aborts` targets that stay inside the local's scope.
+//!
+//! Elaboration (`elaborate.rs`) decides each remaining scope release (move-only locals and
+//! explicit guarded temporaries) from the states that reach it. It removes any release where the
+//! local is empty on every path. It turns one that is owned on every path into a plain `release`,
+//! and keeps every other one as `release?`.
 //!
 //! Pair removal (`pairs.rs`) then turns a copy that is only read within its block, and released
 //! there, into a borrow, and its release into `end`s: the retain and the release are gone. It

@@ -380,7 +380,7 @@ impl Lowering<'_> {
     /// The form `let pattern = scrutinee else { else_block }` for an enum, or for an optional
     /// with a pattern. It lowers one arm of a `match`. The scrutinee is in `temp`, or is tested
     /// in place when it is a borrowed place. The fail edge ends the pattern's names, then runs
-    /// `else_block` with a counted `temp` on the scope stack. The pass edge commits.
+    /// `else_block` with a move-only `temp` on the scope stack. The pass edge commits.
     fn let_else_match(
         &mut self,
         scrutinee: &Expr,
