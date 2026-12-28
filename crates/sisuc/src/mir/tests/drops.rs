@@ -924,3 +924,42 @@ fn if_present_none_edge_should_not_release_owned_optional() {
         );
     }
 }
+
+#[test]
+fn uncounted_match_binding_should_not_block_loop_exit_releases() {
+    // GIVEN loop `match`es where a guard exits before a later arm binds an uncounted `i64`.
+    // ALSO include a guard-fail uncounted binding and a counted-binding neighbour.
+    let src = "enum E {\n    A(string)\n    B(i64)\n}\n\
+         fn on_break(es: [E], c: bool) {\n    for e in es {\n        match e {\n            \
+         A(_) if (if c { break } else { true }) => {}\n            B(n) => print(n)\n            \
+         _ => {}\n        }\n    }\n}\n\
+         fn on_continue(es: [E], c: bool) {\n    for e in es {\n        match e {\n            \
+         A(_) if (if c { continue } else { true }) => {}\n            B(n) => print(n)\n            \
+         _ => {}\n        }\n    }\n}\n\
+         fn on_return(es: [E], c: bool) {\n    for e in es {\n        match e {\n            \
+         A(_) if (if c { return } else { true }) => {}\n            B(n) => print(n)\n            \
+         _ => {}\n        }\n    }\n}\n\
+         fn guard_fail_uncounted(e: E) {\n    match e {\n        B(n) if n > 0 => print(n)\n        \
+         _ => print(0)\n    }\n}\n\
+         enum C {\n    A(string)\n    B(string)\n}\n\
+         fn counted_binding_neighbour(cs: [C], c: bool) {\n    for x in cs {\n        match x {\n            \
+         A(_) if (if c { break } else { true }) => {}\n            B(s) => print(s)\n            \
+         _ => {}\n        }\n    }\n}";
+
+    // WHEN `mir::build` runs on all five functions.
+    let program = checked(src);
+    let mir = build(&program);
+
+    // THEN every function certifies cleanly, and `on_break` releases its scrutinee before exit.
+    for func in &mir.functions {
+        assert_eq!(
+            crate::mir::certify::certify(func),
+            Ok(()),
+            "fn {}",
+            func.name
+        );
+    }
+    let printed = print(&mir, &program);
+    let on_break = function(&printed, "on_break");
+    assert!(on_break.contains("release _"), "{on_break}");
+}
