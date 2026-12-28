@@ -4312,8 +4312,8 @@ fn check_should_keep_clap_text_for_a_flag_after_the_double_dash() {
 /// WHEN `sisu explain --format json E0071` runs
 /// THEN the exit code is 2
 /// AND standard error says that `sisu explain` does not take `--format`
-/// AND standard error names `sisu build`, `sisu run`, `sisu check` and `sisu test` as the commands
-/// that take it
+/// AND standard error names `sisu build`, `sisu run`, `sisu check`, `sisu test` and `sisu verify`
+/// as the commands that take it
 #[test]
 fn explain_should_name_every_command_that_takes_the_format_flag() {
     let out = Command::new(env!("CARGO_BIN_EXE_sisu"))
@@ -4324,7 +4324,7 @@ fn explain_should_name_every_command_that_takes_the_format_flag() {
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(
         stderr.contains(
-            "`sisu explain` does not take `--format`; `sisu build`, `sisu run`, `sisu check` and `sisu test` take it"
+            "`sisu explain` does not take `--format`; `sisu build`, `sisu run`, `sisu check`, `sisu test` and `sisu verify` take it"
         ),
         "{stderr}"
     );

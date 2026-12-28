@@ -90,7 +90,6 @@ pub(crate) struct TestOutcome {
     pub(crate) reason: Option<String>,
     pub(crate) stdout: String,
     pub(crate) stderr: String,
-    #[expect(dead_code, reason = "read by sisu verify coverage merging")]
     pub(crate) report: Option<ChildReport>,
 }
 
@@ -107,6 +106,8 @@ pub(crate) struct RunConfig {
     pub(crate) expected_cov_len: usize,
     /// Populate `TestOutcome::assertions` from completed child reports when true.
     pub(crate) record_assertions: bool,
+    /// Replace `ASAN_OPTIONS` and remove `LSAN_OPTIONS` on every child process when true.
+    pub(crate) harden_asan: bool,
 }
 
 /// Returns all `@test` functions in `program` in declaration order, with 1-based line numbers.
@@ -230,6 +231,14 @@ fn run_one(meta: &TestMeta, config: &RunConfig) -> TestOutcome {
         .stderr(Stdio::piped());
     if let Some(path) = &report_path {
         command.arg("--sisu-report-file").arg(path);
+    }
+    if config.harden_asan {
+        let opts = if meta.expected_panic.is_some() {
+            "fast_unwind_on_malloc=0:detect_stack_use_after_return=1:detect_leaks=0"
+        } else {
+            "fast_unwind_on_malloc=0:detect_stack_use_after_return=1"
+        };
+        command.env("ASAN_OPTIONS", opts).env_remove("LSAN_OPTIONS");
     }
 
     let start = Instant::now();

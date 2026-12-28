@@ -116,6 +116,62 @@ struct TestSummaryLine {
     duration_ms: u64,
 }
 
+#[derive(Serialize)]
+struct CoverageMissLine<'a> {
+    version: u32,
+    kind: &'static str,
+    file: &'a str,
+    line: usize,
+    column: usize,
+    coverage_kind: &'static str,
+    snippet: &'a str,
+}
+
+#[derive(Serialize)]
+pub(crate) struct VerifyConfig<'a> {
+    pub(crate) min_coverage: f64,
+    pub(crate) coverage_scope: Option<&'static str>,
+    pub(crate) since: Option<&'a str>,
+    pub(crate) asan: &'static str,
+    pub(crate) rc_checks: bool,
+    pub(crate) timeout_secs: u32,
+}
+
+#[derive(Serialize)]
+pub(crate) struct VerifyGates {
+    pub(crate) check: &'static str,
+    pub(crate) tests_present: &'static str,
+    pub(crate) no_skipped: &'static str,
+    pub(crate) tests: &'static str,
+    pub(crate) assertions: &'static str,
+    pub(crate) coverage: &'static str,
+}
+
+#[derive(Serialize)]
+pub(crate) struct VerifyCounts {
+    pub(crate) passed: usize,
+    pub(crate) failed: usize,
+    pub(crate) skipped: usize,
+    pub(crate) covered_points: usize,
+    pub(crate) required_points: usize,
+    pub(crate) coverage_pct: Option<f64>,
+    pub(crate) errors: usize,
+    pub(crate) warnings: usize,
+}
+
+#[derive(Serialize)]
+struct VerifySummaryLine<'a> {
+    version: u32,
+    kind: &'static str,
+    passed: bool,
+    config: VerifyConfig<'a>,
+    gates: VerifyGates,
+    counts: VerifyCounts,
+    /// A `BTreeMap`, so the keys come out sorted by code.
+    explanations: BTreeMap<&'static str, &'static str>,
+    duration_ms: u64,
+}
+
 /// The JSON line for `d`, without its `'\n'`; `path` is the input as given, and `lines` is the
 /// index of `source`.
 pub(crate) fn diagnostic(d: &Diagnostic, path: &str, source: &str, lines: &LineIndex) -> String {
@@ -289,6 +345,47 @@ pub(crate) fn test_summary(
     })
 }
 
+/// The JSON line for one uncovered required coverage point, without its `'\n'`.
+pub(crate) fn coverage_miss(
+    file: &str,
+    line: usize,
+    column: usize,
+    coverage_kind: &'static str,
+    snippet: &str,
+) -> String {
+    to_line(&CoverageMissLine {
+        version: VERSION,
+        kind: "coverage_miss",
+        file,
+        line,
+        column,
+        coverage_kind,
+        snippet,
+    })
+}
+
+/// The terminal JSON summary line for `sisu verify --format json`, without its `'\n'`.
+/// Timed-out tests must be counted in `counts.failed`.
+pub(crate) fn verify_summary(
+    all_passed: bool,
+    config: VerifyConfig<'_>,
+    gates: VerifyGates,
+    counts: VerifyCounts,
+    codes: &[Code],
+    duration_ms: u64,
+) -> String {
+    to_line(&VerifySummaryLine {
+        version: VERSION,
+        kind: "verify_summary",
+        passed: all_passed,
+        config,
+        gates,
+        counts,
+        explanations: explanations_map(codes),
+        duration_ms,
+    })
+}
+
 fn explanations_map(codes: &[Code]) -> BTreeMap<&'static str, &'static str> {
     codes
         .iter()
@@ -431,6 +528,44 @@ mod tests {
             format!(
                 r#"{{"version":1,"kind":"test_summary","passed":false,"counts":{{"passed":1,"failed":2,"skipped":1,"filtered_out":3,"errors":1,"warnings":0}},"explanations":{{"E0001":{escaped}}},"duration_ms":12}}"#
             )
+        );
+        assert_eq!(
+            coverage_miss("math.sisu", 24, 9, "if_else", "if x < 0 {"),
+            r#"{"version":1,"kind":"coverage_miss","file":"math.sisu","line":24,"column":9,"coverage_kind":"if_else","snippet":"if x < 0 {"}"#
+        );
+        assert_eq!(
+            verify_summary(
+                false,
+                VerifyConfig {
+                    min_coverage: 100.0,
+                    coverage_scope: Some("diff"),
+                    since: Some("HEAD"),
+                    asan: "enabled",
+                    rc_checks: true,
+                    timeout_secs: 10,
+                },
+                VerifyGates {
+                    check: "pass",
+                    tests_present: "pass",
+                    no_skipped: "pass",
+                    tests: "pass",
+                    assertions: "pass",
+                    coverage: "fail",
+                },
+                VerifyCounts {
+                    passed: 3,
+                    failed: 0,
+                    skipped: 0,
+                    covered_points: 5,
+                    required_points: 6,
+                    coverage_pct: Some(83.33),
+                    errors: 0,
+                    warnings: 0,
+                },
+                &[],
+                48,
+            ),
+            r#"{"version":1,"kind":"verify_summary","passed":false,"config":{"min_coverage":100.0,"coverage_scope":"diff","since":"HEAD","asan":"enabled","rc_checks":true,"timeout_secs":10},"gates":{"check":"pass","tests_present":"pass","no_skipped":"pass","tests":"pass","assertions":"pass","coverage":"fail"},"counts":{"passed":3,"failed":0,"skipped":0,"covered_points":5,"required_points":6,"coverage_pct":83.33,"errors":0,"warnings":0},"explanations":{},"duration_ms":48}"#
         );
     }
 }

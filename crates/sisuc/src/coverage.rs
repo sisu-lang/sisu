@@ -29,7 +29,6 @@ pub(crate) enum CoverageKind {
 }
 
 impl CoverageKind {
-    #[cfg_attr(not(test), expect(dead_code, reason = "wired by Tasks 6 and 7"))]
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             CoverageKind::FnEntry => "fn_entry",
@@ -71,7 +70,6 @@ pub(crate) struct CoverageMap {
 
 /// Scope checked by `sisu verify` coverage evaluation.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
 pub(crate) enum CoverageScope {
     Diff(String),
     File,
@@ -79,7 +77,6 @@ pub(crate) enum CoverageScope {
 
 /// Resolved git diff scope and sorted hunks for one source file.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
 pub(crate) struct ResolvedScope {
     pub(crate) scope: CoverageScope,
     pub(crate) since: Option<String>,
@@ -117,7 +114,6 @@ impl ResolvedScope {
 
 /// One uncovered required coverage point in source order.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
 pub(crate) struct CoverageMiss {
     pub(crate) line: usize,
     pub(crate) column: usize,
@@ -127,7 +123,6 @@ pub(crate) struct CoverageMiss {
 
 /// Coverage evaluation result for `sisu verify`.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
 pub(crate) struct CoverageReport {
     pub(crate) scope: CoverageScope,
     pub(crate) since: Option<String>,
@@ -199,7 +194,6 @@ fn git_diff_command(dir: &Path, rev: &str, file_name: &Path) -> Command {
 /// Resolves diff-scoped coverage against `explicit_since` or `HEAD`.
 ///
 /// Always sets `since` to `None` when `scope` resolves to `CoverageScope::File`.
-#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
 pub(crate) fn resolve_git_scope(
     file: Option<&Path>,
     explicit_since: Option<&str>,
@@ -284,7 +278,6 @@ pub(crate) fn resolve_git_scope(
 }
 
 /// OR-merges per-test coverage bitmaps into one slice of length `len`.
-#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
 pub(crate) fn merge_bitmaps(len: usize, bitmaps: &[&[u8]]) -> Vec<u8> {
     let mut merged = vec![0u8; len];
     for bitmap in bitmaps {
@@ -331,7 +324,6 @@ fn line_snippet(source: &str, lines: &LineIndex, line: usize) -> String {
 }
 
 /// Evaluates required coverage points in `scope` against `merged_hits`.
-#[cfg_attr(not(test), expect(dead_code, reason = "wired by Task 7"))]
 pub(crate) fn evaluate_coverage(
     map: &CoverageMap,
     merged_hits: &[u8],

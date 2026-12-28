@@ -1,0 +1,1206 @@
+//! End-to-end tests for the `sisu verify` command and unified JSON Lines output.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use serde_json::Value;
+
+static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+
+/// Creates an exclusive temporary directory and removes it on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str, files: &[(&str, &str)]) -> Self {
+        let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("verify_cmd")
+            .join(format!("{name}-{}-{id}", std::process::id()));
+        drop(fs::remove_dir_all(&dir));
+        fs::create_dir_all(&dir).expect("creates temp fixture directory");
+        for (rel, content) in files {
+            let path = dir.join(rel);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).expect("creates fixture parent directory");
+            }
+            fs::write(path, content).expect("writes fixture file");
+        }
+        TempDir(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        drop(fs::remove_dir_all(&self.0));
+    }
+}
+
+fn sisu_cmd() -> Command {
+    let sisu = Path::new(env!("CARGO_BIN_EXE_sisu"));
+    assert!(
+        ["libsisu_runtime_mimalloc.a", "libsisu_runtime_system.a"]
+            .iter()
+            .all(|archive| sisu.with_file_name(archive).exists()),
+        "runtime archives are missing: run with `cargo nextest run` or `cargo build --workspace`"
+    );
+    Command::new(sisu)
+}
+
+fn run_sisu(dir: &Path, args: &[&str]) -> Output {
+    sisu_cmd()
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("sisu starts")
+}
+
+fn run_sisu_env(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut cmd = sisu_cmd();
+    cmd.current_dir(dir).args(args);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.output().expect("sisu starts")
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("git starts");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn init_git_repo(dir: &Path) {
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "user.name", "Sisu Test"]);
+    git(dir, &["config", "user.email", "test@sisu.local"]);
+    git(dir, &["config", "commit.gpgsign", "false"]);
+}
+
+fn commit_file(dir: &Path, file: &str, content: &str, msg: &str) {
+    fs::write(dir.join(file), content).expect("writes tracked file");
+    git(dir, &["add", file]);
+    git(dir, &["commit", "-m", msg]);
+}
+
+fn parse_json_lines(stdout: &[u8]) -> Vec<Value> {
+    let text = String::from_utf8(stdout.to_vec()).expect("JSON stdout should be UTF-8");
+    let lines: Vec<Value> = text
+        .lines()
+        .map(|line| {
+            let value: Value = serde_json::from_str(line)
+                .unwrap_or_else(|e| panic!("invalid JSON line `{line}`: {e}"));
+            assert_eq!(value["version"], 1, "expected version 1 in `{line}`");
+            value
+        })
+        .collect();
+    assert!(!lines.is_empty(), "expected at least one JSON line");
+    lines
+}
+
+fn misses(lines: &[Value]) -> Vec<(String, usize, usize)> {
+    lines
+        .iter()
+        .filter(|v| v["kind"] == "coverage_miss")
+        .map(|v| {
+            (
+                v["coverage_kind"]
+                    .as_str()
+                    .expect("coverage_kind string")
+                    .to_owned(),
+                usize::try_from(v["line"].as_u64().expect("line u64")).expect("line fits"),
+                usize::try_from(v["column"].as_u64().expect("column u64")).expect("column fits"),
+            )
+        })
+        .collect()
+}
+
+/// GIVEN a file with one passing `@test` and one failing `@test`, and a second file with a type
+/// error
+/// WHEN `sisu test --format json`, `sisu test --list --format json`, and `sisu verify --format
+/// json` run on them
+/// THEN every line on stdout is valid JSON with `"version":1` and stderr is empty
+/// AND `sisu test` emits `"assertions":null` in `test_result`, while `sisu verify` emits integer
+/// counts for completed tests
+/// AND the type-error file emits `diagnostic` lines and ends with a single `test_summary` or
+/// `verify_summary` with `"passed":false` and populated `explanations` (no duplicate
+/// `kind:"summary"`)
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "checks list, test, verify, and type-error JSON streams end to end"
+)]
+fn test_and_verify_json_should_emit_unified_stdout_with_explanations() {
+    let suite = "\
+@test
+fn ok_one() {
+    assert(1 == 1)
+}
+
+@test
+fn bad_one() {
+    assert(1 == 2)
+}
+";
+    let bad = "fn main() {\n    let x: i64 = \"oops\"\n}\n";
+    let dir = TempDir::new("json_unified", &[("suite.sisu", suite), ("bad.sisu", bad)]);
+
+    let list_out = run_sisu(
+        dir.path(),
+        &["test", "--list", "--format", "json", "suite.sisu"],
+    );
+    assert_eq!(list_out.status.code(), Some(0), "{list_out:?}");
+    assert_eq!(String::from_utf8_lossy(&list_out.stderr), "");
+    let list_lines = parse_json_lines(&list_out.stdout);
+    assert_eq!(
+        list_lines
+            .iter()
+            .filter(|v| v["kind"] == "test_list")
+            .count(),
+        2
+    );
+    assert_eq!(
+        list_lines.last().expect("terminal line")["kind"],
+        "test_summary"
+    );
+    assert_eq!(list_lines.last().expect("terminal line")["passed"], true);
+    assert!(!list_lines.iter().any(|v| v["kind"] == "summary"));
+
+    let test_out = run_sisu(dir.path(), &["test", "--format", "json", "suite.sisu"]);
+    assert_eq!(test_out.status.code(), Some(1), "{test_out:?}");
+    assert_eq!(String::from_utf8_lossy(&test_out.stderr), "");
+    let test_lines = parse_json_lines(&test_out.stdout);
+    let test_results: Vec<&Value> = test_lines
+        .iter()
+        .filter(|v| v["kind"] == "test_result")
+        .collect();
+    assert_eq!(test_results.len(), 2);
+    for r in test_results {
+        assert!(r["assertions"].is_null(), "expected null assertions: {r}");
+    }
+    assert_eq!(
+        test_lines.last().expect("terminal line")["kind"],
+        "test_summary"
+    );
+    assert!(!test_lines.iter().any(|v| v["kind"] == "summary"));
+
+    let verify_out = run_sisu(dir.path(), &["verify", "--format", "json", "suite.sisu"]);
+    assert_eq!(verify_out.status.code(), Some(1), "{verify_out:?}");
+    assert_eq!(String::from_utf8_lossy(&verify_out.stderr), "");
+    let verify_lines = parse_json_lines(&verify_out.stdout);
+    let verify_results: Vec<&Value> = verify_lines
+        .iter()
+        .filter(|v| v["kind"] == "test_result")
+        .collect();
+    assert_eq!(verify_results.len(), 2);
+    assert_eq!(verify_results[0]["assertions"], 1);
+    assert_eq!(verify_results[1]["assertions"], 1);
+    let vs = verify_lines.last().expect("terminal line");
+    assert_eq!(vs["kind"], "verify_summary");
+    assert_eq!(vs["passed"], false);
+    assert_eq!(vs["gates"]["tests"], "fail");
+    assert!(!verify_lines.iter().any(|v| v["kind"] == "summary"));
+
+    for (cmd, expected_summary) in [
+        (
+            &["test", "--format", "json", "bad.sisu"][..],
+            "test_summary",
+        ),
+        (
+            &["verify", "--format", "json", "bad.sisu"][..],
+            "verify_summary",
+        ),
+    ] {
+        let out = run_sisu(dir.path(), cmd);
+        assert_eq!(out.status.code(), Some(1), "{cmd:?}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{cmd:?}");
+        let lines = parse_json_lines(&out.stdout);
+        assert!(lines.iter().any(|v| v["kind"] == "diagnostic"), "{lines:?}");
+        assert!(!lines.iter().any(|v| v["kind"] == "summary"), "{lines:?}");
+        let summaries: Vec<&Value> = lines
+            .iter()
+            .filter(|v| v["kind"] == expected_summary)
+            .collect();
+        assert_eq!(summaries.len(), 1, "{lines:?}");
+        assert_eq!(summaries[0]["passed"], false);
+        assert!(
+            summaries[0]["explanations"]["E0032"].is_string(),
+            "missing E0032 explanation: {}",
+            summaries[0]
+        );
+        if expected_summary == "verify_summary" {
+            assert_eq!(summaries[0]["gates"]["check"], "fail");
+            assert_eq!(summaries[0]["gates"]["tests_present"], "skipped");
+            assert_eq!(summaries[0]["gates"]["no_skipped"], "skipped");
+            assert_eq!(summaries[0]["gates"]["tests"], "skipped");
+            assert_eq!(summaries[0]["gates"]["assertions"], "skipped");
+            assert_eq!(summaries[0]["gates"]["coverage"], "skipped");
+            assert!(summaries[0]["config"]["coverage_scope"].is_null());
+            assert!(summaries[0]["config"]["since"].is_null());
+            assert!(summaries[0]["counts"]["coverage_pct"].is_null());
+        }
+    }
+}
+
+/// GIVEN files that violate each anti-cheat gate rule
+/// WHEN `sisu verify --format json` runs on each
+/// THEN it exits 1, sets the violated gate to `"fail"`, and sets the companion gate to its
+/// expected state without contradicting `tests` and `assertions`
+#[test]
+fn verify_should_enforce_anti_cheat_gates_cleanly() {
+    let rows: [(&str, &str, &str, &str, &str); 6] = [
+        (
+            "warn",
+            "fn f() -> i64 { let x = 1; 2 }\n@test\nfn t() { assert(f() == 2) }\n",
+            "check",
+            "tests",
+            "pass",
+        ),
+        (
+            "todo",
+            "fn f() -> i64 { todo }\n@test\nfn t() { assert(true) }\n",
+            "check",
+            "tests",
+            "pass",
+        ),
+        (
+            "no_tests",
+            "fn f() -> i64 { 1 }\n",
+            "tests_present",
+            "tests",
+            "skipped",
+        ),
+        (
+            "all_skipped",
+            "@test(skip: \"later\")\nfn t() { assert(true) }\n",
+            "no_skipped",
+            "tests",
+            "skipped",
+        ),
+        (
+            "no_assert",
+            "@test\nfn t() { let x = 1 + 1; print(x) }\n",
+            "assertions",
+            "tests",
+            "pass",
+        ),
+        (
+            "dead_assert",
+            "@test\nfn t() { if false { assert(true) } }\n",
+            "assertions",
+            "tests",
+            "pass",
+        ),
+    ];
+
+    for (name, src, gate, other_gate, other_state) in rows {
+        let dir = TempDir::new(name, &[("case.sisu", src)]);
+        let out = run_sisu(
+            dir.path(),
+            &["verify", "--no-asan", "--format", "json", "case.sisu"],
+        );
+        assert_eq!(out.status.code(), Some(1), "{name}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{name}");
+        let lines = parse_json_lines(&out.stdout);
+        let summary = lines.last().expect("terminal summary");
+        assert_eq!(summary["kind"], "verify_summary", "{name}");
+        assert_eq!(summary["passed"], false, "{name}");
+        assert_eq!(summary["gates"][gate], "fail", "{name}: {summary}");
+        assert_eq!(
+            summary["gates"][other_gate], other_state,
+            "{name}: {summary}"
+        );
+    }
+
+    // Text mode must include the `tests-present` line and all 6 gates.
+    let dir = TempDir::new("text_gates", &[("zero.sisu", "fn f() -> i64 { 1 }\n")]);
+    let text_out = run_sisu(dir.path(), &["verify", "--no-asan", "zero.sisu"]);
+    assert_eq!(text_out.status.code(), Some(1), "{text_out:?}");
+    let stdout = String::from_utf8_lossy(&text_out.stdout);
+    for needle in [
+        "check",
+        "tests-present",
+        "no-skipped",
+        "tests",
+        "assertions",
+        "coverage",
+    ] {
+        assert!(stdout.contains(needle), "missing `{needle}` in:\n{stdout}");
+    }
+}
+
+/// GIVEN a file whose test asserts only inside a helper function and a second file with only a
+/// passing `@test(panic: ...)` function
+/// WHEN `sisu verify` runs on each
+/// THEN the `assertions` gate is `"pass"` and `sisu verify` exits 0 on both
+#[test]
+fn verify_should_credit_helper_assertions_and_accept_panic_only_suites() {
+    let helper_src = "\
+fn check_eq(a: i64, b: i64) {
+    assert(a == b)
+}
+
+@test
+fn t() {
+    check_eq(2, 2)
+}
+";
+    let panic_src = "\
+@test(panic: \"boom\")
+fn p() {
+    panic(\"boom\")
+}
+";
+    let dir = TempDir::new(
+        "helper_and_panic_only",
+        &[("helper.sisu", helper_src), ("panic_only.sisu", panic_src)],
+    );
+    for file in ["helper.sisu", "panic_only.sisu"] {
+        let out = run_sisu(
+            dir.path(),
+            &["verify", "--no-asan", "--format", "json", file],
+        );
+        assert_eq!(out.status.code(), Some(0), "{file}: {out:?}");
+        let lines = parse_json_lines(&out.stdout);
+        let summary = lines.last().expect("terminal summary");
+        assert_eq!(summary["gates"]["assertions"], "pass", "{file}: {summary}");
+        assert_eq!(summary["passed"], true, "{file}: {summary}");
+    }
+}
+
+/// GIVEN a git repo where `withdraw` is on changed lines with a user `panic("overdraw")` arm and
+/// an `assert` containing `&&` and `??`
+/// WHEN `sisu verify` runs with only the non-panicking test
+/// THEN `coverage` fails reporting only the uncovered `if_then` branch and zero misses inside
+/// `assert`
+/// AND `sisu verify --min-coverage 50` exits 0 while recording `"min_coverage":50.0`
+/// AND adding an expected-panic test makes `sisu verify` pass at 100%
+#[test]
+fn verify_should_require_panic_arms_exclude_assert_subtrees_and_support_min_coverage() {
+    let base = "\
+fn withdraw(b: i64, a: i64, opt_msg: string?) -> i64 {
+    assert(b >= 0 && a >= 0, opt_msg ?? \"bad\")
+    if a > b {
+        panic(\"overdraw\")
+    }
+    b - a
+}
+
+@test
+fn ok() {
+    assert(withdraw(10, 3, None) == 7)
+}
+";
+    let initial = "fn withdraw(b: i64, a: i64, opt_msg: string?) -> i64 { b - a }\n@test\nfn ok() { assert(withdraw(10, 3, None) == 7) }\n";
+    let dir = TempDir::new("panic_arm_assert_skip", &[]);
+    init_git_repo(dir.path());
+    commit_file(dir.path(), "bank.sisu", initial, "init");
+    fs::write(dir.path().join("bank.sisu"), base).expect("writes dirty bank.sisu");
+
+    let out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "bank.sisu"],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let lines = parse_json_lines(&out.stdout);
+    let missed = misses(&lines);
+    assert_eq!(missed.len(), 1, "expected only one miss: {lines:?}");
+    assert_eq!(missed[0].0, "if_then", "{lines:?}");
+    assert_eq!(missed[0].1, 3, "{lines:?}");
+    let summary = lines.last().expect("terminal summary");
+    assert_eq!(summary["gates"]["coverage"], "fail");
+
+    let relaxed = run_sisu(
+        dir.path(),
+        &[
+            "verify",
+            "--no-asan",
+            "--min-coverage",
+            "50",
+            "--format",
+            "json",
+            "bank.sisu",
+        ],
+    );
+    assert_eq!(relaxed.status.code(), Some(0), "{relaxed:?}");
+    let relaxed_lines = parse_json_lines(&relaxed.stdout);
+    let relaxed_summary = relaxed_lines.last().expect("terminal summary");
+    assert_eq!(relaxed_summary["config"]["min_coverage"], 50.0);
+    assert_eq!(relaxed_summary["passed"], true);
+
+    let full = format!(
+        "{base}\n@test(panic: \"overdraw\")\nfn bad() {{\n    let _ = withdraw(5, 9, None)\n}}\n"
+    );
+    fs::write(dir.path().join("bank.sisu"), full).expect("writes full bank.sisu");
+    let full_out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "bank.sisu"],
+    );
+    assert_eq!(full_out.status.code(), Some(0), "{full_out:?}");
+    let full_lines = parse_json_lines(&full_out.stdout);
+    let full_summary = full_lines.last().expect("terminal summary");
+    assert_eq!(full_summary["counts"]["coverage_pct"], 100.0);
+    assert_eq!(full_summary["passed"], true);
+}
+
+/// GIVEN files covering every coverage kind with a partial test alone and then with both tests
+/// WHEN `sisu verify --all-coverage --format json` runs on each pair
+/// THEN each partial run emits a `coverage_miss` with the exact `coverage_kind` and `line:col`
+/// AND each full run exits 0 with 100% coverage
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table test covering every coverage kind in one function"
+)]
+fn verify_all_coverage_should_report_every_kind_at_exact_line_col() {
+    let cases: [(&str, &str, &str, &str, usize, usize); 19] = [
+        (
+            "fn_entry_top",
+            "fn f(x: i64) -> i64 { x + 1 }\n",
+            "@test\nfn t1() { assert(true) }\n",
+            "fn_entry",
+            1,
+            4,
+        ),
+        (
+            "fn_entry_method",
+            "struct S {\n  x: i64\n  fn get(self) -> i64 { self.x }\n}\n",
+            "@test\nfn t1() { assert(true) }\n",
+            "fn_entry",
+            3,
+            6,
+        ),
+        (
+            "if_else_written",
+            "fn f(b: bool) -> i64 { if b { 1 } else { 2 } }\n",
+            "@test\nfn t1() { assert(f(true) == 1) }\n",
+            "if_else",
+            1,
+            35,
+        ),
+        (
+            "if_else_implicit",
+            "fn f(b: bool) -> i64 { if b { return 1 }; 2 }\n",
+            "@test\nfn t1() { assert(f(true) == 1) }\n",
+            "if_else",
+            1,
+            24,
+        ),
+        (
+            "if_let_opt",
+            "fn f(o: i64?) -> i64 { if let x = o { x } else { 0 } }\n",
+            "@test\nfn t1() { assert(f(Some(1)) == 1) }\n",
+            "if_else",
+            1,
+            43,
+        ),
+        (
+            "let_else_div",
+            "fn f(o: i64?) -> i64 { let x = o else { return 0 }; x }\n",
+            "@test\nfn t1() { assert(f(Some(1)) == 1) }\n",
+            "let_else_diverge",
+            1,
+            34,
+        ),
+        (
+            "match_alt",
+            "fn f(x: i64) -> i64 { match x { 1 | 2 => 10; _ => 20 } }\n",
+            "@test\nfn t1() { assert(f(1) == 10) }\n",
+            "match_arm",
+            1,
+            46,
+        ),
+        (
+            "match_guard",
+            "fn f(x: i64) -> i64 { match x { n if n > 0 => n; _ => 0 } }\n",
+            "@test\nfn t1() { assert(f(1) == 1) }\n",
+            "match_guard_false",
+            1,
+            35,
+        ),
+        (
+            "while_loop",
+            "fn f(n: i64) -> i64 { let mut i = 0; while i < n { i += 1 }; i }\n",
+            "@test\nfn t1() { assert(f(0) == 0) }\n",
+            "loop_body",
+            1,
+            38,
+        ),
+        (
+            "while_let_enum",
+            "enum E { A(i64); B }\nfn f(e: E) -> i64 { let mut cur = e; let mut s = 0; while let A(x) = cur { s += x; cur = E.B }; s }\n",
+            "@test\nfn t1() { assert(f(E.B) == 0) }\n",
+            "loop_body",
+            2,
+            53,
+        ),
+        (
+            "for_inclusive",
+            "fn f() -> i64 { let mut s = 0; for i in 0..=3 { s += i }; s }\n",
+            "@test\nfn t1() { assert(true) }\n",
+            "fn_entry",
+            1,
+            4,
+        ),
+        (
+            "and_short",
+            "fn f(a: bool, b: bool) -> bool { a && b }\n",
+            "@test\nfn t1() { assert(f(true, true)) }\n",
+            "logical_short_circuit",
+            1,
+            36,
+        ),
+        (
+            "or_rhs",
+            "fn f(a: bool, b: bool) -> bool { a || b }\n",
+            "@test\nfn t1() { assert(f(true, false)) }\n",
+            "logical_rhs",
+            1,
+            36,
+        ),
+        (
+            "coalesce_fb",
+            "fn f(o: i64?) -> i64 { o ?? 0 }\n",
+            "@test\nfn t1() { assert(f(Some(1)) == 1) }\n",
+            "coalesce_fallback",
+            1,
+            26,
+        ),
+        (
+            "opt_chain_read",
+            "class Box { mut n: i64 }\nfn f(c: Box?) -> i64? { c?.n }\n",
+            "@test\nfn t1() { assert(f(Box(n: 1)) == Some(1)) }\n",
+            "optional_chain_none",
+            2,
+            26,
+        ),
+        (
+            "opt_chain_assign",
+            "class Box { mut n: i64 }\nfn f(c: Box?) { c?.n = 2 }\n",
+            "@test\nfn t1() { let b = Box(n: 1); f(b); assert(b.n == 2) }\n",
+            "optional_chain_none",
+            2,
+            18,
+        ),
+        (
+            "cmp_chain_num",
+            "fn f(a: i64, b: i64, c: i64) -> bool { a < b < c }\n",
+            "@test\nfn t1() { assert(f(1, 2, 3)) }\n",
+            "compare_chain_short_circuit",
+            1,
+            42,
+        ),
+        (
+            "cmp_chain_str",
+            "fn f(a: string, b: string, c: string) -> bool { a < b < c }\n",
+            "@test\nfn t1() { assert(f(\"a\", \"b\", \"c\")) }\n",
+            "compare_chain_short_circuit",
+            1,
+            51,
+        ),
+        (
+            "cmp_chain_gen",
+            "fn chk<T: Ord>(a: T, b: T, c: T) -> bool { a < b < c }\n",
+            "@test\nfn t1() { assert(chk<string>(\"a\", \"b\", \"c\")) }\n",
+            "compare_chain_short_circuit",
+            1,
+            46,
+        ),
+    ];
+
+    let full_tests: [&str; 19] = [
+        "@test\nfn t2() { assert(f(1) == 2) }\n",
+        "@test\nfn t2() { assert(S(x: 3).get() == 3) }\n",
+        "@test\nfn t2() { assert(f(false) == 2) }\n",
+        "@test\nfn t2() { assert(f(false) == 2) }\n",
+        "@test\nfn t2() { assert(f(None) == 0) }\n",
+        "@test\nfn t2() { assert(f(None) == 0) }\n",
+        "@test\nfn t2() { assert(f(3) == 20) }\n",
+        "@test\nfn t2() { assert(f(-1) == 0) }\n",
+        "@test\nfn t2() { assert(f(2) == 2) }\n",
+        "@test\nfn t2() { assert(f(E.A(5)) == 5) }\n",
+        "@test\nfn t2() { assert(f() == 6) }\n",
+        "@test\nfn t2() { assert(!f(false, true)) }\n",
+        "@test\nfn t2() { assert(f(false, true)) }\n",
+        "@test\nfn t2() { assert(f(None) == 0) }\n",
+        "@test\nfn t2() { assert(f(None) == None) }\n",
+        "@test\nfn t2() { f(None); assert(true) }\n",
+        "@test\nfn t2() { assert(!f(2, 1, 3)) }\n",
+        "@test\nfn t2() { assert(!f(\"b\", \"a\", \"c\")) }\n",
+        "@test\nfn t2() { assert(!chk<string>(\"b\", \"a\", \"c\")) }\n",
+    ];
+
+    for (idx, (name, func, partial_test, kind, line, col)) in cases.iter().enumerate() {
+        let partial_src = format!("{func}{partial_test}");
+        let full_src = format!("{func}{partial_test}{}", full_tests[idx]);
+        let dir = TempDir::new(
+            name,
+            &[("partial.sisu", &partial_src), ("full.sisu", &full_src)],
+        );
+
+        let p_out = run_sisu(
+            dir.path(),
+            &[
+                "verify",
+                "--no-asan",
+                "--all-coverage",
+                "--format",
+                "json",
+                "partial.sisu",
+            ],
+        );
+        assert_eq!(p_out.status.code(), Some(1), "{name} partial: {p_out:?}");
+        let p_lines = parse_json_lines(&p_out.stdout);
+        let p_misses = misses(&p_lines);
+        assert!(
+            p_misses.contains(&((*kind).to_owned(), *line, *col)),
+            "{name}: expected ({kind}, {line}, {col}) in {p_misses:?}\nsrc:\n{partial_src}"
+        );
+        if *name == "for_inclusive" {
+            assert_eq!(p_misses.len(), 3, "{name}: {p_misses:?}");
+            assert!(p_misses.iter().any(|m| m.0 == "loop_body"), "{p_misses:?}");
+            assert!(p_misses.iter().any(|m| m.0 == "loop_exit"), "{p_misses:?}");
+        }
+
+        let f_out = run_sisu(
+            dir.path(),
+            &[
+                "verify",
+                "--no-asan",
+                "--all-coverage",
+                "--format",
+                "json",
+                "full.sisu",
+            ],
+        );
+        assert_eq!(f_out.status.code(), Some(0), "{name} full: {f_out:?}");
+        let f_lines = parse_json_lines(&f_out.stdout);
+        let f_summary = f_lines.last().expect("terminal summary");
+        assert_eq!(
+            f_summary["counts"]["coverage_pct"], 100.0,
+            "{name}: {f_summary}"
+        );
+        assert_eq!(f_summary["passed"], true, "{name}: {f_summary}");
+    }
+}
+
+/// GIVEN a file with one passing `@test`
+/// WHEN `sisu verify` runs with invalid and valid CLI flags
+/// THEN positional filters, `--filter`, `--timeout 0`, `-j 0`, out-of-range `--min-coverage`,
+/// `--since HEAD --all-coverage`, and `--since HEAD -e` exit 2
+/// AND `--since nonexistent_ref` exits 1 with `tool_error` and all gates `"skipped"`
+/// AND `--no-asan` records `"disabled"` and `-e` records `"file"` with `since: null`
+#[test]
+fn verify_should_enforce_cli_constraints_since_errors_no_asan_and_inline() {
+    let dir = TempDir::new(
+        "cli_constraints",
+        &[("a.sisu", "@test\nfn a() { assert(true) }\n")],
+    );
+
+    for bad_args in [
+        &["verify", "a.sisu", "a"][..],
+        &["verify", "--filter", "a", "a.sisu"],
+        &["verify", "--timeout", "0", "a.sisu"],
+        &["verify", "-j", "0", "a.sisu"],
+        &["verify", "--min-coverage", "101", "a.sisu"],
+        &["verify", "--min-coverage", "NaN", "a.sisu"],
+        &["verify", "--min-coverage", "inf", "a.sisu"],
+        &["verify", "--min-coverage=-1", "a.sisu"],
+        &["verify", "--since", "HEAD", "--all-coverage", "a.sisu"],
+        &[
+            "verify",
+            "--since",
+            "HEAD",
+            "-e",
+            "@test\nfn ok() { assert(true) }",
+        ],
+    ] {
+        let out = run_sisu(dir.path(), bad_args);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{bad_args:?}: stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let bad_since = run_sisu(
+        dir.path(),
+        &[
+            "verify",
+            "--since",
+            "nonexistent_ref",
+            "--format",
+            "json",
+            "a.sisu",
+        ],
+    );
+    assert_eq!(bad_since.status.code(), Some(1), "{bad_since:?}");
+    assert_eq!(String::from_utf8_lossy(&bad_since.stderr), "");
+    let lines = parse_json_lines(&bad_since.stdout);
+    assert!(lines.iter().any(|v| v["kind"] == "tool_error"), "{lines:?}");
+    let summary = lines.last().expect("terminal summary");
+    assert_eq!(summary["kind"], "verify_summary");
+    assert_eq!(summary["passed"], false);
+    for gate in [
+        "check",
+        "tests_present",
+        "no_skipped",
+        "tests",
+        "assertions",
+        "coverage",
+    ] {
+        assert_eq!(summary["gates"][gate], "skipped", "{gate}: {summary}");
+    }
+    assert!(summary["config"]["coverage_scope"].is_null());
+    assert!(summary["config"]["since"].is_null());
+    assert!(summary["counts"]["coverage_pct"].is_null());
+
+    let no_asan = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "a.sisu"],
+    );
+    assert_eq!(no_asan.status.code(), Some(0), "{no_asan:?}");
+    let no_asan_lines = parse_json_lines(&no_asan.stdout);
+    assert_eq!(
+        no_asan_lines.last().expect("terminal summary")["config"]["asan"],
+        "disabled"
+    );
+
+    let inline = run_sisu(
+        dir.path(),
+        &[
+            "verify",
+            "--no-asan",
+            "-e",
+            "@test\nfn ok() { assert(true) }",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(inline.status.code(), Some(0), "{inline:?}");
+    let inline_lines = parse_json_lines(&inline.stdout);
+    let inline_summary = inline_lines.last().expect("terminal summary");
+    assert_eq!(inline_summary["config"]["coverage_scope"], "file");
+    assert!(inline_summary["config"]["since"].is_null());
+}
+
+/// GIVEN a file with a helper function, a normal test allocating an array, and an expected-panic
+/// overflow test
+/// WHEN `ASAN_OPTIONS=detect_leaks=0 sisu verify --codegen-units 2 --format json` runs
+/// THEN both tests pass, `rc_checks` is `true`, coverage is 100%, and `verify_summary.passed` is
+/// `true`
+#[test]
+fn verify_should_run_rc_checks_hardened_asan_split_units_and_expected_panics() {
+    let src = "\
+fn helper(x: i64) -> i64 {
+    x + 1
+}
+
+@test
+fn ok() {
+    let a = [1, 2, 3]
+    assert(helper(a.len()) == 4)
+}
+
+@test(panic: \"overflow\")
+fn ov() {
+    let x = [9223372036854775807, 1].sum()
+    print(x)
+}
+";
+    let dir = TempDir::new("asan_split_units", &[("suite.sisu", src)]);
+    let out = run_sisu_env(
+        dir.path(),
+        &[
+            "verify",
+            "--codegen-units",
+            "2",
+            "--format",
+            "json",
+            "suite.sisu",
+        ],
+        &[("ASAN_OPTIONS", "detect_leaks=0")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    let lines = parse_json_lines(&out.stdout);
+    let summary = lines.last().expect("terminal summary");
+    let want_asan = if cfg!(target_os = "linux") {
+        "enabled"
+    } else {
+        "unsupported"
+    };
+    assert_eq!(summary["config"]["asan"], want_asan, "{summary}");
+    assert_eq!(summary["config"]["rc_checks"], true, "{summary}");
+    assert_eq!(summary["counts"]["coverage_pct"], 100.0, "{summary}");
+    assert_eq!(summary["counts"]["passed"], 2, "{summary}");
+    assert_eq!(summary["passed"], true, "{summary}");
+}
+
+/// GIVEN files in untracked, clean, non-git, empty-repo, and dirty custom-config git states
+/// WHEN `sisu verify --format json` runs on each
+/// THEN untracked, clean, non-git, and zero-commit runs fall back to `"file"` with `since: null`
+/// AND the dirty repo with `diff.external=/bin/true` and `color.ui=always` keeps `"diff"` and
+/// `since: "HEAD"`
+#[test]
+fn verify_should_scope_git_diffs_without_bypasses_across_repo_states() {
+    let ok_src = "fn f(x: i64) -> i64 { x + 1 }\n@test\nfn t() { assert(f(1) == 2) }\n";
+
+    // Outside a git repo.
+    let outside = TempDir::new("scope_non_git", &[("a.sisu", ok_src)]);
+    let out = run_sisu(
+        outside.path(),
+        &["verify", "--no-asan", "--format", "json", "a.sisu"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let lines = parse_json_lines(&out.stdout);
+    assert_eq!(
+        lines.last().expect("summary")["config"]["coverage_scope"],
+        "file"
+    );
+    assert!(lines.last().expect("summary")["config"]["since"].is_null());
+
+    // Repo with zero commits.
+    let empty = TempDir::new("scope_empty_repo", &[("a.sisu", ok_src)]);
+    init_git_repo(empty.path());
+    let out = run_sisu(
+        empty.path(),
+        &["verify", "--no-asan", "--format", "json", "a.sisu"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let lines = parse_json_lines(&out.stdout);
+    assert_eq!(
+        lines.last().expect("summary")["config"]["coverage_scope"],
+        "file"
+    );
+    assert!(lines.last().expect("summary")["config"]["since"].is_null());
+
+    // Untracked file with explicit `--since HEAD` and clean committed file.
+    let repo = TempDir::new("scope_repo", &[]);
+    init_git_repo(repo.path());
+    commit_file(repo.path(), "tracked.sisu", ok_src, "initial");
+    fs::write(repo.path().join("untracked.sisu"), ok_src).expect("writes untracked");
+
+    let untracked = run_sisu(
+        repo.path(),
+        &[
+            "verify",
+            "--no-asan",
+            "--since",
+            "HEAD",
+            "--format",
+            "json",
+            "untracked.sisu",
+        ],
+    );
+    assert_eq!(untracked.status.code(), Some(0), "{untracked:?}");
+    let u_lines = parse_json_lines(&untracked.stdout);
+    assert_eq!(
+        u_lines.last().expect("summary")["config"]["coverage_scope"],
+        "file"
+    );
+    assert!(u_lines.last().expect("summary")["config"]["since"].is_null());
+
+    let clean = run_sisu(
+        repo.path(),
+        &["verify", "--no-asan", "--format", "json", "tracked.sisu"],
+    );
+    assert_eq!(clean.status.code(), Some(0), "{clean:?}");
+    let c_lines = parse_json_lines(&clean.stdout);
+    assert_eq!(
+        c_lines.last().expect("summary")["config"]["coverage_scope"],
+        "file"
+    );
+    assert!(c_lines.last().expect("summary")["config"]["since"].is_null());
+
+    // Dirty repo with hostile git config.
+    git(repo.path(), &["config", "diff.external", "/bin/true"]);
+    git(repo.path(), &["config", "color.ui", "always"]);
+    fs::write(
+        repo.path().join("tracked.sisu"),
+        "fn f(x: i64) -> i64 { x + 2 }\n@test\nfn t() { assert(f(1) == 3) }\n",
+    )
+    .expect("updates tracked.sisu");
+    let dirty = run_sisu(
+        repo.path(),
+        &["verify", "--no-asan", "--format", "json", "tracked.sisu"],
+    );
+    assert_eq!(dirty.status.code(), Some(0), "{dirty:?}");
+    let d_lines = parse_json_lines(&dirty.stdout);
+    let d_summary = d_lines.last().expect("summary");
+    assert_eq!(d_summary["config"]["coverage_scope"], "diff", "{d_summary}");
+    assert_eq!(d_summary["config"]["since"], "HEAD", "{d_summary}");
+}
+
+/// GIVEN a git repo with generic, branchless, condition-edit, and deletion cases
+/// AND a second file with only a comment edit
+/// WHEN `sisu verify --format json` runs on both files
+/// THEN `main` and untouched neighbours stay clean, and `pick` is fully covered
+/// AND the edited and deleted items are missed, while the comment-only file passes with `0/0`
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single diff fixture combining generic, condition, deletion, and comment checks"
+)]
+fn verify_should_handle_generics_branchless_edited_conditions_and_deletions() {
+    let before = "\
+fn unused_gen<T>(x: T) -> T { x }
+fn pick<T>(x: bool, a: T, b: T) -> T {
+    if x { a } else { b }
+}
+fn tax(c: i64) -> i64 { c * 20 / 100 }
+fn branch_cond(a: i64) -> i64 {
+    if a > 0 {
+        1
+    } else {
+        2
+    }
+}
+fn mid(x: i64, offset: i64) -> i64 { x + offset }
+fn chain_edit(x: i64) -> bool {
+    0 <= mid(
+        x,
+        1
+    ) <= 100
+}
+fn side(x: i64) -> i64 { x }
+fn del_inside_else(b: bool) -> i64 {
+    if b {
+        1
+    } else {
+        let _ = side(1)
+        side(2)
+    }
+}
+fn left_neighbour(x: i64) -> i64 { x + 1 }
+fn middle_removed(x: i64) -> i64 { x + 2 }
+fn right_neighbour(x: i64) -> i64 { x + 3 }
+fn main() {
+    let _ = tax(100)
+    if true {
+        print(1)
+    } else {
+        print(2)
+    }
+}
+@test
+fn t() {
+    assert(pick<i64>(true, 1, 2) == 1)
+    assert(pick<string>(false, \"a\", \"b\") == \"b\")
+    assert(branch_cond(1) == 1)
+    assert(chain_edit(1))
+    assert(del_inside_else(true) == 1)
+    assert(left_neighbour(1) == 2)
+    assert(right_neighbour(1) == 4)
+}
+";
+    let after = "\
+fn unused_gen<T>(x: T) -> T { x }
+fn pick<T>(x: bool, a: T, b: T) -> T {
+    if x { a } else { b }
+}
+fn tax(c: i64) -> i64 { c * 24 / 100 }
+fn branch_cond(a: i64) -> i64 {
+    if a >= 0 {
+        1
+    } else {
+        2
+    }
+}
+fn mid(x: i64, offset: i64) -> i64 { x + offset }
+fn chain_edit(x: i64) -> bool {
+    0 <= mid(
+        x,
+        2
+    ) <= 100
+}
+fn side(x: i64) -> i64 { x }
+fn del_inside_else(b: bool) -> i64 {
+    if b {
+        1
+    } else {
+        side(2)
+    }
+}
+fn left_neighbour(x: i64) -> i64 { x + 1 }
+fn right_neighbour(x: i64) -> i64 { x + 3 }
+fn main() {
+    let _ = tax(100)
+    if true {
+        print(1)
+    } else {
+        print(2)
+    }
+}
+@test
+fn t() {
+    assert(pick<i64>(true, 1, 2) == 1)
+    assert(pick<string>(false, \"a\", \"b\") == \"b\")
+    assert(branch_cond(1) == 1)
+    assert(chain_edit(1))
+    assert(del_inside_else(true) == 1)
+    assert(left_neighbour(1) == 2)
+    assert(right_neighbour(1) == 4)
+}
+";
+    let dir = TempDir::new("diff_edge_cases", &[]);
+    init_git_repo(dir.path());
+    commit_file(dir.path(), "app.sisu", before, "init");
+    // Change unused_gen's line as well by touching its body after commit.
+    let after = after.replace(
+        "fn unused_gen<T>(x: T) -> T { x }",
+        "fn unused_gen<T>(x: T) -> T { let y = x; y }",
+    );
+    fs::write(dir.path().join("app.sisu"), &after).expect("writes dirty app.sisu");
+
+    let out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "app.sisu"],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let lines = parse_json_lines(&out.stdout);
+    let missed = misses(&lines);
+    let missed_lines: Vec<usize> = missed.iter().map(|m| m.1).collect();
+
+    // Five misses are expected: `unused_gen` (line 1), `tax` (line 5), `branch_cond` else
+    // (line 9), `chain_edit` short circuit (line 15), and `del_inside_else` else (line 24).
+    assert!(
+        missed.iter().any(|m| m.0 == "fn_entry" && m.1 == 1),
+        "missing unused_gen: {missed:?}"
+    );
+    assert!(
+        missed.iter().any(|m| m.0 == "fn_entry" && m.1 == 5),
+        "missing tax: {missed:?}"
+    );
+    assert!(
+        missed.iter().any(|m| m.0 == "if_else" && m.1 == 9),
+        "missing branch_cond else: {missed:?}"
+    );
+    assert!(
+        missed
+            .iter()
+            .any(|m| m.0 == "compare_chain_short_circuit" && m.1 == 15),
+        "missing chain_edit short circuit: {missed:?}"
+    );
+    assert!(
+        missed.iter().any(|m| m.0 == "if_else" && m.1 == 24),
+        "missing del_inside_else else: {missed:?}"
+    );
+    assert_eq!(missed.len(), 5, "unexpected extra misses: {missed:?}");
+    // `pick` (lines 2-3), untouched neighbours (lines 28-29), and `main` (lines 30-37) stay clean.
+    for clean_line in [2, 3, 28, 29, 30, 31, 32, 33, 34, 35, 36] {
+        assert!(
+            !missed_lines.contains(&clean_line),
+            "unexpected miss on line {clean_line}: {missed:?}"
+        );
+    }
+
+    // Comment-only edit stays in `diff` scope with 0/0 (100% pass).
+    let comment_base = "fn ok() -> i64 { 1 }\n@test\nfn t() { assert(ok() == 1) }\n";
+    commit_file(dir.path(), "comment.sisu", comment_base, "add comment file");
+    fs::write(
+        dir.path().join("comment.sisu"),
+        "// updated comment\nfn ok() -> i64 { 1 }\n@test\nfn t() { assert(ok() == 1) }\n",
+    )
+    .expect("writes dirty comment.sisu");
+    let c_out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "comment.sisu"],
+    );
+    assert_eq!(c_out.status.code(), Some(0), "{c_out:?}");
+    let c_lines = parse_json_lines(&c_out.stdout);
+    let c_summary = c_lines.last().expect("terminal summary");
+    assert_eq!(c_summary["config"]["coverage_scope"], "diff", "{c_summary}");
+    assert_eq!(c_summary["counts"]["covered_points"], 0, "{c_summary}");
+    assert_eq!(c_summary["counts"]["required_points"], 0, "{c_summary}");
+    assert_eq!(c_summary["counts"]["coverage_pct"], 100.0, "{c_summary}");
+    assert_eq!(c_summary["passed"], true, "{c_summary}");
+}
+
+/// GIVEN a test that creates a cyclic class leak
+/// WHEN `sisu verify --no-asan --format json` runs on it
+/// THEN the `tests` gate fails with reason `"rc_check failed"`
+#[test]
+fn verify_should_fail_leaking_test_with_rc_check_exit() {
+    let src = "\
+class Node {
+    mut next: Node?
+}
+
+@test
+fn leaks() {
+    let a = Node(next: None)
+    a.next = a
+    assert(true)
+}
+";
+    let dir = TempDir::new("rc_leak", &[("leak.sisu", src)]);
+    let out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "leak.sisu"],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let lines = parse_json_lines(&out.stdout);
+    let result = lines
+        .iter()
+        .find(|v| v["kind"] == "test_result")
+        .expect("test_result");
+    assert_eq!(result["status"], "fail", "{result}");
+    assert_eq!(result["reason"], "rc_check failed", "{result}");
+    let summary = lines.last().expect("terminal summary");
+    assert_eq!(summary["gates"]["tests"], "fail", "{summary}");
+}
+
+/// GIVEN a file with one failing normal `@test` and one passing `@test(panic: ...)` that runs a
+/// user function
+/// WHEN `sisu verify --no-asan --format json` runs on it
+/// THEN `tests` is `"fail"`, `assertions` is `"skipped"`, and `covered_points` is greater than 0
+#[test]
+fn verify_should_skip_assertions_when_only_panic_test_passes() {
+    let src = "\
+fn boom() -> i64 {
+    panic(\"expected\")
+}
+
+@test
+fn normal_fail() {
+    assert(1 == 2)
+}
+
+@test(panic: \"expected\")
+fn panic_pass() {
+    let _ = boom()
+}
+";
+    let dir = TempDir::new("mixed_panic_pass", &[("mixed.sisu", src)]);
+    let out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "mixed.sisu"],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let lines = parse_json_lines(&out.stdout);
+    let summary = lines.last().expect("terminal summary");
+    assert_eq!(summary["gates"]["tests"], "fail", "{summary}");
+    assert_eq!(summary["gates"]["assertions"], "skipped", "{summary}");
+    assert!(
+        summary["counts"]["covered_points"]
+            .as_u64()
+            .expect("covered_points")
+            > 0,
+        "{summary}"
+    );
+}
