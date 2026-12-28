@@ -1328,13 +1328,17 @@ fn settled_demand_steps(row: &str, n: usize, src: &str) -> (usize, usize, usize)
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every settled-demand chain shape"
+)]
 fn settled_demand_chains_should_cost_linear_value_walk_steps() {
     type DepthSource = fn(usize) -> String;
     // Smallest depth showing repeated fast-exit or descent is 2.
     // Depths [16, 32, 48] give an 8x to 24x margin for 1-level-per-step chains.
-    // Depths [8, 16, 24] give a 4x to 12x margin for 2-level-per-step alternating chains while
-    // staying below the parser nesting cap.
-    let rows: [(&str, [usize; 3], bool, DepthSource); 5] = [
+    // Depths [8, 16, 24] give a 4x to 12x margin for alternating chains while staying below the
+    // parser nesting cap.
+    let rows: [(&str, [usize; 3], bool, DepthSource); 10] = [
         ("else-if chain of unit", [16, 32, 48], false, |n| {
             let mut expr = "if c { g() }".to_string();
             for _ in 1..n {
@@ -1379,6 +1383,70 @@ fn settled_demand_chains_should_cost_linear_value_walk_steps() {
                 }
                 format!(
                     "fn g() {{}}\nfn main() {{\n    let c = true\n    let o: unit? = None\n    let _u: unit = {expr}\n}}\n"
+                )
+            },
+        ),
+        (
+            "alternating no-else loop if-else",
+            [8, 16, 24],
+            false,
+            |n| {
+                let mut expr = "g()".to_string();
+                for _ in 0..n {
+                    expr = format!(
+                        "if c {{ loop {{ if c {{ break if c {{ {expr} }} else {{ g() }} }} else {{ break g() }} }} }}"
+                    );
+                }
+                format!(
+                    "fn g() {{}}\nfn main() {{\n    let c = true\n    let _u: unit = {expr}\n}}\n"
+                )
+            },
+        ),
+        (
+            "nested loop in no-else if with clean leaf",
+            [16, 32, 48],
+            false,
+            |n| {
+                let mut expr = "g()".to_string();
+                for _ in 0..n {
+                    expr = format!("loop {{ break {expr} }}");
+                }
+                format!(
+                    "fn g() {{}}\nfn main() {{\n    let c = true\n    let _u: unit = if c {{ {expr} }}\n}}\n"
+                )
+            },
+        ),
+        (
+            "nested loop in no-else if with unit-if leaf",
+            [16, 32, 48],
+            false,
+            |n| {
+                let mut expr = "if c { g() }".to_string();
+                for _ in 0..n {
+                    expr = format!("loop {{ break {expr} }}");
+                }
+                format!(
+                    "fn g() {{}}\nfn main() {{\n    let c = true\n    let _u: unit = if c {{ {expr} }}\n}}\n"
+                )
+            },
+        ),
+        ("nested array of no-else if loop", [16, 32, 48], true, |n| {
+            let expr = format!(
+                "{}if c {{ loop {{ break g() }} }}{}",
+                "[".repeat(n),
+                "]".repeat(n)
+            );
+            format!("fn g() {{}}\nfn main() {{\n    let c = true\n    let _a = {expr}\n}}\n")
+        }),
+        (
+            "nested array of open loop in if-else",
+            [16, 32, 48],
+            true,
+            |n| {
+                let left = format!("{}loop {{ break g() }}{}", "[".repeat(n), "]".repeat(n));
+                let right = format!("{}g(){}", "[".repeat(n), "]".repeat(n));
+                format!(
+                    "fn g() {{}}\nfn main() {{\n    let c = true\n    let _a = if c {{ {left} }} else {{ {right} }}\n}}\n"
                 )
             },
         ),

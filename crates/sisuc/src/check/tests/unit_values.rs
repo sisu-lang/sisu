@@ -4209,3 +4209,285 @@ fn id_show<T: Show>(x: T) -> T { x }
     .collect();
     error_rows(&overflow_rows);
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every valued context for no-else if loops"
+)]
+fn no_else_if_wrapping_loop_should_reject_valueless_break_in_valued_contexts() {
+    with_prelude();
+    let valueless_loop =
+        "loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } }";
+    let decls = "fn g() {}\nfn id<T>(x: T) -> T { x }\nenum E { A(i64); B }\n";
+    let rows: Vec<(&str, String, &str)> = vec![
+        (
+            "primary no-else if wrapping loop",
+            format!("fn f(a: bool, c: bool, d: bool) {{ let _u = if a {{ {valueless_loop} }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "bare break before valueless break",
+            "fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { loop { if b { break } else { break if c { if d { 1 } } else { g() } } } } }".to_owned(),
+            "if d { 1 }",
+        ),
+        (
+            "valueless break before bare break",
+            "fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { loop { if b { break if c { if d { 1 } } else { g() } } else { break } } } }".to_owned(),
+            "if d { 1 }",
+        ),
+        (
+            "return wrapping no-else if loop",
+            format!("fn f(a: bool, c: bool, d: bool) -> unit {{ return if a {{ {valueless_loop} }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "dbg wrapping no-else if loop",
+            format!("fn f(a: bool, c: bool, d: bool) {{ let _u = dbg(if a {{ {valueless_loop} }}) }}"),
+            "if d { 1 }",
+        ),
+        (
+            "coalesce right side wrapping no-else if loop",
+            format!("fn f(a: bool, c: bool, d: bool, u: unit?) {{ let _u = u ?? (if a {{ {valueless_loop} }}) }}"),
+            "if d { 1 }",
+        ),
+        (
+            "generic identity wrapping no-else if loop",
+            format!("fn f(a: bool, c: bool, d: bool) {{ let _u = id(if a {{ {valueless_loop} }}) }}"),
+            "if d { 1 }",
+        ),
+        (
+            "open local array push of no-else if loop",
+            format!("fn f(a: bool, c: bool, d: bool) {{ let mut _xs = []; _xs.push(if a {{ {valueless_loop} }}) }}"),
+            "if d { 1 }",
+        ),
+        (
+            "if let Some wrapping loop",
+            format!("fn f(o: i64?, c: bool, d: bool) {{ let _u = if let Some(_v) = o {{ {valueless_loop} }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "enum if let wrapping loop",
+            format!("fn f(e: E, c: bool, d: bool) {{ let _u = if let E.A(_v) = e {{ {valueless_loop} }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "inner if let Some inside break",
+            "fn f(a: bool, c: bool, o: i64?) { let _u = if a { loop { if c { break if c { if let Some(_x) = o { 1 } } else { g() } } else { break g() } } } }".to_owned(),
+            "if let Some(_x) = o { 1 }",
+        ),
+        (
+            "inner enum if let inside break",
+            "fn f(a: bool, c: bool, e: E) { let _u = if a { loop { if c { break if c { if let E.A(_x) = e { 1 } } else { g() } } else { break g() } } } }".to_owned(),
+            "if let E.A(_x) = e { 1 }",
+        ),
+        (
+            "member-mode loop inside if-else",
+            format!("fn f(a: bool, b: bool, c: bool, d: bool) {{ let _u = if a {{ if b {{ {valueless_loop} }} else {{ g() }} }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "member-mode loop inside match",
+            format!("fn f(a: bool, b: bool, c: bool, d: bool) {{ let _u = if a {{ match b {{\n true => {valueless_loop}\n false => g()\n}} }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "member-mode loop inside if let Some else",
+            format!("fn f(a: bool, o: i64?, c: bool, d: bool) {{ let _u = if a {{ if let Some(_v) = o {{ {valueless_loop} }} else {{ g() }} }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "member-mode loop inside enum if let else",
+            format!("fn f(a: bool, e: E, c: bool, d: bool) {{ let _u = if a {{ if let E.A(_v) = e {{ {valueless_loop} }} else {{ g() }} }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "member-mode loop with bare break inside if-else",
+            "fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { if b { loop { if c { break } else { break if c { if d { 1 } } else { g() } } } } else { g() } } }".to_owned(),
+            "if d { 1 }",
+        ),
+        (
+            "nested loop inside loop",
+            format!("fn f(a: bool, b: bool, c: bool, d: bool) {{ let _u = if a {{ loop {{ if b {{ break {valueless_loop} }} else {{ break g() }} }} }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "labeled break in nested loop",
+            "fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { outer: loop { loop { if b { break outer if c { if d { 1 } } else { g() } } else { break outer g() } } } } }".to_owned(),
+            "if d { 1 }",
+        ),
+        (
+            "labeled break inside nested while inside loop",
+            "fn f(a: bool, c: bool, d: bool) { let _u = if a { outer: loop { while c { break outer if c { if d { 1 } } else { g() } }; break outer g() } } }".to_owned(),
+            "if d { 1 }",
+        ),
+        (
+            "valued outer loop breaking no-else if loop",
+            format!("fn f(a: bool, c: bool, d: bool) {{ let _u = loop {{ if c {{ break if a {{ {valueless_loop} }} }} else {{ break g() }} }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "array literal wrapping no-else if loop",
+            format!("fn f(a: bool, c: bool, d: bool) {{ let _u = [if a {{ {valueless_loop} }}] }}"),
+            "if d { 1 }",
+        ),
+        (
+            "nested array literal wrapping no-else if loop",
+            format!("fn f(a: bool, c: bool, d: bool) {{ let _u = [[if a {{ {valueless_loop} }}]] }}"),
+            "if d { 1 }",
+        ),
+        (
+            "array fill wrapping no-else if loop",
+            format!("fn f(a: bool, c: bool, d: bool) {{ let _u = [if a {{ {valueless_loop} }}; 2] }}"),
+            "if d { 1 }",
+        ),
+        (
+            "array literal inside if-else join",
+            format!("fn f(a: bool, b: bool, c: bool, d: bool) {{ let _u = if b {{ [if a {{ {valueless_loop} }}] }} else {{ [g()] }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "array fill inside if-else join",
+            format!("fn f(a: bool, b: bool, c: bool, d: bool) {{ let _u = if b {{ [if a {{ {valueless_loop} }}; 2] }} else {{ [g()] }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "array literal lifted against None",
+            format!("fn f(a: bool, b: bool, c: bool, d: bool) {{ let _u = if b {{ [if a {{ {valueless_loop} }}] }} else {{ None }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "array element member-mode loop in if-else",
+            format!("fn f(a: bool, b: bool, c: bool, d: bool) {{ let _u = if b {{ [if a {{ if c {{ {valueless_loop} }} else {{ g() }} }}] }} else {{ [g()] }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "open loop directly in array literal in if-else",
+            format!("fn f(a: bool, b: bool, c: bool, d: bool) {{ let _u = if b {{ [loop {{ if c {{ break if a {{ {valueless_loop} }} }} else {{ break g() }} }}] }} else {{ [g()] }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "open loop directly in array fill in if-else",
+            format!("fn f(a: bool, b: bool, c: bool, d: bool) {{ let _u = if b {{ [loop {{ if c {{ break if a {{ {valueless_loop} }} }} else {{ break g() }} }}; 2] }} else {{ [g()] }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "dropped statement wrapping array of no-else if loop",
+            format!("fn f(a: bool, b: bool, c: bool, d: bool) {{ if b {{ [if a {{ {valueless_loop} }}] }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "two-element array with no-else if loop first",
+            format!("fn f(a: bool, c: bool, d: bool) {{ let _u = [if a {{ {valueless_loop} }}, g()] }}"),
+            "if d { 1 }",
+        ),
+        (
+            "two-element array with no-else if loop second",
+            format!("fn f(a: bool, c: bool, d: bool) {{ let _u = [g(), if a {{ {valueless_loop} }}] }}"),
+            "if d { 1 }",
+        ),
+        (
+            "outer if-else wrapping no-else if loop first",
+            format!("fn f(a: bool, b: bool, c: bool, d: bool) {{ let _u = if b {{ if a {{ {valueless_loop} }} }} else {{ g() }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "outer if-else wrapping no-else if loop reversed",
+            format!("fn f(a: bool, b: bool, c: bool, d: bool) {{ let _u = if b {{ g() }} else {{ if a {{ {valueless_loop} }} }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "three-branch else if ending in concrete unit",
+            format!("fn f(a: bool, b: bool, c: bool, d: bool) {{ let _u = if b {{ if a {{ {valueless_loop} }} }} else if c {{ if a {{ g() }} }} else {{ g() }} }}"),
+            "if d { 1 }",
+        ),
+        (
+            "diverging panic sibling in loop",
+            "fn f(a: bool, c: bool, d: bool) { let _u = if a { loop { if c { break if c { if d { 1 } } else { g() } } else { panic(\"boom\") } } } }".to_owned(),
+            "if d { 1 }",
+        ),
+        (
+            "unit-branch if before valueless if in direct loop",
+            "fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { loop { if b { break if d { g() } } else { break if c { if d { 1 } } else { g() } } } } }".to_owned(),
+            "if d { 1 }",
+        ),
+        (
+            "member-mode loop with unit-if break before valueless break",
+            "fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { if b { loop { if c { break if d { g() } } else { break if c { if d { 1 } } else { g() } } } } else { g() } } }".to_owned(),
+            "if d { 1 }",
+        ),
+        (
+            "member-mode loop with open break before second break",
+            "fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { if b { loop { if c { break if c { if d { 1 } } else { g() } } else { break if c { if d { 2 } } else { g() } } } } else { g() } } }".to_owned(),
+            "if d { 1 }",
+        ),
+        (
+            "member-mode loop with open break and unit break",
+            "fn f(a: bool, b: bool, c: bool, d: bool) { let _u = if a { if b { loop { if c { break if c { if d { 1 } } else { g() } } else { break if d { g() } } } } else { g() } } }".to_owned(),
+            "if d { 1 }",
+        ),
+        (
+            "Some wrapping no-else if loop blames inner valueless if",
+            format!("fn f(a: bool, c: bool, d: bool) {{ let _u = Some(if a {{ {valueless_loop} }}) }}"),
+            "if d { 1 }",
+        ),
+    ];
+    for (row, body, needle) in rows {
+        let src = format!("{decls}{body}\nfn main() {{}}");
+        let pos = line_and_col_of(&src, needle);
+        codes_row(row, &src, &[(Code::NoValue, pos)]);
+    }
+}
+
+#[test]
+fn no_else_if_wrapping_loop_should_keep_valid_controls() {
+    let rows = [
+        (
+            "unit-branch if in no-else if loop, unchanged",
+            "fn g() {}\nfn f(a: bool, c: bool, d: bool) {\n    let _u = if a { loop { if c { break if c { if d { g() } } else { g() } } else { break g() } } }\n}\nfn main() {\n    f(true, true, true)\n}",
+        ),
+        (
+            "dropped statement no-else if loop, unchanged",
+            "fn g() {}\nfn f(a: bool, c: bool, d: bool) {\n    if a { loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } } }\n}\nfn main() {\n    f(true, true, true)\n}",
+        ),
+        (
+            "array in if-else holding unlifted-only loop, unchanged",
+            "fn g() {}\nfn f(a: bool, b: bool, c: bool, d: bool) {\n    let _u = if b { [if a { loop { if c { break if d { g() } } else { break g() } } }] } else { [g()] }\n}\nfn main() {\n    f(true, true, true, true)\n}",
+        ),
+    ];
+    for (row, src) in rows {
+        clean_row(row, src);
+    }
+}
+
+#[test]
+fn no_else_if_wrapping_loop_should_keep_lifted_controls() {
+    let valueless_loop =
+        "loop { if c { break if c { if d { 1 } } else { g() } } else { break g() } }";
+    let rows = [
+        (
+            "direct lifted loop with unit-branch if, unchanged",
+            "fn g() {}\nfn f(b: bool, d: bool) { let _u: unit? = loop { if b { break if d { g() } } else { break g() } } }\nfn main() {}".to_owned(),
+            "if d { g() }",
+        ),
+        (
+            "member-mode lifted loop with unit-branch if, unchanged",
+            "fn g() {}\nfn f(a: bool, b: bool, d: bool) { let _u = if a { loop { if b { break if d { g() } } else { break g() } } } else { None } }\nfn main() {}".to_owned(),
+            "if d { g() }",
+        ),
+        (
+            "optional unit then block blames outer if, unchanged",
+            "fn g() {}\nfn f(a: bool, c: bool, d: bool) { let _u = if a { loop { if c { break if d { g() } } else { break None } } } }\nfn main() {}".to_owned(),
+            "if a",
+        ),
+        (
+            "lifted outer if-else blames outer if, unchanged",
+            format!("fn g() {{}}\nfn f(a: bool, b: bool, c: bool, d: bool) {{ let _u = if b {{ if a {{ {valueless_loop} }} }} else {{ None }} }}\nfn main() {{}}"),
+            "if a",
+        ),
+    ];
+    for (row, src, needle) in rows {
+        let pos = line_and_col_of(&src, needle);
+        codes_row(row, &src, &[(Code::NoValue, pos)]);
+    }
+}
