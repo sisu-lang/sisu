@@ -1,23 +1,21 @@
 error[E0152]: `to_string` does not match `Display`'s requirement
- --> E0154-masked-to-string.sisu:8:8
-  |
-8 |     fn to_string<U>(self) -> string {
-  |        ^^^^^^^^^ found `fn to_string<U>(self) -> string`
-  |
-  = help: `Display` requires `fn to_string(self) -> string`
+  --> E0154-masked-to-string.sisu:13:8
+   |
+13 |     fn to_string<U>(self) -> string {
+   |        ^^^^^^^^^ found `fn to_string<U>(self) -> string`
+   |
+   = help: `Display` requires `fn to_string(self) -> string`
 
 error[E0154]: `Node` does not conform to `Eq`
-  --> E0154-masked-to-string.sisu:14:11
+  --> E0154-masked-to-string.sisu:19:11
    |
-14 |     print(Own(_value: Node()).to_string<i64>())
-   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `to_string` needs `Node: Eq`
+19 |     print(Own(_value: Node(d: 1)).to_string<i64>())
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `to_string` needs `Node: Eq`
    |
-  ::: E0154-masked-to-string.sisu:7:11
+  ::: E0154-masked-to-string.sisu:12:11
    |
- 7 | extend<T: Eq> Own<T> {
+12 | extend<T: Eq> Own<T> {
    |           -- required by this bound
-   |
-   = help: make `Node` conform to `Eq`
 
 sisu: 2 errors
 sisu: for more on a code, run `sisu explain <code>`: E0152, E0154

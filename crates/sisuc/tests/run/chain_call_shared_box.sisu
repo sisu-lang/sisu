@@ -1,0 +1,19 @@
+// GIVEN a recursive struct with an optional field and a `mut self` method
+// WHEN `main` copies a node and calls `bump` through the copy's optional field
+// THEN the original node stays unchanged and the copy updates
+struct N {
+    v: i64
+    next: N?
+
+    fn bump(mut self) {
+        self.v += 1
+    }
+}
+
+fn main() {
+    let a = N(v: 1, next: N(v: 2, next: None))
+    let mut b = a
+    b.next?.bump()
+    print(a.next?.v ?? 0)               // 2
+    print(b.next?.v ?? 0)               // 3
+}

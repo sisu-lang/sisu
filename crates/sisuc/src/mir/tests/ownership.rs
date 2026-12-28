@@ -322,40 +322,11 @@ fn short_circuits() {
     }
 }
 
-#[test]
-fn objects_self_and_if_let() {
-    let printed = built(
-        "class N {\n    v: i64\n    fn get(self) -> i64 {\n        let _ = [self]\n        self.v\n    }\n}\nfn f(ms: [N?]) -> i64 {\n    if let n = ms[0] { n.v } else { 0 }\n}",
-    );
-    has(&printed, "N.get", &["_ = move self#0", "= _.0"]);
-    has(&printed, "f", &["_ = move n#1", "= _.0"]);
-}
-
-/// A field assignment's base, a field root's base and an element write's index are reads
-/// like any other: the last of them moves. The earlier read of `b.xs` is only read within its
-/// block, so pair removal (`mir/pairs.rs`) makes its copy a borrow.
+/// An element write's index is a read like any other: the last of them moves.
 #[test]
 fn place_operands_should_move_at_last_read() {
     let printed = built(
-        "class O {\n    mut n: i64\n}\nclass B {\n    mut xs: [i64]\n}\n\
-         fn field() {\n    let o = O(n: 0)\n    print(o.n)\n    o.n = 1\n}\n\
-         fn root() {\n    let b = B(xs: [1])\n    print(b.xs.len())\n    b.xs[0] = 1\n}\n\
-         fn index() {\n    let xs = [3]\n    let mut ys = [1, 2]\n    print(xs.len())\n    ys[xs.len() - 1] = 5\n}",
-    );
-    has(
-        &printed,
-        "field",
-        &["_ = o#0.0", "_ = move o#0", "_.0 = 1", "release _"],
-    );
-    has(
-        &printed,
-        "root",
-        &[
-            "_ = borrow b#0.0",
-            "end _",
-            "_ = move b#0",
-            "make_unique _.0[0]",
-        ],
+        "fn index() {\n    let xs = [3]\n    let mut ys = [1, 2]\n    print(xs.len())\n    ys[xs.len() - 1] = 5\n}",
     );
     has(
         &printed,
@@ -364,19 +335,11 @@ fn place_operands_should_move_at_last_read() {
     );
 }
 
-/// An `Append` evaluates as the assignment to its place: a field root's base before the
-/// value, and an element's root local after the value, never moved.
+/// An `Append` evaluates as the assignment to its place: an element's root local runs after the
+/// value and is never moved.
 #[test]
-fn append_order() {
-    let printed = built(
-        "class P {\n    mut name: string\n}\nfn field() {\n    let p = P(name: \"a\")\n    p.name = p.name + p.name\n}\nfn element() {\n    let mut xs = [\"a\"]\n    xs[0] = xs[0] + xs[0]\n}",
-    );
-    has(
-        &printed,
-        "field",
-        &["_ = copy p#0", "_ = move p#0", "= copy _.0"],
-    );
-    assert_eq!(count(&printed, "field", "move p#0"), 1, "{printed}");
+fn append_should_keep_evaluation_order() {
+    let printed = built("fn element() {\n    let mut xs = [\"a\"]\n    xs[0] = xs[0] + xs[0]\n}");
     assert!(!printed.contains("move xs"), "{printed}");
 }
 
@@ -517,7 +480,7 @@ fn borrow_site_at_last_use_moves_and_releases() {
 
 /// The declarations the `match` tests below share.
 const MATCH_DECLS: &str = "enum Expr {\n    Num(i64)\n    Add(i64, i64)\n}\n\
-    class C { mut count: i64 }\n\
+    struct C { name: string }\n\
     enum State {\n    Idle\n    Running(C)\n}\n\
     fn main() {}";
 
@@ -604,13 +567,16 @@ fn last_use_through_match() {
 
 /// An enum with a counted part moves at its last read; one with none is a value, read as it is.
 #[test]
-fn enum_countedness() {
+fn enum_countedness_should_follow_its_payloads() {
     // Each row: the declarations of `E`, and whether `E` is counted.
     let rows = [
         ("enum E {\n    A\n    B\n}", false),
         ("enum E {\n    A(i64, bool)\n    B(char)\n}", false),
         ("enum E {\n    A(string)\n}", true),
-        ("class C { n: i64 }\nenum E {\n    A(C)\n}", true),
+        (
+            "struct C { n: i64; s: string }\nenum E {\n    A(C)\n}",
+            true,
+        ),
         ("enum E {\n    A\n    B(E)\n}", true),
         ("enum S {\n    A(string)\n}\nenum E {\n    B(S)\n}", true),
         ("enum S {\n    A(i64)\n}\nenum E {\n    B(S)\n}", false),
@@ -691,27 +657,6 @@ fn projection_write_is_a_use() {
     );
     has(&printed, "k", &["_ = copy a#1", "call h(move _)"]);
     assert!(!function(&printed, "k").contains("move a#1"), "{printed}");
-}
-
-/// A counted field store at its base's last use moves the base once, before the `take` of the
-/// old value: the `take` and the store read the one moved root.
-#[test]
-fn a_field_store_should_take_and_store_through_one_root() {
-    let printed = built(
-        "class O {\n    mut s: string\n}\nfn f() {\n    let o = O(s: \"a\")\n    let name = \"b\"\n    o.s = name\n}",
-    );
-    has(
-        &printed,
-        "f",
-        &[
-            "_ = trim move name#1",
-            "_ = move o#0",
-            "_ = take _.0",
-            "_.0 = move _",
-            "release _",
-        ],
-    );
-    assert_eq!(count(&printed, "f", "o#0."), 0, "{printed}");
 }
 
 /// A panic reads its message in the terminator, so an earlier read does not move it. That

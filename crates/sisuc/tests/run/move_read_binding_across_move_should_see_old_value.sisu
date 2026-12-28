@@ -1,0 +1,19 @@
+// GIVEN an optional string local `o`
+// WHEN `if let Some(s) = o` reads `s` across `consume(move o)`
+// THEN `s` still prints the old value with no leak or memory error
+
+fn consume(move o: string?) -> i64 {
+    match move o {
+        Some(s) => s.len()
+        None => 0
+    }
+}
+
+fn main() {
+    let o: string? = "old-{123}"
+    if let Some(s) = o {
+        let n = consume(move o)
+        print(s) // old-123
+        print(n) // 7
+    }
+}

@@ -1,4 +1,4 @@
-class Tree {
+struct Tree {
     value: i64
     left: Tree?
     right: Tree?

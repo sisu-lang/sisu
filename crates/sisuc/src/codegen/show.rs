@@ -1,16 +1,13 @@
-//! Printing a compound value. `print` and `eprint` of an array, a class, an enum or an optional
-//! write the value's text into a sink (`crates/runtime/src/show.rs`): standard output's buffer
-//! for `print`, a block that becomes a string for `eprint`. Each concrete array, class and enum
-//! type gets one `@sisu_show.<type>(sink, value)` helper, declared on first use and defined by
-//! `define_helpers` (see `rc::Helper`), that writes the spec's "Printing" table: a `string` or a
-//! `char` quoted inside a compound value and bare at the top, an optional transparent by the
-//! Some rule, a variant without its enum's name and with its labels, a class as its name with its
-//! type arguments, and a written `to_string`'s text as it is.
+//! Printing a compound value. `print` and `eprint` write an array, struct, enum, or optional
+//! into a sink (`crates/runtime/src/show.rs`). Standard output's buffer backs `print`, and a
+//! block that becomes a string backs `eprint`. Each concrete array, struct, and enum type gets one
+//! `@sisu_show.<type>(sink, value)` helper. `define_helpers` defines it on first use (see
+//! `rc::Helper`). The helper follows the spec's "Printing" table. It quotes a `string` or `char`
+//! inside a compound value and leaves it bare at the top. It prints an optional transparently. It
+//! writes a variant without its enum's name and with its labels. It writes a struct with its name
+//! and labeled fields, and writes a `to_string` result as it is.
 //!
-//! `dbg` writes a value the same way into a buffer sink, behind a pretty sink. A second set of
-//! helpers (`Mode::Dbg`, named `@sisu_show.dbg.<type>`) writes a class with no written
-//! `to_string` as its name and its fields, each field in `Mode::Print`. A type that holds no
-//! such class has one helper for both modes (`Codegen::holds_class`).
+//! `dbg` writes a value the same way into a buffer sink, behind a pretty sink.
 //!
 //! An enum whose component has boxes is written in one frame, as `==` compares it
 //! (`define_eq_component`). `@sisu_show_component.<F0>(sink, kind, value)` writes a value of any
@@ -38,20 +35,17 @@ use inkwell::attributes::AttributeLoc;
 use super::abi::{self, Abi, PAD_CENTER, PAD_LEFT, PAD_RIGHT, SINK_CAP, SINK_LEN, SINK_SIZE};
 use super::enums::{Component, Pending, boxed_type, nested, type_of};
 use super::layout::{BYTES, CAP, LEN};
-use super::rc::{Helper, Mode, param};
+use super::rc::{Helper, param};
 use super::{Codegen, POSITIONED, zeroext};
-use crate::conformance::{calls_written, holds_class, prints_by_helper};
+use crate::conformance::prints_by_helper;
 use crate::source::Span;
-use crate::tir::{
-    Align, ClassId, EnumId, Format, FuncId, Inline, Pad, Stream, StructId, Type, TypeKind,
-};
+use crate::tir::{Align, EnumId, Format, FuncId, Inline, Pad, Stream, StructId, Type, TypeKind};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 /// The blocks and phis of a `show_component` helper's loop that each variant uses.
 struct ShowLoop<'ctx> {
     sink: PointerValue<'ctx>,
-    mode: Mode,
     members: Arc<[Inline]>,
     /// The `kind` of each member, so that a link finds the one it enters at once.
     kinds: FxHashMap<Inline, u64>,
@@ -73,12 +67,12 @@ impl<'ctx> Codegen<'ctx, '_> {
             Stream::Stdout => {
                 let sink = self.sink_slot();
                 self.show_call("sisu_show_stdout", &[sink.into()]);
-                self.show_value(sink, ty, value, false, Mode::Print);
+                self.show_value(sink, ty, value, false);
                 self.show_call("sisu_show_line_end", &[sink.into()]);
             }
             Stream::Stderr => {
                 let sink = self.buffer_sink();
-                self.show_value(sink, ty, value, false, Mode::Print);
+                self.show_value(sink, ty, value, false);
                 let text = self.finish_buffer_sink(sink);
                 self.print_string(Stream::Stderr, text);
                 self.release(text, Type::STRING);
@@ -124,10 +118,10 @@ impl<'ctx> Codegen<'ctx, '_> {
                     // ended, and goes into the buffer sink when the value is done.
                     let pretty = self.sink_slot();
                     self.show_call("sisu_show_pretty", &[pretty.into(), sink.into()]);
-                    self.show_value(pretty, ty, value, false, Mode::Print);
+                    self.show_value(pretty, ty, value, false);
                     self.show_call("sisu_show_pretty_finish", &[pretty.into()]);
                 }
-                _ => self.show_value(sink, ty, value, false, Mode::Print),
+                _ => self.show_value(sink, ty, value, false),
             }
             if let (Some(Pad { align, width, .. }), Some(mark)) =
                 (format.and_then(|format| format.pad), mark)
@@ -152,9 +146,8 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     /// `dbg` of the evaluated operand of type `ty`, which it borrows: one line on standard error,
     /// `<path>:<line>:<col>: <text> = <value>`. In a prelude function the location is its
-    /// caller's. The value is laid out as `{x:#}` lays it out, from column 0 after the prefix,
-    /// and a class shows its fields (`Mode::Dbg`). The line goes into a buffer sink first, so it
-    /// reaches standard error in one write.
+    /// caller's. The value is laid out as `{x:#}` lays it out, from column 0 after the prefix.
+    /// The line goes into a buffer sink first, so it reaches standard error in one write.
     pub(super) fn dbg(&self, at: Span, text: &str, ty: Type, value: BasicValueEnum<'ctx>) {
         let sink = self.buffer_sink();
         let (at, at_len) = self.report_site(at);
@@ -163,46 +156,14 @@ impl<'ctx> Codegen<'ctx, '_> {
         if prints_by_helper(ty) {
             let pretty = self.sink_slot();
             self.show_call("sisu_show_pretty", &[pretty.into(), sink.into()]);
-            self.show_value(pretty, ty, value, false, Mode::Dbg);
+            self.show_value(pretty, ty, value, false);
             self.show_call("sisu_show_pretty_finish", &[pretty.into()]);
         } else {
-            self.show_value(sink, ty, value, false, Mode::Dbg);
+            self.show_value(sink, ty, value, false);
         }
         let text = self.finish_buffer_sink(sink);
         self.print_string(Stream::Stderr, text);
         self.release(text, Type::STRING);
-    }
-
-    /// Whether a value of `ty` holds a class with no written `to_string`: `ty` is one, or an
-    /// array, an optional or an enum payload, at any depth, is. Only such a type is written
-    /// differently by `dbg`.
-    pub(super) fn holds_class(&self, ty: Type) -> bool {
-        holds_class(
-            (&self.program.conformances, self.program.lang.display),
-            (
-                self.program.enums.as_slice(),
-                self.program.structs.as_slice(),
-            ),
-            ty,
-            &mut self.class_held.borrow_mut(),
-        )
-    }
-
-    /// Whether the `print` helper for `ty` may call a written `to_string`.
-    fn calls_display(&self, ty: Type) -> bool {
-        prints_by_helper(ty)
-            && calls_written(
-                &self.program.conformances,
-                (
-                    self.program.enums.as_slice(),
-                    self.program.structs.as_slice(),
-                    self.program.classes.as_slice(),
-                ),
-                ty,
-                self.program.lang.display,
-                false,
-                &mut self.written.borrow_mut(),
-            )
     }
 
     /// A slot in the frame for a sink.
@@ -344,15 +305,13 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// Writes the text of `value`, of type `ty`, which it borrows. A `string` or a `char` is
-    /// `quoted` inside a compound value. In `Mode::Dbg`, a class with no written `to_string` in
-    /// it shows its fields.
+    /// `quoted` inside a compound value.
     pub(super) fn show_value(
         &self,
         sink: PointerValue<'ctx>,
         ty: Type,
         value: BasicValueEnum<'ctx>,
         quoted: bool,
-        mode: Mode,
     ) {
         let args = |value: BasicValueEnum<'ctx>| [sink.into(), value.into()];
         match ty.kind() {
@@ -395,7 +354,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                     ],
                 );
             }
-            TypeKind::Optional(_) => self.show_optional(sink, ty, value, (quoted, mode)),
+            TypeKind::Optional(_) => self.show_optional(sink, ty, value, quoted),
             // An enum or a struct goes by the address of a scratch slot.
             TypeKind::Enum(..) | TypeKind::Struct(..) => {
                 let args = [
@@ -403,13 +362,13 @@ impl<'ctx> Codegen<'ctx, '_> {
                     self.helper_args(ty, self.value_slot(value).into()),
                 ]
                 .concat();
-                self.call(self.helper(Helper::Show(mode), ty), &args);
+                self.call(self.helper(Helper::Show, ty), &args);
             }
-            TypeKind::Array(_) | TypeKind::Class(..) => {
+            TypeKind::Array(_) => {
                 let args = [vec![sink.into()], self.helper_args(ty, value)].concat();
-                self.call(self.helper(Helper::Show(mode), ty), &args);
+                self.call(self.helper(Helper::Show, ty), &args);
             }
-            TypeKind::Any(..) => self.show_any(sink, ty, value, quoted, mode),
+            TypeKind::Any(..) => self.show_any(sink, ty, value, quoted),
             TypeKind::Unit => self.show_text("sisu_show_str", sink, "()"),
             _ => unreachable!("only a type with a value should be written, never `never`"),
         }
@@ -423,7 +382,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         sink: PointerValue<'ctx>,
         mut ty: Type,
         mut value: BasicValueEnum<'ctx>,
-        (quoted, mode): (bool, Mode),
+        quoted: bool,
     ) {
         let function = self.current_function();
         let done = self.context.append_basic_block(function, "show.done");
@@ -440,15 +399,14 @@ impl<'ctx> Codegen<'ctx, '_> {
             value = self.optional_value(ty, value, "inner");
             (ty, depth) = (inner, depth + 1);
         }
-        self.show_value(sink, ty, value, quoted, mode);
+        self.show_value(sink, ty, value, quoted);
         self.branch_to(done);
         self.builder.position_at_end(done);
     }
 
-    /// `@sisu_show.<T>(sink, value)`: writes a value of an array, a class, an enum or a struct
-    /// type, as `mode` says. The value is the pointer of an array or an object, or the address of
-    /// an enum or a struct.
-    pub(super) fn define_show(&self, function: FunctionValue<'ctx>, ty: Type, mode: Mode) {
+    /// `@sisu_show.<T>(sink, value)`: writes a value of an array, an enum or a struct type.
+    /// The value is the pointer of an array, or the address of an enum or a struct.
+    pub(super) fn define_show(&self, function: FunctionValue<'ctx>, ty: Type) {
         let function = match ty.kind() {
             TypeKind::Array(element) if self.grows_stack(element) => {
                 self.on_stack_with_room(function)
@@ -460,14 +418,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         let sink = param(function);
         let value = self.helper_params(function, 1, ty);
         match ty.kind() {
-            TypeKind::Array(element) => self.show_array(sink, element, value, mode),
-            TypeKind::Class(id, _) => match self.written_display(ty) {
-                Some(method) => self.show_written(sink, method, ty, value),
-                None if mode == Mode::Dbg => {
-                    self.show_fields(sink, (id, ty), value.into_pointer_value());
-                }
-                None => self.show_text("sisu_show_str", sink, &self.program.type_name(ty)),
-            },
+            TypeKind::Array(element) => self.show_array(sink, element, value),
             TypeKind::Enum(id, _) => {
                 let slot = value.into_pointer_value();
                 match self.written_display(ty) {
@@ -475,8 +426,8 @@ impl<'ctx> Codegen<'ctx, '_> {
                         self.show_written(sink, method, ty, self.load_value(ty, slot));
                     }
                     None => {
-                        if !self.show_in_component(sink, Inline::Enum(id), slot, mode) {
-                            self.show_variants(sink, id, slot, mode);
+                        if !self.show_in_component(sink, Inline::Enum(id), slot) {
+                            self.show_variants(sink, id, slot);
                         }
                     }
                 }
@@ -488,8 +439,8 @@ impl<'ctx> Codegen<'ctx, '_> {
                         self.show_written(sink, method, ty, self.load_value(ty, slot));
                     }
                     None => {
-                        if !self.show_in_component(sink, Inline::Struct(id), slot, mode) {
-                            self.show_struct(sink, id, slot, mode);
+                        if !self.show_in_component(sink, Inline::Struct(id), slot) {
+                            self.show_struct(sink, id, slot);
                         }
                     }
                 }
@@ -508,7 +459,6 @@ impl<'ctx> Codegen<'ctx, '_> {
         sink: PointerValue<'ctx>,
         id: Inline,
         slot: PointerValue<'ctx>,
-        mode: Mode,
     ) -> bool {
         let Some(Component { members, index }) =
             &self.analyses.components[id.node(self.program.enums.len())]
@@ -517,7 +467,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         };
         let kind = self.kind(*index);
         self.call(
-            self.helper(Helper::ShowComponent(mode), type_of(members[0])),
+            self.helper(Helper::ShowComponent, type_of(members[0])),
             &[sink.into(), kind.into(), slot.into()],
         );
         true
@@ -526,13 +476,7 @@ impl<'ctx> Codegen<'ctx, '_> {
     /// Writes the struct `id` at `slot`: its name, then the fields in declaration
     /// order, each labeled, as a payload field of an enum is. No field writes `Name()`. A struct
     /// or an enum in a field goes by its address in the slot, so the value is not copied.
-    fn show_struct(
-        &self,
-        sink: PointerValue<'ctx>,
-        id: StructId,
-        slot: PointerValue<'ctx>,
-        mode: Mode,
-    ) {
+    fn show_struct(&self, sink: PointerValue<'ctx>, id: StructId, slot: PointerValue<'ctx>) {
         self.show_text(
             "sisu_show_open",
             sink,
@@ -547,62 +491,18 @@ impl<'ctx> Codegen<'ctx, '_> {
             let place = self.struct_field_ptr(id, slot, index);
             if let TypeKind::Enum(..) | TypeKind::Struct(..) = field.ty.kind() {
                 self.call(
-                    self.helper(Helper::Show(mode), field.ty),
+                    self.helper(Helper::Show, field.ty),
                     &[sink.into(), place.into()],
                 );
             } else {
-                self.show_value(sink, field.ty, self.load_value(field.ty, place), true, mode);
+                self.show_value(sink, field.ty, self.load_value(field.ty, place), true);
             }
         }
         self.show_text("sisu_show_close", sink, ")");
     }
 
-    /// Writes the object `object` of the class `id`, of type `ty`, for `dbg`. It writes the
-    /// name with its type arguments, then the fields in declaration order, each labeled and
-    /// written by the `print` helper. So a class in a field shows its name or its own
-    /// `to_string`, never its fields. A class with no fields writes `Name()`, as its constructor
-    /// reads. The `dbg` that calls the helper borrows the object. A field with no `mut` is stable
-    /// while it is read, and so is one whose helper runs no written method. Such a field is read
-    /// in place.
-    /// A counted `mut` field whose helper may run a written `to_string` is retained before the
-    /// helper runs and released after. So a `to_string` that clears the field cannot free the
-    /// value being shown. The snapshot holds what is below the field too.
-    fn show_fields(
-        &self,
-        sink: PointerValue<'ctx>,
-        (id, ty): (ClassId, Type),
-        object: PointerValue<'ctx>,
-    ) {
-        self.show_text(
-            "sisu_show_open",
-            sink,
-            &format!("{}(", self.program.type_name(ty)),
-        );
-        for (index, field) in self.program.classes[id.0].fields.iter().enumerate() {
-            if index > 0 {
-                self.show_sep(sink);
-            }
-            self.show_text("sisu_show_str", sink, &format!("{}: ", field.name));
-            let value = self.load_value(field.ty, self.field_ptr(id, object, index));
-            let snapshot = field.mutable
-                && field
-                    .ty
-                    .is_counted(&self.program.enums, &self.program.structs)
-                && self.calls_display(field.ty);
-            if snapshot {
-                self.retain(value, field.ty);
-            }
-            self.show_value(sink, field.ty, value, true, Mode::Print);
-            if snapshot {
-                self.release(value, field.ty);
-            }
-        }
-        self.show_text("sisu_show_close", sink, ")");
-    }
-
-    /// Writes the text of `receiver`, of type `ty`, which the written `to_string` `method`
-    /// returns: as it is. The helper retains the receiver first when the method owns it, as the
-    /// method's final `borrowed` flags say, and releases the text once it has written it.
+    /// Writes the text that the written `to_string` `method` returns for `receiver`.
+    /// Retains `receiver` first when `method` owns it, then releases the returned string.
     fn show_written(
         &self,
         sink: PointerValue<'ctx>,
@@ -630,13 +530,7 @@ impl<'ctx> Codegen<'ctx, '_> {
 
     /// Writes the array value `array`: `[`, each element quoted if it is a `string` or a `char`,
     /// with `sep` between them, and `]`.
-    fn show_array(
-        &self,
-        sink: PointerValue<'ctx>,
-        element: Type,
-        array: BasicValueEnum<'ctx>,
-        mode: Mode,
-    ) {
+    fn show_array(&self, sink: PointerValue<'ctx>, element: Type, array: BasicValueEnum<'ctx>) {
         self.show_text("sisu_show_open", sink, "[");
         let (data, len) = (self.value_data(array), self.value_len(array));
         let function = self.current_function();
@@ -655,26 +549,14 @@ impl<'ctx> Codegen<'ctx, '_> {
             self.show_sep(sink);
             self.branch_to(item);
             self.builder.position_at_end(item);
-            self.show_value(
-                sink,
-                element,
-                self.load_element(element, data, index),
-                true,
-                mode,
-            );
+            self.show_value(sink, element, self.load_element(element, data, index), true);
         });
         self.show_text("sisu_show_close", sink, "]");
     }
 
     /// Writes the value of the enum `id` at `value`, an enum whose component has no box: its
     /// variant, and the fields of that variant in order.
-    fn show_variants(
-        &self,
-        sink: PointerValue<'ctx>,
-        id: EnumId,
-        value: PointerValue<'ctx>,
-        mode: Mode,
-    ) {
+    fn show_variants(&self, sink: PointerValue<'ctx>, id: EnumId, value: PointerValue<'ctx>) {
         let function = self.current_function();
         let done = self
             .context
@@ -699,7 +581,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                     if let Some(label) = &payload.label {
                         self.show_text("sisu_show_str", sink, &format!("{label}: "));
                     }
-                    self.show_field(sink, (Inline::Enum(id), variant, field), value, mode);
+                    self.show_field(sink, (Inline::Enum(id), variant, field), value);
                 }
                 self.show_text("sisu_show_close", sink, ")");
             }
@@ -716,33 +598,23 @@ impl<'ctx> Codegen<'ctx, '_> {
         sink: PointerValue<'ctx>,
         (id, variant, field): (Inline, usize, usize),
         value: PointerValue<'ctx>,
-        mode: Mode,
     ) {
         let ty = self.field_of(id, variant, field).ty;
         if let TypeKind::Enum(..) | TypeKind::Struct(..) = ty.kind() {
             let place = self.payload_place(value, id, variant, field);
-            self.call(
-                self.helper(Helper::Show(mode), ty),
-                &[sink.into(), place.into()],
-            );
+            self.call(self.helper(Helper::Show, ty), &[sink.into(), place.into()]);
         } else {
             self.show_value(
                 sink,
                 ty,
                 self.payload_value(value, id, variant, field),
                 true,
-                mode,
             );
         }
     }
 
     /// `@sisu_show_component.<F0>(sink, kind, value)`: see the module doc.
-    pub(super) fn define_show_component(
-        &self,
-        first: Inline,
-        function: FunctionValue<'ctx>,
-        mode: Mode,
-    ) {
+    pub(super) fn define_show_component(&self, first: Inline, function: FunctionValue<'ctx>) {
         let members = self.component(first).expect(
             "only the first member of a component with boxes should get a `show_component` helper",
         );
@@ -806,7 +678,6 @@ impl<'ctx> Codegen<'ctx, '_> {
             .collect();
         let show = ShowLoop {
             sink: nth(0).into_pointer_value(),
-            mode,
             members,
             kinds,
             top,
@@ -974,7 +845,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 continue;
             }
             if !self.is_link(id, payload) {
-                self.show_field(show.sink, (id, variant, field), address, show.mode);
+                self.show_field(show.sink, (id, variant, field), address);
                 continue;
             }
             let resume = self.context.append_basic_block(function, "resume");

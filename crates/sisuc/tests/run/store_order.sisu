@@ -1,19 +1,13 @@
-class Holder {
-    mut v: i64
-}
-
-class Box {
-    mut xs: [i64]
+// GIVEN element and field writes whose index or value has side effects
+// WHEN the writes run on arrays and structs
+// THEN bases and indexes run before values. Uniqueness copies happen before each store.
+struct Box {
+    xs: [i64]
 }
 
 fn noisy(n: i64) -> i64 {
     print(n)
     n
-}
-
-fn get(h: Holder, n: i64) -> Holder {
-    print(n)
-    h
 }
 
 // Guards the order of an element or field write against its value, which mir's codegen must
@@ -48,7 +42,7 @@ fn main() {
     print(d[0])   // 9
     print(d[1])   // 6: the new array's
 
-    // A field root's base is read before the value, so the write goes into the old object.
+    // A struct field root is replaced by the value, and the write goes into the new struct.
     let mut o = Box(xs: [1])
     let old = o
     o.xs[0] = if true {
@@ -57,11 +51,6 @@ fn main() {
     } else {
         0
     }
-    print(old.xs[0]) // 3
-    print(o.xs[0])   // 2: the new object is untouched
-
-    // A field store's base runs before the value.
-    let h = Holder(v: 0)
-    get(h, 1).v = noisy(2) // 1, then 2
-    print(h.v)    // 2
+    print(old.xs[0]) // 1: the copy is untouched
+    print(o.xs[0])   // 3
 }

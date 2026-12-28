@@ -229,7 +229,7 @@ fn a_declaration_should_explain_its_required_type() {
         ),
         (
             "method",
-            "class P {\n    fn m(self, n: i64) -> i64 { n }\n}\nfn f(p: P) {\n    p.m(\"x\")\n}\nfn main() {\n    f(P())\n}\n",
+            "struct P {\n    fn m(self, n: i64) -> i64 { n }\n}\nfn f(p: P) {\n    p.m(\"x\")\n}\nfn main() {\n    f(P())\n}\n",
             (5, 9),
             Explained::Label(2, 19),
         ),
@@ -267,7 +267,7 @@ fn a_declaration_should_explain_its_required_type() {
         ),
         (
             "field",
-            "class P {\n    v: i64\n}\nfn main() {\n    let p = P(v: \"x\")\n    print(p.v)\n}\n",
+            "struct P {\n    v: i64\n}\nfn main() {\n    let p = P(v: \"x\")\n    print(p.v)\n}\n",
             (5, 18),
             Explained::Label(2, 8),
         ),
@@ -619,7 +619,7 @@ fn a_form_that_waits_should_have_no_origin() {
         ),
         (
             "a field assignment (claude-2)",
-            "class P {\n    mut v: i64\n}\nfn main() {\n    let p = P(v: 1)\n    p.v = \"x\"\n    print(p.v)\n}\n",
+            "struct P {\n    v: i64\n}\nfn main() {\n    let mut p = P(v: 1)\n    p.v = \"x\"\n    print(p.v)\n}\n",
             (6, 11),
             Explained::Nothing,
         ),

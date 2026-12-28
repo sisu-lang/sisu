@@ -3,10 +3,10 @@
 // component releases.
 enum L {
     Nil
-    Cons(A?, L)
+    Cons([A]?, L)
 }
 
-class A {
+struct A {
     _list: L
 }
 
@@ -15,7 +15,7 @@ fn main() {
     let mut i = 0
     while i < 300_000 {
         i += 1
-        a = A(_list: L.Cons(a, L.Nil))
+        a = A(_list: L.Cons([a], L.Nil))
     }
     print(1)
 }

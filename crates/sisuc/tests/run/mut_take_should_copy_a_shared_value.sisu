@@ -1,0 +1,21 @@
+// GIVEN `struct S { xs: [i64] }`, `fn add(mut xs: [i64], x: i64) { xs.push(x) }`, `let mut s = S(xs: [1])` and `let a = s`
+// WHEN `main` runs `add(mut s.xs, 2)` and prints `a.xs` and `s.xs`
+// THEN it prints "[1]" and "[1, 2]"
+// o2-calls: main add 1
+struct S { xs: [i64] }
+
+fn add(mut xs: [i64], x: i64, depth: i64) {
+    if depth > 0 {
+        add(mut xs, x, depth - 1)
+    }
+    xs.push(x)
+}
+
+fn main() {
+    let depth = (read_line() ?? "").len()
+    let mut s = S(xs: [1])
+    let a = s
+    add(mut s.xs, 2, depth)
+    print(a.xs) // [1]
+    print(s.xs) // [1, 2]
+}

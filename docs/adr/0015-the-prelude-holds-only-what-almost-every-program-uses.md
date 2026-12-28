@@ -1,7 +1,9 @@
 # The prelude holds only what almost every program uses
 
 Status: accepted, 2026-10-13. It settles which names milestone 5 makes
-visible in every file.
+visible in every file. Changed in part by
+[ADR 0046](0046-structs-replace-classes.md) (built 2026-12-27): `AnyObject` is
+removed, and `NoCopy` is added ([ADR 0057](0057-move-only-structs.md)).
 
 The prelude is the set of names visible in every file without an import. A
 name belongs in it only if almost every program uses it, or the language

@@ -38,7 +38,6 @@ pub(crate) struct Broken {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BrokenKind {
     Function,
-    Class,
     Struct,
     Enum,
     Constant,
@@ -50,7 +49,6 @@ pub(crate) enum BrokenKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Item {
     Function(Function),
-    Class(Class),
     Struct(Struct),
     Enum(Enum),
     Const(Const),
@@ -175,21 +173,7 @@ pub(crate) struct Const {
     pub(crate) value: Expr,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Class {
-    pub(crate) attrs: Vec<Attribute>,
-    pub(crate) name: Ident,
-    /// `<T, U>` after the name; empty when the class is not generic.
-    pub(crate) type_params: Vec<TypeParam>,
-    /// The interfaces after the `:`, as types.
-    pub(crate) conforms: Vec<TypeExpr>,
-    pub(crate) assoc: Vec<AssocChoice>,
-    pub(crate) members: Vec<Member>,
-    /// The names of the methods that hold a syntax error; the class itself is intact.
-    pub(crate) broken_methods: Vec<Ident>,
-}
-
-/// `struct Name { members }`, which has the shape of a class.
+/// `struct Name { members }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Struct {
     pub(crate) attrs: Vec<Attribute>,
@@ -271,9 +255,29 @@ pub(crate) struct Function {
     pub(crate) span: Span,
 }
 
-/// A `mut` in front of a method's `self`.
+/// How a parameter or `self` receives its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ParamMode {
+    #[default]
+    Plain,
+    Mut,
+    Move,
+}
+
+impl ParamMode {
+    pub(crate) fn is_mut(self) -> bool {
+        self == ParamMode::Mut
+    }
+
+    pub(crate) fn is_move(self) -> bool {
+        self == ParamMode::Move
+    }
+}
+
+/// A `mut` or `move` in front of a method's `self`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MutSelf {
+    pub(crate) mode: ParamMode,
     pub(crate) keyword: Span,
     pub(crate) receiver: Span,
     /// The `: Type` after `self`, if written. Removing the `mut` is a safe fix only without it.
@@ -308,8 +312,8 @@ pub(crate) struct Ident {
 pub(crate) struct Param {
     pub(crate) name: Ident,
     pub(crate) ty: TypeExpr,
-    /// Whether the parameter is `mut`: the caller's place is copied in and stored back.
-    pub(crate) mutable: bool,
+    /// How the parameter receives its value: plain, `mut` or `move`.
+    pub(crate) mode: ParamMode,
 }
 
 /// A type as written, and how many `?` follow it: each is one optional layer.
@@ -595,6 +599,11 @@ pub(crate) enum ExprKind {
         op: UnaryOp,
         operand: Box<Expr>,
     },
+    /// `move operand`, a prefix operator.
+    Move {
+        keyword: Span,
+        operand: Box<Expr>,
+    },
     /// `op_span` is the operator token's.
     Binary {
         op: BinaryOp,
@@ -627,11 +636,6 @@ pub(crate) enum ExprKind {
     /// `a..b` and its forms. The checker accepts it as a `for` source, an index or a string's
     /// `get` argument.
     Range(Range),
-    /// `lhs is rhs`.
-    Is {
-        lhs: Box<Expr>,
-        rhs: Box<Expr>,
-    },
     /// `else if` is an `else_block` holding one `Expr` statement with the inner `if`.
     If {
         cond: Box<Expr>,
@@ -1120,7 +1124,6 @@ impl fmt::Display for Program {
             }
             match item {
                 Item::Function(function) => write!(f, "{function}")?,
-                Item::Class(class) => write!(f, "{class}")?,
                 Item::Struct(s) => write!(f, "{s}")?,
                 Item::Enum(e) => write!(f, "{e}")?,
                 Item::Interface(interface) => write!(f, "{interface}")?,
@@ -1149,23 +1152,6 @@ impl fmt::Display for AliasDecl {
                 angled(&self.params),
                 self.ty
             )
-        })
-    }
-}
-
-impl fmt::Display for Class {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            attrs,
-            name,
-            type_params,
-            conforms,
-            assoc,
-            members,
-            ..
-        } = self;
-        write_with_attrs(f, attrs, |f| {
-            write_type_item(f, "class", name, type_params, conforms, assoc, members)
         })
     }
 }
@@ -1361,16 +1347,15 @@ impl fmt::Display for Function {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_with_attrs(f, &self.attrs, |f| {
             write!(f, "(fn {}{} (", self.name.name, angled(&self.type_params))?;
-            let params = self
-                .params
-                .iter()
-                .map(|p| format!("({} {})", p.name.name, p.ty));
-            let all: Vec<String> = self
-                .self_param
-                .map(|_| "self".to_string())
-                .into_iter()
-                .chain(params)
-                .collect();
+            let params = self.params.iter().map(|p| match p.mode {
+                ParamMode::Move => format!("(move {} {})", p.name.name, p.ty),
+                ParamMode::Plain | ParamMode::Mut => format!("({} {})", p.name.name, p.ty),
+            });
+            let self_part = self.self_param.map(|_| match &self.mut_self {
+                Some(m) if m.mode.is_move() => "(move self)".to_string(),
+                _ => "self".to_string(),
+            });
+            let all: Vec<String> = self_part.into_iter().chain(params).collect();
             f.write_str(&all.join(" "))?;
             let ret = self
                 .ret
@@ -1551,9 +1536,9 @@ impl fmt::Display for Expr {
                 f.write_str(")")
             }
             ExprKind::Unary { op, operand } => write!(f, "({op} {operand})"),
+            ExprKind::Move { operand, .. } => write!(f, "(move {operand})"),
             ExprKind::Binary { op, lhs, rhs, .. } => write!(f, "({op} {lhs} {rhs})"),
             ExprKind::Coalesce { lhs, rhs } => write!(f, "(?? {lhs} {rhs})"),
-            ExprKind::Is { lhs, rhs } => write!(f, "(is {lhs} {rhs})"),
             ExprKind::Compare { operands, ops } => {
                 // `(< a b <= c)`: the first operator leads, the rest sit between operands.
                 write!(f, "({} {} {}", ops[0], operands[0], operands[1])?;
@@ -1670,7 +1655,7 @@ mod tests {
         Param {
             name: ident(name),
             ty: ty(ty_name),
-            mutable: false,
+            mode: ParamMode::Plain,
         }
     }
 

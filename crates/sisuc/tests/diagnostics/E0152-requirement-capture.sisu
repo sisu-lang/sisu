@@ -6,7 +6,7 @@ interface Mix<T> {
     fn mix<U: Convert<T>>(self, other: U) -> T
 }
 
-class Box<U> {
+struct Box<U> {
     value: U
 }
 

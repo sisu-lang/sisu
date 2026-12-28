@@ -127,11 +127,10 @@ impl Diagnostics {
         self.promises.extend(held.promises);
     }
 
-    /// Adds the error `d` at `mark`, before the reports that came after it, and proves it.
-    pub(super) fn insert_at(&mut self, mark: Mark, d: Diagnostic) -> Reported {
-        let reported = self.error(d);
-        self.list[mark.reports..].rotate_right(1);
-        reported
+    /// Removes any `NeverReassigned` warning whose span equals `at`.
+    pub(super) fn remove_never_reassigned_at(&mut self, at: Span) {
+        self.list
+            .retain(|d| !(d.code() == Code::NeverReassigned && d.span() == at));
     }
 
     /// Puts `d` in place of the report at `index`. The code and the severity stay.

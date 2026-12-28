@@ -2,8 +2,8 @@
 // in recursion
 // WHEN `main` calls `outer(mut b.cells)` on a field, `fill(mut zs, 2)` and `give(mut ws)`
 // THEN it prints "[1, 2, 3] 3", then "[0, 0, 7]", then "[0, 9] [0, 9]"
-class Board {
-    mut cells: [i64]
+struct Board {
+    cells: [i64]
 }
 
 fn inner(mut ys: [i64]) {
@@ -30,7 +30,7 @@ fn give(mut ys: [i64]) -> [i64] {
 }
 
 fn main() {
-    let b = Board(cells: [1])
+    let mut b = Board(cells: [1])
     let n = outer(mut b.cells)
     print("{b.cells} {n}")
     let mut zs = [5, 6, 7]

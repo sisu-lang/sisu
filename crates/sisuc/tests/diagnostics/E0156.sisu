@@ -6,7 +6,7 @@ interface Code {
     fn name(self) -> i64
 }
 
-class Circle {
+struct Circle {
     r: f64
 }
 

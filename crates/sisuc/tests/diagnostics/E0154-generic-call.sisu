@@ -2,12 +2,12 @@ interface Same {
     fn same(self, other: Self) -> bool
 }
 
-class Pair<T> {
+struct Pair<T> {
     first: T
     second: T
 }
 
-class Node {
+struct Node {
     id: i64
 }
 

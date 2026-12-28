@@ -1,13 +1,13 @@
 interface Source {
     type Item
-    fn next(self) -> Item?
+    fn next(mut self) -> Item?
 }
 
-class Countdown: Source {
+struct Countdown: Source {
     type Item = i64
-    mut n: i64
+    n: i64
 
-    fn next(self) -> Item? {
+    fn next(mut self) -> Item? {
         if self.n > 0 {
             self.n -= 1
             self.n + 1

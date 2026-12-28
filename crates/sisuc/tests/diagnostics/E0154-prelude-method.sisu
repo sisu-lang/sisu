@@ -1,9 +1,14 @@
-class Node {}
+// GIVEN a type holding `struct NoEq { d: any Display }` where `Eq` is required
+// WHEN `sisu check` runs on it
+// THEN it reports `E0154`
+struct Node {
+    d: any Display
+}
 
 fn found(nodes: [Node], n: Node) -> bool {
     nodes.contains(n)
 }
 
 fn main() {
-    print(found([Node()], Node()))
+    print(found([Node(d: 1)], Node(d: 1)))
 }

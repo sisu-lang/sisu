@@ -1,8 +1,8 @@
 error[E0152]: `Circle` does not meet `Named`
- --> E0152-inherited.sisu:9:15
+ --> E0152-inherited.sisu:9:16
   |
-9 | class Circle: Shape {
-  |               ^^^^^
+9 | struct Circle: Shape {
+  |                ^^^^^
   |
   = help: fn name(self) -> string
 

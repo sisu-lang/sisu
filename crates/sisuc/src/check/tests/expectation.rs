@@ -4,7 +4,7 @@
 use super::*;
 use Code::{
     BindingNotFound, CannotExtend, DefinedTwice, MethodNeedsSelf, Mismatch, NoMain, NoValue,
-    SameObject, SelfOutside, SelfOutsideMethod, UnknownType,
+    SelfOutside, SelfOutsideMethod, UnknownType,
 };
 
 const IF: &str = r#"if c { "a" } else { [] }"#;
@@ -16,7 +16,7 @@ const LN: &str = "loop { if c { break 1 }; break None }";
 /// The program of a row: `stmt` is line 4, indented by four spaces.
 fn program(stmt: &str) -> String {
     format!(
-        "fn id<T>(x: T) -> T {{ x }}\nclass P {{}}\nfn f(c: bool, d: bool, o: i64?, p: P) {{\n    {stmt}\n}}\nfn main() {{}}\n"
+        "fn id<T>(x: T) -> T {{ x }}\nstruct P {{}}\nfn f(c: bool, d: bool, o: i64?, p: P) {{\n    {stmt}\n}}\nfn main() {{}}\n"
     )
 }
 
@@ -374,7 +374,7 @@ fn a_failed_self_in_a_signature_should_give_no_error_of_its_own() {
         ),
         (
             "failed type argument",
-            "class Bq<T> { v: T }\nextend Bq<Missing> {\n    fn m(self, o: Self) -> Self.Item { o }\n}\nfn main() {}\n".to_string(),
+            "struct Bq<T> { v: T }\nextend Bq<Missing> {\n    fn m(self, o: Self) -> Self.Item { o }\n}\nfn main() {}\n".to_string(),
             vec![(UnknownType, (2, 11))],
         ),
     ])
@@ -385,14 +385,14 @@ fn a_failed_self_in_a_signature_should_give_no_error_of_its_own() {
 /// The program of a row: `stmt` is line 6, indented by four spaces.
 fn expectation_program(stmt: &str) -> String {
     format!(
-        "interface I {{}}\nclass P: I {{}}\nclass Q: I {{}}\nfn id<T>(x: T) -> T {{ x }}\nfn f(c: bool, d: bool, o: i64?, p: P, a: any I) {{\n    {stmt}\n}}\nfn main() {{}}\n"
+        "interface I {{}}\nstruct P: I {{}}\nstruct Q: I {{}}\nfn id<T>(x: T) -> T {{ x }}\nfn f(c: bool, d: bool, o: i64?, p: P, a: any I) {{\n    {stmt}\n}}\nfn main() {{}}\n"
     )
 }
 
 /// The program of a row with an alias: `stmt` is line 5.
 fn alias_program(stmt: &str) -> String {
     format!(
-        "type O = i64?\nfn id<T>(x: T) -> T {{ x }}\nclass P {{}}\nfn f(c: bool, d: bool, o: i64?, p: P) {{\n    {stmt}\n}}\nfn main() {{}}\n"
+        "type O = i64?\nfn id<T>(x: T) -> T {{ x }}\nstruct P {{}}\nfn f(c: bool, d: bool, o: i64?, p: P) {{\n    {stmt}\n}}\nfn main() {{}}\n"
     )
 }
 
@@ -520,7 +520,7 @@ fn an_expectation_should_reach_exactly_its_value() {
     // its `q` is no `P`, and the array reports its conflict at its head.
     rows.push((
         "alias takes no type from a sibling",
-        "interface I {}\nclass P: I {}\nclass Q: I {}\ntype O = P?\nfn f(a: any I, q: Q) {\n    let _a: bool = [a, O.Some(q)]\n}\nfn main() {}\n".to_string(),
+        "interface I {}\nstruct P: I {}\nstruct Q: I {}\ntype O = P?\nfn f(a: any I, q: Q) {\n    let _a: bool = [a, O.Some(q)]\n}\nfn main() {}\n".to_string(),
         vec![(Mismatch, (6, 20)), (Mismatch, (6, 31))],
     ));
     error_rows(&rows);
@@ -805,12 +805,6 @@ fn a_held_conflict_that_the_join_opens_should_give_way_to_its_report() {
             "a nested element with a held conflict, beside a literal",
             "let _x = [[pick(Eye(v: 1), Lid(v: 2))], [s], [1]]",
             vec![(Mismatch, (15, 14))],
-        ),
-        (
-            "a nested fill with a held conflict, beside `[]`",
-            "let _x = [[pick(Eye(v: 1), Lid(v: 2)); 2], [s], []]",
-            // `pick` opens to `any Seen` (no E0032), and the fill of `any Seen` reports E0067.
-            vec![(SameObject, (15, 16))],
         ),
         (
             "an element with a held conflict, in a branch beside a literal",

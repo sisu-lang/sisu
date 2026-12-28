@@ -11,9 +11,9 @@ The design decisions behind Sisu, each written down as a short record with its r
   <section class="ph"><div class="w">
     <h1>Design decisions</h1>
     <p class="lede">Every design choice in Sisu is written down with its reasons, as a short decision record. This page lists them all.</p>
-    <p class="meta">{{adr-count}} records · at commit 7f7b44f4</p>
+    <p class="meta">{{adr-count}} records · at commit 73ed14a6</p>
   </div></section>
-  <!-- source: docs/adr/ (56 files, 0001 to 0056), README.md ("Read why a design choice was made") -->
+  <!-- source: docs/adr/ (57 files, 0001 to 0057), README.md ("Read why a design choice was made") -->
 
   <div class="w doc">
     <nav class="toc" aria-label="On this page"><h2>On this page</h2><ol>
@@ -43,7 +43,7 @@ The design decisions behind Sisu, each written down as a short record with its r
       <!-- source: docs/adr/0006-values-correctness-simplicity-readability-performance.md -->
 
       <h2 id="principles">Principles</h2>
-      <div class="callout info"><p>Some records settle features that are still planned, such as weak references. The <a href="status.html">status page</a> shows what works today.</p></div>
+      <div class="callout info"><p>Some records settle features that are still planned, such as modules and tasks. The <a href="status.html">status page</a> shows what works today.</p></div>
       <ul class="rows">
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0004-python-syntax-rust-semantics-swift-memory-model.md"><span class="num">0004</span><b>Python syntax, Rust semantics, Swift memory model</b><span>Surface syntax follows Python, semantics follow Rust, and memory management and everyday ergonomics follow Swift.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0027-what-sisu-is-for.md"><span class="num">0027</span><b>What Sisu is for<small>proposed, amended 2026-12-27</small></b><span>Long-term target: native software above the OS kernel, with code that is fast and easy to verify; three acceptance programs define 1.0.</span></a></li>
@@ -72,9 +72,10 @@ The design decisions behind Sisu, each written down as a short record with its r
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0007-arrays-are-values.md"><span class="num">0007</span><b>Arrays are values, shared until written</b><span>Binding, passing or storing an array behaves as a copy, made only when a shared array is written.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0022-classes-compare-by-identity.md"><span class="num">0022</span><b>Classes compare by identity<small>superseded by 0046</small></b><span>A class has no <code>==</code> unless it conforms to <code>Eq</code> by hand; <code>is</code> asks whether two references are the same object.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0043-mut-parameters-copy-in-and-out.md"><span class="num">0043</span><b>A <code>mut</code> parameter changes the caller's place, copied in and out<small>amended by 0046</small></b><span>A function changes an array, a string or a struct that its caller holds: <code>set(mut b.cells, i)</code> copies the value in and stores the result back.</span></a></li>
-        <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0046-structs-replace-classes.md"><span class="num">0046</span><b>Structs replace classes, and the variable decides what can change</b><span>A struct is the one kind of named data with fields, and a <code>let</code> value never changes, at any depth. State outside the value, such as the file system, is not in the rule. Not built yet.</span></a></li>
+        <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0046-structs-replace-classes.md"><span class="num">0046</span><b>Structs replace classes, and the variable decides what can change<small>built</small></b><span>A struct is the one kind of named data with fields, and a <code>let</code> value never changes, at any depth. State outside the value, such as the file system, is not in the rule.</span></a></li>
+        <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0057-move-only-structs.md"><span class="num">0057</span><b>Move-only structs use <code>NoCopy</code> and explicit <code>move</code></b><span>A struct can conform to <code>NoCopy</code> to forbid copies. Ownership transfers use <code>move</code> on both sides, and <code>check/moves.rs</code> tracks empty paths without lifetimes.</span></a></li>
       </ul>
-      <!-- source: docs/adr/0002-immutable-by-default.md, docs/adr/0011-let-mut-marks-what-can-change.md, docs/adr/0007-arrays-are-values.md, docs/adr/0022-classes-compare-by-identity.md, docs/adr/0043-mut-parameters-copy-in-and-out.md, docs/adr/0046-structs-replace-classes.md -->
+      <!-- source: docs/adr/0002-immutable-by-default.md, docs/adr/0011-let-mut-marks-what-can-change.md, docs/adr/0007-arrays-are-values.md, docs/adr/0022-classes-compare-by-identity.md, docs/adr/0043-mut-parameters-copy-in-and-out.md, docs/adr/0046-structs-replace-classes.md, docs/adr/0057-move-only-structs.md -->
 
       <h2 id="memory">Memory</h2>
       <ul class="rows">
@@ -102,7 +103,7 @@ The design decisions behind Sisu, each written down as a short record with its r
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0032-while-true-without-break-is-never.md"><span class="num">0032</span><b><code>while true</code> with no <code>break</code> is <code>never</code><small>amended by 0034</small></b><span>A function can return from inside an endless loop with no dead tail after it, and code after the loop warns as unreachable.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0034-loop-and-loop-labels.md"><span class="num">0034</span><b><code>loop</code>, <code>break</code> with a value, and loop labels</b><span>A <code>loop</code> gives the value of its <code>break</code>, <code>outer: for ...</code> lets <code>break outer</code> leave an outer loop, and <code>while true</code> warns and points at <code>loop</code>.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0036-every-type-prints-and-printing-an-optional-warns.md"><span class="num">0036</span><b>Every type prints, and printing an optional warns</b><span>Every type but <code>unit</code> and <code>never</code> prints as its code reads, an optional at the top level compiles with warning W0015, and a precision on an optional is an error.</span></a></li>
-        <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0037-assignment-through-optional-chaining.md"><span class="num">0037</span><b>An assignment through <code>?.</code> writes when the object is there</b><span>An assignment or a compound assignment through <code>?.</code> writes when every step holds a value. Else the right side does not run, and E0022 retires.</span></a></li>
+        <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0037-assignment-through-optional-chaining.md"><span class="num">0037</span><b>An assignment through <code>?.</code> writes when the object is there<small>amended by 0046</small></b><span>An assignment or a compound assignment through <code>?.</code> writes when every step holds a value. Else the right side does not run, and E0022 retires.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0052-a-join-takes-the-type-of-one-of-its-members.md"><span class="num">0052</span><b>A join takes the type of one of its members<small>amended by 0056</small></b><span>The branches, elements, <code>break</code> values, operands and generic call arguments of a join get the type of one member, which each other member converts to, in each order.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0053-a-type-comes-from-the-uses-in-its-body.md"><span class="num">0053</span><b>A type comes from the uses in its body<small>amended by 0056</small></b><span>A <code>let</code> without a type keeps its inference variables open so later uses in the same body settle them, while signatures stay written.</span></a></li>
         <li><a href="https://github.com/sisu-lang/sisu/blob/main/docs/adr/0056-number-types-convert-only-when-written.md"><span class="num">0056</span><b>Number types convert only when written</b><span>Ten built-in number types convert directly with <code>T(x)</code> or <code>T(wrapping: x)</code>, literal arguments take the target type, and no conversion is implicit.</span></a></li>
@@ -146,10 +147,10 @@ The design decisions behind Sisu, each written down as a short record with its r
         <li><strong>Header files.</strong></li>
         <li><strong>Unrestricted operator overloading.</strong></li>
         <li><strong>Function overloading.</strong> A closure variant gets its own name, such as <code>sum_of</code> beside <code>sum</code> (ADR 0039).</li>
-        <li><strong>Inheritance.</strong> A <code>class</code> is a reference type, not a hierarchy; composition, enums and interfaces cover polymorphism, as in Rust and Go.</li>
+        <li><strong>Inheritance.</strong> A <code>struct</code> is a value type, not a hierarchy; composition, enums and interfaces cover polymorphism, as in Rust and Go.</li>
         <li><strong>Macros.</strong> They hide code from error messages, the formatter and the language server. Generated conformances, <code>const</code> initializers, attributes and committed generated files do their jobs.</li>
         <li><strong>Variadic parameters.</strong> An array costs two characters, <code>sum([1, 2, 3])</code>, and uses a type that already exists.</li>
-        <li><strong>Pointers in Sisu code.</strong> A class is already a reference, and arrays are values.</li>
+        <li><strong>Pointers in Sisu code.</strong> Values, boxes and arrays cover data structures without raw pointers.</li>
         <li><strong>Formatter options.</strong> One style ends style debates.</li>
         <li><strong>A separate linter.</strong> Lints are compiler warnings.</li>
         <li><strong><code>import *</code>.</strong> A reader must always see where a name comes from.</li>

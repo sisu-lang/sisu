@@ -3,7 +3,7 @@ interface Chain {
     fn next(self) -> Next
 }
 
-class End: Chain {
+struct End: Chain {
     type Next = Link<End>
     n: i64
 
@@ -12,7 +12,7 @@ class End: Chain {
     }
 }
 
-class Link<T> {
+struct Link<T> {
     inner: T
 }
 

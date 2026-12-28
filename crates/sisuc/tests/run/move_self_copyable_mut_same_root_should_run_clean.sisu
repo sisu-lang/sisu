@@ -1,0 +1,45 @@
+// GIVEN copyable structs and generic structs with `move self` methods
+// WHEN a call also passes a counted field or element of the same root as `mut`
+// THEN the receiver is copied before `Take`, so certification passes and outputs match
+
+struct S {
+    n: i64
+    s: string
+    fn done_str(move self, mut out: string, x: i64) -> i64 {
+        out = "{self.s}-mod"
+        self.n + x + self.s.len()
+    }
+    fn done_s(move self, mut out: string, x: i64) -> i64 {
+        out = "{self.s}-x"
+        self.n + x + self.s.len()
+    }
+}
+
+struct Boxed<T> {
+    x: T
+    fn take_with(move self, mut target: T) -> T {
+        let old = self.x
+        target = old
+        old
+    }
+}
+
+fn main() {
+    let mut s3 = S(n: 1, s: "hi-{3}")
+    print(s3.done_str(mut s3.s, 5)) // 10
+    print(s3.s) // hi-3-mod
+
+    let mut xs2 = [S(n: 2, s: "ab-{1}")]
+    print(xs2[0].done_str(mut xs2[0].s, 5)) // 11
+    print(xs2[0].s) // ab-1-mod
+
+    let mut xs = [S(n: 1, s: "aa-{0}"), S(n: 2, s: "bb-{1}")]
+    let i = 0
+    let j = 0
+    print(xs[i].done_s(mut xs[j].s, 5)) // 10
+    print(xs[0].s) // aa-0-x
+
+    let mut b = Boxed(x: "val-{1}")
+    print(b.take_with(mut b.x)) // val-1
+    print(b.x) // val-1
+}

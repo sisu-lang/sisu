@@ -6,7 +6,7 @@ interface Ord2: Same {
     fn less(self, other: Self) -> bool
 }
 
-class Heap<T> {
+struct Heap<T> {
     items: [T]
 }
 

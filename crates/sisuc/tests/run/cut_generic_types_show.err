@@ -1,8 +1,4 @@
-cut_generic_types_show.sisu:54:17: p6 = P<P<...>, P<...>>#6(
-    a: P<P<P<P<P<P<i64, i64>, P<i64, i64>>, P<P<i64, i64>, P<i64, i64>>>, P<P<P<i64, i64>, P<i64, i64>>, P<P<i64, i64>, P<i64, i64>>>>, P<P<P<P<i64, i64>, P<i64, i64>>, P<P<i64, i64>, P<i64, i64>>>, P<P<P<i64, i64>, P<i64, i64>>, P<P<i64, i64>, P<i64, i64>>>>>, ...>#5,
-    b: P<P<P<P<P<P<i64, i64>, P<i64, i64>>, P<P<i64, i64>, P<i64, i64>>>, P<P<P<i64, i64>, P<i64, i64>>, P<P<i64, i64>, P<i64, i64>>>>, P<P<P<P<i64, i64>, P<i64, i64>>, P<P<i64, i64>, P<i64, i64>>>, P<P<P<i64, i64>, P<i64, i64>>, P<P<i64, i64>, P<i64, i64>>>>>, ...>#5
-)
-cut_generic_types_show.sisu:64:17: s6 = S(
+cut_generic_types_show.sisu:39:17: s6 = S(
     a: S(
         a: S(
             a: S(
@@ -96,4 +92,4 @@ cut_generic_types_show.sisu:64:17: s6 = S(
         )
     )
 )
-cut_generic_types_show.sisu:75:17: e6 = Leaf
+cut_generic_types_show.sisu:50:17: e6 = Leaf

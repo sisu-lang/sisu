@@ -1,0 +1,9 @@
+// GIVEN a struct `File` with no `NoCopy` mark and `extend File: NoCopy {}` on line 7.
+// WHEN `sisu check` runs on it.
+// THEN it reports E0190 at 7:14.
+
+struct File {}
+
+extend File: NoCopy {}
+
+fn main() {}

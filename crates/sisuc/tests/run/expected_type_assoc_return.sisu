@@ -41,7 +41,7 @@ enum Box2<A: Has, B> {
 
 type Box2Item<T> = Box2<T, T.Item>
 
-class ClsTwo<A: Has, B> {
+struct ClsTwo<A: Has, B> {
     _a: A?
     b: B?
 }

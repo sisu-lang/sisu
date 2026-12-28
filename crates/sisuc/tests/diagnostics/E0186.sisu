@@ -1,0 +1,13 @@
+// GIVEN a move-only `mut` parameter moved without being set again before exit
+// WHEN `sisu check` runs on it
+// THEN it reports E0186 at 11:1
+
+struct File: NoCopy {}
+
+fn consume(move f: File) {}
+
+fn swap(mut c: File) {
+    consume(move c)
+}
+
+fn main() {}

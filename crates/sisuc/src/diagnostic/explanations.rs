@@ -448,7 +448,7 @@ fn spans_should_lie_on_char_bounds_after_a_multibyte_comment() {
 }
 
 #[test]
-fn every_code_has_a_diagnostics_fixture() {
+fn every_code_should_have_a_diagnostics_fixture() {
     let fixtures = fixtures();
     for &code in Code::ALL {
         assert!(

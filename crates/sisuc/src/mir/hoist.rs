@@ -232,8 +232,10 @@ fn level_0(stmt: &Statement) -> Option<LocalId> {
         Statement::MakeUnique { .. }
         | Statement::Assign { .. }
         | Statement::Take { .. }
+        | Statement::MoveOut { .. }
         | Statement::Store { .. }
         | Statement::Push { .. }
+        | Statement::Pop { .. }
         | Statement::Release(_)
         | Statement::ScopeRelease(_)
         | Statement::Check(_)
@@ -257,7 +259,9 @@ impl Walk {
                 self.barred.extend(*dest);
                 self.rvalue(value);
             }
-            Statement::Take { dest, .. } => {
+            Statement::Take { dest, .. }
+            | Statement::MoveOut { dest, .. }
+            | Statement::Pop { dest, .. } => {
                 self.barred.push(*dest);
             }
             // A push decides on the count itself, so it neither writes nor bars its array; the
@@ -309,7 +313,6 @@ impl Walk {
             | Rvalue::Dbg { operand, .. } => self.operand(operand),
             Rvalue::Call { args: operands, .. }
             | Rvalue::DynCall { args: operands, .. }
-            | Rvalue::New { args: operands, .. }
             | Rvalue::Struct { args: operands, .. }
             | Rvalue::Variant { args: operands, .. }
             | Rvalue::ArrayLit(operands)
@@ -337,8 +340,7 @@ impl Walk {
             | Rvalue::Concat { lhs, rhs }
             | Rvalue::Binary { lhs, rhs, .. }
             | Rvalue::Compare { lhs, rhs, .. }
-            | Rvalue::Equal { lhs, rhs, .. }
-            | Rvalue::Is { lhs, rhs } => {
+            | Rvalue::Equal { lhs, rhs, .. } => {
                 self.operand(lhs);
                 self.operand(rhs);
             }
@@ -368,6 +370,7 @@ impl Walk {
             | Terminator::IfPresent { .. }
             | Terminator::SwitchTag { .. }
             | Terminator::TestPresent { .. }
+            | Terminator::TestPresentChain { .. }
             | Terminator::Return(None)
             | Terminator::Unreachable => {}
         }

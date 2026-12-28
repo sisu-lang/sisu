@@ -23,13 +23,11 @@ use crate::number::IntType;
 enum Kind {
     /// The local.
     Local,
-    /// A `mut` field of the object that the local holds: the class and the field.
-    Field(usize, usize),
-    /// A `mut` field of a field of the object that the local holds: the class and the field of
-    /// the object, then the class and the field of that field's object.
-    FieldOfField((usize, usize), (usize, usize)),
     /// An element of the array that the local holds.
     Element,
+    /// An element of an element of a 2D array local: `a[0][j % a[0].len()]`. The inner array may
+    /// be empty, so the call goes under the guard `a[0].len() > 0`.
+    ElementOfElement,
     /// A field of a struct, at any depth: the local, or its element, and the fields.
     Path(StructPath),
     /// An element of the array field that the path names. The array may be empty, so the call
@@ -66,11 +64,11 @@ pub(crate) struct Want {
 }
 
 impl Place {
-    /// Whether the place of a struct reads an index, which may panic and so is an effect (decision
-    /// 2): an element of a field, or a field of an element of an array local.
+    /// Whether the place reads an index that needs a guard: an element of an array field, a field
+    /// of an element of an array local, or an element of a 2D array local.
     fn indexes_struct(&self) -> bool {
         match &self.kind {
-            Kind::PathElement(_) => true,
+            Kind::PathElement(_) | Kind::ElementOfElement => true,
             Kind::Path(path) => path.element,
             _ => false,
         }
@@ -173,10 +171,8 @@ fn placeable(wants: &[Want], places: &[Place], used: &[usize]) -> bool {
 }
 
 impl Gen<'_> {
-    /// The places of the point being written: the locals that a plain write may change, the
-    /// elements of their arrays, the `mut` fields of the class objects that locals hold, and the
-    /// `mut` fields of the class objects that those objects hold in a field. A field of a field
-    /// is one level deep, and its object's field may be `mut` or not.
+    /// The places of the point being written: assignable locals, array elements, struct fields at
+    /// any depth, and elements of array fields.
     fn mut_places(&self) -> Vec<Place> {
         let mut places = Vec::new();
         for (root, var) in self.scope.vars.iter().enumerate() {
@@ -196,7 +192,7 @@ impl Gen<'_> {
                 places.push(whole);
             }
             if let Ty::Array(element) = &var.ty
-                && self.settable(var)
+                && Self::settable(var)
             {
                 places.push(Place {
                     kind: Kind::Element,
@@ -209,51 +205,34 @@ impl Gen<'_> {
                     grow: 0,
                     times: 1,
                 });
-            }
-        }
-        for (root, class, f) in self.field_targets() {
-            // `?.` is no place of a `mut` argument.
-            if matches!(self.scope.vars[root].ty, Ty::Class { .. }) {
-                let field = &self.scope.classes[class].fields[f];
-                places.push(Place {
-                    kind: Kind::Field(class, f),
-                    root,
-                    ty: field.ty.clone(),
-                    size: field.cap,
-                    bound: field.cap,
-                    len: 0,
-                    room: 0,
-                    grow: 0,
-                    times: 1,
-                });
-            }
-        }
-        places.extend(self.struct_places());
-        for (root, var) in self.scope.vars.iter().enumerate() {
-            let Ty::Class { id, .. } = var.ty else {
-                continue;
-            };
-            for (g, outer) in self.scope.classes[id].fields.iter().enumerate() {
-                let Ty::Class { id: inner, .. } = outer.ty else {
-                    continue;
-                };
-                for (h, field) in self.scope.classes[inner].fields.iter().enumerate() {
-                    if self.scope.target_field(field) {
-                        places.push(Place {
-                            kind: Kind::FieldOfField((id, g), (inner, h)),
-                            root,
-                            ty: field.ty.clone(),
-                            size: field.cap,
-                            bound: field.cap,
-                            len: 0,
-                            room: 0,
-                            grow: 0,
-                            times: 1,
-                        });
-                    }
+                if let Ty::Array(inner) = element.as_ref()
+                    && (!inner.sized()
+                        || matches!(
+                            inner.as_ref(),
+                            Ty::Struct { .. } | Ty::Array(_) | Ty::String
+                        ))
+                {
+                    let size = Self::element_size(inner, var.elem);
+                    let bound = if inner.sized() && !matches!(inner.as_ref(), Ty::Struct { .. }) {
+                        0
+                    } else {
+                        size
+                    };
+                    places.push(Place {
+                        kind: Kind::ElementOfElement,
+                        root,
+                        ty: (**inner).clone(),
+                        size,
+                        bound,
+                        len: 0,
+                        room: 0,
+                        grow: 0,
+                        times: 1,
+                    });
                 }
             }
         }
+        places.extend(self.struct_places());
         places
     }
 
@@ -268,7 +247,6 @@ impl Gen<'_> {
             // each: the size of the array does not change when an element is replaced.
             if let Ty::Array(element) = &ty
                 && (!element.sized() || matches!(**element, Ty::Struct { .. }))
-                && !self.scope.contains_class(element)
             {
                 let size = Self::element_size(element, 0);
                 places.push(Place {
@@ -399,19 +377,13 @@ impl Gen<'_> {
                 locals.push((name.clone(), self.w.at()));
                 self.w.text(&name);
             }
-            &Kind::Field(class, f) => {
-                let field = &self.scope.classes[class].fields[f].name;
-                let text = format!("{name}.{field}");
-                self.w.text(&text);
-            }
-            &Kind::FieldOfField((class, g), (inner, h)) => {
-                let outer = &self.scope.classes[class].fields[g].name;
-                let field = &self.scope.classes[inner].fields[h].name;
-                self.w.text(&format!("{name}.{outer}.{field}"));
-            }
             Kind::Element => {
                 let at = self.upto(len - 1);
                 self.w.text(&format!("{name}[{at}]"));
+            }
+            Kind::ElementOfElement => {
+                let at = self.pick(3);
+                self.w.text(&format!("{name}[0][{at} % {name}[0].len()]"));
             }
             Kind::Path(path) => {
                 let text = self.path_text(path);
@@ -466,16 +438,20 @@ impl Gen<'_> {
                 }
             }
             self.deep_element_local(callee);
-            self.class_field_local(callee);
             self.struct_array_local(callee);
+            self.nested_array_local(callee);
             self.owner_array_local(callee);
+            self.boxed_struct_local(callee);
             // The calls before it may have taken the budget that a call at depth 0 needs.
             let fits = self.cost.times() <= self.budget;
             if fits && placeable(&self.mut_wants(callee), &self.mut_places(), &[]) {
-                self.w.line();
-                self.cost.statement();
-                self.statement(|g| g.mut_call_of(Some(callee)));
+                self.wrap_keep(|g| {
+                    g.w.line();
+                    g.cost.statement();
+                    g.statement(|g| g.mut_call_of(Some(callee)));
+                });
             }
+            self.pair_mut_call(callee);
             self.swap_streams();
             self.fuel = fuel;
         }
@@ -489,40 +465,6 @@ impl Gen<'_> {
             self.w.line();
             self.cost.statement();
             self.statement(|g| g.mut_call_of(Some(callee)));
-        }
-    }
-
-    /// For a callee with a `mut` part that takes the type of a `mut` field of a class: a local of
-    /// that class, if no place of that kind fits yet. So the call may name the field of an
-    /// object, as in `mut k.g`, or `k.g.m()` for a method that takes `mut self`.
-    fn class_field_local(&mut self, callee: usize) {
-        let wants = self.mut_wants(callee);
-        let held = |g: &Self| {
-            let places = g.mut_places();
-            wants.iter().any(|want| {
-                places
-                    .iter()
-                    .any(|p| matches!(p.kind, Kind::Field(..)) && p.fits(want))
-            })
-        };
-        if held(self) {
-            return;
-        }
-        let found = (0..self.scope.classes.len()).find(|&id| {
-            let class = &self.scope.classes[id];
-            class.applied.is_none()
-                && class.fields.iter().any(|field| {
-                    self.scope.target_field(field)
-                        && wants
-                            .iter()
-                            .any(|want| field.ty == want.ty && field.cap <= want.size)
-                })
-        });
-        if let Some(id) = found {
-            let ty = self.scope.class_ty(id);
-            self.w.line();
-            self.cost.statement();
-            self.statement(|g| g.let_typed(ty, false));
         }
     }
 
@@ -576,6 +518,34 @@ impl Gen<'_> {
         self.statement(|g| g.let_typed(ty, true));
     }
 
+    /// For a callee with a `mut` parameter matching a field of a cyclic struct: a mutable local of
+    /// that struct when none is in scope yet, so the call may pass a field through a box.
+    fn boxed_struct_local(&mut self, callee: usize) {
+        let wants = self.mut_wants(callee);
+        let found = (0..self.scope.structs.len()).find(|&id| {
+            self.scope.structs[id].cycle.is_some()
+                && !self.scope.vars.iter().any(|v| {
+                    v.assignable && matches!(v.ty, Ty::Struct { id: var_id, .. } if var_id == id)
+                })
+                && {
+                    let mut paths = Vec::new();
+                    self.field_paths(0, false, &mut vec![(id, 0)], &mut paths);
+                    paths.iter().any(|path| {
+                        let ty = &path.field(&self.scope).ty;
+                        wants
+                            .iter()
+                            .any(|want| want.ty == *ty && want.adds.is_none())
+                    })
+                }
+        });
+        if let Some(id) = found {
+            let ty = self.scope.struct_ty(id);
+            self.w.line();
+            self.cost.statement();
+            self.statement(|g| g.let_typed(ty, true));
+        }
+    }
+
     /// For a callee with a `mut` parameter of `i64`: a local of a struct that holds an array of
     /// `i64` two structs deep. It comes if the program has such a struct and no local has the
     /// array yet. So the call may name an element of it, as in `mut a.b.g[i]`.
@@ -605,6 +575,142 @@ impl Gen<'_> {
         }
     }
 
+    /// For a callee with a `mut` parameter of `string`, an array with no class, or `i64`: a local
+    /// 2D array when no `ElementOfElement` place of that type exists yet. So the call may name
+    /// `mut a[0][j % a[0].len()]`, including counted values that are taken.
+    fn nested_array_local(&mut self, callee: usize) {
+        let wants = self.mut_wants(callee);
+        let target = wants
+            .iter()
+            .filter(|want| want.adds.is_none())
+            .find(|want| matches!(want.ty, Ty::String | Ty::Array(_)))
+            .or_else(|| {
+                wants
+                    .iter()
+                    .find(|want| want.ty == Ty::Int(IntType::I64) && want.adds.is_none())
+            });
+        let Some(want) = target else {
+            return;
+        };
+        let held =
+            (self.mut_places().iter()).any(|p| p.kind == Kind::ElementOfElement && p.ty == want.ty);
+        if held {
+            return;
+        }
+        let init = match &want.ty {
+            Ty::String => "\"\"",
+            Ty::Array(_) => "[]",
+            Ty::Int(IntType::I64) => "0",
+            _ => return,
+        };
+        let ty = Ty::Array(Box::new(Ty::Array(Box::new(want.ty.clone()))));
+        let written = self.spell(&ty);
+        let name = self.scope.local();
+        self.w.line();
+        self.cost.statement();
+        self.w
+            .text(&format!("let mut {name}: {written} = [[{init}]]"));
+        let mut var = super::scope::Var::new(name, ty, true, 0, 0, self.cost.depth());
+        var.len = 1;
+        self.scope.vars.push(var);
+    }
+
+    /// For a non-method callee with two `mut` slots of the same type and no additions:
+    /// a two-pass loop calling it with `mut xs[i % xs.len()]` and
+    /// `mut xs[j % xs.len()]` where `i = 0` and `j = c` (1 then 0), so both the different and the
+    /// equal case run.
+    fn pair_mut_call(&mut self, callee: usize) {
+        if self.scope.funcs[callee].mut_self.is_some()
+            || self.scope.funcs[callee].owner.is_some()
+            || self.cost.times().saturating_mul(2) > self.budget
+        {
+            return;
+        }
+        let wants = self.mut_wants(callee);
+        let [first, second] = wants.as_slice() else {
+            return;
+        };
+        let min_size = first.size.min(second.size);
+        if first.ty != second.ty
+            || !first.adds.is_none()
+            || !second.adds.is_none()
+            || first.ty.floor() > min_size
+        {
+            return;
+        }
+        let ty = first.ty.clone();
+        let init_max = ty.floor();
+        let costs = self.scope.funcs[callee].cost;
+        let times = self.cost.times().saturating_mul(2);
+        if times.saturating_mul(costs[0]) > self.budget {
+            return;
+        }
+        self.budget -= times * costs[0];
+        let arr_name = self.scope.local();
+        let ctr_name = self.scope.fresh("c");
+        let i_name = self.scope.fresh("i");
+        let j_name = self.scope.fresh("j");
+        let func_name = self.scope.funcs[callee].name.clone();
+        let written = self.spell(&ty);
+        self.w.line();
+        self.cost.statement();
+        self.w.text(&format!("let mut {arr_name}: [{written}] = ["));
+        self.expr(&ty, init_max);
+        self.w.text(", ");
+        self.expr(&ty, init_max);
+        self.w.text("]");
+        self.w.line();
+        self.cost.statement();
+        self.w.text(&format!("let mut {ctr_name} = 2"));
+        self.w.line();
+        self.cost.statement();
+        self.w.text(&format!("while {ctr_name} > 0 "));
+        self.cost.enter_loop(2);
+        self.conditionally(|g| {
+            g.open_block();
+            g.w.line();
+            g.cost.statement();
+            g.w.text(&format!("{ctr_name} -= 1"));
+            g.w.line();
+            g.cost.statement();
+            g.w.text(&format!("let {i_name} = 0"));
+            g.w.line();
+            g.cost.statement();
+            g.w.text(&format!("let {j_name} = {ctr_name}"));
+            g.w.line();
+            g.cost.statement();
+            g.w.text(&format!("if {arr_name}.len() > 0 "));
+            g.conditionally(|g| {
+                g.open_block();
+                g.wrap_keep(|g| {
+                    g.w.line();
+                    g.cost.statement();
+                    if g.scope.funcs[callee].ret != Ty::Unit {
+                        g.w.text("let _ = ");
+                    }
+                    g.w.text(&format!("{func_name}(0"));
+                    let mut slot = 0usize;
+                    let muts = g.scope.funcs[callee].muts.clone();
+                    let params = g.scope.funcs[callee].params.clone();
+                    for ((param_ty, max), adds) in params.into_iter().zip(muts) {
+                        g.w.text(", ");
+                        if adds.is_some() {
+                            let idx = if slot == 0 { &i_name } else { &j_name };
+                            slot += 1;
+                            g.w.text(&format!("mut {arr_name}[{idx} % {arr_name}.len()]"));
+                        } else {
+                            g.expr(&param_ty, max);
+                        }
+                    }
+                    g.w.text(")");
+                });
+                g.close_block();
+            });
+            g.close_block();
+        });
+        self.cost.exit_loop();
+    }
+
     /// `f(depth, mut place, ...)`, or `let _ = f(...)` of a function with a result, or the same
     /// of a method, `((o)).m(depth, mut place, ...)`, or `place.m(depth, ...)` of a method that
     /// takes `mut self`; or `let _ = exchange(mut place, e)`. A
@@ -623,7 +729,7 @@ impl Gen<'_> {
     pub(crate) fn nested_mut_call(&mut self, ty: &Ty, max: u64) -> Option<Info> {
         // An argument is no statement: it takes no guard.
         let mut places = self.mut_places();
-        places.retain(|place| !matches!(place.kind, Kind::PathElement(_)));
+        places.retain(|place| !matches!(place.kind, Kind::PathElement(_) | Kind::ElementOfElement));
         let mut callees = self.mut_callees(&places);
         callees.retain(|&f| {
             let func = &self.scope.funcs[f];
@@ -651,6 +757,10 @@ impl Gen<'_> {
         let guards: Vec<String> = (places.iter())
             .filter_map(|place| match &place.kind {
                 Kind::PathElement(path) => Some(format!("{}.len() > 0", self.path_text(path))),
+                Kind::ElementOfElement => {
+                    let name = &self.scope.vars[place.root].name;
+                    Some(format!("{name}[0].len() > 0"))
+                }
                 _ => None,
             })
             .collect();
@@ -724,7 +834,7 @@ mod tests {
     use crate::generate::DEPTHS;
     use crate::generate::MAX_LOOPS;
     use crate::generate::coverage::{search_seeds, seed};
-    use crate::generate::scope::{Class, Field, Func, Var};
+    use crate::generate::scope::{Func, Var};
     use crate::generate::stmt::{MAX_BLOCKS, MutUse};
     use crate::number::IntType;
     use arbitrary::Unstructured;
@@ -819,12 +929,12 @@ mod tests {
         };
         assert!(!placeable(&wants, &[local(15)], &[]));
         assert!(placeable(&wants, &[local(16)], &[]));
-        let field = Place {
-            kind: Kind::Field(0, 0),
+        let element = Place {
+            kind: Kind::Element,
             room: 16,
             ..place(0, Ty::String, 0)
         };
-        assert!(!placeable(&wants, &[field], &[]));
+        assert!(!placeable(&wants, &[element], &[]));
     }
 
     /// GIVEN a `mut` parameter that adds to an array 2 elements' length, 64 of growth and 16 of
@@ -1008,10 +1118,8 @@ mod tests {
         assert!(of(Kind::Local, Ty::Int(IntType::I64)).exchangeable());
         assert!(!of(Kind::Local, array.clone()).exchangeable());
         assert!(of(Kind::Element, Ty::Int(IntType::I64)).exchangeable());
-        assert!(of(Kind::Field(0, 0), Ty::String).exchangeable());
-        // The kind decides, not the type: an element of an array of arrays, and an array field.
-        assert!(of(Kind::Element, array.clone()).exchangeable());
-        assert!(of(Kind::Field(0, 0), array).exchangeable());
+        // The kind decides, not the type: an element of an array of arrays.
+        assert!(of(Kind::Element, array).exchangeable());
     }
 
     /// GIVEN `mut` parameters, and places whose only match leaves each parameter a local of its
@@ -1391,103 +1499,6 @@ mod tests {
         assert!(seen, "no seed writes a `mut` call in a block");
     }
 
-    /// A generator with the class `K0`, which has a `mut` field `g2: i64` and a field `g3: i64`
-    /// that is not `mut`, the class `K1`, which has a field `g1: K0` that is not `mut`, and the
-    /// locals `v1` of `K1`, `v2` of `K1?` and `v3` of `bool`, which is assignable. No call of
-    /// `f1` can take `v3`.
-    fn gen_with_field_of_field(data: &[u8]) -> Gen<'_> {
-        let field = |name: &str, ty, mutable, cap| Field {
-            name: name.to_string(),
-            ty,
-            mutable,
-            cap,
-        };
-        let class = |fields, size| Class {
-            fields,
-            size,
-            applied: None,
-            inferable: false,
-        };
-        let mut g = Gen::new(data);
-        g.scope.classes.push(class(
-            vec![
-                field("g2", Ty::Int(IntType::I64), true, 0),
-                field("g3", Ty::Int(IntType::I64), false, 0),
-            ],
-            1,
-        ));
-        g.scope
-            .classes
-            .push(class(vec![field("g1", Ty::class(0, 1), false, 1)], 2));
-        let class = Ty::class(1, 2);
-        let local = |name: &str, ty| Var::new(name.to_string(), ty, false, 0, 0, 0);
-        g.scope.vars.push(local("v1", class.clone()));
-        g.scope
-            .vars
-            .push(local("v2", Ty::Optional(Box::new(class))));
-        // The only place that an assignment may change: the other locals have no `mut` field.
-        g.scope
-            .vars
-            .push(Var::new("v3".to_string(), Ty::Bool, true, 0, 0, 0));
-        g
-    }
-
-    /// GIVEN the class `K0` with a `mut` field `g2: i64` and a field `g3: i64` that is not `mut`,
-    /// the class `K1` with a field `g1: K0` that is not `mut`, and the locals `v1` of `K1`,
-    /// `v2` of `K1?` and `v3` of `bool`
-    /// WHEN the places of the point are listed
-    /// THEN `v1` has one place of a field of a field, `v1.g1.g2`, which has the type and the cap
-    /// of `g2`; `v2`, which `?.` goes through, has none; and no place is `v1.g1.g3`
-    #[test]
-    fn mut_places_should_give_a_field_of_a_field_place_for_a_class_local() {
-        let mut g = gen_with_field_of_field(&[]);
-        let nested: Vec<Place> = (g.mut_places().into_iter())
-            .filter(|place| matches!(place.kind, Kind::FieldOfField(..)))
-            .collect();
-        assert_eq!(nested.len(), 1);
-        assert_eq!(
-            (nested[0].root, &nested[0].ty, nested[0].bound),
-            (0, &Ty::Int(IntType::I64), 0)
-        );
-        g.write_place(&nested[0], &mut Vec::new());
-        assert_eq!(g.w.out.program, "v1.g1.g2");
-    }
-
-    /// GIVEN the classes and the locals of `gen_with_field_of_field`, where `v3` of `bool` is a
-    /// place that no call of `f1` can take, and `f1`, which has a `mut` parameter of `i64`
-    /// WHEN a `mut` call or an `exchange` is written for the point, from many seeds
-    /// THEN some seed writes a call of `f1` that passes `mut v1.g1.g2`
-    /// AND some seed writes `exchange(mut v1.g1.g2, `
-    #[test]
-    fn a_mut_call_should_pass_a_field_of_a_field() {
-        let (mut called, mut swapped) = (false, false);
-        search_seeds(256, |n| {
-            let data = seed(n);
-            let mut g = gen_with_field_of_field(&data);
-            g.scope.funcs.push(Func {
-                name: "f1".to_string(),
-                owner: None,
-                mut_self: None,
-                params: vec![(Ty::Int(IntType::I64), 100)],
-                muts: vec![Some(Adds::default())],
-                ret: Ty::Unit,
-                ret_size: 0,
-                cost: [1; DEPTHS],
-                inline: false,
-                inline_calls: 0,
-            });
-            g.statement(|g| g.mut_call_of(None));
-            let program = &g.w.out.program;
-            called |= program
-                .split_once("f1(")
-                .is_some_and(|(_, args)| args.contains("mut v1.g1.g2"));
-            swapped |= program.contains("exchange(mut v1.g1.g2, ");
-            called && swapped
-        });
-        assert!(called, "no call passes a field of a field");
-        assert!(swapped, "no `exchange` swaps a field of a field");
-    }
-
     /// GIVEN the locals `v1` and `v2` of `i64`, `f1`, which has a `mut` parameter and a plain `i64`
     /// parameter, and `f2`, which has a `mut` parameter and an `i64` result
     /// WHEN a `mut` call of `f1` is written, from many seeds
@@ -1523,5 +1534,14 @@ mod tests {
             "no nested `mut` call names the local of its outer call"
         );
         assert!(different, "no nested `mut` call names another local");
+    }
+
+    /// GIVEN fuzz seed 771, whose `pair_mut_call` callee takes two `mut` enum values with floor > 0
+    /// WHEN the generator builds the program
+    /// THEN it finishes without panicking on `ty.floor() <= max`
+    #[test]
+    fn pair_mut_call_should_not_panic_on_seed_771() {
+        let generated = crate::generate::generate(&seed(771));
+        assert!(generated.program.contains("fn main("));
     }
 }

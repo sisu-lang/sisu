@@ -1,7 +1,8 @@
 # Labels belong to the declaration
 
-Status: accepted, 2026-10-15. Milestone 7 builds it. Milestone 10's named
-arguments and records may extend it.
+Status: accepted, 2026-10-15. Milestone 7 builds it. Changed in part by
+[ADR 0046](0046-structs-replace-classes.md) (built 2026-12-27): structs replace
+classes and records.
 
 A variant's payload either labels every field or labels none, and the labels
 are written once, in the declaration:

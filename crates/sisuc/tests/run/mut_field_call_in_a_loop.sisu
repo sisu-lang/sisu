@@ -5,12 +5,12 @@
 // THEN it prints "[999, 0]", then "[[0, 0], [1000, 0]]"
 // AND Valgrind and `--rc-checks` find each iteration's kept objects and values released once, and
 // the out slots do not grow the stack
-class Board {
-    mut cells: [i64]
+struct Board {
+    cells: [i64]
 }
 
-class Grid {
-    mut rows: [[i64]]
+struct Grid {
+    rows: [[i64]]
 }
 
 fn set(mut xs: [i64], i: i64) {
@@ -22,8 +22,8 @@ fn put(mut n: i64) {
 }
 
 fn main() {
-    let b = Board(cells: [0, 0])
-    let g = Grid(rows: [[0, 0], [0, 0]])
+    let mut b = Board(cells: [0, 0])
+    let mut g = Grid(rows: [[0, 0], [0, 0]])
     for i in 0..1000 {
         set(mut b.cells, i)
         put(mut g.rows[1][0])

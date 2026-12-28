@@ -1,6 +1,6 @@
 // `E` is the first enum and `Other` the second: the cycle names `E` by its place among the
 // enums, and a name taken from a wrong place would be `Other`.
-class W<T> {
+struct W<T> {
     x: T
 }
 

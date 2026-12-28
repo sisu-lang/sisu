@@ -6,7 +6,7 @@ enum Tree<T> {
 type TS = Tree<string>
 type TW<T> = Tree<[T]>
 type OS = string?
-class Leafy {
+struct Leafy {
     size: i64
 }
 

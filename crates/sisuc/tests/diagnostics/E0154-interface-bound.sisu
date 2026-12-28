@@ -6,7 +6,7 @@ interface Feed<T: Same> {
     fn feed(self) -> T
 }
 
-class Node {
+struct Node {
     id: i64
 }
 

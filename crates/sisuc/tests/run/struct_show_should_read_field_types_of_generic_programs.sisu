@@ -16,9 +16,9 @@ enum Ev {
 enum E<T> {
     A(T)
 }
-class Bx<T> { v: T }
-class Tag { id: i64 }
-class C<T> { v: T }
+struct Bx<T> { v: T }
+struct Tag { id: i64 }
+struct C<T> { v: T }
 struct S1 { e: Ev }
 struct S2 { e: E<i64> }
 struct S3 { t: Tag }

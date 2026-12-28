@@ -168,11 +168,14 @@ impl Checker<'_> {
                 }
                 reported = error;
             }
-            if !reported {
-                self.warn_if_optional(part, &value);
-            }
             if let Some(found) = type_of(&value) {
+                let shown = self.check_display(found, part.span);
+                if !reported && shown {
+                    self.warn_if_optional(part, &value);
+                }
                 self.record_shown(found, self.lang.display);
+            } else if !reported {
+                self.warn_if_optional(part, &value);
             }
             checked.push(value);
         }
@@ -862,12 +865,13 @@ pub(super) fn single_term(e: &ast::Expr) -> bool {
         }
         // A `bool`, which no conversion holds: never reached, and grouping is always right.
         // A jump has no value to convert either.
-        ExprKind::Is { .. }
-        | ExprKind::Compare { .. }
+        ExprKind::Compare { .. }
         | ExprKind::Return { .. }
         | ExprKind::Break { .. }
         | ExprKind::Continue { .. } => false,
-        ExprKind::Unary { operand, .. } => e.span.end() != operand.span.end(),
+        ExprKind::Unary { operand, .. } | ExprKind::Move { operand, .. } => {
+            e.span.end() != operand.span.end()
+        }
         ExprKind::Range(range) => e.span != range.span,
         ExprKind::Block(block) => e.span != block.span,
         ExprKind::Loop { body, .. } => e.span.end() != body.span.end(),

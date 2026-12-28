@@ -3,7 +3,7 @@ enum E {
     B(G)
 }
 
-class F {
+struct F {
     n: i64
     e: E
 }

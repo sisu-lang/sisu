@@ -2,10 +2,13 @@
 // WHEN the `match` is the argument of a generic call, which ranks it for context
 // THEN the check binds the pattern once, and the body reads that binding
 // AND Valgrind and `--rc-checks` find every object freed exactly once
-class Box {
+struct Box {
     v: i64
+    _xs: [i64]
     fn read(self) -> i64 { self.v }
 }
+
+fn make_box(v: i64) -> Box { Box(v: v, _xs: [v]) }
 
 enum E {
     Has(Box)
@@ -15,7 +18,7 @@ enum E {
 fn id<T>(x: T) -> T { x }
 
 fn main() {
-    let e = if true { E.Has(Box(v: 2)) } else { E.Empty }
+    let e = if true { E.Has(make_box(2)) } else { E.Empty }
     let xs = id(match e {
         Has(x) => ({ [x.read()] })
         _ => []

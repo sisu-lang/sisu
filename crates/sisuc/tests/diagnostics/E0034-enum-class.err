@@ -1,8 +1,8 @@
 error[E0034]: `Shape` is already an enum
- --> E0034-enum-class.sisu:5:7
+ --> E0034-enum-class.sisu:5:8
   |
-5 | class Shape {
-  |       ^^^^^
+5 | struct Shape {
+  |        ^^^^^
   |
  ::: E0034-enum-class.sisu:1:6
   |

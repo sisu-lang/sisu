@@ -2264,13 +2264,7 @@ impl Checker<'_> {
                 _ if a == b => a,
                 // A nominal type of one name merges its type arguments pair by pair, as an array
                 // merges its element: `P<?a>` and `P<i64>` are `P<i64>`.
-                (
-                    TypeKind::Struct(..)
-                    | TypeKind::Enum(..)
-                    | TypeKind::Class(..)
-                    | TypeKind::Any(..),
-                    _,
-                ) => {
+                (TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..), _) => {
                     if let (Some((h1, xs)), Some((h2, ys))) = (nominal(a), nominal(b))
                         && h1 == h2
                     {
@@ -2365,11 +2359,9 @@ impl Checker<'_> {
                     kx,
                 )))
             }
-            (
-                TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Class(..) | TypeKind::Any(..),
-                _,
-            ) if let (Some((h1, xs)), Some((h2, ys))) = (nominal(seed), nominal(skeleton))
-                && h1 == h2 =>
+            (TypeKind::Struct(..) | TypeKind::Enum(..) | TypeKind::Any(..), _)
+                if let (Some((h1, xs)), Some((h2, ys))) = (nominal(seed), nominal(skeleton))
+                    && h1 == h2 =>
             {
                 Some(intern_nominal(h1, self.fill_clash_args(xs, ys, memo)?))
             }
@@ -2386,7 +2378,6 @@ impl Checker<'_> {
                 | TypeKind::Assoc(..)
                 | TypeKind::Struct(..)
                 | TypeKind::Enum(..)
-                | TypeKind::Class(..)
                 | TypeKind::Any(..),
                 _,
             ) => (seed == skeleton).then_some(seed),
@@ -3164,9 +3155,7 @@ impl Checker<'_> {
             | ExprKind::Local(_)
             | ExprKind::Call { .. }
             | ExprKind::InterfaceCall { .. }
-            | ExprKind::New { .. }
             | ExprKind::Variant { .. }
-            | ExprKind::Field { .. }
             | ExprKind::Struct { .. }
             | ExprKind::StructField { .. }
             | ExprKind::ToAny(_)
@@ -3184,12 +3173,13 @@ impl Checker<'_> {
             | ExprKind::FromChars(_)
             | ExprKind::Math { .. }
             | ExprKind::Unary { .. }
+            | ExprKind::Move { .. }
+            | ExprKind::Pop { .. }
             | ExprKind::Binary { .. }
             | ExprKind::Interpolate { .. }
             | ExprKind::Concat { .. }
             | ExprKind::Compare { .. }
             | ExprKind::Equal { .. }
-            | ExprKind::Is { .. }
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Return(_)
@@ -3445,6 +3435,10 @@ pub(super) fn put_back_many(e: &mut tir::Expr, pending: &mut FxHashMap<Span, tir
 /// with the made arm of an `if let` without an `else` has no value, so it has no value position.
 /// Walks the same join and wrapper forms as `generic::member_walk` and
 /// `expr::{nested_join, without_value}`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "matches every value-producing expression shape alongside loop-break walking"
+)]
 fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
     #[cfg(test)]
     VALUE_STEPS.set(VALUE_STEPS.get() + 1);
@@ -3479,7 +3473,36 @@ fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
         | ExprKind::Dbg { operand: value, .. } => f(value),
         ExprKind::Loop { body, crossed } => {
             let crossed = *crossed;
-            body.each_expr_mut(&mut |child| breaks(child, 0, crossed, f));
+            each_loop_break_block_mut(
+                body,
+                0,
+                crossed,
+                &mut |e, depth, _nested| {
+                    #[cfg(test)]
+                    VALUE_STEPS.set(VALUE_STEPS.get() + 1);
+                    let _ = (e, depth);
+                },
+                &mut |e, depth| {
+                    let span = e.span;
+                    if let ExprKind::Break {
+                        depth: target,
+                        value,
+                    } = &mut e.kind
+                        && *target == depth
+                    {
+                        if let Some(value) = value {
+                            f(value);
+                        } else {
+                            let mut unit = tir::Expr::new(ExprKind::Unit, Type::UNIT, span);
+                            f(&mut unit);
+                            if !matches!(unit.kind, ExprKind::Unit) {
+                                *value = Some(Box::new(unit));
+                            }
+                        }
+                    }
+                },
+                &mut || {},
+            );
         }
         // No value position: the value converts at its top. Each kind is named, so that a new
         // kind is put on one side or the other.
@@ -3496,9 +3519,7 @@ fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
         | ExprKind::Local(_)
         | ExprKind::Call { .. }
         | ExprKind::InterfaceCall { .. }
-        | ExprKind::New { .. }
         | ExprKind::Variant { .. }
-        | ExprKind::Field { .. }
         | ExprKind::Struct { .. }
         | ExprKind::StructField { .. }
         | ExprKind::ToAny(_)
@@ -3516,12 +3537,13 @@ fn value_positions(e: &mut tir::Expr, f: &mut impl FnMut(&mut tir::Expr)) {
         | ExprKind::FromChars(_)
         | ExprKind::Math { .. }
         | ExprKind::Unary { .. }
+        | ExprKind::Move { .. }
+        | ExprKind::Pop { .. }
         | ExprKind::Binary { .. }
         | ExprKind::Interpolate { .. }
         | ExprKind::Concat { .. }
         | ExprKind::Compare { .. }
         | ExprKind::Equal { .. }
-        | ExprKind::Is { .. }
         | ExprKind::Break { .. }
         | ExprKind::Continue { .. }
         | ExprKind::Return(_)
@@ -3555,7 +3577,178 @@ pub(super) fn loop_break_values(
     crossed: bool,
     f: &mut impl FnMut(&mut tir::Expr),
 ) {
-    body.each_expr_mut(&mut |child| loop_breaks_walk(child, 0, crossed, f));
+    each_loop_break_block_mut(
+        body,
+        0,
+        crossed,
+        &mut |_, _, _| {},
+        &mut |e, depth| {
+            if let ExprKind::Break {
+                depth: target,
+                value: Some(val),
+            } = &mut e.kind
+                && *target == depth
+            {
+                f(val);
+            }
+        },
+        &mut || {},
+    );
+}
+
+/// Walks `block` tracking loop depth across both `ExprKind::Loop` and `Stmt::ForArray`.
+/// Enters nested loops only when `crossed` is true.
+pub(super) fn each_loop_break_block_mut(
+    block: &mut tir::Block,
+    depth: usize,
+    crossed: bool,
+    on_before: &mut impl FnMut(&mut tir::Expr, usize, bool),
+    on_after: &mut impl FnMut(&mut tir::Expr, usize),
+    on_for_array: &mut impl FnMut(),
+) {
+    for stmt in &mut block.stmts {
+        match stmt {
+            tir::Stmt::Let { init: e, .. } | tir::Stmt::Expr(e) => {
+                each_loop_break_expr_mut(e, depth, crossed, on_before, on_after, on_for_array);
+            }
+            tir::Stmt::Assign { place, value, .. }
+            | tir::Stmt::Append { place, value }
+            | tir::Stmt::Push { place, value, .. }
+            | tir::Stmt::Compound { place, value, .. } => {
+                place.each_expr_mut(&mut |e| {
+                    each_loop_break_expr_mut(e, depth, crossed, on_before, on_after, on_for_array);
+                });
+                each_loop_break_expr_mut(value, depth, crossed, on_before, on_after, on_for_array);
+            }
+            tir::Stmt::LetElse {
+                scrutinee,
+                else_block,
+                ..
+            } => {
+                each_loop_break_expr_mut(
+                    scrutinee,
+                    depth,
+                    crossed,
+                    on_before,
+                    on_after,
+                    on_for_array,
+                );
+                each_loop_break_block_mut(
+                    else_block,
+                    depth,
+                    crossed,
+                    on_before,
+                    on_after,
+                    on_for_array,
+                );
+            }
+            tir::Stmt::ForArray { iterable, body, .. } => {
+                each_loop_break_expr_mut(
+                    iterable,
+                    depth,
+                    crossed,
+                    on_before,
+                    on_after,
+                    on_for_array,
+                );
+                if crossed {
+                    on_for_array();
+                    each_loop_break_block_mut(
+                        body,
+                        depth + 1,
+                        crossed,
+                        on_before,
+                        on_after,
+                        on_for_array,
+                    );
+                }
+            }
+        }
+    }
+    if let Some(value) = &mut block.value {
+        each_loop_break_expr_mut(value, depth, crossed, on_before, on_after, on_for_array);
+    }
+}
+
+pub(super) fn each_loop_break_expr_mut(
+    e: &mut tir::Expr,
+    depth: usize,
+    crossed: bool,
+    on_before: &mut impl FnMut(&mut tir::Expr, usize, bool),
+    on_after: &mut impl FnMut(&mut tir::Expr, usize),
+    on_for_array: &mut impl FnMut(),
+) {
+    let nested = matches!(e.kind, ExprKind::Loop { .. });
+    if nested && !crossed {
+        return;
+    }
+    on_before(e, depth, nested);
+    let inner = depth + usize::from(nested);
+    ensure_stack(|| {
+        if let ExprKind::Block(block) | ExprKind::Loop { body: block, .. } = &mut e.kind {
+            each_loop_break_block_mut(block, inner, crossed, on_before, on_after, on_for_array);
+        } else if let ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } = &mut e.kind
+        {
+            each_loop_break_expr_mut(cond, inner, crossed, on_before, on_after, on_for_array);
+            each_loop_break_block_mut(
+                then_block,
+                inner,
+                crossed,
+                on_before,
+                on_after,
+                on_for_array,
+            );
+            if let Some(eb) = else_block {
+                each_loop_break_block_mut(eb, inner, crossed, on_before, on_after, on_for_array);
+            }
+        } else if let ExprKind::IfSome {
+            scrutinee,
+            then_block,
+            else_block,
+            ..
+        } = &mut e.kind
+        {
+            each_loop_break_expr_mut(scrutinee, inner, crossed, on_before, on_after, on_for_array);
+            each_loop_break_block_mut(
+                then_block,
+                inner,
+                crossed,
+                on_before,
+                on_after,
+                on_for_array,
+            );
+            if let Some(eb) = else_block {
+                each_loop_break_block_mut(eb, inner, crossed, on_before, on_after, on_for_array);
+            }
+        } else if let ExprKind::Match {
+            scrutinee, arms, ..
+        } = &mut e.kind
+        {
+            each_loop_break_expr_mut(scrutinee, inner, crossed, on_before, on_after, on_for_array);
+            for arm in arms {
+                if let Some(g) = &mut arm.guard {
+                    each_loop_break_expr_mut(g, inner, crossed, on_before, on_after, on_for_array);
+                }
+                each_loop_break_block_mut(
+                    &mut arm.body,
+                    inner,
+                    crossed,
+                    on_before,
+                    on_after,
+                    on_for_array,
+                );
+            }
+        } else {
+            e.each_child_mut(&mut |child| {
+                each_loop_break_expr_mut(child, inner, crossed, on_before, on_after, on_for_array);
+            });
+        }
+    });
+    on_after(e, depth);
 }
 
 fn applied_type(mut ty: Type, steps: &[Conversion]) -> Type {
@@ -3573,62 +3766,6 @@ fn wrap_descent(ty: Type, descent: Descent) -> Type {
         Descent::WrapPayload => Type::optional(ty),
         Descent::ArrayElement => Type::array(ty),
         Descent::Forward => ty,
-    }
-}
-
-fn loop_breaks_walk(
-    e: &mut tir::Expr,
-    depth: usize,
-    crossed: bool,
-    f: &mut impl FnMut(&mut tir::Expr),
-) {
-    let nested = matches!(e.kind, ExprKind::Loop { .. });
-    if nested && !crossed {
-        return;
-    }
-    let next_depth = depth + usize::from(nested);
-    ensure_stack(|| {
-        e.each_child_mut(&mut |child| loop_breaks_walk(child, next_depth, crossed, f));
-    });
-    if let ExprKind::Break {
-        depth: target,
-        value: Some(val),
-    } = &mut e.kind
-        && *target == depth
-    {
-        f(val);
-    }
-}
-
-/// Calls `f` on each `break` value in `e` that ends the loop `depth` loops out from `e`. A bare
-/// `break` gives `f` a `unit`, which the `break` keeps only when `f` changes it, as a block with
-/// no value does (see `block_positions`). It enters nested loops only when `crossed`: when a
-/// `break` in one ends that loop.
-fn breaks(e: &mut tir::Expr, depth: usize, crossed: bool, f: &mut impl FnMut(&mut tir::Expr)) {
-    let nested = matches!(e.kind, ExprKind::Loop { .. });
-    if nested && !crossed {
-        return;
-    }
-    #[cfg(test)]
-    VALUE_STEPS.set(VALUE_STEPS.get() + 1);
-    let inner = depth + usize::from(nested);
-    ensure_stack(|| e.each_child_mut(&mut |child| breaks(child, inner, crossed, f)));
-    let span = e.span;
-    if let ExprKind::Break {
-        depth: target,
-        value,
-    } = &mut e.kind
-        && *target == depth
-    {
-        if let Some(value) = value {
-            f(value);
-        } else {
-            let mut unit = tir::Expr::new(ExprKind::Unit, Type::UNIT, span);
-            f(&mut unit);
-            if !matches!(unit.kind, ExprKind::Unit) {
-                *value = Some(Box::new(unit));
-            }
-        }
     }
 }
 
@@ -3660,7 +3797,6 @@ fn fill_in(place: Type, hole: Symbol, with: Type, memo: &mut FxHashMap<Type, Typ
             TypeKind::Param(name, MARK_INDEX) if name == hole => with,
             TypeKind::Array(inner) => Type::array(fill_in(inner, hole, with, memo)),
             TypeKind::Optional(inner) => Type::optional(fill_in(inner, hole, with, memo)),
-            TypeKind::Class(id, list) => Type::intern(TypeKind::Class(id, args(list, memo))),
             TypeKind::Struct(id, list) => Type::intern(TypeKind::Struct(id, args(list, memo))),
             TypeKind::Enum(id, list) => Type::intern(TypeKind::Enum(id, args(list, memo))),
             TypeKind::Any(id, list) => Type::intern(TypeKind::Any(id, args(list, memo))),
@@ -3775,7 +3911,6 @@ fn part_in(
                 }
                 return None;
             }
-            (TypeKind::Class(a, ours), TypeKind::Class(b, theirs)) if a == b => (ours, theirs),
             (TypeKind::Struct(a, ours), TypeKind::Struct(b, theirs)) if a == b => (ours, theirs),
             (TypeKind::Enum(a, ours), TypeKind::Enum(b, theirs)) if a == b => (ours, theirs),
             (TypeKind::Any(a, ours), TypeKind::Any(b, theirs)) if a == b => (ours, theirs),
@@ -3859,7 +3994,6 @@ fn any_seed_key_memo(mut ty: Type, memo: &mut FxHashMap<Type, Type>) -> Type {
             | TypeKind::Optional(_)
             | TypeKind::Struct(..)
             | TypeKind::Enum(..)
-            | TypeKind::Class(..)
             | TypeKind::Any(..) => {
                 unreachable!(
                     "any_seed_key_memo should strip Optional and handle nominal types before matching ty.kind()"
@@ -3880,7 +4014,7 @@ mod tests {
     use crate::check::tests::joins::with_params;
     use crate::diagnostic::Code;
     use crate::mir::tests::assert_near_linear;
-    use crate::tir::{Block, ClassId, EnumId, InterfaceId, LocalId, StructId};
+    use crate::tir::{Block, EnumId, InterfaceId, LocalId, StructId};
 
     /// An interface, and a struct that conforms to it.
     pub(super) const SEEN: &str = "interface Seen {\n    fn seen(self) -> i64\n}\nstruct Eye: Seen {\n    v: i64\n    fn seen(self) -> i64 { self.v }\n}\n";
@@ -4570,12 +4704,11 @@ mod tests {
         assert_eq!(filled_at(12), 13);
     }
 
-    /// The type of a struct, an enum and a class of the id `n` that take the one argument `arg`.
+    /// The type of a struct or an enum of id `n` that takes the one argument `arg`.
     /// The ids name no declaration: the functions under test only compare them.
-    const NOMINALS: [fn(usize, Type) -> Type; 3] = [
+    const NOMINALS: [fn(usize, Type) -> Type; 2] = [
         |n, arg| Type::intern(TypeKind::Struct(StructId(n), TypeArgs::intern(&[arg]))),
         |n, arg| Type::intern(TypeKind::Enum(EnumId(n), TypeArgs::intern(&[arg]))),
-        |n, arg| Type::intern(TypeKind::Class(ClassId(n), TypeArgs::intern(&[arg]))),
     ];
 
     /// The mark `T`, and a parameter `U` that the join does not mark.
@@ -4689,7 +4822,7 @@ mod tests {
         let (hole, param, _) = marks();
         let any: fn(usize, Type) -> Type =
             |n, arg| Type::intern(TypeKind::Any(InterfaceId(n), TypeArgs::intern(&[arg])));
-        let kinds = [NOMINALS[0], NOMINALS[1], NOMINALS[2], any];
+        let kinds = [NOMINALS[0], NOMINALS[1], any];
         with_params("", "", |c, _| {
             for kind in kinds {
                 // GIVEN a place of a type that names `T`
@@ -6278,6 +6411,7 @@ mod tests {
                     methods: Vec::new(),
                     assoc: vec![Some(p0)],
                     bounds: Vec::new(),
+                    no_copy: Vec::new(),
                 },
             );
             c.conformances.add(
@@ -6289,6 +6423,7 @@ mod tests {
                     methods: Vec::new(),
                     assoc: vec![Some(Type::U8)],
                     bounds: Vec::new(),
+                    no_copy: Vec::new(),
                 },
             );
 
@@ -6336,6 +6471,7 @@ mod tests {
                     methods: Vec::new(),
                     assoc: vec![Some(Type::U8)],
                     bounds: Vec::new(),
+                    no_copy: Vec::new(),
                 },
             );
 

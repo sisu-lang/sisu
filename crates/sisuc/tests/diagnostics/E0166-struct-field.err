@@ -1,0 +1,28 @@
+error[E0166]: the parameter `xs` of `bump` is `mut`, so its argument needs `mut`
+  --> E0166-struct-field.sisu:19:10
+   |
+19 |     bump(b.cells)
+   |          ^^^^^^^ needs `mut`
+   |
+  ::: E0166-struct-field.sisu:13:13
+   |
+13 | fn bump(mut xs: [i64]) {
+   |             -- declared `mut` here
+   |
+   = help: declare `b` with `let mut`, and pass `mut b.cells`
+
+error[E0166]: the parameter `xs` of `bump` is `mut`, so its argument needs `mut`
+  --> E0166-struct-field.sisu:21:10
+   |
+21 |     bump(o.inner.cells)
+   |          ^^^^^^^^^^^^^ needs `mut`
+   |
+  ::: E0166-struct-field.sisu:13:13
+   |
+13 | fn bump(mut xs: [i64]) {
+   |             -- declared `mut` here
+   |
+   = help: declare `o` with `let mut`, and pass `mut o.inner.cells`
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0166

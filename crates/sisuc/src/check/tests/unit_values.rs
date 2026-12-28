@@ -3082,7 +3082,7 @@ fn settled_loop_break_controls_should_keep_existing_behavior() {
 /// tables. `stmt` starts on line 15, column 5.
 fn with_settled_member_context(stmt: &str) -> String {
     format!(
-        "enum ValuedEnum {{\n    A(i64)\n    B\n}}\nfn g() {{}}\nfn id<T>(x: T) -> T {{ x }}\nfn main() {{\n    let a = true\n    let b = true\n    let c = true\n    let d = true\n    let oi: i64? = Some(1)\n    let o: unit? = None\n    let e = ValuedEnum.A(1)\n    {stmt}\n}}\nstruct BoxT<T> {{\n    _v: T\n}}\nenum WrapT<T> {{\n    One(T)\n}}\nclass Cell<T> {{\n    _v: T\n}}\nfn make<T>(x: T) -> BoxT<T> {{ BoxT(_v: x) }}"
+        "enum ValuedEnum {{\n    A(i64)\n    B\n}}\nfn g() {{}}\nfn id<T>(x: T) -> T {{ x }}\nfn main() {{\n    let a = true\n    let b = true\n    let c = true\n    let d = true\n    let oi: i64? = Some(1)\n    let o: unit? = None\n    let e = ValuedEnum.A(1)\n    {stmt}\n}}\nstruct BoxT<T> {{\n    _v: T\n}}\nenum WrapT<T> {{\n    One(T)\n}}\nstruct Cell<T> {{\n    _v: T\n}}\nfn make<T>(x: T) -> BoxT<T> {{ BoxT(_v: x) }}"
     )
 }
 
@@ -3601,7 +3601,7 @@ fn valid_no_else_unit_if_and_dropped_joins_should_stay_accepted() {
 
 /// Shared declarations for generic `unit`-return inference tests.
 const UNIT_RETURN_GENERIC_DECLS: &str = "\
-class C {
+struct C {
     fn get<T>(self) -> T { panic(\"\") }
 }
 struct S {

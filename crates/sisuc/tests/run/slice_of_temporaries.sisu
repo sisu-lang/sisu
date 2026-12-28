@@ -1,11 +1,11 @@
-class Bag {
+struct Bag {
     items: [i64]
 
     fn upto(self, n: i64) -> [i64] { self.items[..n] }
 }
 
-class Holder {
-    mut top: [i64]
+struct Holder {
+    top: [i64]
 }
 
 fn make() -> [i64] { [10, 20, 30, 40] }
@@ -19,7 +19,7 @@ fn main() {
     let xs = [[1, 2, 3], [4, 5, 6]]
     let i = 1
     let bag = Bag(items: [7, 8, 9])
-    let h = Holder(top: [1, 2, 3])
+    let mut h = Holder(top: [1, 2, 3])
     print(make()[..2])               // [10, 20]
     print(xs[i][1..])                // [5, 6]
     print(bag.upto(2))               // [7, 8]

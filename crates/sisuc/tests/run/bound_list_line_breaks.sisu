@@ -11,7 +11,7 @@ interface Sized {
     fn size(self) -> i64
 }
 
-class Cat {}
+struct Cat {}
 
 extend Cat: Named {
     fn name(self) -> string {
@@ -30,7 +30,7 @@ fn show<T: Named // the name
     print("{x.name()} {x.size()}")
 }
 
-class Holder<T
+struct Holder<T
     : Named
 
     & Sized> {

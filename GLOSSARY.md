@@ -21,19 +21,35 @@ root can change, such as `grid[i][j]`. A `mut` argument is any place except a
 path through `?.`: if `x = v` compiles and `x` has no `?.`, `f(mut x)` does. A
 path through `?.` is a place, but it is not a `mut` argument (the error E0170).
 In mir, a place can also name a payload field under a known variant, which only
-`match` reads. Until classes go, a path through a class object follows the
-object's `mut` field (ADR 0011).
+`match` reads.
 _Avoid_: lvalue
 
 **Root of a place**:
 The local, parameter or `self` at the start of a place. The root decides
-whether a write through the place is allowed. Until classes go, a path through
-a class object follows the object's `mut` field (ADR 0011). The glossary's
-**Root** is the import root, and it stays.
+whether a write through the place is allowed. The glossary's **Root** is the
+import root, and it stays.
 
 **Read binding**:
 A name that `for`, `if let`, `while let`, `let ... else` or `match` binds to a
 part of a place. It reads the part and does not own it.
+
+**Held read**:
+An active read of a root path kept by a **Read binding** or a call argument
+until its block or call ends. A move, write or take that overlaps a held read
+is `E0188`.
+
+**Move-only**:
+A type with no copy, such as `struct File: NoCopy` or a type that holds one.
+A value of a move-only type has one owner and moves with `move`.
+_Avoid_: linear, affine
+
+**Move**:
+The language expression `move place` that hands ownership of a value over and
+leaves its place empty. See **Last-use move** for mir's consuming read.
+
+**NoCopy**:
+The built-in interface in `lang.sisu`. On a struct declaration it removes the
+copy. In a bound (`T: NoCopy`), it accepts both copyable and move-only types.
 
 **`mut` parameter**:
 A parameter written `mut name: T`. The function can change it, and the change
@@ -159,8 +175,8 @@ _Avoid_: typedef
 
 **RC check**:
 A check that `--rc-checks` builds into a program. It rejects a retain or
-release of a count below 1. It also rejects a read of a moved string, class or
-array local, and any object still allocated at a normal exit. Read-only string
+release of a count below 1. It also rejects a read of a moved string, box or
+array local, and any block still allocated at a normal exit. Read-only string
 literal blocks carry an immortal `i64::MIN` count, so retain and release checks
 skip them. A failed check prints `sisu: rc check: <what>` on stderr and exits
 with code 102.
@@ -216,7 +232,7 @@ _Avoid_: lazy copy
 A read of a local after which the local is not read again before it is
 reassigned or goes out of scope. A last use hands over its reference instead
 of sharing it, so a write that follows can skip the copy.
-_Avoid_: move (see **Move**: the compiler's name for how mir hands it over, not the language rule)
+_Avoid_: move (see **Last-use move**: the compiler's name for how mir hands it over, not the language rule)
 
 **Range**:
 `a..b`, covering `a` up to but not including `b`, or `a..=b`, which includes
@@ -283,49 +299,43 @@ _Avoid_: global, static
 
 **Reserved keyword**:
 A word that the lexer already treats as a keyword for a feature that comes in
-a later milestone, such as `import` or `move`. Using one as a name is an
+a later milestone, such as `import` or `pub`. Using one as a name is an
 error, so a program written today does not break when the feature lands.
+`class` is also reserved to report that Sisu has no classes: use `struct`.
 _Avoid_: future keyword
 
-## Classes and objects
-
-**Class**:
-A named type whose values are references to objects with the same fields and
-methods. Sisu classes have no inheritance.
+## Structs and values
 
 **Struct**:
 A named value with fields, held inline, declared with `struct`. It has no
 identity and no count of its own. Binding, passing or storing one behaves as a
 copy, as an array does. A field has no `mut`: the root of the place decides
-what can change. A field that closes a cycle holds a box.
+what can change. A field that closes a cycle holds a **Box**.
 _Avoid_: record, data class
 
-**Object**:
-One heap-allocated value of a class, shared by every reference to it.
-_Avoid_: instance
-
-**Reference**:
-A value of class type: it refers to an object, and copying it copies the
-reference, not the object.
-_Avoid_: pointer, handle
+**Box**:
+A counted heap block that holds one value. A field that closes a cycle holds a
+box, such as each `Expr` in `Add(Expr, Expr)`. An `any` value holds its value in
+a box. Copying the holder shares the block until a write makes a unique copy. A
+program never names one.
+_Avoid_: indirection, `Box<T>`, pointer
 
 **Field**:
-A named, typed slot in every object of a class or value of a struct, declared
-on its own line in the type's body. A class field marked `mut` can be
-reassigned; a bare one is set by the constructor and never changes.
+A named, typed slot in every value of a struct, declared on its own line in
+the type's body. A field has no `mut`: the root of the place decides what can
+change.
 _Avoid_: property, member variable, attribute
 
 **Method**:
-A function declared inside a class, enum or struct, or in an `extend` block,
-whose first parameter is `self`, called as `receiver.name(args)`.
+A function declared inside an enum or struct, or in an `extend` block, whose
+first parameter is `self`, called as `receiver.name(args)`.
 _Avoid_: member function
 
 **Mutating method**:
 A method of a struct, an enum or an array that takes `mut self`, such as
 `move_by` or `push`. It changes the value in the place it was called on. That
-place must be able to change. Its receiver is copied in and out like a `mut`
-argument. In step 1 of ADR 0043, a built-in receiver call such as `xs.push(y)`
-stays as it was.
+place must be able to change. Its receiver is taken or copied in and out like
+a `mut` argument.
 _Avoid_: `inout`, `mutating`
 
 **Receiver**:
@@ -333,19 +343,19 @@ The expression before `.` or `?.` in a field read or a method call: the `a`
 in `a.f` and `a.m()`.
 
 **Constructor**:
-The call `Class(field: value, ...)` that creates an object, naming every field
-in declaration order.
+The call `Struct(field: value, ...)` that creates a struct value, naming every
+field in declaration order.
 _Avoid_: initializer, init
 
 **Drop**:
-Freeing an object when the last reference to it goes away, after releasing
-the references in its fields.
+Freeing a heap block when its last holder goes away, after releasing the
+counted values inside it.
 _Avoid_: deinit, destructor, finalizer
 
 **Drop function**:
 The generated function that drops one heap block whose count is 0:
-`@sisu_rc.drop.<C>` for an object of class `C`, and `@sisu_rc.drop.[T]` for
-an array of `T`. It takes the block's address.
+`@sisu_rc.drop.<T>` for a box of `T`, and `@sisu_rc.drop.[T]` for an array of
+`T`. It takes the block's address.
 
 **Recursing part**:
 A counted field, element or payload whose release can call a **Drop
@@ -369,14 +379,8 @@ The drop depth, in frames, at which a counting **Drop function** stops
 recursing and makes a **Deferred drop** (ADR 0038).
 
 **Structural equality**:
-`==` on a value comparing it part by part: array elements, variant payloads,
-an optional's contents. Classes have none: they compare by **Identity**, and
-have `==` only when they conform to `Eq` by hand.
-Before milestone 8 (ADR 0022), classes compared field by field.
-
-**Identity**:
-Whether two references refer to the same object, tested with `is`.
-_Avoid_: reference equality, `===`
+`==` on a value comparing it part by part: struct fields, array elements,
+variant payloads, an optional's contents.
 
 ## Enums and patterns
 
@@ -456,7 +460,7 @@ enum stores its empty variant with no separate flag: null for a reference,
 Milestone 8 adds these.
 
 **Type parameter**:
-A name for a type that a generic function, class, enum, interface or alias
+A name for a type that a generic function, struct, enum, interface or alias
 takes in angle brackets, such as `T` in `fn largest<T: Ord>(xs: [T])`.
 _Avoid_: generic parameter
 
@@ -473,7 +477,8 @@ inferred (`largest([3, 9, 2])`).
 **Bound**:
 An interface a type parameter must conform to, written after it: `T: Ord`,
 `T: Shape & Ord`. Inside a generic body, a value of type `T` supports only
-what its bounds give it.
+what its bounds give it. `NoCopy` is the exception: it removes the default
+copy requirement, so `<T: NoCopy>` accepts every type.
 _Avoid_: constraint
 
 **Instantiation**:
@@ -500,7 +505,7 @@ _Avoid_: trait, protocol
 
 **Conformance**:
 A type's declaration that it meets an interface, with the methods the
-interface requires: `class Circle: Shape { ... }` or
+interface requires: `struct Circle: Shape { ... }` or
 `extend Celsius: Convert<Kelvin> { ... }`. A type conforms to an interface
 with the same arguments at most once. From milestone 11, a conformance lives
 in the project that declares its type, its interface or an argument of its
@@ -516,8 +521,8 @@ _Avoid_: derived, synthesized, auto-implemented
 **Language interface**:
 An interface that the language itself uses. `Display` is for `print` and
 interpolation. `Eq` is for `==` and `!=`. `Ord` is for `<`, `<=`, `>` and `>=`.
-`AnyObject` is for `is` and `weak` in generic code. `Error` is for the right
-side of `|` and for `main`. `Convert` is for `?`.
+`NoCopy` marks a move-only struct or a generic parameter that accepts one.
+`Error` is for the right side of `|` and for `main`. `Convert` is for `?`.
 
 **Requirement**:
 A method signature (a method requirement) or associated type an interface declares, which each
@@ -541,19 +546,11 @@ type to an interface when it declares the interface or one of its
 arguments.
 
 **Interface value**:
-A value of type `any I`: a value of any type that conforms to `I`, whose
-methods are called through a table. An object is its own data; any other value
-goes into a **box**. An interface value conforms to `I`.
+A value of type `any I`: a value of any copyable type that conforms to `I`,
+whose methods are called through a table. The value goes into a **Box**. An
+interface value conforms to `I`. A `mut self` call copies a shared box and
+changes an unshared box in place.
 _Avoid_: trait object, existential
-
-**`AnyObject`**:
-The interface every class conforms to and nothing else can. A bound
-`T: AnyObject` lets generic code use `is` and `weak` on a `T`. Not to be
-confused with **Object**, one heap value of a class.
-
-**Class-only interface**:
-An interface that inherits `AnyObject`, so that only classes conform to it
-and its interface values support `is` and `weak`.
 
 ## Functions and closures
 
@@ -575,21 +572,9 @@ locals around it. It has no name.
 _Avoid_: lambda, anonymous function, block
 
 **Capture**:
-An outer local, parameter or `self` that a closure's body names. A plain
-capture is a copy made when the closure is created, and the closure cannot
-change it. A **mutable capture** shares the local instead.
+An outer local, parameter or `self` that a closure's body names. A capture is
+a copy made when the closure is created, and the closure cannot change it.
 _Avoid_: upvalue, closed-over variable
-
-**Mutable capture**:
-A capture written `[mut name]` that shares a `let mut` local with the
-closure, in place of a copy. A change made by the closure or by the
-function is seen by both. The local lives in a counted cell on the heap.
-A closure can reach it, so the rules treat it as a field of a class
-object.
-
-**Weak capture**:
-A capture that does not keep its object alive. Inside the closure the name is
-an optional, which reads `None` once the object has been dropped.
 
 ## Iterators
 
@@ -733,11 +718,11 @@ _Avoid_: verifier, linter
 **Scope release**:
 A release of a local at the end of its scope, made only if the local still
 owns its reference.
-_Avoid_: drop (that is freeing an object)
+_Avoid_: drop (that is freeing a heap block)
 
-**Move**:
+**Last-use move**:
 How mir hands over a **Last use**: a consuming read that leaves the local
-empty.
+empty. Distinct from the language's **Move** (`move x`).
 _Avoid_: transfer
 
 **Reuse token**:
@@ -755,18 +740,17 @@ of the caller, so a call in a loop does not grow the stack.
 _Avoid_: out parameter, return slot
 
 **Borrowed read**:
-A read of a local that uses its value without a reference of its own,
-because nothing can release or replace the local before the use ends: the
-length of an array, a field of an object, an element or a field while
-nothing calls a function that is not a **Quiet call**, writes a counted value
-or makes an array unique. It costs no retain and no release.
+A read of a local that uses its value without owning a reference. Nothing can
+release or replace the local before the use ends. Examples are array length, a
+box field, or a field or element across a **Quiet call**. It costs no retain
+and no release.
 _Avoid_: borrow (Rust's checked borrow, which Sisu does not have)
 
 **Quiet call**:
 A call of a prelude function that writes and frees nothing its caller can
 reach, such as `sum`. A copy of an element or a field can become a **Borrowed
 read** across it. A prelude function is not quiet when it runs a written
-method, as `contains` does for a class with a written `eq`.
+method, as `contains` does for a struct with a written `eq`.
 _Avoid_: pure call
 
 **Borrowed parameter**:
@@ -776,24 +760,17 @@ compiler decides this for each parameter; one that the function stores,
 returns or hands on to a function that keeps it is owned instead.
 _Avoid_: reference parameter, `&` parameter
 
-**Lost write**:
-A write to the place of a `mut` argument by other code during the call, which
-does not survive the store-back. The store-back replaces it. A store-back that
-is dropped, because its array element is gone, is also a lost write. This is
-defined behavior. Step 2 of the `mut` parameters work adds a warning where the
-compiler can see one.
-
 **Take**:
-The speed-up for a `mut` argument that is a class field or an array element.
-The compiler moves the value out of the place for the call, instead of sharing
-it. It does this only when nothing else reaches the place during the call. The
-first write of the function then does not copy. No program spells a take.
+A call moves a `mut` argument or `mut self` receiver out of its place. The
+path uses struct fields, array elements, boxes and `?.` steps from a local
+root. After the call, it stores the value back with no copy and no release.
+When two taken arguments on one root can overlap, the call tests their
+indexes. If any pair matches, it falls back to a copy. More than 6 `mut`
+arguments on one root copy in instead. A `?.` `mut self` call that copies in
+tests the optional again on store-back and drops the value if it became
+`None`. The hidden `--no-take` flag turns it off for differential checks. No
+program spells a take.
 _Avoid_: move out (that is `move x`), in-place call
-
-**Reach**:
-Code reaches a place when it can read or write the place by another path than
-the `mut` argument. An example is a shared class object. A take needs that no
-code of the call reaches the place.
 
 **Symbol**:
 A name as the parser and checker hold it: a small integer that stands for the
@@ -851,7 +828,7 @@ broken and a fixed example.
 _Avoid_: error index entry
 
 **Broken item**:
-A function, class, enum, interface, constant, type alias or method that
+A function, struct, enum, interface, constant, type alias or method that
 contains a syntax error. Its body is not checked, and a use of it is never
 reported as unknown or mistyped. It still takes its name: a second item of
 that name is defined twice (E0034).
@@ -923,27 +900,15 @@ A function that a valid program in `tests/run` or `tests/run-fail` reaches and n
 Text that the program fuzzer's generator writes to reach a generator gap. It draws no byte of the input, so it moves no other part of a program. `every_variant_should_be_generated` does not read it, so a language feature needs a generator rule.
 
 **Reference count**:
-The number of references to an object; the object is dropped when it reaches
-0.
+The number of references to a heap block; the block is freed when it reaches 0.
 _Avoid_: refcount, retain count
 
-**Weak reference**:
-A reference, held in a `weak` field, that does not keep its object alive and
-reads as `None` once the object has been dropped.
-_Avoid_: unowned
-
 **Counted type**:
-A type whose values hold counted parts: classes, arrays, strings, boxes and
-interface values, an enum with a variant that holds one, and optionals of these. Copying such a
-value retains each counted part. `i64`, `f64`, `u8`, `bool`, `char` and enums
-whose variants hold none are copied whole and are not counted.
+A type whose values hold counted parts: arrays, strings, boxes, interface
+values, and structs or enums with a counted part, and optionals of these.
+Copying such a value retains each counted part. `i64`, `f64`, `u8`, `bool`,
+`char` and structs or enums with no counted part are copied whole.
 _Avoid_: reference type, heap type
-
-**Box**:
-A counted heap block that holds one value. A field that closes a cycle holds a
-box, such as each `Expr` in `Add(Expr, Expr)`. An `any` value holds its value in
-a box. A program never names one.
-_Avoid_: indirection, `Box<T>`, pointer
 
 **Owned reference**:
 A reference that its holder must release exactly once. Every expression of a

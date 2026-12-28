@@ -1,19 +1,21 @@
-// Two binary search trees built from the same 10 000 keys are equal, but not the same object.
-class Tree: Eq {
+// GIVEN two binary search trees built from the same 10 000 keys
+// WHEN `main` compares their counts, sums, and structural equality
+// THEN both trees have the same count and sum, and compare equal.
+struct Tree: Eq {
     value: i64
-    mut left: Tree?
-    mut right: Tree?
+    left: Tree?
+    right: Tree?
 
-    fn insert(self, v: i64) {
+    fn insert(mut self, v: i64) {
         if v < self.value {
-            if let l = self.left {
-                l.insert(v)
+            if let Some(_) = self.left {
+                self.left?.insert(v)
             } else {
                 self.left = Tree(value: v, left: None, right: None)
             }
         } else {
-            if let r = self.right {
-                r.insert(v)
+            if let Some(_) = self.right {
+                self.right?.insert(v)
             } else {
                 self.right = Tree(value: v, left: None, right: None)
             }
@@ -39,7 +41,7 @@ fn next(x: i64) -> i64 {
 // The keys are the values of `x` after each of 10 000 updates from `x = 1`; the first is the root.
 fn build() -> Tree {
     let mut x = next(1)
-    let t = Tree(value: x, left: None, right: None)
+    let mut t = Tree(value: x, left: None, right: None)
     let mut i = 1
     while i < 10_000 {
         x = next(x)
@@ -55,5 +57,4 @@ fn main() {
     print(t1.count())
     print(t1.sum())
     print(t1 == t2)
-    print(t1 is t2)
 }

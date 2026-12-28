@@ -1,0 +1,12 @@
+error[E0184]: `c` may be empty here
+ --> E0184.sisu:9:11
+  |
+8 |     print(c.close())
+  |           --------- `c` moved here
+9 |     print(c.size())
+  |           ^ use of `c` after its move
+  |
+  = help: set `c` again, or use it before the move
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0184

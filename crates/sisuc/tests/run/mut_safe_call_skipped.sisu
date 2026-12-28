@@ -2,7 +2,7 @@
 // and `let mut xs = [1]`
 // WHEN `main` calls `c?.m(mut xs)` and prints `xs`, then calls `d?.m(mut xs)` and prints `xs`
 // THEN it prints "[1]", then "[]": a call that `?.` skips does no copy-in and no store-back
-class C {
+struct C {
     fn m(self, mut xs: [i64]) {
         xs = []
     }

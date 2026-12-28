@@ -97,16 +97,16 @@ These words are keywords. A keyword cannot be a name.
 
 | Keywords | |
 | --- | --- |
-| Declarations | `fn`, `class`, `struct`, `enum`, `interface`, `extend`, `const`, `type`, `let`, `mut` |
+| Declarations | `fn`, `struct`, `enum`, `interface`, `extend`, `const`, `type`, `let`, `mut` |
 | Control flow | `if`, `else`, `while`, `for`, `in`, `loop`, `match`, `break`, `continue`, `return` |
 | Values | `true`, `false`, `None`, `self` |
-| Other | `is`, `todo`, `_`, `Self` (a type) |
+| Other | `move`, `todo`, `_`, `Self` (a type) |
 
 `var` is a keyword that Sisu does not use. Write `let mut` ([E0013](../diagnostics/E0013.md)).
 
-These words are reserved for a later version of Sisu. A reserved word cannot be a name or start an expression ([E0083](../diagnostics/E0083.md)).
+These words are reserved for a later version of Sisu. A reserved word cannot be a name or start an expression ([E0083](../diagnostics/E0083.md)). `class` is also reserved to report that Sisu has no classes: use `struct`.
 
-`as`, `extern`, `import`, `move`, `pub`, `test`, `weak`
+`as`, `class`, `extern`, `import`, `pub`, `test`
 
 ```sisu
 fn main() {
@@ -167,10 +167,10 @@ fn main() {
 2
 ```
 
-A line break inside a bound list does not end a statement either. A bound list is the type-parameter list of a `fn`, `class`, `struct`, `enum`, `interface` or `extend` header, or the bounds of a `type Item:`. The next line can start with a name, or with `,`, `:`, `&`, `>`, `]` or `?`.
+A line break inside a bound list does not end a statement either. A bound list is the type-parameter list of a `fn`, `struct`, `enum`, `interface` or `extend` header, or the bounds of a `type Item:`. The next line can start with a name, or with `,`, `:`, `&`, `>`, `]` or `?`.
 
 ```sisu
-class Pair<
+struct Pair<
     A,
     B,
 > {
@@ -231,7 +231,7 @@ fn main() {
 
 The other layout rules:
 
-- The `{` of a `fn`, `class`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop` is on the line of its header ([E0004](../diagnostics/E0004.md)).
+- The `{` of a `fn`, `struct`, `enum`, `interface`, `extend`, `if`, `else`, `match`, `while`, `for` or `loop` is on the line of its header ([E0004](../diagnostics/E0004.md)).
 - An `else` is on the line of the `}` before it: `} else {` ([E0006](../diagnostics/E0006.md)).
 - Inside `(` or `[`, a `[` cannot start a line after an expression ([E0005](../diagnostics/E0005.md)). Outside brackets, a `[` at the start of a line starts a new statement. It never indexes the line above.
 
@@ -261,7 +261,7 @@ A `;` that separates nothing is unnecessary, and the program builds with a warni
 - the end or the start of a line
 - after `{`, or before `}` or `else`
 - each extra `;` in `;;`
-- after a top-level `fn`, `class` or `enum`
+- after a top-level `fn`, `struct` or `enum`
 
 ```sisu
 fn main() {

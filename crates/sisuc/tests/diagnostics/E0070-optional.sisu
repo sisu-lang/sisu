@@ -1,4 +1,4 @@
-class Person {
+struct Person {
     fn name(self) {}
 }
 

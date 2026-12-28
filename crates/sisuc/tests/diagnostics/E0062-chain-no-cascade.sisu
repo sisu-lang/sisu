@@ -6,12 +6,12 @@
 // AND it does not report that the value is not optional, and a name bound to it is untyped
 // AND `??` on a form with its own type, such as `==`, `<`, `!`, `&&` or a string, reports E0048
 // AND a `match` on the poisoned value does not report a missing variant
-class Inner {
+struct Inner {
     ys: [i64]
     v: i64
 }
 
-class Outer {
+struct Outer {
     ns: [Inner]
     inner: Inner
 }
@@ -35,7 +35,7 @@ interface Get {
     fn get<T>(self, t: T) -> T
 }
 
-class C {
+struct C {
     v: i64
     b: bool
     e: E
@@ -43,14 +43,14 @@ class C {
     s: string
     ys: [i64]
     n: C?
-    mut w: i64
+    w: i64
     m: Inner
     fn opt<T>(self, t: T) -> T? { Some(t) }
     fn wrap<T>(self, t: T) -> T { t }
     fn arr<T>(self, t: T) -> [T] { [t] }
 }
 
-class Bx {
+struct Bx {
     fn wrap<T>(self, t: T) -> T { t }
 }
 

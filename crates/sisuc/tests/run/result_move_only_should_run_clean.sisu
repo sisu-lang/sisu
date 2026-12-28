@@ -1,0 +1,29 @@
+// GIVEN a function returning `Result<File, string>` for a move-only `File`
+// WHEN `main` matches both `Ok` and `Err` results and consumes the `Ok` file
+// THEN it prints both results with no leak or memory error
+
+struct File: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+fn g(move f: File) { print(f.close()) }
+
+fn open(n: string) -> Result<File, string> {
+    if n == "" {
+        Err("empty")
+    } else {
+        Ok(File(name: "{n}!"))
+    }
+}
+
+fn main() {
+    match open("a") {
+        Ok(f) => g(move f) // 2
+        Err(e) => print(e)
+    }
+    match open("") {
+        Ok(f) => g(move f)
+        Err(e) => print(e) // empty
+    }
+}

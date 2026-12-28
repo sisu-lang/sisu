@@ -1,4 +1,4 @@
-class Point {
+struct Point {
     let x: i64
     y: i64
 }

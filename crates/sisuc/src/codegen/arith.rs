@@ -370,7 +370,6 @@ impl<'ctx> Codegen<'ctx, '_> {
                 | TypeKind::String
                 | TypeKind::Unit
                 | TypeKind::Never
-                | TypeKind::Class(..)
                 | TypeKind::Struct(..)
                 | TypeKind::Array(_)
                 | TypeKind::Enum(..)
@@ -386,7 +385,6 @@ impl<'ctx> Codegen<'ctx, '_> {
                 | TypeKind::String
                 | TypeKind::Unit
                 | TypeKind::Never
-                | TypeKind::Class(..)
                 | TypeKind::Struct(..)
                 | TypeKind::Array(_)
                 | TypeKind::Enum(..)

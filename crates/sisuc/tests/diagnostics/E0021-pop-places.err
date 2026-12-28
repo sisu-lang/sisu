@@ -1,0 +1,64 @@
+error[E0021]: cannot call `pop` on a temporary value
+  --> E0021-pop-places.sisu:21:13
+   |
+21 |     let _ = mk().xs.pop()
+   |             ^^^^^^^ this value is not stored in a variable
+   |
+   = help: store it in a `let mut` variable first
+
+error[E0021]: cannot call `pop` on a temporary value
+  --> E0021-pop-places.sisu:22:13
+   |
+22 |     let _ = mko()?.xs.pop()
+   |             ^^^^^^^^^ this value is not stored in a variable
+   |
+   = help: store it in a `let mut` variable first
+
+error[E0021]: cannot call `pop` on a temporary value
+  --> E0021-pop-places.sisu:23:13
+   |
+23 |     let _ = xs[0..2][0].pop()
+   |             ^^^^^^^^^^^ a range index gives a new value
+   |
+   = help: write `xs[0 + 0].pop()`; a range index counts from its start
+
+error[E0062]: `o` may be `None`
+  --> E0021-pop-places.sisu:24:13
+   |
+24 |     let _ = o.pop()
+   |             ^
+
+error[E0001]: cannot change `o`
+  --> E0021-pop-places.sisu:24:13
+   |
+24 |     let _ = o.pop()
+   |             ^ `pop` changes `o`
+   |
+  ::: E0021-pop-places.sisu:19:9
+   |
+19 |     let o: [i64]? = None
+   |         - declared with `let` here
+   |
+help: declare it with `let mut`
+   |
+19 |     let mut o: [i64]? = None
+   |         +++
+
+error[E0001]: cannot change `oh`
+  --> E0021-pop-places.sisu:25:13
+   |
+25 |     let _ = oh?.xs.pop()
+   |             ^^^^^^ `pop` changes `oh`
+   |
+  ::: E0021-pop-places.sisu:20:9
+   |
+20 |     let oh: H? = None
+   |         -- declared with `let` here
+   |
+help: declare it with `let mut`
+   |
+20 |     let mut oh: H? = None
+   |         +++
+
+sisu: 6 errors
+sisu: for more on a code, run `sisu explain <code>`: E0001, E0021, E0062

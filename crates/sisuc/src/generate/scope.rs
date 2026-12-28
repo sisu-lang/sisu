@@ -40,14 +40,8 @@ pub(crate) enum Ty {
     Unit,
     Array(Box<Ty>),
     Optional(Box<Ty>),
-    /// The class `Scope::classes[id]`, each of whose objects counts `size` (decision 5).
-    Class {
-        id: usize,
-        size: u64,
-        applied: Option<Rc<Applied>>,
-    },
     /// The struct `Scope::structs[id]`, each of whose values counts `size`. A copy of a value has
-    /// the same size, as a class object's does, because a field takes at most its cap.
+    /// the same size, because a field takes at most its cap.
     Struct {
         id: usize,
         size: u64,
@@ -73,7 +67,6 @@ impl std::fmt::Display for Ty {
             Ty::Unit => f.write_str("unit"),
             Ty::Array(element) => write!(f, "[{element}]"),
             Ty::Optional(payload) => write!(f, "{payload}?"),
-            Ty::Class { id, applied, .. } => f.write_str(&written("K", *id, applied.as_deref())),
             Ty::Struct { id, applied, .. } => f.write_str(&written("S", *id, applied.as_deref())),
             Ty::Enum { id, applied, .. } => f.write_str(&written("E", *id, applied.as_deref())),
         }
@@ -90,15 +83,6 @@ fn written(prefix: &str, id: usize, applied: Option<&Applied>) -> String {
 }
 
 impl Ty {
-    /// The declared class `K<id>`.
-    pub(crate) const fn class(id: usize, size: u64) -> Ty {
-        Ty::Class {
-            id,
-            size,
-            applied: None,
-        }
-    }
-
     /// The declared struct `S<id>`.
     pub(crate) const fn structure(id: usize, size: u64) -> Ty {
         Ty::Struct {
@@ -121,10 +105,7 @@ impl Ty {
     /// `G<n>` for an instance of a generic class or enum.
     pub(crate) fn bare(&self) -> String {
         match self {
-            Ty::Class {
-                applied: Some(a), ..
-            }
-            | Ty::Struct {
+            Ty::Struct {
                 applied: Some(a), ..
             }
             | Ty::Enum {
@@ -165,33 +146,25 @@ impl Ty {
             Ty::Array(element) => element.least().saturating_add(1),
             Ty::Optional(payload) if matches!(**payload, Ty::Optional(_)) => u64::MAX,
             Ty::Optional(payload) => payload.least(),
-            Ty::Class { .. } | Ty::Struct { .. } | Ty::Enum { .. } => self.floor(),
+            Ty::Struct { .. } | Ty::Enum { .. } => self.floor(),
             Ty::Int(_) | Ty::F64 | Ty::Bool | Ty::Char | Ty::String | Ty::Unit => 0,
         }
     }
 
     /// The most a part of this type holds of a value that holds at most `whole`: all of it, but
-    /// a class object or a struct value, which hold their own size.
+    /// a struct value, which holds its own size.
     pub(crate) fn within(&self, whole: u64) -> u64 {
         match self {
-            Ty::Class { size, .. } | Ty::Struct { size, .. } => *size,
+            Ty::Struct { size, .. } => *size,
             _ => whole,
         }
     }
 
-    /// Whether a fill of it would share one object among its elements (E0067): a class or
-    /// a class optional.
-    pub(crate) fn shared(&self) -> bool {
-        let class = |ty: &Ty| matches!(ty, Ty::Class { .. });
-        class(self) || matches!(self, Ty::Optional(payload) if class(payload))
-    }
-
     /// The size of its smallest value written with an expected type: `""`, `[]` and `None`
-    /// hold none, but a class object or a struct value holds its fields and an enum value its
-    /// first variant.
+    /// hold none, but a struct value holds its fields and an enum value its first variant.
     pub(crate) fn floor(&self) -> u64 {
         match self {
-            Ty::Class { size, .. } | Ty::Struct { size, .. } => *size,
+            Ty::Struct { size, .. } => *size,
             Ty::Enum { least, .. } => *least,
             Ty::Int(_)
             | Ty::F64
@@ -208,9 +181,7 @@ impl Ty {
     /// enum value, or an optional of one.
     pub(crate) fn sized(&self) -> bool {
         match self {
-            Ty::String | Ty::Array(_) | Ty::Class { .. } | Ty::Struct { .. } | Ty::Enum { .. } => {
-                true
-            }
+            Ty::String | Ty::Array(_) | Ty::Struct { .. } | Ty::Enum { .. } => true,
             Ty::Optional(payload) => payload.sized(),
             Ty::Int(_) | Ty::F64 | Ty::Bool | Ty::Char | Ty::Unit => false,
         }
@@ -228,11 +199,9 @@ impl Ty {
             Ty::Bool => 5,
             Ty::Char => 1,
             Ty::String => size,
-            Ty::Array(_)
-            | Ty::Optional(_)
-            | Ty::Class { .. }
-            | Ty::Struct { .. }
-            | Ty::Enum { .. } => Text::of(self, nodes).flat(size),
+            Ty::Array(_) | Ty::Optional(_) | Ty::Struct { .. } | Ty::Enum { .. } => {
+                Text::of(self, nodes).flat(size)
+            }
             Ty::Unit => unreachable!("`unit` has no text"),
         }
     }
@@ -350,7 +319,6 @@ impl Text {
                     depth: text.depth.map(|depth| depth + 1),
                 }
             }
-            Ty::Class { .. } => Text::scalar(chars(&ty.to_string())),
             Ty::Struct { .. } | Ty::Enum { .. } => Text {
                 per_unit: nodes.text,
                 lines: nodes.lines,
@@ -559,27 +527,13 @@ impl Adds {
     }
 }
 
-/// A field of a class or a struct.
+/// A field of a struct.
 #[derive(Clone)]
 pub(crate) struct Field {
     pub(crate) name: String,
     pub(crate) ty: Ty,
-    pub(crate) mutable: bool,
     /// The most size its value may take (decision 5).
     pub(crate) cap: u64,
-}
-
-/// A generated class: `K<id>`. Its fields' types are declared before it, so no class holds
-/// itself.
-pub(crate) struct Class {
-    pub(crate) fields: Vec<Field>,
-    /// The size of each of its objects: one for the object and each field's cap.
-    pub(crate) size: u64,
-    /// For an instance of a generic class, which one and with what.
-    pub(crate) applied: Option<Rc<Applied>>,
-    /// For an instance: whether its fields name every type parameter of the generic class, so a
-    /// construction may leave out the type arguments.
-    pub(crate) inferable: bool,
 }
 
 /// A generated struct: `S<id>`. Its fields' types are declared before it, but for the fields of
@@ -594,8 +548,6 @@ pub(crate) struct Struct {
     /// For an instance: whether its fields name every type parameter of the generic struct, so a
     /// construction may leave out the type arguments.
     pub(crate) inferable: bool,
-    /// Whether a value of it may hold a class object, which no write may store (decision 4).
-    pub(crate) has_class: bool,
     /// For a struct of a pair that hold each other (`Gen::struct_pair`), the pair.
     pub(crate) cycle: Option<Cycle>,
 }
@@ -628,8 +580,6 @@ pub(crate) struct Enum {
     pub(crate) variants: Vec<Variant>,
     /// The size of its first variant's smallest value.
     pub(crate) least: u64,
-    /// Whether a value of it may hold a class object.
-    pub(crate) has_class: bool,
     /// For an instance of a generic enum, which one and with what.
     pub(crate) applied: Option<Rc<Applied>>,
 }
@@ -641,14 +591,13 @@ const ECHO_EVERY: usize = 5;
 pub(crate) struct Scope {
     pub(crate) consts: Vec<Const>,
     pub(crate) funcs: Vec<Func>,
-    pub(crate) classes: Vec<Class>,
     pub(crate) structs: Vec<Struct>,
     pub(crate) enums: Vec<Enum>,
-    /// The types of the classes, structs and enums declared so far.
+    /// The types of the structs and enums declared so far.
     pub(crate) types: Vec<Ty>,
-    /// The instances of generic classes, structs and enums that the program names in its types.
+    /// The instances of generic structs and enums that the program names in its types.
     pub(crate) generic_types: Vec<Ty>,
-    /// The generic classes, structs and enums, each written once.
+    /// The generic structs and enums, each written once.
     pub(crate) generics: Vec<Generic>,
     /// The generic functions.
     pub(crate) gfuncs: Vec<GFunc>,
@@ -658,6 +607,8 @@ pub(crate) struct Scope {
     pub(crate) instances: Vec<(Rc<Applied>, Ty)>,
     /// The type aliases declared so far, which a type may be written as.
     pub(crate) aliases: Vec<Alias>,
+    /// Next marker ID for `@b<n>`/`@a<n>` checks while `let keep` is in scope in `main`.
+    pub(crate) keep_seq: Option<u64>,
     /// The locals in scope, innermost last.
     pub(crate) vars: Vec<Var>,
     /// Where each open block's locals start in `vars`.
@@ -705,30 +656,6 @@ impl Scope {
             return "echo".to_string();
         }
         name
-    }
-
-    /// Whether a value of `ty` may hold a class object, which no field or element assignment
-    /// may store (decision 4).
-    pub(crate) fn contains_class(&self, ty: &Ty) -> bool {
-        match ty {
-            Ty::Class { .. } => true,
-            Ty::Struct { id, .. } => self.structs[*id].has_class,
-            Ty::Enum { id, .. } => self.enums[*id].has_class,
-            Ty::Array(inner) | Ty::Optional(inner) => self.contains_class(inner),
-            Ty::Int(_) | Ty::F64 | Ty::Bool | Ty::Char | Ty::String | Ty::Unit => false,
-        }
-    }
-
-    /// Whether a `mut` call, an assignment or a push may write `field`: it is `mut` and holds no
-    /// class object.
-    pub(crate) fn target_field(&self, field: &Field) -> bool {
-        field.mutable && !self.contains_class(&field.ty)
-    }
-
-    /// Whether an assignment or a `mut` argument may write the field `field` of a struct: it holds
-    /// no class object. A struct field has no `mut`; the root of the path decides.
-    pub(crate) fn struct_field_writable(&self, field: &Field) -> bool {
-        !self.contains_class(&field.ty)
     }
 
     /// Takes `variant` of an enum into `nodes`. A node of an enum value counts 1, and so does
@@ -782,32 +709,20 @@ impl Scope {
         });
     }
 
-    /// The fields of the class or struct `holder`.
+    /// The fields of the struct `holder`.
     pub(crate) fn fields_of(&self, holder: &Ty) -> &[Field] {
         match holder {
-            Ty::Class { id, .. } => &self.classes[*id].fields,
             Ty::Struct { id, .. } => &self.structs[*id].fields,
-            _ => unreachable!("only a class or a struct has fields"),
+            _ => unreachable!("only a struct has fields"),
         }
     }
 
-    /// Whether a construction of the class or struct `holder`, an instance of a generic one, may
-    /// leave out the type arguments.
+    /// Whether a construction of the struct `holder`, an instance of a generic one, may leave out
+    /// the type arguments.
     pub(crate) fn inferable(&self, holder: &Ty) -> bool {
         match holder {
-            Ty::Class { id, .. } => self.classes[*id].inferable,
             Ty::Struct { id, .. } => self.structs[*id].inferable,
-            _ => unreachable!("only a class or a struct is built with its fields"),
-        }
-    }
-
-    /// The type of the class `Scope::classes[id]`.
-    pub(crate) fn class_ty(&self, id: usize) -> Ty {
-        let class = &self.classes[id];
-        Ty::Class {
-            id,
-            size: class.size,
-            applied: class.applied.clone(),
+            _ => unreachable!("only a struct is built with its fields"),
         }
     }
 

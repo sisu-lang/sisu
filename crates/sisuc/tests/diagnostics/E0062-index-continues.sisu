@@ -2,25 +2,24 @@
 // AND the rest of the chain has a mistake that it has when the optional is unwrapped
 // WHEN `sisu check` runs on it
 // THEN it reports each E0062 first, then each mistake of the rest of the chain, which waits below a failed `.`
-// AND an E0062 comes before the E0001 that starts at the same place
-class N2 {
+struct N2 {
     yss: [[i64]]
     oys: [[i64]]?
 }
 
-fn dot_push(c: N2?) {
+fn dot_push(mut c: N2?) {
     c.yss[0].push("a")
 }
 
-fn dot_assign(c: N2?) {
+fn dot_assign(mut c: N2?) {
     c.yss[0] = ["a"]
 }
 
-fn dot_deep(c: N2?) {
+fn dot_deep(mut c: N2?) {
     c.yss[0][0] = "a"
 }
 
-fn dot_compound(c: N2?) {
+fn dot_compound(mut c: N2?) {
     c.yss[0][0] += "a"
 }
 
@@ -28,23 +27,23 @@ fn dot_value(c: N2?) {
     let s: string = c.yss[0][0]
 }
 
-fn dot_own(c: N2?) {
+fn dot_own(mut c: N2?) {
     c.oys[0].push("a")
 }
 
-fn plain_push(c: N2) {
+fn plain_push(mut c: N2) {
     c.yss[0].push("a")
 }
 
-fn plain_assign(c: N2) {
+fn plain_assign(mut c: N2) {
     c.yss[0] = ["a"]
 }
 
-fn plain_deep(c: N2) {
+fn plain_deep(mut c: N2) {
     c.yss[0][0] = "a"
 }
 
-fn plain_compound(c: N2) {
+fn plain_compound(mut c: N2) {
     c.yss[0][0] += "a"
 }
 
@@ -52,23 +51,23 @@ fn plain_value(c: N2) {
     let s: string = c.yss[0][0]
 }
 
-fn plain_own(c: N2) {
+fn plain_own(mut c: N2) {
     c.oys[0].push("a")
 }
 
-fn safe_push(c: N2?) {
+fn safe_push(mut c: N2?) {
     c?.yss[0].push("a")
 }
 
-fn safe_assign(c: N2?) {
+fn safe_assign(mut c: N2?) {
     c?.yss[0] = ["a"]
 }
 
-fn safe_deep(c: N2?) {
+fn safe_deep(mut c: N2?) {
     c?.yss[0][0] = "a"
 }
 
-fn safe_compound(c: N2?) {
+fn safe_compound(mut c: N2?) {
     c?.yss[0][0] += "a"
 }
 
@@ -76,7 +75,7 @@ fn safe_value(c: N2?) {
     let s: string = c?.yss[0][0]
 }
 
-fn safe_own(c: N2?) {
+fn safe_own(mut c: N2?) {
     c?.oys[0].push("a")
 }
 

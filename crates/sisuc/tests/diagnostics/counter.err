@@ -17,7 +17,7 @@ error[E0052]: cannot find function `Countre`
 8 |     let c = Countre(count: total)
   |             ^^^^^^^
   |
-help: a class with a similar name exists: `Counter`
+help: a struct with a similar name exists: `Counter`
   |
 8 -     let c = Countre(count: total)
 8 +     let c = Counter(count: total)

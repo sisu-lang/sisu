@@ -1,6 +1,6 @@
-class Node { _v: i64 }
+struct Node { _xs: [i64] }
 
-fn make(i: i64) -> Node { Node(_v: i) }
+fn make(i: i64) -> Node { Node(_xs: [i]) }
 
 fn main() {
     let mut total = 0

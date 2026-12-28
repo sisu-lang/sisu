@@ -1,8 +1,8 @@
 type Grid = [[char?]]
 type Pairs<T> = [[T]]
 
-class Board {
-    mut cells: Grid
+struct Board {
+    cells: Grid
 }
 
 fn size(g: Grid) -> i64 {
@@ -25,7 +25,7 @@ fn main() {
     let a: Grid = "x"
     let mut g: Grid = [[None]]
     let board = Board(cells: "z")
-    let other = Board(cells: [[None]])
+    let mut other = Board(cells: [[None]])
     other.cells = "q"
     g = "w"
     size("y")

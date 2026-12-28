@@ -2,6 +2,8 @@
 
 Status: accepted, 2026-11-01. It changes [ADR 0005](0005-reference-counting.md)
 and [ADR 0019](0019-enums-are-values-named-through-their-enum.md) (#191).
+Changed in part by [ADR 0046](0046-structs-replace-classes.md) (built
+2026-12-27): boxed structs replace classes.
 
 A drop adds a bounded amount of stack, however deep the value is. Before this
 ADR, a drop recursed once for each object when a chain went through an array

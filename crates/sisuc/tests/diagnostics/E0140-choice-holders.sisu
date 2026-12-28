@@ -18,7 +18,7 @@ interface B {
     type Item
 }
 
-class W<T>: B {
+struct W<T>: B {
     type Item = F<W<W<T>>>
 }
 

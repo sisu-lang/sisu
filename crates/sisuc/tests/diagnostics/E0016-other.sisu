@@ -1,4 +1,4 @@
-class Counter {
+struct Counter {
     let n = 0
 }
 

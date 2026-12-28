@@ -274,7 +274,7 @@ note
 
 {FENCE}sisu pending
 fn main() {{
-    let x = weak 1
+    let x = extern 1
 }}
 {FENCE}
 """,

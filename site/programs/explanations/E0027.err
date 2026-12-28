@@ -1,13 +1,10 @@
-error[E0027]: `Node` can never be constructed: field `next` needs a value of type `Node`
- --> E0027.sisu:2:5
+error[E0027]: no value of `Node` can be built
+ --> E0027.sisu:1:8
   |
-2 |     next: Node
-  |     ^^^^
+1 | struct Node {
+  |        ^^^^ `Node.next` holds a `Node`
   |
-help: if the field can be absent, make it optional: `Node?`
-  |
-2 |     next: Node?
-  |               +
+  = help: a field of type `Node?`, or an enum with a variant that holds no `Node`, ends the chain
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0027

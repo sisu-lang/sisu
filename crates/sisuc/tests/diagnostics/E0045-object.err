@@ -1,8 +1,0 @@
-error[E0045]: `is` tests identity, and `None` is not an object
- --> E0045-object.sisu:5:11
-  |
-5 |     print(n is None)
-  |           ^^^^^^^^^
-
-sisu: 1 error
-sisu: for more on a code, run `sisu explain <code>`: E0045

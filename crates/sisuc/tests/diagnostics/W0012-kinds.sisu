@@ -1,11 +1,11 @@
-class P {
+struct P {
     x: i64
     fn reset(self) {
         print(1)
     }
 }
 
-class Q {
+struct Q {
     y: i64
 }
 

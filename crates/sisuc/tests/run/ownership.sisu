@@ -1,34 +1,35 @@
-// Each function is one ownership case. Valgrind checks that every object is freed exactly once
-// on every path: early exits, spills, field reads and writes, and assignments to itself.
-class E {}
+// GIVEN structs with counted fields
+// WHEN early exits, spills, field reads and writes, and self-assignments run
+// THEN Valgrind sees every value freed once on every path.
+struct E {}
 
-class T {
-    mut count: i64
-    mut _e: E
+struct T {
+    count: i64
+    _e: E
 
     fn add(self, n: i64) -> i64 {
         self.count + n
     }
 }
 
-class Holder {
-    mut child: T
+struct Holder {
+    child: T
 }
 
-class N {}
+struct N {}
 
-class C {
+struct C {
     next: N
 }
 
 // A counted operand before a scalar one, for the spills.
-class P {
+struct P {
     _e: E
     x: i64
 }
 
 // A scalar operand before a counted one: nothing spills.
-class Q {
+struct Q {
     x: i64
     _e: E
 }
@@ -93,10 +94,10 @@ fn early_return(c: bool) {
 // A call, a constructor, a field assignment, a method's receiver and a compound field
 // assignment, each interrupted by `return` at `at`.
 fn spill_return(at: i64) -> i64 {
-    let t = T(count: 0, _e: E())
+    let mut t = T(count: 0, _e: E())
     let a = take(E(), if at == 1 { return 1 } else { 10 })
     let b = P(_e: E(), x: if at == 2 { return 2 } else { 20 }).x
-    pick(t)._e = if at == 3 { return 3 } else { E() }
+    t._e = if at == 3 { return 3 } else { E() }
     let c = t.add(if at == 4 { return 4 } else { 100 })
     t.count += if at == 5 { return 5 } else { 1000 }
     a + b + c + t.count
@@ -104,7 +105,7 @@ fn spill_return(at: i64) -> i64 {
 
 // The same spills interrupted by `break` at `at`.
 fn spill_break(at: i64) {
-    let t = T(count: 0, _e: E())
+    let mut t = T(count: 0, _e: E())
     let mut i = 0
     while i < 2 {
         i += 1
@@ -117,33 +118,26 @@ fn spill_break(at: i64) {
     print(t.count)
 }
 
-// `New` runs its arguments before `sisu_alloc`, so the `return` leaves no object behind.
+// `New` runs its arguments before constructing `Q`, so the `return` leaves no value behind.
 fn new_exits_first(c: bool) {
     let q = Q(x: if c { return } else { 1 }, _e: E())
     print(q.x)
 }
 
 fn reassign_field() {
-    let t = T(count: 0, _e: E())
+    let mut t = T(count: 0, _e: E())
     let mut i = 0
     while i < 3 {
         t._e = E()
         i += 1
     }
-    print(i)
+    print(t.count + i)
 }
 
 // The field is retained before the call's result is released.
 fn field_of_call() {
     let _n = make().next
     let _ = make().next
-}
-
-fn assign_through_call() {
-    let t = T(count: 1, _e: E())
-    pick(t).count = 5
-    pick(t)._e = E()
-    print(t.count)
 }
 
 // `a` is live whether or not the right operand runs.
@@ -153,17 +147,17 @@ fn logic(n: i64) {
     print(a.count > 0 || T(count: n, _e: E()).count > 1)
 }
 
-// Review Focus 1: assigning a reference to itself keeps the object alive.
+// Assigning a value to itself keeps it alive.
 fn self_assign() {
     let mut x = T(count: 7, _e: E())
     x = x
     print(x.count)
-    let h = Holder(child: T(count: 8, _e: E()))
+    let mut h = Holder(child: T(count: 8, _e: E()))
     h.child = h.child
     print(h.child.count)
 }
 
-// Assigning a new object releases the old one and keeps the new one.
+// Assigning a new value releases the old one and keeps the new one.
 fn reassign_local() {
     let mut x = T(count: 7, _e: E())
     x = T(count: 9, _e: E())
@@ -211,7 +205,6 @@ fn main() {
     new_exits_first(false)
     reassign_field()
     field_of_call()
-    assign_through_call()
     logic(0)
     logic(2)
     self_assign()

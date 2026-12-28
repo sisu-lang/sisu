@@ -2,7 +2,7 @@ enum E {
     P(x: i64?, y: i64)
 }
 
-class R {
+struct R {
     w: i64?
     h: i64
 }

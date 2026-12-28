@@ -1,16 +1,15 @@
-// Calls through the table of an `any Shape`. `total` reads an array that holds two classes and two
-// enums: a class is its own data, and an enum value goes into a counted box when it converts, so
-// each call is an indirect call whose entry reads the box. `converted` makes the conversions in
-// its loop: one box for each enum value, none for a class object. It passes each value to `weigh`,
-// which calls itself twice and so stays a call at `-O2`: LLVM cannot take the box out, and the
-// benchmark allocates 3 boxes for each round (the test `any_shapes_should_keep_its_boxes_at_o2`
-// counts them). Every sum depends on each call.
+// Calls through the table of an `any Shape`. `total` reads an array that holds two structs and two
+// enums: each value goes into a counted box when it converts, so each call is an indirect call
+// whose entry reads the box. `converted` makes the conversions in its loop and passes each value
+// to `weigh`, which calls itself twice and so stays a call at `-O2`: LLVM cannot take the boxes
+// out, and the benchmark keeps them (the test `any_shapes_should_keep_its_boxes_at_o2` counts them).
+// Every sum depends on each call.
 interface Shape {
     fn area(self) -> i64
     fn grow(self, by: i64) -> i64
 }
 
-class Square: Shape {
+struct Square: Shape {
     side: i64
 
     fn area(self) -> i64 {
@@ -22,7 +21,7 @@ class Square: Shape {
     }
 }
 
-class Rect: Shape {
+struct Rect: Shape {
     w: i64
     h: i64
 

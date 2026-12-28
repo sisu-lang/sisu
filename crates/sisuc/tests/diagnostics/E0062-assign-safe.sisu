@@ -1,15 +1,16 @@
-class Inner {
-    mut value: i64
+struct Inner {
+    value: i64
 }
 
-class Node {
+struct Node {
     next: Inner
 }
 
-fn bump(n: Node?) {
+fn bump(mut n: Node?) {
     n?.next.value = 1
 }
 
 fn main() {
-    bump(Node(next: Inner(value: 1)))
+    let mut n: Node? = Node(next: Inner(value: 1))
+    bump(mut n)
 }

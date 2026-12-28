@@ -6,11 +6,11 @@ interface Nm {
     fn nm(self) -> string
 }
 
-class Cat: Nm {
+struct Cat: Nm {
     fn nm(self) -> string { "cat" }
 }
 
-class Tag {
+struct Tag {
     name: string
 }
 

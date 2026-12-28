@@ -2,7 +2,7 @@ interface Source {
     type Item
 }
 
-class Countdown: Source {
+struct Countdown: Source {
     type Item = i64
     n: i64
 }

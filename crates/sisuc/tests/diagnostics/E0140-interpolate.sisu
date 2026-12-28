@@ -1,4 +1,4 @@
-class W<T> {
+struct W<T> {
     x: T
 }
 

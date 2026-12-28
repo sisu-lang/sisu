@@ -4,7 +4,7 @@ error[E0013]: there is no `var` in Sisu
 2 |     var n: i64
   |     ^^^
   |
-  = help: a field that can change is marked `mut`
+  = help: a field is written `name: Type`, with no `var` or `mut`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0013

@@ -1,0 +1,9 @@
+// GIVEN line 6 of the program is `    fn close(move self)`, in an interface.
+// WHEN `sisu check` runs on it.
+// THEN it reports E0189 at 6:14.
+
+interface Closable {
+    fn close(move self)
+}
+
+fn main() {}

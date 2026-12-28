@@ -3,10 +3,10 @@
 // call fixes. A class constructor and a method of a generic class do the same.
 fn id<T>(x: T) -> T { x }
 fn first<T>(xs: [T]) -> T { xs[0] }
-class Tag<T, U> {
+struct Tag<T, U> {
     a: T
 }
-class Bag<T> {
+struct Bag<T> {
     v: T
     fn conv<U>(self, _n: i64) -> [U] { [] }
 }

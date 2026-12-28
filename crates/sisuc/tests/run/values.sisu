@@ -1,23 +1,20 @@
-// Element writes give arrays value semantics: a write copies a shared array first, so no
-// other holder of it sees the change. Valgrind checks that every copy is freed exactly once.
-class Board {
-    mut cells: [i64]
+// GIVEN arrays and structs holding arrays
+// WHEN the program writes elements, copies arrays, and runs nested and compound writes
+// THEN each write copies a shared array first. Valgrind sees each copy freed once.
+struct Board {
+    cells: [i64]
 
-    fn set(self, i: i64, v: i64) {
+    fn set(mut self, i: i64, v: i64) {
         self.cells[i] = v
     }
 }
 
-class Holder {
-    mut saved: [i64]
+struct Holder {
+    saved: [i64]
 }
 
-class Node {
-    mut v: i64
-}
-
-fn make() -> Board {
-    Board(cells: [0, 0])
+struct Node {
+    v: i64
 }
 
 fn copied() {
@@ -76,20 +73,9 @@ fn compound() {
 }
 
 fn method() {
-    let board = Board(cells: [0, 0])
+    let mut board = Board(cells: [0, 0])
     board.set(1, 7)
     print(board.cells[1])             // 7
-}
-
-// A class is shared: both locals hold the one object, whose field the write changes. `saved`
-// shares the field's array, so the write stores a copy into the field.
-fn shared_object() {
-    let a = Board(cells: [1, 2])
-    let b = a
-    let saved = a.cells
-    a.cells[0] = 5
-    print(b.cells[0])                 // 5
-    print(saved[0])                   // 1
 }
 
 // Review Focus 2: after `rows[1] = rows[0]`, both slots hold one block.
@@ -106,7 +92,7 @@ fn aliasing() {
 }
 
 // Stores `xs` into `h` while the write's value is evaluated.
-fn keep(h: Holder, xs: [i64]) -> i64 {
+fn keep(mut h: Holder, xs: [i64]) -> i64 {
     h.saved = xs
     9
 }
@@ -114,8 +100,8 @@ fn keep(h: Holder, xs: [i64]) -> i64 {
 // The value comes before the uniqueness walk, so the write copies the array `h` now holds.
 fn value_first() {
     let mut xs = [1]
-    let h = Holder(saved: [])
-    xs[0] = keep(h, xs)
+    let mut h = Holder(saved: [])
+    xs[0] = keep(mut h, xs)
     print(h.saved[0])                 // 1
     print(xs[0])                      // 9
 }
@@ -126,19 +112,11 @@ fn traced(marker: i64, v: i64) -> i64 {
     v
 }
 
-// Prints `marker` and returns a new board.
-fn traced_board(marker: i64) -> Board {
-    print(marker)
-    Board(cells: [0, 0])
-}
-
-// A write runs each index once from the root outwards, then the value. A field root runs
-// its object first.
+// A write runs each index once from the root outwards, then the value.
 fn operand_order() {
     let mut grid = [[0, 0], [0, 0]]
     grid[traced(100, 1)][traced(200, 0)] = traced(300, 4)
     print(grid[1][0])                 // 4
-    traced_board(400).cells[traced(500, 1)] = traced(600, 7)
 }
 
 // The value returns before the index is checked against the length.
@@ -148,17 +126,11 @@ fn exits(c: bool) -> i64 {
     xs[0]
 }
 
-// The value returns after the field's object is evaluated.
+// The value returns after the field is evaluated.
 fn field_exits(c: bool) -> i64 {
-    let board = Board(cells: [1])
+    let mut board = Board(cells: [1])
     board.cells[0] = if c { return 2 } else { 1 }
     board.cells[0]
-}
-
-// The index returns while the temporary object is held.
-fn index_exits(c: bool) -> i64 {
-    make().cells[if c { return 3 } else { 0 }] = 1
-    0
 }
 
 fn main() {
@@ -168,13 +140,9 @@ fn main() {
     during_for()
     compound()
     method()
-    // The temporary object is released after the write.
-    make().cells[0] = 1
-    shared_object()
     aliasing()
     value_first()
-    operand_order()                   // 100, 200, 300, 4, 400, 500, 600
+    operand_order()                   // 100, 200, 300, 4
     print(exits(true))                // 0
     print(field_exits(true))          // 2
-    print(index_exits(true))          // 3
 }

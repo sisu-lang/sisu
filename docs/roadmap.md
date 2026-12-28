@@ -56,13 +56,6 @@ before milestone 9.
 - comparison chains such as `0 <= i < n`, and short-circuit `&&` and `||`
 - integer arithmetic that panics on overflow and division by zero instead of
   wrapping
-- classes with fields and methods, whose objects are freed by reference
-  counting when the last reference goes away; a field is bare, set once by
-  the constructor, or `mut`; a drop uses a bounded amount of stack, however
-  deep the value is
-  ([ADR 0038](adr/0038-deep-drops-defer-past-a-depth-limit.md))
-- `is` that tests identity; a class has `==` only when it lists `Eq` and writes
-  the method (`E0159`)
 - optionals such as `i64?` and `Node?`, with `None`, `?.`, `??`, `if let` and
   `while let`; `T?` is short for the prelude enum `Option<T>`, with the bare
   names `Some` and `None`; an optional can hold an optional, such as `i64??`,
@@ -99,11 +92,25 @@ before milestone 9.
   copies a place and is then only written to warns (`W0016`). A method of a
   struct or an enum can take `mut self`, and `p.move_by(1, 2)` changes `p` with
   no mark at the call. An interface can require `mut self`, and a plain `self`
-  method meets it. Three forms wait for later parts of the work: writes and
-  `mut self` calls through `?.` on a struct value, and `any` of an interface
-  with a `mut self` requirement. Classes work beside structs until they go
-- generic functions, classes, structs, enums and methods, such as
-  `fn first<T>(xs: [T]) -> T?`, `class Stack<T>` and `enum Tree<T>`. The
+  method meets it. A `mut` argument or `mut self` receiver through struct
+  fields, array elements and boxes from a local root is taken with no copy. Two `mut` arguments on one root test their indexes at run time when no
+  field or literal index keeps them apart. If any tested pair matches, all `mut`
+  arguments of the call copy in. More than 6 `mut` arguments on one root still
+  copy in. An interface with a `mut self` requirement can be `any`. A `mut self`
+  call through `any` copies a shared box and changes an unshared box in place.
+  Writes, compound writes, `push` and `mut self` calls work through `?.` on
+  structs, enums, boxed optionals and `(any K)?`. They test the optional before
+  the right side or arguments run, and again before writing or storing back.
+  Move-only structs conform to `NoCopy` and transfer ownership with `move` on
+  both sides of a call, or with `move self` without a call-site mark
+  ([ADR 0057](adr/0057-move-only-structs.md)). `check/moves.rs` rejects missing
+  moves (`E0183`), uses after move (`E0184`), unmovable places (`E0185`), and
+  empty `mut` exits (`E0186`). It also rejects copy-requiring positions
+  (`E0187`), held-read overlaps (`E0188`), and invalid `NoCopy` uses (`E0190`).
+  `[T]` adds `pop()` and `is_empty()`, `Option` and
+  `Result` opt in with `<T: NoCopy>`, and `exchange` swaps move-only values
+- generic functions, structs, enums and methods, such as
+  `fn first<T>(xs: [T]) -> T?`, `struct Stack<T>` and `enum Tree<T>`. The
   type arguments come from the arguments and the expected type, or are
   written out (`first<i64>([])`, `Stack<string>(top: None)`); a generic body
   is checked once, at its definition, and compiled once for each list of type
@@ -117,8 +124,8 @@ before milestone 9.
 - interfaces: `interface Shape { fn area(self) -> f64 }` lists method
   signatures with no body, associated types (`type Item`), type parameters
   and inherited interfaces (`interface Solid: Named`), and `Self` is the
-  conforming type. A class, a struct or an enum conforms in its declaration,
-  as in `class Circle: Shape` with the methods in its body. It can also
+  conforming type. A struct or an enum conforms in its declaration,
+  as in `struct Circle: Shape` with the methods in its body. It can also
   conform in an `extend` block, one interface for each block
   (`extend Celsius: Convert<Fahrenheit> { ... }`); `extend<T> Stack<T>` and `extend Stack<i64>` add methods to some
   instantiations, and a plain `extend T { ... }` adds methods that follow no
@@ -132,11 +139,8 @@ before milestone 9.
 - interface values: `any Shape` is the type of a value of any type that
   conforms to `Shape`, so `[any Shape]` holds a `Circle` and a `Rect`, and a
   call such as `s.area()` runs the method of the type that the value holds. A
-  value converts to an `any` type where one is expected: in a `let` with a
-  type, an argument, a field, an array element, a `return`, a tail, an
-  assignment, the join of two branches, a `break` value, the default of `??`
-  and a variant payload. A class object is its own data; every other value, an
-  enum, a number or a `string`, goes into a counted box that copies of the
+  value converts to `any` where expected: a typed `let`, argument, field,
+  element, `return`, tail, assignment, join, `break`, `??`, or payload. Every value goes into a counted box that copies of the
   value share. An `any Shape` conforms to `Shape`, so `total<T: Shape>` takes
   an `[any Shape]`. It prints as the value inside prints, and has no `==` or
   `<` (`E0159`). An optional does not convert: an `i64?` is no `any Display`
@@ -148,25 +152,25 @@ before milestone 9.
   errors (`E0165`)
 - type aliases, `type Grid = [[char?]]` and `type Pairs<T> = [[T]]`: another
   name for a type, so a `Grid` is a `[[char?]]` everywhere, inside type
-  arguments too. An alias of a class, a struct or an enum builds values as the
+  arguments too. An alias of a struct or an enum builds values as the
   type does: `P(x: 1.0, y: 2.0)`, `E.Num(1)`. An alias of a number type
   converts. An alias that refers to itself is an error (`E0161`). So is a type
   that nests past 256 levels (`E0071`) or holds more than 100,000 distinct
   types (`E0162`). The checker replaces each alias, so no later stage
   sees one
-- the prelude's interfaces `Display`, `Eq`, `Ord` and `AnyObject`. `print`,
-  interpolation and `to_string()` use `Display`, and every type that can be a
-  type argument has one: a class prints its name, or the text of its own
+- the prelude's interfaces `Display`, `Eq`, `Ord` and `NoCopy`. `print`,
+  interpolation and `to_string()` use `Display`, and every copyable type that can
+  be a type argument has one: a struct prints its fields, or the text of its own
   `to_string`. `==` and `!=` use `Eq`, and `<`, `<=`, `>` and `>=` use `Ord`.
   The compiler writes the conformances of numbers, strings, arrays,
-  optionals, enums and structs, and a program writes those of a class. A type
-  that has no `==` or `<` is an error (`E0159`). Only a class conforms to
-  `AnyObject` (`E0158`), and `a is b` on a `T: AnyObject` tests identity. Printing
-  an optional at the top level warns (`W0015`), and `.to_string()` does not
+  optionals, enums and structs. A type that has no `==` or `<` is an error
+  (`E0159`). `NoCopy` marks move-only structs and generic parameters that accept
+  them. Printing an optional at the top level warns (`W0015`), and
+  `.to_string()` does not
   ([ADR 0036](adr/0036-every-type-prints-and-printing-an-optional-warns.md))
 - `dbg(x)`, which writes `file:line:column: source = value` to standard error
-  and returns `x`, so it can wrap any expression; it shows a class one level
-  deep and lays a value out as `{x:#}` does, and it does not warn. `{x:#}` in
+  and returns `x`, so it can wrap any expression; it shows a struct's fields
+  and lays a value out as `{x:#}` does, and it does not warn. `{x:#}` in
   interpolation lays a value out to fit 80 columns: a part that does not fit
   breaks into one element per line, indented by four spaces. `#` does not
   combine with a width, an alignment or a precision (`E0109`)
@@ -177,9 +181,9 @@ before milestone 9.
   It works as an expression or a statement, with one arm per line or a `;` between arms.
   A pattern is a variant, bare or through its enum (`Num(n)`, `Expr.Num(n)`),
   whose sub-patterns nest, or a name that binds, or `_`.
-  A pattern is also a literal (`0`, `'a'`, `"x"`, `true`) on any integer type, `char`, `bool` or `string`.
-  It can be a range (`'A'..='Z'`, `0..10`) on any integer type or `char`.
-  At a class or array position, it is only a name or `_`. At an optional position,
+  A pattern is also a literal (`0`, 'a', "x", `true`) on any integer type, `char`, `bool` or `string`.
+  It can also be a range (`'A'..='Z'`, `0..10`) on any integer type or `char`.
+  At a struct or array position, it is only a name or `_`. At an optional position,
   `Some(p)` and `None` match the optional, and a variant, a literal or a
   range matches the value inside; patterns may
   be alternatives
@@ -732,8 +736,8 @@ The compiler is fuzzed in two stages:
 | # | Milestone | Done when |
 | --- | --- | --- |
 | 9 | Closures and lazy iterator methods (`map`, `filter`, `count`, `sum`), plus a `filter_some`-style method on `[T?]` | Closures first: a function that takes an `(i64) -> bool` runs with a closure that captures a local. Then `words.filter(w => w.len() > 3).count()` runs |
-| 10 | Records, named arguments, default parameters, and `p as name` to bind a whole sub-pattern | A `Point` record prints and compares with no hand-written methods |
-| 11 | Modules, `pub` visibility, and a standard library written in Sisu (`Map`), including `os.env(name)`, `os.exit(code)`, and an `io` module with `read_lines()`, read-everything and `read_bytes()` | Modules first: a program of two files, each with a class of the same name, builds and runs. Then a word-frequency tool reads like a Python script |
+| 10 | Named arguments, default parameters, and `p as name` to bind a whole sub-pattern (structs landed in ADR 0046) | Named arguments and default parameters work cleanly |
+| 11 | Modules, `pub` visibility, and a standard library written in Sisu (`Map`), including `os.env(name)`, `os.exit(code)`, and an `io` module with `read_lines()`, read-everything and `read_bytes()` | Modules first: a program of two files, each with a struct of the same name, builds and runs. Then a word-frequency tool reads like a Python script |
 | 12 | Error handling: `T \| E` (`Result<T, E>`) and a `?` operator, in eight plan stages; the settled decisions are in [ADR 0051](adr/0051-a-failure-is-written-t-or-e.md) | File I/O code has no nested error checks |
 
 Every milestone's "Done when" also includes generator rules for its features ([ADR 0033](adr/0033-every-language-feature-has-a-generator-rule.md)).
@@ -937,12 +941,11 @@ settle before work starts.
 | Milestone 8: generics and interfaces | Done | 12, iterator methods (9), generated conformances on request (10), the standard library (11) |
 | Slices: range indexes, `first`, `last`, `get` | 8 | `mut` parameters (step 1), milestone 9 |
 | Milestone 12: `Result` and `?` | 7, 8 | File I/O, the standard library (11), concurrency |
-| `weak` fields (ADR 0008). The rule covers a `T?` with `T: AnyObject` and an `(any I)?` with a class-only `I`, so the `weak` examples for `any` wait for it | None | Closures that capture their owner |
-| Milestone 9: closures and function types | `weak` fields, slices. Decisions: closure syntax, weak captures, argument labels, `return` inside a closure | Iterator methods (9), concurrency |
+| Milestone 9: closures and function types | Slices. Decisions: closure syntax, argument labels, `return` inside a closure | Iterator methods (9), concurrency |
 | Milestone 9: lazy iterator methods | 8, slices, closures | The standard library (11) |
-| Milestone 10: named arguments, default parameters | Decision: argument labels | Records (10) |
-| Milestone 10: records, tuples, newtypes | 4 for `print`. Decisions: values with fields, argument labels | Generated conformances on request, tuple patterns in closure parameters (9) |
-| Milestone 10: generated conformances on request | 7, 8, records. Decision: equality and hashing | `Map` keys of user types (11) |
+| Milestone 10: named arguments, default parameters | Decision: argument labels | Tuple/newtype work |
+| Milestone 10: tuples, newtypes | 4 for `print`. Decisions: argument labels (structs landed in ADR 0046) | Generated conformances on request, tuple patterns in closure parameters (9) |
+| Milestone 10: generated conformances on request | 7, 8, structs. Decision: equality and hashing | `Map` keys of user types (11) |
 | Milestone 11: modules and `pub` | Keywords reserved, a build of more than one file | The standard library (11), opaque types (11) |
 | Milestone 11: standard library in Sisu | 8, 12, iterator methods (9), modules | Concurrency |
 | Concurrency | 8, 9, 11, 12 | |
@@ -956,7 +959,8 @@ once the decisions it needs are settled:
   code. Settle the shared ones first, because several tracks build on each:
   what is left of argument labels (records and named arguments), closure
   syntax for closures, and values with fields for records.
-- **Closures**: `weak` fields, then closures and function types from
+- **Closures**: closures and function types from milestone 9 (`weak` fields were
+  superseded by [ADR 0046](adr/0046-structs-replace-classes.md)).
   milestone 9. A function type names concrete types, such as
   `(i64) -> bool`, so closures need no generics.
 - **Calls**: named arguments and default parameters from milestone 10.
@@ -980,12 +984,6 @@ once the decisions it needs are settled:
 - **Tooling**: everything under "Early tooling", and from "Later and stretch
   goals" parser error recovery, the lints whose features exist, linking with
   `lld`, and debug info.
-
-Shared machinery also orders work that is otherwise independent. `weak`
-fields split a class object's count word in two (ADR 0008), while arrays and
-milestone 4's strings keep one count, so the shared `@sisu_rc.retain` splits
-by kind. Land `weak` fields and strings one after the other, not as two
-rewrites of `codegen/rc.rs` at once.
 
 Milestone 8 is done, so milestone 12 and the Sisu prelude can start,
 iterator methods once closures are done too, and generated conformances on
@@ -1057,50 +1055,35 @@ Each is small once its milestone's main feature exists:
   compile error. Swift and Kotlin share a captured variable, which is
   hidden shared state; only Swift's capture list copies one. Sisu shares one
   only when the capture list says so (decided 2026-10-29). In
-  `tree.walk([mut count] n => count += 1)`, the closure shares the
-  `let mut` local `count`, which lives in a counted cell on the heap. A
-  callback can then count or collect without a class to hold the result.
-  A closure can reach the cell, so the rules treat it as a field of a
-  class object. A borrowed argument from it is retained first (ADR 0029).
-  A `mut self` method written in Sisu can be called on it: the call copies
-  the value in and out, as for a `mut` argument
-  ([ADR 0043](adr/0043-mut-parameters-copy-in-and-out.md)). A class that stores a closure
-  capturing that same object is a
-  cycle, so the closure needs a way to capture weakly, as Swift's
-  `[weak self]` does (ADR 0008; see "Weak captures" in "Open decisions").
+  `tree.walk([mut count] n => count += 1)`, removed by
+  [ADR 0046](adr/0046-structs-replace-classes.md): a closure captures a copy.
+  A callback gets its state as a `mut` parameter or returns it.
 - Milestone 9: a closure that does not escape needs no box. A closure passed
   as an argument and never stored, returned or captured ends with the call,
   so its captured values can stay in the caller's frame with no allocation
   and no count updates. A closure captures by value, so a program cannot tell
   the two apart: this is a `mir` optimization, not syntax. Swift marks the
   closures that escape with `@escaping`; Sisu needs no mark.
-- Milestone 9: `weak` fields (ADR 0008), at the latest. A stored closure
-  that captures its owner is the first cycle ordinary code makes without
-  meaning to.
 - Milestone 9, once tuples (milestone 10) exist: patterns in closure
   parameters, so a closure can take a tuple apart. A tuple pattern keeps its
   own parentheses, as Rust writes `|(k, v)|`: `entries.map(((k, v)) => k)` takes one tuple apart, and
   `(k, v) => k` always has two parameters. The meaning is in the syntax, so
   a reader does not need `map`'s signature to know which it is.
-- Milestone 10: records declare fields in the body, one per line, as
-  classes do (ADR 0011). A record's fields take no `mut`: nothing in
-  `let p` changes, and any field of `let mut p` can. A method that changes
-  its record takes `mut self` and is called only on a place that can change,
-  so `p.move_by(1, 2)` changes `p` with no copy. A record that contains
-  itself is an error whose help says to use a class.
-- Milestone 10: generated conformances on request. A record or enum that
-  declares `Hash` or `Ord` after its name, as in `record Point: Hash {`, gets
-  the methods written by the compiler from its fields, in declaration order,
-  as Swift synthesizes `Hashable` and `Comparable`. It is a compile error on
-  the declaration when a field lacks the interface, not at a distant `Map`
-  that uses the type as a key. `==` and `print` need no declaration: a
-  record, enum or tuple has them when its fields do. Function values have
-  neither until "Equality, hashing and order" decides otherwise. The list is
-  fixed by the compiler: this replaces
-  derive macros, not user code generation.
+- Milestone 10: structs replaced planned records in
+  [ADR 0046](adr/0046-structs-replace-classes.md). A struct's fields take no
+  `mut`, and a `mut self` method changes its receiver in place.
+- Milestone 10: generated conformances on request. A struct or enum that lists
+  `Hash` or `Ord` (`struct Point: Hash`) gets compiler-written methods from its
+  fields in order. This works like Swift's `Hashable` and `Comparable`. If a
+  field lacks the interface, the error stands on the declaration, not on a
+  distant `Map` key. `==` and `print` need no declaration: a
+  copyable struct, enum or tuple has them when its fields do. Function values
+  have neither until "Equality, hashing and order" decides otherwise. The list
+  is fixed by the compiler: this replaces derive macros, not user code
+  generation.
 - `mut self` requirements in interfaces (built with structs, part 2). A
-  struct or an enum meets one with `mut self` or with plain `self`, and a
-  class meets one with plain `self`, as in Swift.
+  struct or an enum meets one with `mut self` or with plain `self`, as in
+  Swift.
 - Milestone 8: Array `push`: a built-in that grows the block in place when
   nothing else holds it, doubling its capacity when full, and copies it first
   when it is shared (ADR 0007). The other methods that change an array take
@@ -1278,10 +1261,9 @@ How it uses the machine:
   waiting threads use about 11 KB of memory each. The cost of copying a value
   is not yet measured.
 
-The copy follows ADR 0010. Codegen generates `@sisu_rc.copy.<Class>` next to
-the drop glue. One visited map covers a whole crossing, so shared objects and
-cycles keep their shape. Like drop, it loops along the fields that hold a
-class of the same cycle of classes, so a long list copies in constant stack.
+The copy follows ADR 0010. Codegen copies each counted part, using one visited
+map per crossing so shared blocks keep their shape. A move-only value crosses
+by a move ([ADR 0046](adr/0046-structs-replace-classes.md)).
 
 The spec must settle these before work starts:
 
@@ -1296,8 +1278,7 @@ The spec must settle these before work starts:
 - **`join`.** `join() -> T` now. When a task can die alone on a panic, add
   `try_join() -> Result<T, Panic>`, so no program breaks.
 - **What crossing means** for a closure that captures closures, for an
-  iterator, for a `weak` field whose object is not part of the copy
-  (ADR 0008), and for an object in a top-level `const`.
+  iterator, and for a value in a top-level `const`.
 - **Lazy iterators.** Milestone 9's `map` is lazy, so mapping `s.spawn` over
   a range and then `join` over the result would start each task and join it
   before starting the next. The example collects the handles first for that
@@ -1324,8 +1305,7 @@ Later, each with its own design:
   `scope`. Nothing outside the program can wake such tasks, but the check
   must run under the runtime's lock, and a task waiting for I/O or a timer
   does not count.
-- `Mutex<T>` and atomics. Defer them: a mutex that hands out references to
-  class objects would leak them to other tasks.
+- `Mutex<T>` and atomics. Defer them: tasks share no mutable data.
 
 ## Later and stretch goals
 
@@ -1355,32 +1335,16 @@ These do not make code nicer to write, so they wait:
   milestone 9, see the milestones table): there is no `Slice` type. A range
   index gives a `[T]` that shares the block of its parent. A write or a trim
   copies it ([ADR 0042](adr/0042-a-slice-shares-its-block.md)).
-- A `Value` bound for type parameters, the mirror of `AnyObject`: every type
-  that is not a class, nor an optional of one, conforms, and nothing else can.
-  Milestone 8 rejects `[x; n]` in a generic body when `x` is a `T` or `T?`,
-  because `T` may be a class and every element would be the same object
-  (E0067); `T: Value` would allow it. The ban only rejects programs, so
-  lifting it breaks none. Open: whether an enum or array that holds a class
-  conforms.
 - More lint checks as compiler warnings, as in Go's `vet` and `rustc`'s
-  built-in lints, with no separate tool and no configuration file. The
-  checker already warns about code after `return`, `break` or `continue`,
-  about a `let mut` (`var` before milestone 4) that is never reassigned, about
-  a function that calls itself on every path, about a `while` whose
-  condition nothing in the loop changes, and about unused variables,
-  parameters, functions, methods, classes, enums, constants, fields and
-  variants. A name starting with `_`, such as `_score`, is exempt from the
+  built-in lints, with no separate tool and no configuration file.
+  The checker warns about dead code after jumps, unused `let mut`, and
+  unconditional recursion. It also warns about unchanged `while` conditions and
+  unused items, locals, parameters, fields, and variants. A name starting with `_`, such as `_score`, is exempt from the
   unused-name warnings, as in Rust and Gleam. Comparing a value that is not
   optional with `None` is an error. Still to come:
-  - a class with no `mut` field that nothing compares with `is`, suggesting
-    `record` (ADR 0011);
   - an unused import, which waits for milestone 11;
   - `.0` or `.1` on a tuple outside a short closure, suggesting element
-    names or `let (a, b) = ...`;
-  - a cycle shape, suggesting `weak` (ADR 0008): two classes whose fields
-    point at each other, or a class with both a `[C]` and a `C?` field of its
-    own type. From milestone 9, also a closure stored in a field of the
-    object it captures.
+    names or `let (a, b) = ...`.
 
   An attribute such as `@allow(unused)` could later silence one declaration.
 - Debug info (DWARF), so `gdb` steps through Sisu source. Stepping does not
@@ -1393,11 +1357,10 @@ These do not make code nicer to write, so they wait:
   Roc do. A parameter is borrowed unless its function consumes it: stores it,
   returns it, passes it to an owned parameter, or assigns it to a named local,
   which keeps ADR 0007's handover to a `let mut`. The result is one flag per
-  parameter, and the ownership pass never moves a borrowed parameter. Callers
-  copy an argument read from a `mut` field, a weak field or an array element
-  before the call. A `for` over a place that cannot change, and a `match` on a
-  binding of a borrowed `match`, keep the parameter borrowed. Among the limits
-  that remain: a function called through a closure keeps owned parameters.
+  parameter, and the ownership pass never moves a borrowed parameter. A `for`
+  over a place that cannot change, and a `match` on a binding of a borrowed
+  `match`, keep the parameter borrowed. Among the limits that remain: a
+  function called through a closure keeps owned parameters.
 - Reusing a box in `match`. Built as part 5 of mir
   ([ADR 0030](adr/0030-match-takes-its-scrutinee-apart.md)); it awaits its
   measured verdict. Milestone 7 boxes the enum fields that close a cycle. When
@@ -1644,7 +1607,7 @@ accepted.
 - Unrestricted operator overloading.
 - Function overloading. A closure variant gets its own name, such as `sum_of`
   beside `sum` ([ADR 0039](adr/0039-sisu-has-no-function-overloading.md)).
-- Inheritance. A `class` is a reference type, not a hierarchy. Composition,
+- Inheritance. A `struct` is a value type, not a hierarchy. Composition,
   enums (milestone 7) and interfaces (milestone 8) cover polymorphism, as in
   Rust and Go.
 - Macros. They hide code from error messages, the formatter and the
@@ -1656,8 +1619,8 @@ accepted.
 - Variadic parameters. An array costs two characters, `sum([1, 2, 3])`, and
   uses a type that already exists. `print` is built in, and formatting uses
   string interpolation.
-- Pointers in Sisu code. A class is already a reference, and records and
-  arrays are values. A raw pointer exists only as `CPtr` behind the C FFI.
+- Pointers in Sisu code. Values, boxes and arrays cover data structures
+  without raw pointers. A raw pointer exists only as `CPtr` behind the C FFI.
 - Formatter options. One style ends style debates.
 - A separate linter. Lints are compiler warnings.
 - `import *`. A reader must always see where a name comes from.
@@ -1895,10 +1858,6 @@ accepted.
   method read like a loop, but only works for a closure that does not escape,
   and the same word then means two things. Leaving the closure is the simpler
   rule; lazy iterators and `break` in a `for` loop cover early exit.
-- **Weak captures.** Decide before closures. A closure stored in a field of
-  the object it captures is a cycle that a `weak` field cannot break
-  (ADR 0008). Decide how a closure captures one name weakly, as Swift's
-  `[weak self]` does, and what the closure sees once the object is gone.
 - **Recovering from a panic.** Decide with the concurrency design, and
   before milestone 12's file handles. Today a panic ends the process with
   exit code 101: right for a command-line tool, wrong for a server, where
@@ -1919,40 +1878,32 @@ accepted.
     socket or a C library's handle, stays open until user drop code closes
     it; decide the two together.
   - A `catch` inside a task, as Rust's `catch_unwind` and Go's `recover`
-    do. Code after the catch can see class objects left half changed, and
-    it is a second way to handle errors beside `Result`.
+    do. It is a second way to handle errors beside `Result`.
 
   The tests scheduled right after milestone 6 (now `@test` functions) do not
   wait for this: running each test in a child process isolates its panic with
   no runtime support.
 - **User drop code.** Decide before milestone 12's file handles, together with
-  recovering from a panic. Today drop only frees memory; code the user writes
-  to run at drop earns its place when an object holds something outside
-  memory: a file, a socket, a lock. Decide its form, an interface the compiler
-  calls (Rust's `Drop`) or a block in the class (Swift's `deinit`); what
-  happens when the drop code stores `self` somewhere, so the object outlives
-  its last reference; how it runs inside the loop that drops the classes of
-  a cycle (ADR 0005), and when the depth limit defers its object (ADR 0038);
-  and whether a panic runs it. An object in a cycle
-  is never dropped, so drop code cannot be what makes a program correct.
+  recovering from a panic. Today drop only frees memory; user drop code runs
+  when a move-only struct (`NoCopy`) holds a file, socket or lock
+  ([ADR 0046](adr/0046-structs-replace-classes.md),
+  [ADR 0057](adr/0057-move-only-structs.md)). Decide its form, what happens on
+  panic, and what a holder's drop sees while a field is taken.
 - **Nested optionals.** Resolved in milestone 8
   ([ADR 0024](adr/0024-optionals-nest.md)): optionals nest, `??` and `if let`
   peel one layer, and `?.` flattens one.
 - **Equality, hashing and order.** Resolved in milestone 8, except for
   function values:
-  - Classes: [ADR 0022](adr/0022-classes-compare-by-identity.md) makes them
-    compare by identity (`is`). A class has `==` only when it conforms to `Eq`
-    by hand, so a comparison that could follow a cycle is never hidden behind
-    `==`. Classes get no `Hash`: a class object used as a `Map` key and then
-    changed would corrupt the map, and hashing by identity would disagree with
-    a hand-written `Eq`.
+  - Structs: [ADR 0046](adr/0046-structs-replace-classes.md) superseded
+    [ADR 0022](adr/0022-classes-compare-by-identity.md). A copyable struct has
+    generated `==` when every field has `Eq`.
   - Floats: [ADR 0017](adr/0017-floats-follow-ieee-754.md) settles them. `f64`
     conforms to `Eq` and `Ord` with IEEE semantics, so NaN is not equal to
     itself and `-0.0 == 0.0`, and it gets no `Hash`.
   - `Hash`'s shape is decided for milestone 11:
     `interface Hash: Eq { fn hash(self, h: mut Hasher) }`.
   - Function values: whether they have `==` and `print`, and so what a
-    record or class that holds one gets.
+    struct that holds one gets.
 - **Integer widths and wrapping.** Closed by
   [ADR 0056](adr/0056-number-types-convert-only-when-written.md). All eight
   integer widths are implemented, with explicit direct conversions and

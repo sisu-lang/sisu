@@ -4,12 +4,12 @@
 // AND runs `let was = exchange(mut x, 5)` and prints `was`, then `x`
 // THEN it prints "[1]", then "[]"
 // AND it prints "None", then "5"
-class Board {
-    mut cells: [i64]
+struct Board {
+    cells: [i64]
 }
 
 fn main() {
-    let b = Board(cells: [1])
+    let mut b = Board(cells: [1])
     let old = exchange(mut b.cells, [])
     print(old)
     print(b.cells)

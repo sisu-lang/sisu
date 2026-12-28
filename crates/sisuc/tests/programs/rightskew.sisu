@@ -1,7 +1,7 @@
 // A right-skewed tree of 100 000 nodes, run under a 256 KiB stack. Its drop frees each node
 // from a pending list, in one frame. A drop that recursed on `right` would need a frame per
 // node and overflow that stack.
-class Tree {
+struct Tree {
     _left: Tree?
     right: Tree?
     _v: i64

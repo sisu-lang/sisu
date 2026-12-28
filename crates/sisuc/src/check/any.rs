@@ -12,7 +12,7 @@ use super::unused_names::Used;
 use super::{Checked, CheckedBlock, Checker, DeferredAsType, Origin, Poisoned, block_type};
 use crate::ast;
 use crate::conformance::{any_closure, interface_closure};
-use crate::diagnostic::{DiagnosticKind, NotAny, NotConformForm};
+use crate::diagnostic::{DiagnosticKind, NoCopyReason, NotAny, NotConformForm};
 use crate::source::Span;
 use crate::tir::{self, InterfaceId, Type, TypeArgs, TypeKind};
 
@@ -62,8 +62,6 @@ enum ReasonKind {
     Assoc(usize),
     /// The root inherits the interface `owner` with these arguments, which name `Self`.
     InheritsSelf(TypeArgs),
-    /// The requirement at this place takes `mut self`. Part 3 lets `any` call it.
-    MutSelf(usize),
 }
 
 /// The `any` type that a value converts to under `want`, which is `any I` or `(any I)?`, and the
@@ -85,6 +83,13 @@ impl Checker<'_> {
     /// names no interface or the interface cannot be `any`.
     pub(super) fn resolve_any(&mut self, written: &ast::TypeExpr) -> Option<Type> {
         let bound = self.bound(written, None)?;
+        if self.is_no_copy(bound.interface) {
+            self.error(DiagnosticKind::NoCopyNotAllowed {
+                at: bound.at,
+                reason: NoCopyReason::Any,
+            });
+            return None;
+        }
         let any = Type::intern(TypeKind::Any(bound.interface, bound.args));
         // A program that names an `any` type needs the layout of its table, which only `mono`
         // gives, whether or not a value converts to it.
@@ -130,7 +135,8 @@ impl Checker<'_> {
     /// keeps.
     fn report_as_type(&mut self, held: DeferredAsType) {
         if self.interfaces_resolved {
-            let any = self.why_not_any(held.interface).is_none();
+            let any =
+                held.interface != self.lang.no_copy && self.why_not_any(held.interface).is_none();
             self.error(DiagnosticKind::InterfaceAsType {
                 name: held.name,
                 written: Some(held.written),
@@ -180,9 +186,6 @@ impl Checker<'_> {
             ReasonKind::InheritsSelf(args) => NotAny::InheritsSelf {
                 inherited: self.bound_text(reason.owner, args),
             },
-            ReasonKind::MutSelf(at) => NotAny::MutSelf {
-                method: method(self, at),
-            },
         };
         let owner = (reason.owner != bound.interface
             && !matches!(reason.kind, ReasonKind::InheritsSelf(_)))
@@ -197,9 +200,8 @@ impl Checker<'_> {
 
     /// Why `interface` cannot be `any`, or `None` when it can. The reason is the first one among
     /// its own requirements, then in each interface it inherits, depth first in the order of the
-    /// lists. A `mut self` requirement is the reason only when no interface has another. The
-    /// answers are kept by interface. The reason of each interface in the walk is kept by
-    /// interface and arguments, so a shared ancestor is read once.
+    /// lists. The answers are kept by interface. The reason of each interface in the walk is kept
+    /// by interface and arguments, so a shared ancestor is read once.
     ///
     /// The requirements are read over the interface's own parameters and `Self`. The answer is
     /// the same for every argument of a generic interface, because an argument names no `Self`.
@@ -229,7 +231,7 @@ impl Checker<'_> {
                 ANY_VISITS.set(ANY_VISITS.get() + 1);
             },
         );
-        let lasting = closure.iter().find_map(|&(entry, args)| {
+        let answer = closure.iter().find_map(|&(entry, args)| {
             // An argument that names `Self` names the type behind the `any` in a table, which
             // has no conformance for it.
             if args.get().iter().any(|&arg| mentions_self(arg)) {
@@ -239,17 +241,6 @@ impl Checker<'_> {
                 });
             }
             self.entry_reason(entry, args, this)
-        });
-        // A `mut self` requirement is a reason only until part 3, so a lasting reason wins.
-        let answer = lasting.or_else(|| {
-            closure.iter().find_map(|&(entry, _)| {
-                let requirements = &self.interfaces[entry.0].requirements;
-                let at = requirements.iter().position(|r| r.self_mut.is_some())?;
-                Some(AnyReason {
-                    owner: entry,
-                    kind: ReasonKind::MutSelf(at),
-                })
-            })
         });
         self.any_roots.insert(interface, answer);
         answer
@@ -365,6 +356,10 @@ impl Checker<'_> {
     /// an interface that inherits `I` keeps its data, and any other value goes into a counted box
     /// (`mono` and `codegen` choose, by the type that a parameter stands for). An optional
     /// does not convert: unwrap it first. An optional `any` value is written `(any I)?`.
+    #[expect(
+        clippy::result_large_err,
+        reason = "checker passes Checked directly without boxing on the error path"
+    )]
     pub(super) fn any_conversion(
         &mut self,
         at: Span,
@@ -541,6 +536,14 @@ impl Checker<'_> {
                 }
                 Conversion::ToAny(target) => {
                     let got = self.table.resolve(e.ty);
+                    if self.is_move_only(got) {
+                        let reported = self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                            ty: self.type_name(got),
+                            at: e.span,
+                            reason: crate::diagnostic::MoveOnlyReason::ToAny,
+                        });
+                        return Err(Poisoned::new(Some(target), reported));
+                    }
                     self.converted_to_any(e.span, got, target);
                     to_any(e, target)
                 }
@@ -645,10 +648,7 @@ fn mentions_self(ty: Type) -> bool {
                 }
             }
             TypeKind::Array(part) | TypeKind::Optional(part) => stack.push(part),
-            TypeKind::Class(_, args)
-            | TypeKind::Struct(_, args)
-            | TypeKind::Enum(_, args)
-            | TypeKind::Any(_, args) => {
+            TypeKind::Struct(_, args) | TypeKind::Enum(_, args) | TypeKind::Any(_, args) => {
                 stack.extend_from_slice(args.get());
             }
             TypeKind::Assoc(base, _, args, _) => {

@@ -1,9 +1,9 @@
-class Two<A, B> {
+struct Two<A, B> {
     a: A
     b: B
 }
 
-class Source {
+struct Source {
     fn make<X>(self) -> Two<X, bool> {
         panic("no")
     }

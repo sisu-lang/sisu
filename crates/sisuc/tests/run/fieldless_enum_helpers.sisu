@@ -67,8 +67,8 @@ enum Tree {
     Node(Tree, Kind, Tree)
 }
 
-class Cell {
-    mut k: Kind
+struct Cell {
+    k: Kind
 }
 
 // `!b` gives the other result, and the `match` turns it back.
@@ -202,7 +202,7 @@ fn main() {
         print(x)   // Small
     }
     // exchange and mut field
-    let cell = Cell(k: Kind.Small)
+    let mut cell = Cell(k: Kind.Small)
     cell.k = Kind.Large
     print(cell.k)   // Large
     let mut e = Kind.Small

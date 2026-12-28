@@ -1,11 +1,11 @@
 // Loop labels: `break` and `continue` name an outer loop. A label is open from its `name:` to
 // the end of its loop's body, so after `break` a name reads as the label only while it is open;
 // sibling loops can share one; and an argument label stays apart from a loop label.
-class Box {
+struct Box {
     outer: i64
 }
 
-class Item {
+struct Item {
     name: string
     weight: i64
 }

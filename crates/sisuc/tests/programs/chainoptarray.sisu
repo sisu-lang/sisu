@@ -1,5 +1,5 @@
 // The same chain of 300 000 objects, each in an array of optional elements `[A?]`.
-class A {
+struct A {
     _next: [A?]
 }
 

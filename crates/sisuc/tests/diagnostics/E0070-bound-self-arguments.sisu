@@ -1,4 +1,4 @@
-class Box<T> {
+struct Box<T> {
     x: T
 }
 extend<T: Eq> Box<T> {

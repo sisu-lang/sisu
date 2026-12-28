@@ -1,18 +1,18 @@
-class Two<A, B> {
+struct Two<A, B> {
     a: A
     b: B
 }
 
-class Cell<T> {
+struct Cell<T> {
     v: T
 }
 
-class Fixed {
+struct Fixed {
     v: i64
 }
 
-class Slot {
-    mut n: i64
+struct Slot {
+    n: i64
 }
 
 enum Gen<T> {
@@ -62,7 +62,7 @@ fn main() {
     takes(id(mk2()))
     let mut b2: i64 = 0
     b2 = id(mk2())
-    let b3 = Slot(n: 0)
+    let mut b3 = Slot(n: 0)
     b3.n = id(mk2())
     let b4 = Fixed(v: id(mk2()))
     let b5 = Plain.C(id(mk2()))

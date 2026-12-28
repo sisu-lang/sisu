@@ -16,7 +16,7 @@ fn add(a: i64, b: i64) -> i64 { a + b }
 fn parameter() {
     print(add(1, "x"))
 }
-class P {
+struct P {
     fn m(self, n: i64) -> i64 { n }
 }
 fn method(p: P) {
@@ -42,7 +42,7 @@ fn match_tail(e: E) -> i64 {
         B => "x"
     }
 }
-class Q {
+struct Q {
     v: i64
 }
 fn field() {

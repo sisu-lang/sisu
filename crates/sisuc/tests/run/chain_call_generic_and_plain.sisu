@@ -1,0 +1,103 @@
+// GIVEN an interface with a `mut self` requirement, a `mut self` struct, a plain-`self` struct, and a class
+// WHEN generic functions call `o?.add` and `o?.put` through `?.`
+// THEN `mut self` updates in place, plain `self` leaves the value unchanged, and absent skips arguments
+interface Adder {
+    fn add(mut self) -> i64
+    fn put(mut self, s: string)
+    fn get(self) -> i64
+}
+
+struct MutVal: Adder {
+    n: i64
+    s: string
+
+    fn add(mut self) -> i64 {
+        self.n += 1
+        self.n
+    }
+
+    fn put(mut self, s: string) {
+        self.s = s
+    }
+
+    fn get(self) -> i64 {
+        self.n
+    }
+}
+
+struct PlainVal: Adder {
+    n: i64
+
+    fn add(self) -> i64 {
+        self.n + 10
+    }
+
+    fn put(self, s: string) {
+        print(s)
+    }
+
+    fn get(self) -> i64 {
+        self.n
+    }
+}
+
+struct RefVal: Adder {
+    n: i64
+
+    fn add(mut self) -> i64 {
+        self.n += 1
+        self.n
+    }
+
+    fn put(self, s: string) {
+        print(s)
+    }
+
+    fn get(self) -> i64 {
+        self.n
+    }
+}
+
+fn bump<T: Adder>(mut o: T?) -> i64? {
+    o?.add()
+}
+
+fn boom_str() -> string {
+    print("boom")
+    "x{1}"
+}
+
+fn clear_gen<T: Adder>(mut o: T?) -> string {
+    o = None
+    "discarded{1}"
+}
+
+fn put_cleared<T: Adder>(mut o: T?) {
+    o?.put(clear_gen(mut o))
+}
+
+fn put_absent<T: Adder>(mut o: T?) {
+    o?.put(boom_str())
+}
+
+fn main() {
+    let mut mv: MutVal? = MutVal(n: 1, s: "init")
+    print(bump(mut mv) ?? -1)           // 2
+    print(mv?.get() ?? -1)              // 2
+    put_cleared(mut mv)
+    print(mv == None)                   // true
+
+    let mut pv: PlainVal? = PlainVal(n: 5)
+    print(bump(mut pv) ?? -1)           // 15
+    print(pv?.get() ?? -1)              // 5
+    put_cleared(mut pv)
+    print(pv == None)                   // true
+
+    let mut pv_none: PlainVal? = None
+    put_absent(mut pv_none)
+    print(pv_none == None)              // true
+
+    let mut rv: RefVal? = RefVal(n: 2)
+    print(bump(mut rv) ?? -1)           // 3
+    print(rv?.get() ?? -1)              // 3
+}

@@ -1,0 +1,11 @@
+// GIVEN a plain parameter returned by a function
+// WHEN `sisu check` runs on it
+// THEN it reports E0185 at 8:5
+
+struct File: NoCopy {}
+
+fn keep(f: File) -> File {
+    f
+}
+
+fn main() {}

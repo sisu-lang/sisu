@@ -4,10 +4,10 @@ error[E0153]: `Circle` conforms to `Shape` twice
 13 | extend Circle: Shape {
    |                ^^^^^
    |
-  ::: E0153.sisu:5:15
+  ::: E0153.sisu:5:16
    |
- 5 | class Circle: Shape {
-   |               ----- first conformance here
+ 5 | struct Circle: Shape {
+   |                ----- first conformance here
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0153

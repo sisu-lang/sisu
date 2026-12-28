@@ -113,11 +113,8 @@ enum Rule {
     Assign,
     /// `v[i] = e`.
     Element,
-    /// `v.push(e)`, `v[i].push(e)`, `v[i]?.push(e)`, `v?.push(e)`, or a guarded push onto a `mut`
-    /// field.
+    /// `v.push(e)`, `v[i].push(e)`, `v[i]?.push(e)`, or `v?.push(e)`.
     Push,
-    /// `v.g = e` or `v?.g = e`, or `op=` in place of `=` for a number.
-    SetField,
     /// A write to a field of a struct local at any depth: `v.a.g = e`, `v[i].g = e`, or a guarded
     /// `push` or element write onto an array field.
     SetStruct,
@@ -176,9 +173,11 @@ impl Gen<'_> {
             let rest = self.fuel - share;
             self.fuel = share;
             if !self.callees_any().is_empty() && self.pick(2) == 1 {
-                self.w.line();
-                self.cost.statement();
-                self.statement(Self::call_stmt);
+                self.wrap_keep(|g| {
+                    g.w.line();
+                    g.cost.statement();
+                    g.statement(Self::call_stmt);
+                });
             } else {
                 self.stmt();
             }
@@ -193,13 +192,15 @@ impl Gen<'_> {
         if self.mut_pick(MUT_CALL_ONE_IN) != 0 || !self.mut_call_possible() {
             return;
         }
-        let fuel = std::mem::replace(&mut self.fuel, MUT_FUEL);
-        self.swap_streams();
-        self.w.line();
-        self.cost.statement();
-        self.statement(Self::mut_call);
-        self.swap_streams();
-        self.fuel = fuel;
+        self.wrap_keep(|g| {
+            let fuel = std::mem::replace(&mut g.fuel, MUT_FUEL);
+            g.swap_streams();
+            g.w.line();
+            g.cost.statement();
+            g.statement(Self::mut_call);
+            g.swap_streams();
+            g.fuel = fuel;
+        });
     }
 
     /// A call of a function or a method as a statement, printing what it returns where it can.
@@ -223,15 +224,11 @@ impl Gen<'_> {
         if self.scope.vars.iter().any(assignable) {
             rules.push(Rule::Assign);
         }
-        if self.scope.vars.iter().any(|var| self.settable(var)) {
+        if self.scope.vars.iter().any(Self::settable) {
             rules.push(Rule::Element);
         }
         if !self.push_targets().is_empty() {
             rules.push(Rule::Push);
-        }
-        if !self.field_targets().is_empty() {
-            // Twice: a `mut` field is rare in scope, and it takes both `=` and `op=`.
-            rules.extend([Rule::SetField, Rule::SetField]);
         }
         if !self.compound_targets().is_empty() {
             rules.push(Rule::Compound);
@@ -495,12 +492,11 @@ impl Gen<'_> {
             }
             Rule::Element => {
                 let vars: Vec<usize> = (0..self.scope.vars.len())
-                    .filter(|&v| self.settable(&self.scope.vars[v]))
+                    .filter(|&v| Self::settable(&self.scope.vars[v]))
                     .collect();
                 let pick = self.pick(vars.len());
                 self.set_element(vars[pick]);
             }
-            Rule::SetField => self.set_field(),
             Rule::SetStruct => self.set_struct_field(),
             Rule::Push => self.push_stmt(),
             Rule::Compound => self.compound(),
@@ -534,7 +530,7 @@ impl Gen<'_> {
     pub(crate) fn mut_uses(&self, v: usize) -> Vec<MutUse> {
         let var = &self.scope.vars[v];
         let mut uses = Vec::new();
-        if self.settable(var) {
+        if Self::settable(var) {
             uses.push(MutUse::Element);
         }
         if self
@@ -955,9 +951,7 @@ impl Gen<'_> {
         if matches!(ty, Ty::Optional(_)) {
             uses.push(OpenUse::Coalesce);
         }
-        if !self.scope.contains_class(ty) {
-            uses.push(OpenUse::Binary);
-        }
+        uses.push(OpenUse::Binary);
         if !self.open_gcallees(ty).is_empty() {
             uses.push(OpenUse::GenericCall);
         }
@@ -967,7 +961,7 @@ impl Gen<'_> {
                 OpenUse::ReceiverLen,
                 OpenUse::ReceiverContains,
             ]);
-            if !self.scope.contains_class(elem) && matches!(&**elem, Ty::Optional(_) | Ty::Int(_)) {
+            if matches!(&**elem, Ty::Optional(_) | Ty::Int(_)) {
                 uses.push(OpenUse::WriteElement);
             }
         }
@@ -1029,7 +1023,7 @@ impl Gen<'_> {
             (_, false) if ty.sized() => (MAX_SIZE, 0),
             _ => (0, 0),
         };
-        (base, room, self.optional_growth(ty, mutable, base))
+        (base, room, Self::optional_growth(ty, mutable, base))
     }
 
     /// The local `name` of `ty` with the `(base, room, grow)` that `local_sizes` gave.
@@ -1055,7 +1049,7 @@ impl Gen<'_> {
         } else {
             0
         };
-        let fill = self.pick(2) == 1 && !element.shared();
+        let fill = self.pick(2) == 1;
         let len = self.upto((MAX_SIZE / (1 + base)).min(if fill { MAX_BOUND } else { 4 }));
         let size = array_size(len, base);
         let rooms: Vec<u64> = SIZES
@@ -1063,8 +1057,7 @@ impl Gen<'_> {
             .filter(|room| *element == Ty::String && size + room <= MAX_SIZE || *room == 0)
             .collect();
         let room = rooms[self.pick(rooms.len())];
-        // Only an array of a type with no class object takes a `push`, and it has room for a few.
-        let grow = if self.scope.contains_class(element) || size + room + GROW > MAX_SIZE {
+        let grow = if size + room + GROW > MAX_SIZE {
             0
         } else {
             GROW
@@ -1091,14 +1084,12 @@ impl Gen<'_> {
     }
 
     /// The growth that `?.push` may take from a local of type `ty` whose first value reaches
-    /// `size`: a mutable optional array of a type with no class object, when `size` leaves room
-    /// for it within `MAX_SIZE`. It pushes whether the optional holds an array or `None`.
-    pub(crate) fn optional_growth(&self, ty: &Ty, mutable: bool, size: u64) -> u64 {
+    /// `size`: a mutable optional array when `size` leaves room for it within `MAX_SIZE`. It pushes
+    /// whether the optional holds an array or `None`.
+    pub(crate) fn optional_growth(ty: &Ty, mutable: bool, size: u64) -> u64 {
         match ty {
             Ty::Optional(payload)
-                if mutable
-                    && matches!(&**payload, Ty::Array(element) if !self.scope.contains_class(element))
-                    && size + GROW <= MAX_SIZE =>
+                if mutable && matches!(&**payload, Ty::Array(_)) && size + GROW <= MAX_SIZE =>
             {
                 GROW
             }
@@ -1106,21 +1097,15 @@ impl Gen<'_> {
         }
     }
 
-    /// Whether an element of `var` may take an assignment: a mutable array with an element,
-    /// of a type that holds no class object (decision 4).
-    pub(crate) fn settable(&self, var: &Var) -> bool {
-        has_elements(var)
-            && matches!(&var.ty, Ty::Array(element) if !self.scope.contains_class(element))
+    /// Whether an element of `var` may take an assignment: a mutable array with an element.
+    pub(crate) fn settable(var: &Var) -> bool {
+        has_elements(var) && matches!(&var.ty, Ty::Array(_))
     }
 
-    /// The places a `push` may append to. A mutable array takes a `push` when its type holds no
-    /// class object (decision 4). Its growth must cover a slot and the smallest element, at each
-    /// run. The same holds for an element of a mutable array of such arrays, and for a mutable
-    /// optional array, which `?.` pushes to where it holds one. An element of a mutable array of
-    /// optional arrays takes a `?.` push on the same terms. A `mut` array field, or optional
-    /// array field, takes a guarded `push` when its elements have no size. One more element is
-    /// then one more size. A local that holds an optional class object takes the same guarded
-    /// `push` through `?.`.
+    /// The places a `push` may append to. Its growth must cover a slot and the smallest element,
+    /// at each run. The same rule holds for an element of a mutable array of such arrays. It also
+    /// holds for a mutable optional array, which `?.` pushes to. An element of a mutable array of
+    /// optional arrays takes a `?.` push on the same terms.
     pub(crate) fn push_targets(&self) -> Vec<Push> {
         let mut targets = Vec::new();
         for (v, var) in self.scope.vars.iter().enumerate() {
@@ -1130,7 +1115,7 @@ impl Gen<'_> {
                 room > element.floor()
             };
             match &var.ty {
-                Ty::Array(element) if var.assignable && !self.scope.contains_class(element) => {
+                Ty::Array(element) if var.assignable => {
                     if covers(element) {
                         targets.push(Push::Local(v));
                     }
@@ -1146,45 +1131,15 @@ impl Gen<'_> {
                     }
                 }
                 Ty::Optional(payload) => match &**payload {
-                    Ty::Array(element)
-                        if var.assignable
-                            && !self.scope.contains_class(element)
-                            && covers(element) =>
-                    {
+                    Ty::Array(element) if var.assignable && covers(element) => {
                         targets.push(Push::Optional(v));
                     }
-                    Ty::Class { id, .. } => targets.extend(self.field_pushes(v, *id, true)),
                     _ => {}
                 },
-                Ty::Class { id, .. } => targets.extend(self.field_pushes(v, *id, false)),
                 _ => {}
             }
         }
         targets
-    }
-
-    /// The pushes onto the `mut` array fields of the class `id`, which the local `v` holds, or
-    /// holds an optional of when `through`. A field may be an optional array. Only a field whose
-    /// elements have no size takes one.
-    fn field_pushes(&self, v: usize, id: usize, through: bool) -> Vec<Push> {
-        let fields = self.scope.classes[id].fields.iter().enumerate();
-        fields
-            .filter(|(_, field)| {
-                let array = match &field.ty {
-                    Ty::Optional(payload) => &**payload,
-                    ty => ty,
-                };
-                matches!(array, Ty::Array(element) if !element.sized())
-                    && self.scope.target_field(field)
-            })
-            .map(|(f, _)| {
-                if through {
-                    Push::Through(v, id, f)
-                } else {
-                    Push::Field(v, id, f)
-                }
-            })
-            .collect()
     }
 
     /// `v.push(e)`, `v[i].push(e)`, `v[i]?.push(e)`, `v?.push(e)` or `if v.g.len() < cap {
@@ -1251,43 +1206,6 @@ impl Gen<'_> {
                 // The argument runs only when the element holds an array.
                 self.conditionally(|g| g.pushed(v, &element));
             }
-            Push::Field(v, class, f) | Push::Through(v, class, f) => {
-                let through = matches!(target, Push::Through(..));
-                let field = &self.scope.classes[class].fields[f];
-                // An optional array field takes `?.` as an optional object does.
-                let (element, optional) = match field.ty.clone() {
-                    Ty::Array(element) => (*element, false),
-                    Ty::Optional(payload) => match *payload {
-                        Ty::Array(element) => (*element, true),
-                        _ => unreachable!("only an optional array field takes a push"),
-                    },
-                    _ => unreachable!("only an array field takes a push"),
-                };
-                let chained = through || optional;
-                let place = format!(
-                    "{}{}.{}",
-                    self.scope.vars[v].name,
-                    if through { "?" } else { "" },
-                    field.name
-                );
-                // An absent object or field has no length: the guard reads it as 0, so the push
-                // runs and does nothing.
-                let len = if chained {
-                    format!("({place}?.len() ?? 0)")
-                } else {
-                    format!("{place}.len()")
-                };
-                self.w.text(&format!("if {len} < {} ", field.cap));
-                self.conditionally(|g| {
-                    g.open_block();
-                    g.w.line();
-                    g.cost.statement();
-                    g.w.text(&format!("{place}{}.push(", if chained { "?" } else { "" }));
-                    g.expr(&element, 0);
-                    g.w.text(")");
-                    g.close_block();
-                });
-            }
         }
     }
 
@@ -1311,59 +1229,6 @@ impl Gen<'_> {
         var.push(1 + added.size, times);
     }
 
-    /// `v.g = e`, or `v.g op= e` of a number: a `string` takes only `=`, as its cap leaves it no
-    /// room to grow. Through `?.`, `v?.g = e`, its right side runs only when `v` holds an object
-    /// (ADR 0037).
-    pub(crate) fn set_field(&mut self) {
-        let targets = self.field_targets();
-        let (v, class, f) = targets[self.pick(targets.len())];
-        let field = &self.scope.classes[class].fields[f];
-        let (ty, cap) = (field.ty.clone(), field.cap);
-        let through = matches!(self.scope.vars[v].ty, Ty::Optional(_));
-        self.w.text(&format!(
-            "{}{}.{}",
-            self.scope.vars[v].name,
-            if through { "?" } else { "" },
-            field.name
-        ));
-        let write = |g: &mut Self| {
-            if matches!(ty, Ty::Int(_) | Ty::F64) && g.pick(3) != 0 {
-                g.compound_by(&ty);
-            } else {
-                g.w.text(" = ");
-                g.expr(&ty, cap);
-            }
-        };
-        if through {
-            self.conditionally(write);
-        } else {
-            write(self);
-        }
-    }
-
-    /// The fields an assignment may target, each as its local, class and index there: a
-    /// `mut` field of a type that holds no class object (decision 4). The local may hold an
-    /// optional of the object, which `?.` goes through.
-    pub(crate) fn field_targets(&self) -> Vec<(usize, usize, usize)> {
-        let mut targets = Vec::new();
-        for (v, var) in self.scope.vars.iter().enumerate() {
-            let id = match &var.ty {
-                Ty::Class { id, .. } => *id,
-                Ty::Optional(payload) => match **payload {
-                    Ty::Class { id, .. } => id,
-                    _ => continue,
-                },
-                _ => continue,
-            };
-            for (f, field) in self.scope.classes[id].fields.iter().enumerate() {
-                if self.scope.target_field(field) {
-                    targets.push((v, id, f));
-                }
-            }
-        }
-        targets
-    }
-
     /// The fields a write may target. They are in the struct locals that the body may change,
     /// and in the elements of the array locals of structs that it may change. A target is each
     /// field, and each field of a struct in a field, down to `MAX_DEPTH` levels. A field that
@@ -1374,7 +1239,7 @@ impl Gen<'_> {
         for (root, var) in self.scope.vars.iter().enumerate() {
             let (id, element) = match &var.ty {
                 Ty::Struct { id, .. } if var.assignable => (*id, false),
-                Ty::Array(element) if self.settable(var) => match **element {
+                Ty::Array(element) if Self::settable(var) => match **element {
                     Ty::Struct { id, .. } => (id, true),
                     _ => continue,
                 },
@@ -1395,17 +1260,15 @@ impl Gen<'_> {
         paths: &mut Vec<StructPath>,
     ) {
         let (id, _) = *steps.last().expect("a path should hold a step");
-        for (f, field) in self.scope.structs[id].fields.iter().enumerate() {
+        for (f, _field) in self.scope.structs[id].fields.iter().enumerate() {
             steps.last_mut().expect("a path should hold a step").1 = f;
-            if self.scope.struct_field_writable(field) {
-                paths.push(StructPath {
-                    root,
-                    element,
-                    at: 0,
-                    steps: steps.clone(),
-                });
-            }
-            if let Ty::Struct { id: inner, .. } = field.ty
+            paths.push(StructPath {
+                root,
+                element,
+                at: 0,
+                steps: steps.clone(),
+            });
+            if let Ty::Struct { id: inner, .. } = self.scope.structs[id].fields[f].ty
                 && steps.len() < MAX_DEPTH
             {
                 steps.push((inner, 0));
@@ -1443,9 +1306,7 @@ impl Gen<'_> {
         let Field { ty, cap, .. } = path.field(&self.scope).clone();
         let text = self.path_text(&path);
         let element = match &ty {
-            Ty::Array(element) if !element.sized() && !self.scope.contains_class(element) => {
-                Some((**element).clone())
-            }
+            Ty::Array(element) if !element.sized() => Some((**element).clone()),
             _ => None,
         };
         match element {
@@ -1962,7 +1823,7 @@ impl Gen<'_> {
         self.w.text(&format!("for {name} in "));
         // The source has no expected type.
         let array = self.in_header(|g| {
-            if g.pick(2) == 0 || element.shared() {
+            if g.pick(2) == 0 {
                 g.array_literal(&element, MAX_SIZE, true)
             } else {
                 g.fill(&Ty::Array(Box::new(element.clone())), MAX_SIZE, true)
@@ -2308,9 +2169,6 @@ pub(crate) enum Push {
     OptionalElement(usize),
     /// A local that holds an optional array, which `?.` pushes to.
     Optional(usize),
-    Field(usize, usize, usize),
-    /// A field of the object that a local holds an optional of, which `?.` pushes through.
-    Through(usize, usize, usize),
 }
 
 /// The compound assignments of a number but `*=`.
@@ -2380,32 +2238,6 @@ mod tests {
                 named.insert(text);
             }
             assert_eq!(named.len(), 2, "{kind}: each open label should be named");
-        }
-    }
-
-    /// A struct holding a class is not top-level `Ty::Class`, so `!payload.shared()` passes
-    /// while `contains_class` is true.
-    #[test]
-    fn pick_open_use_should_skip_write_element_when_element_holds_a_class() {
-        use super::super::scope::{Struct, Ty};
-        use super::OpenUse;
-
-        let ty = Ty::Array(Box::new(Ty::Optional(Box::new(Ty::structure(0, 1)))));
-        for byte in 0..=255_u8 {
-            let bytes = [byte; 8];
-            let mut g = Gen::new(&bytes);
-            g.scope.structs.push(Struct {
-                fields: Vec::new(),
-                size: 1,
-                applied: None,
-                inferable: false,
-                has_class: true,
-                cycle: None,
-            });
-            assert!(
-                !matches!(g.pick_open_use(&ty), OpenUse::WriteElement),
-                "byte {byte} picked WriteElement for a class-holding struct element"
-            );
         }
     }
 }

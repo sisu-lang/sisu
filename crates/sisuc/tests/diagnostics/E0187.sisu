@@ -1,0 +1,11 @@
+// GIVEN a `NoCopy` struct passed to a generic function with a plain type parameter
+// WHEN `sisu check` runs on it
+// THEN it reports E0187 at 10:10
+
+struct File: NoCopy {}
+
+fn keep<T>(x: T) {}
+
+fn main() {
+    keep(File())
+}

@@ -1,5 +1,5 @@
-class Counter {
-    mut n: i64
+struct Counter {
+    n: i64
 
     fn reset() {
         print(0)

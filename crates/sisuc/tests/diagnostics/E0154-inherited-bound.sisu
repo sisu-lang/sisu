@@ -6,7 +6,7 @@ interface Ord2: Same {
     fn less(self, other: Self) -> bool
 }
 
-class Heap<T> {
+struct Heap<T> {
     items: [T]
 }
 
@@ -22,7 +22,7 @@ extend<T: Same> Heap<T>: Ord2 {
     }
 }
 
-class Heap2<A, B> {
+struct Heap2<A, B> {
     a: A
     b: B
 }
@@ -39,7 +39,7 @@ extend<A: Ord2, B: Ord2> Heap2<A, B>: Same {
     }
 }
 
-class Heap1<A, B> {
+struct Heap1<A, B> {
     a: A
     b: B
 }

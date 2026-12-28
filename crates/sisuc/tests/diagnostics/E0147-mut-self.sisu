@@ -1,7 +1,6 @@
 // GIVEN an interface `Adder` whose `add` takes `mut self`
 // WHEN a parameter has the type `Adder`
-// THEN it reports E0147 at `Adder`, whose help offers a type parameter and no `any Adder`: the
-// `mut self` requirement keeps `Adder` from `any`
+// THEN it reports E0147 at `Adder`, whose help offers a type parameter and `any Adder`
 interface Adder {
     fn add(mut self)
 }

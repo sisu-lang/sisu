@@ -20,8 +20,9 @@
 //! after the call. A borrowed parameter has no scope release.
 //!
 //! A call through the table of an `any` value (`DynCall`) has a fixed convention: its receiver is
-//! borrowed, read in place, and every other argument is owned. The entry of the table adapts to
-//! the concrete method's own flags (ADR 0029). It may run any written method, so it is a clobber
+//! borrowed, read in place, unless `muts[0]` is true, when it is consumed and `Out { index: 0 }`
+//! restores it; every other argument is owned. The entry of the table adapts to the concrete
+//! method's own flags (ADR 0029). It may run any written method, so it is a clobber
 //! (`may_call_written`). A conversion to `any` (`ToAny`) consumes its operand.
 //!
 //! A `mut` parameter (ADR 0043) has an out slot: the caller passes one more pointer for it, and
@@ -62,9 +63,7 @@ use rustc_hash::FxHashMap;
 use crate::conformance::Written;
 use crate::source::Span;
 use crate::tir::TypeKind;
-use crate::tir::{
-    self, BinaryOp, ClassId, CompareOp, EnumId, Format, FuncId, MathOp, Stream, StructId,
-};
+use crate::tir::{self, BinaryOp, CompareOp, EnumId, Format, FuncId, MathOp, Stream, StructId};
 pub(crate) use crate::tir::{LocalId, Type, UnaryOp};
 
 mod certify;
@@ -114,6 +113,9 @@ pub(crate) struct Function {
     /// value parameters, and the function stores the parameter's final value there (`SetOut`).
     /// A `mut` parameter is never borrowed.
     pub(crate) muts: Vec<bool>,
+    /// Per parameter, whether it is a `move` parameter (or `move self` at slot 0): the callee
+    /// owns it and never borrows it.
+    pub(crate) move_params: Vec<bool>,
     pub(crate) ret: Type,
     /// Whether the prelude writes the function. Codegen gives it two hidden last parameters, the
     /// location of its caller, which its panics report. They are no locals, so no pass sees them.
@@ -163,6 +165,8 @@ pub(crate) struct Local {
     pub(crate) ty: Type,
     /// Whether the local holds a reference that codegen counts: `ty.is_counted`.
     pub(crate) counted: bool,
+    /// Whether the local's type is transitively move-only (`NoCopy`).
+    pub(crate) move_only: bool,
     /// The block that was current when lowering created the local, which dominates every
     /// block that mentions it. A source local that lowering never reaches keeps the entry block.
     pub(crate) scope: BlockId,
@@ -205,11 +209,6 @@ pub(crate) struct Place {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Projection {
-    /// A class field; `mutable` for a `mut` field.
-    Field {
-        index: usize,
-        mutable: bool,
-    },
     Payload {
         variant: usize,
         field: usize,
@@ -236,9 +235,6 @@ impl Projection {
     /// The type that the projection reaches from a value of type `ty` of `program`.
     pub(crate) fn projected(&self, program: &tir::Program, ty: Type) -> Type {
         match (self, ty.kind()) {
-            (Projection::Field { index, .. }, TypeKind::Class(class, _)) => {
-                program.classes[class.0].fields[*index].ty
-            }
             (Projection::Payload { variant, field }, TypeKind::Enum(id, _)) => {
                 program.enums[id.0].variants[*variant].fields[*field].ty
             }
@@ -260,7 +256,6 @@ impl Projection {
     /// stable for the same reason.
     pub(crate) const fn stable(&self) -> bool {
         match self {
-            Projection::Field { mutable, .. } => !*mutable,
             Projection::Payload { .. }
             | Projection::Some
             | Projection::StructField { .. }
@@ -329,11 +324,7 @@ pub(crate) enum Rvalue {
         span: Span,
         quiet: bool,
     },
-    New {
-        class: ClassId,
-        args: Vec<Operand>,
-    },
-    /// A struct value, which consumes its fields as a `New` does.
+    /// A struct value, which consumes its fields.
     Struct {
         id: StructId,
         args: Vec<Operand>,
@@ -378,18 +369,18 @@ pub(crate) enum Rvalue {
     /// bytes, or when that capacity is below 256 bytes; else a copy in a block of its own (see
     /// ADR 0042). Its type is the operand's.
     Trim(Operand),
-    /// A call through the table of the receiver, the first of `args`, an `any` value, of the
-    /// requirement `method` of `interface`, with `iargs` as its type arguments (the receiver's
-    /// type first). Its convention is fixed, not inferred: the receiver is read in place, and the
-    /// callee holds no reference to it that the caller keeps; every other argument is owned, so
-    /// the table's entry adapts to the concrete method's flags. `muts` has one flag for each of
-    /// `args`: whether it is a `mut` argument, which the call gives an out slot after its values.
+    /// A call through the table of the receiver (the first of `args`, an `any` value). It calls
+    /// `method` of `interface`, with `iargs` as its type arguments (the receiver's type first). The
+    /// receiver is read in place unless `modes[0]` is `Mut`. When it is `Mut`, the call consumes
+    /// the receiver and `Out { index: 0 }` restores it. `modes` has one entry for each of `args`:
+    /// `MoveOnlyRead` reads a plain move-only argument in place without releasing it in the
+    /// entry glue; `Owned` transfers ownership; `Mut` adds an out slot.
     DynCall {
         interface: tir::InterfaceId,
         iargs: tir::TypeArgs,
         method: u32,
         args: Vec<Operand>,
-        muts: Vec<bool>,
+        modes: Vec<tir::DynArgMode>,
     },
     Concat {
         lhs: Operand,
@@ -461,10 +452,6 @@ pub(crate) enum Rvalue {
         /// temporary that holds the `None`, so this is the one place that tells.
         none: Option<Side>,
     },
-    Is {
-        lhs: Operand,
-        rhs: Operand,
-    },
     Print {
         stream: Stream,
         operand: Operand,
@@ -504,7 +491,6 @@ impl Rvalue {
             | Rvalue::CopyStr(_)
             | Rvalue::Borrow(_)
             | Rvalue::Unwrap(_)
-            | Rvalue::New { .. }
             | Rvalue::Struct { .. }
             | Rvalue::Variant { .. }
             | Rvalue::ArrayLit(_)
@@ -526,7 +512,6 @@ impl Rvalue {
             | Rvalue::Unary { .. }
             | Rvalue::Binary { .. }
             | Rvalue::Compare { .. }
-            | Rvalue::Is { .. }
             | Rvalue::ToAny(_)
             | Rvalue::Trim(_) => false,
         }
@@ -549,6 +534,11 @@ pub(crate) enum Statement {
     },
     /// Moves the place's reference into `dest`; the place owns nothing until its store.
     Take {
+        dest: LocalId,
+        place: Place,
+    },
+    /// Moves a field value out of `place` into `dest` and zeroes `place`'s storage.
+    MoveOut {
         dest: LocalId,
         place: Place,
     },
@@ -590,6 +580,11 @@ pub(crate) enum Statement {
         bindings: Vec<(LocalId, Place)>,
         rest: Vec<Place>,
     },
+    /// Removes and returns the last element of an array place as `T?`, or `None`.
+    Pop {
+        dest: LocalId,
+        place: Place,
+    },
     /// Frees a token's block, if it holds one; the block's contents were moved out.
     Free(LocalId),
 }
@@ -602,9 +597,11 @@ impl Statement {
     pub(super) fn clobbers(&self, function: &Function) -> bool {
         match self {
             Statement::Assign { value, .. } => value.may_call_written(),
-            Statement::Take { dest, .. } => function.locals[dest.0].counted,
+            Statement::Take { dest, .. } | Statement::MoveOut { dest, .. } => {
+                function.locals[dest.0].counted
+            }
             Statement::Store { value, .. } => certify::counted_value(function, value),
-            Statement::MakeUnique { .. } | Statement::Push { .. } => true,
+            Statement::MakeUnique { .. } | Statement::Push { .. } | Statement::Pop { .. } => true,
             Statement::Release(_)
             | Statement::ScopeRelease(_)
             | Statement::Check(_)
@@ -651,6 +648,13 @@ pub(crate) enum Terminator {
         some: BlockId,
         none: BlockId,
     },
+    /// Branches on whether every `Projection::Some` along `place` and the final optional slot at
+    /// `place` hold a value, checking bounds at each index in order. Moves nothing.
+    TestPresentChain {
+        place: Place,
+        some: BlockId,
+        none: BlockId,
+    },
     SwitchValue {
         operand: Operand,
         arms: Vec<(Const, BlockId)>,
@@ -672,7 +676,8 @@ impl Terminator {
             Terminator::Goto(to) => ([Some(*to), None], &[], &[], None),
             Terminator::Branch { then, else_, .. } => ([Some(*then), Some(*else_)], &[], &[], None),
             Terminator::IfPresent { some, none, .. }
-            | Terminator::TestPresent { some, none, .. } => {
+            | Terminator::TestPresent { some, none, .. }
+            | Terminator::TestPresentChain { some, none, .. } => {
                 ([Some(*some), Some(*none)], &[], &[], None)
             }
             Terminator::SwitchTag {
@@ -694,14 +699,27 @@ impl Terminator {
     }
 }
 
+/// Whether lowering takes a marked `mut` argument out of its place instead of copying it in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Takes {
+    #[default]
+    On,
+    Off,
+}
+
 /// The mir of `program`, with each parameter that its function does not consume borrowed, each
 /// box that a token can hold built into it, its copies, moves and releases placed, and each
 /// loop's `make_unique` of the arrays it writes hoisted to its pre-header, each scope release and
 /// `free` elaborated, and each retain/release pair within a block removed. A debug build
 /// certifies each function and panics on a violation.
+pub(crate) fn build(program: &tir::Program) -> Program {
+    build_with(program, Takes::On)
+}
+
+/// `build` with `takes` choosing whether marked `mut` arguments are taken or copied.
 // `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
-pub(crate) fn build(program: &tir::Program) -> Program {
+pub(crate) fn build_with(program: &tir::Program, takes: Takes) -> Program {
     #[cfg(debug_assertions)]
     tir::assert_exit_flags(program);
     let assumed = params::assumed(program);
@@ -711,7 +729,7 @@ pub(crate) fn build(program: &tir::Program) -> Program {
         .enumerate()
         .map(|(id, borrowed)| {
             let (function, consulted, reuses) =
-                lower::function(program, FuncId(id), borrowed, &mut written);
+                lower::function(program, FuncId(id), borrowed, &mut written, takes);
             (function, (consulted, reuses))
         })
         .unzip();
@@ -727,7 +745,7 @@ pub(crate) fn build(program: &tir::Program) -> Program {
             .zip(&modes[id])
             .any(|(&consulted, &borrowed)| consulted && !borrowed)
         {
-            functions[id] = lower::function(program, FuncId(id), &modes[id], &mut written).0;
+            functions[id] = lower::function(program, FuncId(id), &modes[id], &mut written, takes).0;
         }
     }
     params::rewrite(&mut functions, &modes);

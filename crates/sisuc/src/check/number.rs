@@ -180,9 +180,7 @@ impl Checker<'_> {
             // The base is a value: the value check reports it.
             Resolved::Local { .. }
             | Resolved::Constant(_)
-            | Resolved::Item(
-                ItemId::Class(_) | ItemId::Struct(_) | ItemId::Function(_) | ItemId::Interface(_),
-            ) => {
+            | Resolved::Item(ItemId::Struct(_) | ItemId::Function(_) | ItemId::Interface(_)) => {
                 return None;
             }
             _ => {}

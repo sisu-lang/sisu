@@ -12,9 +12,7 @@ use super::{
     block_expr, known_type, payload, type_of,
 };
 use crate::ast::{self, CompareOp, ExprKind};
-use crate::diagnostic::{
-    Diagnostic, DiagnosticKind, Expected, JoinFormName, NegatedHelp, PeelIs, PeelLayers,
-};
+use crate::diagnostic::{Diagnostic, DiagnosticKind, Expected, JoinFormName, NegatedHelp};
 use crate::lang::{self, Dispatch};
 use crate::number::{IntType, NumberType};
 use crate::source::Span;
@@ -1717,134 +1715,6 @@ impl Checker<'_> {
         }
     }
 
-    /// `lhs is rhs`: each a class or its optional, of one class, or a type parameter that is
-    /// bound to `AnyObject` or its optional. An enum value has no identity to test: two equal ones
-    /// are the same value. An optional of an optional object is no object: one layer comes off
-    /// first.
-    pub(super) fn is(&mut self, span: Span, lhs: &ast::Expr, rhs: &ast::Expr) -> Checked {
-        if self.none_written(lhs) || self.none_written(rhs) {
-            let other = if self.none_written(lhs) { rhs } else { lhs };
-            // It goes before the diagnostics of `other`, which the help waits for.
-            let at = self.diagnostics.mark();
-            let checked = self.value(other, Expectation::Poisoned);
-            // `== None` compiles only beside an optional, or a side whose type is unknown.
-            let optional =
-                type_of(&checked).is_none_or(|ty| matches!(ty.kind(), TypeKind::Optional(_)));
-            let tested = path(other).filter(|_| optional);
-            let d = DiagnosticKind::IsTestsNone { tested, at: span }.into();
-            return Err(Poisoned::untyped(self.diagnostics.insert_at(at, d)));
-        }
-        let (l, r) = (
-            self.value(lhs, Expectation::None),
-            self.value(rhs, Expectation::None),
-        );
-        // Each side peels its own extra layers: peeling one side leaves the other.
-        let layers = [self.extra_layers(&l), self.extra_layers(&r)];
-        for (side, checked, extra) in [(lhs, &l, layers[0]), (rhs, &r, layers[1])] {
-            // Once an operand is `Error`, the later one is not held to `is`.
-            let Some(raw_ty) = type_of(checked) else {
-                break;
-            };
-            let ty = self.table.default_open(raw_ty);
-            // The type under every `?` layer.
-            let mut base = ty;
-            while let TypeKind::Optional(inner) = base.kind() {
-                base = inner;
-            }
-            if self.table.is_open_any(base) {
-                let reported = self.report_open_use(side.span, raw_ty);
-                return Err(Poisoned::untyped(reported));
-            }
-            // A type parameter, or an associated type of one, is an object when its bounds say
-            // so: `mono` then makes it a class.
-            let object_param = matches!(
-                base.kind(),
-                TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..)
-            ) && self.conforms(base, self.lang.any_object, TypeArgs::NONE);
-            // An `any` of an interface that no class-only interface leads to may hold anything.
-            if let TypeKind::Any(interface, _) = base.kind()
-                && !object_param
-            {
-                let info = &self.interfaces[interface.0];
-                let make = (!info.name.span.in_prelude()).then(|| info.name.name.to_string());
-                let kind = DiagnosticKind::AnyMayNotHold {
-                    found: self.type_name(ty),
-                    at: side.span,
-                    make,
-                };
-                return Err(Poisoned::untyped(self.diagnostics.error(kind)));
-            }
-            let nested = matches!(ty.kind(), TypeKind::Optional(p) if matches!(p.kind(), TypeKind::Optional(_)));
-            // Peeling a layer helps only when an object is under the rest.
-            if extra > 0 {
-                let text = |e: &ast::Expr, extra: usize| {
-                    let mut text = self.source.text(e.span).to_string();
-                    for _ in 0..extra {
-                        text = format!("({text} ?? None)");
-                    }
-                    text
-                };
-                let kind = DiagnosticKind::IsNeedsObjects {
-                    found: self.type_name(ty),
-                    at: side.span,
-                    help: false,
-                    add: None,
-                    peel: Some(PeelIs {
-                        text: format!("{} is {}", text(lhs, layers[0]), text(rhs, layers[1])),
-                        layers: match layers {
-                            [1, 1] => PeelLayers::OfEachSide,
-                            _ if layers.iter().any(|&n| n > 1) => PeelLayers::Extra,
-                            _ => PeelLayers::One,
-                        },
-                    }),
-                };
-                return Err(Poisoned::untyped(self.diagnostics.error(kind)));
-            }
-            if matches!(
-                base.kind(),
-                TypeKind::Array(_) | TypeKind::String | TypeKind::Struct(..) | TypeKind::Enum(..)
-            ) || !(object_param || ty.is_counted(&self.lowered_enums, &self.lowered_structs))
-            {
-                if raw_ty.holds_infer() {
-                    self.table.poison(raw_ty);
-                }
-                let kind = DiagnosticKind::IsNeedsObjects {
-                    found: self.type_name(ty),
-                    at: side.span,
-                    help: !ty.has_param(),
-                    // The bound alone fixes `T` and `T?`; `T??` would still need a layer peeled.
-                    add: self
-                        .add_bound(base, self.lang.any_object)
-                        .filter(|_| !nested),
-                    peel: None,
-                };
-                return Err(Poisoned::untyped(self.diagnostics.error(kind)));
-            }
-        }
-        self.compared(span, l, r, |lhs, rhs| tir::ExprKind::Is { lhs, rhs })
-    }
-
-    /// The `?` layers of `checked` that `is` must peel before it can compare: all but one, when
-    /// a class or an object parameter lies under them; else none.
-    fn extra_layers(&mut self, checked: &Checked) -> usize {
-        let Some(mut base) = type_of(checked) else {
-            return 0;
-        };
-        let mut layers = 0_usize;
-        while let TypeKind::Optional(inner) = base.kind() {
-            base = inner;
-            layers += 1;
-        }
-        let object = match base.kind() {
-            TypeKind::Class(..) => true,
-            TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..) => {
-                self.conforms(base, self.lang.any_object, TypeArgs::NONE)
-            }
-            _ => false,
-        };
-        if object { layers.saturating_sub(1) } else { 0 }
-    }
-
     /// The `bool` node `kind` makes of `l` and `r`, of one type once a `T` beside a `T?` is
     /// wrapped; other types that differ are reported.
     fn compared(
@@ -2141,7 +2011,14 @@ impl Checker<'_> {
                 // The node takes the type of the read, which the join may have closed.
                 value.ty = self.table.resolve(value.ty);
                 self.body.settled_joins.insert(span);
-                Ok(if_some(bind, scrutinee, value, Some(other), span))
+                Ok(if_some(
+                    tir::IfSomeOrigin::Coalesce,
+                    bind,
+                    scrutinee,
+                    value,
+                    Some(other),
+                    span,
+                ))
             }
             (Err(failed), ..) | (_, Err(failed), _) | (.., Err(failed)) => {
                 Err(Poisoned::typed(ty, failed.reported()))
@@ -2217,6 +2094,8 @@ impl Checker<'_> {
                 ),
                 Some(
                     super::generic::DeferredCheck::Bound(_)
+                    | super::generic::DeferredCheck::Copy(_)
+                    | super::generic::DeferredCheck::Display(_)
                     | super::generic::DeferredCheck::MutArg(_)
                     | super::generic::DeferredCheck::TiedArg(_),
                 )
@@ -2354,7 +2233,7 @@ impl Checker<'_> {
         &mut self,
         table: &super::infer::Table,
         ops: Vec<DeferredOp>,
-        rewrite: impl FnOnce(&mut dyn FnMut(&mut tir::Expr)),
+        rewrite: impl FnOnce(&mut dyn FnMut(&mut tir::Expr), &mut dyn FnMut(&mut tir::Stmt)),
     ) {
         let mut need_concat = false;
         for op in ops {
@@ -2427,7 +2306,29 @@ impl Checker<'_> {
         if need_concat {
             #[cfg(test)]
             super::reached("finish_deferred_ops");
-            rewrite(&mut rewrite_string_add);
+            rewrite(&mut rewrite_string_add, &mut rewrite_string_compound);
+        }
+    }
+}
+
+/// Rewrites `Stmt::Compound { op: Add }` whose settled value type is `string` into `Append`.
+fn rewrite_string_compound(stmt: &mut tir::Stmt) {
+    if matches!(
+        stmt,
+        tir::Stmt::Compound {
+            op: tir::BinaryOp::Add,
+            value,
+            ..
+        } if value.ty == Type::STRING
+    ) {
+        let placeholder = tir::Stmt::Expr(tir::Expr::new(
+            tir::ExprKind::Unit,
+            Type::UNIT,
+            Span::new(0, 0),
+        ));
+        let old = std::mem::replace(stmt, placeholder);
+        if let tir::Stmt::Compound { place, value, .. } = old {
+            *stmt = tir::Stmt::Append { place, value };
         }
     }
 }

@@ -4,12 +4,11 @@ use super::generics::{infers, with_decls, with_generics};
 use super::*;
 use crate::front_end::{PRELUDE_SOURCE, prelude_program};
 
-/// `body` on lines 2 on of `fn g` over `x: i64??`, `w: i64?`, `c: bool`, `a: C?`, `aa: C??`
-/// and `p, q: Node??`, then the classes `C`, whose field `b` is an `i64??`, and `Node`, and an
-/// empty `main`.
+/// `body` on lines 2 on of `fn g` over `x: i64??`, `w: i64?`, `c: bool`, `a: C?`, `aa: C??`,
+/// and `p, q: Node??`. Declares `struct C { b: i64?? }`, `struct Node`, and an empty `main`.
 fn with_body(body: &str) -> String {
     format!(
-        "fn g(x: i64??, w: i64?, c: bool, a: C?, aa: C??, p: Node??, q: Node??) {{\n    {body}\n}}\nclass C {{\n    b: i64??\n}}\nclass Node {{\n    n: i64\n}}\nfn main() {{}}"
+        "fn g(x: i64??, w: i64?, c: bool, a: C?, aa: C??, p: Node??, q: Node??) {{\n    {body}\n}}\nstruct C {{\n    b: i64??\n}}\nstruct Node {{\n    n: i64\n}}\nfn main() {{}}"
     )
 }
 
@@ -155,7 +154,7 @@ fn a_value_should_convert_through_one_layer_only() {
 #[test]
 fn push_through_an_optional_of_an_optional_should_be_peeled_first() {
     let object =
-        "class C {\n    mut items: [i64]\n}\nfn g(aa: C??) { aa?.items?.push(1) }\nfn main() {}";
+        "struct C {\n    items: [i64]\n}\nfn g(aa: C??) { aa?.items?.push(1) }\nfn main() {}";
     diagnostic(object, Code::MayBeNone, (4, 17, "aa"), &[]);
     let array = "fn g() {\n    let mut xs: [i64]?? = None\n    xs?.push(1)\n}\nfn main() {}";
     diagnostic(array, Code::MayBeNone, (3, 5, "xs"), &[]);
@@ -169,8 +168,7 @@ fn push_through_an_optional_of_an_optional_should_be_peeled_first() {
     );
 }
 
-/// `?.` and `is` on an optional of an optional ask for a layer to be peeled, with no fix.
-/// `tests/diagnostics/E0062-nested` and `E0046-nested` pin the wording.
+/// `?.` on an optional of an optional asks for a layer to be peeled, with no fix.
 #[test]
 fn an_optional_of_an_optional_should_be_peeled_first() {
     let src = with_body("let r = aa?.b");
@@ -182,9 +180,6 @@ fn an_optional_of_an_optional_should_be_peeled_first() {
         &[(Code::MayBeNone, (2, 13)), (Code::NoMember, (2, 17))],
     );
     codes(&with_body("let r = aa?.b"), &[(Code::MayBeNone, (2, 13))]);
-    let src = with_body("let r = p is q");
-    let d = diagnostic(&src, Code::IsNeedsObjects, (2, 13, "p"), &[]);
-    assert_eq!(fixes(&src, &d), []);
 }
 
 /// `??` keeps its left side open, so `x ?? None ?? 0` joins `None ?? 0` with `x` and checks clean.
@@ -371,12 +366,6 @@ fn a_wrong_use_of_option_or_some_should_be_reported() {
             (2, 13, "Option.Some"),
         ),
         ("let r = Option.Some", Code::VariantForm, (2, 20, "Some")),
-        // `Option.Some` is no form of `None`, so `is` does not test it as one.
-        (
-            "let r = Option.Some is a",
-            Code::VariantForm,
-            (2, 20, "Some"),
-        ),
         ("let r = Option.map", Code::UnknownVariant, (2, 20, "map")),
         (
             "let r = Option.map(1)",
@@ -440,13 +429,12 @@ fn an_unknown_call_should_not_wait_for_context_in_a_generic_call() {
     codes(&src, &[(Code::FunctionNotFound, (2, 16))]);
 }
 
-/// `body` on lines 2 on of `fn g` over `o: i64?`, `s: Shape?`, `oo: i64??`, `h: Holder`,
-/// `k: Num`, `p: Pile` and `l: Light??`, then the enums `Shape`, `Holder`, whose `V` holds a
-/// `Shape?`, `Num`, whose `N` holds an `i64?`, and `Light`, of `On` and `Off`, the class `Pile`,
-/// whose `pop` gives an `i64?`, and an empty `main`.
+/// `body` on lines 2 on of `fn g` over `o`, `s`, `oo`, `h`, `k`, `p`, and `l`.
+/// Declares enums `Shape`, `Holder`, `Num`, and `Light`. Also declares `struct Pile` with `pop`,
+/// and an empty `main`.
 fn with_shapes(body: &str) -> String {
     format!(
-        "fn g(o: i64?, s: Shape?, oo: i64??, h: Holder, k: Num, p: Pile, l: Light??) {{\n    {body}\n}}\nenum Shape {{\n    Circle(f64)\n    Square(f64)\n}}\nenum Holder {{\n    V(Shape?)\n}}\nenum Num {{\n    N(i64?)\n}}\nenum Light {{\n    On\n    Off\n}}\nclass Pile {{\n    mut items: [i64]\n    fn pop(self) -> i64? {{ None }}\n}}\nfn main() {{}}"
+        "fn g(o: i64?, s: Shape?, oo: i64??, h: Holder, k: Num, p: Pile, l: Light??) {{\n    {body}\n}}\nenum Shape {{\n    Circle(f64)\n    Square(f64)\n}}\nenum Holder {{\n    V(Shape?)\n}}\nenum Num {{\n    N(i64?)\n}}\nenum Light {{\n    On\n    Off\n}}\nstruct Pile {{\n    items: [i64]\n    fn pop(self) -> i64? {{ None }}\n}}\nfn main() {{}}"
     )
 }
 
@@ -640,11 +628,11 @@ fn a_waiting_branch_that_is_no_optional_should_be_reported_for_its_type() {
     }
 }
 
-/// `class Node` with a method `get` that takes no argument and the fields `v` (`mut`) and `w`.
+/// `struct Node` with a method `get` that takes no argument and the fields `v` and `w`.
 /// Then `body` on line 7 of a function over `c: Node?`, and an empty `main`.
 fn on_node_optional(body: &str) -> String {
     format!(
-        "class Node {{\n    mut v: i64\n    w: i64\n    fn get(self) -> i64 {{ self.v }}\n}}\nfn f(c: Node?) {{\n    {body}\n}}\nfn main() {{}}"
+        "struct Node {{\n    v: i64\n    w: i64\n    fn get(self) -> i64 {{ self.v }}\n}}\nfn f(c: Node?) {{\n    {body}\n}}\nfn main() {{}}"
     )
 }
 
@@ -673,12 +661,9 @@ fn dot_field_on_optional_should_report_a_missing_field_alone() {
 /// mismatch waits.
 #[test]
 fn dot_assign_on_optional_should_check_the_write_rule_and_let_the_mismatch_wait() {
+    codes(&on_node_optional("c.w = 2"), &[(Code::MayBeNone, (7, 5))]);
     codes(
-        &on_node_optional("c.w = 2"),
-        &[(Code::MayBeNone, (7, 5)), (Code::AssignToImmutable, (7, 5))],
-    );
-    codes(
-        &on_node_optional("c.v = \"a\""),
+        "struct Node {\n    v: i64\n    w: i64\n    fn get(self) -> i64 { self.v }\n}\nfn f(mut c: Node?) {\n    c.v = \"a\"\n}\nfn main() {}",
         &[(Code::MayBeNone, (7, 5))],
     );
 }
@@ -686,7 +671,7 @@ fn dot_assign_on_optional_should_check_the_write_rule_and_let_the_mismatch_wait(
 /// `c?.v` on a `Node??` is E0062 again, so a `.` on it has no `?.` fix.
 #[test]
 fn dot_on_double_optional_should_have_no_safe_access_fix() {
-    let src = "class Node {\n    v: i64\n}\nfn f(c: Node??) {\n    print(c.v)\n}\nfn main() {}";
+    let src = "struct Node {\n    v: i64\n}\nfn f(c: Node??) {\n    print(c.v)\n}\nfn main() {}";
     let d = diagnostic(src, Code::MayBeNone, (5, 11, "c"), &[]);
     assert_eq!(fixes(src, &d), []);
 }
@@ -695,7 +680,7 @@ fn dot_on_double_optional_should_have_no_safe_access_fix() {
 /// that the member is missing, and the `?.` fix leads to E0156.
 #[test]
 fn dot_call_on_optional_should_keep_may_be_none_beside_an_ambiguous_method() {
-    let src = "interface Label {\n    fn name(self) -> string\n}\ninterface Code {\n    fn name(self) -> i64\n}\nclass Circle {\n    r: f64\n}\nextend Circle: Label {\n    fn name(self) -> string { \"c\" }\n}\nextend Circle: Code {\n    fn name(self) -> i64 { 7 }\n}\nfn f(c: Circle?) {\n    let n = c.name()\n    print(n)\n}\nfn main() {}";
+    let src = "interface Label {\n    fn name(self) -> string\n}\ninterface Code {\n    fn name(self) -> i64\n}\nstruct Circle {\n    r: f64\n}\nextend Circle: Label {\n    fn name(self) -> string { \"c\" }\n}\nextend Circle: Code {\n    fn name(self) -> i64 { 7 }\n}\nfn f(c: Circle?) {\n    let n = c.name()\n    print(n)\n}\nfn main() {}";
     codes(
         src,
         &[(Code::MayBeNone, (17, 13)), (Code::Ambiguous, (17, 15))],
@@ -705,7 +690,7 @@ fn dot_call_on_optional_should_keep_may_be_none_beside_an_ambiguous_method() {
 /// The same holds when the type parameter of the method cannot be inferred (E0050, at its name).
 #[test]
 fn dot_call_on_optional_should_keep_may_be_none_beside_an_uninferred_parameter() {
-    let src = "class G {\n    fn mk<U>(self) -> [U] { [] }\n}\nfn f(g: G?) {\n    let x = g.mk()\n    print(x)\n}\nfn main() {}";
+    let src = "struct G {\n    fn mk<U>(self) -> [U] { [] }\n}\nfn f(g: G?) {\n    let x = g.mk()\n    print(x)\n}\nfn main() {}";
     codes(
         src,
         &[(Code::MayBeNone, (5, 13)), (Code::CannotInfer, (5, 15))],
@@ -883,17 +868,12 @@ fn a_rule_on_the_spelling_of_none_should_not_reach_an_if() {
     );
     // Each row: the position, the codes of a plain `None` there, and the codes of the `if` with
     // each exit. A side of `==` or `!=` that holds an exit gives no type, so the other side
-    // decides. Nothing decides the type of the `None` in `is Some`.
-    let rows: [SpellingRow<'_>; 5] = [
+    // decides.
+    let rows: [SpellingRow<'_>; 4] = [
         ("let _ = 1 == $", &[Code::NeverNone], [&[]; 7]),
         ("let _ = $ == 1", &[Code::NeverNone], [&[]; 7]),
         ("let _ = $ != 1", &[Code::NeverNone], [&[]; 7]),
         ("let _ = u == $", &[], [&[]; 7]),
-        (
-            "let _ = $ is Some",
-            &[Code::IsTestsNone, Code::VariantForm],
-            [&[Code::CannotInfer, Code::VariantForm]; 7],
-        ),
     ];
     for (position, plain, beside) in rows {
         let place = |value: &str| with_exit_body(&position.replace('$', value));

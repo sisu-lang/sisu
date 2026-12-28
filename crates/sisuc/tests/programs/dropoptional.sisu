@@ -2,9 +2,9 @@
 // last link is `Some(None)`: a value in the outer `?`, and none in the inner one. The drop
 // follows `next` in a loop, in one frame, however many `?` the field has; a recursive drop
 // needs a frame per node and overflows that stack.
-class Node {
+struct Node {
     _value: i64
-    next: Node??
+    _next: Node??
 }
 
 fn main() {
@@ -12,7 +12,7 @@ fn main() {
     let mut i = 0
     while i < 100_000 {
         i += 1
-        head = Some(Some(Node(_value: i, next: head)))
+        head = Some(Some(Node(_value: i, _next: head)))
     }
     print(i)
 }

@@ -1,0 +1,58 @@
+// GIVEN `fn step2(mut a: [i64], mut b: [i64]) -> i64` on `xs: [[i64]]`
+// WHEN `main` calls `step2` with `i == j` and `i != j` in each control-flow position
+// THEN both edges write the returned value and update `xs` in place or by later store
+// o2-calls: main step2 14
+fn step2(mut a: [i64], mut b: [i64], depth: i64) -> i64 {
+    if depth > 0 {
+        let _ = step2(mut a, mut b, depth - 1)
+    }
+    a.push(1)
+    b.push(2)
+    a.len() + b.len()
+}
+
+fn main() {
+    let base1 = (read_line() ?? "").len()
+    let base2 = (read_line() ?? "").len()
+    let flag = base1 > 0
+    for round in 0..2 {
+        let i = base1
+        let j = if round == 0 { base2 + 1 } else { base2 }
+        let depth = if round == 0 { base1 } else { base2 }
+        let mut xs = [[0], [0]]
+        while step2(mut xs[i], mut xs[j], depth) < 5 {
+        }
+        print(xs) // [[0, 1, 1], [0, 2, 2]] | [[0, 2, 2], [0]]
+
+        let mut xs2 = [[0], [0]]
+        if !flag && step2(mut xs2[i], mut xs2[j], depth) > 0 {
+            print("and") // and
+        }
+        print(xs2) // [[0, 1], [0, 2]] | [[0, 2], [0]]
+        if flag || step2(mut xs2[i], mut xs2[j], depth) > 0 {
+            print("or") // or
+        }
+        print(xs2) // [[0, 1, 1], [0, 2, 2]] | [[0, 2, 2], [0]]
+        if step2(mut xs2[i], mut xs2[j], depth) == 9 {
+            print("nine") // never printed
+        } else if step2(mut xs2[i], mut xs2[j], depth) > 0 {
+            print("else") // else
+        }
+        print(xs2) // [[0, 1, 1, 1, 1], [0, 2, 2, 2, 2]] | [[0, 2, 2, 2, 2], [0]]
+
+        let mut xs3 = [[0], [0]]
+        let v = match step2(mut xs3[i], mut xs3[j], depth) {
+            4 => "four"
+            _ => "other"
+        }
+        print(v) // four
+        print(xs3) // [[0, 1], [0, 2]] | [[0, 2], [0]]
+
+        let mut xs4 = [[0], [0]]
+        let found = loop {
+            break step2(mut xs4[i], mut xs4[j], depth)
+        }
+        print(found) // 4
+        print(xs4) // [[0, 1], [0, 2]] | [[0, 2], [0]]
+    }
+}

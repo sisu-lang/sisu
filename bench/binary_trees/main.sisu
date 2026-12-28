@@ -1,6 +1,6 @@
 // The binary-trees benchmark of the Computer Language Benchmarks Game: many
 // short-lived perfect trees, plus one tree that lives for the whole run.
-class Node {
+struct Node {
     left: Node?
     right: Node?
 

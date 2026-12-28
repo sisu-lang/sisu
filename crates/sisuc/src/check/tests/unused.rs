@@ -8,7 +8,7 @@ fn in_body(body: &str) -> String {
         "fn f() -> i64 {{ 1 }}
 fn g() {{}}
 fn h() {{}}
-class A {{
+struct A {{
     fn k(self) -> i64 {{ 1 }}
     fn m(self) {{}}
 }}

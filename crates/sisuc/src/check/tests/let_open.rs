@@ -194,16 +194,16 @@ fn coalesce_default_with_an_open_let_should_give_no_fix() {
 }
 
 #[test]
-fn is_none_on_an_open_local_should_settle_from_later_write() {
-    // GIVEN an open `None` local first read in an `is None` test, then assigned `Some(n)`
-    let src = "fn main() {\n    let mut best = None\n    for n in [3, 1, 2] {\n        if best is None {\n            best = Some(n)\n        }\n    }\n    print(best)\n}\n";
+fn eq_none_on_an_open_local_should_report_cannot_infer() {
+    // GIVEN an open `None` local first read in a `== None` test, then assigned `Some(n)`
+    let src = "fn main() {\n    let mut best = None\n    for n in [3, 1, 2] {\n        if best == None {\n            best = Some(n)\n        }\n    }\n    print(best)\n}\n";
     // WHEN it is checked
-    // THEN `best` settles to `i64?`, so only E0045 and W0015 report
+    // THEN `best` is still open at `== None` (E0050) and settles before `print` (W0015)
     codes_row(
         "is6",
         src,
         &[
-            (Code::IsTestsNone, (4, 12)),
+            (Code::CannotInfer, (4, 12)),
             (Code::PrintsOptional, (8, 11)),
         ],
     );

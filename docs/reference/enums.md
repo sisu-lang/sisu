@@ -67,7 +67,7 @@ A variant is a name, and then a payload in `(` and `)` when it holds values. The
 
 - An enum is declared at the top level. Its name follows the rules of a function name ([Functions](functions.md#declarations)).
 - Two variants, or a variant and a method, of one enum cannot have the same name. [E0034](../diagnostics/E0034.md)
-- A variant can have the name of a class or a function.
+- A variant can have the name of a struct or a function.
 - A variant cannot be named `Some`, `None`, `Ok` or `Err`. [E0026](../diagnostics/E0026.md)
 - A generic enum also has type parameters after its name, such as `enum Maybe<T>` ([Generics](generics.md#type-parameters)).
 - An enum can carry [`@deprecated`](attributes.md#deprecated) above its declaration. Its methods can carry `@inline`, `@noinline` or `@deprecated`. Its variants take no attribute.
@@ -78,7 +78,7 @@ A variant is a name, and then a payload in `(` and `)` when it holds values. The
 - A variant that no live code builds also builds with a warning. [W0013](../diagnostics/W0013.md)
 - A pattern that names a variant does not build it.
 
-A method follows the rules of a [method of a class](classes.md#methods): it has `self` as its first parameter. `self` is the value of the enum. An enum has no method without `self` ([E0017](../diagnostics/E0017.md)). A method can take `mut self` to change the place that it is called on, as a [method of a struct](structs.md#mut-self) does.
+A method follows the rules of a [method of a struct](structs.md#methods): it has `self` as its first parameter. `self` is the value of the enum. An enum has no method without `self` ([E0017](../diagnostics/E0017.md)). A method can take `mut self` to change the place that it is called on, as a [method of a struct](structs.md#mut-self) does.
 
 A payload can name the enum itself, as `Cons(i64, List)` does below. Some value of the enum must be possible to build ([E0027](../diagnostics/E0027.md)). In this example, `Nil` does it. An optional or an array in a payload does it too.
 
@@ -137,7 +137,7 @@ fn main() {
 - A wrong number of values is an error. [E0053](../diagnostics/E0053.md)
 - A label on a payload without labels is an error. [E0055](../diagnostics/E0055.md)
 - A payload with labels takes each value with its label, in the order of the declaration.
-- The rules are those of a [class constructor](classes.md#constructors). [E0056](../diagnostics/E0056.md) [E0064](../diagnostics/E0064.md) [E0065](../diagnostics/E0065.md) [E0066](../diagnostics/E0066.md)
+- The rules are those of a [struct constructor](structs.md#constructors). [E0056](../diagnostics/E0056.md) [E0064](../diagnostics/E0064.md) [E0065](../diagnostics/E0065.md) [E0066](../diagnostics/E0066.md)
 - Each value must have the type of its place. [E0032](../diagnostics/E0032.md)
 
 **The variant**
@@ -184,7 +184,7 @@ fn main() {
 }
 ```
 
-A method that takes `mut self` gives its place a new value. The call has no mark, and the receiver is a place that can change ([Structs](structs.md#mut-self)).
+A method that takes `mut self` gives its place a new value. The call has no mark, and the receiver is a place that can change ([Structs](structs.md#mut-self)). A call through `?.` on an optional enum works the same way, and tests the optional again after the arguments run.
 
 ```sisu
 enum Light {
@@ -211,14 +211,12 @@ fn main() {
 **Using a value**
 
 - An enum value has no fields to read or write. A `match` names the values of a payload. [E0121](../diagnostics/E0121.md)
-- An object in a payload stays shared. Two copies of an enum value refer to the same object ([Values and memory](values.md#copied-and-shared)).
-- `is` does not take an enum. [E0046](../diagnostics/E0046.md)
 
 **Comparing values**
 
 - Two values of an enum are equal when they are the same variant and their payloads are equal ([Operators](operators.md#equality)).
 - `==` compares the payload fields in order, and stops at the first field that is not equal.
-- An enum has `==` only when all its payloads have it. A payload that is an object needs a class that conforms to `Eq`. [E0159](../diagnostics/E0159.md)
+- An enum has `==` only when all its payloads have it. [E0159](../diagnostics/E0159.md)
 - An enum has no order unless it conforms to `Ord`. Without it, `<` and the other comparison operators do not take it. [E0159](../diagnostics/E0159.md)
 
 ## match
@@ -273,7 +271,7 @@ fn main() {
 **What a `match` takes**
 
 - `match` takes an enum, an optional, any integer type (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`), a `bool`, a `char` or a `string`.
-- `match` does not take a class, an array or an `f64`. [E0124](../diagnostics/E0124.md)
+- `match` does not take a struct, an array or an `f64`. [E0124](../diagnostics/E0124.md)
 - [Patterns on an optional](#patterns-on-an-optional) tells how a pattern matches an optional.
 
 **Where an arm ends**
@@ -308,7 +306,7 @@ small
 ```
 
 ```sisu
-class Point {
+struct Point {
     x: i64
 }
 
@@ -447,7 +445,7 @@ fn main() {
 
 **A payload that takes only a name**
 
-- A payload of the type `f64`, an array or a class takes only a name or `_` as its pattern.
+- A payload of the type `f64`, an array or a struct takes only a name or `_` as its pattern.
 - So does a payload of a type parameter such as `T`, in generic code ([Generics](generics.md#values-of-a-type-parameter)).
 - In such a place, a bare upper-case name is an error. [E0125](../diagnostics/E0125.md)
 - In such a place, a variant pattern is an error, with parentheses or with the enum written. [E0127](../diagnostics/E0127.md)

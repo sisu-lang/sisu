@@ -2,7 +2,7 @@
 // whole. `==` on an array and on an enum payload still finds the written `eq` of `Circle`, which
 // compares only the radius: the names differ and the results are `true`. `print` of an array
 // finds the written `to_string` of `Circle` the same way.
-class Circle: Eq {
+struct Circle: Eq {
     name: string
     r: i64
     fn eq(self, other: Self) -> bool {

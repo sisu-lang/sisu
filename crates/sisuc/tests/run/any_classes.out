@@ -1,9 +1,9 @@
 3.0
-Circle
+Circle(r: 1.0)
 6.0
-Rect
+Rect(w: 2.0, h: 3.0)
 9.0
-Circle Rect
+Circle(r: 1.0) Rect(w: 2.0, h: 3.0)
 1.0
 12.0
 true
@@ -16,29 +16,19 @@ true
 true
 None
 Some(None)
-Circle
+Circle(r: 1.0)
 3.0
 12.0
 cube 2.0
 8.0
-Cube
+Cube(side: 2.0)
 tag 1
 tag 1
 x
-H
-H
-[H, tag 1]
-   tag 1|H   |
-true
-false
-true
-false
-true
-false
-true
-false
-button 1 saw click
-button 2 saw tap
+H(s: "x")
+H(s: "x")
+[H(s: "x"), tag 1]
+   tag 1|H(s: "x")   |
 area 3.0
 empty
 3.0

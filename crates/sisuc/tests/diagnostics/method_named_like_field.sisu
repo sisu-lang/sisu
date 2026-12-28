@@ -1,4 +1,4 @@
-class A {
+struct A {
     f: i64
 
     fn f(self) {}

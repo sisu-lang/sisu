@@ -4,7 +4,7 @@ use super::branch::branch_expectation;
 use super::expr::{array_branches, no_member_suggested, path, read_jump, typed};
 use super::generic::{PickWait, mismatch_poison, mismatched};
 use super::join::{Heading, JoinForm, JoinMember, Place};
-use super::place::{Change, first_safe, is_struct};
+use super::place::{Change, is_struct};
 use super::reports::Reported;
 use super::{Checked, Checker, Declared, Expectation, Misfit, Origin, Poisoned, payload, type_of};
 use crate::ast;
@@ -12,12 +12,13 @@ use crate::diagnostic::{
     Definition, Diagnostic, DiagnosticKind, Expected, IndexUsage, Literal, UnwrapHelp,
 };
 use crate::source::Span;
-use crate::tir::{self, Type, TypeArgs, TypeKind};
+use crate::tir::{self, Type, TypeKind};
 
-/// The methods of an array that the compiler writes, with their parameter counts. `push` is not
-/// answered here: it writes its receiver's place, which `Checker::push` checks. The prelude's
-/// `extend` blocks give an array its other methods.
-pub(super) const METHODS: &[(&str, usize)] = &[("len", 0), ("push", 1)];
+/// The methods of an array that the compiler writes, with their parameter counts. `push` and
+/// `pop` are not answered here: they write their receiver's place, which `Checker::push` and
+/// `Checker::pop` check. The prelude's `extend` blocks give an array its other methods.
+pub(super) const METHODS: &[(&str, usize)] =
+    &[("len", 0), ("is_empty", 0), ("push", 1), ("pop", 0)];
 
 impl Checker<'_> {
     /// `[a, b, ...]`: the elements are the members of one join (`JoinForm::Array`), under the
@@ -331,6 +332,10 @@ impl Checker<'_> {
     /// against it, and `len` against `i64`. A `value` of a class, under any layers of optional,
     /// is reported, as every slot would hold the same object; the literal `None` is not. That
     /// rule sees `value`'s own type, before a mismatch with the element type erases it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks same-object, move-only, open-fill, and length constraints in one place"
+    )]
     pub(super) fn array_fill(
         &mut self,
         span: Span,
@@ -359,38 +364,43 @@ impl Checker<'_> {
         let close_mark = (hint != Expectation::Member).then(|| self.table.enter_close());
         let checked = self.element_value_at(value, hint, span);
         self.table_state.open_let_span = outer_open;
-        let mut same = if self.none_written(value) {
+        let same = if self.none_written(value) {
             None
         } else {
             type_of(&checked).and_then(|ty| {
                 let resolved = self.table.resolve(ty);
-                self.check_same_object(resolved, value.span)
+                if resolved.holds_infer() {
+                    if self.may_have_move_only() {
+                        self.record_copy_obligation(
+                            super::generic::CopyObligation {
+                                at: value.span,
+                                on: resolved,
+                                kind: super::generic::CopyObligationKind::ArrayFill {
+                                    written: self.source.text(value.span).to_string(),
+                                },
+                                call: None,
+                            },
+                            resolved,
+                        );
+                    }
+                    None
+                } else if self.is_move_only(resolved) {
+                    Some(self.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                        ty: self.type_name(resolved),
+                        at: value.span,
+                        reason: crate::diagnostic::MoveOnlyReason::ArrayFill {
+                            written: self.source.text(value.span).to_string(),
+                        },
+                    }))
+                } else {
+                    None
+                }
             })
-        };
-        let is_open_fill = |this: &Self, ty: Type| {
-            let inner = innermost(this.table.resolve(ty));
-            this.table.is_open_any(inner)
-                || (matches!(inner.kind(), TypeKind::Assoc(..)) && inner.holds_infer())
-        };
-        let open_fill = if same.is_none() && !self.none_written(value) {
-            type_of(&checked).filter(|&ty| is_open_fill(self, ty))
-        } else {
-            None
         };
         let (checked, mismatched) = match element {
             Some(_) => self.close(value, checked, hint),
             None => (checked, false),
         };
-        if let Some(ty) = open_fill
-            && !mismatched
-        {
-            let resolved = self.table.resolve(ty);
-            if let Some(reported) = self.check_same_object(resolved, value.span) {
-                same = Some(reported);
-            } else if is_open_fill(self, resolved) {
-                self.table_state.deferred_fills.push((ty, value.span));
-            }
-        }
         if let Some(mark) = close_mark {
             self.table.close_held(mark);
         }
@@ -445,31 +455,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Reports E0067 when `ty`'s innermost type is a class, type parameter, associated type, or
-    /// `any`. An array fill would repeat one object in every slot.
-    pub(super) fn check_same_object(&mut self, ty: Type, at: Span) -> Option<Reported> {
-        let class = innermost(ty);
-        if matches!(class.kind(), TypeKind::Assoc(..)) && class.holds_infer() {
-            return None;
-        }
-        if !matches!(
-            class.kind(),
-            TypeKind::Class(..) | TypeKind::Param(..) | TypeKind::Assoc(..) | TypeKind::Any(..)
-        ) {
-            return None;
-        }
-        let any = matches!(class.kind(), TypeKind::Any(..));
-        // An `any` of a class-only interface holds an object, as a class is one.
-        let may_be_class = matches!(class.kind(), TypeKind::Param(..) | TypeKind::Assoc(..))
-            || (any && !self.conforms(class, self.lang.any_object, TypeArgs::NONE));
-        Some(self.error(DiagnosticKind::SameObject {
-            class: self.type_name(class),
-            at,
-            param: may_be_class,
-            any,
-        }))
-    }
-
     /// `base[index]`: `base` is an array, not an optional one, and `index` an `i64`.
     pub(super) fn index(&mut self, span: Span, base: &ast::Expr, index: &ast::Expr) -> Checked {
         if let ast::ExprKind::Range(range) = &index.kind {
@@ -479,21 +464,12 @@ impl Checker<'_> {
         let checked = self.value_as(base, self.chain_use());
         // An optional array is reported, and its element goes on typed, but no code reads it.
         let optional = type_of(&checked).is_some_and(is_optional_array);
-        let class_write = (self.body.write_chain.is_some() && optional)
-            .then(|| self.class_unwrap(base, &checked))
-            .flatten();
         self.body.indexed = outer;
-        let (element, report) = match (class_write, type_of(&checked)) {
-            (Some(unwrap), Some(ty)) => {
-                let reported = self.diagnostics.error(must_unwrap(base, unwrap));
-                (optional_element(ty), Some(reported))
-            }
-            _ => self.element(
-                base,
-                (type_of(&checked), checked.is_err()),
-                IndexUsage::Read,
-            ),
-        };
+        let (element, report) = self.element(
+            base,
+            (type_of(&checked), checked.is_err()),
+            IndexUsage::Read,
+        );
         // The index is not part of the chain that it ends.
         self.body.indexed = false;
         let chain = std::mem::take(&mut self.body.write_chain);
@@ -583,28 +559,12 @@ impl Checker<'_> {
                 if on_struct && failed {
                     return (element, None);
                 }
-                let chain = (self.body.write_chain)
-                    .filter(|&(_, change)| on_struct && change != Change::MutArg)
-                    .zip(first_safe(base));
                 let unwrap = if on_struct {
                     UnwrapHelp::Nothing
                 } else {
                     UnwrapHelp::It
                 };
-                let reported = match chain {
-                    Some(((_, Change::Receiver(method, true)), object)) => {
-                        let kind = self.chain_value_kind(target_elem);
-                        let d = self.chain_call(base, object, (method, kind));
-                        let d = self.keep_chain_replace(d, base);
-                        self.error(d)
-                    }
-                    Some((write, object)) => {
-                        let d = self.chain_write(write, base, object);
-                        let d = self.keep_chain_replace(d, base);
-                        self.error(d)
-                    }
-                    None => self.diagnostics.error(must_unwrap(base, unwrap)),
-                };
+                let reported = self.diagnostics.error(must_unwrap(base, unwrap));
                 return (element, Some(reported));
             }
             TypeKind::Optional(payload) if self.table.is_open_any(payload) => {
@@ -651,7 +611,9 @@ impl Checker<'_> {
         args: &[ast::Arg],
     ) -> Checked {
         let name = method.name.as_str();
-        let built_in = METHODS.iter().find(|(m, _)| *m == name);
+        let built_in = METHODS
+            .iter()
+            .find(|(m, _)| *m == name && *m != "push" && *m != "pop");
         if built_in.is_none()
             && let Some(Declared::Known(func)) = self.own_method(ty, method.name)
         {
@@ -687,6 +649,11 @@ impl Checker<'_> {
             };
             return self.rejected_lookup(d, method, args);
         };
+        let ret = if name == "is_empty" {
+            Type::BOOL
+        } else {
+            Type::I64
+        };
         if args.len() != arity {
             let d = DiagnosticKind::ArgumentCount {
                 name: self.method_name(ty, name),
@@ -694,12 +661,23 @@ impl Checker<'_> {
                 found: args.len(),
                 at: span,
             };
-            return self.rejected(d.into(), args, Some(Type::I64));
+            return self.rejected(d.into(), args, Some(ret));
         }
         let kind = receiver
-            .map(|r| tir::ExprKind::Len(Box::new(r)))
+            .map(|r| {
+                let len = tir::ExprKind::Len(Box::new(r));
+                if name == "is_empty" {
+                    tir::ExprKind::Equal {
+                        negated: false,
+                        lhs: Box::new(tir::Expr::new(len, Type::I64, span)),
+                        rhs: Box::new(tir::Expr::new(tir::ExprKind::Int(0), Type::I64, span)),
+                    }
+                } else {
+                    len
+                }
+            })
             .map_err(|failed| failed.reported());
-        typed(span, Type::I64, false, kind)
+        typed(span, ret, false, kind)
     }
 
     /// A call at `span` of the method `func` of a block of the prelude that covers the array type

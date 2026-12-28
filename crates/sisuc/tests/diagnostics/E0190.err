@@ -1,0 +1,10 @@
+error[E0190]: `NoCopy` has no meaning here
+ --> E0190.sisu:7:14
+  |
+7 | extend File: NoCopy {}
+  |              ^^^^^^ whether a type can be copied belongs to its declaration
+  |
+  = help: write `struct File: NoCopy` where `File` is declared
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0190

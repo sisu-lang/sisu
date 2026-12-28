@@ -6,16 +6,16 @@
 // AND the 4-byte slice of the static literal stays in its read-only block with no copy.
 // AND the program prints the same at every level, with no leak and no count error under Valgrind
 // and `--rc-checks`
-class Holder {
-    mut words: [string]
-    mut text: string
+struct Holder {
+    words: [string]
+    text: string
 }
 
 fn fill() -> Holder {
     let mut all: [string] = []
     for i in 0..100 { all.push("w{i}") }
     let lit = "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij"
-    let h = Holder(words: [], text: "")
+    let mut h = Holder(words: [], text: "")
     h.words = all[..2]
     h.text = lit[..4]
     // `all` is still alive here, and the trimmed words are not its block.
@@ -25,7 +25,7 @@ fn fill() -> Holder {
 }
 
 fn main() {
-    let h = fill()
+    let mut h = fill()
     print(h.words)                    // ["w0", "w1"]
     print(h.text)                     // abcd
     print(h.words.len() + h.text.len())  // 6

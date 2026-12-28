@@ -10,20 +10,20 @@ use Code::{
     PayloadTooLarge,
 };
 
-/// The interfaces and classes that most rows name. A position in a row counts its lines too.
-const PRE: &str = "interface Shape {\n    fn area(self) -> f64\n}\n\nclass Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\n\nclass Square: Shape {\n    s: f64\n    fn area(self) -> f64 { self.s }\n}\n\nclass Rock {\n    w: f64\n}\n\ninterface Sink<T> {\n    fn put(self, x: T) -> i64\n}\n\ninterface Tap<T> {\n    fn put(self, x: T) -> i64\n}\n\nclass Cup: Sink<i64>, Tap<i64> {\n    n: i64\n    fn put(self, x: i64) -> i64 { x + self.n }\n}\n\nclass W<T> {\n    v: T\n}\n\n";
+/// The interfaces and structs that most rows name. A position in a row counts its lines too.
+const PRE: &str = "interface Shape {\n    fn area(self) -> f64\n}\n\nstruct Circle: Shape {\n    r: f64\n    fn area(self) -> f64 { self.r }\n}\n\nstruct Square: Shape {\n    s: f64\n    fn area(self) -> f64 { self.s }\n}\n\nstruct Rock {\n    w: f64\n}\n\ninterface Sink<T> {\n    fn put(self, x: T) -> i64\n}\n\ninterface Tap<T> {\n    fn put(self, x: T) -> i64\n}\n\nstruct Cup: Sink<i64>, Tap<i64> {\n    n: i64\n    fn put(self, x: i64) -> i64 { x + self.n }\n}\n\nstruct W<T> {\n    v: T\n}\n\n";
 
 /// A call whose parameter holds `any I<U>`, with an argument that has no type yet, reports E0050.
 #[test]
 fn an_any_argument_with_no_type_yet_should_report_cannot_infer() {
     codes_row(
-        "an argument of a class of `any`",
-        "interface I<T> {}\nclass C<T> { x: T }\nfn f<T>() -> C<T> { loop {} }\nfn g<T>(_x: C<any I<T>>) {}\nfn main() { g(f()) }\n",
+        "an argument of a struct of `any`",
+        "interface I<T> {}\nstruct C<T> { x: T }\nfn f<T>() -> C<T> { loop {} }\nfn g<T>(_x: C<any I<T>>) {}\nfn main() { g(f()) }\n",
         &[(CannotInfer, (5, 15))],
     );
     codes_row(
         "an array of `any`",
-        "interface Source<T> {\n    fn get(self) -> T\n}\n\nclass B: Source<i64> {\n    fn get(self) -> i64 {\n        1\n    }\n}\n\nfn empty<T>() -> [T] {\n    []\n}\n\nfn read<U>(s: [any Source<U>]) -> i64 {\n    s.len()\n}\n\nfn main() {\n    print(read(empty()))\n}\n",
+        "interface Source<T> {\n    fn get(self) -> T\n}\n\nstruct B: Source<i64> {\n    fn get(self) -> i64 {\n        1\n    }\n}\n\nfn empty<T>() -> [T] {\n    []\n}\n\nfn read<U>(s: [any Source<U>]) -> i64 {\n    s.len()\n}\n\nfn main() {\n    print(read(empty()))\n}\n",
         &[(CannotInfer, (20, 16))],
     );
     codes_row(
@@ -39,7 +39,7 @@ fn a_call_should_wait_for_a_later_argument_that_binds_an_any_argument() {
     with_prelude();
     codes_row(
         "`Two<any Source<X>, bool>`",
-        "interface Source<T> {}\nclass Two<A, B> {\n    a: A\n    b: B\n}\nfn mka<X>() -> Two<any Source<X>, bool> { panic(\"e\") }\nfn mkr<E>() -> Result<any Source<i64>, E> { panic(\"e\") }\nfn g<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 0 }\nfn main() { print(g(mka(), mkr())) }\n",
+        "interface Source<T> {}\nstruct Two<A, B> {\n    a: A\n    b: B\n}\nfn mka<X>() -> Two<any Source<X>, bool> { panic(\"e\") }\nfn mkr<E>() -> Result<any Source<i64>, E> { panic(\"e\") }\nfn g<T>(_c: Two<T, bool>, _d: Result<T, string>) -> i64 { 0 }\nfn main() { print(g(mka(), mkr())) }\n",
         &[],
     );
 }
@@ -49,12 +49,12 @@ fn a_call_should_wait_for_a_later_argument_that_binds_an_any_argument() {
 fn an_interface_whose_inherited_arguments_name_self_should_not_be_any() {
     codes_row(
         "a `let`",
-        "interface I<T> {}\ninterface J: I<Self> {}\nclass C: J {}\nfn main() { let _x: any J = C() }\n",
+        "interface I<T> {}\ninterface J: I<Self> {}\nstruct C: J {}\nfn main() { let _x: any J = C() }\n",
         &[(CannotBeAny, (4, 25))],
     );
     codes_row(
         "the return of a bounded generic function",
-        "interface I<T> {}\ninterface J: I<Self> {}\nclass C: J {}\nfn wrap<T: J>(x: T) -> any J { x }\nfn main() { let _x = wrap(C()) }\n",
+        "interface I<T> {}\ninterface J: I<Self> {}\nstruct C: J {}\nfn wrap<T: J>(x: T) -> any J { x }\nfn main() { let _x = wrap(C()) }\n",
         &[(CannotBeAny, (4, 28))],
     );
 }
@@ -69,12 +69,12 @@ fn an_alias_of_a_bounded_any_type_should_check_the_bounds_at_each_use() {
     );
     codes_row(
         "an argument that does not conform",
-        "interface I<T: Eq> {}\nclass K {}\ntype A<T> = any I<T>\nfn main() {\n    let _x: A<i64>? = None\n    let _y: A<K>? = None\n}\n",
+        "interface I<T: Eq> {}\nstruct K { d: any Display }\ntype A<T> = any I<T>\nfn main() {\n    let _x: A<i64>? = None\n    let _y: A<K>? = None\n}\n",
         &[(NotConform, (6, 13))],
     );
     codes_row(
         "through a second alias",
-        "interface I<T: Eq> {}\nclass K {}\ntype A<T> = any I<T>\ntype B<U> = A<[U]>\nfn main() {\n    let _x: B<i64>? = None\n    let _y: B<K>? = None\n}\n",
+        "interface I<T: Eq> {}\nstruct K { d: any Display }\ntype A<T> = any I<T>\ntype B<U> = A<[U]>\nfn main() {\n    let _x: B<i64>? = None\n    let _y: B<K>? = None\n}\n",
         &[(NotConform, (7, 13))],
     );
 }
@@ -90,22 +90,22 @@ fn a_bound_of_an_any_argument_should_be_reported_at_the_argument() {
     );
     codes_row(
         "an alias with no parameter",
-        "interface I<T: Eq> {}\nclass K {}\ntype A = any I<K>\nfn main() {\n    let _x: A? = None\n}\n",
+        "interface I<T: Eq> {}\nstruct K { d: any Display }\ntype A = any I<K>\nfn main() {\n    let _x: A? = None\n}\n",
         &[(NotConform, (3, 16))],
     );
     codes_row(
-        "a field of a generic class",
-        "interface I<T: Eq> {}\nclass K {}\nclass C<T> {\n    x: (any I<T>)?\n}\nfn main() {\n    let _c = C<K>(x: None)\n}\n",
+        "a field of a generic struct",
+        "interface I<T: Eq> {}\nstruct K { d: any Display }\nstruct C<T> {\n    x: (any I<T>)?\n}\nfn main() {\n    let _c = C<K>(x: None)\n}\n",
         &[(NotConform, (4, 15))],
     );
 }
 
-/// A class or an enum that names itself with a larger argument inside `any` grows without end.
+/// A struct or an enum that names itself with a larger argument inside `any` grows without end.
 #[test]
 fn a_type_that_grows_through_an_any_argument_should_report_the_cycle() {
     codes_row(
-        "a field of a class",
-        "interface I<T> {}\nclass C<T> {\n    x: (any I<C<[T]>>)?\n}\nfn main() {\n    let c = C<i64>(x: None)\n    print(c.x == None)\n}\n",
+        "a field of a struct",
+        "interface I<T> {}\nstruct C<T> {\n    x: (any I<C<[T]>>)?\n}\nfn main() {\n    let c = C<i64>(x: None)\n    print(c.x == None)\n}\n",
         &[(InstantiationCycle, (3, 15))],
     );
     codes_row(
@@ -127,7 +127,7 @@ fn an_associated_type_inside_an_any_argument_should_normalize() {
         "`any Sink<Item>`",
         &format!(
             "{PRE}{}",
-            "interface Source {\n    type Item\n    fn sink(self) -> any Sink<Item>\n}\n\nclass Src: Source {\n    type Item = i64\n    c: Cup\n    fn sink(self) -> any Sink<i64> { self.c }\n}\n\nfn go<S: Source>(s: S) -> i64 { 0 }\n\nfn main() {\n    let s = Src(c: Cup(n: 1))\n    print(s.sink().put(2))\n}\n"
+            "interface Source {\n    type Item\n    fn sink(self) -> any Sink<Item>\n}\n\nstruct Src: Source {\n    type Item = i64\n    c: Cup\n    fn sink(self) -> any Sink<i64> { self.c }\n}\n\nfn go<S: Source>(s: S) -> i64 { 0 }\n\nfn main() {\n    let s = Src(c: Cup(n: 1))\n    print(s.sink().put(2))\n}\n"
         ),
         &[],
     );
@@ -163,7 +163,7 @@ fn an_extend_of_an_any_argument_should_cover_only_its_interface() {
     );
     codes_row(
         "two conformances",
-        "interface A<T> {}\ninterface B<T> {}\ninterface Mark {}\nclass Wrap<T> {\n    v: T\n}\nextend<T> Wrap<any A<T>>: Mark {}\nextend<T> Wrap<any B<T>>: Mark {}\nfn main() {}\n",
+        "interface A<T> {}\ninterface B<T> {}\ninterface Mark {}\nstruct Wrap<T> {\n    v: T\n}\nextend<T> Wrap<any A<T>>: Mark {}\nextend<T> Wrap<any B<T>>: Mark {}\nfn main() {}\n",
         &[],
     );
 }
@@ -188,13 +188,13 @@ fn a_grouped_type_argument_should_parse() {
         &[],
     );
     codes_row(
-        "a class named `any`, optional",
-        "class any {\n    x: i64\n}\n\nclass W<T> {\n    v: T\n}\n\nfn main() {\n    let w = W<(any)?>(v: None)\n    print(w.v?.x ?? 3)\n}\n",
+        "a struct named `any`, optional",
+        "struct any {\n    x: i64\n}\n\nstruct W<T> {\n    v: T\n}\n\nfn main() {\n    let w = W<(any)?>(v: None)\n    print(w.v?.x ?? 3)\n}\n",
         &[],
     );
     codes_row(
-        "a class named `any`, a type argument",
-        "class any {\n    n: i64\n}\nfn id<T>(x: T) -> T { x }\nfn main() {\n    print(id<any>(any(n: 3)).n)\n}\n",
+        "a struct named `any`, a type argument",
+        "struct any {\n    n: i64\n}\nfn id<T>(x: T) -> T { x }\nfn main() {\n    print(id<any>(any(n: 3)).n)\n}\n",
         &[],
     );
 }
@@ -329,17 +329,17 @@ fn a_generic_call_in_an_any_context_should_bind_from_each_argument_of_the_any_ty
     );
     codes_row(
         "a fixed argument meets a context part that is open",
-        "interface P<A, B> {}\nclass W<T> {\n    v: T\n}\nfn fix<A>(x: A) -> W<any P<i64, A>> { panic(\"e\") }\nfn h<U, V>(c: V, b: W<any P<U, V>>) {}\nfn main() {\n    h(true, fix(\"s\"))\n}\n",
+        "interface P<A, B> {}\nstruct W<T> {\n    v: T\n}\nfn fix<A>(x: A) -> W<any P<i64, A>> { panic(\"e\") }\nfn h<U, V>(c: V, b: W<any P<U, V>>) {}\nfn main() {\n    h(true, fix(\"s\"))\n}\n",
         &[(Mismatch, (8, 5))],
     );
     codes_row(
         "a call decides its own parameters before the context part, which then reports the call",
-        "interface P<A, B> {}\nclass W<T> {\n    v: T\n}\nclass Box<A, B> {\n    a: A\n    b: B\n}\nfn mk<A, B>(a: A, b: B) -> W<any P<A, B>> { panic(\"e\") }\nfn h<U, V>(a: U, b: W<any P<U, Box<V, i64>>>) {}\nfn main() {\n    h(true, mk(\"s\", Box(a: 1, b: \"x\")))\n}\n",
+        "interface P<A, B> {}\nstruct W<T> {\n    v: T\n}\nstruct Box<A, B> {\n    a: A\n    b: B\n}\nfn mk<A, B>(a: A, b: B) -> W<any P<A, B>> { panic(\"e\") }\nfn h<U, V>(a: U, b: W<any P<U, Box<V, i64>>>) {}\nfn main() {\n    h(true, mk(\"s\", Box(a: 1, b: \"x\")))\n}\n",
         &[(Mismatch, (12, 13))],
     );
     codes_row(
         "an `any` of another interface gives no context",
-        "interface P<A, B> {}\ninterface Q<A, B> {}\nclass W<T> {\n    v: T\n}\nclass Box<A, B> {\n    a: A\n    b: B\n}\nfn mk<A, B>(a: A, b: B) -> W<any P<A, B>> { panic(\"e\") }\nfn h<U, V>(a: U, b: W<any Q<U, Box<V, i64>>>) {}\nfn main() {\n    h(true, mk(\"s\", Box(a: 1, b: \"x\")))\n}\n",
+        "interface P<A, B> {}\ninterface Q<A, B> {}\nstruct W<T> {\n    v: T\n}\nstruct Box<A, B> {\n    a: A\n    b: B\n}\nfn mk<A, B>(a: A, b: B) -> W<any P<A, B>> { panic(\"e\") }\nfn h<U, V>(a: U, b: W<any Q<U, Box<V, i64>>>) {}\nfn main() {\n    h(true, mk(\"s\", Box(a: 1, b: \"x\")))\n}\n",
         &[(Mismatch, (13, 13))],
     );
 }

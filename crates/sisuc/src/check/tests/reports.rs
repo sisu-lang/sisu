@@ -89,25 +89,6 @@ fn take_and_restore_should_keep_the_order() {
 }
 
 #[test]
-fn insert_at_should_put_a_report_at_its_mark_and_count_it() {
-    // A push would put the report last. The report goes before the one that follows the mark.
-    let mut list = Diagnostics::default();
-    list.error(error_at(1));
-    let mark = list.mark();
-    list.error(error_at(3));
-    list.insert_at(mark, error_at(2));
-    assert_eq!(
-        places(&list),
-        [
-            (Code::SelfOutsideMethod, 1),
-            (Code::SelfOutsideMethod, 2),
-            (Code::SelfOutsideMethod, 3),
-        ]
-    );
-    assert_eq!(list.errors(), 3);
-}
-
-#[test]
 fn an_absorbed_promise_should_return_with_restore() {
     // `absorb` moves the promises of a second take with its reports, so `restore` puts both back.
     let mut list = Diagnostics::default();

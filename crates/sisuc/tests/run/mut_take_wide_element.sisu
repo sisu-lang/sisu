@@ -1,0 +1,77 @@
+fn iterations() -> i64 { 1000 }
+
+// o2-calls: main set 1
+// o2-calls: main touch 1
+struct Wide {
+    xs: [i64]
+    f01: i64
+    f02: i64
+    f03: i64
+    f04: i64
+    f05: i64
+    f06: i64
+    f07: i64
+    f08: i64
+    f09: i64
+    f10: i64
+    f11: i64
+    f12: i64
+    f13: i64
+    f14: i64
+    f15: i64
+    f16: i64
+    f17: i64
+    f18: i64
+    f19: i64
+    f20: i64
+    f21: i64
+    f22: i64
+    f23: i64
+    f24: i64
+    f25: i64
+    f26: i64
+    f27: i64
+    f28: i64
+    f29: i64
+    f30: i64
+    f31: i64
+    f32: i64
+}
+
+// Nothing calls this function. Its `print` reads each field, so no field gets W0013.
+fn _show(w: Wide) {
+    print(w)
+}
+
+fn set(mut xs: [i64], i: i64, depth: i64) {
+    if depth > 0 {
+        set(mut xs, i, depth - 1)
+    }
+    xs[0] = i
+}
+
+fn touch(mut w: Wide, i: i64, depth: i64) {
+    if depth > 0 {
+        touch(mut w, i, depth - 1)
+    }
+    w.xs[0] = i
+}
+
+fn main() {
+    let mut ws = [Wide(
+        xs: [0; 100],
+        f01: 1, f02: 2, f03: 3, f04: 4, f05: 5, f06: 6, f07: 7, f08: 8,
+        f09: 9, f10: 10, f11: 11, f12: 12, f13: 13, f14: 14, f15: 15, f16: 16,
+        f17: 17, f18: 18, f19: 19, f20: 20, f21: 21, f22: 22, f23: 23, f24: 24,
+        f25: 25, f26: 26, f27: 27, f28: 28, f29: 29, f30: 30, f31: 31, f32: 32
+    )]
+    for i in 0..iterations() {
+        set(mut ws[0].xs, i, i % 2 + 1)
+        touch(mut ws[0], i, i % 2 + 1)
+    }
+    print(ws[0].xs[0]) // 999
+}
+
+// GIVEN a 33-field struct above 256 bytes in `ws[0]` holding a 100-element array
+// WHEN the allocation count of k = 1000 and k = 0 calls to `set(mut ws[0].xs, ...)` and `touch(mut ws[0], ...)` is compared
+// THEN the difference is 0: both the field take and the wide struct take copy nothing

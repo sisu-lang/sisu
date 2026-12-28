@@ -1,10 +1,7 @@
-// GIVEN interfaces `Shape`, `Named` and `Held`, a class `Circle`, an enum `Num` with a written
-// `to_string`, an `Expr` enum with a deep chain, an enum `Slab` with a `string` payload that
-// conforms to `Shape` and `Named`, an enum `Crate` that conforms to `Held`, and optionals
-// WHEN values that are no objects (a `string`, a `char`, a number, an enum) are converted
-// to `any`, stored, passed, called through the table, shown, copied and dropped
-// THEN each call runs the method of the value inside, each value shows as its type does, and
-// Valgrind and `--rc-checks` find every box and every payload freed once
+// GIVEN interfaces `Shape`, `Named`, and `Held`, plus `Circle`, `Num`, `Expr`, `Slab`, and `Crate`.
+// WHEN values (`string`, `char`, number, struct, enum) convert to `any` and run through its table.
+// THEN each call runs the inner value's method and shows its value.
+// Valgrind and `--rc-checks` find every box and payload freed once.
 interface Shape {
     fn area(self) -> f64
 }
@@ -13,7 +10,7 @@ interface Named {
     fn name(self) -> string
 }
 
-class Circle: Shape {
+struct Circle: Shape {
     r: f64
 
     fn area(self) -> f64 {
@@ -175,20 +172,20 @@ fn main() {
     let round: any Shape = Circle(r: 1.0)
     let mixed = [round, lone, Some(2)]
     for item in mixed {
-        print(item ?? 0) // Circle, 1, 2
+        print(item ?? 0) // Circle(r: 1.0), 1, 2
     }
     let from_some = [Some(round), lone]
     for item in from_some {
-        print(item ?? 0) // Circle, 1
+        print(item ?? 0) // Circle(r: 1.0), 1
     }
-    // A hint that is an array of optional `any` values keeps its `?`, and an empty array in an array
-    // takes the type of its sibling, as a value does in an `if`.
+    // A hint for an array of optional `any` values keeps its `?`.
+    // An empty nested array takes its sibling's type, as in an `if`.
     let optional_row = if true { [first] } else { [lone] }
     print(optional_row.len()) // 1
     let nested_row = if true { [[lone]] } else { [[]] }
     print(nested_row[0][0]) // 1
-    // The same joins where the program takes the later branch, whose array joins as its elements
-    // would beside the elements of the earlier branch: each value is converted and wrapped.
+    // The same joins run for the later branch.
+    // Its array elements join with the earlier branch's elements. Each value converts and wraps.
     let later_optional = if false { [first] } else { [lone] }
     print(later_optional[0] ?? 0) // 1
     let later_number = if false { [first] } else { [2] }
@@ -215,7 +212,7 @@ fn main() {
     let named: any Named = Slab.Label("x")
     print(named.name()) // label x
 
-    // `wrap` converts a class, an enum, and keeps an `any`.
+    // `wrap` converts a struct, an enum, and keeps an `any`.
     print(wrap(Circle(r: 1.0)).area()) // 3.0
     print(wrap(Slab.Label("hello")).area()) // 6.0
     print(wrap(plain).area()) // 2.0
@@ -224,7 +221,7 @@ fn main() {
     let text: any Display = label
     print(text) // Label("abc")
 
-    // `total` over one array of a class and an enum: one instance, `total<any Shape>`.
+    // `total` over one array of a struct and an enum: one instance, `total<any Shape>`.
     let mixed: [any Shape] = [Circle(r: 2.0), Slab.Label("ab"), Slab.Plain]
     print(total(mixed)) // 17.0
 

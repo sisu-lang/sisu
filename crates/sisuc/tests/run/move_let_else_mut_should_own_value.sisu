@@ -1,0 +1,30 @@
+// GIVEN move-only optionals in a local, a struct field, and a temporary call
+// WHEN `let mut f = ... else { return }` takes ownership and mutates `f`
+// THEN each runs cleanly with no copy, leak, UAF, or RC fault
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+}
+
+struct BoxOpt: NoCopy {
+    opt: File?
+}
+
+fn make_opt() -> File? { File(name: "tmp-{1}") }
+
+fn main() {
+    let opt: File? = File(name: "hi-{1}")
+    let mut f1 = move opt else { return }
+    f1.name = "mutated-{2}"
+    print(f1.name) // mutated-2
+
+    let b = BoxOpt(opt: File(name: "field-{3}"))
+    let mut f2 = move b.opt else { return }
+    f2.name = "new-{4}"
+    print(f2.size()) // 5
+
+    let mut f3 = make_opt() else { return }
+    f3.name = "temp-{5}"
+    print(f3.name) // temp-5
+}

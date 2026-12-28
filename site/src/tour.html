@@ -4,7 +4,7 @@ A tour of the Sisu language as it works today, one small program at a time.
   <section class="ph"><div class="w">
     <h1>A tour of Sisu</h1>
     <p class="lede">The language as it works today, one small program at a time, in about ten minutes of reading.</p>
-    <p class="meta">The working programs on this page compile with sisu today. Every output and error shown is what sisu really prints. Checked against the repository at commit 8da6ecb9.</p>
+    <p class="meta">The working programs on this page compile with sisu today. Every output and error shown is what sisu really prints. Checked against the repository at commit 73ed14a6.</p>
   </div></section>
 
   <div class="w doc">
@@ -14,7 +14,6 @@ A tour of the Sisu language as it works today, one small program at a time.
       <li><a href="#functions">Functions and if</a></li>
       <li><a href="#loops">Loops</a></li>
       <li><a href="#optionals">Optionals instead of null</a></li>
-      <li><a href="#classes">Classes</a></li>
       <li><a href="#structs">Structs</a></li>
       <li><a href="#enums">Enums and match</a></li>
       <li><a href="#generics">Generics</a></li>
@@ -40,12 +39,12 @@ A tour of the Sisu language as it works today, one small program at a time.
       <figure class="code"><figcaption class="cap">rounds.sisu</figcaption><pre data-lang="sisu">
 {{text programs/diagnostics/rounds.sisu}}</pre></figure>
       <figure class="code"><figcaption class="cap">sisu build rounds.sisu</figcaption><pre>{{diag programs/diagnostics/rounds.err}}</pre></figure>
-      <p>A class object works differently. Its fields can change only if the field itself is declared <code>mut</code>, whatever binding holds the object. Objects are shared, so the field decides, not the binding.</p>
+      <p>A struct value follows the same rule. A field write such as <code>p.hp -= 3</code> needs <code>let mut</code> on the binding.</p>
       <figure class="code"><figcaption class="cap">player.sisu</figcaption><pre data-lang="sisu">
 {{text programs/run/player.sisu}}</pre></figure>
       <figure class="code"><figcaption class="cap">output</figcaption><pre data-lang="out">
 {{text programs/run/player.out}}</pre></figure>
-      <p>Writing <code>p.name = "Eino"</code> in the same program is the same error, E0001, with the help line <code>{{help ../crates/sisuc/tests/diagnostics/E0001-field.err}}</code>.</p>
+      <p>Without <code>let mut</code> on <code>p</code>, writing <code>p.hp -= 3</code> gives error E0001.</p>
       <!-- source: docs/adr/0011-let-mut-marks-what-can-change.md, docs/roadmap.md ("What works today"); diagnostics are real sisu output -->
 
       <h2 id="functions">Functions and if</h2>
@@ -88,25 +87,16 @@ A tour of the Sisu language as it works today, one small program at a time.
       <p>A conversion that can fail returns an optional instead of panicking. <code>i64(41.5)</code> is <code>None</code>, because 41.5 is not a whole number.</p>
       <!-- source: docs/roadmap.md ("What works today": optionals, ?. ?? if let while let, panic on the right of ??), docs/adr/0018-a-conversion-that-can-fail-returns-an-optional.md, crates/sisuc/tests/run/optionals.sisu, crates/sisuc/tests/run/unwrap.sisu, crates/sisuc/tests/run/optional_patterns.sisu, docs/adr/0037-assignment-through-optional-chaining.md, docs/adr/0044-let-else-and-jumps-are-expressions.md, crates/sisuc/tests/run/let_else_optional.sisu, crates/sisuc/tests/run/jump_operand_loops.sisu -->
 
-      <h2 id="classes">Classes</h2>
-      <p>A class declares its fields one per line and its methods after them. A method takes <code>self</code> and may write any <code>mut</code> field. Objects are freed by reference counting when the last reference goes away.</p>
-      <figure class="code"><figcaption class="cap">counter.sisu</figcaption><pre data-lang="sisu">
-{{text programs/run/counter.sisu}}</pre></figure>
-      <figure class="code"><figcaption class="cap">output</figcaption><pre data-lang="out">
-{{text programs/run/counter.out}}</pre></figure>
-      <p><code>let b = a</code> does not copy the object: <code>a</code> and <code>b</code> hold the same counter, so both ticks count. <code>is</code> asks whether two references hold the same object.</p>
-      <div class="callout info"><p>A class has no <code>==</code> of its own. <code>a == b</code> on two objects is an error unless the class conforms to <code>Eq</code> and writes an <code>eq</code> method. <code>is</code> is the identity test.</p></div>
-      <!-- source: docs/adr/0011-let-mut-marks-what-can-change.md, docs/adr/0005-reference-counting.md, docs/adr/0022-classes-compare-by-identity.md, docs/roadmap.md ("What works today": is tests identity, a class has == only with Eq) -->
-
       <h2 id="structs">Structs</h2>
-      <p>A struct declares its fields one per line, and its methods after them. A field has no <code>mut</code>. A struct value is a copy: <code>let mut b = a</code> gives <code>b</code> a value of its own, and a write to a field of <code>b</code> never changes <code>a</code>. A class object in a field is the exception. It stays shared, so a copy of the struct holds the same object.</p>
+      <p>A struct declares its fields one per line, and its methods after them. A field has no <code>mut</code>. A struct value is a copy: <code>let mut b = a</code> gives <code>b</code> a value of its own, and a write to a field of <code>b</code> never changes <code>a</code>.</p>
       <figure class="code"><figcaption class="cap">point.sisu</figcaption><pre data-lang="sisu">
 {{text programs/run/point.sisu}}</pre></figure>
       <figure class="code"><figcaption class="cap">output</figcaption><pre data-lang="out">
 {{text programs/run/point.out}}</pre></figure>
-      <p>The compiler writes <code>==</code> and <code>print</code> for a struct when each of its fields has them. One rule decides what can change: a write to a field, at any depth, needs a <code>let mut</code> or a <code>mut</code> parameter as its root. A write through a <code>let</code> is error E0001. A write that goes through a class object follows the <code>mut</code> field of that class instead.</p>
-      <p>A method of a struct or an enum can take <code>mut self</code>. Then a call changes the place that it is called on, and the call has no mark: <code>p.move_by(1, 2)</code> changes <code>p</code>. The place must be able to change, as for a write.</p>
-      <!-- source: docs/reference/structs.md (mut self), docs/roadmap.md ("What works today": structs), docs/adr/0046-structs-replace-classes.md, site/programs/run/point.sisu -->
+      <p>The compiler writes <code>==</code> and <code>print</code> for a struct when each of its fields has them. One rule decides what can change: a write to a field, at any depth, needs a <code>let mut</code> or a <code>mut</code> parameter as its root. A write through a <code>let</code> is error E0001.</p>
+      <p>A method of a struct or an enum can take <code>mut self</code>. Then a call changes the place that it is called on, and the call has no mark: <code>p.move_by(1, 2)</code> changes <code>p</code>. The place must be able to change, as for a write. Writes, compound writes, <code>push</code> and <code>mut self</code> calls also work through <code>?.</code> on optional structs, enums, boxed optionals and <code>(any K)?</code>.</p>
+      <p>A struct that conforms to <code>NoCopy</code> cannot be copied. Hand it over with <code>move</code> on both sides of a call, or call a <code>move self</code> method with no mark at the call site. In a generic bound, <code>T: NoCopy</code> accepts both copyable and move-only types.</p>
+      <!-- source: docs/reference/structs.md (mut self, move-only structs), docs/roadmap.md ("What works today": structs), docs/adr/0046-structs-replace-classes.md, docs/adr/0057-move-only-structs.md, site/programs/run/point.sisu -->
 
       <h2 id="enums">Enums and match</h2>
       <p>An enum lists its variants, and each variant can carry data. <code>match</code> takes a value apart, one arm per line, and gives a value.</p>
@@ -125,7 +115,7 @@ A tour of the Sisu language as it works today, one small program at a time.
       <!-- source: docs/roadmap.md ("What works today": enums, match, literal and range patterns, alternatives, guards, exhaustiveness), docs/adr/0019-enums-are-values-named-through-their-enum.md, docs/adr/0020-labels-belong-to-the-declaration.md, crates/sisuc/tests/run/match_alternatives.sisu, crates/sisuc/tests/run/match_ranges.sisu; diagnostic is real sisu output -->
 
       <h2 id="generics">Generics</h2>
-      <p>A function, a class or an enum can take type parameters in angle brackets. <code>Stack&lt;T&gt;</code> holds values of any one type. The compiler makes one copy of the code for each type argument that the program uses, so a generic call costs the same as a plain one.</p>
+      <p>A function, a struct or an enum can take type parameters in angle brackets. <code>Stack&lt;T&gt;</code> holds values of any one type. The compiler makes one copy of the code for each type argument that the program uses, so a generic call costs the same as a plain one.</p>
       <p>The body of a generic function is checked once, where it is written. So it can use only what every type has. A bound asks for more: <code>T: Ord</code> lets <code>largest</code> use <code>&gt;</code>, and a call with a type that has no order does not compile. The integer types, <code>f64</code>, <code>string</code> and <code>char</code> have <code>Eq</code> and <code>Ord</code> with no declaration.</p>
       <figure class="code"><figcaption class="cap">stack.sisu</figcaption><pre data-lang="sisu">
 {{text programs/run/stack.sisu}}</pre></figure>
@@ -135,8 +125,8 @@ A tour of the Sisu language as it works today, one small program at a time.
       <!-- source: docs/reference/generics.md (Type parameters, Inference, Values of a type parameter, Bounds, Display Eq and Ord), docs/adr/0023-generics-are-monomorphized-and-checked-at-the-definition.md, site/programs/run/stack.sisu -->
 
       <h2 id="interfaces">Interfaces and any</h2>
-      <p>An interface lists method signatures. A class or an enum conforms to it after its name, and writes the methods. A type that conforms to several interfaces lists them with commas, as in <code>class Tree: Display, Eq</code>. A bound joins them with <code>&amp;</code>, as in <code>T: Shape &amp; Ord</code>.</p>
-      <p><code>any Shape</code> is the type of a value of any type that conforms to <code>Shape</code>. One array can hold a <code>Circle</code> and a <code>Rect</code>, and a call on each element runs the method of the type that the value has. The value carries a table of its methods for this. An object is its own data. Any other value, such as the enum below, goes into a counted box first.</p>
+      <p>An interface lists method signatures. A struct or an enum conforms to it after its name, and writes the methods. A type that conforms to several interfaces lists them with commas, as in <code>struct Tree: Display, Eq</code>. A bound joins them with <code>&amp;</code>, as in <code>T: Shape &amp; Ord</code>.</p>
+      <p><code>any Shape</code> is the type of a value of any type that conforms to <code>Shape</code>. One array can hold a <code>Circle</code> and a <code>Rect</code>, and a call on each element runs the method of the type that the value has. The value carries a table of its methods for this. A struct or an enum value goes into a counted box first.</p>
       <figure class="code"><figcaption class="cap">shapes.sisu</figcaption><pre data-lang="sisu">
 {{text programs/run/shapes.sisu}}</pre></figure>
       <figure class="code"><figcaption class="cap">output</figcaption><pre data-lang="out">
@@ -151,7 +141,7 @@ A tour of the Sisu language as it works today, one small program at a time.
 {{text programs/run/arrays.sisu}}</pre></figure>
       <figure class="code"><figcaption class="cap">output</figcaption><pre data-lang="out">
 {{text programs/run/arrays.out}}</pre></figure>
-      <p>A function cannot change an array that it gets, but a <code>mut</code> parameter lets it change the array of its caller. The call writes <code>mut</code> too, so a reader sees which arguments change. A function can also return a new array. Shared data that changes in place belongs in a class.</p>
+      <p>A function cannot change an array that it gets, but a <code>mut</code> parameter lets it change the array of its caller. The call writes <code>mut</code> too, so a reader sees which arguments change. A function can also return a new array.</p>
       <figure class="code"><figcaption class="cap">mut_param.sisu</figcaption><pre data-lang="sisu">
 {{text programs/run/mut_param.sisu}}</pre></figure>
       <figure class="code"><figcaption class="cap">output</figcaption><pre data-lang="out">
@@ -183,7 +173,6 @@ $ ./factorial
       <h2 id="not-yet">What is not here yet</h2>
       <p>Sisu is early, and much of an everyday language is still missing. Some of what is planned:</p>
       <ul>
-        <li><code>weak</code> fields, which do not keep an object alive <span class="soon">next</span></li>
         <li>Closures and function types <span class="soon">next</span></li>
         <li>Iterator methods, such as <code>map</code> and <code>filter</code> <span class="soon">planned</span></li>
         <li>Named arguments and default arguments <span class="soon">planned</span></li>

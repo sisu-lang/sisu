@@ -1,0 +1,59 @@
+// GIVEN a `MutCall` and a `?.` `mut self` call that pair overlapping copyable `mut` args with a move-only `mut` arg
+// WHEN the `apart` test falls back to the copy path at run time (`i == j == 0`)
+// THEN move-only parts remain taken with no double-free, leak, or RC fault
+
+struct File: NoCopy {
+    name: string
+    fn write(mut self, s: string) { self.name = "{self.name}{s}" }
+    fn size(self) -> i64 { self.name.len() }
+}
+
+struct Conn { f: File; id: i64 }
+
+struct Q: NoCopy {
+    f: File
+    fn take(mut self, mut a: string, mut b: string) {
+        a = "{a}!"
+        b = "{b}?"
+        self.f.write("x")
+    }
+}
+
+fn open(n: i64) -> File { File(name: "file-{n}") }
+
+fn touch(mut a: string, mut b: string, mut f: File) {
+    a = "{a}!"
+    b = "{b}?"
+    f.write("!")
+}
+
+fn touch_two_move_only(mut a: string, mut b: string, mut f1: File, mut f2: File) {
+    a = "{a}!"
+    b = "{b}?"
+    f1.write("!")
+    f2.write("?")
+}
+
+fn main() {
+    let mut xs = ["x-{1}", "y-{2}"]
+    let mut c = Conn(f: open(10), id: 1)
+    let i = 0
+    let j = 0
+    touch(mut xs[i], mut xs[j], mut c.f)
+    print(xs[0]) // x-1?
+    print(c.f.size()) // 8
+    print(c.id) // 1
+
+    let mut q: Q? = Q(f: open(1))
+    let mut ys = ["a-{1}", "b-{2}"]
+    q?.take(mut ys[i], mut ys[j])
+    print(ys[0]) // a-1?
+    if let Some(v) = q { print(v.f.size()) } // 7
+
+    let mut zs = ["p-{1}", "q-{2}"]
+    let mut fs = [open(1), open(22)]
+    touch_two_move_only(mut zs[i], mut zs[j], mut fs[0], mut fs[1])
+    print(zs[0]) // p-1?
+    print(fs[0].size()) // 7
+    print(fs[1].size()) // 8
+}

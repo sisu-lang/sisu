@@ -2,12 +2,12 @@
 // to itself, even where both sides are one block or one object, or an object whose written `eq`
 // compares it; `None` still equals `None`.
 // `nan` is made as `0.0 / 0.0`.
-class P: Eq {
+struct P: Eq {
     x: f64
     fn eq(self, other: Self) -> bool { self.x == other.x }
 }
 
-class Link: Eq {
+struct Link: Eq {
     value: f64
     next: Link?
     fn eq(self, other: Self) -> bool {
@@ -15,7 +15,7 @@ class Link: Eq {
     }
 }
 
-class Holder: Eq {
+struct Holder: Eq {
     o: f64?
     fn eq(self, other: Self) -> bool { self.o == other.o }
 }

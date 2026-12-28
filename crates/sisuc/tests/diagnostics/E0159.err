@@ -1,10 +1,8 @@
-error[E0159]: `Node` has no `==`; classes compare by identity
- --> E0159.sisu:8:11
-  |
-8 |     print(a == b)
-  |           ^ this has type `Node`
-  |
-  = help: use `a is b`, or make `Node` conform to `Eq`
+error[E0159]: `Node` has no `==`, since `any Display` has none
+  --> E0159.sisu:11:11
+   |
+11 |     print(a == b)
+   |           ^ this has type `Node`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0159

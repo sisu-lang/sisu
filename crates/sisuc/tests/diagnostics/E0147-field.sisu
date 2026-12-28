@@ -2,7 +2,7 @@ interface Shape {
     fn area(self) -> f64
 }
 
-class Drawing {
+struct Drawing {
     shape: Shape
 }
 

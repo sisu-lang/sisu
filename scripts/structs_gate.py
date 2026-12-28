@@ -1,41 +1,29 @@
 #!/usr/bin/env python3
-"""Runs the gates of the structs spec on the programs of `bench/structs/`.
+"""Runs the gates of the structs spec on the `struct.sisu` programs of `bench/structs/`.
 
-Usage: python3 scripts/structs_gate.py [--class-only] [--programs a,b] [--sisu target/release/sisu]
+Usage: python3 scripts/structs_gate.py [--programs a,b] [--sisu target/release/sisu]
        [--bench bench/structs] [--out target/structs-gate] [--time-bound SECONDS]
 
-Each program has a `struct.sisu` and a `class.sisu`, and an input at 1x and at 4x. The script
-builds each with `sisu build --allocator system --codegen-units 1`. It runs each under callgrind
-on each input, and prints a table of program, version, 1x, 4x, ratio and result. The count is the
-`Collected` line of callgrind.
+Each program has a `struct.sisu`, and an input at 1x and at 4x. The script builds each with
+`sisu build --allocator system --codegen-units 1`. It runs each under callgrind on each input,
+and prints a table of program, version, 1x, 4x, ratio and result. The count is the `Collected`
+line of callgrind.
 
 An input that has no `input-Nx.txt` in the program's directory is made at the start of the run
 into `--out`. So the checkout holds no input over 100 KiB.
 
 The gates of the spec ("The reversal tests"):
 - The observer stays at or below `OBSERVER_LIMIT` instructions at `OBSERVER_EVENTS` events.
-- Each program stays at or below `RATIO_LIMIT` times the instructions at 4x the input. The
-  exception is a program whose class version is at or above that ratio. The row says it is excused.
-- The check decides each row of "Decisions". This script does not judge it: it is the test suite
-  of part 6.
+- Each program stays at or below `RATIO_LIMIT` times the instructions at 4x the input.
 
 The `parser` program has two modes. The script runs `dump` and `lex` at each size. It measures
 the parser part: the count of `dump` less the count of `lex`.
-
-Both versions read the same input, so the class version proves that the input scales. A class
-version at or below `GROWTH_FLOOR` times its 1x count is an input failure. This holds under
-`--class-only` too. A struct version has no lower limit.
-
-`--class-only` runs the class versions only. It builds no struct version and judges no gate. It
-proves that the programs and the inputs work, before `struct` compiles.
-
-The script compares the standard output of the class and struct versions on every input and mode.
-It fails the gate on any mismatch.
 
 The script exits with code 1 when a gate fails, or when a build or a run fails.
 """
 
 import argparse
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,24 +42,15 @@ RATIO_LIMIT = 5.0
 # Gate: the observer, at its 4x input of `OBSERVER_EVENTS` events.
 OBSERVER_LIMIT = 100_000_000
 OBSERVER_EVENTS = 20_000
-# Input check: a class version at or below this ratio shows an input that the program ignores.
-# An ignored input gives about 1x. The room above it is for the fixed cost of a program, which
-# changes with the environment (the observer measures 3.0x to 3.3x).
-# Both versions read the same input. A struct version has no lower limit (it may do less work).
-GROWTH_FLOOR = 2.0
 # The modes of the `parser` program: `dump` is the work, and `lex` is the lexing in it.
 PARSER_MODES = ("dump", "lex")
 # The columns of the table that hold numbers: 1x, 4x and ratio.
 NUMBER_COLUMNS = (2, 3, 4)
 
 
-# Streaming chunk size for standard output comparison.
-OUTPUT_CHUNK_BYTES = 65_536
-
-
 @dataclass(frozen=True)
 class Row:
-    """The counts of one version of one program."""
+    """The counts of one program."""
 
     program: str
     version: str
@@ -111,32 +90,18 @@ def build(deadline: Deadline, sisu: str, source: Path, exe: Path) -> None:
     deadline.run(cmd, f"build {source.parent.name}/{source.name}")
 
 
-def outputs_match(left: Path, right: Path) -> bool:
-    """Return True when `left` and `right` hold the same bytes."""
-    if left.stat().st_size != right.stat().st_size:
-        return False
-    with left.open("rb") as left_file, right.open("rb") as right_file:
-        while True:
-            left_chunk = left_file.read(OUTPUT_CHUNK_BYTES)
-            right_chunk = right_file.read(OUTPUT_CHUNK_BYTES)
-            if left_chunk != right_chunk:
-                return False
-            if not left_chunk:
-                return True
-
-
-def count(deadline: Deadline, exe: Path, args: list[str], stdin: Path, stdout_path: Path) -> int:
-    """Run `exe args` on `stdin` under callgrind, save stdout, and return the count."""
+def count(deadline: Deadline, exe: Path, args: list[str], stdin: Path) -> int:
+    """Run `exe args` on `stdin` under callgrind and return the count."""
     cmd = ["valgrind", "--tool=callgrind", "--callgrind-out-file=/dev/null", exe, *args]
-    with stdin.open() as source, stdout_path.open("wb") as out_file:
-        result = deadline.run(cmd, f"callgrind {exe.name}", stdin=source, stdout=out_file)
+    with stdin.open() as source:
+        result = deadline.run(cmd, f"callgrind {exe.name}", stdin=source, stdout=subprocess.DEVNULL)
     return total(result.stderr)
 
 
 def measure(
     deadline: Deadline, sisu: str, source: Path, inputs: tuple[Path, Path], out: Path
-) -> tuple[Row, dict[str, Path]]:
-    """Build one version of one program, and count it on both inputs.
+) -> Row:
+    """Build `source` and count it on both inputs.
 
     For `parser` a count is the count of `dump` less the count of `lex`.
     """
@@ -145,54 +110,24 @@ def measure(
     build(deadline, sisu, source, exe)
     modes = [[m] for m in PARSER_MODES] if program == "parser" else [[]]
     sizes = []
-    outputs: dict[str, Path] = {}
-    for size_label, stdin in (("1x", inputs[0]), ("4x", inputs[1])):
-        counts = []
-        for mode in modes:
-            label = f"{size_label} ({mode[0]})" if mode else size_label
-            suffix = f"-{mode[0]}" if mode else ""
-            stdout_path = out / f"{program}-{version}-{size_label}{suffix}.out"
-            outputs[label] = stdout_path
-            counts.append(count(deadline, exe, mode, stdin, stdout_path))
+    for stdin in inputs:
+        counts = [count(deadline, exe, mode, stdin) for mode in modes]
         sizes.append(counts[0] - counts[1] if program == "parser" else counts[0])
-    return Row(program, version, sizes[0], sizes[1]), outputs
+    return Row(program, version, sizes[0], sizes[1])
 
 
-def mismatched_outputs(cls_outputs: dict[str, Path], struct_outputs: dict[str, Path]) -> list[str]:
-    """Return the labels whose class and struct standard output files differ."""
-    return [
-        label
-        for label, path in cls_outputs.items()
-        if not outputs_match(path, struct_outputs[label])
-    ]
-
-
-def judge(program: str, struct: Row, cls: Row, mismatched: list[str] | None = None) -> str:
-    """Return `pass`, `excused ...`, or `FAIL ...` for the struct version of `program`."""
+def judge(program: str, struct: Row) -> str:
+    """Return `pass` or `FAIL ...` for `program`."""
     problems = []
-    excused = ""
     if struct.ratio > RATIO_LIMIT:
-        if cls.ratio >= RATIO_LIMIT:
-            excused = f"excused: the class version is at {cls.ratio:.2f}x"
-        else:
-            problems.append(f"{struct.ratio:.2f}x is above {RATIO_LIMIT:g}x")
-    # The observer limit has no excuse: the class version does not bear on it.
+        problems.append(f"{struct.ratio:.2f}x is above {RATIO_LIMIT:g}x")
     if program == "observer" and struct.four > OBSERVER_LIMIT:
         problems.append(
             f"{struct.four:,} is above {OBSERVER_LIMIT:,} at {OBSERVER_EVENTS:,} events"
         )
-    if mismatched:
-        problems.append(f"stdout differs at {', '.join(mismatched)}")
     if problems:
         return "FAIL: " + "; ".join(problems)
-    return excused or "pass"
-
-
-def check_input(cls: Row) -> str | None:
-    """Return the failure of the input check on the class version, or None when the input scales."""
-    if cls.ratio <= GROWTH_FLOOR:
-        return f"FAIL: the input does not scale: the class count grows {cls.ratio:.2f}x at 4x"
-    return None
+    return "pass"
 
 
 def table(rows: list[tuple[Row, str]]) -> str:
@@ -217,10 +152,7 @@ def main(argv: list[str]) -> int:
     """Run the command line `argv`, and return the exit code."""
     parser = argparse.ArgumentParser(
         description="Run the gates of the structs spec on bench/structs/.",
-        epilog="The third gate, that the check decides each row of Decisions, is not run here: "
-        "it is the test suite of part 6.",
     )
-    parser.add_argument("--class-only", action="store_true", help="run the class versions only")
     parser.add_argument("--programs", help="a comma list of programs; by default all")
     parser.add_argument("--sisu", default=DEFAULT_SISU, help="the compiler")
     parser.add_argument("--bench", type=Path, default=BENCH, help="the directory of the programs")
@@ -242,20 +174,12 @@ def main(argv: list[str]) -> int:
                 generated(program, "1x", args.bench, args.out, deadline),
                 generated(program, "4x", args.bench, args.out, deadline),
             )
-            cls, cls_outputs = measure(
-                deadline, args.sisu, args.bench / program / "class.sisu", inputs, args.out
-            )
-            unscaled = check_input(cls)
-            failed = failed or unscaled is not None
-            if args.class_only:
-                rows.append((cls, unscaled or "measured"))
-                continue
-            struct, struct_outputs = measure(
+            struct = measure(
                 deadline, args.sisu, args.bench / program / "struct.sisu", inputs, args.out
             )
-            result = judge(program, struct, cls, mismatched_outputs(cls_outputs, struct_outputs))
+            result = judge(program, struct)
             failed = failed or result.startswith("FAIL")
-            rows.extend([(cls, unscaled or "-"), (struct, result)])
+            rows.append((struct, result))
     except Fail as e:
         print(f"structs_gate: {e}", file=sys.stderr)
         return 1

@@ -1,8 +1,11 @@
-class Node {
-    v: i64
+// GIVEN a bound requirement that `struct NoEq { d: any Display }` does not meet
+// WHEN `sisu check` runs on it
+// THEN it reports `E0070`
+struct Node {
+    d: any Display
 }
 
-class Pair<A> {
+struct Pair<A> {
     a: A
 }
 
@@ -12,7 +15,7 @@ extend<A: Eq> Pair<A>: Eq {
     }
 }
 
-class Cell<T> {
+struct Cell<T> {
     x: T
 }
 
@@ -29,10 +32,10 @@ extend<T> Cell<Pair<T>> {
 }
 
 fn main() {
-    let ps = [Pair(a: Node(v: 1))]
-    print(contains(ps, Pair(a: Node(v: 1))))
+    let ps = [Pair(a: Node(d: 1))]
+    print(contains(ps, Pair(a: Node(d: 1))))
     let qs: [Pair<Node>]? = None
-    print(contains(qs, Pair(a: Node(v: 1))))
-    print(contains(ps, Pair(a: Node(v: 1)), 3))
+    print(contains(qs, Pair(a: Node(d: 1))))
+    print(contains(ps, Pair(a: Node(d: 1)), 3))
     print(Cell(x: Pair(a: 1)).probe(Pair(a: 1)))
 }

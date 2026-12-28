@@ -4,7 +4,7 @@ error[E0052]: cannot find function `Bukcet`
 6 |     let b = Bukcet(value: 1)
   |             ^^^^^^
   |
-help: a class with a similar name exists: `Bucket`
+help: a struct with a similar name exists: `Bucket`
   |
 6 -     let b = Bukcet(value: 1)
 6 +     let b = Bucket(value: 1)

@@ -1,4 +1,4 @@
-class Counter {
+struct Counter {
     var n: i64
 }
 

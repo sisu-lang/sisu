@@ -2,7 +2,7 @@
 // `match` takes it apart, with the error a counted `string` or the value a class. A `match` on
 // the result of a call takes an owned value apart, and the value that is left is released. A
 // `Result<Node, string>` also lives in an array.
-class Node {
+struct Node {
     v: i64
     label: string
 }

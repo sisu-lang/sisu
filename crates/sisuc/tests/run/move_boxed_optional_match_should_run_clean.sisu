@@ -1,0 +1,65 @@
+// GIVEN enums holding boxed move-only `Node?`, `Tree?`, and nested `E??` payloads
+// WHEN `match move` unwraps through `Some(...)` and wildcards under `--rc-checks`, ASan, and Valgrind
+// THEN each match computes its value with no panic, OOB read, leak, or RC fault
+
+struct File: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+enum Node {
+    Wrap(Node?)
+    Leaf(File)
+}
+
+struct Tree: NoCopy {
+    _x: i64
+    _name: string
+    _child: BoxedTree
+}
+
+enum BoxedTree {
+    Wrap(Tree?)
+    Empty
+}
+
+enum Nested {
+    A(Nested??)
+    B(File)
+}
+
+fn open(n: i64) -> File { File(name: "f-{n}") }
+
+fn main() {
+    let n = Node.Wrap(Node.Leaf(open(1)))
+    let r1 = match move n {
+        Node.Wrap(Some(Node.Leaf(f))) => f.close()
+        Node.Wrap(Some(Node.Wrap(_))) => 0
+        Node.Wrap(None) => 0
+        Node.Leaf(f) => f.close()
+    }
+    print(r1) // 3
+
+    let t = BoxedTree.Wrap(Tree(_x: 0, _name: "hello-{1}", _child: BoxedTree.Empty))
+    let r2 = match move t {
+        BoxedTree.Wrap(Some(_)) => 42
+        BoxedTree.Wrap(None) => 0
+        BoxedTree.Empty => 0
+    }
+    print(r2) // 42
+
+    let n1 = Nested.A(Some(Nested.B(open(12))))
+    let r3 = match move n1 {
+        Nested.A(Some(Some(Nested.B(f)))) | Nested.B(f) => f.close()
+        _ => 0
+    }
+    print(r3) // 4
+
+    let n2 = Nested.A(Some(None))
+    let r4 = match move n2 {
+        Nested.A(Some(None)) => 7
+        Nested.A(Some(Some(Nested.B(f)))) | Nested.B(f) => f.close()
+        _ => 0
+    }
+    print(r4) // 7
+}

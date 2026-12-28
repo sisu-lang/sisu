@@ -1,15 +1,16 @@
-class Inner {
-    mut items: [i64]?
+struct Inner {
+    items: [i64]?
 }
 
-class Bag {
+struct Bag {
     next: Inner
 }
 
-fn add(bag: Bag?) {
+fn add(mut bag: Bag?) {
     bag?.next.items?.push(4)
 }
 
 fn main() {
-    add(Bag(next: Inner(items: [1, 2, 3])))
+    let mut bag: Bag? = Bag(next: Inner(items: [1, 2, 3]))
+    add(mut bag)
 }

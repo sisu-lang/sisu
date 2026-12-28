@@ -6,11 +6,11 @@ The examples on this page have more than one file. Each block is one file, and i
 
 ```sisu pending
 // report/table.sisu
-pub class Table {
+pub struct Table {
     pub title: string
-    mut rows: [string]
+    rows: [string]
 
-    pub fn add(self, row: string) {
+    pub fn add(mut self, row: string) {
         self.rows.push(row)
     }
 
@@ -29,7 +29,7 @@ pub fn titled(title: string) -> Table {
 import report.table
 
 fn main() {
-    let t = table.titled("Saunas")
+    let mut t = table.titled("Saunas")
     t.add("Löyly")
     print(t.title)                     // Saunas
     print(t.size())                    // 1
@@ -128,18 +128,18 @@ fn main() {
 
 ## Visibility
 
-Each top-level item is private to its module unless it is `pub`: a function, class, enum, constant, interface, type alias or record. In its own module, every name is visible.
+Each top-level item is private to its module unless it is `pub`: a function, struct, enum, constant, interface or type alias. In its own module, every name is visible.
 
-Each field and each method needs its own `pub`. A `pub` field can be read in other modules. A `pub mut` field can also be assigned there.
+Each field and each method needs its own `pub`. A `pub` field can be read in other modules, and assigned when the holding variable is `let mut`.
 
 ```sisu pending
 // bank.sisu
-pub class Account {
+pub struct Account {
     pub owner: string
-    pub mut note: string
-    mut balance: i64
+    pub note: string
+    balance: i64
 
-    pub fn deposit(self, amount: i64) {
+    pub fn deposit(mut self, amount: i64) {
         self.balance += amount
     }
 
@@ -158,7 +158,7 @@ pub fn open(owner: string) -> Account {
 import bank
 
 fn main() {
-    let a = bank.open("Eero")
+    let mut a = bank.open("Eero")
     a.deposit(10)
     a.note = "savings"
     print("{a.owner}: {a.note}")       // Eero: savings
@@ -166,9 +166,9 @@ fn main() {
 }
 ```
 
-In `main.sisu`, `a.balance = 5` is an error, because the field `balance` is private. `a.owner = "Aino"` is an error too: `owner` is `pub`, not `pub mut`. `bank.Account(owner: "Aino", note: "", balance: 0)` is also an error, because `Account` has a private field. Other modules make an `Account` through `bank.open`.
+In `main.sisu`, `a.balance = 5` is an error, because the field `balance` is private. `bank.Account(owner: "Aino", note: "", balance: 0)` is also an error, because `Account` has a private field. Other modules make an `Account` through `bank.open`.
 
-For a field that other modules read but only its module changes, write a private `mut` field and a `pub` method that returns it, as `balance` does above.
+To expose a field as read-only outside its module, make it private. Then add a `pub` method that returns it, as `balance` does above.
 
 **What is visible**
 
@@ -179,8 +179,8 @@ For a field that other modules read but only its module changes, write a private
 
 **Opaque types**
 
-- A class or record with a private field cannot be built in another module.
-- Another module also cannot change a copy of it with a record update, or take it apart in a pattern. A pattern that binds the whole value works.
+- A struct with a private field cannot be built in another module.
+- Another module also cannot take it apart in a pattern. A pattern that binds the whole value works.
 - So the module decides which values exist: an *opaque type*.
 
 **Signatures**
@@ -237,7 +237,7 @@ pub interface CsvRow {
 
 ```sisu pending
 // model.sisu
-pub class User {
+pub struct User {
     pub name: string
     pub email: string
 }
@@ -278,4 +278,4 @@ fn main() {
 
 A message from `sisu` writes a type's short name, such as `Account`. When two types of one name meet in one message, both get their module path: `a.Account` and `b.Account`. A panic message writes the file's path from the root: `report/table.sisu:3:5`.
 
-A class's generated `Display` prints only its short name, so moving a file never changes what a program prints. A record's generated `Display` prints its `pub` fields in order, then `..` when the record has a private field: `Credentials(user: "ann", ..)`, or `Token(..)` when no field is `pub`. It prints the same text in every module. To show a private field, write the record's own `Display`. `dbg` shows every field.
+A struct's generated `Display` prints its `pub` fields in order, then `..` when the struct has a private field: `Credentials(user: "ann", ..)`, or `Token(..)` when no field is `pub`. It prints the same text in every module. To show a private field, write the struct's own `Display`. `dbg` shows every field.

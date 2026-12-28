@@ -8,7 +8,10 @@ use super::interface::{Bound, Bounds, RequirementInfo};
 use super::{Body, Checker, Choice, Choices, Declared, Holder, SelfType, own_args};
 use crate::ast;
 use crate::conformance::{self, find, find_with};
-use crate::diagnostic::{ConformanceForm, DiagnosticKind, MutDiffers, NotConformForm, Ungenerated};
+use crate::diagnostic::{
+    ConformanceForm, DiagnosticKind, MutDiffers, NoCopyReason, NotConformForm, ParamKind,
+    Ungenerated,
+};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, Conformances, InterfaceId, Type, TypeKind};
@@ -139,12 +142,10 @@ impl Checker<'_> {
         // The choices of the associated types are recorded: an enum or a struct that grows through
         // one is marked, before the first query.
         self.holds_assoc = self.field_assoc();
-        let mut growing = self.growing_declarations();
-        let enums = growing.split_off(self.classes.len());
-        for (marked, grows) in self.marked.iter_mut().zip(enums) {
+        let growing = self.growing_declarations();
+        for (marked, grows) in self.marked.iter_mut().zip(growing) {
             *marked |= grows;
         }
-        self.growing_classes = growing;
         // Every conformance is known now: the checks that waited for them run, and a type that
         // fails is unknown before a requirement is compared with a method.
         self.run_pending_bounds();
@@ -277,14 +278,9 @@ impl Checker<'_> {
     /// names no interface.
     fn listed_conformances(&mut self, items: &[&ast::Item]) -> Vec<Listed> {
         let mut lists = Vec::new();
-        let (mut next_class, mut next_struct, mut next_enum) = (0, 0, 0);
+        let (mut next_struct, mut next_enum) = (0, 0);
         for item in items {
             let (holder, conforms, assoc) = match item {
-                ast::Item::Class(class) => {
-                    let id = tir::ClassId(next_class);
-                    next_class += 1;
-                    (Holder::Class(id), &class.conforms, &class.assoc)
-                }
                 ast::Item::Struct(s) => {
                     let id = tir::StructId(next_struct);
                     next_struct += 1;
@@ -301,14 +297,6 @@ impl Checker<'_> {
                 continue;
             }
             let (params, bounds, receiver) = match holder {
-                Holder::Class(id) => {
-                    let info = &self.classes[id.0];
-                    (
-                        &info.type_params,
-                        &info.bounds,
-                        Type::intern(TypeKind::Class(id, own_args(&info.type_params))),
-                    )
-                }
                 Holder::Struct(id) => {
                     let info = &self.structs[id.0];
                     (
@@ -330,6 +318,7 @@ impl Checker<'_> {
                 }
             };
             let mut roots = Vec::new();
+            let mut first_no_copy = None;
             if !conforms.is_empty() {
                 self.body.self_type = SelfType::Known(receiver);
                 self.body.set_type_scope(params, bounds.clone());
@@ -337,6 +326,35 @@ impl Checker<'_> {
                     let Some(bound) = self.bound(ty, Some(receiver)) else {
                         continue;
                     };
+                    if self.is_no_copy(bound.interface) {
+                        match holder {
+                            Holder::Struct(id) => {
+                                if let Some(first) = first_no_copy {
+                                    self.error(DiagnosticKind::ConformsTwice {
+                                        ty: self.type_name(receiver),
+                                        interface: "NoCopy".to_string(),
+                                        at: bound.at,
+                                        first,
+                                        generic: false,
+                                    });
+                                } else {
+                                    first_no_copy = Some(bound.at);
+                                    self.structs[id.0].no_copy = true;
+                                    self.holds_table.has_no_copy_structs = true;
+                                }
+                            }
+                            Holder::Enum(_) => {
+                                self.error(DiagnosticKind::NoCopyNotAllowed {
+                                    at: bound.at,
+                                    reason: NoCopyReason::Enum,
+                                });
+                            }
+                            Holder::Array | Holder::Number(_) => {
+                                unreachable!("only a struct or an enum lists conformances")
+                            }
+                        }
+                        continue;
+                    }
                     if bound.args.has_assoc() {
                         self.cannot_conform_assoc(ty);
                         continue;
@@ -356,10 +374,6 @@ impl Checker<'_> {
     /// make a parameter unknown here.
     fn source_params(&self, source: Source) -> (Vec<Symbol>, Vec<Bounds>) {
         let (params, bounds) = match source {
-            Source::Body(Holder::Class(c)) => {
-                let info = &self.classes[c.0];
-                (info.type_params.clone(), info.bounds.clone())
-            }
             Source::Body(Holder::Struct(s)) => {
                 let info = &self.structs[s.0];
                 (info.type_params.clone(), info.bounds.clone())
@@ -421,6 +435,10 @@ impl Checker<'_> {
             return None;
         }
         let (assoc, written) = self.chosen(bound.interface, source);
+        let no_copy: Vec<bool> = bounds
+            .iter()
+            .map(|b| b.no_copy || b.poisoned_no_copy)
+            .collect();
         let index = self.conformances.add(
             bound.interface,
             tir::Conformance {
@@ -444,13 +462,14 @@ impl Checker<'_> {
                 } else {
                     Vec::new()
                 },
+                no_copy,
             },
         );
         for (k, at) in written {
             self.choice_ats.insert((bound.interface, index, k), at);
         }
         added.ats.insert((bound.interface, index), at);
-        if bounds.iter().any(|bounds| !bounds.list.is_empty()) {
+        if !params.is_empty() {
             self.conformance_bounds
                 .insert((bound.interface, index), (params, bounds));
         }
@@ -495,12 +514,9 @@ impl Checker<'_> {
         source: Source,
         (added, via): (&mut Added, Option<(InterfaceId, Span)>),
     ) -> Option<Pending> {
-        if bound.interface == self.lang.any_object && !matches!(target.kind(), TypeKind::Class(..))
-        {
-            self.report_class_only(target, at, via);
-        }
         if self.is_derived(bound.interface, target, source) {
-            let params = self.source_params(source).0.len();
+            let (param_names, param_bounds) = self.source_params(source);
+            let params = param_names.len();
             let clash =
                 conformance::clash(&added.seen, bound.interface, target, params, bound.args);
             if let Some((k, common)) = clash {
@@ -520,6 +536,10 @@ impl Checker<'_> {
                     methods: Vec::new(),
                     assoc: Vec::new(),
                     bounds: Vec::new(),
+                    no_copy: param_bounds
+                        .iter()
+                        .map(|b| b.no_copy || b.poisoned_no_copy)
+                        .collect(),
                 },
             );
             added.seen_ats.insert((bound.interface, index), at);
@@ -534,19 +554,6 @@ impl Checker<'_> {
         self.add_conformance(bound, target, at, source, added)
     }
 
-    /// Reports that `target`, which is no class, conforms to `AnyObject` at `at`, through `via`
-    /// when an interface it lists inherits `AnyObject`.
-    fn report_class_only(&mut self, target: Type, at: Span, via: Option<(InterfaceId, Span)>) {
-        let via = via.map(|(interface, written)| {
-            (self.interfaces[interface.0].name.name.to_string(), written)
-        });
-        self.error(DiagnosticKind::ClassOnly {
-            ty: self.type_name(target),
-            at,
-            via,
-        });
-    }
-
     /// Whether the listing of `interface` for `target` in `source` is one that the compiler writes,
     /// with no method to meet it: an enum's `Eq` or any type's `Display`, when `source` has no
     /// method of the requirement's name, and an `extend` block has no method at all. A broken
@@ -557,10 +564,12 @@ impl Checker<'_> {
         if !eq_of_value && interface != self.lang.display {
             return false;
         }
+        if self.is_move_only(target) {
+            return false;
+        }
         match source {
             Source::Body(holder) => {
                 let methods = match holder {
-                    Holder::Class(c) => &self.classes[c.0].methods,
                     Holder::Struct(s) => &self.structs[s.0].methods,
                     Holder::Enum(e) => &self.enums[e.0].methods,
                     Holder::Array | Holder::Number(_) => {
@@ -589,14 +598,6 @@ impl Checker<'_> {
     fn name_displays(&mut self, gives: &FxHashSet<Holder>, added: &mut Added) -> Vec<Pending> {
         let name = Symbol::intern("to_string");
         let mut named: Vec<(Holder, Type, Source, tir::FuncId)> = Vec::new();
-        for (c, class) in self.classes.iter().enumerate() {
-            if let Some(&Declared::Known(func)) = class.methods.get(&name) {
-                let holder = Holder::Class(tir::ClassId(c));
-                let args = own_args(&class.type_params);
-                let ty = Type::intern(TypeKind::Class(tir::ClassId(c), args));
-                named.push((holder, ty, Source::Body(holder), func));
-            }
-        }
         for (s, info) in self.structs.iter().enumerate() {
             if let Some(&Declared::Known(func)) = info.methods.get(&name) {
                 let holder = Holder::Struct(tir::StructId(s));
@@ -615,10 +616,7 @@ impl Checker<'_> {
         }
         for (block, ext) in self.extensions.iter().enumerate() {
             // A built-in type has `Display` from the compiler: its `to_string` is a plain method.
-            if !matches!(
-                ext.holder,
-                Holder::Class(_) | Holder::Struct(_) | Holder::Enum(_)
-            ) {
+            if !matches!(ext.holder, Holder::Struct(_) | Holder::Enum(_)) {
                 continue;
             }
             if let (None, Some(&func)) = (ext.interface, ext.methods.get(&name)) {
@@ -700,7 +698,6 @@ impl Checker<'_> {
     /// The method `name` that `source` writes, if any.
     fn written_method(&self, source: Source, name: Symbol) -> Option<Declared<tir::FuncId>> {
         match source {
-            Source::Body(Holder::Class(c)) => self.classes[c.0].methods.get(&name).copied(),
             Source::Body(Holder::Struct(s)) => self.structs[s.0].methods.get(&name).copied(),
             Source::Body(Holder::Enum(e)) => self.enums[e.0].methods.get(&name).copied(),
             Source::Body(Holder::Array | Holder::Number(_)) => {
@@ -723,6 +720,10 @@ impl Checker<'_> {
     /// methods that meet them. A method of an `extend` block that is no requirement is reported.
     /// `others`, the sources of the later conformances that cover `p` whole and are reported as
     /// the second, give the methods and types that `p` lacks: their report stands for them.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "requirement matching, diagnostics and mode notes read together"
+    )]
     fn meet_requirements(&mut self, p: &Pending, others: &[Source]) {
         let info = &self.interfaces[p.interface.interface.0];
         let (ty, interface) = (self.type_name(p.target), info.name.name.to_string());
@@ -755,13 +756,19 @@ impl Checker<'_> {
                     // The first parameter whose `mut` the requirement does not share: its own
                     // note on the requirement. With another count the parameters do not
                     // correspond, so there is no note.
-                    let differs = (requirement.muts.len() == sig.muts.len())
+                    let differs = (requirement.modes.len() == sig.modes.len())
                         .then(|| {
-                            (requirement.muts.iter().zip(&sig.muts))
+                            (requirement.modes.iter().zip(&sig.modes))
                                 .position(|(want, found)| want != found)
                         })
                         .flatten()
-                        .map(|i| (requirement.param_names[i].clone(), requirement.muts[i]));
+                        .map(|i| {
+                            (
+                                requirement.param_names[i].clone(),
+                                requirement.modes[i],
+                                sig.modes[i],
+                            )
+                        });
                     reports.push(DiagnosticKind::ConformanceBody {
                         ty: ty.clone(),
                         interface: interface.clone(),
@@ -770,11 +777,20 @@ impl Checker<'_> {
                             method: name.to_string(),
                             found: self.source_text(sig.header).trim_end().to_string(),
                             want: self.required_text(p.source, p.interface, requirement),
-                            mut_self: sig.self_mut && requirement.self_mut.is_none(),
-                            mut_differs: differs.map(|(param, mutable)| MutDiffers {
-                                at: param.span,
-                                name: param.name.to_string(),
-                                mutable,
+                            mut_self: sig.self_mode.is_mut() && requirement.self_mut.is_none(),
+                            self_move: sig.self_mode.is_move(),
+                            mut_differs: differs.map(|(param, want, found)| {
+                                let kind = |m| match m {
+                                    ast::ParamMode::Plain => ParamKind::Plain,
+                                    ast::ParamMode::Mut => ParamKind::Mut,
+                                    ast::ParamMode::Move => ParamKind::Move,
+                                };
+                                MutDiffers {
+                                    at: param.span,
+                                    name: param.name.to_string(),
+                                    want: kind(want),
+                                    found: kind(found),
+                                }
                             }),
                         },
                     });
@@ -862,7 +878,6 @@ impl Checker<'_> {
     /// The associated types that `source` chooses.
     fn choices(&self, source: Source) -> &Choices {
         match source {
-            Source::Body(Holder::Class(c)) => &self.classes[c.0].assoc,
             Source::Body(Holder::Struct(s)) => &self.structs[s.0].assoc,
             Source::Body(Holder::Enum(e)) => &self.enums[e.0].assoc,
             Source::Body(Holder::Array | Holder::Number(_)) => {
@@ -877,12 +892,9 @@ impl Checker<'_> {
     /// scope. A bound that fails is reported at the type, with the bound as its secondary label.
     fn check_choices(&mut self, p: &Pending) {
         let interface = p.interface.interface;
-        let declared: Vec<Vec<Bound>> = (self.interfaces[interface.0].assoc.iter())
-            .map(|assoc| assoc.bounds.list.clone())
+        let declared: Vec<(Vec<Bound>, bool)> = (self.interfaces[interface.0].assoc.iter())
+            .map(|assoc| (assoc.bounds.list.clone(), assoc.bounds.poisoned_no_copy))
             .collect();
-        if declared.iter().all(Vec::is_empty) {
-            return;
-        }
         let (params, bounds) = self.source_params(p.source);
         let mut with = vec![p.target];
         with.extend_from_slice(p.interface.args.get());
@@ -895,8 +907,15 @@ impl Checker<'_> {
             .collect();
         self.with_body(Body::default(), |checker| {
             checker.body.set_type_scope(&params, bounds);
-            for (chosen, bounds) in chosen.into_iter().zip(declared) {
+            for (chosen, (bounds, poisoned_no_copy)) in chosen.into_iter().zip(declared) {
                 let Some((ty, at)) = chosen else { continue };
+                if !poisoned_no_copy && checker.is_move_only(ty) {
+                    checker.error(DiagnosticKind::MoveOnlyNeedsCopy {
+                        ty: checker.type_name(ty),
+                        at,
+                        reason: crate::diagnostic::MoveOnlyReason::AssocType,
+                    });
+                }
                 for bound in bounds {
                     let _ = checker.check_bound(at, ty, bound, &with);
                 }
@@ -1025,12 +1044,6 @@ impl Checker<'_> {
             for (k, &(interface, args)) in closure.iter().enumerate().skip(1) {
                 let (parent, requires) = reached[k - 1];
                 let via = closure[parent].0;
-                if interface == checker.lang.any_object
-                    && !matches!(p.target.kind(), TypeKind::Class(..))
-                {
-                    checker.report_class_only(p.target, p.at, Some((via, requires)));
-                    continue;
-                }
                 if checker.conforms(p.target, interface, args) {
                     continue;
                 }
@@ -1082,7 +1095,7 @@ impl Checker<'_> {
             // that the other conformance needs instead, and the help is for the part that fails
             // it.
             Some((k, bound)) => {
-                needs = Some(self.failed_bound(interface, k, bound));
+                needs = self.failed_bound(interface, k, bound);
                 let blocked = self.blocked_part(target, interface, args);
                 add = blocked.and_then(|(part, interface, _)| self.add_bound(part, interface));
                 make = blocked
@@ -1106,15 +1119,15 @@ impl Checker<'_> {
         });
     }
 
-    /// The first bound of the conformance `index` of `interface` that fails for `bound`, what
-    /// stands for its parameters: the place of its parameter, the bound as that conformance
-    /// writes it, and its arguments with the types that stand for the parameters.
+    /// The first bound of the conformance `index` of `interface` that fails for `bound`.
+    /// Returns the parameter index, the written bound, and its substituted arguments.
+    /// Returns `None` when a plain parameter failed only because it received a move-only type.
     pub(super) fn first_failing_bound(
         &mut self,
         interface: InterfaceId,
         index: usize,
         bound: tir::TypeArgs,
-    ) -> (usize, Bound, tir::TypeArgs) {
+    ) -> Option<(usize, Bound, tir::TypeArgs)> {
         let (_, bounds) = (self.conformance_bounds.get(&(interface, index)))
             .expect("a conformance that a type does not meet should have bounds")
             .clone();
@@ -1124,23 +1137,23 @@ impl Checker<'_> {
                 let args = self.subst_args(b.args, bound.get());
                 (!self.conforms(bound.get()[i], b.interface, args)).then_some((i, b, args))
             })
-            .expect("a conformance that a type does not meet should have a bound that fails")
     }
 
     /// The first bound of the conformance `index` of `interface` that fails for `bound`, what
-    /// stands for its parameters: the bound as that conformance writes it, and where.
+    /// stands for its parameters: the bound as that conformance writes it, and where. `None` when
+    /// it failed solely because a plain type parameter received a move-only type.
     pub(super) fn failed_bound(
         &mut self,
         interface: InterfaceId,
         index: usize,
         bound: tir::TypeArgs,
-    ) -> (String, Span) {
-        let (i, b, _) = self.first_failing_bound(interface, index, bound);
+    ) -> Option<(String, Span)> {
+        let (i, b, _) = self.first_failing_bound(interface, index, bound)?;
         let param = self.conformance_bounds[&(interface, index)].0[i];
-        (
+        Some((
             format!("{param}: {}", self.bound_text(b.interface, b.args)),
             b.at,
-        )
+        ))
     }
 
     /// The block that would give the target of the block `block` the conformance to `inherited`,
@@ -1228,13 +1241,6 @@ impl Checker<'_> {
             if substituted != ty {
                 changed.push((at, self.type_name(substituted)));
             }
-        }
-        let holder = match source {
-            Source::Body(holder) => holder,
-            Source::Block(b) => self.extensions[b].holder,
-        };
-        if let (Holder::Class(_), Some(at)) = (holder, requirement.self_mut) {
-            changed.push((at, String::new()));
         }
         changed.sort_by_key(|(at, _)| at.start());
         let mut out = String::new();

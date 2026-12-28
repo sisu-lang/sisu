@@ -46,7 +46,7 @@ Group(
     ],
     note: "drawn by hand"
 )
-Stack<i64>
+Stack(_items: [1, 2])
 [Some(None)]
 42 text
 abcAdd(
@@ -84,6 +84,6 @@ two
     "filmography"
 ]
 42
-Stack<string>
+Stack(_items: ["a"])
 Some(None)
 ----------------------------------------------------------------------[11111, 22222, 33333]

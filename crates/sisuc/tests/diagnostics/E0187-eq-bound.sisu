@@ -1,0 +1,17 @@
+// GIVEN a generic function with an `Eq` bound called with a `NoCopy` struct that conforms to `Eq`
+// WHEN `sisu check` runs on it
+// THEN it reports E0187 suggesting `T: Eq & NoCopy` at 16:10
+
+struct File: NoCopy {}
+
+extend File: Eq {
+    fn eq(self, other: File) -> bool {
+        true
+    }
+}
+
+fn same<T: Eq>(x: T) {}
+
+fn main() {
+    same(File())
+}

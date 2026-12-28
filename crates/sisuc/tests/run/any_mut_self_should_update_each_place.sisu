@@ -1,0 +1,180 @@
+// GIVEN `interface K { fn add(mut self); fn n(self) -> i64 }`, a struct `S`, and `struct H { k: any K }`
+// AND a conforming enum, a wide struct over 256 bytes, an empty struct, a subinterface `Sub: K`, and a plain-`self` struct
+// WHEN each place calls `add`, and `main` prints `n()` for each
+// THEN each mutable place updates, the upcast copies on write, and the plain-`self` struct stays unchanged
+// o2-indirect-calls: bump 1
+// o2-indirect-calls: bump_elem 1
+interface K {
+    fn add(mut self)
+    fn n(self) -> i64
+}
+
+interface Sub: K {
+    fn tag(self) -> i64
+}
+
+struct S: Sub {
+    count: i64
+    label: string
+    fn add(mut self) {
+        self.count += 1
+    }
+    fn n(self) -> i64 {
+        self.count
+    }
+    fn tag(self) -> i64 {
+        self.label.len()
+    }
+}
+
+struct H {
+    k: any K
+}
+
+enum Toggle: K {
+    Off
+    On
+    fn add(mut self) {
+        self = match self {
+            Toggle.Off => Toggle.On
+            Toggle.On => Toggle.Off
+        }
+    }
+    fn n(self) -> i64 {
+        match self {
+            Toggle.Off => 0
+            Toggle.On => 1
+        }
+    }
+}
+
+struct Wide: K {
+    a0: i64
+    a1: i64
+    a2: i64
+    a3: i64
+    a4: i64
+    a5: i64
+    a6: i64
+    a7: i64
+    a8: i64
+    a9: i64
+    a10: i64
+    a11: i64
+    a12: i64
+    a13: i64
+    a14: i64
+    a15: i64
+    a16: i64
+    a17: i64
+    a18: i64
+    a19: i64
+    a20: i64
+    a21: i64
+    a22: i64
+    a23: i64
+    a24: i64
+    a25: i64
+    a26: i64
+    a27: i64
+    a28: i64
+    a29: i64
+    a30: i64
+    a31: i64
+    a32: i64
+    xs: [i64]
+    fn add(mut self) {
+        self.a0 += 1
+        self.a32 += 1
+        self.xs.push(self.a0)
+    }
+    fn n(self) -> i64 {
+        self.a0 + self.a32 + self.xs.len()
+    }
+}
+
+struct Empty: K {
+    fn add(mut self) {}
+    fn n(self) -> i64 { 1 }
+}
+
+struct Plain: K {
+    count: i64
+    fn add(self) {}
+    fn n(self) -> i64 { self.count }
+}
+
+fn bump(mut k: any K, depth: i64) {
+    if depth > 0 {
+        bump(mut k, depth - 1)
+    }
+    k.add()
+}
+
+fn bump_elem(mut xs: [any K], i: i64, depth: i64) {
+    if depth > 0 {
+        bump_elem(mut xs, i, depth - 1)
+    }
+    xs[i].add()
+}
+
+fn make_wide() -> Wide {
+    Wide(
+        a0: 0, a1: 0, a2: 0, a3: 0, a4: 0, a5: 0, a6: 0, a7: 0,
+        a8: 0, a9: 0, a10: 0, a11: 0, a12: 0, a13: 0, a14: 0, a15: 0,
+        a16: 0, a17: 0, a18: 0, a19: 0, a20: 0, a21: 0, a22: 0, a23: 0,
+        a24: 0, a25: 0, a26: 0, a27: 0, a28: 0, a29: 0, a30: 0, a31: 0,
+        a32: 0, xs: [1]
+    )
+}
+
+fn main() {
+    let line = read_line() ?? ""
+    let pick = line != "no"
+    let depth = line.len()
+
+    let mut local: any K = if pick { S(count: 0, label: "ok") } else { Plain(count: 0) }
+    local.add()
+    print(local.n()) // 1
+
+    let mut xs: [any K] = if pick {
+        [S(count: 0, label: "el"), Toggle.Off]
+    } else {
+        [Plain(count: 0), Empty()]
+    }
+    bump_elem(mut xs, depth, depth)
+    print(xs[0].n()) // 1
+
+    let mut h = H(k: if pick { S(count: 0, label: "hd") } else { Empty() })
+    h.k.add()
+    print(h.k.n()) // 1
+
+    let mut p: any K = if pick { S(count: 0, label: "pm") } else { Empty() }
+    bump(mut p, depth)
+    print(p.n()) // 1
+
+    bump_elem(mut xs, 1, depth)
+    print(xs[1].n()) // 1
+
+    let w_orig: any K = if pick { make_wide() } else { Empty() }
+    let mut w = w_orig
+    w.add()
+    print(w_orig.n()) // 1
+    print(w.n()) // 4
+
+    let e_orig: any K = if pick { Empty() } else { Plain(count: 0) }
+    let mut e = e_orig
+    e.add()
+    print(e_orig.n()) // 1
+    print(e.n()) // 1
+
+    let sub: any Sub = S(count: 0, label: "sub")
+    let mut sup: any K = if pick { sub } else { Empty() }
+    sup.add()
+    print(sup.n()) // 1
+    print(sub.n()) // 0
+
+    let mut plain: any K = if pick { Plain(count: 0) } else { S(count: 0, label: "no") }
+    plain.add()
+    print(plain.n()) // 0
+}

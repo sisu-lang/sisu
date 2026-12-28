@@ -1,0 +1,50 @@
+// GIVEN a generic `<T: NoCopy>` function that moves its argument in one branch
+// WHEN `main` instantiates it with `File`, `Fd`, `i64`, and `string`
+// THEN every ownership and countedness combination runs cleanly with no leak or memory error
+
+struct File: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+struct Fd: NoCopy {
+    fd: i64
+    fn num(self) -> i64 { self.fd }
+}
+
+fn sink<T: NoCopy>(move x: T) -> T { x }
+
+fn choose<T: NoCopy>(take: bool, move x: T) -> T? {
+    if take {
+        let moved = move x
+        sink(move moved)
+    } else {
+        None
+    }
+}
+
+fn main() {
+    match choose(true, File(name: "f{12}")) {
+        Some(f) => print(f.close()) // 3
+        None => print(0)
+    }
+    match choose(false, File(name: "f{345}")) {
+        Some(f) => print(f.close())
+        None => print(0) // 0
+    }
+
+    match choose(true, Fd(fd: 7)) {
+        Some(d) => print(d.num()) // 7
+        None => print(0)
+    }
+    match choose(false, Fd(fd: 8)) {
+        Some(d) => print(d.num())
+        None => print(0) // 0
+    }
+
+    print(choose(true, 42) ?? 0) // 42
+    print(choose(false, 42) ?? 0) // 0
+
+    print(choose(true, "s{9}") ?? "none") // s9
+    print(choose(false, "s{9}") ?? "none") // none
+}

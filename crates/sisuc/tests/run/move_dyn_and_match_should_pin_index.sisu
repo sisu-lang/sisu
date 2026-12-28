@@ -1,0 +1,56 @@
+// GIVEN indexed move-only values passed to `any` calls and matched with mutating guards
+// WHEN a later argument or guard mutates the index local or a side-effecting index runs
+// THEN the index is evaluated once and every read sees the original element
+
+struct File: NoCopy {
+    name: string
+    fn size(self) -> i64 { self.name.len() }
+}
+
+interface R {
+    fn two(self, f: File, n: i64) -> i64
+}
+
+struct S: R {
+    fn two(self, f: File, n: i64) -> i64 { f.size() * 100 + n }
+}
+
+enum E {
+    A(File)
+    B(File)
+}
+
+fn open(s: string) -> File { File(name: "{s}!") }
+
+fn bump(mut i: i64) -> bool {
+    i = 1
+    false
+}
+
+fn pick(mut calls: i64) -> i64 {
+    calls += 1
+    print("pick {calls}") // pick 1
+    0
+}
+
+fn main() {
+    let a: any R = S()
+    let files = [open("a"), open("bbbbbbbb")]
+    let mut i = 0
+    print(a.two(files[i], { i = 1; 5 })) // 205
+
+    let xs = [E.A(open("short")), E.B(open("verylongname"))]
+    let mut j = 0
+    match xs[j] {
+        E.A(_) if bump(mut j) => print(1)
+        E.A(f) => print(f.size()) // 6
+        E.B(f) => print(f.size() + 100)
+    }
+
+    let mut calls = 0
+    match xs[pick(mut calls)] {
+        E.B(_) => print(0)
+        E.A(f) => print(f.size()) // 6
+    }
+    print(calls) // 1
+}

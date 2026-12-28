@@ -1,0 +1,50 @@
+// GIVEN a move-only enum matched with an `Or` alternative pattern and a struct whose string field is moved out and reassigned
+// WHEN `main` runs both forms including under `--rc-checks`
+// THEN each prints its output with no leak, double-free, or RC fault
+
+struct File: NoCopy {
+    name: string
+    fn close(move self) -> i64 { self.name.len() }
+}
+
+enum E {
+    A(File)
+    B(i64, File)
+}
+
+struct Pair {
+    x: string
+    y: string
+}
+
+fn open(s: string) -> File { File(name: "{s}!") }
+fn consume(move f: File) -> i64 { f.close() }
+
+fn pick(first: bool) -> E {
+    if first {
+        E.A(open("alpha"))
+    } else {
+        E.B(9, open("beta"))
+    }
+}
+
+fn main() {
+    let e1 = pick(true)
+    let n1 = match move e1 {
+        E.A(f) | E.B(_, f) => consume(move f)
+    }
+    print(n1) // 6
+
+    let e2 = pick(false)
+    let n2 = match move e2 {
+        E.A(f) | E.B(_, f) => consume(move f)
+    }
+    print(n2) // 5
+
+    let mut s = Pair(x: "a{1}", y: "c{3}")
+    let old = move s.x
+    s.x = "b{2}"
+    print(old) // a1
+    print(s.x) // b2
+    print(s.y) // c3
+}

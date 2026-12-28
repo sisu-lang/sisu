@@ -1,6 +1,6 @@
 // A list of 100 000 nodes. Its drop at the end of `main` follows `next` in a loop: a
 // recursive drop of this many nodes, under Valgrind, nearly fills the default stack.
-class Node {
+struct Node {
     value: i64
     next: Node?
 }

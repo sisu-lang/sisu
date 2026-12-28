@@ -3,7 +3,7 @@
 // WHEN `sisu check` runs on it
 // THEN it reports each E0062, with the help that it gave before
 // AND the rest of the chain is untyped, so its mistakes wait, but an E0001 on the field that the failed `.` names stays
-class Inner {
+struct Inner {
     ys: [i64]
     v: i64
     fn get(self) -> Inner { self }
@@ -11,16 +11,16 @@ class Inner {
     fn gen<T>(self, t: T) -> T { t }
 }
 
-class Outer {
+struct Outer {
     ns: [Inner]
     inner: Inner
     oa: [i64]?
     fn mk(self) -> Inner { self.inner }
 }
 
-class H {
+struct H {
     o: Inner?
-    fn push_it(self) {
+    fn push_it(mut self) {
         self.o.ys.push("a")
     }
 
@@ -29,11 +29,11 @@ class H {
     }
 }
 
-class Tally {
+struct Tally {
     count: i64
 }
 
-class Holder {
+struct Holder {
     tally: Tally
 }
 
@@ -95,11 +95,11 @@ fn expected_method(c: Inner?) {
     let s: string = c.one()
 }
 
-fn optional_array(c: Outer?) {
+fn optional_array(mut c: Outer?) {
     c.oa.push(1)
 }
 
-fn optional_array_plain(c: Outer) {
+fn optional_array_plain(mut c: Outer) {
     c.oa.push(1)
 }
 
@@ -215,13 +215,13 @@ fn binary(c: Outer?) {
     print(c.inner.v + "s")
 }
 
-class Cell {
+struct Cell {
     rows: [[i64]?]
     v: i64
     ys: [i64]
     n: Cell?
-    mut w: i64
-    mut mys: [i64]
+    w: i64
+    mys: [i64]
     oa: [i64]?
     fn opt<T>(self, t: T) -> T? { Some(t) }
 }
@@ -231,7 +231,7 @@ enum Pick {
     Second
 }
 
-fn safe_rows_order(c: Cell?) {
+fn safe_rows_order(mut c: Cell?) {
     c?.rows[nope][0] = 1
 }
 
@@ -335,7 +335,7 @@ fn index_member_optional_array(c: Cell?) {
     print(c.oa[0] ?? 0)
 }
 
-class Link {
+struct Link {
     n: Link?
     onn: i64?
 }

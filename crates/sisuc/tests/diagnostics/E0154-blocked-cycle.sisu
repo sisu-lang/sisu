@@ -1,8 +1,11 @@
-class Node {
-    v: i64
+// GIVEN a type holding `struct NoEq { d: any Display }` where `Eq` is required
+// WHEN `sisu check` runs on it
+// THEN it reports `E0154`
+struct Node {
+    d: any Display
 }
 
-class Pair<A> {
+struct Pair<A> {
     a: A
 }
 
@@ -18,6 +21,6 @@ enum Chain {
 }
 
 fn main() {
-    let xs = [Chain.Leaf(Node(v: 1))]
-    print(xs.contains(Chain.Leaf(Node(v: 1))))
+    let xs = [Chain.Leaf(Node(d: 1))]
+    print(xs.contains(Chain.Leaf(Node(d: 1))))
 }

@@ -1,4 +1,4 @@
-// GIVEN a generic struct, class and enum whose conformance lists use a bounded parameter
+// GIVEN a generic struct and enum whose conformance lists use a bounded parameter
 // WHEN each value is passed to a generic function and an `any` interface value
 // THEN each call prints the expected value and equality result
 interface I<T: Eq> {
@@ -7,18 +7,6 @@ interface I<T: Eq> {
 }
 
 struct ImplI<T: Eq>: I<T> {
-    v: T
-
-    fn get(self) -> T {
-        self.v
-    }
-
-    fn matches(self, other: T) -> bool {
-        self.v == other
-    }
-}
-
-class ClassImplI<T: Eq>: I<T> {
     v: T
 
     fn get(self) -> T {
@@ -63,15 +51,6 @@ fn main() {
     let a_s: any I<i64> = s
     print(a_s.get()) // 10
     print(a_s.matches(10)) // true
-
-    let c = ClassImplI(v: 20)
-    let rc: i64 = read_i(c)
-    print(rc) // 20
-    print(same_i(c, 20)) // true
-    print(same_i(c, 21)) // false
-    let a_c: any I<i64> = c
-    print(a_c.get()) // 20
-    print(a_c.matches(20)) // true
 
     let e = EnumImplI.One(30)
     let re: i64 = read_i(e)

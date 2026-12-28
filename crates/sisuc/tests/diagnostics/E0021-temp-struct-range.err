@@ -1,0 +1,10 @@
+error[E0021]: cannot assign to this expression
+  --> E0021-temp-struct-range.sisu:14:5
+   |
+14 |     outer().v[0..2] = [4, 5]
+   |     ^^^^^^^^^^^^^^^ a range index gives a new value
+   |
+   = help: store `outer().v` in a `let mut` variable first
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0021

@@ -1,0 +1,140 @@
+// GIVEN recursive structs with boxed and inline optional fields, a class holder, and an array
+// WHEN `main` writes, compounds, pushes, and calls `mut self` through boxed-then-inline `?.`
+// THEN each present chain updates its target cleanly and absent outer or inner steps do nothing
+struct PlainItem {
+    n: i64
+
+    fn bump(mut self) {
+        self.n += 1
+    }
+}
+
+struct Item {
+    n: i64
+    s: string
+
+    fn bump(mut self) {
+        self.n += 1
+        self.s += "+"
+    }
+
+    fn f(mut self, mut a: [i64], mut b: [i64], mut text: string, mut cell: i64) {
+        self.n += 1
+        self.s += "!"
+        a.push(self.n)
+        b.push(self.n + 10)
+        text += "x"
+        cell += self.n
+    }
+}
+
+struct Bag {
+    xs: [i64]?
+}
+
+struct Mid {
+    v: Item?
+    next: Node?
+}
+
+struct Node {
+    v: Item?
+    pv: PlainItem?
+    mid: Mid?
+    m: Bag?
+    next: Node?
+}
+
+struct Holder {
+    root: Node
+}
+
+struct Board {
+    text: string
+    grid: [[i64]]
+}
+
+fn empty_node() -> Node {
+    Node(v: None, pv: None, mid: None, m: None, next: None)
+}
+
+fn main() {
+    let inner = Node(
+        v: Item(n: 10, s: "a{1}"),
+        pv: PlainItem(n: 3),
+        mid: Mid(
+            v: Item(n: 20, s: "m{1}"),
+            next: Node(
+                v: Item(n: 30, s: "d{1}"),
+                pv: None,
+                mid: None,
+                m: None,
+                next: None
+            )
+        ),
+        m: Bag(xs: [1]),
+        next: None
+    )
+    let mut root = Node(v: None, pv: None, mid: None, m: None, next: inner)
+
+    root.next?.pv?.bump()
+    root.next?.v?.bump()
+    root.next?.mid?.v?.bump()
+    root.next?.mid?.next?.v?.bump()
+    print(root.next?.pv?.n ?? -1)                   // 4
+    print(root.next?.v?.n ?? -1)                    // 11
+    print(root.next?.v?.s ?? "")                    // a1+
+    print(root.next?.mid?.v?.n ?? -1)               // 21
+    print(root.next?.mid?.next?.v?.n ?? -1)         // 31
+
+    let mut h = Holder(root: root)
+    h.root.next?.v?.bump()
+    print(h.root.next?.v?.n ?? -1)                  // 12
+
+    let mut xs = [root]
+    xs[0].next?.v?.bump()
+    print(xs[0].next?.v?.n ?? -1)                   // 12
+
+    let mut g = [[1], [2]]
+    let mut b = Board(text: "t{1}", grid: [[100]])
+    let i = 0
+    let j = 1
+    root.next?.v?.f(mut g[i], mut g[j], mut b.text, mut b.grid[0][0])
+    print(root.next?.v?.n ?? -1)                    // 12
+    print(g[0])                                     // [1, 12]
+    print(g[1])                                     // [2, 22]
+    print(b.text)                                   // t1x
+    print(b.grid[0][0])                             // 112
+
+    let k = 0
+    root.next?.v?.f(mut g[k], mut g[k + 0], mut b.text, mut b.grid[0][0])
+    print(root.next?.v?.n ?? -1)                    // 13
+    print(g[0])                                     // [1, 12, 23]
+    print(b.text)                                   // t1xx
+    print(b.grid[0][0])                             // 125
+
+    root.next?.v?.n = 2
+    root.next?.v?.n += 2
+    root.next?.v?.s += "!"
+    root.next?.m?.xs?.push(2)
+    print(root.next?.v?.n ?? -1)                    // 4
+    print(root.next?.v?.s ?? "")                    // a1+!!!
+    print(root.next?.m?.xs ?? [])                   // [1, 2]
+
+    let mut outer_none = empty_node()
+    outer_none.next?.v?.bump()
+    outer_none.next?.v?.n = 99
+    outer_none.next?.v?.n += 99
+    outer_none.next?.v?.s += "bad"
+    outer_none.next?.m?.xs?.push(99)
+    print(outer_none.next == None)                  // true
+
+    let mut inner_none = Node(v: None, pv: None, mid: None, m: None, next: empty_node())
+    inner_none.next?.v?.bump()
+    inner_none.next?.v?.n = 99
+    inner_none.next?.v?.n += 99
+    inner_none.next?.v?.s += "bad"
+    inner_none.next?.m?.xs?.push(99)
+    print(inner_none.next?.v == None)               // true
+    print(inner_none.next?.m == None)               // true
+}

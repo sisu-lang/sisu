@@ -17,13 +17,13 @@ interface Filler {
     fn fill(self, mut xs: [i64], v: i64)
 }
 
-class Sevens: Filler {
+struct Sevens: Filler {
     fn fill(self, mut xs: [i64], v: i64) {
         xs[0] = xs[0] + 7 + v
     }
 }
 
-class Ones: Filler {
+struct Ones: Filler {
     fn fill(self, mut xs: [i64], v: i64) {
         xs[0] = xs[0] + 1 + v
     }

@@ -6,7 +6,7 @@ interface I {
     fn get(self) -> Self.Item
 }
 
-class C: I {
+struct C: I {
     n: i64
     type Item = i64
     fn get(self) -> i64 {

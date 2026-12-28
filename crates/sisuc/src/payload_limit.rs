@@ -120,8 +120,6 @@ fn layout_of(ty: Type, known: &Known, enums: usize) -> Option<Layout> {
         TypeKind::Bool => Some(Layout::new(1, 1)),
         TypeKind::Char => Some(Layout::new(4, 4)),
         TypeKind::Unit | TypeKind::Never => Some(Layout::EMPTY),
-        // An object is a pointer to its block.
-        TypeKind::Class(..) => Some(Layout::new(WORD, WORD)),
         // An array or a string is three words: its block, its data and its length.
         TypeKind::String | TypeKind::Array(_) => Some(Layout::new(3 * WORD, WORD)),
         // An enum or a struct with arguments is a generic one that `mono` has not instantiated.
@@ -505,6 +503,7 @@ mod tests {
             counted: false,
             cycle: None,
             reaches: false,
+            move_only: false,
         }
     }
 
@@ -566,12 +565,11 @@ mod tests {
     }
 
     #[test]
-    fn measure_should_count_an_array_and_a_string_as_three_words_and_a_class_as_one() {
-        let class = Type::intern(TypeKind::Class(crate::tir::ClassId(0), TypeArgs::NONE));
+    fn measure_should_count_an_array_and_a_string_as_three_words_and_a_struct_as_inline() {
         let array = Type::array(enum_type(0));
-        let measured = measure(&[holding("A", 0, vec![array, Type::STRING, class])], &[]);
-        // 24 + 24 + 8.
-        assert_eq!(measured[0].map(|m| m.payload), Some(56));
+        let measured = measure(&[holding("A", 0, vec![array, Type::STRING])], &[]);
+        // 24 + 24.
+        assert_eq!(measured[0].map(|m| m.payload), Some(48));
     }
 
     #[test]
