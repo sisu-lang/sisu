@@ -161,3 +161,5 @@ check/infer.rs	<sisuc::check::Checker>::try_unify_speculative
 check/infer.rs	<sisuc::check::infer::Table>::unify_speculative
 ## Only a generic call whose speculative expected-type check has disagreeing closed members reaches `first_binder`. The generator does not emit disagreeing generic call arguments.
 check/generic.rs	<sisuc::check::Checker>::first_binder
+## Only `assert` with an interpolated string reaches `AssertTextScan::at_interp_end`. The generator does not emit interpolated strings inside `assert`.
+check/prelude.rs	<sisuc::check::prelude::AssertTextScan>::at_interp_end
