@@ -448,7 +448,7 @@ impl Checker<'_> {
         };
         let (stmts, operands) = self.spill(operands);
         let mut cx = lang::Cx {
-            locals: &mut self.body.locals,
+            locals: &mut self.body.state.locals,
         };
         let kind = lang::ordered(&mut cx, dispatch, ty, operands, ops, span);
         if matches!(dispatch, Dispatch::Method { .. }) {
@@ -2032,7 +2032,7 @@ impl Checker<'_> {
             (Ok(scrutinee), Ok(mut value), Ok(other)) => {
                 // The node takes the type of the read, which the join may have closed.
                 value.ty = self.table.resolve(value.ty);
-                self.body.settled_joins.insert(span);
+                self.body.memos.settled_joins.insert(span);
                 Ok(if_some(
                     tir::IfSomeOrigin::Coalesce,
                     bind,

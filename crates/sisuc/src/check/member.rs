@@ -292,7 +292,7 @@ impl Checker<'_> {
         if let TypeKind::Optional(payload) = ty.kind() {
             // A base that failed under the chain of a write to a struct has reported the write.
             if let Err(failed) = &base
-                && self.body.write_chain.is_some()
+                && self.body.hints.flags.write_chain.is_some()
                 && is_struct(innermost(payload))
             {
                 return Err(Poisoned::untyped(failed.reported()));
@@ -342,8 +342,8 @@ impl Checker<'_> {
     /// The class, index and type of field `name` of `receiver`, a value of type `base`. `Err` with
     /// the proof when there is none, reported here or before. `access` says how the field is used;
     /// no `()` can follow the access of a field that is not read. A receiver that may be `None`
-    /// gets the `?.` fix unless an index follows in the chain (`Body::indexed`). On an optional,
-    /// they are the field's on the payload, after E0062.
+    /// gets the `?.` fix unless an index follows in the chain (`ExprFlags::indexed`). On an
+    /// optional, they are the field's on the payload, after E0062.
     pub(super) fn find_field(
         &mut self,
         ty: Type,
@@ -453,9 +453,10 @@ impl Checker<'_> {
             Access::Push | Access::Receiver(_) => self.call_writes(inner, name.name, access),
         };
         // A path through `?.` is a place that cannot be a `mut` argument (E0170).
-        let fix = payload_fix(payload, self.body.indexed) && !matches!(access, Access::Mut);
+        let fix =
+            payload_fix(payload, self.body.hints.flags.indexed) && !matches!(access, Access::Mut);
         // The peeled `?.` fails before an index and as a `mut` argument, as the `?.` fix does.
-        let unwrap = if self.body.indexed || matches!(access, Access::Mut) {
+        let unwrap = if self.body.hints.flags.indexed || matches!(access, Access::Mut) {
             UnwrapHelp::It
         } else {
             self.peel_or(payload, (receiver, name), UnwrapHelp::It)
@@ -468,7 +469,7 @@ impl Checker<'_> {
     /// `field_of_payload` reports it. An unwrap gives a copy of a struct, so no help names one,
     /// and a write gets no `?.` fix: part 1 cannot write through `?.` on a struct value. A write
     /// after a `?.` in `receiver` is reported as that `?.`'s write (`Checker::chain_write`). A
-    /// read under the chain of a write (`Body::write_chain`) writes too.
+    /// read under the chain of a write (`ExprFlags::write_chain`) writes too.
     fn struct_may_be_none(
         &mut self,
         payload: Type,
@@ -477,7 +478,7 @@ impl Checker<'_> {
         access: Access,
     ) -> Reported {
         let chain = match access {
-            Access::Read => self.body.write_chain,
+            Access::Read => self.body.hints.flags.write_chain,
             Access::Assign | Access::Push | Access::Receiver(_) | Access::Mut => None,
         };
         let write = match access {
@@ -491,15 +492,15 @@ impl Checker<'_> {
         let mutable = matches!(access, Access::Mut) || matches!(chain, Some((_, Change::MutArg)));
         if !write && !mutable {
             // A read keeps its fix and its help.
-            let fix = payload_fix(payload, self.body.indexed);
-            let unwrap = if self.body.indexed {
+            let fix = payload_fix(payload, self.body.hints.flags.indexed);
+            let unwrap = if self.body.hints.flags.indexed {
                 UnwrapHelp::It
             } else {
                 self.peel_or(payload, (receiver, name), UnwrapHelp::It)
             };
             return (self.diagnostics).error(may_be_none(receiver, name, fix, write, unwrap));
         }
-        let fix = !mutable && payload_fix(payload, self.body.indexed);
+        let fix = !mutable && payload_fix(payload, self.body.hints.flags.indexed);
         let unwrap = if write {
             self.reassign_root(receiver);
             UnwrapHelp::Nothing
@@ -809,9 +810,10 @@ impl Checker<'_> {
     }
 
     /// Reports `d`, the failure to find the method `name`, and records it for E0062 on an
-    /// optional receiver (`Body::failed_lookups`). Each report of a lookup at `name` comes here.
+    /// optional receiver (`SpanMemos::failed_lookups`). Each report of a lookup at `name` comes
+    /// here.
     pub(super) fn report_lookup_failure(&mut self, d: Diagnostic, name: &ast::Ident) -> Reported {
-        self.body.failed_lookups.insert(name.span);
+        self.body.memos.failed_lookups.insert(name.span);
         self.diagnostics.error(d)
     }
 
@@ -832,8 +834,8 @@ impl Checker<'_> {
     /// `receiver.method(args)` on `value`, a value of type `payload?`, `receiver` its source. A `.`
     /// checks the call as `?.` does: on the innermost payload, with no value. So the method's
     /// name and its arguments report their own mistakes. E0062 comes first, unless the lookup
-    /// of the name failed (`Body::failed_lookups`). A method that is missing, or a field,
-    /// stands alone: the `?.` fix would lead to it. `indexed` is `Body::indexed` of the call:
+    /// of the name failed (`SpanMemos::failed_lookups`). A method that is missing, or a field,
+    /// stands alone: the `?.` fix would lead to it. `indexed` is `ExprFlags::indexed` of the call:
     /// an index follows it in its chain. The result is poisoned with no type: the fix of the
     /// E0062 decides the type (ADR 0049). A `payload` that is optional too gets the peel help,
     /// unless a `push` writes or an index follows: the peeled `?.` fails there.
@@ -880,7 +882,7 @@ impl Checker<'_> {
         ));
         self.table_state.open_let_span = outer_open;
         let name = site.name;
-        if self.body.failed_lookups.contains(&name.span) {
+        if self.body.memos.failed_lookups.contains(&name.span) {
             return Err(Poisoned::untyped(held));
         }
         // A call of a `mut self` method writes, as a write of a field of the same root does.
@@ -1122,7 +1124,7 @@ impl Checker<'_> {
             .filter(|ty| !ty.holds_infer())
             .map(|ty| (ty, super::PickMode::Exact))
             .or_else(|| self.pick_guide(span));
-        let safe = self.body.safe_call == Some(span);
+        let safe = self.body.hints.flags.safe_call == Some(span);
         if let Some((want, mode)) = guide.filter(|_| !open) {
             let want = self.table.pick_type(want);
             let matching = |target: Type| {

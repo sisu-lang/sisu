@@ -2808,7 +2808,7 @@ fn open_local_assoc_argument_mismatch_should_report_e0032_without_panicking() {
     // GIVEN an open local `x` holding a `TwoItem` argument `y` that later settles to a conflicting
     //       type
     // WHEN the function finishes checking and settles held arguments
-    // THEN `settle_held` reports E0032 cleanly without panicking on `self.body.locals`
+    // THEN `settle_held` reports E0032 cleanly without panicking on `self.body.state.locals`
     for (row, body) in [
         (
             "Some(y) mismatches settled i64?",

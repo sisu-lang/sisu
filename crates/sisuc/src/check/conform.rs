@@ -320,8 +320,8 @@ impl Checker<'_> {
             let mut roots = Vec::new();
             let mut first_no_copy = None;
             if !conforms.is_empty() {
-                self.body.self_type = SelfType::Known(receiver);
-                self.body.set_type_scope(params, bounds.clone());
+                self.body.types.self_type = SelfType::Known(receiver);
+                self.body.types.set_type_scope(params, bounds.clone());
                 for ty in conforms {
                     let Some(bound) = self.bound(ty, Some(receiver)) else {
                         continue;
@@ -361,8 +361,8 @@ impl Checker<'_> {
                     }
                     roots.push((bound, ty.bare));
                 }
-                self.body.clear_type_params();
-                self.body.self_type = SelfType::Absent;
+                self.body.types.clear_type_params();
+                self.body.types.self_type = SelfType::Absent;
             }
             lists.push((holder, receiver, roots));
         }
@@ -689,7 +689,7 @@ impl Checker<'_> {
             })
             .collect();
         let (leaf, _) = self.with_body(Body::default(), |checker| {
-            checker.body.set_type_scope(&params, bounds);
+            checker.body.types.set_type_scope(&params, bounds);
             checker.rule_failure(target, interface.interface)
         });
         leaf
@@ -906,7 +906,7 @@ impl Checker<'_> {
             })
             .collect();
         self.with_body(Body::default(), |checker| {
-            checker.body.set_type_scope(&params, bounds);
+            checker.body.types.set_type_scope(&params, bounds);
             for (chosen, (bounds, poisoned_no_copy)) in chosen.into_iter().zip(declared) {
                 let Some((ty, at)) = chosen else { continue };
                 if !poisoned_no_copy && checker.is_move_only(ty) {
@@ -1040,7 +1040,7 @@ impl Checker<'_> {
         let (params, bounds) = self.source_params(p.source);
         let scope = Body::default();
         self.with_body(scope, |checker| {
-            checker.body.set_type_scope(&params, bounds);
+            checker.body.types.set_type_scope(&params, bounds);
             for (k, &(interface, args)) in closure.iter().enumerate().skip(1) {
                 let (parent, requires) = reached[k - 1];
                 let via = closure[parent].0;
@@ -1065,7 +1065,7 @@ impl Checker<'_> {
         let (params, bounds) = self.source_params(Source::Body(found.holder));
         let (interface, args) = found.inherited;
         self.with_body(Body::default(), |checker| {
-            checker.body.set_type_scope(&params, bounds);
+            checker.body.types.set_type_scope(&params, bounds);
             if !checker.conforms(found.receiver, interface, args) {
                 checker.report_inherited(
                     (found.receiver, found.at),

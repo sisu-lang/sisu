@@ -71,8 +71,11 @@ pub(in crate::check) fn with_params<R>(
         mutable: false,
     };
     let body = Body {
-        owner: Some(Owner::Func(tir::FuncId(main))),
-        locals: vec![named; 2048],
+        state: BodyState {
+            owner: Some(Owner::Func(tir::FuncId(main))),
+            locals: vec![named; 2048],
+            ..BodyState::default()
+        },
         ..Body::default()
     };
     checker.with_body_table(body, |c| Nothing(f(c, &types))).0.0
@@ -4592,7 +4595,7 @@ fn member_walk_should_survive_deep_nesting_on_small_stack() {
                 };
                 checker
                     .with_body_table(Body::default(), |c| {
-                        c.body.scopes.push(FxHashMap::default());
+                        c.body.state.scopes.push(FxHashMap::default());
                         let mut so_far = stmt::BlockSoFar::default();
                         let end = main_fn.body.stmts.len() - 1;
                         c.block_statements(&main_fn.body, Expectation::None, &mut so_far, end);
@@ -4605,7 +4608,7 @@ fn member_walk_should_survive_deep_nesting_on_small_stack() {
                                 PickWait::Ready
                             }
                         });
-                        c.body.scopes.pop();
+                        c.body.state.scopes.pop();
                         Nothing(wait)
                     })
                     .0
@@ -8161,12 +8164,12 @@ fn coalesce_lhs_pick_wait_should_survive_small_stack() {
                 };
                 checker
                     .with_body_table(Body::default(), |c| {
-                        c.body.scopes.push(FxHashMap::default());
+                        c.body.state.scopes.push(FxHashMap::default());
                         let mut so_far = stmt::BlockSoFar::default();
                         let end = main_fn.body.stmts.len() - 1;
                         c.block_statements(&main_fn.body, Expectation::None, &mut so_far, end);
                         let wait = c.ranked(|c| c.pick_wait(value));
-                        c.body.scopes.pop();
+                        c.body.state.scopes.pop();
                         Nothing(wait)
                     })
                     .0

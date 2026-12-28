@@ -184,7 +184,7 @@ impl Checker<'_> {
         let unlabeled = args.iter().all(|arg| arg.label.is_none());
         let mut first_checked = None;
         // The method of the class or the enum that holds the call, not the first argument's.
-        let own = (self.body.self_type.known()).and_then(|ty| self.idiom_of(callee.name, ty));
+        let own = (self.body.types.self_type.known()).and_then(|ty| self.idiom_of(callee.name, ty));
         let rest = match args.split_first() {
             Some((first, rest)) if unlabeled => {
                 // The first argument is checked as a receiver. Stamp it for the method of `self`:
@@ -193,7 +193,7 @@ impl Checker<'_> {
                     Checker::stamp_mut_params(
                         &args[..1],
                         &self.signatures[func.0].modes,
-                        &mut self.body.mut_values,
+                        &mut self.body.memos.mut_values,
                     );
                 }
                 let receiver = self.expr(&first.value, Expectation::Poisoned);
@@ -352,6 +352,7 @@ impl Checker<'_> {
     fn self_parameter(&self, name: Symbol, count: usize) -> Option<Type> {
         let Some(Idiom::Method(func, owner)) = self
             .body
+            .types
             .self_type
             .known()
             .and_then(|ty| self.idiom_of(name, ty))
@@ -457,7 +458,7 @@ impl Checker<'_> {
         Checker::stamp_mut_params(
             args.get(1..).unwrap_or_default(),
             &self.signatures[func.0].modes,
-            &mut self.body.mut_values,
+            &mut self.body.memos.mut_values,
         );
         let unlabeled = args.iter().all(|arg| arg.label.is_none());
         let receiver = match args.split_first() {
@@ -558,7 +559,7 @@ impl Checker<'_> {
         Checker::stamp_mut_params(
             args,
             &self.signatures[func.0].modes,
-            &mut self.body.mut_values,
+            &mut self.body.memos.mut_values,
         );
         let sig = &self.signatures[func.0];
         if sig.type_params.len() > owner.len() {
@@ -738,13 +739,10 @@ impl Checker<'_> {
             } else if parked {
                 self.receiver_place(receiver, method.name, safe)
             } else if !safe && self.chain_mut_self_call(receiver, method.name) {
-                let outer = self
-                    .body
-                    .write_chain
-                    .replace((span, Change::Receiver(method.name, true)));
-                let scrutinee = self.value_kept(receiver, Use::Receiver);
-                self.body.write_chain = outer;
-                scrutinee
+                self.with_expr_flags(
+                    |f| f.write_chain = Some((span, Change::Receiver(method.name, true))),
+                    |c| c.value_kept(receiver, Use::Receiver),
+                )
             } else {
                 self.value_kept(receiver, Use::Receiver)
             };
@@ -829,7 +827,7 @@ impl Checker<'_> {
         };
         // The member was found unknown, or the receiver of a path that is no idiom was: a name
         // or a type, which has no members.
-        let unknown = self.body.rejected_calls.contains(&method.span)
+        let unknown = self.body.memos.rejected_calls.contains(&method.span)
             || self.diagnostics[start..].iter().any(|d| match d.code() {
                 Code::NoMember | Code::UnknownVariant => d.span() == method.span,
                 Code::BindingNotFound | Code::TypeAsValue => d.span() == receiver.span,
@@ -839,7 +837,7 @@ impl Checker<'_> {
             self.not_generic(method.name, angles);
         }
         debug_assert!(
-            !matches!(&self.body.pushed, Some((at, _)) if *at == receiver.span),
+            !matches!(&self.body.hints.pushed, Some((at, _)) if *at == receiver.span),
             "the call should take the place that it parked"
         );
         checked
@@ -905,7 +903,7 @@ impl Checker<'_> {
         let method = site.name;
         let safe = dot == Dot::Safe;
         // The arguments are not part of the chain that an index ends; `expr` restores the flag.
-        let indexed = std::mem::take(&mut self.body.indexed);
+        let indexed = std::mem::take(&mut self.body.hints.flags.indexed);
         // The place that `method_expr` kept for the receiver: each way out reads or writes it.
         let mut parked = self.take_parked(receiver_expr);
         // A range argument is E0023 once the call is found, as it is anywhere else. A string's
@@ -1380,7 +1378,7 @@ impl Checker<'_> {
         } else {
             return;
         };
-        Checker::stamp_mut_params(args, modes, &mut self.body.mut_values);
+        Checker::stamp_mut_params(args, modes, &mut self.body.memos.mut_values);
     }
 
     /// Stamps the call `receiver.method(args)` that found no method. `ty` is the receiver's type,
@@ -1621,7 +1619,7 @@ impl Checker<'_> {
         let declared = sig.type_params.clone();
         let bounds = sig.bounds.clone();
         let conforming = sig.conformance.is_some();
-        Checker::stamp_mut_params(args, &sig.modes, &mut self.body.mut_values);
+        Checker::stamp_mut_params(args, &sig.modes, &mut self.body.memos.mut_values);
         // A method's receiver binds its owner's parameters.
         let owner = match receiver.as_ref().and_then(type_of) {
             Some(ty) => self.owner_args(func, ty).get(),
@@ -1852,6 +1850,7 @@ impl Checker<'_> {
     fn holds_misread(&self, expr: &ast::Expr) -> Option<Reported> {
         use ast::ExprKind as K;
         self.body
+            .memos
             .misread
             .get(&expr.span.start())
             .copied()
@@ -1923,7 +1922,7 @@ impl Checker<'_> {
             },
         );
         let info = self.owner_info(owner);
-        let quiet = self.body.failed_let == Some(span);
+        let quiet = self.body.hints.flags.failed_let == Some(span);
         let name = info.name.name.as_str();
         let own = match owner {
             FieldOwner::Struct(id) => TypeKind::Struct(id, own_args(&info.type_params)),

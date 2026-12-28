@@ -234,8 +234,10 @@ impl Checker<'_> {
             });
         }
         let receiver = Type::intern(TypeKind::Enum(id, own_args(&self.enums[id.0].type_params)));
-        self.body.self_type = SelfType::Known(receiver);
-        self.body.set_type_params(&self.enums[id.0].type_params);
+        self.body.types.self_type = SelfType::Known(receiver);
+        self.body
+            .types
+            .set_type_params(&self.enums[id.0].type_params);
         let bounds = self.declare_bounds(
             0,
             Vec::new(),
@@ -309,7 +311,7 @@ impl Checker<'_> {
                 });
             }
         }
-        self.body.clear_type_params();
+        self.body.types.clear_type_params();
         for method in &e.methods {
             let func = tir::FuncId(self.signatures.len());
             if self.first_definition(&mut first, Definition::Method, Some(owner), &method.name) {
@@ -333,8 +335,8 @@ impl Checker<'_> {
                 .methods
                 .insert(method.name, Declared::Poisoned(reported));
         }
-        self.body.self_type = SelfType::Absent;
-        self.body.assoc = std::rc::Rc::default();
+        self.body.types.self_type = SelfType::Absent;
+        self.body.types.assoc = std::rc::Rc::default();
     }
 
     /// `Enum.member`, or `Enum.member(args)` when `call` gives the arguments and the span of their
@@ -711,7 +713,7 @@ impl Checker<'_> {
         site: Site<'_>,
         reported: Reported,
     ) -> Checked {
-        if self.body.in_constant.is_none()
+        if self.body.state.in_constant.is_none()
             && let Some((id, variant)) = variant
             && site.written.is_empty()
             && call.is_some() != self.enums[id.0].variants[variant].fields.is_empty()
@@ -1094,6 +1096,7 @@ impl Checker<'_> {
                 None => {
                     if let TypeKind::Param(_, place) = ty.kind() {
                         self.body
+                            .types
                             .bounds
                             .get(place as usize)
                             .is_some_and(|b| b.no_copy)

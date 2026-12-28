@@ -399,7 +399,7 @@ fn with_move_only_probe<R>(
     let param_ty = probe.params[0].expect("probe param type should resolve");
     let (scope, bounds) = (probe.type_params.clone(), probe.bounds.clone());
     let (out, _) = checker.with_body(Body::default(), |c| {
-        c.body.set_type_scope(&scope, bounds);
+        c.body.types.set_type_scope(&scope, bounds);
         f(c, param_ty)
     });
     out
@@ -731,8 +731,76 @@ fn alias_in_program_without_no_copy_structs_should_keep_applied_check() {
                 .to_string(),
             vec![(Code::MoveOnlyNeedsCopy, (3, 20))],
         ),
+        (
+            "compound NoCopy bound",
+            "struct B<T> { v: T }\ntype A<T> = B<T>\nfn f<T: Eq & NoCopy>(x: A<T>) {}\nfn main() {}"
+                .to_string(),
+            vec![(Code::MoveOnlyNeedsCopy, (3, 25))],
+        ),
+        (
+            "struct type param",
+            "struct B<T> { v: T }\ntype A<T> = B<T>\nstruct S<T: NoCopy> { x: A<T> }\nfn main() {}"
+                .to_string(),
+            vec![(Code::MoveOnlyNeedsCopy, (3, 26))],
+        ),
+        (
+            "struct method",
+            "struct B<T> { v: T }\ntype A<T> = B<T>\nstruct S {\n    fn m<T: NoCopy>(self, x: A<T>) {}\n}\nfn main() {}"
+                .to_string(),
+            vec![(Code::MoveOnlyNeedsCopy, (4, 30))],
+        ),
+        (
+            "enum type param",
+            "struct B<T> { v: T }\ntype A<T> = B<T>\nenum E<T: NoCopy> { V(A<T>) }\nfn main() {}"
+                .to_string(),
+            vec![(Code::MoveOnlyNeedsCopy, (3, 23))],
+        ),
+        (
+            "enum method",
+            "struct B<T> { v: T }\ntype A<T> = B<T>\nenum E {\n    V\n    fn m<T: NoCopy>(self, x: A<T>) {}\n}\nfn main() {}"
+                .to_string(),
+            vec![(Code::MoveOnlyNeedsCopy, (5, 30))],
+        ),
+        (
+            "extend method",
+            "struct B<T> { v: T }\ntype A<T> = B<T>\nstruct W {}\nextend W {\n    fn m<T: NoCopy>(self, x: A<T>) {}\n}\nfn main() {}"
+                .to_string(),
+            vec![(Code::MoveOnlyNeedsCopy, (5, 30))],
+        ),
+        (
+            "extend type param",
+            "struct B<T> { v: T }\ntype A<T> = B<T>\nextend<T: NoCopy> B<T> {\n    fn m(self, x: A<T>) {}\n}\nfn main() {}"
+                .to_string(),
+            vec![(Code::MoveOnlyNeedsCopy, (4, 19))],
+        ),
+        (
+            "interface method",
+            "struct B<T> { v: T }\ntype A<T> = B<T>\ninterface I {\n    fn m<T: NoCopy>(self, x: A<T>)\n}\nfn main() {}"
+                .to_string(),
+            vec![(Code::MoveOnlyNeedsCopy, (4, 30))],
+        ),
     ];
     error_rows(&rows);
+}
+
+#[test]
+fn unbounded_generic_alias_chain_without_no_copy_should_skip_use_checks() {
+    use std::fmt::Write;
+    let mut src = String::from("enum P<A, B> {\n    X(A)\n    Y(B)\n}\ntype B0<T> = P<T, T>\n");
+    for i in 1..=20 {
+        writeln!(src, "type B{i}<T> = P<B{}<T>, B{}<T>>", i - 1, i - 1)
+            .expect("writing to a string should succeed");
+    }
+    src.push_str("fn main() {\n    let b0: B0<i64> = P.Y(1)\n");
+    for i in 1..=20 {
+        writeln!(src, "    let b{i}: B{i}<i64> = P.X(b{})", i - 1)
+            .expect("writing to a string should succeed");
+    }
+    src.push_str("    let _ = b20\n}\n");
+    alias::USE_CHECK_STEPS.set(0);
+    let (_, ds) = checked_with(PRELUDE_SOURCE, &src);
+    assert!(ds.is_empty(), "expected no diagnostics, got {ds:?}");
+    assert_eq!(alias::USE_CHECK_STEPS.get(), 0);
 }
 
 #[test]

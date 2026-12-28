@@ -10,7 +10,9 @@ use super::enums::reserved_name;
 use super::prelude::{self, PRELUDE};
 use super::reports::Reported;
 use super::use_kind::Use;
-use super::{Binding, Body, Checker, Declared, Definition, built_in_type, is_language_interface};
+use super::{
+    Binding, Checker, Declared, Definition, TypeScope, built_in_type, is_language_interface,
+};
 use crate::diagnostic::DiagnosticKind;
 use crate::source::Span;
 use crate::symbol::Symbol;
@@ -62,7 +64,7 @@ impl Site {
         }
     }
 
-    /// A read of a name, which is `quiet` where the caller is (`Body::quiet`).
+    /// A read of a name, which is `quiet` where the caller is (`ExprFlags::quiet`).
     pub(super) fn value(quiet: bool) -> Self {
         Self {
             at: Position::Value,
@@ -109,7 +111,7 @@ pub(super) enum Resolved {
         hidden: Option<ItemKind>,
     },
     Constant(ConstantId),
-    /// The type parameter at this place of `Body::type_params`.
+    /// The type parameter at this place of `TypeScope::type_params`.
     TypeParam(usize),
     AssocType,
     Item(ItemId),
@@ -316,7 +318,7 @@ impl NameMaps {
     }
 }
 
-impl Body {
+impl TypeScope {
     /// Where the type parameter `name` is in `type_params`, if it is one.
     pub(super) fn type_param(&self, name: Symbol) -> Option<usize> {
         #[cfg(test)]
@@ -396,7 +398,7 @@ impl Checker<'_> {
     pub(super) fn binding(&self, name: Symbol) -> Option<&Binding> {
         #[cfg(test)]
         super::BINDING_STEPS.set(super::BINDING_STEPS.get() + 1);
-        (self.body.scopes.iter().rev()).find_map(|scope| scope.get(&name))
+        (self.body.state.scopes.iter().rev()).find_map(|scope| scope.get(&name))
     }
 
     /// The answer `Local` for `name`, bound as `b`.
@@ -426,7 +428,7 @@ impl Checker<'_> {
 
     /// Whether `name` is an associated type in scope.
     fn assoc_type(&self, name: Symbol) -> bool {
-        self.body.choosing.contains(&name) || self.body.assoc.get(name).is_some()
+        self.body.types.choosing.contains(&name) || self.body.types.assoc.get(name).is_some()
     }
 
     /// What `name` stands for at `site`. Each position has an order of answers of its own, and a
@@ -483,7 +485,7 @@ impl Checker<'_> {
     /// What `name` stands for in a read, when it is no local, constant or prelude variant: the
     /// wrong-kind answers. An inner scope wins, so a type parameter comes first.
     pub(super) fn value_kind(&self, name: Symbol) -> Resolved {
-        if let Some(place) = self.body.type_param(name) {
+        if let Some(place) = self.body.types.type_param(name) {
             return Resolved::TypeParam(place);
         }
         if self.assoc_type(name) {
@@ -555,7 +557,7 @@ impl Checker<'_> {
         if let Some(Declared::Known(id)) = self.names.constant(name) {
             return Resolved::Constant(id);
         }
-        if let Some(place) = self.body.type_param(name) {
+        if let Some(place) = self.body.types.type_param(name) {
             return Resolved::TypeParam(place);
         }
         if self.assoc_type(name) {
@@ -574,7 +576,7 @@ impl Checker<'_> {
     }
 
     fn type_meaning(&self, name: Symbol) -> Resolved {
-        if let Some(place) = self.body.type_param(name) {
+        if let Some(place) = self.body.types.type_param(name) {
             return Resolved::TypeParam(place);
         }
         // The caller asks `assoc_named`, which reports a name whose choice is being resolved.
@@ -628,7 +630,7 @@ impl Checker<'_> {
     }
 
     fn bound_meaning(&self, name: Symbol) -> Resolved {
-        if let Some(place) = self.body.type_param(name) {
+        if let Some(place) = self.body.types.type_param(name) {
             return Resolved::TypeParam(place);
         }
         match self.names.interface(name) {

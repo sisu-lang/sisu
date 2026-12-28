@@ -122,7 +122,7 @@ impl Checker<'_> {
     /// The origin of the return type of the function that the body is in; `Origin::None` in a
     /// constant.
     pub(super) fn returns(&self) -> Origin {
-        match self.body.owner {
+        match self.body.state.owner {
             Some(Owner::Func(f)) => Origin::Returns {
                 function: Origin::id(f.0),
             },

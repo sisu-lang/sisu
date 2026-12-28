@@ -242,7 +242,7 @@ impl Checker<'_> {
         arms: &[ast::Arm],
         expected: Expectation,
     ) -> Checked {
-        let dropped = self.body.dropped == Some(span);
+        let dropped = self.body.hints.flags.dropped == Some(span);
         let whole = expected;
         let checked = self.value_kept(scrutinee, Use::Scrutinee);
         let raw_scrutinee = checked.as_ref().ok().and_then(|e| self.raw_expr_type(e));
@@ -276,10 +276,10 @@ impl Checker<'_> {
             patterns[i] = Some(pattern);
             guards[i] = guard;
             if let ast::ExprKind::Block(block) = &arm.body.kind {
-                c.body.dropped = dropped.then_some(block.span);
+                c.body.hints.flags.dropped = dropped.then_some(block.span);
                 return c.resume_block(block, expected, so_far);
             }
-            c.body.dropped = dropped.then_some(arm.body.span);
+            c.body.hints.flags.dropped = dropped.then_some(arm.body.span);
             let value = c.expr(&arm.body, expected);
             c.pop_scope();
             value.map(|value| tir::Block {
@@ -730,10 +730,10 @@ impl Checker<'_> {
         bind: impl FnOnce(&mut Self) -> (LetPattern, Option<Checked>),
     ) -> (LetPattern, Option<Checked>, BlockSoFar) {
         if let Some((_, Ahead::Bound(bound, guard, scope, so_far))) = self.kept(key, true) {
-            self.body.scopes.push(scope);
+            self.body.state.scopes.push(scope);
             return (bound, guard, so_far);
         }
-        self.body.scopes.push(FxHashMap::default());
+        self.body.state.scopes.push(FxHashMap::default());
         let (bound, guard) = bind(self);
         (bound, guard, BlockSoFar::default())
     }
@@ -1986,9 +1986,9 @@ impl Checker<'_> {
         }
         // Speculatively match payload subpatterns to settle the generic enum's type arguments.
         let (snapshot, reports) = (self.table.snapshot(), self.diagnostics.mark());
-        let locals = self.body.locals.len();
+        let locals = self.body.state.locals.len();
         let state_mark = self.table_state.save();
-        self.body.scopes.push(FxHashMap::default());
+        self.body.state.scopes.push(FxHashMap::default());
         let fresh: Vec<Type> = (0..param_count)
             .map(|_| self.table.fresh(super::infer::Kind::Any, q.span))
             .collect();
@@ -2017,10 +2017,10 @@ impl Checker<'_> {
             }
         }
         let concrete = self.table.default_open(enum_ty);
-        self.body.scopes.pop();
+        self.body.state.scopes.pop();
         self.table.rollback(snapshot);
         self.diagnostics.drop_since(reports);
-        self.body.locals.truncate(locals);
+        self.body.state.locals.truncate(locals);
         self.table_state.restore(state_mark);
         Some(concrete)
     }

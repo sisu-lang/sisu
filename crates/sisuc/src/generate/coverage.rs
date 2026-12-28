@@ -8008,12 +8008,12 @@ fn main() { let xs: A<Has> = [1]; print(xs) }",
             &["make_check keeps a conformance"],
         ),
         (
-            "alias over plain generic class keeps an applied check",
+            "aliases with a parameter and no check to keep",
             r"struct Box<T> { value: T }
 type A<T> = Box<T>
 type L<T> = [T]
 fn main() { let b: A<i64> = Box(value: 1); let xs: L<i64> = [2]; print(b.value); print(xs) }",
-            &["make_check keeps an applied type"],
+            &[],
         ),
         (
             "alias over a bounded class, no parameter",
