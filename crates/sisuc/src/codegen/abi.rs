@@ -285,7 +285,7 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         name: "sisu_eprint_u64",
         params: &[Abi::I64],
         ret: None,
-        attrs: nounwind_memory(PRINT),
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
     },
     RuntimeFn {
         name: "sisu_flush_stdout",
@@ -345,7 +345,7 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         name: "sisu_print_u64",
         params: &[Abi::I64],
         ret: None,
-        attrs: nounwind_memory(PRINT),
+        attrs: nounwind_memory(INACCESSIBLE_AND_ERRNO),
     },
     RuntimeFn {
         name: "sisu_rc_check_exit",

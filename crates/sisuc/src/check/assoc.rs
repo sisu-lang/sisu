@@ -11,7 +11,10 @@ use super::infer::Table;
 use super::interface::Bound;
 use super::{Checker, Definition, DiagnosticKind, Holder, Symbol, built_in_type};
 use crate::ast;
-use crate::conformance::{Cause, Stuck, normalize_failing, normalize_open_noting};
+use crate::conformance::{
+    BudgetExhausted, Cause, Stuck, normalize_failing, normalize_failing_budgeted,
+    normalize_open_budgeted, normalize_open_noting,
+};
 use crate::diagnostic::{CannotExtendForm, UnknownForm, WideKind};
 use crate::source::Span;
 use crate::tir::{FuncId, InterfaceId, Type, TypeArgs, TypeKind};
@@ -642,17 +645,28 @@ pub(super) fn normalize_unify_with(
     loops: &std::cell::RefCell<super::StuckChoices>,
     ty: Type,
 ) -> Option<Type> {
+    normalize_unify_budgeted(conformances, loops, ty, &mut None)
+        .expect("unbounded normalize_unify should not hit a budget")
+}
+
+/// `normalize_unify_with`, charging normalization and conformance matching to `budget`.
+pub(super) fn normalize_unify_budgeted(
+    conformances: &crate::tir::Conformances,
+    loops: &std::cell::RefCell<super::StuckChoices>,
+    ty: Type,
+    budget: &mut Option<&mut usize>,
+) -> Result<Option<Type>, BudgetExhausted> {
     if !ty.has_assoc() {
-        return None;
+        return Ok(None);
     }
     let mut stuck = Vec::new();
     let normal = if ty.holds_infer() {
-        normalize_open_noting(conformances, ty, &mut stuck).filter(|&done| done != ty)
+        normalize_open_budgeted(conformances, ty, &mut stuck, budget)?.filter(|&done| done != ty)
     } else {
-        normalize_failing(conformances, ty, None, &mut stuck)
+        normalize_failing_budgeted(conformances, ty, None, &mut stuck, budget)?
     };
     record_stuck_in(loops, stuck);
-    normal
+    Ok(normal)
 }
 
 /// Whether an open `Assoc(base, interface, args, _)` can normalize before all its variables close.

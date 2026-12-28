@@ -163,3 +163,6 @@ check/generic.rs	<sisuc::check::Checker>::meets_whole
 check/generic.rs	<sisuc::check::generic::Ranked>::or_literal_if_waiting
 ## Only printing an open-local field path reaches `ast::dot` on valid programs. The generator prints plain names. `open_assoc_arithmetic_settles.sisu` reaches it.
 ast.rs	sisuc::ast::dot
+## Only a bounded generic call with an open composite argument beside a closed sibling reaches these speculative-unification helpers. The generator does not emit that shape. `bounded_open_optional_join.sisu` reaches them.
+check/infer.rs	<sisuc::check::Checker>::try_unify_speculative
+check/infer.rs	<sisuc::check::infer::Table>::unify_speculative

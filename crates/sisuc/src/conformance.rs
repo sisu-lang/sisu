@@ -32,9 +32,31 @@ thread_local! {
     pub(crate) static CALLS_KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times `Unifier::resolve_all` has run on this thread.
     pub(crate) static RESOLVE_ALL_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many pattern nodes `matches` has inspected on this thread.
+    pub(crate) static MATCH_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) use crate::types::ensure_stack;
+
+/// Returned when a budgeted traversal or match runs out of budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BudgetExhausted;
+
+/// Spends `cost` from `budget`, setting it to zero and returning `Err(BudgetExhausted)` when
+/// less than `cost` remains.
+pub(crate) fn spend_budget(
+    budget: &mut Option<&mut usize>,
+    cost: usize,
+) -> Result<(), BudgetExhausted> {
+    if let Some(rem) = budget.as_deref_mut() {
+        if *rem < cost {
+            *rem = 0;
+            return Err(BudgetExhausted);
+        }
+        *rem -= cost;
+    }
+    Ok(())
+}
 
 /// The conformance of `interface` to `ty` with the interface arguments `args`, as its index
 /// among those of `interface` and the types that its block's parameters stand for. The bounds of
@@ -64,23 +86,48 @@ pub(crate) fn find_with(
     args: TypeArgs,
     accept: impl Fn(&Conformance) -> bool,
 ) -> Option<(usize, TypeArgs)> {
+    find_with_budget(conformances, interface, ty, args, accept, &mut None)
+        .expect("unbounded conformance lookup should not hit a budget")
+}
+
+/// `find_with`, charging candidate scans, bindings, and substitutions to `budget`.
+pub(crate) fn find_with_budget(
+    conformances: &Conformances,
+    interface: InterfaceId,
+    ty: Type,
+    args: TypeArgs,
+    accept: impl Fn(&Conformance) -> bool,
+    budget: &mut Option<&mut usize>,
+) -> Result<Option<(usize, TypeArgs)>, BudgetExhausted> {
     let exact = conformances.exact(interface, ty, args);
+    spend_budget(budget, exact.len())?;
     if let Some(&k) = exact.iter().find(|&&k| {
         #[cfg(test)]
         CANDIDATES_READ.set(CANDIDATES_READ.get() + 1);
         let c = conformances.get(interface, k);
         c.args == args && accept(c)
     }) {
-        return Some((k, TypeArgs::NONE));
+        return Ok(Some((k, TypeArgs::NONE)));
     }
-    let head = head_of(ty)?;
-    conformances.generic(interface, head).iter().find_map(|&k| {
+    let Some(head) = head_of(ty) else {
+        return Ok(None);
+    };
+    for &k in conformances.generic(interface, head) {
+        spend_budget(budget, 1)?;
         #[cfg(test)]
         CANDIDATES_READ.set(CANDIDATES_READ.get() + 1);
         let c = conformances.get(interface, k);
-        let bound = bind(c.target, c.type_params, ty)?;
-        (c.args.subst(bound.get()) == args && accept(c)).then_some((k, bound))
-    })
+        let Some(bound) = bind_budgeted(c.target, c.type_params, ty, budget)? else {
+            continue;
+        };
+        let Some(sub_args) = c.args.subst_budgeted(bound.get(), budget) else {
+            return Err(BudgetExhausted);
+        };
+        if sub_args == args && accept(c) {
+            return Ok(Some((k, bound)));
+        }
+    }
+    Ok(None)
 }
 
 /// The most interfaces that the closure of one bound or one `any` type holds. An interface that
@@ -1019,8 +1066,19 @@ pub(crate) fn normalize_open_noting(
     ty: Type,
     stuck: &mut Vec<Stuck>,
 ) -> Option<Type> {
+    normalize_open_budgeted(conformances, ty, stuck, &mut None)
+        .expect("unbounded open normalization should not hit a budget")
+}
+
+/// `normalize_open_noting`, charging visited nodes and conformance matching to `budget`.
+pub(crate) fn normalize_open_budgeted(
+    conformances: &Conformances,
+    ty: Type,
+    stuck: &mut Vec<Stuck>,
+    budget: &mut Option<&mut usize>,
+) -> Result<Option<Type>, BudgetExhausted> {
     if !ty.has_assoc() {
-        return Some(ty);
+        return Ok(Some(ty));
     }
     Normalizer {
         conformances,
@@ -1031,6 +1089,7 @@ pub(crate) fn normalize_open_noting(
         keep_infer: true,
         select: None,
         stuck,
+        budget: budget.as_deref_mut(),
     }
     .walk(ty)
 }
@@ -1055,8 +1114,10 @@ pub(crate) fn normalize_with(
         keep_infer,
         select: Some(select),
         stuck,
+        budget: None,
     }
     .walk(ty)
+    .expect("unbounded custom normalization should not hit a budget")
 }
 
 /// `normalize_noting`, with `failed` in place of each associated type that has no type and holds
@@ -1067,8 +1128,20 @@ pub(crate) fn normalize_failing(
     failed: Option<Type>,
     stuck: &mut Vec<Stuck>,
 ) -> Option<Type> {
+    normalize_failing_budgeted(conformances, ty, failed, stuck, &mut None)
+        .expect("unbounded normalization should not hit a budget")
+}
+
+/// `normalize_failing`, charging visited nodes and conformance matching to `budget`.
+pub(crate) fn normalize_failing_budgeted(
+    conformances: &Conformances,
+    ty: Type,
+    failed: Option<Type>,
+    stuck: &mut Vec<Stuck>,
+    budget: &mut Option<&mut usize>,
+) -> Result<Option<Type>, BudgetExhausted> {
     if !ty.has_assoc() {
-        return Some(ty);
+        return Ok(Some(ty));
     }
     Normalizer {
         conformances,
@@ -1079,6 +1152,7 @@ pub(crate) fn normalize_failing(
         keep_infer: false,
         select: None,
         stuck,
+        budget: budget.as_deref_mut(),
     }
     .walk(ty)
 }
@@ -1103,38 +1177,55 @@ struct Normalizer<'a> {
     /// Optional selector that replaces [`find`] when choosing a conformance.
     select: Option<ConformanceSelector<'a>>,
     stuck: &'a mut Vec<Stuck>,
+    budget: Option<&'a mut usize>,
 }
 
 impl Normalizer<'_> {
-    fn walk(&mut self, ty: Type) -> Option<Type> {
+    fn spend(&mut self, cost: usize) -> Result<(), BudgetExhausted> {
+        spend_budget(&mut self.budget, cost)
+    }
+
+    fn walk(&mut self, ty: Type) -> Result<Option<Type>, BudgetExhausted> {
         if !ty.has_assoc() {
-            return Some(ty);
+            return Ok(Some(ty));
         }
+        self.spend(1)?;
         if let Some(&done) = self.memo.get(&ty) {
-            return Some(done);
+            return Ok(Some(done));
         }
         #[cfg(test)]
         NORMALIZED.set(NORMALIZED.get() + 1);
-        let done = ensure_stack(|| -> Option<Type> {
-            Some(match ty.kind() {
-                TypeKind::Array(element) => Type::array(self.walk(element)?),
-                TypeKind::Optional(payload) => Type::optional(self.walk(payload)?),
-                TypeKind::Class(id, args) => Type::intern(TypeKind::Class(id, self.all(args)?)),
-                TypeKind::Struct(id, args) => Type::intern(TypeKind::Struct(id, self.all(args)?)),
-                TypeKind::Enum(id, args) => Type::intern(TypeKind::Enum(id, self.all(args)?)),
-                TypeKind::Any(id, args) => Type::intern(TypeKind::Any(id, self.all(args)?)),
+        let done = ensure_stack(|| -> Result<Option<Type>, BudgetExhausted> {
+            Ok(match ty.kind() {
+                TypeKind::Array(element) => self.walk(element)?.map(Type::array),
+                TypeKind::Optional(payload) => self.walk(payload)?.map(Type::optional),
+                TypeKind::Class(id, args) => self
+                    .all(args)?
+                    .map(|args| Type::intern(TypeKind::Class(id, args))),
+                TypeKind::Struct(id, args) => self
+                    .all(args)?
+                    .map(|args| Type::intern(TypeKind::Struct(id, args))),
+                TypeKind::Enum(id, args) => self
+                    .all(args)?
+                    .map(|args| Type::intern(TypeKind::Enum(id, args))),
+                TypeKind::Any(id, args) => self
+                    .all(args)?
+                    .map(|args| Type::intern(TypeKind::Any(id, args))),
                 TypeKind::Assoc(base, interface, args, k) => {
-                    match (self.assoc(base, interface, args, k), self.failed) {
-                        (Some(done), _) => done,
-                        (None, Some(failed)) if !ty.holds_hole() => failed,
-                        (None, _) => return None,
+                    match (self.assoc(base, interface, args, k)?, self.failed) {
+                        (Some(done), _) => Some(done),
+                        (None, Some(failed)) if !ty.holds_hole() => Some(failed),
+                        (None, _) => None,
                     }
                 }
                 _ => unreachable!("only a kind with a child can hold an associated type"),
             })
         })?;
+        let Some(done) = done else {
+            return Ok(None);
+        };
         self.memo.insert(ty, done);
-        Some(done)
+        Ok(Some(done))
     }
 
     /// The associated type `k` of `base` for `interface` with `args`, normalized.
@@ -1144,13 +1235,17 @@ impl Normalizer<'_> {
         interface: InterfaceId,
         args: TypeArgs,
         k: u32,
-    ) -> Option<Type> {
-        let base = self.walk(base)?;
-        let args = self.all(args)?;
+    ) -> Result<Option<Type>, BudgetExhausted> {
+        let Some(base) = self.walk(base)? else {
+            return Ok(None);
+        };
+        let Some(args) = self.all(args)? else {
+            return Ok(None);
+        };
         let assoc = Type::intern(TypeKind::Assoc(base, interface, args, k));
-        match base.kind() {
+        Ok(match base.kind() {
             TypeKind::Class(..) | TypeKind::Struct(..) | TypeKind::Enum(..) => {
-                self.choice(assoc).or_else(|| {
+                self.choice(assoc)?.or_else(|| {
                     (self.stuck.is_empty()
                         && (assoc.has_param() || self.keep_infer && assoc.holds_infer()))
                     .then_some(assoc)
@@ -1158,20 +1253,25 @@ impl Normalizer<'_> {
             }
             TypeKind::Param(..) | TypeKind::Assoc(..) => Some(assoc),
             _ => (self.keep_infer && assoc.holds_infer()).then_some(assoc),
-        }
+        })
     }
 
-    fn all(&mut self, args: TypeArgs) -> Option<TypeArgs> {
-        let list = (args.get().iter())
-            .map(|&ty| self.walk(ty))
-            .collect::<Option<Vec<Type>>>()?;
-        Some(TypeArgs::intern(&list))
+    fn all(&mut self, args: TypeArgs) -> Result<Option<TypeArgs>, BudgetExhausted> {
+        self.spend(args.get().len())?;
+        let mut list = Vec::with_capacity(args.get().len());
+        for &ty in args.get() {
+            let Some(done) = self.walk(ty)? else {
+                return Ok(None);
+            };
+            list.push(done);
+        }
+        Ok(Some(TypeArgs::intern(&list)))
     }
 
     /// The type that the conformance of `assoc`'s base chooses for it, normalized. `assoc` is in
     /// progress while its choice is walked: meeting it there is a loop, and one that would be the
     /// `CHOICE_DEPTH_LIMIT + 1`th is too deep.
-    fn choice(&mut self, assoc: Type) -> Option<Type> {
+    fn choice(&mut self, assoc: Type) -> Result<Option<Type>, BudgetExhausted> {
         let TypeKind::Assoc(base, interface, args, k) = assoc.kind() else {
             unreachable!("only an associated type should have a choice");
         };
@@ -1184,19 +1284,34 @@ impl Normalizer<'_> {
                 k,
                 cause,
             });
-            return None;
+            return Ok(None);
         }
-        let (index, stands) = if let Some(select) = self.select.as_deref_mut() {
-            select(interface, base, args)?
+        let found = if let Some(select) = self.select.as_deref_mut() {
+            select(interface, base, args)
         } else {
-            find(self.conformances, interface, base, args)?
+            find_with_budget(
+                self.conformances,
+                interface,
+                base,
+                args,
+                |_| true,
+                &mut self.budget,
+            )?
         };
-        let chosen = (*self
+        let Some((index, stands)) = found else {
+            return Ok(None);
+        };
+        let Some(&Some(chosen)) = self
             .conformances
             .get(interface, index)
             .assoc
-            .get(k as usize)?)?;
-        let chosen = chosen.subst(stands.get());
+            .get(k as usize)
+        else {
+            return Ok(None);
+        };
+        let Some(chosen) = chosen.subst_budgeted(stands.get(), &mut self.budget) else {
+            return Err(BudgetExhausted);
+        };
         let k = k as usize;
         if chosen.has_assoc() && self.active.len() >= CHOICE_DEPTH_LIMIT {
             let cause = Cause::TooDeep;
@@ -1213,7 +1328,7 @@ impl Normalizer<'_> {
                 k,
                 cause,
             });
-            return None;
+            return Ok(None);
         }
         if self.active.is_empty() {
             self.start = Some(assoc);
@@ -1268,29 +1383,61 @@ pub(crate) fn clash(
 /// meet the same type. `T?` meets only an optional, so `extend<T> Box<T?>` does not cover
 /// `Box<i64>`. Returns `None` when the structures differ, or a parameter stands for nothing.
 pub(crate) fn bind(target: Type, params: usize, ty: Type) -> Option<TypeArgs> {
+    bind_budgeted(target, params, ty, &mut None)
+        .expect("unbounded conformance bind should not hit a budget")
+}
+
+/// `bind`, charging parameter slots and match steps to `budget`.
+pub(crate) fn bind_budgeted(
+    target: Type,
+    params: usize,
+    ty: Type,
+    budget: &mut Option<&mut usize>,
+) -> Result<Option<TypeArgs>, BudgetExhausted> {
+    spend_budget(budget, params)?;
     let mut slots = vec![None; params];
-    matches(target, ty, &mut slots)?;
-    let list = slots.into_iter().collect::<Option<Vec<Type>>>()?;
-    Some(TypeArgs::intern(&list))
+    if matches_budgeted(target, ty, &mut slots, budget)?.is_none() {
+        return Ok(None);
+    }
+    let Some(list) = slots.into_iter().collect::<Option<Vec<Type>>>() else {
+        return Ok(None);
+    };
+    Ok(Some(TypeArgs::intern(&list)))
 }
 
 /// Records in `slots` what each parameter of `pattern` stands for in `ty`.
-fn matches(pattern: Type, ty: Type, slots: &mut [Option<Type>]) -> Option<()> {
+fn matches_budgeted(
+    pattern: Type,
+    ty: Type,
+    slots: &mut [Option<Type>],
+    budget: &mut Option<&mut usize>,
+) -> Result<Option<()>, BudgetExhausted> {
+    spend_budget(budget, 1)?;
+    #[cfg(test)]
+    MATCH_STEPS.set(MATCH_STEPS.get() + 1);
     ensure_stack(|| match (pattern.kind(), ty.kind()) {
         (TypeKind::Param(_, i), _) => {
             let slot = &mut slots[i as usize];
             if let Some(bound) = *slot {
-                return (bound == ty).then_some(());
+                return Ok((bound == ty).then_some(()));
             }
             *slot = Some(ty);
-            Some(())
+            Ok(Some(()))
         }
         (TypeKind::Array(p), TypeKind::Array(t))
-        | (TypeKind::Optional(p), TypeKind::Optional(t)) => matches(p, t, slots),
-        (TypeKind::Class(a, p), TypeKind::Class(b, t)) if a == b => matches_all(p, t, slots),
-        (TypeKind::Struct(a, p), TypeKind::Struct(b, t)) if a == b => matches_all(p, t, slots),
-        (TypeKind::Enum(a, p), TypeKind::Enum(b, t)) if a == b => matches_all(p, t, slots),
-        (TypeKind::Any(a, p), TypeKind::Any(b, t)) if a == b => matches_all(p, t, slots),
+        | (TypeKind::Optional(p), TypeKind::Optional(t)) => matches_budgeted(p, t, slots, budget),
+        (TypeKind::Class(a, p), TypeKind::Class(b, t)) if a == b => {
+            matches_all_budgeted(p, t, slots, budget)
+        }
+        (TypeKind::Struct(a, p), TypeKind::Struct(b, t)) if a == b => {
+            matches_all_budgeted(p, t, slots, budget)
+        }
+        (TypeKind::Enum(a, p), TypeKind::Enum(b, t)) if a == b => {
+            matches_all_budgeted(p, t, slots, budget)
+        }
+        (TypeKind::Any(a, p), TypeKind::Any(b, t)) if a == b => {
+            matches_all_budgeted(p, t, slots, budget)
+        }
         (
             TypeKind::Int(_)
             | TypeKind::Float(_)
@@ -1308,18 +1455,28 @@ fn matches(pattern: Type, ty: Type, slots: &mut [Option<Type>]) -> Option<()> {
             | TypeKind::Assoc(..)
             | TypeKind::Any(..),
             _,
-        ) => (pattern == ty).then_some(()),
+        ) => Ok((pattern == ty).then_some(())),
     })
 }
 
-fn matches_all(patterns: TypeArgs, types: TypeArgs, slots: &mut [Option<Type>]) -> Option<()> {
+fn matches_all_budgeted(
+    patterns: TypeArgs,
+    types: TypeArgs,
+    slots: &mut [Option<Type>],
+    budget: &mut Option<&mut usize>,
+) -> Result<Option<()>, BudgetExhausted> {
     debug_assert_eq!(
         patterns.get().len(),
         types.get().len(),
         "the same nominal type should have equal type argument counts"
     );
-    (patterns.get().iter().zip(types.get()))
-        .try_for_each(|(&pattern, &ty)| matches(pattern, ty, slots))
+    spend_budget(budget, patterns.get().len())?;
+    for (&pattern, &ty) in patterns.get().iter().zip(types.get()) {
+        if matches_budgeted(pattern, ty, slots, budget)?.is_none() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(()))
 }
 
 /// The type argument lists of `left` and `right` when both name the same nominal type.
@@ -3461,5 +3618,335 @@ mod tests {
             .join()
             .expect("the walk should not panic");
         assert_eq!(got, Some(vec![want, Type::I64]));
+    }
+
+    #[test]
+    fn spend_budget_and_bind_budgeted_should_enforce_exact_boundaries() {
+        assert_eq!(spend_budget(&mut None, 100), Ok(()));
+        let mut exact = 5usize;
+        assert_eq!(spend_budget(&mut Some(&mut exact), 5), Ok(()));
+        assert_eq!(exact, 0);
+        let mut short = 4usize;
+        assert_eq!(spend_budget(&mut Some(&mut short), 5), Err(BudgetExhausted));
+        assert_eq!(short, 0);
+
+        let pat = class(PILE, &[param(0), param(1), param(2), param(3)]);
+        let arg = class(PILE, &[Type::I64; 4]);
+        for (row, start, want_steps) in [
+            ("params_short", 3usize, 0usize),
+            ("root_match_short", 4, 0),
+            ("matches_all_short", 5, 1),
+            ("first_elem_short", 9, 1),
+        ] {
+            MATCH_STEPS.set(0);
+            let mut rem = start;
+            assert_eq!(
+                bind_budgeted(pat, 4, arg, &mut Some(&mut rem)),
+                Err(BudgetExhausted),
+                "row `{row}` should stop on budget"
+            );
+            assert_eq!(rem, 0, "row `{row}` should drain budget");
+            assert_eq!(MATCH_STEPS.get(), want_steps, "row `{row}` match steps");
+        }
+        MATCH_STEPS.set(0);
+        let mut rem = 13;
+        assert_eq!(
+            bind_budgeted(pat, 4, arg, &mut Some(&mut rem)),
+            Ok(Some(TypeArgs::intern(&[Type::I64; 4]))),
+        );
+        assert_eq!(rem, 0);
+        assert_eq!(MATCH_STEPS.get(), 5);
+    }
+
+    #[test]
+    fn find_with_budget_should_stop_on_exact_generic_and_args_budget() {
+        let exact_all = conformances(&[(boxed(Type::I64), 0, &[])]);
+        CANDIDATES_READ.set(0);
+        let mut rem = 0;
+        assert_eq!(
+            find_with_budget(
+                &exact_all,
+                InterfaceId(0),
+                boxed(Type::I64),
+                TypeArgs::NONE,
+                |_| true,
+                &mut Some(&mut rem),
+            ),
+            Err(BudgetExhausted),
+        );
+        assert_eq!(CANDIDATES_READ.get(), 0);
+        let mut rem = 1;
+        assert_eq!(
+            find_with_budget(
+                &exact_all,
+                InterfaceId(0),
+                boxed(Type::I64),
+                TypeArgs::NONE,
+                |_| true,
+                &mut Some(&mut rem),
+            ),
+            Ok(Some((0, TypeArgs::NONE))),
+        );
+        assert_eq!(rem, 0);
+
+        let gen_args = TypeArgs::intern(&[Type::I64, Type::I64, Type::I64]);
+        let gen_all = conformances(&[(boxed(param(0)), 1, &[param(0), param(0), param(0)])]);
+        let mut rem = 0;
+        assert_eq!(
+            find_with_budget(
+                &gen_all,
+                InterfaceId(0),
+                boxed(Type::I64),
+                gen_args,
+                |_| true,
+                &mut Some(&mut rem),
+            ),
+            Err(BudgetExhausted),
+        );
+        // 1 candidate + 4 bind steps + 3 arg slots + 1 param = 9.
+        let mut rem = 8;
+        assert_eq!(
+            find_with_budget(
+                &gen_all,
+                InterfaceId(0),
+                boxed(Type::I64),
+                gen_args,
+                |_| true,
+                &mut Some(&mut rem),
+            ),
+            Err(BudgetExhausted),
+        );
+        assert_eq!(rem, 0);
+        let mut rem = 9;
+        assert_eq!(
+            find_with_budget(
+                &gen_all,
+                InterfaceId(0),
+                boxed(Type::I64),
+                gen_args,
+                |_| true,
+                &mut Some(&mut rem),
+            ),
+            Ok(Some((0, TypeArgs::intern(&[Type::I64])))),
+        );
+        assert_eq!(rem, 0);
+
+        // 1 candidate + 4 bind + 1 outer slot + 1 `Wide` + 10 wide slots + 1 param = 18.
+        let wide_pat = class(PILE, &[param(0); 10]);
+        let wide_arg = class(PILE, &[Type::I64; 10]);
+        let wide_all = conformances(&[(boxed(param(0)), 1, &[wide_pat])]);
+        let mut rem = 17;
+        assert_eq!(
+            find_with_budget(
+                &wide_all,
+                InterfaceId(0),
+                boxed(Type::I64),
+                TypeArgs::intern(&[wide_arg]),
+                |_| true,
+                &mut Some(&mut rem),
+            ),
+            Err(BudgetExhausted),
+        );
+        assert_eq!(rem, 0);
+        let mut rem = 18;
+        assert_eq!(
+            find_with_budget(
+                &wide_all,
+                InterfaceId(0),
+                boxed(Type::I64),
+                TypeArgs::intern(&[wide_arg]),
+                |_| true,
+                &mut Some(&mut rem),
+            ),
+            Ok(Some((0, TypeArgs::intern(&[Type::I64])))),
+        );
+        assert_eq!(rem, 0);
+    }
+
+    #[test]
+    fn normalize_budgeted_should_stop_on_walk_memo_all_and_choice() {
+        let iface = InterfaceId(0);
+        let assoc = |base| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+        let mut all = Conformances::default();
+        all.add(
+            iface,
+            Conformance {
+                type_params: 0,
+                target: boxed(Type::I64),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(Type::BOOL)],
+                bounds: Vec::new(),
+            },
+        );
+        all.add(
+            iface,
+            Conformance {
+                type_params: 4,
+                target: class(PILE, &[param(0), param(1), param(2), param(3)]),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(param(0))],
+                bounds: Vec::new(),
+            },
+        );
+
+        let mut stuck = Vec::new();
+        let mut zero = 0;
+        assert_eq!(
+            normalize_open_budgeted(&all, Type::I64, &mut stuck, &mut Some(&mut zero)),
+            Ok(Some(Type::I64)),
+        );
+        assert_eq!(
+            normalize_failing_budgeted(&all, Type::I64, None, &mut stuck, &mut Some(&mut zero)),
+            Ok(Some(Type::I64)),
+        );
+
+        let box_item = assoc(boxed(Type::I64));
+        let mut zero = 0;
+        assert_eq!(
+            normalize_failing_budgeted(&all, box_item, None, &mut stuck, &mut Some(&mut zero)),
+            Err(BudgetExhausted),
+        );
+
+        // `Pair<a, a>` costs walk(Pair)=1, all(2)=2, walk(a)=1 + exact(1), memo hit walk(a)=1.
+        let dup = class(PAIR, &[box_item, box_item]);
+        NORMALIZED.set(0);
+        let mut rem = 5;
+        assert_eq!(
+            normalize_failing_budgeted(&all, dup, None, &mut stuck, &mut Some(&mut rem)),
+            Err(BudgetExhausted),
+        );
+        assert_eq!(rem, 0);
+        assert_eq!(NORMALIZED.get(), 2);
+        let mut rem = 6;
+        assert_eq!(
+            normalize_failing_budgeted(&all, dup, None, &mut stuck, &mut Some(&mut rem)),
+            Ok(Some(class(PAIR, &[Type::BOOL, Type::BOOL]))),
+        );
+        assert_eq!(rem, 0);
+
+        // `Normalizer::all` charges 5 before walking any argument.
+        let wide = class(
+            PILE,
+            &[box_item, Type::I64, Type::I64, Type::I64, Type::I64],
+        );
+        NORMALIZED.set(0);
+        let mut rem = 5;
+        assert_eq!(
+            normalize_failing_budgeted(&all, wide, None, &mut stuck, &mut Some(&mut rem)),
+            Err(BudgetExhausted),
+        );
+        assert_eq!(NORMALIZED.get(), 1);
+
+        // `Normalizer::choice` charges 1 for `param(0)` after walk(1) + cand(1) + bind(13) = 15.
+        let closed_pile = assoc(class(PILE, &[Type::I64; 4]));
+        let mut rem = 15;
+        assert_eq!(
+            normalize_failing_budgeted(&all, closed_pile, None, &mut stuck, &mut Some(&mut rem)),
+            Err(BudgetExhausted),
+        );
+        assert_eq!(rem, 0);
+        let mut rem = 16;
+        assert_eq!(
+            normalize_failing_budgeted(&all, closed_pile, None, &mut stuck, &mut Some(&mut rem)),
+            Ok(Some(Type::I64)),
+        );
+        assert_eq!(rem, 0);
+
+        let infer0 = Type::intern(TypeKind::Infer(crate::types::InferId(0)));
+        let open_pile = assoc(class(PILE, &[infer0, Type::I64, Type::I64, Type::I64]));
+        let mut rem = 15;
+        assert_eq!(
+            normalize_open_budgeted(&all, open_pile, &mut stuck, &mut Some(&mut rem)),
+            Err(BudgetExhausted),
+        );
+        assert_eq!(rem, 0);
+        let mut rem = 16;
+        assert_eq!(
+            normalize_open_budgeted(&all, open_pile, &mut stuck, &mut Some(&mut rem)),
+            Ok(Some(infer0)),
+        );
+        assert_eq!(rem, 0);
+    }
+
+    #[test]
+    fn normalize_budgeted_should_charge_wide_chosen_substitution() {
+        // Wide 1-param `chosen`: walk(1) + cand(1) + bind(4) + subst(1 + 10 + 1) = 18.
+        let wide_iface = InterfaceId(1);
+        let mut wide_all = Conformances::default();
+        wide_all.add(
+            wide_iface,
+            Conformance {
+                type_params: 1,
+                target: boxed(param(0)),
+                args: TypeArgs::NONE,
+                methods: Vec::new(),
+                assoc: vec![Some(class(PILE, &[param(0); 10]))],
+                bounds: Vec::new(),
+            },
+        );
+        let wide_assoc = Type::intern(TypeKind::Assoc(
+            boxed(Type::U8),
+            wide_iface,
+            TypeArgs::NONE,
+            0,
+        ));
+        let mut stuck = Vec::new();
+        let mut rem = 17;
+        assert_eq!(
+            normalize_failing_budgeted(
+                &wide_all,
+                wide_assoc,
+                None,
+                &mut stuck,
+                &mut Some(&mut rem)
+            ),
+            Err(BudgetExhausted),
+        );
+        assert_eq!(rem, 0);
+        let mut rem = 18;
+        assert_eq!(
+            normalize_failing_budgeted(
+                &wide_all,
+                wide_assoc,
+                None,
+                &mut stuck,
+                &mut Some(&mut rem)
+            ),
+            Ok(Some(class(PILE, &[Type::U8; 10]))),
+        );
+        assert_eq!(rem, 0);
+    }
+
+    #[test]
+    fn normalize_budgeted_should_propagate_exhaustion_through_compound_types() {
+        let iface = InterfaceId(0);
+        let assoc = |base| Type::intern(TypeKind::Assoc(base, iface, TypeArgs::NONE, 0));
+        let all = Conformances::default();
+        let box_item = assoc(boxed(Type::I64));
+        let mut stuck = Vec::new();
+        for ty in [
+            Type::array(box_item),
+            Type::optional(box_item),
+            class(BOX, &[box_item]),
+            structure(0, &[box_item]),
+            tree(0, &[box_item]),
+            Type::intern(TypeKind::Any(iface, TypeArgs::intern(&[box_item]))),
+            assoc(box_item),
+            Type::intern(TypeKind::Assoc(
+                boxed(Type::I64),
+                iface,
+                TypeArgs::intern(&[box_item]),
+                0,
+            )),
+        ] {
+            let mut rem = 1;
+            assert_eq!(
+                normalize_failing_budgeted(&all, ty, None, &mut stuck, &mut Some(&mut rem)),
+                Err(BudgetExhausted),
+            );
+            assert_eq!(rem, 0);
+        }
     }
 }

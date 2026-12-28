@@ -17922,6 +17922,439 @@ fn broken_member_should_scale_linearly_on_open_composite_and_distinct_closed_par
         bounds_times_distinct_closed_src,
     );
     assert_broken_member_linear("bounds_times_distinct_open", bounds_times_distinct_open_src);
+    assert_broken_member_linear("optional_open_vs_two_optional_closed_steps", |n| {
+        let params: Vec<String> = (0..n + 2).map(|i| format!("_p{i}: T")).collect();
+        let open_lets: Vec<String> = (0..n).map(|i| format!("    let a{i} = 1")).collect();
+        let mut args: Vec<String> = vec!["c0".to_string(), "c1".to_string()];
+        args.extend((0..n).map(|i| format!("Some(Box(v: a{i}))")));
+        format!(
+            "struct C0 {{ v: i64 }}\n\
+             struct Box<A> {{ v: A }}\n\
+             fn f<T: Eq>({}) -> i64 {{ 1 }}\n\
+             fn main() {{\n\
+                 let c0: C0? = Some(C0(v: 0))\n\
+                 let c1: Box<u8>?? = Some(Some(Box(v: 1)))\n\
+             {}\n\
+                 print(f({}))\n\
+             }}\n",
+            params.join(", "),
+            open_lets.join("\n"),
+            args.join(", "),
+        )
+    });
+}
+
+fn measure_not_conform_on_p(row: &str, src: &str, want_count: usize) -> (usize, usize) {
+    infer::BIND_CIRCLE_STEPS.set(0);
+    infer::UNIFY_WORK_STEPS.set(0);
+    let (_, ds) = checked(src);
+    assert_eq!(
+        ds.len(),
+        want_count,
+        "row `{row}` should report {want_count} E0154 diagnostic(s): {ds:?}"
+    );
+    assert!(
+        ds.iter()
+            .all(|d| d.code() == Code::NotConform && &src[d.span().range()] == "p"),
+        "row `{row}` should report E0154 on `p`: {ds:?}"
+    );
+    (
+        infer::BIND_CIRCLE_STEPS.get(),
+        infer::UNIFY_WORK_STEPS.get(),
+    )
+}
+
+#[test]
+fn broken_member_should_scale_linearly_on_shared_root_and_wide_open_composites() {
+    let mut circle_cache: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
+    let mut circle = |n: usize| {
+        *circle_cache.entry(n).or_insert_with(|| {
+            let params: Vec<String> = (0..n).map(|i| format!("_p{i}: T")).collect();
+            let elems = vec!["1"; n];
+            let mut args = vec!["C(a: w, b: 1)"; n];
+            args.push("p");
+            let src = format!(
+                "class C<A, B> {{ a: A; b: B }}\n\
+                 fn f<T: Eq>({}, _p: T) {{}}\n\
+                 fn main() {{\n\
+                     let w = [{}]\n\
+                     let p: C<[u8], u8>? = None\n\
+                     f({})\n\
+                 }}\n",
+                params.join(", "),
+                elems.join(", "),
+                args.join(", "),
+            );
+            measure_not_conform_on_p("shared_array_circle", &src, 1)
+        })
+    };
+    // Base 16 checks n = 16..256 so shared-root circle growth fails cleanly above linear.
+    assert_near_linear_for_at("shared_array_circle bind_circle: ", 16, |n| circle(n).0);
+    assert_near_linear_for_at("shared_array_circle unify_work: ", 16, |n| circle(n).1);
+
+    let wide = |n: usize| {
+        let tparams: Vec<String> = (0..n).map(|i| format!("T{i}")).collect();
+        let fields: Vec<String> = (0..n).map(|i| format!("x{i}: T{i}")).collect();
+        let inits: Vec<String> = (0..n).map(|i| format!("x{i}: 1")).collect();
+        let u8s = vec!["u8"; n];
+        let params: Vec<String> = (0..n).map(|i| format!("_p{i}: T")).collect();
+        let mut args = vec!["C(a: s, b: 1)"; n];
+        args.push("p");
+        let src = format!(
+            "class Wide<{}> {{ {} }}\n\
+             class C<A, B> {{ a: A; b: B }}\n\
+             fn f<T: Eq>({}, _p: T) {{}}\n\
+             fn main() {{\n\
+                 let s = Wide({})\n\
+                 let p: C<Wide<{}>, u8>? = None\n\
+                 f({})\n\
+             }}\n",
+            tparams.join(", "),
+            fields.join("; "),
+            params.join(", "),
+            inits.join(", "),
+            u8s.join(", "),
+            args.join(", "),
+        );
+        measure_not_conform_on_p("shared_wide_open_struct", &src, 1).1
+    };
+    // Base 32 puts 32 * 70 = 2240 above the 33 * 64 = 2112 budget knee.
+    // All measured sizes then cap linearly at 64 * (n + 1).
+    assert_near_linear_for_at("shared_wide_open_struct unify_work: ", 32, wide);
+
+    let many_calls = |n: usize| {
+        let elems = vec!["1"; n];
+        let calls = vec!["    f(C(a: w, b: 1), p)"; n];
+        let src = format!(
+            "class C<A, B> {{ a: A; b: B }}\n\
+             fn f<T: Eq>(_a: T, _b: T) {{}}\n\
+             fn main() {{\n\
+                 let w = [{}]\n\
+                 let p: C<[u8], u8>? = None\n\
+             {}\n\
+             }}\n",
+            elems.join(", "),
+            calls.join("\n"),
+        );
+        measure_not_conform_on_p("many_calls_shared_circle", &src, n).0
+    };
+    // Base 16 checks n = 16..256 across separate calls sharing one array root.
+    assert_near_linear_for_at("many_calls_shared_circle bind_circle: ", 16, many_calls);
+}
+
+#[derive(Clone, Copy)]
+enum WideOpenAssocShape {
+    SameVarDeferSucceeds,
+    ValidEqOneCall,
+    ColdManyCalls,
+    LastArgManyCalls,
+}
+
+fn wide_open_assoc_program(shape: WideOpenAssocShape, n: usize) -> String {
+    let tparams: Vec<String> = (0..n).map(|i| format!("T{i}")).collect();
+    let fields: Vec<String> = (0..n).map(|i| format!("f{i}: T{i}")).collect();
+    let i64s = vec!["i64"; n].join(", ");
+    let u8_ext = match shape {
+        WideOpenAssocShape::SameVarDeferSucceeds | WideOpenAssocShape::ColdManyCalls => {
+            format!("extend Wide<{}>: Source", vec!["u8"; n].join(", "))
+        }
+        WideOpenAssocShape::ValidEqOneCall => {
+            let rest = (1..n)
+                .map(|i| format!("T{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("extend<{rest}> Wide<u8, {rest}>: Source")
+        }
+        WideOpenAssocShape::LastArgManyCalls => {
+            let init = (0..n - 1)
+                .map(|i| format!("T{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("extend<{init}> Wide<{init}, u8>: Source")
+        }
+    };
+    let inits = (0..n)
+        .map(|i| {
+            let is_x0 = match shape {
+                WideOpenAssocShape::SameVarDeferSucceeds | WideOpenAssocShape::ColdManyCalls => {
+                    true
+                }
+                WideOpenAssocShape::ValidEqOneCall => i == 0,
+                WideOpenAssocShape::LastArgManyCalls => i + 1 == n,
+            };
+            format!("f{i}: {}", if is_x0 { "x0" } else { "x1" })
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let x1_let = match shape {
+        WideOpenAssocShape::ValidEqOneCall | WideOpenAssocShape::LastArgManyCalls => {
+            "    let x1 = 1\n"
+        }
+        WideOpenAssocShape::SameVarDeferSucceeds | WideOpenAssocShape::ColdManyCalls => "",
+    };
+    let common = format!(
+        "class NoEq {{}}\n\
+         interface Source {{ type Item; fn get(self) -> Self.Item }}\n\
+         struct Wide<{}> {{ {} }}\n\
+         struct Pair<X, Y> {{ x: X; y: Y }}\n\
+         extend Wide<{i64s}>: Source {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq() }} }}\n\
+         {u8_ext} {{ type Item = string; fn get(self) -> string {{ \"ok\" }} }}\n\
+         fn get_item<S: Source>(s: S) -> S.Item {{ s.get() }}\n",
+        tparams.join(", "),
+        fields.join("; "),
+    );
+    match shape {
+        WideOpenAssocShape::SameVarDeferSucceeds | WideOpenAssocShape::ValidEqOneCall => {
+            let params = (0..n)
+                .map(|i| format!("_p{i}: T"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut args = vec!["Pair(x: t, y: 1)"; n];
+            args.push("p");
+            format!(
+                "{common}\
+                 fn f<T: Eq>({params}, _p: T) {{}}\n\
+                 fn main() {{\n    let x0 = 1\n{x1_let}    let s = Wide({inits})\n\
+                     let t = Pair(x: x0, y: get_item(s))\n\
+                     let p: Pair<Pair<u8, string>, u8>? = None\n    f({})\n}}\n",
+                args.join(", "),
+            )
+        }
+        WideOpenAssocShape::ColdManyCalls | WideOpenAssocShape::LastArgManyCalls => {
+            let calls = vec!["    f(C(a: t, b: 1), p)"; n].join("\n");
+            format!(
+                "{common}\
+                 class C<A, B> {{ a: A; b: B }}\n\
+                 fn f<T: Eq>(_a: T, _b: T) {{}}\n\
+                 fn main() {{\n    let x0 = 1\n{x1_let}    let s = Wide({inits})\n\
+                     let t = Pair(x: x0, y: get_item(s))\n\
+                     let p: C<Pair<u8, string>, u8>? = None\n{calls}\n}}\n",
+            )
+        }
+    }
+}
+
+fn measure_wide_open_assoc(
+    row: &str,
+    shape: WideOpenAssocShape,
+    n: usize,
+    want_errors: usize,
+) -> (usize, usize, usize) {
+    let src = wide_open_assoc_program(shape, n);
+    infer::REBUILD_ARG_STEPS.set(0);
+    infer::OPEN_CHILD_STEPS.set(0);
+    infer::SPECULATIVE_MATCH_STEPS.set(0);
+    conformance::MATCH_STEPS.set(0);
+    let (_, ds) = checked(&src);
+    assert_eq!(
+        ds.len(),
+        want_errors,
+        "row `{row}` at n = {n} should report {want_errors} diagnostic(s): {ds:?}"
+    );
+    assert!(
+        ds.iter()
+            .all(|d| d.code() == Code::NotConform && &src[d.span().range()] == "p"),
+        "row `{row}` at n = {n} should report E0154 on `p`: {ds:?}"
+    );
+    (
+        infer::REBUILD_ARG_STEPS.get(),
+        infer::OPEN_CHILD_STEPS.get(),
+        infer::SPECULATIVE_MATCH_STEPS.get(),
+    )
+}
+
+#[test]
+fn broken_member_should_scale_linearly_on_wide_open_assoc_composites() {
+    let mut same_var_cache: FxHashMap<usize, (usize, usize, usize)> = FxHashMap::default();
+    let mut same_var = |n: usize| {
+        *same_var_cache.entry(n).or_insert_with(|| {
+            measure_wide_open_assoc(
+                "same_var_defer_succeeds",
+                WideOpenAssocShape::SameVarDeferSucceeds,
+                n,
+                0,
+            )
+        })
+    };
+    // Base 32 puts total speculative steps above the 64 * (n + 1) budget knee.
+    assert_near_linear_for_at("same_var_defer_succeeds rebuild_args: ", 32, |n| {
+        same_var(n).0
+    });
+    assert_near_linear_for_at("same_var_defer_succeeds open_children: ", 32, |n| {
+        same_var(n).1
+    });
+
+    let mut valid_eq_cache: FxHashMap<usize, (usize, usize, usize)> = FxHashMap::default();
+    let mut valid_eq = |n: usize| {
+        *valid_eq_cache.entry(n).or_insert_with(|| {
+            measure_wide_open_assoc(
+                "valid_eq_one_call",
+                WideOpenAssocShape::ValidEqOneCall,
+                n,
+                0,
+            )
+        })
+    };
+    // Base 32 puts generic conformance matching above the 64 * (n + 1) budget knee.
+    assert_near_linear_for_at("valid_eq_one_call rebuild_args: ", 32, |n| valid_eq(n).0);
+    assert_near_linear_for_at("valid_eq_one_call speculative_match: ", 32, |n| {
+        valid_eq(n).2
+    });
+
+    let cold = |n: usize| {
+        measure_wide_open_assoc("cold_many_calls", WideOpenAssocShape::ColdManyCalls, n, n).0
+    };
+    // At n = 32, each 2-arg call's 128 budget still fits rebuild_args.
+    // Base 64 starts cleanly past the budget knee.
+    assert_near_linear_for_at("cold_many_calls rebuild_args: ", 64, cold);
+
+    let mut last_arg_cache: FxHashMap<usize, (usize, usize, usize)> = FxHashMap::default();
+    let mut last_arg = |n: usize| {
+        *last_arg_cache.entry(n).or_insert_with(|| {
+            measure_wide_open_assoc(
+                "last_arg_many_calls",
+                WideOpenAssocShape::LastArgManyCalls,
+                n,
+                n,
+            )
+        })
+    };
+    // Base 32 checks rebuild_args across n = 32..512 when last-arg normalization stops early.
+    assert_near_linear_for_at("last_arg_many_calls rebuild_args: ", 32, |n| last_arg(n).0);
+    // n = 64 pins matches_all_budgeted (at most 1 match per call); n = 128 pins bind_budgeted.
+    let (m64, m128) = (last_arg(64).2, last_arg(128).2);
+    assert!(
+        m64 <= 64 && m128 <= 128,
+        "last_arg_many_calls speculative_match: n=64 had {m64}, n=128 had {m128}"
+    );
+}
+
+#[derive(Clone, Copy)]
+enum WideSubstAssocShape {
+    ChosenErrManyCalls,
+    CArgsValidOneCall,
+}
+
+fn wide_subst_assoc_program(shape: WideSubstAssocShape, n: usize) -> String {
+    let width = match shape {
+        WideSubstAssocShape::ChosenErrManyCalls => n,
+        WideSubstAssocShape::CArgsValidOneCall => 8 * n,
+    };
+    let tparams = (0..width)
+        .map(|i| format!("T{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let fields = (0..width)
+        .map(|i| format!("x{i}: T{i}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    match shape {
+        WideSubstAssocShape::ChosenErrManyCalls => {
+            let bs = vec!["B"; width].join(", ");
+            let calls = vec!["    f(C(a: t, b: 1), p)"; n].join("\n");
+            format!(
+                "class NoEq {{}}\n\
+                 interface Source {{ type Item; fn get(self) -> Self.Item }}\n\
+                 struct _Wide<{tparams}> {{ {fields} }}\n\
+                 struct Box<A, B> {{ a: A; b: B }}\n\
+                 class C<A, B> {{ a: A; b: B }}\n\
+                 struct Pair<A, B> {{ x: A; y: B }}\n\
+                 extend<B> Box<i64, B>: Source {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq() }} }}\n\
+                 extend<B> Box<u8, B>: Source {{ type Item = _Wide<{bs}>; fn get(self) -> _Wide<{bs}> {{ panic(\"no\") }} }}\n\
+                 fn get_item<S: Source>(s: S) -> S.Item {{ s.get() }}\n\
+                 fn f<T: Eq>(_a: T, _b: T) {{}}\n\
+                 fn main() {{\n\
+                     let x0 = 1\n\
+                     let b = Box(a: x0, b: \"k\")\n\
+                     let t = Pair(x: x0, y: get_item(b))\n\
+                     let p: C<Pair<u8, string>, u8>? = None\n\
+                 {calls}\n\
+                 }}\n",
+            )
+        }
+        WideSubstAssocShape::CArgsValidOneCall => {
+            let as_list = vec!["A"; width].join(", ");
+            let params = (0..n)
+                .map(|i| format!("_p{i}: T"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut args = vec!["Pair(x: t, y: 1)"; n];
+            args.push("p");
+            format!(
+                "class NoEq {{}}\n\
+                 interface Source<U> {{ type Item; fn get(self) -> Self.Item }}\n\
+                 struct _Wide<{tparams}> {{ {fields} }}\n\
+                 struct Box<A> {{ a: A }}\n\
+                 struct Pair<A, B> {{ x: A; y: B }}\n\
+                 extend<A> Box<A>: Source<_Wide<{as_list}>> {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq() }} }}\n\
+                 extend Box<i64>: Source<string> {{ type Item = NoEq; fn get(self) -> NoEq {{ NoEq() }} }}\n\
+                 extend Box<u8>: Source<string> {{ type Item = string; fn get(self) -> string {{ \"ok\" }} }}\n\
+                 fn get_item<S: Source<string>>(s: S) -> S.Item {{ s.get() }}\n\
+                 fn f<T: Eq>({params}, _p: T) {{}}\n\
+                 fn main() {{\n\
+                     let x0 = 1\n\
+                     let b = Box(a: x0)\n\
+                     let t = Pair(x: x0, y: get_item(b))\n\
+                     let p: Pair<Pair<u8, string>, u8>? = None\n\
+                     f({})\n\
+                 }}\n",
+                args.join(", "),
+            )
+        }
+    }
+}
+
+fn measure_wide_subst_assoc(
+    row: &str,
+    shape: WideSubstAssocShape,
+    n: usize,
+    want_errors: usize,
+) -> usize {
+    let src = wide_subst_assoc_program(shape, n);
+    infer::SPECULATIVE_SUBST_STEPS.set(0);
+    let (_, ds) = checked(&src);
+    assert_eq!(
+        ds.len(),
+        want_errors,
+        "row `{row}` at n = {n} should report {want_errors} diagnostic(s): {ds:?}"
+    );
+    assert!(
+        ds.iter().all(|d| d.code() == Code::NotConform),
+        "row `{row}` at n = {n} should report only E0154: {ds:?}"
+    );
+    infer::SPECULATIVE_SUBST_STEPS.get()
+}
+
+#[test]
+fn broken_member_should_scale_linearly_on_wide_chosen_assoc_substitution() {
+    let chosen = |n: usize| {
+        measure_wide_subst_assoc(
+            "chosen_err_many_calls",
+            WideSubstAssocShape::ChosenErrManyCalls,
+            n,
+            n,
+        )
+    };
+    // Each 2-arg call has a 128 budget, so n >= 128 stops before walking wide args.
+    let (s128, s256) = (chosen(128), chosen(256));
+    assert!(
+        s128 > 0 && s128 <= 128 && s256 <= 256,
+        "chosen_err_many_calls speculative_subst: n=128 had {s128}, n=256 had {s256}"
+    );
+}
+
+#[test]
+fn broken_member_should_scale_linearly_on_wide_interface_arg_substitution() {
+    let c_args = |n: usize| {
+        measure_wide_subst_assoc(
+            "c_args_valid_one_call",
+            WideSubstAssocShape::CArgsValidOneCall,
+            n,
+            0,
+        )
+    };
+    // Width 8 * n starts at 128 slots at base 16, past the fixed per-call overhead knee.
+    assert_near_linear_for_at("c_args_valid_one_call speculative_subst: ", 16, c_args);
 }
 
 #[test]
@@ -18055,9 +18488,7 @@ fn broken_member_controls_should_report_self_bound_before_cross_parameter_bound_
     );
 }
 
-#[test]
-fn broken_member_should_keep_assoc_one_wrap_and_no_closed_controls_unchanged() {
-    const DECLS: &str = "\
+const BROKEN_MEMBER_ASSOC_DECLS: &str = "\
 class NoEq {}
 interface Source { type Item; fn get(self) -> Self.Item }
 struct Box<A> { v: A }
@@ -18066,6 +18497,9 @@ extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq() } }
 extend Box<u8>: Source { type Item = string; fn get(self) -> string { \"ok\" } }
 fn get_item<S: Source>(s: S) -> S.Item { s.get() }
 ";
+
+#[test]
+fn broken_member_should_keep_assoc_one_wrap_and_no_closed_controls_unchanged() {
     for (row, body) in [
         (
             "open_assoc_composite_one_wrap_first, unchanged",
@@ -18086,10 +18520,10 @@ fn get_item<S: Source>(s: S) -> S.Item { s.get() }
              }\n",
         ),
     ] {
-        clean_row(row, &format!("{DECLS}{body}"));
+        clean_row(row, &format!("{BROKEN_MEMBER_ASSOC_DECLS}{body}"));
     }
     let no_closed = format!(
-        "{DECLS}\
+        "{BROKEN_MEMBER_ASSOC_DECLS}\
          fn f_eq<T: Eq>(_x: T, _y: T) -> i64 {{ 1 }}\n\
          fn main() {{\n\
              let b = Box(v: 1)\n\
@@ -18167,15 +18601,6 @@ fn broken_member_should_keep_any_join_and_closed_cap_controls_unchanged() {
 
 #[test]
 fn broken_member_should_allow_open_composite_with_assoc_type_meeting_closed_sibling() {
-    const DECLS: &str = "\
-class NoEq {}
-interface Source { type Item; fn get(self) -> Self.Item }
-struct Box<A> { v: A }
-struct Pair<X, Y> { x: X; y: Y }
-extend Box<i64>: Source { type Item = NoEq; fn get(self) -> NoEq { NoEq() } }
-extend Box<u8>: Source { type Item = string; fn get(self) -> string { \"ok\" } }
-fn get_item<S: Source>(s: S) -> S.Item { s.get() }
-";
     let rows = [
         (
             "open_assoc_composite_first",
@@ -18224,8 +18649,345 @@ fn get_item<S: Source>(s: S) -> S.Item { s.get() }
         ),
     ];
     for (row, body) in rows {
-        let src = format!("{DECLS}{body}");
+        let src = format!("{BROKEN_MEMBER_ASSOC_DECLS}{body}");
         clean_row(row, &src);
+    }
+}
+
+#[test]
+fn broken_member_should_allow_open_composite_meeting_optional_closed_sibling() {
+    let rows = [
+        (
+            "open_composite_first_vs_optional_closed",
+            "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 2))); print(f_eq(Pair(x: get_item(b), y: b), p_opt)) }\n",
+        ),
+        (
+            "optional_closed_first_vs_open_composite",
+            "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 2))); print(f_eq(p_opt, Pair(x: get_item(b), y: b))) }\n",
+        ),
+        (
+            "optional_open_composite_first_vs_plain_closed",
+            "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2)); print(f_eq(Some(Pair(x: get_item(b), y: b)), p_plain)) }\n",
+        ),
+        (
+            "plain_closed_first_vs_optional_open_composite",
+            "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2)); print(f_eq(p_plain, Some(Pair(x: get_item(b), y: b)))) }\n",
+        ),
+        (
+            "optional_param_open_one_wrap_vs_closed_two_wrap",
+            "fn f_eq_opt<T: Eq>(_x: T?, _y: T?) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2)); print(f_eq_opt(Some(Pair(x: get_item(b), y: b)), Some(Some(p_plain)))) }\n",
+        ),
+        (
+            "optional_param_open_two_wrap_vs_closed_one_wrap",
+            "fn f_eq_opt<T: Eq>(_x: T?, _y: T?) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2)); print(f_eq_opt(Some(Some(Pair(x: get_item(b), y: b))), Some(p_plain))) }\n",
+        ),
+        (
+            "mixed_param_plain_open_vs_closed_two_wrap",
+            "fn f_mix<T: Eq>(_x: T, _y: T?) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2)); print(f_mix(Pair(x: get_item(b), y: b), Some(Some(p_plain)))) }\n",
+        ),
+        (
+            "mixed_param_one_wrap_open_vs_closed_one_wrap",
+            "fn f_mix<T: Eq>(_x: T, _y: T?) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2)); print(f_mix(Some(Pair(x: get_item(b), y: b)), Some(p_plain))) }\n",
+        ),
+        (
+            "one_wrap_open_vs_two_wrap_closed",
+            "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p2: Pair<string, Box<u8>>?? = Some(Some(Pair(x: \"hi\", y: Box(v: 2)))); print(f_eq(Some(Pair(x: get_item(b), y: b)), p2)) }\n",
+        ),
+        (
+            "two_wrap_open_vs_one_wrap_closed",
+            "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 2))); print(f_eq(Some(Some(Pair(x: get_item(b), y: b))), p_opt)) }\n",
+        ),
+        (
+            "fresh_box_ctor_open_vs_optional_closed_box",
+            "fn f_eq_box<T: Eq>(_x: Box<T>, _y: Box<T>) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let q: Box<Pair<string, Box<u8>>?> = Box(v: Some(Pair(x: \"hi\", y: Box(v: 2)))); print(f_eq_box(Box(v: Pair(x: get_item(b), y: b)), q)) }\n",
+        ),
+        (
+            "named_local_open_vs_optional_closed",
+            "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 2))); let e = Pair(x: get_item(b), y: b); print(f_eq(e, p_opt)) }\n",
+        ),
+        (
+            "named_local_optional_open_vs_plain_closed",
+            "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2)); let e = Some(Pair(x: get_item(b), y: b)); print(f_eq(e, p_plain)) }\n",
+        ),
+        (
+            "generic_call_open_arg_vs_optional_closed",
+            "fn id<U>(x: U) -> U { x }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 2))); print(f_eq(id(Pair(x: get_item(b), y: b)), p_opt)) }\n",
+        ),
+        (
+            "coalesce_open_arg_vs_optional_closed",
+            "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 2))); print(f_eq(None ?? Pair(x: get_item(b), y: b), p_opt)) }\n",
+        ),
+        (
+            "struct_constructor_open_vs_optional_closed",
+            "struct Two<T: Eq> { _a: T; _b: T }\nfn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 2))); let _t = Two(_a: Pair(x: get_item(b), y: b), _b: p_opt) }\n",
+        ),
+        (
+            "generic_method_open_vs_optional_closed",
+            "struct Runner { fn f_eq<T: Eq>(self, _x: T, _y: T) -> i64 { 1 } }\nfn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 2))); print(Runner().f_eq(Pair(x: get_item(b), y: b), p_opt)) }\n",
+        ),
+        (
+            "flipped_pair_fields_open_vs_optional_closed",
+            "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_opt: Pair<Box<u8>, string>? = Some(Pair(x: Box(v: 2), y: \"hi\")); print(f_eq(Pair(x: b, y: get_item(b)), p_opt)) }\n",
+        ),
+        (
+            "type_aliases_optional_and_plain_pairs",
+            "type PlainPair = Pair<string, Box<u8>>\ntype OptPair = Pair<string, Box<u8>>?\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let b1 = Box(v: 1); let p_opt: OptPair = Some(Pair(x: \"hi\", y: Box(v: 2))); print(f_eq(Pair(x: get_item(b1), y: b1), p_opt)); let b2 = Box(v: 1); let p_plain: PlainPair = Pair(x: \"hi\", y: Box(v: 2)); print(f_eq(Some(Pair(x: get_item(b2), y: b2)), p_plain)) }\n",
+        ),
+        (
+            "enum_payload_open_composite_vs_optional_closed",
+            "enum Wrap<X> { One(X) }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let w_opt: Wrap<Pair<string, Box<u8>>>? = Some(Wrap.One(Pair(x: \"hi\", y: Box(v: 2)))); print(f_eq(Wrap.One(Pair(x: get_item(b), y: b)), w_opt)) }\n",
+        ),
+        (
+            "three_way_plain_open_optional_closed_and_none",
+            "fn f_eq3<T: Eq>(_x: T, _y: T, _z: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 2))); print(f_eq3(Pair(x: get_item(b), y: b), p_opt, None)) }\n",
+        ),
+        (
+            "three_way_two_open_args_and_optional_closed",
+            "fn f_eq3<T: Eq>(_x: T, _y: T, _z: T) -> i64 { 1 }\nfn main() { let b1 = Box(v: 1); let b2 = Box(v: 2); let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 3))); print(f_eq3(Pair(x: get_item(b1), y: b1), Pair(x: get_item(b2), y: b2), p_opt)) }\n",
+        ),
+        (
+            "three_way_optional_open_plain_closed_and_none",
+            "fn f_eq3<T: Eq>(_x: T, _y: T, _z: T) -> i64 { 1 }\nfn main() { let b = Box(v: 1); let p_plain: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2)); print(f_eq3(Some(Pair(x: get_item(b), y: b)), p_plain, None)) }\n",
+        ),
+    ];
+    for (row, body) in rows {
+        let src = format!("{BROKEN_MEMBER_ASSOC_DECLS}{body}");
+        clean_row(row, &src);
+    }
+}
+
+#[test]
+fn broken_member_should_report_closed_optional_or_mismatch_on_one_wrap_conflict() {
+    let ord_src = format!(
+        "{BROKEN_MEMBER_ASSOC_DECLS}\
+         fn f_ord<T: Ord>(_x: T, _y: T) -> i64 {{ 1 }}\n\
+         fn main() {{\n\
+             let b = Box(v: 1)\n\
+             let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 2)))\n\
+             print(f_ord(Pair(x: get_item(b), y: b), p_opt))\n\
+         }}\n"
+    );
+    let not_conform_rows: &[DiagRow<'_>] = &[
+        (
+            "ord_bound_with_optional_closed_sibling_reports_closed_arg",
+            &ord_src,
+            (12, 41, "p_opt"),
+            &[(8, 13)],
+        ),
+        (
+            "non_conforming_closed_optional_sibling_reports_closed_arg",
+            "interface Tag {}\nstruct Box<A> { v: A }\nextend Box<u8>: Tag {}\nfn f_tag<T: Tag>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\n    let p: Box<u8>? = Some(Box(v: 2))\n    let b = Box(v: 1)\n    print(f_tag(b, p))\n    let v: i64 = b.v\n    print(v)\n}\n",
+            (8, 20, "p"),
+            &[(4, 13)],
+        ),
+        (
+            "open_int_literal_meeting_optional_f64_box_reports_closed_arg",
+            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\n    let p: Box<f64>? = Some(Box(v: 1.0))\n    print(f_eq(Box(v: 1), p))\n}\n",
+            (5, 27, "p"),
+            &[(2, 12)],
+        ),
+        (
+            "reverse_wrap_open_int_literal_meeting_plain_f64_box_reports_closed_arg",
+            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\n    let p: Box<f64> = Box(v: 1.0)\n    print(f_eq(Some(Box(v: 1)), p))\n}\n",
+            (5, 33, "p"),
+            &[(2, 12)],
+        ),
+    ];
+    for &(row, src, pos, secondary) in not_conform_rows {
+        diagnostic_row(row, src, Code::NotConform, pos, secondary);
+    }
+
+    let inv_src = format!(
+        "{BROKEN_MEMBER_ASSOC_DECLS}\
+         fn f_eq_box<T: Eq>(_x: Box<T>, _y: Box<T>) -> i64 {{ 1 }}\n\
+         fn main() {{\n\
+             let b = Box(v: 1)\n\
+             let q: Box<Pair<string, Box<u8>>?> = Box(v: Some(Pair(x: \"hi\", y: Box(v: 2))))\n\
+             let w = Box(v: Pair(x: get_item(b), y: b))\n\
+             print(f_eq_box(w, q))\n\
+         }}\n"
+    );
+    let mix_src = format!(
+        "{BROKEN_MEMBER_ASSOC_DECLS}\
+         fn f_mix<T: Eq>(_x: T, _y: T?) -> i64 {{ 1 }}\n\
+         fn main() {{\n\
+             let b = Box(v: 1)\n\
+             let p_plain: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2))\n\
+             print(f_mix(Some(Pair(x: get_item(b), y: b)), p_plain))\n\
+         }}\n"
+    );
+    let three_src = format!(
+        "{BROKEN_MEMBER_ASSOC_DECLS}\
+         fn f_eq3<T: Eq>(_x: T, _y: T, _z: T) -> i64 {{ 1 }}\n\
+         fn main() {{\n\
+             let b = Box(v: 1)\n\
+             let p_opt: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 2)))\n\
+             print(f_eq3(Pair(x: get_item(b), y: b), p_opt, 1))\n\
+         }}\n"
+    );
+    let mismatch_rows: &[DiagRow<'_>] = &[
+        (
+            "invariant_container_local_reports_mismatch",
+            &inv_src,
+            (13, 7, "f_eq_box"),
+            &[(13, 16), (13, 19)],
+        ),
+        (
+            "mixed_optional_param_two_wrap_conflict_reports_mismatch",
+            &mix_src,
+            (12, 7, "f_mix"),
+            &[(12, 18), (12, 47)],
+        ),
+        (
+            "three_arg_open_optional_and_int_reports_mismatch",
+            &three_src,
+            (12, 7, "f_eq3"),
+            &[(12, 13), (12, 41), (12, 48)],
+        ),
+    ];
+    for &(row, src, pos, secondary) in mismatch_rows {
+        diagnostic_row(row, src, Code::Mismatch, pos, secondary);
+    }
+}
+
+#[test]
+fn broken_member_controls_should_keep_two_wrap_gap_and_none_siblings_unchanged() {
+    let with_decls = |body: &str| format!("{BROKEN_MEMBER_ASSOC_DECLS}{body}");
+    let two_wrap_plain_src = with_decls(
+        "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\nlet b = Box(v: 1)\nlet p2: Pair<string, Box<u8>>?? = Some(Some(Pair(x: \"hi\", y: Box(v: 2))))\nprint(f_eq(Pair(x: get_item(b), y: b), p2))\n}\n",
+    );
+    let two_wrap_opt2_src = with_decls(
+        "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\nlet b = Box(v: 1)\nlet p_plain: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2))\nprint(f_eq(Some(Some(Pair(x: get_item(b), y: b))), p_plain))\n}\n",
+    );
+    let non_unifying_src = with_decls(
+        "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\nlet b = Box(v: 1)\nlet p_noeq_opt: Pair<NoEq, Box<u8>>? = Some(Pair(x: NoEq(), y: Box(v: 2)))\nprint(f_eq(Pair(x: get_item(b), y: b), p_noeq_opt))\n}\n",
+    );
+    let none_plain_src = with_decls(
+        "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\nlet b = Box(v: 1)\nprint(f_eq(Pair(x: get_item(b), y: b), None))\n}\n",
+    );
+    let none_opt_src = with_decls(
+        "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\nlet b = Box(v: 1)\nprint(f_eq(Some(Pair(x: get_item(b), y: b)), None))\n}\n",
+    );
+    let rollback_src = with_decls(
+        "fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\nlet b = Box(v: 1)\nlet p_bad: Pair<Box<u8>, bool>? = Some(Pair(x: Box(v: 2), y: true))\nprint(f_eq(Pair(x: b, y: get_item(b)), p_bad))\n}\n",
+    );
+    let rows: &[DiagRow<'_>] = &[
+        (
+            "two_wrap_gap_plain_open_vs_double_optional_closed, unchanged",
+            &two_wrap_plain_src,
+            (12, 12, "Pair(x: get_item(b), y: b)"),
+            &[(8, 12)],
+        ),
+        (
+            "two_wrap_gap_double_optional_open_vs_plain_closed, unchanged",
+            &two_wrap_opt2_src,
+            (12, 12, "Some(Some(Pair(x: get_item(b), y: b)))"),
+            &[(8, 12)],
+        ),
+        (
+            "non_unifying_closed_optional_sibling, unchanged",
+            &non_unifying_src,
+            (12, 12, "Pair(x: get_item(b), y: b)"),
+            &[(8, 12)],
+        ),
+        (
+            "plain_open_with_none_sibling_only, unchanged",
+            &none_plain_src,
+            (11, 12, "Pair(x: get_item(b), y: b)"),
+            &[(8, 12)],
+        ),
+        (
+            "optional_open_with_none_sibling_only, unchanged",
+            &none_opt_src,
+            (11, 12, "Some(Pair(x: get_item(b), y: b))"),
+            &[(8, 12)],
+        ),
+        (
+            "reversed_non_conforming_closed_optional_sibling, unchanged",
+            "interface Tag {}\nstruct Box<A> { v: A }\nextend Box<u8>: Tag {}\nfn f_tag<T: Tag>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\n    let p: Box<u8>? = Some(Box(v: 2))\n    print(f_tag(p, Box(v: 1)))\n}\n",
+            (7, 17, "p"),
+            &[(4, 13)],
+        ),
+        (
+            "integer_local_rejects_optional_f64_box, unchanged",
+            "class Box<T> { v: T }\nfn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\nfn main() {\n    let y = 1\n    let p: Box<f64>? = Some(Box(v: 1.0))\n    print(f_eq(Box(v: y), p))\n}\n",
+            (6, 16, "Box(v: y)"),
+            &[(2, 12)],
+        ),
+        (
+            "partial_unification_failure_rolls_back_open_var, unchanged",
+            &rollback_src,
+            (12, 12, "Pair(x: b, y: get_item(b))"),
+            &[(8, 12)],
+        ),
+    ];
+    for &(row, src, pos, secondary) in rows {
+        diagnostic_row(row, src, Code::NotConform, pos, secondary);
+    }
+    clean_row(
+        "rigid_caller_assoc_type_with_optional_sibling, unchanged",
+        "interface EqSource { type Item: Eq; fn get(self) -> Self.Item }\n\
+         struct Box<A> { v: A }\n\
+         struct Pair<X, Y> { x: X; y: Y }\n\
+         extend Box<u8>: EqSource { type Item = string; fn get(self) -> string { \"ok\" } }\n\
+         fn f_eq<T: Eq>(_x: T, _y: T) -> i64 { 1 }\n\
+         fn go<S: EqSource & Eq>(s: S, p: Pair<S.Item, S>?) {\n\
+             print(f_eq(Pair(x: s.get(), y: s), p))\n\
+         }\n\
+         fn main() {\n\
+             let b: Box<u8> = Box(v: 1)\n\
+             let p: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 2)))\n\
+             go(b, p)\n\
+         }\n",
+    );
+}
+
+#[test]
+fn broken_member_should_cache_repeated_one_wrap_optional_open_unifications() {
+    // 4 vs 32 gives an 8x spread when seen_open is disabled while keeping test time under 50 ms.
+    let measure = |row: &str, open_let: &str, closed_let: &str, n: usize| {
+        let params: Vec<String> = (0..=n).map(|i| format!("_p{i}: T")).collect();
+        let mut args: Vec<&str> = vec!["x"; n];
+        args.push("p");
+        let src = format!(
+            "{BROKEN_MEMBER_ASSOC_DECLS}\
+             fn f<T: Eq>({}) -> i64 {{ 1 }}\n\
+             fn main() {{\n\
+                 let b = Box(v: 1)\n\
+                 {open_let}\n\
+                 {closed_let}\n\
+                 print(f({}))\n\
+             }}\n",
+            params.join(", "),
+            args.join(", "),
+        );
+        infer::BROKEN_MEMBER_STEPS.set(0);
+        clean_row(row, &src);
+        infer::BROKEN_MEMBER_STEPS.get()
+    };
+
+    for (row, open_let, closed_let) in [
+        (
+            "plain_open_vs_optional_closed",
+            "let x = Pair(x: get_item(b), y: b)",
+            "let p: Pair<string, Box<u8>>? = Some(Pair(x: \"hi\", y: Box(v: 2)))",
+        ),
+        (
+            "optional_open_vs_plain_closed",
+            "let x = Some(Pair(x: get_item(b), y: b))",
+            "let p: Pair<string, Box<u8>> = Pair(x: \"hi\", y: Box(v: 2))",
+        ),
+    ] {
+        let open_4 = measure(row, open_let, closed_let, 4);
+        let open_32 = measure(row, open_let, closed_let, 32);
+        assert!(
+            open_4 > 0,
+            "row `{row}`: BROKEN_MEMBER_STEPS should count one-wrap open unifications"
+        );
+        assert_eq!(
+            open_4, open_32,
+            "row `{row}`: repeated one-wrap open parts should hit seen_open cache in constant steps"
+        );
     }
 }
 
