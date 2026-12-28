@@ -1,0 +1,458 @@
+//! Unit tests for `mir::drops` on synthetic MIR functions.
+
+use super::*;
+use crate::mir::drops::{DROPS_STEPS, place};
+
+fn release_locals(block: &Block) -> Vec<LocalId> {
+    block
+        .stmts
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Statement::Release(local) => Some(*local),
+            Statement::Assign { .. }
+            | Statement::Take { .. }
+            | Statement::MoveOut { .. }
+            | Statement::Store { .. }
+            | Statement::Push { .. }
+            | Statement::ScopeRelease(_)
+            | Statement::MakeUnique { .. }
+            | Statement::Check(_)
+            | Statement::End(_)
+            | Statement::TakeApart { .. }
+            | Statement::Pop { .. }
+            | Statement::Free(_) => None,
+        })
+        .collect()
+}
+
+fn free_locals(block: &Block) -> Vec<LocalId> {
+    block
+        .stmts
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Statement::Free(local) => Some(*local),
+            Statement::Assign { .. }
+            | Statement::Take { .. }
+            | Statement::MoveOut { .. }
+            | Statement::Store { .. }
+            | Statement::Push { .. }
+            | Statement::ScopeRelease(_)
+            | Statement::MakeUnique { .. }
+            | Statement::Check(_)
+            | Statement::End(_)
+            | Statement::TakeApart { .. }
+            | Statement::Pop { .. }
+            | Statement::Release(_) => None,
+        })
+        .collect()
+}
+
+fn consume(local: LocalId) -> Statement {
+    Statement::Assign {
+        dest: None,
+        value: Rvalue::Use(Operand::Move(local)),
+    }
+}
+
+fn len_read(dest: LocalId, local: LocalId) -> Statement {
+    assign(dest, Rvalue::Len(read(local)))
+}
+
+fn borrow(dest: LocalId, local: LocalId) -> Statement {
+    assign(dest, Rvalue::Borrow(whole(local)))
+}
+
+fn panic_term(msg: LocalId) -> Terminator {
+    Terminator::Panic {
+        message: Operand::Move(msg),
+        span: Span::new(0, 0),
+    }
+}
+
+fn count_drops_steps(function: &mut Function) -> usize {
+    DROPS_STEPS.set(0);
+    place(function);
+    DROPS_STEPS.get()
+}
+
+#[test]
+fn place_should_drop_unused_owned_def_and_dead_param() {
+    // GIVEN an owned counted parameter `dead_param` that is never read,
+    // an unused counted local `dead_local`, and an unused reuse token `dead_tok`.
+    let mut b = Builder::new("f");
+    let dead_param = b.param("dead_param", Type::STRING);
+    let dead_local = b.local("dead_local", Type::array(Type::I64));
+    let dead_tok = b.token("dead_tok", Type::STRING);
+    let after = b.local("after", Type::I64);
+    b.block(
+        vec![
+            fresh(dead_local),
+            fresh(dead_tok),
+            assign(after, Rvalue::Use(Operand::Const(Const::Int(1, Type::I64)))),
+        ],
+        ret(),
+    );
+    let mut function = b.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut function);
+
+    // THEN `dead_param` drops at entry of `bb0`, and `dead_local` and `dead_tok`
+    // drop immediately after their definitions, before `after`.
+    let stmts = &function.blocks[0].stmts;
+    assert!(matches!(stmts[0], Statement::Release(l) if l == dead_param));
+    assert!(matches!(stmts[2], Statement::Release(l) if l == dead_local));
+    assert!(matches!(stmts[4], Statement::Free(l) if l == dead_tok));
+    assert!(matches!(
+        stmts[5],
+        Statement::Assign {
+            dest: Some(d),
+            ..
+        } if d == after
+    ));
+}
+
+#[test]
+fn place_should_drop_on_asymmetric_branch_and_split_critical_edge() {
+    // GIVEN a copyable local `first` consumed on `then` and dead on `else`.
+    // AND a copyable local `second` live in `bb3` and dead on critical edge `bb2 -> bb4`.
+    let mut builder = Builder::new("f");
+    let cond = builder.param("cond", Type::BOOL);
+    let first = builder.local("x", Type::STRING);
+    let second = builder.local("y", Type::STRING);
+    builder.block(vec![fresh(first)], branch(cond, 1, 2));
+    builder.block(vec![consume(first)], goto(4));
+    builder.block(vec![fresh(second)], branch(cond, 3, 4));
+    builder.block(vec![consume(second)], goto(4));
+    builder.block(Vec::new(), ret());
+    let mut function = builder.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut function);
+
+    // THEN `first` drops at the start of single-predecessor `bb2`.
+    // AND `second` drops on a split block targeting `bb4` only from `bb2`'s false edge.
+    assert_eq!(release_locals(&function.blocks[2]), vec![first]);
+    assert_eq!(release_locals(&function.blocks[1]), []);
+    assert_eq!(release_locals(&function.blocks[3]), []);
+    assert_eq!(release_locals(&function.blocks[4]), []);
+    let Terminator::Branch {
+        then: bb2_then,
+        else_: bb2_else,
+        ..
+    } = function.blocks[2].term
+    else {
+        panic!("bb2 should remain a branch terminator");
+    };
+    assert_eq!(bb2_then, BlockId(3));
+    assert_eq!(bb2_else, BlockId(5));
+    assert_eq!(release_locals(&function.blocks[5]), vec![second]);
+    assert!(matches!(
+        function.blocks[5].term,
+        Terminator::Goto(BlockId(4))
+    ));
+
+    // GIVEN a back-edge targeting `bb0` where `loop_val` dies on the edge.
+    let mut loop_builder = Builder::new("loop_entry");
+    let loop_cond = loop_builder.param("c", Type::BOOL);
+    let loop_val = loop_builder.local("z", Type::STRING);
+    loop_builder.block(vec![fresh(loop_val)], branch(loop_cond, 0, 1));
+    loop_builder.block(vec![consume(loop_val)], ret());
+    let mut loop_fn = loop_builder.finish();
+
+    // WHEN `drops::place` runs on the function with a back-edge to `bb0`.
+    place(&mut loop_fn);
+
+    // THEN `bb0` is not prepended with `Release(loop_val)`; a split block holds it instead.
+    assert_eq!(release_locals(&loop_fn.blocks[0]), []);
+    let Terminator::Branch {
+        then: back_edge, ..
+    } = loop_fn.blocks[0].term
+    else {
+        panic!("bb0 should remain a branch terminator");
+    };
+    assert_eq!(back_edge, BlockId(2));
+    assert_eq!(release_locals(&loop_fn.blocks[2]), vec![loop_val]);
+    assert!(matches!(
+        loop_fn.blocks[2].term,
+        Terminator::Goto(BlockId(0))
+    ));
+}
+
+#[test]
+fn place_should_drop_after_last_non_consuming_read_and_move_out() {
+    // GIVEN a copyable local `a` whose last use is a non-consuming `Len`.
+    // AND a copyable local `m` defined by `MoveOut` and used only on one branch.
+    let mut builder = Builder::new("f");
+    let cond = builder.param("cond", Type::BOOL);
+    let src = builder.param("src", Type::STRING);
+    let arr = builder.local("a", Type::array(Type::I64));
+    let len = builder.local("n", Type::I64);
+    let moved = builder.local("m", Type::STRING);
+    builder.block(
+        vec![
+            fresh(arr),
+            len_read(len, arr),
+            Statement::MoveOut {
+                dest: moved,
+                place: Place {
+                    local: src,
+                    projections: vec![Projection::Payload {
+                        variant: 0,
+                        field: 0,
+                    }],
+                    borrow: false,
+                    guard: false,
+                },
+            },
+        ],
+        branch(cond, 1, 2),
+    );
+    builder.block(vec![consume(moved)], ret());
+    builder.block(Vec::new(), ret());
+    let mut function = builder.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut function);
+
+    // THEN `arr` drops right after `len_read`, and `moved` drops on the dead `else` branch `bb2`.
+    let stmts = &function.blocks[0].stmts;
+    assert!(matches!(stmts[2], Statement::Release(local) if local == arr));
+    assert_eq!(release_locals(&function.blocks[2]), vec![moved]);
+    assert_eq!(release_locals(&function.blocks[1]), []);
+}
+
+#[test]
+fn place_should_skip_borrowed_region_and_open_borrow_guards() {
+    // GIVEN a local `x` borrowed by `b` in `bb0`, copied in `bb2`, and ended in `bb1`.
+    // AND a local `s` with an open borrow entering an endless loop in `bb4`.
+    let mut b = Builder::new("f");
+    let cond = b.param("cond", Type::BOOL);
+    let x = b.local("x", Type::STRING);
+    let bind = b.local("bind", Type::STRING);
+    let s = b.local("s", Type::STRING);
+    let s_bind = b.local("s_bind", Type::STRING);
+    let n = b.local("n", Type::I64);
+    b.owner(bind, x);
+    b.owner(s_bind, s);
+    b.block(
+        vec![
+            fresh(x),
+            borrow(bind, x),
+            len_read(n, bind),
+            fresh(s),
+            borrow(s_bind, s),
+        ],
+        branch(cond, 1, 2),
+    );
+    b.block(vec![Statement::End(bind), Statement::End(s_bind)], ret());
+    b.block(
+        vec![assign(bind, Rvalue::Copy(whole(bind))), len_read(n, bind)],
+        branch(cond, 3, 4),
+    );
+    b.block(vec![Statement::End(s_bind)], ret());
+    b.block(Vec::new(), goto(4));
+    let mut function = b.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut function);
+
+    // THEN `bind` skips dropping during its borrowed read in `bb0` and drops in `bb2`.
+    // AND `x` stays alive while `bind` is open.
+    // AND `s` skips dropping on entry to endless loop `bb4` while `s_bind` stays open.
+    assert_eq!(release_locals(&function.blocks[0]), []);
+    assert_eq!(release_locals(&function.blocks[1]), vec![x, s]);
+    assert!(release_locals(&function.blocks[2]).contains(&bind));
+    assert!(!release_locals(&function.blocks[2]).contains(&s));
+    assert!(!release_locals(&function.blocks[2]).contains(&x));
+    assert_eq!(release_locals(&function.blocks[3]), vec![s]);
+    assert_eq!(release_locals(&function.blocks[4]), []);
+}
+
+#[test]
+fn place_should_skip_if_present_none_edge_and_scope_release_locals() {
+    // GIVEN an optional local `opt` tested by `IfPresent` with `some == none`,
+    // a `ScopeRelease`-guarded local `guarded`, and a move-only non-token local `only`.
+    let mut b = Builder::new("f");
+    let opt = b.local("opt", Type::optional(Type::STRING));
+    let guarded = b.local("guarded", Type::STRING);
+    let only = b.local("only", Type::STRING);
+    let tok = b.token("tok", Type::STRING);
+    b.block(
+        vec![fresh(opt), fresh(guarded), fresh(only), fresh(tok)],
+        Terminator::IfPresent {
+            optional: opt,
+            some: BlockId(1),
+            none: BlockId(1),
+        },
+    );
+    b.block(vec![Statement::ScopeRelease(guarded)], ret());
+    let mut function = b.finish();
+    function.locals[only.0].move_only = true;
+    function.locals[tok.0].move_only = true;
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut function);
+
+    // THEN `opt` drops only on a split `some` edge, never on `none`.
+    // AND `guarded` and `only` get no `Release`. Move-only token `tok` gets `Free`.
+    assert_eq!(free_locals(&function.blocks[0]), vec![tok]);
+    assert_eq!(release_locals(&function.blocks[0]), []);
+    assert_eq!(release_locals(&function.blocks[1]), []);
+    let Terminator::IfPresent { some, none, .. } = function.blocks[0].term else {
+        panic!("bb0 should remain an IfPresent terminator");
+    };
+    assert_eq!(none, BlockId(1));
+    assert_eq!(some, BlockId(2));
+    assert_eq!(release_locals(&function.blocks[2]), vec![opt]);
+    assert!(matches!(
+        function.blocks[2].term,
+        Terminator::Goto(BlockId(1))
+    ));
+}
+
+fn build_owned_exits(n: usize) -> Function {
+    let mut b = Builder::new("owned_exits");
+    let cond = b.param("cond", Type::BOOL);
+    let len = b.local("len", Type::I64);
+    let locals: Vec<LocalId> = (0..n)
+        .map(|i| b.local(&format!("x{i}"), Type::array(Type::I64)))
+        .collect();
+    for (i, &local) in locals.iter().enumerate() {
+        let check = i * 2;
+        let ret_block = check + 1;
+        let next = if i + 1 < n { (i + 1) * 2 } else { 2 * n };
+        b.block(
+            vec![fresh(local), len_read(len, local)],
+            branch(cond, ret_block, next),
+        );
+        b.block(vec![], Terminator::Return(Some(read(len))));
+    }
+    b.block(vec![], ret());
+    b.finish()
+}
+
+fn build_panics_shape(n: usize) -> Function {
+    let mut b = Builder::new("panics");
+    let cond = b.param("cond", Type::BOOL);
+    let msg = b.local("msg", Type::STRING);
+    let locals: Vec<LocalId> = (0..n)
+        .map(|i| b.local(&format!("p{i}"), Type::STRING))
+        .collect();
+    for (i, &local) in locals.iter().enumerate() {
+        let check = i * 3;
+        let panic_block = check + 1;
+        let use_block = check + 2;
+        let next = if i + 1 < n { (i + 1) * 3 } else { 3 * n };
+        b.block(vec![fresh(local)], branch(cond, panic_block, use_block));
+        b.block(vec![fresh(msg)], panic_term(msg));
+        b.block(vec![consume(local)], goto(next));
+    }
+    b.block(vec![], ret());
+    b.finish()
+}
+
+fn build_matches_shape(n: usize) -> Function {
+    let mut b = Builder::new("matches");
+    let cond = b.param("cond", Type::BOOL);
+    let out = b.local("out", Type::I64);
+    let scruts: Vec<LocalId> = (0..n)
+        .map(|i| b.local(&format!("s{i}"), Type::STRING))
+        .collect();
+    let binds: Vec<LocalId> = (0..n)
+        .map(|i| b.local(&format!("b{i}"), Type::STRING))
+        .collect();
+    for i in 0..n {
+        b.owner(binds[i], scruts[i]);
+    }
+    for i in 0..n {
+        let head = i * 3;
+        let fail = head + 1;
+        let pass = head + 2;
+        let next = if i + 1 < n { (i + 1) * 3 } else { 3 * n };
+        b.block(
+            vec![
+                fresh(scruts[i]),
+                borrow(binds[i], scruts[i]),
+                len_read(out, binds[i]),
+            ],
+            branch(cond, pass, fail),
+        );
+        b.block(vec![Statement::End(binds[i])], goto(next));
+        b.block(
+            vec![
+                assign(binds[i], Rvalue::Copy(whole(binds[i]))),
+                len_read(out, binds[i]),
+            ],
+            goto(next),
+        );
+    }
+    b.block(vec![], ret());
+    b.finish()
+}
+
+fn build_wide_branch_shape(arm_count: usize) -> (Function, Vec<LocalId>) {
+    let mut builder = Builder::new("wide_branch");
+    let tag = builder.param("tag", Type::I64);
+    // Fixed number of locals created in non-sorted order to stress descending edge ordering.
+    let first = builder.local("a", Type::STRING);
+    let second = builder.local("c", Type::STRING);
+    let third = builder.local("d", Type::STRING);
+    let arms: Vec<(Const, BlockId)> = (0..arm_count)
+        .map(|i| {
+            let i64_val = i64::try_from(i).expect("arm index should fit in i64");
+            (Const::Int(i64_val, Type::I64), BlockId(i + 1))
+        })
+        .collect();
+    builder.block(
+        vec![fresh(first), fresh(second), fresh(third)],
+        Terminator::SwitchValue {
+            operand: read(tag),
+            arms,
+            otherwise: Some(BlockId(arm_count + 1)),
+        },
+    );
+    for _ in 0..arm_count {
+        builder.block(vec![], ret());
+    }
+    builder.block(vec![consume(first), consume(second), consume(third)], ret());
+    (builder.finish(), vec![third, second, first])
+}
+
+#[test]
+fn place_should_run_linearly_on_owned_exits_panics_matches_and_wide_branches() {
+    // GIVEN four synthetic MIR shapes at power-of-two sizes:
+    // owned exits, sequential panics, exhaustive matches with open borrows, and wide branches.
+    // WHEN `drops::place` runs on each shape.
+    // THEN `DROPS_STEPS` passes `assert_near_linear_at` on every shape.
+    // AND panic blocks get no edge drops. Wide-branch edges drop in descending `LocalId` order.
+    assert_near_linear_for_at("owned_exits: ", 16, |n| {
+        let mut f = build_owned_exits(n);
+        count_drops_steps(&mut f)
+    });
+    assert_near_linear_for_at("panics: ", 16, |n| {
+        let mut f = build_panics_shape(n);
+        let steps = count_drops_steps(&mut f);
+        for i in 0..n {
+            let panic_block = &f.blocks[i * 3 + 1];
+            assert!(
+                release_locals(panic_block).is_empty(),
+                "panic block bb{} should receive no edge drop",
+                i * 3 + 1
+            );
+        }
+        steps
+    });
+    assert_near_linear_for_at("matches: ", 16, |n| {
+        let mut f = build_matches_shape(n);
+        count_drops_steps(&mut f)
+    });
+    assert_near_linear_for_at("wide_branch: ", 16, |n| {
+        let (mut f, expected_order) = build_wide_branch_shape(n);
+        let steps = count_drops_steps(&mut f);
+        for block in &f.blocks[1..=n] {
+            assert_eq!(release_locals(block), expected_order);
+        }
+        steps
+    });
+}

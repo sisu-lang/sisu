@@ -67,6 +67,7 @@ use crate::tir::{self, BinaryOp, CompareOp, EnumId, Format, FuncId, MathOp, Stre
 pub(crate) use crate::tir::{LocalId, Type, UnaryOp};
 
 mod certify;
+mod drops;
 mod elaborate;
 mod hoist;
 mod liveness;
@@ -799,6 +800,7 @@ fn finish(functions: &mut [Function], program: &tir::Program) {
         reuse::reuse(function, program);
         ownership::place(function);
         hoist::hoist(function);
+        drops::place(function);
         elaborate::elaborate(function);
     }
     params::quiet(functions);

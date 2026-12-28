@@ -1,6 +1,7 @@
 use super::*;
 
 mod certify;
+mod drops;
 mod elaborate;
 pub(crate) mod hoist;
 mod lower;
