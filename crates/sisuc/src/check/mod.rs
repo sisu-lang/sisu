@@ -69,6 +69,8 @@ use alias::{AliasInfo, Aliases, FieldType, UseCheck};
 use assoc::{Choice, Choices, Named};
 use attribute::{Deprecation, Facts, Target};
 use constant::{ConstInfo, ConstantSite};
+#[cfg(any(test, feature = "fuzz"))]
+pub(crate) use constant::{bit_not_int, fold_int_binary};
 use enums::{EnumInfo, HoldsTable, reserved_name};
 use expectation::{Expectation, Origin};
 use extend::Extension;

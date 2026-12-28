@@ -1336,7 +1336,7 @@ impl Gen<'_> {
             }
             _ => {
                 // Reading an indexed place can panic, so the RHS runs after an effect.
-                if text.contains('[') {
+                if path.element {
                     self.ctx.effect = true;
                 }
                 self.w.text(&text);
@@ -1406,7 +1406,7 @@ impl Gen<'_> {
         }
     }
 
-    /// ` op= e` of a number of type `ty`. A `*=` in a loop soon overflows, so it comes 1 in 8.
+    /// ` op= e` of a number of type `ty`. `*=` comes 1 in 10 for integers and 1 in 8 for `f64`.
     fn compound_by(&mut self, ty: &Ty) {
         if let Ty::Int(int) = *ty {
             match self.pick(10) {

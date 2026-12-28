@@ -10977,6 +10977,13 @@ impl<'f> Lets<'f> {
         } = &e.kind
         {
             self.value(operand)?.checked_neg()
+        } else if let tir::ExprKind::Unary {
+            op: tir::UnaryOp::BitNot,
+            operand,
+        } = &e.kind
+        {
+            let int = e.ty.int_type()?;
+            Some(check::bit_not_int(self.value(operand)?, int))
         } else if let tir::ExprKind::Binary { op, lhs, rhs } = &e.kind {
             let (l, r) = (self.value(lhs)?, self.value(rhs)?);
             if let Some(int) = e.ty.int_type()
@@ -10993,9 +11000,7 @@ impl<'f> Lets<'f> {
                 tir::BinaryOp::Mul => l.checked_mul(r),
                 tir::BinaryOp::Div => l.checked_div(r),
                 tir::BinaryOp::Rem => l.checked_rem(r),
-                tir::BinaryOp::And
-                | tir::BinaryOp::Or
-                | tir::BinaryOp::BitAnd
+                tir::BinaryOp::BitAnd
                 | tir::BinaryOp::BitOr
                 | tir::BinaryOp::BitXor
                 | tir::BinaryOp::Shl
@@ -11003,7 +11008,10 @@ impl<'f> Lets<'f> {
                 | tir::BinaryOp::Shr
                 | tir::BinaryOp::ShrUnchecked
                 | tir::BinaryOp::ShrZero
-                | tir::BinaryOp::ShrZeroUnchecked => None,
+                | tir::BinaryOp::ShrZeroUnchecked => {
+                    check::fold_int_binary(*op, l, r, e.ty.int_type()?)
+                }
+                tir::BinaryOp::And | tir::BinaryOp::Or => None,
             }
         } else if let tir::ExprKind::Block(block) = &e.kind
             && block.stmts.is_empty()
@@ -11044,6 +11052,55 @@ fn lets_value_should_reject_each_overflowing_step() {
         lets.value(&bin(tir::BinaryOp::Rem, i64_min + 1, -1)),
         Some(0)
     );
+}
+
+#[test]
+fn lets_value_should_fold_bitwise_not_and_and_inside_negation_and_arithmetic() {
+    // GIVEN an empty Lets tracker and i64 expression helpers
+    let lets = Lets::new(&[], &[]);
+    let span = crate::source::Span::new(0, 1);
+    let lit = |n| tir::Expr::new(tir::ExprKind::Int(n), Type::I64, span);
+    let unary = |op, operand| {
+        tir::Expr::new(
+            tir::ExprKind::Unary {
+                op,
+                operand: Box::new(operand),
+            },
+            Type::I64,
+            span,
+        )
+    };
+    let bin = |op, lhs, rhs| {
+        tir::Expr::new(
+            tir::ExprKind::Binary {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            },
+            Type::I64,
+            span,
+        )
+    };
+
+    // WHEN evaluating `~0` and `1 & 2` inside negation and addition
+    let bit_not_zero = unary(tir::UnaryOp::BitNot, lit(0));
+    let neg_bit_not_zero = unary(tir::UnaryOp::Neg, bit_not_zero.clone());
+    let bit_and = bin(tir::BinaryOp::BitAnd, lit(1), lit(2));
+    let add_bit_and = bin(tir::BinaryOp::Add, bit_and.clone(), lit(3));
+    let shift_left = bin(tir::BinaryOp::ShlUnchecked, lit(1), lit(4));
+    let shift_right = bin(tir::BinaryOp::ShrUnchecked, lit(-16), lit(2));
+    let shr_zero_expr = bin(tir::BinaryOp::ShrZeroUnchecked, lit(-16), lit(60));
+    let shl_out_of_range = bin(tir::BinaryOp::Shl, lit(1), lit(64));
+
+    // THEN each valid bitwise step folds and out-of-range shifts return None
+    assert_eq!(lets.value(&bit_not_zero), Some(-1));
+    assert_eq!(lets.value(&neg_bit_not_zero), Some(1));
+    assert_eq!(lets.value(&bit_and), Some(0));
+    assert_eq!(lets.value(&add_bit_and), Some(3));
+    assert_eq!(lets.value(&shift_left), Some(16));
+    assert_eq!(lets.value(&shift_right), Some(-4));
+    assert_eq!(lets.value(&shr_zero_expr), Some(15));
+    assert_eq!(lets.value(&shl_out_of_range), None);
 }
 
 #[test]

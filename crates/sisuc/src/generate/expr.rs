@@ -9,7 +9,9 @@ use super::scope::{Field, Nodes, RESULT, Scope, Ty, Var};
 use super::stmt::MAX_BLOCKS;
 use super::writer::{Mark, Rewrite, Site, allowed};
 use super::{Gen, LINE, MAX_BOUND, MAX_LOOPS, MAX_NESTING, MAX_SIZE, PART_SIZE};
+use crate::check::{bit_not_int, fold_int_binary};
 use crate::number::{CONVERSIONS, IntType, NumberType};
+use crate::tir::BinaryOp;
 
 /// What a rule wrote.
 #[derive(Clone, Copy)]
@@ -69,83 +71,15 @@ impl Info {
 /// The arithmetic operators, as written.
 pub(crate) const OPS: &[&str] = &[" + ", " - ", " * ", " / ", " % "];
 
-/// The bitwise binary operators, as written.
-const BITWISE_OPS: &[&str] = &[" & ", " | ", " ^ "];
+/// The bitwise binary operators, as written, with their typed IR ops.
+const BITWISE_OPS: &[(&str, BinaryOp)] = &[
+    (" & ", BinaryOp::BitAnd),
+    (" | ", BinaryOp::BitOr),
+    (" ^ ", BinaryOp::BitXor),
+];
 
-/// The shift operators, as written.
-const SHIFT_OPS: &[&str] = &[" << ", " >> "];
-
-/// Bit width of `int` (`8`, `16`, `32`, or `64`).
-fn bit_width(int: IntType) -> i64 {
-    match int {
-        IntType::I8 | IntType::U8 => 8,
-        IntType::I16 | IntType::U16 => 16,
-        IntType::I32 | IntType::U32 => 32,
-        IntType::I64 | IntType::U64 => 64,
-    }
-}
-
-/// Keeps the low bits of `value` for `int`, sign-extending when `int` is signed.
-fn wrap_int_width(value: i128, int: IntType) -> i128 {
-    let bits = bit_width(int);
-    let mask = (1_u128 << bits) - 1;
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "two's-complement bits are masked to the target width"
-    )]
-    let low = (value as u128) & mask;
-    if int.is_signed() {
-        let sign = 1_u128 << (bits - 1);
-        #[expect(
-            clippy::cast_possible_wrap,
-            reason = "sign-extending into i128 fits the target signed width"
-        )]
-        if low & sign != 0 {
-            (low | !mask) as i128
-        } else {
-            low as i128
-        }
-    } else {
-        #[expect(
-            clippy::cast_possible_wrap,
-            reason = "target unsigned width is at most 64 bits, fitting in i128"
-        )]
-        {
-            low as i128
-        }
-    }
-}
-
-/// Bitwise binary value on `int`, returning `None` when a shift amount is out of range.
-fn bitwise_value(int: IntType, op: &str, l: i128, r: i128) -> Option<i128> {
-    let width = i128::from(int.bytes() * 8);
-    match op {
-        " & " => Some(wrap_int_width(l & r, int)),
-        " | " => Some(wrap_int_width(l | r, int)),
-        " ^ " => Some(wrap_int_width(l ^ r, int)),
-        " << " => (0..width).contains(&r).then(|| {
-            #[expect(
-                clippy::cast_sign_loss,
-                reason = "left shift operates on two's-complement bits masked to target width"
-            )]
-            #[expect(
-                clippy::cast_possible_wrap,
-                reason = "low bits are wrapped to target width of at most 64 bits"
-            )]
-            let shifted = ((l as u128) << r) as i128;
-            wrap_int_width(shifted, int)
-        }),
-        " >> " => (0..width)
-            .contains(&r)
-            .then(|| wrap_int_width(wrap_int_width(l, int) >> r, int)),
-        _ => None,
-    }
-}
-
-/// Bitwise NOT value on `int`.
-fn bit_not_value(int: IntType, value: i128) -> i128 {
-    wrap_int_width(!value, int)
-}
+/// The shift operators, as written, with their typed IR ops.
+const SHIFT_OPS: &[(&str, BinaryOp)] = &[(" << ", BinaryOp::Shl), (" >> ", BinaryOp::Shr)];
 
 /// `l OPS[op] r` on an integer `ty`, as the run time has it: the value, or the message it panics
 /// with.
@@ -669,7 +603,7 @@ impl Gen<'_> {
                 self.ctx.synth = synth;
                 let operand = self.expr(ty, max);
                 self.w.text("))");
-                let value = operand.value.map(|v| bit_not_value(int, v));
+                let value = operand.value.map(|v| bit_not_int(v, int));
                 Info {
                     value,
                     ..Info::folding(&[operand], 0, true)
@@ -1972,7 +1906,7 @@ impl Gen<'_> {
 
     /// Writes an in-range `i64` shift amount for `int`: constant, masked, or clamped dynamic.
     pub(crate) fn shift_amount(&mut self, int: IntType) -> Info {
-        let mask = bit_width(int) - 1;
+        let mask = i64::try_from(int.bytes() * 8 - 1).expect("bit width should fit in i64");
         match self.pick(3) {
             0 => {
                 let n = self.int(0, mask);
@@ -2020,21 +1954,21 @@ impl Gen<'_> {
         };
         self.w.text("(");
         let lhs = operand(self, true);
-        let op = BITWISE_OPS[self.pick(BITWISE_OPS.len())];
-        self.w.text(op);
+        let (text, op) = BITWISE_OPS[self.pick(BITWISE_OPS.len())];
+        self.w.text(text);
         let rhs = operand(self, false);
         let mut value = lhs
             .value
             .zip(rhs.value)
-            .and_then(|(l, r)| bitwise_value(int, op, l, r));
+            .and_then(|(l, r)| fold_int_binary(op, l, r, int));
         let mut parts = vec![lhs, rhs];
         // A same-operator chain needs no parentheses and exercises the parser's mix check.
         if self.pick(4) == 0 {
-            self.w.text(op);
+            self.w.text(text);
             let third = operand(self, false);
             value = value
                 .zip(third.value)
-                .and_then(|(lv, r)| bitwise_value(int, op, lv, r));
+                .and_then(|(lv, r)| fold_int_binary(op, lv, r, int));
             parts.push(third);
         }
         self.w.text(")");
@@ -2057,14 +1991,14 @@ impl Gen<'_> {
             self.ctx.synth = synth;
             self.expr(ty, 0)
         };
-        let op = SHIFT_OPS[self.pick(SHIFT_OPS.len())];
-        self.w.text(op);
+        let (text, op) = SHIFT_OPS[self.pick(SHIFT_OPS.len())];
+        self.w.text(text);
         let rhs = self.shift_amount(int);
         self.w.text(")");
         let value = lhs
             .value
             .zip(rhs.value)
-            .and_then(|(l, r)| bitwise_value(int, op, l, r));
+            .and_then(|(l, r)| fold_int_binary(op, l, r, int));
         Info {
             value,
             ..Info::folding(&[lhs, rhs], 0, true)

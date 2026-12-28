@@ -1118,6 +1118,7 @@ pub(crate) fn stdout_of(source: &str) -> Vec<u8> {
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use std::collections::BTreeMap;
+    use std::fmt::Write as _;
     use std::ops::Range;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::ExitStatusExt;
@@ -3780,7 +3781,51 @@ mod tests {
 
     const BITWISE_CONST_OPS: &[&str] = &[" & ", " | ", " ^ ", " << ", " >> ", "~"];
 
-    fn bitwise_const_ops(g: &Generated) -> Vec<&'static str> {
+    /// Whether `rhs` names no user constant, function, or local.
+    fn is_self_contained_const(rhs: &str) -> bool {
+        let mut chars = rhs.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '0' && matches!(chars.peek(), Some('x' | 'X' | 'b' | 'B' | 'o' | 'O')) {
+                chars.next();
+                while chars
+                    .peek()
+                    .is_some_and(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                {
+                    chars.next();
+                }
+                continue;
+            }
+            if c.is_ascii_alphabetic() || c == '_' {
+                let mut ident = String::from(c);
+                while chars
+                    .peek()
+                    .is_some_and(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                {
+                    ident.push(chars.next().expect("peeked character should exist"));
+                }
+                if !matches!(
+                    ident.as_str(),
+                    "i8" | "i16"
+                        | "i32"
+                        | "i64"
+                        | "u8"
+                        | "u16"
+                        | "u32"
+                        | "u64"
+                        | "min"
+                        | "max"
+                        | "wrapping"
+                        | "true"
+                        | "false"
+                ) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn extract_bitwise_consts(g: &Generated) -> Vec<(String, String, Vec<&'static str>)> {
         let mut found = Vec::new();
         for line in g.rewritten.lines() {
             let Some(rest) = line.strip_prefix("const C") else {
@@ -3789,76 +3834,104 @@ mod tests {
             let Some((head, rhs)) = rest.split_once(" = ") else {
                 continue;
             };
-            let int_const = head.split_once(": ").is_some_and(|(id, ty)| {
-                !id.is_empty()
-                    && id.bytes().all(|b| b.is_ascii_digit())
-                    && matches!(
-                        ty,
-                        "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
-                    )
-            });
-            if !int_const || g.program.contains(line) {
+            let Some((id, ty)) = head.split_once(": ") else {
+                continue;
+            };
+            let int_const = !id.is_empty()
+                && id.bytes().all(|b| b.is_ascii_digit())
+                && matches!(
+                    ty,
+                    "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
+                );
+            if !int_const || g.program.contains(line) || !is_self_contained_const(rhs) {
                 continue;
             }
-            for &op in BITWISE_CONST_OPS {
-                if rhs.contains(op) && !found.contains(&op) {
-                    found.push(op);
-                }
+            let ops: Vec<&'static str> = BITWISE_CONST_OPS
+                .iter()
+                .copied()
+                .filter(|op| rhs.contains(op))
+                .collect();
+            if !ops.is_empty() {
+                found.push((ty.to_string(), rhs.to_string(), ops));
             }
         }
         found
     }
 
-    /// Runs O0 builds of both `program` and `rewritten` and returns them.
-    fn o0_pair(g: &Generated) -> (Run, Run) {
-        let scratch = Scratch::new();
-        let stdin_path = scratch.0.join("stdin.txt");
-        fs::write(&stdin_path, &g.stdin).expect("the test should write the stdin");
-        let runtime = test_runtime(Allocator::Mimalloc);
-        let backend = backend_with_linker(&BUILDS[0].1, super::preferred_linker());
+    fn build_and_run_pair(program: &str, rewritten: &str) -> (Run, Run) {
         let run_one = |name: &str, source: &str| {
-            let program = checked(name, source).expect("the test's program should check clean");
-            let exe = scratch.0.join(name);
-            build(name, source, &program, &backend, &runtime, &exe);
-            run(&exe, &stdin_path, &scratch.0, LIMIT)
+            crate::on_compiler_stack(|| {
+                let scratch = Scratch::new();
+                let program = checked(name, source).expect("the program should check clean");
+                let stdin_path = scratch.0.join("stdin.txt");
+                fs::write(&stdin_path, "").expect("the test should write empty stdin");
+                let exe = scratch.0.join(name);
+                let backend = backend_with_linker(&BUILDS[0].1, super::preferred_linker());
+                build(
+                    name,
+                    source,
+                    &program,
+                    &backend,
+                    &test_runtime(Allocator::Mimalloc),
+                    &exe,
+                );
+                run(&exe, &stdin_path, &scratch.0, LIMIT)
+            })
         };
-        (
-            run_one("program", &g.program),
-            run_one("rewritten", &g.rewritten),
-        )
+        (run_one("program", program), run_one("rewritten", rewritten))
     }
 
     #[test]
     fn const_rewritten_bitwise_programs_should_match_built_output_via_judge_pair() {
-        // GIVEN fixed seeds in 0..1000 covering each bitwise operator in a const rewrite
+        // GIVEN self-contained bitwise const rewrites from seeds in 0..1000 covering all six ops
         let mut covered = Vec::new();
-        let mut seeds = Vec::new();
+        let mut exprs: Vec<(String, String)> = Vec::new();
         for n in 0..1_000_u64 {
             let g = generate(&coverage::seed(n));
-            let ops = bitwise_const_ops(&g);
-            if ops.iter().any(|op| !covered.contains(op)) {
-                for op in ops {
-                    if !covered.contains(&op) {
-                        covered.push(op);
+            for (ty, rhs, ops) in extract_bitwise_consts(&g) {
+                if ops.iter().any(|op| !covered.contains(op)) {
+                    for op in ops {
+                        if !covered.contains(&op) {
+                            covered.push(op);
+                        }
                     }
+                    exprs.push((ty, rhs));
                 }
-                seeds.push((n, g));
             }
             if covered.len() == BITWISE_CONST_OPS.len() {
                 break;
             }
         }
-        assert!(
-            !seeds.is_empty(),
-            "at least one seed in 0..1000 should rewrite a bitwise expression into a const"
+        assert_eq!(
+            covered.len(),
+            BITWISE_CONST_OPS.len(),
+            "seeds in 0..1000 should cover all six bitwise const ops, covered={covered:?}"
         );
-        // WHEN each original and rewritten program builds and runs
-        // THEN judge_pair agrees on exit, stdout, and unlocated stderr
-        for (n, g) in &seeds {
-            let (orig, rewritten) = o0_pair(g);
-            judge_pair(&orig, &rewritten).unwrap_or_else(|failure| {
-                panic!("seed {n}: {} ({})", failure.property, failure.detail)
-            });
+        // WHEN one program prints each rhs at run time and another prints each as a const
+        let mut runtime_src = String::from("fn main() {\n");
+        let mut const_src = String::new();
+        let mut const_main = String::from("fn main() {\n");
+        for (i, (ty, rhs)) in exprs.iter().enumerate() {
+            writeln!(runtime_src, "    let x{i}: {ty} = {rhs}\n    print(x{i})")
+                .expect("writing to a String should succeed");
+            writeln!(const_src, "const C{i}: {ty} = {rhs}")
+                .expect("writing to a String should succeed");
+            writeln!(const_main, "    print(C{i})").expect("writing to a String should succeed");
         }
+        runtime_src.push_str("}\n");
+        const_main.push_str("}\n");
+        let rewritten_src = format!("{const_src}{const_main}");
+
+        // THEN judge_pair agrees on exit, stdout, and unlocated stderr
+        let (orig, rewritten) = build_and_run_pair(&runtime_src, &rewritten_src);
+        judge_pair(&orig, &rewritten).unwrap_or_else(|failure| {
+            panic!(
+                "{} ({})\nruntime:\n{}\nconst:\n{}\nruntime src:\n{runtime_src}\nconst src:\n{rewritten_src}",
+                failure.property,
+                failure.detail,
+                String::from_utf8_lossy(&orig.stdout),
+                String::from_utf8_lossy(&rewritten.stdout),
+            )
+        });
     }
 }

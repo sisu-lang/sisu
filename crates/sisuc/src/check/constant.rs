@@ -646,13 +646,13 @@ fn float_binary(op: BinaryOp, l: f64, r: f64) -> f64 {
 }
 
 /// Inverts the bits of `value` within `int_ty`'s width.
-pub(super) fn bit_not_int(value: i128, int_ty: IntType) -> i128 {
+pub(crate) fn bit_not_int(value: i128, int_ty: IntType) -> i128 {
     wrap_int(!value, int_ty)
 }
 
 /// Folds a binary integer operation at `int_ty`'s exact width, returning `None` on overflow,
 /// division by zero, or an out-of-range shift amount.
-pub(super) fn fold_int_binary(op: BinaryOp, l: i128, r: i128, int_ty: IntType) -> Option<i128> {
+pub(crate) fn fold_int_binary(op: BinaryOp, l: i128, r: i128, int_ty: IntType) -> Option<i128> {
     let bits = int_ty.bytes() * 8;
     let width = i128::from(bits);
     let contains = |v: i128| int_ty.contains(v).then_some(v);
