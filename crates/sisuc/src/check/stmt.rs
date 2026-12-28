@@ -1115,9 +1115,10 @@ impl Checker<'_> {
             Some(value) if self.body.ret == Some(Type::UNIT) => {
                 let outer_open = self.table_state.open_let_span;
                 self.table_state.open_let_span = Some(value.span);
-                let checked = self.with_pick_guide(Some((value.span, Type::UNIT, false)), |c| {
-                    c.value_in(value, Expectation::None, true)
-                });
+                let checked = self.with_pick_guide(
+                    Some((value.span, Type::UNIT, super::PickMode::Exact)),
+                    |c| c.value_in(value, Expectation::None, true),
+                );
                 self.table_state.open_let_span = outer_open;
                 match checked {
                     Ok(mut expr) if self.unify_unit_return(expr.ty, value.span) => {

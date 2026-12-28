@@ -3453,10 +3453,10 @@ impl Checker<'_> {
             || expected.ty().is_some_and(Type::holds_infer)
             || self.open_let_call(&call, sig, expected))
             && failed.is_none()
-            && let Some((guide, allow_opt)) = self.pick_guide(call.at)
+            && let Some((guide, mode)) = self.pick_guide(call.at)
         {
-            self.guided_call_bindings(&call, sig, guide, allow_opt)
-                .map(|with| (with, allow_opt))
+            self.guided_call_bindings(&call, sig, guide, mode)
+                .map(|with| (with, mode))
         } else {
             None
         };
@@ -5173,7 +5173,7 @@ impl Checker<'_> {
         call: &Inference<'_>,
         sig: &GenericSig<'_>,
         guide: Type,
-        allow_opt: bool,
+        mode: super::PickMode,
     ) -> Option<Vec<Type>> {
         let ret = sig.ret?;
         let mark = self.candidate_snapshot();
@@ -5213,7 +5213,7 @@ impl Checker<'_> {
                 || (matches!(guide.kind(), TypeKind::Optional(_))
                     && try_unify(self, payload(guide)))
         };
-        if !matched && allow_opt {
+        if !matched && mode.allows_optional() {
             matched = try_unify(self, Type::optional(guide));
         }
         if matched {

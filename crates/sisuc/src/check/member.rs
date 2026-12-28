@@ -1120,9 +1120,10 @@ impl Checker<'_> {
             .ty()
             .map(|ty| self.table.pick_type(ty))
             .filter(|ty| !ty.holds_infer())
-            .map(|ty| (ty, false))
+            .map(|ty| (ty, super::PickMode::Exact))
             .or_else(|| self.pick_guide(span));
-        if let Some((want, allow_opt)) = guide.filter(|_| !open) {
+        let safe = self.body.safe_call == Some(span);
+        if let Some((want, mode)) = guide.filter(|_| !open) {
             let want = self.table.pick_type(want);
             let matching = |target: Type| {
                 let mut hits = candidate_results(rets)
@@ -1130,20 +1131,23 @@ impl Checker<'_> {
                 let first = hits.next().map(|(i, _)| i);
                 (first, hits.next().is_some())
             };
+            let prefer_opt = mode == super::PickMode::PreferOptional && !safe;
             let (mut first, mut more) = matching(want);
+            if first.is_none() && prefer_opt {
+                (first, more) = matching(Type::optional(want));
+            }
             if first.is_none()
                 && let TypeKind::Optional(payload) = want.kind()
             {
                 (first, more) = matching(payload);
             }
-            if first.is_none() && allow_opt {
+            if first.is_none() && !prefer_opt && mode.allows_optional() {
                 (first, more) = matching(Type::optional(want));
             }
             if let (Some(only), false) = (first, more) {
                 return Ok(only);
             }
         }
-        let safe = self.body.safe_call == Some(span);
         let result_of = |ret: Type| if safe { as_optional(ret) } else { ret };
         let mut counts: FxHashMap<Type, usize> = FxHashMap::default();
         for ret in candidate_results(rets).filter_map(|(_, ret)| ret) {

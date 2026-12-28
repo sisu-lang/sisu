@@ -139,9 +139,9 @@ impl Checker<'_> {
         expected: Expectation,
         outer_target: Option<(Type, Span)>,
     ) -> Vec<Checked> {
-        let outer_guide = self
-            .pick_guide(span)
-            .and_then(|(ty, allow)| expected_element(Some(ty)).map(|el| (el, allow)));
+        let outer_guide = self.pick_guide(span).and_then(|(ty, mode)| {
+            expected_element(Some(ty)).map(|el| (el, mode.inside_container()))
+        });
         let mut values: Vec<Checked> = if self.ambiguous_methods.is_empty()
             || matches!(member, Expectation::Required(ty, _) if !ty.holds_infer())
         {
@@ -232,9 +232,9 @@ impl Checker<'_> {
 
     /// Checks the fill value of `[value; len]`, forwarding any outer array pick guide to `value`.
     fn element_value_at(&mut self, value: &ast::Expr, hint: Expectation, span: Span) -> Checked {
-        let guide = self
-            .pick_guide(span)
-            .and_then(|(ty, allow)| expected_element(Some(ty)).map(|el| (value.span, el, allow)));
+        let guide = self.pick_guide(span).and_then(|(ty, mode)| {
+            expected_element(Some(ty)).map(|el| (value.span, el, mode.inside_container()))
+        });
         self.with_pick_guide(guide, |c| c.value(value, hint))
     }
 

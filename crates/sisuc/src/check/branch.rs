@@ -51,15 +51,19 @@ pub(super) fn expr_to_block(expr: Checked) -> CheckedBlock {
     })
 }
 
-/// Chooses the effective `(guide_type, allow_optional)` from an early member pick and an outer
-/// guide. Falls back to `outer_guide` when `early` is absent, open, or unpickable.
+/// Chooses the effective `(guide_type, mode)` from an early member pick and an outer guide.
+/// Falls back to `outer_guide` when `early` is absent, open, or unpickable.
 pub(super) fn effective_pick_guide(
     early: Option<(Type, Option<Type>)>,
-    outer_guide: Option<(Type, bool)>,
-) -> Option<(Type, bool)> {
+    outer_guide: Option<(Type, super::PickMode)>,
+) -> Option<(Type, super::PickMode)> {
     match early {
-        Some((raw, closed)) if !raw.holds_infer() => closed.map(|ty| (ty, true)).or(outer_guide),
-        Some((_, closed)) => outer_guide.or_else(|| closed.map(|ty| (ty, true))),
+        Some((raw, closed)) if !raw.holds_infer() => closed
+            .map(|ty| (ty, super::PickMode::AllowOptional))
+            .or(outer_guide),
+        Some((_, closed)) => {
+            outer_guide.or_else(|| closed.map(|ty| (ty, super::PickMode::AllowOptional)))
+        }
         None => outer_guide,
     }
 }

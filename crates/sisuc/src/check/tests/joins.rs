@@ -4860,7 +4860,7 @@ fn pick_join_table_state_should_save_restore_and_keep_first_entry() {
         assert_eq!(c.table_state.pick_join_tys.get(&s2), None);
         assert_eq!(c.table_state.pick_join_log, vec![s1]);
 
-        c.table_state.pick_guide = Some((s1, Type::I64, true));
+        c.table_state.pick_guide = Some((s1, Type::I64, PickMode::AllowOptional));
         let mark = c.table_state.save();
         assert_eq!(c.table_state.pick_guide, None);
         c.record_pick_join_ty(s3, Some(Type::STRING));
@@ -4869,7 +4869,10 @@ fn pick_join_table_state_should_save_restore_and_keep_first_entry() {
         c.table_state.restore(mark);
         assert_eq!(c.table_state.pick_join_tys.get(&s3), None);
         assert_eq!(c.table_state.pick_join_tys.get(&s1), Some(&Type::I64));
-        assert_eq!(c.table_state.pick_guide, Some((s1, Type::I64, true)));
+        assert_eq!(
+            c.table_state.pick_guide,
+            Some((s1, Type::I64, PickMode::AllowOptional))
+        );
     });
 }
 
@@ -6861,6 +6864,7 @@ interface A {
     fn val_dbl(self) -> i64
     fn opt_nest(self) -> i64?
     fn opt_dbl(self) -> i64??
+    fn opt_tri(self) -> i64???
     fn opt_arr(self) -> [i64]?
     fn opt_u(self) -> unit?
     fn tri(self) -> i64?
@@ -6877,6 +6881,7 @@ interface B {
     fn val_dbl(self) -> i64??
     fn opt_nest(self) -> i64??
     fn opt_dbl(self) -> string??
+    fn opt_tri(self) -> string???
     fn opt_arr(self) -> [string]?
     fn opt_u(self) -> string
     fn tri(self) -> string?
@@ -6918,6 +6923,7 @@ extend S: A {
     fn val_dbl(self) -> i64 { 1 }
     fn opt_nest(self) -> i64? { Some(1) }
     fn opt_dbl(self) -> i64?? { Some(Some(1)) }
+    fn opt_tri(self) -> i64??? { Some(Some(Some(1))) }
     fn opt_arr(self) -> [i64]? { Some([1]) }
     fn opt_u(self) -> unit? { Some(g()) }
     fn tri(self) -> i64? { Some(1) }
@@ -6934,6 +6940,7 @@ extend S: B {
     fn val_dbl(self) -> i64?? { Some(Some(2)) }
     fn opt_nest(self) -> i64?? { Some(Some(1)) }
     fn opt_dbl(self) -> string?? { Some(Some(\"a\")) }
+    fn opt_tri(self) -> string??? { Some(Some(Some(\"a\"))) }
     fn opt_arr(self) -> [string]? { Some([\"a\"]) }
     fn opt_u(self) -> string { \"a\" }
     fn tri(self) -> string? { Some(\"a\") }
@@ -7870,6 +7877,26 @@ const COALESCE_LHS_CLEAN_CONTROLS: &[(&str, &str, &str)] = &[
         "let _x: i64 = None ?? s.val()",
         "(call S.A.val",
     ),
+    (
+        "safe call val_dbl coalesce with None picks plain i64, unchanged",
+        "let _x: i64? = os?.val_dbl() ?? None",
+        "(call S.A.val_dbl",
+    ),
+    (
+        "safe call opt_dbl coalesce with None picks double optional i64, unchanged",
+        "let _x: i64? = os?.opt_dbl() ?? None",
+        "(call S.A.opt_dbl",
+    ),
+    (
+        "Some wrapper around val_dbl coalesce with None picks plain i64, unchanged",
+        "let _x: i64? = Some(s.val_dbl()) ?? None",
+        "(call S.A.val_dbl",
+    ),
+    (
+        "Some wrapper around val_dbl coalesce in double optional array picks plain i64, unchanged",
+        "let _x = [Some(s.val_dbl()) ?? None, Some(Some(1))]",
+        "(call S.A.val_dbl",
+    ),
 ];
 
 #[test]
@@ -7920,10 +7947,35 @@ fn coalesce_lhs_pick_controls_should_stay_unchanged() {
             "let _ = loop { if c { break s.opt() ?? 1 } else { break 2 } }",
             &[(Code::Ambiguous, (body_line, 35))],
         ),
+        (
+            "plain i64 target with val_dbl keeps E0048, unchanged",
+            "let _x: i64 = s.val_dbl() ?? 1",
+            &[(Code::CoalesceNotOptional, (body_line, 19))],
+        ),
+        (
+            "Some wrapper around val_dbl under double optional i64 keeps E0032, unchanged",
+            "let _x: i64?? = Some(s.val_dbl()) ?? Some(1)",
+            &[(Code::Mismatch, (body_line, 21))],
+        ),
+        (
+            "triple chained coalesce stays ambiguous past two-layer cap, unchanged",
+            "let _x: i64 = ((s.opt_tri() ?? None) ?? None) ?? 1",
+            &[(Code::Ambiguous, (body_line, 23))],
+        ),
     ];
     for &(row, body, expected) in err_rows {
         codes_row(row, &coalesce_lhs_pick_program("", body), expected);
     }
+
+    fix_rows(&[FixRow {
+        id: "plain i64 target with val_dbl keeps safe E0048 fix, unchanged",
+        src: coalesce_lhs_pick_program("", "let _x: i64 = s.val_dbl() ?? 1"),
+        reports: vec![
+            Report::new(Code::CoalesceNotOptional, ("let _x: i64 = ", "s.val_dbl()"))
+                .fix(true, 1, ("s.val_dbl() ?? 1", "s.val_dbl()"))
+                .after(After::Clean),
+        ],
+    }]);
 
     let built: Vec<(&str, String, &str)> = COALESCE_LHS_CLEAN_CONTROLS
         .iter()

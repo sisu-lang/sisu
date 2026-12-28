@@ -51,7 +51,7 @@ impl Checker<'_> {
             .map(payload)
             .filter(|ty| NEGATABLE.contains(ty))
             .or_else(|| self.pick_guide(span).map(|(ty, _)| payload(ty)))
-            .map(|ty| (operand.span, ty, false));
+            .map(|ty| (operand.span, ty, super::PickMode::Exact));
         let before = self.diagnostics.mark();
         let checked = self.with_pick_guide(guide, |c| c.value(operand, given));
         // No `-` takes a `unit`, and the operand may have no expected type.
@@ -1145,11 +1145,10 @@ impl Checker<'_> {
                 };
                 for &i in &group {
                     let e = operands[i];
-                    slots[i] = Some(
-                        c.with_pick_guide(pick_ty.map(|ty| (e.span, ty, false)), |c| {
-                            c.value(e, Expectation::Member)
-                        }),
-                    );
+                    slots[i] = Some(c.with_pick_guide(
+                        pick_ty.map(|ty| (e.span, ty, super::PickMode::Exact)),
+                        |c| c.value(e, Expectation::Member),
+                    ));
                 }
                 early_indices.extend(group);
             }
@@ -1518,9 +1517,10 @@ impl Checker<'_> {
                 let closed = c
                     .pick_type_from_members(&mut member)
                     .and_then(|(_, closed)| closed);
-                c.with_pick_guide(closed.map(|ty| (last.span, ty, true)), |c| {
-                    c.value(last, Expectation::Member)
-                })
+                c.with_pick_guide(
+                    closed.map(|ty| (last.span, ty, super::PickMode::AllowOptional)),
+                    |c| c.value(last, Expectation::Member),
+                )
             };
             if late {
                 [second, first]
@@ -1812,14 +1812,18 @@ impl Checker<'_> {
         checked
     }
 
-    fn coalesce_outer_guide(&self, span: Span, expected: Expectation) -> Option<(Type, bool)> {
+    fn coalesce_outer_guide(
+        &self,
+        span: Span,
+        expected: Expectation,
+    ) -> Option<(Type, super::PickMode)> {
         match expected {
             Expectation::Required(want, _) => {
                 let want = self.table.resolve(want);
                 if want.holds_infer() {
                     self.pick_guide(span)
                 } else {
-                    Some((want, false))
+                    Some((want, super::PickMode::Exact))
                 }
             }
             Expectation::Member | Expectation::None => self.pick_guide(span),
@@ -1840,15 +1844,18 @@ impl Checker<'_> {
         (lhs, rhs): (&ast::Expr, &ast::Expr),
         expected: Expectation,
     ) -> Checked {
+        // shortcut: chained `??` forwards at most two optional layers; track optional depth if
+        // deeper chains need picking.
         let lhs_guide = (!self.ambiguous_methods.is_empty())
             .then(|| self.coalesce_outer_guide(span, expected))
             .flatten()
-            .map(|(ty, allow)| {
-                (
-                    lhs.span,
-                    as_optional(ty),
-                    matches!(ty.kind(), TypeKind::Optional(_)) || allow,
-                )
+            .map(|(ty, mode)| {
+                let mode = if matches!(ty.kind(), TypeKind::Optional(_)) || mode.allows_optional() {
+                    super::PickMode::PreferOptional
+                } else {
+                    super::PickMode::Exact
+                };
+                (lhs.span, as_optional(ty), mode)
             });
         let mut scrutinee = self.with_pick_guide(lhs_guide, |c| c.value(lhs, Expectation::Member));
         let head = operator_head(&self.source, [lhs.span, rhs.span], "??");
@@ -1957,9 +1964,10 @@ impl Checker<'_> {
                 } else {
                     None
                 };
-                c.with_pick_guide(guide.map(|ty| (rhs.span, ty, true)), |c| {
-                    c.fallback(rhs, Expectation::Member)
-                })
+                c.with_pick_guide(
+                    guide.map(|ty| (rhs.span, ty, super::PickMode::AllowOptional)),
+                    |c| c.fallback(rhs, Expectation::Member),
+                )
             } else {
                 let inner = if expected
                     .ty()
