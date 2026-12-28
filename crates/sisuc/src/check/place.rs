@@ -1670,7 +1670,6 @@ impl Checker<'_> {
                         (inner, optional, element, element_report)
                     },
                 );
-                // The index is not part of the chain that it ends.
                 // A base with no element, such as a string, takes no `i64` index either.
                 let origin = if element.is_some() {
                     Origin::PlaceIndex
@@ -1678,7 +1677,10 @@ impl Checker<'_> {
                     Origin::None
                 };
                 let (index, mismatched) = self.with_expr_flags(
-                    |f| f.indexed = false,
+                    |f| {
+                        // The index is not part of the chain that it ends.
+                        f.indexed = false;
+                    },
                     |c| c.operand(index, Expectation::Required(Type::I64, origin)),
                 );
                 let reported = (inner.reported.or(element_report))

@@ -435,9 +435,10 @@ fn register_field_counts_should_match_their_structs() {
     );
 }
 
-/// GIVEN a synthetic register table with one matching struct field count and one wrong count
-/// WHEN `check_register_field_counts_with` checks each row
-/// THEN it reports only the mismatched row
+/// GIVEN a synthetic register table with one matching count, one wrong count, and a
+/// `check::Body` row
+/// WHEN `check_register_field_counts_with` runs with a stub counter and with `field_count`
+/// THEN it reports only the mismatched row and resolves `check::Body` through `field_count`
 #[test]
 fn register_field_counts_should_report_mismatched_struct_counts() {
     let text = "| `Foo` holds, in 4 fields, matching count | `mod::Foo` | Never |\n\

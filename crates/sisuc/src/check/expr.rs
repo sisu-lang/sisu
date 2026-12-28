@@ -139,18 +139,18 @@ impl Checker<'_> {
         #[cfg(test)]
         super::EXPR_CHECKS.set(super::EXPR_CHECKS.get() + 1);
         let close_mark = (expected != Expectation::Member).then(|| self.table.enter_close());
-        // The chain that an index ends runs only through field bases, method receivers and
-        // indexed bases; any other expression inside it is an ordinary read.
-        // The chain of a write runs only through field bases and indexed bases.
         let is_mut_value =
             !self.body.memos.mut_values.is_empty() && self.body.memos.mut_values.contains(&e.span);
         let mut checked = self.with_expr_flags(
             |f| {
+                // The chain that an index ends runs only through field bases, method receivers and
+                // indexed bases; any other expression inside it is an ordinary read.
                 f.indexed |= is_mut_value;
                 f.indexed &= matches!(
                     e.kind,
                     ExprKind::Field { .. } | ExprKind::MethodCall { .. } | ExprKind::Index { .. }
                 );
+                // The chain of a write runs only through field bases and indexed bases.
                 if !matches!(e.kind, ExprKind::Field { .. } | ExprKind::Index { .. }) {
                     f.write_chain = None;
                 }

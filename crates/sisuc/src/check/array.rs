@@ -475,7 +475,6 @@ impl Checker<'_> {
             (type_of(&checked), checked.is_err()),
             IndexUsage::Read,
         );
-        // The index is not part of the chain that it ends.
         // A base with no element, such as a string, takes no `i64` index either.
         let origin = if element.is_some() {
             Origin::Index
@@ -484,6 +483,7 @@ impl Checker<'_> {
         };
         let (index, mismatched) = self.with_expr_flags(
             |f| {
+                // The index is not part of the chain that it ends.
                 f.indexed = false;
                 f.write_chain = None;
             },

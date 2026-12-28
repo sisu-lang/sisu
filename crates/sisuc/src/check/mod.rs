@@ -1180,7 +1180,6 @@ impl SelfType {
 /// argument alone decides, the list has that argument's span and type (see `SpanMemos::lone_args`).
 type LoneArgs = (Type, Vec<Option<(Span, Type)>>);
 
-/// What checking one body needs: a function's, a method's, or a constant's initialiser.
 /// The key of a call in `Checker::waits`: its start, then its end from the last. A call inside
 /// another call sorts after it.
 type WaitKey = (usize, Reverse<usize>);
@@ -1418,7 +1417,9 @@ pub(super) struct BodyState {
     never_part: Option<(Span, Span)>,
 }
 
-/// Strictly downward-scoped `Copy` hints saved and restored by `Checker::with_expr_flags`.
+/// Downward-scoped `Copy` hints saved and restored by `Checker::with_expr_flags`. Direct writes to
+/// flags (such as `dropped` or `indexed`) last until the nearest enclosing `with_expr_flags`
+/// returns.
 #[derive(Clone, Copy, Default)]
 pub(super) struct ExprFlags {
     /// The safe method call being checked: `receiver?.method(...)` at this span.
@@ -1472,6 +1473,7 @@ pub(super) struct ExprHints {
     candidate_bounds: Vec<(Type, AppliedBound)>,
 }
 
+/// What checking one body needs: a function's, a method's, or a constant's initialiser.
 #[derive(Default)]
 struct Body {
     /// The generic scope and bound caches active while checking this body.
@@ -1804,7 +1806,7 @@ impl<'src> Checker<'src> {
         }
     }
 
-    /// Checks `f` with `self.body.hints.flags` updated by `update`, then restores the outer flags.
+    /// Runs `f` with `self.body.hints.flags` updated by `update`, then restores the outer flags.
     fn with_expr_flags<R>(
         &mut self,
         update: impl FnOnce(&mut ExprFlags),
