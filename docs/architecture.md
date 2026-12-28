@@ -310,8 +310,8 @@ checks each declaration's attribute list against one table (`ATTRIBUTES`):
 unknown names, allowed declarations, duplicates, conflicts and arguments. It
 stores `@inline`, `@noinline` and `@test` on the signature and warns with W0017
 at each use of a `@deprecated` declaration. Deprecation does not reach `tir`.
-In `CompileMode::Check`, `Test` and `Verify`, `main` is optional when at least
-one `@test` exists. `unused_names.rs` roots live code at `main`, every `@test`
+In `CompileMode::Check`, `main` is optional when at least one `@test` exists.
+`CompileMode::Test` and `CompileMode::Verify` never require `main`. `unused_names.rs` roots live code at `main`, every `@test`
 function and `_`-prefixed items. A program with
 no errors comes out as the typed tree, `tir`, which `mir` is built from. A type
 in `tir` is a 4-byte `Type` handle into one table (`types.rs`), as a name is a

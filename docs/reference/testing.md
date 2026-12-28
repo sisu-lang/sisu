@@ -100,7 +100,7 @@ sisu test --filter adds math.sisu
 sisu test --list math.sisu
 sisu test -j 4 --timeout 5 --nocapture math.sisu
 sisu test --format json math.sisu
-sisu test -e '@test\nfn ok() { assert(true) }'
+sisu test -e '@test; fn ok() { assert(true) }'
 ```
 
 - Results print in declaration order, even when tests run in parallel with `-j`.

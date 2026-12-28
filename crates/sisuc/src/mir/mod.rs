@@ -715,14 +715,14 @@ impl Terminator {
 /// loop's `make_unique` of the arrays it writes hoisted to its pre-header, each scope release and
 /// `free` elaborated, and each retain/release pair within a block removed. A debug build
 /// certifies each function and panics on a violation.
-// `scripts/scaling.py` reads this function's instruction count.
-#[inline(never)]
 pub(crate) fn build(program: &tir::Program) -> Program {
     build_for_mode(program, tir::CompileMode::Program)
 }
 
 /// The mir of `program` lowered for `mode`: `CompileMode::Verify` records runtime assertions, and
 /// `CompileMode::Test` / `CompileMode::Verify` allow programs with no `fn main`.
+// `scripts/scaling.py` reads this function's instruction count.
+#[inline(never)]
 pub(crate) fn build_for_mode(program: &tir::Program, mode: tir::CompileMode) -> Program {
     #[cfg(debug_assertions)]
     tir::assert_exit_flags(program);

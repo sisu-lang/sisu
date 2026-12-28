@@ -211,8 +211,6 @@ impl<'ctx, 'src> Codegen<'ctx, 'src> {
 /// class or array local that was moved, call `sisu_rc_fault`, and `@main` calls
 /// `sisu_rc_check_exit` after `sisu.main` returns. `@main` always calls `sisu_flush_stdout`
 /// first.
-// `scripts/scaling.py` reads this function's instruction count.
-#[inline(never)]
 #[expect(
     clippy::too_many_arguments,
     reason = "a program needs its mir, its place, its text, the target and the level"
@@ -312,6 +310,7 @@ impl Analyses {
 /// `main` and the drop-depth state (`sisu_rc.depth`, `sisu_rc.deferred`), which the other units
 /// declare. A unit makes the release helpers and the `any` tables that its functions use, and no
 /// other.
+// `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
