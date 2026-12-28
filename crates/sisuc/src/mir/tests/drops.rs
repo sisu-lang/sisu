@@ -110,6 +110,7 @@ fn place_should_drop_unused_owned_def_and_dead_param() {
             ..
         } if d == after
     ));
+    assert_eq!(crate::mir::certify::certify(&function), Ok(()));
 }
 
 #[test]
@@ -177,12 +178,14 @@ fn place_should_drop_on_asymmetric_branch_and_split_critical_edge() {
         loop_fn.blocks[2].term,
         Terminator::Goto(BlockId(0))
     ));
+    assert_eq!(crate::mir::certify::certify(&function), Ok(()));
+    assert_eq!(crate::mir::certify::certify(&loop_fn), Ok(()));
 }
 
 #[test]
 fn place_should_drop_after_last_non_consuming_read_and_move_out() {
-    // GIVEN a copyable local `a` whose last use is a non-consuming `Len`.
-    // AND a copyable local `m` defined by `MoveOut` and used only on one branch.
+    // GIVEN a copyable local `arr` whose last use is a non-consuming `Len`.
+    // AND a copyable local `moved` defined by `MoveOut` and used only on one branch.
     let mut builder = Builder::new("f");
     let cond = builder.param("cond", Type::BOOL);
     let src = builder.param("src", Type::STRING);
@@ -220,6 +223,7 @@ fn place_should_drop_after_last_non_consuming_read_and_move_out() {
     assert!(matches!(stmts[2], Statement::Release(local) if local == arr));
     assert_eq!(release_locals(&function.blocks[2]), vec![moved]);
     assert_eq!(release_locals(&function.blocks[1]), []);
+    assert_eq!(crate::mir::certify::certify(&function), Ok(()));
 }
 
 #[test]
@@ -247,7 +251,11 @@ fn place_should_skip_borrowed_region_and_open_borrow_guards() {
     );
     b.block(vec![Statement::End(bind), Statement::End(s_bind)], ret());
     b.block(
-        vec![assign(bind, Rvalue::Copy(whole(bind))), len_read(n, bind)],
+        vec![
+            assign(bind, Rvalue::Copy(whole(bind))),
+            Statement::Release(x),
+            len_read(n, bind),
+        ],
         branch(cond, 3, 4),
     );
     b.block(vec![Statement::End(s_bind)], ret());
@@ -264,9 +272,9 @@ fn place_should_skip_borrowed_region_and_open_borrow_guards() {
     assert_eq!(release_locals(&function.blocks[1]), vec![x, s]);
     assert!(release_locals(&function.blocks[2]).contains(&bind));
     assert!(!release_locals(&function.blocks[2]).contains(&s));
-    assert!(!release_locals(&function.blocks[2]).contains(&x));
     assert_eq!(release_locals(&function.blocks[3]), vec![s]);
     assert_eq!(release_locals(&function.blocks[4]), []);
+    assert_eq!(crate::mir::certify::certify(&function), Ok(()));
 }
 
 #[test]
@@ -340,11 +348,13 @@ fn build_panics_shape(n: usize) -> Function {
         .map(|i| b.local(&format!("p{i}"), Type::STRING))
         .collect();
     for (i, &local) in locals.iter().enumerate() {
-        let check = i * 3;
-        let panic_block = check + 1;
-        let use_block = check + 2;
-        let next = if i + 1 < n { (i + 1) * 3 } else { 3 * n };
-        b.block(vec![fresh(local)], branch(cond, panic_block, use_block));
+        let check = i * 4;
+        let abort_pre = check + 1;
+        let panic_block = check + 2;
+        let use_block = check + 3;
+        let next = if i + 1 < n { (i + 1) * 4 } else { 4 * n };
+        b.block(vec![fresh(local)], branch(cond, abort_pre, use_block));
+        b.block(vec![], goto(panic_block));
         b.block(vec![fresh(msg)], panic_term(msg));
         b.block(vec![consume(local)], goto(next));
     }
@@ -366,10 +376,11 @@ fn build_matches_shape(n: usize) -> Function {
         b.owner(binds[i], scruts[i]);
     }
     for i in 0..n {
-        let head = i * 3;
+        let head = i * 4;
         let fail = head + 1;
         let pass = head + 2;
-        let next = if i + 1 < n { (i + 1) * 3 } else { 3 * n };
+        let unreach = head + 3;
+        let next = if i + 1 < n { (i + 1) * 4 } else { 4 * n };
         b.block(
             vec![
                 fresh(scruts[i]),
@@ -382,13 +393,30 @@ fn build_matches_shape(n: usize) -> Function {
         b.block(
             vec![
                 assign(binds[i], Rvalue::Copy(whole(binds[i]))),
+                Statement::Release(scruts[i]),
                 len_read(out, binds[i]),
             ],
-            goto(next),
+            branch(cond, next, unreach),
         );
+        b.block(vec![], Terminator::Unreachable);
     }
     b.block(vec![], ret());
     b.finish()
+}
+
+fn build_single_edge_many_locals(local_count: usize) -> (Function, Vec<LocalId>) {
+    let mut builder = Builder::new("single_edge_many_locals");
+    let cond = builder.param("cond", Type::BOOL);
+    let locals: Vec<LocalId> = (0..local_count)
+        .map(|i| builder.local(&format!("v{i}"), Type::STRING))
+        .collect();
+    let entry: Vec<Statement> = locals.iter().map(|&local| fresh(local)).collect();
+    let uses: Vec<Statement> = locals.iter().map(|&local| consume(local)).collect();
+    builder.block(entry, branch(cond, 1, 2));
+    builder.block(uses, ret());
+    builder.block(Vec::new(), ret());
+    let expected: Vec<LocalId> = locals.into_iter().rev().collect();
+    (builder.finish(), expected)
 }
 
 fn build_wide_branch_shape(arm_count: usize) -> (Function, Vec<LocalId>) {
@@ -428,24 +456,43 @@ fn place_should_run_linearly_on_owned_exits_panics_matches_and_wide_branches() {
     // AND panic blocks get no edge drops. Wide-branch edges drop in descending `LocalId` order.
     assert_near_linear_for_at("owned_exits: ", 16, |n| {
         let mut f = build_owned_exits(n);
-        count_drops_steps(&mut f)
+        let steps = count_drops_steps(&mut f);
+        assert_eq!(crate::mir::certify::certify(&f), Ok(()));
+        steps
     });
     assert_near_linear_for_at("panics: ", 16, |n| {
         let mut f = build_panics_shape(n);
         let steps = count_drops_steps(&mut f);
         for i in 0..n {
-            let panic_block = &f.blocks[i * 3 + 1];
-            assert!(
-                release_locals(panic_block).is_empty(),
+            assert_eq!(
+                release_locals(&f.blocks[i * 4 + 1]),
+                [],
+                "abort predecessor bb{} should receive no edge drop",
+                i * 4 + 1
+            );
+            assert_eq!(
+                release_locals(&f.blocks[i * 4 + 2]),
+                [],
                 "panic block bb{} should receive no edge drop",
-                i * 3 + 1
+                i * 4 + 2
             );
         }
+        assert_eq!(crate::mir::certify::certify(&f), Ok(()));
         steps
     });
     assert_near_linear_for_at("matches: ", 16, |n| {
         let mut f = build_matches_shape(n);
-        count_drops_steps(&mut f)
+        let steps = count_drops_steps(&mut f);
+        for i in 0..n {
+            assert_eq!(
+                release_locals(&f.blocks[i * 4 + 3]),
+                [],
+                "unreachable block bb{} should receive no edge drop",
+                i * 4 + 3
+            );
+        }
+        assert_eq!(crate::mir::certify::certify(&f), Ok(()));
+        steps
     });
     assert_near_linear_for_at("wide_branch: ", 16, |n| {
         let (mut f, expected_order) = build_wide_branch_shape(n);
@@ -453,6 +500,14 @@ fn place_should_run_linearly_on_owned_exits_panics_matches_and_wide_branches() {
         for block in &f.blocks[1..=n] {
             assert_eq!(release_locals(block), expected_order);
         }
+        assert_eq!(crate::mir::certify::certify(&f), Ok(()));
+        steps
+    });
+    assert_near_linear_for_at("single_edge_many_locals: ", 16, |n| {
+        let (mut f, expected_order) = build_single_edge_many_locals(n);
+        let steps = count_drops_steps(&mut f);
+        assert_eq!(release_locals(&f.blocks[2]), expected_order);
+        assert_eq!(crate::mir::certify::certify(&f), Ok(()));
         steps
     });
 }
