@@ -160,11 +160,16 @@ pub(super) struct ConstantSite {
 }
 
 impl ConstantSite {
+    /// Whether `call` is the whole constant value and matches any declared type `to`.
+    pub(super) fn matches_call(&self, call: Span, to: Type) -> bool {
+        call == self.value && self.declared.is_none_or(|ty| ty == to)
+    }
+
     /// The literal that replaces the conversion `to(arg)` at `call`: only when the call is the
     /// whole value, any declared type is `to`, and `arg` converts to a value that a literal shows
     /// with no escape. An `f64` converts when it is a whole number in `i64`'s range.
     pub(super) fn literal(&self, call: Span, to: Type, arg: &tir::Expr) -> Option<TypedLiteral> {
-        if call != self.value || self.declared.is_some_and(|ty| ty != to) {
+        if !self.matches_call(call, to) {
             return None;
         }
         let mut has_infer = false;

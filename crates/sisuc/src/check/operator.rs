@@ -317,8 +317,7 @@ impl Checker<'_> {
                 (types.iter().find(|ty| closed(ty))).or_else(|| types.first())
             && (types.iter()).all(|ty| {
                 (*ty == Some(*target) && closed(ty))
-                    || (is_open_int(self, ty)
-                        && (!target.is_float() || !ty.is_some_and(|ty| self.table.closed_int(ty))))
+                    || is_open_int(self, ty)
                     || (is_open_float(self, ty) && !target.is_int())
             })
         {

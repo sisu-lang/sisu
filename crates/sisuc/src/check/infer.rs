@@ -3289,7 +3289,7 @@ impl Table {
         Some((done, used_default_roots))
     }
 
-    /// Defaults open integer arguments inside param-rooted symbolic associated types.
+    /// Defaults open numeric arguments inside param-rooted symbolic associated types.
     fn default_symbolic_assoc_ints(&self, ty: Type, used_default_roots: &mut Vec<u32>) -> Type {
         let mut memo = FxHashMap::default();
         let mut seen_roots = FxHashSet::default();
@@ -4935,8 +4935,8 @@ impl Table {
         }
     }
 
-    /// Puts the open roots `x` and `y` in one set. A closed `Int` wins over `Int`, and `Int` wins
-    /// over `Any`.
+    /// Puts the open roots `x` and `y` in one set. `Integer` and `Float` win over `Int`, and
+    /// numeric kinds win over `Any`.
     fn union(&mut self, x: u32, y: u32, at: Span) {
         let (big, small) = if self.sets.root(x).size >= self.sets.root(y).size {
             (x, y)
@@ -5896,9 +5896,9 @@ pub(super) struct Written {
 }
 
 impl Written {
-    /// Gives each open `Int` in `ty` the type `i64` and queues its literal checks once. It notes
-    /// the first origin in the source of each open `Any` set that no earlier type has reported:
-    /// E0050. A set that a poisoned value or a failed use reached reports nothing.
+    /// Defaults each open `Int` or `Integer` to `i64` and each open `Float` to `f64`. Queues
+    /// attached literal checks once. Reports the first origin of each unsettled `Any` set (E0050)
+    /// unless a poisoned value or failed use reached it.
     fn settle(&mut self, table: &mut Table, ty: Type) {
         if !ty.holds_infer() {
             return;
@@ -6062,7 +6062,7 @@ pub(super) trait WriteBack {
 
 /// Each `Int` node typed `f32` or `f64` becomes a `Float`, and each settled open `f32` float
 /// literal uses its single-rounded value recorded on `table`.
-fn float_literals(e: &mut tir::Expr, table: &Table) {
+pub(super) fn float_literals(e: &mut tir::Expr, table: &Table) {
     if let ExprKind::Int(value) = e.kind
         && let Some(float) = e.ty.float_type()
     {
@@ -6901,7 +6901,8 @@ impl Checker<'_> {
         self.table_state.draining_waiting = false;
     }
 
-    /// Commits each open `Kind::Int` or `Kind::Integer` root in `ty` to `i64`.
+    /// Commits each open `Kind::Int` or `Kind::Integer` root to `i64`, and each `Kind::Float` to
+    /// `f64`.
     pub(super) fn commit_default_ints(&mut self, ty: Type) -> bool {
         let resolved = self.table.resolve(ty);
         let roots = self.table.open_roots(resolved);

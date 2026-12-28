@@ -1027,6 +1027,7 @@ fn f32_conversion_literal_errors_should_report_e0104_and_e0103() {
 fn open_float_and_mixed_int_literals_should_delay_e0103_and_e0104() {
     // GIVEN open float literals and mixed open int+float arithmetic settled later to `f32`
     let delayed_e0103 = "fn main() {\n    let x = 1e39\n    let y: f32 = x\n    print(y)\n}";
+    let delayed_neg_e0103 = "fn main() {\n    let x = -1e39\n    let y: f32 = x\n    print(y)\n}";
     let delayed_e0104 =
         "fn main() {\n    let x = 16777217 + 0.5\n    let y: f32 = x\n    print(y)\n}";
     let default_e0104 = "fn main() {\n    let x = 9007199254740993 + 0.5\n    print(x)\n}";
@@ -1035,6 +1036,7 @@ fn open_float_and_mixed_int_literals_should_delay_e0103_and_e0104() {
     // WHEN checked
     // THEN E0103/E0104 wait for settlement at the literal token; default `f64` accepts `1e39`
     codes(delayed_e0103, &[(Code::FloatOutOfRange, (2, 13))]);
+    codes(delayed_neg_e0103, &[(Code::FloatOutOfRange, (2, 14))]);
     codes(delayed_e0104, &[(Code::NotExactlyF64, (2, 13))]);
     codes(default_e0104, &[(Code::NotExactlyF64, (2, 13))]);
     clean(ok_f64_default);
@@ -1053,6 +1055,23 @@ fn open_float_dispatch_and_rule_j_isolation_should_hold() {
     let chain_float_then_n = "fn main() {\n    let n = 5\n    print(1 < 0.5 < n)\n}";
     let deferred_any_to_float = "fn id<T>(x: T) -> T { x }\nfn main() {\n    let x = 0.5\n    let y = id(x)\n    print(y + 1.5)\n}";
     let deferred_any_to_f32 = "fn id<T>(x: T) -> T { x }\nfn main() {\n    let x = 0.5\n    let y = id(x)\n    let z: f32 = y\n    print(z)\n}";
+    let eq_settles_with_f32 = "struct Box<T> {\n    v: T\n}\n\
+        extend Box<f64>: Eq {\n    fn eq(self, other: Box<f64>) -> bool { self.v == other.v }\n}\n\
+        extend Box<f32>: Eq {\n    fn eq(self, other: Box<f32>) -> bool { self.v == other.v }\n}\n\
+        fn main() {\n    let a = Box(v: 0.5)\n    let b = Box(v: 1.5)\n    print(a == b)\n    let c: Box<f32> = a\n    print(c.v)\n}";
+    let eq_stays_open_generic = "struct Box<T> {\n    v: T\n}\n\
+        extend<T> Box<T>: Eq {\n    fn eq(self, other: Box<T>) -> bool { true }\n}\n\
+        fn main() {\n    let a = Box(v: 0.5)\n    let b = Box(v: 1.5)\n    print(a == b)\n    let c: Box<f32> = a\n    print(c.v)\n}";
+    let eq_only_f32 = "struct Box<T> {\n    v: T\n}\n\
+        extend Box<f32>: Eq {\n    fn eq(self, other: Box<f32>) -> bool { self.v == other.v }\n}\n\
+        fn main() {\n    let a = Box(v: 0.5)\n    let b = Box(v: 1.5)\n    print(a == b)\n    let c: Box<f32> = a\n    print(c.v)\n}";
+    let rule_j_array_int_first = "fn main() {\n    let n = 5\n    print([n, 0.5])\n}";
+    let rule_j_array_float_first = "fn main() {\n    let n = 5\n    print([0.5, n])\n}";
+    let deferred_final_any_to_float = "interface Tag {\n    type Out\n    fn out(self) -> Self.Out\n}\n\
+        struct Box<T> {\n    v: T\n}\n\
+        extend Box<f64?>: Tag {\n    type Out = f64\n    fn out(self) -> f64 { self.v ?? 0.0 }\n}\n\
+        fn take<T: Tag>(b: T, x: T.Out) -> T.Out { x }\n\
+        fn main() {\n    let mut b = Box(v: None)\n    let r = take(b, 2.5)\n    b = Box(v: Some(0.5))\n    print(r)\n}";
 
     // WHEN checked
     // THEN receivers and conversions settle open float to `f64`, chains reject Rule-J mix,
@@ -1067,6 +1086,32 @@ fn open_float_dispatch_and_rule_j_isolation_should_hold() {
     codes(chain_float_then_n, &[(Code::Mismatch, (3, 13))]);
     clean(deferred_any_to_float);
     clean(deferred_any_to_f32);
+    codes(eq_settles_with_f32, &[(Code::Mismatch, (14, 23))]);
+    clean(eq_stays_open_generic);
+    codes(eq_only_f32, &[(Code::Mismatch, (11, 23))]);
+    codes(rule_j_array_int_first, &[(Code::Mismatch, (3, 11))]);
+    codes(rule_j_array_float_first, &[(Code::Mismatch, (3, 11))]);
+    clean(deferred_final_any_to_float);
+}
+
+#[test]
+fn generic_float_conformance_defaulting_should_match_and_reject_mismatched_types() {
+    // GIVEN a generic conformance `extend<T> Pair<T, T>: Item`
+    let decls = "interface Item {\n    type Out\n    fn out(self) -> Self.Out\n}\n\
+        struct Pair<A, B> {\n    a: A\n    b: B\n}\n\
+        extend<T> Pair<T, T>: Item {\n    type Out = T\n    fn out(self) -> T { self.a }\n}\n\
+        fn get<P: Item>(p: P) -> P.Out { p.out() }\n";
+    let two_open_floats = format!("{decls}fn main() {{\n    print(get(Pair(a: 0.5, b: 1.5)))\n}}");
+    let open_and_f64 =
+        format!("{decls}fn main() {{\n    print(get(Pair(a: 0.5, b: f64(1.5))))\n}}");
+    let open_float_and_int =
+        format!("{decls}fn main() {{\n    let n = 1\n    print(get(Pair(a: 0.5, b: n)))\n}}");
+
+    // WHEN checked
+    // THEN matching open floats and `f64` default via `Item`, while `Float` vs `Integer` fails
+    clean(&two_open_floats);
+    clean(&open_and_f64);
+    codes(&open_float_and_int, &[(Code::NotConform, (16, 15))]);
 }
 
 #[test]
@@ -1106,7 +1151,13 @@ fn open_float_patterns_should_report_e0127_and_e0124() {
     // THEN non-name patterns report E0127, `match` reports only E0124, and binding stays open
     codes(if_let_lit, &[(Code::OnlyNamePosition, (3, 12))]);
     codes(if_let_range, &[(Code::OnlyNamePosition, (3, 12))]);
-    codes(if_let_or, &[(Code::OnlyNamePosition, (3, 12))]);
+    codes(
+        if_let_or,
+        &[
+            (Code::OnlyNamePosition, (3, 12)),
+            (Code::OnlyNamePosition, (3, 16)),
+        ],
+    );
     codes(match_some_none, &[(Code::OnlyNamePosition, (4, 14))]);
     codes(match_open_float, &[(Code::CannotMatch, (3, 11))]);
     clean(valid_bind);

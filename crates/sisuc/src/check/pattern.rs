@@ -248,9 +248,15 @@ impl Checker<'_> {
         let raw_scrutinee = checked.as_ref().ok().and_then(|e| self.raw_expr_type(e));
         let mut position = type_of(&checked);
         let cannot = position
-            .take_if(|&mut ty| !matchable(ty) && !self.table.is_open_var(ty))
+            .take_if(|&mut ty| {
+                !matchable(ty) && (!self.table.is_open_var(ty) || self.table.is_open_float(ty))
+            })
             .map(|ty| {
-                let ty = self.type_name(ty);
+                let shown = self.table.default_open(ty);
+                if self.table.is_open_float(ty) {
+                    self.table.poison(ty);
+                }
+                let ty = self.type_name(shown);
                 self.error(DiagnosticKind::CannotMatch {
                     ty,
                     at: scrutinee.span,
@@ -905,7 +911,7 @@ impl Checker<'_> {
         if let TypeKind::Optional(payload) = ty.kind() {
             return self.optional_pattern(p, ty, payload, raw_ty, keyword, bound);
         }
-        let open = self.table.is_open_var(ty);
+        let open = self.table.is_open_var(ty) && !self.table.is_open_float(ty);
         let names_only = !matchable(ty) && !open;
         match &p.kind {
             ast::PatternKind::None
@@ -2027,7 +2033,11 @@ impl Checker<'_> {
 
     /// "a `ty` position takes only a name or `_`", at `at`.
     fn only_names(&mut self, ty: Type, at: Span) -> Reported {
-        let ty = self.type_name(ty);
+        let shown = self.table.default_open(ty);
+        if self.table.is_open_float(ty) {
+            self.table.poison(ty);
+        }
+        let ty = self.type_name(shown);
         self.error(DiagnosticKind::OnlyNamePosition { ty, at })
     }
 
