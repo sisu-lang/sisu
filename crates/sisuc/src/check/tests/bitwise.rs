@@ -833,6 +833,7 @@ fn bitwise_operators_should_propagate_context_and_sibling_pick_types() {
         "let _ = (x.m() | 4) + 1",
         "let _ = [~x.m(), b]",
         "let _c: u8 = (x.m() + 4) | 1",
+        "let mut k = 1\n    k &= x.m()",
     ];
     for stmt in cases {
         let src = format!("{header}{stmt}\n}}\nfn main() {{}}\n");

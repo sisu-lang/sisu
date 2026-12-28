@@ -4,5 +4,11 @@ error[E0159]: `bool` has no `~`
 6 |     let _ = n & ~true
   |                  ^^^^ this has type `bool`
 
-sisu: 1 error
+error[E0159]: `bool` has no `~`
+ --> E0159-bitnot-bool-in-int.sisu:7:11
+  |
+7 |     n &= ~true
+  |           ^^^^ this has type `bool`
+
+sisu: 2 errors
 sisu: for more on a code, run `sisu explain <code>`: E0159

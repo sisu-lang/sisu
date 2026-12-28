@@ -3005,7 +3005,7 @@ impl Checker<'_> {
             }
             _ => None,
         };
-        let mut checked = if compound {
+        let read = if compound {
             let l = match read {
                 Some(r) => r,
                 None => self.value(lhs, Expectation::Member),
@@ -3091,19 +3091,17 @@ impl Checker<'_> {
                     .map_err(|failed| failed.reported());
                 return typed(span, l_ty, r_mismatch, kind);
             }
-            let r_expect = self.beside_closed(rhs, l_ty_opt);
-            let r = self.value(rhs, r_expect);
-            let r = self.refuse_unit(rhs, r);
-            [l, r]
+            Some(l)
         } else {
-            let [l, r]: [Checked; 2] = self
-                .check_integer_operands(&[lhs, rhs], span, number.map(|(t, _)| t), None, read, true)
-                .try_into()
-                .unwrap_or_else(|_| {
-                    panic!("`check_integer_operands` should return one result per operand")
-                });
-            [self.refuse_unit(lhs, l), self.refuse_unit(rhs, r)]
+            read
         };
+        let [l, r]: [Checked; 2] = self
+            .check_integer_operands(&[lhs, rhs], span, number.map(|(t, _)| t), None, read, true)
+            .try_into()
+            .unwrap_or_else(|_| {
+                panic!("`check_integer_operands` should return one result per operand")
+            });
+        let mut checked = [self.refuse_unit(lhs, l), self.refuse_unit(rhs, r)];
         if let Some(reported) = checked.iter().find_map(untyped) {
             self.poison_open(&checked);
             return Err(Poisoned::untyped(reported));
