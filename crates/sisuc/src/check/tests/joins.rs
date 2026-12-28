@@ -8310,6 +8310,12 @@ fn coalesce_lhs_guided_generic_late_join_should_settle_closed_arguments() {
             "let _xs: [i64?] = first(Some([mk_opt(AI(), 0), s.val()]), Some([s.opt()])) ?? []",
             "(wrap (call S.A.val s#0))",
         ),
+        (
+            "closed late-join param settles while sibling return param stays openable",
+            "fn second_of<T, U>(a: T, b: T, c: U) -> U { c }\n",
+            "let oi: i64? = Some(5)\nlet _ = [second_of(Some([s.val(), 1]), Some([s.opt_iu(), oi]), 1), u]",
+            "(wrap (array (wrap (call S.A.val s#0)) (wrap 1)))",
+        ),
     ];
     let built: Vec<(&str, String, &str)> = rows
         .iter()
@@ -8358,6 +8364,15 @@ fn coalesce_lhs_guided_generic_late_join_should_reject_incompatible_arguments() 
             &[
                 (Code::Mismatch, (assoc_body_line, 36)),
                 (Code::Mismatch, (assoc_body_line, 49)),
+            ],
+        ),
+        (
+            "closed late-join param reports E0032 while sibling return param stays openable",
+            "fn second_of<T, U>(a: T, b: T, c: U) -> U { c }\n",
+            "let oi_dbl: i64?? = Some(Some(5))\nlet _ = [second_of(Some([s.val(), 1]), Some([s.opt_nest(), oi_dbl]), 1), u]",
+            &[
+                (Code::Mismatch, (body_line + 2, 30)),
+                (Code::Mismatch, (body_line + 2, 39)),
             ],
         ),
     ];
