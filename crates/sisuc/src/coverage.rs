@@ -97,13 +97,8 @@ impl ResolvedScope {
         }
     }
 
-    #[cfg(test)]
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    fn is_empty_hunks(&self) -> bool {
-        self.modified.is_empty() && self.deleted.is_empty()
-    }
-
     fn overlaps(&self, lo: usize, hi: usize) -> bool {
+        debug_assert!(lo >= 1, "coverage line numbers should be 1-based");
         // Modified hunks are disjoint and sorted, so `end` grows with `start`.
         let mod_idx = self.modified.partition_point(|&(_, end)| end < lo);
         if self
@@ -114,10 +109,9 @@ impl ResolvedScope {
             return true;
         }
         // Pure deletion after `after` matches only when a span holds both `after` and `after + 1`.
+        // Because `lo >= 1`, `partition_point` skips `0`.
         let del_idx = self.deleted.partition_point(|&after| after < lo);
-        self.deleted
-            .get(del_idx)
-            .is_some_and(|&after| after >= 1 && after < hi)
+        self.deleted.get(del_idx).is_some_and(|&after| after < hi)
     }
 }
 
@@ -185,6 +179,7 @@ fn parse_hunks(diff: &str) -> (Vec<(usize, usize)>, Vec<usize>) {
 fn git_diff_command(dir: &Path, rev: &str, file_name: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.args([
+        "--literal-pathspecs",
         "diff",
         "--no-ext-diff",
         "--no-textconv",
@@ -254,7 +249,7 @@ pub(crate) fn resolve_git_scope(
     }
 
     let tracked = Command::new("git")
-        .args(["ls-files", "--error-unmatch", "--"])
+        .args(["--literal-pathspecs", "ls-files", "--error-unmatch", "--"])
         .arg(file_name)
         .current_dir(dir)
         .output();
@@ -348,7 +343,7 @@ pub(crate) fn evaluate_coverage(
     let in_file = matches!(scope.scope, CoverageScope::File);
     let mut required = 0usize;
     let mut covered = 0usize;
-    let mut misses: Vec<(usize, usize, u32, CoverageMiss)> = Vec::new();
+    let mut misses = Vec::new();
     for point in &map.points {
         if !in_file && !point_in_diff(point, scope, source, lines) {
             continue;
@@ -361,21 +356,16 @@ pub(crate) fn evaluate_coverage(
             covered += 1;
         } else {
             let (line, column) = lines.line_col(source, point.span.start());
-            misses.push((
+            misses.push(CoverageMiss {
                 line,
                 column,
-                point.id,
-                CoverageMiss {
-                    line,
-                    column,
-                    kind: point.kind,
-                    snippet: line_snippet(source, lines, line),
-                },
-            ));
+                kind: point.kind,
+                snippet: line_snippet(source, lines, line),
+            });
         }
     }
-    misses.sort_unstable_by_key(|(line, column, id, _)| (*line, *column, *id));
-    let misses = misses.into_iter().map(|(_, _, _, miss)| miss).collect();
+    // Stable sort keeps ascending `id` order for ties on the same `(line, column)`.
+    misses.sort_by_key(|miss| (miss.line, miss.column));
     #[expect(
         clippy::cast_precision_loss,
         reason = "coverage point counts stay far below 2^53"
@@ -1809,7 +1799,8 @@ fn t() {
         // Dirty file with external diff, forced color, and diff options in the command env.
         run_git(&repo.0, &["config", "diff.external", "/bin/true"]);
         run_git(&repo.0, &["config", "color.ui", "always"]);
-        std::fs::write(&tracked, "fn f() -> i64 { 42 }\n").unwrap();
+        let dirty_src = "fn f() -> i64 { 42 }\n";
+        std::fs::write(&tracked, dirty_src).unwrap();
         let diff_cmd = git_diff_command(&repo.0, "HEAD", Path::new("tracked.sisu"));
         assert!(
             diff_cmd
@@ -1821,10 +1812,17 @@ fn t() {
             .expect("dirty file should ignore diff.external and color.ui");
         assert_eq!(res.scope, CoverageScope::Diff("HEAD".to_owned()));
         assert_eq!(res.since.as_deref(), Some("HEAD"));
-        assert!(
-            !res.is_empty_hunks(),
-            "dirty file should carry parsed hunks"
+        let (_, dirty_map) = numbered(dirty_src);
+        let dirty_report = evaluate_coverage(
+            &dirty_map,
+            &[0],
+            &res,
+            dirty_src,
+            &LineIndex::new(dirty_src),
+            100.0,
         );
+        assert_eq!(dirty_report.required, 1, "dirty file should match line 1");
+        assert_eq!(dirty_report.misses[0].kind, CoverageKind::FnEntry);
 
         // Second commit lets --since HEAD~1 see the change while default HEAD falls back to File.
         run_git(&repo.0, &["add", "tracked.sisu"]);
