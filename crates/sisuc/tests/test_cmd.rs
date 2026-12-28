@@ -735,3 +735,84 @@ fn later() {
         "diagnostics should be sorted by span start: {diags:?}"
     );
 }
+
+/// GIVEN a missing path, an all-skipped test file, a timing-out test file, and a nonexistent
+/// `--linker` path
+/// WHEN `sisu test` runs on each
+/// THEN the missing file and bad linker exit 1 with errors, and the all-skipped file exits 0 with
+/// `skip`.
+/// AND the timeout prints `timeout` and its reason in text mode.
+#[test]
+fn sisu_test_should_handle_missing_file_all_skipped_timeout_text_and_bad_linker() {
+    let skipped = "@test(skip: \"pending\")\nfn only_skip() { assert(true) }\n";
+    let timed = "@test(timeout: 1)\nfn slow() {\n    print(\"before\")\n    eprint(\"err\")\n    loop {}\n}\n";
+    let ok = "@test\nfn ok() { assert(true) }\n";
+    let dir = fixture(
+        "test_cli_edge_paths",
+        &[
+            ("skipped.sisu", skipped),
+            ("timed.sisu", timed),
+            ("ok.sisu", ok),
+        ],
+    );
+
+    let missing = run_sisu(&dir, &["test", "does_not_exist.sisu"]);
+    assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+
+    let skip_out = run_sisu(&dir, &["test", "skipped.sisu"]);
+    assert_eq!(skip_out.status.code(), Some(0), "{skip_out:?}");
+    let skip_text = String::from_utf8_lossy(&skip_out.stdout);
+    assert!(
+        skip_text.contains("skip only_skip (pending)"),
+        "{skip_text}"
+    );
+
+    let timeout_out = run_sisu(&dir, &["test", "timed.sisu"]);
+    assert_eq!(timeout_out.status.code(), Some(1), "{timeout_out:?}");
+    let timeout_text = String::from_utf8_lossy(&timeout_out.stdout);
+    assert!(timeout_text.contains("timeout slow"), "{timeout_text}");
+    assert!(
+        timeout_text.contains("timed out after 1s"),
+        "{timeout_text}"
+    );
+
+    let bad_linker = sisu_cmd()
+        .current_dir(&dir)
+        .env("PATH", "")
+        .args(["test", "--linker", "mold", "ok.sisu"])
+        .output()
+        .expect("sisu starts");
+    assert_eq!(bad_linker.status.code(), Some(1), "{bad_linker:?}");
+    assert!(
+        !bad_linker.stderr.is_empty(),
+        "expected linker error on stderr"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).expect("creates fake bin dir");
+        let fake_cc = bin.join("cc");
+        fs::write(&fake_cc, "#!/bin/sh\necho \"fake link fail\" >&2\nexit 1\n")
+            .expect("writes fake cc");
+        let mut perms = fs::metadata(&fake_cc)
+            .expect("reads fake cc metadata")
+            .permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&fake_cc, perms).expect("marks fake cc executable");
+        let link_fail = sisu_cmd()
+            .current_dir(&dir)
+            .env("PATH", &bin)
+            .args(["test", "ok.sisu"])
+            .output()
+            .expect("sisu starts");
+        assert_eq!(link_fail.status.code(), Some(1), "{link_fail:?}");
+        assert!(
+            String::from_utf8_lossy(&link_fail.stderr).contains("fake link fail"),
+            "{}",
+            String::from_utf8_lossy(&link_fail.stderr)
+        );
+    }
+}

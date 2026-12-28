@@ -489,4 +489,90 @@ mod tests {
         assert!(drained.starts_with("ok\u{FFFD}\u{FFFD}"), "{drained:?}");
         assert!(drained.ends_with(TRUNCATION_MARKER), "{drained:?}");
     }
+
+    #[test]
+    fn run_tests_should_return_empty_and_report_missing_binary() {
+        let cfg = RunConfig {
+            exe: PathBuf::from("/nonexistent-sisu-test-bin-0000"),
+            report_dir: PathBuf::from("/tmp"),
+            jobs: 1,
+            default_timeout_secs: 1,
+            report_all: false,
+            expected_cov_len: 0,
+            record_assertions: false,
+            harden_asan: false,
+        };
+        assert!(run_tests(&[], &cfg).is_empty());
+
+        let meta = TestMeta {
+            index: 0,
+            name: "missing".to_owned(),
+            file: "a.sisu".to_owned(),
+            line: 1,
+            timeout_secs: None,
+            expected_panic: None,
+            skip_reason: None,
+        };
+        let outcomes = run_tests(&[meta], &cfg);
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].status, TestStatus::Fail);
+        assert!(
+            outcomes[0]
+                .reason
+                .as_deref()
+                .is_some_and(|r| r.starts_with("cannot run test binary")),
+            "{:?}",
+            outcomes[0].reason
+        );
+    }
+
+    #[test]
+    fn evaluate_should_classify_rc_check_signal_and_plain_exit_codes() {
+        let plain = TestMeta {
+            index: 0,
+            name: "t".to_owned(),
+            file: "a.sisu".to_owned(),
+            line: 1,
+            timeout_secs: None,
+            expected_panic: None,
+            skip_reason: None,
+        };
+        let expect_panic = TestMeta {
+            expected_panic: Some("boom".into()),
+            ..plain.clone()
+        };
+
+        let rc_status = ExitStatus::from_raw(102 << 8);
+        assert_eq!(
+            evaluate(&plain, Some(rc_status), false, 5, None, ""),
+            (TestStatus::Fail, Some("rc_check failed".to_owned()))
+        );
+        assert_eq!(
+            evaluate(&expect_panic, Some(rc_status), false, 5, None, ""),
+            (TestStatus::Fail, Some("rc_check failed".to_owned()))
+        );
+
+        let sig_status = ExitStatus::from_raw(9);
+        assert_eq!(
+            evaluate(&plain, Some(sig_status), false, 5, None, ""),
+            (TestStatus::Fail, Some("crashed".to_owned()))
+        );
+
+        let exit7 = ExitStatus::from_raw(7 << 8);
+        assert_eq!(
+            evaluate(&plain, Some(exit7), false, 5, None, ""),
+            (TestStatus::Fail, Some("exited with code 7".to_owned()))
+        );
+        assert_eq!(
+            evaluate(&expect_panic, Some(exit7), false, 5, None, ""),
+            (TestStatus::Fail, Some("exited with code 7".to_owned()))
+        );
+        assert_eq!(
+            evaluate(&plain, None, false, 5, None, ""),
+            (
+                TestStatus::Fail,
+                Some("cannot wait for test process".to_owned())
+            )
+        );
+    }
 }

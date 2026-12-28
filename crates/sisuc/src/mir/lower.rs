@@ -2863,16 +2863,6 @@ impl<'a> Lowering<'a> {
                 dispatch,
                 lhs,
                 rhs,
-            } if self.is_move_only(lhs.ty) || self.is_move_only(rhs.ty) => {
-                let cond_local =
-                    self.eval_assert_compare_move_only(*op, *dispatch, lhs, rhs, at)?;
-                (Operand::Read(whole(cond_local)), None)
-            }
-            tir::AssertKind::Compare {
-                op,
-                dispatch,
-                lhs,
-                rhs,
             } => {
                 let l = self
                     .into(lhs, None)?
@@ -3017,110 +3007,8 @@ impl<'a> Lowering<'a> {
         cond
     }
 
-    /// Evaluates a 2-operand comparison inside `assert` when inference resolved a side to a
-    /// move-only type after type-checking, borrowing operands in place without copying them.
-    fn eval_assert_compare_move_only(
-        &mut self,
-        op: tir::AssertCompareOp,
-        dispatch: tir::AssertCompareDispatch,
-        lhs: &Expr,
-        rhs: &Expr,
-        at: Span,
-    ) -> Option<LocalId> {
-        let cond = self.temp(Type::BOOL);
-        match dispatch {
-            tir::AssertCompareDispatch::NonePresence {
-                negated,
-                none_on_left,
-            } => {
-                let (ops, temps) = self.borrowed(&[lhs, rhs])?;
-                let [l_op, r_op] = <[Operand; 2]>::try_from(ops)
-                    .expect("`borrowed` should give one operand for each expression");
-                self.push(Statement::Assign {
-                    dest: Some(cond),
-                    value: Rvalue::Equal {
-                        negated,
-                        lhs: l_op,
-                        rhs: r_op,
-                        calls: false,
-                        none: Some(if none_on_left { Side::Lhs } else { Side::Rhs }),
-                    },
-                });
-                for temp in temps {
-                    self.release(Some(temp));
-                }
-            }
-            tir::AssertCompareDispatch::Generated => {
-                let (ops, temps) = self.borrowed(&[lhs, rhs])?;
-                let [l_op, r_op] = <[Operand; 2]>::try_from(ops)
-                    .expect("`borrowed` should give one operand for each expression");
-                let value = match op {
-                    tir::AssertCompareOp::Eq | tir::AssertCompareOp::Ne => Rvalue::Equal {
-                        negated: op == tir::AssertCompareOp::Ne,
-                        lhs: l_op,
-                        rhs: r_op,
-                        calls: self.calls_eq(lhs.ty),
-                        none: None,
-                    },
-                    tir::AssertCompareOp::Lt
-                    | tir::AssertCompareOp::Le
-                    | tir::AssertCompareOp::Gt
-                    | tir::AssertCompareOp::Ge => Rvalue::Compare {
-                        op: match op {
-                            tir::AssertCompareOp::Lt => CompareOp::Lt,
-                            tir::AssertCompareOp::Le => CompareOp::Le,
-                            tir::AssertCompareOp::Gt => CompareOp::Gt,
-                            tir::AssertCompareOp::Ge => CompareOp::Ge,
-                            tir::AssertCompareOp::Eq | tir::AssertCompareOp::Ne => {
-                                unreachable!("equality ops should take the arm above")
-                            }
-                        },
-                        lhs: l_op,
-                        rhs: r_op,
-                    },
-                };
-                self.push(Statement::Assign {
-                    dest: Some(cond),
-                    value,
-                });
-                for temp in temps {
-                    self.release(Some(temp));
-                }
-            }
-            tir::AssertCompareDispatch::Method { func, .. } => {
-                let (first, second, negate) = match op {
-                    tir::AssertCompareOp::Eq | tir::AssertCompareOp::Lt => (lhs, rhs, false),
-                    tir::AssertCompareOp::Ne | tir::AssertCompareOp::Ge => (lhs, rhs, true),
-                    tir::AssertCompareOp::Gt => (rhs, lhs, false),
-                    tir::AssertCompareOp::Le => (rhs, lhs, true),
-                };
-                let args = self.operands(&[first, second])?;
-                let call_dest = if negate { self.temp(Type::BOOL) } else { cond };
-                self.push(Statement::Assign {
-                    dest: Some(call_dest),
-                    value: Rvalue::Call {
-                        func,
-                        args,
-                        span: at,
-                        quiet: false,
-                        borrowed: vec![false; 2],
-                    },
-                });
-                if negate {
-                    self.push(Statement::Assign {
-                        dest: Some(cond),
-                        value: Rvalue::Unary {
-                            op: tir::UnaryOp::Not,
-                            operand: Operand::Read(whole(call_dest)),
-                            span: at,
-                        },
-                    });
-                }
-            }
-        }
-        Some(cond)
-    }
-    /// that fails skips the rest. Two strings compare as borrowed operands.
+    /// Lowers a comparison chain left to right; a link that fails skips the rest. Two strings
+    /// compare as borrowed operands.
     fn compare(
         &mut self,
         operands: &[Expr],

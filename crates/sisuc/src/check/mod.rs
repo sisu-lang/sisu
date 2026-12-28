@@ -2951,8 +2951,16 @@ impl Checker<'_> {
         }
     }
 
-    /// The `(...)` span of `f`'s parameter list, skipping whitespace and `//` comments.
+    /// The `(...)` span of `f`'s non-empty parameter list, skipping whitespace and `//` comments.
     fn params_span(&self, f: &ast::Function) -> Span {
+        let first = f
+            .params
+            .first()
+            .expect("caller should pass a non-empty parameter list");
+        let last = f
+            .params
+            .last()
+            .expect("caller should pass a non-empty parameter list");
         let src = if f.angles.in_prelude() {
             self.source.prelude
         } else {
@@ -2972,21 +2980,13 @@ impl Checker<'_> {
             at
         };
         let open = skip_trivia(f.angles.end());
-        if let Some(last) = f.params.last()
-            && src.rest(open).starts_with('(')
-        {
-            let mut at = skip_trivia(last.ty.span.end());
-            if src.rest(at).starts_with(',') {
-                at = skip_trivia(at + 1);
-            }
+        if src.rest(open).starts_with('(') {
+            let at = skip_trivia(last.ty.span.end());
             if src.rest(at).starts_with(')') {
                 return Span::new(open, at + 1);
             }
         }
-        match (f.params.first(), f.params.last()) {
-            (Some(first), Some(last)) => first.name.span.to(last.ty.span),
-            _ => f.name.span.end_point(),
-        }
+        first.name.span.to(last.ty.span)
     }
 
     /// Reports a missing `main`, or one that takes anything but nothing or one `[string]`, or

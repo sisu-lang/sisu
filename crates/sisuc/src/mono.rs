@@ -2574,7 +2574,10 @@ fn static_function_cost(f: &Function) -> usize {
         match node {
             Node::Stmt => {}
             Node::Expr(e) => {
-                if let ExprKind::Str(text) | ExprKind::Dbg { text, .. } = &e.kind {
+                if let ExprKind::Str(text)
+                | ExprKind::Dbg { text, .. }
+                | ExprKind::Assert { text, .. } = &e.kind
+                {
                     cost = cost.saturating_add(text.len() / STR_BYTES_PER_UNIT);
                 } else if let ExprKind::Interpolate { parts, .. } = &e.kind {
                     cost = cost.saturating_add(INTERPOLATE_PART_EXTRA.saturating_mul(parts.len()));

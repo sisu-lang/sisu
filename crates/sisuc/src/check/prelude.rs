@@ -451,6 +451,13 @@ fn normalize_assert_text(raw: &str) -> Arc<str> {
             }
             continue;
         }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                i += 1;
+            }
+            continue;
+        }
         if b == b'"' || b == b'\'' {
             quote = Some(b);
             i += 1;
@@ -481,7 +488,9 @@ fn wrapped_in_parens(s: &str) -> bool {
     let mut depth = 0usize;
     let mut quote: Option<u8> = None;
     let mut escaped = false;
-    for (i, &b) in bytes.iter().enumerate() {
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
         if let Some(q) = quote {
             if escaped {
                 escaped = false;
@@ -489,6 +498,14 @@ fn wrapped_in_parens(s: &str) -> bool {
                 escaped = true;
             } else if b == q {
                 quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                i += 1;
             }
             continue;
         }
@@ -503,6 +520,28 @@ fn wrapped_in_parens(s: &str) -> bool {
             }
             _ => {}
         }
+        i += 1;
     }
     false
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::normalize_assert_text;
+
+    #[test]
+    fn normalize_assert_text_should_strip_outer_parens_and_collapse_lines() {
+        assert_eq!(
+            &*normalize_assert_text("((a == \"x\\\"y)\"))"),
+            "a == \"x\\\"y)\""
+        );
+        assert_eq!(&*normalize_assert_text("a  \t\n  == b"), "a == b");
+        assert_eq!(&*normalize_assert_text("(a) + (b)"), "(a) + (b)");
+        assert_eq!(&*normalize_assert_text("(a == 1"), "(a == 1");
+        assert_eq!(
+            &*normalize_assert_text("(a // don't )\n == \"(\\\")\")"),
+            "a // don't ) == \"(\\\")\""
+        );
+    }
 }

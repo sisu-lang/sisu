@@ -2721,3 +2721,44 @@ fn main() {
     }
     clean(none_ok);
 }
+
+#[test]
+fn assert_should_accept_no_copy_values_and_reject_invalid_comparisons() {
+    let no_copy = "\
+struct Tok: NoCopy, Eq, Ord {
+    id: i64
+    fn eq(self, other: Tok) -> bool { self.id == other.id }
+    fn less(self, other: Tok) -> bool { self.id < other.id }
+}
+fn main() {
+    let a = Tok(id: 1)
+    let b = Tok(id: 2)
+    assert(a.id == 1)
+    assert(a.id == 1, \"id matches\")
+    assert(a == a)
+    assert(a == a, \"eq msg\")
+    assert(a < b)
+    assert(a < b, \"lt msg\")
+}
+";
+    clean(no_copy);
+
+    let bad_cmp = "\
+struct Plain { id: i64 }
+fn main() {
+    assert(1 < \"a\")
+    let p = Plain(id: 1)
+    assert(p < p)
+}
+";
+    let ds = diags(bad_cmp);
+    let found: Vec<(Code, (usize, usize))> = ds
+        .iter()
+        .map(|d| (d.code(), at(bad_cmp, d.span())))
+        .collect();
+    assert_eq!(
+        found,
+        vec![(Code::Mismatch, (3, 14)), (Code::NoOperator, (5, 12))],
+        "{ds:?}"
+    );
+}

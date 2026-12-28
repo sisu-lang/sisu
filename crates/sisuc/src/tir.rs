@@ -2078,6 +2078,15 @@ impl Expr {
                 each_args_type_mut(types, f);
             }
             ExprKind::DynCall { iargs, .. } => each_args_type_mut(iargs, f),
+            ExprKind::Assert { kind, .. } => {
+                if let AssertKind::Compare {
+                    dispatch: AssertCompareDispatch::Method { types, .. },
+                    ..
+                } = kind
+                {
+                    each_args_type_mut(types, f);
+                }
+            }
             ExprKind::If {
                 then_block,
                 else_block,
@@ -2124,7 +2133,6 @@ impl Expr {
             | ExprKind::Print { .. }
             | ExprKind::Dbg { .. }
             | ExprKind::Panic(_)
-            | ExprKind::Assert { .. }
             | ExprKind::ReadLine
             | ExprKind::ArrayLit(_)
             | ExprKind::ArrayFill { .. }

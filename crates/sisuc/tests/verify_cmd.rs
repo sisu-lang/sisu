@@ -272,7 +272,7 @@ fn verify_should_enforce_anti_cheat_gates_cleanly() {
         ),
         (
             "todo",
-            "fn f() -> i64 { todo }\n@test\nfn t() { assert(true) }\n",
+            "fn _f() -> i64 { todo }\n@test\nfn t() { assert(true) }\n",
             "check",
             "tests",
             "pass",
@@ -1437,4 +1437,213 @@ fn panic_with_leak() {
         .find(|v| v["kind"] == "test_result")
         .expect("test_result");
     assert_eq!(result["status"], "pass", "{result}");
+}
+
+/// GIVEN a file with a `for x in arr` loop, an `assert(None == opt)`, and a passing `@test`
+/// WHEN `sisu verify --no-asan` runs in default text mode
+/// THEN it exits 0 and prints `PASSED` with singular `1 test`
+#[test]
+fn verify_should_print_passed_text_for_for_array_and_none_left_assert() {
+    let src = "\
+fn sum_all(xs: [i64]) -> i64 {
+    let mut total = 0
+    for x in xs {
+        total += x
+    }
+    total
+}
+
+@test
+fn ok() {
+    let opt: i64? = None
+    assert(None == opt)
+    assert(sum_all([1, 2, 3]) == 6)
+    assert(sum_all([]) == 0)
+}
+";
+    let dir = TempDir::new("text_pass", &[("pass.sisu", src)]);
+    let out = run_sisu(dir.path(), &["verify", "--no-asan", "pass.sisu"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("tests-present  PASS (1 test)"), "{stdout}");
+    assert!(stdout.contains("sisu verify: PASSED"), "{stdout}");
+}
+
+/// GIVEN a git-tracked file with a skipped test, a failing test, a timed-out test, an unasserted
+/// test, and an uncovered branch on changed lines
+/// WHEN `sisu verify --no-asan` runs with `--min-coverage 50.5` in default and `--all-coverage`
+/// modes
+/// THEN text output reports `skip`, `FAIL`, `timeout`, `no assertion recorded in`, the
+/// fractional limit `50.5%`, and both coverage scope labels
+#[test]
+fn verify_should_format_text_details_for_failures_timeouts_unasserted_and_coverage() {
+    let initial =
+        "fn branch(flag: bool) -> i64 { 1 }\n@test\nfn t() { assert(branch(false) == 1) }\n";
+    let dirty = "\
+fn branch(flag: bool) -> i64 {
+    if flag {
+        return 2
+    }
+    1
+}
+
+@test(skip: \"later\")
+fn skipped_case() {
+    assert(true)
+}
+
+@test
+fn fail_case() {
+    print(\"out-line\")
+    eprint(\"err-line\")
+    assert(1 == 2)
+}
+
+@test(timeout: 1)
+fn slow_case() {
+    loop {}
+}
+
+@test
+fn empty_assert_case() {
+    let _x = branch(false)
+}
+";
+    let dir = TempDir::new("text_failures", &[]);
+    init_git_repo(dir.path());
+    commit_file(dir.path(), "app.sisu", initial, "init");
+    fs::write(dir.path().join("app.sisu"), dirty).expect("writes dirty app.sisu");
+
+    let diff_out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--min-coverage", "50.5", "app.sisu"],
+    );
+    assert_eq!(diff_out.status.code(), Some(1), "{diff_out:?}");
+    let diff_text = String::from_utf8_lossy(&diff_out.stdout);
+    for needle in [
+        "skip skipped_case (later)",
+        "FAIL fail_case",
+        "timeout slow_case",
+        "timed out after 1s",
+        "no assertion recorded in empty_assert_case",
+        "changed coverage points, need 50.5%",
+        "missed app.sisu:",
+    ] {
+        assert!(
+            diff_text.contains(needle),
+            "missing `{needle}` in:\n{diff_text}"
+        );
+    }
+
+    let all_out = run_sisu(
+        dir.path(),
+        &[
+            "verify",
+            "--no-asan",
+            "--all-coverage",
+            "--min-coverage",
+            "50.5",
+            "app.sisu",
+        ],
+    );
+    assert_eq!(all_out.status.code(), Some(1), "{all_out:?}");
+    let all_text = String::from_utf8_lossy(&all_out.stdout);
+    assert!(
+        all_text.contains("coverage points, need 50.5%"),
+        "{all_text}"
+    );
+}
+
+/// GIVEN a file that triggers a monomorphization `E0163` error and a git repo with a fake `git`
+/// binary whose `diff` exits 128
+/// WHEN `sisu verify --no-asan` runs on them
+/// THEN `verify` reports `E0163` with `gates.check == "fail"` and propagates the `git diff` error
+/// both with stderr text and with empty stderr
+#[cfg(unix)]
+#[test]
+fn verify_should_report_mono_error_and_git_diff_failure() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mono_src = "\
+struct C1<T> { a: [T]; b: T? }
+struct C2<T> { a: C1<[T]>; b: C1<T?> }
+struct C3<T> { a: C2<[T]>; b: C2<T?> }
+struct C4<T> { a: C3<[T]>; b: C3<T?> }
+struct C5<T> { a: C4<[T]>; b: C4<T?> }
+struct C6<T> { a: C5<[T]>; b: C5<T?> }
+struct C7<T> { a: C6<[T]>; b: C6<T?> }
+struct C8<T> { a: C7<[T]>; b: C7<T?> }
+struct C9<T> { a: C8<[T]>; b: C8<T?> }
+struct C10<T> { a: C9<[T]>; b: C9<T?> }
+struct C11<T> { a: C10<[T]>; b: C10<T?> }
+struct C12<T> { a: C11<[T]>; b: C11<T?> }
+struct C13<T> { a: C12<[T]>; b: C12<T?> }
+struct C14<T> { a: C13<[T]>; b: C13<T?> }
+struct C15<T> { a: C14<[T]>; b: C14<T?> }
+struct C16<T> { a: C15<[T]>; b: C15<T?> }
+struct C17<T> { a: C16<[T]>; b: C16<T?> }
+@test
+fn boom() {
+    let x: C17<i64>? = None
+    assert(x == None)
+}
+";
+    let dir = TempDir::new("mono_and_git_fail", &[("mono_err.sisu", mono_src)]);
+    let mono_out = run_sisu(
+        dir.path(),
+        &["verify", "--no-asan", "--format", "json", "mono_err.sisu"],
+    );
+    assert_eq!(mono_out.status.code(), Some(1), "{mono_out:?}");
+    let lines = parse_json_lines(&mono_out.stdout);
+    assert!(
+        lines
+            .iter()
+            .any(|v| v["kind"] == "diagnostic" && v["code"] == "E0163"),
+        "{lines:?}"
+    );
+    assert_eq!(lines.last().expect("summary")["gates"]["check"], "fail");
+
+    let repo = TempDir::new("fake_git_diff", &[]);
+    init_git_repo(repo.path());
+    commit_file(
+        repo.path(),
+        "f.sisu",
+        "@test\nfn t() { assert(true) }\n",
+        "init",
+    );
+    let bin = repo.path().join("bin");
+    fs::create_dir_all(&bin).expect("creates fake bin dir");
+    let fake_git = bin.join("git");
+    let real_path = std::env::var("PATH").unwrap_or_default();
+    let path_env = format!("{}:{real_path}", bin.display());
+
+    for (script, expected_err) in [
+        (
+            "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"diff\" ]; then\n    echo \"bad diff\" >&2\n    exit 128\n  fi\ndone\nexit 0\n",
+            "`git diff` failed: bad diff",
+        ),
+        (
+            "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"diff\" ]; then\n    exit 128\n  fi\ndone\nexit 0\n",
+            "`git diff` failed with status",
+        ),
+    ] {
+        fs::write(&fake_git, script).expect("writes fake git");
+        let mut perms = fs::metadata(&fake_git)
+            .expect("reads fake git metadata")
+            .permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&fake_git, perms).expect("marks fake git executable");
+
+        let out = run_sisu_env(
+            repo.path(),
+            &["verify", "--no-asan", "f.sisu"],
+            &[("PATH", &path_env)],
+        );
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(expected_err),
+            "expected `{expected_err}` in:\n{stderr}"
+        );
+    }
 }

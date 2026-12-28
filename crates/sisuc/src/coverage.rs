@@ -2168,5 +2168,59 @@ fn b() -> i64 { 2 }
             .expect("clean glob filename should resolve");
         assert_eq!(res.scope, CoverageScope::File);
         assert_eq!(res.since, None);
+
+        // Deleted in HEAD then recreated untracked `c[1].sisu` beside dirty `c1.sisu` with
+        // `--since HEAD~1` must still resolve to File via `--literal-pathspecs`.
+        let c1 = repo.0.join("c1.sisu");
+        let c_bracket = repo.0.join("c[1].sisu");
+        write_and_commit(&repo.0, "c1.sisu", "fn m() -> i64 { 1 }\n", "add c1");
+        write_and_commit(&repo.0, "c[1].sisu", "fn n() -> i64 { 1 }\n", "add c[1]");
+        std::fs::remove_file(&c_bracket).unwrap();
+        run_git(&repo.0, &["rm", "c[1].sisu"]);
+        run_git(&repo.0, &["commit", "-m", "remove c[1]"]);
+        std::fs::write(&c1, "fn m() -> i64 { 2 }\n").unwrap();
+        std::fs::write(&c_bracket, "fn n() -> i64 { 3 }\n").unwrap();
+        let res = resolve_git_scope(Some(&c_bracket), Some("HEAD~1"), false)
+            .expect("recreated untracked glob filename should resolve");
+        assert_eq!(res.scope, CoverageScope::File);
+        assert_eq!(res.since, None);
+    }
+
+    #[test]
+    fn coverage_numbering_should_cover_for_array_while_let_slice_pop_and_mut_call() {
+        let src = "\
+struct Box {
+    v: i64
+    fn bump(mut self, d: i64) { self.v += d }
+}
+fn walk_forms(mut xs: [i64], opt: i64?) -> i64 {
+    let mut sum = 0
+    for x in xs {
+        sum += x
+    }
+    let mut cur = opt
+    while let Some(v) = cur {
+        sum += v
+        cur = None
+    }
+    let part = xs[0..1]
+    if let Some(p) = part.first() {
+        sum += p
+    }
+    let _last = xs.pop()
+    let mut b = Box(v: sum)
+    b.bump(1)
+    b.v
+}
+";
+        let (_, map) = numbered(src);
+        assert!(
+            map.points.iter().any(|p| p.kind == CoverageKind::LoopBody),
+            "expected loop_body for for-array/while-let: {map:?}"
+        );
+        assert!(
+            map.points.iter().any(|p| p.kind == CoverageKind::LoopExit),
+            "expected loop_exit for for-array/while-let: {map:?}"
+        );
     }
 }

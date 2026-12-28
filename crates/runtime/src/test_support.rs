@@ -266,9 +266,11 @@ mod tests {
         let cov_len = COV_LEN.load(Relaxed);
         // SAFETY: `cov` is still live and `cov_ptr`/`cov_len` match it.
         let cov_slice = unsafe { std::slice::from_raw_parts(cov_ptr.cast_const(), cov_len) };
-        COV_PTR.store(std::ptr::null_mut(), Relaxed);
-        COV_LEN.store(0, Relaxed);
         let bytes = encode_report(ASSERT_COUNT.load(Relaxed), b"boom", cov_slice);
+        // Verify `finish_report` clears the raw coverage slot even when no report path is set.
+        super::finish_report(b"");
+        assert!(COV_PTR.load(Relaxed).is_null());
+        assert_eq!(COV_LEN.load(Relaxed), 0);
         assert_eq!(&bytes[..4], b"SSRT");
         assert_eq!(
             u64::from_le_bytes(bytes[4..12].try_into().expect("header holds assert_count")),
@@ -407,5 +409,20 @@ mod tests {
         // SAFETY: negative `arg_count` returns before reading `argv`.
         let neg_res = unsafe { parse_c_argv(-1, std::ptr::null()) };
         assert!(neg_res.is_err(), "negative arg_count should fail");
+        // SAFETY: null `argv` returns before dereferencing `argv`.
+        let null_argv_res = unsafe { parse_c_argv(2, std::ptr::null()) };
+        assert!(null_argv_res.is_err(), "null argv should fail");
+
+        let bad_utf8_idx = CString::new(vec![0xff_u8, 0xfe]).expect("bytes hold no zero byte");
+        let bad_utf8_flag =
+            CString::new("--sisu-test-index").expect("flag should hold no zero byte");
+        let bad_utf8_argv: [*const c_char; 3] = [
+            owned[0].as_ptr(),
+            bad_utf8_flag.as_ptr(),
+            bad_utf8_idx.as_ptr(),
+        ];
+        // SAFETY: `bad_utf8_argv` holds 3 readable pointers to valid C strings.
+        let bad_utf8_res = unsafe { parse_c_argv(3, bad_utf8_argv.as_ptr()) };
+        assert!(bad_utf8_res.is_err(), "non-UTF-8 index should fail");
     }
 }
