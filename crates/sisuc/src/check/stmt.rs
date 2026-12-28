@@ -1289,7 +1289,7 @@ impl Checker<'_> {
         (0..self.body.state.loops.len()).filter_map(|at| self.open_labels_at(at))
     }
 
-    /// The loop label of the loop context at `at` in `body.loops`, if it has one.
+    /// The loop label of the loop context at `at` in `body.state.loops`, if it has one.
     fn open_labels_at(&self, at: usize) -> Option<&ast::Ident> {
         match &self.body.state.loops[at] {
             LoopContext::Body(frame) => frame.label.as_ref(),
@@ -1297,7 +1297,7 @@ impl Checker<'_> {
         }
     }
 
-    /// Where in `body.loops` the innermost open loop label `name` is, and its span.
+    /// Where in `body.state.loops` the innermost open loop label `name` is, and its span.
     fn open_label(&self, name: Symbol) -> Option<(usize, Span)> {
         (0..self.body.state.loops.len()).rev().find_map(|at| {
             let label = self.open_labels_at(at)?;
@@ -1305,7 +1305,7 @@ impl Checker<'_> {
         })
     }
 
-    /// Fails the loop bodies in `range` of `body.loops` by the error `reported`: they get no
+    /// Fails the loop bodies in `range` of `body.state.loops` by the error `reported`: they get no
     /// type, so the code after them reports nothing more.
     fn fail_loops(
         &mut self,
@@ -1319,8 +1319,8 @@ impl Checker<'_> {
         }
     }
 
-    /// Records that a failed jump named the innermost open loop label `name`, so that it is not
-    /// reported unused, and where in `body.loops` that loop label is.
+    /// Records that a failed jump named the innermost open loop label `name`, so it is not
+    /// reported unused. Returns that label's index in `body.state.loops`.
     fn named_by_failed_jump(&mut self, name: Symbol) -> usize {
         let (at, span) = self
             .open_label(name)
@@ -1542,8 +1542,8 @@ impl Checker<'_> {
     }
 
     /// The loop the jump at `span` acts on, the one with its loop `label` or else the innermost:
-    /// its index in `body.loops`, and how many loop bodies lie between them. A `break` marks it
-    /// broken, and a label marks it used. A loop header on the way, the target's own included,
+    /// its index in `body.state.loops`, and how many loop bodies lie between them. A `break` marks
+    /// it broken, and a label marks it used. A loop header on the way, the target's own included,
     /// would be left, so the jump is E0082 there.
     fn target(
         &mut self,

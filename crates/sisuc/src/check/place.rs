@@ -393,8 +393,9 @@ impl Checker<'_> {
     }
 
     /// Whether the call of `method` on `receiver` checks its receiver as a place, which waits for
-    /// the call in `body.pushed`: a `push`, or a method that shares its name with a `mut self`
-    /// method. When a `?.` call resolves to a plain method, `member_of` reads the parked place.
+    /// the call in `body.hints.pushed`: a `push`, or a method that shares its name with a
+    /// `mut self` method. When a `?.` call resolves to a plain method, `member_of` reads the parked
+    /// place.
     pub(super) fn parks_receiver(
         &mut self,
         receiver: &ast::Expr,
@@ -482,8 +483,8 @@ impl Checker<'_> {
         }
     }
 
-    /// The receiver of a `push`, checked once as a place. The place waits in `body.pushed` for
-    /// `push`, or for the method lookup that finds the receiver is no array. The result is the
+    /// The receiver of a `push`, checked once as a place. The place waits in `body.hints.pushed`
+    /// for `push`, or for the method lookup that finds the receiver is no array. The result is the
     /// value the place holds, which owns the operands of the place.
     ///
     /// A call of a mutating method counts as a change of the place as soon as the receiver is
@@ -517,8 +518,8 @@ impl Checker<'_> {
     }
 
     /// The receiver of a call of `method`, a name that a `mut self` method has, checked once as a
-    /// place. The place waits in `body.pushed` for the call to find the method. Nothing is stamped
-    /// yet: a plain method only reads its receiver.
+    /// place. The place waits in `body.hints.pushed` for the call to find the method. Nothing is
+    /// stamped yet: a plain method only reads its receiver.
     pub(super) fn receiver_place(
         &mut self,
         receiver: &ast::Expr,
@@ -547,9 +548,10 @@ impl Checker<'_> {
         }
     }
 
-    /// Keeps `place`, the place of `receiver`, in `body.pushed`, and gives the value it holds,
-    /// which owns the operands of the place. When `defer_guard` is true, a guarded place stays on
-    /// `place.path` behind a placeholder so `SafeMethod::ReadParked` reads and wraps it cleanly.
+    /// Keeps `place`, the place of `receiver`, in `body.hints.pushed`, and gives the value it
+    /// holds, which owns the operands of the place. When `defer_guard` is true, a guarded place
+    /// stays on `place.path` behind a placeholder so `SafeMethod::ReadParked` reads and wraps it
+    /// cleanly.
     fn park(
         &mut self,
         receiver: &ast::Expr,

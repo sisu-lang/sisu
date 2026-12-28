@@ -5366,7 +5366,8 @@ impl Checker<'_> {
     }
 
     /// Runs `f` with the kept `Ahead::Block` or `Ahead::Bound` scope for `key` pushed onto
-    /// `body.scopes`, restoring the scope afterward. Returns `None` when no kept scope exists.
+    /// `body.state.scopes`, restoring the scope afterward. Returns `None` when no kept scope
+    /// exists.
     fn with_kept_scope<R>(&mut self, key: Span, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
         let &index = self.body.memos.ahead_at.get(&(key, true))?;
         let Some(Ahead::Block(scope, _) | Ahead::Bound(_, _, scope, _)) =

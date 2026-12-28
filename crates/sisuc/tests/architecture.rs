@@ -449,6 +449,12 @@ fn register_field_counts_should_report_mismatched_struct_counts() {
     });
     assert_eq!(wrong.len(), 1);
     assert!(wrong[0].contains("`mod::Bar`") && wrong[0].contains("999") && wrong[0].contains('7'));
+    let live = check_register_field_counts_with(
+        "| `Body` holds, in 0 fields | `check::Body` | Never |\n",
+        field_count,
+    );
+    assert_eq!(live.len(), 1);
+    assert!(live[0].contains("`check::Body`"));
 }
 
 /// Each package that `cargo tree` reaches through normal dependencies with `args`, on each target

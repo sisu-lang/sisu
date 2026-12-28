@@ -1263,7 +1263,7 @@ pub(super) struct Snapshot {
     final_unions: usize,
 }
 
-/// Paired mark for `Table` and `body.candidate_bounds`.
+/// Paired mark for `Table` and `body.hints.candidate_bounds`.
 #[derive(Clone, Copy)]
 #[must_use = "a candidate snapshot should be kept or rolled back"]
 pub(super) struct CandidateMark {
@@ -5858,7 +5858,7 @@ fn sort_work_by_origin_start(work: &mut Vec<(Type, LiteralOrigin)>) {
 /// A checked result whose types the write-back puts in place: each open `Int` is `i64`, and each
 /// `Any` set that no type reached is E0050.
 pub(super) trait WriteBack {
-    /// Whether this result owns locals in `Checker::body.locals` that write-back must walk.
+    /// Whether this result owns locals in `BodyState::locals` that write-back must walk.
     fn walks_locals(&self) -> bool {
         false
     }
