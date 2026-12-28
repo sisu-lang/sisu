@@ -2065,12 +2065,6 @@ impl<'a> Lowering<'a> {
                 return None;
             };
             let op = self.pinned(op, later);
-            if track
-                && let Operand::Move(t) = op
-                && self.tracks_scope(t)
-            {
-                self.scope.push((t, false));
-            }
             Some((op, None))
         } else if self.is_move_only_place_read(e) {
             let Some((place, temp)) = self.path(e) else {
@@ -2146,12 +2140,6 @@ impl<'a> Lowering<'a> {
                     return None;
                 };
                 let op = self.pinned(op, later);
-                if track
-                    && let Operand::Move(t) = op
-                    && self.tracks_scope(t)
-                {
-                    self.scope.push((t, false));
-                }
                 ops.push(op);
                 continue;
             }

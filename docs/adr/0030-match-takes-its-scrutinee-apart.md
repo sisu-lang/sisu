@@ -93,8 +93,8 @@ Checked with GitHits.
 
 ## Amendment, 2026-12-28: reuse tokens are dropped by liveness
 
-Lowering no longer pushes reuse tokens onto the scope stack (Option A).
-`mir::drops` frees each unconsumed token at its last live edge instead of at
+Lowering no longer pushes reuse tokens onto the scope stack.
+`mir::drops` frees each unconsumed token at its last live point instead of at
 every `match` arm exit.
 
 A token from a `match` arm whose sibling arms do not reach the join stays

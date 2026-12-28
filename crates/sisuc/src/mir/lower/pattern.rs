@@ -28,13 +28,14 @@
 //!
 //! `let pattern = scrutinee else { block }` is the one form whose bindings outlive the form. A
 //! borrowed binding stays to the end of the enclosing block. So does the borrow temporary of a
-//! borrowed place. The `else` block runs on the fail edge, with the scrutinee's counted
-//! temporary on the scope stack, so its jump releases it.
+//! borrowed place. The `else` block runs on the fail edge. Only a move-only scrutinee temporary
+//! stays on the scope stack for its jump to release.
 //!
 //! The pass edge commits as a `match` does. It releases an owned temporary or takes it apart.
 //! In the `Some` form, the owned optional moves its payload out on the pass edge, and holds
-//! `None` on the fail edge. After the commit the form pops nothing. The release of the enclosing
-//! block, and of each jump, ends the bindings.
+//! `None` on the fail edge. After the commit the form pops nothing. Each jump out of the
+//! enclosing block releases move-only bindings and ends borrowed ones; `mir::drops` drops
+//! copyable bindings and reuse tokens.
 //!
 //! This is safe because `borrowed_place` gives only places that nothing in the function can
 //! write: a borrowed parameter, a field without `mut`, a guarded binding. Every other scrutinee

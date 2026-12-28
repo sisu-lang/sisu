@@ -198,14 +198,7 @@ pub(super) fn place(function: &mut Function) {
             );
         }
         if needs_owned {
-            owned_walk.compute(
-                local,
-                owned_param,
-                mentions,
-                live.live_in_blocks,
-                function,
-                stamp,
-            );
+            owned_walk.compute(owned_param, mentions, live.live_in_blocks, function, stamp);
         }
 
         // Rules 2 and 3: post-def and last non-consuming post-read drops.
@@ -630,7 +623,6 @@ impl OwnedWalk {
 
     fn compute(
         &mut self,
-        local: LocalId,
         owned_param: bool,
         mentions: &[Mention],
         live_in_blocks: &[BlockId],
@@ -683,7 +675,7 @@ impl OwnedWalk {
             }
             if owned && !self.owned_term.has(block, stamp) {
                 self.owned_term.set(block, stamp);
-                self.propagate_from(block, local, function, stamp);
+                self.propagate_from(block, function, stamp);
             }
             offset += chunk.len();
         }
@@ -695,7 +687,7 @@ impl OwnedWalk {
 
         if owned_param && !bb0_mentioned && !self.owned_term.has(BlockId(0), stamp) {
             self.owned_term.set(BlockId(0), stamp);
-            self.propagate_from(BlockId(0), local, function, stamp);
+            self.propagate_from(BlockId(0), function, stamp);
         }
 
         while let Some(block) = self.stack.pop() {
@@ -705,7 +697,7 @@ impl OwnedWalk {
             }
             if !self.owned_term.has(block, stamp) {
                 self.owned_term.set(block, stamp);
-                self.propagate_from(block, local, function, stamp);
+                self.propagate_from(block, function, stamp);
             }
         }
 
@@ -733,22 +725,10 @@ impl OwnedWalk {
         }
     }
 
-    fn propagate_from(
-        &mut self,
-        block: BlockId,
-        local: LocalId,
-        function: &Function,
-        stamp: usize,
-    ) {
+    fn propagate_from(&mut self, block: BlockId, function: &Function, stamp: usize) {
         let term = &function.blocks[block.0].term;
-        for (edge_index, succ) in term.successors().enumerate() {
+        for succ in term.successors() {
             step();
-            if matches!(
-                term,
-                Terminator::IfPresent { optional, .. } if *optional == local && edge_index == 1
-            ) {
-                continue;
-            }
             if self.allowed.has(succ, stamp) && !self.owned_in.has(succ, stamp) {
                 self.owned_in.set(succ, stamp);
                 self.stack.push(succ);
@@ -819,9 +799,6 @@ impl BorrowWalk {
 
         for &child in children {
             let trans_blocks = &all_child_trans[child.0];
-            if trans_blocks.is_empty() {
-                continue;
-            }
             // Monotonic stamp per (root, child) walk avoids clearing `open_in` and `has_trans`.
             let b_stamp = self.next_stamp;
             self.next_stamp += 1;

@@ -137,6 +137,9 @@ pub(super) fn liveness(function: &Function) -> Liveness {
 /// Runs a sparse per-local Boissinot liveness walk for each counted local that `wanted` selects.
 /// With `reverse`, visits locals in descending `LocalId` order.
 /// Statement entries passed to `visit` are in reverse `(block, at)` order.
+///
+/// Recorded exception (user ruling, 2026-12-28, `docs/register.md`): cost is the sum of
+/// live blocks across locals. When `k` locals stay live across `k` branches, this is `k * k`.
 pub(super) fn walk(
     function: &Function,
     wanted: impl Fn(LocalId) -> bool,
