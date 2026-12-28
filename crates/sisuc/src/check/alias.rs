@@ -58,6 +58,8 @@ thread_local! {
     pub(super) static MEMO_PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many aliases the walk over them has entered on this thread.
     pub(super) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many alias `UseCheck` entries `use_checks_with` has processed on this thread.
+    pub(super) static USE_CHECK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The most aliases that the walk may enter on this thread: the one that passes it panics, so a
     /// test of a walk that would not end fails at once, as a stack overflow does not.
     pub(super) static VISIT_BUDGET: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
@@ -720,6 +722,8 @@ impl Checker<'_> {
     ) -> Result<(), Reported> {
         let mut held = Ok(());
         for &check in checks {
+            #[cfg(test)]
+            USE_CHECK_STEPS.set(USE_CHECK_STEPS.get() + 1);
             let (of, applied) = match check {
                 UseCheck::Applied(ty) => (ty, None),
                 UseCheck::Conforms {
