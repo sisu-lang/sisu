@@ -48,18 +48,20 @@ Then let `review_round.py` do the fixed steps, for every kind. `<skill base>` is
 python3 <skill base>/scripts/review_round.py prepare <repository root> RUN <target> --kind <spec|plan|diff> --doc <spec or plan>
 ```
 
-It takes `build_sisu.sh`, `diff_brief.py` and `CODING_STANDARDS.md` from `origin/main` into `RUN`. It builds `sisu` into `RUN/bin` for a diff (`BOTH`, `HEAD`, or `NONE`): both ends for compiler, build, or `docs/diagnostics/` changes, head for other docs, site, or `.sisu`, and none otherwise. It writes `RUN/brief.md` with `RUN/focus.md`, and records the checkout in `RUN/tree-1.txt`. Run it just before the launch. For optional flags (`--doc`, `--pr-body`, `--mutation-log`, `--coverage`, `--memory-safety-log`) and `docs/register.md` guards, see [edge-cases.md](edge-cases.md) (Brief flags and guards).
+It takes `build_sisu.sh`, `diff_brief.py` and `CODING_STANDARDS.md` from `origin/main` into `RUN`. It builds `sisu` into `RUN/bin` for a diff (`BOTH`, `HEAD`, or `NONE`): both ends for compiler, build, or `docs/diagnostics/` changes, head for other docs, site, or `.sisu`, and none otherwise. `build_sisu.sh` reuses a per-clone cache under `<main checkout>/.scratch/review-build-cache` (`SISU_BUILD_CACHE` overrides it; `none` disables it) and copies binaries into `RUN/bin`. It writes `RUN/brief.md` with `RUN/focus.md`, and records the checkout in `RUN/tree-1.txt`. Run it just before the launch. For optional flags (`--doc`, `--pr-body`, `--mutation-log`, `--coverage`, `--memory-safety-log`) and `docs/register.md` guards, see [edge-cases.md](edge-cases.md) (Brief flags and guards).
 
 ### 3. Launch the reviewers
+
+For task diffs, run `review-sisu` only on high-risk tasks or 2-to-3-task checkpoints. High-risk tasks touch checker inference or moves, `mir`, drop or RC logic, codegen, ABI, runtime, or shared invariants. Skip task review on low-risk tasks such as mechanical refactors, CLI or build plumbing, docs, or small isolated edits. Also skip task review on the last or sole task of a branch; the final review checks that diff.
 
 Each review has a primary seat. Round 1 can also have an outside seat.
 
 | Review | Primary seat | Outside seat |
 | --- | --- | --- |
 | spec or plan | `opus-high` | round 1, when chosen |
-| the diff of one task | `opus-medium` | round 1, when chosen |
-| the diff of one task in the light flow of `solve-issues` | `opus-medium` | none |
+| the diff of one task or checkpoint | `opus-medium` | none (round 1 outside seat only when the user asks) |
 | the final diff of a branch or a milestone | `opus-high` | round 1, when chosen |
+| the final diff in the light flow of `solve-issues` | `opus-medium` | none |
 
 The primary seat reviews every round. In a later round it reviews alone, and
 it also checks the fixes for the outside seat's findings.
@@ -135,7 +137,7 @@ The executor compares the probes of every round with `python3 scripts/diag_diff.
 
 A large fix round of a final diff runs one more mutation test ([final-diff.md](final-diff.md), A large fix round).
 
-When you fixed a blocking finding, review again. Markdown-only diffs that touch no rule or test-read doc are exempt ([edge-cases.md](edge-cases.md)). Write `RUN/focus-<round>.md` with the fixes and what you probed. Run `review_round.py prepare` with the round's target (for a diff, the fix range) and `--round <round>`. Send `RUN/brief-<round>.md` to the primary seat; its report goes to `RUN/<stem>-<round>.md`.
+For a spec, a plan, or a final branch diff, review again when you fixed a blocking finding. Markdown-only diffs that touch no rule or test-read doc are exempt ([edge-cases.md](edge-cases.md)). For a task or checkpoint diff, skip round 2 by default after fixing accepted findings. Prove new tests red before green, and pass `make test` (plus `make form-matrix` after front-end changes). Run round 2 on a task or checkpoint only when round 1 found a soundness, crash, memory-safety, or design-rewrite defect that later tasks depend on. When you review again, write `RUN/focus-<round>.md` with the fixes and what you probed. Run `review_round.py prepare` with the round's target (for a diff, the fix range) and `--round <round>`. Send `RUN/brief-<round>.md` to the primary seat; its report goes to `RUN/<stem>-<round>.md`.
 
 For fix-round limits, handling blocking findings still open after the last round, and the `opus-high` redo procedure, see [edge-cases.md](edge-cases.md) (Re-review exceptions and fix-round limits).
 
