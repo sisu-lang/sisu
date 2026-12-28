@@ -698,15 +698,14 @@ pub(super) struct CallResult<'ctx> {
     pub(super) out_slots: Vec<Option<PointerValue<'ctx>>>,
 }
 
-/// How a Sisu value crosses a function boundary (ADR 0029). Every function type that takes a
-/// Sisu value, every call that passes one and every function entry that receives one goes
-/// through these three, so a change to the layout of a value is a change here. An array or a
-/// string, or the optional of one, crosses as three scalar parameters: its block, its data and
-/// its length. LLVM puts `range` only on an integer, so it is never one struct parameter.
-/// The out pointers of the `mut` parameters follow the value parameters (`out_param_types`).
-/// A value that stays in memory (`by_memory`) crosses as one pointer to it, which the callee reads
-/// and does not write. A result of that kind has no LLVM return value: the last parameter points
-/// to the place for it (`function_type`).
+/// How a Sisu value crosses a function boundary (ADR 0029). `CallSig` with `declare_fn`,
+/// `unpack_entry` and `emit_call` owns parameter order across calls. `param_types`, `split` and
+/// `join` own how one value crosses a call. An array or a string, or the optional of one, crosses
+/// as three scalar parameters: its block, its data and its length. LLVM puts `range` only on an
+/// integer, so it is never one struct parameter. The out pointers of the `mut` parameters follow
+/// the value parameters (`out_param_types`). A value that stays in memory (`by_memory`) crosses
+/// as one pointer to it, which the callee reads and does not write. A result of that kind has no
+/// LLVM return value: the last parameter points to the place for it (`function_type`).
 impl<'ctx> Codegen<'ctx, '_> {
     /// Builds the LLVM function type for `sig`.
     pub(super) fn call_fn_type(&self, sig: &CallSig<'_>) -> FunctionType<'ctx> {
@@ -970,6 +969,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         };
         CallResult { value, out_slots }
     }
+
     /// The LLVM types of the parameters that one value of type `ty` takes, in order.
     pub(super) fn param_types(&self, ty: Type) -> Vec<BasicMetadataTypeEnum<'ctx>> {
         if three_words(ty) {
