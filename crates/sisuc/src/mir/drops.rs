@@ -602,9 +602,6 @@ impl OwnedWalk {
         }
     }
 
-    /// Runs one sparse forward walk per borrow child.
-    /// Recorded exception (`docs/register.md`): `k` open bindings across `k` guard branches cost
-    /// `k * k`. Kept by user ruling (2026-12-28).
     fn compute(
         &mut self,
         owned_param: bool,

@@ -1614,3 +1614,47 @@ fn place_should_not_release_root_read_in_block_that_borrow_crosses() {
     assert_eq!(release_locals(&function.blocks[2]), []);
     assert_eq!(crate::mir::certify::certify(&function), Ok(()));
 }
+
+#[test]
+fn place_should_release_scoped_local_before_earlier_shared_abort_block() {
+    // GIVEN shared abort `bb1` has a lower dominator pre-order number than `scope = bb2`.
+    // AND `hi <= last(bb2)` holds while `pre(bb2) <= lo` is false.
+    let mut b = Builder::new("shared_abort_lower_pre");
+    let c1 = b.param("c1", Type::BOOL);
+    let c2 = b.param("c2", Type::BOOL);
+    let x = b.local("x", Type::array(Type::I64));
+    let msg = b.local("msg", Type::STRING);
+    b.scope(x, BlockId(2));
+    b.block(Vec::new(), branch(c1, 1, 2));
+    b.block(vec![fresh(msg)], panic_term(msg));
+    b.block(vec![fresh(x)], branch(c2, 1, 3));
+    b.block(vec![consume(x)], ret());
+    let mut f = b.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut f);
+
+    // THEN `x` releases before escaping into `bb1` and `certify` passes.
+    assert_eq!(crate::mir::certify::certify(&f), Ok(()));
+}
+
+#[test]
+fn place_should_release_before_borrow_def_in_aborting_block() {
+    // GIVEN an owned local overwritten by `Rvalue::Borrow` inside an always-aborting block.
+    let mut b = Builder::new("borrow_def_in_abort");
+    let cond = b.param("cond", Type::BOOL);
+    let root = b.param("root", Type::STRING);
+    let bind = b.local("bind", Type::STRING);
+    let msg = b.local("msg", Type::STRING);
+    b.owner(bind, root);
+    b.block(vec![fresh(bind)], branch(cond, 1, 2));
+    b.block(vec![borrow(bind, root), fresh(msg)], panic_term(msg));
+    b.block(vec![consume(bind)], ret());
+    let mut f = b.finish();
+
+    // WHEN `drops::place` runs on the function.
+    place(&mut f);
+
+    // THEN `bind` releases before entering the aborting borrow and `certify` passes.
+    assert_eq!(crate::mir::certify::certify(&f), Ok(()));
+}

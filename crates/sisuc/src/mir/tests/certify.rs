@@ -5498,7 +5498,11 @@ fn keeps_proofs_should_allow_unrelated_free_and_reject_released_index() {
         ],
         ..whole(arr)
     };
-    idx_bad.block(vec![], test(place.clone(), 1, 2));
+    let tested = Place {
+        projections: vec![place.projections[0].clone()],
+        ..whole(arr)
+    };
+    idx_bad.block(vec![], test(tested, 1, 2));
     idx_bad.block(
         vec![
             Statement::Release(idx),
