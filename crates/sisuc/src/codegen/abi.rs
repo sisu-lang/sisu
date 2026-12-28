@@ -811,19 +811,20 @@ impl<'ctx> Codegen<'ctx, '_> {
     }
 
     /// The out slots of a call whose parameters `muts` flags: one `alloca` in the entry block for
-    /// each `mut` parameter, indexed by parameter, of the type `ty` gives. Their pointers go onto
+    /// each `mut` parameter, indexed by parameter, of the type in `params`. Their pointers go onto
     /// `args` after the value arguments and before the location of a prelude callee
     /// (`out_param_types`).
     fn push_out_slots(
         &self,
         muts: &[bool],
-        ty: impl Fn(usize) -> Type,
+        params: &[Type],
         args: &mut Vec<BasicMetadataValueEnum<'ctx>>,
     ) -> Vec<Option<PointerValue<'ctx>>> {
-        let slots: Vec<_> = (muts.iter().enumerate())
-            .map(|(index, &m)| {
+        let slots: Vec<_> = (muts.iter().zip(params))
+            .map(|(&m, &param)| {
                 m.then(|| {
-                    let ty = (self.llvm_type(ty(index)))
+                    let ty = self
+                        .llvm_type(param)
                         .expect("a `mut` parameter should have a value type");
                     self.entry_alloca(ty, "out")
                 })
@@ -907,7 +908,7 @@ impl<'ctx> Codegen<'ctx, '_> {
                 Vec::new()
             }
             OutArgs::AllocSlots if !sig.muts.contains(&true) => Vec::new(),
-            OutArgs::AllocSlots => self.push_out_slots(sig.muts, |i| sig.params[i], &mut call_args),
+            OutArgs::AllocSlots => self.push_out_slots(sig.muts, sig.params, &mut call_args),
             OutArgs::Forward(ptrs) => {
                 debug_assert_eq!(
                     ptrs.len(),
@@ -960,9 +961,11 @@ impl<'ctx> Codegen<'ctx, '_> {
             Some(self.in_memory(slot, ty))
         } else {
             call.try_as_basic_value().basic().inspect(|&result| {
-                if let Some(ret) = sig.ret {
-                    self.assume_len(ret, result);
-                }
+                self.assume_len(
+                    sig.ret
+                        .expect("a call with a basic return value should have a return type"),
+                    result,
+                );
             })
         };
         CallResult { value, out_slots }

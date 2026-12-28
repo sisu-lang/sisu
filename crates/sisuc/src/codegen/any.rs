@@ -336,15 +336,19 @@ impl<'ctx> Codegen<'ctx, '_> {
             "no table entry should call a method of the prelude"
         );
         // The receiver is the data, a pointer, whatever the method's `self` is.
-        let others: Vec<Type> = function.locals[1..function.params]
-            .iter()
-            .map(|param| param.ty)
+        let method_tys: Vec<Type> = std::iter::once(ty)
+            .chain(
+                function.locals[1..function.params]
+                    .iter()
+                    .map(|param| param.ty),
+            )
             .collect();
+        let others = &method_tys[1..];
         // The out pointers follow the receiver and the value parameters; slot 0 is mutated inside
         // the unique box by this glue rather than passed by the caller.
         let entry_sig = CallSig {
             raw_receiver: true,
-            params: &others,
+            params: others,
             muts: &function.muts[1..],
             prelude_site: false,
             ret: Some(function.ret),
@@ -374,9 +378,6 @@ impl<'ctx> Codegen<'ctx, '_> {
             }
             (receiver, None)
         };
-        let mut method_tys = Vec::with_capacity(1 + others.len());
-        method_tys.push(ty);
-        method_tys.extend_from_slice(&others);
         let method_sig = CallSig::for_function(function, &method_tys);
         let method_args: Vec<(BasicValueEnum<'ctx>, Type)> = std::iter::once((receiver, ty))
             .chain(entry.values.iter().copied().zip(others.iter().copied()))
