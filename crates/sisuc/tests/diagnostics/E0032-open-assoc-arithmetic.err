@@ -1,4 +1,4 @@
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` or `f64`, found `string`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` or `f64`, found `string`
   --> E0032-open-assoc-arithmetic.sisu:88:13
    |
 88 |     let r = get(StrInt(v: n)) - 1
@@ -62,13 +62,13 @@ error[E0032]: expected `i64`, found `i64?`
 160 |     let r = get(OptBox(v: n)) - 1
     |             ^^^^^^^^^^^^^^^^^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` or `f64`, found `bool?`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` or `f64`, found `bool?`
    --> E0032-open-assoc-arithmetic.sisu:168:13
     |
 168 |     let r = get(OptBool(v: n)) - 1
     |             ^^^^^^^^^^^^^^^^^^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f64` or `string`, found `bool`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64` or `string`, found `bool`
    --> E0032-open-assoc-arithmetic.sisu:177:5
     |
 177 |     r += "!"
@@ -80,13 +80,13 @@ error[E0032]: expected `string`, found `string?`
 186 |     r += "!"
     |     ^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64` or `f64`, found `[string]`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `[string]`
    --> E0032-open-assoc-arithmetic.sisu:195:14
     |
 195 |     let _ = -a
     |              ^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64` or `f64`, found `string?`
+error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string?`
    --> E0032-open-assoc-arithmetic.sisu:197:14
     |
 197 |     let r = -Some(get(StrInt(v: n2)))

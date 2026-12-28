@@ -1,0 +1,8 @@
+// GIVEN an `f32` value `x` compared against `f32.nan`
+// WHEN `==` and `!=` are checked
+// THEN W0005 warns that each comparison is fixed and suggests `is_nan()`
+fn main() {
+    let x: f32 = 0.5
+    print(x == f32.nan)
+    print(x != f32.nan)
+}

@@ -310,8 +310,8 @@ impl<'ctx> Codegen<'ctx, '_> {
             TypeKind::Int(int) => Some(self.int_llvm_type(int).into()),
             TypeKind::Float(float) => Some(
                 match float {
+                    FloatType::F32 => self.context.f32_type(),
                     FloatType::F64 => self.context.f64_type(),
-                    FloatType::F32 => unreachable!("f32 lands in part 3"),
                 }
                 .into(),
             ),

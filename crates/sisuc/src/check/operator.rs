@@ -16,7 +16,7 @@ use crate::diagnostic::{
     Diagnostic, DiagnosticKind, Expected, JoinFormName, NegatedHelp, PeelIs, PeelLayers,
 };
 use crate::lang::{self, Dispatch};
-use crate::number::{IntType, NumberType};
+use crate::number::{FloatType, IntType, NumberType};
 use crate::source::Span;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
 
@@ -45,6 +45,11 @@ impl Checker<'_> {
         // `None + 1`.
         let given = if self.none_written(operand) {
             Expectation::Required(Type::I64, Origin::None)
+        } else if matches!(operand.kind, ExprKind::Float(_))
+            && expected.ty().map(payload).and_then(Type::float_type) == Some(FloatType::F32)
+        {
+            // Temporary Task 1 bridge until Task 2 adds open `Kind::Float` inference.
+            Expectation::Required(Type::F32, Origin::None)
         } else {
             Expectation::Member
         };
@@ -701,7 +706,13 @@ impl Checker<'_> {
             Expectation::None => None,
             _ => number,
         };
-        if literals.is_some() && !operands.iter().all(|e| self.int_literal(e)) {
+        // Temporary Task 1 bridge until Task 2 adds open `Kind::Float` inference.
+        let is_f32_target = literals.is_some_and(|(t, _)| t == Type::F32);
+        if literals.is_some()
+            && !operands.iter().all(|e| {
+                self.int_literal(e) || (is_f32_target && matches!(e.kind, ExprKind::Float(_)))
+            })
+        {
             literals = None;
         }
         let required_pick = number.map(|(t, _)| t).or_else(|| match expected {
@@ -1054,6 +1065,10 @@ impl Checker<'_> {
             } else {
                 let expected = match (literals, &e.kind) {
                     (Some((ty, _)), ExprKind::Int { .. }) => self.beside_closed(e, Some(ty)),
+                    // Temporary Task 1 bridge until Task 2 adds open `Kind::Float` inference.
+                    (Some((Type::F32, origin)), ExprKind::Float(_)) => {
+                        Expectation::Required(Type::F32, origin)
+                    }
                     (Some((ty, origin)), ExprKind::Binary { .. }) => {
                         Expectation::Required(ty, origin)
                     }

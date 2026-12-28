@@ -279,8 +279,8 @@ impl<'ctx> Codegen<'ctx, '_> {
         self.int_compare(predicate, lhs.into_int_value(), rhs.into_int_value())
     }
 
-    /// Converts `value` from `from` to `to` for active integer, `f64`, and `char` pairs.
-    /// Fallible targets return an optional with no branch; `f32` panics until Part 3 lands.
+    /// Converts `value` from `from` to `to` for active integer, float, and `char` pairs.
+    /// Fallible targets return an optional with no branch.
     #[expect(
         clippy::too_many_lines,
         reason = "exhaustive scalar conversion dispatch keeps every pair in one match"
@@ -292,25 +292,46 @@ impl<'ctx> Codegen<'ctx, '_> {
         value: BasicValueEnum<'ctx>,
     ) -> BasicValueEnum<'ctx> {
         let (fits, payload) = match (from.kind(), to.kind()) {
-            (TypeKind::Float(FloatType::F64), TypeKind::Optional(inner)) => {
+            (TypeKind::Float(_), TypeKind::Optional(inner)) => {
                 if let Some(to_int) = inner.int_type() {
                     let (fits, n) = self.float_to_int(value.into_float_value(), to_int);
                     return self.optional(to, fits, n.into());
                 }
                 unreachable!("the checker should give no conversion from `{from}` to `{to}`");
             }
-            (TypeKind::Int(from_int), TypeKind::Float(FloatType::F64)) => {
+            (TypeKind::Int(from_int), TypeKind::Float(to_float)) => {
                 let int_value = value.into_int_value();
-                let f64_type = self.context.f64_type();
+                let float_type = match to_float {
+                    FloatType::F32 => self.context.f32_type(),
+                    FloatType::F64 => self.context.f64_type(),
+                };
                 return if from_int.is_signed() {
                     self.builder
-                        .build_signed_int_to_float(int_value, f64_type, "float")
+                        .build_signed_int_to_float(int_value, float_type, "float")
                 } else {
                     self.builder
-                        .build_unsigned_int_to_float(int_value, f64_type, "float")
+                        .build_unsigned_int_to_float(int_value, float_type, "float")
                 }
                 .expect(POSITIONED)
                 .into();
+            }
+            (TypeKind::Float(FloatType::F32), TypeKind::Float(FloatType::F64)) => {
+                return self
+                    .builder
+                    .build_float_ext(value.into_float_value(), self.context.f64_type(), "widened")
+                    .expect(POSITIONED)
+                    .into();
+            }
+            (TypeKind::Float(FloatType::F64), TypeKind::Float(FloatType::F32)) => {
+                return self
+                    .builder
+                    .build_float_trunc(
+                        value.into_float_value(),
+                        self.context.f32_type(),
+                        "narrowed",
+                    )
+                    .expect(POSITIONED)
+                    .into();
             }
             (TypeKind::Char, TypeKind::Int(IntType::I64)) => {
                 return self
@@ -342,23 +363,14 @@ impl<'ctx> Codegen<'ctx, '_> {
                 };
                 return self.int_to_int_fallible(from_int, to_int, to, value.into_int_value());
             }
-            (TypeKind::Float(FloatType::F32), _)
-            | (
-                TypeKind::Int(_) | TypeKind::Float(_) | TypeKind::Char,
-                TypeKind::Float(FloatType::F32),
-            ) => unreachable!("f32 conversions land in part 3"),
             (
                 TypeKind::Char,
-                TypeKind::Int(_)
-                | TypeKind::Optional(_)
-                | TypeKind::Char
-                | TypeKind::Float(FloatType::F64),
+                TypeKind::Int(_) | TypeKind::Optional(_) | TypeKind::Char | TypeKind::Float(_),
             )
-            | (TypeKind::Int(_) | TypeKind::Float(FloatType::F64), TypeKind::Char)
-            | (
-                TypeKind::Float(FloatType::F64),
-                TypeKind::Int(_) | TypeKind::Float(FloatType::F64),
-            ) => {
+            | (TypeKind::Int(_) | TypeKind::Float(_), TypeKind::Char)
+            | (TypeKind::Float(_), TypeKind::Int(_))
+            | (TypeKind::Float(FloatType::F32), TypeKind::Float(FloatType::F32))
+            | (TypeKind::Float(FloatType::F64), TypeKind::Float(FloatType::F64)) => {
                 unreachable!("the checker should give no conversion from `{from}` to `{to}`")
             }
             (TypeKind::Infer(_), _)
@@ -500,7 +512,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         target: IntType,
     ) -> (IntValue<'ctx>, IntValue<'ctx>) {
         let target_type = self.int_llvm_type(target);
-        let f64_type = self.context.f64_type();
+        let float_type = x.get_type();
         let bits = target.bytes() * 8;
         let (lo, hi, intrinsic) = if target.is_signed() {
             let bound = (1_u128 << (bits - 1)) as f64;
@@ -509,11 +521,11 @@ impl<'ctx> Codegen<'ctx, '_> {
             let bound = (1_u128 << bits) as f64;
             (0.0, bound, "llvm.fptoui.sat")
         };
-        let above = self.float_compare(FloatPredicate::OGE, x, f64_type.const_float(lo));
-        let below = self.float_compare(FloatPredicate::OLT, x, f64_type.const_float(hi)); // spellchecker:disable-line
+        let above = self.float_compare(FloatPredicate::OGE, x, float_type.const_float(lo));
+        let below = self.float_compare(FloatPredicate::OLT, x, float_type.const_float(hi)); // spellchecker:disable-line
         let saturating = Intrinsic::find(intrinsic)
             .expect("LLVM should provide `llvm.fpto*i.sat` by name")
-            .get_declaration(&self.module, &[target_type.into(), f64_type.into()])
+            .get_declaration(&self.module, &[target_type.into(), float_type.into()])
             .expect("`llvm.fpto*i.sat` should be overloaded on its result and operand types");
         let n = self
             .builder
@@ -524,10 +536,11 @@ impl<'ctx> Codegen<'ctx, '_> {
             .expect("`llvm.fpto*i.sat` should return an integer")
             .into_int_value();
         let back = if target.is_signed() {
-            self.builder.build_signed_int_to_float(n, f64_type, "back")
+            self.builder
+                .build_signed_int_to_float(n, float_type, "back")
         } else {
             self.builder
-                .build_unsigned_int_to_float(n, f64_type, "back")
+                .build_unsigned_int_to_float(n, float_type, "back")
         }
         .expect(POSITIONED);
         let whole = self.float_compare(FloatPredicate::OEQ, back, x);

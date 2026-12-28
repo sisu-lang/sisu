@@ -6638,6 +6638,7 @@ impl Checker<'_> {
             self.error(DiagnosticKind::NotExactlyF64 {
                 text: self.source.text(literal).to_string(),
                 nearest,
+                ty: float.name(),
                 at: literal,
             });
         }

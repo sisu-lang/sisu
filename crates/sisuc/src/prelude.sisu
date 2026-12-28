@@ -234,6 +234,18 @@ extend [u64] {
     }
 }
 
+// The sum of an `[f32]`: the elements added in order from `0.0`, so an empty array sums to
+// `0.0`.
+extend [f32] {
+    fn sum(self) -> f32 {
+        let mut total: f32 = 0.0
+        for x in self {
+            total += x
+        }
+        total
+    }
+}
+
 // The sum of an `[f64]`: the elements added in order from `0.0`, so an empty array sums to
 // `0.0`.
 extend [f64] {

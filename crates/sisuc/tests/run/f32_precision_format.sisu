@@ -1,0 +1,7 @@
+// GIVEN an `f32` value `2.5`
+// WHEN formatted with `.2` precision
+// THEN it prints `2.50`
+fn main() {
+    let x: f32 = 2.5
+    print("{x:.2}")
+}

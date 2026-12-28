@@ -1905,7 +1905,7 @@ fn a_bound_should_build_what_its_interface_declares_once_and_probe_a_type_once()
     let functions = |n: usize| {
         let declared: Vec<String> = (0..n).map(|i| format!("    type A{i}\n")).collect();
         let each: Vec<String> = (0..n)
-            .map(|i| format!("fn f{i}<S: Big, U: Convert<S.A0>>(_s: S, _u: U) {{}}"))
+            .map(|i| format!("fn g{i}<S: Big, U: Convert<S.A0>>(_s: S, _u: U) {{}}"))
             .collect();
         format!(
             "interface Big {{\n{}}}\n{}\nfn main() {{}}",

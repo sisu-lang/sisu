@@ -297,6 +297,7 @@ impl Checker<'_> {
                 let reported = self.error(DiagnosticKind::NotExactlyF64 {
                     text: self.source.text(literal).to_string(),
                     nearest,
+                    ty: float.name(),
                     at: literal,
                 });
                 return Err(Poisoned {
@@ -385,6 +386,36 @@ impl Checker<'_> {
         ty
     }
 
+    /// Checks a float literal against `expected`, picking the single-rounded `f32` value when
+    /// the expected type is `f32` and `f64` otherwise.
+    fn float_literal(&mut self, span: Span, lit: lexer::Float, expected: Expectation) -> Checked {
+        match expected.ty().map(payload).and_then(Type::float_type) {
+            Some(FloatType::F32) => {
+                if !lit.f32.is_finite() {
+                    let reported = self.error(DiagnosticKind::FloatOutOfRange {
+                        ty: "f32",
+                        at: span,
+                        use_at: None,
+                    });
+                    return Err(Poisoned {
+                        ty: Some(Type::F32),
+                        ..mismatch_poison(reported)
+                    });
+                }
+                Ok(tir::Expr::new(
+                    tir::ExprKind::Float(f64::from(lit.f32)),
+                    Type::F32,
+                    span,
+                ))
+            }
+            Some(FloatType::F64) | None => Ok(tir::Expr::new(
+                tir::ExprKind::Float(lit.f64),
+                Type::F64,
+                span,
+            )),
+        }
+    }
+
     /// `expr` for each kind of expression. `expected` is `use_.expectation()`.
     #[expect(
         clippy::too_many_lines,
@@ -398,7 +429,7 @@ impl Checker<'_> {
                 literal,
                 negative,
             } => self.integer(e.span, *magnitude, *literal, *negative, expected),
-            ExprKind::Float(x) => node(tir::ExprKind::Float(x.0), Type::F64),
+            ExprKind::Float(lit) => self.float_literal(e.span, *lit, expected),
             ExprKind::Bool(b) => node(tir::ExprKind::Bool(*b), Type::BOOL),
             ExprKind::Char(c) => node(tir::ExprKind::Char(*c), Type::CHAR),
             ExprKind::Str(s) => node(tir::ExprKind::Str(Arc::from(s.as_str())), Type::STRING),
@@ -536,15 +567,22 @@ impl Checker<'_> {
                         .map(|operand| match operand.kind {
                             // `-1.5` is one literal, as it reads.
                             tir::ExprKind::Float(x) => tir::ExprKind::Float(-x),
-                            // An integer literal that the context types `f64` is one too, as the
-                            // write-back makes it (see `float_literals`).
+                            // An integer literal that the context types as a float is one too, as
+                            // the write-back makes it (see `float_literals`).
                             #[expect(
                                 clippy::cast_precision_loss,
                                 reason = "E0104 has checked that the literal is exact"
                             )]
-                            tir::ExprKind::Int(x) if operand.ty == Type::F64 => {
-                                tir::ExprKind::Float(-(x as f64))
-                            }
+                            tir::ExprKind::Int(x) => match operand.ty.float_type() {
+                                Some(FloatType::F32) => {
+                                    tir::ExprKind::Float(f64::from(-(x as f32)))
+                                }
+                                Some(FloatType::F64) => tir::ExprKind::Float(-(x as f64)),
+                                None => tir::ExprKind::Unary {
+                                    op: *op,
+                                    operand: Box::new(operand),
+                                },
+                            },
                             _ => tir::ExprKind::Unary {
                                 op: *op,
                                 operand: Box::new(operand),

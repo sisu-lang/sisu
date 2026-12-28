@@ -46,6 +46,17 @@ pub extern "C" fn sisu_print_u64(value: u64) {
     print_bytes(text::u64_text(value, &mut [0; 20]));
 }
 
+/// Prints `value` and a newline to standard output. Sisu's `print` calls this for an `f32`
+/// argument.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn sisu_print_f32(value: f32) {
+    print_bytes(float::shortest_f32(value, &mut [0; 19]));
+}
+
 /// Prints `value` and a newline to standard output. Sisu's `print` calls this for an `f64`
 /// argument.
 #[expect(
@@ -88,6 +99,17 @@ pub extern "C" fn sisu_eprint_int(value: i64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn sisu_eprint_u64(value: u64) {
     eprint_bytes(text::u64_text(value, &mut [0; 20]));
+}
+
+/// Writes `value` and a newline to standard error. Sisu's `eprint` calls this for an `f32`
+/// argument.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn sisu_eprint_f32(value: f32) {
+    eprint_bytes(float::shortest_f32(value, &mut [0; 19]));
 }
 
 /// Writes `value` and a newline to standard error. Sisu's `eprint` calls this for an `f64`

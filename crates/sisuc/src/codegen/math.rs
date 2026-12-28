@@ -24,10 +24,12 @@ impl<'ctx> Codegen<'ctx, '_> {
         let infinity = float_type.const_float(f64::INFINITY);
         match op {
             MathOp::Hypot => {
-                if float_type == self.context.f32_type() {
-                    unreachable!("f32 math lands in part 3");
-                }
-                self.call_float(self.hypot(), operands).into()
+                let func = if float_type == self.context.f32_type() {
+                    self.hypotf()
+                } else {
+                    self.hypot()
+                };
+                self.call_float(func, operands).into()
             }
             MathOp::Clamp => {
                 let floor = self.intrinsic("maximumnum", float_type, &[x.into(), operands[1]]);
@@ -89,6 +91,15 @@ impl<'ctx> Codegen<'ctx, '_> {
             .basic()
             .expect("a math function should return an `f64`")
             .into_float_value()
+    }
+
+    /// `float hypotf(float, float)` from `libm`, declared on first use.
+    fn hypotf(&self) -> FunctionValue<'ctx> {
+        self.module.get_function("hypotf").unwrap_or_else(|| {
+            let f32_type = self.context.f32_type();
+            let fn_type = f32_type.fn_type(&[f32_type.into(), f32_type.into()], false);
+            self.module.add_function("hypotf", fn_type, None)
+        })
     }
 
     /// `double hypot(double, double)` from `libm`, declared on first use.

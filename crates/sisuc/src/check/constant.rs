@@ -443,8 +443,7 @@ fn evaluate(
             Constant::of(*n, e.ty).expect("the checker should fit a literal in its type")
         }
         tir::ExprKind::Float(x) => match e.ty.float_type() {
-            Some(FloatType::F64) => Constant::Float(*x, FloatType::F64),
-            Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
+            Some(float_ty) => Constant::Float(*x, float_ty),
             None => unreachable!("the checker should give a float literal a float type"),
         },
         tir::ExprKind::Bool(b) => Constant::Bool(*b),
@@ -461,8 +460,15 @@ fn evaluate(
             match op {
                 UnaryOp::Not => Constant::Bool(!operand.bool()),
                 UnaryOp::Neg => match e.ty.float_type() {
+                    Some(FloatType::F32) =>
+                    {
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            reason = "the operand is stored as a widened `f32`"
+                        )]
+                        Constant::Float(f64::from(-(operand.float() as f32)), FloatType::F32)
+                    }
                     Some(FloatType::F64) => Constant::Float(-operand.float(), FloatType::F64),
-                    Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
                     None => int(operand.int().checked_neg())?,
                 },
             }
@@ -478,6 +484,18 @@ fn evaluate(
             rhs,
         } => Constant::Bool(evaluate(lhs, locals)?.bool() || evaluate(rhs, locals)?.bool()),
         tir::ExprKind::Binary { op, lhs, rhs } if e.ty.is_float() => match e.ty.float_type() {
+            Some(FloatType::F32) => {
+                let l = evaluate(lhs, locals)?.float();
+                let r = evaluate(rhs, locals)?.float();
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "both operands are stored as widened `f32` values"
+                )]
+                Constant::Float(
+                    f64::from(float32_binary(*op, l as f32, r as f32)),
+                    FloatType::F32,
+                )
+            }
             Some(FloatType::F64) => {
                 let l = evaluate(lhs, locals)?.float();
                 Constant::Float(
@@ -485,7 +503,6 @@ fn evaluate(
                     FloatType::F64,
                 )
             }
-            Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
             None => unreachable!("is_float should return a FloatType"),
         },
         tir::ExprKind::Binary { op, lhs, rhs } => {
@@ -555,13 +572,40 @@ fn evaluate(
                     .expect("a wrapping conversion target should be an integer");
             Constant::Int(wrap_int(evaluate(operand, locals)?.int(), int_ty), int_ty)
         }
-        tir::ExprKind::Convert { operand, .. } if e.ty.is_float() => match e.ty.float_type() {
-            Some(FloatType::F64) => {
-                Constant::Float(rounded(evaluate(operand, locals)?.int()), FloatType::F64)
+        tir::ExprKind::Convert { operand, .. } if e.ty.is_float() => {
+            let value = evaluate(operand, locals)?;
+            match e.ty.float_type() {
+                Some(FloatType::F32) => {
+                    let x = match value {
+                        Constant::Int(n, _) => rounded_f32(n),
+                        Constant::Float(x, _) => {
+                            #[expect(
+                                clippy::cast_possible_truncation,
+                                reason = "`f32(x)` narrows to the nearest `f32`, as `fptrunc`"
+                            )]
+                            {
+                                x as f32
+                            }
+                        }
+                        Constant::Bool(_) | Constant::Char(_) | Constant::Str(_) => {
+                            unreachable!("the checker should convert only numbers to `f32`")
+                        }
+                    };
+                    Constant::Float(f64::from(x), FloatType::F32)
+                }
+                Some(FloatType::F64) => {
+                    let x = match value {
+                        Constant::Int(n, _) => rounded(n),
+                        Constant::Float(x, _) => x,
+                        Constant::Bool(_) | Constant::Char(_) | Constant::Str(_) => {
+                            unreachable!("the checker should convert only numbers to `f64`")
+                        }
+                    };
+                    Constant::Float(x, FloatType::F64)
+                }
+                None => unreachable!("is_float should return a FloatType"),
             }
-            Some(FloatType::F32) => unreachable!("f32 constant folding lands in part 3"),
-            None => unreachable!("is_float should return a FloatType"),
-        },
+        }
         tir::ExprKind::Convert { operand, .. } => {
             let int_ty =
                 e.ty.int_type()
@@ -570,6 +614,22 @@ fn evaluate(
         }
         _ => unreachable!("the gate should let only literals, operators and conversions through"),
     })
+}
+
+/// `l op r` on `f32`s, as LLVM's `fadd`, `fsub`, `fmul`, `fdiv` and `frem` give it.
+fn float32_binary(op: BinaryOp, l: f32, r: f32) -> f32 {
+    match op {
+        BinaryOp::Add => l + r,
+        BinaryOp::Sub => l - r,
+        BinaryOp::Mul => l * r,
+        BinaryOp::Div => l / r,
+        // The remainder has the sign of `l`, as LLVM's `frem` and C's `fmodf`.
+        BinaryOp::Rem => l % r,
+        BinaryOp::AddUnchecked => unreachable!("the checker should step only `i64` counters"),
+        BinaryOp::And | BinaryOp::Or => {
+            unreachable!("`&&` and `||` should take the `bool` arms of `evaluate`")
+        }
+    }
 }
 
 /// `l op r` on `f64`s, as LLVM's `fadd`, `fsub`, `fmul`, `fdiv` and `frem` give it.
@@ -617,6 +677,16 @@ fn wrap_int(value: i128, to: IntType) -> i128 {
             low as i128
         }
     }
+}
+
+/// `f32(n)`: the `f32` nearest `n`, as `sitofp` or `uitofp` gives it.
+fn rounded_f32(n: i128) -> f32 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "`f32(n)` rounds to the nearest `f32`, as the language defines it"
+    )]
+    let x = n as f32;
+    x
 }
 
 /// `f64(n)`: the `f64` nearest `n`, as `sitofp` gives it.

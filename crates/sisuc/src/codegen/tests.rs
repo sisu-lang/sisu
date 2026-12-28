@@ -9994,3 +9994,37 @@ fn i32_array_should_load_i32_with_four_byte_stride() {
         "expected 4-byte stride GEP by `{index_param}`, got `{gep}`\n{body}"
     );
 }
+
+#[test]
+fn f32_array_should_load_float_with_four_byte_stride() {
+    // GIVEN a function indexing `[f32]` and a caller with a run-time index
+    let src = "@noinline\nfn at(xs: [f32], i: i64) -> f32 { xs[i] }\n\
+               fn main(args: [string]) { print(at([1.0, 2.0, 3.0], args.len() - 1)) }";
+    let context = Context::create();
+
+    // WHEN the module is compiled and optimized at -O2
+    let module = optimized_at(&context, src, OptLevel::O2);
+    let ir = module.print_to_string().to_string();
+    let body = function_body(&ir, "@sisu.at(");
+
+    // THEN the load reads a `float` indexed by 4-byte stride
+    let index_param = body
+        .lines()
+        .next()
+        .and_then(|sig| sig.rsplit_once(')')?.0.split_whitespace().last())
+        .unwrap_or_else(|| panic!("expected index parameter in:\n{body}"));
+    let load_ptr = body
+        .lines()
+        .find_map(|line| line.split("load float, ptr ").nth(1)?.split(',').next())
+        .unwrap_or_else(|| panic!("expected `load float` in:\n{body}"));
+    let gep = body
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with(&format!("{load_ptr} = getelementptr ")))
+        .unwrap_or_else(|| panic!("expected GEP defining `{load_ptr}` in:\n{body}"));
+    assert!(
+        (gep.contains("[4 x i8],") || gep.contains("float,"))
+            && gep.ends_with(&format!(", i64 {index_param}")),
+        "expected 4-byte stride GEP by `{index_param}`, got `{gep}`\n{body}"
+    );
+}

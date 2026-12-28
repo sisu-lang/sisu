@@ -37,14 +37,17 @@ pub(super) fn token(
     })
 }
 
-/// A float literal's value. It is never NaN, so equality by bits is equality of values and `Eq`
-/// holds.
+/// A float literal's value rounded separately to `f64` and `f32` from its decimal text.
+/// Neither field is NaN (`f32` may be infinite when out of range), so bit equality gives `Eq`.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Float(pub(crate) f64);
+pub(crate) struct Float {
+    pub(crate) f64: f64,
+    pub(crate) f32: f32,
+}
 
 impl PartialEq for Float {
     fn eq(&self, other: &Float) -> bool {
-        self.0.to_bits() == other.0.to_bits()
+        self.f64.to_bits() == other.f64.to_bits() && self.f32.to_bits() == other.f32.to_bits()
     }
 }
 
@@ -53,7 +56,7 @@ impl Eq for Float {}
 impl fmt::Display for Float {
     /// The shortest text that reads back as the same `f64`, always with a `.` or an exponent.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}", self.0)
+        write!(f, "{:?}", self.f64)
     }
 }
 
@@ -213,14 +216,23 @@ fn float_rest(
         }
         check_digits(source, digits_at, float_end, 10)?;
     }
-    let value = without_separators(&source[start..float_end])
+    let clean = without_separators(&source[start..float_end]);
+    let f64_value = clean
         .parse::<f64>()
         .ok()
         .filter(|x| x.is_finite())
         .ok_or_else(|| DiagnosticKind::FloatOutOfRange {
+            ty: "f64",
             at: Span::new(start, float_end),
+            use_at: None,
         })?;
-    Ok(Some(TokenKind::Float(Float(value))))
+    let f32_value = clean
+        .parse::<f32>()
+        .expect("decimal float text that parsed as f64 should parse as f32");
+    Ok(Some(TokenKind::Float(Float {
+        f64: f64_value,
+        f32: f32_value,
+    })))
 }
 
 /// `digits` without its `_` separators. Most literals have none, and keep their text uncopied.

@@ -927,3 +927,36 @@ fn multiline_help_should_not_contain_raw_newlines() {
         None
     );
 }
+
+#[test]
+fn f32_literals_out_of_range_or_inexact_should_report_e0103_and_e0104() {
+    // GIVEN an integer literal inexact in `f32` and a float literal above `f32.max`
+    let inexact = "fn main() {\n    let x: f32 = 16777217\n    print(x)\n}";
+    let overflow = "fn main() {\n    let x: f32 = 1e39\n    print(x)\n}";
+
+    // WHEN checked
+    // THEN E0104 reports with the nearest `f32` fix and E0103 reports at the overflow literal
+    let d_inexact = diagnostic(inexact, Code::NotExactlyF64, (2, 18, "16777217"), &[]);
+    assert_eq!(
+        fixes(inexact, &d_inexact),
+        [(true, vec![(2, 18, "16777217", "16777216.0".to_string())])]
+    );
+    fix_removes_its_code(inexact, &d_inexact);
+
+    let d_overflow = diagnostic(overflow, Code::FloatOutOfRange, (2, 18, "1e39"), &[]);
+    assert_eq!(fixes(overflow, &d_overflow), []);
+}
+
+#[test]
+fn f32_should_reject_struct_name_and_type_argument_parse() {
+    // GIVEN `struct f32` and `h(f32.pi < x, x > (1.0))` (parsed as type arguments)
+    let struct_src = "struct f32 {\n    x: i64\n}\nfn main() {}";
+    let compare_src = "fn h(_a: bool, _b: bool) -> bool { true }\n\
+         fn f(x: f32) -> bool { h(f32.pi < x, x > (1.0)) }\n\
+         fn main() {}";
+
+    // WHEN checked
+    // THEN `struct f32` reports E0026 and `f32.pi < x, x >` reports E0137
+    codes(struct_src, &[(Code::BuiltInName, (1, 8))]);
+    codes(compare_src, &[(Code::TypeArguments, (2, 26))]);
+}

@@ -1,0 +1,9 @@
+// GIVEN an `f32` value `0.1`
+// WHEN shown through `print([f])`, `eprint(f)`, and `dbg(f)`
+// THEN all three print the shortest `f32` text `0.1`
+fn main() {
+    let f: f32 = 0.1
+    print([f])
+    eprint(f)
+    let _ = dbg(f)
+}

@@ -471,18 +471,31 @@ impl<'ctx> Codegen<'ctx, '_> {
                     };
                     self.write_text(name, &[arg.into(), at.into()])
                 }
-                TypeKind::Float(float) => match float {
-                    FloatType::F64 => match format.and_then(|format| format.precision) {
-                        Some(precision) => {
-                            let precision =
-                                self.context.i8_type().const_int(precision.into(), false);
-                            let args = [value, precision.into(), at.into()];
-                            self.write_text("sisu_write_f64_fixed", &args)
-                        }
-                        None => self.write_text("sisu_write_f64", &[value, at.into()]),
-                    },
-                    FloatType::F32 => {
-                        unreachable!("f32 interpolation lands in part 3")
+                TypeKind::Float(float) => match (float, format.and_then(|format| format.precision))
+                {
+                    (FloatType::F32, Some(precision)) => {
+                        let widened = self
+                            .builder
+                            .build_float_ext(
+                                value.into_float_value(),
+                                self.context.f64_type(),
+                                "widened",
+                            )
+                            .expect(POSITIONED);
+                        let precision = self.context.i8_type().const_int(precision.into(), false);
+                        let args = [widened.into(), precision.into(), at.into()];
+                        self.write_text("sisu_write_f64_fixed", &args)
+                    }
+                    (FloatType::F32, None) => {
+                        self.write_text("sisu_write_f32", &[value, at.into()])
+                    }
+                    (FloatType::F64, Some(precision)) => {
+                        let precision = self.context.i8_type().const_int(precision.into(), false);
+                        let args = [value, precision.into(), at.into()];
+                        self.write_text("sisu_write_f64_fixed", &args)
+                    }
+                    (FloatType::F64, None) => {
+                        self.write_text("sisu_write_f64", &[value, at.into()])
                     }
                 },
                 TypeKind::Bool => self.write_text("sisu_write_bool", &[value, at.into()]),

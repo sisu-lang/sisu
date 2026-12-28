@@ -406,8 +406,12 @@ pub(crate) enum DiagnosticKind {
     FloatNeedsDigits { at: Span, fix: Span },
     /// The exponent at `at`, from its `e` or `E` through its sign, with no digit after it.
     ExponentNeedsDigits { at: Span },
-    /// A float literal at `at` that rounds to infinity in `f64`.
-    FloatOutOfRange { at: Span },
+    /// A float literal at `at` that rounds to infinity in `ty`.
+    FloatOutOfRange {
+        ty: &'static str,
+        at: Span,
+        use_at: Option<Span>,
+    },
     /// The base prefix at `at` (`0` and `prefix`, an upper case `X`, `B` or `O`). `safe` is
     /// false when the lower case literal may still be rejected, as a bare 2^63 is. It is `None`
     /// after a `.` or `?.`, where the parser takes only a name, so no change of the prefix gives
@@ -919,11 +923,12 @@ pub(crate) enum DiagnosticKind {
         use_at: Option<Span>,
         extra_help: Option<IntegerFitHelp>,
     },
-    /// The integer literal `text` as written, at `at`, which the `f64` its position expects
-    /// does not hold exactly; `nearest` is the text of the `f64` it rounds to.
+    /// The integer literal `text` as written, at `at`, which the `ty` its position expects
+    /// does not hold exactly; `nearest` is the text of the `ty` it rounds to.
     NotExactlyF64 {
         text: String,
         nearest: String,
+        ty: &'static str,
         at: Span,
     },
     /// A `self` at `at`, outside a method.
@@ -1670,9 +1675,10 @@ pub(crate) enum DiagnosticKind {
         at: Span,
         fix: Vec<Span>,
     },
-    /// The comparison at `at`, `!=` when `negated`, one side of which is `f64.nan`, which no
-    /// number equals; `fix` is its `is_nan` test, when the other side is an `f64`.
+    /// The comparison at `at`, `!=` when `negated`, one side of which is `{ty}.nan`, which no
+    /// number equals; `fix` is its `is_nan` test, when the other side is a `{ty}`.
     NanComparison {
+        ty: &'static str,
         at: Span,
         negated: bool,
         fix: Option<NanFix>,
@@ -3951,8 +3957,12 @@ impl From<DiagnosticKind> for Diagnostic {
             DiagnosticKind::ExponentNeedsDigits { at } => {
                 Diagnostic::coded(code, at, "an exponent needs digits")
             }
-            DiagnosticKind::FloatOutOfRange { at } => {
-                Diagnostic::coded(code, at, "literal out of range for `f64`")
+            DiagnosticKind::FloatOutOfRange { ty, at, use_at } => {
+                let mut d = Diagnostic::coded(code, at, format!("literal out of range for `{ty}`"));
+                if let Some(use_at) = use_at {
+                    d = d.with_secondary(use_at, format!("this use makes it an `{ty}`"));
+                }
+                d
             }
             DiagnosticKind::BasePrefixUpperCase {
                 prefix,
@@ -5858,18 +5868,21 @@ impl From<DiagnosticKind> for Diagnostic {
                 }
                 d.with_help(help)
             }
-            DiagnosticKind::NotExactlyF64 { text, nearest, at } => {
-                Diagnostic::coded(code, at, format!("`{text}` is not exactly an `f64`")).with_fix(
-                    Fix {
-                        message: format!("write `{nearest}`"),
-                        safe: true,
-                        edits: vec![Edit {
-                            span: at,
-                            replacement: nearest,
-                        }],
-                    },
-                )
-            }
+            DiagnosticKind::NotExactlyF64 {
+                text,
+                nearest,
+                ty,
+                at,
+            } => Diagnostic::coded(code, at, format!("`{text}` is not exactly an `{ty}`")).with_fix(
+                Fix {
+                    message: format!("write `{nearest}`"),
+                    safe: true,
+                    edits: vec![Edit {
+                        span: at,
+                        replacement: nearest,
+                    }],
+                },
+            ),
             DiagnosticKind::SelfOutsideMethod { at } => {
                 Diagnostic::coded(code, at, "`self` is only available in a method")
             }
@@ -7905,12 +7918,17 @@ impl From<DiagnosticKind> for Diagnostic {
             )
             .with_label(format!("`{holder}` is {limit} types deep here"))
             .with_help("a type that nests this deep may instantiate itself without end"),
-            DiagnosticKind::NanComparison { at, negated, fix } => {
+            DiagnosticKind::NanComparison {
+                ty,
+                at,
+                negated,
+                fix,
+            } => {
                 let always = if negated { "true" } else { "false" };
                 let d = Diagnostic::coded(
                     code,
                     at,
-                    format!("comparison with `f64.nan` is always {always}"),
+                    format!("comparison with `{ty}.nan` is always {always}"),
                 )
                 .with_help("`nan` is not equal to any number, itself included; test for it with `is_nan()`");
                 match fix {

@@ -51,7 +51,6 @@ crates/runtime/src/text.rs::utf8_encode_bytes
 crates/runtime/src/text.rs::word_next_without_a_word_is_the_end
 crates/runtime/src/text.rs::words_agree_with_split_whitespace_for_every_char
 crates/runtime/src/text.rs::words_split_on_white_space
-crates/sisuc/src/ast.rs::display_float
 crates/sisuc/src/check/string.rs::a_match_is_one_term_only_in_parentheses
 crates/sisuc/src/check/tests/arrays.rs::array_of_t_is_not_array_of_optional_t
 crates/sisuc/src/check/tests/arrays.rs::declared_len_is_called

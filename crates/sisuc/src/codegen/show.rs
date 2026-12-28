@@ -111,13 +111,22 @@ impl<'ctx> Codegen<'ctx, '_> {
                     .expect("`sisu_show_mark` should return the mark, as the runtime declares it")
             });
             match (ty.kind(), format.and_then(|format| format.precision)) {
-                (TypeKind::Float(crate::number::FloatType::F64), Some(precision)) => {
+                (TypeKind::Float(float), Some(precision)) => {
+                    let widened = match float {
+                        crate::number::FloatType::F32 => self
+                            .builder
+                            .build_float_ext(
+                                value.into_float_value(),
+                                self.context.f64_type(),
+                                "widened",
+                            )
+                            .expect(POSITIONED)
+                            .into(),
+                        crate::number::FloatType::F64 => value,
+                    };
                     let precision = self.context.i8_type().const_int(precision.into(), false);
-                    let args = [sink.into(), value.into(), precision.into()];
+                    let args = [sink.into(), widened.into(), precision.into()];
                     self.show_call("sisu_show_f64_fixed", &args);
-                }
-                (TypeKind::Float(crate::number::FloatType::F32), Some(_)) => {
-                    unreachable!("f32 show lands in part 3");
                 }
                 _ if format.is_some_and(|format| format.pretty) => {
                     // The layout starts at column 0, wherever the text of the parts before it
@@ -366,11 +375,11 @@ impl<'ctx> Codegen<'ctx, '_> {
                 self.show_call(name, &args(arg.into()));
             }
             TypeKind::Float(float) => match float {
+                crate::number::FloatType::F32 => {
+                    self.show_call("sisu_show_f32", &args(value));
+                }
                 crate::number::FloatType::F64 => {
                     self.show_call("sisu_show_f64", &args(value));
-                }
-                crate::number::FloatType::F32 => {
-                    unreachable!("f32 show lands in part 3");
                 }
             },
             TypeKind::Bool => {
