@@ -212,6 +212,7 @@ fn bad_one() {
     assert_eq!(vs["kind"], "verify_summary");
     assert_eq!(vs["passed"], false);
     assert_eq!(vs["gates"]["tests"], "fail");
+    assert_eq!(vs["gates"]["assertions"], "pass");
     assert!(!verify_lines.iter().any(|v| v["kind"] == "summary"));
 
     for (cmd, expected_summary) in [
@@ -456,198 +457,22 @@ fn ok() {
     assert_eq!(full_summary["passed"], true);
 }
 
-/// GIVEN files covering every coverage kind with a partial test alone and then with both tests
-/// WHEN `sisu verify --all-coverage --format json` runs on each pair
-/// THEN each partial run emits a `coverage_miss` with the exact `coverage_kind` and `line:col`
-/// AND each full run exits 0 with 100% coverage
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "table test covering every coverage kind in one function"
-)]
-fn verify_all_coverage_should_report_every_kind_at_exact_line_col() {
-    let cases: [(&str, &str, &str, &str, usize, usize); 19] = [
-        (
-            "fn_entry_top",
-            "fn f(x: i64) -> i64 { x + 1 }\n",
-            "@test\nfn t1() { assert(true) }\n",
-            "fn_entry",
-            1,
-            4,
-        ),
-        (
-            "fn_entry_method",
-            "struct S {\n  x: i64\n  fn get(self) -> i64 { self.x }\n}\n",
-            "@test\nfn t1() { assert(true) }\n",
-            "fn_entry",
-            3,
-            6,
-        ),
-        (
-            "if_else_written",
-            "fn f(b: bool) -> i64 { if b { 1 } else { 2 } }\n",
-            "@test\nfn t1() { assert(f(true) == 1) }\n",
-            "if_else",
-            1,
-            35,
-        ),
-        (
-            "if_else_implicit",
-            "fn f(b: bool) -> i64 { if b { return 1 }; 2 }\n",
-            "@test\nfn t1() { assert(f(true) == 1) }\n",
-            "if_else",
-            1,
-            24,
-        ),
-        (
-            "if_let_opt",
-            "fn f(o: i64?) -> i64 { if let x = o { x } else { 0 } }\n",
-            "@test\nfn t1() { assert(f(Some(1)) == 1) }\n",
-            "if_else",
-            1,
-            43,
-        ),
-        (
-            "let_else_div",
-            "fn f(o: i64?) -> i64 { let x = o else { return 0 }; x }\n",
-            "@test\nfn t1() { assert(f(Some(1)) == 1) }\n",
-            "let_else_diverge",
-            1,
-            34,
-        ),
-        (
-            "match_alt",
-            "fn f(x: i64) -> i64 { match x { 1 | 2 => 10; _ => 20 } }\n",
-            "@test\nfn t1() { assert(f(1) == 10) }\n",
-            "match_arm",
-            1,
-            46,
-        ),
-        (
-            "match_guard",
-            "fn f(x: i64) -> i64 { match x { n if n > 0 => n; _ => 0 } }\n",
-            "@test\nfn t1() { assert(f(1) == 1) }\n",
-            "match_guard_false",
-            1,
-            35,
-        ),
-        (
-            "while_loop",
-            "fn f(n: i64) -> i64 { let mut i = 0; while i < n { i += 1 }; i }\n",
-            "@test\nfn t1() { assert(f(0) == 0) }\n",
-            "loop_body",
-            1,
-            38,
-        ),
-        (
-            "while_let_enum",
-            "enum E { A(i64); B }\nfn f(e: E) -> i64 { let mut cur = e; let mut s = 0; while let A(x) = cur { s += x; cur = E.B }; s }\n",
-            "@test\nfn t1() { assert(f(E.B) == 0) }\n",
-            "loop_body",
-            2,
-            53,
-        ),
-        (
-            "for_inclusive",
-            "fn f() -> i64 { let mut s = 0; for i in 0..=3 { s += i }; s }\n",
-            "@test\nfn t1() { assert(true) }\n",
-            "fn_entry",
-            1,
-            4,
-        ),
-        (
-            "and_short",
-            "fn f(a: bool, b: bool) -> bool { a && b }\n",
-            "@test\nfn t1() { assert(f(true, true)) }\n",
-            "logical_short_circuit",
-            1,
-            36,
-        ),
-        (
-            "or_rhs",
-            "fn f(a: bool, b: bool) -> bool { a || b }\n",
-            "@test\nfn t1() { assert(f(true, false)) }\n",
-            "logical_rhs",
-            1,
-            36,
-        ),
-        (
-            "coalesce_fb",
-            "fn f(o: i64?) -> i64 { o ?? 0 }\n",
-            "@test\nfn t1() { assert(f(Some(1)) == 1) }\n",
-            "coalesce_fallback",
-            1,
-            26,
-        ),
-        (
-            "opt_chain_read",
-            "class Box { mut n: i64 }\nfn f(c: Box?) -> i64? { c?.n }\n",
-            "@test\nfn t1() { assert(f(Box(n: 1)) == Some(1)) }\n",
-            "optional_chain_none",
-            2,
-            26,
-        ),
-        (
-            "opt_chain_assign",
-            "class Box { mut n: i64 }\nfn f(c: Box?) { c?.n = 2 }\n",
-            "@test\nfn t1() { let b = Box(n: 1); f(b); assert(b.n == 2) }\n",
-            "optional_chain_none",
-            2,
-            18,
-        ),
-        (
-            "cmp_chain_num",
-            "fn f(a: i64, b: i64, c: i64) -> bool { a < b < c }\n",
-            "@test\nfn t1() { assert(f(1, 2, 3)) }\n",
-            "compare_chain_short_circuit",
-            1,
-            42,
-        ),
-        (
-            "cmp_chain_str",
-            "fn f(a: string, b: string, c: string) -> bool { a < b < c }\n",
-            "@test\nfn t1() { assert(f(\"a\", \"b\", \"c\")) }\n",
-            "compare_chain_short_circuit",
-            1,
-            51,
-        ),
-        (
-            "cmp_chain_gen",
-            "fn chk<T: Ord>(a: T, b: T, c: T) -> bool { a < b < c }\n",
-            "@test\nfn t1() { assert(chk<string>(\"a\", \"b\", \"c\")) }\n",
-            "compare_chain_short_circuit",
-            1,
-            46,
-        ),
-    ];
+struct CoverageCase<'a> {
+    name: &'a str,
+    func: &'a str,
+    partial_test: &'a str,
+    full_test: &'a str,
+    kind: &'a str,
+    line: usize,
+    col: usize,
+}
 
-    let full_tests: [&str; 19] = [
-        "@test\nfn t2() { assert(f(1) == 2) }\n",
-        "@test\nfn t2() { assert(S(x: 3).get() == 3) }\n",
-        "@test\nfn t2() { assert(f(false) == 2) }\n",
-        "@test\nfn t2() { assert(f(false) == 2) }\n",
-        "@test\nfn t2() { assert(f(None) == 0) }\n",
-        "@test\nfn t2() { assert(f(None) == 0) }\n",
-        "@test\nfn t2() { assert(f(3) == 20) }\n",
-        "@test\nfn t2() { assert(f(-1) == 0) }\n",
-        "@test\nfn t2() { assert(f(2) == 2) }\n",
-        "@test\nfn t2() { assert(f(E.A(5)) == 5) }\n",
-        "@test\nfn t2() { assert(f() == 6) }\n",
-        "@test\nfn t2() { assert(!f(false, true)) }\n",
-        "@test\nfn t2() { assert(f(false, true)) }\n",
-        "@test\nfn t2() { assert(f(None) == 0) }\n",
-        "@test\nfn t2() { assert(f(None) == None) }\n",
-        "@test\nfn t2() { f(None); assert(true) }\n",
-        "@test\nfn t2() { assert(!f(2, 1, 3)) }\n",
-        "@test\nfn t2() { assert(!f(\"b\", \"a\", \"c\")) }\n",
-        "@test\nfn t2() { assert(!chk<string>(\"b\", \"a\", \"c\")) }\n",
-    ];
-
-    for (idx, (name, func, partial_test, kind, line, col)) in cases.iter().enumerate() {
-        let partial_src = format!("{func}{partial_test}");
-        let full_src = format!("{func}{partial_test}{}", full_tests[idx]);
+fn assert_coverage_cases(cases: &[CoverageCase<'_>]) {
+    for case in cases {
+        let partial_src = format!("{}{}", case.func, case.partial_test);
+        let full_src = format!("{partial_src}{}", case.full_test);
         let dir = TempDir::new(
-            name,
+            case.name,
             &[("partial.sisu", &partial_src), ("full.sisu", &full_src)],
         );
 
@@ -662,15 +487,24 @@ fn verify_all_coverage_should_report_every_kind_at_exact_line_col() {
                 "partial.sisu",
             ],
         );
-        assert_eq!(p_out.status.code(), Some(1), "{name} partial: {p_out:?}");
+        assert_eq!(
+            p_out.status.code(),
+            Some(1),
+            "{} partial: {p_out:?}",
+            case.name
+        );
         let p_lines = parse_json_lines(&p_out.stdout);
         let p_misses = misses(&p_lines);
         assert!(
-            p_misses.contains(&((*kind).to_owned(), *line, *col)),
-            "{name}: expected ({kind}, {line}, {col}) in {p_misses:?}\nsrc:\n{partial_src}"
+            p_misses.contains(&(case.kind.to_owned(), case.line, case.col)),
+            "{}: expected ({}, {}, {}) in {p_misses:?}\nsrc:\n{partial_src}",
+            case.name,
+            case.kind,
+            case.line,
+            case.col
         );
-        if *name == "for_inclusive" {
-            assert_eq!(p_misses.len(), 3, "{name}: {p_misses:?}");
+        if case.name == "for_inclusive" {
+            assert_eq!(p_misses.len(), 3, "{}: {p_misses:?}", case.name);
             assert!(p_misses.iter().any(|m| m.0 == "loop_body"), "{p_misses:?}");
             assert!(p_misses.iter().any(|m| m.0 == "loop_exit"), "{p_misses:?}");
         }
@@ -686,15 +520,222 @@ fn verify_all_coverage_should_report_every_kind_at_exact_line_col() {
                 "full.sisu",
             ],
         );
-        assert_eq!(f_out.status.code(), Some(0), "{name} full: {f_out:?}");
+        assert_eq!(
+            f_out.status.code(),
+            Some(0),
+            "{} full: {f_out:?}",
+            case.name
+        );
         let f_lines = parse_json_lines(&f_out.stdout);
         let f_summary = f_lines.last().expect("terminal summary");
         assert_eq!(
             f_summary["counts"]["coverage_pct"], 100.0,
-            "{name}: {f_summary}"
+            "{}: {f_summary}",
+            case.name
         );
-        assert_eq!(f_summary["passed"], true, "{name}: {f_summary}");
+        assert_eq!(f_summary["passed"], true, "{}: {f_summary}", case.name);
     }
+}
+
+/// GIVEN entry, branch, and match functions with a partial test and then a full test
+/// WHEN `sisu verify --all-coverage --format json` runs on each pair
+/// THEN each partial run emits the exact `coverage_kind` and `line:col` miss
+/// AND each full run exits 0 with 100% coverage
+#[test]
+fn verify_entries_and_branches_should_report_exact_misses() {
+    assert_coverage_cases(&[
+        CoverageCase {
+            name: "fn_entry_top",
+            func: "fn f(x: i64) -> i64 { x + 1 }\n",
+            partial_test: "@test\nfn t1() { assert(true) }\n",
+            full_test: "@test\nfn t2() { assert(f(1) == 2) }\n",
+            kind: "fn_entry",
+            line: 1,
+            col: 4,
+        },
+        CoverageCase {
+            name: "fn_entry_method",
+            func: "struct S {\n  x: i64\n  fn get(self) -> i64 { self.x }\n}\n",
+            partial_test: "@test\nfn t1() { assert(true) }\n",
+            full_test: "@test\nfn t2() { assert(S(x: 3).get() == 3) }\n",
+            kind: "fn_entry",
+            line: 3,
+            col: 6,
+        },
+        CoverageCase {
+            name: "if_else_written",
+            func: "fn f(b: bool) -> i64 { if b { 1 } else { 2 } }\n",
+            partial_test: "@test\nfn t1() { assert(f(true) == 1) }\n",
+            full_test: "@test\nfn t2() { assert(f(false) == 2) }\n",
+            kind: "if_else",
+            line: 1,
+            col: 35,
+        },
+        CoverageCase {
+            name: "if_else_implicit",
+            func: "fn f(b: bool) -> i64 { if b { return 1 }; 2 }\n",
+            partial_test: "@test\nfn t1() { assert(f(true) == 1) }\n",
+            full_test: "@test\nfn t2() { assert(f(false) == 2) }\n",
+            kind: "if_else",
+            line: 1,
+            col: 24,
+        },
+        CoverageCase {
+            name: "if_let_opt",
+            func: "fn f(o: i64?) -> i64 { if let x = o { x } else { 0 } }\n",
+            partial_test: "@test\nfn t1() { assert(f(Some(1)) == 1) }\n",
+            full_test: "@test\nfn t2() { assert(f(None) == 0) }\n",
+            kind: "if_else",
+            line: 1,
+            col: 43,
+        },
+        CoverageCase {
+            name: "let_else_div",
+            func: "fn f(o: i64?) -> i64 { let x = o else { return 0 }; x }\n",
+            partial_test: "@test\nfn t1() { assert(f(Some(1)) == 1) }\n",
+            full_test: "@test\nfn t2() { assert(f(None) == 0) }\n",
+            kind: "let_else_diverge",
+            line: 1,
+            col: 34,
+        },
+        CoverageCase {
+            name: "match_alt",
+            func: "fn f(x: i64) -> i64 { match x { 1 | 2 => 10; _ => 20 } }\n",
+            partial_test: "@test\nfn t1() { assert(f(1) == 10) }\n",
+            full_test: "@test\nfn t2() { assert(f(3) == 20) }\n",
+            kind: "match_arm",
+            line: 1,
+            col: 46,
+        },
+        CoverageCase {
+            name: "match_guard",
+            func: "fn f(x: i64) -> i64 { match x { n if n > 0 => n; _ => 0 } }\n",
+            partial_test: "@test\nfn t1() { assert(f(1) == 1) }\n",
+            full_test: "@test\nfn t2() { assert(f(-1) == 0) }\n",
+            kind: "match_guard_false",
+            line: 1,
+            col: 35,
+        },
+    ]);
+}
+
+/// GIVEN loop, logical, and optional functions with a partial test and then a full test
+/// WHEN `sisu verify --all-coverage --format json` runs on each pair
+/// THEN each partial run emits the exact `coverage_kind` and `line:col` miss
+/// AND each full run exits 0 with 100% coverage
+#[test]
+fn verify_loops_logical_and_optionals_should_report_exact_misses() {
+    assert_coverage_cases(&[
+        CoverageCase {
+            name: "while_loop",
+            func: "fn f(n: i64) -> i64 { let mut i = 0; while i < n { i += 1 }; i }\n",
+            partial_test: "@test\nfn t1() { assert(f(0) == 0) }\n",
+            full_test: "@test\nfn t2() { assert(f(2) == 2) }\n",
+            kind: "loop_body",
+            line: 1,
+            col: 38,
+        },
+        CoverageCase {
+            name: "while_let_enum",
+            func: "enum E { A(i64); B }\nfn f(e: E) -> i64 { let mut cur = e; let mut s = 0; while let A(x) = cur { s += x; cur = E.B }; s }\n",
+            partial_test: "@test\nfn t1() { assert(f(E.B) == 0) }\n",
+            full_test: "@test\nfn t2() { assert(f(E.A(5)) == 5) }\n",
+            kind: "loop_body",
+            line: 2,
+            col: 53,
+        },
+        CoverageCase {
+            name: "for_inclusive",
+            func: "fn f() -> i64 { let mut s = 0; for i in 0..=3 { s += i }; s }\n",
+            partial_test: "@test\nfn t1() { assert(true) }\n",
+            full_test: "@test\nfn t2() { assert(f() == 6) }\n",
+            kind: "fn_entry",
+            line: 1,
+            col: 4,
+        },
+        CoverageCase {
+            name: "and_short",
+            func: "fn f(a: bool, b: bool) -> bool { a && b }\n",
+            partial_test: "@test\nfn t1() { assert(f(true, true)) }\n",
+            full_test: "@test\nfn t2() { assert(!f(false, true)) }\n",
+            kind: "logical_short_circuit",
+            line: 1,
+            col: 36,
+        },
+        CoverageCase {
+            name: "or_rhs",
+            func: "fn f(a: bool, b: bool) -> bool { a || b }\n",
+            partial_test: "@test\nfn t1() { assert(f(true, false)) }\n",
+            full_test: "@test\nfn t2() { assert(f(false, true)) }\n",
+            kind: "logical_rhs",
+            line: 1,
+            col: 36,
+        },
+        CoverageCase {
+            name: "coalesce_fb",
+            func: "fn f(o: i64?) -> i64 { o ?? 0 }\n",
+            partial_test: "@test\nfn t1() { assert(f(Some(1)) == 1) }\n",
+            full_test: "@test\nfn t2() { assert(f(None) == 0) }\n",
+            kind: "coalesce_fallback",
+            line: 1,
+            col: 26,
+        },
+        CoverageCase {
+            name: "opt_chain_read",
+            func: "class Box { mut n: i64 }\nfn f(c: Box?) -> i64? { c?.n }\n",
+            partial_test: "@test\nfn t1() { assert(f(Box(n: 1)) == Some(1)) }\n",
+            full_test: "@test\nfn t2() { assert(f(None) == None) }\n",
+            kind: "optional_chain_none",
+            line: 2,
+            col: 26,
+        },
+        CoverageCase {
+            name: "opt_chain_assign",
+            func: "class Box { mut n: i64 }\nfn f(c: Box?) { c?.n = 2 }\n",
+            partial_test: "@test\nfn t1() { let b = Box(n: 1); f(b); assert(b.n == 2) }\n",
+            full_test: "@test\nfn t2() { f(None); assert(true) }\n",
+            kind: "optional_chain_none",
+            line: 2,
+            col: 18,
+        },
+    ]);
+}
+
+/// GIVEN numeric, string, and generic comparison chains with a partial test and then a full test
+/// WHEN `sisu verify --all-coverage --format json` runs on each pair
+/// THEN each partial run emits the exact `compare_chain_short_circuit` miss
+/// AND each full run exits 0 with 100% coverage
+#[test]
+fn verify_compare_chains_should_report_exact_misses() {
+    assert_coverage_cases(&[
+        CoverageCase {
+            name: "cmp_chain_num",
+            func: "fn f(a: i64, b: i64, c: i64) -> bool { a < b < c }\n",
+            partial_test: "@test\nfn t1() { assert(f(1, 2, 3)) }\n",
+            full_test: "@test\nfn t2() { assert(!f(2, 1, 3)) }\n",
+            kind: "compare_chain_short_circuit",
+            line: 1,
+            col: 42,
+        },
+        CoverageCase {
+            name: "cmp_chain_str",
+            func: "fn f(a: string, b: string, c: string) -> bool { a < b < c }\n",
+            partial_test: "@test\nfn t1() { assert(f(\"a\", \"b\", \"c\")) }\n",
+            full_test: "@test\nfn t2() { assert(!f(\"b\", \"a\", \"c\")) }\n",
+            kind: "compare_chain_short_circuit",
+            line: 1,
+            col: 51,
+        },
+        CoverageCase {
+            name: "cmp_chain_gen",
+            func: "fn chk<T: Ord>(a: T, b: T, c: T) -> bool { a < b < c }\n",
+            partial_test: "@test\nfn t1() { assert(chk<string>(\"a\", \"b\", \"c\")) }\n",
+            full_test: "@test\nfn t2() { assert(!chk<string>(\"b\", \"a\", \"c\")) }\n",
+            kind: "compare_chain_short_circuit",
+            line: 1,
+            col: 46,
+        },
+    ]);
 }
 
 /// GIVEN a file with one passing `@test`
@@ -857,6 +898,10 @@ fn ov() {
 /// AND the dirty repo with `diff.external=/bin/true` and `color.ui=always` keeps `"diff"` and
 /// `since: "HEAD"`
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "checks non-git, empty, untracked, clean, dirty, and HEAD~1 repo states together"
+)]
 fn verify_should_scope_git_diffs_without_bypasses_across_repo_states() {
     let ok_src = "fn f(x: i64) -> i64 { x + 1 }\n@test\nfn t() { assert(f(1) == 2) }\n";
 
@@ -927,14 +972,31 @@ fn verify_should_scope_git_diffs_without_bypasses_across_repo_states() {
     );
     assert!(c_lines.last().expect("summary")["config"]["since"].is_null());
 
+    let clean_since = run_sisu(
+        repo.path(),
+        &[
+            "verify",
+            "--no-asan",
+            "--since",
+            "HEAD",
+            "--format",
+            "json",
+            "tracked.sisu",
+        ],
+    );
+    assert_eq!(clean_since.status.code(), Some(0), "{clean_since:?}");
+    let since_head_lines = parse_json_lines(&clean_since.stdout);
+    assert_eq!(
+        since_head_lines.last().expect("summary")["config"]["coverage_scope"],
+        "file"
+    );
+    assert!(since_head_lines.last().expect("summary")["config"]["since"].is_null());
+
     // Dirty repo with hostile git config.
     git(repo.path(), &["config", "diff.external", "/bin/true"]);
     git(repo.path(), &["config", "color.ui", "always"]);
-    fs::write(
-        repo.path().join("tracked.sisu"),
-        "fn f(x: i64) -> i64 { x + 2 }\n@test\nfn t() { assert(f(1) == 3) }\n",
-    )
-    .expect("updates tracked.sisu");
+    let updated_src = "fn f(x: i64) -> i64 { x + 2 }\n@test\nfn t() { assert(f(1) == 3) }\n";
+    fs::write(repo.path().join("tracked.sisu"), updated_src).expect("updates tracked.sisu");
     let dirty = run_sisu(
         repo.path(),
         &["verify", "--no-asan", "--format", "json", "tracked.sisu"],
@@ -944,6 +1006,29 @@ fn verify_should_scope_git_diffs_without_bypasses_across_repo_states() {
     let d_summary = d_lines.last().expect("summary");
     assert_eq!(d_summary["config"]["coverage_scope"], "diff", "{d_summary}");
     assert_eq!(d_summary["config"]["since"], "HEAD", "{d_summary}");
+
+    // Second commit checked against `HEAD~1`.
+    commit_file(repo.path(), "tracked.sisu", updated_src, "update");
+    let since_prev = run_sisu(
+        repo.path(),
+        &[
+            "verify",
+            "--no-asan",
+            "--since",
+            "HEAD~1",
+            "--format",
+            "json",
+            "tracked.sisu",
+        ],
+    );
+    assert_eq!(since_prev.status.code(), Some(0), "{since_prev:?}");
+    let sp_lines = parse_json_lines(&since_prev.stdout);
+    let sp_summary = sp_lines.last().expect("summary");
+    assert_eq!(
+        sp_summary["config"]["coverage_scope"], "diff",
+        "{sp_summary}"
+    );
+    assert_eq!(sp_summary["config"]["since"], "HEAD~1", "{sp_summary}");
 }
 
 /// GIVEN a git repo with generic, branchless, condition-edit, and deletion cases
@@ -1305,10 +1390,14 @@ class Node {
     mut _next: Node?
 }
 
-@test(panic: \"boom\")
-fn panic_with_leak() {
+fn make_cycle() {
     let a = Node(_next: None)
     a._next = a
+}
+
+@test(panic: \"boom\")
+fn panic_with_leak() {
+    make_cycle()
     panic(\"boom\")
 }
 ";

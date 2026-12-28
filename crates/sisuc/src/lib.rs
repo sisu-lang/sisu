@@ -1067,10 +1067,10 @@ impl VerifyGatesState {
 }
 
 fn asan_label(no_asan: bool) -> &'static str {
-    if !cfg!(target_os = "linux") {
-        "unsupported"
-    } else if no_asan {
+    if no_asan {
         "disabled"
+    } else if !cfg!(target_os = "linux") {
+        "unsupported"
     } else {
         "enabled"
     }
@@ -1225,62 +1225,74 @@ fn format_verify_text(
         outcome.display_name
     );
 
-    let err_noun = if outcome.error_count == 1 {
-        "error"
+    if outcome.gates.check == GateState::Skipped {
+        let _ = writeln!(out, "  check          SKIP");
     } else {
-        "errors"
-    };
-    let warn_noun = if outcome.warning_count == 1 {
-        "warning"
-    } else {
-        "warnings"
-    };
-    let _ = writeln!(
-        out,
-        "  check          {} ({} {err_noun}, {} {warn_noun}, {} todo)",
-        outcome.gates.check.text_label(),
-        outcome.error_count,
-        outcome.warning_count,
-        outcome.todo_count
-    );
-
-    let test_noun = if outcome.test_count == 1 {
-        "test"
-    } else {
-        "tests"
-    };
-    let _ = writeln!(
-        out,
-        "  tests-present  {} ({} {test_noun})",
-        outcome.gates.tests_present.text_label(),
-        outcome.test_count
-    );
-
-    let _ = writeln!(
-        out,
-        "  no-skipped     {} ({} skipped)",
-        outcome.gates.no_skipped.text_label(),
-        outcome.skipped
-    );
-    for (name, reason) in &outcome.skipped_tests {
-        let _ = writeln!(out, "    skip {name} ({reason})");
+        let err_noun = if outcome.error_count == 1 {
+            "error"
+        } else {
+            "errors"
+        };
+        let warn_noun = if outcome.warning_count == 1 {
+            "warning"
+        } else {
+            "warnings"
+        };
+        let _ = writeln!(
+            out,
+            "  check          {} ({} {err_noun}, {} {warn_noun}, {} todo)",
+            outcome.gates.check.text_label(),
+            outcome.error_count,
+            outcome.warning_count,
+            outcome.todo_count
+        );
     }
 
-    let ran = outcome.passed + outcome.failed;
-    let _ = writeln!(
-        out,
-        "  tests          {} ({}/{ran} passed)",
-        outcome.gates.tests.text_label(),
-        outcome.passed
-    );
-    for result in &outcome.outcomes {
-        if matches!(
-            result.status,
-            test_runner::TestStatus::Fail | test_runner::TestStatus::Timeout
-        ) {
+    if outcome.gates.tests_present == GateState::Skipped {
+        let _ = writeln!(out, "  tests-present  SKIP");
+    } else {
+        let test_noun = if outcome.test_count == 1 {
+            "test"
+        } else {
+            "tests"
+        };
+        let _ = writeln!(
+            out,
+            "  tests-present  {} ({} {test_noun})",
+            outcome.gates.tests_present.text_label(),
+            outcome.test_count
+        );
+    }
+
+    if outcome.gates.no_skipped == GateState::Skipped {
+        let _ = writeln!(out, "  no-skipped     SKIP");
+    } else {
+        let _ = writeln!(
+            out,
+            "  no-skipped     {} ({} skipped)",
+            outcome.gates.no_skipped.text_label(),
+            outcome.skipped
+        );
+        for (name, reason) in &outcome.skipped_tests {
+            let _ = writeln!(out, "    skip {name} ({reason})");
+        }
+    }
+
+    if outcome.gates.tests == GateState::Skipped {
+        let _ = writeln!(out, "  tests          SKIP");
+    } else {
+        let ran = outcome.passed + outcome.failed;
+        let _ = writeln!(
+            out,
+            "  tests          {} ({}/{ran} passed)",
+            outcome.gates.tests.text_label(),
+            outcome.passed
+        );
+        for result in &outcome.outcomes {
             let tag = match result.status {
                 test_runner::TestStatus::Timeout => "timeout",
-                _ => "FAIL",
+                test_runner::TestStatus::Fail => "FAIL",
+                test_runner::TestStatus::Pass | test_runner::TestStatus::Skip => continue,
             };
             let _ = writeln!(
                 out,
@@ -1295,17 +1307,21 @@ fn format_verify_text(
         }
     }
 
-    let asserted = outcome
-        .non_panic_passed
-        .saturating_sub(outcome.unasserted_names.len());
-    let _ = writeln!(
-        out,
-        "  assertions     {} ({asserted}/{} non-panic tests asserted)",
-        outcome.gates.assertions.text_label(),
-        outcome.non_panic_passed
-    );
-    for name in &outcome.unasserted_names {
-        let _ = writeln!(out, "    no assertion recorded in {name}");
+    if outcome.gates.assertions == GateState::Skipped {
+        let _ = writeln!(out, "  assertions     SKIP");
+    } else {
+        let asserted = outcome
+            .non_panic_passed
+            .saturating_sub(outcome.unasserted_names.len());
+        let _ = writeln!(
+            out,
+            "  assertions     {} ({asserted}/{} non-panic tests asserted)",
+            outcome.gates.assertions.text_label(),
+            outcome.non_panic_passed
+        );
+        for name in &outcome.unasserted_names {
+            let _ = writeln!(out, "    no assertion recorded in {name}");
+        }
     }
 
     match &outcome.coverage {
@@ -1346,6 +1362,11 @@ fn format_verify_text(
     let failed_gates = outcome.gates.failed_count();
     if outcome.gates.all_pass() {
         let _ = writeln!(out, "\nsisu verify: PASSED ({total_ms} ms)");
+    } else if failed_gates == 0 {
+        let _ = writeln!(
+            out,
+            "\nsisu verify: FAILED (aborted before gates, {total_ms} ms)"
+        );
     } else {
         let gate_noun = if failed_gates == 1 { "gate" } else { "gates" };
         let _ = writeln!(
@@ -1411,23 +1432,24 @@ fn run_verify_with<W: Write>(
     };
 
     let Some((name, text)) = read_source(&mut reporter, &args.source) else {
-        let outcome = empty_verify_outcome(&display_name, VerifyGatesState::all_skipped());
+        let mut outcome = empty_verify_outcome(&display_name, VerifyGatesState::all_skipped());
+        if reporter.error_count() > 0 {
+            outcome.gates.check = GateState::Fail;
+            outcome.error_count = reporter.error_count();
+        }
         return finish_verify(reporter, args, json_mode, start, &outcome);
     };
 
-    // Validate explicit `--since` before compiling so bad revisions fail fast.
-    let pre_resolved = if args.since.is_some() {
+    // Resolve git scope before compiling so invalid `--since` and `git diff` errors fail fast.
+    let scope =
         match coverage::resolve_git_scope(file_path, args.since.as_deref(), args.all_coverage) {
-            Ok(scope) => Some(scope),
+            Ok(scope) => scope,
             Err(message) => {
                 reporter.tool_error(&message);
                 let outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
                 return finish_verify(reporter, args, json_mode, start, &outcome);
             }
-        }
-    } else {
-        None
-    };
+        };
 
     let (program, diagnostics) = front_end::checked_timed_with_mode(
         front_end::PRELUDE_SOURCE,
@@ -1510,28 +1532,19 @@ fn run_verify_with<W: Write>(
         return finish_verify(reporter, args, json_mode, start, &outcome);
     }
 
-    let scope = match pre_resolved {
-        Some(scope) => scope,
-        None => match coverage::resolve_git_scope(file_path, None, args.all_coverage) {
-            Ok(scope) => scope,
-            Err(message) => {
-                reporter.diagnostics(&name, &text, &diagnostics);
-                reporter.tool_error(&message);
-                release(program);
-                let mut outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
-                outcome.gates.check = check_gate;
-                outcome.gates.tests_present = GateState::Pass;
-                outcome.gates.no_skipped = no_skipped_gate;
-                outcome.gates.tests = GateState::Fail;
-                outcome.skipped = skipped_count;
-                outcome.error_count = error_count;
-                outcome.warning_count = warning_count;
-                outcome.todo_count = todo_count;
-                outcome.test_count = all_tests.len();
-                outcome.skipped_tests = skipped_tests;
-                return finish_verify(reporter, args, json_mode, start, &outcome);
-            }
-        },
+    let build_failure_outcome = || {
+        let mut outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
+        outcome.gates.check = check_gate;
+        outcome.gates.tests_present = GateState::Pass;
+        outcome.gates.no_skipped = no_skipped_gate;
+        outcome.gates.tests = GateState::Fail;
+        outcome.skipped = skipped_count;
+        outcome.error_count = error_count;
+        outcome.warning_count = warning_count;
+        outcome.todo_count = todo_count;
+        outcome.test_count = all_tests.len();
+        outcome.skipped_tests.clone_from(&skipped_tests);
+        outcome
     };
 
     let cov_map = coverage::number_program(&mut program);
@@ -1547,17 +1560,7 @@ fn run_verify_with<W: Write>(
             reporter.diagnostics(&name, &text, &diagnostics);
             reporter.tool_error(&message);
             release(program);
-            let mut outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
-            outcome.gates.check = check_gate;
-            outcome.gates.tests_present = GateState::Pass;
-            outcome.gates.no_skipped = no_skipped_gate;
-            outcome.gates.tests = GateState::Fail;
-            outcome.skipped = skipped_count;
-            outcome.error_count = error_count;
-            outcome.warning_count = warning_count;
-            outcome.todo_count = todo_count;
-            outcome.test_count = all_tests.len();
-            outcome.skipped_tests = skipped_tests;
+            let outcome = build_failure_outcome();
             return finish_verify(reporter, args, json_mode, start, &outcome);
         }
     };
@@ -1585,17 +1588,7 @@ fn run_verify_with<W: Write>(
         Err(message) => {
             reporter.tool_error(&message);
             release(mono_program);
-            let mut outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
-            outcome.gates.check = check_gate;
-            outcome.gates.tests_present = GateState::Pass;
-            outcome.gates.no_skipped = no_skipped_gate;
-            outcome.gates.tests = GateState::Fail;
-            outcome.skipped = skipped_count;
-            outcome.error_count = error_count;
-            outcome.warning_count = warning_count;
-            outcome.todo_count = todo_count;
-            outcome.test_count = all_tests.len();
-            outcome.skipped_tests = skipped_tests;
+            let outcome = build_failure_outcome();
             return finish_verify(reporter, args, json_mode, start, &outcome);
         }
     };
@@ -1617,17 +1610,7 @@ fn run_verify_with<W: Write>(
     release(mono_program);
     if let Err(message) = built {
         reporter.tool_error(&message);
-        let mut outcome = empty_verify_outcome(&name, VerifyGatesState::all_skipped());
-        outcome.gates.check = check_gate;
-        outcome.gates.tests_present = GateState::Pass;
-        outcome.gates.no_skipped = no_skipped_gate;
-        outcome.gates.tests = GateState::Fail;
-        outcome.skipped = skipped_count;
-        outcome.error_count = error_count;
-        outcome.warning_count = warning_count;
-        outcome.todo_count = todo_count;
-        outcome.test_count = all_tests.len();
-        outcome.skipped_tests = skipped_tests;
+        let outcome = build_failure_outcome();
         return finish_verify(reporter, args, json_mode, start, &outcome);
     }
 
@@ -2263,6 +2246,17 @@ mod tests {
             Ok(module.print_to_string().to_string())
         });
         printed.remove(0).expect("the unit builds")
+    }
+
+    #[test]
+    fn asan_label_should_report_disabled_when_no_asan_is_set() {
+        assert_eq!(asan_label(true), "disabled");
+        let want_default = if cfg!(target_os = "linux") {
+            "enabled"
+        } else {
+            "unsupported"
+        };
+        assert_eq!(asan_label(false), want_default);
     }
 
     #[test]
