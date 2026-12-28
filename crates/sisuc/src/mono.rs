@@ -68,7 +68,6 @@ type EntryKey = (Type, InterfaceId, TypeArgs);
 /// The checker has accepted the program, but its probe does not follow every associated type
 /// that an instance meets (`probe_associated`): the diagnostics are the E0030 of each choice that
 /// an instance needs itself, or needs more steps than the limit, and then there is no program.
-// `scripts/scaling.py` reads this function's instruction count.
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[inline(never)]
@@ -78,6 +77,7 @@ pub(crate) fn instantiate(program: Program) -> Result<Program, Vec<Diagnostic>> 
 
 /// `instantiate`, rooting functions according to `mode`: in `Program` mode, `@test` functions are
 /// omitted; in `Test` and `Verify` modes, only `@test` functions are rooted.
+// `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
 pub(crate) fn instantiate_with_mode(
     mut program: Program,
@@ -6606,6 +6606,37 @@ mod tests {
             let lowered = instantiate_with_mode(program, CompileMode::Program)
                 .unwrap_or_else(|e| panic!("row `{row}`: {e:?}"));
             assert_eq!(function_names(&lowered), ["helper", "main"], "row `{row}`");
+        }
+    }
+
+    #[test]
+    fn test_and_verify_modes_should_root_at_test_functions() {
+        let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
+        let src = "fn id<T>(x: T) -> T { x }\n\
+fn test_helper() -> i64 { id(1) + (-2).abs() }\n\
+fn main_helper() -> string { id(\"only main\") }\n\
+@test\nfn t() { assert(test_helper() == 3) }\n\
+fn main() { print(main_helper()) }\n";
+        for mode in [CompileMode::Test, CompileMode::Verify] {
+            let (program, ds) =
+                crate::check::check_with_mode(&parse_ok(src), &prelude, src, &[], mode);
+            assert!(ds.is_empty(), "mode `{mode:?}`: {ds:?}");
+            let program = program.expect("program should check");
+            let lowered = instantiate_with_mode(program, mode)
+                .unwrap_or_else(|e| panic!("mode `{mode:?}`: {e:?}"));
+            let names = function_names(&lowered);
+            for expected in ["t", "test_helper", "id<i64>", "i64.abs"] {
+                assert!(
+                    names.contains(&expected),
+                    "mode `{mode:?}` missing `{expected}` in {names:?}"
+                );
+            }
+            for omitted in ["main", "main_helper", "id<string>"] {
+                assert!(
+                    !names.contains(&omitted),
+                    "mode `{mode:?}` should omit `{omitted}` in {names:?}"
+                );
+            }
         }
     }
 }

@@ -160,7 +160,7 @@ fn dotted_attribute_should_be_kept_for_later() {
 fn each_word_kind_should_be_an_unknown_attribute() {
     let rows = [
         ("dotted", "@json.derive\nfn _f() {}\nfn main() {}", (1, 2)),
-        ("reserved word", "@bench\nfn _f() {}\nfn main() {}", (1, 2)),
+        ("reserved word", "@pub\nfn _f() {}\nfn main() {}", (1, 2)),
         ("keyword type", "@type\nfn _f() {}\nfn main() {}", (1, 2)),
         (
             "keyword struct",
@@ -751,7 +751,7 @@ fn semicolons_and_attributes_should_give_the_listed_diagnostics() {
         ),
         (
             "after reserved word",
-            "@bench; fn _t() {} fn main() {}",
+            "@pub; fn _t() {} fn main() {}",
             vec![(Code::UnknownAttribute, (1, 2))],
         ),
         (
@@ -1208,22 +1208,69 @@ fn deprecated_f64_alias_in_math_idiom_should_warn() {
 fn test_attribute_forms_should_pass_check_without_main() {
     let prelude = prelude_program(PRELUDE_SOURCE);
     let rows = [
-        ("bare", "@test\nfn t() {}"),
-        ("explicit unit", "@test\nfn t() -> unit {}"),
-        ("timeout", "@test(timeout: 5)\nfn t() {}"),
-        ("panic", "@test(panic: \"overflow\")\nfn t() {}"),
-        ("skip", "@test(skip: \"not ready\")\nfn t() {}"),
+        ("bare", "@test\nfn t() {}", None, None, None),
+        (
+            "explicit unit",
+            "@test\nfn t() -> unit {}",
+            None,
+            None,
+            None,
+        ),
+        (
+            "timeout",
+            "@test(timeout: 5)\nfn t() {}",
+            Some(5),
+            None,
+            None,
+        ),
+        (
+            "panic",
+            "@test(panic: \"overflow\")\nfn t() {}",
+            None,
+            Some("overflow"),
+            None,
+        ),
+        (
+            "skip",
+            "@test(skip: \"not ready\")\nfn t() {}",
+            None,
+            None,
+            Some("not ready"),
+        ),
         (
             "multiple modifiers",
             "@test(timeout: 3, panic: \"bounds\")\nfn t() {}",
+            Some(3),
+            Some("bounds"),
+            None,
         ),
     ];
-    for (row, src) in rows {
+    for (row, src, timeout_secs, panic, skip) in rows {
         let (program, ds) =
             check_with_mode(&parse_ok(src), &prelude, src, &[], tir::CompileMode::Check);
-        assert!(program.is_some(), "row `{row}`: {ds:?}");
         assert!(ds.is_empty(), "row `{row}`: {ds:?}");
+        let program = program.unwrap_or_else(|| panic!("row `{row}` should check"));
+        let test = program.functions[0]
+            .test
+            .as_ref()
+            .unwrap_or_else(|| panic!("row `{row}` should carry TestAttr"));
+        assert_eq!(at(src, test.attr), (1, 1), "row `{row}`");
+        assert_eq!(test.timeout_secs, timeout_secs, "row `{row}`");
+        assert_eq!(test.panic.as_deref(), panic, "row `{row}`");
+        assert_eq!(test.skip.as_deref(), skip, "row `{row}`");
     }
+}
+
+#[test]
+fn returning_value_from_test_should_not_suggest_return_type() {
+    let prelude = prelude_program(PRELUDE_SOURCE);
+    let src = "@test\nfn t() { return 1 }\nfn main() {}";
+    let (_, ds) = check_with_mode(&parse_ok(src), &prelude, src, &[], tir::CompileMode::Check);
+    let d = ds
+        .iter()
+        .find(|d| d.code() == Code::UnexpectedReturnValue)
+        .unwrap_or_else(|| panic!("should report E0037: {ds:?}"));
+    assert_eq!(d.fixes(), []);
 }
 
 #[test]

@@ -791,8 +791,6 @@ pub(crate) fn reached(point: &'static str) {
 struct Checker<'src> {
     /// The program's text and the positions found in it.
     source: Source<'src>,
-    /// Which compiler command checks this program.
-    mode: tir::CompileMode,
     /// The top-level names, and the items that they stand for.
     names: NameMaps,
     /// The names of the prelude's free functions, which no item of the user's may take
@@ -1501,7 +1499,6 @@ fn parser_marked(program: &ast::Program, items: &[&ast::Item]) -> bool {
 /// it: `front_end` takes one that does for an internal error. `source` is the user's text, and
 /// `prelude` holds the prelude's. The prelude's `Option` is no item here: it defines the optional
 /// type, which has no enum.
-// `scripts/scaling.py` reads this function's instruction count.
 #[inline(never)]
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
@@ -1516,10 +1513,6 @@ pub(crate) fn check<'src>(
 
 /// `check`, applying `mode` to `main` presence requirements.
 // `scripts/scaling.py` reads this function's instruction count.
-#[expect(
-    clippy::too_many_lines,
-    reason = "runs every checking pass and assembles the program in one place"
-)]
 #[inline(never)]
 pub(crate) fn check_with_mode<'src>(
     program: &'src ast::Program,
@@ -1529,7 +1522,6 @@ pub(crate) fn check_with_mode<'src>(
     mode: tir::CompileMode,
 ) -> (Option<tir::Program>, Vec<Diagnostic>) {
     let mut checker = Checker::new(program, source, &prelude.text);
-    checker.mode = mode;
     checker.parse_errors = error_spans(parsed);
     let option =
         |item: &&ast::Item| matches!(item, ast::Item::Enum(e) if e.name.name == Symbol::OPTION);
@@ -1543,7 +1535,7 @@ pub(crate) fn check_with_mode<'src>(
         checker.diagnostics.error(d);
     }
     checker.holds_table = checker.holds_table();
-    checker.check_main(&declared);
+    checker.check_main(&declared, mode);
     // Every body is checked, so this collects into a `Vec` before it gives up on a `None`.
     let functions: Vec<_> = (declared.iter().enumerate())
         .map(|(i, &(f, owner))| checker.method_or_function(f, tir::FuncId(i), owner))
@@ -1764,7 +1756,6 @@ impl<'src> Checker<'src> {
                 newlines: &program.newlines,
                 parens: &program.parens,
             },
-            mode: tir::CompileMode::Program,
             names: NameMaps::default(),
             prelude_functions: FxHashSet::default(),
             signatures: Vec::new(),
@@ -3008,13 +2999,13 @@ impl Checker<'_> {
     /// Reports a missing `main`, or one that takes anything but nothing or one `[string]`, or
     /// that returns a value. A `main` rejected as defined twice is not missing, and a type in
     /// its signature that did not resolve is not wrong: each error is reported already.
-    fn check_main(&mut self, declared: &[(&ast::Function, SelfType)]) {
+    fn check_main(&mut self, declared: &[(&ast::Function, SelfType)], mode: tir::CompileMode) {
         let has_test = self.signatures[..self.prelude.funcs]
             .iter()
             .any(|sig| sig.facts.test.is_some());
         match self.names.function(Symbol::intern("main")) {
             None => {
-                let needed = match self.mode {
+                let needed = match mode {
                     tir::CompileMode::Program => true,
                     tir::CompileMode::Check => !has_test,
                     tir::CompileMode::Test | tir::CompileMode::Verify => false,

@@ -45,8 +45,8 @@ from compile_speed import Deadline, Fail
 STAGES = [
     ("lex", "sisuc::lexer::lex"),
     ("parse", "sisuc::parser::parse"),
-    ("check", "sisuc::check::check"),
-    ("mono", "sisuc::mono::instantiate"),
+    ("check", "sisuc::check::check_with_mode"),
+    ("mono", "sisuc::mono::instantiate_with_mode"),
     ("mir", "sisuc::mir::build"),
     ("codegen", "sisuc::codegen::compile"),
     # The LLVM stages count the LLVM C functions that `codegen::optimize` and `codegen::object_code`

@@ -1245,7 +1245,7 @@ impl Checker<'_> {
             Some(Declared::Poisoned(_)) => true,
             None => false,
         };
-        let free = !main && !self.named_for_requirement.contains(&f);
+        let free = !main && sig.facts.test.is_none() && !self.named_for_requirement.contains(&f);
         Some(NoReturn {
             name: own_name(&sig.name).to_owned(),
             at: sig.span,
